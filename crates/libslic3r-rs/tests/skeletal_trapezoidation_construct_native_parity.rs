@@ -36,20 +36,19 @@ fn vectors() -> String {
 
 /// The graph of `st` in the generator's format (`g`, `n`, `e` lines).
 fn dump_graph(st: &SkeletalTrapezoidation) -> Vec<String> {
+    // A handle's position in its list is the generator's index.
     let mut ni: HashMap<usize, i64> = HashMap::new();
     let mut ei: HashMap<usize, i64> = HashMap::new();
     for (k, n) in st.graph.nodes.iter().enumerate() {
-        ni.insert(&n.base as *const _ as usize, k as i64);
-        ni.insert(&**n as *const _ as usize, k as i64);
+        ni.insert(n.0, k as i64);
     }
     for (k, e) in st.graph.edges.iter().enumerate() {
-        ei.insert(&e.base as *const _ as usize, k as i64);
-        ei.insert(&**e as *const _ as usize, k as i64);
+        ei.insert(e.0, k as i64);
     }
     let nidx = |p: Option<usize>| p.map_or(-1, |p| *ni.get(&p).expect("node in the list"));
     let eidx = |p: Option<usize>| p.map_or(-1, |p| *ei.get(&p).expect("edge in the list"));
     let mut out = vec![format!("g {} {}", st.graph.nodes.len(), st.graph.edges.len())];
-    for n in st.graph.nodes.iter() {
+    for n in st.graph.nodes.values() {
         let n = &n.base;
         out.push(format!(
             "n {} {} {} {} {}",
@@ -57,20 +56,20 @@ fn dump_graph(st: &SkeletalTrapezoidation) -> Vec<String> {
             n.p.y,
             n.data.distance_to_boundary,
             n.data.bead_count,
-            eidx(n.incident_edge.map(|p| p.as_ptr() as usize))
+            eidx(n.incident_edge.map(|p| p.0))
         ));
     }
-    for e in st.graph.edges.iter() {
+    for e in st.graph.edges.values() {
         let e = &e.base;
         // SkeletalTrapezoidationEdge.hpp:19 enum class Central { UNKNOWN = -1, NO, YES }
         let central = if !e.data.central_is_set() { -1 } else if e.data.is_central() { 1 } else { 0 };
         out.push(format!(
             "e {} {} {} {} {} {} {} {}",
-            nidx(e.from.map(|p| p.as_ptr() as usize)),
-            nidx(e.to.map(|p| p.as_ptr() as usize)),
-            eidx(e.twin.map(|p| p.as_ptr() as usize)),
-            eidx(e.prev.map(|p| p.as_ptr() as usize)),
-            eidx(e.next.map(|p| p.as_ptr() as usize)),
+            nidx(e.from.map(|p| p.0)),
+            nidx(e.to.map(|p| p.0)),
+            eidx(e.twin.map(|p| p.0)),
+            eidx(e.prev.map(|p| p.0)),
+            eidx(e.next.map(|p| p.0)),
             e.data.edge_type as i32,
             e.data.get_hole_compensation_flag() as i32,
             central

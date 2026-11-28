@@ -6,10 +6,15 @@
 //! **STATUS:** ✅ COMPLETE - Full implementation with C++ parity
 
 use crate::geometry::Point;
-use std::ptr::NonNull;
 
-// Forward declaration for HalfEdge
-use super::half_edge::HalfEdge;
+use super::half_edge::EdgeHandle;
+
+/// Handle of a node: its slot in the owning graph's node arena. This is the C++
+/// `node_t*` (HalfEdge.hpp:27-28): a reference into the graph's `std::list<node_t>`
+/// that stays valid while other elements are inserted or erased. The graph resolves
+/// it (`graph[handle]`), so no raw pointer is dereferenced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeHandle(pub usize);
 
 /// Node structure for a half-edge graph
 ///
@@ -30,7 +35,10 @@ pub struct HalfEdgeNode<EdgeData, NodeData> {
 
     /// One of the incident half-edges (any edge that starts from this node)
     /// C++: edge_t* incident_edge = nullptr;
-    pub incident_edge: Option<NonNull<HalfEdge<EdgeData, NodeData>>>,
+    pub incident_edge: Option<EdgeHandle>,
+
+    /// The edge data type the C++ template carries (HalfEdgeNode.hpp); no field stores it.
+    _edge: std::marker::PhantomData<fn() -> EdgeData>,
 }
 
 impl<EdgeData, NodeData> HalfEdgeNode<EdgeData, NodeData> {
@@ -45,6 +53,7 @@ impl<EdgeData, NodeData> HalfEdgeNode<EdgeData, NodeData> {
             data,
             p,
             incident_edge: None,
+            _edge: std::marker::PhantomData,
         }
     }
 
@@ -57,29 +66,7 @@ impl<EdgeData, NodeData> HalfEdgeNode<EdgeData, NodeData> {
     pub fn ptr_eq(&self, other: &HalfEdgeNode<EdgeData, NodeData>) -> bool {
         std::ptr::eq(self, other)
     }
-
-    /// Get the incident edge (immutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid
-    pub unsafe fn incident_edge_ref(&self) -> Option<&HalfEdge<EdgeData, NodeData>> {
-        self.incident_edge.map(|ptr| ptr.as_ref())
-    }
-
-    /// Get the incident edge (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn incident_edge_mut(&mut self) -> Option<&mut HalfEdge<EdgeData, NodeData>> {
-        self.incident_edge.map(|mut ptr| ptr.as_mut())
-    }
 }
-
-// HalfEdgeNode is safe to send between threads if the data types are Send
-unsafe impl<EdgeData: Send, NodeData: Send> Send for HalfEdgeNode<EdgeData, NodeData> {}
-
-// HalfEdgeNode is safe to share between threads if the data types are Sync
-unsafe impl<EdgeData: Sync, NodeData: Sync> Sync for HalfEdgeNode<EdgeData, NodeData> {}
 
 #[cfg(test)]
 mod tests {

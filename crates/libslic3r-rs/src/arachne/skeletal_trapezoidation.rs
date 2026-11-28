@@ -14,10 +14,10 @@
 //! the transitioning_angle of the beading strategy, and determine the bead count
 //! for these central regions and apply them outward when generating toolpaths.
 //!
-//! Pointer model: like `skeletal_trapezoidation_graph.rs`, the C++ `edge_t*` /
-//! `node_t*` raw cross-references are kept as `NonNull<HalfEdge<..>>` /
-//! `NonNull<HalfEdgeNode<..>>` into the pointer-stable graph lists, and the
-//! traversal logic is replayed verbatim under `unsafe`.
+//! Handle model: like `skeletal_trapezoidation_graph.rs`, the C++ `edge_t*` /
+//! `node_t*` cross-references are `EdgePtr` / `NodePtr` handles into the graph's
+//! arenas, dereferenced by indexing the graph (`self.graph[edge]`), and the
+//! traversal logic is replayed verbatim on them.
 //!
 //! The Voronoi diagram: `construct_from_polygons` and what walks the diagram
 //! (`make_node`, `transfer_edge`, `discretize`, `compute_point_cell_range`) are
@@ -36,13 +36,11 @@ use crate::arachne::skeletal_trapezoidation_edge::{
     EdgeType, TransitionEnd, TransitionMiddle,
 };
 use crate::arachne::skeletal_trapezoidation_graph::{
-    as_st_edge, as_st_node, EdgeData, EdgePtr, NodeData, NodePtr, SkeletalTrapezoidationGraph,
+    EdgePtr, NodePtr, SkeletalTrapezoidationGraph,
 };
 use crate::arachne::skeletal_trapezoidation_joint::BeadingPropagation;
 use crate::arachne::utils::extrusion_junction::{ExtrusionJunction, LineJunctions};
 use crate::arachne::utils::extrusion_line::{ExtrusionLine, VariableWidthLines};
-use crate::arachne::utils::half_edge::HalfEdge;
-use crate::arachne::utils::half_edge_node::HalfEdgeNode;
 use crate::arachne::skeletal_trapezoidation_graph::STHalfEdgeNode;
 use crate::arachne::utils::linear_alg2d::is_inside_corner;
 use crate::arachne::utils::polygons_point_index::PolygonsPointIndex;
@@ -126,8 +124,11 @@ pub struct SkeletalTrapezoidation<'a> {
     pub graph: SkeletalTrapezoidationGraph,
 
     // SkeletalTrapezoidation.hpp:181 std::vector<VariableWidthLines>* p_generated_toolpaths;
-    // Stored as a raw pointer to mirror the C++ member that aliases the caller's output vector.
-    p_generated_toolpaths: *mut Vec<VariableWidthLines>,
+    // The C++ member points at the caller's output vector while generateToolpaths runs.
+    // Here the caller's vector itself is moved into this member for that time (swapped in
+    // at SkeletalTrapezoidation.cpp:551 and back after generateSegments, line 592, the only
+    // step that writes it), so the writers reach it without a pointer.
+    p_generated_toolpaths: Vec<VariableWidthLines>,
 
     // SkeletalTrapezoidation.hpp:87-88, 174-175
     // using EdgeMap = ankerl::unordered_dense::map<const VD::edge_type *, edge_t *>;
@@ -178,7 +179,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:386
             hole_indices,
             graph: SkeletalTrapezoidationGraph::new(),
-            p_generated_toolpaths: std::ptr::null_mut(),
+            p_generated_toolpaths: Vec::new(),
             vd_node_to_he_node: std::collections::HashMap::new(),
             vd_edge_to_he_edge: std::collections::HashMap::new(),
         }
@@ -210,9 +211,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:96 graph.nodes.emplace_front(SkeletalTrapezoidationJoint(), p);
             self.graph
                 .nodes
-                .push_front(Box::new(STHalfEdgeNode::new(crate::arachne::skeletal_trapezoidation_joint::SkeletalTrapezoidationJoint::new(), p)));
+                .push_front(STHalfEdgeNode::new(crate::arachne::skeletal_trapezoidation_joint::SkeletalTrapezoidationJoint::new(), p));
             // SkeletalTrapezoidation.cpp:97 node_t& node = graph.nodes.front();
-            let node = SkeletalTrapezoidationGraph::node_ptr(self.graph.nodes.front().unwrap());
+            let node = self.graph.nodes.front().unwrap();
             // SkeletalTrapezoidation.cpp:98 vd_node_to_he_node.emplace(&vd_node, &node);
             self.vd_node_to_he_node.insert(vd_node, node);
             // SkeletalTrapezoidation.cpp:99 return node;
@@ -240,7 +241,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         let he_edge = self.vd_edge_to_he_edge.get(&vd_twin).copied();
         if let Some(source_twin) = he_edge {
             // SkeletalTrapezoidation.cpp:110-111 Twin segment(s) have already been made
-            unsafe {
+            {
                 // SkeletalTrapezoidation.cpp:114 auto end_node_it = vd_node_to_he_node.find(vd_edge.vertex1());
                 let vd_v1 = diagram.edge_vertex1(vd_edge).unwrap();
                 // SkeletalTrapezoidation.cpp:116 node_t* end_node = end_node_it->second;
@@ -261,46 +262,45 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     };
 
                     // SkeletalTrapezoidation.cpp:126 graph.edges.emplace_front(SkeletalTrapezoidationEdge());
-                    self.graph.edges.push_front(Box::new(
+                    self.graph.edges.push_front(
                         crate::arachne::skeletal_trapezoidation_graph::STHalfEdge::new(
                             crate::arachne::skeletal_trapezoidation_edge::SkeletalTrapezoidationEdge::new(),
-                        ),
-                    ));
+                        )
+                    );
                     // SkeletalTrapezoidation.cpp:127 edge_t* edge = &graph.edges.front();
-                    let edge = SkeletalTrapezoidationGraph::edge_ptr(self.graph.edges.front().unwrap());
+                    let edge = self.graph.edges.front().unwrap();
                     {
-                        let edge_mut = edge.as_ptr().as_mut().unwrap();
-                        let twin_ref = twin_p.as_ref();
                         // SkeletalTrapezoidation.cpp:128 edge->from = twin->to;
-                        edge_mut.from = twin_ref.to;
+                        self.graph[edge].from = self.graph[twin_p].to;
                         // SkeletalTrapezoidation.cpp:129 edge->to = twin->from;
-                        edge_mut.to = twin_ref.from;
+                        self.graph[edge].to = self.graph[twin_p].from;
                         // SkeletalTrapezoidation.cpp:130 edge->twin = twin;
-                        edge_mut.twin = Some(twin_p);
+                        self.graph[edge].twin = Some(twin_p);
                     }
                     // SkeletalTrapezoidation.cpp:131 twin->twin = edge;
-                    twin_p.as_ptr().as_mut().unwrap().twin = Some(edge);
+                    self.graph[twin_p].twin = Some(edge);
                     // SkeletalTrapezoidation.cpp:132 edge->from->incident_edge = edge;
-                    edge.as_ref().from.unwrap().as_ptr().as_mut().unwrap().incident_edge = Some(edge);
+                    let target = self.graph[edge].from.unwrap();
+                    self.graph[target].incident_edge = Some(edge);
                     // SkeletalTrapezoidation.cpp:133 edge->data.setHoleCompensationFlag(hole_compensation_flag);
-                    edge.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(hole_compensation_flag);
+                    self.graph[edge].data.set_hole_compensation_flag(hole_compensation_flag);
                     // SkeletalTrapezoidation.cpp:134-138 if (prev_edge) { edge->prev = prev_edge; prev_edge->next = edge; }
                     if let Some(prev) = *prev_edge {
-                        edge.as_ptr().as_mut().unwrap().prev = Some(prev);
-                        prev.as_ptr().as_mut().unwrap().next = Some(edge);
+                        self.graph[edge].prev = Some(prev);
+                        self.graph[prev].next = Some(edge);
                     }
                     // SkeletalTrapezoidation.cpp:140 prev_edge = edge;
                     *prev_edge = Some(edge);
 
                     // SkeletalTrapezoidation.cpp:142-145 if (prev_edge->to == end_node) return;
-                    if edge.as_ref().to == Some(end_node) {
+                    if self.graph[edge].to == Some(end_node) {
                         return;
                     }
 
                     // SkeletalTrapezoidation.cpp:147-151 if (!twin->prev || !twin->prev->twin || !twin->prev->twin->prev) { error; return; }
-                    let twin_prev = twin_p.as_ref().prev;
-                    let twin_prev_twin = twin_prev.and_then(|tp| tp.as_ref().twin);
-                    let twin_prev_twin_prev = twin_prev_twin.and_then(|tpt| tpt.as_ref().prev);
+                    let twin_prev = self.graph[twin_p].prev;
+                    let twin_prev_twin = twin_prev.and_then(|tp| self.graph[tp].twin);
+                    let twin_prev_twin_prev = twin_prev_twin.and_then(|tpt| self.graph[tpt].prev);
                     if twin_prev.is_none() || twin_prev_twin.is_none() || twin_prev_twin_prev.is_none() {
                         log::error!("Discretized segment behaves oddly!");
                         return;
@@ -343,11 +343,11 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 log::warn!("Discretized Voronoi edge is degenerate.");
             }
 
-            unsafe {
+            {
                 // SkeletalTrapezoidation.cpp:169-173 assert/warn prev_edge->to
                 // SkeletalTrapezoidation.cpp:174 node_t* v0 = (prev_edge)? prev_edge->to : &makeNode(*vd_edge.vertex0(), from);
                 let mut v0: NodePtr = if let Some(prev) = *prev_edge {
-                    prev.as_ref().to.unwrap()
+                    self.graph[prev].to.unwrap()
                 } else {
                     let vd_v0 = diagram.edge_vertex0(vd_edge).unwrap();
                     self.make_node(vd_v0, from)
@@ -361,11 +361,11 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:179-189 node_t* v1
                     let v1: NodePtr = if p1_idx < discretized.len() - 1 {
                         // SkeletalTrapezoidation.cpp:182-183 graph.nodes.emplace_front(..., p1); v1 = &graph.nodes.front();
-                        self.graph.nodes.push_front(Box::new(STHalfEdgeNode::new(
+                        self.graph.nodes.push_front(STHalfEdgeNode::new(
                             crate::arachne::skeletal_trapezoidation_joint::SkeletalTrapezoidationJoint::new(),
                             p1,
-                        )));
-                        SkeletalTrapezoidationGraph::node_ptr(self.graph.nodes.front().unwrap())
+                        ));
+                        self.graph.nodes.front().unwrap()
                     } else {
                         // SkeletalTrapezoidation.cpp:187 v1 = &makeNode(*vd_edge.vertex1(), to);
                         let vd_v1 = diagram.edge_vertex1(vd_edge).unwrap();
@@ -373,29 +373,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     };
 
                     // SkeletalTrapezoidation.cpp:191 graph.edges.emplace_front(SkeletalTrapezoidationEdge());
-                    self.graph.edges.push_front(Box::new(
+                    self.graph.edges.push_front(
                         crate::arachne::skeletal_trapezoidation_graph::STHalfEdge::new(
                             crate::arachne::skeletal_trapezoidation_edge::SkeletalTrapezoidationEdge::new(),
-                        ),
-                    ));
+                        )
+                    );
                     // SkeletalTrapezoidation.cpp:192 edge_t* edge = &graph.edges.front();
-                    let edge = SkeletalTrapezoidationGraph::edge_ptr(self.graph.edges.front().unwrap());
+                    let edge = self.graph.edges.front().unwrap();
                     {
-                        let edge_mut = edge.as_ptr().as_mut().unwrap();
                         // SkeletalTrapezoidation.cpp:193 edge->from = v0;
-                        edge_mut.from = Some(v0);
+                        self.graph[edge].from = Some(v0);
                         // SkeletalTrapezoidation.cpp:194 edge->to = v1;
-                        edge_mut.to = Some(v1);
+                        self.graph[edge].to = Some(v1);
                     }
                     // SkeletalTrapezoidation.cpp:195 edge->from->incident_edge = edge;
-                    v0.as_ptr().as_mut().unwrap().incident_edge = Some(edge);
+                    self.graph[v0].incident_edge = Some(edge);
                     // SkeletalTrapezoidation.cpp:196 edge->data.setHoleCompensationFlag(hole_compensation_flag);
-                    edge.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(hole_compensation_flag);
+                    self.graph[edge].data.set_hole_compensation_flag(hole_compensation_flag);
 
                     // SkeletalTrapezoidation.cpp:198-202 if (prev_edge) { edge->prev = prev_edge; prev_edge->next = edge; }
                     if let Some(prev) = *prev_edge {
-                        edge.as_ptr().as_mut().unwrap().prev = Some(prev);
-                        prev.as_ptr().as_mut().unwrap().next = Some(edge);
+                        self.graph[edge].prev = Some(prev);
+                        self.graph[prev].next = Some(edge);
                     }
 
                     // SkeletalTrapezoidation.cpp:204 prev_edge = edge;
@@ -798,16 +797,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
         }
 
         // SkeletalTrapezoidation.cpp:513-515 for (edge_t& edge : graph.edges) if (!edge.prev) edge.from->incident_edge = &edge;
-        unsafe {
+        {
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
-                if edge.as_ref().prev.is_none() {
-                    edge.as_ref().from.unwrap().as_ptr().as_mut().unwrap().incident_edge = Some(edge);
+                if self.graph[edge].prev.is_none() {
+                    let target = self.graph[edge].from.unwrap();
+                    self.graph[target].incident_edge = Some(edge);
                 }
             }
         }
@@ -916,12 +915,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 segments,
                 apply_hole_compensation,
             );
-            unsafe {
+            {
                 // SkeletalTrapezoidation.cpp:487 node_t* starting_node = vd_node_to_he_node[starting_voronoi_edge->vertex0()];
                 let s_v0 = diagram.edge_vertex0(starting_voronoi_edge).unwrap();
                 let starting_node = *self.vd_node_to_he_node.get(&s_v0).unwrap();
                 // SkeletalTrapezoidation.cpp:488 starting_node->data.distance_to_boundary = 0;
-                starting_node.as_ptr().as_mut().unwrap().data.distance_to_boundary = 0;
+                self.graph[starting_node].data.distance_to_boundary = 0;
             }
 
             // SkeletalTrapezoidation.cpp:490-491 makeRib(prev_edge, start_source_point, end_source_point, true);
@@ -974,8 +973,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 apply_hole_compensation,
             );
             // SkeletalTrapezoidation.cpp:501 prev_edge->to->data.distance_to_boundary = 0;
-            unsafe {
-                prev_edge.unwrap().as_ref().to.unwrap().as_ptr().as_mut().unwrap().data.distance_to_boundary = 0;
+            {
+                let target = self.graph[prev_edge.unwrap()].to.unwrap();
+                self.graph[target].data.distance_to_boundary = 0;
             }
         }
     }
@@ -983,49 +983,48 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:510-533
     // void SkeletalTrapezoidation::separatePointyQuadEndNodes()
     pub fn separate_pointy_quad_end_nodes(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:512 NodeSet visited_nodes;
-            let mut visited_nodes: std::collections::HashSet<*const HalfEdgeNode<EdgeData, NodeData>> =
+            let mut visited_nodes: std::collections::HashSet<NodePtr> =
                 std::collections::HashSet::new();
             // SkeletalTrapezoidation.cpp:513 for (edge_t& edge : graph.edges)
             //
             // The body may `nodes.emplace_back(...)` (line 526) which appends to the same
             // list; collecting the quad-start edge pointers up front then iterating
             // reproduces the C++ traversal order without invalidating an in-flight
-            // iterator (LinkedList iteration would otherwise borrow `self.graph`).
+            // iterator (walking the list itself would borrow `self.graph`).
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
-                let edge_ref = edge.as_ref();
                 // SkeletalTrapezoidation.cpp:515 if (edge.prev)
-                if edge_ref.prev.is_some() {
+                if self.graph[edge].prev.is_some() {
                     // SkeletalTrapezoidation.cpp:517 continue;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:519 edge_t* quad_start = &edge;
                 let quad_start = edge;
-                let quad_start_from = quad_start.as_ref().from.unwrap();
+                let quad_start_from = self.graph[quad_start].from.unwrap();
                 // SkeletalTrapezoidation.cpp:520 if (visited_nodes.find(quad_start->from) == visited_nodes.end())
-                if !visited_nodes.contains(&(quad_start_from.as_ptr() as *const _)) {
+                if !visited_nodes.contains(&(quad_start_from)) {
                     // SkeletalTrapezoidation.cpp:522 visited_nodes.emplace(quad_start->from);
-                    visited_nodes.insert(quad_start_from.as_ptr() as *const _);
+                    visited_nodes.insert(quad_start_from);
                 } else {
                     // SkeletalTrapezoidation.cpp:524-531 Needs to be duplicated
                     // SkeletalTrapezoidation.cpp:526 graph.nodes.emplace_back(*quad_start->from);
-                    let dup = as_st_node(quad_start_from).clone_node();
-                    self.graph.nodes.push_back(Box::new(dup));
+                    let dup = self.graph.st_node(quad_start_from).clone_node();
+                    self.graph.nodes.push_back(dup);
                     // SkeletalTrapezoidation.cpp:527 node_t* new_node = &graph.nodes.back();
-                    let new_node = SkeletalTrapezoidationGraph::node_ptr(self.graph.nodes.back().unwrap());
+                    let new_node = self.graph.nodes.back().unwrap();
                     // SkeletalTrapezoidation.cpp:528 new_node->incident_edge = quad_start;
-                    new_node.as_ptr().as_mut().unwrap().incident_edge = Some(quad_start);
+                    self.graph[new_node].incident_edge = Some(quad_start);
                     // SkeletalTrapezoidation.cpp:529 quad_start->from = new_node;
-                    quad_start.as_ptr().as_mut().unwrap().from = Some(new_node);
+                    self.graph[quad_start].from = Some(new_node);
                     // SkeletalTrapezoidation.cpp:530 quad_start->twin->to = new_node;
-                    quad_start.as_ref().twin.unwrap().as_ptr().as_mut().unwrap().to = Some(new_node);
+                    let target = self.graph[quad_start].twin.unwrap();
+                    self.graph[target].to = Some(new_node);
                 }
             }
         }
@@ -1049,7 +1048,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         filter_outermost_central_edges: bool,
     ) {
         // SkeletalTrapezoidation.cpp:551 p_generated_toolpaths = &generated_toolpaths;
-        self.p_generated_toolpaths = generated_toolpaths as *mut _;
+        std::mem::swap(&mut self.p_generated_toolpaths, generated_toolpaths);
 
         self.pa_st("pa_st0");
         // SkeletalTrapezoidation.cpp:553 updateIsCentral();
@@ -1061,7 +1060,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             && self
                 .graph
                 .nodes
-                .iter()
+                .values()
                 .any(|n| n.base.p.x == 1062038 && n.base.p.y == 857217)
             && {
                 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1113,6 +1112,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
 
         // SkeletalTrapezoidation.cpp:592 generateSegments();
         self.generate_segments();
+        // The caller's vector goes back to the caller (see `p_generated_toolpaths`).
+        std::mem::swap(&mut self.p_generated_toolpaths, generated_toolpaths);
 
         // LINEPROBE2 (R573) — per-ASSEMBLED-LINE width variety, measured here
         // because the beading is out of scope at every assembly point
@@ -1201,15 +1202,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:603-651
     // void SkeletalTrapezoidation::updateIsCentral()
     pub fn update_is_central(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:618 coord_t outer_edge_filter_length = beading_strategy.getTransitionThickness(0) / 2;
             let outer_edge_filter_length = self.beading_strategy.get_transition_thickness(0) / 2;
 
             // SkeletalTrapezoidation.cpp:620 float cap = sin(beading_strategy.getTransitioningAngle() * 0.5);
             let cap = (self.beading_strategy.get_transitioning_angle() * 0.5).sin();
             // SkeletalTrapezoidation.cpp:621 for (edge_t& edge: graph.edges)
-            for edge in self.graph.edges.iter_mut() {
-                let twin = edge.base.twin;
+            // The body never inserts or erases, so a copy of the handles walks the same list.
+            let edges_in_order: Vec<EdgePtr> = self.graph.edges.iter().collect();
+            for edge in edges_in_order {
+                let twin = self.graph[edge].twin;
                 // SkeletalTrapezoidation.cpp:623 assert(edge.twin); if(!edge.twin) { ...; continue; }
                 if twin.is_none() {
                     log::warn!("Encountered a Voronoi edge without twin!");
@@ -1217,31 +1220,31 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
                 let twin = twin.unwrap();
                 // SkeletalTrapezoidation.cpp:629 if(edge.twin->data.centralIsSet())
-                if twin.as_ref().data.central_is_set() {
+                if self.graph[twin].data.central_is_set() {
                     // SkeletalTrapezoidation.cpp:631 edge.data.setIsCentral(edge.twin->data.isCentral());
-                    let twin_central = twin.as_ref().data.is_central();
-                    edge.base.data.set_is_central(twin_central);
+                    let twin_central = self.graph[twin].data.is_central();
+                    self.graph[edge].data.set_is_central(twin_central);
                     iscprobe(0, twin_central, outer_edge_filter_length, cap);
                 }
                 // SkeletalTrapezoidation.cpp:633 else if(edge.data.type == EdgeType::EXTRA_VD)
-                else if edge.base.data.edge_type == EdgeType::ExtraVd {
+                else if self.graph[edge].data.edge_type == EdgeType::ExtraVd {
                     // SkeletalTrapezoidation.cpp:635 edge.data.setIsCentral(false);
-                    edge.base.data.set_is_central(false);
+                    self.graph[edge].data.set_is_central(false);
                     iscprobe(1, false, outer_edge_filter_length, cap);
                 }
                 // SkeletalTrapezoidation.cpp:637 else if(std::max(edge.from->...dtb, edge.to->...dtb) < outer_edge_filter_length)
                 else {
-                    let from_dtb = edge.base.from.unwrap().as_ref().data.distance_to_boundary;
-                    let to_dtb = edge.base.to.unwrap().as_ref().data.distance_to_boundary;
+                    let from_dtb = self.graph[self.graph[edge].from.unwrap()].data.distance_to_boundary;
+                    let to_dtb = self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary;
                     if std::cmp::max(from_dtb, to_dtb) < outer_edge_filter_length {
                         // SkeletalTrapezoidation.cpp:639 edge.data.setIsCentral(false);
-                        edge.base.data.set_is_central(false);
+                        self.graph[edge].data.set_is_central(false);
                         iscprobe(2, false, outer_edge_filter_length, cap);
                     } else {
                         // SkeletalTrapezoidation.cpp:643 Point a = edge.from->p;
-                        let a = edge.base.from.unwrap().as_ref().p;
+                        let a = self.graph[self.graph[edge].from.unwrap()].p;
                         // SkeletalTrapezoidation.cpp:644 Point b = edge.to->p;
-                        let b = edge.base.to.unwrap().as_ref().p;
+                        let b = self.graph[self.graph[edge].to.unwrap()].p;
                         // SkeletalTrapezoidation.cpp:645 Point ab = b - a;
                         let ab = b - a;
                         // SkeletalTrapezoidation.cpp:646 coord_t dR = std::abs(edge.to->...dtb - edge.from->...dtb);
@@ -1249,7 +1252,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         // SkeletalTrapezoidation.cpp:647 coord_t dD = ab.cast<int64_t>().norm();
                         let d_d = ab.length() as Coord;
                         // SkeletalTrapezoidation.cpp:648 edge.data.setIsCentral(dR < dD * cap);
-                        edge.base.data.set_is_central((d_r as f64) < (d_d as f64) * cap);
+                        self.graph[edge].data.set_is_central((d_r as f64) < (d_d as f64) * cap);
                         iscprobe(
                             3,
                             (d_r as f64) < (d_d as f64) * cap,
@@ -1268,15 +1271,18 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:690-700
     // void SkeletalTrapezoidation::filterOuterCentral()
     pub fn filter_outer_central(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:692 for (edge_t& edge : graph.edges)
-            for edge in self.graph.edges.iter_mut() {
+            // The body never inserts or erases, so a copy of the handles walks the same list.
+            let edges_in_order: Vec<EdgePtr> = self.graph.edges.iter().collect();
+            for edge in edges_in_order {
                 // SkeletalTrapezoidation.cpp:694 if (!edge.prev)
-                if edge.base.prev.is_none() {
+                if self.graph[edge].prev.is_none() {
                     // SkeletalTrapezoidation.cpp:696 edge.data.setIsCentral(false);
-                    edge.base.data.set_is_central(false);
+                    self.graph[edge].data.set_is_central(false);
                     // SkeletalTrapezoidation.cpp:697 edge.twin->data.setIsCentral(false);
-                    edge.base.twin.unwrap().as_ptr().as_mut().unwrap().data.set_is_central(false);
+                    let target = self.graph[edge].twin.unwrap();
+                    self.graph[target].data.set_is_central(false);
                 }
             }
         }
@@ -1285,15 +1291,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:702-731
     // void SkeletalTrapezoidation::updateBeadCount()
     pub fn update_bead_count(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:704 for (edge_t& edge : graph.edges)
-            for edge in self.graph.edges.iter_mut() {
+            // The body never inserts or erases, so a copy of the handles walks the same list.
+            let edges_in_order: Vec<EdgePtr> = self.graph.edges.iter().collect();
+            for edge in edges_in_order {
                 // SkeletalTrapezoidation.cpp:706 if (edge.data.isCentral())
-                if edge.base.data.is_central() {
-                    let to = edge.base.to.unwrap();
-                    let dtb = to.as_ref().data.distance_to_boundary;
+                if self.graph[edge].data.is_central() {
+                    let to = self.graph[edge].to.unwrap();
+                    let dtb = self.graph[to].data.distance_to_boundary;
                     // SkeletalTrapezoidation.cpp:708 edge.to->data.bead_count = beading_strategy.getOptimalBeadCount(edge.to->data.distance_to_boundary * 2);
-                    to.as_ptr().as_mut().unwrap().data.bead_count =
+                    self.graph[to].data.bead_count =
                         self.beading_strategy.get_optimal_bead_count(dtb * 2);
                 }
             }
@@ -1303,32 +1311,31 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 .graph
                 .nodes
                 .iter()
-                .map(|n| SkeletalTrapezoidationGraph::node_ptr(n))
                 .collect();
             // SkeletalTrapezoidation.cpp:713 for (node_t& node : graph.nodes)
             for node in nodes {
                 // SkeletalTrapezoidation.cpp:715 if (node.isLocalMaximum())
-                if as_st_node(node).is_local_maximum(false) {
+                if self.graph.st_node(node).is_local_maximum(&self.graph, false) {
                     // SkeletalTrapezoidation.cpp:717 if (node.data.distance_to_boundary < 0)
-                    if node.as_ref().data.distance_to_boundary < 0 {
+                    if self.graph[node].data.distance_to_boundary < 0 {
                         log::warn!("Distance to boundary not yet computed for local maximum!");
                         // SkeletalTrapezoidation.cpp:720 node.data.distance_to_boundary = std::numeric_limits<coord_t>::max();
-                        node.as_ptr().as_mut().unwrap().data.distance_to_boundary = Coord::MAX;
+                        self.graph[node].data.distance_to_boundary = Coord::MAX;
                         // SkeletalTrapezoidation.cpp:721 edge_t* edge = node.incident_edge;
-                        let incident_edge = node.as_ref().incident_edge;
+                        let incident_edge = self.graph[node].incident_edge;
                         let mut edge = incident_edge;
                         // SkeletalTrapezoidation.cpp:722-725 do { ... } while (edge = edge->twin->next, edge != node.incident_edge);
                         loop {
                             let e = edge.unwrap();
                             // SkeletalTrapezoidation.cpp:724 node.data.distance_to_boundary = std::min(..., edge->to->data.distance_to_boundary + coord_t((edge->from->p - edge->to->p).cast<int64_t>().norm()));
-                            let edge_to_dtb = e.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
-                            let seg_len = (e.as_ref().from.unwrap().as_ref().p
-                                - e.as_ref().to.unwrap().as_ref().p)
+                            let edge_to_dtb = self.graph[self.graph[e].to.unwrap()].data.distance_to_boundary;
+                            let seg_len = (self.graph[self.graph[e].from.unwrap()].p
+                                - self.graph[self.graph[e].to.unwrap()].p)
                                 .length() as Coord;
-                            let cur = node.as_ref().data.distance_to_boundary;
-                            node.as_ptr().as_mut().unwrap().data.distance_to_boundary =
+                            let cur = self.graph[node].data.distance_to_boundary;
+                            self.graph[node].data.distance_to_boundary =
                                 std::cmp::min(cur, edge_to_dtb + seg_len);
-                            edge = e.as_ref().twin.unwrap().as_ref().next;
+                            edge = self.graph[self.graph[e].twin.unwrap()].next;
                             if edge == incident_edge {
                                 break;
                             }
@@ -1337,9 +1344,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:727 coord_t bead_count = beading_strategy.getOptimalBeadCount(node.data.distance_to_boundary * 2);
                     let bead_count = self
                         .beading_strategy
-                        .get_optimal_bead_count(node.as_ref().data.distance_to_boundary * 2);
+                        .get_optimal_bead_count(self.graph[node].data.distance_to_boundary * 2);
                     // SkeletalTrapezoidation.cpp:728 node.data.bead_count = bead_count;
-                    node.as_ptr().as_mut().unwrap().data.bead_count = bead_count;
+                    self.graph[node].data.bead_count = bead_count;
                 }
             }
         }
@@ -1356,18 +1363,18 @@ impl<'a> SkeletalTrapezoidation<'a> {
         self.generate_transition_mids(&mut edge_transitions);
         self.transition_census("0 after generateTransitionMids");
 
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:802 for (edge_t& edge : graph.edges)
-            for edge in self.graph.edges.iter() {
+            for edge in self.graph.edges.values() {
                 // SkeletalTrapezoidation.cpp:804 if (edge.data.isCentral() && edge.from->data.bead_count != edge.to->data.bead_count)
                 if edge.base.data.is_central()
-                    && edge.base.from.unwrap().as_ref().data.bead_count
-                        != edge.base.to.unwrap().as_ref().data.bead_count
+                    && self.graph[edge.base.from.unwrap()].data.bead_count
+                        != self.graph[edge.base.to.unwrap()].data.bead_count
                 {
                     // SkeletalTrapezoidation.cpp:806 assert(edge.data.hasTransitions() || edge.twin->data.hasTransitions());
                     debug_assert!(
                         edge.base.data.has_transitions(false)
-                            || edge.base.twin.unwrap().as_ref().data.has_transitions(false)
+                            || self.graph[edge.base.twin.unwrap()].data.has_transitions(false)
                     );
                 }
             }
@@ -1396,26 +1403,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
         &mut self,
         edge_transitions: &mut Vec<Arc<RwLock<Vec<TransitionMiddle>>>>,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:835 for (edge_t& edge : graph.edges)
-            for edge in self.graph.edges.iter() {
+            // The body never inserts or erases, so a copy of the handles walks the same list.
+            let edges_in_order: Vec<EdgePtr> = self.graph.edges.iter().collect();
+            for edge in edges_in_order {
                 // SkeletalTrapezoidation.cpp:837 assert(edge.data.centralIsSet());
-                debug_assert!(edge.base.data.central_is_set());
+                debug_assert!(self.graph[edge].data.central_is_set());
                 // SkeletalTrapezoidation.cpp:838 if (!edge.data.isCentral())
-                if !edge.base.data.is_central() {
+                if !self.graph[edge].data.is_central() {
                     // SkeletalTrapezoidation.cpp:840 continue;
                     continue;
                 }
-                let from = edge.base.from.unwrap();
-                let to = edge.base.to.unwrap();
+                let from = self.graph[edge].from.unwrap();
+                let to = self.graph[edge].to.unwrap();
                 // SkeletalTrapezoidation.cpp:842 coord_t start_R = edge.from->data.distance_to_boundary;
-                let start_r = from.as_ref().data.distance_to_boundary;
+                let start_r = self.graph[from].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:843 coord_t end_R = edge.to->data.distance_to_boundary;
-                let end_r = to.as_ref().data.distance_to_boundary;
+                let end_r = self.graph[to].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:844 int start_bead_count = edge.from->data.bead_count;
-                let start_bead_count = from.as_ref().data.bead_count;
+                let start_bead_count = self.graph[from].data.bead_count;
                 // SkeletalTrapezoidation.cpp:845 int end_bead_count = edge.to->data.bead_count;
-                let end_bead_count = to.as_ref().data.bead_count;
+                let end_bead_count = self.graph[to].data.bead_count;
 
                 // SkeletalTrapezoidation.cpp:847 if (start_R == end_R)
                 if start_r == end_r {
@@ -1462,7 +1471,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     );
                 }
                 // SkeletalTrapezoidation.cpp:876 coord_t edge_size = (edge.from->p - edge.to->p).cast<int64_t>().norm();
-                let edge_size = (from.as_ref().p - to.as_ref().p).length() as Coord;
+                let edge_size = (self.graph[from].p - self.graph[to].p).length() as Coord;
                 // SkeletalTrapezoidation.cpp:877 for (int transition_lower_bead_count = start_bead_count; transition_lower_bead_count < end_bead_count; transition_lower_bead_count++)
                 let mut transition_lower_bead_count = start_bead_count;
                 while transition_lower_bead_count < end_bead_count {
@@ -1496,32 +1505,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         log::warn!("Transition mid is out of bounds of the edge.");
                     }
                     // SkeletalTrapezoidation.cpp:898 auto transitions = edge.data.getTransitions();
-                    let mut transitions = edge.base.data.get_transitions();
+                    let mut transitions = self.graph[edge].data.get_transitions();
                     // SkeletalTrapezoidation.cpp:899 constexpr bool ignore_empty = true;
                     let ignore_empty = true;
                     // SkeletalTrapezoidation.cpp:900 assert((! edge.data.hasTransitions(ignore_empty)) || mid_pos >= transitions->back().pos);
                     debug_assert!(
-                        !edge.base.data.has_transitions(ignore_empty)
+                        !self.graph[edge].data.has_transitions(ignore_empty)
                             || mid_pos
-                                >= transitions
-                                    .as_ref()
+                                >= transitions.as_ref()
                                     .map(|t| t.read().last().map(|m| m.pos).unwrap_or(0))
                                     .unwrap_or(0)
                     );
                     // SkeletalTrapezoidation.cpp:901 if (! edge.data.hasTransitions(ignore_empty))
-                    if !edge.base.data.has_transitions(ignore_empty) {
+                    if !self.graph[edge].data.has_transitions(ignore_empty) {
                         // SkeletalTrapezoidation.cpp:903 edge_transitions.emplace_back(std::make_shared<std::list<TransitionMiddle>>());
                         let new_list = Arc::new(RwLock::new(Vec::<TransitionMiddle>::new()));
                         edge_transitions.push(new_list.clone());
                         // SkeletalTrapezoidation.cpp:904 edge.data.setTransitions(edge_transitions.back());
-                        SkeletalTrapezoidationGraph::edge_ptr(edge)
-                            .as_ptr()
-                            .as_mut()
-                            .unwrap()
+                        self.graph[edge]
                             .data
                             .set_transitions(new_list);
                         // SkeletalTrapezoidation.cpp:905 transitions = edge.data.getTransitions();
-                        transitions = edge.base.data.get_transitions();
+                        transitions = self.graph[edge].data.get_transitions();
                     }
                     // SkeletalTrapezoidation.cpp:907 transitions->emplace_back(mid_pos, transition_lower_bead_count, mid_R);
                     transitions.unwrap().write().push(TransitionMiddle::new(
@@ -1534,7 +1539,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
                 // SkeletalTrapezoidation.cpp:909 assert((edge.from->data.bead_count == edge.to->data.bead_count) || edge.data.hasTransitions());
                 debug_assert!(
-                    start_bead_count == end_bead_count || edge.base.data.has_transitions(false)
+                    start_bead_count == end_bead_count || self.graph[edge].data.has_transitions(false)
                 );
             }
         }
@@ -1543,35 +1548,33 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:913-980
     // void SkeletalTrapezoidation::filterTransitionMids()
     pub fn filter_transition_mids(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:915 for (edge_t& edge : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
-                let edge_ref = edge.as_ref();
                 // SkeletalTrapezoidation.cpp:917 if (! edge.data.hasTransitions())
-                if !edge_ref.data.has_transitions(false) {
+                if !self.graph[edge].data.has_transitions(false) {
                     // SkeletalTrapezoidation.cpp:919 continue;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:921 auto& transitions = *edge.data.getTransitions();
-                let transitions_arc = edge_ref.data.get_transitions().unwrap();
+                let transitions_arc = self.graph[edge].data.get_transitions().unwrap();
 
                 // SkeletalTrapezoidation.cpp:924 assert(transitions.front().lower_bead_count <= transitions.back().lower_bead_count);
                 // SkeletalTrapezoidation.cpp:925 assert(edge.from->data.distance_to_boundary <= edge.to->data.distance_to_boundary);
                 debug_assert!(
-                    edge_ref.from.unwrap().as_ref().data.distance_to_boundary
-                        <= edge_ref.to.unwrap().as_ref().data.distance_to_boundary
+                    self.graph[self.graph[edge].from.unwrap()].data.distance_to_boundary
+                        <= self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary
                 );
 
                 // SkeletalTrapezoidation.cpp:927 const Point a = edge.from->p;
-                let a = edge_ref.from.unwrap().as_ref().p;
+                let a = self.graph[self.graph[edge].from.unwrap()].p;
                 // SkeletalTrapezoidation.cpp:928 const Point b = edge.to->p;
-                let b = edge_ref.to.unwrap().as_ref().p;
+                let b = self.graph[self.graph[edge].to.unwrap()].p;
                 // SkeletalTrapezoidation.cpp:929 Point ab = b - a;
                 let ab = b - a;
                 // SkeletalTrapezoidation.cpp:930 coord_t ab_size = ab.cast<int64_t>().norm();
@@ -1604,7 +1607,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         back.lower_bead_count as Coord,
                     );
                     // SkeletalTrapezoidation.cpp:938 ref.edge->data.getTransitions()->erase(ref.transition_it);
-                    r.edge.as_ref().data.get_transitions().unwrap().write().remove(r.transition_idx);
+                    self.graph[r.edge].data.get_transitions().unwrap().write().remove(r.transition_idx);
                 }
 
                 {
@@ -1643,7 +1646,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 };
                 // SkeletalTrapezoidation.cpp:957 std::list<TransitionMidRef> to_be_dissolved_front = dissolveNearbyTransitions(edge.twin, transitions.front(), transitions.front().pos, transition_filter_dist, going_up);
                 let to_be_dissolved_front = self.dissolve_nearby_transitions(
-                    edge_ref.twin.unwrap(),
+                    self.graph[edge].twin.unwrap(),
                     &front,
                     front.pos,
                     self.transition_filter_dist,
@@ -1655,12 +1658,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 for r in &to_be_dissolved_front {
                     // SkeletalTrapezoidation.cpp:961 dissolveBeadCountRegion(edge.twin, transitions.front().lower_bead_count, transitions.front().lower_bead_count + 1);
                     self.dissolve_bead_count_region(
-                        edge_ref.twin.unwrap(),
+                        self.graph[edge].twin.unwrap(),
                         front.lower_bead_count as Coord,
                         (front.lower_bead_count + 1) as Coord,
                     );
                     // SkeletalTrapezoidation.cpp:962 ref.edge->data.getTransitions()->erase(ref.transition_it);
-                    r.edge.as_ref().data.get_transitions().unwrap().write().remove(r.transition_idx);
+                    self.graph[r.edge].data.get_transitions().unwrap().write().remove(r.transition_idx);
                 }
 
                 {
@@ -1675,7 +1678,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         as Coord;
                     // SkeletalTrapezoidation.cpp:968 should_dissolve_front |= filterEndOfCentralTransition(edge.twin, transitions.front().pos, lower_transition_half_length, trans_bead_count + 1);
                     should_dissolve_front |= self.filter_end_of_central_transition(
-                        edge_ref.twin.unwrap(),
+                        self.graph[edge].twin.unwrap(),
                         front.pos,
                         lower_transition_half_length,
                         trans_bead_count + 1,
@@ -1706,7 +1709,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         max_dist: Coord,
         going_up: bool,
     ) -> Vec<TransitionMidRef> {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:984 std::list<TransitionMidRef> to_be_dissolved;
             let mut to_be_dissolved: Vec<TransitionMidRef> = Vec::new();
             // SkeletalTrapezoidation.cpp:985 if (traveled_dist > max_dist)
@@ -1718,38 +1721,37 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:988 bool should_dissolve = true;
             let mut should_dissolve = true;
             // SkeletalTrapezoidation.cpp:989 for (edge_t* edge = edge_to_start->next; edge && edge != edge_to_start->twin; edge = edge->twin->next)
-            let twin = edge_to_start.as_ref().twin;
-            let mut edge_opt = edge_to_start.as_ref().next;
+            let twin = self.graph[edge_to_start].twin;
+            let mut edge_opt = self.graph[edge_to_start].next;
             while edge_opt.is_some() && edge_opt != twin {
                 let edge = edge_opt.unwrap();
-                let edge_ref = edge.as_ref();
                 // advance pointer is computed at loop end
                 // SkeletalTrapezoidation.cpp:990 if (!edge->data.isCentral())
-                if !edge_ref.data.is_central() {
+                if !self.graph[edge].data.is_central() {
                     // SkeletalTrapezoidation.cpp:991 continue;
-                    edge_opt = edge_ref.twin.unwrap().as_ref().next;
+                    edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
                     continue;
                 }
 
                 // SkeletalTrapezoidation.cpp:993 Point a = edge->from->p;
-                let a = edge_ref.from.unwrap().as_ref().p;
+                let a = self.graph[self.graph[edge].from.unwrap()].p;
                 // SkeletalTrapezoidation.cpp:994 Point b = edge->to->p;
-                let b = edge_ref.to.unwrap().as_ref().p;
+                let b = self.graph[self.graph[edge].to.unwrap()].p;
                 // SkeletalTrapezoidation.cpp:995 Point ab = b - a;
                 let ab = b - a;
                 // SkeletalTrapezoidation.cpp:996 coord_t ab_size = ab.cast<int64_t>().norm();
                 let ab_size = ab.length() as Coord;
                 // SkeletalTrapezoidation.cpp:997 bool is_aligned = edge->isUpward();
-                let is_aligned = as_st_edge(edge).is_upward();
+                let is_aligned = self.graph.st_edge(edge).is_upward(&self.graph);
                 // SkeletalTrapezoidation.cpp:998 edge_t* aligned_edge = is_aligned? edge : edge->twin;
-                let aligned_edge = if is_aligned { edge } else { edge_ref.twin.unwrap() };
+                let aligned_edge = if is_aligned { edge } else { self.graph[edge].twin.unwrap() };
                 // SkeletalTrapezoidation.cpp:999 bool seen_transition_on_this_edge = false;
                 let mut seen_transition_on_this_edge = false;
 
                 // SkeletalTrapezoidation.cpp:1001 const coord_t origin_radius = origin_transition.feature_radius;
                 let origin_radius = origin_transition.feature_radius;
                 // SkeletalTrapezoidation.cpp:1002 const coord_t radius_here = edge->from->data.distance_to_boundary;
-                let radius_here = edge_ref.from.unwrap().as_ref().data.distance_to_boundary;
+                let radius_here = self.graph[self.graph[edge].from.unwrap()].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:1003 const bool dissolve_result_is_odd = bool(origin_transition.lower_bead_count % 2) == going_up;
                 let dissolve_result_is_odd =
                     (origin_transition.lower_bead_count % 2 != 0) == going_up;
@@ -1768,9 +1770,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
 
                 // SkeletalTrapezoidation.cpp:1009 if (should_dissolve && aligned_edge->data.hasTransitions())
-                if should_dissolve && aligned_edge.as_ref().data.has_transitions(false) {
+                if should_dissolve && self.graph[aligned_edge].data.has_transitions(false) {
                     // SkeletalTrapezoidation.cpp:1010 auto& transitions = *aligned_edge->data.getTransitions();
-                    let transitions_arc = aligned_edge.as_ref().data.get_transitions().unwrap();
+                    let transitions_arc = self.graph[aligned_edge].data.get_transitions().unwrap();
                     let transitions = transitions_arc.read();
                     // SkeletalTrapezoidation.cpp:1011 for (auto transition_it = transitions.begin(); transition_it != transitions.end(); ++transition_it)
                     for (transition_idx, transition_it) in transitions.iter().enumerate() {
@@ -1826,7 +1828,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     should_dissolve = should_dissolve && !to_be_dissolved.is_empty();
                 }
 
-                edge_opt = edge_ref.twin.unwrap().as_ref().next;
+                edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
             }
 
             // SkeletalTrapezoidation.cpp:1035 if (!should_dissolve)
@@ -1848,32 +1850,32 @@ impl<'a> SkeletalTrapezoidation<'a> {
         from_bead_count: Coord,
         to_bead_count: Coord,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1044 assert(from_bead_count != to_bead_count);
             debug_assert!(from_bead_count != to_bead_count);
-            let to = edge_to_start.as_ref().to.unwrap();
+            let to = self.graph[edge_to_start].to.unwrap();
             // SkeletalTrapezoidation.cpp:1045 if (edge_to_start->to->data.bead_count != from_bead_count)
-            if to.as_ref().data.bead_count != from_bead_count {
+            if self.graph[to].data.bead_count != from_bead_count {
                 // SkeletalTrapezoidation.cpp:1046 return;
                 return;
             }
 
             // SkeletalTrapezoidation.cpp:1048 edge_to_start->to->data.bead_count = to_bead_count;
-            to.as_ptr().as_mut().unwrap().data.bead_count = to_bead_count;
+            self.graph[to].data.bead_count = to_bead_count;
             // SkeletalTrapezoidation.cpp:1049 for (edge_t* edge = edge_to_start->next; edge && edge != edge_to_start->twin; edge = edge->twin->next)
-            let twin = edge_to_start.as_ref().twin;
-            let mut edge_opt = edge_to_start.as_ref().next;
+            let twin = self.graph[edge_to_start].twin;
+            let mut edge_opt = self.graph[edge_to_start].next;
             while edge_opt.is_some() && edge_opt != twin {
                 let edge = edge_opt.unwrap();
                 // SkeletalTrapezoidation.cpp:1051 if (!edge->data.isCentral())
-                if !edge.as_ref().data.is_central() {
+                if !self.graph[edge].data.is_central() {
                     // SkeletalTrapezoidation.cpp:1053 continue;
-                    edge_opt = edge.as_ref().twin.unwrap().as_ref().next;
+                    edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:1055 dissolveBeadCountRegion(edge, from_bead_count, to_bead_count);
                 self.dissolve_bead_count_region(edge, from_bead_count, to_bead_count);
-                edge_opt = edge.as_ref().twin.unwrap().as_ref().next;
+                edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
             }
         }
     }
@@ -1887,7 +1889,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         max_dist: Coord,
         replacing_bead_count: Coord,
     ) -> bool {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1061 if (traveled_dist > max_dist)
             if traveled_dist > max_dist {
                 // SkeletalTrapezoidation.cpp:1063 return false;
@@ -1899,15 +1901,15 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1067 bool should_dissolve = false;
             let mut should_dissolve = false;
             // SkeletalTrapezoidation.cpp:1068 for (edge_t* next_edge = edge_to_start->next; next_edge && next_edge != edge_to_start->twin; next_edge = next_edge->twin->next)
-            let twin = edge_to_start.as_ref().twin;
-            let mut next_edge_opt = edge_to_start.as_ref().next;
+            let twin = self.graph[edge_to_start].twin;
+            let mut next_edge_opt = self.graph[edge_to_start].next;
             while next_edge_opt.is_some() && next_edge_opt != twin {
                 let next_edge = next_edge_opt.unwrap();
                 // SkeletalTrapezoidation.cpp:1070 if (next_edge->data.isCentral())
-                if next_edge.as_ref().data.is_central() {
+                if self.graph[next_edge].data.is_central() {
                     // SkeletalTrapezoidation.cpp:1072 coord_t length = (next_edge->to->p - next_edge->from->p).cast<int64_t>().norm();
-                    let length = (next_edge.as_ref().to.unwrap().as_ref().p
-                        - next_edge.as_ref().from.unwrap().as_ref().p)
+                    let length = (self.graph[self.graph[next_edge].to.unwrap()].p
+                        - self.graph[self.graph[next_edge].from.unwrap()].p)
                         .length() as Coord;
                     // SkeletalTrapezoidation.cpp:1073 should_dissolve |= filterEndOfCentralTransition(next_edge, traveled_dist + length, max_dist, replacing_bead_count);
                     should_dissolve |= self.filter_end_of_central_transition(
@@ -1919,7 +1921,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1074 is_end_of_central = false;
                     is_end_of_central = false;
                 }
-                next_edge_opt = next_edge.as_ref().twin.unwrap().as_ref().next;
+                next_edge_opt = self.graph[self.graph[next_edge].twin.unwrap()].next;
             }
             // SkeletalTrapezoidation.cpp:1077 if (is_end_of_central && traveled_dist < max_dist)
             if is_end_of_central && traveled_dist < max_dist {
@@ -1930,7 +1932,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1082 if (should_dissolve)
             if should_dissolve {
                 // SkeletalTrapezoidation.cpp:1084 edge_to_start->to->data.bead_count = replacing_bead_count;
-                edge_to_start.as_ref().to.unwrap().as_ptr().as_mut().unwrap().data.bead_count =
+                let target = self.graph[edge_to_start].to.unwrap();
+                self.graph[target].data.bead_count =
                     replacing_bead_count;
             }
             // SkeletalTrapezoidation.cpp:1086 return should_dissolve;
@@ -1944,28 +1947,26 @@ impl<'a> SkeletalTrapezoidation<'a> {
         &mut self,
         edge_transition_ends: &mut Vec<Arc<RwLock<Vec<TransitionEnd>>>>,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1091 for (edge_t& edge : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
-                let edge_ref = edge.as_ref();
                 // SkeletalTrapezoidation.cpp:1093 if (! edge.data.hasTransitions())
-                if !edge_ref.data.has_transitions(false) {
+                if !self.graph[edge].data.has_transitions(false) {
                     // SkeletalTrapezoidation.cpp:1095 continue;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:1097 auto& transition_positions = *edge.data.getTransitions();
-                let transition_positions_arc = edge_ref.data.get_transitions().unwrap();
+                let transition_positions_arc = self.graph[edge].data.get_transitions().unwrap();
 
                 // SkeletalTrapezoidation.cpp:1099 assert(edge.from->data.distance_to_boundary <= edge.to->data.distance_to_boundary);
                 debug_assert!(
-                    edge_ref.from.unwrap().as_ref().data.distance_to_boundary
-                        <= edge_ref.to.unwrap().as_ref().data.distance_to_boundary
+                    self.graph[self.graph[edge].from.unwrap()].data.distance_to_boundary
+                        <= self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary
                 );
                 // SkeletalTrapezoidation.cpp:1100 for (TransitionMiddle& transition_middle : transition_positions)
                 //
@@ -2001,11 +2002,11 @@ impl<'a> SkeletalTrapezoidation<'a> {
         lower_bead_count: Coord,
         edge_transition_ends: &mut Vec<Arc<RwLock<Vec<TransitionEnd>>>>,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1111 const Point a = edge.from->p;
-            let a = edge.as_ref().from.unwrap().as_ref().p;
+            let a = self.graph[self.graph[edge].from.unwrap()].p;
             // SkeletalTrapezoidation.cpp:1112 const Point b = edge.to->p;
-            let b = edge.as_ref().to.unwrap().as_ref().p;
+            let b = self.graph[self.graph[edge].to.unwrap()].p;
             // SkeletalTrapezoidation.cpp:1113 const Point ab = b - a;
             let ab = b - a;
             // SkeletalTrapezoidation.cpp:1114 const coord_t ab_size = ab.cast<int64_t>().norm();
@@ -2035,7 +2036,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let end_pos = start_pos + transition_half_length;
                 // SkeletalTrapezoidation.cpp:1128 generateTransitionEnd(*edge.twin, start_pos, end_pos, transition_half_length, mid_rest, start_rest, lower_bead_count, edge_transition_ends);
                 self.generate_transition_end(
-                    edge.as_ref().twin.unwrap(),
+                    self.graph[edge].twin.unwrap(),
                     start_pos,
                     end_pos,
                     transition_half_length,
@@ -2083,11 +2084,11 @@ impl<'a> SkeletalTrapezoidation<'a> {
         lower_bead_count: Coord,
         edge_transition_ends: &mut Vec<Arc<RwLock<Vec<TransitionEnd>>>>,
     ) -> bool {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1148 Point a = edge.from->p;
-            let a = edge.as_ref().from.unwrap().as_ref().p;
+            let a = self.graph[self.graph[edge].from.unwrap()].p;
             // SkeletalTrapezoidation.cpp:1149 Point b = edge.to->p;
-            let b = edge.as_ref().to.unwrap().as_ref().p;
+            let b = self.graph[self.graph[edge].to.unwrap()].p;
             // SkeletalTrapezoidation.cpp:1150 Point ab = b - a;
             let ab = b - a;
             // SkeletalTrapezoidation.cpp:1151 coord_t ab_size = ab.cast<int64_t>().norm();
@@ -2104,9 +2105,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             let going_up = end_rest > start_rest;
 
             // SkeletalTrapezoidation.cpp:1161 assert(edge.data.isCentral());
-            debug_assert!(edge.as_ref().data.is_central());
+            debug_assert!(self.graph[edge].data.is_central());
             // SkeletalTrapezoidation.cpp:1162 if (!edge.data.isCentral())
-            if !edge.as_ref().data.is_central() {
+            if !self.graph[edge].data.is_central() {
                 log::warn!("This function shouldn't generate ends in or beyond non-central regions.");
                 // SkeletalTrapezoidation.cpp:1165 return false;
                 return false;
@@ -2127,18 +2128,18 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1175 coord_t central_edge_count = 0;
                 let mut central_edge_count: Coord = 0;
                 // SkeletalTrapezoidation.cpp:1176 for (edge_t* outgoing = edge.next; outgoing && outgoing != edge.twin; outgoing = outgoing->twin->next)
-                let twin = edge.as_ref().twin;
-                let mut outgoing_opt = edge.as_ref().next;
+                let twin = self.graph[edge].twin;
+                let mut outgoing_opt = self.graph[edge].next;
                 while outgoing_opt.is_some() && outgoing_opt != twin {
                     let outgoing = outgoing_opt.unwrap();
                     // SkeletalTrapezoidation.cpp:1178 if (!outgoing->data.isCentral()) continue;
-                    if !outgoing.as_ref().data.is_central() {
-                        outgoing_opt = outgoing.as_ref().twin.unwrap().as_ref().next;
+                    if !self.graph[outgoing].data.is_central() {
+                        outgoing_opt = self.graph[self.graph[outgoing].twin.unwrap()].next;
                         continue;
                     }
                     // SkeletalTrapezoidation.cpp:1179 central_edge_count++;
                     central_edge_count += 1;
-                    outgoing_opt = outgoing.as_ref().twin.unwrap().as_ref().next;
+                    outgoing_opt = self.graph[self.graph[outgoing].twin.unwrap()].next;
                 }
 
                 // SkeletalTrapezoidation.cpp:1182 bool is_only_going_down = true;
@@ -2146,13 +2147,13 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1183 bool has_recursed = false;
                 let mut has_recursed = false;
                 // SkeletalTrapezoidation.cpp:1184 for (edge_t* outgoing = edge.next; outgoing && outgoing != edge.twin;)
-                let mut outgoing_opt = edge.as_ref().next;
+                let mut outgoing_opt = self.graph[edge].next;
                 while outgoing_opt.is_some() && outgoing_opt != twin {
                     let outgoing = outgoing_opt.unwrap();
                     // SkeletalTrapezoidation.cpp:1186 edge_t* next = outgoing->twin->next;
-                    let next = outgoing.as_ref().twin.unwrap().as_ref().next;
+                    let next = self.graph[self.graph[outgoing].twin.unwrap()].next;
                     // SkeletalTrapezoidation.cpp:1187 if (!outgoing->data.isCentral())
-                    if !outgoing.as_ref().data.is_central() {
+                    if !self.graph[outgoing].data.is_central() {
                         // SkeletalTrapezoidation.cpp:1189 outgoing = next; continue;
                         outgoing_opt = next;
                         continue;
@@ -2192,10 +2193,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1204 if (!going_up || (has_recursed && !is_only_going_down))
                 if !going_up || (has_recursed && !is_only_going_down) {
                     // SkeletalTrapezoidation.cpp:1206 edge.to->data.transition_ratio = rest;
-                    edge.as_ref().to.unwrap().as_ptr().as_mut().unwrap().data.transition_ratio =
+                    let target = self.graph[edge].to.unwrap();
+                    self.graph[target].data.transition_ratio =
                         rest as f32;
                     // SkeletalTrapezoidation.cpp:1207 edge.to->data.bead_count = lower_bead_count;
-                    edge.as_ref().to.unwrap().as_ptr().as_mut().unwrap().data.bead_count =
+                    let target = self.graph[edge].to.unwrap();
+                    self.graph[target].data.bead_count =
                         lower_bead_count;
                 }
                 // SkeletalTrapezoidation.cpp:1209 return is_only_going_down;
@@ -2211,28 +2214,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1216 edge_t* upward_edge = nullptr;
                 let upward_edge: EdgePtr;
                 // SkeletalTrapezoidation.cpp:1217 if (edge.isUpward())
-                if as_st_edge(edge).is_upward() {
+                if self.graph.st_edge(edge).is_upward(&self.graph) {
                     // SkeletalTrapezoidation.cpp:1219 upward_edge = &edge;
                     upward_edge = edge;
                     // SkeletalTrapezoidation.cpp:1220 pos = end_pos;
                     pos = end_pos;
                 } else {
                     // SkeletalTrapezoidation.cpp:1224 upward_edge = edge.twin;
-                    upward_edge = edge.as_ref().twin.unwrap();
+                    upward_edge = self.graph[edge].twin.unwrap();
                     // SkeletalTrapezoidation.cpp:1225 pos = ab_size - end_pos;
                     pos = ab_size - end_pos;
                 }
 
                 // SkeletalTrapezoidation.cpp:1228 if(!upward_edge->data.hasTransitionEnds())
-                if !upward_edge.as_ref().data.has_transition_ends(false) {
+                if !self.graph[upward_edge].data.has_transition_ends(false) {
                     // SkeletalTrapezoidation.cpp:1231 edge_transition_ends.emplace_back(std::make_shared<std::list<TransitionEnd>>());
                     let new_list = Arc::new(RwLock::new(Vec::<TransitionEnd>::new()));
                     edge_transition_ends.push(new_list.clone());
                     // SkeletalTrapezoidation.cpp:1232 upward_edge->data.setTransitionEnds(edge_transition_ends.back());
-                    upward_edge.as_ptr().as_mut().unwrap().data.set_transition_ends(new_list);
+                    self.graph[upward_edge].data.set_transition_ends(new_list);
                 }
                 // SkeletalTrapezoidation.cpp:1234 auto transitions = upward_edge->data.getTransitionEnds();
-                let transitions = upward_edge.as_ref().data.get_transition_ends().unwrap();
+                let transitions = self.graph[upward_edge].data.get_transition_ends().unwrap();
 
                 // SkeletalTrapezoidation.cpp:1238 assert(pos <= ab_size);
                 debug_assert!(pos <= ab_size);
@@ -2265,43 +2268,43 @@ impl<'a> SkeletalTrapezoidation<'a> {
         max_dist: Coord,
         lower_bead_count: Coord,
     ) -> bool {
-        unsafe {
-            let to = outgoing.as_ref().to.unwrap();
-            let from = outgoing.as_ref().from.unwrap();
+        {
+            let to = self.graph[outgoing].to.unwrap();
+            let from = self.graph[outgoing].from.unwrap();
             // SkeletalTrapezoidation.cpp:1256 if (outgoing->to->data.distance_to_boundary == 0)
-            if to.as_ref().data.distance_to_boundary == 0 {
+            if self.graph[to].data.distance_to_boundary == 0 {
                 // SkeletalTrapezoidation.cpp:1258 return true;
                 return true;
             }
             // SkeletalTrapezoidation.cpp:1260 bool is_upward = outgoing->to->data.distance_to_boundary >= outgoing->from->data.distance_to_boundary;
             let is_upward =
-                to.as_ref().data.distance_to_boundary >= from.as_ref().data.distance_to_boundary;
+                self.graph[to].data.distance_to_boundary >= self.graph[from].data.distance_to_boundary;
             // SkeletalTrapezoidation.cpp:1261 edge_t* upward_edge = is_upward? outgoing : outgoing->twin;
             let upward_edge = if is_upward {
                 outgoing
             } else {
-                outgoing.as_ref().twin.unwrap()
+                self.graph[outgoing].twin.unwrap()
             };
             // SkeletalTrapezoidation.cpp:1262 if (outgoing->to->data.bead_count > lower_bead_count + 1)
-            if to.as_ref().data.bead_count > lower_bead_count + 1 {
+            if self.graph[to].data.bead_count > lower_bead_count + 1 {
                 // SkeletalTrapezoidation.cpp:1264 assert(upward_edge->data.hasTransitions() ...);
                 debug_assert!(
-                    upward_edge.as_ref().data.has_transitions(false),
+                    self.graph[upward_edge].data.has_transitions(false),
                     "If the bead count is going down there has to be a transition mid!"
                 );
                 // SkeletalTrapezoidation.cpp:1265 if(!upward_edge->data.hasTransitions())
-                if !upward_edge.as_ref().data.has_transitions(false) {
+                if !self.graph[upward_edge].data.has_transitions(false) {
                     log::warn!("If the bead count is going down there has to be a transition mid!");
                 }
                 // SkeletalTrapezoidation.cpp:1269 return false;
                 return false;
             }
             // SkeletalTrapezoidation.cpp:1271 coord_t length = (outgoing->to->p - outgoing->from->p).cast<int64_t>().norm();
-            let length = (to.as_ref().p - from.as_ref().p).length() as Coord;
+            let length = (self.graph[to].p - self.graph[from].p).length() as Coord;
             // SkeletalTrapezoidation.cpp:1272 if (upward_edge->data.hasTransitions())
-            if upward_edge.as_ref().data.has_transitions(false) {
+            if self.graph[upward_edge].data.has_transitions(false) {
                 // SkeletalTrapezoidation.cpp:1274 auto& transition_mids = *upward_edge->data.getTransitions();
-                let transition_mids_arc = upward_edge.as_ref().data.get_transitions().unwrap();
+                let transition_mids_arc = self.graph[upward_edge].data.get_transitions().unwrap();
                 let transition_mids = transition_mids_arc.read();
                 // SkeletalTrapezoidation.cpp:1275 TransitionMiddle& mid = is_upward? transition_mids.front() : transition_mids.back();
                 let mid = if is_upward {
@@ -2324,9 +2327,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 return false;
             }
             // SkeletalTrapezoidation.cpp:1289 if (outgoing->to->data.bead_count <= lower_bead_count && !(outgoing->to->data.bead_count == lower_bead_count && outgoing->to->data.transition_ratio > 0.0))
-            if to.as_ref().data.bead_count <= lower_bead_count
-                && !(to.as_ref().data.bead_count == lower_bead_count
-                    && to.as_ref().data.transition_ratio > 0.0)
+            if self.graph[to].data.bead_count <= lower_bead_count
+                && !(self.graph[to].data.bead_count == lower_bead_count
+                    && self.graph[to].data.transition_ratio > 0.0)
             {
                 // SkeletalTrapezoidation.cpp:1292 return true;
                 return true;
@@ -2337,14 +2340,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1296 bool has_recursed = false;
             let mut has_recursed = false;
             // SkeletalTrapezoidation.cpp:1297 for (edge_t* next = outgoing->next; next && next != outgoing->twin; next = next->twin->next)
-            let twin = outgoing.as_ref().twin;
-            let mut next_opt = outgoing.as_ref().next;
+            let twin = self.graph[outgoing].twin;
+            let mut next_opt = self.graph[outgoing].next;
             while next_opt.is_some() && next_opt != twin {
                 let next = next_opt.unwrap();
                 // SkeletalTrapezoidation.cpp:1299 if (!next->data.isCentral())
-                if !next.as_ref().data.is_central() {
+                if !self.graph[next].data.is_central() {
                     // SkeletalTrapezoidation.cpp:1301 continue;
-                    next_opt = next.as_ref().twin.unwrap().as_ref().next;
+                    next_opt = self.graph[self.graph[next].twin.unwrap()].next;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:1303 bool is_going_down = isGoingDown(next, traveled_dist + length, max_dist, lower_bead_count);
@@ -2353,7 +2356,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 is_only_going_down &= is_going_down;
                 // SkeletalTrapezoidation.cpp:1305 has_recursed = true;
                 has_recursed = true;
-                next_opt = next.as_ref().twin.unwrap().as_ref().next;
+                next_opt = self.graph[self.graph[next].twin.unwrap()].next;
             }
             // SkeletalTrapezoidation.cpp:1307 return has_recursed && is_only_going_down;
             has_recursed && is_only_going_down
@@ -2366,35 +2369,33 @@ impl<'a> SkeletalTrapezoidation<'a> {
         &mut self,
         edge_transition_ends: &mut Vec<Arc<RwLock<Vec<TransitionEnd>>>>,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1320 for (edge_t& edge : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in &edges {
                 let edge = *edge;
-                let edge_ref = edge.as_ref();
-                let twin = edge_ref.twin.unwrap();
+                let twin = self.graph[edge].twin.unwrap();
                 // SkeletalTrapezoidation.cpp:1322 if (edge.twin->data.hasTransitionEnds())
-                if twin.as_ref().data.has_transition_ends(false) {
+                if self.graph[twin].data.has_transition_ends(false) {
                     // SkeletalTrapezoidation.cpp:1324 coord_t length = (edge.from->p - edge.to->p).cast<int64_t>().norm();
-                    let length = (edge_ref.from.unwrap().as_ref().p - edge_ref.to.unwrap().as_ref().p)
+                    let length = (self.graph[self.graph[edge].from.unwrap()].p - self.graph[self.graph[edge].to.unwrap()].p)
                         .length() as Coord;
                     // SkeletalTrapezoidation.cpp:1325 auto& twin_transition_ends = *edge.twin->data.getTransitionEnds();
-                    let twin_transition_ends = twin.as_ref().data.get_transition_ends().unwrap();
+                    let twin_transition_ends = self.graph[twin].data.get_transition_ends().unwrap();
                     // SkeletalTrapezoidation.cpp:1326 if (! edge.data.hasTransitionEnds())
-                    if !edge_ref.data.has_transition_ends(false) {
+                    if !self.graph[edge].data.has_transition_ends(false) {
                         // SkeletalTrapezoidation.cpp:1328 edge_transition_ends.emplace_back(std::make_shared<std::list<TransitionEnd>>());
                         let new_list = Arc::new(RwLock::new(Vec::<TransitionEnd>::new()));
                         edge_transition_ends.push(new_list.clone());
                         // SkeletalTrapezoidation.cpp:1329 edge.data.setTransitionEnds(edge_transition_ends.back());
-                        edge.as_ptr().as_mut().unwrap().data.set_transition_ends(new_list);
+                        self.graph[edge].data.set_transition_ends(new_list);
                     }
                     // SkeletalTrapezoidation.cpp:1331 auto& transition_ends = *edge.data.getTransitionEnds();
-                    let transition_ends = edge_ref.data.get_transition_ends().unwrap();
+                    let transition_ends = self.graph[edge].data.get_transition_ends().unwrap();
                     // SkeletalTrapezoidation.cpp:1332 for (TransitionEnd& end : twin_transition_ends)
                     let twin_ends: Vec<TransitionEnd> = twin_transition_ends.read().clone();
                     for end in &twin_ends {
@@ -2417,29 +2418,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // the new edges are appended after `end()`).
             for edge in &edges {
                 let edge = *edge;
-                let edge_ref = edge.as_ref();
                 // SkeletalTrapezoidation.cpp:1342 if (! edge.data.hasTransitionEnds())
-                if !edge_ref.data.has_transition_ends(false) {
+                if !self.graph[edge].data.has_transition_ends(false) {
                     // SkeletalTrapezoidation.cpp:1344 continue;
                     continue;
                 }
 
                 // SkeletalTrapezoidation.cpp:1347 assert(edge.data.isCentral());
-                debug_assert!(edge_ref.data.is_central());
+                debug_assert!(self.graph[edge].data.is_central());
 
                 // SkeletalTrapezoidation.cpp:1349 auto& transitions = *edge.data.getTransitionEnds();
-                let transitions_arc = edge_ref.data.get_transition_ends().unwrap();
+                let transitions_arc = self.graph[edge].data.get_transition_ends().unwrap();
                 // SkeletalTrapezoidation.cpp:1350 transitions.sort([](const TransitionEnd& a, const TransitionEnd& b) { return a.pos < b.pos; });
                 transitions_arc.write().sort_by(|a, b| a.pos.cmp(&b.pos));
 
                 // SkeletalTrapezoidation.cpp:1352 node_t* from = edge.from;
-                let from = edge_ref.from.unwrap();
+                let from = self.graph[edge].from.unwrap();
                 // SkeletalTrapezoidation.cpp:1353 node_t* to = edge.to;
-                let to = edge_ref.to.unwrap();
+                let to = self.graph[edge].to.unwrap();
                 // SkeletalTrapezoidation.cpp:1354 Point a = from->p;
-                let a = from.as_ref().p;
+                let a = self.graph[from].p;
                 // SkeletalTrapezoidation.cpp:1355 Point b = to->p;
-                let b = to.as_ref().p;
+                let b = self.graph[to].p;
                 // SkeletalTrapezoidation.cpp:1356 Point ab = b - a;
                 let ab = b - a;
                 // SkeletalTrapezoidation.cpp:1357 coord_t ab_size = (ab).cast<int64_t>().norm();
@@ -2462,12 +2462,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     let close_node = if end_pos < ab_size / 2 { from } else { to };
                     // SkeletalTrapezoidation.cpp:1365 if ((end_pos < snap_dist || end_pos > ab_size - snap_dist) && close_node->data.bead_count == new_node_bead_count)
                     if (end_pos < SNAP_DIST || end_pos > ab_size - SNAP_DIST)
-                        && close_node.as_ref().data.bead_count == new_node_bead_count
+                        && self.graph[close_node].data.bead_count == new_node_bead_count
                     {
                         // SkeletalTrapezoidation.cpp:1369 assert(end_pos <= ab_size);
                         debug_assert!(end_pos <= ab_size);
                         // SkeletalTrapezoidation.cpp:1370 close_node->data.transition_ratio = 0;
-                        close_node.as_ptr().as_mut().unwrap().data.transition_ratio = 0.0;
+                        self.graph[close_node].data.transition_ratio = 0.0;
                         // SkeletalTrapezoidation.cpp:1371 continue;
                         continue;
                     }
@@ -2475,17 +2475,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     let mid = a + normal(ab, end_pos);
 
                     // SkeletalTrapezoidation.cpp:1375-1379 asserts + insertNode
-                    debug_assert!(last_edge_replacing_input.as_ref().data.is_central());
+                    debug_assert!(self.graph[last_edge_replacing_input].data.is_central());
                     debug_assert!(
-                        last_edge_replacing_input.as_ref().data.edge_type != EdgeType::ExtraVd
+                        self.graph[last_edge_replacing_input].data.edge_type != EdgeType::ExtraVd
                     );
                     // SkeletalTrapezoidation.cpp:1377 last_edge_replacing_input = graph.insertNode(last_edge_replacing_input, mid, new_node_bead_count);
                     last_edge_replacing_input =
                         self.graph.insert_node(last_edge_replacing_input, mid, new_node_bead_count);
                     debug_assert!(
-                        last_edge_replacing_input.as_ref().data.edge_type != EdgeType::ExtraVd
+                        self.graph[last_edge_replacing_input].data.edge_type != EdgeType::ExtraVd
                     );
-                    debug_assert!(last_edge_replacing_input.as_ref().data.is_central());
+                    debug_assert!(self.graph[last_edge_replacing_input].data.is_central());
                 }
             }
         }
@@ -2494,30 +2494,30 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:1384-1403
     // bool SkeletalTrapezoidation::isEndOfCentral(const edge_t& edge_to) const
     pub fn is_end_of_central(&self, edge_to: EdgePtr) -> bool {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1386 if (!edge_to.data.isCentral())
-            if !edge_to.as_ref().data.is_central() {
+            if !self.graph[edge_to].data.is_central() {
                 // SkeletalTrapezoidation.cpp:1388 return false;
                 return false;
             }
             // SkeletalTrapezoidation.cpp:1390 if (!edge_to.next)
-            if edge_to.as_ref().next.is_none() {
+            if self.graph[edge_to].next.is_none() {
                 // SkeletalTrapezoidation.cpp:1392 return true;
                 return true;
             }
             // SkeletalTrapezoidation.cpp:1394 for (const edge_t* edge = edge_to.next; edge && edge != edge_to.twin; edge = edge->twin->next)
-            let twin = edge_to.as_ref().twin;
-            let mut edge_opt = edge_to.as_ref().next;
+            let twin = self.graph[edge_to].twin;
+            let mut edge_opt = self.graph[edge_to].next;
             while edge_opt.is_some() && edge_opt != twin {
                 let edge = edge_opt.unwrap();
                 // SkeletalTrapezoidation.cpp:1396 if (edge->data.isCentral())
-                if edge.as_ref().data.is_central() {
+                if self.graph[edge].data.is_central() {
                     // SkeletalTrapezoidation.cpp:1398 return false;
                     return false;
                 }
                 // SkeletalTrapezoidation.cpp:1400 assert(edge->twin);
-                debug_assert!(edge.as_ref().twin.is_some());
-                edge_opt = edge.as_ref().twin.unwrap().as_ref().next;
+                debug_assert!(self.graph[edge].twin.is_some());
+                edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
             }
             // SkeletalTrapezoidation.cpp:1402 return true;
             true
@@ -2535,7 +2535,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:1477-1581
     // void SkeletalTrapezoidation::generateSegments()
     pub fn generate_segments(&mut self) {
-        unsafe {
+        {
             // R547: graph size at the same point as the C++ GRAPHPROBE, to test
             // whether our ~5x deficit in `compute` calls is a smaller skeleton or
             // a different share of nodes carrying a bead count.
@@ -2543,13 +2543,13 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let n_up = self
                     .graph
                     .edges
-                    .iter()
-                    .filter(|e| e.base.prev.is_some() && e.base.next.is_some() && e.is_upward())
+                    .values()
+                    .filter(|e| e.base.prev.is_some() && e.base.next.is_some() && e.is_upward(&self.graph))
                     .count();
                 let n_bead = self
                     .graph
                     .nodes
-                    .iter()
+                    .values()
                     .filter(|n| n.base.data.bead_count > 0)
                     .count();
                 graphprobe(self.graph.nodes.len(), self.graph.edges.len(), n_up, n_bead);
@@ -2559,9 +2559,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1480 for (edge_t& edge : graph.edges)
             for edge in self.graph.edges.iter() {
                 // SkeletalTrapezoidation.cpp:1482 if (edge.prev && edge.next && edge.isUpward())
-                if edge.base.prev.is_some() && edge.base.next.is_some() && edge.is_upward() {
+                if self.graph[edge].prev.is_some() && self.graph[edge].next.is_some() && self.graph.st_edge(edge).is_upward(&self.graph) {
                     // SkeletalTrapezoidation.cpp:1484 upward_quad_mids.emplace_back(&edge);
-                    upward_quad_mids.push(SkeletalTrapezoidationGraph::edge_ptr(edge));
+                    upward_quad_mids.push(edge);
                 }
             }
 
@@ -2585,10 +2585,10 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // propagateBeadingsDownward walks it FORWARD (:1639), each seeding
             // beadings that change later `hasBeading()` tests.
             let uqm_less = |a: EdgePtr, b: EdgePtr| -> bool {
-                let a_to_dtb = a.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
-                let b_to_dtb = b.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
-                let a_from_dtb = a.as_ref().from.unwrap().as_ref().data.distance_to_boundary;
-                let b_from_dtb = b.as_ref().from.unwrap().as_ref().data.distance_to_boundary;
+                let a_to_dtb = self.graph[self.graph[a].to.unwrap()].data.distance_to_boundary;
+                let b_to_dtb = self.graph[self.graph[b].to.unwrap()].data.distance_to_boundary;
+                let a_from_dtb = self.graph[self.graph[a].from.unwrap()].data.distance_to_boundary;
+                let b_from_dtb = self.graph[self.graph[b].from.unwrap()].data.distance_to_boundary;
                 // The C++ comparator returns a `bool` (a<b ordering). The `less` body:
                 let less = || -> bool {
                     // SkeletalTrapezoidation.cpp:1490 if (a->to->...dtb == b->to->...dtb)
@@ -2598,20 +2598,20 @@ impl<'a> SkeletalTrapezoidation<'a> {
                             // SkeletalTrapezoidation.cpp:1495 coord_t max = std::numeric_limits<coord_t>::max();
                             let max = Coord::MAX;
                             // SkeletalTrapezoidation.cpp:1496 a_dist_from_up = std::min(a->distToGoUp(max), a->twin->distToGoUp(max)) - (a->to->p - a->from->p).norm();
-                            let a_seg = (a.as_ref().to.unwrap().as_ref().p
-                                - a.as_ref().from.unwrap().as_ref().p)
+                            let a_seg = (self.graph[self.graph[a].to.unwrap()].p
+                                - self.graph[self.graph[a].from.unwrap()].p)
                                 .length() as Coord;
                             let a_dist_from_up = std::cmp::min(
-                                as_st_edge(a).dist_to_go_up().unwrap_or(max),
-                                as_st_edge(a.as_ref().twin.unwrap()).dist_to_go_up().unwrap_or(max),
+                                self.graph.st_edge(a).dist_to_go_up(&self.graph).unwrap_or(max),
+                                self.graph.st_edge(self.graph[a].twin.unwrap()).dist_to_go_up(&self.graph).unwrap_or(max),
                             ) - a_seg;
                             // SkeletalTrapezoidation.cpp:1497 b_dist_from_up similarly
-                            let b_seg = (b.as_ref().to.unwrap().as_ref().p
-                                - b.as_ref().from.unwrap().as_ref().p)
+                            let b_seg = (self.graph[self.graph[b].to.unwrap()].p
+                                - self.graph[self.graph[b].from.unwrap()].p)
                                 .length() as Coord;
                             let b_dist_from_up = std::cmp::min(
-                                as_st_edge(b).dist_to_go_up().unwrap_or(max),
-                                as_st_edge(b.as_ref().twin.unwrap()).dist_to_go_up().unwrap_or(max),
+                                self.graph.st_edge(b).dist_to_go_up(&self.graph).unwrap_or(max),
+                                self.graph.st_edge(self.graph[b].twin.unwrap()).dist_to_go_up(&self.graph).unwrap_or(max),
                             ) - b_seg;
                             // SkeletalTrapezoidation.cpp:1498 return a_dist_from_up < b_dist_from_up;
                             a_dist_from_up < b_dist_from_up
@@ -2686,18 +2686,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     .graph
                     .nodes
                     .iter()
-                    .map(|n| SkeletalTrapezoidationGraph::node_ptr(n))
                     .collect();
                 for node in nodes {
-                    let node_data_bead_count = node.as_ref().data.bead_count;
+                    let node_data_bead_count = self.graph[node].data.bead_count;
                     // SkeletalTrapezoidation.cpp:1520 if (node.data.bead_count <= 0)
                     if node_data_bead_count <= 0 {
                         // SkeletalTrapezoidation.cpp:1522 continue;
                         continue;
                     }
-                    let dtb = node.as_ref().data.distance_to_boundary;
+                    let dtb = self.graph[node].data.distance_to_boundary;
                     // SkeletalTrapezoidation.cpp:1524 if (node.data.transition_ratio == 0)
-                    if node.as_ref().data.transition_ratio == 0.0 {
+                    if self.graph[node].data.transition_ratio == 0.0 {
                         // SkeletalTrapezoidation.cpp:1526 node_beadings.emplace_back(new BeadingPropagation(beading_strategy.compute(node.data.distance_to_boundary * 2, node.data.bead_count)));
                         let _c = self.beading_strategy.compute(dtb * 2, node_data_bead_count);
                         if crate::probe_enabled("BEADPROBE") {
@@ -2706,7 +2705,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         let bp = Arc::new(RwLock::new(BeadingPropagation::new(_c)));
                         node_beadings.push(bp.clone());
                         // SkeletalTrapezoidation.cpp:1527 node.data.setBeading(node_beadings.back());
-                        node.as_ptr().as_mut().unwrap().data.set_beading(bp.clone());
+                        self.graph[node].data.set_beading(bp.clone());
                         // SkeletalTrapezoidation.cpp:1528 assert(node_beadings.back()->beading.total_thickness == node.data.distance_to_boundary * 2);
                         debug_assert!(bp.read().beading.total_thickness == dtb * 2);
                         // SkeletalTrapezoidation.cpp:1529 if(node_beadings.back()->beading.total_thickness != node.data.distance_to_boundary * 2)
@@ -2722,14 +2721,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         // SkeletalTrapezoidation.cpp:1538 Beading merged = interpolate(low_count_beading, 1.0 - node.data.transition_ratio, high_count_beading);
                         let merged = self.interpolate((
                             &low_count_beading,
-                            1.0 - node.as_ref().data.transition_ratio as f64,
+                            1.0 - self.graph[node].data.transition_ratio as f64,
                             &high_count_beading,
                         ));
                         // SkeletalTrapezoidation.cpp:1539 node_beadings.emplace_back(new BeadingPropagation(merged));
                         let bp = Arc::new(RwLock::new(BeadingPropagation::new(merged.clone())));
                         node_beadings.push(bp.clone());
                         // SkeletalTrapezoidation.cpp:1540 node.data.setBeading(node_beadings.back());
-                        node.as_ptr().as_mut().unwrap().data.set_beading(bp);
+                        self.graph[node].data.set_beading(bp);
                         // SkeletalTrapezoidation.cpp:1541 assert(merged.total_thickness == node.data.distance_to_boundary * 2);
                         debug_assert!(merged.total_thickness == dtb * 2);
                         // SkeletalTrapezoidation.cpp:1542 if(merged.total_thickness != node.data.distance_to_boundary * 2)
@@ -2773,7 +2772,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 static G_SHALLOW: AtomicU64 = AtomicU64::new(0);
                 static GE_SHALLOW: AtomicU64 = AtomicU64::new(0);
                 static GE_SHALLOW_UP: AtomicU64 = AtomicU64::new(0);
-                unsafe {
+                {
                     let mut tos: BTreeSet<usize> = BTreeSet::new();
                     let mut tos_bc: BTreeSet<usize> = BTreeSet::new();
                     let mut pre = 0u64;
@@ -2785,10 +2784,10 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // Restricted to members that SURVIVE guard 1, since that is the
                     // population guard 2 actually sees.
                     for &e in upward_quad_mids.iter() {
-                        let to = e.as_ref().to.unwrap();
-                        let key = to.as_ptr() as usize;
+                        let to = self.graph[e].to.unwrap();
+                        let key = to.0;
                         tos.insert(key);
-                        if to.as_ref().data.bead_count >= 0 {
+                        if self.graph[to].data.bead_count >= 0 {
                             pre += 1;
                             tos_bc.insert(key);
                         } else {
@@ -2799,17 +2798,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                             // `from.distance_to_boundary` in 0.2 mm steps (crate scale
                             // is 1e5 units/mm, so 20_000 per bucket; the C++ probe uses
                             // 200_000 for its 1e6 scale — same millimetres).
-                            let f = e.as_ref().from.unwrap();
-                            let b = ((f.as_ref().data.distance_to_boundary.max(0) as i64
+                            let f = self.graph[e].from.unwrap();
+                            let b = ((self.graph[f].data.distance_to_boundary.max(0) as i64
                                 / 20_000) as usize)
                                 .min(9);
                             SURV_BIN[b].fetch_add(1, Relaxed);
                             // R665 — RAW max, to rule out a scale error before the
                             // depth rows are read as a finding (R633's 1e5/1e6 trap).
-                            let raw = f.as_ref().data.distance_to_boundary.max(0) as u64;
+                            let raw = self.graph[f].data.distance_to_boundary.max(0) as u64;
                             DTB_MAX.fetch_max(raw, Relaxed);
                             DTB_SUM.fetch_add(raw, Relaxed);
-                            if f.as_ref().data.has_beading() {
+                            if self.graph[f].data.has_beading() {
                                 SURV_FROM_HAS.fetch_add(1, Relaxed);
                                 SURV_BIN_HAS[b].fetch_add(1, Relaxed);
                             }
@@ -2823,7 +2822,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let mut gn = 0u64;
                 let mut gbc = 0u64;
                 let mut gshallow = 0u64;
-                for nd in self.graph.nodes.iter() {
+                for nd in self.graph.nodes.values() {
                     gn += 1;
                     if nd.base.data.bead_count >= 0 {
                         gbc += 1;
@@ -2840,14 +2839,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
                 let mut ge_shallow = 0u64;
                 let mut ge_shallow_up = 0u64;
-                for eg in self.graph.edges.iter() {
+                for eg in self.graph.edges.values() {
                     let (f, t) = (eg.base.from, eg.base.to);
                     if let (Some(f), Some(t)) = (f, t) {
-                        if f.as_ref().data.distance_to_boundary < 20_000
-                            && t.as_ref().data.distance_to_boundary < 20_000
+                        if self.graph[f].data.distance_to_boundary < 20_000
+                            && self.graph[t].data.distance_to_boundary < 20_000
                         {
                             ge_shallow += 1;
-                            if eg.base.prev.is_some() && eg.base.next.is_some() && eg.is_upward() {
+                            if eg.base.prev.is_some() && eg.base.next.is_some() && eg.is_upward(&self.graph) {
                                 ge_shallow_up += 1;
                             }
                         }
@@ -2927,12 +2926,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:1583-1606
     // SkeletalTrapezoidation::edge_t* SkeletalTrapezoidation::getQuadMaxRedgeTo(edge_t* quad_start_edge)
     pub fn get_quad_max_redge_to(&self, quad_start_edge: EdgePtr) -> EdgePtr {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1585 assert(quad_start_edge->prev == nullptr);
-            debug_assert!(quad_start_edge.as_ref().prev.is_none());
+            debug_assert!(self.graph[quad_start_edge].prev.is_none());
             // SkeletalTrapezoidation.cpp:1586 assert(quad_start_edge->from->data.distance_to_boundary == 0);
             debug_assert!(
-                quad_start_edge.as_ref().from.unwrap().as_ref().data.distance_to_boundary == 0
+                self.graph[self.graph[quad_start_edge].from.unwrap()].data.distance_to_boundary == 0
             );
             // SkeletalTrapezoidation.cpp:1587 coord_t max_R = -1;
             let mut max_r: Coord = -1;
@@ -2942,7 +2941,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             let mut edge_opt = Some(quad_start_edge);
             while let Some(edge) = edge_opt {
                 // SkeletalTrapezoidation.cpp:1591 coord_t r = edge->to->data.distance_to_boundary;
-                let r = edge.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
+                let r = self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:1592 if (r > max_R)
                 if r > max_r {
                     // SkeletalTrapezoidation.cpp:1594 max_R = r;
@@ -2950,21 +2949,21 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1595 ret = edge;
                     ret = Some(edge);
                 }
-                edge_opt = edge.as_ref().next;
+                edge_opt = self.graph[edge].next;
             }
 
             let mut ret = ret.unwrap();
             // SkeletalTrapezoidation.cpp:1599 if (!ret->next && ret->to->data.distance_to_boundary - scaled<coord_t>(0.005) < ret->from->data.distance_to_boundary)
-            if ret.as_ref().next.is_none()
-                && ret.as_ref().to.unwrap().as_ref().data.distance_to_boundary - scaled(0.005)
-                    < ret.as_ref().from.unwrap().as_ref().data.distance_to_boundary
+            if self.graph[ret].next.is_none()
+                && self.graph[self.graph[ret].to.unwrap()].data.distance_to_boundary - scaled(0.005)
+                    < self.graph[self.graph[ret].from.unwrap()].data.distance_to_boundary
             {
                 // SkeletalTrapezoidation.cpp:1601 ret = ret->prev;
-                ret = ret.as_ref().prev.unwrap();
+                ret = self.graph[ret].prev.unwrap();
             }
             // SkeletalTrapezoidation.cpp:1603 assert(ret);
             // SkeletalTrapezoidation.cpp:1604 assert(ret->next);
-            debug_assert!(ret.as_ref().next.is_some());
+            debug_assert!(self.graph[ret].next.is_some());
             // SkeletalTrapezoidation.cpp:1605 return ret;
             ret
         }
@@ -2985,7 +2984,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             let mut cs_nodes = 0usize;
             let mut cs_bc = 0usize;
             let mut cs_hasb = 0usize;
-            for nd in self.graph.nodes.iter() {
+            for nd in self.graph.nodes.values() {
                 cs_nodes += 1;
                 if nd.base.data.bead_count >= 0 {
                     cs_bc += 1;
@@ -2996,7 +2995,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             }
             let mut cs_edges = 0usize;
             let mut cs_central = 0usize;
-            for eg in self.graph.edges.iter() {
+            for eg in self.graph.edges.values() {
                 cs_edges += 1;
                 if eg.base.data.is_central() {
                     cs_central += 1;
@@ -3005,32 +3004,32 @@ impl<'a> SkeletalTrapezoidation<'a> {
             census_tick(cs_nodes, cs_bc, cs_hasb, cs_edges, cs_central);
         }
 
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1610 for (auto upward_quad_mids_it = upward_quad_mids.rbegin(); ...; ++it)
             for &upward_edge in upward_quad_mids.iter().rev() {
-                let to = upward_edge.as_ref().to.unwrap();
-                let from = upward_edge.as_ref().from.unwrap();
+                let to = self.graph[upward_edge].to.unwrap();
+                let from = self.graph[upward_edge].from.unwrap();
                 if crate::probe_enabled("UPPROBE") {
                     upprobe_tick(
-                        to.as_ref().data.bead_count >= 0,
-                        !from.as_ref().data.has_beading(),
-                        to.as_ref().data.has_beading(),
+                        self.graph[to].data.bead_count >= 0,
+                        !self.graph[from].data.has_beading(),
+                        self.graph[to].data.has_beading(),
                     );
                 }
                 // SkeletalTrapezoidation.cpp:1613 if (upward_edge->to->data.bead_count >= 0)
-                if to.as_ref().data.bead_count >= 0 {
+                if self.graph[to].data.bead_count >= 0 {
                     // SkeletalTrapezoidation.cpp:1615 continue;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:1617 if (! upward_edge->from->data.hasBeading())
-                if !from.as_ref().data.has_beading() {
+                if !self.graph[from].data.has_beading() {
                     // SkeletalTrapezoidation.cpp:1619 continue;
                     continue;
                 }
                 // SkeletalTrapezoidation.cpp:1621 BeadingPropagation& lower_beading = *upward_edge->from->data.getBeading();
-                let lower_beading_arc = from.as_ref().data.get_beading().unwrap();
+                let lower_beading_arc = self.graph[from].data.get_beading().unwrap();
                 // SkeletalTrapezoidation.cpp:1622 if (upward_edge->to->data.hasBeading())
-                if to.as_ref().data.has_beading() {
+                if self.graph[to].data.has_beading() {
                     // SkeletalTrapezoidation.cpp:1624 continue;
                     continue;
                 }
@@ -3059,7 +3058,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     }
                 }
                 // SkeletalTrapezoidation.cpp:1627 coord_t length = (upward_edge->to->p - upward_edge->from->p).cast<int64_t>().norm();
-                let length = (to.as_ref().p - from.as_ref().p).length() as Coord;
+                let length = (self.graph[to].p - self.graph[from].p).length() as Coord;
                 // SkeletalTrapezoidation.cpp:1628 BeadingPropagation upper_beading = lower_beading;
                 let mut upper_beading = lower_beading_arc.read().clone();
                 // SkeletalTrapezoidation.cpp:1629 upper_beading.dist_to_bottom_source += length;
@@ -3071,9 +3070,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let bp = Arc::new(RwLock::new(upper_beading));
                 node_beadings.push(bp.clone());
                 // SkeletalTrapezoidation.cpp:1632 upward_edge->to->data.setBeading(node_beadings.back());
-                to.as_ptr().as_mut().unwrap().data.set_beading(bp);
+                self.graph[to].data.set_beading(bp);
                 // SkeletalTrapezoidation.cpp:1633 assert(upper_beading.beading.total_thickness <= upward_edge->to->data.distance_to_boundary * 2);
-                debug_assert!(total_thickness <= to.as_ref().data.distance_to_boundary * 2);
+                debug_assert!(total_thickness <= self.graph[to].data.distance_to_boundary * 2);
             }
         }
     }
@@ -3087,33 +3086,31 @@ impl<'a> SkeletalTrapezoidation<'a> {
         node_beadings: &mut Vec<Arc<RwLock<BeadingPropagation>>>,
         edge_junctions: &mut Vec<Arc<RwLock<LineJunctions>>>,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1775 for (edge_t& edge_ : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
                 // SkeletalTrapezoidation.cpp:1777 edge_t* edge = &edge_;
-                let edge_ref = edge.as_ref();
-                let from = edge_ref.from.unwrap();
-                let to = edge_ref.to.unwrap();
+                let from = self.graph[edge].from.unwrap();
+                let to = self.graph[edge].to.unwrap();
                 // SkeletalTrapezoidation.cpp:1778 if (edge->from->data.distance_to_boundary > edge->to->data.distance_to_boundary)
-                if from.as_ref().data.distance_to_boundary > to.as_ref().data.distance_to_boundary {
+                if self.graph[from].data.distance_to_boundary > self.graph[to].data.distance_to_boundary {
                     // SkeletalTrapezoidation.cpp:1780 continue;
                     continue;
                 }
 
                 // SkeletalTrapezoidation.cpp:1783 coord_t start_R = edge->to->data.distance_to_boundary;
-                let start_r = to.as_ref().data.distance_to_boundary;
+                let start_r = self.graph[to].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:1784 coord_t end_R = edge->from->data.distance_to_boundary;
-                let end_r = from.as_ref().data.distance_to_boundary;
+                let end_r = self.graph[from].data.distance_to_boundary;
 
                 // SkeletalTrapezoidation.cpp:1786-1787 if ((edge->from->data.bead_count == edge->to->data.bead_count && edge->from->data.bead_count >= 0) || end_R >= start_R)
-                if (from.as_ref().data.bead_count == to.as_ref().data.bead_count
-                    && from.as_ref().data.bead_count >= 0)
+                if (self.graph[from].data.bead_count == self.graph[to].data.bead_count
+                    && self.graph[from].data.bead_count >= 0)
                     || end_r >= start_r
                 {
                     // SkeletalTrapezoidation.cpp:1789 continue;
@@ -3121,7 +3118,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
 
                 // SkeletalTrapezoidation.cpp:1792 bool apply_hole_compensation = edge->data.getHoleCompensationFlag();
-                let apply_hole_compensation = edge_ref.data.get_hole_compensation_flag();
+                let apply_hole_compensation = self.graph[edge].data.get_hole_compensation_flag();
 
                 // SkeletalTrapezoidation.cpp:1794 Beading* beading = &getOrCreateBeading(edge->to, node_beadings)->beading;
                 let beading_arc = self.get_or_create_beading(to, node_beadings);
@@ -3130,7 +3127,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let ret_arc = Arc::new(RwLock::new(LineJunctions::new()));
                 edge_junctions.push(ret_arc.clone());
                 // SkeletalTrapezoidation.cpp:1796 edge_.data.setExtrusionJunctions(edge_junctions.back());
-                edge.as_ptr().as_mut().unwrap().data.set_extrusion_junctions(ret_arc.clone());
+                self.graph[edge].data.set_extrusion_junctions(ret_arc.clone());
                 // SkeletalTrapezoidation.cpp:1797 LineJunctions& ret = *edge_junctions.back();
                 let mut ret = ret_arc.write();
 
@@ -3152,18 +3149,15 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // so this cannot perturb the run.
                 if crate::probe_enabled("BEADPAIR") {
                     let w_to = beading.bead_widths.first().copied();
-                    let w_from = from
-                        .as_ref()
+                    let w_from = self.graph[from]
                         .data
                         .get_beading()
                         .and_then(|fb| fb.read().beading.bead_widths.first().copied());
-                    let t_from = from
-                        .as_ref()
+                    let t_from = self.graph[from]
                         .data
                         .get_beading()
                         .map(|fb| fb.read().beading.total_thickness);
-                    let same_obj = from
-                        .as_ref()
+                    let same_obj = self.graph[from]
                         .data
                         .get_beading()
                         .map(|fb| std::sync::Arc::ptr_eq(&fb, &beading_arc))
@@ -3173,14 +3167,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // different beadings if they present different dtb. Reported as a
                     // RATE over the same fixed denominator as `differ`, not as a growing
                     // distinct-set (R686's instrument was order-dependent).
-                    let dtb_to = to.as_ref().data.distance_to_boundary;
-                    let dtb_from = from.as_ref().data.distance_to_boundary;
+                    let dtb_to = self.graph[to].data.distance_to_boundary;
+                    let dtb_from = self.graph[from].data.distance_to_boundary;
                     // R688 — `compute(thickness, bead_count)`; R687 showed
                     // `bead_widths[0]` is PINNED to `optimal_width_outer` whenever
                     // bead_count > 2 (RedistributeBeadingStrategy.cpp:83), so the
                     // width can only differ when the pair straddles that boundary.
-                    let bc_to = to.as_ref().data.bead_count;
-                    let bc_from = from.as_ref().data.bead_count;
+                    let bc_to = self.graph[to].data.bead_count;
+                    let bc_from = self.graph[from].data.bead_count;
                     beadpair(
                         w_to,
                         w_from,
@@ -3195,16 +3189,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 }
 
                 // SkeletalTrapezoidation.cpp:1799 assert(beading->total_thickness >= edge->to->data.distance_to_boundary * 2);
-                debug_assert!(beading.total_thickness >= to.as_ref().data.distance_to_boundary * 2);
+                debug_assert!(beading.total_thickness >= self.graph[to].data.distance_to_boundary * 2);
                 // SkeletalTrapezoidation.cpp:1800 if(beading->total_thickness < edge->to->data.distance_to_boundary * 2)
-                if beading.total_thickness < to.as_ref().data.distance_to_boundary * 2 {
+                if beading.total_thickness < self.graph[to].data.distance_to_boundary * 2 {
                     log::warn!("Generated junction is beyond the center of total width.");
                 }
 
                 // SkeletalTrapezoidation.cpp:1805 Point a = edge->to->p;
-                let a = to.as_ref().p;
+                let a = self.graph[to].p;
                 // SkeletalTrapezoidation.cpp:1806 Point b = edge->from->p;
-                let b = from.as_ref().p;
+                let b = self.graph[from].p;
                 // SkeletalTrapezoidation.cpp:1807 Point ab = b - a;
                 let ab = b - a;
 
@@ -3291,14 +3285,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
         node: NodePtr,
         node_beadings: &mut Vec<Arc<RwLock<BeadingPropagation>>>,
     ) -> Arc<RwLock<BeadingPropagation>> {
-        unsafe {
-            if node.as_ref().data.has_beading() {
+        {
+            if self.graph[node].data.has_beading() {
                 gnbprobe(true, false, false);
             }
             // SkeletalTrapezoidation.cpp:1854 if (! node->data.hasBeading())
-            if !node.as_ref().data.has_beading() {
+            if !self.graph[node].data.has_beading() {
                 // SkeletalTrapezoidation.cpp:1856 if (node->data.bead_count == -1)
-                if node.as_ref().data.bead_count == -1 {
+                if self.graph[node].data.bead_count == -1 {
                     // SkeletalTrapezoidation.cpp:1858 constexpr coord_t nearby_dist = scaled<coord_t>(0.1);
                     let nearby_dist: Coord = scaled(0.1);
                     // SkeletalTrapezoidation.cpp:1859 auto nearest_beading = getNearestBeading(node, nearby_dist);
@@ -3317,28 +3311,28 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1868 coord_t dist = std::numeric_limits<coord_t>::max();
                     let mut dist = Coord::MAX;
                     // SkeletalTrapezoidation.cpp:1869 for (edge_t* edge = node->incident_edge; edge && (first || edge != node->incident_edge); edge = edge->twin->next)
-                    let incident_edge = node.as_ref().incident_edge;
+                    let incident_edge = self.graph[node].incident_edge;
                     let mut edge_opt = incident_edge;
                     while edge_opt.is_some() && (first || edge_opt != incident_edge) {
                         let edge = edge_opt.unwrap();
                         // SkeletalTrapezoidation.cpp:1871 if (edge->data.isCentral())
-                        if edge.as_ref().data.is_central() {
+                        if self.graph[edge].data.is_central() {
                             // SkeletalTrapezoidation.cpp:1873 has_central_edge = true;
                             has_central_edge = true;
                         }
                         // SkeletalTrapezoidation.cpp:1875 assert(edge->to->data.distance_to_boundary >= 0);
-                        debug_assert!(edge.as_ref().to.unwrap().as_ref().data.distance_to_boundary >= 0);
+                        debug_assert!(self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary >= 0);
                         // SkeletalTrapezoidation.cpp:1876 dist = std::min(dist, edge->to->data.distance_to_boundary + coord_t((edge->to->p - edge->from->p).cast<int64_t>().norm()));
-                        let seg = (edge.as_ref().to.unwrap().as_ref().p
-                            - edge.as_ref().from.unwrap().as_ref().p)
+                        let seg = (self.graph[self.graph[edge].to.unwrap()].p
+                            - self.graph[self.graph[edge].from.unwrap()].p)
                             .length() as Coord;
                         dist = std::cmp::min(
                             dist,
-                            edge.as_ref().to.unwrap().as_ref().data.distance_to_boundary + seg,
+                            self.graph[self.graph[edge].to.unwrap()].data.distance_to_boundary + seg,
                         );
                         // SkeletalTrapezoidation.cpp:1877 first = false;
                         first = false;
-                        edge_opt = edge.as_ref().twin.unwrap().as_ref().next;
+                        edge_opt = self.graph[self.graph[edge].twin.unwrap()].next;
                     }
                     // SkeletalTrapezoidation.cpp:1879 if (!has_central_edge)
                     if !has_central_edge {
@@ -3347,33 +3341,33 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1883 assert(dist != std::numeric_limits<coord_t>::max());
                     debug_assert!(dist != Coord::MAX);
                     // SkeletalTrapezoidation.cpp:1884 node->data.bead_count = beading_strategy.getOptimalBeadCount(dist * 2);
-                    node.as_ptr().as_mut().unwrap().data.bead_count =
+                    self.graph[node].data.bead_count =
                         self.beading_strategy.get_optimal_bead_count(dist * 2);
                 }
                 // SkeletalTrapezoidation.cpp:1886 assert(node->data.bead_count != -1);
-                debug_assert!(node.as_ref().data.bead_count != -1);
+                debug_assert!(self.graph[node].data.bead_count != -1);
                 // SkeletalTrapezoidation.cpp:1887 node_beadings.emplace_back(new BeadingPropagation(beading_strategy.compute(node->data.distance_to_boundary * 2, node->data.bead_count)));
                 propclass_tick(0);
                 let _computed = self.beading_strategy.compute(
-                    node.as_ref().data.distance_to_boundary * 2,
-                    node.as_ref().data.bead_count,
+                    self.graph[node].data.distance_to_boundary * 2,
+                    self.graph[node].data.bead_count,
                 );
                 if crate::probe_enabled("BEADPROBE") {
                     beadprobe(
-                        node.as_ref().data.distance_to_boundary * 2,
-                        node.as_ref().data.bead_count,
+                        self.graph[node].data.distance_to_boundary * 2,
+                        self.graph[node].data.bead_count,
                         &_computed.bead_widths,
                     );
                 }
                 let bp = Arc::new(RwLock::new(BeadingPropagation::new(_computed)));
                 node_beadings.push(bp.clone());
                 // SkeletalTrapezoidation.cpp:1888 node->data.setBeading(node_beadings.back());
-                node.as_ptr().as_mut().unwrap().data.set_beading(bp);
+                self.graph[node].data.set_beading(bp);
             }
             // SkeletalTrapezoidation.cpp:1890 assert(node->data.hasBeading());
-            debug_assert!(node.as_ref().data.has_beading());
+            debug_assert!(self.graph[node].data.has_beading());
             // SkeletalTrapezoidation.cpp:1891 return node->data.getBeading();
-            node.as_ref().data.get_beading().unwrap()
+            self.graph[node].data.get_beading().unwrap()
         }
     }
 
@@ -3384,7 +3378,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         node: NodePtr,
         max_dist: Coord,
     ) -> Option<Arc<RwLock<BeadingPropagation>>> {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1896-1903 struct DistEdge { edge_t* edge_to; coord_t dist; };
             // SkeletalTrapezoidation.cpp:1905 auto compare = [](const DistEdge& l, const DistEdge& r) -> bool { return l.dist > r.dist; };
             // SkeletalTrapezoidation.cpp:1906 std::priority_queue<DistEdge, ..., decltype(compare)> further_edges(compare);
@@ -3412,18 +3406,18 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1907 bool first = true;
             let mut first = true;
             // SkeletalTrapezoidation.cpp:1908 for (edge_t* outgoing = node->incident_edge; outgoing && (first || outgoing != node->incident_edge); outgoing = outgoing->twin->next)
-            let incident_edge = node.as_ref().incident_edge;
+            let incident_edge = self.graph[node].incident_edge;
             let mut outgoing_opt = incident_edge;
             while outgoing_opt.is_some() && (first || outgoing_opt != incident_edge) {
                 let outgoing = outgoing_opt.unwrap();
                 // SkeletalTrapezoidation.cpp:1910 further_edges.emplace(outgoing, (outgoing->to->p - outgoing->from->p).cast<int64_t>().norm());
-                let d = (outgoing.as_ref().to.unwrap().as_ref().p
-                    - outgoing.as_ref().from.unwrap().as_ref().p)
+                let d = (self.graph[self.graph[outgoing].to.unwrap()].p
+                    - self.graph[self.graph[outgoing].from.unwrap()].p)
                     .length() as Coord;
                 further_edges.push(DistEdge { dist: d, edge_to: outgoing });
                 // SkeletalTrapezoidation.cpp:1911 first = false;
                 first = false;
-                outgoing_opt = outgoing.as_ref().twin.unwrap().as_ref().next;
+                outgoing_opt = self.graph[self.graph[outgoing].twin.unwrap()].next;
             }
 
             // SkeletalTrapezoidation.cpp:1914 for (coord_t counter = 0; counter < SKELETAL_TRAPEZOIDATION_BEAD_SEARCH_MAX; counter++)
@@ -3441,24 +3435,24 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     return None;
                 }
                 // SkeletalTrapezoidation.cpp:1920 if (here.edge_to->to->data.hasBeading())
-                if here.edge_to.as_ref().to.unwrap().as_ref().data.has_beading() {
+                if self.graph[self.graph[here.edge_to].to.unwrap()].data.has_beading() {
                     // SkeletalTrapezoidation.cpp:1922 return here.edge_to->to->data.getBeading();
-                    return here.edge_to.as_ref().to.unwrap().as_ref().data.get_beading();
+                    return self.graph[self.graph[here.edge_to].to.unwrap()].data.get_beading();
                 } else {
                     // SkeletalTrapezoidation.cpp:1926 for (edge_t* further_edge = here.edge_to->next; further_edge && further_edge != here.edge_to->twin; further_edge = further_edge->twin->next)
-                    let twin = here.edge_to.as_ref().twin;
-                    let mut further_edge_opt = here.edge_to.as_ref().next;
+                    let twin = self.graph[here.edge_to].twin;
+                    let mut further_edge_opt = self.graph[here.edge_to].next;
                     while further_edge_opt.is_some() && further_edge_opt != twin {
                         let further_edge = further_edge_opt.unwrap();
                         // SkeletalTrapezoidation.cpp:1928 further_edges.emplace(further_edge, here.dist + (further_edge->to->p - further_edge->from->p).cast<int64_t>().norm());
-                        let seg = (further_edge.as_ref().to.unwrap().as_ref().p
-                            - further_edge.as_ref().from.unwrap().as_ref().p)
+                        let seg = (self.graph[self.graph[further_edge].to.unwrap()].p
+                            - self.graph[self.graph[further_edge].from.unwrap()].p)
                             .length() as Coord;
                         further_edges.push(DistEdge {
                             dist: here.dist + seg,
                             edge_to: further_edge,
                         });
-                        further_edge_opt = further_edge.as_ref().twin.unwrap().as_ref().next;
+                        further_edge_opt = self.graph[self.graph[further_edge].twin.unwrap()].next;
                     }
                 }
                 counter += 1;
@@ -3480,14 +3474,14 @@ impl<'a> SkeletalTrapezoidation<'a> {
         from_is_3way: bool,
         to_is_3way: bool,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1937 if (from == to) return;
             if from == to {
                 return;
             }
 
             // SkeletalTrapezoidation.cpp:1939 std::vector<VariableWidthLines>& generated_toolpaths = *p_generated_toolpaths;
-            let generated_toolpaths = &mut *self.p_generated_toolpaths;
+            let generated_toolpaths = &mut self.p_generated_toolpaths;
 
             // SkeletalTrapezoidation.cpp:1941 size_t inset_idx = from.perimeter_index;
             let inset_idx = from.perimeter_index;
@@ -3512,11 +3506,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             let nlp_perim = !nlp_empty
                 && !nlp_odd
                 && generated_toolpaths[inset_idx]
-                    .last()
-                    .unwrap()
+                    .last().unwrap()
                     .junctions
-                    .last()
-                    .unwrap()
+                    .last().unwrap()
                     .perimeter_index
                     != inset_idx;
 
@@ -3554,11 +3546,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             if generated_toolpaths[inset_idx].is_empty()
                 || generated_toolpaths[inset_idx].last().unwrap().is_odd != is_odd
                 || generated_toolpaths[inset_idx]
-                    .last()
-                    .unwrap()
+                    .last().unwrap()
                     .junctions
-                    .last()
-                    .unwrap()
+                    .last().unwrap()
                     .perimeter_index
                     != inset_idx
             {
@@ -3620,11 +3610,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         // Neither continuation test passed. Attribute to the first
                         // failing sub-condition of the `from` test (cpp:1954-1958).
                         let last = generated_toolpaths[inset_idx]
-                            .last()
-                            .unwrap()
+                            .last().unwrap()
                             .junctions
-                            .last()
-                            .unwrap()
+                            .last().unwrap()
                             .clone();
                         let gap_ok = shorter_then(&(last.p - from.p), scaled(0.010));
                         let w_ok = (last.w - from.w).abs() < scaled(0.010);
@@ -3677,16 +3665,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
     /// R742 measured on a 4-vertex reproducer as a pure ROTATION of the emitted
     /// junction loop (same 11 points, different first element).
     fn quadstart_dense_new() -> (
-        Vec<*const HalfEdge<EdgeData, NodeData>>,
-        std::collections::HashMap<*const HalfEdge<EdgeData, NodeData>, usize>,
+        Vec<EdgePtr>,
+        std::collections::HashMap<EdgePtr, usize>,
     ) {
         (Vec::new(), std::collections::HashMap::new())
     }
 
     pub fn connect_junctions(&mut self, edge_junctions: &mut Vec<Arc<RwLock<LineJunctions>>>) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1984 EdgeSet unprocessed_quad_starts(graph.edges.size() * 5 / 2);
-            let mut unprocessed_quad_starts: std::collections::HashSet<*const HalfEdge<EdgeData, NodeData>> =
+            let mut unprocessed_quad_starts: std::collections::HashSet<EdgePtr> =
                 std::collections::HashSet::new();
             // R743: parallel dense/insertion-ordered view of the same set, mirroring
             // native's `ankerl::unordered_dense::set` (see quadstart_dense_new).
@@ -3703,9 +3691,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
             // SkeletalTrapezoidation.cpp:1985 for (edge_t& edge : graph.edges)
             for edge in self.graph.edges.iter() {
                 // SkeletalTrapezoidation.cpp:1987 if (!edge.prev)
-                if edge.base.prev.is_none() {
+                if self.graph[edge].prev.is_none() {
                     // SkeletalTrapezoidation.cpp:1989 unprocessed_quad_starts.emplace(&edge);
-                    let __p = SkeletalTrapezoidationGraph::edge_ptr(edge).as_ptr() as *const _;
+                    let __p = edge;
                     if unprocessed_quad_starts.insert(__p) && quadstart_dense {
                         qs_index.insert(__p, qs_dense.len());
                         qs_dense.push(__p);
@@ -3714,7 +3702,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
             }
 
             // SkeletalTrapezoidation.cpp:1993 EdgeSet passed_odd_edges;
-            let mut passed_odd_edges: std::collections::HashSet<*const HalfEdge<EdgeData, NodeData>> =
+            let mut passed_odd_edges: std::collections::HashSet<EdgePtr> =
                 std::collections::HashSet::new();
 
             // SkeletalTrapezoidation.cpp:1995 while (!unprocessed_quad_starts.empty())
@@ -3734,14 +3722,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         *unprocessed_quad_starts
                             .iter()
                             .min_by_key(|&&e| {
-                                let er = &*e;
-                                let f = er.from.unwrap().as_ref().p;
-                                let t = er.to.unwrap().as_ref().p;
+                                let f = self.graph[self.graph[e].from.unwrap()].p;
+                                let t = self.graph[self.graph[e].to.unwrap()].p;
                                 (f.x, f.y, t.x, t.y)
-                            })
-                            .unwrap()
+                            }).unwrap()
                     };
-                    EdgePtr::new(p as *mut _).unwrap()
+                    p
                 };
                 // SkeletalTrapezoidation.cpp:1998 edge_t* quad_start = poly_domain_start;
                 let mut quad_start = poly_domain_start;
@@ -3752,17 +3738,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:2002 edge_t* quad_end = quad_start;
                     let mut quad_end = quad_start;
                     // SkeletalTrapezoidation.cpp:2003 while (quad_end->next) quad_end = quad_end->next;
-                    while let Some(next) = quad_end.as_ref().next {
+                    while let Some(next) = self.graph[quad_end].next {
                         quad_end = next;
                     }
 
                     // SkeletalTrapezoidation.cpp:2008 edge_t* edge_to_peak = getQuadMaxRedgeTo(quad_start);
                     let edge_to_peak = self.get_quad_max_redge_to(quad_start);
                     // SkeletalTrapezoidation.cpp:2010 edge_t* edge_from_peak = edge_to_peak->next; assert(edge_from_peak);
-                    let edge_from_peak = edge_to_peak.as_ref().next.unwrap();
+                    let edge_from_peak = self.graph[edge_to_peak].next.unwrap();
 
                     // SkeletalTrapezoidation.cpp:2012 unprocessed_quad_starts.erase(quad_start);
-                    let __rp = quad_start.as_ptr() as *const _;
+                    let __rp = quad_start;
                     unprocessed_quad_starts.remove(&__rp);
                     if quadstart_dense {
                         // `unordered_dense::erase`: move the LAST element into the hole.
@@ -3776,33 +3762,33 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     }
 
                     // SkeletalTrapezoidation.cpp:2014 if (! edge_to_peak->data.hasExtrusionJunctions())
-                    if !edge_to_peak.as_ref().data.has_extrusion_junctions(false) {
+                    if !self.graph[edge_to_peak].data.has_extrusion_junctions(false) {
                         // SkeletalTrapezoidation.cpp:2016 edge_junctions.emplace_back(std::make_shared<LineJunctions>());
                         let lj = Arc::new(RwLock::new(LineJunctions::new()));
                         edge_junctions.push(lj.clone());
                         // SkeletalTrapezoidation.cpp:2017 edge_to_peak->data.setExtrusionJunctions(edge_junctions.back());
-                        edge_to_peak.as_ptr().as_mut().unwrap().data.set_extrusion_junctions(lj);
+                        self.graph[edge_to_peak].data.set_extrusion_junctions(lj);
                     }
                     // SkeletalTrapezoidation.cpp:2020 LineJunctions from_junctions = *edge_to_peak->data.getExtrusionJunctions();
                     let mut from_junctions: LineJunctions =
-                        edge_to_peak.as_ref().data.get_extrusion_junctions().unwrap().read().clone();
+                        self.graph[edge_to_peak].data.get_extrusion_junctions().unwrap().read().clone();
                     // SkeletalTrapezoidation.cpp:2021 if (! edge_from_peak->twin->data.hasExtrusionJunctions())
-                    let edge_from_peak_twin = edge_from_peak.as_ref().twin.unwrap();
-                    if !edge_from_peak_twin.as_ref().data.has_extrusion_junctions(false) {
+                    let edge_from_peak_twin = self.graph[edge_from_peak].twin.unwrap();
+                    if !self.graph[edge_from_peak_twin].data.has_extrusion_junctions(false) {
                         // SkeletalTrapezoidation.cpp:2023 edge_junctions.emplace_back(std::make_shared<LineJunctions>());
                         let lj = Arc::new(RwLock::new(LineJunctions::new()));
                         edge_junctions.push(lj.clone());
                         // SkeletalTrapezoidation.cpp:2024 edge_from_peak->twin->data.setExtrusionJunctions(edge_junctions.back());
-                        edge_from_peak_twin.as_ptr().as_mut().unwrap().data.set_extrusion_junctions(lj);
+                        self.graph[edge_from_peak_twin].data.set_extrusion_junctions(lj);
                     }
                     // SkeletalTrapezoidation.cpp:2027 LineJunctions to_junctions = *edge_from_peak->twin->data.getExtrusionJunctions();
                     let mut to_junctions: LineJunctions =
-                        edge_from_peak_twin.as_ref().data.get_extrusion_junctions().unwrap().read().clone();
+                        self.graph[edge_from_peak_twin].data.get_extrusion_junctions().unwrap().read().clone();
                     // SkeletalTrapezoidation.cpp:2028 if (edge_to_peak->prev)
-                    if let Some(edge_to_peak_prev) = edge_to_peak.as_ref().prev {
+                    if let Some(edge_to_peak_prev) = self.graph[edge_to_peak].prev {
                         // SkeletalTrapezoidation.cpp:2030 LineJunctions from_prev_junctions = *edge_to_peak->prev->data.getExtrusionJunctions();
                         let from_prev_junctions: LineJunctions =
-                            edge_to_peak_prev.as_ref().data.get_extrusion_junctions().unwrap().read().clone();
+                            self.graph[edge_to_peak_prev].data.get_extrusion_junctions().unwrap().read().clone();
                         // SkeletalTrapezoidation.cpp:2031 while (!from_junctions.empty() && !from_prev_junctions.empty() && from_junctions.back().perimeter_index <= from_prev_junctions.front().perimeter_index)
                         while !from_junctions.is_empty()
                             && !from_prev_junctions.is_empty()
@@ -3816,21 +3802,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         from_junctions.extend(from_prev_junctions.iter().cloned());
                         // SkeletalTrapezoidation.cpp:2037 assert(!edge_to_peak->prev->prev);
                         // SkeletalTrapezoidation.cpp:2038 if(edge_to_peak->prev->prev)
-                        if edge_to_peak_prev.as_ref().prev.is_some() {
+                        if self.graph[edge_to_peak_prev].prev.is_some() {
                             log::warn!("The edge we're about to connect is already connected.");
                         }
                     }
                     // SkeletalTrapezoidation.cpp:2043 if (edge_from_peak->next)
-                    if let Some(edge_from_peak_next) = edge_from_peak.as_ref().next {
+                    if let Some(edge_from_peak_next) = self.graph[edge_from_peak].next {
                         // SkeletalTrapezoidation.cpp:2045 LineJunctions to_next_junctions = *edge_from_peak->next->twin->data.getExtrusionJunctions();
-                        let to_next_junctions: LineJunctions = edge_from_peak_next
-                            .as_ref()
-                            .twin
-                            .unwrap()
-                            .as_ref()
+                        let to_next_junctions: LineJunctions = self.graph[self.graph[edge_from_peak_next].twin.unwrap()]
                             .data
-                            .get_extrusion_junctions()
-                            .unwrap()
+                            .get_extrusion_junctions().unwrap()
                             .read()
                             .clone();
                         // SkeletalTrapezoidation.cpp:2046 while (!to_junctions.empty() && !to_next_junctions.empty() && to_junctions.back().perimeter_index <= to_next_junctions.front().perimeter_index)
@@ -3846,7 +3827,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         to_junctions.extend(to_next_junctions.iter().cloned());
                         // SkeletalTrapezoidation.cpp:2052 assert(!edge_from_peak->next->next);
                         // SkeletalTrapezoidation.cpp:2053 if(edge_from_peak->next->next)
-                        if edge_from_peak_next.as_ref().next.is_some() {
+                        if self.graph[edge_from_peak_next].next.is_some() {
                             log::warn!("The edge we're about to connect is already connected!");
                         }
                     }
@@ -3887,26 +3868,25 @@ impl<'a> SkeletalTrapezoidation<'a> {
                             );
                         }
                         // SkeletalTrapezoidation.cpp:2074-2078 const bool from_is_odd = ...;
-                        let quad_start_to = quad_start.as_ref().to.unwrap();
-                        let from_is_odd = quad_start_to.as_ref().data.bead_count > 0
-                            && quad_start_to.as_ref().data.bead_count % 2 == 1
-                            && quad_start_to.as_ref().data.transition_ratio == 0.0
+                        let quad_start_to = self.graph[quad_start].to.unwrap();
+                        let from_is_odd = self.graph[quad_start_to].data.bead_count > 0
+                            && self.graph[quad_start_to].data.bead_count % 2 == 1
+                            && self.graph[quad_start_to].data.transition_ratio == 0.0
                             && junction_rev_idx == segment_count - 1
-                            && shorter_then(&(from_j.p - quad_start_to.as_ref().p), scaled(0.005));
+                            && shorter_then(&(from_j.p - self.graph[quad_start_to].p), scaled(0.005));
                         // SkeletalTrapezoidation.cpp:2079-2083 const bool to_is_odd = ...;
-                        let quad_end_from = quad_end.as_ref().from.unwrap();
-                        let to_is_odd = quad_end_from.as_ref().data.bead_count > 0
-                            && quad_end_from.as_ref().data.bead_count % 2 == 1
-                            && quad_end_from.as_ref().data.transition_ratio == 0.0
+                        let quad_end_from = self.graph[quad_end].from.unwrap();
+                        let to_is_odd = self.graph[quad_end_from].data.bead_count > 0
+                            && self.graph[quad_end_from].data.bead_count % 2 == 1
+                            && self.graph[quad_end_from].data.transition_ratio == 0.0
                             && junction_rev_idx == segment_count - 1
-                            && shorter_then(&(to_j.p - quad_end_from.as_ref().p), scaled(0.005));
+                            && shorter_then(&(to_j.p - self.graph[quad_end_from].p), scaled(0.005));
                         // SkeletalTrapezoidation.cpp:2084 const bool is_odd_segment = from_is_odd && to_is_odd;
                         let is_odd_segment = from_is_odd && to_is_odd;
                         // SkeletalTrapezoidation.cpp:2085-2086 if (is_odd_segment && passed_odd_edges.count(quad_start->next->twin) > 0)
                         if is_odd_segment
                             && passed_odd_edges.contains(
-                                &(quad_start.as_ref().next.unwrap().as_ref().twin.unwrap().as_ptr()
-                                    as *const _),
+                                &self.graph[self.graph[quad_start].next.unwrap()].twin.unwrap(),
                             )
                         {
                             // SkeletalTrapezoidation.cpp:2088 continue;
@@ -3914,11 +3894,11 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         }
                         // SkeletalTrapezoidation.cpp:2090 bool from_is_3way = from_is_odd && quad_start->to->isMultiIntersection();
                         let from_is_3way =
-                            from_is_odd && as_st_node(quad_start_to).is_multi_intersection();
+                            from_is_odd && self.graph.st_node(quad_start_to).is_multi_intersection(&self.graph);
                         // SkeletalTrapezoidation.cpp:2091 bool to_is_3way = to_is_odd && quad_end->from->isMultiIntersection();
-                        let to_is_3way = to_is_odd && as_st_node(quad_end_from).is_multi_intersection();
+                        let to_is_3way = to_is_odd && self.graph.st_node(quad_end_from).is_multi_intersection(&self.graph);
                         // SkeletalTrapezoidation.cpp:2092 passed_odd_edges.emplace(quad_start->next);
-                        passed_odd_edges.insert(quad_start.as_ref().next.unwrap().as_ptr() as *const _);
+                        passed_odd_edges.insert(self.graph[quad_start].next.unwrap());
 
                         // SkeletalTrapezoidation.cpp:2094 addToolpathSegment(from, to, is_odd_segment, new_domain_start, from_is_3way, to_is_3way);
                         self.add_toolpath_segment(
@@ -3934,7 +3914,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     new_domain_start = false;
 
                     // SkeletalTrapezoidation.cpp:2098 while(quad_start = quad_start->getNextUnconnected(), quad_start != poly_domain_start);
-                    match as_st_edge(quad_start).get_next_unconnected() {
+                    match crate::arachne::skeletal_trapezoidation_graph::STHalfEdge::get_next_unconnected(quad_start, &self.graph) {
                         Some(next) if next != poly_domain_start => {
                             quad_start = next;
                         }
@@ -3948,12 +3928,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:2102-2136
     // void SkeletalTrapezoidation::generateLocalMaximaSingleBeads()
     pub fn generate_local_maxima_single_beads(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:2104 std::vector<VariableWidthLines>& generated_toolpaths = *p_generated_toolpaths;
-            let generated_toolpaths = &mut *self.p_generated_toolpaths;
+            let generated_toolpaths = &mut self.p_generated_toolpaths;
 
             // SkeletalTrapezoidation.cpp:2106 for (auto& node : graph.nodes)
-            for node in self.graph.nodes.iter() {
+            for node in self.graph.nodes.values() {
                 // SkeletalTrapezoidation.cpp:2108 if (! node.data.hasBeading())
                 if !node.base.data.has_beading() {
                     // SkeletalTrapezoidation.cpp:2110 continue;
@@ -3964,8 +3944,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 let beading = beading_arc.read().beading.clone();
                 // SkeletalTrapezoidation.cpp:2113 if (beading.bead_widths.size() % 2 == 1 && node.isLocalMaximum(true) && !node.isCentral())
                 if beading.bead_widths.len() % 2 == 1
-                    && node.is_local_maximum(true)
-                    && !node.is_central()
+                    && node.is_local_maximum(&self.graph, true)
+                    && !node.is_central(&self.graph)
                 {
                     // SkeletalTrapezoidation.cpp:2115 const size_t inset_index = beading.bead_widths.size() / 2;
                     let inset_index = beading.bead_widths.len() / 2;
@@ -4023,7 +4003,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
     // SkeletalTrapezoidation.cpp:1405-1467
     // void SkeletalTrapezoidation::generateExtraRibs()
     pub fn generate_extra_ribs(&mut self) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1407 for (auto edge_it = graph.edges.begin(); edge_it != graph.edges.end(); ++edge_it)
             //
             // insertNode appends new edges after `end()`; snapshot the original edge set.
@@ -4031,18 +4011,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
                 // SkeletalTrapezoidation.cpp:1409 edge_t& edge = *edge_it;
-                let edge_ref = edge.as_ref();
-                let from = edge_ref.from.unwrap();
-                let to = edge_ref.to.unwrap();
+                let from = self.graph[edge].from.unwrap();
+                let to = self.graph[edge].to.unwrap();
 
                 // SkeletalTrapezoidation.cpp:1411-1414 if (!edge.data.isCentral() || shorter_then(edge.to->p - edge.from->p, discretization_step_size) || edge.from->data.distance_to_boundary >= edge.to->data.distance_to_boundary)
-                if !edge_ref.data.is_central()
-                    || shorter_then(&(to.as_ref().p - from.as_ref().p), self.discretization_step_size)
-                    || from.as_ref().data.distance_to_boundary >= to.as_ref().data.distance_to_boundary
+                if !self.graph[edge].data.is_central()
+                    || shorter_then(&(self.graph[to].p - self.graph[from].p), self.discretization_step_size)
+                    || self.graph[from].data.distance_to_boundary >= self.graph[to].data.distance_to_boundary
                 {
                     // SkeletalTrapezoidation.cpp:1415 continue;
                     continue;
@@ -4051,7 +4029,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1419 std::vector<coord_t> rib_thicknesses = beading_strategy.getNonlinearThicknesses(edge.from->data.bead_count);
                 let rib_thicknesses = self
                     .beading_strategy
-                    .get_nonlinear_thicknesses(from.as_ref().data.bead_count);
+                    .get_nonlinear_thicknesses(self.graph[from].data.bead_count);
 
                 // SkeletalTrapezoidation.cpp:1421 if (rib_thicknesses.empty()) continue;
                 if rib_thicknesses.is_empty() {
@@ -4061,17 +4039,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1424 node_t* from = edge.from;
                 // SkeletalTrapezoidation.cpp:1425 node_t* to = edge.to;
                 // SkeletalTrapezoidation.cpp:1426 Point a = from->p;
-                let a = from.as_ref().p;
+                let a = self.graph[from].p;
                 // SkeletalTrapezoidation.cpp:1427 Point b = to->p;
-                let b = to.as_ref().p;
+                let b = self.graph[to].p;
                 // SkeletalTrapezoidation.cpp:1428 Point ab = b - a;
                 let ab = b - a;
                 // SkeletalTrapezoidation.cpp:1429 coord_t ab_size = ab.cast<int64_t>().norm();
                 let ab_size = ab.length() as Coord;
                 // SkeletalTrapezoidation.cpp:1430 coord_t a_R = edge.from->data.distance_to_boundary;
-                let a_r = from.as_ref().data.distance_to_boundary;
+                let a_r = self.graph[from].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:1431 coord_t b_R = edge.to->data.distance_to_boundary;
-                let b_r = to.as_ref().data.distance_to_boundary;
+                let b_r = self.graph[to].data.distance_to_boundary;
 
                 // SkeletalTrapezoidation.cpp:1433 edge_t* last_edge_replacing_input = &edge;
                 let mut last_edge_replacing_input = edge;
@@ -4090,8 +4068,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
 
                     // SkeletalTrapezoidation.cpp:1445 coord_t new_node_bead_count = std::min(edge.from->data.bead_count, edge.to->data.bead_count);
                     let new_node_bead_count = std::cmp::min(
-                        from.as_ref().data.bead_count,
-                        to.as_ref().data.bead_count,
+                        self.graph[from].data.bead_count,
+                        self.graph[to].data.bead_count,
                     );
                     // SkeletalTrapezoidation.cpp:1446 coord_t end_pos = int64_t(ab_size) * int64_t(rib_thickness / 2 - a_R) / int64_t(b_R - a_R);
                     let end_pos =
@@ -4104,12 +4082,12 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     let close_node = if end_pos < ab_size / 2 { from } else { to };
                     // SkeletalTrapezoidation.cpp:1450 if ((end_pos < snap_dist || end_pos > ab_size - snap_dist) && close_node->data.bead_count == new_node_bead_count)
                     if (end_pos < SNAP_DIST || end_pos > ab_size - SNAP_DIST)
-                        && close_node.as_ref().data.bead_count == new_node_bead_count
+                        && self.graph[close_node].data.bead_count == new_node_bead_count
                     {
                         // SkeletalTrapezoidation.cpp:1454 assert(end_pos <= ab_size);
                         debug_assert!(end_pos <= ab_size);
                         // SkeletalTrapezoidation.cpp:1455 close_node->data.transition_ratio = 0;
-                        close_node.as_ptr().as_mut().unwrap().data.transition_ratio = 0.0;
+                        self.graph[close_node].data.transition_ratio = 0.0;
                         // SkeletalTrapezoidation.cpp:1456 continue;
                         continue;
                     }
@@ -4117,17 +4095,17 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     let mid = a + normal(ab, end_pos);
 
                     // SkeletalTrapezoidation.cpp:1460-1464 asserts + insertNode
-                    debug_assert!(last_edge_replacing_input.as_ref().data.is_central());
+                    debug_assert!(self.graph[last_edge_replacing_input].data.is_central());
                     debug_assert!(
-                        last_edge_replacing_input.as_ref().data.edge_type != EdgeType::ExtraVd
+                        self.graph[last_edge_replacing_input].data.edge_type != EdgeType::ExtraVd
                     );
                     // SkeletalTrapezoidation.cpp:1462 last_edge_replacing_input = graph.insertNode(last_edge_replacing_input, mid, new_node_bead_count);
                     last_edge_replacing_input =
                         self.graph.insert_node(last_edge_replacing_input, mid, new_node_bead_count);
                     debug_assert!(
-                        last_edge_replacing_input.as_ref().data.edge_type != EdgeType::ExtraVd
+                        self.graph[last_edge_replacing_input].data.edge_type != EdgeType::ExtraVd
                     );
-                    debug_assert!(last_edge_replacing_input.as_ref().data.is_central());
+                    debug_assert!(self.graph[last_edge_replacing_input].data.is_central());
                 }
             }
         }
@@ -4147,25 +4125,24 @@ impl FilterCentral<Coord> for SkeletalTrapezoidation<'_> {
     // SkeletalTrapezoidation.cpp:653-662
     // void SkeletalTrapezoidation::filterCentral(coord_t max_length)
     fn filter_central(&mut self, max_length: Coord) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:655 for (edge_t& edge : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
-                let edge_st = as_st_edge(edge);
-                let to = edge.as_ref().to.unwrap();
+                let edge_st = self.graph.st_edge(edge);
+                let to = self.graph[edge].to.unwrap();
                 // SkeletalTrapezoidation.cpp:657 if (isEndOfCentral(edge) && edge.to->isLocalMaximum() && !edge.to->isLocalMaximum())
                 if self.is_end_of_central(edge)
-                    && as_st_node(to).is_local_maximum(false)
-                    && !as_st_node(to).is_local_maximum(false)
+                    && self.graph.st_node(to).is_local_maximum(&self.graph, false)
+                    && !self.graph.st_node(to).is_local_maximum(&self.graph, false)
                 {
                     // SkeletalTrapezoidation.cpp:659 filterCentral(edge.twin, 0, max_length);
                     let _ = edge_st; // edge_st unused except as readability anchor
-                    self.filter_central((edge.as_ref().twin.unwrap(), 0, max_length));
+                    self.filter_central((self.graph[edge].twin.unwrap(), 0, max_length));
                 }
             }
         }
@@ -4180,10 +4157,9 @@ impl FilterCentral<(EdgePtr, Coord, Coord)> for SkeletalTrapezoidation<'_> {
         &mut self,
         (starting_edge, traveled_dist, max_length): (EdgePtr, Coord, Coord),
     ) -> bool {
-        unsafe {
-            let se = starting_edge.as_ref();
+        {
             // SkeletalTrapezoidation.cpp:666 coord_t length = (starting_edge->from->p - starting_edge->to->p).cast<int64_t>().norm();
-            let length = (se.from.unwrap().as_ref().p - se.to.unwrap().as_ref().p).length() as Coord;
+            let length = (self.graph[self.graph[starting_edge].from.unwrap()].p - self.graph[self.graph[starting_edge].to.unwrap()].p).length() as Coord;
             // SkeletalTrapezoidation.cpp:667 if (traveled_dist + length > max_length)
             if traveled_dist + length > max_length {
                 // SkeletalTrapezoidation.cpp:669 return false;
@@ -4193,26 +4169,27 @@ impl FilterCentral<(EdgePtr, Coord, Coord)> for SkeletalTrapezoidation<'_> {
             // SkeletalTrapezoidation.cpp:672 bool should_dissolve = true;
             let mut should_dissolve = true;
             // SkeletalTrapezoidation.cpp:673 for (edge_t* next_edge = starting_edge->next; next_edge && next_edge != starting_edge->twin; next_edge = next_edge->twin->next)
-            let twin = se.twin;
-            let mut next_edge = se.next;
+            let twin = self.graph[starting_edge].twin;
+            let mut next_edge = self.graph[starting_edge].next;
             while next_edge.is_some() && next_edge != twin {
                 let ne = next_edge.unwrap();
                 // SkeletalTrapezoidation.cpp:675 if (next_edge->data.isCentral())
-                if ne.as_ref().data.is_central() {
+                if self.graph[ne].data.is_central() {
                     // SkeletalTrapezoidation.cpp:677 should_dissolve &= filterCentral(next_edge, traveled_dist + length, max_length);
                     should_dissolve &= self.filter_central((ne, traveled_dist + length, max_length));
                 }
-                next_edge = ne.as_ref().twin.unwrap().as_ref().next;
+                next_edge = self.graph[self.graph[ne].twin.unwrap()].next;
             }
 
             // SkeletalTrapezoidation.cpp:681 should_dissolve &= !starting_edge->to->isLocalMaximum();
-            should_dissolve &= !as_st_node(se.to.unwrap()).is_local_maximum(false);
+            should_dissolve &= !self.graph.st_node(self.graph[starting_edge].to.unwrap()).is_local_maximum(&self.graph, false);
             // SkeletalTrapezoidation.cpp:682 if (should_dissolve)
             if should_dissolve {
                 // SkeletalTrapezoidation.cpp:684 starting_edge->data.setIsCentral(false);
-                starting_edge.as_ptr().as_mut().unwrap().data.set_is_central(false);
+                self.graph[starting_edge].data.set_is_central(false);
                 // SkeletalTrapezoidation.cpp:685 starting_edge->twin->data.setIsCentral(false);
-                se.twin.unwrap().as_ptr().as_mut().unwrap().data.set_is_central(false);
+                let target = self.graph[starting_edge].twin.unwrap();
+                self.graph[target].data.set_is_central(false);
             }
             // SkeletalTrapezoidation.cpp:687 return should_dissolve;
             should_dissolve
@@ -4233,13 +4210,12 @@ impl FilterNoncentralRegions<()> for SkeletalTrapezoidation<'_> {
     // SkeletalTrapezoidation.cpp:733-749
     // void SkeletalTrapezoidation::filterNoncentralRegions()
     fn filter_noncentral_regions(&mut self, (): ()) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:735 for (edge_t& edge : graph.edges)
             let edges: Vec<EdgePtr> = self
                 .graph
                 .edges
                 .iter()
-                .map(|e| SkeletalTrapezoidationGraph::edge_ptr(e))
                 .collect();
             for edge in edges {
                 // SkeletalTrapezoidation.cpp:737 if (!isEndOfCentral(edge))
@@ -4247,9 +4223,9 @@ impl FilterNoncentralRegions<()> for SkeletalTrapezoidation<'_> {
                     // SkeletalTrapezoidation.cpp:739 continue;
                     continue;
                 }
-                let to = edge.as_ref().to.unwrap();
-                let bead_count = to.as_ref().data.bead_count;
-                let dtb = to.as_ref().data.distance_to_boundary;
+                let to = self.graph[edge].to.unwrap();
+                let bead_count = self.graph[to].data.bead_count;
+                let dtb = self.graph[to].data.distance_to_boundary;
                 // SkeletalTrapezoidation.cpp:741 if(edge.to->data.bead_count < 0 && edge.to->data.distance_to_boundary != 0)
                 if bead_count < 0 && dtb != 0 {
                     log::warn!("Encountered an uninitialized bead at the boundary!");
@@ -4273,24 +4249,24 @@ impl FilterNoncentralRegions<(EdgePtr, Coord, Coord, Coord)> for SkeletalTrapezo
         &mut self,
         (to_edge, bead_count, traveled_dist, max_dist): (EdgePtr, Coord, Coord, Coord),
     ) -> bool {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:753 coord_t r = to_edge->to->data.distance_to_boundary;
-            let r = to_edge.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
+            let r = self.graph[self.graph[to_edge].to.unwrap()].data.distance_to_boundary;
 
             // SkeletalTrapezoidation.cpp:755 edge_t* next_edge = to_edge->next;
-            let mut next_edge = to_edge.as_ref().next;
-            let twin = to_edge.as_ref().twin;
+            let mut next_edge = self.graph[to_edge].next;
+            let twin = self.graph[to_edge].twin;
             // SkeletalTrapezoidation.cpp:756 for (; next_edge && next_edge != to_edge->twin; next_edge = next_edge->twin->next)
             while next_edge.is_some() && next_edge != twin {
                 let ne = next_edge.unwrap();
-                let ne_to_dtb = ne.as_ref().to.unwrap().as_ref().data.distance_to_boundary;
-                let seg = ne.as_ref().to.unwrap().as_ref().p - ne.as_ref().from.unwrap().as_ref().p;
+                let ne_to_dtb = self.graph[self.graph[ne].to.unwrap()].data.distance_to_boundary;
+                let seg = self.graph[self.graph[ne].to.unwrap()].p - self.graph[self.graph[ne].from.unwrap()].p;
                 // SkeletalTrapezoidation.cpp:758 if (next_edge->to->data.distance_to_boundary >= r || shorter_then(..., scaled<coord_t>(0.01)))
                 if ne_to_dtb >= r || shorter_then(&seg, scaled(0.01)) {
                     // SkeletalTrapezoidation.cpp:760 break;
                     break;
                 }
-                next_edge = ne.as_ref().twin.unwrap().as_ref().next;
+                next_edge = self.graph[self.graph[ne].twin.unwrap()].next;
             }
             // SkeletalTrapezoidation.cpp:763 if (next_edge == to_edge->twin || ! next_edge)
             if next_edge == twin || next_edge.is_none() {
@@ -4300,14 +4276,14 @@ impl FilterNoncentralRegions<(EdgePtr, Coord, Coord, Coord)> for SkeletalTrapezo
             let next_edge = next_edge.unwrap();
 
             // SkeletalTrapezoidation.cpp:768 const coord_t length = (next_edge->to->p - next_edge->from->p).cast<int64_t>().norm();
-            let length = (next_edge.as_ref().to.unwrap().as_ref().p
-                - next_edge.as_ref().from.unwrap().as_ref().p)
+            let length = (self.graph[self.graph[next_edge].to.unwrap()].p
+                - self.graph[self.graph[next_edge].from.unwrap()].p)
                 .length() as Coord;
 
             // SkeletalTrapezoidation.cpp:770 bool dissolve = false;
             let dissolve;
-            let next_to = next_edge.as_ref().to.unwrap();
-            let next_bead_count = next_to.as_ref().data.bead_count;
+            let next_to = self.graph[next_edge].to.unwrap();
+            let next_bead_count = self.graph[next_to].data.bead_count;
             // SkeletalTrapezoidation.cpp:771 if (next_edge->to->data.bead_count == bead_count)
             if next_bead_count == bead_count {
                 // SkeletalTrapezoidation.cpp:773 dissolve = true;
@@ -4333,15 +4309,16 @@ impl FilterNoncentralRegions<(EdgePtr, Coord, Coord, Coord)> for SkeletalTrapezo
             // SkeletalTrapezoidation.cpp:785 if (dissolve)
             if dissolve {
                 // SkeletalTrapezoidation.cpp:787 next_edge->data.setIsCentral(true);
-                next_edge.as_ptr().as_mut().unwrap().data.set_is_central(true);
+                self.graph[next_edge].data.set_is_central(true);
                 // SkeletalTrapezoidation.cpp:788 next_edge->twin->data.setIsCentral(true);
-                next_edge.as_ref().twin.unwrap().as_ptr().as_mut().unwrap().data.set_is_central(true);
+                let target = self.graph[next_edge].twin.unwrap();
+                self.graph[target].data.set_is_central(true);
                 // SkeletalTrapezoidation.cpp:789 next_edge->to->data.bead_count = beading_strategy.getOptimalBeadCount(next_edge->to->data.distance_to_boundary * 2);
-                let dtb = next_to.as_ref().data.distance_to_boundary;
-                next_to.as_ptr().as_mut().unwrap().data.bead_count =
+                let dtb = self.graph[next_to].data.distance_to_boundary;
+                self.graph[next_to].data.bead_count =
                     self.beading_strategy.get_optimal_bead_count(dtb * 2);
                 // SkeletalTrapezoidation.cpp:790 next_edge->to->data.transition_ratio = 0;
-                next_to.as_ptr().as_mut().unwrap().data.transition_ratio = 0.0;
+                self.graph[next_to].data.transition_ratio = 0.0;
             }
             // SkeletalTrapezoidation.cpp:792 return dissolve;
             dissolve
@@ -4365,32 +4342,32 @@ impl<'b> PropagateBeadingsDownward<(&'b mut [EdgePtr], &'b mut Vec<Arc<RwLock<Be
         &mut self,
         (upward_quad_mids, node_beadings): (&'b mut [EdgePtr], &'b mut Vec<Arc<RwLock<BeadingPropagation>>>),
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidation.cpp:1639 for (edge_t* upward_quad_mid : upward_quad_mids)
             for &upward_quad_mid in upward_quad_mids.iter() {
                 if crate::probe_enabled("UPPROBE") {
-                    let dn_central = upward_quad_mid.as_ref().data.is_central();
-                    let f = upward_quad_mid.as_ref().from.unwrap();
-                    let t = upward_quad_mid.as_ref().to.unwrap();
+                    let dn_central = self.graph[upward_quad_mid].data.is_central();
+                    let f = self.graph[upward_quad_mid].from.unwrap();
+                    let t = self.graph[upward_quad_mid].to.unwrap();
                     let dn_equi = !dn_central
-                        && f.as_ref().data.distance_to_boundary
-                            == t.as_ref().data.distance_to_boundary
-                        && f.as_ref().data.has_beading()
-                        && !t.as_ref().data.has_beading();
+                        && self.graph[f].data.distance_to_boundary
+                            == self.graph[t].data.distance_to_boundary
+                        && self.graph[f].data.has_beading()
+                        && !self.graph[t].data.has_beading();
                     dnprobe_tick(dn_central, dn_equi);
                 }
                 // SkeletalTrapezoidation.cpp:1642 if (!upward_quad_mid->data.isCentral())
-                if !upward_quad_mid.as_ref().data.is_central() {
-                    let from = upward_quad_mid.as_ref().from.unwrap();
-                    let to = upward_quad_mid.as_ref().to.unwrap();
+                if !self.graph[upward_quad_mid].data.is_central() {
+                    let from = self.graph[upward_quad_mid].from.unwrap();
+                    let to = self.graph[upward_quad_mid].to.unwrap();
                     // SkeletalTrapezoidation.cpp:1645-1647 if (from->...dtb == to->...dtb && from->hasBeading() && !to->hasBeading())
-                    if from.as_ref().data.distance_to_boundary == to.as_ref().data.distance_to_boundary
-                        && from.as_ref().data.has_beading()
-                        && !to.as_ref().data.has_beading()
+                    if self.graph[from].data.distance_to_boundary == self.graph[to].data.distance_to_boundary
+                        && self.graph[from].data.has_beading()
+                        && !self.graph[to].data.has_beading()
                     {
                         // SkeletalTrapezoidation.cpp:1650 propagateBeadingsDownward(upward_quad_mid->twin, node_beadings);
                         self.propagate_beadings_downward((
-                            upward_quad_mid.as_ref().twin.unwrap(),
+                            self.graph[upward_quad_mid].twin.unwrap(),
                             &mut *node_beadings,
                         ));
                     } else {
@@ -4410,26 +4387,26 @@ impl<'b> PropagateBeadingsDownward<(EdgePtr, &'b mut Vec<Arc<RwLock<BeadingPropa
         &mut self,
         (edge_to_peak, node_beadings): (EdgePtr, &'b mut Vec<Arc<RwLock<BeadingPropagation>>>),
     ) {
-        unsafe {
-            let to = edge_to_peak.as_ref().to.unwrap();
-            let from = edge_to_peak.as_ref().from.unwrap();
+        {
+            let to = self.graph[edge_to_peak].to.unwrap();
+            let from = self.graph[edge_to_peak].from.unwrap();
             // SkeletalTrapezoidation.cpp:1662 coord_t length = (edge_to_peak->to->p - edge_to_peak->from->p).cast<int64_t>().norm();
-            let length = (to.as_ref().p - from.as_ref().p).length() as Coord;
+            let length = (self.graph[to].p - self.graph[from].p).length() as Coord;
             // SkeletalTrapezoidation.cpp:1663 BeadingPropagation& top_beading = *getOrCreateBeading(edge_to_peak->to, node_beadings);
             let top_beading_arc = self.get_or_create_beading(to, node_beadings);
             // SkeletalTrapezoidation.cpp:1664 assert(top_beading.beading.total_thickness >= edge_to_peak->to->data.distance_to_boundary * 2);
             debug_assert!(
-                top_beading_arc.read().beading.total_thickness >= to.as_ref().data.distance_to_boundary * 2
+                top_beading_arc.read().beading.total_thickness >= self.graph[to].data.distance_to_boundary * 2
             );
             // SkeletalTrapezoidation.cpp:1665 if(top_beading.beading.total_thickness < edge_to_peak->to->data.distance_to_boundary * 2)
-            if top_beading_arc.read().beading.total_thickness < to.as_ref().data.distance_to_boundary * 2 {
+            if top_beading_arc.read().beading.total_thickness < self.graph[to].data.distance_to_boundary * 2 {
                 log::warn!("Top bead is beyond the center of the total width.");
             }
             // SkeletalTrapezoidation.cpp:1669 assert(!top_beading.is_upward_propagated_only);
             debug_assert!(!top_beading_arc.read().is_upward_propagated_only);
 
             // SkeletalTrapezoidation.cpp:1671 if(!edge_to_peak->from->data.hasBeading())
-            if !from.as_ref().data.has_beading() {
+            if !self.graph[from].data.has_beading() {
                 // SkeletalTrapezoidation.cpp:1673 BeadingPropagation propagated_beading = top_beading;
                 let mut propagated_beading = top_beading_arc.read().clone();
                 // SkeletalTrapezoidation.cpp:1674 propagated_beading.dist_from_top_source += length;
@@ -4440,16 +4417,16 @@ impl<'b> PropagateBeadingsDownward<(EdgePtr, &'b mut Vec<Arc<RwLock<BeadingPropa
                 let bp = Arc::new(RwLock::new(propagated_beading));
                 node_beadings.push(bp.clone());
                 // SkeletalTrapezoidation.cpp:1676 edge_to_peak->from->data.setBeading(node_beadings.back());
-                from.as_ptr().as_mut().unwrap().data.set_beading(bp);
+                self.graph[from].data.set_beading(bp);
                 // SkeletalTrapezoidation.cpp:1677 assert(propagated_beading.beading.total_thickness >= edge_to_peak->from->data.distance_to_boundary * 2);
-                debug_assert!(total_thickness >= from.as_ref().data.distance_to_boundary * 2);
+                debug_assert!(total_thickness >= self.graph[from].data.distance_to_boundary * 2);
                 // SkeletalTrapezoidation.cpp:1678 if(propagated_beading.beading.total_thickness < edge_to_peak->from->data.distance_to_boundary * 2)
-                if total_thickness < from.as_ref().data.distance_to_boundary * 2 {
+                if total_thickness < self.graph[from].data.distance_to_boundary * 2 {
                     log::warn!("Propagated bead is beyond the center of the total width.");
                 }
             } else {
                 // SkeletalTrapezoidation.cpp:1685 BeadingPropagation& bottom_beading = *edge_to_peak->from->data.getBeading();
-                let bottom_beading_arc = from.as_ref().data.get_beading().unwrap();
+                let bottom_beading_arc = self.graph[from].data.get_beading().unwrap();
                 // SkeletalTrapezoidation.cpp:1686 coord_t total_dist = top_beading.dist_from_top_source + length + bottom_beading.dist_to_bottom_source;
                 let total_dist = top_beading_arc.read().dist_from_top_source
                     + length
@@ -4488,7 +4465,7 @@ impl<'b> PropagateBeadingsDownward<(EdgePtr, &'b mut Vec<Arc<RwLock<BeadingPropa
                         &top_beading_b,
                         ratio_of_top,
                         &bottom_beading_b,
-                        from.as_ref().data.distance_to_boundary,
+                        self.graph[from].data.distance_to_boundary,
                     ));
                     if crate::probe_enabled("PROPCLASS") {
                         if let (Some(wb), Some(wa)) =
@@ -4505,10 +4482,10 @@ impl<'b> PropagateBeadingsDownward<(EdgePtr, &'b mut Vec<Arc<RwLock<BeadingPropa
                     *bottom_beading_arc.write() = new_bottom;
                     // SkeletalTrapezoidation.cpp:1699 assert(merged_beading.total_thickness >= edge_to_peak->from->data.distance_to_boundary * 2);
                     debug_assert!(
-                        merged_beading.total_thickness >= from.as_ref().data.distance_to_boundary * 2
+                        merged_beading.total_thickness >= self.graph[from].data.distance_to_boundary * 2
                     );
                     // SkeletalTrapezoidation.cpp:1700 if(merged_beading.total_thickness < edge_to_peak->from->data.distance_to_boundary * 2)
-                    if merged_beading.total_thickness < from.as_ref().data.distance_to_boundary * 2 {
+                    if merged_beading.total_thickness < self.graph[from].data.distance_to_boundary * 2 {
                         log::warn!("Merged bead is beyond the center of the total width.");
                     }
                 }
@@ -5115,7 +5092,7 @@ impl SkeletalTrapezoidation<'_> {
             return;
         }
         let (mut n, mut sx, mut sy, mut sd, mut sb) = (0i64, 0i64, 0i64, 0i64, 0i64);
-        for nd in self.graph.nodes.iter() {
+        for nd in self.graph.nodes.values() {
             n += 1;
             sx += nd.base.p.x;
             sy += nd.base.p.y;
@@ -5128,7 +5105,7 @@ impl SkeletalTrapezoidation<'_> {
         if crate::probe_enabled("PA_STN") && tag == "pa_st0" {
             let c = CALLS.with(|c| { c.set(c.get() + 1); c.get() });
             if c <= 2 {
-                for nd in self.graph.nodes.iter() {
+                for nd in self.graph.nodes.values() {
                     eprintln!("STN {c} {} {} {}", nd.base.p.x, nd.base.p.y, nd.base.data.distance_to_boundary);
                 }
             }
@@ -5172,16 +5149,16 @@ impl SkeletalTrapezoidation<'_> {
 
     pub(crate) fn tbarach_dump(&self, stage: &str) {
         let mut lines: Vec<String> = Vec::new();
-        for n in self.graph.nodes.iter() {
+        for n in self.graph.nodes.values() {
             lines.push(format!(
                 "TBARACH N {} {} {} bc={}",
                 stage, n.base.p.x, n.base.p.y, n.base.data.bead_count
             ));
         }
-        for e in self.graph.edges.iter() {
-            let (fx, fy, tx, ty) = unsafe {
-                let f = e.base.from.unwrap().as_ref();
-                let t = e.base.to.unwrap().as_ref();
+        for e in self.graph.edges.values() {
+            let (fx, fy, tx, ty) = {
+                let f = &self.graph[e.base.from.unwrap()];
+                let t = &self.graph[e.base.to.unwrap()];
                 (f.p.x, f.p.y, t.p.x, t.p.y)
             };
             let c = if e.base.data.central_is_set() {
@@ -5207,7 +5184,7 @@ impl SkeletalTrapezoidation<'_> {
         }
         let mut central_set = 0usize;
         let mut central = 0usize;
-        for e in self.graph.edges.iter() {
+        for e in self.graph.edges.values() {
             if e.base.data.central_is_set() {
                 central_set += 1;
                 if e.base.data.is_central() {
@@ -5216,7 +5193,7 @@ impl SkeletalTrapezoidation<'_> {
             }
         }
         let mut bc = [0usize; 6];
-        for n in self.graph.nodes.iter() {
+        for n in self.graph.nodes.values() {
             let c = n.base.data.bead_count;
             let slot = if c < 0 {
                 0
@@ -5397,7 +5374,7 @@ impl SkeletalTrapezoidation<'_> {
         }
         let mut edges_with = 0usize;
         let mut items = 0usize;
-        for e in self.graph.edges.iter() {
+        for e in self.graph.edges.values() {
             if e.base.data.has_transitions(true) {
                 edges_with += 1;
                 if let Some(t) = e.base.data.get_transitions() {

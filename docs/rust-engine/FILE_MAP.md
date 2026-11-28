@@ -55,7 +55,7 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 91 |
 | of the rest, 25 tokens or more | 277 |
 | in a C++ unit with no Rust file | 22 |
-| Rust functions with no C++ function of that name in the pair | 8951 |
+| Rust functions with no C++ function of that name in the pair | 8963 |
 
 By tier:
 
@@ -171,7 +171,7 @@ their function names come from, when there is one.
 |-|-|-|-|
 | `algorithm/line_segmentation/mod.rs` | module | 0 |  |
 | `algorithm/mod.rs` | module | 0 |  |
-| `app_slice.rs` | no C++ file of this name | 76 |  |
+| `app_slice.rs` | no C++ file of this name | 78 |  |
 | `app_slice/plate_filament_map.rs` | no C++ file of this name | 7 |  |
 | `arachne/beading_strategy/mod.rs` | module | 0 |  |
 | `arachne/mod.rs` | module | 0 |  |
@@ -562,8 +562,8 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 
 Missing in the Rust file:
 
-- `AppConfig::get` :70 (67 tokens, overload) — in `any_ptr.rs`, `clipper_utils.rs`, `clonable_ptr.rs`
-- `AppConfig::get` :84 (23 tokens, overload) — in `any_ptr.rs`, `clipper_utils.rs`, `clonable_ptr.rs`
+- `AppConfig::get` :70 (67 tokens, overload) — in `any_ptr.rs`, `arachne/utils/half_edge_graph.rs`, `clipper_utils.rs`
+- `AppConfig::get` :84 (23 tokens, overload) — in `any_ptr.rs`, `arachne/utils/half_edge_graph.rs`, `clipper_utils.rs`
 - `AppConfig::set` :87 (68 tokens, overload) — in `color.rs`, `config.rs`, `cut_surface.rs`
 - `AppConfig::set` :121 (43 tokens, overload) — in `color.rs`, `config.rs`, `cut_surface.rs`
 - `AppConfig::has` :147 (14 tokens, overload) — in `config.rs`, `enum_bitmask.rs`, `g_code_reader.rs`
@@ -727,8 +727,8 @@ Tier 1. C++ functions 41 (plus 2 constructors, 0 destructors, 0 operators), Rust
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- divergent: `SkeletalTrapezoidation::discretize` :218 and `SkeletalTrapezoidation::discretize` :425 (4%, 0.16x)
-- divergent: `SkeletalTrapezoidation::constructFromPolygons` :391 and `SkeletalTrapezoidation::construct_from_polygons` :692 (1%, 0.02x)
+- divergent: `SkeletalTrapezoidation::discretize` :218 and `SkeletalTrapezoidation::discretize` :424 (4%, 0.16x)
+- divergent: `SkeletalTrapezoidation::constructFromPolygons` :391 and `SkeletalTrapezoidation::construct_from_polygons` :691 (1%, 0.02x)
 
 Missing in the Rust file:
 
@@ -736,43 +736,43 @@ Missing in the Rust file:
 
 Rust only:
 
-- `scaled_c` :67
-- `TransitionMidRef::new` :97
-- `SkeletalTrapezoidation::new` :150
-- `SkeletalTrapezoidation::make_node` :204
-- `SkeletalTrapezoidation::discretize_inner` :444
-- `SkeletalTrapezoidation::construct_from_polygons_with` :704
-- `SkeletalTrapezoidation::construct_from_voronoi_diagram` :819
-- `SkeletalTrapezoidation::quadstart_dense_new` :3679
-- `get_source_point_index` :4695 — C++ has it in `Geometry/VoronoiUtils`
-- `beadprobe` :4728
-- `beadpair` :4829
-- `junctionprobe` :4946
-- `cjprobe` :5010
-- `propprobe` :5043
-- `graphprobe` :5077
-- `SkeletalTrapezoidation::awst_on_inner` :5106
-- `SkeletalTrapezoidation::pa_st` :5112
-- `SkeletalTrapezoidation::pa_vd_dump` :5141
-- `SkeletalTrapezoidation::tbarach_dump` :5173
-- `SkeletalTrapezoidation::central_census` :5204
-- `centralprobe` :5241
-- `iscprobe` :5297
-- `geomprobe` :5341
-- `SkeletalTrapezoidation::transition_census` :5394
-- `transprobe` :5412
-- `gnbprobe` :5444
-- `propclass_tick` :5488
-- `interp_delta_counts` :5525
-- `propclass_interp_delta` :5537
-- `upprobe_tick` :5559
-- `tiedens_tick` :5595
-- `dnprobe_tick` :5614
-- `census_tick` :5648
-- `gbuild_disc` :5690
-- `gbuild_tick` :5699
-- `conv_cell` :5739
-- `conv_stage` :5750
+- `scaled_c` :65
+- `TransitionMidRef::new` :95
+- `SkeletalTrapezoidation::new` :151
+- `SkeletalTrapezoidation::make_node` :205
+- `SkeletalTrapezoidation::discretize_inner` :443
+- `SkeletalTrapezoidation::construct_from_polygons_with` :703
+- `SkeletalTrapezoidation::construct_from_voronoi_diagram` :818
+- `SkeletalTrapezoidation::quadstart_dense_new` :3667
+- `get_source_point_index` :4672 — C++ has it in `Geometry/VoronoiUtils`
+- `beadprobe` :4705
+- `beadpair` :4806
+- `junctionprobe` :4923
+- `cjprobe` :4987
+- `propprobe` :5020
+- `graphprobe` :5054
+- `SkeletalTrapezoidation::awst_on_inner` :5083
+- `SkeletalTrapezoidation::pa_st` :5089
+- `SkeletalTrapezoidation::pa_vd_dump` :5118
+- `SkeletalTrapezoidation::tbarach_dump` :5150
+- `SkeletalTrapezoidation::central_census` :5181
+- `centralprobe` :5218
+- `iscprobe` :5274
+- `geomprobe` :5318
+- `SkeletalTrapezoidation::transition_census` :5371
+- `transprobe` :5389
+- `gnbprobe` :5421
+- `propclass_tick` :5465
+- `interp_delta_counts` :5502
+- `propclass_interp_delta` :5514
+- `upprobe_tick` :5536
+- `tiedens_tick` :5572
+- `dnprobe_tick` :5591
+- `census_tick` :5625
+- `gbuild_disc` :5667
+- `gbuild_tick` :5676
+- `conv_cell` :5716
+- `conv_stage` :5727
 
 ### `Arachne/SkeletalTrapezoidationEdge` (.hpp) and `arachne/skeletal_trapezoidation_edge.rs`
 
@@ -798,19 +798,19 @@ Tier 1. C++ functions 12 (plus 2 constructors, 0 destructors, 0 operators), Rust
 
 Rust only:
 
-- `as_st_edge` :62
-- `as_st_node` :72
-- `STHalfEdge::new` :79
-- `STHalfEdge::as_edge_ptr` :87
-- `STHalfEdgeNode::new` :267
-- `STHalfEdgeNode::as_node_ptr` :275
-- `STHalfEdgeNode::clone_node` :282
-- `SkeletalTrapezoidationGraph::new` :427
-- `SkeletalTrapezoidationGraph::edge_ptr` :437
-- `SkeletalTrapezoidationGraph::node_ptr` :443
-- `SkeletalTrapezoidationGraph::default` :1083
-- `distance_to_squared_closest_point` :1096
-- `distance_to_infinite_squared_closest_point` :1124
+- `STHalfEdge::new` :60
+- `STHalfEdgeNode::new` :240
+- `STHalfEdgeNode::clone_node` :249
+- `SkeletalTrapezoidationGraph::new` :384
+- `SkeletalTrapezoidationGraph::st_edge` :394
+- `SkeletalTrapezoidationGraph::st_node` :400
+- `SkeletalTrapezoidationGraph::index` :990
+- `SkeletalTrapezoidationGraph::index_mut` :997
+- `SkeletalTrapezoidationGraph::index` :1005
+- `SkeletalTrapezoidationGraph::index_mut` :1012
+- `SkeletalTrapezoidationGraph::default` :1018
+- `distance_to_squared_closest_point` :1025
+- `distance_to_infinite_squared_closest_point` :1053
 
 ### `Arachne/SkeletalTrapezoidationJoint` (.hpp) and `arachne/skeletal_trapezoidation_joint.rs`
 
@@ -906,8 +906,8 @@ Missing in the Rust file:
 - `ExtrusionLine::empty` :62 (9 tokens) — in `aabb_tree_indirect.rs`, `aabb_tree_lines.rs`, `bounding_box.rs`
 - `ExtrusionLine::begin` :94 (9 tokens, overload) — in `clipper_utils.rs`, `edge_grid.rs`, `ex_polygon.rs`
 - `ExtrusionLine::end` :95 (9 tokens, overload) — in `clipper_utils.rs`, `edge_grid.rs`, `ex_polygon.rs`
-- `ExtrusionLine::front` :98 (9 tokens, overload) — in `edge_grid.rs`, `gcode/tool_ordering.rs`
-- `ExtrusionLine::back` :99 (9 tokens, overload) — in `edge_grid.rs`, `gcode/tool_ordering.rs`
+- `ExtrusionLine::front` :98 (9 tokens, overload) — in `arachne/utils/half_edge_graph.rs`, `edge_grid.rs`, `gcode/tool_ordering.rs`
+- `ExtrusionLine::back` :99 (9 tokens, overload) — in `arachne/utils/half_edge_graph.rs`, `edge_grid.rs`, `gcode/tool_ordering.rs`
 - `ExtrusionLine::insert` :112 (14 tokens, overload) — in `arachne/utils/sparse_line_grid.rs`, `arachne/utils/sparse_point_grid.rs`, `cut_surface.rs`
 - `to_thick_polyline` :221 (192 tokens, overload)
 - `get_extents` :253 (28 tokens) — in `emboss.rs`, `ex_polygon.rs`, `ex_polygon_collection.rs`
@@ -936,39 +936,51 @@ Rust only:
 
 ### `Arachne/utils/HalfEdge` (.hpp) and `arachne/utils/half_edge.rs`
 
-Tier 1. C++ functions 0 (plus 1 constructors, 0 destructors, 1 operators), Rust functions 9. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
+Tier 1. C++ functions 0 (plus 1 constructors, 0 destructors, 1 operators), Rust functions 2. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
 
 Rust only:
 
-- `HalfEdge::new` :66
-- `HalfEdge::ptr_eq` :83
-- `HalfEdge::twin_mut` :91
-- `HalfEdge::next_mut` :99
-- `HalfEdge::prev_mut` :107
-- `HalfEdge::from_ref` :115
-- `HalfEdge::to_ref` :123
-- `HalfEdge::from_mut` :131
-- `HalfEdge::to_mut` :139
+- `HalfEdge::new` :73
+- `HalfEdge::ptr_eq` :91
 
 ### `Arachne/utils/HalfEdgeGraph` (.hpp) and `arachne/utils/half_edge_graph.rs`
 
-Tier 1. C++ functions 0, Rust functions 2. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
+Tier 1. C++ functions 0, Rust functions 23. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
 
 Rust only:
 
-- `HalfEdgeGraph::new` :47
-- `HalfEdgeGraph::default` :56
+- `EdgeHandle::from_slot` :20
+- `EdgeHandle::slot` :23
+- `NodeHandle::from_slot` :29
+- `NodeHandle::slot` :32
+- `HandleList::new` :50
+- `HandleList::push_front` :54
+- `HandleList::push_back` :61
+- `HandleList::front` :68 — C++ has it in `Arachne/utils/ExtrusionLine`, `Print`
+- `HandleList::back` :72 — C++ has it in `Arachne/utils/ExtrusionLine`, `Print`
+- `HandleList::iter` :76
+- `HandleList::values` :80
+- `HandleList::len` :84
+- `HandleList::is_empty` :87 — C++ has it in `PresetBundle`
+- `HandleList::retain` :91
+- `HandleList::get` :94 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `HandleList::get_mut` :97
+- `HandleList::default` :103
+- `HalfEdgeGraph::new` :142
+- `HalfEdgeGraph::default` :151
+- `HalfEdgeGraph::index` :159
+- `HalfEdgeGraph::index_mut` :165
+- `HalfEdgeGraph::index` :172
+- `HalfEdgeGraph::index_mut` :178
 
 ### `Arachne/utils/HalfEdgeNode` (.hpp) and `arachne/utils/half_edge_node.rs`
 
-Tier 1. C++ functions 0 (plus 1 constructors, 0 destructors, 1 operators), Rust functions 4. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
+Tier 1. C++ functions 0 (plus 1 constructors, 0 destructors, 1 operators), Rust functions 2. Matched 0: faithful 0, partial 0, divergent 0, stub 0.
 
 Rust only:
 
-- `HalfEdgeNode::new` :43
-- `HalfEdgeNode::ptr_eq` :57
-- `HalfEdgeNode::incident_edge_ref` :65
-- `HalfEdgeNode::incident_edge_mut` :73
+- `HalfEdgeNode::new` :51
+- `HalfEdgeNode::ptr_eq` :66
 
 ### `Arachne/utils/PolygonsPointIndex` (.hpp) and `arachne/utils/polygons_point_index.rs`
 
@@ -997,7 +1009,7 @@ Tier 1. C++ functions 3 (plus 2 constructors, 0 destructors, 0 operators), Rust 
 
 Missing in the Rust file:
 
-- `segment_traits<Slic3r::Arachne::PolygonsSegmentIndex>::get` :42 (21 tokens) — in `any_ptr.rs`, `app_config.rs`, `clipper_utils.rs`
+- `segment_traits<Slic3r::Arachne::PolygonsSegmentIndex>::get` :42 (21 tokens) — in `any_ptr.rs`, `app_config.rs`, `arachne/utils/half_edge_graph.rs`
 
 Rust only:
 
@@ -6287,7 +6299,7 @@ Missing in the Rust file:
 - `Line::distance_to_squared` :187 (25 tokens, overload) — in `aabb_tree_lines.rs`, `cut_surface.rs`
 - `Line::distance_to_infinite_squared` :192 (25 tokens, overload)
 - `Polygon_3D::get_lines` :302 (98 tokens) — in `aabb_tree_lines.rs`
-- `segment_traits<Slic3r::Line>::get` :328 (17 tokens) — in `any_ptr.rs`, `app_config.rs`, `clipper_utils.rs`
+- `segment_traits<Slic3r::Line>::get` :328 (17 tokens) — in `any_ptr.rs`, `app_config.rs`, `arachne/utils/half_edge_graph.rs`
 
 Rust only:
 
@@ -6827,7 +6839,7 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 
 Missing in the Rust file:
 
-- `segment_traits<Slic3r::ColoredLine>::get` :42 (21 tokens) — in `any_ptr.rs`, `app_config.rs`, `clipper_utils.rs`
+- `segment_traits<Slic3r::ColoredLine>::get` :42 (21 tokens) — in `any_ptr.rs`, `app_config.rs`, `arachne/utils/half_edge_graph.rs`
 - `extract_colored_segments` :1151 (1048 tokens, overload)
 
 Rust only:
@@ -7486,7 +7498,7 @@ Missing in the Rust file:
 - `get_extents` :274 (24 tokens, overload) — in `emboss.rs`, `ex_polygon.rs`, `ex_polygon_collection.rs`
 - `ClosestPointInRadiusLookup::insert` :413 (49 tokens, overload) — in `arachne/utils/extrusion_line.rs`, `arachne/utils/sparse_line_grid.rs`, `arachne/utils/sparse_point_grid.rs`
 - `apply` :603 (26 tokens, overload) — in `app_slice.rs`, `config.rs`, `extruder.rs`
-- `point_traits<Slic3r::Point>::get` :661 (22 tokens) — in `any_ptr.rs`, `app_config.rs`, `clipper_utils.rs`
+- `point_traits<Slic3r::Point>::get` :661 (22 tokens) — in `any_ptr.rs`, `app_config.rs`, `arachne/utils/half_edge_graph.rs`
 - `point_mutable_traits<Slic3r::Point>::set` :669 (17 tokens) — in `app_config.rs`, `color.rs`, `config.rs`
 - `point_mutable_traits<Slic3r::Point>::construct` :672 (12 tokens) — in `fill/fill_adaptive.rs`, `geometry/bounding_box.rs`
 - `serialize` :683 (17 tokens) — in `config.rs`, `ex_polygon_serialize.rs`, `multi_nozzle_utils.rs`
@@ -8314,8 +8326,8 @@ Missing in the Rust file:
 - `PrintRegion::set_config` :179 (14 tokens, overload) — in `print_region.rs`
 - `ConstVectorOfPtrsAdaptor::begin` :207 (9 tokens) — in `arachne/utils/extrusion_line.rs`, `clipper_utils.rs`, `edge_grid.rs`
 - `ConstVectorOfPtrsAdaptor::end` :208 (15 tokens) — in `arachne/utils/extrusion_line.rs`, `clipper_utils.rs`, `edge_grid.rs`
-- `ConstVectorOfPtrsAdaptor::front` :209 (9 tokens) — in `arachne/utils/extrusion_line.rs`, `edge_grid.rs`, `gcode/tool_ordering.rs`
-- `ConstVectorOfPtrsAdaptor::back` :211 (9 tokens) — in `arachne/utils/extrusion_line.rs`, `edge_grid.rs`, `gcode/tool_ordering.rs`
+- `ConstVectorOfPtrsAdaptor::front` :209 (9 tokens) — in `arachne/utils/extrusion_line.rs`, `arachne/utils/half_edge_graph.rs`, `edge_grid.rs`
+- `ConstVectorOfPtrsAdaptor::back` :211 (9 tokens) — in `arachne/utils/extrusion_line.rs`, `arachne/utils/half_edge_graph.rs`, `edge_grid.rs`
 - `ConstVectorOfPtrsAdaptor::empty` :213 (9 tokens, overload) — in `aabb_tree_indirect.rs`, `aabb_tree_lines.rs`, `bounding_box.rs`
 - `ConstVectorOfPtrsAdaptor::vector` :216 (25 tokens) — in `geometry/line.rs`, `texture_to_color/cgal_utils.rs`
 - `PrintObject::get_layer` :475 (8 tokens, overload) — in `gcode/multi_material.rs`
@@ -11489,7 +11501,7 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 
 Missing in the Rust file:
 
-- `AnyPtr::get` :107 (9 tokens, overload) — in `app_config.rs`, `clipper_utils.rs`, `clonable_ptr.rs`
+- `AnyPtr::get` :107 (9 tokens, overload) — in `app_config.rs`, `arachne/utils/half_edge_graph.rs`, `clipper_utils.rs`
 
 Rust only:
 
@@ -14296,7 +14308,7 @@ Tier 4. C++ functions 10, Rust functions 8. Matched 8: faithful 8, partial 0, di
 
 Missing in the Rust file:
 
-- `indexed_access<Slic3r::BoundingBox, 0, d>::get` :107 (10 tokens, overload) — in `any_ptr.rs`, `app_config.rs`, `clipper_utils.rs`
+- `indexed_access<Slic3r::BoundingBox, 0, d>::get` :107 (10 tokens, overload) — in `any_ptr.rs`, `app_config.rs`, `arachne/utils/half_edge_graph.rs`
 - `indexed_access<Slic3r::BoundingBox, 0, d>::set` :110 (11 tokens, overload) — in `app_config.rs`, `color.rs`, `config.rs`
 
 ### `SLA/Clustering` (.cpp+.hpp) and `sla/clustering.rs`

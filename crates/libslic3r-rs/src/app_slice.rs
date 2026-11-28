@@ -437,6 +437,11 @@ pub struct CliJobSettings<'a> {
     pub overrides: Option<&'a SliceOverrides<'a>>,
     pub nozzle: Option<&'a NozzleOverride<'a>>,
     pub load_parent: Option<&'a dyn Fn(&Path, &serde_json::Value) -> Option<DynamicPrintConfig>>,
+    /// main.cpp 9701-9736, 9806-9821: the plate type the printer preset of a
+    /// settings-file run selects, from its printer_model, printer_variant and
+    /// printer_settings_id; the root CLI reports it and returns the
+    /// curr_bed_type value.
+    pub printer_plate: Option<&'a dyn Fn(&str, &str, &str) -> Option<String>>,
 }
 
 impl CliJobSettings<'_> {
@@ -461,6 +466,140 @@ fn read_external_nozzle_map(settings: &mut serde_json::Value) -> bool {
     };
     settings["filament_nozzle_map"] = rows.iter().map(i32::to_string).collect::<Vec<_>>().into();
     true
+}
+
+/// main.cpp 9714-9821: a run whose printer comes from a settings file that
+/// states no plate type, and no --curr-bed-type, slices on the plate the desktop
+/// selects for that printer preset (desktop_plate_type_for_printer, main.cpp
+/// 6231-6253), not on curr_bed_type's ConfigDef default (btPC, PrintConfig.cpp
+/// 1861). The values are read after the file's bundled parent and the flags
+/// have landed (main.cpp 9686-9701). A nozzle the printer preset is not built
+/// for is refused first (9746-9790), and then no plate is chosen. Gate
+/// CLI_PRINTER_DEFAULT_PLATE (faithful; =0 keeps the ConfigDef default).
+fn apply_printer_default_plate(job: &CliJobSettings<'_>, file_states_plate: bool, settings: &mut serde_json::Value) {
+    let Some(pick) = job.printer_plate else { return; };
+    let flags = job.overrides.map(|o| o.values);
+    if file_states_plate || flags.is_some_and(|v| v.contains_key("curr_bed_type"))
+        || !crate::faithful_gate("CLI_PRINTER_DEFAULT_PLATE")
+    {
+        return;
+    }
+    if let Some(nozzle) = job.nozzle {
+        let config = crate::print::full_print_config_from_settings(settings);
+        if (nozzle.check_variant)(&config, nozzle.given).is_some() {
+            return;
+        }
+    }
+    let text = |key: &str| flags.and_then(|v| v.get(key).cloned())
+        .or_else(|| settings.get(key).and_then(|v| v.as_str()).map(str::to_owned))
+        .unwrap_or_default();
+    if let Some(bed) = pick(&text("printer_model"), &text("printer_variant"), &text("printer_settings_id")) {
+        settings["curr_bed_type"] = bed.into();
+    }
+}
+
+/// main.cpp 10069-10187 (BambuStudio.cpp 3804-3825, 4496-4559, 7088,
+/// 7170-7191): extruder_nozzle_stats, how many nozzles of each flow type each
+/// extruder holds, which automatic grouping reads. Stats the input carries are
+/// read as they are (extruder_nozzle_stats_new first); an input without them
+/// gets the printer's extruder_max_nozzle_count nozzles of the
+/// nozzle_volume_type flow per extruder, a Hybrid slot taking the preset's
+/// per-slot defaults. On a printer with several extruders or nozzles each
+/// extruder then takes its flow type, the per-slot nozzle keys are derived
+/// from the counts when the input's are not consistent, and the stats are
+/// written back. The root CLI takes no nozzle-rack flags and loads no project
+/// here, so command_line_nozzle_rack, the AMS sync and the printer change of
+/// main.cpp 10147-10160 have nothing to do (cli_nozzle_options.cpp 76-79,
+/// 152-154). Gate CLI_SETTINGS_NOZZLE_STATS (faithful).
+/// `project` is true for a project sliced with its own settings, whose
+/// project_facts.current_nozzle_volume_type (cli_load_settings.cpp 552-555) is
+/// the config's own nozzle_volume_type; an STL has no project facts.
+fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut serde_json::Value, project: bool) -> Result<()> {
+    use crate::config::{ConfigOptionResolver, ConfigOptionStrings};
+    use crate::preset_bundle::{
+        build_extruder_full_stat_from_nozzle_stat, count_default_nozzle_volume_types,
+        per_slot_nozzle_options_consistent, sync_per_slot_nozzle_options_from_full_stat, ExtruderNozzleStat,
+    };
+    use crate::print_config::enums::NozzleVolumeType;
+    let strings = |config: &DynamicPrintConfig, key: &str| config.option(key)
+        .and_then(|o| o.vector_values_any()?.downcast_ref::<Vec<String>>().cloned())
+        .filter(|values| values.iter().any(|s| !s.is_empty()));
+    let ints = |config: &DynamicPrintConfig, key: &str| config.option(key)
+        .and_then(|o| o.vector_values_any()?.downcast_ref::<Vec<i32>>().cloned());
+    let carried = strings(config, "extruder_nozzle_stats_new").or_else(|| strings(config, "extruder_nozzle_stats"));
+    let Some(max_nozzle_count) = ints(config, "extruder_max_nozzle_count").filter(|v| !v.is_empty()) else { return Ok(()); };
+    let Some(new_extruder_count) = config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()) else {
+        return Ok(());
+    };
+    let slot_count = max_nozzle_count.len();
+    let opt_nvt = ints(config, "nozzle_volume_type").unwrap_or_default();
+    let mut stats = ExtruderNozzleStat::default();
+    if let Some(carried) = carried {
+        // BambuStudio.cpp 4555-4559.
+        stats.set_raw_stat(&crate::print_config::config_def::get_extruder_nozzle_stats(&carried));
+    } else {
+        // BambuStudio.cpp 4536-4553.
+        let mut curr_volume_map_value = vec![NozzleVolumeType::NvtStandard as i32; slot_count];
+        if !opt_nvt.is_empty() {
+            for (idx, value) in curr_volume_map_value.iter_mut().enumerate() {
+                *value = opt_nvt.get(idx).copied().unwrap_or(*opt_nvt.last().unwrap());
+            }
+        }
+        stats.on_printer_model_change_cli(&curr_volume_map_value, &max_nozzle_count);
+        for eid in 0..slot_count {
+            if curr_volume_map_value[eid] != NozzleVolumeType::NvtHybrid as i32 {
+                continue;
+            }
+            let mut first = true;
+            for (vt, cnt) in count_default_nozzle_volume_types(config, eid as i32, max_nozzle_count[eid]) {
+                stats.set_extruder_nozzle_count(eid as i32, vt, cnt, first);
+                first = false;
+            }
+        }
+    }
+    // BambuStudio.cpp 3804-3825: the flow type per extruder (main.cpp 10128-10137).
+    let mut new_nozzle_volume_type: Vec<NozzleVolumeType> = Vec::new();
+    if opt_nvt.len() >= new_extruder_count {
+        new_nozzle_volume_type.extend(opt_nvt[..new_extruder_count].iter().map(|&v| NozzleVolumeType::from_i32(v)));
+    } else {
+        if project {
+            new_nozzle_volume_type.extend(opt_nvt.iter().map(|&v| NozzleVolumeType::from_i32(v)));
+        }
+        new_nozzle_volume_type.resize(new_extruder_count, NozzleVolumeType::NvtStandard);
+    }
+    let support_multi_nozzle = max_nozzle_count.iter().any(|&v| v > 1);
+    if !(new_extruder_count > 1 || support_multi_nozzle) {
+        return Ok(());
+    }
+    let derived = !per_slot_nozzle_options_consistent(config);
+    if derived {
+        let single_ext_multi_nozzle = crate::print_config::config_def::is_single_ext_multi_nozzle(config);
+        for (eid, &nvt) in new_nozzle_volume_type.iter().enumerate() {
+            if single_ext_multi_nozzle {
+                stats.on_volume_type_switch(eid as i32, nvt);
+            } else if nvt != NozzleVolumeType::NvtHybrid {
+                let count = stats.get_extruder_nozzle_count(eid as i32, None);
+                stats.set_extruder_nozzle_count(eid as i32, nvt, count, true);
+            }
+        }
+        let variant = config.option("printer_variant")
+            .and_then(|o| o.single_value_any()?.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let full_stat = build_extruder_full_stat_from_nozzle_stat(&stats, &max_nozzle_count, &variant);
+        sync_per_slot_nozzle_options_from_full_stat(config, &full_stat)?;
+    }
+    // BambuStudio.cpp 7191: re-serialised every time.
+    let saved = crate::print_config::config_def::save_extruder_nozzle_stats_to_string(&stats.get_raw_stat());
+    config.set_key_value("extruder_nozzle_stats", Box::new(ConfigOptionStrings::from_values(saved.clone())));
+    settings["extruder_nozzle_stats"] = saved.into();
+    if derived {
+        for key in ["extruder_nozzle_count", "extruder_nozzle_volume_type", "extruder_nozzle_diameter", "extruder_nozzle_slot"] {
+            if let Some(elems) = config.option(key).and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()) {
+                settings[key] = elems.into();
+            }
+        }
+    }
+    Ok(())
 }
 
 fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&SliceOverrides<'_>>, nozzle: Option<&NozzleOverride<'_>>) -> Result<DynamicPrintConfig> {
@@ -531,7 +670,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -620,8 +759,13 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
     let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
     let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
+    let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
+    apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
+    if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
+        settle_extruder_nozzle_stats(&mut config, &mut settings_value, false)?;
+    }
     if map_gate {
         if supplied {
             let count = crate::g_code::front_end_project_filament_count(&config);
@@ -1443,7 +1587,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -1544,8 +1688,30 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
     let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING") && crate::faithful_gate("PLATE_FILAMENT_ROUTING");
     let supplied = map_gate && settings_override.is_some() && read_external_nozzle_map(&mut settings_value);
+    let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(settings_override, &mut settings_value)?;
+    // main.cpp 9716-9717: a geometry-only 3MF (no project settings) takes its
+    // plate as an STL does.
+    if embedded_settings.is_none() {
+        apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
+    }
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
+    // main.cpp 10069-10187 for a project, over the settings as merged. A
+    // settings file names another printer only as a machine file
+    // (cli_load_settings.cpp 686-691); that printer change (machine_switch,
+    // fit_project_nozzles_to_printer, cli_load_settings.cpp 1158-1180) is not
+    // wired, so such a run is left as it was.
+    let printer_change = settings_override.is_some() && {
+        let doc: Option<serde_json::Value> = serde_json::from_str(settings_str).ok();
+        let text = |doc: Option<&serde_json::Value>, key: &str| doc.and_then(|d| d.get(key)?.as_str()).unwrap_or_default().to_owned();
+        let saved: Option<serde_json::Value> = embedded_settings.as_deref().and_then(|s| serde_json::from_str(s).ok());
+        text(doc.as_ref(), "type") == "machine" && !text(doc.as_ref(), "name").is_empty()
+            && text(doc.as_ref(), "name") != text(saved.as_ref(), "printer_settings_id")
+    };
+    if !printer_change && crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
+        // A geometry-only 3MF has no project facts, as an STL.
+        settle_extruder_nozzle_stats(&mut config, &mut settings_value, embedded_settings.is_some())?;
+    }
     // main.cpp 10430-10518. Until slicing selects individual plates, only a
     // single imported plate gives the merged model a unique physical map.
     let multi_extruder = crate::gcode::wipe_tower::cfg_floats(&config, "nozzle_diameter").len() > 1;

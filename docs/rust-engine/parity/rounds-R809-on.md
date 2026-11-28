@@ -245,8 +245,23 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1018 | Derive the manual filament map from an explicit external physical nozzle map. | root CLI main.cpp, plate filament map | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1019 | Hand the grouped filament map to the typed configuration on multi-filament jobs. | Print.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1020 | Run the SLA support point projection and layer loops on disjoint mutable iterators. | SLA/SupportPointGenerator.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1021 | Link the Arachne half-edge graph by safe handles; take the printer preset's plate and the settings file's nozzle inventory in the root CLI. | Arachne HalfEdge*, SkeletalTrapezoidation*, root main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
+
+- R1021. The Arachne half-edge graph reached its edges and nodes through raw
+  pointers into lists (70 unsafe sites per target). Edge and node handles now
+  index arenas whose slots never move, and a deque keeps each C++ list's order;
+  every traversal walks a copy of the handles in list order. All Arachne native
+  tests pass unchanged, and the four standard files are R1020's bytes. In the
+  root CLI, a settings file without `curr_bed_type` now takes the printer
+  preset's plate and prints `slicer_cli`'s `PrinterDefaultPlate` event (main.cpp
+  6231-6253, 9701-9736, 9806-9821; desktop_presets.cpp 26-70, 435-500;
+  `CLI_PRINTER_DEFAULT_PLATE`; before: Cool Plate at 35 C where `slicer_cli`
+  gives Textured PEI at 55 C), and a settings-file run publishes the nozzle
+  inventory and per-slot keys (main.cpp 10069-10187;
+  `CLI_SETTINGS_NOZZLE_STATS`). Each has a portable test recorded from
+  `slicer_cli` that fails with its gate off.
 
 - R1020. SupportPointGenerator.cpp 88–155 lets each worker own one support
   point or one layer; the port reached them through a shared raw pointer with

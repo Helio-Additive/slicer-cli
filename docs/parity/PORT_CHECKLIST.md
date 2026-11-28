@@ -585,7 +585,7 @@ Rust file: `any_ptr.rs`. Status: **partial**. Not listed: 7 constructors, 2 oper
 **class `AnyPtr`**
 
 - [~] `get_ptr` (line 32) → `any_ptr.rs:73` — partial
-- [~] `get` (line 107) → `app_config.rs, clipper_utils.rs, clonable_ptr.rs` — not in the paired file
+- [~] `get` (line 107) → `app_config.rs, arachne/utils/half_edge_graph.rs, clipper_utils.rs` — not in the paired file
 - [x] `get` (line 108) → `any_ptr.rs:160`
 - [x] `get_shared_cpy` (line 123) → `any_ptr.rs:206`
 - [x] `convert_unique_to_shared` (line 133) → `any_ptr.rs:226`
@@ -607,10 +607,10 @@ Rust file: `app_config.rs`. Status: **partial**. Not listed: 1 constructors.
 - [x] `dirty` (line 64) → `app_config.rs:1263`
 - [v] `get_hms_host` (line 65) → `app_config.rs:179` — R953: tests/app_config_keys_native_parity.rs (app_config_keys_match_the_pin; vectors from tests/data/app_config_keys/gen.cpp calling the pin's AppConfig::set and AppConfig::get_mouse_device_lock_horizon, which goes through get_3dmouse_device_numeric_value<bool> and string_to_double_decimal_point, and dual_extruder_first_slice_video_app_config_key): 20 stored strings (1, 0, 0.5, -0, -1, abc, 1e3, empty, 2,5, 1e-7, nan, inf, 0x10, 1abc, true, false, 00, -0.0, 1e-400, 1e400) give the pin's found flag and value, a missing device and a missing key give not found, 8 printer model names (spaces, tabs, UTF-8, empty) give the pin's key bytes: AppConfig::get_language_code over 10 stored languages (empty, zh_CN, zh_TW, en, en_US, e, de_DE, zh_cn, a UTF-8 value, ja_JP.UTF-8) and AppConfig::get_hms_host over 6 environments give the pin's bytes: 1 passed, 46 of 46 cases equal. (the body reads as divergent to the estimate)
 - [x] `set_dirty` (line 67) → `app_config.rs:1268`
-- [~] `get` (line 70) → `any_ptr.rs, clipper_utils.rs, clonable_ptr.rs` — not in the paired file
+- [~] `get` (line 70) → `any_ptr.rs, arachne/utils/half_edge_graph.rs, clipper_utils.rs` — not in the paired file
 - [x] `get` (line 82) → `app_config.rs:1279`
 - [x] `reset` (line 84) → `app_config.rs:190`
-- [~] `get` (line 84) → `any_ptr.rs, clipper_utils.rs, clonable_ptr.rs` — not in the paired file
+- [~] `get` (line 84) → `any_ptr.rs, arachne/utils/half_edge_graph.rs, clipper_utils.rs` — not in the paired file
 - [x] `get_bool` (line 86) → `app_config.rs:1289`
 - [~] `set` (line 87) → `color.rs, config.rs, cut_surface.rs` — not in the paired file
 - [~] `set_defaults` (line 91) → `app_config.rs:199` — divergent
@@ -787,49 +787,49 @@ Rust file: `arachne/skeletal_trapezoidation.rs`. Status: **partial**. Not listed
 **free functions**
 
 - [~] `export_graph_to_svg` (line 28) → `multi_material_segmentation.rs` — not in the paired file
-- [x] `normal` (line 1310) → `arachne/skeletal_trapezoidation.rs:4675`
+- [x] `normal` (line 1310) → `arachne/skeletal_trapezoidation.rs:4652`
 
 **class `SkeletalTrapezoidation`**
 
-- [v] `transferEdge` (line 107) → `arachne/skeletal_trapezoidation.rs:226` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ.
-- [v] `discretize` (line 218) → `arachne/skeletal_trapezoidation.rs:425` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ. (the body reads as divergent to the estimate)
-- [v] `computePointCellRange` (line 330) → `arachne/skeletal_trapezoidation.rs:612` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ.
-- [v] `constructFromPolygons` (line 391) → `arachne/skeletal_trapezoidation.rs:692` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ. (the body reads as divergent to the estimate)
+- [v] `transferEdge` (line 107) → `arachne/skeletal_trapezoidation.rs:227` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ.
+- [v] `discretize` (line 218) → `arachne/skeletal_trapezoidation.rs:424` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ. (the body reads as divergent to the estimate)
+- [v] `computePointCellRange` (line 330) → `arachne/skeletal_trapezoidation.rs:611` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ.
+- [v] `constructFromPolygons` (line 391) → `arachne/skeletal_trapezoidation.rs:691` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ. (the body reads as divergent to the estimate)
 - [v] `separatePointyQuadEndNodes` (line 510) → `arachne/skeletal_trapezoidation.rs:985` — R947: tests/skeletal_trapezoidation_construct_native_parity.rs (construct_from_polygons_and_discretize_match_the_pin): the pin's SkeletalTrapezoidation constructor through constructFromPolygons (SkeletalTrapezoidation.cpp 374-516: transferEdge, computePointCellRange, separatePointyQuadEndNodes and the incident-edge pass) and discretize (218-328) from tests/data/skeletal_trapezoidation_construct/gen.cpp on 150 random polygon sets (stars with holes, grid rectangles, thin strips, hole compensation on and off) and two real Majora Voronoi inputs (layer 110 call 1, layer 1 call 1): every node and half-edge in list order, 147,076 graph lines and 60,570 discretized edges, 0 differ.
-- [x] `generateToolpaths` (line 545) → `arachne/skeletal_trapezoidation.rs:1046`
-- [x] `updateIsCentral` (line 603) → `arachne/skeletal_trapezoidation.rs:1203`
-- [x] `filterCentral` (line 653) → `arachne/skeletal_trapezoidation.rs:4149`
-- [x] `filterCentral` (line 664) → `arachne/skeletal_trapezoidation.rs:4179`
-- [x] `filterOuterCentral` (line 690) → `arachne/skeletal_trapezoidation.rs:1270`
-- [x] `updateBeadCount` (line 702) → `arachne/skeletal_trapezoidation.rs:1287`
-- [x] `filterNoncentralRegions` (line 733) → `arachne/skeletal_trapezoidation.rs:4235`
-- [x] `filterNoncentralRegions` (line 751) → `arachne/skeletal_trapezoidation.rs:4272`
-- [x] `generateTransitioningRibs` (line 795) → `arachne/skeletal_trapezoidation.rs:1352`
-- [x] `generateTransitionMids` (line 833) → `arachne/skeletal_trapezoidation.rs:1395`
-- [x] `filterTransitionMids` (line 913) → `arachne/skeletal_trapezoidation.rs:1545`
-- [x] `dissolveNearbyTransitions` (line 982) → `arachne/skeletal_trapezoidation.rs:1701`
-- [x] `dissolveBeadCountRegion` (line 1042) → `arachne/skeletal_trapezoidation.rs:1845`
-- [x] `filterEndOfCentralTransition` (line 1059) → `arachne/skeletal_trapezoidation.rs:1883`
-- [x] `generateAllTransitionEnds` (line 1089) → `arachne/skeletal_trapezoidation.rs:1943`
-- [x] `generateTransitionEnds` (line 1109) → `arachne/skeletal_trapezoidation.rs:1997`
-- [x] `generateTransitionEnd` (line 1146) → `arachne/skeletal_trapezoidation.rs:2075`
-- [x] `isGoingDown` (line 1252) → `arachne/skeletal_trapezoidation.rs:2261`
-- [x] `applyTransitions` (line 1318) → `arachne/skeletal_trapezoidation.rs:2365`
+- [x] `generateToolpaths` (line 545) → `arachne/skeletal_trapezoidation.rs:1045`
+- [x] `updateIsCentral` (line 603) → `arachne/skeletal_trapezoidation.rs:1204`
+- [x] `filterCentral` (line 653) → `arachne/skeletal_trapezoidation.rs:4127`
+- [x] `filterCentral` (line 664) → `arachne/skeletal_trapezoidation.rs:4156`
+- [x] `filterOuterCentral` (line 690) → `arachne/skeletal_trapezoidation.rs:1273`
+- [x] `updateBeadCount` (line 702) → `arachne/skeletal_trapezoidation.rs:1293`
+- [x] `filterNoncentralRegions` (line 733) → `arachne/skeletal_trapezoidation.rs:4212`
+- [x] `filterNoncentralRegions` (line 751) → `arachne/skeletal_trapezoidation.rs:4248`
+- [x] `generateTransitioningRibs` (line 795) → `arachne/skeletal_trapezoidation.rs:1359`
+- [x] `generateTransitionMids` (line 833) → `arachne/skeletal_trapezoidation.rs:1402`
+- [x] `filterTransitionMids` (line 913) → `arachne/skeletal_trapezoidation.rs:1550`
+- [x] `dissolveNearbyTransitions` (line 982) → `arachne/skeletal_trapezoidation.rs:1704`
+- [x] `dissolveBeadCountRegion` (line 1042) → `arachne/skeletal_trapezoidation.rs:1847`
+- [x] `filterEndOfCentralTransition` (line 1059) → `arachne/skeletal_trapezoidation.rs:1885`
+- [x] `generateAllTransitionEnds` (line 1089) → `arachne/skeletal_trapezoidation.rs:1946`
+- [x] `generateTransitionEnds` (line 1109) → `arachne/skeletal_trapezoidation.rs:1998`
+- [x] `generateTransitionEnd` (line 1146) → `arachne/skeletal_trapezoidation.rs:2076`
+- [x] `isGoingDown` (line 1252) → `arachne/skeletal_trapezoidation.rs:2264`
+- [x] `applyTransitions` (line 1318) → `arachne/skeletal_trapezoidation.rs:2368`
 - [x] `isEndOfCentral` (line 1384) → `arachne/skeletal_trapezoidation.rs:2496`
-- [x] `generateExtraRibs` (line 1405) → `arachne/skeletal_trapezoidation.rs:4025`
+- [x] `generateExtraRibs` (line 1405) → `arachne/skeletal_trapezoidation.rs:4005`
 - [x] `generateSegments` (line 1477) → `arachne/skeletal_trapezoidation.rs:2537`
-- [x] `getQuadMaxRedgeTo` (line 1583) → `arachne/skeletal_trapezoidation.rs:2929`
-- [x] `propagateBeadingsUpward` (line 1608) → `arachne/skeletal_trapezoidation.rs:2975`
-- [x] `propagateBeadingsDownward` (line 1637) → `arachne/skeletal_trapezoidation.rs:4364`
-- [x] `propagateBeadingsDownward` (line 1660) → `arachne/skeletal_trapezoidation.rs:4409`
-- [v] `interpolate` (line 1709) → `arachne/skeletal_trapezoidation.rs:4532` — R945: tests/skeletal_trapezoidation_native_parity.rs (interpolate_native_parity): the pin's SkeletalTrapezoidation::interpolate, both overloads (SkeletalTrapezoidation.cpp 1709-1771), from tests/data/skeletal_trapezoidation/gen.cpp on 1,500 three-argument and 3,000 four-argument cases: 0 differ.
-- [v] `interpolate` (line 1752) → `arachne/skeletal_trapezoidation.rs:4593` — R945: tests/skeletal_trapezoidation_native_parity.rs (interpolate_native_parity): the pin's SkeletalTrapezoidation::interpolate, both overloads (SkeletalTrapezoidation.cpp 1709-1771), from tests/data/skeletal_trapezoidation/gen.cpp on 1,500 three-argument and 3,000 four-argument cases: 0 differ.
-- [x] `generateJunctions` (line 1773) → `arachne/skeletal_trapezoidation.rs:3085`
-- [x] `getOrCreateBeading` (line 1852) → `arachne/skeletal_trapezoidation.rs:3289`
-- [x] `getNearestBeading` (line 1894) → `arachne/skeletal_trapezoidation.rs:3382`
-- [x] `addToolpathSegment` (line 1935) → `arachne/skeletal_trapezoidation.rs:3474`
-- [x] `connectJunctions` (line 1982) → `arachne/skeletal_trapezoidation.rs:3686`
-- [x] `generateLocalMaximaSingleBeads` (line 2102) → `arachne/skeletal_trapezoidation.rs:3950`
+- [x] `getQuadMaxRedgeTo` (line 1583) → `arachne/skeletal_trapezoidation.rs:2928`
+- [x] `propagateBeadingsUpward` (line 1608) → `arachne/skeletal_trapezoidation.rs:2974`
+- [x] `propagateBeadingsDownward` (line 1637) → `arachne/skeletal_trapezoidation.rs:4341`
+- [x] `propagateBeadingsDownward` (line 1660) → `arachne/skeletal_trapezoidation.rs:4386`
+- [v] `interpolate` (line 1709) → `arachne/skeletal_trapezoidation.rs:4509` — R945: tests/skeletal_trapezoidation_native_parity.rs (interpolate_native_parity): the pin's SkeletalTrapezoidation::interpolate, both overloads (SkeletalTrapezoidation.cpp 1709-1771), from tests/data/skeletal_trapezoidation/gen.cpp on 1,500 three-argument and 3,000 four-argument cases: 0 differ.
+- [v] `interpolate` (line 1752) → `arachne/skeletal_trapezoidation.rs:4570` — R945: tests/skeletal_trapezoidation_native_parity.rs (interpolate_native_parity): the pin's SkeletalTrapezoidation::interpolate, both overloads (SkeletalTrapezoidation.cpp 1709-1771), from tests/data/skeletal_trapezoidation/gen.cpp on 1,500 three-argument and 3,000 four-argument cases: 0 differ.
+- [x] `generateJunctions` (line 1773) → `arachne/skeletal_trapezoidation.rs:3084`
+- [x] `getOrCreateBeading` (line 1852) → `arachne/skeletal_trapezoidation.rs:3283`
+- [x] `getNearestBeading` (line 1894) → `arachne/skeletal_trapezoidation.rs:3376`
+- [x] `addToolpathSegment` (line 1935) → `arachne/skeletal_trapezoidation.rs:3468`
+- [x] `connectJunctions` (line 1982) → `arachne/skeletal_trapezoidation.rs:3674`
+- [x] `generateLocalMaximaSingleBeads` (line 2102) → `arachne/skeletal_trapezoidation.rs:3930`
 
 ### `Arachne/SkeletalTrapezoidationEdge` (.hpp)
 
@@ -858,24 +858,24 @@ Rust file: `arachne/skeletal_trapezoidation_graph.rs`. Status: **ported**. Not l
 
 **class `STHalfEdge`**
 
-- [x] `canGoUp` (line 16) → `arachne/skeletal_trapezoidation_graph.rs:94`
-- [x] `isUpward` (line 40) → `arachne/skeletal_trapezoidation_graph.rs:139`
-- [x] `distToGoUp` (line 71) → `arachne/skeletal_trapezoidation_graph.rs:183`
-- [x] `getNextUnconnected` (line 108) → `arachne/skeletal_trapezoidation_graph.rs:243`
+- [x] `canGoUp` (line 16) → `arachne/skeletal_trapezoidation_graph.rs:68`
+- [x] `isUpward` (line 40) → `arachne/skeletal_trapezoidation_graph.rs:112`
+- [x] `distToGoUp` (line 71) → `arachne/skeletal_trapezoidation_graph.rs:156`
+- [x] `getNextUnconnected` (line 108) → `arachne/skeletal_trapezoidation_graph.rs:217`
 
 **class `STHalfEdgeNode`**
 
-- [x] `isMultiIntersection` (line 124) → `arachne/skeletal_trapezoidation_graph.rs:294`
-- [x] `isCentral` (line 142) → `arachne/skeletal_trapezoidation_graph.rs:327`
-- [x] `isLocalMaximum` (line 156) → `arachne/skeletal_trapezoidation_graph.rs:357`
+- [x] `isMultiIntersection` (line 124) → `arachne/skeletal_trapezoidation_graph.rs:257`
+- [x] `isCentral` (line 142) → `arachne/skeletal_trapezoidation_graph.rs:290`
+- [x] `isLocalMaximum` (line 156) → `arachne/skeletal_trapezoidation_graph.rs:320`
 
 **class `SkeletalTrapezoidationGraph`**
 
-- [x] `collapseSmallEdges` (line 180) → `arachne/skeletal_trapezoidation_graph.rs:449`
-- [x] `makeRib` (line 315) → `arachne/skeletal_trapezoidation_graph.rs:741`
-- [x] `insertRib` (line 347) → `arachne/skeletal_trapezoidation_graph.rs:839`
-- [x] `insertNode` (line 435) → `arachne/skeletal_trapezoidation_graph.rs:1008`
-- [x] `getSource` (line 462) → `arachne/skeletal_trapezoidation_graph.rs:1057`
+- [x] `collapseSmallEdges` (line 180) → `arachne/skeletal_trapezoidation_graph.rs:406`
+- [x] `makeRib` (line 315) → `arachne/skeletal_trapezoidation_graph.rs:670`
+- [x] `insertRib` (line 347) → `arachne/skeletal_trapezoidation_graph.rs:752`
+- [x] `insertNode` (line 435) → `arachne/skeletal_trapezoidation_graph.rs:912`
+- [x] `getSource` (line 462) → `arachne/skeletal_trapezoidation_graph.rs:961`
 
 ### `Arachne/SkeletalTrapezoidationJoint` (.hpp)
 
@@ -923,8 +923,8 @@ Rust file: `arachne/utils/extrusion_line.rs`. Status: **partial**. Not listed: 4
 - [~] `end` (line 95) → `clipper_utils.rs, edge_grid.rs, ex_polygon.rs` — not in the paired file
 - [x] `rbegin` (line 96) → `arachne/utils/extrusion_line.rs:134`
 - [x] `rend` (line 97) → `arachne/utils/extrusion_line.rs:141`
-- [~] `front` (line 98) → `edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
-- [~] `back` (line 99) → `edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
+- [~] `front` (line 98) → `arachne/utils/half_edge_graph.rs, edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
+- [~] `back` (line 99) → `arachne/utils/half_edge_graph.rs, edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
 - [x] `begin` (line 102) → `arachne/utils/extrusion_line.rs:121`
 - [x] `end` (line 103) → `arachne/utils/extrusion_line.rs:128`
 - [x] `front` (line 104) → `arachne/utils/extrusion_line.rs:100`
@@ -992,7 +992,7 @@ Rust file: `arachne/utils/polygons_segment_index.rs`. Status: **partial**. Not l
 
 **class `segment_traits<Slic3r::Arachne::PolygonsSegmentIndex>`**
 
-- [~] `get` (line 42) → `any_ptr.rs, app_config.rs, clipper_utils.rs` — not in the paired file
+- [~] `get` (line 42) → `any_ptr.rs, app_config.rs, arachne/utils/half_edge_graph.rs` — not in the paired file
 
 ### `Arachne/utils/PolylineStitcher` (.cpp+.hpp)
 
@@ -8291,7 +8291,7 @@ Rust file: `geometry/line.rs`. Status: **partial**. Not listed: 14 constructors,
 
 **class `segment_traits<Slic3r::Line>`**
 
-- [~] `get` (line 328) → `any_ptr.rs, app_config.rs, clipper_utils.rs` — not in the paired file
+- [~] `get` (line 328) → `any_ptr.rs, app_config.rs, arachne/utils/half_edge_graph.rs` — not in the paired file
 
 ### `LocalesUtils` (.cpp+.hpp)
 
@@ -9238,7 +9238,7 @@ Rust file: `multi_material_segmentation.rs`. Status: **partial**. Not listed: 1 
 
 **class `segment_traits<Slic3r::ColoredLine>`**
 
-- [~] `get` (line 42) → `any_ptr.rs, app_config.rs, clipper_utils.rs` — not in the paired file
+- [~] `get` (line 42) → `any_ptr.rs, app_config.rs, arachne/utils/half_edge_graph.rs` — not in the paired file
 
 ### `MultiNozzleUtils` (.cpp+.hpp)
 
@@ -10278,7 +10278,7 @@ Rust file: `geometry/point.rs`. Status: **partial**. Not listed: 8 constructors,
 
 **class `point_traits<Slic3r::Point>`**
 
-- [~] `get` (line 661) → `any_ptr.rs, app_config.rs, clipper_utils.rs` — not in the paired file
+- [~] `get` (line 661) → `any_ptr.rs, app_config.rs, arachne/utils/half_edge_graph.rs` — not in the paired file
 
 ### `Polygon` (.cpp+.hpp)
 
@@ -10829,8 +10829,8 @@ Rust file: `print.rs`. Status: **partial**. Not listed: 12 constructors, 1 destr
 
 - [~] `begin` (line 207) → `arachne/utils/extrusion_line.rs, clipper_utils.rs, edge_grid.rs` — not in the paired file
 - [~] `end` (line 208) → `arachne/utils/extrusion_line.rs, clipper_utils.rs, edge_grid.rs` — not in the paired file
-- [~] `front` (line 209) → `arachne/utils/extrusion_line.rs, edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
-- [~] `back` (line 211) → `arachne/utils/extrusion_line.rs, edge_grid.rs, gcode/tool_ordering.rs` — not in the paired file
+- [~] `front` (line 209) → `arachne/utils/extrusion_line.rs, arachne/utils/half_edge_graph.rs, edge_grid.rs` — not in the paired file
+- [~] `back` (line 211) → `arachne/utils/extrusion_line.rs, arachne/utils/half_edge_graph.rs, edge_grid.rs` — not in the paired file
 - [x] `size` (line 212) → `print.rs:8131`
 - [~] `empty` (line 213) → `aabb_tree_indirect.rs, aabb_tree_lines.rs, bounding_box.rs` — not in the paired file
 - [x] `at` (line 215) → `print.rs:13238`
@@ -11857,7 +11857,7 @@ Rust file: `sla/boost_adapter.rs`. Status: **partial**.
 
 **class `indexed_access<Slic3r::BoundingBox, 0, d>`**
 
-- [~] `get` (line 107) → `any_ptr.rs, app_config.rs, clipper_utils.rs` — not in the paired file
+- [~] `get` (line 107) → `any_ptr.rs, app_config.rs, arachne/utils/half_edge_graph.rs` — not in the paired file
 - [~] `set` (line 110) → `app_config.rs, color.rs, config.rs` — not in the paired file
 
 **class `indexed_access<Slic3r::BoundingBox, 1, d>`**

@@ -5,7 +5,12 @@
 //!
 //! **STATUS:** ✅ COMPLETE - Full implementation with C++ parity
 
-use std::ptr::NonNull;
+/// Handle of a half-edge: its slot in the owning graph's edge arena. This is the
+/// C++ `edge_t*` (HalfEdge.hpp:24-26): a reference into the graph's `std::list<edge_t>`
+/// that stays valid while other elements are inserted or erased. The graph resolves
+/// it (`graph[handle]`), so no raw pointer is dereferenced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EdgeHandle(pub usize);
 
 /// Half-edge structure for representing a directed edge in a graph
 ///
@@ -35,27 +40,29 @@ pub struct HalfEdge<EdgeData, NodeData> {
 
     /// Twin half-edge (opposite direction)
     /// HalfEdge.hpp:24   edge_t* twin = nullptr;
-    pub twin: Option<NonNull<HalfEdge<EdgeData, NodeData>>>,
+    pub twin: Option<EdgeHandle>,
 
     /// Next half-edge in the face
     /// HalfEdge.hpp:25   edge_t* next = nullptr;
-    pub next: Option<NonNull<HalfEdge<EdgeData, NodeData>>>,
+    pub next: Option<EdgeHandle>,
 
     /// Previous half-edge in the face
     /// HalfEdge.hpp:26   edge_t* prev = nullptr;
-    pub prev: Option<NonNull<HalfEdge<EdgeData, NodeData>>>,
+    pub prev: Option<EdgeHandle>,
 
     /// Source node (from)
     /// HalfEdge.hpp:27   node_t* from = nullptr;
-    pub from: Option<NonNull<HalfEdgeNode<EdgeData, NodeData>>>,
+    pub from: Option<NodeHandle>,
 
     /// Target node (to)
     /// HalfEdge.hpp:28   node_t* to = nullptr;
-    pub to: Option<NonNull<HalfEdgeNode<EdgeData, NodeData>>>,
+    pub to: Option<NodeHandle>,
+
+    /// The node data type the C++ template carries (HalfEdge.hpp:13); no field stores it.
+    _node: std::marker::PhantomData<fn() -> NodeData>,
 }
 
-// Forward declaration for HalfEdgeNode
-use super::half_edge_node::HalfEdgeNode;
+use super::half_edge_node::NodeHandle;
 
 impl<EdgeData, NodeData> HalfEdge<EdgeData, NodeData> {
     /// Create a new HalfEdge with the given data
@@ -71,6 +78,7 @@ impl<EdgeData, NodeData> HalfEdge<EdgeData, NodeData> {
             prev: None,
             from: None,
             to: None,
+            _node: std::marker::PhantomData,
         }
     }
 
@@ -83,69 +91,7 @@ impl<EdgeData, NodeData> HalfEdge<EdgeData, NodeData> {
     pub fn ptr_eq(&self, other: &HalfEdge<EdgeData, NodeData>) -> bool {
         std::ptr::eq(self, other)
     }
-
-    /// Get the twin edge (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn twin_mut(&mut self) -> Option<&mut HalfEdge<EdgeData, NodeData>> {
-        self.twin.map(|mut ptr| ptr.as_mut())
-    }
-
-    /// Get the next edge (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn next_mut(&mut self) -> Option<&mut HalfEdge<EdgeData, NodeData>> {
-        self.next.map(|mut ptr| ptr.as_mut())
-    }
-
-    /// Get the previous edge (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn prev_mut(&mut self) -> Option<&mut HalfEdge<EdgeData, NodeData>> {
-        self.prev.map(|mut ptr| ptr.as_mut())
-    }
-
-    /// Get the from node (immutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid
-    pub unsafe fn from_ref(&self) -> Option<&HalfEdgeNode<EdgeData, NodeData>> {
-        self.from.map(|ptr| ptr.as_ref())
-    }
-
-    /// Get the to node (immutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid
-    pub unsafe fn to_ref(&self) -> Option<&HalfEdgeNode<EdgeData, NodeData>> {
-        self.to.map(|ptr| ptr.as_ref())
-    }
-
-    /// Get the from node (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn from_mut(&mut self) -> Option<&mut HalfEdgeNode<EdgeData, NodeData>> {
-        self.from.map(|mut ptr| ptr.as_mut())
-    }
-
-    /// Get the to node (mutable)
-    ///
-    /// # Safety
-    /// The caller must ensure the pointer is valid and not aliased mutably elsewhere
-    pub unsafe fn to_mut(&mut self) -> Option<&mut HalfEdgeNode<EdgeData, NodeData>> {
-        self.to.map(|mut ptr| ptr.as_mut())
-    }
 }
-
-// HalfEdge is safe to send between threads if the data types are Send
-unsafe impl<EdgeData: Send, NodeData: Send> Send for HalfEdge<EdgeData, NodeData> {}
-
-// HalfEdge is safe to share between threads if the data types are Sync
-unsafe impl<EdgeData: Sync, NodeData: Sync> Sync for HalfEdge<EdgeData, NodeData> {}
 
 #[cfg(test)]
 mod tests {

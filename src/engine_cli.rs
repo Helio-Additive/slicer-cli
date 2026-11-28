@@ -207,10 +207,25 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     };
     let overrides = slicer::app_slice::SliceOverrides { values: &values, fill_density, report_rejections: &report };
     let overrides = (!values.is_empty() || !rejected.is_empty()).then_some(&overrides);
+    // main.cpp 9806-9821: the plate the printer preset selects, reported as
+    // slicer_cli reports it.
+    let printer_plate = |model: &str, variant: &str, settings_id: &str| {
+        let choice = printer::printer_default_plate(model, variant, settings_id)?;
+        let message = format!(
+            "The plate type is the printer preset's own: '{}' ({}); give --curr-bed-type to choose another",
+            choice.bed, choice.why
+        );
+        let event = serde_json::json!({"curr_bed_type": choice.bed, "curr_bed_type_reason": choice.why,
+            "event": "presets_resolved", "message": message, "printer": choice.printer,
+            "tag": "PrinterDefaultPlate"});
+        println!("[[SLICER_EVENT]] {event}");
+        Some(choice.bed.to_owned())
+    };
     let job = slicer::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
         load_parent: (file_inherits || nozzle.is_some()).then_some(&load_parent),
+        printer_plate: Some(&printer_plate),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {

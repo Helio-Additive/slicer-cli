@@ -7,33 +7,34 @@
 //! - Arachne/SkeletalTrapezoidationGraph.hpp
 //! - Arachne/SkeletalTrapezoidationGraph.cpp
 //!
-//! Pointer model: the C++ uses CRTP (`edge_t = STHalfEdge`, `node_t = STHalfEdgeNode`)
+//! Handle model: the C++ uses CRTP (`edge_t = STHalfEdge`, `node_t = STHalfEdgeNode`)
 //! and stores them in `std::list`, with raw `edge_t*`/`node_t*` cross-references.
-//! Here the concrete `STHalfEdge`/`STHalfEdgeNode` are stored directly in
-//! `std::collections::LinkedList` (pointer-stable like `std::list`), and the
-//! cross-reference pointers live in the embedded `HalfEdge`/`HalfEdgeNode` `base`
-//! (typed `HalfEdge<EdgeData, NodeData>` / `HalfEdgeNode<EdgeData, NodeData>`).
-//! Both wrappers are `#[repr(C)]` with `base` as the sole field, so the address of
-//! a wrapper equals the address of its `base` and `*STHalfEdge <-> *HalfEdge` casts
-//! are valid — this is the Rust analogue of the C++ CRTP upcast.
+//! Here every `STHalfEdge`/`STHalfEdgeNode` lives in an arena slot of the graph that
+//! never moves or is reused, and the cross-references in the embedded
+//! `HalfEdge`/`HalfEdgeNode` `base` are `EdgeHandle`/`NodeHandle` slot numbers
+//! (`EdgePtr`/`NodePtr`), resolved by indexing the graph (`graph[edge]`). The C++
+//! list order is kept separately (`HandleList::order`), so iteration, insertion at
+//! either end and erasure keep the `std::list` order.
 
 use crate::arachne::skeletal_trapezoidation_edge::{EdgeType, SkeletalTrapezoidationEdge};
 use crate::arachne::skeletal_trapezoidation_joint::SkeletalTrapezoidationJoint;
 use crate::arachne::utils::half_edge::HalfEdge;
+pub use crate::arachne::utils::half_edge_graph::{ArenaHandle, HandleList};
 use crate::arachne::utils::half_edge_graph::HalfEdgeGraph;
 use crate::arachne::utils::half_edge_node::HalfEdgeNode;
+use crate::arachne::utils::half_edge::EdgeHandle;
+use crate::arachne::utils::half_edge_node::NodeHandle;
 use crate::geometry::{shorter_then, Line, Point};
 use crate::Coord;
-use std::ptr::NonNull;
 
 // SkeletalTrapezoidationGraph.hpp:18 STHalfEdge : public HalfEdge<...>
 pub type EdgeData = SkeletalTrapezoidationEdge;
 pub type NodeData = SkeletalTrapezoidationJoint;
 
-/// Raw `HalfEdge` pointer (the C++ `edge_t*`).
-pub type EdgePtr = NonNull<HalfEdge<EdgeData, NodeData>>;
-/// Raw `HalfEdgeNode` pointer (the C++ `node_t*`).
-pub type NodePtr = NonNull<HalfEdgeNode<EdgeData, NodeData>>;
+/// Handle of an edge (the C++ `edge_t*`); `graph[edge]` is the edge.
+pub type EdgePtr = EdgeHandle;
+/// Handle of a node (the C++ `node_t*`); `graph[node]` is the node.
+pub type NodePtr = NodeHandle;
 
 // SkeletalTrapezoidationGraph.hpp:18-47
 // class STHalfEdge : public HalfEdge<SkeletalTrapezoidationJoint, SkeletalTrapezoidationEdge, STHalfEdgeNode, STHalfEdge>
@@ -53,26 +54,6 @@ pub struct STHalfEdgeNode {
     pub base: HalfEdgeNode<EdgeData, NodeData>,
 }
 
-/// Reinterpret a generic `*HalfEdge` (the C++ `edge_t*`) as `*STHalfEdge`.
-/// Mirrors the C++ CRTP identity `edge_t* == STHalfEdge*`.
-///
-/// # Safety
-/// The pointer must originate from an `STHalfEdge` stored in a graph list.
-#[inline]
-pub unsafe fn as_st_edge<'a>(p: EdgePtr) -> &'a STHalfEdge {
-    &*(p.as_ptr() as *const STHalfEdge)
-}
-
-/// Reinterpret a generic `*HalfEdgeNode` (the C++ `node_t*`) as `*STHalfEdgeNode`.
-/// Mirrors the C++ CRTP identity `node_t* == STHalfEdgeNode*`.
-///
-/// # Safety
-/// The pointer must originate from an `STHalfEdgeNode` stored in a graph list.
-#[inline]
-pub unsafe fn as_st_node<'a>(p: NodePtr) -> &'a STHalfEdgeNode {
-    &*(p.as_ptr() as *const STHalfEdgeNode)
-}
-
 impl STHalfEdge {
     // SkeletalTrapezoidationGraph.cpp:15
     // STHalfEdge::STHalfEdge(SkeletalTrapezoidationEdge data) : HalfEdge(data) {}
@@ -82,19 +63,12 @@ impl STHalfEdge {
         }
     }
 
-    /// `&STHalfEdge` -> `*HalfEdge` (C++ `this` upcast).
-    #[inline]
-    pub fn as_edge_ptr(&self) -> EdgePtr {
-        // repr(C) guarantees base is at offset 0.
-        NonNull::new(&self.base as *const _ as *mut _).unwrap()
-    }
-
     // SkeletalTrapezoidationGraph.cpp:17-39
     // bool STHalfEdge::canGoUp(bool strict) const
-    pub fn can_go_up(&self, strict: bool) -> bool {
-        unsafe {
-            let to = self.base.to.unwrap().as_ref();
-            let from = self.base.from.unwrap().as_ref();
+    pub fn can_go_up(&self, graph: &SkeletalTrapezoidationGraph, strict: bool) -> bool {
+        {
+            let to = &graph[self.base.to.unwrap()];
+            let from = &graph[self.base.from.unwrap()];
             // SkeletalTrapezoidationGraph.cpp:19
             if to.data.distance_to_boundary > from.data.distance_to_boundary {
                 // SkeletalTrapezoidationGraph.cpp:21
@@ -112,17 +86,16 @@ impl STHalfEdge {
             let mut outgoing = self.base.next;
             while outgoing.is_some() && outgoing != twin {
                 let outgoing_p = outgoing.unwrap();
-                let outgoing_ref = outgoing_p.as_ref();
                 // SkeletalTrapezoidationGraph.cpp:31
-                if as_st_edge(outgoing_p).can_go_up(false) {
+                if graph.st_edge(outgoing_p).can_go_up(graph, false) {
                     // SkeletalTrapezoidationGraph.cpp:33
                     return true;
                 }
                 // SkeletalTrapezoidationGraph.cpp:35 assert(outgoing->twin); if (!outgoing->twin) return false;
-                if outgoing_ref.twin.is_none() {
+                if graph[outgoing_p].twin.is_none() {
                     return false;
                 }
-                let outgoing_twin = outgoing_ref.twin.unwrap().as_ref();
+                let outgoing_twin = &graph[graph[outgoing_p].twin.unwrap()];
                 // SkeletalTrapezoidationGraph.cpp:36 assert(outgoing->twin->next); if (!outgoing->twin->next) return true;
                 if outgoing_twin.next.is_none() {
                     return true; // This point is on the boundary?! Should never occur
@@ -136,10 +109,10 @@ impl STHalfEdge {
 
     // SkeletalTrapezoidationGraph.cpp:41-70
     // bool STHalfEdge::isUpward() const
-    pub fn is_upward(&self) -> bool {
-        unsafe {
-            let to = self.base.to.unwrap().as_ref();
-            let from = self.base.from.unwrap().as_ref();
+    pub fn is_upward(&self, graph: &SkeletalTrapezoidationGraph) -> bool {
+        {
+            let to = &graph[self.base.to.unwrap()];
+            let from = &graph[self.base.from.unwrap()];
             // SkeletalTrapezoidationGraph.cpp:43
             if to.data.distance_to_boundary > from.data.distance_to_boundary {
                 // SkeletalTrapezoidationGraph.cpp:45
@@ -153,9 +126,9 @@ impl STHalfEdge {
 
             // SkeletalTrapezoidationGraph.cpp:52 Equidistant edge case:
             // SkeletalTrapezoidationGraph.cpp:53
-            let forward_up_dist: Option<Coord> = self.dist_to_go_up();
+            let forward_up_dist: Option<Coord> = self.dist_to_go_up(graph);
             // SkeletalTrapezoidationGraph.cpp:54
-            let backward_up_dist: Option<Coord> = as_st_edge(self.base.twin.unwrap()).dist_to_go_up();
+            let backward_up_dist: Option<Coord> = graph.st_edge(self.base.twin.unwrap()).dist_to_go_up(graph);
             // SkeletalTrapezoidationGraph.cpp:55
             if forward_up_dist.is_some() && backward_up_dist.is_some() {
                 // SkeletalTrapezoidationGraph.cpp:57
@@ -180,10 +153,10 @@ impl STHalfEdge {
 
     // SkeletalTrapezoidationGraph.cpp:72-107
     // std::optional<coord_t> STHalfEdge::distToGoUp() const
-    pub fn dist_to_go_up(&self) -> Option<Coord> {
-        unsafe {
-            let to = self.base.to.unwrap().as_ref();
-            let from = self.base.from.unwrap().as_ref();
+    pub fn dist_to_go_up(&self, graph: &SkeletalTrapezoidationGraph) -> Option<Coord> {
+        {
+            let to = &graph[self.base.to.unwrap()];
+            let from = &graph[self.base.from.unwrap()];
             // SkeletalTrapezoidationGraph.cpp:74
             if to.data.distance_to_boundary > from.data.distance_to_boundary {
                 // SkeletalTrapezoidationGraph.cpp:76
@@ -203,9 +176,8 @@ impl STHalfEdge {
             let mut outgoing = self.base.next;
             while outgoing.is_some() && outgoing != twin {
                 let outgoing_p = outgoing.unwrap();
-                let outgoing_ref = outgoing_p.as_ref();
                 // SkeletalTrapezoidationGraph.cpp:87
-                let dist_to_up = as_st_edge(outgoing_p).dist_to_go_up();
+                let dist_to_up = graph.st_edge(outgoing_p).dist_to_go_up(graph);
                 // SkeletalTrapezoidationGraph.cpp:88
                 if let Some(dist_to_up) = dist_to_up {
                     // SkeletalTrapezoidationGraph.cpp:90
@@ -218,10 +190,10 @@ impl STHalfEdge {
                     }
                 }
                 // SkeletalTrapezoidationGraph.cpp:99 assert(outgoing->twin); if (!outgoing->twin) return std::optional<coord_t>();
-                if outgoing_ref.twin.is_none() {
+                if graph[outgoing_p].twin.is_none() {
                     return None;
                 }
-                let outgoing_twin = outgoing_ref.twin.unwrap().as_ref();
+                let outgoing_twin = &graph[graph[outgoing_p].twin.unwrap()];
                 // SkeletalTrapezoidationGraph.cpp:100 assert(outgoing->twin->next); if (!outgoing->twin->next) return 0;
                 if outgoing_twin.next.is_none() {
                     return Some(0); // This point is on the boundary?! Should never occur
@@ -240,13 +212,14 @@ impl STHalfEdge {
 
     // SkeletalTrapezoidationGraph.cpp:109-121
     // STHalfEdge* STHalfEdge::getNextUnconnected()
-    pub fn get_next_unconnected(&self) -> Option<EdgePtr> {
-        unsafe {
+    //
+    // `this` is the handle of the edge (the C++ `this`), which an arena element does not know.
+    pub fn get_next_unconnected(this: EdgePtr, graph: &SkeletalTrapezoidationGraph) -> Option<EdgePtr> {
+        {
             // SkeletalTrapezoidationGraph.cpp:111 edge_t* result = static_cast<STHalfEdge*>(this);
-            let this = self.as_edge_ptr();
             let mut result = this;
             // SkeletalTrapezoidationGraph.cpp:112 while (result->next)
-            while let Some(next) = result.as_ref().next {
+            while let Some(next) = graph[result].next {
                 // SkeletalTrapezoidationGraph.cpp:114 result = result->next;
                 result = next;
                 // SkeletalTrapezoidationGraph.cpp:115 if (result == this)
@@ -256,7 +229,7 @@ impl STHalfEdge {
                 }
             }
             // SkeletalTrapezoidationGraph.cpp:120 return result->twin;
-            result.as_ref().twin
+            graph[result].twin
         }
     }
 }
@@ -270,29 +243,19 @@ impl STHalfEdgeNode {
         }
     }
 
-    /// `&STHalfEdgeNode` -> `*HalfEdgeNode`.
-    #[inline]
-    pub fn as_node_ptr(&self) -> NodePtr {
-        NonNull::new(&self.base as *const _ as *mut _).unwrap()
-    }
-
     /// Mirror of the C++ implicit copy constructor `STHalfEdgeNode(*other)`:
-    /// copies `data` (Clone), `p` (Copy) and the raw `incident_edge` pointer.
+    /// copies `data` (Clone), `p` (Copy) and the `incident_edge` handle.
     /// (used by `separatePointyQuadEndNodes` — `graph.nodes.emplace_back(*quad_start->from)`.)
     pub fn clone_node(&self) -> Self {
-        Self {
-            base: HalfEdgeNode {
-                data: self.base.data.clone(),
-                p: self.base.p,
-                incident_edge: self.base.incident_edge,
-            },
-        }
+        let mut base = HalfEdgeNode::new(self.base.data.clone(), self.base.p);
+        base.incident_edge = self.base.incident_edge;
+        Self { base }
     }
 
     // SkeletalTrapezoidationGraph.cpp:125-141
     // bool STHalfEdgeNode::isMultiIntersection()
-    pub fn is_multi_intersection(&self) -> bool {
-        unsafe {
+    pub fn is_multi_intersection(&self, graph: &SkeletalTrapezoidationGraph) -> bool {
+        {
             // SkeletalTrapezoidationGraph.cpp:127 int odd_path_count = 0;
             let mut odd_path_count = 0;
             // SkeletalTrapezoidationGraph.cpp:128 edge_t* outgoing = this->incident_edge;
@@ -305,14 +268,14 @@ impl STHalfEdgeNode {
                     // SkeletalTrapezoidationGraph.cpp:132 This is a node on the outside
                     return false;
                 }
-                let outgoing_ref = outgoing.unwrap().as_ref();
+                let outgoing_ref = &graph[outgoing.unwrap()];
                 // SkeletalTrapezoidationGraph.cpp:135 if (outgoing->data.isCentral())
                 if outgoing_ref.data.is_central() {
                     // SkeletalTrapezoidationGraph.cpp:137 odd_path_count++;
                     odd_path_count += 1;
                 }
                 // SkeletalTrapezoidationGraph.cpp:139 outgoing = outgoing->twin->next, outgoing != this->incident_edge
-                outgoing = outgoing_ref.twin.unwrap().as_ref().next;
+                outgoing = graph[outgoing_ref.twin.unwrap()].next;
                 if outgoing == incident_edge {
                     break;
                 }
@@ -324,14 +287,14 @@ impl STHalfEdgeNode {
 
     // SkeletalTrapezoidationGraph.cpp:143-155
     // bool STHalfEdgeNode::isCentral() const
-    pub fn is_central(&self) -> bool {
-        unsafe {
+    pub fn is_central(&self, graph: &SkeletalTrapezoidationGraph) -> bool {
+        {
             // SkeletalTrapezoidationGraph.cpp:145 edge_t* edge = incident_edge;
             let incident_edge = self.base.incident_edge;
             let mut edge = incident_edge;
             // SkeletalTrapezoidationGraph.cpp:146 do { ... } while (edge = edge->twin->next, edge != incident_edge);
             loop {
-                let edge_ref = edge.unwrap().as_ref();
+                let edge_ref = &graph[edge.unwrap()];
                 // SkeletalTrapezoidationGraph.cpp:148 if (edge->data.isCentral())
                 if edge_ref.data.is_central() {
                     // SkeletalTrapezoidationGraph.cpp:150
@@ -342,7 +305,7 @@ impl STHalfEdgeNode {
                     return false;
                 }
                 // SkeletalTrapezoidationGraph.cpp:153 edge = edge->twin->next, edge != incident_edge
-                edge = edge_ref.twin.unwrap().as_ref().next;
+                edge = graph[edge_ref.twin.unwrap()].next;
                 if edge == incident_edge {
                     break;
                 }
@@ -354,8 +317,8 @@ impl STHalfEdgeNode {
 
     // SkeletalTrapezoidationGraph.cpp:157-179
     // bool STHalfEdgeNode::isLocalMaximum(bool strict) const
-    pub fn is_local_maximum(&self, strict: bool) -> bool {
-        unsafe {
+    pub fn is_local_maximum(&self, graph: &SkeletalTrapezoidationGraph, strict: bool) -> bool {
+        {
             // SkeletalTrapezoidationGraph.cpp:159 if (data.distance_to_boundary == 0)
             if self.base.data.distance_to_boundary == 0 {
                 // SkeletalTrapezoidationGraph.cpp:161
@@ -368,17 +331,16 @@ impl STHalfEdgeNode {
             // SkeletalTrapezoidationGraph.cpp:165 do { ... } while (edge = edge->twin->next, edge != incident_edge);
             loop {
                 let edge_p = edge.unwrap();
-                let edge_ref = edge_p.as_ref();
                 // SkeletalTrapezoidationGraph.cpp:167 if (edge->canGoUp(strict))
-                if as_st_edge(edge_p).can_go_up(strict) {
+                if graph.st_edge(edge_p).can_go_up(graph, strict) {
                     // SkeletalTrapezoidationGraph.cpp:169
                     return false;
                 }
                 // SkeletalTrapezoidationGraph.cpp:171 assert(edge->twin); if (!edge->twin) return false;
-                if edge_ref.twin.is_none() {
+                if graph[edge_p].twin.is_none() {
                     return false;
                 }
-                let edge_twin = edge_ref.twin.unwrap().as_ref();
+                let edge_twin = &graph[graph[edge_p].twin.unwrap()];
                 // SkeletalTrapezoidationGraph.cpp:173 if (!edge->twin->next)
                 if edge_twin.next.is_none() {
                     // SkeletalTrapezoidationGraph.cpp:175 This point is on the boundary
@@ -399,26 +361,21 @@ impl STHalfEdgeNode {
 // SkeletalTrapezoidationGraph.hpp:68-102
 // class SkeletalTrapezoidationGraph: public HalfEdgeGraph<...>
 //
-// The base `HalfEdgeGraph<EdgeData, NodeData>` provides the `std::list`-equivalent
-// `LinkedList` members `edges` / `nodes` (pointer-stable). We store the concrete
-// `STHalfEdge` / `STHalfEdgeNode` via separate, dedicated lists here so the stored
-// elements are the *derived* CRTP types (matching C++ `std::list<edge_t>`).
+// The base `HalfEdgeGraph<EdgeData, NodeData>` holds the `std::list` members `edges` /
+// `nodes`. We store the concrete `STHalfEdge` / `STHalfEdgeNode` in dedicated
+// `HandleList`s here so the stored elements are the *derived* CRTP types (matching C++
+// `std::list<edge_t>`).
 #[derive(Debug)]
 pub struct SkeletalTrapezoidationGraph {
     // HalfEdgeGraph.hpp:24 std::list<edge_t> edges;  (derived type: STHalfEdge)
     //
-    // The elements are `Box`ed so a survivor's payload address is STABLE across a
-    // list rebuild: the C++ `std::list<edge_t>` keeps every node at a fixed address
-    // and `std::list::erase` removes one node without touching the others, which the
-    // raw `edge_t*`/`node_t*` cross-references depend on. `std::collections::LinkedList`
-    // has no stable middle-removal (the `cursor_mut` API is unstable), so removal in
-    // `collapse_small_edges` rebuilds the list — which would MOVE plain `STHalfEdge`
-    // values to new addresses and dangle every pointer. Boxing the element means the
-    // rebuild only moves the `Box` (a pointer); the heap `STHalfEdge`/`STHalfEdgeNode`
-    // payload (and thus `&payload.base`, the `edge_t*`/`node_t*`) stays put.
-    pub edges: std::collections::LinkedList<Box<STHalfEdge>>,
+    // The C++ `std::list<edge_t>` keeps every element at a fixed address and
+    // `std::list::erase` removes one element without touching the others, which the
+    // `edge_t*`/`node_t*` cross-references depend on. `HandleList` keeps every element
+    // in an arena slot that never moves, so a handle stays valid the same way.
+    pub edges: HandleList<STHalfEdge, EdgePtr>,
     // HalfEdgeGraph.hpp:25 std::list<node_t> nodes;  (derived type: STHalfEdgeNode)
-    pub nodes: std::collections::LinkedList<Box<STHalfEdgeNode>>,
+    pub nodes: HandleList<STHalfEdgeNode, NodePtr>,
     /// Carries the (currently unused) generic base graph members for completeness.
     _base: HalfEdgeGraph<EdgeData, NodeData>,
 }
@@ -426,68 +383,68 @@ pub struct SkeletalTrapezoidationGraph {
 impl SkeletalTrapezoidationGraph {
     pub fn new() -> Self {
         Self {
-            edges: std::collections::LinkedList::new(),
-            nodes: std::collections::LinkedList::new(),
+            edges: HandleList::new(),
+            nodes: HandleList::new(),
             _base: HalfEdgeGraph::new(),
         }
     }
 
-    /// `&mut STHalfEdge` -> `*HalfEdge` (used to populate base pointer fields).
+    /// The `STHalfEdge` behind a handle (the C++ CRTP identity `edge_t* == STHalfEdge*`).
     #[inline]
-    pub fn edge_ptr(edge: &STHalfEdge) -> EdgePtr {
-        NonNull::new(&edge.base as *const _ as *mut _).unwrap()
+    pub fn st_edge(&self, edge: EdgePtr) -> &STHalfEdge {
+        self.edges.get(edge)
     }
 
-    /// `&STHalfEdgeNode` -> `*HalfEdgeNode`.
+    /// The `STHalfEdgeNode` behind a handle (the C++ CRTP identity `node_t* == STHalfEdgeNode*`).
     #[inline]
-    pub fn node_ptr(node: &STHalfEdgeNode) -> NodePtr {
-        NonNull::new(&node.base as *const _ as *mut _).unwrap()
+    pub fn st_node(&self, node: NodePtr) -> &STHalfEdgeNode {
+        self.nodes.get(node)
     }
 
     // SkeletalTrapezoidationGraph.cpp:181-314
     // void SkeletalTrapezoidationGraph::collapseSmallEdges(coord_t snap_dist)
     pub fn collapse_small_edges(&mut self, snap_dist: Coord) {
-        unsafe {
+        {
             // SkeletalTrapezoidationGraph.cpp:183-184
             //   std::unordered_map<edge_t*, std::list<edge_t>::iterator> edge_locator;
             //   std::unordered_map<node_t*, std::list<node_t>::iterator> node_locator;
             //
             // The C++ locators map a pointer back to its `std::list` iterator so an
-            // arbitrary element can be erased in O(1). With a `LinkedList` the only
-            // stable way to remove a specific element by pointer identity is to splice
-            // the list around it; we collect the set of pointers to be removed and
-            // rebuild the list at the end, preserving order. (`std::list::erase` does
-            // not change the relative order of surviving elements either.)
+            // arbitrary element can be erased in O(1). Here we collect the handles to be
+            // removed and erase them from the lists at the end, preserving the order of
+            // the others (`std::list::erase` does not change the relative order of the
+            // surviving elements either).
             //
             // SkeletalTrapezoidationGraph.cpp:196-208
             //   safelyRemoveEdge(...) — erase an edge, advancing the loop iterator when
             //   it is the one being erased.
-            let mut edges_to_remove: std::collections::HashSet<*const HalfEdge<EdgeData, NodeData>> =
-                std::collections::HashSet::new();
-            let mut nodes_to_remove: std::collections::HashSet<
-                *const HalfEdgeNode<EdgeData, NodeData>,
-            > = std::collections::HashSet::new();
+            let mut edges_to_remove: std::collections::HashSet<EdgePtr> = std::collections::HashSet::new();
+            let mut nodes_to_remove: std::collections::HashSet<NodePtr> = std::collections::HashSet::new();
 
             // SkeletalTrapezoidationGraph.cpp:210-213
             // auto should_collapse = [snap_dist](node_t* a, node_t* b)
             //     { return shorter_then(a->p - b->p, snap_dist); };
-            let should_collapse = |a: NodePtr, b: NodePtr| -> bool {
-                shorter_then(&(a.as_ref().p - b.as_ref().p), snap_dist)
+            let should_collapse = |graph: &Self, a: NodePtr, b: NodePtr| -> bool {
+                shorter_then(&(graph[a].p - graph[b].p), snap_dist)
             };
 
             // SkeletalTrapezoidationGraph.cpp:215 for (auto edge_it = edges.begin(); edge_it != edges.end();)
-            for edge_it in self.edges.iter() {
-                let quad_start_p = Self::edge_ptr(edge_it);
+            //
+            // The body erases (deferred, below) but never inserts, so walking a copy of the
+            // handles in list order visits the same elements as the C++ iterator.
+            let edge_its: Vec<EdgePtr> = self.edges.iter().collect();
+            for edge_it in edge_its {
+                let quad_start_p = edge_it;
                 // In C++ an edge removed via safelyRemoveEdge is erased from the list and
                 // is therefore never visited again. With deferred removal the element is
                 // still physically present during this pass, so skip it explicitly to
                 // mirror the C++ iteration (a removed quad_start would otherwise be
                 // re-processed since its `prev` may be null).
-                if edges_to_remove.contains(&(&edge_it.base as *const _)) {
+                if edges_to_remove.contains(&edge_it) {
                     continue;
                 }
                 // SkeletalTrapezoidationGraph.cpp:217 if (edge_it->prev)
-                if edge_it.base.prev.is_some() {
+                if self[edge_it].prev.is_some() {
                     // SkeletalTrapezoidationGraph.cpp:219 edge_it++; continue;
                     continue;
                 }
@@ -496,42 +453,42 @@ impl SkeletalTrapezoidationGraph {
                 let quad_start = quad_start_p;
                 // SkeletalTrapezoidationGraph.cpp:224 edge_t* quad_end = quad_start; while (quad_end->next) quad_end = quad_end->next;
                 let mut quad_end = quad_start;
-                while let Some(next) = quad_end.as_ref().next {
+                while let Some(next) = self[quad_end].next {
                     quad_end = next;
                 }
                 // SkeletalTrapezoidationGraph.cpp:225 edge_t* quad_mid = (quad_start->next == quad_end)? nullptr : quad_start->next;
-                let quad_mid: Option<EdgePtr> = if quad_start.as_ref().next == Some(quad_end) {
+                let quad_mid: Option<EdgePtr> = if self[quad_start].next == Some(quad_end) {
                     None
                 } else {
-                    quad_start.as_ref().next
+                    self[quad_start].next
                 };
 
                 // SkeletalTrapezoidationGraph.cpp:228 if (quad_mid && should_collapse(quad_mid->from, quad_mid->to))
                 if let Some(quad_mid) = quad_mid {
-                    let quad_mid_ref = quad_mid.as_ref();
-                    if should_collapse(quad_mid_ref.from.unwrap(), quad_mid_ref.to.unwrap()) {
+                    if should_collapse(self, self[quad_mid].from.unwrap(), self[quad_mid].to.unwrap()) {
                         // SkeletalTrapezoidationGraph.cpp:230-235 assert(quad_mid->twin); ... continue;
-                        if quad_mid_ref.twin.is_none() {
+                        if self[quad_mid].twin.is_none() {
                             log::warn!("Encountered quad edge without a twin.");
                             continue; //Prevent accessing unallocated memory.
                         }
-                        let quad_mid_twin = quad_mid_ref.twin.unwrap();
-                        let quad_mid_from = quad_mid_ref.from.unwrap();
+                        let quad_mid_twin = self[quad_mid].twin.unwrap();
+                        let quad_mid_from = self[quad_mid].from.unwrap();
                         // SkeletalTrapezoidationGraph.cpp:236 int count = 0;
                         let mut count = 0;
                         // SkeletalTrapezoidationGraph.cpp:237 for (edge_t* edge_from_3 = quad_end; edge_from_3 && edge_from_3 != quad_mid->twin; edge_from_3 = edge_from_3->twin->next)
                         let mut edge_from_3: Option<EdgePtr> = Some(quad_end);
                         while edge_from_3.is_some() && edge_from_3 != Some(quad_mid_twin) {
-                            let mut ef3 = edge_from_3.unwrap();
+                            let ef3 = edge_from_3.unwrap();
                             // SkeletalTrapezoidationGraph.cpp:239 edge_from_3->from = quad_mid->from;
-                            ef3.as_mut().from = Some(quad_mid_from);
+                            self[ef3].from = Some(quad_mid_from);
                             // SkeletalTrapezoidationGraph.cpp:240 edge_from_3->twin->to = quad_mid->from;
-                            ef3.as_ref().twin.unwrap().as_ptr().as_mut().unwrap().to =
+                            let target = self[ef3].twin.unwrap();
+                            self[target].to =
                                 Some(quad_mid_from);
                             // SkeletalTrapezoidationGraph.cpp:241-244 if (count > 50) { std::cerr << ... }
                             if count > 50 {
-                                let from_p = ef3.as_ref().from.unwrap().as_ref().p;
-                                let to_p = ef3.as_ref().to.unwrap().as_ref().p;
+                                let from_p = self[self[ef3].from.unwrap()].p;
+                                let to_p = self[self[ef3].to.unwrap()].p;
                                 eprintln!("{:?} - {:?}", from_p, to_p);
                             }
                             // SkeletalTrapezoidationGraph.cpp:245 if (++count > 1000) break;
@@ -539,114 +496,102 @@ impl SkeletalTrapezoidationGraph {
                             if count > 1000 {
                                 break;
                             }
-                            edge_from_3 = ef3.as_ref().twin.unwrap().as_ref().next;
+                            edge_from_3 = self[self[ef3].twin.unwrap()].next;
                         }
 
                         // SkeletalTrapezoidationGraph.cpp:251-255 collapse top comment
                         // SkeletalTrapezoidationGraph.cpp:256 if (quad_mid->from->incident_edge == quad_mid)
-                        if quad_mid_from.as_ref().incident_edge == Some(quad_mid) {
+                        if self[quad_mid_from].incident_edge == Some(quad_mid) {
                             // SkeletalTrapezoidationGraph.cpp:258 if (quad_mid->twin->next)
-                            if let Some(qm_twin_next) = quad_mid_twin.as_ref().next {
+                            if let Some(qm_twin_next) = self[quad_mid_twin].next {
                                 // SkeletalTrapezoidationGraph.cpp:260 quad_mid->from->incident_edge = quad_mid->twin->next;
-                                quad_mid_from.as_ptr().as_mut().unwrap().incident_edge =
+                                self[quad_mid_from].incident_edge =
                                     Some(qm_twin_next);
                             } else {
                                 // SkeletalTrapezoidationGraph.cpp:264 quad_mid->from->incident_edge = quad_mid->prev->twin;
-                                quad_mid_from.as_ptr().as_mut().unwrap().incident_edge =
-                                    quad_mid_ref.prev.unwrap().as_ref().twin;
+                                self[quad_mid_from].incident_edge =
+                                    self[self[quad_mid].prev.unwrap()].twin;
                             }
                         }
 
                         // SkeletalTrapezoidationGraph.cpp:268 nodes.erase(node_locator[quad_mid->to]);
-                        nodes_to_remove.insert(quad_mid_ref.to.unwrap().as_ptr() as *const _);
+                        nodes_to_remove.insert(self[quad_mid].to.unwrap());
 
                         // SkeletalTrapezoidationGraph.cpp:270 quad_mid->prev->next = quad_mid->next;
-                        quad_mid_ref.prev.unwrap().as_ptr().as_mut().unwrap().next =
-                            quad_mid_ref.next;
+                        let target = self[quad_mid].prev.unwrap();
+                        self[target].next =
+                            self[quad_mid].next;
                         // SkeletalTrapezoidationGraph.cpp:271 quad_mid->next->prev = quad_mid->prev;
-                        quad_mid_ref.next.unwrap().as_ptr().as_mut().unwrap().prev =
-                            quad_mid_ref.prev;
+                        let target = self[quad_mid].next.unwrap();
+                        self[target].prev =
+                            self[quad_mid].prev;
                         // SkeletalTrapezoidationGraph.cpp:272 quad_mid->twin->next->prev = quad_mid->twin->prev;
-                        quad_mid_twin
-                            .as_ref()
-                            .next
-                            .unwrap()
-                            .as_ptr()
-                            .as_mut()
-                            .unwrap()
-                            .prev = quad_mid_twin.as_ref().prev;
+                        let target = self[quad_mid_twin].next.unwrap();
+                        self[target].prev = self[quad_mid_twin].prev;
                         // SkeletalTrapezoidationGraph.cpp:273 quad_mid->twin->prev->next = quad_mid->twin->next;
-                        quad_mid_twin
-                            .as_ref()
-                            .prev
-                            .unwrap()
-                            .as_ptr()
-                            .as_mut()
-                            .unwrap()
-                            .next = quad_mid_twin.as_ref().next;
+                        let target = self[quad_mid_twin].prev.unwrap();
+                        self[target].next = self[quad_mid_twin].next;
 
                         // SkeletalTrapezoidationGraph.cpp:275 safelyRemoveEdge(quad_mid->twin, ...);
-                        edges_to_remove.insert(quad_mid_twin.as_ptr() as *const _);
+                        edges_to_remove.insert(quad_mid_twin);
                         // SkeletalTrapezoidationGraph.cpp:276 safelyRemoveEdge(quad_mid, ...);
-                        edges_to_remove.insert(quad_mid.as_ptr() as *const _);
+                        edges_to_remove.insert(quad_mid);
                     }
                 }
 
                 // SkeletalTrapezoidationGraph.cpp:279-282 collapse sides comment +
                 // if (should_collapse(quad_start->from, quad_end->to) && should_collapse(quad_start->to, quad_end->from))
                 if should_collapse(
-                    quad_start.as_ref().from.unwrap(),
-                    quad_end.as_ref().to.unwrap(),
+                    self,
+                    self[quad_start].from.unwrap(),
+                    self[quad_end].to.unwrap(),
                 ) && should_collapse(
-                    quad_start.as_ref().to.unwrap(),
-                    quad_end.as_ref().from.unwrap(),
+                    self,
+                    self[quad_start].to.unwrap(),
+                    self[quad_end].from.unwrap(),
                 ) {
                     // SkeletalTrapezoidationGraph.cpp:283 Collapse start and end edges and remove whole cell
-                    let quad_start_twin = quad_start.as_ref().twin.unwrap();
-                    let quad_end_twin = quad_end.as_ref().twin.unwrap();
-                    let quad_end_to = quad_end.as_ref().to.unwrap();
-                    let quad_end_from = quad_end.as_ref().from.unwrap();
+                    let quad_start_twin = self[quad_start].twin.unwrap();
+                    let quad_end_twin = self[quad_end].twin.unwrap();
+                    let quad_end_to = self[quad_end].to.unwrap();
+                    let quad_end_from = self[quad_end].from.unwrap();
 
                     // SkeletalTrapezoidationGraph.cpp:285 quad_start->twin->to = quad_end->to;
-                    quad_start_twin.as_ptr().as_mut().unwrap().to = Some(quad_end_to);
+                    self[quad_start_twin].to = Some(quad_end_to);
                     // SkeletalTrapezoidationGraph.cpp:286 quad_end->to->incident_edge = quad_end->twin;
-                    quad_end_to.as_ptr().as_mut().unwrap().incident_edge = Some(quad_end_twin);
+                    self[quad_end_to].incident_edge = Some(quad_end_twin);
                     // SkeletalTrapezoidationGraph.cpp:287 if (quad_end->from->incident_edge == quad_end)
-                    if quad_end_from.as_ref().incident_edge == Some(quad_end) {
+                    if self[quad_end_from].incident_edge == Some(quad_end) {
                         // SkeletalTrapezoidationGraph.cpp:289 if (quad_end->twin->next)
-                        if let Some(qe_twin_next) = quad_end_twin.as_ref().next {
+                        if let Some(qe_twin_next) = self[quad_end_twin].next {
                             // SkeletalTrapezoidationGraph.cpp:291 quad_end->from->incident_edge = quad_end->twin->next;
-                            quad_end_from.as_ptr().as_mut().unwrap().incident_edge =
+                            self[quad_end_from].incident_edge =
                                 Some(qe_twin_next);
                         } else {
                             // SkeletalTrapezoidationGraph.cpp:295 quad_end->from->incident_edge = quad_end->prev->twin;
-                            quad_end_from.as_ptr().as_mut().unwrap().incident_edge =
-                                quad_end.as_ref().prev.unwrap().as_ref().twin;
+                            self[quad_end_from].incident_edge =
+                                self[self[quad_end].prev.unwrap()].twin;
                         }
                     }
                     // SkeletalTrapezoidationGraph.cpp:298 nodes.erase(node_locator[quad_start->from]);
-                    nodes_to_remove.insert(quad_start.as_ref().from.unwrap().as_ptr() as *const _);
+                    nodes_to_remove.insert(self[quad_start].from.unwrap());
 
                     // SkeletalTrapezoidationGraph.cpp:300 quad_start->twin->twin = quad_end->twin;
-                    quad_start_twin.as_ptr().as_mut().unwrap().twin = Some(quad_end_twin);
+                    self[quad_start_twin].twin = Some(quad_end_twin);
                     // SkeletalTrapezoidationGraph.cpp:301 quad_end->twin->twin = quad_start->twin;
-                    quad_end_twin.as_ptr().as_mut().unwrap().twin = Some(quad_start_twin);
+                    self[quad_end_twin].twin = Some(quad_start_twin);
                     // SkeletalTrapezoidationGraph.cpp:302 safelyRemoveEdge(quad_start, ...);
-                    edges_to_remove.insert(quad_start.as_ptr() as *const _);
+                    edges_to_remove.insert(quad_start);
                     // SkeletalTrapezoidationGraph.cpp:303 safelyRemoveEdge(quad_end, ...);
-                    edges_to_remove.insert(quad_end.as_ptr() as *const _);
+                    edges_to_remove.insert(quad_end);
                 }
                 // SkeletalTrapezoidationGraph.cpp:305-312 comment + iterator advance (handled by for loop)
             }
 
             // Apply the deferred erasures (std::list::erase preserves order of survivors).
             //
-            // The elements are `Box`ed, so popping/re-pushing moves only the `Box`
-            // pointer — the heap `STHalfEdge`/`STHalfEdgeNode` payload (and thus
-            // `&payload.base`, the live `edge_t*`/`node_t*`) stays at its address.
-            // The removal set was filled with `quad_*.as_ptr()` (== `&payload.base`),
-            // and `&e.base` below (via `Box` deref) is that same stable address, so
-            // the identity comparison matches and survivors keep valid pointers.
+            // The removal sets hold handles; the survivors keep their arena slots, so
+            // every other handle stays valid.
             // R667 — COLLAPSEPROBE. R666 put the near-boundary edge deficit at 1.62x
             // with local connectivity 1.36x thinner than the node count predicts. This
             // counts what this function actually removes, so it can be compared against
@@ -675,12 +620,12 @@ impl SkeletalTrapezoidationGraph {
                     let mut sh = 0u64;
                     let mut sh_removed = 0u64;
                     for eg in self.edges.iter() {
-                        if let (Some(f), Some(t)) = (eg.base.from, eg.base.to) {
-                            if f.as_ref().data.distance_to_boundary < 20_000
-                                && t.as_ref().data.distance_to_boundary < 20_000
+                        if let (Some(f), Some(t)) = (self[eg].from, self[eg].to) {
+                            if self[f].data.distance_to_boundary < 20_000
+                                && self[t].data.distance_to_boundary < 20_000
                             {
                                 sh += 1;
-                                if edges_to_remove.contains(&(&eg.base as *const _)) {
+                                if edges_to_remove.contains(&eg) {
                                     sh_removed += 1;
                                 }
                             }
@@ -712,26 +657,10 @@ impl SkeletalTrapezoidationGraph {
                 }
             }
             if !edges_to_remove.is_empty() {
-                let mut new_edges: std::collections::LinkedList<Box<STHalfEdge>> =
-                    std::collections::LinkedList::new();
-                while let Some(e) = self.edges.pop_front() {
-                    let p = &e.base as *const _;
-                    if !edges_to_remove.contains(&p) {
-                        new_edges.push_back(e);
-                    }
-                }
-                self.edges = new_edges;
+                self.edges.retain(|e| !edges_to_remove.contains(&e));
             }
             if !nodes_to_remove.is_empty() {
-                let mut new_nodes: std::collections::LinkedList<Box<STHalfEdgeNode>> =
-                    std::collections::LinkedList::new();
-                while let Some(n) = self.nodes.pop_front() {
-                    let p = &n.base as *const _;
-                    if !nodes_to_remove.contains(&p) {
-                        new_nodes.push_back(n);
-                    }
-                }
-                self.nodes = new_nodes;
+                self.nodes.retain(|n| !nodes_to_remove.contains(&n));
             }
         }
     }
@@ -745,10 +674,10 @@ impl SkeletalTrapezoidationGraph {
         end_source_point: Point,
         _is_next_to_start_or_end: bool,
     ) {
-        unsafe {
+        {
             // SkeletalTrapezoidationGraph.cpp:318 Point p;
             // SkeletalTrapezoidationGraph.cpp:319 Line(start_source_point, end_source_point).distance_to_infinite_squared(prev_edge->to->p, &p);
-            let prev_to_p = prev_edge.as_ref().to.unwrap().as_ref().p;
+            let prev_to_p = self[self[*prev_edge].to.unwrap()].p;
             let p = distance_to_infinite_squared_closest_point(
                 start_source_point,
                 end_source_point,
@@ -757,77 +686,61 @@ impl SkeletalTrapezoidationGraph {
             // SkeletalTrapezoidationGraph.cpp:320 coord_t dist = (prev_edge->to->p - p).cast<int64_t>().norm();
             let dist = (prev_to_p - p).length() as Coord;
             // SkeletalTrapezoidationGraph.cpp:321 prev_edge->to->data.distance_to_boundary = dist;
-            prev_edge
-                .as_ref()
-                .to
-                .unwrap()
-                .as_ptr()
-                .as_mut()
-                .unwrap()
-                .data
+            let target = self[*prev_edge].to.unwrap();
+            self[target].data
                 .distance_to_boundary = dist;
             // SkeletalTrapezoidationGraph.cpp:322 assert(dist >= 0);
             debug_assert!(dist >= 0);
 
             // SkeletalTrapezoidationGraph.cpp:324 nodes.emplace_front(SkeletalTrapezoidationJoint(), p);
             self.nodes
-                .push_front(Box::new(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), p)));
+                .push_front(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), p));
             // SkeletalTrapezoidationGraph.cpp:325 node_t* node = &nodes.front();
-            let node = Self::node_ptr(self.nodes.front().unwrap());
+            let node = self.nodes.front().unwrap();
             // SkeletalTrapezoidationGraph.cpp:326 node->data.distance_to_boundary = 0;
-            node.as_ptr().as_mut().unwrap().data.distance_to_boundary = 0;
+            self[node].data.distance_to_boundary = 0;
 
             // SkeletalTrapezoidationGraph.cpp:328 edges.emplace_front(SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::EXTRA_VD));
-            self.edges.push_front(Box::new(STHalfEdge::new(
+            self.edges.push_front(STHalfEdge::new(
                 SkeletalTrapezoidationEdge::with_type(EdgeType::ExtraVd),
-            )));
+            ));
             // SkeletalTrapezoidationGraph.cpp:329 edge_t* forth_edge = &edges.front();
-            let forth_edge = Self::edge_ptr(self.edges.front().unwrap());
+            let forth_edge = self.edges.front().unwrap();
             // SkeletalTrapezoidationGraph.cpp:330 forth_edge->data.setHoleCompensationFlag(prev_edge->data.getHoleCompensationFlag());
-            forth_edge
-                .as_ptr()
-                .as_mut()
-                .unwrap()
-                .data
-                .set_hole_compensation_flag(prev_edge.as_ref().data.get_hole_compensation_flag());
+            let hole_compensation_flag = self[*prev_edge].data.get_hole_compensation_flag();
+            self[forth_edge].data.set_hole_compensation_flag(hole_compensation_flag);
             // SkeletalTrapezoidationGraph.cpp:331 edges.emplace_front(SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::EXTRA_VD));
-            self.edges.push_front(Box::new(STHalfEdge::new(
+            self.edges.push_front(STHalfEdge::new(
                 SkeletalTrapezoidationEdge::with_type(EdgeType::ExtraVd),
-            )));
+            ));
             // SkeletalTrapezoidationGraph.cpp:332 edge_t* back_edge = &edges.front();
-            let back_edge = Self::edge_ptr(self.edges.front().unwrap());
+            let back_edge = self.edges.front().unwrap();
             // SkeletalTrapezoidationGraph.cpp:333 back_edge->data.setHoleCompensationFlag(prev_edge->data.getHoleCompensationFlag());
-            back_edge
-                .as_ptr()
-                .as_mut()
-                .unwrap()
-                .data
-                .set_hole_compensation_flag(prev_edge.as_ref().data.get_hole_compensation_flag());
+            let hole_compensation_flag = self[*prev_edge].data.get_hole_compensation_flag();
+            self[back_edge].data.set_hole_compensation_flag(hole_compensation_flag);
 
             // SkeletalTrapezoidationGraph.cpp:335 prev_edge->next = forth_edge;
-            prev_edge.as_ptr().as_mut().unwrap().next = Some(forth_edge);
+            self[*prev_edge].next = Some(forth_edge);
             {
-                let forth = forth_edge.as_ptr().as_mut().unwrap();
                 // SkeletalTrapezoidationGraph.cpp:336 forth_edge->prev = prev_edge;
-                forth.prev = Some(*prev_edge);
+                self[forth_edge].prev = Some(*prev_edge);
                 // SkeletalTrapezoidationGraph.cpp:337 forth_edge->from = prev_edge->to;
-                forth.from = prev_edge.as_ref().to;
+                self[forth_edge].from = self[*prev_edge].to;
                 // SkeletalTrapezoidationGraph.cpp:338 forth_edge->to = node;
-                forth.to = Some(node);
+                self[forth_edge].to = Some(node);
                 // SkeletalTrapezoidationGraph.cpp:339 forth_edge->twin = back_edge;
-                forth.twin = Some(back_edge);
+                self[forth_edge].twin = Some(back_edge);
             }
             {
-                let back = back_edge.as_ptr().as_mut().unwrap();
                 // SkeletalTrapezoidationGraph.cpp:340 back_edge->twin = forth_edge;
-                back.twin = Some(forth_edge);
+                self[back_edge].twin = Some(forth_edge);
                 // SkeletalTrapezoidationGraph.cpp:341 back_edge->from = node;
-                back.from = Some(node);
+                self[back_edge].from = Some(node);
                 // SkeletalTrapezoidationGraph.cpp:342 back_edge->to = prev_edge->to;
-                back.to = prev_edge.as_ref().to;
+                self[back_edge].to = self[*prev_edge].to;
             }
             // SkeletalTrapezoidationGraph.cpp:343 node->incident_edge = back_edge;
-            node.as_ptr().as_mut().unwrap().incident_edge = Some(back_edge);
+            self[node].incident_edge = Some(back_edge);
 
             // SkeletalTrapezoidationGraph.cpp:345 prev_edge = back_edge;
             *prev_edge = back_edge;
@@ -837,22 +750,21 @@ impl SkeletalTrapezoidationGraph {
     // SkeletalTrapezoidationGraph.cpp:348-434
     // std::pair<edge_t*, edge_t*> SkeletalTrapezoidationGraph::insertRib(edge_t& edge, node_t* mid_node)
     pub fn insert_rib(&mut self, edge: EdgePtr, mid_node: NodePtr) -> (EdgePtr, EdgePtr) {
-        unsafe {
-            let edge_ref = edge.as_ref();
+        {
             // SkeletalTrapezoidationGraph.cpp:350 edge_t* edge_before = edge.prev;
-            let edge_before = edge_ref.prev;
+            let edge_before = self[edge].prev;
             // SkeletalTrapezoidationGraph.cpp:351 edge_t* edge_after = edge.next;
-            let edge_after = edge_ref.next;
+            let edge_after = self[edge].next;
             // SkeletalTrapezoidationGraph.cpp:352 node_t* node_before = edge.from;
-            let node_before = edge_ref.from.unwrap();
+            let node_before = self[edge].from.unwrap();
             // SkeletalTrapezoidationGraph.cpp:353 node_t* node_after = edge.to;
-            let node_after = edge_ref.to.unwrap();
+            let node_after = self[edge].to.unwrap();
 
             // SkeletalTrapezoidationGraph.cpp:355 Point p = mid_node->p;
-            let p = mid_node.as_ref().p;
+            let p = self[mid_node].p;
 
             // SkeletalTrapezoidationGraph.cpp:357 bool apply_hole_compensation = edge.data.getHoleCompensationFlag();
-            let apply_hole_compensation = edge_ref.data.get_hole_compensation_flag();
+            let apply_hole_compensation = self[edge].data.get_hole_compensation_flag();
 
             // SkeletalTrapezoidationGraph.cpp:359 const Line source_segment = getSource(edge);
             let source_segment = self.get_source(edge);
@@ -864,136 +776,128 @@ impl SkeletalTrapezoidationGraph {
             // SkeletalTrapezoidationGraph.cpp:363 assert(dist > 0);
             debug_assert!(dist > 0);
             // SkeletalTrapezoidationGraph.cpp:364 mid_node->data.distance_to_boundary = dist;
-            mid_node.as_ptr().as_mut().unwrap().data.distance_to_boundary = dist;
+            self[mid_node].data.distance_to_boundary = dist;
             // SkeletalTrapezoidationGraph.cpp:365 mid_node->data.transition_ratio = 0;
             // Both transition end should have rest = 0, because at the ends a whole number of beads fits without rest
-            mid_node.as_ptr().as_mut().unwrap().data.transition_ratio = 0.0_f32;
+            self[mid_node].data.transition_ratio = 0.0_f32;
 
             // SkeletalTrapezoidationGraph.cpp:367 nodes.emplace_back(SkeletalTrapezoidationJoint(), px);
             self.nodes
-                .push_back(Box::new(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), px)));
+                .push_back(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), px));
             // SkeletalTrapezoidationGraph.cpp:368 node_t* source_node = &nodes.back();
-            let source_node = Self::node_ptr(self.nodes.back().unwrap());
+            let source_node = self.nodes.back().unwrap();
             // SkeletalTrapezoidationGraph.cpp:369 source_node->data.distance_to_boundary = 0;
-            source_node.as_ptr().as_mut().unwrap().data.distance_to_boundary = 0;
+            self[source_node].data.distance_to_boundary = 0;
 
             // SkeletalTrapezoidationGraph.cpp:371 edge_t* first = &edge;
             let first = edge;
             // SkeletalTrapezoidationGraph.cpp:372 edges.emplace_back(SkeletalTrapezoidationEdge());
             self.edges
-                .push_back(Box::new(STHalfEdge::new(SkeletalTrapezoidationEdge::new())));
+                .push_back(STHalfEdge::new(SkeletalTrapezoidationEdge::new()));
             // SkeletalTrapezoidationGraph.cpp:373 edge_t* second = &edges.back();
-            let second = Self::edge_ptr(self.edges.back().unwrap());
+            let second = self.edges.back().unwrap();
             // SkeletalTrapezoidationGraph.cpp:374 edges.emplace_back(SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::TRANSITION_END));
-            self.edges.push_back(Box::new(STHalfEdge::new(
+            self.edges.push_back(STHalfEdge::new(
                 SkeletalTrapezoidationEdge::with_type(EdgeType::TransitionEnd),
-            )));
+            ));
             // SkeletalTrapezoidationGraph.cpp:375 edge_t* outward_edge = &edges.back();
-            let outward_edge = Self::edge_ptr(self.edges.back().unwrap());
+            let outward_edge = self.edges.back().unwrap();
             // SkeletalTrapezoidationGraph.cpp:376 edges.emplace_back(SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::TRANSITION_END));
-            self.edges.push_back(Box::new(STHalfEdge::new(
+            self.edges.push_back(STHalfEdge::new(
                 SkeletalTrapezoidationEdge::with_type(EdgeType::TransitionEnd),
-            )));
+            ));
             // SkeletalTrapezoidationGraph.cpp:377 edge_t* inward_edge = &edges.back();
-            let inward_edge = Self::edge_ptr(self.edges.back().unwrap());
+            let inward_edge = self.edges.back().unwrap();
 
             // SkeletalTrapezoidationGraph.cpp:379 first->data.setHoleCompensationFlag(apply_hole_compensation);
-            first.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(apply_hole_compensation);
+            self[first].data.set_hole_compensation_flag(apply_hole_compensation);
             // SkeletalTrapezoidationGraph.cpp:380 second->data.setHoleCompensationFlag(apply_hole_compensation);
-            second.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(apply_hole_compensation);
+            self[second].data.set_hole_compensation_flag(apply_hole_compensation);
             // SkeletalTrapezoidationGraph.cpp:381 outward_edge->data.setHoleCompensationFlag(apply_hole_compensation);
-            outward_edge.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(apply_hole_compensation);
+            self[outward_edge].data.set_hole_compensation_flag(apply_hole_compensation);
             // SkeletalTrapezoidationGraph.cpp:382 inward_edge->data.setHoleCompensationFlag(apply_hole_compensation);
-            inward_edge.as_ptr().as_mut().unwrap().data.set_hole_compensation_flag(apply_hole_compensation);
+            self[inward_edge].data.set_hole_compensation_flag(apply_hole_compensation);
 
             // SkeletalTrapezoidationGraph.cpp:384 if (edge_before)
             if let Some(edge_before) = edge_before {
                 // SkeletalTrapezoidationGraph.cpp:386 edge_before->next = first;
-                edge_before.as_ptr().as_mut().unwrap().next = Some(first);
+                self[edge_before].next = Some(first);
             }
             // SkeletalTrapezoidationGraph.cpp:388 first->next = outward_edge;
-            first.as_ptr().as_mut().unwrap().next = Some(outward_edge);
+            self[first].next = Some(outward_edge);
             // SkeletalTrapezoidationGraph.cpp:389 outward_edge->next = nullptr;
-            outward_edge.as_ptr().as_mut().unwrap().next = None;
+            self[outward_edge].next = None;
             // SkeletalTrapezoidationGraph.cpp:390 inward_edge->next = second;
-            inward_edge.as_ptr().as_mut().unwrap().next = Some(second);
+            self[inward_edge].next = Some(second);
             // SkeletalTrapezoidationGraph.cpp:391 second->next = edge_after;
-            second.as_ptr().as_mut().unwrap().next = edge_after;
+            self[second].next = edge_after;
 
             // SkeletalTrapezoidationGraph.cpp:393 if (edge_after)
             if let Some(edge_after) = edge_after {
                 // SkeletalTrapezoidationGraph.cpp:395 edge_after->prev = second;
-                edge_after.as_ptr().as_mut().unwrap().prev = Some(second);
+                self[edge_after].prev = Some(second);
             }
             // SkeletalTrapezoidationGraph.cpp:397 second->prev = inward_edge;
-            second.as_ptr().as_mut().unwrap().prev = Some(inward_edge);
+            self[second].prev = Some(inward_edge);
             // SkeletalTrapezoidationGraph.cpp:398 inward_edge->prev = nullptr;
-            inward_edge.as_ptr().as_mut().unwrap().prev = None;
+            self[inward_edge].prev = None;
             // SkeletalTrapezoidationGraph.cpp:399 outward_edge->prev = first;
-            outward_edge.as_ptr().as_mut().unwrap().prev = Some(first);
+            self[outward_edge].prev = Some(first);
             // SkeletalTrapezoidationGraph.cpp:400 first->prev = edge_before;
-            first.as_ptr().as_mut().unwrap().prev = edge_before;
+            self[first].prev = edge_before;
 
             // SkeletalTrapezoidationGraph.cpp:402 first->to = mid_node;
-            first.as_ptr().as_mut().unwrap().to = Some(mid_node);
+            self[first].to = Some(mid_node);
             // SkeletalTrapezoidationGraph.cpp:403 outward_edge->to = source_node;
-            outward_edge.as_ptr().as_mut().unwrap().to = Some(source_node);
+            self[outward_edge].to = Some(source_node);
             // SkeletalTrapezoidationGraph.cpp:404 inward_edge->to = mid_node;
-            inward_edge.as_ptr().as_mut().unwrap().to = Some(mid_node);
+            self[inward_edge].to = Some(mid_node);
             // SkeletalTrapezoidationGraph.cpp:405 second->to = node_after;
-            second.as_ptr().as_mut().unwrap().to = Some(node_after);
+            self[second].to = Some(node_after);
 
             // SkeletalTrapezoidationGraph.cpp:407 first->from = node_before;
-            first.as_ptr().as_mut().unwrap().from = Some(node_before);
+            self[first].from = Some(node_before);
             // SkeletalTrapezoidationGraph.cpp:408 outward_edge->from = mid_node;
-            outward_edge.as_ptr().as_mut().unwrap().from = Some(mid_node);
+            self[outward_edge].from = Some(mid_node);
             // SkeletalTrapezoidationGraph.cpp:409 inward_edge->from = source_node;
-            inward_edge.as_ptr().as_mut().unwrap().from = Some(source_node);
+            self[inward_edge].from = Some(source_node);
             // SkeletalTrapezoidationGraph.cpp:410 second->from = mid_node;
-            second.as_ptr().as_mut().unwrap().from = Some(mid_node);
+            self[second].from = Some(mid_node);
 
             // SkeletalTrapezoidationGraph.cpp:412 node_before->incident_edge = first;
-            node_before.as_ptr().as_mut().unwrap().incident_edge = Some(first);
+            self[node_before].incident_edge = Some(first);
             // SkeletalTrapezoidationGraph.cpp:413 mid_node->incident_edge = outward_edge;
-            mid_node.as_ptr().as_mut().unwrap().incident_edge = Some(outward_edge);
+            self[mid_node].incident_edge = Some(outward_edge);
             // SkeletalTrapezoidationGraph.cpp:414 source_node->incident_edge = inward_edge;
-            source_node.as_ptr().as_mut().unwrap().incident_edge = Some(inward_edge);
+            self[source_node].incident_edge = Some(inward_edge);
             // SkeletalTrapezoidationGraph.cpp:415 if (edge_after)
             if let Some(_edge_after) = edge_after {
                 // SkeletalTrapezoidationGraph.cpp:417 node_after->incident_edge = edge_after;
-                node_after.as_ptr().as_mut().unwrap().incident_edge = edge_after;
+                self[node_after].incident_edge = edge_after;
             }
 
             // SkeletalTrapezoidationGraph.cpp:420 first->data.setIsCentral(true);
-            first.as_ptr().as_mut().unwrap().data.set_is_central(true);
+            self[first].data.set_is_central(true);
             // SkeletalTrapezoidationGraph.cpp:421 outward_edge->data.setIsCentral(false); // TODO verify this is always the case.
-            outward_edge.as_ptr().as_mut().unwrap().data.set_is_central(false);
+            self[outward_edge].data.set_is_central(false);
             // SkeletalTrapezoidationGraph.cpp:422 inward_edge->data.setIsCentral(false);
-            inward_edge.as_ptr().as_mut().unwrap().data.set_is_central(false);
+            self[inward_edge].data.set_is_central(false);
             // SkeletalTrapezoidationGraph.cpp:423 second->data.setIsCentral(true);
-            second.as_ptr().as_mut().unwrap().data.set_is_central(true);
+            self[second].data.set_is_central(true);
 
             // SkeletalTrapezoidationGraph.cpp:425 outward_edge->twin = inward_edge;
-            outward_edge.as_ptr().as_mut().unwrap().twin = Some(inward_edge);
+            self[outward_edge].twin = Some(inward_edge);
             // SkeletalTrapezoidationGraph.cpp:426 inward_edge->twin = outward_edge;
-            inward_edge.as_ptr().as_mut().unwrap().twin = Some(outward_edge);
+            self[inward_edge].twin = Some(outward_edge);
 
             // SkeletalTrapezoidationGraph.cpp:428 first->twin = nullptr; // we don't know these yet!
-            first.as_ptr().as_mut().unwrap().twin = None;
+            self[first].twin = None;
             // SkeletalTrapezoidationGraph.cpp:429 second->twin = nullptr;
-            second.as_ptr().as_mut().unwrap().twin = None;
+            self[second].twin = None;
 
             // SkeletalTrapezoidationGraph.cpp:431 assert(second->prev->from->data.distance_to_boundary == 0);
             debug_assert!(
-                second
-                    .as_ref()
-                    .prev
-                    .unwrap()
-                    .as_ref()
-                    .from
-                    .unwrap()
-                    .as_ref()
-                    .data
+                self[self[self[second].prev.unwrap()].from.unwrap()].data
                     .distance_to_boundary
                     == 0
             );
@@ -1006,22 +910,22 @@ impl SkeletalTrapezoidationGraph {
     // SkeletalTrapezoidationGraph.cpp:436-461
     // SkeletalTrapezoidationGraph::edge_t* SkeletalTrapezoidationGraph::insertNode(edge_t* edge, Point mid, coord_t mide_node_bead_count)
     pub fn insert_node(&mut self, edge: EdgePtr, mid: Point, mide_node_bead_count: Coord) -> EdgePtr {
-        unsafe {
+        {
             // SkeletalTrapezoidationGraph.cpp:438 edge_t* last_edge_replacing_input = edge;
             let mut last_edge_replacing_input = edge;
 
             // SkeletalTrapezoidationGraph.cpp:440 nodes.emplace_back(SkeletalTrapezoidationJoint(), mid);
             self.nodes
-                .push_back(Box::new(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), mid)));
+                .push_back(STHalfEdgeNode::new(SkeletalTrapezoidationJoint::new(), mid));
             // SkeletalTrapezoidationGraph.cpp:441 node_t* mid_node = &nodes.back();
-            let mid_node = Self::node_ptr(self.nodes.back().unwrap());
+            let mid_node = self.nodes.back().unwrap();
 
             // SkeletalTrapezoidationGraph.cpp:443 edge_t* twin = last_edge_replacing_input->twin;
-            let twin = last_edge_replacing_input.as_ref().twin.unwrap();
+            let twin = self[last_edge_replacing_input].twin.unwrap();
             // SkeletalTrapezoidationGraph.cpp:444 last_edge_replacing_input->twin = nullptr;
-            last_edge_replacing_input.as_ptr().as_mut().unwrap().twin = None;
+            self[last_edge_replacing_input].twin = None;
             // SkeletalTrapezoidationGraph.cpp:445 twin->twin = nullptr;
-            twin.as_ptr().as_mut().unwrap().twin = None;
+            self[twin].twin = None;
             // SkeletalTrapezoidationGraph.cpp:446 std::pair<edge_t*, edge_t*> left_pair = insertRib(*last_edge_replacing_input, mid_node);
             let left_pair = self.insert_rib(last_edge_replacing_input, mid_node);
             // SkeletalTrapezoidationGraph.cpp:447 std::pair<edge_t*, edge_t*> right_pair = insertRib(*twin, mid_node);
@@ -1036,16 +940,16 @@ impl SkeletalTrapezoidationGraph {
             let last_edge_replacing_twin = right_pair.1;
 
             // SkeletalTrapezoidationGraph.cpp:453 first_edge_replacing_input->twin = last_edge_replacing_twin;
-            first_edge_replacing_input.as_ptr().as_mut().unwrap().twin = Some(last_edge_replacing_twin);
+            self[first_edge_replacing_input].twin = Some(last_edge_replacing_twin);
             // SkeletalTrapezoidationGraph.cpp:454 last_edge_replacing_twin->twin = first_edge_replacing_input;
-            last_edge_replacing_twin.as_ptr().as_mut().unwrap().twin = Some(first_edge_replacing_input);
+            self[last_edge_replacing_twin].twin = Some(first_edge_replacing_input);
             // SkeletalTrapezoidationGraph.cpp:455 last_edge_replacing_input->twin = first_edge_replacing_twin;
-            last_edge_replacing_input.as_ptr().as_mut().unwrap().twin = Some(first_edge_replacing_twin);
+            self[last_edge_replacing_input].twin = Some(first_edge_replacing_twin);
             // SkeletalTrapezoidationGraph.cpp:456 first_edge_replacing_twin->twin = last_edge_replacing_input;
-            first_edge_replacing_twin.as_ptr().as_mut().unwrap().twin = Some(last_edge_replacing_input);
+            self[first_edge_replacing_twin].twin = Some(last_edge_replacing_input);
 
             // SkeletalTrapezoidationGraph.cpp:458 mid_node->data.bead_count = mide_node_bead_count;
-            mid_node.as_ptr().as_mut().unwrap().data.bead_count = mide_node_bead_count;
+            self[mid_node].data.bead_count = mide_node_bead_count;
 
             // SkeletalTrapezoidationGraph.cpp:460 return last_edge_replacing_input;
             last_edge_replacing_input
@@ -1055,27 +959,58 @@ impl SkeletalTrapezoidationGraph {
     // SkeletalTrapezoidationGraph.cpp:463-474
     // Line SkeletalTrapezoidationGraph::getSource(const edge_t &edge) const
     pub fn get_source(&self, edge: EdgePtr) -> Line {
-        unsafe {
+        {
             // SkeletalTrapezoidationGraph.cpp:465 const edge_t *from_edge = &edge;
             let mut from_edge = edge;
             // SkeletalTrapezoidationGraph.cpp:466 while (from_edge->prev) from_edge = from_edge->prev;
-            while let Some(prev) = from_edge.as_ref().prev {
+            while let Some(prev) = self[from_edge].prev {
                 from_edge = prev;
             }
 
             // SkeletalTrapezoidationGraph.cpp:469 const edge_t *to_edge = &edge;
             let mut to_edge = edge;
             // SkeletalTrapezoidationGraph.cpp:470 while (to_edge->next) to_edge = to_edge->next;
-            while let Some(next) = to_edge.as_ref().next {
+            while let Some(next) = self[to_edge].next {
                 to_edge = next;
             }
 
             // SkeletalTrapezoidationGraph.cpp:473 return Line(from_edge->from->p, to_edge->to->p);
             Line::new(
-                from_edge.as_ref().from.unwrap().as_ref().p,
-                to_edge.as_ref().to.unwrap().as_ref().p,
+                self[self[from_edge].from.unwrap()].p,
+                self[self[to_edge].to.unwrap()].p,
             )
         }
+    }
+}
+
+// `graph[edge]` is the C++ `*edge` (an `edge_t*` dereference), `graph[node]` the C++ `*node`.
+impl std::ops::Index<EdgePtr> for SkeletalTrapezoidationGraph {
+    type Output = HalfEdge<EdgeData, NodeData>;
+    #[inline]
+    fn index(&self, edge: EdgePtr) -> &Self::Output {
+        &self.edges.get(edge).base
+    }
+}
+
+impl std::ops::IndexMut<EdgePtr> for SkeletalTrapezoidationGraph {
+    #[inline]
+    fn index_mut(&mut self, edge: EdgePtr) -> &mut Self::Output {
+        &mut self.edges.get_mut(edge).base
+    }
+}
+
+impl std::ops::Index<NodePtr> for SkeletalTrapezoidationGraph {
+    type Output = HalfEdgeNode<EdgeData, NodeData>;
+    #[inline]
+    fn index(&self, node: NodePtr) -> &Self::Output {
+        &self.nodes.get(node).base
+    }
+}
+
+impl std::ops::IndexMut<NodePtr> for SkeletalTrapezoidationGraph {
+    #[inline]
+    fn index_mut(&mut self, node: NodePtr) -> &mut Self::Output {
+        &mut self.nodes.get_mut(node).base
     }
 }
 
@@ -1084,12 +1019,6 @@ impl Default for SkeletalTrapezoidationGraph {
         Self::new()
     }
 }
-
-// SkeletalTrapezoidationGraph is safe to send/share if the data types are (matches
-// the sibling HalfEdge/HalfEdgeNode/HalfEdgeGraph Send/Sync impls — the graph stores
-// raw pointers internally).
-unsafe impl Send for SkeletalTrapezoidationGraph {}
-unsafe impl Sync for SkeletalTrapezoidationGraph {}
 
 /// Faithful port of `Line::distance_to_squared(const Point&, Point*)` returning the
 /// nearest point (clamped to the segment), per Line.hpp:43-69.

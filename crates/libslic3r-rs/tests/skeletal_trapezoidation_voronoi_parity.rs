@@ -164,19 +164,19 @@ fn graph_of(polys: &Polygons, voronoi_port: bool) -> Graph {
     );
     let mut st = SkeletalTrapezoidation::new(&*strategy, strategy.get_transitioning_angle(), 80_000, 10_000_000, 2_500, 40_000, false, Vec::new());
     st.construct_from_polygons_with(polys, voronoi_port);
-    let nodes = st.graph.nodes.iter().map(|n| (n.base.p.x, n.base.p.y, n.base.data.distance_to_boundary)).collect();
+    let nodes = st.graph.nodes.values().map(|n| (n.base.p.x, n.base.p.y, n.base.data.distance_to_boundary)).collect();
     let mut edges = Vec::new();
     let mut links = Vec::new();
-    // The ends of a half-edge are pointers into `st.graph.nodes`, alive as long as `st`.
+    // The ends of a half-edge are handles into `st.graph.nodes`.
     let end = |n: Option<NodePtr>| -> (i64, i64) {
-        let n = unsafe { n.unwrap().as_ref() };
+        let n = &st.graph[n.unwrap()];
         (n.p.x, n.p.y)
     };
-    for e in st.graph.edges.iter() {
+    for e in st.graph.edges.values() {
         let e = &e.base;
         let twin = match e.twin {
             Some(t) => {
-                let t = unsafe { t.as_ref() };
+                let t = &st.graph[t];
                 (end(t.from), end(t.to))
             }
             None => ((i64::MIN, 0), (i64::MIN, 0)),

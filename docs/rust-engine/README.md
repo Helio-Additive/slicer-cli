@@ -144,14 +144,17 @@ R1016 moved the shared extrusion coordinates and retraction slots into
 a process-wide mutex. The engine and full production target diagnostics
 fell by 15 on every target. R1020 gave the SLA support point projection and
 layer building loops disjoint mutable Rayon iterators in place of a shared raw
-pointer, four fewer on every target. The locked Rust 1.95.0 counts are now:
+pointer, four fewer on every target. R1021 links the Arachne half-edge graph
+by edge and node handles into arenas that keep the C++ lists' order, in place
+of raw pointers: 70 fewer on every target, and none left under `arachne/`. The
+locked Rust 1.95.0 counts are now:
 
 | Target | Engine unsafe diagnostics | Full target unsafe diagnostics |
 | --- | ---: | ---: |
-| macOS arm64 | 84 | 6,948 |
-| Linux musl x86_64 | 80 | 7,291 |
-| Linux musl arm64 | 80 | 7,029 |
-| Windows GNU x86_64 | 84 | 7,255 |
+| macOS arm64 | 14 | 6,878 |
+| Linux musl x86_64 | 10 | 7,221 |
+| Linux musl arm64 | 10 | 6,959 |
+| Windows GNU x86_64 | 14 | 7,185 |
 
 On multi-filament jobs without a purge tower, each switch evaluates the
 departing filament's end template with its physical extruder, the layer's
@@ -283,7 +286,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1020) |
+| Fixture | As brought over (R808) | Now (R1021) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -293,11 +296,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1020:
+missing most often. Lines of the oracle's body the port has verbatim, at R1021:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1020 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1021 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -498,17 +501,26 @@ and `56a57d0`:
 
 Front end (`main.cpp`, `cli_*.cpp`), each of which changes what the engine is
 given. Ported so far: placement of an STL on the plate (R809), the alias of
-`initial_no_support_filament_id` (R810), `is_BBL_Printer` (R810). Open:
+`initial_no_support_filament_id` (R810), `is_BBL_Printer` (R810), per-filament
+setting arrays extended to the project's filament count (#25), the manual
+filament map from an explicit external nozzle map and `filament_map_mode`
+(#22, #11; R1018-R1019), the printer preset's plate type when the settings name
+none (#35, R1021), and the nozzle inventory and per-slot keys of a settings-file
+run (#56, R1021). Open:
 
-- Plate type and plate origin (#35).
-- `Model::setExtruderParams` and `setPrintSpeedTable` filled before
-  `process()`; `Brim.cpp` reads them (#35).
-- Per-filament setting arrays extended to the project's filament count (#25).
-- The nozzle map: derived only when the input gave one; automatic grouping
-  otherwise (#22, #45).
-- `filament_map_mode` derived from the printer's nozzle counts (#11).
-- A height range without `layer_height` takes the object's (#55).
-- Nozzle inventory and per-slot keys for a settings-file input (#56).
+- Plate origin (#35): it only matters once a plate selection is added; plate 1's
+  origin is 0.
+- `Model::setExtruderParams` and `setPrintSpeedTable` (#35): ported, but the live
+  path never runs `Brim.cpp`'s `make_brim` (`auto_brim` becomes width 0), so a
+  brim `slicer_cli` writes is missing.
+- The published `filament_nozzle_map` on a settings-file run (the port runs
+  `update_filament_maps_to_config_live` only for ordered multi-extruder jobs),
+  and automatic grouping's "No valid nozzle found" refusal (FilamentGroup.cpp
+  1029) (#45).
+- A height range without `layer_height` (#55): the live 3MF path reads neither
+  the object's `layer_height` nor its ranges'.
+- Nozzle statistics when a machine settings file over a project names another
+  printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.
