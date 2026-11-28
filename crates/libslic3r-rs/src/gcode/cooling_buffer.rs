@@ -13,6 +13,32 @@
 
 use super::{CoolingLine, PostProcAdjustments, EPSILON};
 
+/// CoolingBuffer.cpp:136-139 and 202-203: the extruders are put in order of decreasing
+/// slow_down_min_speed by libc++'s `std::sort` after the feedrate scan (and the consistent-surface
+/// scan resets each extruder's line span, 123-124); `COOLING_SORT_PIN=0` keeps the earlier stable sort
+/// before the scan.
+fn cooling_sort_pin() -> bool {
+    crate::faithful_gate("COOLING_SORT_PIN")
+}
+
+/// libslic3r.h:52 `EPSILON` is a double: CoolingBuffer.cpp:28, 178, 210 and 244 compare a float
+/// with `float ± EPSILON` evaluated in double; `COOLING_EPSILON_PIN=0` keeps the earlier f32 sums.
+fn cooling_epsilon_pin() -> bool {
+    crate::faithful_gate("COOLING_EPSILON_PIN")
+}
+
+/// `a > b - EPSILON` as the pin evaluates it (CoolingBuffer.cpp:178, 210, 244): in double under
+/// COOLING_EPSILON_PIN, else the earlier `!(a < b - EPSILON_f32)` / `a > b - EPSILON_f32` of each site.
+#[inline]
+fn above_minus_epsilon(a: f32, b: f32) -> bool {
+    (a as f64) > (b as f64) - crate::libslic3r::EPSILON
+}
+
+/// CoolingBuffer.cpp:137-139 / 202-203: `std::sort(..., p1->slow_down_min_speed > p2->slow_down_min_speed)`.
+fn sort_by_min_speed_libcxx(by_min_speed: &mut [usize], adjustments: &[PostProcAdjustments]) {
+    crate::clipper::libcxx_sort(by_min_speed, |&a, &b| adjustments[a].slow_down_min_speed > adjustments[b].slow_down_min_speed);
+}
+
 /// CoolingBuffer.hpp:8-18
 pub(super) struct CoolingBuffer {
     /// CoolingBuffer.hpp:17 — "Old logic: proportional."
@@ -266,7 +292,13 @@ fn new_feedrate_to_reach_time_stretch(
             return min_feedrate;
         }
         new_feedrate = (nomin / denom) as f32;
-        if new_feedrate < min_feedrate + EPSILON {
+        // CoolingBuffer.cpp:28 `new_feedrate < min_feedrate + EPSILON` (double EPSILON).
+        let reached = if cooling_epsilon_pin() {
+            (new_feedrate as f64) < (min_feedrate as f64) + crate::libslic3r::EPSILON
+        } else {
+            new_feedrate < min_feedrate + EPSILON
+        };
+        if reached {
             return new_feedrate;
         }
         let mut not_finished = false;
@@ -295,14 +327,18 @@ fn extruder_range_slow_down_non_proportional(
     indices: &[usize],
     mut time_stretch: f32,
 ) {
-    // Sort by slow_down_min_speed descending
+    let sort_pin = cooling_sort_pin();
+    let eps_pin = cooling_epsilon_pin();
     let mut by_min_speed: Vec<usize> = indices.to_vec();
-    by_min_speed.sort_by(|&a, &b| {
-        adjustments[b]
-            .slow_down_min_speed
-            .partial_cmp(&adjustments[a].slow_down_min_speed)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    if !sort_pin {
+        // Sort by slow_down_min_speed descending (the earlier arm: stable, before the scan)
+        by_min_speed.sort_by(|&a, &b| {
+            adjustments[b]
+                .slow_down_min_speed
+                .partial_cmp(&adjustments[a].slow_down_min_speed)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
 
     // Find highest adjustable feedrate
     let mut feedrate = 0.0f32;
@@ -316,6 +352,10 @@ fn extruder_range_slow_down_non_proportional(
             }
         }
     }
+    // CoolingBuffer.cpp:201-203 — Sort by slow_down_min_speed, maximum speed first.
+    if sort_pin {
+        sort_by_min_speed_libcxx(&mut by_min_speed, adjustments);
+    }
 
     let mut loop_guard = 0;
     loop {
@@ -328,7 +368,11 @@ fn extruder_range_slow_down_non_proportional(
             let adj = &mut adjustments[idx];
             adj.idx_line_end = adj.idx_line_begin;
             while adj.idx_line_end < adj.n_lines_adjustable
-                && adj.lines[adj.idx_line_end].feedrate > feedrate - EPSILON
+                && if eps_pin {
+                    above_minus_epsilon(adj.lines[adj.idx_line_end].feedrate, feedrate)
+                } else {
+                    adj.lines[adj.idx_line_end].feedrate > feedrate - EPSILON
+                }
             {
                 adj.idx_line_end += 1;
             }
@@ -424,7 +468,9 @@ fn extruder_range_slow_down_non_proportional(
             let current_min = adjustments[by_min_speed[tier_idx]].slow_down_min_speed;
             tier_idx += 1;
             while tier_idx < by_min_speed.len() {
-                if adjustments[by_min_speed[tier_idx]].slow_down_min_speed < current_min - EPSILON {
+                // CoolingBuffer.cpp:244
+                let next_min = adjustments[by_min_speed[tier_idx]].slow_down_min_speed;
+                if if eps_pin { !above_minus_epsilon(next_min, current_min) } else { next_min < current_min - EPSILON } {
                     break;
                 }
                 tier_idx += 1;
@@ -454,18 +500,28 @@ fn extruder_range_slow_down_consistent_surface(
         return 0.0;
     }
 
-    // Sort by slow_down_min_speed descending
+    let sort_pin = cooling_sort_pin();
+    let eps_pin = cooling_epsilon_pin();
+    // CoolingBuffer.cpp:118
     let mut by_min_speed: Vec<usize> = indices.to_vec();
-    by_min_speed.sort_by(|&a, &b| {
-        adjustments[b]
-            .slow_down_min_speed
-            .partial_cmp(&adjustments[a].slow_down_min_speed)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    if !sort_pin {
+        // Sort by slow_down_min_speed descending (the earlier arm: stable, before the scan)
+        by_min_speed.sort_by(|&a, &b| {
+            adjustments[b]
+                .slow_down_min_speed
+                .partial_cmp(&adjustments[a].slow_down_min_speed)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
 
-    // Find highest adjustable feedrate
+    // CoolingBuffer.cpp:120-130 — Find highest adjustable feedrate
     let mut feedrate = 0.0f32;
     for &idx in &by_min_speed {
+        if sort_pin {
+            // CoolingBuffer.cpp:123-124
+            adjustments[idx].idx_line_begin = 0;
+            adjustments[idx].idx_line_end = 0;
+        }
         for i in 0..adjustments[idx].n_lines_adjustable {
             let line = &adjustments[idx].lines[i];
             if line.adjustable_for_features(additional_features) && line.feedrate > feedrate {
@@ -476,6 +532,10 @@ fn extruder_range_slow_down_consistent_surface(
 
     if feedrate == 0.0 {
         return time_stretch;
+    }
+    // CoolingBuffer.cpp:135-139 — Sort by slow_down_min_speed, maximum speed first.
+    if sort_pin {
+        sort_by_min_speed_libcxx(&mut by_min_speed, adjustments);
     }
 
     let mut remaining = time_stretch;
@@ -533,7 +593,9 @@ fn extruder_range_slow_down_consistent_surface(
         let current_min = adjustments[by_min_speed[processed]].slow_down_min_speed;
         processed += 1;
         while processed < by_min_speed.len() {
-            if adjustments[by_min_speed[processed]].slow_down_min_speed < current_min - EPSILON {
+            // CoolingBuffer.cpp:178
+            let next_min = adjustments[by_min_speed[processed]].slow_down_min_speed;
+            if if eps_pin { !above_minus_epsilon(next_min, current_min) } else { next_min < current_min - EPSILON } {
                 break;
             }
             processed += 1;
@@ -624,8 +686,46 @@ mod native_parity {
             }
         }
         eprintln!("extruder_range_slow_down_proportional: {cases} cases, {mismatches} mismatches");
-        assert_eq!(cases, 2000);
+        assert_eq!(cases, 800);
         assert!(first.is_empty(), "{}", first.join("\n"));
+    }
+
+    /// CoolingBuffer.cpp:259-350 over three extruders in every input order, each with one adjustable
+    /// line and one of them possibly disabled: the layer time and each extruder's elapsed time equal the
+    /// pin's (tests/data/cooling/gen.cpp -> sorted_tiers.txt). Moved here from the removed second
+    /// CoolingBuffer of cooling.rs (R1023), onto the editor's data the live path runs.
+    #[test]
+    fn sorted_tiers_match_native_times_in_input_order() {
+        let buffer = super::CoolingBuffer { m_cooling_logic_proportional: false };
+        for row in include_str!("../../tests/data/cooling/sorted_tiers.txt").lines() {
+            let mut fields = row.split_whitespace();
+            let order: [usize; 3] = std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+            let disabled: i32 = fields.next().unwrap().parse().unwrap();
+            let expected: Vec<u32> = fields.map(|field| u32::from_str_radix(field, 16).unwrap()).collect();
+            let mut adjs: Vec<PostProcAdjustments> = order
+                .into_iter()
+                .map(|id| {
+                    let mut l = CoolingLine::new(0, 1);
+                    l.line_type = CoolingLine::TYPE_G1 | CoolingLine::TYPE_ADJUSTABLE;
+                    l.length = [150.0f32, 100.0, 50.0][id];
+                    l.feedrate = 50.0;
+                    l.origin_feedrate = 50.0;
+                    l.time = l.length / 50.0;
+                    l.time_max = l.length / 10.0;
+                    let mut adj = adjustments(vec![l]);
+                    adj.extruder_id = id as u32;
+                    adj.cooling_slow_down_enabled = id as i32 != disabled;
+                    adj.slow_down_layer_time = [12.0f32, 3.0, 8.0][id];
+                    adj.slow_down_min_speed = 10.0;
+                    adj
+                })
+                .collect();
+            let total = buffer.calculate_layer_slowdown(&mut adjs);
+            let actual: Vec<u32> = std::iter::once(total.to_bits())
+                .chain(adjs.iter().map(|adj| adj.lines.iter().map(|l| l.time).sum::<f32>().to_bits()))
+                .collect();
+            assert_eq!(actual, expected, "{row}");
+        }
     }
 
     #[test]
@@ -637,10 +737,15 @@ mod native_parity {
         let f = |s: &str| f32::from_bits(u32::from_str_radix(s, 16).expect("float"));
         let (mut cases, mut mismatches) = (0usize, 0usize);
         let mut first = Vec::new();
-        for line in text.lines().filter(|l| l.starts_with("s ")) {
+        let mut separating = 0usize;
+        let mut mismatches_without_spans = 0usize;
+        for line in text.lines().filter(|l| l.starts_with("s ") || l.starts_with("x ")) {
             let (lhs, rhs) = line.split_once(" -> ").expect("arrow");
             let mut t = lhs.split_ascii_whitespace();
-            assert_eq!(t.next(), Some("s"));
+            let with_spans = t.next() == Some("x");
+            if with_spans {
+                separating += 1;
+            }
             let mut next = || t.next().expect("token");
             let stretch = f(next());
             let features: u32 = next().parse().unwrap();
@@ -650,6 +755,8 @@ mod native_parity {
                 let min_speed = f(next());
                 let n: usize = next().parse().unwrap();
                 let n_adjustable: usize = next().parse().unwrap();
+                let spans: (usize, usize) =
+                    if with_spans { (next().parse().unwrap(), next().parse().unwrap()) } else { (0, 0) };
                 let mut lines = Vec::new();
                 for _ in 0..n {
                     let mut l = CoolingLine::new(0, 0);
@@ -665,6 +772,8 @@ mod native_parity {
                 let mut adj = adjustments(lines);
                 adj.slow_down_min_speed = min_speed;
                 adj.n_lines_adjustable = n_adjustable;
+                adj.idx_line_begin = spans.0;
+                adj.idx_line_end = spans.1;
                 adjs.push(adj);
             }
             let indices: Vec<usize> = (0..k).collect();
@@ -675,11 +784,94 @@ mod native_parity {
                     got.extend([l.adjustable_time.to_bits() as u64, l.time.to_bits() as u64, l.feedrate.to_bits() as u64, l.slowdown as u64]);
                 }
             }
+            if with_spans {
+                for adj in &adjs {
+                    got.extend([adj.idx_line_begin as u64, adj.idx_line_end as u64]);
+                }
+            }
             let w: Vec<&str> = rhs.split_ascii_whitespace().collect();
+            let n_lines: usize = adjs.iter().map(|a| a.lines.len()).sum();
             let mut want = vec![f(w[0]).to_bits() as u64];
-            for c in w[1..].chunks(4) {
+            for c in w[1..1 + 4 * n_lines].chunks(4) {
                 want.extend([f(c[0]).to_bits() as u64, f(c[1]).to_bits() as u64, f(c[2]).to_bits() as u64, c[3].parse::<u64>().unwrap()]);
             }
+            want.extend(w[1 + 4 * n_lines..].iter().map(|v| v.parse::<u64>().unwrap()));
+            cases += 1;
+            if got[..1 + 4 * n_lines] != want[..1 + 4 * n_lines] {
+                mismatches_without_spans += 1;
+            }
+            if got != want {
+                mismatches += 1;
+                if first.len() < 3 {
+                    first.push(line.chars().take(240).collect::<String>());
+                }
+            }
+        }
+        eprintln!(
+            "extruder_range_slow_down_consistent_surface: {cases} cases ({separating} on 4-8 or 31-40 extruders with repeated or tier-boundary speeds, line spans compared), {mismatches} mismatches ({mismatches_without_spans} not counting the spans)"
+        );
+        assert_eq!((cases, separating), (1600, 800));
+        assert!(first.is_empty(), "{}", first.join("\n"));
+    }
+
+    /// CoolingBuffer.cpp:188-256 `extruder_range_slow_down_non_proportional` (with
+    /// new_feedrate_to_reach_time_stretch, 4-55) on lines in sort_lines_by_decreasing_feedrate order:
+    /// 400 layers of 1-3 extruders and 800 of 4-8 whose speeds repeat or sit within a few ulps of
+    /// `speed - EPSILON`, line feedrates within a few ulps of `feedrate - EPSILON`, a zero speed now and
+    /// then. Every line's time, feedrate and slowdown flag and each extruder's line span bit-equal.
+    #[test]
+    fn extruder_range_slow_down_non_proportional_matches_the_pin() {
+        let file = std::fs::File::open(format!("{}/tests/data/cooling_buffer/vectors.txt.gz", env!("CARGO_MANIFEST_DIR")))
+            .expect("vectors");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
+        let f = |s: &str| f32::from_bits(u32::from_str_radix(s, 16).expect("float"));
+        let (mut cases, mut mismatches) = (0usize, 0usize);
+        let mut first = Vec::new();
+        for line in text.lines().filter(|l| l.starts_with("n ")) {
+            let (lhs, rhs) = line.split_once(" -> ").expect("arrow");
+            let mut t = lhs.split_ascii_whitespace().skip(1);
+            let mut next = || t.next().expect("token");
+            let stretch = f(next());
+            let k: usize = next().parse().unwrap();
+            let mut adjs = Vec::new();
+            for _ in 0..k {
+                let min_speed = f(next());
+                let n: usize = next().parse().unwrap();
+                let n_adjustable: usize = next().parse().unwrap();
+                let mut lines = Vec::new();
+                for _ in 0..n {
+                    let mut l = CoolingLine::new(0, 0);
+                    l.line_type = next().parse().unwrap();
+                    l.length = f(next());
+                    l.feedrate = f(next());
+                    l.time = f(next());
+                    l.time_max = f(next());
+                    lines.push(l);
+                }
+                let mut adj = adjustments(lines);
+                adj.slow_down_min_speed = min_speed;
+                adj.n_lines_adjustable = n_adjustable;
+                adjs.push(adj);
+            }
+            let indices: Vec<usize> = (0..k).collect();
+            super::extruder_range_slow_down_non_proportional(&mut adjs, &indices, stretch);
+            let mut got: Vec<u64> = Vec::new();
+            for adj in &adjs {
+                for l in &adj.lines {
+                    got.extend([l.time.to_bits() as u64, l.feedrate.to_bits() as u64, l.slowdown as u64]);
+                }
+            }
+            for adj in &adjs {
+                got.extend([adj.idx_line_begin as u64, adj.idx_line_end as u64]);
+            }
+            let w: Vec<&str> = rhs.split_ascii_whitespace().collect();
+            let n_lines: usize = adjs.iter().map(|a| a.lines.len()).sum();
+            let mut want: Vec<u64> = Vec::new();
+            for c in w[..3 * n_lines].chunks(3) {
+                want.extend([f(c[0]).to_bits() as u64, f(c[1]).to_bits() as u64, c[2].parse::<u64>().unwrap()]);
+            }
+            want.extend(w[3 * n_lines..].iter().map(|v| v.parse::<u64>().unwrap()));
             cases += 1;
             if got != want {
                 mismatches += 1;
@@ -688,8 +880,8 @@ mod native_parity {
                 }
             }
         }
-        eprintln!("extruder_range_slow_down_consistent_surface: {cases} cases, {mismatches} mismatches");
-        assert_eq!(cases, 2000);
+        eprintln!("extruder_range_slow_down_non_proportional: {cases} cases, {mismatches} mismatches");
+        assert_eq!(cases, 1200);
         assert!(first.is_empty(), "{}", first.join("\n"));
     }
 }

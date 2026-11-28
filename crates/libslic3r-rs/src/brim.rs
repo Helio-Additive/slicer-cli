@@ -3220,6 +3220,137 @@ pub mod loops {
     type _PrintInstance = PrintInstance;
 }
 
+/// R1023 (gate LIVE_BRIM_PIN) — the brim of the live job, made by the pin's `make_brim`
+/// (Brim.cpp 1769-1843, [`loops::make_brim_map`]) on a faithful Print of the job, as Print.cpp
+/// 2700-2760 does in the psSkirtBrim step:
+/// - the faithful Print is the live job's Model and full config through `Print::apply`
+///   ([`crate::support::tree_support_3d::assemble_faithful_print`]);
+/// - each faithful object gets the first layer the live slicing left (its `lslices`, its regions
+///   with their extrusions) and the first-layer volume groups the pin computes from the volume
+///   slices (PrintObjectSlice.cpp 1067-1076 `groupingVolumesForBrim`, 1129);
+/// - `Model::setExtruderParams` / `setPrintSpeedTable` are filled from the same config as
+///   slicer_cli fills them before process() (main.cpp 11869-11886; Model.cpp 4091-4180);
+/// - objPrintVec / printExtruders: each object with the filament of its first layer's
+///   external perimeter, 1-based (Print.cpp 2700-2740, a single first-layer tool here).
+/// Returns, per faithful object (the order of the model's objects), the object brim map entry
+/// translated from print coordinates into the object's own frame (minus the shift of its first
+/// instance: the live export prints the brim with the object's origin, the pin with origin 0
+/// after adding the shift, GCode.cpp 5925-5937), and the brim's islands area (Print.cpp 2756).
+/// The live support layers are not handed over yet (no support brim map).
+pub mod live {
+    use crate::config::ConfigOptionResolver;
+    use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionPath};
+    use crate::flow::{FlowResult, FlowRole};
+    use crate::geometry::{Point, Polygons};
+    use crate::layer::Layer;
+    use crate::model::{GlobalSpeedMap, Model};
+    use crate::object_id::ObjectID;
+    use crate::print::faithful::VolumeSlices;
+    use crate::print_config::config_def::DynamicPrintConfig;
+    use std::collections::BTreeMap;
+
+    fn translate_path(path: &mut ExtrusionPath, v: Point) {
+        path.polyline.translate(v);
+    }
+
+    /// The entities of a brim, moved by `v` (ExtrusionEntity::translate of every polyline).
+    fn translate_entity(entity: &mut ExtrusionEntityType, v: Point) {
+        match entity {
+            ExtrusionEntityType::Path(p) => translate_path(p, v),
+            ExtrusionEntityType::MultiPath(m) => m.paths.iter_mut().for_each(|p| translate_path(p, v)),
+            ExtrusionEntityType::Loop(l) => l.paths.iter_mut().for_each(|p| translate_path(p, v)),
+            ExtrusionEntityType::Collection(c) => c.entities.iter_mut().for_each(|e| translate_entity(e, v)),
+        }
+    }
+
+    /// One live object: the index of its ModelObject and its first layer as the live slicing left it.
+    pub struct LiveObjectFirstLayer<'a> {
+        pub model_object: usize,
+        pub first_layer: &'a Layer,
+    }
+
+    pub fn make_live_brim(
+        model: &Model,
+        full_config: &DynamicPrintConfig,
+        objects: &[LiveObjectFirstLayer<'_>],
+    ) -> FlowResult<(Vec<ExtrusionEntityCollection>, Polygons)> {
+        let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, full_config);
+        let mut obj_print_vec: Vec<(ObjectID, u32)> = Vec::new();
+        let mut print_extruders: Vec<u32> = Vec::new();
+        for live in objects {
+            let Some(idx) = print.m_objects.iter().position(|o| o.model_object(&print).id() == model.objects[live.model_object].id()) else {
+                continue;
+            };
+            let mut object = print.m_objects.remove(idx);
+            let mut layer = live.first_layer.clone();
+            layer.set_lower_layer(None);
+            layer.set_upper_layer(None);
+            object.m_layers = vec![layer];
+            // PrintObjectSlice.cpp 1067-1076: the first layer's slices of the model parts (one
+            // volume per live object: the live mesh is the object's), grouped for the brim.
+            let volume_id = object.model_object(&print).volumes.iter().find(|v| v.is_model_part()).map(|v| v.id());
+            if let Some(volume_id) = volume_id {
+                object.firstLayerObjSliceByVolume = vec![VolumeSlices { volume_id, slices: vec![object.m_layers[0].lslices.clone()] }];
+                crate::print_object_slice::groupingVolumesForBrim(&print, &mut object, 0);
+            }
+            let extruder = if object.m_layers[0].regions().iter().any(|r| r.has_extrusions()) {
+                object.printing_region(0).borrow().extruder(FlowRole::ExternalPerimeter)
+            } else {
+                1
+            };
+            print.m_objects.insert(idx, object);
+            obj_print_vec.push((print.m_objects[idx].id(), extruder));
+            if extruder > 0 && !print_extruders.contains(&(extruder - 1)) {
+                print_extruders.push(extruder - 1);
+            }
+        }
+        print_extruders.sort();
+        // main.cpp 11878-11882: the filament count is the size of filament_colour.
+        let filament_count = full_config
+            .option("filament_colour")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>())
+            .map_or(1, |o| o.values.len().max(1)) as i32;
+        let extruder_params = Model::set_extruder_params(full_config, filament_count);
+        let mut speed_map: GlobalSpeedMap = crate::model::print_speed_map_default();
+        let exclude = print
+            .config()
+            .option("bed_exclude_area")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPoints>())
+            .map(|o| o.values.clone())
+            .unwrap_or_default();
+        Model::set_print_speed_table(full_config, &exclude, &mut speed_map);
+        let mut islands_area: Polygons = Vec::new();
+        let (mut brim_map, mut support_brim_map) = (BTreeMap::new(), BTreeMap::new());
+        super::loops::make_brim_map(
+            &mut print,
+            None,
+            &mut islands_area,
+            &mut brim_map,
+            &mut support_brim_map,
+            &obj_print_vec,
+            &print_extruders,
+            &extruder_params,
+            &speed_map,
+        )?;
+        let mut out = Vec::with_capacity(objects.len());
+        for live in objects {
+            let mut brim = ExtrusionEntityCollection::new();
+            if let Some(object) = print.m_objects.iter().find(|o| o.model_object(&print).id() == model.objects[live.model_object].id()) {
+                if let Some(entities) = brim_map.get(&object.id()) {
+                    brim = entities.clone();
+                    if let Some(instance) = object.instances().first() {
+                        let shift = instance.shift_without_plate_offset(&print);
+                        let back = Point::new(-shift.x, -shift.y);
+                        brim.entities.iter_mut().for_each(|e| translate_entity(e, back));
+                    }
+                }
+            }
+            out.push(brim);
+        }
+        Ok((out, islands_area))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

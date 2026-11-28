@@ -43,10 +43,7 @@ pub use crate::debug::compare::{
     ExactComparisonResult, ExtrusionMode, ExtrusionTracker, GCodeComparator, GCodeMove,
     LayerComparison, LayerInfo, MoveComparison, ParsedGCode,
 };
-pub use cooling::{
-    estimate_layer_time, CoolingBuffer, CoolingConfig, CoolingMove, CoolingResult,
-    GCodeEditorState, PerExtruderAdjustments,
-};
+pub use cooling::{estimate_layer_time, CoolingConfig, GCodeEditorState};
 pub use exporter::{
     change_layer, emit_layer_object_labels, emit_layer_postamble, emit_layer_preamble,
     emit_object_end_label, emit_object_start_label, extrude_collection, extrude_entity,

@@ -22,7 +22,8 @@
 pub use crate::extrusion_entity::{
     ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionPath, ExtrusionRole,
 };
-use crate::geometry::{Point, Polygons};
+use crate::extrusion_entity::ExtrusionLoop;
+use crate::geometry::{Point, Polygons, Polylines};
 use crate::CoordF;
 
 // ExtrusionEntityCollection.cpp:7
@@ -328,6 +329,30 @@ impl ExtrusionEntityCollection {
         }
     }
 
+    // ExtrusionEntityCollection.hpp:53 `bool is_collection() const override { return true; }`
+    pub fn is_collection(&self) -> bool {
+        true
+    }
+
+    // ExtrusionEntityCollection.hpp:71 `bool empty() const { return this->entities.empty(); }`
+    pub fn empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    // ExtrusionEntityCollection.hpp:137-140 `void collect_points(Points &dst) const override`: each
+    // entity's points in order.
+    pub fn collect_points(&self, dst: &mut Vec<Point>) {
+        use crate::extrusion_entity::ExtrusionEntity;
+        for entity in &self.entities {
+            match entity {
+                ExtrusionEntityType::Path(p) => p.collect_points(dst),
+                ExtrusionEntityType::MultiPath(m) => m.collect_points(dst),
+                ExtrusionEntityType::Loop(l) => l.collect_points(dst),
+                ExtrusionEntityType::Collection(c) => c.collect_points(dst),
+            }
+        }
+    }
+
     // ExtrusionEntityCollection.cpp:113-114
     // Recursively count paths and loops contained in this collection.
     // size_t ExtrusionEntityCollection::items_count() const
@@ -499,3 +524,210 @@ pub fn chained_path_from(
 
 // ExtrusionEntityCollection.cpp:158
 // } // namespace Slic3r
+
+// ExtrusionEntityCollection.hpp:30-145, the members the header defines inline (moved here from
+// extrusion_entity.rs in R1023, unchanged).
+impl ExtrusionEntityCollection {
+    pub fn new() -> Self {
+        Self {
+            entities: Vec::new(),
+            no_sort: false,
+            orig_indices: Vec::new(),
+            // ExtrusionEntityCollection.hpp:148 `bool is_reverse{true};`
+            is_reverse: true,
+            loop_node_range: (0, 0),
+        }
+    }
+
+    pub fn append(&mut self, entity: ExtrusionEntityType) {
+        self.entities.push(entity);
+    }
+
+    pub fn append_path(&mut self, path: ExtrusionPath) {
+        self.entities.push(ExtrusionEntityType::Path(path));
+    }
+
+    pub fn append_loop(&mut self, loop_: ExtrusionLoop) {
+        self.entities.push(ExtrusionEntityType::Loop(loop_));
+    }
+
+    pub fn append_collection(&mut self, collection: ExtrusionEntityCollection) {
+        self.entities
+            .push(ExtrusionEntityType::Collection(Box::new(collection)));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entities.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.entities.clear();
+        self.orig_indices.clear();
+    }
+
+    // NOTE: `ExtrusionEntityCollection::role()` (which collapses to erMixed when child
+    // roles differ) is ported in `crate::extrusion_entity_collection` alongside the rest
+    // of ExtrusionEntityCollection.cpp; not redefined here to avoid a duplicate method.
+
+    // ExtrusionEntityCollection.hpp:62 `bool can_sort() const override { return !this->no_sort; }`
+    pub fn can_sort(&self) -> bool {
+        !self.no_sort
+    }
+
+    // ExtrusionEntityCollection.hpp:63-69
+    // bool can_reverse() const override {
+    //     if (this->no_sort) return false;
+    //     else return is_reverse;
+    // }
+    pub fn can_reverse(&self) -> bool {
+        if self.no_sort {
+            false
+        } else {
+            self.is_reverse
+        }
+    }
+
+    // ExtrusionEntityCollection.hpp:70 `void set_reverse() override { is_reverse = false; }`
+    pub fn set_reverse(&mut self) {
+        self.is_reverse = false;
+    }
+
+    // ExtrusionEntityCollection.cpp:67-75 `void ExtrusionEntityCollection::reverse()`
+    pub fn reverse(&mut self) {
+        // for (ExtrusionEntity *ptr : this->entities)
+        //     // Don't reverse it if it's a loop, as it doesn't change anything in terms of elements ordering
+        //     // and caller might rely on winding order
+        //     if (! ptr->is_loop())
+        //         ptr->reverse();
+        for entity in &mut self.entities {
+            match entity {
+                ExtrusionEntityType::Path(path) => path.reverse(),
+                ExtrusionEntityType::MultiPath(multipath) => multipath.reverse(),
+                ExtrusionEntityType::Loop(_) => {}
+                ExtrusionEntityType::Collection(coll) => coll.reverse(),
+            }
+        }
+        // std::reverse(this->entities.begin(), this->entities.end());
+        self.entities.reverse();
+    }
+
+    pub fn first_point(&self) -> Option<Point> {
+        if self.entities.is_empty() {
+            return None;
+        }
+        Some(match &self.entities[0] {
+            ExtrusionEntityType::Path(path) => path.first_point(),
+            ExtrusionEntityType::MultiPath(multipath) => multipath.first_point(),
+            ExtrusionEntityType::Loop(loop_) => loop_.first_point(),
+            ExtrusionEntityType::Collection(coll) => coll.first_point()?,
+        })
+    }
+
+    pub fn last_point(&self) -> Option<Point> {
+        if self.entities.is_empty() {
+            return None;
+        }
+        Some(match self.entities.last().unwrap() {
+            ExtrusionEntityType::Path(path) => path.last_point(),
+            ExtrusionEntityType::MultiPath(multipath) => multipath.last_point(),
+            ExtrusionEntityType::Loop(loop_) => loop_.last_point(),
+            ExtrusionEntityType::Collection(coll) => coll.last_point()?,
+        })
+    }
+
+    /// Rust convenience helper (NOT a direct C++ port): returns references to all
+    /// `ExtrusionPath`s contained anywhere in this collection, descending into loops
+    /// and nested collections. For the faithful C++ `ExtrusionEntityCollection::flatten`
+    /// (which returns an `ExtrusionEntityCollection` and keeps loops intact), see
+    /// `crate::extrusion_entity_collection`.
+    pub fn flatten_paths(&self) -> Vec<&ExtrusionPath> {
+        let mut result = Vec::new();
+        for entity in &self.entities {
+            match entity {
+                ExtrusionEntityType::Path(path) => result.push(path),
+                ExtrusionEntityType::MultiPath(multipath) => {
+                    for path in &multipath.paths {
+                        result.push(path);
+                    }
+                }
+                ExtrusionEntityType::Loop(loop_) => {
+                    for path in &loop_.paths {
+                        result.push(path);
+                    }
+                }
+                ExtrusionEntityType::Collection(coll) => {
+                    result.extend(coll.flatten_paths());
+                }
+            }
+        }
+        result
+    }
+
+    pub fn collect_polylines(&self) -> Polylines {
+        // ExtrusionEntityCollection.hpp:132-135 `collect_polylines(Polylines &dst)`: each entity's own
+        // collect_polylines (a path's polyline, a multi-path's and a loop's as_polyline, hpp 347, 479,
+        // 552), the returned list starting empty. COLLECTION_COLLECT_POLYLINES_PIN=0 keeps the earlier
+        // body, which listed every path of a multi-path or loop on its own.
+        if crate::faithful_gate("COLLECTION_COLLECT_POLYLINES_PIN") {
+            use crate::extrusion_entity::ExtrusionEntity;
+            let mut dst = Polylines::new();
+            for entity in &self.entities {
+                match entity {
+                    ExtrusionEntityType::Path(p) => ExtrusionEntity::collect_polylines(p, &mut dst),
+                    ExtrusionEntityType::MultiPath(m) => ExtrusionEntity::collect_polylines(m, &mut dst),
+                    ExtrusionEntityType::Loop(l) => ExtrusionEntity::collect_polylines(l, &mut dst),
+                    ExtrusionEntityType::Collection(c) => dst.extend(c.collect_polylines()),
+                }
+            }
+            return dst;
+        }
+        let mut result = Polylines::new();
+        for entity in &self.entities {
+            match entity {
+                ExtrusionEntityType::Path(path) => result.push(path.polyline.clone()),
+                ExtrusionEntityType::MultiPath(multipath) => {
+                    for path in &multipath.paths {
+                        result.push(path.polyline.clone());
+                    }
+                }
+                ExtrusionEntityType::Loop(loop_) => {
+                    for path in &loop_.paths {
+                        result.push(path.polyline.clone());
+                    }
+                }
+                ExtrusionEntityType::Collection(coll) => {
+                    result.extend(coll.collect_polylines());
+                }
+            }
+        }
+        result
+    }
+
+    pub fn length(&self) -> CoordF {
+        self.entities
+            .iter()
+            .map(|e| match e {
+                ExtrusionEntityType::Path(path) => path.length(),
+                ExtrusionEntityType::MultiPath(multipath) => multipath.length(),
+                ExtrusionEntityType::Loop(loop_) => loop_.length(),
+                ExtrusionEntityType::Collection(coll) => coll.length(),
+            })
+            .sum()
+    }
+
+    pub fn total_volume(&self) -> CoordF {
+        self.entities
+            .iter()
+            .map(|e| match e {
+                ExtrusionEntityType::Path(path) => path.total_volume(),
+                ExtrusionEntityType::MultiPath(multipath) => multipath.total_volume(),
+                ExtrusionEntityType::Loop(loop_) => loop_.total_volume(),
+                ExtrusionEntityType::Collection(coll) => coll.total_volume(),
+            })
+            .sum()
+    }
+}

@@ -1573,6 +1573,43 @@ impl WallToolPaths {
             // prepared_outline argument the C++ ctor receives at WallToolPaths.cpp:522.
             agen_dump_poly("prep", agen_orig, &prepared_outline, agen_ic);
             agenpts_poly("prep", agen_orig, &prepared_outline, agen_ic);
+            // R1023 probe ARA_CASE (with PA_L, diagnostic only): the inputs of this
+            // SkeletalTrapezoidation in the format the generator
+            // tests/data/skeletal_trapezoidation_toolpaths/gen.cpp reads.
+            if crate::probe_enabled("ARA_CASE") && PA_LAYER.with(|c| c.get()) >= 0 {
+                let mut s = format!(
+                    "ARAC case {}\nARAC params {} {} {} {:016x} {} {} {} {:016x} {:016x} {} {} {} {} {} {} {} {}",
+                    PA_LAYER.with(|c| c.get()),
+                    self.bead_width_0,
+                    self.bead_width_x,
+                    wall_transition_length,
+                    transitioning_angle.to_bits(),
+                    self.print_thin_walls as i32,
+                    self.min_bead_width,
+                    self.min_feature_size,
+                    wall_split_middle_threshold.to_bits(),
+                    wall_add_middle_threshold.to_bits(),
+                    max_bead_count,
+                    self.wall_0_inset,
+                    wall_distribution_count,
+                    _DISCRETIZATION_STEP_SIZE,
+                    transition_filter_dist,
+                    allowed_filter_deviation,
+                    _apply_hole_compensation as i32,
+                    self.hole_indices.len(),
+                );
+                for h in &self.hole_indices {
+                    s.push_str(&format!(" {}", h));
+                }
+                s.push_str(&format!("\nARAC polys {}", prepared_outline.len()));
+                for p in &prepared_outline {
+                    s.push_str(&format!("\nARAC poly {}", p.points().len()));
+                    for q in p.points() {
+                        s.push_str(&format!(" {} {}", q.x, q.y));
+                    }
+                }
+                eprintln!("{}", s);
+            }
             wall_maker.construct_from_polygons(&prepared_outline);
             // WallToolPaths.cpp:634 wall_maker.generateToolpaths(toolpaths);
             //

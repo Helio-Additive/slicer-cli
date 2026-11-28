@@ -2039,6 +2039,20 @@ pub trait ExtrusionEntity {
     fn total_volume(&self) -> CoordF;
     // ExtrusionEntity.hpp:188 `virtual double min_mm3_per_mm() const = 0;`
     fn min_mm3_per_mm(&self) -> CoordF;
+    // ExtrusionEntity.hpp:183-184 `Polygons polygons_covered_by_width(const float scaled_epsilon = 0.f) const
+    // { Polygons out; this->polygons_covered_by_width(out, scaled_epsilon); return out; }`: the
+    // out-parameter overload (hpp:177, pure virtual) is each type's inherent method.
+    fn polygons_covered_by_width(&self, scaled_epsilon: f32) -> Vec<Polygon>;
+    // ExtrusionEntity.hpp:185-186 `Polygons polygons_covered_by_spacing(const float scaled_epsilon = 0.f) const`
+    fn polygons_covered_by_spacing(&self, scaled_epsilon: f32) -> Vec<Polygon>;
+    // ExtrusionEntity.hpp:191 `virtual void collect_points(Points &dst) const = 0;`
+    fn collect_points(&self, dst: &mut Vec<Point>);
+    // ExtrusionEntity.hpp:192 `virtual Polylines as_polylines() const { Polylines dst; this->collect_polylines(dst); return dst; }`
+    fn as_polylines(&self) -> Polylines {
+        let mut dst = Polylines::new();
+        self.collect_polylines(&mut dst);
+        dst
+    }
 }
 
 impl ExtrusionEntity for ExtrusionPath {
@@ -2074,6 +2088,20 @@ impl ExtrusionEntity for ExtrusionPath {
     }
     fn min_mm3_per_mm(&self) -> CoordF {
         ExtrusionPath::min_mm3_per_mm(self)
+    }
+    fn polygons_covered_by_width(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionPath::polygons_covered_by_width(self, &mut out, scaled_epsilon);
+        out
+    }
+    fn polygons_covered_by_spacing(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionPath::polygons_covered_by_spacing(self, &mut out, scaled_epsilon);
+        out
+    }
+    // ExtrusionEntity.hpp:347 `collect_points(Points &dst) const override { append(dst, this->polyline.points); }`
+    fn collect_points(&self, dst: &mut Vec<Point>) {
+        dst.extend_from_slice(&self.polyline.points);
     }
 }
 
@@ -2117,6 +2145,24 @@ impl ExtrusionEntity for ExtrusionLoop {
     fn min_mm3_per_mm(&self) -> CoordF {
         ExtrusionLoop::min_mm3_per_mm(self)
     }
+    fn polygons_covered_by_width(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionLoop::polygons_covered_by_width(self, &mut out, scaled_epsilon);
+        out
+    }
+    fn polygons_covered_by_spacing(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionLoop::polygons_covered_by_spacing(self, &mut out, scaled_epsilon);
+        out
+    }
+    // ExtrusionEntity.hpp:553-558 `collect_points`: reserve, then each path's points in order
+    fn collect_points(&self, dst: &mut Vec<Point>) {
+        let n: usize = self.paths.iter().map(|p| p.polyline.points.len()).sum();
+        dst.reserve(n);
+        for p in &self.paths {
+            dst.extend_from_slice(&p.polyline.points);
+        }
+    }
 }
 
 impl ExtrusionEntity for ExtrusionMultiPath {
@@ -2154,6 +2200,24 @@ impl ExtrusionEntity for ExtrusionMultiPath {
     fn min_mm3_per_mm(&self) -> CoordF {
         ExtrusionMultiPath::min_mm3_per_mm(self)
     }
+    fn polygons_covered_by_width(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionMultiPath::polygons_covered_by_width(self, &mut out, scaled_epsilon);
+        out
+    }
+    fn polygons_covered_by_spacing(&self, scaled_epsilon: f32) -> Vec<Polygon> {
+        let mut out = Vec::new();
+        ExtrusionMultiPath::polygons_covered_by_spacing(self, &mut out, scaled_epsilon);
+        out
+    }
+    // ExtrusionEntity.hpp:480-485 `collect_points`: reserve, then each path's points in order
+    fn collect_points(&self, dst: &mut Vec<Point>) {
+        let n: usize = self.paths.iter().map(|p| p.polyline.points.len()).sum();
+        dst.reserve(n);
+        for p in &self.paths {
+            dst.extend_from_slice(&p.polyline.points);
+        }
+    }
 }
 
 // ===========================================================================
@@ -2188,193 +2252,8 @@ pub enum ExtrusionEntityType {
     Collection(Box<ExtrusionEntityCollection>),
 }
 
-impl ExtrusionEntityCollection {
-    pub fn new() -> Self {
-        Self {
-            entities: Vec::new(),
-            no_sort: false,
-            orig_indices: Vec::new(),
-            // ExtrusionEntityCollection.hpp:148 `bool is_reverse{true};`
-            is_reverse: true,
-            loop_node_range: (0, 0),
-        }
-    }
-
-    pub fn append(&mut self, entity: ExtrusionEntityType) {
-        self.entities.push(entity);
-    }
-
-    pub fn append_path(&mut self, path: ExtrusionPath) {
-        self.entities.push(ExtrusionEntityType::Path(path));
-    }
-
-    pub fn append_loop(&mut self, loop_: ExtrusionLoop) {
-        self.entities.push(ExtrusionEntityType::Loop(loop_));
-    }
-
-    pub fn append_collection(&mut self, collection: ExtrusionEntityCollection) {
-        self.entities
-            .push(ExtrusionEntityType::Collection(Box::new(collection)));
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entities.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entities.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.entities.clear();
-        self.orig_indices.clear();
-    }
-
-    // NOTE: `ExtrusionEntityCollection::role()` (which collapses to erMixed when child
-    // roles differ) is ported in `crate::extrusion_entity_collection` alongside the rest
-    // of ExtrusionEntityCollection.cpp; not redefined here to avoid a duplicate method.
-
-    // ExtrusionEntityCollection.hpp:62 `bool can_sort() const override { return !this->no_sort; }`
-    pub fn can_sort(&self) -> bool {
-        !self.no_sort
-    }
-
-    // ExtrusionEntityCollection.hpp:63-69
-    // bool can_reverse() const override {
-    //     if (this->no_sort) return false;
-    //     else return is_reverse;
-    // }
-    pub fn can_reverse(&self) -> bool {
-        if self.no_sort {
-            false
-        } else {
-            self.is_reverse
-        }
-    }
-
-    // ExtrusionEntityCollection.hpp:70 `void set_reverse() override { is_reverse = false; }`
-    pub fn set_reverse(&mut self) {
-        self.is_reverse = false;
-    }
-
-    // ExtrusionEntityCollection.cpp:67-75 `void ExtrusionEntityCollection::reverse()`
-    pub fn reverse(&mut self) {
-        // for (ExtrusionEntity *ptr : this->entities)
-        //     // Don't reverse it if it's a loop, as it doesn't change anything in terms of elements ordering
-        //     // and caller might rely on winding order
-        //     if (! ptr->is_loop())
-        //         ptr->reverse();
-        for entity in &mut self.entities {
-            match entity {
-                ExtrusionEntityType::Path(path) => path.reverse(),
-                ExtrusionEntityType::MultiPath(multipath) => multipath.reverse(),
-                ExtrusionEntityType::Loop(_) => {}
-                ExtrusionEntityType::Collection(coll) => coll.reverse(),
-            }
-        }
-        // std::reverse(this->entities.begin(), this->entities.end());
-        self.entities.reverse();
-    }
-
-    pub fn first_point(&self) -> Option<Point> {
-        if self.entities.is_empty() {
-            return None;
-        }
-        Some(match &self.entities[0] {
-            ExtrusionEntityType::Path(path) => path.first_point(),
-            ExtrusionEntityType::MultiPath(multipath) => multipath.first_point(),
-            ExtrusionEntityType::Loop(loop_) => loop_.first_point(),
-            ExtrusionEntityType::Collection(coll) => coll.first_point()?,
-        })
-    }
-
-    pub fn last_point(&self) -> Option<Point> {
-        if self.entities.is_empty() {
-            return None;
-        }
-        Some(match self.entities.last().unwrap() {
-            ExtrusionEntityType::Path(path) => path.last_point(),
-            ExtrusionEntityType::MultiPath(multipath) => multipath.last_point(),
-            ExtrusionEntityType::Loop(loop_) => loop_.last_point(),
-            ExtrusionEntityType::Collection(coll) => coll.last_point()?,
-        })
-    }
-
-    /// Rust convenience helper (NOT a direct C++ port): returns references to all
-    /// `ExtrusionPath`s contained anywhere in this collection, descending into loops
-    /// and nested collections. For the faithful C++ `ExtrusionEntityCollection::flatten`
-    /// (which returns an `ExtrusionEntityCollection` and keeps loops intact), see
-    /// `crate::extrusion_entity_collection`.
-    pub fn flatten_paths(&self) -> Vec<&ExtrusionPath> {
-        let mut result = Vec::new();
-        for entity in &self.entities {
-            match entity {
-                ExtrusionEntityType::Path(path) => result.push(path),
-                ExtrusionEntityType::MultiPath(multipath) => {
-                    for path in &multipath.paths {
-                        result.push(path);
-                    }
-                }
-                ExtrusionEntityType::Loop(loop_) => {
-                    for path in &loop_.paths {
-                        result.push(path);
-                    }
-                }
-                ExtrusionEntityType::Collection(coll) => {
-                    result.extend(coll.flatten_paths());
-                }
-            }
-        }
-        result
-    }
-
-    pub fn collect_polylines(&self) -> Polylines {
-        let mut result = Polylines::new();
-        for entity in &self.entities {
-            match entity {
-                ExtrusionEntityType::Path(path) => result.push(path.polyline.clone()),
-                ExtrusionEntityType::MultiPath(multipath) => {
-                    for path in &multipath.paths {
-                        result.push(path.polyline.clone());
-                    }
-                }
-                ExtrusionEntityType::Loop(loop_) => {
-                    for path in &loop_.paths {
-                        result.push(path.polyline.clone());
-                    }
-                }
-                ExtrusionEntityType::Collection(coll) => {
-                    result.extend(coll.collect_polylines());
-                }
-            }
-        }
-        result
-    }
-
-    pub fn length(&self) -> CoordF {
-        self.entities
-            .iter()
-            .map(|e| match e {
-                ExtrusionEntityType::Path(path) => path.length(),
-                ExtrusionEntityType::MultiPath(multipath) => multipath.length(),
-                ExtrusionEntityType::Loop(loop_) => loop_.length(),
-                ExtrusionEntityType::Collection(coll) => coll.length(),
-            })
-            .sum()
-    }
-
-    pub fn total_volume(&self) -> CoordF {
-        self.entities
-            .iter()
-            .map(|e| match e {
-                ExtrusionEntityType::Path(path) => path.total_volume(),
-                ExtrusionEntityType::MultiPath(multipath) => multipath.total_volume(),
-                ExtrusionEntityType::Loop(loop_) => loop_.total_volume(),
-                ExtrusionEntityType::Collection(coll) => coll.total_volume(),
-            })
-            .sum()
-    }
-}
+// The members of `ExtrusionEntityCollection` (ExtrusionEntityCollection.hpp / .cpp) are in the paired
+// file extrusion_entity_collection.rs.
 
 impl Default for ExtrusionEntityCollection {
     fn default() -> Self {
@@ -2687,4 +2566,64 @@ mod extrusion_paths_with_wipe_pin_tests {
         );
         assert!(dst.is_empty());
     }
+}
+
+/// The polylines of the `extrusion_paths_append` overloads (ExtrusionEntity.hpp:595-646): `Polylines &`
+/// (copied, a slice here), `Polylines &&` (moved; the C++ clears it, here it is consumed) and
+/// `Polyline &&` (one polyline, moved).
+pub trait ExtrusionPathsAppendSource {
+    fn for_each_polyline(self, f: &mut dyn FnMut(Polyline));
+}
+
+impl ExtrusionPathsAppendSource for &[Polyline] {
+    fn for_each_polyline(self, f: &mut dyn FnMut(Polyline)) {
+        for polyline in self {
+            f(polyline.clone());
+        }
+    }
+}
+
+impl ExtrusionPathsAppendSource for Vec<Polyline> {
+    fn for_each_polyline(self, f: &mut dyn FnMut(Polyline)) {
+        for polyline in self {
+            f(polyline);
+        }
+    }
+}
+
+impl ExtrusionPathsAppendSource for Polyline {
+    fn for_each_polyline(self, f: &mut dyn FnMut(Polyline)) {
+        f(self);
+    }
+}
+
+/// ExtrusionEntity.hpp:595-646, the five `extrusion_paths_append(ExtrusionPaths &dst, <polylines>,
+/// [double overhang_degree, int curva_degree,] ExtrusionRole role, double mm3_per_mm, float width,
+/// float height)` overloads: every valid polyline (two points or more) becomes a path of these
+/// parameters appended to `dst`. `degrees` is `Some((overhang_degree, curva_degree))` for the overloads
+/// that take them (the path constructor of ExtrusionEntity.hpp:229), `None` for the others (hpp:228,
+/// both degrees zero).
+pub fn extrusion_paths_append<S: ExtrusionPathsAppendSource>(
+    dst: &mut Vec<ExtrusionPath>,
+    polylines: S,
+    degrees: Option<(f64, i32)>,
+    role: ExtrusionRole,
+    mm3_per_mm: f64,
+    width: f32,
+    height: f32,
+) {
+    polylines.for_each_polyline(&mut |polyline: Polyline| {
+        if polyline.is_valid() {
+            let mut path = ExtrusionPath::new(role);
+            if let Some((overhang_degree, curva_degree)) = degrees {
+                path.overhang_degree = overhang_degree;
+                path.curve_degree = curva_degree;
+            }
+            path.mm3_per_mm = mm3_per_mm;
+            path.width = width as f64;
+            path.height = height as f64;
+            path.polyline = polyline;
+            dst.push(path);
+        }
+    });
 }

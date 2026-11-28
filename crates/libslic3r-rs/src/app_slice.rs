@@ -906,7 +906,17 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     engine_settings_as_the_pin_reads(&mut settings_value);
     patch_filament_overrides_in_json(&mut settings_value);
     let raw_settings_json = Some(settings_value.clone());
-    let (print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
+    let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
+    // R1023 (gate LIVE_BRIM_PIN, wired with the desktop placement only): the pin keeps an
+    // auto_brim's width (`apply_brim_logic` zeroes it for the live brim): the object has a brim
+    // (PrintObject::has_brim, Print.cpp 752-755) whose width Brim.cpp works out.
+    if crate::opt_in_gate("LIVE_BRIM_PIN") && crate::faithful_gate("STL_DESKTOP_PLACE")
+        && settings_value.get("brim_type").and_then(|v| v.as_str()).unwrap_or("auto_brim") == "auto_brim"
+    {
+        if let Some(width) = settings_value.get("brim_width").and_then(|v| v.as_str()).and_then(|w| w.parse::<f64>().ok()) {
+            print_config.brim_width = width;
+        }
+    }
 
     // R809 STL_DESKTOP_PLACE (faithful ON; `=0` restores the as-is frame of the
     // pre-R809 driver): `slicer_cli` places a model file on the plate the way
@@ -986,6 +996,14 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         }
         _ => None,
     };
+    // R1023 (gate LIVE_BRIM_PIN): the Model the pin's brim reads (its volumes, instances, brim ears).
+    let live_brim_model = match &desktop_place {
+        Some(place) if crate::opt_in_gate("LIVE_BRIM_PIN") => {
+            let name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Some(live_model_from_desktop_placement(place, &settings_value, &name))
+        }
+        _ => None,
+    };
     // Probe TREE_PIN_MODEL_PROBE (diagnostics only, R934): builds the same Model for any placed STL, times it and
     // drops it, to localize the R933 runaway; the Print never sees it, so the output does not change.
     if crate::probe_enabled("TREE_PIN_MODEL_PROBE") {
@@ -1042,6 +1060,10 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     if let Some(model) = tree_pin_model {
         // After `apply`, which clears the live Print's model (print.rs).
         print.set_model(model);
+    }
+    // R1023 (gate LIVE_BRIM_PIN): the job's Model for the pin's brim (Print.cpp 2749-2760).
+    if let Some(model) = live_brim_model {
+        print.set_live_brim_model(model);
     }
     // FRAME_PAIR export origin (= the slice center applied above).
     print.gcode_origin = frame_origin;

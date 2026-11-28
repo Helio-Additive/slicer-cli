@@ -505,6 +505,16 @@ impl SurfaceCollection {
         }
     }
 
+    /// SurfaceCollection.hpp:49 `bool empty() const { return surfaces.empty(); }`
+    pub fn empty(&self) -> bool {
+        self.surfaces.is_empty()
+    }
+
+    /// SurfaceCollection.hpp:50 `size_t size() const { return surfaces.size(); }`
+    pub fn size(&self) -> usize {
+        self.surfaces.len()
+    }
+
     // bool has(SurfaceType type) const                                 SurfaceCollection.hpp:51
     pub fn has(&self, ty: SurfaceType) -> bool {
         // for (const Surface &surface : this->surfaces)                SurfaceCollection.hpp:52

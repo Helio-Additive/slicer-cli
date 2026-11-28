@@ -190,6 +190,14 @@ layer height takes the object's, else the project's, and the run prints
 `slicer_cli`'s `RangeLayerHeightFilled` event (cli_layer_ranges.cpp 14–42,
 main.cpp 11678–11702). `LIVE_OBJECT_LAYER_HEIGHTS=0` replays R1021.
 
+The cooling buffer's slow-down passes sort the extruders with libc++'s
+`std::sort` after the feedrate scan, reset the line spans, and compare against
+`EPSILON` in double (CoolingBuffer.cpp 28, 123–139, 178, 202–210, 244);
+`COOLING_SORT_PIN=0` and `COOLING_EPSILON_PIN=0` replay R1022.
+`ExtrusionEntityCollection::collect_polylines` asks each entity for its
+polylines (ExtrusionEntityCollection.hpp 132–135);
+`COLLECTION_COLLECT_POLYLINES_PIN=0` replays the list of every path.
+
 The port was developed on the branch `alex/frame-unify` (1,233 commits, rounds
 R1 to R808), which forked from `main` before the three-engine front end. The
 older notes here still use that branch's paths:
@@ -304,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1022) |
+| Fixture | As brought over (R808) | Now (R1023) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -314,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1022:
+missing most often. Lines of the oracle's body the port has verbatim, at R1023:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1022 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1023 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -329,6 +337,25 @@ Both saved native runs and the single-worker native run emit 0.0928802 mm.
 
 Since R952 both Benchy fixtures are byte-identical to their oracle G-code (`cmp` finds no
 difference, header and config block included): Benchy classic since R951, Benchy arachne since R952.
+
+R1023 sorted what is left of Majora and the H2D job against 12 and 10 saved
+runs of `slicer_cli`. The program is multi-threaded and two of its runs differ
+from each other on 35 to 49 Majora layers. Of the 3,948 Majora lines the port
+loses in order against the kept run, 3,530 are matched in order by another run
+and 376 are M73 progress lines; no whole path or island is out of order. What
+no run explains is three tie or conversion classes, each behind an opt-in gate:
+the sort of the slab chaining (`TMS_CHAIN_LIBCXX_SORT`), `generateSegments`'
+sort of the upward quad middles (`ARACHNE_UQM_LIBCXX_SORT`,
+SkeletalTrapezoidation.cpp 1488), and a seam coordinate beyond `coord_t`'s
+range that the arm64 program wraps to its low 32 bits (`SEAM_NEW_SCALE_NARROW`,
+SeamPlacer.cpp 1597 and 1619). With the three set to 1 the port's G-code is
+byte-identical, on Majora and on the H2D job, to that of a `slicer_cli` linked
+with one more object file holding a static
+`tbb::global_control(max_allowed_parallelism, 1)`; that one-worker program
+gives the same bytes on every run. Both Benchys stay byte-identical with the
+three gates set. The gates stay opt-in because the kept multi-threaded runs
+score that arm lower (Majora 2,863,693 in order; `slicer_cli`'s own reruns
+score 2,863,766 to 2,864,266 against the kept run).
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -529,11 +556,19 @@ layer height profile on a model of one object (#55, R1022). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
-- `Model::setExtruderParams` and `setPrintSpeedTable` (#35): ported, but the live
-  path never runs `Brim.cpp`'s `make_brim` (`auto_brim` becomes width 0), so a
-  brim `slicer_cli` writes is missing. `brim.rs` equals the pin on 22 print
-  scenarios and `setPrintSpeedTable` on 240 cases (R1022); what is missing is
-  the faithful print of the live job and the per-object export.
+- The brim (#35): by default the live path does not run `Brim.cpp`'s
+  `make_brim` (`auto_brim` becomes width 0), so a brim `slicer_cli` writes is
+  missing. `LIVE_BRIM_PIN=1` (opt-in, R1023) runs it on the STL path: the
+  faithful print of the live job, `Model::setExtruderParams` and
+  `setPrintSpeedTable` before `process()` (main.cpp 11869–11886), and the brim
+  as the object's first extrusion. Of eight jobs recorded from `slicer_cli`
+  (`tests/rust-engine/live_brim.py`) the two without a brim match, and five
+  have `slicer_cli`'s number of brim lines with 1 to 5 of them differing (a
+  loop's split point one unit off, a closing E in the fifth decimal). Still
+  open: a job of two model files is refused, the 3MF path and the support brim
+  are not wired, Benchy does not end in `its_convex_hull` with the gate set,
+  and the first-layer wall order after an outer brim differs in both arms
+  (PerimeterGenerator.cpp 1270–1277).
 - The published `filament_nozzle_map` on a settings-file run (the port runs
   `update_filament_maps_to_config_live` only for ordered multi-extruder jobs),
   and automatic grouping's "No valid nozzle found" refusal (FilamentGroup.cpp

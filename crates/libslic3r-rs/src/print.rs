@@ -157,6 +157,10 @@ pub struct Print {
     /// Print.hpp:899
     brim: ExtrusionEntityCollection,
 
+    /// R1023 (gate LIVE_BRIM_PIN): the Model of the live job, for the pin's brim on a faithful
+    /// Print (brim.rs `live::make_live_brim`). Kept apart from `model`, which other live code reads.
+    live_brim_model: Option<Model>,
+
     /// Minimum skirt length requirement (static in C++)
     /// Print.cpp:55
     min_skirt_length: f64,
@@ -455,6 +459,7 @@ impl Print {
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
+            live_brim_model: None,
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
@@ -486,6 +491,11 @@ impl Print {
     /// of the live path reads `model`.
     pub fn set_model(&mut self, model: Model) {
         self.model = model;
+    }
+
+    /// R1023 (gate LIVE_BRIM_PIN): the Model of the live job for the pin's brim (`make_brim_pin`).
+    pub fn set_live_brim_model(&mut self, model: Model) {
+        self.live_brim_model = Some(model);
     }
 
     /// GCode.cpp:203-206, what `get_path_of_change_filament` reads of each object: the bounding box of
@@ -1614,6 +1624,22 @@ impl Print {
                 }
 
                 // GCode.cpp:4671-4676 -- brim on first layer, after OBJECT_ID
+                if !brim_done && first_layer && !self.brim.entities.is_empty() && crate::opt_in_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+                    // R1023 (gate LIVE_BRIM_PIN): GCode.cpp 5925-5937, the object's brim before its
+                    // first island: `extrude_entity(ee, "brim", ..)` per entity, each travelling from
+                    // where the nozzle is (a brim loop is split at that point, GCode.cpp 6667-6684),
+                    // the first with `_extrude`'s travel: retract when needed, travel, the layer's Z,
+                    // unretract (GCode.cpp 7611-7618), as the walls' first travel is made. The brim is
+                    // printed at origin 0 (`set_origin(0., 0.)`), where a nozzle position not yet defined
+                    // stays the point (0, 0) of the bed (GCode::set_origin moves m_last_pos only when
+                    // m_last_pos_defined): in this writer's frame that is the export origin.
+                    if !writer.is_position_known() {
+                        let (gox, goy) = writer.gcode_origin();
+                        writer.set_position_xy(gox, goy);
+                    }
+                    exporter::extrude_perimeters_entities(&self.brim.entities, &mut writer, first_object_config, true, false, None);
+                    brim_done = true;
+                }
                 if !brim_done && first_layer && !self.brim.entities.is_empty() {
                     // Retract, travel to brim start, and unretract (like extrude_perimeters)
                     writer.retract_for_export();
@@ -2592,147 +2618,6 @@ impl Print {
 
         Ok(())
     }
-}
-
-/// Apply cooling post-processing to generated G-code.
-///
-/// Uses the CoolingBuffer module to compute fan speeds and slowdown factors
-/// per layer, then inserts M106 fan commands and optionally adjusts feedrates.
-fn apply_cooling_postprocess(gcode: &str, _config: &PrintConfig) -> String {
-    use crate::gcode::cooling::{CoolingBuffer, CoolingConfig, CoolingMove};
-
-    let cooling_config = CoolingConfig::default()
-        .with_min_layer_time(5.0)
-        .with_min_print_speed(10.0)
-        .with_fan_speed(1.0)
-        .with_disable_fan_first_layers(1);
-
-    let cooling_buffer = CoolingBuffer::new(cooling_config);
-
-    let lines: Vec<&str> = gcode.lines().collect();
-
-    // Identify layer boundaries
-    let mut layer_boundaries: Vec<usize> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("; CHANGE_LAYER") {
-            layer_boundaries.push(i);
-        }
-    }
-    layer_boundaries.push(lines.len());
-
-    // For each layer: parse moves with XY tracking, get cooling result, store slowdown factors
-    struct LayerCoolResult {
-        slowdown_factor: f64,
-        fan_speed: f64,
-    }
-    let mut layer_results: Vec<LayerCoolResult> = Vec::new();
-    let mut prev_x: f64 = 0.0;
-    let mut prev_y: f64 = 0.0;
-    let mut cur_f: f64 = 3000.0; // Initial feedrate (mm/min)
-
-    for layer_idx in 0..layer_boundaries.len().saturating_sub(1) {
-        let start = layer_boundaries[layer_idx];
-        let end = layer_boundaries[layer_idx + 1];
-        let mut moves = Vec::new();
-
-        for &line in &lines[start..end] {
-            if !(line.starts_with("G1 ") || line.starts_with("G0 ")) {
-                continue;
-            }
-            let has_e = line.contains(" E");
-            let is_travel = !has_e;
-
-            // Parse X, Y, F from line
-            let mut x = prev_x;
-            let mut y = prev_y;
-            for part in line.split_whitespace() {
-                if part.starts_with('X') {
-                    x = part[1..].parse().unwrap_or(prev_x);
-                } else if part.starts_with('Y') {
-                    y = part[1..].parse().unwrap_or(prev_y);
-                } else if part.starts_with('F') {
-                    cur_f = part[1..].parse().unwrap_or(cur_f);
-                }
-            }
-
-            let dx = x - prev_x;
-            let dy = y - prev_y;
-            let length = (dx * dx + dy * dy).sqrt();
-            prev_x = x;
-            prev_y = y;
-
-            if length > 0.001 && cur_f > 0.0 {
-                let feedrate = cur_f / 60.0; // mm/min → mm/s
-                let role = if is_travel {
-                    None
-                } else {
-                    Some(crate::ExtrusionRole::Perimeter)
-                };
-                moves.push(CoolingMove::new(length, feedrate, is_travel, role));
-            }
-        }
-
-        // Quick time check before calling process_layer
-        let total_time: f64 = moves.iter().map(|m| m.time).sum();
-        if total_time < 5.0 && !moves.is_empty() {
-            let result = cooling_buffer.process_layer(layer_idx as u32, moves, 0);
-            layer_results.push(LayerCoolResult {
-                slowdown_factor: result.slowdown_factor,
-                fan_speed: result.fan_speed,
-            });
-        } else {
-            layer_results.push(LayerCoolResult {
-                slowdown_factor: 1.0,
-                fan_speed: 1.0,
-            });
-        }
-    }
-
-    // Apply speed adjustment: if a layer needs slowdown, multiply all F values
-    let mut output = String::with_capacity(gcode.len());
-    let mut current_layer: i32 = -1;
-
-    for line in &lines {
-        if line.starts_with("; CHANGE_LAYER") {
-            current_layer += 1;
-        }
-
-        // Check if this layer needs speed adjustment
-        let slowdown = if current_layer >= 0 && (current_layer as usize) < layer_results.len() {
-            layer_results[current_layer as usize].slowdown_factor
-        } else {
-            1.0
-        };
-
-        if slowdown > 1.001
-            && (line.starts_with("G1 ") || line.starts_with("G0 "))
-            && line.contains(" F")
-        {
-            // Adjust F value by dividing by slowdown factor
-            let mut modified = String::new();
-            for (i, part) in line.split_whitespace().enumerate() {
-                if i > 0 {
-                    modified.push(' ');
-                }
-                if part.starts_with('F') {
-                    if let Ok(f) = part[1..].parse::<f64>() {
-                        let adjusted_f = (f / slowdown).max(10.0 * 60.0); // min 10mm/s
-                        modified.push_str(&format!("F{:.0}", adjusted_f));
-                    } else {
-                        modified.push_str(part);
-                    }
-                } else {
-                    modified.push_str(part);
-                }
-            }
-            output.push_str(&modified);
-        } else {
-            output.push_str(line);
-        }
-        output.push('\n');
-    }
-
-    output
 }
 
 impl Print {
@@ -4594,11 +4479,22 @@ impl Print {
         // }
         // TODO: Port entire skirt/brim phase
         phase!("skirt+brim", {
-            if self.config.skirt_loops > 0 {
-                self._make_skirt()?;
-            }
-            if self.config.brim_width > 0.0 {
-                self.make_brim()?;
+            if crate::opt_in_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+                // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
+                // which is placed around it.
+                if self.config.brim_width > 0.0 {
+                    self.make_brim_pin()?;
+                }
+                if self.config.skirt_loops > 0 {
+                    self._make_skirt()?;
+                }
+            } else {
+                if self.config.skirt_loops > 0 {
+                    self._make_skirt()?;
+                }
+                if self.config.brim_width > 0.0 {
+                    self.make_brim()?;
+                }
             }
         });
 
@@ -4776,6 +4672,31 @@ impl Print {
     /// Generate brim (first-layer adhesion helper around objects)
     /// This calls the standalone make_brim() free function from Brim.cpp
     /// Print.cpp:2123 (inlined call) / Brim.cpp:1690-1760 (71 lines)
+    /// R1023 (gate LIVE_BRIM_PIN): Print.cpp 2749-2760, the pin's make_brim (Brim.cpp 1769-1843) on a
+    /// faithful Print of the live job (brim.rs `live::make_live_brim`); the object brims, in the
+    /// objects' order, become the live brim the export prints.
+    fn make_brim_pin(&mut self) -> Result<()> {
+        let Some(config) = self.full_print_config_from_raw_settings().cloned() else {
+            return Ok(());
+        };
+        let Some(model) = self.live_brim_model.as_ref() else {
+            return Ok(());
+        };
+        let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = self
+            .objects
+            .iter()
+            .filter_map(|o| o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer { model_object: o.model_object_id, first_layer: layer }))
+            .collect();
+        let (brims, _islands_area) = crate::brim::live::make_live_brim(model, &config, &objects)
+            .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
+        let mut brim = ExtrusionEntityCollection::new();
+        for object_brim in brims {
+            brim.entities.extend(object_brim.entities);
+        }
+        self.brim = brim;
+        Ok(())
+    }
+
     fn make_brim(&mut self) -> Result<()> {
         /// Check if brim is needed
         /// Brim.cpp:1691-1694

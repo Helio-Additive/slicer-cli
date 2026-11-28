@@ -175,6 +175,9 @@ expect_exit explicit-nozzle-mapping 0 -- python3 "$ROOT/tests/rust-engine/explic
 expect_exit printer-default-plate 0 -- python3 "$ROOT/tests/rust-engine/printer_default_plate.py" "$BIN"
 expect_exit settings-nozzle-stats 0 -- python3 "$ROOT/tests/rust-engine/settings_nozzle_stats.py" "$BIN"
 expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_layer_heights.py" "$BIN"
+# The pin's brim (LIVE_BRIM_PIN, opt-in): only the jobs that match slicer_cli byte for byte so far; the
+# others are listed in tests/rust-engine/live_brim.py's data and in the round's notes.
+expect_exit live-brim 0 -- env LIVE_BRIM_PIN=1 python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-block,no-brim
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

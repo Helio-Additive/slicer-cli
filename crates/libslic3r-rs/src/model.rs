@@ -1324,13 +1324,19 @@ pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
         faces.extend_from_slice(&[[i0, i1, i2], [i0, i3, i1], [i1, i3, i2], [i2, i3, i0]]);
     }
     let mut alive = vec![true; faces.len()];
+    // The normal of each face, `cross(b - a, c - a)`, kept beside it: `orient` computes it again for
+    // every point; the test below is the same arithmetic in the same order (`dot(n, p - a)`), so the
+    // visible sets do not change.
+    let face_normal = |pts: &Vec<[f64; 3]>, t: &[usize; 3]| cross(&sub(&pts[t[1]], &pts[t[0]]), &sub(&pts[t[2]], &pts[t[0]]));
+    let mut normals: Vec<[f64; 3]> = faces.iter().map(|t| face_normal(&points, t)).collect();
     // incremental insertion of the remaining points
     for p in 0..n {
         if p == i0 || p == i1 || p == i2 || p == i3 {
             continue;
         }
-        let visible: Vec<usize> =
-            (0..faces.len()).filter(|&f| alive[f] && orient(&points, faces[f][0], faces[f][1], faces[f][2], p) > 0.0).collect();
+        let visible: Vec<usize> = (0..faces.len())
+            .filter(|&f| alive[f] && dot(&normals[f], &sub(&points[p], &points[faces[f][0]])) > 0.0)
+            .collect();
         if visible.is_empty() {
             continue;
         }
@@ -1365,11 +1371,18 @@ pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
                 k += 1;
                 keep
             });
+            let mut k = 0;
+            normals.retain(|_| {
+                let keep = alive[k];
+                k += 1;
+                keep
+            });
             alive.clear();
             alive.resize(faces.len(), true);
         }
         for (a, b) in horizon {
             faces.push([a, b, p]);
+            normals.push(face_normal(&points, &[a, b, p]));
             alive.push(true);
         }
     }

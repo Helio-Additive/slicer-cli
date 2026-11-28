@@ -4151,6 +4151,15 @@ impl SeamPlacer {
         // edge of a square hole the inner seam lands on.
         let new_scale = |v: f32| -> i64 {
             if crate::faithful_gate("SEAM_NEW_SCALE_TRUNC") {
+                // R1023 SEAM_NEW_SCALE_NARROW (opt-in, off unless `=1`): see `new_scale_narrowed`.
+                // With it Majora layer 355 is the bytes of every saved run of slicer_cli (less
+                // the M73 lines) and no other extrusion line of the four fixtures moves; it is
+                // opt-in because the layer's time changes with the seam, and the M73 lines after
+                // it then sit one line away from the kept reference run's more often (Majora
+                // -32 in order against that run, all of it M73 lines).
+                if crate::opt_in_gate("SEAM_NEW_SCALE_NARROW") {
+                    return new_scale_narrowed(v);
+                }
                 (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64
             } else {
                 crate::scale(v as f64)
@@ -4266,6 +4275,23 @@ impl SeamPlacer {
 
         Some(seam_point)
     }
+}
+
+/// One coordinate of `Point::new_scale(final_pos.x(), final_pos.y())` as `SeamPlacer::place_seam`
+/// computes it (SeamPlacer.cpp:1597, 1619; Point.hpp:185 `coord_t(scale_(x))`; libslic3r.h:40
+/// `coord_t = int32_t`). In slicer_cli's arm64 build both sites convert the pair at once: the
+/// division by SCALING_FACTOR on two double lanes, a truncation to 64-bit integers and a narrowing
+/// that keeps the low 32 bits (`fdiv.2d`, `fcvtzs.2d`, `xtn.2s` in place_seam's object code). In
+/// coord_t's range that is the plain truncating cast. A concave corner with a half-angle cosine
+/// near zero sends the final position kilometres away (SeamPlacer.cpp:1616-1618), beyond that
+/// range, and the seam point is then the wrapped value: at Majora layer 355 the final position
+/// (-72581.578125, -161326.203125) mm becomes (1331776780, 1047248872), the pair recorded from the
+/// running program, which decides the loop edge that split_at cuts. The conversion is undefined
+/// in C++ outside the range; this is what the oracle's program does at these two sites, not a
+/// rule for other conversions (a scalar `fcvtzs w` saturates).
+fn new_scale_narrowed(v: f32) -> i64 {
+    let scaled = (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64;
+    scaled as i32 as i64
 }
 
 /// Gather a single perimeter polygon into a `LayerSeams`, mirroring the
@@ -4441,6 +4467,18 @@ mod tests {
         let off_peak = gauss(1.0, 0.0, 1.0, 1.0);
         assert!(peak > off_peak);
         assert!(peak > 0.0);
+    }
+
+    /// SeamPlacer.cpp:1619 / Point.hpp:185 as slicer_cli's arm64 build converts the pair (64-bit
+    /// truncation, low 32 bits kept): the pair recorded from the running program at Majora layer
+    /// 355, and the plain truncating cast inside coord_t's range.
+    #[test]
+    fn new_scale_narrowed_keeps_the_low_32_bits_as_the_pin() {
+        assert_eq!(new_scale_narrowed(-72581.578125), 1331776780);
+        assert_eq!(new_scale_narrowed(-161326.203125), 1047248872);
+        for v in [0.0f32, 1.5, -1.5, 147.222, -155.889, 21474.83, -21474.83] {
+            assert_eq!(new_scale_narrowed(v), (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64, "{}", v);
+        }
     }
 
     #[test]

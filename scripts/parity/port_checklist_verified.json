@@ -5706,5 +5706,86 @@
    "Model::setPrintSpeedTable"
   ],
   "notes": "Not called on the live path yet (the live brim, #35, will call it before process() as main.cpp 11869-11886 does)."
+ },
+ {
+  "unit": "GCode/CoolingBuffer",
+  "round": 1023,
+  "evidence": "in-file tests gcode::cooling::cooling_buffer::native_parity (cooling_buffer.rs, the copy the G-code editor runs) against tests/data/cooling_buffer/gen.cpp, which includes the pin's GCode/CoolingBuffer.cpp: extruder_range_slow_down_non_proportional (CoolingBuffer.cpp:188-256, with new_feedrate_to_reach_time_stretch 4-55) on 1,200 layers (400 of 1-3 extruders, 800 of 4-8 whose slow_down_min_speed repeat or sit within two float ulps of `speed - EPSILON`, line feedrates within two ulps of `feedrate - EPSILON`, a zero speed now and then): every line's time, feedrate and slowdown flag and each extruder's line span bit-equal; extruder_range_slow_down_consistent_surface (108-184) on 1,600 layers, 800 of them on 4-8 or 31-40 extruders with repeated or tier-boundary speeds and the line spans compared; extruder_range_slow_down_proportional (57-102) on 800 layers; CoolingBuffer::calculate_layer_slowdown (259-350) on the 24 rows of tests/data/cooling/sorted_tiers.txt (three extruders in every order, each disabled in turn). With COOLING_EPSILON_PIN=0: non_proportional 248 and consistent_surface 12 cases differ; with COOLING_SORT_PIN=0: 800 consistent-surface cases differ, in the line spans only.",
+  "functions": [
+   "extruder_range_slow_down_non_proportional",
+   "new_feedrate_to_reach_time_stretch",
+   "extruder_range_slow_down_consistent_surface",
+   "extruder_range_slow_down_proportional",
+   "CoolingBuffer::calculate_layer_slowdown"
+  ]
+ },
+ {
+  "unit": "ExtrusionEntity",
+  "round": 1023,
+  "evidence": "tests/extrusion_entity_covered_native_parity.rs (polygons_covered_and_points_match_the_pin) against tests/data/extrusion_entity_covered/gen.cpp, which calls the pin's ExtrusionEntity.cpp/.hpp on 1,000 ExtrusionPath, 1,000 ExtrusionMultiPath and 1,000 ExtrusionLoop cases (roles perimeter, external perimeter, bridge infill with height = width, solid infill; widths 0.2-1.0, epsilons 0, 10, SCALED_EPSILON and random): polygons_covered_by_width and polygons_covered_by_spacing through both overloads (the out-parameter members, ExtrusionEntity.cpp:55-68, 97-107, 432-442, and the returning ones of ExtrusionEntity.hpp:183-186), collect_points (hpp 347, 480-485, 553-558) and as_polylines (hpp 192): every polygon and point equal. tests/extrusion_entity_append_native_parity.rs: the five extrusion_paths_append overloads (hpp 595-646) on 1,500 cases of zero to four polylines of zero to four points: the appended paths' degrees, mm3_per_mm, width, height and points equal.",
+  "functions": [
+   "ExtrusionPath::polygons_covered_by_width",
+   "ExtrusionPath::polygons_covered_by_spacing",
+   "ExtrusionPath::collect_points",
+   "ExtrusionMultiPath::polygons_covered_by_width",
+   "ExtrusionMultiPath::polygons_covered_by_spacing",
+   "ExtrusionMultiPath::collect_points",
+   "ExtrusionLoop::polygons_covered_by_width",
+   "ExtrusionLoop::polygons_covered_by_spacing",
+   "ExtrusionLoop::collect_points",
+   "ExtrusionEntity::polygons_covered_by_width",
+   "ExtrusionEntity::polygons_covered_by_spacing",
+   "ExtrusionEntity::as_polylines",
+   "extrusion_paths_append"
+  ]
+ },
+ {
+  "unit": "ExtrusionEntityCollection",
+  "round": 1023,
+  "evidence": "tests/extrusion_entity_covered_native_parity.rs (collection_polygons_covered_and_points_match_the_pin): 600 nested ExtrusionEntityCollections (up to four levels of paths, multi-paths, loops and sub-collections) built by tests/data/extrusion_entity_covered/gen.cpp: polygons_covered_by_width / _spacing (ExtrusionEntityCollection.cpp:101-111), collect_points (hpp 137-140) and collect_polylines (hpp 132-135) equal to the pin's; with COLLECTION_COLLECT_POLYLINES_PIN=0, 301 cases differ in collect_polylines.",
+  "functions": [
+   "ExtrusionEntityCollection::polygons_covered_by_width",
+   "ExtrusionEntityCollection::polygons_covered_by_spacing",
+   "ExtrusionEntityCollection::collect_points",
+   "ExtrusionEntityCollection::collect_polylines"
+  ]
+ },
+ {
+  "unit": "Surface",
+  "round": 1023,
+  "evidence": "tests/surface_native_parity.rs (surface_helpers_match_the_pin) against tests/data/surface/gen.cpp on 2,000 cases of zero to four surfaces (expolygons with up to three holes) and a shuffled SurfacesPtr subset: get_extents of a Surface, Surfaces and SurfacesPtr (Surface.cpp:7-32), to_polygons of a Surface, a moved Surface, Surfaces and SurfacesPtr (Surface.hpp:121-156), to_expolygons of Surfaces, moved Surfaces and SurfacesPtr (158-186), number_polygons (188-201) and polygons_append of Surfaces, moved Surfaces and SurfacesPtr (204-244): every value equal.",
+  "functions": [
+   "get_extents",
+   "to_polygons",
+   "to_expolygons",
+   "number_polygons",
+   "polygons_append"
+  ]
+ },
+ {
+  "unit": "Arachne/SkeletalTrapezoidation",
+  "round": 1023,
+  "evidence": "Native test tests/skeletal_trapezoidation_toolpaths_native_parity.rs with vectors from tests/data/skeletal_trapezoidation_toolpaths/gen.cpp, which makes the wall maker as WallToolPaths::generate does (BeadingStrategyFactory::makeStrategy and the SkeletalTrapezoidation constructor, WallToolPaths.cpp:503-532) and runs the pin's generateToolpaths (SkeletalTrapezoidation.cpp:374-601 and everything it calls) on the Voronoi inputs of the 64 WallToolPaths calls of Majora layer 435, recorded by the port's ARA_CASE probe (prepared outline and every parameter). With ARACHNE_UQM_LIBCXX_SORT=1 (the test sets it) the port's SkeletalTrapezoidation gives the pin's 291 ExtrusionLines and 19,245 junctions exactly (inset index, odd and closed flags, point, width, perimeter index) on all 64 calls. With the gate off (the live default) 62 of 64 calls are equal and calls 46 and 47 differ (junction widths 32679 where the pin has 33566): generateSegments' std::sort of the upward quad middles (SkeletalTrapezoidation.cpp:1488) is not stable and the port's default arm sorts stably. So generateSegments equals the pin only in the opt-in arm; the other functions on the chain are the same code in both arms.",
+  "functions": [
+   "SkeletalTrapezoidation::generateToolpaths",
+   "SkeletalTrapezoidation::updateIsCentral",
+   "SkeletalTrapezoidation::filterCentral",
+   "SkeletalTrapezoidation::updateBeadCount",
+   "SkeletalTrapezoidation::filterNoncentralRegions",
+   "SkeletalTrapezoidation::generateTransitioningRibs",
+   "SkeletalTrapezoidation::generateTransitionMids",
+   "SkeletalTrapezoidation::filterTransitionMids",
+   "SkeletalTrapezoidation::generateAllTransitionEnds",
+   "SkeletalTrapezoidation::applyTransitions",
+   "SkeletalTrapezoidation::generateExtraRibs",
+   "SkeletalTrapezoidation::propagateBeadingsUpward",
+   "SkeletalTrapezoidation::propagateBeadingsDownward",
+   "SkeletalTrapezoidation::generateJunctions",
+   "SkeletalTrapezoidation::connectJunctions",
+   "SkeletalTrapezoidation::generateLocalMaximaSingleBeads",
+   "SkeletalTrapezoidation::getOrCreateBeading",
+   "SkeletalTrapezoidation::addToolpathSegment"
+  ],
+  "notes": "generateSegments equals the pin only with ARACHNE_UQM_LIBCXX_SORT=1 (opt-in) and is not listed. The list names the stage functions generateToolpaths calls on every run and the helpers they call unconditionally; which branches the 64 calls reach was not measured."
  }
 ]

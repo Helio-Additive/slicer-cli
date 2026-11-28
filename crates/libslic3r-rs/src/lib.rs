@@ -337,9 +337,7 @@ pub use extrusion_entity::{ExtrusionPath, ExtrusionRole};
 pub use print_config::SeamPosition;
 
 // Re-export cooling types
-pub use gcode::cooling::{
-    CoolingBuffer, CoolingConfig, CoolingMove, CoolingResult, GCodeEditorState,
-};
+pub use gcode::cooling::{CoolingConfig, GCodeEditorState};
 
 // Re-export G-code validation types
 pub use debug::validation::{

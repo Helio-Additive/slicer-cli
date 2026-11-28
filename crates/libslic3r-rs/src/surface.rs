@@ -480,7 +480,7 @@ pub fn surfaces_append_surfaces(dst: &mut Surfaces, mut src: Surfaces) {
 // (Already faithfully ported as `crate::clipper_utils::to_polygons(&[Surface])`;
 //  re-exported here for call sites matching the Surface.hpp signature.)
 /// Surface.hpp:128
-pub fn to_polygons(src: &[Surface]) -> crate::geometry::Polygons {
+fn to_polygons_surfaces(src: &[Surface]) -> crate::geometry::Polygons {
     let mut num: usize = 0;
     for it in src {
         num += it.expolygon.holes.len() + 1;
@@ -514,7 +514,7 @@ pub fn to_polygons_ptr(src: &[&Surface]) -> crate::geometry::Polygons {
 
 // inline ExPolygons to_expolygons(const Surfaces &src)
 /// Surface.hpp:158
-pub fn to_expolygons(src: &[Surface]) -> ExPolygons {
+fn to_expolygons_surfaces(src: &[Surface]) -> ExPolygons {
     let mut expolygons: ExPolygons = Vec::with_capacity(src.len());
     for it in src {
         expolygons.push(it.expolygon.clone());
@@ -536,7 +536,7 @@ pub fn to_expolygons_ptr(src: &[&Surface]) -> ExPolygons {
 // Useful for allocating space for polygons when converting expolygons to polygons.
 // inline size_t number_polygons(const Surfaces &surfaces)
 /// Surface.hpp:188
-pub fn number_polygons(surfaces: &[Surface]) -> usize {
+fn number_polygons_surfaces(surfaces: &[Surface]) -> usize {
     let mut n_polygons: usize = 0;
     for it in surfaces {
         n_polygons += it.expolygon.holes.len() + 1;
@@ -566,8 +566,8 @@ fn number_polygons_ex(expolygons: &[ExPolygon]) -> usize {
 // Append a vector of Surfaces at the end of another vector of polygons.
 // inline void polygons_append(Polygons &dst, const Surfaces &src)
 /// Surface.hpp:204
-pub fn polygons_append(dst: &mut crate::geometry::Polygons, src: &[Surface]) {
-    dst.reserve(dst.len() + number_polygons(src));
+fn polygons_append_surfaces(dst: &mut crate::geometry::Polygons, src: &[Surface]) {
+    dst.reserve(dst.len() + number_polygons_surfaces(src));
     for it in src {
         dst.push(it.expolygon.contour.clone());
         dst.extend(it.expolygon.holes.iter().cloned());
@@ -600,7 +600,7 @@ pub fn surfaces_could_merge(s1: &Surface, s2: &Surface) -> bool {
 
 // BoundingBox get_extents(const Surface &surface)
 /// Surface.cpp:7
-pub fn get_extents(surface: &Surface) -> crate::geometry::BoundingBox {
+fn get_extents_surface(surface: &Surface) -> crate::geometry::BoundingBox {
     // return get_extents(surface.expolygon.contour);                    Surface.cpp:9
     surface.expolygon.contour.bounding_box()
 }
@@ -613,11 +613,11 @@ pub fn get_extents_surfaces(surfaces: &[Surface]) -> crate::geometry::BoundingBo
     // if (! surfaces.empty()) {                         Surface.cpp:15
     if !surfaces.is_empty() {
         // bbox = get_extents(surfaces.front());         Surface.cpp:16
-        bbox = get_extents(&surfaces[0]);
+        bbox = get_extents_surface(&surfaces[0]);
         // for (size_t i = 1; i < surfaces.size(); ++ i)
         //     bbox.merge(get_extents(surfaces[i]));     Surface.cpp:17-18
         for i in 1..surfaces.len() {
-            bbox.merge(&get_extents(&surfaces[i]));
+            bbox.merge(&get_extents_surface(&surfaces[i]));
         }
     }
     // return bbox;                                      Surface.cpp:20
@@ -632,11 +632,11 @@ pub fn get_extents_surfaces_ptr(surfaces: &[&Surface]) -> crate::geometry::Bound
     // if (! surfaces.empty()) {                         Surface.cpp:26
     if !surfaces.is_empty() {
         // bbox = get_extents(*surfaces.front());        Surface.cpp:27
-        bbox = get_extents(surfaces[0]);
+        bbox = get_extents_surface(surfaces[0]);
         // for (size_t i = 1; i < surfaces.size(); ++ i)
         //     bbox.merge(get_extents(*surfaces[i]));     Surface.cpp:28-29
         for i in 1..surfaces.len() {
-            bbox.merge(&get_extents(surfaces[i]));
+            bbox.merge(&get_extents_surface(surfaces[i]));
         }
     }
     // return bbox;                                      Surface.cpp:31
@@ -2123,4 +2123,184 @@ mod tests {
             "Layer 1 Internal should remain"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The overloads of Surface.hpp / Surface.cpp under their C++ names, by argument type: a `Surface`,
+// `Surfaces` (a slice or a vector) and `SurfacesPtr` (a slice or a vector of references).
+// ---------------------------------------------------------------------------
+
+/// Surface.cpp:7-32 `BoundingBox get_extents(const Surface &)`, `(const Surfaces &)`, `(const SurfacesPtr &)`.
+pub trait SurfaceGetExtents {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox;
+}
+impl SurfaceGetExtents for Surface {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox {
+        get_extents_surface(self)
+    }
+}
+impl SurfaceGetExtents for [Surface] {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox {
+        get_extents_surfaces(self)
+    }
+}
+impl SurfaceGetExtents for Vec<Surface> {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox {
+        get_extents_surfaces(self)
+    }
+}
+impl SurfaceGetExtents for [&Surface] {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox {
+        get_extents_surfaces_ptr(self)
+    }
+}
+impl SurfaceGetExtents for Vec<&Surface> {
+    fn surface_get_extents(&self) -> crate::geometry::BoundingBox {
+        get_extents_surfaces_ptr(self)
+    }
+}
+/// Surface.cpp:7-32 `get_extents`: the overload of the argument's type.
+pub fn get_extents<T: SurfaceGetExtents + ?Sized>(src: &T) -> crate::geometry::BoundingBox {
+    src.surface_get_extents()
+}
+
+/// Surface.hpp:121-156 `Polygons to_polygons(const Surface &)`, `(Surface &&)`, `(const Surfaces &)`,
+/// `(const SurfacesPtr &)`.
+pub trait SurfaceToPolygons {
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons;
+}
+impl SurfaceToPolygons for Surface {
+    // Surface.hpp:121-129 `return to_polygons(surface.expolygon);`: the contour, then the holes.
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons {
+        to_polygons_surfaces(std::slice::from_ref(self))
+    }
+}
+impl SurfaceToPolygons for [Surface] {
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons {
+        to_polygons_surfaces(self)
+    }
+}
+impl SurfaceToPolygons for Vec<Surface> {
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons {
+        to_polygons_surfaces(self)
+    }
+}
+impl SurfaceToPolygons for [&Surface] {
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons {
+        to_polygons_ptr(self)
+    }
+}
+impl SurfaceToPolygons for Vec<&Surface> {
+    fn surface_to_polygons(&self) -> crate::geometry::Polygons {
+        to_polygons_ptr(self)
+    }
+}
+/// Surface.hpp:121-156 `to_polygons`: the overload of the argument's type.
+pub fn to_polygons<T: SurfaceToPolygons + ?Sized>(src: &T) -> crate::geometry::Polygons {
+    src.surface_to_polygons()
+}
+
+/// Surface.hpp:158-186 `ExPolygons to_expolygons(const Surfaces &)`, `(Surfaces &&)`, `(const SurfacesPtr &)`.
+pub trait SurfaceToExPolygons {
+    fn surface_to_expolygons(self) -> ExPolygons;
+}
+impl SurfaceToExPolygons for &[Surface] {
+    fn surface_to_expolygons(self) -> ExPolygons {
+        to_expolygons_surfaces(self)
+    }
+}
+impl SurfaceToExPolygons for &Vec<Surface> {
+    fn surface_to_expolygons(self) -> ExPolygons {
+        to_expolygons_surfaces(self)
+    }
+}
+// Surface.hpp:167-175 `to_expolygons(Surfaces &&src)`: the expolygons moved out.
+impl SurfaceToExPolygons for Vec<Surface> {
+    fn surface_to_expolygons(self) -> ExPolygons {
+        self.into_iter().map(|s| s.expolygon).collect()
+    }
+}
+impl SurfaceToExPolygons for &[&Surface] {
+    fn surface_to_expolygons(self) -> ExPolygons {
+        to_expolygons_ptr(self)
+    }
+}
+impl SurfaceToExPolygons for &Vec<&Surface> {
+    fn surface_to_expolygons(self) -> ExPolygons {
+        to_expolygons_ptr(self)
+    }
+}
+/// Surface.hpp:158-186 `to_expolygons`: the overload of the argument's type.
+pub fn to_expolygons<T: SurfaceToExPolygons>(src: T) -> ExPolygons {
+    src.surface_to_expolygons()
+}
+
+/// Surface.hpp:188-201 `size_t number_polygons(const Surfaces &)`, `(const SurfacesPtr &)`.
+pub trait SurfaceNumberPolygons {
+    fn surface_number_polygons(&self) -> usize;
+}
+impl SurfaceNumberPolygons for [Surface] {
+    fn surface_number_polygons(&self) -> usize {
+        number_polygons_surfaces(self)
+    }
+}
+impl SurfaceNumberPolygons for Vec<Surface> {
+    fn surface_number_polygons(&self) -> usize {
+        number_polygons_surfaces(self)
+    }
+}
+impl SurfaceNumberPolygons for [&Surface] {
+    fn surface_number_polygons(&self) -> usize {
+        number_polygons_ptr(self)
+    }
+}
+impl SurfaceNumberPolygons for Vec<&Surface> {
+    fn surface_number_polygons(&self) -> usize {
+        number_polygons_ptr(self)
+    }
+}
+/// Surface.hpp:188-201 `number_polygons`: the overload of the argument's type.
+pub fn number_polygons<T: SurfaceNumberPolygons + ?Sized>(src: &T) -> usize {
+    src.surface_number_polygons()
+}
+
+/// Surface.hpp:204-244 `void polygons_append(Polygons &dst, const Surfaces &)`, `(Surfaces &&)`,
+/// `(const SurfacesPtr &)`.
+pub trait SurfacePolygonsAppend {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons);
+}
+impl SurfacePolygonsAppend for &[Surface] {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons) {
+        polygons_append_surfaces(dst, self)
+    }
+}
+impl SurfacePolygonsAppend for &Vec<Surface> {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons) {
+        polygons_append_surfaces(dst, self)
+    }
+}
+// Surface.hpp:213-221 `polygons_append(Polygons &dst, Surfaces &&src)`: contours and holes moved out.
+impl SurfacePolygonsAppend for Vec<Surface> {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons) {
+        dst.reserve(dst.len() + number_polygons_surfaces(&self));
+        for it in self {
+            let crate::geometry::ExPolygon { contour, holes, .. } = it.expolygon;
+            dst.push(contour);
+            dst.extend(holes);
+        }
+    }
+}
+impl SurfacePolygonsAppend for &[&Surface] {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons) {
+        polygons_append_ptr(dst, self)
+    }
+}
+impl SurfacePolygonsAppend for &Vec<&Surface> {
+    fn surface_polygons_append(self, dst: &mut crate::geometry::Polygons) {
+        polygons_append_ptr(dst, self)
+    }
+}
+/// Surface.hpp:204-244 `polygons_append`: the overload of the argument's type.
+pub fn polygons_append<T: SurfacePolygonsAppend>(dst: &mut crate::geometry::Polygons, src: T) {
+    src.surface_polygons_append(dst)
 }

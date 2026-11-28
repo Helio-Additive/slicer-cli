@@ -247,9 +247,64 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1020 | Run the SLA support point projection and layer loops on disjoint mutable iterators. | SLA/SupportPointGenerator.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1021 | Link the Arachne half-edge graph by safe handles; take the printer preset's plate and the settings file's nozzle inventory in the root CLI. | Arachne HalfEdge*, SkeletalTrapezoidation*, root main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1022 | Remove the engine's last unsafe code that is not an operating-system or libm call; lay an object's own layer heights on the live 3MF path; compare PrintExtents, FillGyroid, SpiralVase, FillBase and CoolingBuffer helpers with the pin. | PrintBase, Extruder, GCodeWriter, Layer, AnyPtr, PrintObject, Slicing, PrintObjectSlice, cli_layer_ranges.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1023 | Sort what is left of Majora and the H2D job against the saved runs; remove the unused second CoolingBuffer; make the cooling sort and epsilon and `collect_polylines` the pin's; wire the brim on the STL path (opt-in). | SkeletalTrapezoidation, SeamPlacer, CoolingBuffer, ExtrusionEntity, ExtrusionEntityCollection, Surface, Brim, Print, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1023. What is left of Majora and the H2D job, sorted against 12 and 10
+  saved runs of `slicer_cli` (the program is multi-threaded; two runs differ
+  from each other on 35 to 49 Majora layers). Majora, 3,948 lines lost in order
+  against the kept run: 3,530 are matched in order by another run, 376 are M73
+  progress lines (the port's model time, 48m21s, is inside the runs' 48m20s to
+  48m23s), 37 are points, widths or feedrates in no run (layers 0, 1, 355 and
+  435), 3 are header comments; no whole path or island is out of order. Less
+  M73 the port equals some run on 651 of 656 layers. The H2D job, 1,683 lost
+  against the first run: 1,303 matched by another run, 373 M73, 7 in no run;
+  equal to some run on 968 of 983 layers. The lines no run explains come from
+  three places. (1) `generateSegments`' `std::sort` of the upward quad middles
+  (SkeletalTrapezoidation.cpp 1488) is not stable and the port's default arm
+  sorts stably: at Majora layer 435 the walls first differ after
+  `generateToolpaths` (junction width 32679 where the pin has 33566);
+  `ARACHNE_UQM_LIBCXX_SORT=1` makes them equal, and a native test now runs the
+  pin's `generateToolpaths` on that layer's 64 calls (291 lines, 19,245
+  junctions, equal with the gate). (2) `Point::new_scale` in
+  `SeamPlacer::place_seam` (SeamPlacer.cpp 1597, 1619; Point.hpp 185): a
+  concave corner sends the final position far outside `coord_t`'s range, and
+  the arm64 program converts the pair with `fdiv.2d`, `fcvtzs.2d`, `xtn.2s`,
+  keeping the low 32 bits, where the port kept the 64-bit value; new opt-in
+  gate `SEAM_NEW_SCALE_NARROW` (Majora layer 355 then equals every run less
+  M73; Majora 32 lines lower in order against the kept run, all M73). The
+  conversion is undefined in C++ outside the range, so the gate is confined to
+  those two sites. (3) The slab chaining's sort (`TMS_CHAIN_LIBCXX_SORT`): 13
+  Majora layers and everything left on the H2D job. With the three gates set
+  to 1 the port's G-code is byte-identical on Majora and on the H2D job to
+  that of a `slicer_cli` linked with a static
+  `tbb::global_control(max_allowed_parallelism, 1)`, which gives the same
+  bytes on every run; both Benchys stay byte-identical with them. Against the
+  kept multi-threaded runs that arm scores 2,863,693 on Majora and 4,614,210 /
+  4,615,158 on the H2D job (`slicer_cli`'s own reruns: 2,863,766 to 2,864,266
+  on Majora), so the three stay opt-in: whether the references become one-worker
+  runs is open. Also in this round: `cooling.rs`'s second `CoolingBuffer` and
+  the three functions that used it had no caller and are removed (the live
+  path runs `cooling_buffer.rs`); the slow-down passes follow the pin's sort
+  and double `EPSILON` (`COOLING_SORT_PIN`, `COOLING_EPSILON_PIN`;
+  CoolingBuffer.cpp 28, 123-139, 178, 202-210, 244; 2,800 native layers, 260
+  of them differ with the epsilon gate off); `collect_polylines` of a
+  collection asked each path where the pin asks each entity
+  (`COLLECTION_COLLECT_POLYLINES_PIN`; 301 of 600 nested collections differed);
+  ExtrusionEntity's covered polygons, `collect_points`, `as_polylines` and
+  `extrusion_paths_append`, and Surface's free functions exist under their C++
+  names with native tests (4,500 and 2,000 cases). The brim runs on the STL
+  path behind the opt-in `LIVE_BRIM_PIN` (Print.cpp 2749-2768, 752-755;
+  main.cpp 11869-11886; GCode.cpp 5925-5937, 7611-7618): of eight jobs recorded
+  from `slicer_cli` the two without a brim match and five have its number of
+  brim lines with 1 to 5 differing. Open for the brim: the loop split point
+  (`Point::project_onto_segment` lacks the pin's fused multiply-add), a second
+  model file, the 3MF path, the support brim, `its_convex_hull` not ending on
+  Benchy, and the first-layer wall order after an outer brim
+  (PerimeterGenerator.cpp 1270-1277), which differs in both arms. Seen on the
+  way: the painted cube job scores 817 of 17,881 in order (`slicer_cli` writes
+  one filament and a skirt, the port two filaments).
 - R1022. The engine's unsafe code is down to calls into the operating system
   and libm: 5, 1, 1 and 3 diagnostics on macOS arm64, Linux musl x86_64, Linux
   musl arm64 and Windows GNU x86_64 (14, 10, 10 and 14 before).
