@@ -55,7 +55,7 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 91 |
 | of the rest, 25 tokens or more | 277 |
 | in a C++ unit with no Rust file | 22 |
-| Rust functions with no C++ function of that name in the pair | 8952 |
+| Rust functions with no C++ function of that name in the pair | 8951 |
 
 By tier:
 
@@ -14594,13 +14594,13 @@ Rust only:
 
 ### `SLA/SupportPointGenerator` (.cpp+.hpp) and `sla/support_point_generator.rs`
 
-Tier 4. C++ functions 29 (plus 5 constructors, 0 destructors, 1 operators), Rust functions 51. Matched 24: faithful 21, partial 3, divergent 0, stub 0.
+Tier 4. C++ functions 29 (plus 5 constructors, 0 destructors, 1 operators), Rust functions 50. Matched 24: faithful 21, partial 3, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `SupportPointGenerator::Structure::overlap_area` :90 and `Structure::overlap_area` :236 (89%, 1.08x)
-- partial: `make_layers` :117 and `make_layers` :927 (82%, 1.2x)
-- partial: `remove_bottom_points` :627 and `remove_bottom_points` :1440 (56%, 0.35x)
+- partial: `SupportPointGenerator::Structure::overlap_area` :90 and `Structure::overlap_area` :219 (89%, 1.08x)
+- partial: `make_layers` :117 and `make_layers` :904 (82%, 1.14x)
+- partial: `remove_bottom_points` :627 and `remove_bottom_points` :1409 (56%, 0.35x)
 
 Missing in the Rust file:
 
@@ -14613,32 +14613,31 @@ Missing in the Rust file:
 Rust only:
 
 - `cross2` :55 — C++ has it in `Point`
-- `SyncMutPtr::get` :71 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `Config::default` :104
-- `Link::new` :145
-- `Structure::new` :189
-- `expolygon_overlaps` :313
-- `MyLayer::new` :333
-- `PointGrid3D::default` :367
-- `PointGrid3D::collides_with_range` :440
-- `SupportPointGenerator::new` :504
-- `SupportPointGenerator::with_config` :528
-- `SupportPointGenerator::output` :545 — C++ has it in `GCode/GCodeProcessor`
-- `SupportPointGenerator::output_mut` :550
-- `sample_expolygons` :1195
-- `sample_expolygons_with_boundary` :1260
-- `Mt19937::new` :1477
-- `Mt19937::with_seed` :1482
-- `Mt19937::seed` :1493 — C++ has it in `Optimize/NLoptOptimizer`, `Optimize/Optimizer`
-- `Mt19937::generate` :1497 — C++ has it in `Fill/FillPlanePath`, `Fill/FillRadialZigZag`, `GCode/WipeTower`
-- `Mt19937::next_u32` :1510
-- `Mt19937::default` :1525
-- `random_device_substitute` :1537
-- `generate_canonical_f64_53` :1557
-- `uniform_real` :1576
-- `uniform_int_u64` :1582
-- `gen_two_uniform_ints` :1618
-- `shuffle` :1625
+- `Config::default` :87
+- `Link::new` :128
+- `Structure::new` :172
+- `expolygon_overlaps` :296
+- `MyLayer::new` :316
+- `PointGrid3D::default` :350
+- `PointGrid3D::collides_with_range` :423
+- `SupportPointGenerator::new` :487
+- `SupportPointGenerator::with_config` :511
+- `SupportPointGenerator::output` :528 — C++ has it in `GCode/GCodeProcessor`
+- `SupportPointGenerator::output_mut` :533
+- `sample_expolygons` :1164
+- `sample_expolygons_with_boundary` :1229
+- `Mt19937::new` :1446
+- `Mt19937::with_seed` :1451
+- `Mt19937::seed` :1462 — C++ has it in `Optimize/NLoptOptimizer`, `Optimize/Optimizer`
+- `Mt19937::generate` :1466 — C++ has it in `Fill/FillPlanePath`, `Fill/FillRadialZigZag`, `GCode/WipeTower`
+- `Mt19937::next_u32` :1479
+- `Mt19937::default` :1494
+- `random_device_substitute` :1506
+- `generate_canonical_f64_53` :1526
+- `uniform_real` :1545
+- `uniform_int_u64` :1551
+- `gen_two_uniform_ints` :1587
+- `shuffle` :1594
 
 ### `SLA/SupportTree` (.cpp+.hpp) and `sla/support_tree.rs`
 

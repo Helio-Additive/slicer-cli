@@ -142,14 +142,16 @@ inspected. Runtime verification on Windows remains open.
 
 R1016 moved the shared extrusion coordinates and retraction slots into
 a process-wide mutex. The engine and full production target diagnostics
-fell by 15 on every target. The locked Rust 1.95.0 counts are now:
+fell by 15 on every target. R1020 gave the SLA support point projection and
+layer building loops disjoint mutable Rayon iterators in place of a shared raw
+pointer, four fewer on every target. The locked Rust 1.95.0 counts are now:
 
 | Target | Engine unsafe diagnostics | Full target unsafe diagnostics |
 | --- | ---: | ---: |
-| macOS arm64 | 88 | 6,952 |
-| Linux musl x86_64 | 84 | 7,295 |
-| Linux musl arm64 | 84 | 7,033 |
-| Windows GNU x86_64 | 88 | 7,259 |
+| macOS arm64 | 84 | 6,948 |
+| Linux musl x86_64 | 80 | 7,291 |
+| Linux musl arm64 | 80 | 7,029 |
+| Windows GNU x86_64 | 84 | 7,255 |
 
 On multi-filament jobs without a purge tower, each switch evaluates the
 departing filament's end template with its physical extruder, the layer's
@@ -281,7 +283,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1019) |
+| Fixture | As brought over (R808) | Now (R1020) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -291,11 +293,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1019:
+missing most often. Lines of the oracle's body the port has verbatim, at R1020:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1019 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1020 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.

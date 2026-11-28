@@ -12172,47 +12172,47 @@ Rust file: `sla/support_point_generator.rs`. Status: **partial**. Not listed: 5 
 
 **free functions**
 
-- [~] `make_layers` (line 117) → `sla/support_point_generator.rs:927` — partial
-- [x] `sample_expolygon` (line 334) → `sla/support_point_generator.rs:1123`
+- [~] `make_layers` (line 117) → `sla/support_point_generator.rs:904` — partial
+- [x] `sample_expolygon` (line 334) → `sla/support_point_generator.rs:1092`
 - [~] `sample_expolygon` (line 388) → `sla/support_point_generator.rs` — another overload of the name is ported
-- [x] `sample_expolygon_boundary` (line 397) → `sla/support_point_generator.rs:1212`
-- [x] `sample_expolygon_with_boundary` (line 414) → `sla/support_point_generator.rs:1243`
+- [x] `sample_expolygon_boundary` (line 397) → `sla/support_point_generator.rs:1181`
+- [x] `sample_expolygon_with_boundary` (line 414) → `sla/support_point_generator.rs:1212`
 - [~] `sample_expolygon_with_boundary` (line 421) → `sla/support_point_generator.rs` — another overload of the name is ported
-- [x] `poisson_disk_from_samples` (line 430) → `sla/support_point_generator.rs:1284`
-- [~] `remove_bottom_points` (line 627) → `sla/support_point_generator.rs:1440` — partial
+- [x] `poisson_disk_from_samples` (line 430) → `sla/support_point_generator.rs:1253`
+- [~] `remove_bottom_points` (line 627) → `sla/support_point_generator.rs:1409` — partial
 
 **class `SupportPointGenerator`**
 
-- [x] `execute` (line 81) → `sla/support_point_generator.rs:563`
-- [x] `project_onto_mesh` (line 88) → `sla/support_point_generator.rs:576`
-- [x] `seed` (line 196) → `sla/support_point_generator.rs:556`
-- [x] `process` (line 227) → `sla/support_point_generator.rs:631`
-- [x] `add_support_points` (line 297) → `sla/support_point_generator.rs:735`
-- [x] `uniformly_cover` (line 545) → `sla/support_point_generator.rs:797`
+- [x] `execute` (line 81) → `sla/support_point_generator.rs:546`
+- [x] `project_onto_mesh` (line 88) → `sla/support_point_generator.rs:559`
+- [x] `seed` (line 196) → `sla/support_point_generator.rs:539`
+- [x] `process` (line 227) → `sla/support_point_generator.rs:608`
+- [x] `add_support_points` (line 297) → `sla/support_point_generator.rs:712`
+- [x] `uniformly_cover` (line 545) → `sla/support_point_generator.rs:774`
 - [ ] `output_structures` (line 640) → `sla/support_point_generator.rs`
 - [ ] `output_expolygons` (line 649) → `sla/support_point_generator.rs`
 
 **class `SupportPointGenerator::Config`**
 
-- [x] `support_force` (line 27) → `sla/support_point_generator.rs:120`
-- [x] `tear_pressure` (line 28) → `sla/support_point_generator.rs:127`
+- [x] `support_force` (line 27) → `sla/support_point_generator.rs:103`
+- [x] `tear_pressure` (line 28) → `sla/support_point_generator.rs:110`
 
 **class `SupportPointGenerator::PointGrid3D`**
 
-- [x] `cell_id` (line 151) → `sla/support_point_generator.rs:378`
-- [x] `insert` (line 157) → `sla/support_point_generator.rs:388`
-- [x] `collides_with` (line 164) → `sla/support_point_generator.rs:405`
+- [x] `cell_id` (line 151) → `sla/support_point_generator.rs:361`
+- [x] `insert` (line 157) → `sla/support_point_generator.rs:371`
+- [x] `collides_with` (line 164) → `sla/support_point_generator.rs:388`
 - [~] `collides_with` (line 183) → `sla/support_point_generator.rs` — another overload of the name is ported
 
 **class `SupportPointGenerator::Structure`**
 
-- [x] `supports_force_total` (line 58) → `sla/support_point_generator.rs:219`
-- [x] `overlaps` (line 86) → `sla/support_point_generator.rs:225`
-- [~] `overlap_area` (line 90) → `sla/support_point_generator.rs:236` — partial
-- [x] `area_below` (line 99) → `sla/support_point_generator.rs:259`
-- [x] `polygons_below` (line 105) → `sla/support_point_generator.rs:272`
-- [x] `expolygons_below` (line 117) → `sla/support_point_generator.rs:291`
-- [x] `support_force_deficit` (line 125) → `sla/support_point_generator.rs:306`
+- [x] `supports_force_total` (line 58) → `sla/support_point_generator.rs:202`
+- [x] `overlaps` (line 86) → `sla/support_point_generator.rs:208`
+- [~] `overlap_area` (line 90) → `sla/support_point_generator.rs:219` — partial
+- [x] `area_below` (line 99) → `sla/support_point_generator.rs:242`
+- [x] `polygons_below` (line 105) → `sla/support_point_generator.rs:255`
+- [x] `expolygons_below` (line 117) → `sla/support_point_generator.rs:274`
+- [x] `support_force_deficit` (line 125) → `sla/support_point_generator.rs:289`
 
 ### `SLA/SupportTree` (.cpp+.hpp)
 

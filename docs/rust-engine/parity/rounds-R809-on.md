@@ -244,8 +244,17 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1017 | Emit the departing filament end template on no-tower switches. | GCode.cpp, GCodeWriter.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1018 | Derive the manual filament map from an explicit external physical nozzle map. | root CLI main.cpp, plate filament map | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1019 | Hand the grouped filament map to the typed configuration on multi-filament jobs. | Print.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1020 | Run the SLA support point projection and layer loops on disjoint mutable iterators. | SLA/SupportPointGenerator.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
+
+- R1020. SupportPointGenerator.cpp 88–155 lets each worker own one support
+  point or one layer; the port reached them through a shared raw pointer with
+  two unsafe impls and two raw dereferences. The pin's generator, linked into a
+  native probe, gives 546 bit-exact rows over five point sets and four layer
+  sequences; the port matched them before the change and after it, with one
+  and with four Rayon workers. Engine unsafe diagnostics fall by four on all
+  four targets.
 
 - R1019. The port wrote the grouped filament map into the raw settings, the
   header and the full configuration, but into the typed configuration only

@@ -39,7 +39,7 @@ use crate::geometry::{
 };
 use crate::libslic3r::{EPSILON, SCALING_FACTOR};
 use crate::min_area_bounding_box::{MinAreaBoundigBox, PolygonLevel};
-use crate::sla::ccr_par;
+use rayon::prelude::*;
 use crate::sla::indexed_mesh::{IndexedMesh, Vec3d};
 use crate::sla::support_point::SupportPoint;
 use crate::tesselate::{triangulate_expolygon_2f, NORMALS_UP};
@@ -54,23 +54,6 @@ pub type StatusFn = Box<dyn Fn(i32) + Send + Sync>;
 #[inline]
 fn cross2(v1: &Vec2f, v2: &Vec2f) -> f32 {
     v1.x * v2.y - v1.y * v2.x
-}
-
-/// Shared-mutable raw pointer wrapper so that `ccr_par::for_each` index loops can
-/// mutate distinct vector elements from parallel workers, exactly like the C++
-/// TBB loops do. Soundness: every loop below visits each index exactly once, so
-/// no two workers ever form references to the same element.
-struct SyncMutPtr<T>(*mut T);
-unsafe impl<T> Send for SyncMutPtr<T> {}
-unsafe impl<T> Sync for SyncMutPtr<T> {}
-
-impl<T> SyncMutPtr<T> {
-    /// Accessor taking `&self` so closures capture the whole `Sync` wrapper
-    /// (Rust 2021 field-precise capture would otherwise grab the raw pointer).
-    #[inline]
-    fn get(&self) -> *mut T {
-        self.0
-    }
 }
 
 // SupportPointGenerator.hpp:19
@@ -581,48 +564,42 @@ impl<'a> SupportPointGenerator<'a> {
         // account for the worker thread synchronization cost.
         const GRANSIZE: usize = 64;
 
-        let n = points.len();
-        let points_ptr = SyncMutPtr(points.as_mut_ptr());
-        // SupportPointGenerator.cpp:95
-        ccr_par::for_each(
-            0,
-            n,
-            |idx| {
-                // SupportPointGenerator.cpp:97-99 — Don't call the following
-                // function too often as it flushes CPU write caches due to
-                // synchronization primitves.
-                if idx % 16 == 0 {
-                    (self.m_throw_on_cancel)();
-                }
+        // SupportPointGenerator.cpp 95–115. Each worker owns the point it
+        // projects. Its original index determines when cancellation is polled.
+        points.par_iter_mut().enumerate().with_min_len(GRANSIZE).for_each(|(idx, point)| {
+            // SupportPointGenerator.cpp:97-99 — Don't call the following
+            // function too often as it flushes CPU write caches due to
+            // synchronization primitves.
+            if idx % 16 == 0 {
+                (self.m_throw_on_cancel)();
+            }
 
-                // SupportPointGenerator.cpp:101
-                let p: &mut Vec3f = unsafe { &mut (*points_ptr.get().add(idx)).pos };
-                // SupportPointGenerator.cpp:102-104 — Project the point upward
-                // and downward and choose the closer intersection with the mesh.
-                let pd: Vec3d = p.cast::<f64>();
-                let hit_up = self.m_emesh.query_ray_hit(&pd, &Vec3d::new(0., 0., 1.));
-                let hit_down = self.m_emesh.query_ray_hit(&pd, &Vec3d::new(0., 0., -1.));
+            // SupportPointGenerator.cpp:101
+            let p = &mut point.pos;
+            // SupportPointGenerator.cpp:102-104 — Project the point upward
+            // and downward and choose the closer intersection with the mesh.
+            let pd: Vec3d = p.cast::<f64>();
+            let hit_up = self.m_emesh.query_ray_hit(&pd, &Vec3d::new(0., 0., 1.));
+            let hit_down = self.m_emesh.query_ray_hit(&pd, &Vec3d::new(0., 0., -1.));
 
-                // SupportPointGenerator.cpp:106-107
-                let up = hit_up.is_hit();
-                let down = hit_down.is_hit();
+            // SupportPointGenerator.cpp:106-107
+            let up = hit_up.is_hit();
+            let down = hit_down.is_hit();
 
-                // SupportPointGenerator.cpp:109-110
-                if !up && !down {
-                    return;
-                }
+            // SupportPointGenerator.cpp:109-110
+            if !up && !down {
+                return;
+            }
 
-                // SupportPointGenerator.cpp:112
-                let hit = if !down || (hit_up.distance() < hit_down.distance()) {
-                    &hit_up
-                } else {
-                    &hit_down
-                };
-                // SupportPointGenerator.cpp:113
-                *p = *p + (*hit.direction() * hit.distance()).map(|v| v as f32);
-            },
-            GRANSIZE,
-        );
+            // SupportPointGenerator.cpp:112
+            let hit = if !down || (hit_up.distance() < hit_down.distance()) {
+                &hit_up
+            } else {
+                &hit_down
+            };
+            // SupportPointGenerator.cpp:113
+            *p = *p + (*hit.direction() * hit.distance()).map(|v| v as f32);
+        });
     }
 
     // SupportPointGenerator.cpp:227-295
@@ -944,58 +921,50 @@ fn make_layers<'slc>(
     let pixel_area: f32 = 0.047f32.powi(2); // pow(0.047f, 2.f)
 
     // SupportPointGenerator.cpp:133-155
-    let layers_len = layers.len();
-    {
-        let layers_ptr = SyncMutPtr(layers.as_mut_ptr());
-        ccr_par::for_each(
-            0,
-            layers_len,
-            |layer_id| {
-                // SupportPointGenerator.cpp:136-139 — Don't call the following
-                // function too often as it flushes CPU write caches due to
-                // synchronization primitves.
-                if layer_id % 8 == 0 {
-                    throw_on_cancel();
-                }
+    // SupportPointGenerator.cpp 133–155. MyLayer keeps its original slice
+    // index. Mutating disjoint layers also preserves each island's input order.
+    layers.par_iter_mut().with_min_len(32).for_each(|layer| {
+        let layer_id = layer.layer_id;
+        // SupportPointGenerator.cpp:136-139 — Don't call the following
+        // function too often as it flushes CPU write caches due to
+        // synchronization primitves.
+        if layer_id % 8 == 0 {
+            throw_on_cancel();
+        }
 
-                // SupportPointGenerator.cpp:141-142
-                // (raw pointer access: each layer_id is visited exactly once)
-                let layer: &mut MyLayer<'slc> = unsafe { &mut *layers_ptr.get().add(layer_id) };
-                let islands: &'slc ExPolygons = &slices[layer_id];
-                // SupportPointGenerator.cpp:143-146 — FIXME WTF?
-                let height: f32 = if layer_id > 2 {
-                    heights[layer_id - 3]
-                } else {
-                    heights[0] - (heights[1] - heights[0])
-                };
-                // SupportPointGenerator.cpp:147
-                layer.islands.reserve(islands.len());
-                // SupportPointGenerator.cpp:148-154
-                for island in islands {
-                    let area: f32 = (island.area() * SCALING_FACTOR * SCALING_FACTOR) as f32;
-                    if area >= pixel_area {
-                        // FIXME this is not a correct centroid of a polygon with holes.
-                        let centroid_pt = island.contour.centroid();
-                        // unscaled<float>(...) = v.cast<float>() * float(SCALING_FACTOR)
-                        let centroid = Vec2f::new(
-                            centroid_pt.x as f32 * SCALING_FACTOR as f32,
-                            centroid_pt.y as f32 * SCALING_FACTOR as f32,
-                        );
-                        layer.islands.push(Structure::new(
-                            layer.layer_id,
-                            layer.print_z,
-                            island,
-                            get_extents_polygons(slice::from_ref(&island.contour)),
-                            centroid,
-                            area,
-                            height,
-                        ));
-                    }
-                }
-            },
-            32, // SupportPointGenerator.cpp:155 — gransize
-        );
-    }
+        // SupportPointGenerator.cpp:141-142
+        let islands: &'slc ExPolygons = &slices[layer_id];
+        // SupportPointGenerator.cpp:143-146 — FIXME WTF?
+        let height: f32 = if layer_id > 2 {
+            heights[layer_id - 3]
+        } else {
+            heights[0] - (heights[1] - heights[0])
+        };
+        // SupportPointGenerator.cpp:147
+        layer.islands.reserve(islands.len());
+        // SupportPointGenerator.cpp:148-154
+        for island in islands {
+            let area: f32 = (island.area() * SCALING_FACTOR * SCALING_FACTOR) as f32;
+            if area >= pixel_area {
+                // FIXME this is not a correct centroid of a polygon with holes.
+                let centroid_pt = island.contour.centroid();
+                // unscaled<float>(...) = v.cast<float>() * float(SCALING_FACTOR)
+                let centroid = Vec2f::new(
+                    centroid_pt.x as f32 * SCALING_FACTOR as f32,
+                    centroid_pt.y as f32 * SCALING_FACTOR as f32,
+                );
+                layer.islands.push(Structure::new(
+                    layer.layer_id,
+                    layer.print_z,
+                    island,
+                    get_extents_polygons(slice::from_ref(&island.contour)),
+                    centroid,
+                    area,
+                    height,
+                ));
+            }
+        }
+    });
 
     // SupportPointGenerator.cpp:157-222 — Calculate overlap of successive layers.
     // Link overlapping islands.
@@ -1722,5 +1691,75 @@ mod tests {
         grid.insert(&Vec2f::new(1., 1.), &s);
         assert!(grid.collides_with(&Vec2f::new(1.2, 1.2), 5.0, 1.0));
         assert!(!grid.collides_with(&Vec2f::new(9., 9.), 5.0, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod parallel_support_point_tests {
+    use super::*;
+    use crate::geometry::Point;
+    use std::fmt::Write;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    fn rectangle(x: i64, y: i64, w: i64, h: i64) -> ExPolygon {
+        ExPolygon::new(Polygon::from_points(vec![
+            Point::new(x,y), Point::new(x+w,y), Point::new(x+w,y+h), Point::new(x,y+h),
+        ]))
+    }
+
+    fn snapshots() -> String {
+        let mut out = String::new();
+        let cube = crate::triangle_mesh::its_make_cube(8., 8., 4.);
+        let mesh = IndexedMesh::new(&cube, false);
+        for n in [0usize, 1, 17, 65, 137] {
+            let checks = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&checks);
+            let mut gen = SupportPointGenerator::with_config(&mesh, &Config::default(),
+                Box::new(move || { counter.fetch_add(1, Ordering::Relaxed); }), Box::new(|_| {}));
+            for i in 0..n {
+                let x = if i%7 == 0 { -1.0 } else { 0.75 + (i%6) as f32 };
+                let z = -1.0 + (i%16) as f32 * 0.5;
+                gen.output_mut().push(SupportPoint::from_coords(x, 2.25, z, 0.25 + (i%3) as f32*0.125, i%2 != 0));
+            }
+            gen.execute(&[vec![],vec![]], &[0.125,0.25]);
+            writeln!(out,"points {n} {}",checks.load(Ordering::Relaxed)).unwrap();
+            for p in gen.output() {
+                writeln!(out,"{} {} {} {} {}",p.pos.x.to_bits(),p.pos.y.to_bits(),p.pos.z.to_bits(),p.head_front_radius.to_bits(),u8::from(p.is_new_island)).unwrap();
+            }
+        }
+        for n in [2usize, 9, 33, 66] {
+            let checks = AtomicUsize::new(0);
+            let slices = (0..n).map(|i| {
+                if i%5 == 3 { return vec![]; }
+                let x = (i%3) as i64 * 150000;
+                let mut islands = vec![rectangle(x,0,1500000,1000000),rectangle(x,2000000,10000,10000)];
+                if i%3 == 0 { islands.push(rectangle(x,3000000,300000,500000)); }
+                islands
+            }).collect::<Vec<_>>();
+            let heights = (0..n).map(|i| (i+1) as f32*0.125).collect::<Vec<_>>();
+            let layers = make_layers(&slices, &heights, &|| { checks.fetch_add(1, Ordering::Relaxed); });
+            writeln!(out,"layers {n} {}",checks.load(Ordering::Relaxed)).unwrap();
+            for l in layers {
+                writeln!(out,"{} {} {}",l.layer_id,(l.print_z as f32).to_bits(),l.islands.len()).unwrap();
+                for s in l.islands {
+                    writeln!(out,"{} {} {} {} {} {}",s.centroid.x.to_bits(),s.centroid.y.to_bits(),
+                        s.area.to_bits(),s.zlevel.to_bits(),s.islands_below.len(),s.islands_above.len()).unwrap();
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn support_projections_and_layer_islands_match_native_in_parallel() {
+        let expected = include_str!("../../tests/data/support_point_generator/parallel.txt");
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            let actual = pool.install(snapshots);
+            assert_eq!(actual.lines().count(), expected.lines().count());
+            for (i,(a,b)) in actual.lines().zip(expected.lines()).enumerate() {
+                assert_eq!(a,b,"row {i}, {threads} threads");
+            }
+        }
     }
 }
