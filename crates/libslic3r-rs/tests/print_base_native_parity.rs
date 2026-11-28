@@ -246,7 +246,8 @@ fn run_print_with_state(inp: &str) -> String {
     let with_cb = t.b();
     let statuses: Arc<Mutex<Vec<SlicingStatus>>> = Arc::new(Mutex::new(Vec::new()));
     let mut print: Box<TestPrint> = Box::new(TestPrint::new());
-    let mut obj = TestObject::new(&*print as *const TestPrint, None);
+    // PrintBase.hpp:644: the print is handed to each member that reads it (PrintBase.hpp:685).
+    let mut obj = TestObject::new(None);
     if with_cb {
         let st = statuses.clone();
         print.base.set_status_callback(Arc::new(move |s: &SlicingStatus| st.lock().unwrap().push(s.clone())));
@@ -264,7 +265,7 @@ fn run_print_with_state(inp: &str) -> String {
             "S" => {
                 let on_obj = t.b();
                 let step = TestStep::from_index(t.u());
-                let r = if on_obj { obj.set_started(step) } else { print.set_started(step) };
+                let r = if on_obj { obj.set_started(&print, step) } else { print.set_started(step) };
                 match r {
                     Ok(r) => o.i(r as i64),
                     Err(_) => o.s("!C"),
@@ -273,7 +274,7 @@ fn run_print_with_state(inp: &str) -> String {
             "D" => {
                 let on_obj = t.b();
                 let step = TestStep::from_index(t.u());
-                let r = if on_obj { obj.set_done(step) } else { print.set_done(step) };
+                let r = if on_obj { obj.set_done(&print, step) } else { print.set_done(step) };
                 match r {
                     Ok(ts) => o.stamp(ts),
                     Err(_) => o.s("!C"),
@@ -282,14 +283,14 @@ fn run_print_with_state(inp: &str) -> String {
             "I" => {
                 let on_obj = t.b();
                 let step = TestStep::from_index(t.u());
-                let r = if on_obj { obj.invalidate_step(step) } else { print.invalidate_step(step) };
+                let r = if on_obj { obj.invalidate_step(&print, step) } else { print.invalidate_step(step) };
                 o.i(r as i64);
             }
             "M" => {
                 let on_obj = t.b();
                 let n = t.u();
                 let steps: Vec<TestStep> = (0..n).map(|_| TestStep::from_index(t.u())).collect();
-                let r = if on_obj { obj.invalidate_steps(steps.clone()) } else { print.invalidate_steps(steps.clone()) };
+                let r = if on_obj { obj.invalidate_steps(&print, steps.clone()) } else { print.invalidate_steps(steps.clone()) };
                 o.i(r as i64);
             }
             "A" => {
@@ -299,7 +300,7 @@ fn run_print_with_state(inp: &str) -> String {
                     if which {
                         obj.invalidate_all_steps_without_cancel()
                     } else {
-                        obj.invalidate_all_steps()
+                        obj.invalidate_all_steps(&print)
                     }
                 } else {
                     print.invalidate_all_steps()
@@ -312,7 +313,7 @@ fn run_print_with_state(inp: &str) -> String {
                 let mi = t.u();
                 let id = notification(t.i());
                 if on_obj {
-                    obj.active_step_add_warning(lv, MESSAGES[mi], id);
+                    obj.active_step_add_warning(&print, lv, MESSAGES[mi], id);
                 } else {
                     print.active_step_add_warning(lv, MESSAGES[mi], id);
                 }
@@ -320,16 +321,16 @@ fn run_print_with_state(inp: &str) -> String {
             "T" => {
                 let on_obj = t.b();
                 let step = TestStep::from_index(t.u());
-                let a = if on_obj { obj.step_state_with_timestamp(step) } else { print.step_state_with_timestamp(step) };
+                let a = if on_obj { obj.step_state_with_timestamp(&print, step) } else { print.step_state_with_timestamp(step) };
                 o.state(&a);
-                let w = if on_obj { obj.step_state_with_warnings(step) } else { print.step_state_with_warnings(step) };
+                let w = if on_obj { obj.step_state_with_warnings(&print, step) } else { print.step_state_with_warnings(step) };
                 o.warnings(&w);
             }
             "Q" => {
                 let on_obj = t.b();
                 let step = TestStep::from_index(t.u());
                 if on_obj {
-                    o.i(obj.is_step_done(step) as i64);
+                    o.i(obj.is_step_done(&print, step) as i64);
                     o.i(obj.is_step_started_unguarded(step) as i64);
                     o.i(obj.is_step_done_unguarded(step) as i64);
                 } else {
@@ -354,7 +355,7 @@ fn run_print_with_state(inp: &str) -> String {
                     Ok(()) => o.i(0),
                     Err(_) => o.s("!C"),
                 }
-                match obj.throw_if_canceled().and(print.base.make_try_cancel().call()) {
+                match obj.throw_if_canceled(&print).and(print.base.make_try_cancel().call()) {
                     Ok(()) => o.i(0),
                     Err(_) => o.s("!C"),
                 }

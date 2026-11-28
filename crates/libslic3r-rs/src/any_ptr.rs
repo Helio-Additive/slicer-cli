@@ -30,7 +30,11 @@ use std::sync::Arc;
 // C++ backs the storage with `boost::variant<T*, std::unique_ptr<T>,
 // std::shared_ptr<T>>`. The Rust equivalent is an enum with the same three
 // alternatives in the same order:
-//   - RawPtr -> `*mut T`           (non-owning, foreign ownership)
+//   - RawPtr -> `Option<&'a T>`    (non-owning, foreign ownership; `None` is the null
+//                                   pointer). The pin only instantiates `AnyPtr<const T>`
+//                                   (CSGMesh.hpp:69, CSGMeshCopy.hpp:28), so the borrowed
+//                                   pointee is shared and read-only, and the borrow checker
+//                                   carries the C++ rule that the foreign owner outlives it.
 //   - UPtr   -> `Box<T>`           (std::unique_ptr<T>)
 //   - ShPtr  -> `Arc<T>`           (std::shared_ptr<T>; BambuStudio's
 //                                   shared_ptr is thread-safe, hence Arc)
@@ -39,9 +43,9 @@ use std::sync::Arc;
 // mirroring `AnyPtr(const AnyPtr &other) = delete;` (AnyPtr.hpp:62) and
 // `AnyPtr &operator=(const AnyPtr &other) = delete;` (AnyPtr.hpp:70).
 #[derive(Debug)]
-pub enum AnyPtr<T> {
+pub enum AnyPtr<'a, T> {
     // AnyPtr.hpp:30  boost::variant alternative 0: T*
-    RawPtr(*mut T),
+    RawPtr(Option<&'a T>),
     // AnyPtr.hpp:30  boost::variant alternative 1: std::unique_ptr<T>
     UPtr(Box<T>),
     // AnyPtr.hpp:30  boost::variant alternative 2: std::shared_ptr<T>
@@ -56,7 +60,7 @@ const RAW_PTR: usize = 0;
 const U_PTR: usize = 1;
 const SH_PTR: usize = 2;
 
-impl<T> AnyPtr<T> {
+impl<'a, T> AnyPtr<'a, T> {
     // AnyPtr.hpp:32-41  template<class Self> static T *get_ptr(Self &&s)
     //
     //     switch (s.ptr.which()) {
@@ -67,17 +71,33 @@ impl<T> AnyPtr<T> {
     //     return nullptr;
     //
     // In C++ this is a single templated helper used by both the const and
-    // non-const `operator*`/`operator->`/`get`. Rust splits it into a shared
-    // implementation returning `*mut T` (the borrow checker provides the
-    // const/non-const distinction at the call sites).
-    fn get_ptr(&self) -> *mut T {
+    // non-const `operator*`/`operator->`/`get`. Rust gives the const use a
+    // shared reference (`None` for a null raw pointer) and the non-const one
+    // `get_ptr_mut` below.
+    fn get_ptr(&self) -> Option<&T> {
         match self {
             // case RawPtr: return boost::get<T *>(s.ptr);   AnyPtr.hpp:35
             AnyPtr::RawPtr(p) => *p,
             // case UPtr: ... .get();                        AnyPtr.hpp:36
-            AnyPtr::UPtr(b) => b.as_ref() as *const T as *mut T,
+            AnyPtr::UPtr(b) => Some(b.as_ref()),
             // case ShPtr: ... .get();                       AnyPtr.hpp:37
-            AnyPtr::ShPtr(a) => Arc::as_ptr(a) as *mut T,
+            AnyPtr::ShPtr(a) => Some(a.as_ref()),
+        }
+    }
+
+    // AnyPtr.hpp:32-41 `get_ptr(Self &&s)` for a non-const `Self`. The raw
+    // alternative is a shared borrow of a `const T` (the only instantiation
+    // the pin has), so it gives no mutable access; a shared pointer gives it
+    // only while this is its sole owner (`Arc::get_mut`), the condition under
+    // which writing through it cannot be observed by another owner.
+    fn get_ptr_mut(&mut self) -> Option<&mut T> {
+        match self {
+            // case RawPtr: return boost::get<T *>(s.ptr);   AnyPtr.hpp:35
+            AnyPtr::RawPtr(_) => None,
+            // case UPtr: ... .get();                        AnyPtr.hpp:36
+            AnyPtr::UPtr(b) => Some(b.as_mut()),
+            // case ShPtr: ... .get();                       AnyPtr.hpp:37
+            AnyPtr::ShPtr(a) => Arc::get_mut(a),
         }
     }
 
@@ -96,7 +116,7 @@ impl<T> AnyPtr<T> {
     // A default-constructed boost::variant holds its first alternative
     // (`T*`) value-initialized, i.e. a null raw pointer.
     pub fn new() -> Self {
-        AnyPtr::RawPtr(std::ptr::null_mut())
+        AnyPtr::RawPtr(None)
     }
 
     // AnyPtr.hpp:50  AnyPtr(T *p) noexcept : ptr{p} {}
@@ -105,7 +125,7 @@ impl<T> AnyPtr<T> {
     // The `SimilarPtrOnly` / `is_convertible_v<TT*, T*>` overloads exist in
     // C++ purely to accept pointers to derived types; Rust lacks inheritance
     // pointer conversions, so they collapse into this single constructor.
-    pub fn from_raw(p: *mut T) -> Self {
+    pub fn from_raw(p: Option<&'a T>) -> Self {
         AnyPtr::RawPtr(p)
     }
 
@@ -113,7 +133,7 @@ impl<T> AnyPtr<T> {
     //
     // Constructing from nullptr leaves the default (null raw pointer) state.
     pub fn from_null() -> Self {
-        AnyPtr::RawPtr(std::ptr::null_mut())
+        AnyPtr::RawPtr(None)
     }
 
     // AnyPtr.hpp:55  template<class TT = T, class = SimilarPtrOnly<TT>>
@@ -141,23 +161,26 @@ impl<T> AnyPtr<T> {
     // AnyPtr.hpp:102  T &      operator*() noexcept { return *get_ptr(*this); }
     //
     // The stored pointer is not checked for being null when dereferenced
-    // (AnyPtr.hpp:15). `unsafe`: the caller upholds that invariant, exactly as
-    // C++ dereferences `get_ptr` without a null check.
+    // (AnyPtr.hpp:15): dereferencing a null one is undefined in the C++; here
+    // it panics.
     #[allow(clippy::should_implement_trait)]
     pub fn as_ref(&self) -> &T {
-        unsafe { &*self.get_ptr() }
+        self.get_ptr().expect("AnyPtr: dereferencing a null pointer (AnyPtr.hpp:15)")
     }
 
     // AnyPtr.hpp:102  T &operator*() noexcept { return *get_ptr(*this); }
+    // Mutable access as `get_ptr_mut` gives it; a borrowed (raw) pointee or a
+    // shared pointer with other owners panics.
     pub fn as_mut(&mut self) -> &mut T {
-        unsafe { &mut *self.get_ptr() }
+        self.get_ptr_mut().expect("AnyPtr: no mutable access to a borrowed or co-owned pointee")
     }
 
     // AnyPtr.hpp:104  T *      operator->() noexcept { return get_ptr(*this); }
     // AnyPtr.hpp:105  const T *operator->() const noexcept { return get_ptr(*this); }
     // AnyPtr.hpp:107  T *      get() noexcept { return get_ptr(*this); }
     // AnyPtr.hpp:108  const T *get() const noexcept { return get_ptr(*this); }
-    pub fn get(&self) -> *mut T {
+    // `None` is the C++ null pointer.
+    pub fn get(&self) -> Option<&T> {
         self.get_ptr()
     }
 
@@ -178,7 +201,7 @@ impl<T> AnyPtr<T> {
         match self.which() {
             // case RawPtr: return bool(boost::get<T *>(ptr));
             RAW_PTR => match self {
-                AnyPtr::RawPtr(p) => !p.is_null(),
+                AnyPtr::RawPtr(p) => p.is_some(),
                 _ => unreachable!(),
             },
             // case UPtr: return bool(boost::get<std::unique_ptr<T>>(ptr));
@@ -229,7 +252,7 @@ impl<T> AnyPtr<T> {
             // The temporary default state (null raw pointer) is never observed
             // because it is immediately overwritten, matching the in-place
             // C++ `ptr = ...` assignment.
-            let taken = std::mem::replace(self, AnyPtr::RawPtr(std::ptr::null_mut()));
+            let taken = std::mem::replace(self, AnyPtr::RawPtr(None));
             if let AnyPtr::UPtr(b) = taken {
                 *self = AnyPtr::ShPtr(Arc::from(b));
             }
@@ -245,28 +268,28 @@ impl<T> AnyPtr<T> {
 }
 
 // AnyPtr.hpp:48  AnyPtr() noexcept = default;
-impl<T> Default for AnyPtr<T> {
+impl<T> Default for AnyPtr<'_, T> {
     fn default() -> Self {
         AnyPtr::new()
     }
 }
 
 // AnyPtr.hpp:50,54  AnyPtr(T *p) / AnyPtr(TT *p)
-impl<T> From<*mut T> for AnyPtr<T> {
-    fn from(p: *mut T) -> Self {
-        AnyPtr::from_raw(p)
+impl<'a, T> From<&'a T> for AnyPtr<'a, T> {
+    fn from(p: &'a T) -> Self {
+        AnyPtr::from_raw(Some(p))
     }
 }
 
 // AnyPtr.hpp:55  AnyPtr(std::unique_ptr<TT> p)
-impl<T> From<Box<T>> for AnyPtr<T> {
+impl<T> From<Box<T>> for AnyPtr<'_, T> {
     fn from(p: Box<T>) -> Self {
         AnyPtr::from_unique(p)
     }
 }
 
 // AnyPtr.hpp:56  AnyPtr(std::shared_ptr<TT> p)
-impl<T> From<Arc<T>> for AnyPtr<T> {
+impl<T> From<Arc<T>> for AnyPtr<'_, T> {
     fn from(p: Arc<T>) -> Self {
         AnyPtr::from_shared(p)
     }
@@ -281,8 +304,8 @@ mod tests {
     // AnyPtr.hpp:50  AnyPtr(T *p)
     #[test]
     fn test_from_raw() {
-        let mut value = 42;
-        let ptr = AnyPtr::from_raw(&mut value as *mut i32);
+        let value = 42;
+        let ptr = AnyPtr::from_raw(Some(&value));
         // operator bool() -> true for non-null raw pointer
         assert!(ptr.is_valid());
         assert_eq!(*ptr.as_ref(), 42);
@@ -315,7 +338,7 @@ mod tests {
         // operator bool() -> false for null raw pointer
         assert!(!ptr.is_valid());
         assert!(!ptr.is_owned());
-        assert!(ptr.get().is_null());
+        assert!(ptr.get().is_none());
     }
 
     // AnyPtr.hpp:121-130  get_shared_cpy
@@ -334,7 +357,7 @@ mod tests {
         assert_eq!(Arc::strong_count(&arc), 2);
 
         // Empty shared pointer returned otherwise.
-        let raw = AnyPtr::from_raw(std::ptr::null_mut::<i32>());
+        let raw = AnyPtr::<i32>::from_raw(None);
         assert!(raw.get_shared_cpy().is_none());
     }
 
@@ -350,7 +373,7 @@ mod tests {
         assert_eq!(*ptr.as_ref(), 42);
 
         // No-op when not unique.
-        let mut raw = AnyPtr::from_raw(std::ptr::null_mut::<i32>());
+        let mut raw = AnyPtr::<i32>::from_raw(None);
         raw.convert_unique_to_shared();
         assert!(matches!(raw, AnyPtr::RawPtr(_)));
     }
@@ -358,7 +381,7 @@ mod tests {
     // AnyPtr.hpp:138-139  is_owned
     #[test]
     fn test_is_owned() {
-        let raw = AnyPtr::from_raw(std::ptr::null_mut::<i32>());
+        let raw = AnyPtr::<i32>::from_raw(None);
         assert!(!raw.is_owned());
 
         let uptr = AnyPtr::from_unique(Box::new(42));
@@ -374,5 +397,14 @@ mod tests {
         let mut ptr = AnyPtr::from_unique(Box::new(42));
         *ptr.as_mut() = 100;
         assert_eq!(*ptr.as_ref(), 100);
+
+        // A sole shared owner writes through; a borrowed pointee does not.
+        let mut sh = AnyPtr::from_shared(Arc::new(1));
+        *sh.as_mut() = 2;
+        assert_eq!(*sh.as_ref(), 2);
+        let value = 7;
+        let mut raw = AnyPtr::from(&value);
+        assert!(raw.get_ptr_mut().is_none());
+        assert_eq!(*raw.as_ref(), 7);
     }
 }

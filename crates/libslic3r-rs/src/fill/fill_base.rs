@@ -147,7 +147,7 @@ pub struct ContourIntersectionPoint {
 impl ContourIntersectionPoint {
     // FillBase.cpp:1358 — ContourIntersectionPoint{ contour_idx, point_idx } with the
     // remaining members default-initialized per the field initializers in the struct.
-    fn new(contour_idx: usize, point_idx: usize) -> Self {
+    pub fn new(contour_idx: usize, point_idx: usize) -> Self {
         Self {
             contour_idx,
             point_idx,
@@ -227,7 +227,7 @@ fn could_connect_next(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
 // Distance from param1 to param2 when going counter-clockwise.
 // FillBase.cpp:295-303
 #[inline]
-fn closed_contour_distance_ccw(param1: f64, param2: f64, contour_length: f64) -> f64 {
+pub fn closed_contour_distance_ccw(param1: f64, param2: f64, contour_length: f64) -> f64 {
     let mut d = param2 - param1;
     if d < 0.0 {
         d += contour_length;
@@ -238,13 +238,13 @@ fn closed_contour_distance_ccw(param1: f64, param2: f64, contour_length: f64) ->
 // Distance from param1 to param2 when going clockwise.
 // FillBase.cpp:305-309
 #[inline]
-fn closed_contour_distance_cw(param1: f64, param2: f64, contour_length: f64) -> f64 {
+pub fn closed_contour_distance_cw(param1: f64, param2: f64, contour_length: f64) -> f64 {
     closed_contour_distance_ccw(param2, param1, contour_length)
 }
 
 // Length along the contour from cp1 to cp2 going counter-clockwise.
 // FillBase.cpp:311-319
-fn path_length_along_contour_ccw(
+pub fn path_length_along_contour_ccw(
     cps: &[ContourIntersectionPoint],
     cp1: usize,
     cp2: usize,
@@ -255,8 +255,7 @@ fn path_length_along_contour_ccw(
 
 // Lengths along the contour from cp1 to cp2 going CCW and going CW.
 // FillBase.cpp:321-338
-#[allow(dead_code)]
-fn path_lengths_along_contour(
+pub fn path_lengths_along_contour(
     cps: &[ContourIntersectionPoint],
     cp1: usize,
     cp2: usize,
@@ -409,74 +408,69 @@ fn take_ccw_limited(
     }
 }
 
-// Connect end of pl1 to the start of pl2 using the perimeter contour.
-// If clockwise, then a clockwise segment from idx_start to idx_end is taken, otherwise a counter-clockwise segment is being taken.
-// FillBase.cpp:452-474
-fn take_points(
-    pl1: &mut Polyline,
-    pl2: &Polyline,
-    contour: &[Point],
-    idx_start: usize,
-    idx_end: usize,
-    clockwise: bool,
-) {
-    {
-        // Reserve memory at pl1 for the connecting contour and pl2.
-        let mut new_points = idx_end as i64 - idx_start as i64 - 1;
-        if new_points < 0 {
-            new_points += contour.len() as i64;
-        }
-        pl1.points
-            .reserve(new_points as usize + pl2.points.len());
-    }
-
-    if clockwise {
-        take_cw_full(pl1, contour, idx_start, idx_end);
-    } else {
-        take_ccw_full(pl1, contour, idx_start, idx_end);
-    }
-
-    // pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
-    pl1.points.extend_from_slice(&pl2.points[1..]);
+/// The two overloads of FillBase.cpp's `static void take(Polyline &pl1, const Polyline &pl2,
+/// const Points &contour, <start>, <end>, bool clockwise)`, by the type of the two contour ends:
+/// point indices (`size_t idx_start, size_t idx_end`, FillBase.cpp:452-474) or T-joints
+/// (`ContourIntersectionPoint *cp_start, *cp_end`, FillBase.cpp:476-496). The T-joints are indices
+/// into their arena, which `take` also updates.
+pub trait TakeEnds {
+    fn take(self, pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], clockwise: bool);
 }
 
-// FillBase.cpp:476-496 — take(pl1, pl2, contour, cp_start, cp_end, clockwise).
-// `cps`, `infill`, `idx1`, `idx2` give the polylines and the graph, since `take`
-// also mutates the ContourIntersectionPoints in between cp_start and cp_end.
-fn take_cp(
-    cps: &mut [ContourIntersectionPoint],
-    pl1: &mut Polyline,
-    pl2: &Polyline,
-    contour: &[Point],
-    cp_start_in: usize,
-    cp_end_in: usize,
-    clockwise: bool,
-) {
-    take_points(
-        pl1,
-        pl2,
-        contour,
-        cps[cp_start_in].point_idx,
-        cps[cp_end_in].point_idx,
-        clockwise,
-    );
+/// FillBase.cpp:452-496 `take(pl1, pl2, contour, start, end, clockwise)`: connect the end of `pl1` to
+/// the start of `pl2` along the contour (clockwise or counter-clockwise), then append `pl2`.
+pub fn take<E: TakeEnds>(pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], ends: E, clockwise: bool) {
+    ends.take(pl1, pl2, contour, clockwise)
+}
 
-    // Mark the contour segments in between cp_start and cp_end as consumed.
-    let (cp_start, cp_end) = if clockwise {
-        (cp_end_in, cp_start_in)
-    } else {
-        (cp_start_in, cp_end_in)
-    };
-    if cps[cp_start].next_on_contour != cp_end {
-        let mut cp = cps[cp_start].next_on_contour;
-        while cps[cp].next_on_contour != cp_end {
-            cps[cp].consume_prev();
-            cps[cp].consume_next();
-            cp = cps[cp].next_on_contour;
+// Connect end of pl1 to the start of pl2 using the perimeter contour.
+// If clockwise, then a clockwise segment from idx_start to idx_end is taken, otherwise a counter-clockwise segment is being taken.
+// FillBase.cpp:452-474 `take(..., size_t idx_start, size_t idx_end, bool clockwise)`
+impl TakeEnds for (usize, usize) {
+    fn take(self, pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], clockwise: bool) {
+        let (idx_start, idx_end) = self;
+        {
+            // Reserve memory at pl1 for the connecting contour and pl2.
+            let mut new_points = idx_end as i64 - idx_start as i64 - 1;
+            if new_points < 0 {
+                new_points += contour.len() as i64;
+            }
+            pl1.points.reserve(new_points as usize + pl2.points.len());
         }
+
+        if clockwise {
+            take_cw_full(pl1, contour, idx_start, idx_end);
+        } else {
+            take_ccw_full(pl1, contour, idx_start, idx_end);
+        }
+
+        // pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
+        pl1.points.extend_from_slice(&pl2.points[1..]);
     }
-    cps[cp_start].consume_next();
-    cps[cp_end].consume_prev();
+}
+
+// FillBase.cpp:476-496 `take(..., ContourIntersectionPoint *cp_start, ContourIntersectionPoint *cp_end,
+// bool clockwise)`: the arena of T-joints and the indices of cp_start and cp_end in it, since `take`
+// also marks the T-joints in between as consumed.
+impl TakeEnds for (&mut [ContourIntersectionPoint], usize, usize) {
+    fn take(self, pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], clockwise: bool) {
+        let (cps, cp_start_in, cp_end_in) = self;
+        // FillBase.cpp:484
+        take(pl1, pl2, contour, (cps[cp_start_in].point_idx, cps[cp_end_in].point_idx), clockwise);
+
+        // Mark the contour segments in between cp_start and cp_end as consumed.
+        let (cp_start, cp_end) = if clockwise { (cp_end_in, cp_start_in) } else { (cp_start_in, cp_end_in) };
+        if cps[cp_start].next_on_contour != cp_end {
+            let mut cp = cps[cp_start].next_on_contour;
+            while cps[cp].next_on_contour != cp_end {
+                cps[cp].consume_prev();
+                cps[cp].consume_next();
+                cp = cps[cp].next_on_contour;
+            }
+        }
+        cps[cp_start].consume_next();
+        cps[cp_end].consume_prev();
+    }
 }
 
 // FillBase.cpp:498-595 — take_limited(pl1, contour, params, cp_start, cp_end, clockwise, take_max_length, line_half_width)
@@ -696,7 +690,7 @@ fn clip_end_segment_and_point(polyline: &[Point], mut distance: f64) -> SegmentP
 // Calculate intersection of a line with a thick segment.
 // Returns Eucledian parameters of the line / thick segment overlap.
 // FillBase.cpp:662-763
-fn line_rounded_thick_segment_collision(
+pub fn line_rounded_thick_segment_collision(
     line_a: Vec2d,
     line_b: Vec2d,
     segment_a: Vec2d,
@@ -1752,13 +1746,11 @@ pub fn connect_infill(
                         let contour = graph.boundary[contour_idx].clone();
                         let l_before = infill_ordered[polyline_idx1].length()
                             + polyline2_clone.length();
-                        take_cp(
-                            &mut graph.map_infill_end_point_to_boundary,
+                        take(
                             &mut infill_ordered[polyline_idx1],
                             &polyline2_clone,
                             &contour,
-                            cp1,
-                            cp2,
+                            (&mut graph.map_infill_end_point_to_boundary[..], cp1, cp2),
                             false,
                         );
                         if fb_dbg {
@@ -1891,13 +1883,11 @@ pub fn connect_infill(
                     let contour = graph.boundary[contour_idx].clone();
                     let l_before =
                         infill_ordered[polyline_idx].length() + polyline2_clone.length();
-                    take_cp(
-                        &mut graph.map_infill_end_point_to_boundary,
+                    take(
                         &mut infill_ordered[polyline_idx],
                         &polyline2_clone,
                         &contour,
-                        contour_point,
-                        cp2,
+                        (&mut graph.map_infill_end_point_to_boundary[..], contour_point, cp2),
                         reversed,
                     );
                     if fb_dbg {
@@ -3205,13 +3195,11 @@ fn take_next(
         }
         let polyline2_clone = infill_ordered[polyline_idx2].clone();
         let contour = graph.boundary[contour_idx].clone();
-        take_cp(
-            &mut graph.map_infill_end_point_to_boundary,
+        take(
             &mut infill_ordered[polyline_idx1],
             &polyline2_clone,
             &contour,
-            cp1,
-            cp2,
+            (&mut graph.map_infill_end_point_to_boundary[..], cp1, cp2),
             false,
         );
         // Mark the second polygon as merged with the first one.

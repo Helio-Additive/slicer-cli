@@ -135,7 +135,7 @@ fn cfg_line(w: &GCodeWriter) -> String {
             hd(m.extruder_bed_max[i].y)
         );
     }
-    s += &format!(" {} {}", flavor_code(w.config.gcode_flavor), w.extruders().len());
+    s += &format!(" {} {}", flavor_code(w.config().gcode_flavor), w.extruders().len());
     for e in w.extruders() {
         s += &format!(
             " {} {} {} {} {} {} {} {} {} {} {}",

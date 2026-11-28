@@ -174,6 +174,7 @@ expect_exit switch-filament-end 0 -- python3 "$ROOT/tests/rust-engine/switch_fil
 expect_exit explicit-nozzle-mapping 0 -- python3 "$ROOT/tests/rust-engine/explicit_nozzle_mapping.py" "$BIN"
 expect_exit printer-default-plate 0 -- python3 "$ROOT/tests/rust-engine/printer_default_plate.py" "$BIN"
 expect_exit settings-nozzle-stats 0 -- python3 "$ROOT/tests/rust-engine/settings_nozzle_stats.py" "$BIN"
+expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_layer_heights.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

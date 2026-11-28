@@ -3258,7 +3258,7 @@
  {
   "unit": "Brim",
   "round": 919,
-  "evidence": "tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin: connect_brim_lines (24), tryExPolygonOffset and makeBrimInfill (6 each) on polygons, then 15 Prints of boxes built with the pin's Print::apply (outer, inner, both, ears, automatic width with four materials and bed types, raft, prime tower, draft shield, by-object sequence, several objects): the bottom layers, the top-level objects, the brim areas of every overload, the adhesion coefficient and the temperature per object, the brims of the inner islands and of the holes and both overloads of make_brim, every stage equal in 15 of 15, against the pin's Brim.cpp compiled into the generator.",
+  "evidence": "tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin: connect_brim_lines (24), tryExPolygonOffset and makeBrimInfill (6 each) on polygons, then 15 Prints of boxes built with the pin's Print::apply (outer, inner, both, ears, automatic width with four materials and bed types, raft, prime tower, draft shield, by-object sequence, several objects): the bottom layers, the top-level objects, the brim areas of every overload, the adhesion coefficient and the temperature per object, the brims of the inner islands and of the holes and both overloads of make_brim, every stage equal in 15 of 15, against the pin's Brim.cpp compiled into the generator. R1022: tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin, extended from 15 to 22 Print scenarios (tests/data/brim/gen.cpp scenarios 15-21, a ring footprint added as kind 4): the shapes of the brim jobs recorded from slicer_cli for the live brim (#35): the automatic brim of a 6 x 6 x 60 box (a brim) and of a 20 x 20 x 5 block (none), an outer brim of 3 mm with and without a 0.5 mm object gap, an inner and an outer-and-inner brim of 3 mm on a 30 mm ring with a 16 mm hole, and two blocks with an outer brim. Every stage equal to the pin's Brim.cpp, line for line, over all 22 scenarios: bottom, top, islands, outer_area(_map), inner_area(_map), oiba, inner_island(_map), inner_brim(_map), make_brim 22/22, make_brim_map 22/22, adhesion, bbox, flow, setup.",
   "functions": [
    "get_print_object_bottom_layer_expolygons",
    "get_print_bottom_layers_expolygons",
@@ -5603,5 +5603,108 @@
    "Extruder::retract",
    "Extruder::unretract"
   ]
+ },
+ {
+  "unit": "GCode/PrintExtents",
+  "round": 1022,
+  "evidence": "tests/print_extents_native_parity.rs (extrusionentity_extents_match_the_pin): tests/data/print_extents/gen.cpp includes the pin's GCode/PrintExtents.cpp and calls its static extrusionentity_extents overloads (PrintExtents.cpp:31-99) on 12,001 deterministic cases: 1,500 each of ExtrusionPath, ExtrusionLoop, ExtrusionMultiPath and nested ExtrusionEntityCollection, the same 6,000 trees through the `const ExtrusionEntity *` dispatch, and nullptr; empty, one-point, repeated-point, tiny and zero-width paths. The defined flag and the four doubles are bit-equal on all 12,001 (radius `coord_t(scale_(0.5 * width))` truncating division, `unscale` multiplication).",
+  "functions": [
+   "extrusionentity_extents"
+  ]
+ },
+ {
+  "unit": "Fill/FillGyroid",
+  "round": 1022,
+  "evidence": "tests/fill_gyroid_native_parity.rs (gyroid_helpers_match_the_pin): tests/data/fill_gyroid/gen.cpp includes the pin's Fill/FillGyroid.cpp and calls make_one_period (400 cases), make_wave on the pin's period (400) and make_gyroid_waves (150) with parameters in the ranges FillGyroid::_fill_surface_single gives them (gridZ = scale_(z), density 0.02-1 times DensityAdjust, spacing 0.3-0.8 mm, truncated and multi-period widths): every point of make_one_period bit-equal and every polyline point of make_wave / make_gyroid_waves equal, with GYROID_WAVES_PIN on and =0; a further 3,000 make_gyroid_waves cases (gen 0 3000) also equal on both arms.",
+  "functions": [
+   "f",
+   "make_wave",
+   "make_one_period",
+   "make_gyroid_waves"
+  ]
+ },
+ {
+  "unit": "GCode/SpiralVase",
+  "round": 1022,
+  "evidence": "tests/spiral_vase_native_parity.rs (spiral_vase_helpers_match_the_pin): tests/data/spiral_vase/gen.cpp includes the pin's GCode/SpiralVase.cpp and calls SpiralVaseHelpers::distance, subtract, add, scale, dot and nearest_point_on_line on 6,000 float point triples (mm coordinates, exact eighths, tiny values, coincident and near points) and nearest_point_on_lines on 2,000 point lists of 0-11 points: every float bit-equal with SPIRAL_VASE_HELPERS_PIN (distance in double as the pin's pow(float, int); dot a contracted float multiply-add). With SPIRAL_VASE_HELPERS_PIN=0: distance 840, dot 826, nearest_point_on_line 1,262, nearest_point_on_lines 309 cases differ.",
+  "functions": [
+   "distance",
+   "subtract",
+   "add",
+   "scale",
+   "dot",
+   "nearest_point_on_line",
+   "nearest_point_on_lines"
+  ]
+ },
+ {
+  "unit": "GCodeWriter",
+  "round": 1022,
+  "evidence": "tests/g_code_writer_native_parity.rs (R916 vectors from the pin's GCodeWriter.cpp, 56 machines over 13 flavours: marlin, klipper, reprap, reprapfirmware, repetier, teacup, makerware, marlin2, sailfish, smoothie, mach3, machinekit, no-extrusion): every preamble (56), postamble (56), set_temperature (263: both TemperatureCommandType, tool -1 and set tools, wait or not), set_pressure_advance (257: negative pa, bbl bowden or not) and toolchange_prefix (244) is byte-equal to the pin's output, and the writer's state after each call. Re-run in R1022 with the extruders sharing the writer's configuration (Arc) instead of a raw pointer.",
+  "functions": [
+   "GCodeWriter::preamble",
+   "GCodeWriter::postamble",
+   "GCodeWriter::set_temperature",
+   "GCodeWriter::set_pressure_advance",
+   "GCodeWriter::toolchange_prefix"
+  ]
+ },
+ {
+  "unit": "Fill/FillBase",
+  "round": 1022,
+  "evidence": "tests/fill_base_collision_native_parity.rs (line_rounded_thick_segment_collision_matches_the_pin): tests/data/fill_base_collision/gen.cpp includes the pin's Fill/FillBase.cpp and calls its static line_rounded_thick_segment_collision (FillBase.cpp:665-747) on 20,000 lines and thick segments in scaled coordinates as connect_infill hands them (mostly integer points; lines shorter than SCALED_EPSILON and single points; degenerate and parallel segments; offsets 0-30 and 0-60,000; 5,516 hits): the hit flag and both interval ends bit-equal; and closed_contour_distance_ccw, closed_contour_distance_cw, path_length_along_contour_ccw and path_lengths_along_contour (FillBase.cpp:299-338) on 4,000 parameter pairs (zero, full-length and equal parameters): every double bit-equal.",
+  "functions": [
+   "line_rounded_thick_segment_collision",
+   "closed_contour_distance_ccw",
+   "closed_contour_distance_cw",
+   "path_length_along_contour_ccw",
+   "path_lengths_along_contour"
+  ]
+ },
+ {
+  "unit": "GCode/CoolingBuffer",
+  "round": 1022,
+  "evidence": "in-file tests gcode::cooling::cooling_buffer::native_parity (cooling_buffer.rs, the copy the G-code editor runs): tests/data/cooling_buffer/gen.cpp includes the pin's GCode/CoolingBuffer.cpp and calls extruder_range_slow_down_proportional (CoolingBuffer.cpp:57-102) on 2,000 layers of 1-3 extruders (adjustable, external-perimeter and fixed lines, time_max at the line time and FLT_MAX, targets 1.02-3x the layer time) and extruder_range_slow_down_consistent_surface (108-184) on 2,000 layers (all four feature sets, external and first-internal perimeters, equal and near-equal slow_down_min_speed, partial n_lines_adjustable, zero stretch): the returned time and every line's time, adjustable_time, feedrate and slowdown flag bit-equal on all 4,000.",
+  "functions": [
+   "extruder_range_slow_down_proportional",
+   "extruder_range_slow_down_consistent_surface"
+  ]
+ },
+ {
+  "unit": "Fill/FillBase",
+  "round": 1022,
+  "evidence": "tests/fill_base_collision_native_parity.rs: both overloads of the pin's static take (FillBase.cpp:452-474 by point indices, 476-496 by T-joints) called by tests/data/fill_base_collision/gen.cpp on 3,000 cases each (contours of 3-20 points, both directions, wrap-around; rings of 2-6 T-joints with finite and max not-taken lengths): pl1's points and every T-joint's not-taken lengths, consumed and trimmed flags equal on all 6,000.",
+  "functions": [
+   "take"
+  ]
+ },
+ {
+  "unit": "Slicing",
+  "round": 1022,
+  "evidence": "tests/rust-engine/object_layer_heights.py with tests/rust-engine/data/object_layer_heights.json, recorded from slicer_cli (--record): 8 runs of tests/fixtures/calib_base.3mf (25.6 mm cube, X1C 0.4) with an object layer_height 0.3, a 3-6 mm Metadata/layer_config_ranges.xml range at 0.1 (with and without the object height), a range with only wall_loops (with and without the object height), a Metadata/layer_heights_profile.txt variable profile 0;0.2;10;0.12;25.6;0.24 (with and without the object height) and a profile with a 0.5 height outside the nozzle window (reset). Compared: every '; Z_HEIGHT:' line of the G-code (86/104/143/86/128/154/154/86 layers; the variable profile's interpolated heights such as 0.39808, 0.594575 included), the RangeLayerHeightFilled event lines and the exit status. slicer_cli-rust passes all 8 with LIVE_OBJECT_LAYER_HEIGHTS on; with =0 it lays 128 constant 0.2 mm layers and fails. Rust: crates/libslic3r-rs/src/slicing.rs generate_object_layers, layer_height_profile_from_ranges, called from app_slice.rs object_layers_as_the_pin_lays.",
+  "functions": [
+   "generate_object_layers",
+   "layer_height_profile_from_ranges"
+  ],
+  "notes": "Gate LIVE_OBJECT_LAYER_HEIGHTS (faithful); live on the 3MF path for a model of one object without a raft."
+ },
+ {
+  "unit": "PrintObject",
+  "round": 1022,
+  "evidence": "Same test and vectors as the Slicing entry of round 1022 (tests/rust-engine/object_layer_heights.py, 8 runs recorded from slicer_cli, every '; Z_HEIGHT:' line compared): the layer height profile comes from PrintObject::update_layer_height_profile (the stored variable profile, its validation against the object top and the nozzle window, which resets the 0.5 mm case, and the fallback to the ranges) on the slicing parameters of the object's config (the body of the static PrintObject::slicing_parameters, crates/libslic3r-rs/src/print_object.rs slicing_parameters_for_object_height with the object height in double as compute_slicing_parameters passes it; single-nozzle printer, no raft).",
+  "functions": [
+   "PrintObject::update_layer_height_profile",
+   "PrintObject::slicing_parameters"
+  ],
+  "notes": "Gate LIVE_OBJECT_LAYER_HEIGHTS (faithful); live on the 3MF path for a model of one object without a raft."
+ },
+ {
+  "unit": "Model",
+  "round": 1022,
+  "evidence": "tests/model_print_speed_table_native_parity.rs with tests/data/model_print_speed_table/{gen.cpp, vectors.txt}: the pin's Model::setPrintSpeedTable (Model.cpp 4091-4148) over 240 LCG cases run in order on one static table (half on the full print config, half on an empty config with the printable area and a random subset of the six speed keys, so a missing key keeps the previous value; printable areas off the origin and of 6 points; none, one or two excluded rectangles, a trailing incomplete point, the whole bed excluded). All 240 equal: the six speeds and maxSpeed bit for bit, the usable bed polygon point for point. Found on the way: the excluded-area points were truncated; the pin's emplace_back(scale_(x), scale_(y)) is Point(double, double), lrint (Point.hpp:179); fixed in model.rs set_print_speed_table (before the fix 126 of 240 differed).",
+  "functions": [
+   "Model::setPrintSpeedTable"
+  ],
+  "notes": "Not called on the live path yet (the live brim, #35, will call it before process() as main.cpp 11869-11886 does)."
  }
 ]

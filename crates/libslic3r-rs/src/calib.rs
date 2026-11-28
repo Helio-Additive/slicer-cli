@@ -2361,7 +2361,7 @@ impl CalibPressureAdvancePattern {
 
         // Calib.cpp:725-731  (get_process_config_idx of the PrintConfig: of its GCodeConfig members,
         // which the writer's config holds)
-        let nozzle_idx = crate::extruder::get_process_config_idx(&self.writer.config, filament_id);
+        let nozzle_idx = crate::extruder::get_process_config_idx(self.writer.config(), filament_id);
         let default_acceleration = floats_values(&print_config, "default_acceleration")?;
         let outer_wall_acceleration = floats_values(&print_config, "outer_wall_acceleration")?;
         if nozzle_idx < default_acceleration.len() && nozzle_idx < outer_wall_acceleration.len() {

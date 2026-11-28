@@ -367,7 +367,8 @@ struct ObjSpec
     std::vector<std::pair<double, double>> instances;
     Cfg                                    cfg;
     // The slices of the first layer: 0 the footprint, 1 the footprint with a hole and an island in the hole,
-    // 2 two islands, one with a round hole, in two volume groups, 3 the footprint with two holes.
+    // 2 two islands, one with a round hole, in two volume groups, 3 the footprint with two holes,
+    // 4 the footprint with a centred square hole of 16/30 of its size (a ring).
     int  kind;
     int  extruder;
     bool support;
@@ -395,6 +396,7 @@ static ExPolygons first_slices(const ObjSpec &o)
         e.holes.emplace_back(h);
         return e;
     }()};
+    case 4: return {with_hole(rect(-hx, -hy, hx, hy), rect(-hx * 16. / 30., -hy * 16. / 30., hx * 16. / 30., hy * 16. / 30.))};
     default: return {ExPolygon(rect(-hx, -hy, hx, hy))};
     }
 }
@@ -726,6 +728,16 @@ static std::vector<Scen> scenarios()
     s.push_back({{{"brim_type", "auto_brim"}},
                  {{6, 5, 140, {{70, 60}}, {}, 0, 1, false, 0}, {3, 40, 90, {{150, 90}}, {}, 0, 1, false, 0}},
                  0, 0, 0, "TPU-AMS", "PLA"});
+    // 15-21: the brim jobs recorded from slicer_cli for the live brim (#35): a 6 x 6 x 60 box and a 20 x 20 x 5 block
+    // under the automatic brim, the block with an outer brim of 3 mm (with a gap of 0.5 mm), a 30 x 30 x 5 ring with
+    // a 16 mm hole under an inner and an outer-and-inner brim of 3 mm, and two blocks with an outer brim.
+    s.push_back({{{"brim_type", "auto_brim"}}, {{6, 6, 60, {{128, 128}}, {}, 0, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "auto_brim"}}, {{20, 20, 5, {{128, 128}}, {}, 0, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "outer_only"}, {"brim_width", "3"}}, {{20, 20, 5, {{128, 128}}, {}, 0, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "outer_only"}, {"brim_width", "3"}, {"brim_object_gap", "0.5"}}, {{20, 20, 5, {{128, 128}}, {}, 0, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "inner_only"}, {"brim_width", "3"}}, {{30, 30, 5, {{128, 128}}, {}, 4, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "outer_and_inner"}, {"brim_width", "3"}}, {{30, 30, 5, {{128, 128}}, {}, 4, 1, false, 0}}, 0, 0, 0});
+    s.push_back({{{"brim_type", "outer_only"}, {"brim_width", "3"}}, {{20, 20, 5, {{100, 128}}, {}, 0, 1, false, 0}, {20, 20, 5, {{156, 128}}, {}, 0, 1, false, 0}}, 0, 0, 0});
     return s;
 }
 

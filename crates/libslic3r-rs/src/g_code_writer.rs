@@ -49,10 +49,14 @@ pub enum TemperatureCommandType {
 // GCodeWriter.hpp:26   class GCodeWriter
 pub struct GCodeWriter {
     // GCodeWriter.hpp:28  GCodeConfig config;
-    // FIDELITY-NOTE: boxed so that its address, which every `Extruder` of the writer keeps
-    // (`Extruder(extruder_id, &this->config, ...)`, GCodeWriter.cpp:78), stays the same when the
-    // writer is moved; the C++ writer is not moved once its extruders are set.
-    pub config: Box<GCodeConfig>,
+    // FIDELITY-NOTE: every `Extruder` of the writer reads this member through a pointer
+    // (`Extruder(extruder_id, &this->config, ...)`, GCodeWriter.cpp:78) and so sees the changes
+    // the writer's owner makes after the extruders exist (GCode.cpp:5122, 8531-8549). Here the
+    // extruders share this `Arc`; it gives no mutable access, so a change goes through
+    // `update_config`, which points every extruder at the changed configuration. The field is
+    // private so that nothing outside the writer can replace it without re-pointing the
+    // extruders; `config()` reads it.
+    config: std::sync::Arc<GCodeConfig>,
     // GCodeWriter.hpp:29  bool multiple_extruders;
     pub multiple_extruders: bool,
 
@@ -175,12 +179,29 @@ fn print_config_floats(print_config: &crate::print_config::config_def::DynamicPr
 }
 
 impl GCodeWriter {
+    /// GCodeWriter.hpp:28 `GCodeConfig config;` (a public member in the C++), read.
+    pub fn config(&self) -> &GCodeConfig {
+        &self.config
+    }
+
+    /// A change of `config` (the C++ writes the public member `GCodeWriter::config` in place,
+    /// GCodeWriter.hpp:28; GCode.cpp:5122, 7623-7624, 8531-8549): `f` changes the configuration
+    /// and every extruder of the writer is pointed at the changed one, as each C++ extruder reads
+    /// the member through its pointer (Extruder.hpp:73-74). Not a C++ member.
+    pub fn update_config<R>(&mut self, f: impl FnOnce(&mut GCodeConfig) -> R) -> R {
+        let r = f(std::sync::Arc::make_mut(&mut self.config));
+        for e in self.m_filament_extruders.iter_mut() {
+            e.rebind_config(&self.config);
+        }
+        r
+    }
+
     // GCodeWriter.hpp:31-42  GCodeWriter() :
     pub fn new() -> Self {
         GCodeWriter {
             // GCodeWriter.hpp:28  GCodeConfig config; (its default constructor: the defaults of the
             // definitions)
-            config: Box::new(GCodeConfig::new()),
+            config: std::sync::Arc::new(GCodeConfig::new()),
             // GCodeWriter.hpp:32  multiple_extruders(false)
             multiple_extruders: false,
             m_filament_extruders: Vec::new(),
@@ -275,8 +296,7 @@ impl GCodeWriter {
     pub fn apply_print_config(&mut self, print_config: &crate::print_config::config_def::DynamicPrintConfig) {
         use crate::config::{ConfigOptionPoints, ConfigOptionPointsGroups};
         // GCodeWriter.cpp:23
-        self.config
-            .apply(print_config, true)
+        self.update_config(|config| config.apply(print_config, true))
             .expect("GCodeWriter::apply_print_config(): config.apply(print_config, true)");
         // GCodeWriter.cpp:24-25  BBS: cache the bed printable-area bounding box so spiral lift can
         // keep its arc inside the bed.
@@ -389,9 +409,8 @@ impl GCodeWriter {
         self.m_filament_extruders.reserve(extruder_ids.len());
         // GCodeWriter.cpp:77-78  for (unsigned int extruder_id : extruder_ids)
         //     m_filament_extruders.emplace_back(Extruder(extruder_id, &this->config, config.single_extruder_multi_material.value));
-        let config_ptr: *const GCodeConfig = &*self.config;
         for &extruder_id in &extruder_ids {
-            let e = Extruder::new(extruder_id, config_ptr, self.config.single_extruder_multi_material);
+            let e = Extruder::new(extruder_id, &self.config, self.config.single_extruder_multi_material);
             self.m_filament_extruders.push(e);
         }
 

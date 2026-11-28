@@ -1682,50 +1682,55 @@ impl<S: StepType, const COUNT: usize> AsPrintBase for PrintBaseWithState<S, COUN
 /// PrintBase.hpp:631-689 `template<typename PrintType, typename PrintObjectStepEnum, const size_t COUNT>
 /// class PrintObjectBaseWithState : public PrintObjectBase`.
 ///
-/// `m_print` is the back pointer of the C++; the print owns its objects and outlives them.
+/// PrintBase.hpp:685 `PrintType *m_print` is the C++ back pointer to the print that owns the
+/// object. The print's own steps go on (`PrintBaseWithState::set_started` and the others mutate
+/// it) while its objects exist, so a stored borrow of it cannot be held across those calls. As
+/// in the live `PrintObject` (`print_object_slice.rs` hands `print` to its steps), every member
+/// that reads `m_print` takes the print as its first argument, which reads the print's current
+/// state mutex, cancel status and callbacks at the call, as the pointer does.
 pub struct PrintObjectBaseWithState<P: AsPrintBase, S: StepType, const COUNT: usize> {
     pub base: PrintObjectBase,
-    /// PrintBase.hpp:685 `PrintType *m_print`
-    pub m_print: *const P,
+    /// PrintBase.hpp:685 `PrintType *m_print`: the type of the print, which every member that
+    /// reads it takes as an argument.
+    m_print: std::marker::PhantomData<fn() -> P>,
     /// PrintBase.hpp:688
     m_state: PrintState<S, COUNT>,
 }
 
 impl<P: AsPrintBase, S: StepType, const COUNT: usize> PrintObjectBaseWithState<P, S, COUNT> {
-    /// PrintBase.hpp:644 `PrintObjectBaseWithState(PrintType *print, ModelObject *model_object)`
-    pub fn new(print: *const P, model_object: Option<usize>) -> Self {
-        PrintObjectBaseWithState { base: PrintObjectBase::new(model_object), m_print: print, m_state: PrintState::new() }
+    /// PrintBase.hpp:644 `PrintObjectBaseWithState(PrintType *print, ModelObject *model_object)`:
+    /// the print is not stored, it is passed to each member that reads it.
+    pub fn new(model_object: Option<usize>) -> Self {
+        PrintObjectBaseWithState { base: PrintObjectBase::new(model_object), m_print: std::marker::PhantomData, m_state: PrintState::new() }
     }
 
-    /// PrintBase.hpp:635-636 `PrintType* print()`
-    pub fn print(&self) -> &P {
-        // SAFETY: the print outlives its objects (PrintBase.hpp:685).
-        unsafe { &*self.m_print }
+    /// PrintBase.hpp:635-636 `PrintType* print()`: the print that owns this object, as given.
+    pub fn print<'p>(&self, print: &'p P) -> &'p P {
+        print
     }
 
-    fn print_base(&self) -> &PrintBase {
-        self.print().as_print_base()
+    fn print_base<'p>(&self, print: &'p P) -> &'p PrintBase {
+        self.print(print).as_print_base()
     }
 
     /// PrintBase.hpp:639
-    pub fn is_step_done(&self, step: S) -> bool {
-        self.m_state.is_done(step, PrintObjectBase::state_mutex(self.print_base()))
+    pub fn is_step_done(&self, print: &P, step: S) -> bool {
+        self.m_state.is_done(step, PrintObjectBase::state_mutex(self.print_base(print)))
     }
 
     /// PrintBase.hpp:640
-    pub fn step_state_with_timestamp(&self, step: S) -> StateWithTimeStamp {
-        self.m_state.state_with_timestamp(step, PrintObjectBase::state_mutex(self.print_base()))
+    pub fn step_state_with_timestamp(&self, print: &P, step: S) -> StateWithTimeStamp {
+        self.m_state.state_with_timestamp(step, PrintObjectBase::state_mutex(self.print_base(print)))
     }
 
     /// PrintBase.hpp:641
-    pub fn step_state_with_warnings(&self, step: S) -> StateWithWarnings {
-        self.m_state.state_with_warnings(step, PrintObjectBase::state_mutex(self.print_base()))
+    pub fn step_state_with_warnings(&self, print: &P, step: S) -> StateWithWarnings {
+        self.m_state.state_with_warnings(step, PrintObjectBase::state_mutex(self.print_base(print)))
     }
 
     /// PrintBase.hpp:646-647
-    pub fn set_started(&mut self, step: S) -> Result<bool, CanceledException> {
-        // SAFETY: as `print()`.
-        let print = unsafe { &*self.m_print }.as_print_base();
+    pub fn set_started(&mut self, print: &P, step: S) -> Result<bool, CanceledException> {
+        let print = print.as_print_base();
         self.m_state.set_started(step, PrintObjectBase::state_mutex(print), || {
             if print.canceled() {
                 return Err(CanceledException);
@@ -1735,9 +1740,8 @@ impl<P: AsPrintBase, S: StepType, const COUNT: usize> PrintObjectBaseWithState<P
     }
 
     /// PrintBase.hpp:648-653
-    pub fn set_done(&mut self, step: S) -> Result<TimeStamp, CanceledException> {
-        // SAFETY: as `print()`.
-        let print = unsafe { &*self.m_print }.as_print_base();
+    pub fn set_done(&mut self, print: &P, step: S) -> Result<TimeStamp, CanceledException> {
+        let print = print.as_print_base();
         let status = self.m_state.set_done(step, PrintObjectBase::state_mutex(print), || {
             if print.canceled() {
                 return Err(CanceledException);
@@ -1757,20 +1761,20 @@ impl<P: AsPrintBase, S: StepType, const COUNT: usize> PrintObjectBaseWithState<P
     }
 
     /// PrintBase.hpp:655-656
-    pub fn invalidate_step(&mut self, step: S) -> bool {
-        let cancel = PrintObjectBase::cancel_callback(self.print_base());
+    pub fn invalidate_step(&mut self, print: &P, step: S) -> bool {
+        let cancel = PrintObjectBase::cancel_callback(self.print_base(print));
         self.m_state.invalidate(step, || cancel())
     }
 
     /// PrintBase.hpp:657-661: both overloads (an iterator range, an initializer list).
-    pub fn invalidate_steps<I: IntoIterator<Item = S> + Clone>(&mut self, steps: I) -> bool {
-        let cancel = PrintObjectBase::cancel_callback(self.print_base());
+    pub fn invalidate_steps<I: IntoIterator<Item = S> + Clone>(&mut self, print: &P, steps: I) -> bool {
+        let cancel = PrintObjectBase::cancel_callback(self.print_base(print));
         self.m_state.invalidate_multiple(steps, || cancel())
     }
 
     /// PrintBase.hpp:662-663
-    pub fn invalidate_all_steps(&mut self) -> bool {
-        let cancel = PrintObjectBase::cancel_callback(self.print_base());
+    pub fn invalidate_all_steps(&mut self, print: &P) -> bool {
+        let cancel = PrintObjectBase::cancel_callback(self.print_base(print));
         self.m_state.invalidate_all(|| cancel())
     }
 
@@ -1792,12 +1796,12 @@ impl<P: AsPrintBase, S: StepType, const COUNT: usize> PrintObjectBaseWithState<P
     /// PrintBase.hpp:670-677: add a slicing warning to the active PrintObject step and send a status notification.
     pub fn active_step_add_warning(
         &mut self,
+        print: &P,
         warning_level: WarningLevel,
         message: &str,
         message_id: SlicingNotificationType,
     ) {
-        // SAFETY: as `print()`.
-        let print = unsafe { &*self.m_print }.as_print_base();
+        let print = print.as_print_base();
         let active_step = self.m_state.active_step_add_warning(warning_level, message, message_id as i32, PrintObjectBase::state_mutex(print));
         if active_step.1 {
             self.base.status_update_warnings(print, active_step.0.index() as i32, warning_level, message, message_id);
@@ -1805,8 +1809,8 @@ impl<P: AsPrintBase, S: StepType, const COUNT: usize> PrintObjectBaseWithState<P
     }
 
     /// PrintBase.hpp:682: if the background processing stop was requested, throw CanceledException.
-    pub fn throw_if_canceled(&self) -> Result<(), CanceledException> {
-        if self.print_base().canceled() {
+    pub fn throw_if_canceled(&self, print: &P) -> Result<(), CanceledException> {
+        if self.print_base(print).canceled() {
             return Err(CanceledException);
         }
         Ok(())

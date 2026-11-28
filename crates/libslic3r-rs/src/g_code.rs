@@ -8881,8 +8881,10 @@ impl GCodeHeader {
         // for the selected dialect and extrusion mode.
         let preamble = if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
             let mut writer = crate::g_code_writer::GCodeWriter::new();
-            writer.config.gcode_flavor = c.gcode_flavor;
-            writer.config.use_relative_e_distances = c.use_relative_e;
+            writer.update_config(|config| {
+                config.gcode_flavor = c.gcode_flavor;
+                config.use_relative_e_distances = c.use_relative_e;
+            });
             writer.preamble()
         } else {
             String::from("G90\nG21\nM83 ; use relative distances for extrusion\n")
@@ -14500,7 +14502,7 @@ pub mod gcode_class {
             let filament_id = gcodegen.writer().filament().map(|f| f.id()).unwrap_or(0);
             // `get_filament_config_idx(gcodegen.config(), ..)` reads the GCodeConfig options of the
             // configuration, which the writer's configuration holds (GCode::apply_print_config).
-            let config_idx = crate::extruder::get_filament_config_idx(&gcodegen.writer().config, filament_id);
+            let config_idx = crate::extruder::get_filament_config_idx(gcodegen.writer().config(), filament_id);
             if gcodegen.layer_id() == Some(0) {
                 pp_get_at(&pp_ints(gcodegen.config(), "nozzle_temperature_initial_layer"), config_idx)
             } else {
@@ -14551,7 +14553,7 @@ pub mod gcode_class {
             let mut wipe_speed = if role_base_wipe_speed && cur_speed > EPSILON {
                 cur_speed / 60.0
             } else {
-                let wconfig = &gcodegen.writer().config;
+                let wconfig = gcodegen.writer().config();
                 wconfig.travel_speed.get_at(crate::extruder::get_process_config_idx(wconfig, filament_id))
                     * pp_float(gcodegen.config(), "wipe_speed").unwrap_or(0.0)
                     / 100.0
@@ -15618,16 +15620,18 @@ pub mod gcode_class {
                     }
 
                     // modify travel speed and acceleration
-                    for av in self.m_writer.config.travel_speed.values.iter_mut() {
-                        if !av.is_nan() {
-                            *av = av.min(desired_max_speed);
+                    self.m_writer.update_config(|config| {
+                        for av in config.travel_speed.values.iter_mut() {
+                            if !av.is_nan() {
+                                *av = av.min(desired_max_speed);
+                            }
                         }
-                    }
-                    for bv in self.m_writer.config.travel_speed_z.values.iter_mut() {
-                        if !bv.is_nan() {
-                            *bv = bv.min(desired_max_speed);
+                        for bv in config.travel_speed_z.values.iter_mut() {
+                            if !bv.is_nan() {
+                                *bv = bv.min(desired_max_speed);
+                            }
                         }
-                    }
+                    });
                     let desired_acc_u = desired_max_acc as u32;
                     for ta in self.m_writer.get_travel_acceleration().iter_mut() {
                         *ta = (*ta).min(desired_acc_u);
@@ -16846,9 +16850,11 @@ pub mod gcode_class {
                     .values = values.clone();
             }
 
-            self.m_writer.config.filament_map.values = extruder_map;
-            self.m_writer.config.filament_volume_map.values = volume_map;
-            self.m_writer.config.filament_nozzle_map.values = nozzle_map;
+            self.m_writer.update_config(|config| {
+                config.filament_map.values = extruder_map;
+                config.filament_volume_map.values = volume_map;
+                config.filament_nozzle_map.values = nozzle_map;
+            });
             self.m_writer.update_exclusive_nozzles();
         }
 

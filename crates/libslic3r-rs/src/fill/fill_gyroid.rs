@@ -53,10 +53,17 @@ fn cross2(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
+/// The pin's arithmetic in make_gyroid_waves (FillGyroid.cpp:107-117: `scale_` divides, `unscale`
+/// multiplies, one `__sincos_stret` for `sin(z)` / `cos(z)`) and libc++'s `std::sort` in
+/// make_one_period (FillGyroid.cpp:96-99); `GYROID_WAVES_PIN=0` restores the earlier arithmetic.
+fn gyroid_waves_pin() -> bool {
+    crate::faithful_gate("GYROID_WAVES_PIN")
+}
+
 // FillGyroid.cpp:12-30
 //   static inline double f(double x, double z_sin, double z_cos, bool vertical, bool flip)
 #[inline]
-fn f(x: f64, z_sin: f64, z_cos: f64, vertical: bool, flip: bool) -> f64 {
+pub fn f(x: f64, z_sin: f64, z_cos: f64, vertical: bool, flip: bool) -> f64 {
     if vertical {
         // FillGyroid.cpp:15 — double phase_offset = (z_cos < 0 ? M_PI : 0) + M_PI;
         let phase_offset = (if z_cos < 0.0 { PI } else { 0.0 }) + PI;
@@ -91,7 +98,7 @@ fn f(x: f64, z_sin: f64, z_cos: f64, vertical: bool, flip: bool) -> f64 {
 //       const std::vector<Vec2d>& one_period, double width, double height, double offset, double scaleFactor,
 //       double z_cos, double z_sin, bool vertical, bool flip)
 #[allow(clippy::too_many_arguments)]
-fn make_wave(
+pub fn make_wave(
     one_period: &[[f64; 2]],
     width: f64,
     height: f64,
@@ -164,7 +171,7 @@ fn make_wave(
 // FillGyroid.cpp:65-103
 //   static std::vector<Vec2d> make_one_period(double width, double scaleFactor, double z_cos, double z_sin, bool vertical, bool flip, double tolerance)
 #[allow(clippy::too_many_arguments)]
-fn make_one_period(
+pub fn make_one_period(
     width: f64,
     _scale_factor: f64,
     z_cos: f64,
@@ -227,7 +234,11 @@ fn make_one_period(
             // FillGyroid.cpp:96-99 — insert new points in order
             //   std::sort(points.begin(), points.end(),
             //             [](const Vec2d &lhs, const Vec2d &rhs) { return lhs(0) < rhs(0); });
-            points.sort_by(|lhs, rhs| lhs[0].partial_cmp(&rhs[0]).unwrap());
+            if gyroid_waves_pin() {
+                crate::clipper::libcxx_sort(&mut points, |lhs, rhs| lhs[0] < rhs[0]);
+            } else {
+                points.sort_by(|lhs, rhs| lhs[0].partial_cmp(&rhs[0]).unwrap());
+            }
         }
     }
 
@@ -237,16 +248,22 @@ fn make_one_period(
 
 // FillGyroid.cpp:105-146
 //   static Polylines make_gyroid_waves(double gridZ, double density_adjusted, double line_spacing, double width, double height)
-fn make_gyroid_waves(
+pub fn make_gyroid_waves(
     grid_z: f64,
     density_adjusted: f64,
     line_spacing: f64,
     width: f64,
     height: f64,
 ) -> Vec<Polyline> {
+    let pin = gyroid_waves_pin();
     // FillGyroid.cpp:107 — const double scaleFactor = scale_(line_spacing) / density_adjusted;
-    // scale_(v) == v * SCALING_FACTOR (kept in floating point — not yet truncated).
-    let scale_factor = (line_spacing * SCALING_FACTOR) / density_adjusted;
+    // scale_(v) is `v / SCALING_FACTOR` with libslic3r.h's SCALING_FACTOR 0.00001 (libslic3r.h:58-84);
+    // =0 multiplies by this crate's 100000.
+    let scale_factor = if pin {
+        (line_spacing / crate::libslic3r::SCALING_FACTOR) / density_adjusted
+    } else {
+        (line_spacing * SCALING_FACTOR) / density_adjusted
+    };
 
     // FillGyroid.cpp:109-111
     //   tolerance in scaled units. clamp the maximum tolerance as there's
@@ -254,8 +271,12 @@ fn make_gyroid_waves(
     //   const double tolerance = std::min(line_spacing / 2, FillGyroid::PatternTolerance) / unscale<double>(scaleFactor);
     // unscale<double>(v) == double(v) * SCALING_FACTOR (libslic3r.h:112), i.e.
     // v / 100000 with this crate's SCALING_FACTOR == 100000; no truncation.
-    let tolerance =
-        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor / SCALING_FACTOR);
+    let tolerance = if pin {
+        // unscale<double>(v) == double(v) * SCALING_FACTOR (0.00001)
+        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor * crate::libslic3r::SCALING_FACTOR)
+    } else {
+        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor / SCALING_FACTOR)
+    };
 
     // FillGyroid.cpp:113-114
     //   //scale factor for 5% : 8 712 388
@@ -263,9 +284,9 @@ fn make_gyroid_waves(
     // FillGyroid.cpp:115 — const double z     = gridZ / scaleFactor;
     let z = grid_z / scale_factor;
     // FillGyroid.cpp:116 — const double z_sin = sin(z);
-    let z_sin = z.sin();
     // FillGyroid.cpp:117 — const double z_cos = cos(z);
-    let z_cos = z.cos();
+    // clang for macOS makes the two calls of one argument one `__sincos_stret` (clipper::sin_cos).
+    let (z_sin, z_cos) = if pin { crate::clipper::sin_cos(z) } else { (z.sin(), z.cos()) };
 
     // FillGyroid.cpp:119 — bool vertical = (std::abs(z_sin) <= std::abs(z_cos));
     let vertical = z_sin.abs() <= z_cos.abs();

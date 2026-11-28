@@ -553,7 +553,12 @@ fn extruder_pin() -> bool {
 // class Extruder
 pub struct Extruder {
     // Extruder.hpp:73-74  Reference to GCodeWriter's GCodeConfig instance.
-    m_config: *const GCodeConfig,
+    // The writer's configuration is an `Arc` that the writer changes only through
+    // `GCodeWriter::update_config`, which points every extruder of the writer at the changed
+    // configuration (`rebind_config`); so this always reads the writer's current configuration,
+    // as the C++ pointer does (the writer changes it after making its extruders: GCode.cpp:5122,
+    // 8531-8549).
+    m_config: std::sync::Arc<GCodeConfig>,
     // Extruder.hpp:75-76  Print-wide global ID of this extruder.
     m_id: u32,
     // Extruder.hpp:77  Current state of the extruder axis (reset if relative E).
@@ -575,11 +580,11 @@ pub struct Extruder {
 impl Extruder {
     // Extruder.cpp:11
     // Extruder::Extruder(unsigned int id, GCodeConfig *config, bool share_extruder)
-    pub fn new(id: u32, config: *const GCodeConfig, share_extruder: bool) -> Extruder {
+    pub fn new(id: u32, config: &std::sync::Arc<GCodeConfig>, share_extruder: bool) -> Extruder {
         // Extruder.cpp:12-14 member initializer list:
         //   m_id(id), m_config(config), m_share_extruder(share_extruder)
         let mut e = Extruder {
-            m_config: config,
+            m_config: std::sync::Arc::clone(config),
             m_id: id,
             m_e: 0.0,
             m_absolute_e: 0.0,
@@ -600,9 +605,14 @@ impl Extruder {
     // Helper: deref m_config (mirrors C++ `m_config->`/`*m_config`).
     #[inline]
     fn config(&self) -> &GCodeConfig {
-        // assert(m_config);
-        debug_assert!(!self.m_config.is_null());
-        unsafe { &*self.m_config }
+        &self.m_config
+    }
+
+    /// The writer's configuration after `GCodeWriter::update_config` changed it: the C++ extruder
+    /// reads the writer's member through its pointer (Extruder.hpp:73-74), so it sees the change;
+    /// here the writer hands every extruder the changed configuration. Not a C++ member.
+    pub(crate) fn rebind_config(&mut self, config: &std::sync::Arc<GCodeConfig>) {
+        self.m_config = std::sync::Arc::clone(config);
     }
 
     // Extruder.hpp:19
@@ -1131,7 +1141,7 @@ mod tests {
 
     #[test]
     fn test_extruder_creation() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let extruder = Extruder::new(0, &config, false);
         assert_eq!(extruder.id(), 0);
         assert_eq!(extruder.e(), 0.0);
@@ -1140,7 +1150,7 @@ mod tests {
 
     #[test]
     fn test_extrude() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let mut extruder = Extruder::new(0, &config, false);
         let extruded = extruder.extrude(10.0);
         assert_eq!(extruded, 10.0);
@@ -1149,7 +1159,7 @@ mod tests {
 
     #[test]
     fn test_retract() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let mut extruder = Extruder::new(0, &config, false);
         extruder.extrude(10.0);
         let retracted = extruder.retract(2.0, 0.1);
@@ -1158,7 +1168,7 @@ mod tests {
 
     #[test]
     fn test_unretract() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let mut extruder = Extruder::new(0, &config, false);
         extruder.extrude(10.0);
         extruder.retract(2.0, 0.1);
@@ -1168,7 +1178,7 @@ mod tests {
 
     #[test]
     fn test_reset() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let mut extruder = Extruder::new(0, &config, false);
         extruder.extrude(10.0);
         extruder.retract(2.0, 0.1);
@@ -1178,7 +1188,7 @@ mod tests {
 
     #[test]
     fn test_filament_crossection() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let extruder = Extruder::new(0, &config, false);
         let crossection = extruder.filament_crossection();
         let expected = 1.75 * 1.75 * 0.25 * PI;
@@ -1187,7 +1197,7 @@ mod tests {
 
     #[test]
     fn test_extruder_ordering() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let e1 = Extruder::new(0, &config, false);
         let e2 = Extruder::new(1, &config, false);
         assert!(e1 < e2);
@@ -1198,7 +1208,7 @@ mod tests {
 
     #[test]
     fn test_used_filament() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let mut extruder = Extruder::new(0, &config, false);
         extruder.extrude(10.0);
         extruder.retract(2.0, 0.0);
@@ -1208,7 +1218,7 @@ mod tests {
 
     #[test]
     fn test_e_per_mm() {
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let extruder = Extruder::new(0, &config, false);
         let e = extruder.e_per_mm(0.5);
         assert!(e > 0.0);
@@ -1217,11 +1227,31 @@ mod tests {
     #[test]
     fn test_retract_speed_rounding() {
         // retraction_speed 40.0 -> floor(40.0 + 0.5) = 40
-        let config = mock_config();
+        let config = std::sync::Arc::new(mock_config());
         let extruder = Extruder::new(0, &config, false);
         assert_eq!(extruder.retract_speed(), 40);
         // deretraction_speed 0.0 -> floor(0.5) = 0 -> falls back to retract_speed()
         assert_eq!(extruder.deretract_speed(), 40);
+    }
+
+    // GCodeWriter.cpp:78 / Extruder.hpp:73-74: an extruder reads the writer's configuration through
+    // a pointer, so a change made after `set_extruders` (GCode.cpp:5122 sets `retraction_length`
+    // for the retraction tower; GCode.cpp:8531-8549 the filament maps) is what it reads next.
+    #[test]
+    fn test_extruder_reads_the_writers_current_config() {
+        let mut writer = crate::g_code_writer::GCodeWriter::new();
+        writer.update_config(|config| *config = mock_config());
+        writer.set_extruders(vec![0]);
+        assert_eq!(writer.extruders()[0].retraction_length(), 0.8);
+        assert_eq!(writer.extruders()[0].extruder_id(), 0);
+        writer.update_config(|config| {
+            config.retraction_length = ConfigOptionVector::new(vec![2.5]);
+            config.filament_map = ConfigOptionVector::new(vec![2]);
+        });
+        assert_eq!(writer.extruders()[0].retraction_length(), 2.5);
+        assert_eq!(writer.extruders()[0].extruder_id(), 1);
+        // The writer and its extruder hold the same configuration, not copies.
+        assert!(std::ptr::eq(writer.config(), &*writer.extruders()[0].m_config));
     }
 
     // PrintConfig.cpp:110-117: a filament mapped to 0 (no extruder) is on extruder 0, as is one past the

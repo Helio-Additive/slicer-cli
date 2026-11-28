@@ -2310,10 +2310,13 @@ pub struct Layer {
     pub(crate) print_config: Option<Arc<crate::print_config::PrintConfig>>,
 }
 
-// Marker traits for thread safety
-// Layer.hpp:200-201
-unsafe impl Send for Layer {}
-unsafe impl Sync for Layer {}
+// Layer.hpp:200-201: the C++ layers are read and written from the TBB loops of PrintObject. Every
+// field of this `Layer` is owned data, an index or an `Arc` of a configuration, so `Send` and `Sync`
+// follow from the fields; this assertion checks that at compile time.
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Layer>();
+};
 
 impl Layer {
     /// Create a new layer

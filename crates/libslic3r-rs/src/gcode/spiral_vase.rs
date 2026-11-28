@@ -50,12 +50,26 @@ impl SpiralPoint {
 pub mod spiral_vase_helpers {
     use super::SpiralPoint;
 
+    /// The pin's arithmetic in `distance` (the double `pow`, SpiralVase.cpp:13) and `dot` (a
+    /// contracted float multiply-add, SpiralVase.cpp:31); `SPIRAL_VASE_HELPERS_PIN=0` restores the
+    /// earlier float arithmetic.
+    fn spiral_vase_helpers_pin() -> bool {
+        crate::faithful_gate("SPIRAL_VASE_HELPERS_PIN")
+    }
+
     /// SpiralVase.cpp:11-14
     /// Distance between a and b
     /// float distance(SpiralVase::SpiralPoint a, SpiralVase::SpiralPoint b) {
     ///     return sqrt(pow(a.x - b.x, 2) + pow(a.y - b.y, 2));
     /// }
     pub fn distance(a: SpiralPoint, b: SpiralPoint) -> f32 {
+        if spiral_vase_helpers_pin() {
+            // `pow(float, int)` is the double overload: each difference (a float) is squared in
+            // double, exactly, summed and square-rooted in double, and the result narrowed to float.
+            let dx = (a.x - b.x) as f64;
+            let dy = (a.y - b.y) as f64;
+            return (dx * dx + dy * dy).sqrt() as f32;
+        }
         ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
     }
 
@@ -90,6 +104,10 @@ pub mod spiral_vase_helpers {
     ///     return a.x * b.x + a.y * b.y;
     /// }
     pub fn dot(a: SpiralPoint, b: SpiralPoint) -> f32 {
+        if spiral_vase_helpers_pin() {
+            // clang contracts `a.x * b.x + a.y * b.y` into one float multiply-add.
+            return a.x.mul_add(b.x, a.y * b.y);
+        }
         a.x * b.x + a.y * b.y
     }
 

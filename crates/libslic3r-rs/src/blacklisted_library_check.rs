@@ -19,7 +19,7 @@
 mod windows_impl {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
-    use std::sync::Once;
+    use std::sync::{Mutex, MutexGuard};
     use winapi::shared::minwindef::{DWORD, HMODULE, MAX_PATH};
     use winapi::um::processthreadsapi::GetCurrentProcess;
     use winapi::um::psapi::{EnumProcessModulesEx, GetModuleFileNameExW, LIST_MODULES_ALL};
@@ -43,18 +43,13 @@ mod windows_impl {
         /// BlacklistedLibraryCheck.hpp:16-21
         /// C++: static BlacklistedLibraryCheck& get_instance()
         /// C++: { static BlacklistedLibraryCheck instance; return instance; }
-        #[allow(static_mut_refs)]
-        pub fn get_instance() -> &'static mut BlacklistedLibraryCheck {
+        ///
+        /// The function-local static is one instance for the process; the C++ hands out a
+        /// mutable reference to it, here the guard of the mutex that holds it.
+        pub fn get_instance() -> MutexGuard<'static, BlacklistedLibraryCheck> {
             // BlacklistedLibraryCheck.hpp:23 `BlacklistedLibraryCheck() = default;`
-            static mut INSTANCE: Option<BlacklistedLibraryCheck> = None;
-            static INIT: Once = Once::new();
-
-            unsafe {
-                INIT.call_once(|| {
-                    INSTANCE = Some(BlacklistedLibraryCheck { m_found: Vec::new() });
-                });
-                INSTANCE.as_mut().unwrap()
-            }
+            static INSTANCE: Mutex<BlacklistedLibraryCheck> = Mutex::new(BlacklistedLibraryCheck { m_found: Vec::new() });
+            INSTANCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
         }
 
         /// BlacklistedLibraryCheck.cpp:17-24

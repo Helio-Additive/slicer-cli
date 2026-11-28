@@ -154,6 +154,120 @@ struct ImportedProject {
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
 /// settings and custom tool changes based on the project's generator.
+/// cli_layer_ranges.cpp 14-42 `fill_range_layer_heights`, with main.cpp
+/// 11678-11702: every height range that states no layer height takes the
+/// object's own (its `layer_height`, else the project's), before the engine
+/// reads one out of each range (Slicing.cpp:250-251 dereferences it without a
+/// check). Each filled range is reported as slicer_cli reports it, as a
+/// `config_normalized` event `RangeLayerHeightFilled`. The print keeps the
+/// filled heights (slicer_cli clears them from its model only after
+/// Print::apply copied it).
+fn fill_range_layer_heights(model: &mut crate::model::Model, project: &DynamicPrintConfig) {
+    // main.cpp 11693 `mm`: an ostringstream's default format (%g, six significant digits).
+    let mm = |v: f64| -> String {
+        if v == 0. || !v.is_finite() {
+            return format!("{v}");
+        }
+        let exponent = v.abs().log10().floor() as i32;
+        if !(-5..6).contains(&exponent) {
+            return format!("{v:e}");
+        }
+        let text = format!("{:.*}", (5 - exponent).max(0) as usize, v);
+        if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text }
+    };
+    for object in model.objects.iter_mut() {
+        if object.layer_config_ranges.is_empty() {
+            continue;
+        }
+        // cli_layer_ranges.cpp 14-19 range_layer_height.
+        let height: f64 = if object.config.has("layer_height") {
+            *object.config.get().opt_float("layer_height")
+        } else {
+            *project.opt_float("layer_height")
+        };
+        if !(height > 0.) {
+            continue;
+        }
+        let name = object.name.clone();
+        for (range, config) in object.layer_config_ranges.iter_mut() {
+            if config.has("layer_height") {
+                continue;
+            }
+            config.set_key_value("layer_height", Box::new(crate::config::ConfigOptionFloat::with_value(height)));
+            let (min_z, max_z) = (range.0 .0, range.1 .0);
+            let mut m = serde_json::Map::new();
+            m.insert("event".into(), "config_normalized".into());
+            m.insert("layer_height".into(), height.into());
+            m.insert("max_z".into(), max_z.into());
+            m.insert(
+                "message".into(),
+                format!(
+                    "The height range {}-{} mm of '{}' states no layer height; it keeps the object's {} mm.",
+                    mm(min_z), mm(max_z), name, mm(height)
+                )
+                .into(),
+            );
+            m.insert("min_z".into(), min_z.into());
+            m.insert("object".into(), name.clone().into());
+            m.insert("tag".into(), "RangeLayerHeightFilled".into());
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(format!("[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+            let _ = out.flush();
+        }
+    }
+}
+
+/// R1022 (gate LIVE_OBJECT_LAYER_HEIGHTS) — the layers of an object with its
+/// own layer height, height ranges or variable layer height profile, as
+/// PrintObject::slice() lays them (PrintObjectSlice.cpp:1099-1109:
+/// update_layer_height_profile, PrintObject.cpp:3925-3967, then
+/// generate_object_layers, Slicing.cpp:723-779) on the slicing parameters of
+/// the object's config (PrintObject.cpp:3847-3859 compute_slicing_parameters;
+/// the object config is the global one with the model object's settings over
+/// it, PrintApply.cpp object_config_from_model_object). Returns the object's
+/// layer height and the (lo, hi) pairs. The live 3MF mesh is one merged
+/// object, so only a model of one object is laid this way, and a raft (whose
+/// layers the live path lays itself) keeps the constant height; None keeps
+/// the constant layer height.
+fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPrintConfig, object_height: f64) -> Option<(f64, Vec<f64>)> {
+    use crate::config::ConfigBase;
+    use crate::gcode::wipe_tower::cfg_float;
+    use crate::print::faithful::PrintObject as FaithfulPrintObject;
+    use crate::print_object::faithful::slicing_parameters_for_object_height;
+    let [object] = model.objects.as_slice() else { return None };
+    if !object.config.has("layer_height") && !object.has_custom_layering() {
+        return None;
+    }
+    // A range fill_range_layer_heights could not fill (no positive height):
+    // the pin would dereference a missing option (Slicing.cpp:250-251).
+    if object.layer_config_ranges.values().any(|config| !config.has("layer_height")) {
+        return None;
+    }
+    let params = slicing_parameters_for_object_height(config, object, Some(model), object_height, Vec::new());
+    if params.has_raft() {
+        return None;
+    }
+    // PrintObject.cpp:3866-3873: the object's config over the global one.
+    let mut object_config = crate::print::faithful::static_config_defaults("PrintObjectConfig");
+    let keys = object_config.keys();
+    let _ = object_config.apply_only(config, &keys, true);
+    let filaments = crate::gcode::wipe_tower::cfg_floats(config, "filament_diameter").len();
+    let object_config = crate::print_apply::object_config_from_model_object(&object_config, object, filaments, &mut Vec::new());
+    let mut profile = Vec::new();
+    let mut nozzle_range_reset = false;
+    FaithfulPrintObject::update_layer_height_profile(object, &params, &mut profile, &mut nozzle_range_reset);
+    if nozzle_range_reset {
+        // PrintObjectSlice.cpp:1102-1105 (a warning of the step).
+        log::warn!("The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.");
+    }
+    let layers = crate::slicing::generate_object_layers(&params, &profile, object_config.opt_bool("precise_z_height"));
+    if layers.len() < 2 {
+        return None;
+    }
+    Some((cfg_float(&object_config, "layer_height"), layers))
+}
+
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
     read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
@@ -1750,6 +1864,20 @@ pub fn slice_3mf_to_gcode_for_cli(
     let needs_filament = (scoped.filament || (route_features && separate_roles)) && mmu_facets.is_empty()
         && ["filament_diameter", "filament_colour"].iter().any(|key|
             settings_value[*key].as_array().is_some_and(|values| values.len() > 1));
+    // R1022 (gate LIVE_OBJECT_LAYER_HEIGHTS): an object's own layer height,
+    // height ranges and variable layer height profile (PrintObjectSlice.cpp
+    // 1099-1109).
+    let mut object_layering = None;
+    if scoped.layering {
+        if imported.is_none() {
+            imported = Some(load_bbs_model_and_config(input)?);
+        }
+        if let Some(ImportedProject { model, .. }) = imported.as_mut() {
+            fill_range_layer_heights(model, &config);
+            let bbox = mesh.bounding_box();
+            object_layering = object_layers_as_the_pin_lays(model, &config, bbox.max.z - bbox.min.z);
+        }
+    }
     let mut model_slots = None;
     let mut model_walls = None;
     let mut geometry_regions = None;
@@ -1797,7 +1925,11 @@ pub fn slice_3mf_to_gcode_for_cli(
     engine_settings_as_the_pin_reads(&mut settings_value);
     patch_filament_overrides_in_json(&mut settings_value);
     let raw_settings_json = Some(settings_value.clone());
-    let (print_config, object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
+    let (print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
+    // PrintApply.cpp object_config_from_model_object: the object's own layer height.
+    if let Some((layer_height, _)) = object_layering.as_ref() {
+        object_config.layer_height = *layer_height;
+    }
     if let Some(walls) = model_walls {
         region_config.perimeters = walls;
     }
@@ -2071,6 +2203,7 @@ pub fn slice_3mf_to_gcode_for_cli(
 
     info!("Creating PrintObject...");
     let mut print_object = PrintObject::with_config(mesh, object_config);
+    print_object.object_layers = object_layering.map(|(_, layers)| layers);
     // The first instance's identify_id drives the `; OBJECT_ID:` comments.
     if let Some(&id) = identify_ids.first() {
         print_object.label_id = id;
@@ -2314,6 +2447,9 @@ struct ScopedModelSettings {
     region_geometry: bool,
     scarf: bool,
     filament: bool,
+    /// R1022 — an object may carry its own layer height, height ranges or a
+    /// variable layer height profile (bbs_3mf.cpp 175-176).
+    layering: bool,
 }
 
 // bbs_3mf.cpp 2676-2701 supplies object slot one on import. An ordinary
@@ -2391,6 +2527,14 @@ fn load_3mf_model(path: &Path, inspect_settings: bool) -> Result<(Loaded3mf, Sco
         region_geometry: check_region_geometry && may_set_geometry(&model_settings),
         scarf: check_scarf && may_override(&model_settings),
         filament: check_filament && has_scoped_filament_setting(&model_settings),
+        layering: inspect_settings && crate::faithful_gate("LIVE_OBJECT_LAYER_HEIGHTS") && {
+            use crate::format::bbs_3mf::{BBS_LAYER_HEIGHTS_PROFILE_FILE, LAYER_CONFIG_RANGES_FILE};
+            quick_xml::escape::unescape(&model_settings).map_or(true, |text| text.contains("\"layer_height\""))
+                || archive.file_names().any(|name| {
+                    let normalized = name.replace('\\', "/");
+                    normalized.eq_ignore_ascii_case(LAYER_CONFIG_RANGES_FILE) || normalized.eq_ignore_ascii_case(BBS_LAYER_HEIGHTS_PROFILE_FILE)
+                })
+        },
     };
     if (check_scarf && !scoped.scarf) || (check_filament && !scoped.filament) || (check_region_geometry && !scoped.region_geometry) {
         use crate::format::bbs_3mf::{BBS_MODEL_CONFIG_FILE, LAYER_CONFIG_RANGES_FILE};

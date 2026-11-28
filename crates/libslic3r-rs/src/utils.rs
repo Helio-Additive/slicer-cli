@@ -1887,7 +1887,19 @@ pub fn get_peak_rss_mb() -> f64 {
     {
         // utils.cpp:1409-1412  GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))
         use winapi::um::psapi::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-        let mut pmc: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        // `PROCESS_MEMORY_COUNTERS pmc;`: every member an integer, which the call fills.
+        let mut pmc = PROCESS_MEMORY_COUNTERS {
+            cb: 0,
+            PageFaultCount: 0,
+            PeakWorkingSetSize: 0,
+            WorkingSetSize: 0,
+            QuotaPeakPagedPoolUsage: 0,
+            QuotaPagedPoolUsage: 0,
+            QuotaPeakNonPagedPoolUsage: 0,
+            QuotaNonPagedPoolUsage: 0,
+            PagefileUsage: 0,
+            PeakPagefileUsage: 0,
+        };
         let ok = unsafe {
             GetProcessMemoryInfo(
                 winapi::um::processthreadsapi::GetCurrentProcess(),

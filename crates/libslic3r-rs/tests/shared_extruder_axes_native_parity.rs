@@ -13,6 +13,8 @@ fn snapshots() -> String {
             config.handle_hotend_as_extruder = hotend;
             config.filament_map.values = vec![1, 1, 2];
             config.filament_nozzle_map.values = vec![4, 3, 4];
+            // Extruder.hpp:73-74: the extruders share the writer's configuration.
+            let config = std::sync::Arc::new(config);
             let mut a = Extruder::new(0, &config, true);
             let mut b = Extruder::new(1, &config, true);
             let mut c = Extruder::new(2, &config, true);
@@ -82,6 +84,7 @@ fn shared_axes_match_native_across_extruders_and_threads() {
     let mut config = GCodeConfig::new();
     config.use_relative_e_distances = false;
     config.filament_map.values = vec![1, 1];
+    let config = std::sync::Arc::new(config);
     let observer = Extruder::new(0, &config, true);
     let barrier = std::sync::Barrier::new(4);
     std::thread::scope(|scope| {

@@ -308,6 +308,11 @@ pub struct PrintObject {
     /// caller placed the object (`unscale` of the print instance's shift).
     /// Replaces the bounding-box centre that `slice()` derives otherwise.
     pub slice_center_override: Option<(f64, f64)>,
+    /// R1022 — the object's layers as pairs of bottom / top Z, when the caller
+    /// laid them from the object's own layer height, height ranges or variable
+    /// layer height profile (PrintObjectSlice.cpp:1099-1109:
+    /// update_layer_height_profile, then generate_object_layers).
+    pub object_layers: Option<Vec<f64>>,
     /// R811 — the translations the seam placer's occlusion mesh goes through in
     /// C++ when the caller placed the object: the volume matrix's, then
     /// `trafo_centered()`'s (SeamPlacer.cpp 577-604). With `raw_local_mesh`.
@@ -371,6 +376,7 @@ impl PrintObject {
             paint_tb_trafo: None,
             raw_local_mesh: None,
             slice_center_override: None,
+            object_layers: None,
             occlusion_place: None,
             occlusion_volumes: None,
             seam_facets: None,
@@ -409,6 +415,7 @@ impl PrintObject {
             paint_tb_trafo: None,
             raw_local_mesh: None,
             slice_center_override: None,
+            object_layers: None,
             occlusion_place: None,
             occlusion_volumes: None,
             seam_facets: None,
@@ -552,6 +559,10 @@ impl PrintObject {
         // Create slicer with parameters
         // PrintObjectSlice.cpp:799
         let mut slicer = crate::slicer::Slicer::new(slicing_params);
+        // PrintObjectSlice.cpp:1109 new_layers(this, generate_object_layers(..)).
+        if let Some(object_layers) = self.object_layers.as_ref() {
+            slicer.set_object_layers(object_layers.clone());
+        }
         // PrintObjectSlice.cpp:144 — slice-contour simplification resolution:
         //   params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
         // (BBS: 0.0025mm safe to speed slicing; separate from arc-fit resolution.)
@@ -8272,6 +8283,24 @@ pub mod faithful {
         model_object: &ModelObject,
         model: Option<&Model>,
         mut object_max_z: f32,
+        variant_index: Vec<i32>,
+    ) -> SlicingParams {
+        if object_max_z <= 0.0 {
+            object_max_z = model_object.raw_bounding_box().map(|b| b.size().z).unwrap_or(0.) as f32;
+        }
+        slicing_parameters_for_object_height(full_config, model_object, model, object_max_z as f64, variant_index)
+    }
+
+    /// The body of PrintObject.cpp:3862-3900 with the object's height in double, as the member
+    /// PrintObject::compute_slicing_parameters (PrintObject.cpp:3847-3859) hands it to
+    /// SlicingParameters::create_from_config (`model_object()->bounding_box().max.z()`). Equal to
+    /// the member for a printer without multi-diameter layering (layer_grid_subdivision 1,
+    /// single_diameter_layering_nozzle 0: Print.cpp:646-650).
+    pub fn slicing_parameters_for_object_height(
+        full_config: &DynamicPrintConfig,
+        model_object: &ModelObject,
+        model: Option<&Model>,
+        object_max_z: f64,
         mut variant_index: Vec<i32>,
     ) -> SlicingParams {
         let static_apply = |class_name: &str| {
@@ -8328,11 +8357,8 @@ pub mod faithful {
         sort_remove_duplicates(&mut object_extruders);
         //FIXME add painting extruders
 
-        if object_max_z <= 0.0 {
-            object_max_z = model_object.raw_bounding_box().map(|b| b.size().z).unwrap_or(0.) as f32;
-        }
         // The interactive variable-layer editor works in the authored preset's height domain.
-        SlicingParams::create_from_config(&print_config, &object_config, object_max_z as f64, &object_extruders, 1, 1, 0.)
+        SlicingParams::create_from_config(&print_config, &object_config, object_max_z, &object_extruders, 1, 1, 0.)
     }
 
     /// PrintObject.cpp:655 `const coord_t zero_gap_length_thresh = scale_(2);`

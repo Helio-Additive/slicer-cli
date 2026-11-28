@@ -246,9 +246,44 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1019 | Hand the grouped filament map to the typed configuration on multi-filament jobs. | Print.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1020 | Run the SLA support point projection and layer loops on disjoint mutable iterators. | SLA/SupportPointGenerator.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1021 | Link the Arachne half-edge graph by safe handles; take the printer preset's plate and the settings file's nozzle inventory in the root CLI. | Arachne HalfEdge*, SkeletalTrapezoidation*, root main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1022 | Remove the engine's last unsafe code that is not an operating-system or libm call; lay an object's own layer heights on the live 3MF path; compare PrintExtents, FillGyroid, SpiralVase, FillBase and CoolingBuffer helpers with the pin. | PrintBase, Extruder, GCodeWriter, Layer, AnyPtr, PrintObject, Slicing, PrintObjectSlice, cli_layer_ranges.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1022. The engine's unsafe code is down to calls into the operating system
+  and libm: 5, 1, 1 and 3 diagnostics on macOS arm64, Linux musl x86_64, Linux
+  musl arm64 and Windows GNU x86_64 (14, 10, 10 and 14 before).
+  `PrintObjectBaseWithState` no longer stores a pointer to its print: each
+  member that reads it takes the print, as the live `PrintObject` does. The
+  extruder read the writer's configuration through a raw pointer, and the
+  writer changes that configuration after it makes its extruders (GCode.cpp
+  5122, 8531-8549); the writer and its extruders now share one
+  `Arc<GCodeConfig>` that only `GCodeWriter::update_config` changes, pointing
+  every extruder at the changed one. `Layer`'s `Send` and `Sync` follow from
+  its fields, `AnyPtr` borrows, and two Windows-only sites (a `static mut`
+  singleton, a zeroed struct) are plain Rust. What is left: three macOS
+  `__sincos_stret` calls, `proc_pidpath`, `getrusage` and the Windows process
+  queries. On the live 3MF path a model of one object takes its own
+  `layer_height`, height ranges and variable layer height profile
+  (`LIVE_OBJECT_LAYER_HEIGHTS`; PrintObject.cpp 3925-3967, Slicing.cpp 723-779,
+  PrintObjectSlice.cpp 37-60, 1099-1109): 8 jobs recorded from `slicer_cli`
+  agree on every `; Z_HEIGHT:` line (before: 128 layers of 0.2 mm where
+  `slicer_cli` lays 86 at the object's 0.3 mm). A range without a layer height
+  read as 0 and looped on zero-height layers; the front end's fill is ported
+  with its `RangeLayerHeightFilled` event (cli_layer_ranges.cpp 14-42). New
+  native tests: `extrusionentity_extents` (12,001 cases; the radius is the
+  pin's truncating division), the gyroid wave helpers (950;
+  `GYROID_WAVES_PIN`), the spiral vase helpers (8,000;
+  `SPIRAL_VASE_HELPERS_PIN`: `distance` and `dot` differed in the last bit on
+  840 and 826 cases), FillBase's segment collision, contour distances and
+  `take` (30,000), CoolingBuffer's two slow-down functions (4,000),
+  `Model::setPrintSpeedTable` (240; the excluded-area points now round as the
+  pin's `Point(double, double)`), and the brim on seven more print scenarios
+  (22). The four standard files are R1021's bytes with the round's gates on
+  and off. Open: the brim is not on the live path (it needs the faithful print
+  of the live job and the per-object export); layer heights per object on a
+  model of several objects; a range's settings other than its layer height;
+  `cooling.rs` keeps a second `CoolingBuffer` that only tests reach.
 - R1021. The Arachne half-edge graph reached its edges and nodes through raw
   pointers into lists (70 unsafe sites per target). Edge and node handles now
   index arenas whose slots never move, and a deque keeps each C++ list's order;

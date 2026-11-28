@@ -542,3 +542,154 @@ fn extruder_range_slow_down_consistent_surface(
 
     remaining
 }
+
+/// Native parity of `extruder_range_slow_down_proportional` (CoolingBuffer.cpp:57-102) and
+/// `extruder_range_slow_down_consistent_surface` (CoolingBuffer.cpp:108-184) against vectors the pin's
+/// code wrote (tests/data/cooling_buffer/gen.cpp): the returned time and every line's times, feedrate
+/// and slowdown flag bit-equal. In this file because the per-extruder data's fields are
+/// private to the editor module.
+#[cfg(test)]
+mod native_parity {
+    use super::super::{CoolingLine, PostProcAdjustments};
+    use std::io::Read;
+
+    fn adjustments(lines: Vec<CoolingLine>) -> PostProcAdjustments {
+        PostProcAdjustments {
+            extruder_id: 0,
+            cooling_slow_down_enabled: true,
+            lines,
+            slow_down_min_speed: 0.0,
+            slow_down_layer_time: 0.0,
+            cooling_slowdown_logic: 0,
+            cooling_perimeter_transition_distance: 0.0,
+            n_lines_adjustable: 0,
+            time_non_adjustable: 0.0,
+            time_total: 0.0,
+            time_maximum: 0.0,
+            idx_line_begin: 0,
+            idx_line_end: 0,
+        }
+    }
+
+    #[test]
+    fn extruder_range_slow_down_proportional_matches_the_pin() {
+        let file = std::fs::File::open(format!("{}/tests/data/cooling_buffer/vectors.txt.gz", env!("CARGO_MANIFEST_DIR")))
+            .expect("vectors");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
+        let f = |s: &str| f32::from_bits(u32::from_str_radix(s, 16).expect("float"));
+        let (mut cases, mut mismatches) = (0usize, 0usize);
+        let mut first = Vec::new();
+        for line in text.lines().filter(|l| l.starts_with("p ")) {
+            let (lhs, rhs) = line.split_once(" -> ").expect("arrow");
+            let mut t = lhs.split_ascii_whitespace();
+            assert_eq!(t.next(), Some("p"));
+            let mut next = || t.next().expect("token");
+            let (e0, before, target) = (f(next()), f(next()), f(next()));
+            let k: usize = next().parse().unwrap();
+            let mut adjs = Vec::new();
+            for _ in 0..k {
+                let n: usize = next().parse().unwrap();
+                let mut lines = Vec::new();
+                for _ in 0..n {
+                    let mut l = CoolingLine::new(0, 0);
+                    l.line_type = next().parse().unwrap();
+                    l.length = f(next());
+                    l.feedrate = f(next());
+                    l.time = f(next());
+                    l.time_max = f(next());
+                    lines.push(l);
+                }
+                adjs.push(adjustments(lines));
+            }
+            let indices: Vec<usize> = (0..k).collect();
+            let total = super::extruder_range_slow_down_proportional(&mut adjs, &indices, e0, before, target);
+            let mut got = vec![total.to_bits() as u64];
+            for adj in &adjs {
+                for l in &adj.lines {
+                    got.extend([l.time.to_bits() as u64, l.feedrate.to_bits() as u64, l.slowdown as u64]);
+                }
+            }
+            let w: Vec<&str> = rhs.split_ascii_whitespace().collect();
+            let mut want = vec![f(w[0]).to_bits() as u64];
+            for c in w[1..].chunks(3) {
+                want.extend([f(c[0]).to_bits() as u64, f(c[1]).to_bits() as u64, c[2].parse::<u64>().unwrap()]);
+            }
+            cases += 1;
+            if got != want {
+                mismatches += 1;
+                if first.len() < 3 {
+                    first.push(line.chars().take(240).collect::<String>());
+                }
+            }
+        }
+        eprintln!("extruder_range_slow_down_proportional: {cases} cases, {mismatches} mismatches");
+        assert_eq!(cases, 2000);
+        assert!(first.is_empty(), "{}", first.join("\n"));
+    }
+
+    #[test]
+    fn extruder_range_slow_down_consistent_surface_matches_the_pin() {
+        let file = std::fs::File::open(format!("{}/tests/data/cooling_buffer/vectors.txt.gz", env!("CARGO_MANIFEST_DIR")))
+            .expect("vectors");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
+        let f = |s: &str| f32::from_bits(u32::from_str_radix(s, 16).expect("float"));
+        let (mut cases, mut mismatches) = (0usize, 0usize);
+        let mut first = Vec::new();
+        for line in text.lines().filter(|l| l.starts_with("s ")) {
+            let (lhs, rhs) = line.split_once(" -> ").expect("arrow");
+            let mut t = lhs.split_ascii_whitespace();
+            assert_eq!(t.next(), Some("s"));
+            let mut next = || t.next().expect("token");
+            let stretch = f(next());
+            let features: u32 = next().parse().unwrap();
+            let k: usize = next().parse().unwrap();
+            let mut adjs = Vec::new();
+            for _ in 0..k {
+                let min_speed = f(next());
+                let n: usize = next().parse().unwrap();
+                let n_adjustable: usize = next().parse().unwrap();
+                let mut lines = Vec::new();
+                for _ in 0..n {
+                    let mut l = CoolingLine::new(0, 0);
+                    l.line_type = next().parse().unwrap();
+                    l.feedrate = f(next());
+                    l.adjustable_length = f(next());
+                    l.adjustable_time = f(next());
+                    l.adjustable_time_max = f(next());
+                    l.non_adjustable_time = f(next());
+                    l.time = f(next());
+                    lines.push(l);
+                }
+                let mut adj = adjustments(lines);
+                adj.slow_down_min_speed = min_speed;
+                adj.n_lines_adjustable = n_adjustable;
+                adjs.push(adj);
+            }
+            let indices: Vec<usize> = (0..k).collect();
+            let rest = super::extruder_range_slow_down_consistent_surface(&mut adjs, &indices, stretch, features);
+            let mut got = vec![rest.to_bits() as u64];
+            for adj in &adjs {
+                for l in &adj.lines {
+                    got.extend([l.adjustable_time.to_bits() as u64, l.time.to_bits() as u64, l.feedrate.to_bits() as u64, l.slowdown as u64]);
+                }
+            }
+            let w: Vec<&str> = rhs.split_ascii_whitespace().collect();
+            let mut want = vec![f(w[0]).to_bits() as u64];
+            for c in w[1..].chunks(4) {
+                want.extend([f(c[0]).to_bits() as u64, f(c[1]).to_bits() as u64, f(c[2]).to_bits() as u64, c[3].parse::<u64>().unwrap()]);
+            }
+            cases += 1;
+            if got != want {
+                mismatches += 1;
+                if first.len() < 3 {
+                    first.push(line.chars().take(240).collect::<String>());
+                }
+            }
+        }
+        eprintln!("extruder_range_slow_down_consistent_surface: {cases} cases, {mismatches} mismatches");
+        assert_eq!(cases, 2000);
+        assert!(first.is_empty(), "{}", first.join("\n"));
+    }
+}

@@ -32,6 +32,10 @@ pub struct Slicer {
     /// `make_expolygons` runs `offset2_ex(union, +scale(r), -scale(r))` — the post-union
     /// close that merges near-touching facets (R96). 0.0 = bare union (historic rust).
     slice_closing_radius: CoordF,
+    /// R1022 — the object's layers as pairs of bottom / top Z (object
+    /// coordinates), as Slicing.cpp generate_object_layers lays them; None
+    /// keeps the constant-height series of `compute_layer_heights`.
+    object_layers: Option<Vec<f64>>,
 }
 
 /// Implementation of Slicer methods
@@ -47,7 +51,15 @@ impl Slicer {
             slice_center_offset: (0.0, 0.0),
             frame_trafo: None,
             slice_closing_radius: 0.0,
+            object_layers: None,
         }
+    }
+
+    /// R1022 — lay the slices on these layers (pairs of bottom / top Z from
+    /// Slicing.cpp:723-779 generate_object_layers) instead of the constant
+    /// layer height (PrintObjectSlice.cpp:1109, new_layers 37-60).
+    pub fn set_object_layers(&mut self, object_layers: Vec<f64>) {
+        self.object_layers = Some(object_layers);
     }
 
     /// Set the slice-contour simplification resolution (mm). See
@@ -217,6 +229,21 @@ impl Slicer {
         if object_height <= 0.0 {
             // Slicing.cpp:734
             return Err(Error::Mesh("Object has zero height".into()));
+        }
+
+        // PrintObjectSlice.cpp:37-60 new_layers: one layer per (lo, hi) pair,
+        // height hi - lo, print_z hi + object_print_z_min (0 without a raft),
+        // slice_z 0.5 * (lo + hi). The mesh frame starts at min_z.
+        if let Some(object_layers) = self.object_layers.as_ref() {
+            let heights: Vec<LayerHeight> = object_layers
+                .chunks_exact(2)
+                .map(|pair| LayerHeight {
+                    bottom_z: min_z + pair[0],
+                    top_z: min_z + pair[1],
+                    slice_z: min_z + 0.5 * (pair[0] + pair[1]),
+                })
+                .collect();
+            return Ok(heights);
         }
 
         // Slicing.cpp:738

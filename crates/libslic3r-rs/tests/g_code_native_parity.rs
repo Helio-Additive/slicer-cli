@@ -411,7 +411,7 @@ fn line_of(t: &[&str]) -> Option<String> {
             let mut g = GCode::new();
             g.apply_print_config(&kv_print_cfg(&kv));
             let m = g.m_writer.parity_members();
-            let flavor = (0..13).find(|&c| slicer::extruder::gcode_flavor_from_int(c) == g.m_writer.config.gcode_flavor).unwrap();
+            let flavor = (0..13).find(|&c| slicer::extruder::gcode_flavor_from_int(c) == g.m_writer.config().gcode_flavor).unwrap();
             format!(
                 "apc {} {} {} {} {} {} {} {} {}",
                 kv_str(&kv),

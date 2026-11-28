@@ -5652,7 +5652,9 @@ impl Model {
         let mut exclude_poly = Polygon::new();
         for i in 0..excluse_area_points.len() {
             let pt = excluse_area_points[i];
-            exclude_poly.points.push(crate::Point::new(coord_scale(pt.x), coord_scale(pt.y)));
+            // `emplace_back(scale_(x), scale_(y))` is Point(double, double), which rounds with
+            // lrint (Point.hpp:179), not the truncating coord_t cast.
+            exclude_poly.points.push(crate::Point::new((pt.x / SCALING_FACTOR).round_ties_even() as crate::Coord, (pt.y / SCALING_FACTOR).round_ties_even() as crate::Coord));
             if i % 4 == 3 {
                 // exclude areas are always rectangle
                 exclude_polys.push(exclude_poly.clone());

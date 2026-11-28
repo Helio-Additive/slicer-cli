@@ -146,15 +146,24 @@ fell by 15 on every target. R1020 gave the SLA support point projection and
 layer building loops disjoint mutable Rayon iterators in place of a shared raw
 pointer, four fewer on every target. R1021 links the Arachne half-edge graph
 by edge and node handles into arenas that keep the C++ lists' order, in place
-of raw pointers: 70 fewer on every target, and none left under `arachne/`. The
-locked Rust 1.95.0 counts are now:
+of raw pointers: 70 fewer on every target, and none left under `arachne/`.
+R1022 removes the engine's last unsafe code that is not a call into the
+operating system or libm: the print object base's pointer back to its print
+(each member now takes the print), the extruder's pointer to the writer's
+configuration (the writer and its extruders share one `Arc`, changed only
+through `GCodeWriter::update_config`), `Layer`'s asserted `Send` and `Sync`,
+`AnyPtr`'s raw pointer and two Windows-only sites. What is left is three macOS
+`__sincos_stret` calls, which match Apple's folded `sincos` bit for bit, and
+the process name, peak memory and loaded module queries of `utils.rs` and
+`blacklisted_library_check.rs`, which std does not offer. The locked Rust
+1.95.0 counts are now:
 
 | Target | Engine unsafe diagnostics | Full target unsafe diagnostics |
 | --- | ---: | ---: |
-| macOS arm64 | 14 | 6,878 |
-| Linux musl x86_64 | 10 | 7,221 |
-| Linux musl arm64 | 10 | 6,959 |
-| Windows GNU x86_64 | 14 | 7,185 |
+| macOS arm64 | 5 | 6,869 |
+| Linux musl x86_64 | 1 | 7,212 |
+| Linux musl arm64 | 1 | 6,950 |
+| Windows GNU x86_64 | 3 | 7,174 |
 
 On multi-filament jobs without a purge tower, each switch evaluates the
 departing filament's end template with its physical extruder, the layer's
@@ -171,6 +180,15 @@ The grouped filament map that `update_filament_maps_to_config` writes is
 also the typed configuration's map on multi-filament jobs, so the live writer
 switches to the grouped physical extruder (Print.cpp 3241–3259).
 `TYPED_FILAMENT_MAP_GROUPED=0` replays R1018.
+
+On the live 3MF path a model of one object takes the object's own
+`layer_height`, its height ranges and its variable layer height profile:
+`PrintObject::update_layer_height_profile`, then `generate_object_layers`, one
+layer per pair as `new_layers` lays them (PrintObject.cpp 3925–3967,
+Slicing.cpp 723–779, PrintObjectSlice.cpp 37–60, 1099–1109). A range without a
+layer height takes the object's, else the project's, and the run prints
+`slicer_cli`'s `RangeLayerHeightFilled` event (cli_layer_ranges.cpp 14–42,
+main.cpp 11678–11702). `LIVE_OBJECT_LAYER_HEIGHTS=0` replays R1021.
 
 The port was developed on the branch `alex/frame-unify` (1,233 commits, rounds
 R1 to R808), which forked from `main` before the three-engine front end. The
@@ -286,7 +304,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1021) |
+| Fixture | As brought over (R808) | Now (R1022) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -296,11 +314,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1021:
+missing most often. Lines of the oracle's body the port has verbatim, at R1022:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1021 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1022 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -505,20 +523,24 @@ given. Ported so far: placement of an STL on the plate (R809), the alias of
 setting arrays extended to the project's filament count (#25), the manual
 filament map from an explicit external nozzle map and `filament_map_mode`
 (#22, #11; R1018-R1019), the printer preset's plate type when the settings name
-none (#35, R1021), and the nozzle inventory and per-slot keys of a settings-file
-run (#56, R1021). Open:
+none (#35, R1021), the nozzle inventory and per-slot keys of a settings-file
+run (#56, R1021), and an object's layer height, height ranges and variable
+layer height profile on a model of one object (#55, R1022). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
 - `Model::setExtruderParams` and `setPrintSpeedTable` (#35): ported, but the live
   path never runs `Brim.cpp`'s `make_brim` (`auto_brim` becomes width 0), so a
-  brim `slicer_cli` writes is missing.
+  brim `slicer_cli` writes is missing. `brim.rs` equals the pin on 22 print
+  scenarios and `setPrintSpeedTable` on 240 cases (R1022); what is missing is
+  the faithful print of the live job and the per-object export.
 - The published `filament_nozzle_map` on a settings-file run (the port runs
   `update_filament_maps_to_config_live` only for ordered multi-extruder jobs),
   and automatic grouping's "No valid nozzle found" refusal (FilamentGroup.cpp
   1029) (#45).
-- A height range without `layer_height` (#55): the live 3MF path reads neither
-  the object's `layer_height` nor its ranges'.
+- Layer heights per object on a model of several objects, and a height range's
+  settings other than `layer_height` (#55): the live path merges the objects
+  into one mesh and applies only a range's layer height.
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 
