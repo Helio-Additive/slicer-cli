@@ -113,8 +113,8 @@ fn line_matches_the_pin() {
         dbl_eq!("perp_distance_to", l.perp_distance_to(&p));
         int_eq!("parallel_to(line)", l.parallel_to(&m) as i64);
         int_eq!("perpendicular_to(line)", l.perpendicular_to(&m) as i64);
-        int_eq!("parallel_to(angle)", l.parallel_to_angle(angle) as i64);
-        int_eq!("perpendicular_to(angle)", l.perpendicular_to_angle(angle) as i64);
+        int_eq!("parallel_to(angle)", l.parallel_to(angle) as i64);
+        int_eq!("perpendicular_to(angle)", l.perpendicular_to(angle) as i64);
         {
             let got = l.intersection(&m);
             int_eq!("intersection", got.is_some() as i64);

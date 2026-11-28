@@ -4550,7 +4550,21 @@ pub fn extrude_entity(
                     let is_bridge_path = role == ExtrusionRole::BridgeInfill
                         || (role == ExtrusionRole::OverhangPerimeter
                             && crate::faithful_gate("PATH_BRIDGE_SPEED_COMMENT"));
-                    let cooling_comment = if is_bridge_path {
+                    // R1024 SUPPORT_COOLING_PARTICIPATION_PIN (faithful): the other half of the same
+                    // condition, `path.get_overhang_degree() <= overhang_threshold_participating_cooling`
+                    // (GCode.cpp:7930-7936). A support path has an overhang degree too
+                    // (ExtrusionEntity.hpp:354-358): 0, or 10 where the support generator marks the
+                    // paths of its cooldown areas (SupportCommon.cpp:2743-2747, TreeSupport.cpp:
+                    // 3416-3420). The threshold's largest value is 5 (PrintConfig.hpp:286-293), so a
+                    // marked support path never takes part in the slowdown, whatever the setting, and
+                    // an unmarked one always does. `=0` marks every support path adjustable.
+                    let support_outside_cooling = crate::faithful_gate("SUPPORT_COOLING_PARTICIPATION_PIN")
+                        && matches!(
+                            role,
+                            ExtrusionRole::SupportMaterial | ExtrusionRole::SupportMaterialInterface | ExtrusionRole::SupportTransition
+                        )
+                        && (path.overhang_degree as i32) > 5;
+                    let cooling_comment = if is_bridge_path || support_outside_cooling {
                         ""
                     } else if role == ExtrusionRole::ExternalPerimeter {
                         ";_EXTRUDE_SET_SPEED;_EXTERNAL_PERIMETER"
@@ -4573,7 +4587,50 @@ pub fn extrude_entity(
             // — fills wipe backwards along the just-printed line. Rust only
             // installed wipe paths at loop ends, so 207 native wipes had no
             // rust counterpart (bare retracts).
-            if crate::gcode::writer::lift_faithful_gate() {
+            // R1024 TREE_SUPPORT_WIPE_PATH_PIN (faithful): the tree branch of the same statement
+            // (GCode.cpp:6932-6947). With a tree support type a support path's wipe path is the
+            // path itself, not reversed; where its ends are more than 0.2 mm apart it starts at the
+            // point before the first one that moves away from the path's end again after one has
+            // come within 0.2 mm of it (`begin() + i - 1`), so the wipe runs on along the ring the
+            // path closes on. `=0`: the reversed path, as for every other role.
+            let tree_support_wipe = crate::faithful_gate("TREE_SUPPORT_WIPE_PATH_PIN")
+                && config.support_type == crate::print_config::SupportType::Tree
+                && matches!(
+                    path.role,
+                    crate::extrusion_entity::ExtrusionRole::SupportMaterial
+                        | crate::extrusion_entity::ExtrusionRole::SupportMaterialInterface
+                        | crate::extrusion_entity::ExtrusionRole::SupportTransition
+                );
+            if crate::gcode::writer::lift_faithful_gate() && tree_support_wipe {
+                let points = path.polyline.points();
+                let mut start = 0usize;
+                if let (Some(first), Some(last)) = (points.first(), points.last()) {
+                    // `(a - b).cast<double>().norm()` on an Eigen 2-vector: not fused.
+                    let norm = |a: &crate::geometry::Point, b: &crate::geometry::Point| -> f64 {
+                        let (dx, dy) = ((a.x() - b.x()) as f64, (a.y() - b.y()) as f64);
+                        (dx * dx + dy * dy).sqrt()
+                    };
+                    let limit = 0.2 / crate::libslic3r::SCALING_FACTOR;
+                    if norm(first, last) > limit {
+                        let mut min_dist = limit;
+                        let mut i = 0usize;
+                        while i < points.len() {
+                            let dist = norm(&points[i], last);
+                            if dist < min_dist {
+                                min_dist = dist;
+                            }
+                            if min_dist < limit && dist > min_dist {
+                                break;
+                            }
+                            i += 1;
+                        }
+                        start = i.saturating_sub(1);
+                    }
+                }
+                let pts: Vec<(f64, f64)> =
+                    points[start.min(points.len())..].iter().map(|pt| (crate::unscale(pt.x()), crate::unscale(pt.y()))).collect();
+                writer.set_wipe_path_points_from(pts, "path_tree_support");
+            } else if crate::gcode::writer::lift_faithful_gate() {
                 let pts: Vec<(f64, f64)> = path
                     .polyline
                     .points()

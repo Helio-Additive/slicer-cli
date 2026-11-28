@@ -248,9 +248,67 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1021 | Link the Arachne half-edge graph by safe handles; take the printer preset's plate and the settings file's nozzle inventory in the root CLI. | Arachne HalfEdge*, SkeletalTrapezoidation*, root main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1022 | Remove the engine's last unsafe code that is not an operating-system or libm call; lay an object's own layer heights on the live 3MF path; compare PrintExtents, FillGyroid, SpiralVase, FillBase and CoolingBuffer helpers with the pin. | PrintBase, Extruder, GCodeWriter, Layer, AnyPtr, PrintObject, Slicing, PrintObjectSlice, cli_layer_ranges.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1023 | Sort what is left of Majora and the H2D job against the saved runs; remove the unused second CoolingBuffer; make the cooling sort and epsilon and `collect_polylines` the pin's; wire the brim on the STL path (opt-in). | SkeletalTrapezoidation, SeamPlacer, CoolingBuffer, ExtrusionEntity, ExtrusionEntityCollection, Surface, Brim, Print, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1024 | Jobs beyond the fixtures: the brim by default on the STL and 3MF path; tree supports through the pin's step by default, with its simplify, lift, wipe and cooling rules; the flush order with every filament; a 3MF from another program on the defaults; `its_convex_hull` as a quickhull; C++ names for the Surface, Point, Line and Polygon overloads. | Brim, Print, PrintObject, PrintApply, GCode, PerimeterGenerator, TriangleMesh, Point, Line, Polygon, Surface, SurfaceCollection, bbs_3mf, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1024. Jobs the four fixtures do not cover (the fixtures keep R1023's bytes
+  with the round's fifteen gates on and off, and the three-gate arm stays
+  byte-identical to the one-worker `slicer_cli`).
+  - The brim: `LIVE_BRIM_PIN` is faithful. Two causes of R1023's one-unit
+    split points, found with a twin of the pin that dumps layer 0's lslices
+    and `m_brimMap`: the live frame is one unit off the pin's object frame
+    (origin 128.0 mm against the pin's shift 12799999), now mapped through the
+    export origin both ways, after which the brim polygons equal the pin's
+    vertex for vertex; and the brim was extruded in the centred frame, where
+    the loop split and clip truncate differently, so it is now printed in
+    absolute coordinates at origin 0 as the pin's `set_origin(0, 0)` does
+    (GCode.cpp 5876-5890, 5925-5937, 6446-6456). `Point::projection_onto` was
+    not the cause: the pin fuses the first numerator product, and that cannot
+    change a result below about 950 mm (`PROJECT_ONTO_SEGMENT_FMA`, 64,000
+    native cases equal in both arms). Nine jobs equal `slicer_cli`
+    (`tests/rust-engine/live_brim.py`); open: two model files (exit 254) and
+    the supports' brim.
+  - `its_convex_hull` ran away on Benchy (16 minutes, 74 GB): points inserted
+    in x order, each tested against every live face. Now a conflict-list
+    quickhull with qhull's coplanar rule (`ITS_CONVEX_HULL_QUICKHULL`): vertex
+    sets and face counts equal the pin's on Benchy and 240 generated sets,
+    0.11 s. Vertex and face order are not qhull's; the one reader sorts.
+  - The first layer's wall order after an outer brim (PerimeterGenerator.cpp
+    1270-1277): the rule was there, but the typed object config never received
+    `brim_type` and `brim_width` (`OBJECT_CONFIG_BRIM_PIN`); 8 of 8 jobs.
+  - Tree supports: `TREE_SUPPORT_ORGANIC_PIN` is faithful (the hull was the
+    reason it was opt-in). Four rules closed behind it: the
+    posSimplifySupportPath step (PrintObject.cpp 1412-1427; 36,461 support
+    lines became 16,900 against the pin's 16,515), support islands in
+    `loverhangs` for the spiral lift (1280, 1308-1322), a tree support path's
+    forward wipe (GCode.cpp 6932-6947), and no slowdown marker on a support
+    path of overhang degree 10 (7930-7936). A pillar under a slab: 23.8% to
+    99.65% in order; a Benchy with tree(auto) supports 99.83%. Open: spiral
+    lifts on two layers of the tee and one layer's feedrates; the normal
+    support types and the 3MF path print no supports.
+  - A painted cube on an eight-filament project crashed: the flush-order
+    solver got the two filaments in use beside a map of all eight
+    (`FLUSH_ORDER_FILAMENT_LISTS_PIN`, ToolOrdering.cpp 2815-2823, 2863). Now
+    25,984 of 26,244 in order, tool lines equal on all 67 layers.
+  - `crates/libslic3r-rs/tests/data/painted_cube.3mf` names no `BambuStudio-`
+    Application, so the pin reads it without its settings (bbs_3mf.cpp
+    2261-2271, 2322-2325, 4576-4581) and `slicer_cli` slices it on the full
+    print config's defaults; with one filament PrintApply.cpp 1017 reads no
+    paint. Ported (`THREEMF_FOREIGN_VENDOR_DEFAULTS`,
+    `MM_PAINT_NEEDS_TWO_FILAMENTS`): 817 of 17,881 lines in order became 5,018
+    of 9,161, with `slicer_cli`'s feature blocks; the rest is the preamble,
+    acceleration lines and skirt start of a job on the defaults.
+  - The calibration cube sliced directly (10,186 of 25,366): the first stage
+    that differs is the slices. The 3MF path slices one scaled unit off the
+    pin's frame (see the README's open list); not fixed this round. Its G29
+    bed-mesh line equals `slicer_cli`'s now (`FIRST_LAYER_HULL_ABSOLUTE`), and
+    its whole config block (622 lines) already did.
+  - No prime tower for one declared filament or several of one colour on one
+    extruder (main.cpp 10535-10583), and `filament_nozzle_map` all 0 on a
+    one-nozzle printer (Print.cpp 3241-3262).
+  - A second `BoundingBox` type lives in `bounding_box.rs` beside
+    `geometry::BoundingBox`; unifying them is left for a round of its own.
 - R1023. What is left of Majora and the H2D job, sorted against 12 and 10
   saved runs of `slicer_cli` (the program is multi-threaded; two runs differ
   from each other on 35 to 49 Majora layers). Majora, 3,948 lines lost in order

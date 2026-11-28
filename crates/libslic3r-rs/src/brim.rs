@@ -3263,17 +3263,31 @@ pub mod live {
         }
     }
 
-    /// One live object: the index of its ModelObject and its first layer as the live slicing left it.
+    /// A copy of a brim moved by `v` (scaled): the live frame to print coordinates and back.
+    pub fn translated(brim: &ExtrusionEntityCollection, v: Point) -> ExtrusionEntityCollection {
+        let mut out = brim.clone();
+        out.entities.iter_mut().for_each(|e| translate_entity(e, v));
+        out
+    }
+
+    /// One live object: the index of its ModelObject, its first layer as the live slicing left it,
+    /// and the origin the live export adds to the object's coordinates (scaled): the live layers are
+    /// `absolute - origin`, the pin's `absolute - shift` (R1024: the two can differ by a unit, e.g.
+    /// the truncated slice centre against the instance's shift).
     pub struct LiveObjectFirstLayer<'a> {
         pub model_object: usize,
         pub first_layer: &'a Layer,
+        pub origin: Point,
+        /// The live support layer printed with the first layer (its `lslices` are the support
+        /// islands, `support_fills` the extrusions), when there is one.
+        pub first_support_layer: Option<&'a Layer>,
     }
 
     pub fn make_live_brim(
         model: &Model,
         full_config: &DynamicPrintConfig,
         objects: &[LiveObjectFirstLayer<'_>],
-    ) -> FlowResult<(Vec<ExtrusionEntityCollection>, Polygons)> {
+    ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
         let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, full_config);
         let mut obj_print_vec: Vec<(ObjectID, u32)> = Vec::new();
         let mut print_extruders: Vec<u32> = Vec::new();
@@ -3285,7 +3299,28 @@ pub mod live {
             let mut layer = live.first_layer.clone();
             layer.set_lower_layer(None);
             layer.set_upper_layer(None);
+            // Into the pin's object frame: absolute - shift = live + origin - shift.
+            if let Some(instance) = object.instances().first() {
+                let shift = instance.shift_without_plate_offset(&print);
+                let d = Point::new(live.origin.x - shift.x, live.origin.y - shift.y);
+                if d.x != 0 || d.y != 0 {
+                    for expolygon in layer.lslices.iter_mut() {
+                        expolygon.translate(d);
+                    }
+                }
+            }
             object.m_layers = vec![layer];
+            // The first support layer (Brim.cpp reads its islands and extrusions), in the same frame.
+            if let Some(support) = live.first_support_layer.filter(|l| l.support_fills.as_ref().is_some_and(|f| !f.entities.is_empty())) {
+                let shift = object.instances().first().map(|i| i.shift_without_plate_offset(&print)).unwrap_or_default();
+                let d = Point::new(live.origin.x - shift.x, live.origin.y - shift.y);
+                let mut sl = crate::print::faithful::SupportLayer::new(0, 0, idx, support.height, support.print_z, support.slice_z);
+                sl.support_islands = support.lslices.iter().map(|e| e.translated(d)).collect();
+                if let Some(fills) = support.support_fills.as_ref() {
+                    sl.support_fills = super::live::translated(fills, d);
+                }
+                object.m_support_layers = vec![sl];
+            }
             // PrintObjectSlice.cpp 1067-1076: the first layer's slices of the model parts (one
             // volume per live object: the live mesh is the object's), grouped for the brim.
             let volume_id = object.model_object(&print).volumes.iter().find(|v| v.is_model_part()).map(|v| v.id());
@@ -3332,20 +3367,22 @@ pub mod live {
             &extruder_params,
             &speed_map,
         )?;
+        // Per object: its brim and its supports' brim (brimMap, supportBrimMap).
         let mut out = Vec::with_capacity(objects.len());
         for live in objects {
             let mut brim = ExtrusionEntityCollection::new();
+            let mut support_brim = ExtrusionEntityCollection::new();
             if let Some(object) = print.m_objects.iter().find(|o| o.model_object(&print).id() == model.objects[live.model_object].id()) {
+                // From print coordinates (absolute, plate 1) into the live frame: minus the origin.
+                let back = Point::new(-live.origin.x, -live.origin.y);
                 if let Some(entities) = brim_map.get(&object.id()) {
-                    brim = entities.clone();
-                    if let Some(instance) = object.instances().first() {
-                        let shift = instance.shift_without_plate_offset(&print);
-                        let back = Point::new(-shift.x, -shift.y);
-                        brim.entities.iter_mut().for_each(|e| translate_entity(e, back));
-                    }
+                    brim = translated(entities, back);
+                }
+                if let Some(entities) = support_brim_map.get(&object.id()) {
+                    support_brim = translated(entities, back);
                 }
             }
-            out.push(brim);
+            out.push((brim, support_brim));
         }
         Ok((out, islands_area))
     }

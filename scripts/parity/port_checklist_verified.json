@@ -3258,7 +3258,7 @@
  {
   "unit": "Brim",
   "round": 919,
-  "evidence": "tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin: connect_brim_lines (24), tryExPolygonOffset and makeBrimInfill (6 each) on polygons, then 15 Prints of boxes built with the pin's Print::apply (outer, inner, both, ears, automatic width with four materials and bed types, raft, prime tower, draft shield, by-object sequence, several objects): the bottom layers, the top-level objects, the brim areas of every overload, the adhesion coefficient and the temperature per object, the brims of the inner islands and of the holes and both overloads of make_brim, every stage equal in 15 of 15, against the pin's Brim.cpp compiled into the generator. R1022: tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin, extended from 15 to 22 Print scenarios (tests/data/brim/gen.cpp scenarios 15-21, a ring footprint added as kind 4): the shapes of the brim jobs recorded from slicer_cli for the live brim (#35): the automatic brim of a 6 x 6 x 60 box (a brim) and of a 20 x 20 x 5 block (none), an outer brim of 3 mm with and without a 0.5 mm object gap, an inner and an outer-and-inner brim of 3 mm on a 30 mm ring with a 16 mm hole, and two blocks with an outer brim. Every stage equal to the pin's Brim.cpp, line for line, over all 22 scenarios: bottom, top, islands, outer_area(_map), inner_area(_map), oiba, inner_island(_map), inner_brim(_map), make_brim 22/22, make_brim_map 22/22, adhesion, bbox, flow, setup.",
+  "evidence": "tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin: connect_brim_lines (24), tryExPolygonOffset and makeBrimInfill (6 each) on polygons, then 15 Prints of boxes built with the pin's Print::apply (outer, inner, both, ears, automatic width with four materials and bed types, raft, prime tower, draft shield, by-object sequence, several objects): the bottom layers, the top-level objects, the brim areas of every overload, the adhesion coefficient and the temperature per object, the brims of the inner islands and of the holes and both overloads of make_brim, every stage equal in 15 of 15, against the pin's Brim.cpp compiled into the generator. R1022: tests/brim_native_parity.rs, brim_of_a_print_matches_the_pin, extended from 15 to 22 Print scenarios (tests/data/brim/gen.cpp scenarios 15-21, a ring footprint added as kind 4): the shapes of the brim jobs recorded from slicer_cli for the live brim (#35): the automatic brim of a 6 x 6 x 60 box (a brim) and of a 20 x 20 x 5 block (none), an outer brim of 3 mm with and without a 0.5 mm object gap, an inner and an outer-and-inner brim of 3 mm on a 30 mm ring with a 16 mm hole, and two blocks with an outer brim. Every stage equal to the pin's Brim.cpp, line for line, over all 22 scenarios: bottom, top, islands, outer_area(_map), inner_area(_map), oiba, inner_island(_map), inner_brim(_map), make_brim 22/22, make_brim_map 22/22, adhesion, bbox, flow, setup. R1024: the live brim against the pin's own output. (1) A scratch twin of the pin (Print::apply + Print::process on the job's 3MF with slicer_cli's CONFIG_BLOCK, dumping layer-0 lslices and Print::m_brimMap) against the port's probe LIVE_BRIM_DUMP on the project-outer-only job: after the frame mapping the port's brim loops equal the pin's m_brimMap vertex for vertex (6 loops). (2) tests/rust-engine/live_brim.py with data/live_brim.json (jobs recorded with slicer_cli, multi-threaded and limited to one worker): with LIVE_BRIM_PIN (faithful from R1024) the brim blocks (every G-code line inside '; FEATURE: Brim'), the first layer's feature order and the exit status equal slicer_cli's on 9 jobs: an auto brim of a 6x6x60 box, an auto brim of a 20x20x5 block (none), outer_only 3 mm with and without a 0.5 mm gap, inner_only and outer_and_inner on a ring, no_brim, and the calibration project with outer_only and with auto; they fail with LIVE_BRIM_PIN=0. Not equal yet: two model files (slicer_cli-rust takes one) and the supports' brim on the recorded support job.",
   "functions": [
    "get_print_object_bottom_layer_expolygons",
    "get_print_bottom_layers_expolygons",
@@ -5787,5 +5787,94 @@
    "SkeletalTrapezoidation::addToolpathSegment"
   ],
   "notes": "generateSegments equals the pin only with ARACHNE_UQM_LIBCXX_SORT=1 (opt-in) and is not listed. The list names the stage functions generateToolpaths calls on every run and the helpers they call unconditionally; which branches the 64 calls reach was not measured."
+ },
+ {
+  "unit": "Point",
+  "round": 1024,
+  "evidence": "tests/point_projection_native_parity.rs (projection_onto_matches_the_pin) against tests/data/point_projection/gen.cpp, which calls the pin's Point::projection_onto(const Line &) (Point.cpp:157-180) on 60,000 cases (random over 0-600 mm, near the perpendiculars through either end, on the segment's line, long thin segments, coincident ends) and Point::projection_onto(const MultiPoint &) (141-155) on 4,000 polylines: every point equal, with PROJECT_ONTO_SEGMENT_FMA on (the object code's fused first numerator product) and =0 (the products of int32 differences are exact doubles below 2^53, so the arms cannot differ below about 950 mm; a search of 200 million cases found none). tests/point_extents_native_parity.rs: get_extents over Points and VecOfPoints with IncludeBoundary false and true and over std::vector<Vec2d> (Point.cpp:252-280) on 6,000 cases: every box equal.",
+  "functions": [
+   "Point::projection_onto",
+   "get_extents"
+  ]
+ },
+ {
+  "unit": "TriangleMesh",
+  "round": 1024,
+  "evidence": "tests/its_convex_hull_native_parity.rs (its_convex_hull_vertex_sets_match_the_pin) against tests/data/its_convex_hull/gen.cpp, which calls the pin's its_convex_hull (TriangleMesh.cpp:1737, qhull 'Qt') on 3DBenchy.stl's vertices (21,245 hull vertices, 42,486 faces) and on 240 generated sets (random, on a sphere, a grid on a cube's surface, duplicates, flat and collinear sets that qhull refuses): the hull's vertex set and its face count equal on all 241 with ITS_CONVEX_HULL_QUICKHULL on (a coordinate -0.0 compared as 0.0: four generated sets hold one point as both +0.0 and -0.0, and qhull keeps the other copy). The vertex and face order is not qhull's. Benchy's hull takes 0.11 s (the =0 arm ran for more than 16 minutes).",
+  "functions": [
+   "its_convex_hull"
+  ]
+ },
+ {
+  "unit": "Surface",
+  "round": 1024,
+  "evidence": "tests/surface_collection_native_parity.rs (surfaces_append_and_collection_set_append_match_the_pin) against tests/data/surface_collection/gen.cpp on 2,200 cases: the six surfaces_append overloads of Surface.hpp:247-285 (const ExPolygons & or ExPolygons && with a SurfaceType or a template surface, and const Surfaces & or Surfaces &&): every surface's type, thickness, thickness_layers, bridge angle, extra perimeters and expolygon equal.",
+  "functions": [
+   "surfaces_append"
+  ]
+ },
+ {
+  "unit": "SurfaceCollection",
+  "round": 1024,
+  "evidence": "tests/surface_collection_native_parity.rs on the same 2,200 cases: SurfaceCollection::set and SurfaceCollection::append, all eight overloads of each (SurfaceCollection.hpp:57-73: a collection by reference and moved, ExPolygons by reference and moved with a SurfaceType or a template, Surfaces by reference and moved): every resulting surface equal.",
+  "functions": [
+   "SurfaceCollection::set",
+   "SurfaceCollection::append"
+  ]
+ },
+ {
+  "unit": "Line",
+  "round": 1024,
+  "evidence": "tests/line_native_parity.rs (R-earlier vectors from tests/data/line/gen.cpp, 4,000 cases) now calls both overloads of Line::parallel_to and Line::perpendicular_to by their C++ name (Line.cpp:68-78, 93-103: an angle and another line): every result equal.",
+  "functions": [
+   "Line::parallel_to",
+   "Line::perpendicular_to"
+  ]
+ },
+ {
+  "unit": "Polygon",
+  "round": 1024,
+  "evidence": "tests/polygons_overloads_native_parity.rs (polygons_overloads_match_the_pin) against tests/data/polygons_overloads/gen.cpp on 3,000 polygon sets (sticks, collinear runs, duplicates, convex and concave polygons, empty sets): get_extents and get_extents_rotated of Polygons (Polygon.cpp:416-441), remove_sticks and remove_collinear of Polygons (566-588, 652-657), to_points of Polygons (Polygon.hpp:190-197) and polygon_is_convex of Points (453-469) equal; the Polygon overloads under the same names keep their earlier native coverage (polygon_native_parity, polygon_rest_native_parity).",
+  "functions": [
+   "get_extents",
+   "get_extents_rotated",
+   "remove_sticks",
+   "remove_collinear",
+   "to_points",
+   "polygon_is_convex"
+  ]
+ },
+ {
+  "unit": "PerimeterGenerator",
+  "round": 1024,
+  "evidence": "tests/rust-engine/first_layer_wall_order.py with tests/rust-engine/data/first_layer_wall_order.json, recorded from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): 8 jobs on a 20 x 20 x 5 mm block with calib_base's X1C settings (outer_only brim of 3 mm, outer_only of width 0, outer_and_inner, inner_only, no_brim, auto_brim, outer_only with Arachne walls, wall_sequence outer/inner without a brim). slicer_cli-rust gives slicer_cli's exit status, feature order of the first and of the second layer, and extruding wall moves of the first layer on 8 of 8 jobs; with OBJECT_CONFIG_BRIM_PIN=0 the outer_only job differs (Inner wall before Outer wall). The rule is PerimeterGenerator.cpp:1270-1277 (`starts_at_object_base && brim_type == btOuterOnly && brim_width > 0` reverses the loops).",
+  "functions": [
+   "PerimeterGenerator::process_classic"
+  ]
+ },
+ {
+  "unit": "PrintObject",
+  "round": 1024,
+  "evidence": "tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): a pillar under a slab with tree(auto) supports, calib_base's X1C settings, no brim. The extruding moves inside the Support and Support interface features equal slicer_cli's on all 60 layers (6,913 lines, compared per layer by count and SHA-256); with SIMPLIFY_SUPPORT_PATH_PIN=0 (no posSimplifySupportPath step, PrintObject.cpp:1412-1427) 47 layers differ.",
+  "functions": [
+   "PrintObject::simplify_extrusion_path"
+  ]
+ },
+ {
+  "unit": "Layer",
+  "round": 1024,
+  "evidence": "tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): a pillar under a slab with tree(auto) supports, calib_base's X1C settings, no brim. The extruding moves inside the Support and Support interface features equal slicer_cli's on all 60 layers (6,913 lines, compared per layer by count and SHA-256); with SIMPLIFY_SUPPORT_PATH_PIN=0 (no posSimplifySupportPath step, PrintObject.cpp:1412-1427) 47 layers differ.",
+  "functions": [
+   "Layer::simplify_support_entity_collection",
+   "Layer::simplify_support_path"
+  ]
+ },
+ {
+  "unit": "GCode",
+  "round": 1024,
+  "evidence": "tests/rust-engine/tree_support_paths.py with its record from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): the wipe moves inside the support features equal slicer_cli's on all 60 layers (4,990 lines, per layer by count and SHA-256); with TREE_SUPPORT_WIPE_PATH_PIN=0 (the reversed path as the wipe path, where GCode.cpp:6932-6947 keeps a tree support path forward from the point nearest its end) 49 layers differ.",
+  "functions": [
+   "GCode::extrude_path"
+  ]
  }
 ]

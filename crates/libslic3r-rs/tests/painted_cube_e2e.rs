@@ -9,11 +9,19 @@
 //! Toolchange emission (campaign layers 5-6) is not wired yet, so the gcode is
 //! single-tool — this test guards the segmentation pipeline, the `; filament: N`
 //! header, and that fill/walls survive the multi-region split.
+//!
+//! R1024: the fixture's model file names no `BambuStudio-` Application, so the pin reads it as
+//! another program's file, without its settings (bbs_3mf.cpp 2261-2271, 2322-2325), and
+//! `slicer_cli` slices it in one colour; `painted_cube_foreign_defaults.rs` holds that arm. This
+//! test keeps to the embedded two-filament settings by setting `THREEMF_FOREIGN_VENDOR_DEFAULTS=0`,
+//! as a guard of the segmentation pipeline; it is not a comparison with `slicer_cli`.
 
 use std::path::PathBuf;
 
 #[test]
 fn painted_cube_slices_end_to_end() {
+    // The only test of this binary: set before the first gate is read.
+    std::env::set_var("THREEMF_FOREIGN_VENDOR_DEFAULTS", "0");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = manifest.join("tests/data/painted_cube.3mf");
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("painted_cube.gcode");

@@ -444,7 +444,13 @@ impl Point {
         // Point.cpp:172-173
         let bx_minus = (b.x as i32).wrapping_sub(self.x as i32) as CoordF;
         let by_minus = (b.y as i32).wrapping_sub(self.y as i32) as CoordF;
-        let theta = (bx_minus * lx + by_minus * ly) / (lx * lx + ly * ly);
+        // PROJECT_ONTO_SEGMENT_FMA (faithful): clang contracts the first product of the numerator into a
+        // multiply-add (build-bambu's Point.cpp.o: `fmul d3, d1, d3` = (b.y - p.y) * ly, then
+        // `fmadd d2, d2, d0, d3` = (b.x - p.x) * lx + d3); the denominator's `sqr` calls stay two rounded
+        // products and an add. =0 restores the unfused numerator.
+        let pin = crate::faithful_gate("PROJECT_ONTO_SEGMENT_FMA");
+        let numerator = if pin { bx_minus.mul_add(lx, by_minus * ly) } else { bx_minus * lx + by_minus * ly };
+        let theta = numerator / (lx * lx + ly * ly);
 
         // Point.cpp:175-176
         // (theta * line.a.cast<coordf_t>() + (1.0-theta) * line.b.cast<coordf_t>()).cast<coord_t>()
@@ -457,7 +463,16 @@ impl Point {
         }
 
         // Else pick closest endpoint.
-        // Point.cpp:179
+        // Point.cpp:179: `(line.a - *this).cast<double>().squaredNorm()`: the int32 differences in double,
+        // squared and summed in double (Point.cpp.o: sub.2s, scvtf.2d, fmul.2d, faddp.2d).
+        if pin {
+            let sq = |e: Point| {
+                let dx = (e.x as i32).wrapping_sub(self.x as i32) as CoordF;
+                let dy = (e.y as i32).wrapping_sub(self.y as i32) as CoordF;
+                dx * dx + dy * dy
+            };
+            return if sq(a) < sq(b) { a } else { b };
+        }
         if (a - *self).length_squared() < (b - *self).length_squared() {
             a
         } else {
@@ -1529,11 +1544,60 @@ pub fn transform(points: &[Point3F], t: &crate::geometry::Transform3D) -> Vec<Po
 /// if `include_boundary`, then a bounding box is defined even for a single point.
 /// otherwise a bounding box is only defined if it has a positive area.
 /// Point.cpp:251-259 (`BoundingBox get_extents<IncludeBoundary>(const Points &pts)`)
-pub fn get_extents(pts: &[Point], include_boundary: bool) -> crate::geometry::BoundingBox {
+fn get_extents_points_slice(pts: &[Point], include_boundary: bool) -> crate::geometry::BoundingBox {
     // Point.cpp:254-256
     let mut out = crate::geometry::BoundingBox::new();
     crate::geometry::BoundingBox::construct(&mut out, pts, include_boundary);
     out
+}
+
+/// The overloads of Point.cpp's `get_extents` by argument type: `const Points &` and `const VecOfPoints &`
+/// (templates on `IncludeBoundary`, Point.cpp:252-270) give a `BoundingBox`, `const std::vector<Vec2d> &`
+/// (274-280, no `IncludeBoundary`: the flag is not read) a `BoundingBoxf`.
+pub trait PointsGetExtents {
+    type Output;
+    fn points_get_extents(&self, include_boundary: bool) -> Self::Output;
+}
+impl PointsGetExtents for [Point] {
+    type Output = crate::geometry::BoundingBox;
+    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+        get_extents_points_slice(self, include_boundary)
+    }
+}
+impl PointsGetExtents for Vec<Point> {
+    type Output = crate::geometry::BoundingBox;
+    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+        get_extents_points_slice(self, include_boundary)
+    }
+}
+impl PointsGetExtents for [Vec<Point>] {
+    type Output = crate::geometry::BoundingBox;
+    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+        get_extents_vec_of_points(self, include_boundary)
+    }
+}
+impl PointsGetExtents for Vec<Vec<Point>> {
+    type Output = crate::geometry::BoundingBox;
+    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+        get_extents_vec_of_points(self, include_boundary)
+    }
+}
+impl PointsGetExtents for [PointF] {
+    type Output = crate::geometry::BoundingBoxF;
+    fn points_get_extents(&self, _include_boundary: bool) -> Self::Output {
+        get_extents_vec2d(self)
+    }
+}
+impl PointsGetExtents for Vec<PointF> {
+    type Output = crate::geometry::BoundingBoxF;
+    fn points_get_extents(&self, _include_boundary: bool) -> Self::Output {
+        get_extents_vec2d(self)
+    }
+}
+
+/// Point.cpp:252-280 `get_extents`: the overload of the argument's type.
+pub fn get_extents<T: PointsGetExtents + ?Sized>(pts: &T, include_boundary: bool) -> T::Output {
+    pts.points_get_extents(include_boundary)
 }
 
 /// if `include_boundary`, then a bounding box is defined even for a single point.
@@ -1547,7 +1611,7 @@ pub fn get_extents_vec_of_points(
     let mut bbox = crate::geometry::BoundingBox::new();
     // Point.cpp:267-268
     for p in pts {
-        bbox.merge(&get_extents(p, include_boundary));
+        bbox.merge(&get_extents_points_slice(p, include_boundary));
     }
     // Point.cpp:269
     bbox
@@ -2802,13 +2866,13 @@ mod tests {
         assert_eq!(bb.min, Point::new(0, -3));
         assert_eq!(bb.max, Point::new(5, 4));
         // Single point with include_boundary=false has no positive area -> undefined.
-        let bb1 = get_extents(&[Point::new(7, 7)], false);
+        let bb1 = get_extents(&[Point::new(7, 7)][..], false);
         assert!(!bb1.is_defined());
         // Single point with include_boundary=true -> defined.
-        let bb2 = get_extents(&[Point::new(7, 7)], true);
+        let bb2 = get_extents(&[Point::new(7, 7)][..], true);
         assert!(bb2.is_defined());
         // Empty -> undefined.
-        assert!(!get_extents(&[], false).is_defined());
+        assert!(!get_extents(&Vec::<Point>::new(), false).is_defined());
     }
 
     #[test]

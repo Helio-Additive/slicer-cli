@@ -175,9 +175,18 @@ expect_exit explicit-nozzle-mapping 0 -- python3 "$ROOT/tests/rust-engine/explic
 expect_exit printer-default-plate 0 -- python3 "$ROOT/tests/rust-engine/printer_default_plate.py" "$BIN"
 expect_exit settings-nozzle-stats 0 -- python3 "$ROOT/tests/rust-engine/settings_nozzle_stats.py" "$BIN"
 expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_layer_heights.py" "$BIN"
-# The pin's brim (LIVE_BRIM_PIN, opt-in): only the jobs that match slicer_cli byte for byte so far; the
-# others are listed in tests/rust-engine/live_brim.py's data and in the round's notes.
-expect_exit live-brim 0 -- env LIVE_BRIM_PIN=1 python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-block,no-brim
+# The pin's brim (LIVE_BRIM_PIN): every job that matches slicer_cli byte for byte. Not yet: the job with two
+# model files (slicer_cli-rust takes one) and the one with supports (no support printed yet).
+expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto
+expect_exit foreign-3mf-defaults 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_defaults.py" "$BIN"
+expect_exit single-filament-prime-tower 0 -- python3 "$ROOT/tests/rust-engine/single_filament_prime_tower.py" "$BIN"
+# R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
+# of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
+# (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
+# SUPPORT_COOLING_PARTICIPATION_PIN).
+expect_exit first-layer-wall-order 0 -- python3 "$ROOT/tests/rust-engine/first_layer_wall_order.py" "$BIN"
+expect_exit painted-cube-two-colours 0 -- python3 "$ROOT/tests/rust-engine/painted_cube_two_colours.py" "$BIN"
+expect_exit tree-support-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_support_paths.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

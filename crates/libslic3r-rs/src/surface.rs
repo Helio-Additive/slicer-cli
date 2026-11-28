@@ -439,14 +439,59 @@ pub type Surfaces = Vec<Surface>;
 /// Surface.hpp:116
 pub type SurfacesPtr<'a> = Vec<&'a Surface>;
 
-// Helper function to append ExPolygons as surfaces with given type
-// inline void surfaces_append(Surfaces &dst, ExPolygons &&src, SurfaceType surfaceType)
-/// Surface.hpp:261
-pub fn surfaces_append(surfaces: &mut Surfaces, expolygons: ExPolygons, surface_type: SurfaceType) {
-    surfaces.reserve(surfaces.len() + expolygons.len());
-    for expolygon in expolygons {
-        surfaces.push(Surface::new(surface_type, expolygon));
+/// The expolygons of the `surfaces_append` overloads (Surface.hpp:247-275): `const ExPolygons &`
+/// (copied: a slice or a vector reference) or `ExPolygons &&` (moved: a vector).
+pub trait SurfacesAppendSource {
+    fn for_each_expolygon(self, f: &mut dyn FnMut(ExPolygon));
+}
+impl SurfacesAppendSource for &[ExPolygon] {
+    fn for_each_expolygon(self, f: &mut dyn FnMut(ExPolygon)) {
+        for e in self {
+            f(e.clone());
+        }
     }
+}
+impl SurfacesAppendSource for &Vec<ExPolygon> {
+    fn for_each_expolygon(self, f: &mut dyn FnMut(ExPolygon)) {
+        for e in self {
+            f(e.clone());
+        }
+    }
+}
+impl SurfacesAppendSource for Vec<ExPolygon> {
+    fn for_each_expolygon(self, f: &mut dyn FnMut(ExPolygon)) {
+        for e in self {
+            f(e);
+        }
+    }
+}
+
+/// What each appended surface takes besides its expolygon: a `SurfaceType` (Surface.hpp:247-251,
+/// 261-267: `Surface(surfaceType, expoly)`) or a template surface (253-257, 269-275:
+/// `Surface(surfaceTempl, expoly)`, the template's type, thicknesses, bridge angle and extra
+/// perimeters).
+pub trait SurfacesAppendKind {
+    fn make_surface(&self, expolygon: ExPolygon) -> Surface;
+}
+impl SurfacesAppendKind for SurfaceType {
+    fn make_surface(&self, expolygon: ExPolygon) -> Surface {
+        Surface::new(*self, expolygon)
+    }
+}
+impl SurfacesAppendKind for &Surface {
+    fn make_surface(&self, expolygon: ExPolygon) -> Surface {
+        // C++ Surface(surfaceTempl, expoly) copies all template fields but the expolygon.
+        let mut s = (*self).clone();
+        s.expolygon = expolygon;
+        s
+    }
+}
+
+// Surface.hpp:247-275, the four `surfaces_append(Surfaces &dst, <const ExPolygons & | ExPolygons &&>
+// src, <SurfaceType surfaceType | const Surface &surfaceTempl>)` overloads (the two that append a
+// `Surfaces` are `surfaces_append_surfaces`).
+pub fn surfaces_append<S: SurfacesAppendSource, K: SurfacesAppendKind>(surfaces: &mut Surfaces, src: S, kind: K) {
+    src.for_each_expolygon(&mut |expolygon: ExPolygon| surfaces.push(kind.make_surface(expolygon)));
 }
 
 // inline void surfaces_append(Surfaces &dst, ExPolygons &&src, const Surface &surfaceTempl)

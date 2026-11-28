@@ -485,8 +485,18 @@ impl Line {
         angle
     }
 
+    /// Line.cpp:68-78, both `parallel_to` overloads: `(double angle)` and `(const Line &line)`.
+    pub fn parallel_to<A: LineDirectionArg>(&self, other: A) -> bool {
+        other.parallel(self)
+    }
+
+    /// Line.cpp:93-103, both `perpendicular_to` overloads: `(double angle)` and `(const Line &line)`.
+    pub fn perpendicular_to<A: LineDirectionArg>(&self, other: A) -> bool {
+        other.perpendicular(self)
+    }
+
     /// True if this line is parallel to `line` (within EPSILON). Line.cpp:73.
-    pub fn parallel_to(&self, line: &Line) -> bool {
+    fn parallel_to_line(&self, line: &Line) -> bool {
         let v1x = (self.b.x - self.a.x) as CoordF;
         let v1y = (self.b.y - self.a.y) as CoordF;
         let v2x = (line.b.x - line.a.x) as CoordF;
@@ -498,7 +508,7 @@ impl Line {
     }
 
     /// True if this line is perpendicular to `line` (within EPSILON). Line.cpp:98.
-    pub fn perpendicular_to(&self, line: &Line) -> bool {
+    fn perpendicular_to_line(&self, line: &Line) -> bool {
         let v1x = (self.b.x - self.a.x) as CoordF;
         let v1y = (self.b.y - self.a.y) as CoordF;
         let v2x = (line.b.x - line.a.x) as CoordF;
@@ -512,12 +522,12 @@ impl Line {
     /// Overlap length with a parallel, (near-)collinear line; None if not overlapping.
     /// Line.cpp:79 `Line::overlap`.
     pub fn overlap(&self, line: &Line) -> Option<CoordF> {
-        if !self.parallel_to(line) {
+        if !self.parallel_to_line(line) {
             return None;
         }
         let line_ = Line::new(self.a, line.a);
         if line_.length() > crate::scaled(crate::libslic3r::EPSILON) as CoordF
-            && !self.parallel_to(&line_)
+            && !self.parallel_to_line(&line_)
         {
             return None;
         }
@@ -1127,5 +1137,28 @@ mod tests {
         assert_eq!(translated.a.y, 20);
         assert_eq!(translated.b.x, 110);
         assert_eq!(translated.b.y, 120);
+    }
+}
+
+/// The argument of `Line::parallel_to` / `Line::perpendicular_to`: an angle (Line.cpp:68-71, 93-96)
+/// or another line (Line.cpp:73-78, 98-103).
+pub trait LineDirectionArg {
+    fn parallel(self, line: &Line) -> bool;
+    fn perpendicular(self, line: &Line) -> bool;
+}
+impl LineDirectionArg for CoordF {
+    fn parallel(self, line: &Line) -> bool {
+        line.parallel_to_angle(self)
+    }
+    fn perpendicular(self, line: &Line) -> bool {
+        line.perpendicular_to_angle(self)
+    }
+}
+impl LineDirectionArg for &Line {
+    fn parallel(self, line: &Line) -> bool {
+        line.parallel_to_line(self)
+    }
+    fn perpendicular(self, line: &Line) -> bool {
+        line.perpendicular_to_line(self)
     }
 }

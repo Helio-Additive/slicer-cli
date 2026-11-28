@@ -242,7 +242,29 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
                 .map_err(failed)
         }
-        "3mf" => slicer::app_slice::slice_3mf_to_gcode_for_cli(
+        "3mf" => {
+            // main.cpp 9411-9431: a project 3MF whose presets do not resolve slices from the flat
+            // config and says so; another vendor's 3MF names no preset, its settings unread
+            // (bbs_3mf.cpp 2261-2271, 2322-2325; app_slice.rs THREEMF_FOREIGN_VENDOR_DEFAULTS).
+            if request.config.is_none()
+                && slicer::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
+                && slicer::app_slice::threemf_is_foreign_project(&request.input)
+            {
+                let exe_dir = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.canonicalize().ok())
+                    .and_then(|p| p.parent().map(|d| d.display().to_string()))
+                    .unwrap_or_default();
+                let profiles = printer::profiles_dir()
+                    .and_then(|p| p.canonicalize().ok())
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let event = serde_json::json!({"event": "preset_resolution_failed", "exe_dir": exe_dir,
+                    "message": "Presets were not resolved; slicing from the flat 3MF config",
+                    "profiles_dir": profiles, "tag": "FlatThreeMfConfigFallback"});
+                println!("[[SLICER_EVENT]] {event}");
+            }
+            slicer::app_slice::slice_3mf_to_gcode_for_cli(
             &request.input,
             request.config.as_deref(),
             &request.output,
@@ -250,7 +272,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             job,
             request.verbose,
         )
-        .map_err(failed),
+        .map_err(failed)
+        }
         other => Err((
             format!(
                 "{PROGRAM} reads STL and 3MF files; {} is a .{other} file. Use slicer_cli for it.",

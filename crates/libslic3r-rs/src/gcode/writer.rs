@@ -1461,6 +1461,15 @@ impl GCodeWriter {
         &self.config
     }
 
+    /// GCode.cpp:6446-6456 `set_origin`: `m_wipe.path.translate(translate)` when the origin moves
+    /// (R1024, the live brim printed at origin 0).
+    pub fn translate_wipe_path(&mut self, dx: CoordF, dy: CoordF) {
+        for p in self.wipe_path.iter_mut() {
+            p.0 += dx;
+            p.1 += dy;
+        }
+    }
+
     /// R219: native replaces m_wipe.path per _extrude (GCode.cpp:5600-5610);
     /// the accumulated path must span only the CURRENT loop/path entity.
     pub fn reset_wipe_path(&mut self) {

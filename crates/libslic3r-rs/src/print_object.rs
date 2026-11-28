@@ -5459,6 +5459,23 @@ lines={} grown_polys={} grown_verts={}",
             }
             self.set_step_done(PrintObjectStep::SimplifyInfill);
         }
+
+        // posSimplifySupportPath (PrintObject.cpp:1412-1427): every support layer's
+        // `simplify_support_extrusion_path()` (Layer.hpp:374, Layer.cpp:622-686: with arc fitting
+        // the support paths are fitted at SCALED_SUPPORT_RESOLUTION, else simplified at the print's
+        // resolution). The live path had the wall and infill steps only, so support toolpaths went
+        // out vertex for vertex (on a tree-supported tee 36,461 support lines where slicer_cli
+        // writes 16,515). R1024 gate SIMPLIFY_SUPPORT_PATH_PIN (faithful; `=0` skips the step).
+        // Only support layers that carry toolpaths have anything to simplify.
+        if crate::faithful_gate("SIMPLIFY_SUPPORT_PATH_PIN") && !self.is_step_done(PrintObjectStep::SimplifySupportPath) {
+            for layer in self.support_layers.iter_mut() {
+                if let Some(mut support_fills) = layer.support_fills.take() {
+                    layer.simplify_support_entity_collection(&mut support_fills);
+                    layer.support_fills = Some(support_fills);
+                }
+            }
+            self.set_step_done(PrintObjectStep::SimplifySupportPath);
+        }
     }
 
     /// PrintObject.cpp:801-810 `PrintObject::clear_overhangs_for_lift`.
@@ -5512,8 +5529,28 @@ lines={} grown_polys={} grown_verts={}",
                     OffsetJoinType::Miter,
                 ),
             );
-            let opened =
+            let mut opened =
                 offset2_ex_clib(&overhangs, -open_delta, open_delta, OffsetJoinType::Miter);
+
+            // PrintObject.cpp:1308-1322 (REGISTER_SUPPORTS_FOR_LIFT, defined at :1280): "register all
+            // supports to avoidance region for lift". The support layer is taken by the object
+            // layer's index (`m_support_layers[layer_id]`); its islands, opened by the same 0.1
+            // line widths, join the layer's overhangs, or where it has no islands the area its
+            // toolpaths cover by spacing. A travel over a support then lifts in a spiral as a travel
+            // over an overhang does (GCode.cpp:8371-8425, 8445, 8490). The live support layer keeps
+            // `SupportLayer::support_islands` in `lslices` and the toolpaths in `support_fills`.
+            // R1024 gate REGISTER_SUPPORTS_FOR_LIFT_PIN (faithful; `=0`: the overhangs alone).
+            if crate::faithful_gate("REGISTER_SUPPORTS_FOR_LIFT_PIN") && layer_id < self.support_layers.len() {
+                let support_layer = &self.support_layers[layer_id];
+                if !support_layer.lslices.is_empty() {
+                    opened.extend(offset2_ex_clib(&support_layer.lslices, -open_delta, open_delta, OffsetJoinType::Miter));
+                } else if let Some(support_fills) = support_layer.support_fills.as_ref() {
+                    let mut covered: Vec<crate::geometry::Polygon> = Vec::new();
+                    support_fills.polygons_covered_by_spacing(&mut covered, crate::libslic3r::SCALED_EPSILON as f32);
+                    let support_infill_polygons = crate::clipper_utils::union_ex_clib(&covered, 1);
+                    opened.extend(offset2_ex_clib(&support_infill_polygons, -open_delta, open_delta, OffsetJoinType::Miter));
+                }
+            }
 
             // PrintObject.cpp:849
             let bbox = crate::geometry::get_extents(&opened);
@@ -5542,10 +5579,6 @@ lines={} grown_polys={} grown_verts={}",
             layer.loverhangs_bbox = bbox;
         }
 
-        // PrintObject.cpp:836-847 REGISTER_SUPPORTS_FOR_LIFT appends the support
-        // islands (or the spacing-covered support fills) to the same region. Not
-        // ported yet — neither Benchy nor Majora prints support, so it cannot
-        // move either fixture; port it before trusting a supported model.
     }
 
     /// Generate support material using SupportGenerator from support/

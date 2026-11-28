@@ -161,6 +161,9 @@ pub struct Print {
     /// Print (brim.rs `live::make_live_brim`). Kept apart from `model`, which other live code reads.
     live_brim_model: Option<Model>,
 
+    /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
+    live_support_brim: ExtrusionEntityCollection,
+
     /// Minimum skirt length requirement (static in C++)
     /// Print.cpp:55
     min_skirt_length: f64,
@@ -460,6 +463,7 @@ impl Print {
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
             live_brim_model: None,
+            live_support_brim: ExtrusionEntityCollection::new(),
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
@@ -1624,23 +1628,13 @@ impl Print {
                 }
 
                 // GCode.cpp:4671-4676 -- brim on first layer, after OBJECT_ID
-                if !brim_done && first_layer && !self.brim.entities.is_empty() && crate::opt_in_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
-                    // R1023 (gate LIVE_BRIM_PIN): GCode.cpp 5925-5937, the object's brim before its
-                    // first island: `extrude_entity(ee, "brim", ..)` per entity, each travelling from
-                    // where the nozzle is (a brim loop is split at that point, GCode.cpp 6667-6684),
-                    // the first with `_extrude`'s travel: retract when needed, travel, the layer's Z,
-                    // unretract (GCode.cpp 7611-7618), as the walls' first travel is made. The brim is
-                    // printed at origin 0 (`set_origin(0., 0.)`), where a nozzle position not yet defined
-                    // stays the point (0, 0) of the bed (GCode::set_origin moves m_last_pos only when
-                    // m_last_pos_defined): in this writer's frame that is the export origin.
-                    if !writer.is_position_known() {
-                        let (gox, goy) = writer.gcode_origin();
-                        writer.set_position_xy(gox, goy);
-                    }
-                    exporter::extrude_perimeters_entities(&self.brim.entities, &mut writer, first_object_config, true, false, None);
-                    brim_done = true;
+                // R1023/R1024 (gate LIVE_BRIM_PIN): the object's brim is printed after its supports,
+                // before its first island (GCode.cpp 5925-5937; below, after the support block).
+                let live_brim_pin = crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some();
+                if live_brim_pin && first_layer && !brim_done {
+                    brim_done = self.brim.entities.is_empty() && self.live_support_brim.entities.is_empty();
                 }
-                if !brim_done && first_layer && !self.brim.entities.is_empty() {
+                if !brim_done && first_layer && !self.brim.entities.is_empty() && !live_brim_pin {
                     // Retract, travel to brim start, and unretract (like extrude_perimeters)
                     writer.retract_for_export();
                     writer.set_travel_acceleration(6000.0);
@@ -1666,6 +1660,10 @@ impl Print {
                 // GCode.cpp:4620-4665 -- support extrusion
                 // GCODE_SUPPORT_LAYERS_PIN: the paired support layer's extrusions (GCode.cpp:5262-5300
                 // `layer_to_print.support_layer`); a support-only entry's `layer` is that support layer.
+                // GCode.cpp 5876-5890 (gate LIVE_BRIM_PIN): the supports' brim before the supports.
+                if live_brim_pin && first_layer && !brim_done && !self.live_support_brim.entities.is_empty() {
+                    extrude_live_brim_at_origin0(&mut writer, &self.live_support_brim, first_object_config);
+                }
                 let support_fills_of = match ltp.support_layer {
                     Some(sl) => sl.support_fills.as_ref(),
                     None => ltp.layer.support_fills.as_ref(),
@@ -1703,6 +1701,14 @@ impl Print {
                             }
                         }
                     }
+                }
+
+                // GCode.cpp 5925-5937 (gate LIVE_BRIM_PIN): the object's brim before its first island.
+                if live_brim_pin && first_layer && !brim_done {
+                    if !self.brim.entities.is_empty() {
+                        extrude_live_brim_at_origin0(&mut writer, &self.brim, first_object_config);
+                    }
+                    brim_done = true;
                 }
 
                 // GCode.cpp:4668-4749 -- per-region iteration
@@ -2121,39 +2127,43 @@ impl Print {
 
                 // Merge with first-layer convex hull (skirt, brim, supports)
                 // C++: bbox.merge(initial_layer_bbox);
-                for entity in &self.skirt.entities {
-                    for pt in Self::entity_points(entity) {
-                        let x = crate::unscale(pt.x);
-                        let y = crate::unscale(pt.y);
-                        if x < min_x {
-                            min_x = x;
-                        }
-                        if y < min_y {
-                            min_y = y;
-                        }
-                        if x > max_x {
-                            max_x = x;
-                        }
-                        if y > max_y {
-                            max_y = y;
+                // FIRST_LAYER_HULL_ABSOLUTE (faithful, R1024): the skirt and the brim are in the live
+                // (centred) frame; the pin's hull is in print coordinates (GCode.cpp first_layer_projection
+                // merges m_first_layer_convex_hull, Print.cpp 2756-2760), as the meshes' boxes above are:
+                // the export origin is added (`unscale(point) - gcode_origin`, as the writer prints).
+                let hull_absolute = crate::faithful_gate("FIRST_LAYER_HULL_ABSOLUTE");
+                let (hull_dx, hull_dy) = if hull_absolute { (-gcode_origin.0, -gcode_origin.1) } else { (0.0, 0.0) };
+                // The hull holds the OUTER edge of the skirt (Print.cpp 3013-3015: the objects' hull offset
+                // by the last loop's distance + 0.5 * spacing) and the brim's area (islands_area, Print.cpp
+                // 2756-2760, whose boundary lies half a spacing outside the outermost brim loop): the
+                // loops' extremes widen by half the flow's spacing (Flow::spacing, width - height * (1 -
+                // PI / 4)), on the straight stretches where a box's extremes lie.
+                fn half_spacing(collection: &ExtrusionEntityCollection) -> f64 {
+                    use crate::extrusion_entity::ExtrusionEntityType;
+                    fn first_path(entity: &ExtrusionEntityType) -> Option<&crate::extrusion_entity::ExtrusionPath> {
+                        match entity {
+                            ExtrusionEntityType::Path(p) => Some(p),
+                            ExtrusionEntityType::Loop(l) => l.paths.first(),
+                            ExtrusionEntityType::MultiPath(m) => m.paths.first(),
+                            ExtrusionEntityType::Collection(c) => c.entities.first().and_then(first_path),
                         }
                     }
+                    collection.entities.first().and_then(first_path).map_or(0.0, |p| {
+                        0.5 * (p.width as f64 - p.height as f64 * (1.0 - 0.25 * std::f64::consts::PI))
+                    })
                 }
-                for entity in &self.brim.entities {
-                    for pt in Self::entity_points(entity) {
-                        let x = crate::unscale(pt.x);
-                        let y = crate::unscale(pt.y);
-                        if x < min_x {
-                            min_x = x;
-                        }
-                        if y < min_y {
-                            min_y = y;
-                        }
-                        if x > max_x {
-                            max_x = x;
-                        }
-                        if y > max_y {
-                            max_y = y;
+                for (collection, margin) in [
+                    (&self.skirt, if hull_absolute { half_spacing(&self.skirt) } else { 0.0 }),
+                    (&self.brim, if hull_absolute { half_spacing(&self.brim) } else { 0.0 }),
+                ] {
+                    for entity in &collection.entities {
+                        for pt in Self::entity_points(entity) {
+                            let x = crate::unscale(pt.x) + hull_dx;
+                            let y = crate::unscale(pt.y) + hull_dy;
+                            min_x = min_x.min(x - margin);
+                            min_y = min_y.min(y - margin);
+                            max_x = max_x.max(x + margin);
+                            max_y = max_y.max(y + margin);
                         }
                     }
                 }
@@ -3394,8 +3404,11 @@ impl Print {
                 // object and every object falls back to generate_support_material. What is missing: a Model of
                 // the live objects (the volumes with their types, enforcers and blockers, and the instance
                 // transformation app_slice.rs places them with), handed to this Print.
+                // R1024: faithful (on unless `TREE_SUPPORT_ORGANIC_PIN=0`). With it a job with a tree support
+                // type prints the pin's supports on the STL path, where the loader hands over the Model; the
+                // fixtures enable no support and keep their bytes in both arms.
                 let mut tree_pin: Option<crate::print::faithful::Print> = None;
-                if crate::opt_in_gate("TREE_SUPPORT_ORGANIC_PIN")
+                if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN")
                     && self.objects.iter().any(|o| {
                         o.config.support_type == crate::print_config::SupportType::Tree && (o.has_support() || o.config.raft_layers > 0)
                     })
@@ -3915,11 +3928,22 @@ impl Print {
                 };
                 let layer0_custom: Option<&dyn Fn(i32, &mut Vec<i32>) -> bool> =
                     if flo_gate { Some(&layer0_pin) } else { None };
+                // R1024 FLUSH_ORDER_FILAMENT_LISTS_PIN (faithful): the pin hands the solver every
+                // filament of the print, `filament_lists` = 0 .. filament_colour.size() - 1
+                // (ToolOrdering::prepare_ordering_context, ToolOrdering.cpp:2815-2823), beside a map of
+                // the same length (`grouping_result.get_extruder_map(true)`, :2863), and the solver
+                // reads `filament_lists[i]` for every entry of the map (ToolOrderUtils.cpp:1141-1146).
+                // The port handed it the filaments in use beside a map of all filaments, which
+                // read past the list on a job that uses fewer filaments than it has (a cube
+                // painted with 2 of 8). The groups only select each layer's own filaments, so
+                // the order found is the same wherever both arms run. `=0`: the list in use.
+                let all_filaments: Vec<u32> = (0..n as u32).collect();
+                let lists_pin = crate::faithful_gate("FLUSH_ORDER_FILAMENT_LISTS_PIN");
                 let _ = tou::reorder_filaments_for_minimum_flush_volume(
-                    &used,
+                    if lists_pin { &all_filaments } else { &used },
                     // ToolOrdering.cpp 2863, ToolOrderUtils.cpp 1120-1145:
                     // the solver indexes this map by position in used_filaments.
-                    &vec![0i32; if by_feature { used.len() } else { n }],
+                    &vec![0i32; if by_feature && !lists_pin { used.len() } else { n }],
                     &layer_filaments,
                     &[matrix],
                     layer0_custom,
@@ -4479,7 +4503,7 @@ impl Print {
         // }
         // TODO: Port entire skirt/brim phase
         phase!("skirt+brim", {
-            if crate::opt_in_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+            if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
                 // which is placed around it.
                 if self.config.brim_width > 0.0 {
@@ -4682,16 +4706,83 @@ impl Print {
         let Some(model) = self.live_brim_model.as_ref() else {
             return Ok(());
         };
+        // The origin the export adds (export_gcode: gcode_origin, SLICE_CENTER /
+        // GCODE_ORIGIN_INSTANCE_SHIFT, from the first object), scaled.
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
+        if crate::faithful_gate("SLICE_CENTER") {
+            if let Some(obj) = self.objects.first() {
+                let (cx, cy) = obj.slice_center_offset;
+                if cx != 0.0 || cy != 0.0 {
+                    origin = (cx, cy);
+                }
+                if let Some((sx, sy)) = obj.instance_shift {
+                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                        origin = (sx as f64 * sf, sy as f64 * sf);
+                    }
+                }
+            }
+        }
+        let origin = crate::geometry::Point::new((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64);
         let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = self
             .objects
             .iter()
-            .filter_map(|o| o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer { model_object: o.model_object_id, first_layer: layer }))
+            .filter_map(|o| {
+                o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer {
+                    model_object: o.model_object_id,
+                    first_layer: layer,
+                    origin,
+                    // The support layer printed with the first layer (the same print_z).
+                    first_support_layer: o.support_layers.first().filter(|sl| (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON),
+                })
+            })
             .collect();
         let (brims, _islands_area) = crate::brim::live::make_live_brim(model, &config, &objects)
             .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
         let mut brim = ExtrusionEntityCollection::new();
-        for object_brim in brims {
+        let mut support_brim = ExtrusionEntityCollection::new();
+        for (object_brim, object_support_brim) in brims {
             brim.entities.extend(object_brim.entities);
+            support_brim.entities.extend(object_support_brim.entities);
+        }
+        self.live_support_brim = support_brim;
+        // Probe LIVE_BRIM_DUMP (diagnostics only): the brim's entities in the object frame, scaled.
+        if crate::probe_enabled("LIVE_BRIM_DUMP") {
+            use crate::extrusion_entity::ExtrusionEntityType;
+            for object in &self.objects {
+                if let Some(layer) = object.layers.first() {
+                    for expolygon in &layer.lslices {
+                        let mut line = String::from("LIVE_BRIM_DUMP LSLICE C");
+                        for p in expolygon.contour.points() {
+                            line += &format!(" {} {}", p.x, p.y);
+                        }
+                        eprintln!("{line}");
+                        for hole in &expolygon.holes {
+                            let mut line = String::from("LIVE_BRIM_DUMP LSLICE H");
+                            for p in hole.points() {
+                                line += &format!(" {} {}", p.x, p.y);
+                            }
+                            eprintln!("{line}");
+                        }
+                    }
+                }
+            }
+            for entity in &brim.entities {
+                let (kind, paths): (&str, Vec<&crate::extrusion_entity::ExtrusionPath>) = match entity {
+                    ExtrusionEntityType::Loop(l) => ("L", l.paths.iter().collect()),
+                    ExtrusionEntityType::Path(p) => ("P", vec![p]),
+                    ExtrusionEntityType::MultiPath(m) => ("M", m.paths.iter().collect()),
+                    ExtrusionEntityType::Collection(_) => ("C", Vec::new()),
+                };
+                let mut line = format!("LIVE_BRIM_DUMP {kind}");
+                for path in paths {
+                    line += " |";
+                    for p in path.polyline.points() {
+                        line += &format!(" {} {}", p.x, p.y);
+                    }
+                }
+                eprintln!("{line}");
+            }
         }
         self.brim = brim;
         Ok(())
@@ -13916,4 +14007,43 @@ pub mod print_json {
         }
         Ok(())
     }
+}
+
+/// R1023/R1024 (gate LIVE_BRIM_PIN): a brim of the live job (live frame) printed as the pin prints the
+/// object and support brims (GCode.cpp 5876-5890, 5925-5937): `set_origin(0., 0.)`, then
+/// `extrude_entity(ee, "brim", ..)` per entity, each travelling from where the nozzle is (a brim loop
+/// is split at that point, GCode.cpp 6667-6684), the first with `_extrude`'s travel (retract when
+/// needed, travel, the layer's Z, unretract, GCode.cpp 7611-7618) as the walls' first travel is
+/// made. A nozzle position not yet defined stays the bed's point (0, 0) (GCode::set_origin moves
+/// m_last_pos only when m_last_pos_defined).
+fn extrude_live_brim_at_origin0(
+    writer: &mut crate::gcode::GCodeWriter,
+    brim: &ExtrusionEntityCollection,
+    config: &crate::print_config::PrintObjectConfig,
+) {
+    // R1024: extruded in print coordinates with the origin at 0, as the pin does
+    // (`set_origin(0., 0.)`): the loop split and the clip truncate their points, and a
+    // truncation in the live (centred, partly negative) frame is not one in the
+    // absolute frame. The writer's position goes along; both come back after.
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    let (gox, goy) = writer.gcode_origin();
+    let to_abs = crate::geometry::Point::new((-gox / sf).round() as i64, (-goy / sf).round() as i64);
+    let brim_abs = crate::brim::live::translated(brim, to_abs);
+    let known = writer.is_position_known();
+    let live_pos = writer.position();
+    writer.set_gcode_origin(0.0, 0.0);
+    if known {
+        let x = (live_pos.x / sf).round() as i64 + to_abs.x;
+        let y = (live_pos.y / sf).round() as i64 + to_abs.y;
+        writer.set_position_xy(x as f64 * sf, y as f64 * sf);
+    } else {
+        writer.set_position_xy(0.0, 0.0);
+    }
+    crate::gcode::exporter::extrude_perimeters_entities(&brim_abs.entities, writer, config, true, false, None);
+    let abs_pos = writer.position();
+    writer.set_gcode_origin(gox, goy);
+    writer.translate_wipe_path(-(to_abs.x as f64) * sf, -(to_abs.y as f64) * sf);
+    let x = (abs_pos.x / sf).round() as i64 - to_abs.x;
+    let y = (abs_pos.y / sf).round() as i64 - to_abs.y;
+    writer.set_position_xy(x as f64 * sf, y as f64 * sf);
 }

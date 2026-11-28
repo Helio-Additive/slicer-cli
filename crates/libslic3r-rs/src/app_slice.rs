@@ -268,6 +268,148 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
     Some((cfg_float(&object_config, "layer_height"), layers))
 }
 
+/// bbs_3mf.cpp 4576-4581 and 2261-2271: the importer loads a 3MF's project settings only when
+/// `3D/3dmodel.model` names its generator as `<metadata name="Application">BambuStudio-<version>`
+/// with a version that parses (`m_bambuslicer_generator_version`); any other file is another
+/// vendor's, and `dont_load_config` is set.
+pub fn threemf_is_from_bambu_studio(path: &Path) -> Result<bool> {
+    use quick_xml::{events::Event, Reader};
+    use zip::ZipArchive;
+    let file = fs::File::open(path).with_context(|| format!("Failed to open 3MF file: {:?}", path))?;
+    let mut archive = ZipArchive::new(file).with_context(|| format!("Failed to read 3MF ZIP: {:?}", path))?;
+    let mut xml = String::new();
+    match archive.by_name("3D/3dmodel.model") {
+        Ok(mut entry) => {
+            entry.read_to_string(&mut xml).ok();
+        }
+        Err(_) => return Ok(false),
+    }
+    let mut reader = Reader::from_str(&xml);
+    let mut in_application = false;
+    let mut version = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) if tag.name().as_ref() == b"metadata" => {
+                in_application = tag
+                    .try_get_attribute("name")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| a.unescape_value().ok().map(|v| v == "Application"))
+                    .unwrap_or(false);
+            }
+            Ok(Event::Text(text)) if in_application => {
+                let text = text.unescape().map(|t| t.into_owned()).unwrap_or_default();
+                // bbs_3mf.cpp 4578-4580: `starts_with(m_curr_characters, "BambuStudio-")`, the version parsed.
+                if let Some(rest) = text.strip_prefix("BambuStudio-") {
+                    version = crate::semver::Semver::parse(rest);
+                }
+            }
+            Ok(Event::End(tag)) if tag.name().as_ref() == b"metadata" => in_application = false,
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    Ok(version.is_some())
+}
+
+/// A project 3MF (it carries `Metadata/project_settings.config`, main.cpp classify_3mf) that
+/// another program wrote ([`threemf_is_from_bambu_studio`] false): its settings are not read.
+pub fn threemf_is_foreign_project(path: &Path) -> bool {
+    let has_settings = fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .is_some_and(|mut a| a.by_name("Metadata/project_settings.config").is_ok());
+    has_settings && matches!(threemf_is_from_bambu_studio(path), Ok(false))
+}
+
+/// The full print config's defaults as a project settings file (`DynamicPrintConfig::
+/// full_print_config()`, written as ConfigBase::save_to_json writes a project's): the config a
+/// 3MF from another vendor is sliced with (bbs_3mf.cpp 2322-2325 leaves the loaded config empty).
+fn full_print_config_defaults_json() -> Result<String> {
+    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType};
+    let config = DynamicPrintConfig::full_print_config();
+    let mut map = serde_json::Map::new();
+    for key in config.keys() {
+        let Some(opt) = config.option(&key) else { continue };
+        // Config.cpp save_to_json: a scalar as its serialization, a vector as the list of its
+        // values. A vector of enums whose option definition carries no key map here cannot be
+        // written; it is left out, which reads back as the same default.
+        if opt.r#type() == ConfigOptionType::CoEnums {
+            continue;
+        }
+        if opt.is_scalar() {
+            if let Ok(text) = opt.serialize() {
+                map.insert(key, text.into());
+            }
+        } else if let Some(values) = opt.as_vector_base().and_then(|v| v.vserialize().ok()) {
+            map.insert(key, serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect()));
+        }
+    }
+    Ok(serde_json::Value::Object(map).to_string())
+}
+
+/// main.cpp 10535-10583 (Bambu build): the front end turns the prime tower off when there is no
+/// actual multi-material printing: a project that declares one filament or none (the roster of
+/// filament_colour / filament_settings_id / filament_ids / filament_type / filament_diameter,
+/// main.cpp project_filament_count), or several of one colour all mapped to one extruder
+/// (filament_colour all equal and filament_map all equal); the CONFIG_BLOCK then says 0.
+fn disable_prime_tower_without_multi_material(settings: &mut serde_json::Value) {
+    let values = |key: &str| -> Vec<String> {
+        match settings.get(key) {
+            Some(serde_json::Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect(),
+            Some(serde_json::Value::String(s)) if !s.is_empty() => s.split(',').map(str::to_owned).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let enabled = match settings.get("enable_prime_tower") {
+        Some(serde_json::Value::String(s)) => s == "1" || s == "true",
+        Some(serde_json::Value::Bool(b)) => *b,
+        _ => false,
+    };
+    if !enabled {
+        return;
+    }
+    let project_filaments = ["filament_colour", "filament_settings_id", "filament_ids", "filament_type", "filament_diameter"]
+        .iter()
+        .map(|key| values(key).len())
+        .max()
+        .unwrap_or(0);
+    let mut disable = project_filaments <= 1;
+    if !disable {
+        let colours = values("filament_colour");
+        let map = values("filament_map");
+        let all_same = |v: &[String]| !v.is_empty() && v.iter().all(|x| *x == v[0]);
+        disable = all_same(&colours) && all_same(&map);
+    }
+    if disable {
+        settings["enable_prime_tower"] = "0".into();
+    }
+}
+
+/// Print.cpp 3241-3262 `update_filament_maps_to_config`: the slice writes the nozzle each filament
+/// was grouped to back into `filament_nozzle_map`, which the CONFIG_BLOCK shows. On a printer of one
+/// extruder carrying one nozzle every filament prints with nozzle 0 (FilamentGroup's single-nozzle
+/// result), whatever the project saved; with more nozzles the map comes from the grouping (not here).
+fn publish_single_nozzle_map(settings: &mut serde_json::Value) {
+    let count = |key: &str| -> usize {
+        match settings.get(key) {
+            Some(serde_json::Value::Array(a)) => a.len(),
+            Some(serde_json::Value::String(s)) if !s.is_empty() => s.split(',').count(),
+            _ => 0,
+        }
+    };
+    let max_nozzles = match settings.get("extruder_max_nozzle_count") {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()?.parse::<i64>().ok()).max().unwrap_or(1),
+        Some(serde_json::Value::String(s)) => s.split(',').filter_map(|v| v.trim().parse::<i64>().ok()).max().unwrap_or(1),
+        _ => 1,
+    };
+    let n = count("filament_nozzle_map");
+    if count("nozzle_diameter") != 1 || max_nozzles > 1 || n == 0 {
+        return;
+    }
+    settings["filament_nozzle_map"] = serde_json::Value::Array(vec![serde_json::Value::String("0".into()); n]);
+}
+
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
     read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
@@ -902,6 +1044,12 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         object.volumes.push(part);
         apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, &model);
     }
+    if crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
+        disable_prime_tower_without_multi_material(&mut settings_value);
+    }
+    if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
+        publish_single_nozzle_map(&mut settings_value);
+    }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
     patch_filament_overrides_in_json(&mut settings_value);
@@ -910,7 +1058,7 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     // R1023 (gate LIVE_BRIM_PIN, wired with the desktop placement only): the pin keeps an
     // auto_brim's width (`apply_brim_logic` zeroes it for the live brim): the object has a brim
     // (PrintObject::has_brim, Print.cpp 752-755) whose width Brim.cpp works out.
-    if crate::opt_in_gate("LIVE_BRIM_PIN") && crate::faithful_gate("STL_DESKTOP_PLACE")
+    if crate::faithful_gate("LIVE_BRIM_PIN") && crate::faithful_gate("STL_DESKTOP_PLACE")
         && settings_value.get("brim_type").and_then(|v| v.as_str()).unwrap_or("auto_brim") == "auto_brim"
     {
         if let Some(width) = settings_value.get("brim_width").and_then(|v| v.as_str()).and_then(|w| w.parse::<f64>().ok()) {
@@ -981,13 +1129,14 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     }
     let frame_origin = if desktop_place.is_some() { (0.0, 0.0) } else { frame_origin_legacy };
 
-    // Gate TREE_SUPPORT_ORGANIC_PIN (opt_in_gate, R933): the Model of the placed object for the support step's
-    // faithful Print (print.rs, `assemble_faithful_print`). Off: no Model is built and the live Print's stays empty.
+    // Gate TREE_SUPPORT_ORGANIC_PIN (opt-in from R933, faithful from R1024): the Model of the placed object for the
+    // support step's faithful Print (print.rs, `assemble_faithful_print`). Off: no Model is built and the live
+    // Print's stays empty.
     let tree_pin_model = match &desktop_place {
         // Only where print.rs's gated support block will run (a tree support type with supports or a raft): with
         // the gate on, Benchy (no supports) ran away in R933 (>10 min, 11 GB) with the Model built; not localized.
         Some(place)
-            if crate::opt_in_gate("TREE_SUPPORT_ORGANIC_PIN")
+            if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN")
                 && object_config.support_type == crate::print_config::SupportType::Tree
                 && (object_config.enable_support || object_config.enforce_support_layers > 0 || object_config.raft_layers > 0) =>
         {
@@ -998,9 +1147,9 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     };
     // R1023 (gate LIVE_BRIM_PIN): the Model the pin's brim reads (its volumes, instances, brim ears).
     let live_brim_model = match &desktop_place {
-        Some(place) if crate::opt_in_gate("LIVE_BRIM_PIN") => {
+        Some(place) if crate::faithful_gate("LIVE_BRIM_PIN") => {
             let name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            Some(live_model_from_desktop_placement(place, &settings_value, &name))
+            Some(live_model_from_desktop_placement_hull(place, &settings_value, &name, false))
         }
         _ => None,
     };
@@ -1474,6 +1623,17 @@ struct DesktopPlacement {
 /// (PrintApply.cpp) and the PrintObject constructor (PrintObject.cpp:82-114) then reach the same instance shift and
 /// `m_center_offset` as `desktop_place_stl`, so the faithful object's layers are in the live layers' frame.
 fn live_model_from_desktop_placement(place: &DesktopPlacement, settings: &serde_json::Value, name: &str) -> crate::model::Model {
+    live_model_from_desktop_placement_hull(place, settings, name, true)
+}
+
+/// [`live_model_from_desktop_placement`]; with `convex_hull` false the volume is made with the
+/// shared-mesh constructor (Model.hpp:1273-1286), which leaves the convex hull alone. The pin's
+/// load computes it in the volume's constructor (Model.hpp:1257-1272, Model.cpp:3531-3535); its
+/// readers are the clearance checks of `Print::validate` and the arrangement
+/// (`ModelVolume::get_convex_hull_2d`, print.rs sequential/layered clearance and
+/// `print_instance_hull`), none of which the live brim runs (brim.rs reads the volumes' meshes and
+/// bounding boxes): R1024, the live brim's Model of a large mesh (Benchy: the hull ran for minutes).
+fn live_model_from_desktop_placement_hull(place: &DesktopPlacement, settings: &serde_json::Value, name: &str, convex_hull: bool) -> crate::model::Model {
     use crate::geometry::geometry::Vec3d;
     use crate::model::{Model, ModelMesh, ModelVolumeType};
     use crate::normal_utils::{indexed_triangle_set, Vec3crd, Vec3f};
@@ -1491,7 +1651,15 @@ fn live_model_from_desktop_placement(place: &DesktopPlacement, settings: &serde_
     o.name = name.to_string();
     {
         // Model.cpp:1450-1461: already centred (center_geometry_after_creation ran in desktop_place_stl).
-        let v = o.add_volume_mesh(ModelMesh::from_its(its), ModelVolumeType::ModelPart, false);
+        let v = if convex_hull {
+            o.add_volume_mesh(ModelMesh::from_its(its), ModelVolumeType::ModelPart, false)
+        } else {
+            let object_id = o.id();
+            let mut volume = crate::model::ModelVolume::new_shared(std::sync::Arc::new(ModelMesh::from_its(its)), ModelVolumeType::ModelPart);
+            volume.set_model_object(Some(object_id));
+            o.volumes.push(volume);
+            o.volumes.last_mut().expect("the volume just added")
+        };
         v.name = name.to_string();
         v.set_offset(&Vec3d::new(place.volume_offset[0], place.volume_offset[1], place.volume_offset[2]));
     }
@@ -1754,6 +1922,19 @@ pub fn slice_3mf_to_gcode_for_cli(
         paint_instance_matrix,
         negative_segments,
     } = loaded;
+    // R1024 (gate THREEMF_FOREIGN_VENDOR_DEFAULTS): a 3MF another program wrote is read without its
+    // project settings (bbs_3mf.cpp 2261-2271, 2322-2325), so the slice runs on the full print
+    // config's defaults, the flat config slicer_cli falls back to (main.cpp 9411-9431). The root CLI
+    // reports FlatThreeMfConfigFallback (src/engine_cli.rs).
+    let embedded_settings = if settings_override.is_none()
+        && embedded_settings.is_some()
+        && crate::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
+        && !threemf_is_from_bambu_studio(input)?
+    {
+        Some(full_print_config_defaults_json()?)
+    } else {
+        embedded_settings
+    };
     info!("Loaded {} triangles", mesh.triangle_count());
     // R703 — negative volumes are loaded but NOT yet subtracted; the per-layer
     // `diff_ex` that mirrors C++ `slices_to_regions` (:403-421) is the next step.
@@ -1872,6 +2053,19 @@ pub fn slice_3mf_to_gcode_for_cli(
         plate_filament_map::finish_nozzle_mapping(&mut config, supplied, false, verbose)?;
     }
     legacy_gcode.apply(&mut settings_value);
+    // PrintApply.cpp 1017 and 1649: `is_mm_painted = num_extruders > 1 && any volume is_mm_painted()`,
+    // with `num_extruders = m_config.filament_diameter.size()`. A print of one filament does not read
+    // the multi-material paint: a painted 3MF from another program, sliced on the defaults
+    // (THREEMF_FOREIGN_VENDOR_DEFAULTS), comes out in one colour.
+    // R1024 gate MM_PAINT_NEEDS_TWO_FILAMENTS (faithful; `=0` keeps the paint whatever the count).
+    let mmu_facets = if crate::faithful_gate("MM_PAINT_NEEDS_TWO_FILAMENTS")
+        && !mmu_facets.is_empty()
+        && settings_value["filament_diameter"].as_array().map_or(1, |values| values.len()) <= 1
+    {
+        FacetsAnnotation::default()
+    } else {
+        mmu_facets
+    };
     let needs_scarf = crate::faithful_gate("PRINT_APPLY_SCARF_SEAM")
         && (scoped.scarf || profile_can_enable_scarf(&config) || config.opt_bool("has_scarf_joint_seam"));
     // Validate global role assignments against the actual imported model as
@@ -1900,6 +2094,16 @@ pub fn slice_3mf_to_gcode_for_cli(
             object_layering = object_layers_as_the_pin_lays(model, &config, bbox.max.z - bbox.min.z);
         }
     }
+    // R1024 (gate LIVE_BRIM_PIN): the project's Model for the pin's brim (Print.cpp 2749-2760), as on
+    // the STL path. The live 3MF path slices one merged object, so only a model of one object.
+    let live_brim_model = if crate::faithful_gate("LIVE_BRIM_PIN") && mmu_facets.is_empty() {
+        if imported.is_none() {
+            imported = Some(load_bbs_model_and_config(input)?);
+        }
+        imported.as_ref().filter(|project| project.model.objects.len() == 1).map(|project| project.model.clone())
+    } else {
+        None
+    };
     let mut model_slots = None;
     let mut model_walls = None;
     let mut geometry_regions = None;
@@ -1943,11 +2147,26 @@ pub fn slice_3mf_to_gcode_for_cli(
             geometry_regions = crate::print_object_slice::ModelGeometryRegions::new(model, full, -mesh.bounding_box().min.z);
         }
     }
+    if crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
+        disable_prime_tower_without_multi_material(&mut settings_value);
+    }
+    if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
+        publish_single_nozzle_map(&mut settings_value);
+    }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
     patch_filament_overrides_in_json(&mut settings_value);
     let raw_settings_json = Some(settings_value.clone());
-    let (print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
+    let (mut print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
+    // R1024 (gate LIVE_BRIM_PIN, with the project's Model): an auto_brim keeps its width, as on the
+    // STL path (PrintObject::has_brim, Print.cpp 752-755; Brim.cpp works the width out).
+    if live_brim_model.is_some()
+        && settings_value.get("brim_type").and_then(|v| v.as_str()).unwrap_or("auto_brim") == "auto_brim"
+    {
+        if let Some(width) = settings_value.get("brim_width").and_then(|v| v.as_str()).and_then(|w| w.parse::<f64>().ok()) {
+            print_config.brim_width = width;
+        }
+    }
     // PrintApply.cpp object_config_from_model_object: the object's own layer height.
     if let Some((layer_height, _)) = object_layering.as_ref() {
         object_config.layer_height = *layer_height;
@@ -2335,6 +2554,9 @@ pub fn slice_3mf_to_gcode_for_cli(
     print.cli_profile_parent = parent;
     print.cli_fill_density = overrides.and_then(|o| o.fill_density);
     print.cli_bed_temperature = overrides.and_then(|o| o.values.get("bed_temperature")?.parse().ok());
+    if let Some(model) = live_brim_model {
+        print.set_live_brim_model(model);
+    }
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });

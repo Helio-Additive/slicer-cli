@@ -114,19 +114,23 @@ impl SurfaceCollection {
     /// `void set(const ExPolygons &src, SurfaceType surfaceType) { clear(); this->append(src, surfaceType); }`
     /// SurfaceCollection.hpp:59 — faithful: routes through `surfaces_append`
     /// (the borrow-friendly `&ExPolygons` arg clones into the canonical path).
-    pub fn set(&mut self, expolygons: &ExPolygons, surface_type: SurfaceType) {
+    /// SurfaceCollection.hpp:59-63, the four `set(<const ExPolygons & | ExPolygons &&> src,
+    /// <SurfaceType | const Surface &surfaceTempl>)` overloads: `clear(); this->append(src, ...)`.
+    pub fn set<S: crate::surface::SurfacesAppendSource, K: crate::surface::SurfacesAppendKind>(&mut self, src: S, kind: K) {
         // clear();                                                      SurfaceCollection.hpp:59
         self.clear();
         // this->append(src, surfaceType);                              SurfaceCollection.hpp:59
-        surfaces_append(&mut self.surfaces, expolygons.clone(), surface_type);
+        surfaces_append(&mut self.surfaces, src, kind);
     }
 
     /// Append ExPolygons as surfaces with given type.
     /// `void append(const ExPolygons &src, SurfaceType surfaceType) { surfaces_append(this->surfaces, src, surfaceType); }`
     /// SurfaceCollection.hpp:68
-    pub fn append(&mut self, expolygons: ExPolygons, surface_type: SurfaceType) {
+    /// SurfaceCollection.hpp:68-72, the four `append(<const ExPolygons & | ExPolygons &&> src,
+    /// <SurfaceType | const Surface &surfaceTempl>)` overloads: `surfaces_append(this->surfaces, src, ...)`.
+    pub fn append<S: crate::surface::SurfacesAppendSource, K: crate::surface::SurfacesAppendKind>(&mut self, src: S, kind: K) {
         // surfaces_append(this->surfaces, src, surfaceType);           SurfaceCollection.hpp:68
-        surfaces_append(&mut self.surfaces, expolygons, surface_type);
+        surfaces_append(&mut self.surfaces, src, kind);
     }
 }
 

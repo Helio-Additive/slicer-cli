@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1023) |
+| Fixture | As brought over (R808) | Now (R1024) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1023:
+missing most often. Lines of the oracle's body the port has verbatim, at R1024:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1023 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1024 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -356,6 +356,18 @@ gives the same bytes on every run. Both Benchys stay byte-identical with the
 three gates set. The gates stay opt-in because the kept multi-threaded runs
 score that arm lower (Majora 2,863,693 in order; `slicer_cli`'s own reruns
 score 2,863,766 to 2,864,266 against the kept run).
+
+R1024 took jobs the four fixtures do not cover; the fixtures keep their bytes.
+The brim (`Brim.cpp` `make_brim`) now runs by default on the STL and the 3MF
+path: nine jobs recorded from `slicer_cli` have its brim lines, first-layer
+order and exit status (`tests/rust-engine/live_brim.py`). Tree supports print
+through the pin's step by default (`TREE_SUPPORT_ORGANIC_PIN`, opt-in since
+R932): a pillar under a slab is 23,502 of 23,584 lines in order and a Benchy
+with tree(auto) supports 118,951 of 119,154. A cube painted in two colours on
+an eight-filament project, which crashed the flush-order solver, is 25,984 of
+26,244. A 3MF another program wrote is read without its settings, as
+bbs_3mf.cpp 2261-2271 does, and sliced on the defaults in one colour. What
+these jobs still lack is listed under "Front end" below.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -551,31 +563,44 @@ setting arrays extended to the project's filament count (#25), the manual
 filament map from an explicit external nozzle map and `filament_map_mode`
 (#22, #11; R1018-R1019), the printer preset's plate type when the settings name
 none (#35, R1021), the nozzle inventory and per-slot keys of a settings-file
-run (#56, R1021), and an object's layer height, height ranges and variable
-layer height profile on a model of one object (#55, R1022). Open:
+run (#56, R1021), an object's layer height, height ranges and variable
+layer height profile on a model of one object (#55, R1022), the brim on the
+STL and the 3MF path (#35, R1023-R1024), a 3MF another program wrote
+(bbs_3mf.cpp 2261-2271: its settings are not read, the slice runs on the
+defaults and reports `FlatThreeMfConfigFallback`; R1024), no prime tower
+without multi-material printing (main.cpp 10535-10583, R1024), the published
+`filament_nozzle_map` of a one-nozzle printer (Print.cpp 3241-3262, R1024), and
+the first layer's hull for the start G-code's bed-mesh area in print
+coordinates with the skirt's and brim's outer edge (Print.cpp 2756-2760,
+3013-3015; R1024). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
-- The brim (#35): by default the live path does not run `Brim.cpp`'s
-  `make_brim` (`auto_brim` becomes width 0), so a brim `slicer_cli` writes is
-  missing. `LIVE_BRIM_PIN=1` (opt-in, R1023) runs it on the STL path: the
-  faithful print of the live job, `Model::setExtruderParams` and
-  `setPrintSpeedTable` before `process()` (main.cpp 11869–11886), and the brim
-  as the object's first extrusion. Of eight jobs recorded from `slicer_cli`
-  (`tests/rust-engine/live_brim.py`) the two without a brim match, and five
-  have `slicer_cli`'s number of brim lines with 1 to 5 of them differing (a
-  loop's split point one unit off, a closing E in the fifth decimal). Still
-  open: a job of two model files is refused, the 3MF path and the support brim
-  are not wired, Benchy does not end in `its_convex_hull` with the gate set,
-  and the first-layer wall order after an outer brim differs in both arms
-  (PerimeterGenerator.cpp 1270–1277).
-- The published `filament_nozzle_map` on a settings-file run (the port runs
-  `update_filament_maps_to_config_live` only for ordered multi-extruder jobs),
-  and automatic grouping's "No valid nozzle found" refusal (FilamentGroup.cpp
-  1029) (#45).
-- Layer heights per object on a model of several objects, and a height range's
-  settings other than `layer_height` (#55): the live path merges the objects
-  into one mesh and applies only a range's layer height.
+- The slice frame of the 3MF path: the pin centres a volume's mesh on import
+  (bbs_3mf.cpp 5752-5753), slices the object in its own frame and adds
+  `shift = new_scale(offset) + center_offset` on export (PrintApply.cpp
+  148-152, PrintObject.cpp 94, 114). The port slices a mesh placed in plate
+  coordinates as f32 and re-centres by the truncated centre of its bounding
+  box, one scaled unit off on `tests/fixtures/calib_base.3mf` (12799998
+  against 12799999), which is what that cube's 10,186 of 25,366 lines in order
+  and the last 1% of the two-colour cube come from.
+- The brim (#35): a job of two model files is refused (`slicer_cli` arranges
+  them, main.cpp 11178-11246), and the supports' brim differs on the one
+  recorded support job.
+- Supports: only the tree types print through the pin's step, and only on the
+  STL path; the 3MF path hands the support step no Model, and the normal
+  support types leave no toolpaths on the live path.
+- A job on the defaults (another program's 3MF): the feature blocks are
+  `slicer_cli`'s, but the preamble of a start without machine G-code, the
+  acceleration lines and the skirt's start differ (5,018 of 9,161 in order on
+  the painted cube).
+- The published `filament_nozzle_map` of a printer with more than one nozzle on
+  a settings-file run (the port runs `update_filament_maps_to_config_live`
+  only for ordered multi-extruder jobs), and automatic grouping's "No valid
+  nozzle found" refusal (FilamentGroup.cpp 1029) (#45).
+- Layer heights per object on a model of several objects (#55): the live path
+  merges the objects into one mesh. A height range's other settings take
+  effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 

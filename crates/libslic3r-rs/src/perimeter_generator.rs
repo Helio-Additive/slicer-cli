@@ -7057,6 +7057,13 @@ impl PerimeterGenerator {
                 // if brim will be printed, reverse the order of perimeters so that
                 // we continue inwards after having finished the brim
                 let is_outer_wall_first = cfg.wall_sequence == WallSequence::OuterInner;
+                // R1024 probe WALL_ORDER_PROBE (diagnostic only): the inputs of the rule below.
+                if crate::probe_enabled("WALL_ORDER_PROBE") && cfg.layer_id == 0 {
+                    eprintln!(
+                        "WALL_ORDER layer={} outer_first={} base={} brim_outer_only={} entities={}",
+                        cfg.layer_id, is_outer_wall_first, cfg.starts_at_object_base, cfg.brim_outer_only, entities.entities.len()
+                    );
+                }
                 if is_outer_wall_first
                     //BBS: always print outer wall first when there indeed has brim.
                     || (cfg.starts_at_object_base && cfg.brim_outer_only)

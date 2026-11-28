@@ -1,7 +1,8 @@
 //! R934: `model::its_convex_hull` (the stand-in for qhull, TriangleMesh.cpp:1737) drops the faces that left the
 //! hull after every insertion. This compares it with the earlier body, which kept them, verbatim below, on LCG
 //! point sets (random, on a grid with coplanar points, on a sphere): the vertices and faces must be the same.
-use slicer::model::its_convex_hull;
+//! Since R1024 that body is the arm `ITS_CONVEX_HULL_QUICKHULL=0`, `its_convex_hull_incremental`.
+use slicer::model::its_convex_hull_incremental as its_convex_hull;
 use slicer::triangle_mesh::{Vec3f, Vec3i};
 use std::collections::HashMap;
 

@@ -3654,6 +3654,21 @@ impl PrintObjectConfig {
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
         match key {
+            // PrintConfig.hpp PrintObjectConfig `brim_type` and `brim_width`: the object's own brim
+            // options, which PerimeterGenerator.cpp:1273-1276 reads for the first layer's wall order
+            // (`brim_type == btOuterOnly && brim_width.value > 0`). The settings loader reached only
+            // `apply_key_value`'s arms for them, so the live object kept no_brim and width 0.
+            // R1024 gate OBJECT_CONFIG_BRIM_PIN (faithful; `=0` leaves both at their defaults).
+            "brim_type" if crate::faithful_gate("OBJECT_CONFIG_BRIM_PIN") => {
+                self.brim_type = BrimType::from_str_bambu(value);
+                true
+            }
+            "brim_width" if crate::faithful_gate("OBJECT_CONFIG_BRIM_PIN") => {
+                if let Some(v) = parse_f64(value) {
+                    self.brim_width = v;
+                }
+                true
+            }
             // === Layer Heights ===
             "layer_height" => {
                 if let Some(v) = parse_f64(value) {

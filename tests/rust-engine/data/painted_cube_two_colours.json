@@ -1,0 +1,1069 @@
+{
+ "status": 0,
+ "layers": [
+  {
+   "features": [
+    "Prime tower",
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Bottom surface"
+   ],
+   "tools": []
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Internal solid infill",
+    "Prime tower",
+    "Prime tower",
+    "Outer wall"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Sparse infill",
+    "Inner wall",
+    "Outer wall",
+    "Floating vertical shell",
+    "Sparse infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Bridge",
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Floating vertical shell"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Internal solid infill"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Inner wall",
+    "Outer wall",
+    "Internal solid infill",
+    "Prime tower",
+    "Outer wall"
+   ],
+   "tools": [
+    "M620 S1A",
+    "T1"
+   ]
+  },
+  {
+   "features": [
+    "Prime tower",
+    "Prime tower",
+    "Outer wall",
+    "Top surface",
+    "Custom"
+   ],
+   "tools": [
+    "M620 S0A",
+    "T0",
+    "T255"
+   ]
+  }
+ ]
+}

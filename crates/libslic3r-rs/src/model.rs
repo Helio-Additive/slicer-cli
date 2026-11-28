@@ -1258,6 +1258,18 @@ impl ModelMesh {
 /// Quickhull over `f64` copies of the `float` points; the orientation test is exact for the
 /// differences of `float` coordinates up to the rounding of the final products.
 pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
+    // ITS_CONVEX_HULL_QUICKHULL (faithful): the conflict-list quickhull below, which ends in seconds on
+    // meshes of hundreds of thousands of points; =0 keeps the incremental insertion that follows, which
+    // tests every point against every live face in x order (the R933 / R1023 runaway on Benchy).
+    if crate::faithful_gate("ITS_CONVEX_HULL_QUICKHULL") {
+        return its_convex_hull_quickhull(pts);
+    }
+    its_convex_hull_incremental(pts)
+}
+
+/// The arm `ITS_CONVEX_HULL_QUICKHULL=0` of [`its_convex_hull`]: incremental insertion of the points in
+/// x order (the R934 body, which keeps vertices that lie on a face or an edge of the hull).
+pub fn its_convex_hull_incremental(pts: &[Vec3f]) -> indexed_triangle_set {
     let mut out = indexed_triangle_set::default();
     // de-duplicate the points
     let mut points: Vec<[f64; 3]> = pts.iter().map(|p| [p.x as f64, p.y as f64, p.z as f64]).collect();
@@ -1404,6 +1416,250 @@ pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
         out.indices.push(idx);
     }
     out
+}
+
+/// The convex hull of a point set (TriangleMesh.cpp:1737 `its_convex_hull`, qhull "Qt") by quickhull
+/// with conflict lists: every point outside the current hull belongs to the outside set of one face;
+/// the farthest point of a face's set is added next, the faces it sees are found by a walk over the
+/// edge adjacency from that face, the horizon is the boundary of that walk, the new cone replaces the
+/// visible faces, and the points of the removed faces are given to the cone's faces (or dropped when
+/// inside). A point within `eps` of a face's plane is not outside it, so points on a face or an edge of
+/// the hull are not vertices of the result, as qhull leaves its coplanar points out.
+fn its_convex_hull_quickhull(pts: &[Vec3f]) -> indexed_triangle_set {
+    // qhull merges coplanar facets, so a point inside a flat region of the hull or on a straight ridge
+    // is not one of its vertices; quickhull keeps such a point when it was extreme at the time it was
+    // added. Keep the extreme vertices (those whose faces span three or more planes) and build again
+    // over them, until every vertex is extreme.
+    let mut input: Vec<Vec3f> = pts.to_vec();
+    for _ in 0..4 {
+        let (hull, redundant) = its_convex_hull_quickhull_pass(&input);
+        if redundant.is_empty() {
+            return hull;
+        }
+        input = hull.vertices.iter().enumerate().filter(|(i, _)| !redundant.contains(i)).map(|(_, v)| *v).collect();
+    }
+    its_convex_hull_quickhull_pass(&input).0
+}
+
+/// One quickhull pass; also the indices (into the result's vertices) of the vertices that are not
+/// extreme: every face around them lies in one of at most two planes.
+fn its_convex_hull_quickhull_pass(pts: &[Vec3f]) -> (indexed_triangle_set, std::collections::HashSet<usize>) {
+    let mut out = indexed_triangle_set::default();
+    let mut redundant: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut points: Vec<[f64; 3]> = pts.iter().map(|p| [p.x as f64, p.y as f64, p.z as f64]).collect();
+    points.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    points.dedup();
+    let n = points.len();
+    if n < 4 {
+        return (out, redundant);
+    }
+    let sub = |a: &[f64; 3], b: &[f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |u: &[f64; 3], v: &[f64; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let dot = |u: &[f64; 3], v: &[f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let max_abs = points.iter().flat_map(|p| p.iter()).fold(0.0f64, |m, v| m.max(v.abs()));
+    // Distances below eps count as on the plane (qhull's round-off scale for doubles).
+    let eps = (max_abs + 1.0) * 1e-12;
+    // initial simplex as the incremental arm picks it
+    let (mut i0, mut i1) = (0usize, 0usize);
+    for i in 0..n {
+        if points[i][0] < points[i0][0] {
+            i0 = i;
+        }
+        if points[i][0] > points[i1][0] {
+            i1 = i;
+        }
+    }
+    if i0 == i1 {
+        i1 = if i0 == 0 { 1 } else { 0 };
+    }
+    let d01 = sub(&points[i1], &points[i0]);
+    let (mut i2, mut best) = (usize::MAX, 0.0);
+    for i in 0..n {
+        let c = cross(&d01, &sub(&points[i], &points[i0]));
+        let d = dot(&c, &c);
+        if d > best {
+            best = d;
+            i2 = i;
+        }
+    }
+    if i2 == usize::MAX {
+        return (out, redundant);
+    }
+    let plane_n = cross(&sub(&points[i1], &points[i0]), &sub(&points[i2], &points[i0]));
+    let (mut i3, mut best) = (usize::MAX, 0.0);
+    for i in 0..n {
+        let d = dot(&plane_n, &sub(&points[i], &points[i0])).abs();
+        if d > best {
+            best = d;
+            i3 = i;
+        }
+    }
+    if i3 == usize::MAX || best <= eps * (dot(&plane_n, &plane_n)).sqrt() {
+        return (out, redundant);
+    }
+    struct Face {
+        v: [usize; 3],
+        n: [f64; 3],
+        off: f64,
+        outside: Vec<usize>,
+        alive: bool,
+    }
+    let make_face = |pts: &Vec<[f64; 3]>, v: [usize; 3]| {
+        let nn = cross(&sub(&pts[v[1]], &pts[v[0]]), &sub(&pts[v[2]], &pts[v[0]]));
+        let len = dot(&nn, &nn).sqrt();
+        let nu = if len > 0.0 { [nn[0] / len, nn[1] / len, nn[2] / len] } else { [0.0, 0.0, 0.0] };
+        Face { v, n: nu, off: dot(&nu, &pts[v[0]]), outside: Vec::new(), alive: true }
+    };
+    let dist = |f: &Face, p: &[f64; 3]| dot(&f.n, p) - f.off;
+    let mut faces: Vec<Face> = Vec::new();
+    let above = dot(&plane_n, &sub(&points[i3], &points[i0])) > 0.0;
+    let init: [[usize; 3]; 4] = if above {
+        [[i0, i2, i1], [i0, i1, i3], [i1, i2, i3], [i2, i0, i3]]
+    } else {
+        [[i0, i1, i2], [i0, i3, i1], [i1, i3, i2], [i2, i3, i0]]
+    };
+    for v in init {
+        faces.push(make_face(&points, v));
+    }
+    // directed edge (a, b) -> the face that has it
+    let mut edge_face: HashMap<(usize, usize), usize> = HashMap::new();
+    for (fi, f) in faces.iter().enumerate() {
+        for k in 0..3 {
+            edge_face.insert((f.v[k], f.v[(k + 1) % 3]), fi);
+        }
+    }
+    for p in 0..n {
+        if p == i0 || p == i1 || p == i2 || p == i3 {
+            continue;
+        }
+        for f in faces.iter_mut() {
+            if dist(f, &points[p]) > eps {
+                f.outside.push(p);
+                break;
+            }
+        }
+    }
+    let mut stack: Vec<usize> = (0..faces.len()).collect();
+    let mut visited_mark: Vec<usize> = Vec::new();
+    let mut stamp = 0usize;
+    while let Some(fi) = stack.pop() {
+        if !faces[fi].alive || faces[fi].outside.is_empty() {
+            continue;
+        }
+        // the farthest outside point of this face
+        let (mut eye, mut far) = (usize::MAX, f64::MIN);
+        for &q in &faces[fi].outside {
+            let d = dist(&faces[fi], &points[q]);
+            if d > far {
+                far = d;
+                eye = q;
+            }
+        }
+        // the faces the eye sees, by a walk from fi over shared edges, and the horizon
+        stamp += 1;
+        if visited_mark.len() < faces.len() {
+            visited_mark.resize(faces.len(), 0);
+        }
+        let mut visible: Vec<usize> = vec![fi];
+        visited_mark[fi] = stamp;
+        let mut horizon: Vec<(usize, usize)> = Vec::new();
+        let mut k = 0;
+        while k < visible.len() {
+            let f = visible[k];
+            k += 1;
+            let v = faces[f].v;
+            for e in 0..3 {
+                let (a, b) = (v[e], v[(e + 1) % 3]);
+                let g = match edge_face.get(&(b, a)) {
+                    Some(&g) => g,
+                    None => {
+                        horizon.push((a, b));
+                        continue;
+                    }
+                };
+                if visited_mark[g] == stamp {
+                    continue;
+                }
+                if faces[g].alive && dist(&faces[g], &points[eye]) > eps {
+                    visited_mark[g] = stamp;
+                    visible.push(g);
+                } else {
+                    horizon.push((a, b));
+                }
+            }
+        }
+        // horizon edges whose far face turned out visible later are not horizon
+        horizon.retain(|&(a, b)| match edge_face.get(&(b, a)) {
+            Some(&g) => visited_mark[g] != stamp,
+            None => true,
+        });
+        let mut orphans: Vec<usize> = Vec::new();
+        for &f in &visible {
+            faces[f].alive = false;
+            orphans.append(&mut faces[f].outside);
+            let v = faces[f].v;
+            for e in 0..3 {
+                let key = (v[e], v[(e + 1) % 3]);
+                if edge_face.get(&key) == Some(&f) {
+                    edge_face.remove(&key);
+                }
+            }
+        }
+        let first_new = faces.len();
+        for &(a, b) in &horizon {
+            let nf = faces.len();
+            faces.push(make_face(&points, [a, b, eye]));
+            edge_face.insert((a, b), nf);
+            edge_face.insert((b, eye), nf);
+            edge_face.insert((eye, a), nf);
+        }
+        for q in orphans {
+            if q == eye {
+                continue;
+            }
+            for nf in first_new..faces.len() {
+                if dist(&faces[nf], &points[q]) > eps {
+                    faces[nf].outside.push(q);
+                    break;
+                }
+            }
+        }
+        for nf in first_new..faces.len() {
+            if !faces[nf].outside.is_empty() {
+                stack.push(nf);
+            }
+        }
+    }
+    let mut map = vec![-1i32; n];
+    // per point: the planes of its faces (a face whose vertices lie within eps of a plane already listed
+    // adds none)
+    let mut planes: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (fi, f) in faces.iter().enumerate().filter(|(_, f)| f.alive) {
+        let mut idx = Vec3i::zeros();
+        for k in 0..3 {
+            let t = f.v[k];
+            if map[t] == -1 {
+                map[t] = out.vertices.len() as i32;
+                let p = points[t];
+                out.vertices.push(Vec3f::new(p[0] as f32, p[1] as f32, p[2] as f32));
+            }
+            idx[k] = map[t];
+            let known = planes[t].iter().any(|&g| {
+                let pg = &faces[g];
+                f.v.iter().all(|&q| dist(pg, &points[q]).abs() <= eps)
+            });
+            if !known && planes[t].len() < 3 {
+                planes[t].push(fi);
+            }
+        }
+        out.indices.push(idx);
+    }
+    for t in 0..n {
+        if map[t] >= 0 && planes[t].len() < 3 {
+            redundant.insert(map[t] as usize);
+        }
+    }
+    (out, redundant)
 }
 
 // =============================================================================================
