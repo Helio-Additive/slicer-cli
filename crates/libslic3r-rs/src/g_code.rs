@@ -6005,6 +6005,23 @@ pub fn set_extruder(
     _print_z: f64,
     config: &PrintConfig,
 ) -> Result<()> {
+    set_extruder_for_layer(new_extruder_id, writer, _print_z, config, None)
+}
+
+/// GCode.cpp 8685–8706. Settings and nozzle groups belong to the export.
+pub(crate) struct FilamentEndTemplates<'a> {
+    settings: &'a serde_json::Value,
+    settings_key: u64,
+    group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,
+}
+
+pub(crate) fn set_extruder_for_layer(
+    new_extruder_id: usize,
+    writer: &mut GCodeWriter,
+    _print_z: f64,
+    config: &PrintConfig,
+    switch: Option<(&FilamentEndTemplates<'_>, i32)>,
+) -> Result<()> {
     /// Check if tool change is needed
     /// GCode.cpp:6728-6729
     /// C++: int new_extruder_id = get_extruder_id(new_filament_id);
@@ -6101,19 +6118,12 @@ pub fn set_extruder(
     /// C++: m_writer.add_object_end_labels(gcode);
     // TODO: Implement object change labels for sequential printing
 
-    /// Process filament end G-code if current filament exists
-    /// GCode.cpp:6778-6794
-    /// C++: bool add_change_filament_624 = false;
-    /// C++: if (m_writer.filament() != nullptr) {
-    /// C++: // Process the custom filament_end_gcode. set_extruder() is only called if there is no wipe tower
-    /// C++: // so it should not be injected twice.
-    /// C++: unsigned int old_filament_id = m_writer.filament()->id();
-    /// C++: const std::string &filament_end_gcode = m_config.filament_end_gcode.get_at(old_filament_id);
-    /// C++: if (! filament_end_gcode.empty()) {
-    /// C++: ...
-    /// C++: }
-    /// C++: }
-    // TODO: Process filament_end_gcode custom G-code
+    // GCode.cpp 8685–8706. The departing filament's template runs after
+    // retraction and before ooze prevention and the tool change command.
+    if let (Some((templates, layer)), Some(physical)) = (switch, writer.current_physical_extruder()) {
+        let rendered = templates.render(writer.extruder() as u32, physical, layer);
+        writer.write_raw_content(&rendered);
+    }
 
     /// Handle ooze prevention (park extruder at standby position)
     /// GCode.cpp:6797-6798
@@ -11705,14 +11715,23 @@ fn export_placeholder_slot<'a>(
     start_of_export: bool,
 ) -> &'a mut ExportPlaceholderSlot {
     let key = export_placeholders_key(settings, max_print_z);
-    if !matches!(slot.as_ref(), Some(current) if current.installed || current.key == key) {
-        return slot.insert(new_export_placeholder_slot(settings, None, max_print_z, false, None));
-    }
-    let current = slot.as_mut().expect("matching export parser");
+    let current = export_placeholder_slot_for_key(slot, settings, max_print_z, key);
     if start_of_export {
         current.gp.init_export_placeholders(&current.inputs);
     }
     current
+}
+
+fn export_placeholder_slot_for_key<'a>(
+    slot: &'a mut Option<ExportPlaceholderSlot>,
+    settings: &serde_json::Value,
+    max_print_z: f64,
+    key: u64,
+) -> &'a mut ExportPlaceholderSlot {
+    if !matches!(slot.as_ref(), Some(current) if current.installed || current.key == key) {
+        return slot.insert(new_export_placeholder_slot(settings, None, max_print_z, false, None));
+    }
+    slot.as_mut().expect("matching export parser")
 }
 
 /// `GCode::placeholder_parser_process` over the export's parser: the one the export installed, or
@@ -12209,6 +12228,57 @@ fn writeln_to(out: &mut String, what: &str) {
         if !what.ends_with('\n') {
             out.push('\n');
         }
+    }
+}
+
+impl<'a> FilamentEndTemplates<'a> {
+    pub(crate) fn new(
+        settings: &'a serde_json::Value,
+        group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,
+    ) -> Self {
+        Self { settings, settings_key: export_placeholders_key(settings, 0.0), group }
+    }
+
+    fn render(&self, filament: u32, physical: i32, layer: i32) -> String {
+        use crate::config::{ConfigOptionFloats, ConfigOptionInt, ConfigOptionStrings};
+
+        EXPORT_PLACEHOLDERS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let current = export_placeholder_slot_for_key(&mut slot, self.settings, 0.0, self.settings_key);
+            let gp = &mut current.gp;
+            let Some(rows) = gp.m_config.opt::<ConfigOptionStrings>("filament_end_gcode") else {
+                return String::new();
+            };
+            if rows.values.is_empty() || rows.get_at(filament as usize).is_empty() {
+                return String::new();
+            }
+            let text = rows.get_at(filament as usize).clone();
+            let group = self.group.or(current.inputs.group_result.as_ref());
+            let nozzle = group.map_or(-1, |g| g.get_nozzle_id(filament as i32, layer));
+            let hotend = group.map_or(-1, |g| nozzle_id_for_gcode(g, nozzle));
+            gp.set_current_filament(filament, hotend, nozzle);
+
+            let mut config = crate::config::DynamicConfig::new();
+            for (key, value) in [
+                ("current_filament_id", filament as i32),
+                ("current_extruder_id", physical),
+                ("current_nozzle_id", nozzle),
+                ("layer_num", layer),
+            ] {
+                config.set_key_value(key, Box::new(ConfigOptionInt::with_value(value)));
+            }
+            config.set_key_value(
+                "nozzle_diameter_at_nozzle_id",
+                Box::new(ConfigOptionFloats::from_values(get_nozzle_diameters_by_nozzle_id(group))),
+            );
+            config.set_key_value(
+                "nozzle_volume_types",
+                Box::new(ConfigOptionStrings::from_values(get_nozzle_volume_types_by_nozzle_id(group))),
+            );
+            let mut out = gp.placeholder_parser_process("filament_end_gcode", &text, filament, Some(&config));
+            check_add_eol(&mut out);
+            out
+        })
     }
 }
 

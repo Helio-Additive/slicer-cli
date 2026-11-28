@@ -860,7 +860,11 @@ impl Print {
         // G-code. The first feature pass already has the startup filament.
         if !self.feature_tools.is_empty() {
             if let Some(startup) = &startup_filaments {
-                writer.set_extruder(startup.non_support as usize);
+                if crate::faithful_gate("SWITCH_FILAMENT_END") {
+                    writer.init_extruder(startup.non_support, 0);
+                } else {
+                    writer.set_extruder(startup.non_support as usize);
+                }
             }
         }
 
@@ -875,6 +879,21 @@ impl Print {
                 None
             },
         );
+
+        // GCode.cpp 8685–8706. Only a switch without a purge tower runs the
+        // departing filament template. Share the settings key across switches.
+        let switch_templates = if writer.has_multiple_extruders()
+            && !self.config.enable_prime_tower
+            && crate::faithful_gate("SWITCH_FILAMENT_END")
+            && crate::faithful_gate("PLACEHOLDER_PARSER_LIVE")
+            && crate::faithful_gate("FILAMENT_START_END_GCODE")
+        {
+            self.raw_settings.as_ref().map(|settings| {
+                crate::g_code::FilamentEndTemplates::new(settings, self.nozzle_group_result.as_deref())
+            })
+        } else {
+            None
+        };
 
         // GCode.cpp member state
         let mut last_layer_z: f64 = 0.0;
@@ -1703,6 +1722,7 @@ impl Print {
                 // GCode.cpp 5837, 6682. Scope the layer to this exporter.
                 exporter::with_layer_seam(&mut writer, seam_placers.get(ltp.object_idx), ltp.layer_idx, |writer| {
                     emit_layer_by_island(
+                        switch_templates.as_ref().map(|templates| (templates, layer_index - 1)),
                         ltp.layer,
                         writer,
                         &object.config,
@@ -5257,6 +5277,7 @@ fn stl_instance_object_id() -> usize {
 }
 
 fn emit_layer_by_island(
+    switch: Option<(&crate::g_code::FilamentEndTemplates<'_>, i32)>,
     layer: &crate::layer::Layer,
     writer: &mut crate::gcode::GCodeWriter,
     config: &crate::print_config::PrintObjectConfig,
@@ -5811,7 +5832,7 @@ fn emit_layer_by_island(
                         tool_order,
                     );
                 }
-                let _ = crate::gcode::exporter::set_extruder(tool, writer, 0.0, print_config);
+                let _ = crate::gcode::exporter::set_extruder_for_layer(tool, writer, layer.print_z, print_config, switch);
             }
         }
         if finish_tool == Some(tool) {

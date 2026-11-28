@@ -49,7 +49,7 @@ TWO_MATERIALS = {
 }
 
 
-def project(path, mode, slot, scope):
+def project(path, mode, slot, scope, saved_overrides=None):
     with ZipFile(FIXTURE) as src, ZipFile(path, "w") as dst:
         for entry in src.infolist():
             data = src.read(entry)
@@ -60,6 +60,8 @@ def project(path, mode, slot, scope):
                              extruder_max_nozzle_count=["1", "1"], machine_start_gcode="; MARK_START")
                 if scope:
                     saved.update(TWO_MATERIALS)
+                if saved_overrides:
+                    saved.update(saved_overrides)
                 data = json.dumps(saved).encode()
             elif entry.filename == "Metadata/model_settings.config":
                 xml = data.decode()

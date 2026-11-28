@@ -14,6 +14,7 @@
 //   ./gen | gzip -9n > $DATA/g_code_writer.txt.gz
 //   ./gen --axis-modes > $DATA/axis_modes.jsonl
 //   ./gen --shared-axes > $DATA/shared_axes.txt
+//   ./gen --physical-selection > $DATA/physical_selection.txt
 //
 // Made on macOS arm64 with Apple clang (-ffp-contract=on). The private members are reached by
 // including the libslic3r headers with `private` and `protected` defined as `public`.
@@ -552,8 +553,52 @@ static void shared_axes()
     }
 }
 
+// GCodeWriter.cpp 70–83, 419–426, 1081–1090: the startup nozzle and the
+// mapped physical extruder are distinct, and each writer has its own state.
+static void physical_selection()
+{
+    DynamicPrintConfig dc = DynamicPrintConfig::full_print_config();
+    dc.set_deserialize_strict("filament_map", "2,1");
+    PrintConfig pc;
+    pc.apply(dc, true);
+    GCodeWriter a, b;
+    a.apply_print_config(pc);
+    b.apply_print_config(pc);
+    auto state = [&](const char *op) {
+        std::printf("%s", op);
+        for (const GCodeWriter* writer : {&a, &b}) {
+            const auto *filament = writer->filament();
+            std::printf(" %d %d", writer->get_curr_extruder_id(), filament ? int(filament->id()) : -1);
+        }
+        std::printf("\n");
+    };
+    state("new");
+    a.set_extruders({0,1});
+    b.set_extruders({0,1});
+    a.init_extruder(static_cast<unsigned>(-1), 1);
+    state("unset");
+    a.init_extruder(0,0);
+    state("start");
+    a.init_extruder(1,1);
+    state("repeat");
+    b.init_extruder(1,1);
+    state("other");
+    a.toolchange(1,1);
+    state("switch");
+    a.toolchange(0,0);
+    state("back");
+    a.set_extruders({0,1});
+    state("reset");
+    a.init_extruder(0,3);
+    state("restart");
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--physical-selection") {
+        physical_selection();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--shared-axes") {
         shared_axes();
         return 0;

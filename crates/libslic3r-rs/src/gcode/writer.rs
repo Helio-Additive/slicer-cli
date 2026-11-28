@@ -277,6 +277,9 @@ pub struct GCodeWriter {
 
     /// Current extruder index.
     extruder_index: usize,
+    /// GCodeWriter.hpp m_curr_extruder_id. The startup nozzle selects the
+    /// first head, then each tool change selects the mapped physical head.
+    current_physical_extruder: Option<i32>,
 
     /// GCodeWriter.hpp:29 `bool multiple_extruders;` (`multiple_extruders(false)`, :32), set by
     /// `set_extruders` (GCodeWriter.cpp:80-83).
@@ -526,6 +529,7 @@ impl GCodeWriter {
             absolute_positioning: true,
             absolute_extrusion: !config.use_relative_e,
             extruder_index: 0,
+            current_physical_extruder: None,
             multiple_extruders: false,
             m_extruder_ids: None,
             layer_seam: None,
@@ -3602,6 +3606,7 @@ impl GCodeWriter {
         // GCodeWriter.cpp:83 `this->multiple_extruders = (*std::max_element(...)) > 0;`
         self.multiple_extruders = extruder_ids.iter().max().copied().unwrap_or(0) > 0;
         self.m_extruder_ids = Some(extruder_ids);
+        self.current_physical_extruder = None;
     }
 
     /// GCodeWriter.hpp `const std::vector<Extruder>& extruders() const`: the ids of the
@@ -3640,6 +3645,23 @@ impl GCodeWriter {
     /// GCodeWriter.cpp:160-165
     pub fn set_extruder(&mut self, extruder: usize) {
         self.extruder_index = extruder;
+        // GCodeWriter.cpp 419–426, Extruder.cpp 22–29.
+        self.current_physical_extruder = Some(
+            self.config.filament_map.get(extruder).map_or(0, |id| id.saturating_sub(1)),
+        );
+    }
+
+    /// GCodeWriter.cpp 1081–1090. The first filament's current physical
+    /// extruder comes from the startup nozzle argument.
+    pub(crate) fn init_extruder(&mut self, filament: u32, nozzle: u32) {
+        if self.current_physical_extruder.is_none() && filament != u32::MAX {
+            self.extruder_index = filament as usize;
+            self.current_physical_extruder = Some(i32::from(nozzle > 0));
+        }
+    }
+
+    pub(crate) fn current_physical_extruder(&self) -> Option<i32> {
+        self.current_physical_extruder
     }
 
     /// Get the current extruder.
@@ -3865,6 +3887,47 @@ impl fmt::Debug for GCodeWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GCodeWriter.cpp 70–83, 419–426, 1081–1090. Initial selection uses
+    // the startup nozzle. A later switch uses the filament's mapped head.
+    #[test]
+    fn physical_extruder_selection_matches_the_native_writer() {
+        use std::fmt::Write;
+        let mut config = PrintConfig::default();
+        config.filament_map = vec![2, 1];
+        let mut a = GCodeWriter::with_config(config.clone());
+        let mut b = GCodeWriter::with_config(config);
+        let mut out = String::new();
+        let mut record = |op, writers: [&GCodeWriter; 2]| {
+            write!(out, "{op}").unwrap();
+            for writer in writers {
+                let (head, filament) = writer.current_physical_extruder()
+                    .map_or((-1, -1), |head| (head, writer.extruder() as i32));
+                write!(out, " {head} {filament}").unwrap();
+            }
+            out.push('\n');
+        };
+        record("new", [&a, &b]);
+        a.set_extruders(&[0, 1]);
+        b.set_extruders(&[0, 1]);
+        a.init_extruder(u32::MAX, 1);
+        record("unset", [&a, &b]);
+        a.init_extruder(0, 0);
+        record("start", [&a, &b]);
+        a.init_extruder(1, 1);
+        record("repeat", [&a, &b]);
+        b.init_extruder(1, 1);
+        record("other", [&a, &b]);
+        a.set_extruder(1);
+        record("switch", [&a, &b]);
+        a.set_extruder(0);
+        record("back", [&a, &b]);
+        a.set_extruders(&[0, 1]);
+        record("reset", [&a, &b]);
+        a.init_extruder(0, 3);
+        record("restart", [&a, &b]);
+        assert_eq!(out, include_str!("../../tests/data/g_code_writer/physical_selection.txt"));
+    }
 
     /// GCodeWriter.cpp:1103 `int64_t(std::round(v * pow_10[digits]))`: the product is rounded
     /// to a double first, then rounded half away from zero. 9416.0045 * 1000 is exactly

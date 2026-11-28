@@ -241,8 +241,19 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1014 | Port NanoSVG sharp and rounded rectangles. | crates/nanosvg, nanosvg.h 2411–2464 | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1015 | Remove five unused direct engine dependencies from the locked CLI build. | Cargo graph, STL, FillAdaptive | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1016 | Protect the shared extrusion and retraction state with one lock per operation. | Extruder.cpp, Extruder.hpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1017 | Emit the departing filament end template on no-tower switches. | GCode.cpp, GCodeWriter.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
+
+- R1017. The previous exporter skipped the departing material's custom
+  G-code between tools. Eleven jobs reproduce every native end-template
+  marker, including a reversed physical head order, first-row fallback and
+  multiline templates. Ten supplemental jobs gain 5–240 in-order lines.
+  The empty-template control and two automatic routing jobs score level.
+  The automatic jobs still lose the explicit external nozzle map before
+  export. All thirteen disabled jobs reproduce the prior files. Each of
+  the four standard files matches R1016 in both gate positions, including
+  H2D at 4,614,342 and 4,614,863.
 
 - R1016. The earlier port reproduced the native numbers but accessed mutable
   class-level data through 15 unsafe blocks. The writer regression follows
