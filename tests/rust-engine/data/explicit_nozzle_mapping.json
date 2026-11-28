@@ -1,0 +1,99 @@
+{
+  "cross": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: filament_map=[1,2] mode=Manual"
+    ],
+    "config": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_map_mode": "Manual",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  },
+  "uniform": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: skipped mode=Auto For Flush"
+    ],
+    "config": {
+      "filament_map": "1,1",
+      "filament_map_2": "0,0",
+      "filament_map_mode": "Auto For Flush",
+      "filament_nozzle_map": "0,0",
+      "filament_volume_map": "0,0"
+    }
+  },
+  "short": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: skipped mode=Auto For Flush"
+    ],
+    "config": {
+      "filament_map": "1,1",
+      "filament_map_2": "0,0",
+      "filament_map_mode": "Auto For Flush",
+      "filament_nozzle_map": "0,0",
+      "filament_volume_map": "0,0"
+    }
+  },
+  "numeric-string": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: filament_map=[1,2] mode=Manual"
+    ],
+    "config": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_map_mode": "Manual",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  },
+  "external-absent": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=no",
+      "Nozzle-map derivation: skipped mode=Auto For Flush"
+    ],
+    "config": {
+      "filament_map": "1,1",
+      "filament_map_2": "0,0",
+      "filament_map_mode": "Auto For Flush",
+      "filament_nozzle_map": "0,0",
+      "filament_volume_map": "0,0"
+    }
+  },
+  "embedded-only": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=no",
+      "Nozzle-map derivation: skipped mode=Auto For Flush"
+    ]
+  },
+  "plate-manual": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: skipped mode=Manual"
+    ],
+    "config": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_map_mode": "Manual",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  },
+  "stl": {
+    "messages": [
+      "Nozzle-map provenance: explicit config map=yes",
+      "Nozzle-map derivation: filament_map=[1,2] mode=Manual"
+    ],
+    "config": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_map_mode": "Manual",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  }
+}

@@ -224,15 +224,16 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     CLI_INVALID_PARAMS,
                 )
             })?;
-            slicer::app_slice::slice_to_gcode_with_job_settings(&request.input, config, &request.output, legacy_gcode, job)
+            slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
                 .map_err(failed)
         }
-        "3mf" => slicer::app_slice::slice_3mf_to_gcode_with_job_settings(
+        "3mf" => slicer::app_slice::slice_3mf_to_gcode_for_cli(
             &request.input,
             request.config.as_deref(),
             &request.output,
             legacy_gcode,
             job,
+            request.verbose,
         )
         .map_err(failed),
         other => Err((

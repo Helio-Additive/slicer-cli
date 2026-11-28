@@ -453,6 +453,16 @@ impl CliJobSettings<'_> {
     }
 }
 
+// Record the file's accepted value before applying its parent. A project or
+// parent can supply settings but cannot mark the overlay as explicit.
+fn read_external_nozzle_map(settings: &mut serde_json::Value) -> bool {
+    let Some(rows) = settings.get("filament_nozzle_map").and_then(plate_filament_map::external_nozzle_map) else {
+        return false;
+    };
+    settings["filament_nozzle_map"] = rows.iter().map(i32::to_string).collect::<Vec<_>>().into();
+    true
+}
+
 fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&SliceOverrides<'_>>, nozzle: Option<&NozzleOverride<'_>>) -> Result<DynamicPrintConfig> {
     use crate::config::ConfigOptionResolver;
     if nozzle.is_some() {
@@ -527,7 +537,13 @@ pub fn slice_to_gcode_with_cli_overrides(
 pub fn slice_to_gcode_with_job_settings(
     input: &Path, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>,
 ) -> Result<()> {
-    let (print, __proc_s) = slice_stl_print(input, settings_json, legacy_gcode, job)?;
+    slice_to_gcode_for_cli(input, settings_json, output, legacy_gcode, job, false)
+}
+
+pub fn slice_to_gcode_for_cli(
+    input: &Path, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<()> {
+    let (print, __proc_s) = slice_stl_print(input, settings_json, legacy_gcode, job, verbose)?;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -562,10 +578,10 @@ pub fn slice_to_gcode_with_job_settings(
 /// The part of [`slice_to_gcode`] before the G-code export: load and place the STL, build the Print and run
 /// `Print::process()`. Returns the processed Print (for tests that read its objects' layers and support layers).
 pub fn slice_stl_to_print(input: &Path, settings_json: &Path) -> Result<Print> {
-    slice_stl_print(input, settings_json, LegacyGcode::Normalize, CliJobSettings::default()).map(|(print, _)| print)
+    slice_stl_print(input, settings_json, LegacyGcode::Normalize, CliJobSettings::default(), false).map(|(print, _)| print)
 }
 
-fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>) -> Result<(Print, f64)> {
+fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<(Print, f64)> {
     let CliJobSettings { overrides, nozzle, .. } = job;
     info!("Slicing (in-process): {:?}", input);
 
@@ -602,8 +618,19 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         resolve_project_printer(input, Some(settings_json), None, &mut settings_value, None)?;
     }
     // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
+    let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
+    let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
-    let config = checked_job_config(&mut settings_value, overrides, nozzle)?;
+    let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
+    if map_gate {
+        if supplied {
+            let count = crate::g_code::front_end_project_filament_count(&config);
+            crate::g_code::front_end_align_per_filament_maps(&mut config, count);
+        }
+        if plate_filament_map::finish_nozzle_mapping(&mut config, supplied, false, verbose)? {
+            plate_filament_map::publish_maps(&config, &mut settings_value)?;
+        }
+    }
     legacy_gcode.apply(&mut settings_value);
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && profile_can_enable_scarf(&config) {
         use crate::model::{Model, ModelMesh, ModelVolume, ModelVolumeType};
@@ -1422,6 +1449,12 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
 pub fn slice_3mf_to_gcode_with_job_settings(
     input: &Path, settings_override: Option<&Path>, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>,
 ) -> Result<()> {
+    slice_3mf_to_gcode_for_cli(input, settings_override, output, legacy_gcode, job, false)
+}
+
+pub fn slice_3mf_to_gcode_for_cli(
+    input: &Path, settings_override: Option<&Path>, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<()> {
     let CliJobSettings { overrides, nozzle, .. } = job;
     info!("Slicing 3MF (in-process): {:?}", input);
 
@@ -1509,22 +1542,32 @@ pub fn slice_3mf_to_gcode_with_job_settings(
     if nozzle.is_some() || (crate::faithful_gate("PROJECT_PRINTER_PROFILE") && settings_override.is_some()) {
         resolve_project_printer(input, settings_override, embedded_settings.as_deref(), &mut settings_value, imported.as_ref().map(|loaded| &loaded.config))?;
     }
+    let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING") && crate::faithful_gate("PLATE_FILAMENT_ROUTING");
+    let supplied = map_gate && settings_override.is_some() && read_external_nozzle_map(&mut settings_value);
     let parent = job.apply_file_parent(settings_override, &mut settings_value)?;
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     // main.cpp 10430-10518. Until slicing selects individual plates, only a
     // single imported plate gives the merged model a unique physical map.
-    if crate::faithful_gate("PLATE_FILAMENT_ROUTING")
-        && crate::gcode::wipe_tower::cfg_floats(&config, "nozzle_diameter").len() > 1
-    {
+    let multi_extruder = crate::gcode::wipe_tower::cfg_floats(&config, "nozzle_diameter").len() > 1;
+    if crate::faithful_gate("PLATE_FILAMENT_ROUTING") && multi_extruder {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
         if let Some(ImportedProject { model, plates, .. }) = imported.as_ref() {
             if let [plate] = plates.as_slice() {
-                plate_filament_map::apply_plate_filament_map(plate, &mut config, &mut settings_value)?;
+                let manual = plate_filament_map::apply_plate_filament_map(plate, &mut config)?;
+                let count = crate::g_code::front_end_project_filament_count(&config);
+                crate::g_code::front_end_align_per_filament_maps(&mut config, count);
+                if map_gate {
+                    plate_filament_map::finish_nozzle_mapping(&mut config, supplied, manual, verbose)?;
+                }
+                plate_filament_map::publish_maps(&config, &mut settings_value)?;
                 plate_filament_map::check_plate_extruders(&config, model, plate.plate_index)?;
             }
         }
+    } else if map_gate && verbose {
+        // One physical extruder cannot yield a cross-nozzle derivation.
+        plate_filament_map::finish_nozzle_mapping(&mut config, supplied, false, verbose)?;
     }
     legacy_gcode.apply(&mut settings_value);
     let needs_scarf = crate::faithful_gate("PRINT_APPLY_SCARF_SEAM")

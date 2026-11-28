@@ -242,8 +242,20 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1015 | Remove five unused direct engine dependencies from the locked CLI build. | Cargo graph, STL, FillAdaptive | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1016 | Protect the shared extrusion and retraction state with one lock per operation. | Extruder.cpp, Extruder.hpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1017 | Emit the departing filament end template on no-tower switches. | GCode.cpp, GCodeWriter.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1018 | Derive the manual filament map from an explicit external physical nozzle map. | root CLI main.cpp, plate filament map | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
+
+- R1018. With an explicit `filament_nozzle_map` in the external settings
+  file, `slicer_cli` derives a manual filament map before slicing; the port
+  kept the automatic plate map and printed the second filament on the wrong
+  physical nozzle. The pin's settings reader over 31 rows and its derivation
+  over 120 typed snapshots are equal in the port. On 16 supplemental jobs the
+  provenance and derivation messages match; the four true cross-nozzle
+  projects gain 520 in-order lines each and the others score level; with
+  `EXPLICIT_NOZZLE_MAPPING=0` all 16 reproduce the prior files. R1017's two
+  automatic controls now match all native switch markers. The four standard
+  files match R1017 in both gate positions.
 
 - R1017. The previous exporter skipped the departing material's custom
   G-code between tools. Eleven jobs reproduce every native end-template

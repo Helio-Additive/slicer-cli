@@ -6,8 +6,7 @@ use anyhow::Result;
 pub(super) fn apply_plate_filament_map(
     plate: &crate::format::bbs_3mf::PlateData,
     config: &mut DynamicPrintConfig,
-    settings: &mut serde_json::Value,
-) -> Result<()> {
+) -> Result<bool> {
     use crate::config::{ConfigBase, ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
     use crate::print_config::enums::FilamentMapMode::*;
     let mut mode = crate::print_config::enums::FilamentMapMode::from_i32(
@@ -24,7 +23,8 @@ pub(super) fn apply_plate_filament_map(
             );
         }
     }
-    if !plate.filament_maps.is_empty() && matches!(mode, FmmManual | FmmNozzleManual) {
+    let explicit_plate = !plate.filament_maps.is_empty() && matches!(mode, FmmManual | FmmNozzleManual);
+    if explicit_plate {
         let maps = &plate.filament_maps;
         config.set_key_value(
             "filament_map",
@@ -52,8 +52,11 @@ pub(super) fn apply_plate_filament_map(
             Box::new(ConfigOptionEnum::with_value(mode)),
         );
     }
-    let count = crate::g_code::front_end_project_filament_count(config);
-    crate::g_code::front_end_align_per_filament_maps(config, count);
+    Ok(explicit_plate)
+}
+
+pub(super) fn publish_maps(config: &DynamicPrintConfig, settings: &mut serde_json::Value) -> Result<()> {
+    use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver};
     settings["filament_map_mode"] = config.opt_serialize("filament_map_mode")?.into();
     for key in [
         "filament_map",
@@ -71,6 +74,93 @@ pub(super) fn apply_plate_filament_map(
         }
     }
     Ok(())
+}
+
+/// main.cpp 656–675, 784–879. Only a successfully loaded external integer
+/// map carries provenance. The file's value may contain comma-separated
+/// strings, integers, or JSON numbers representing exact integers.
+pub(super) fn external_nozzle_map(value: &serde_json::Value) -> Option<Vec<i32>> {
+    use serde_json::Value;
+
+    fn token(value: &Value) -> Option<String> {
+        match value {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(n) => {
+                let number = n.as_f64()?;
+                (number >= 0.0 && number <= f64::from(i32::MAX) && number.fract() == 0.0)
+                    .then(|| (number as i32).to_string())
+            }
+            _ => None,
+        }
+    }
+    let text = match value {
+        Value::Array(rows) => rows.iter().map(token).collect::<Option<Vec<_>>>()?.join(","),
+        _ => token(value)?,
+    };
+    let slots = text.split_terminator(',').map(|s| {
+        let id: i32 = s.trim_matches(|c: char| c.is_ascii_whitespace()).parse().ok()?;
+        (id >= 0).then_some(id)
+    }).collect::<Option<Vec<_>>>()?;
+    (!slots.is_empty()).then_some(slots)
+}
+
+/// main.cpp 1023–1107. Invert the distinct physical addresses, preserving
+/// both map vectors and the mode until every filament has a valid address.
+fn apply_explicit_nozzle_mapping(config: &mut DynamicPrintConfig, explicit: bool) -> bool {
+    use crate::config::{ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
+    use crate::print_config::enums::FilamentMapMode::{FmmManual, FmmNozzleManual};
+    use std::collections::BTreeMap;
+    if !explicit || config.option("filament_map_mode").and_then(|o| o.get_int().ok()) == Some(FmmNozzleManual as i32) {
+        return false;
+    }
+    let (Some(map), Some(nozzles), Some(physical), Some(diameters)) = (
+        config.opt::<ConfigOptionInts>("filament_map"),
+        config.opt::<ConfigOptionInts>("filament_nozzle_map"),
+        config.opt::<ConfigOptionInts>("physical_extruder_map"),
+        config.option("nozzle_diameter").and_then(|o| o.as_vector_base()),
+    ) else { return false; };
+    let filaments = map.values.len();
+    let extruders = diameters.size();
+    if filaments < 2 || extruders < 2 || nozzles.values.len() < filaments || physical.values.len() < extruders {
+        return false;
+    }
+    let logical: BTreeMap<i32, i32> = physical.values[..extruders].iter().enumerate()
+        .map(|(index, &address)| (address, index as i32 + 1)).collect();
+    if logical.len() != extruders { return false; }
+    let Some(derived) = nozzles.values[..filaments].iter().map(|n| logical.get(n).copied())
+        .collect::<Option<Vec<_>>>() else { return false; };
+    if derived.iter().all(|id| *id == derived[0]) { return false; }
+    let rack = config.option("extruder_max_nozzle_count")
+        .and_then(|o| o.vector_values_any()?.downcast_ref::<Vec<i32>>())
+        .is_some_and(|rows| rows.iter().any(|&count| count > 1));
+    let mirror = derived.iter().map(|id| id - 1).collect();
+    config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(derived)));
+    config.set_key_value("filament_map_2", Box::new(ConfigOptionInts::from_values(mirror)));
+    config.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::with_value(if rack { FmmNozzleManual } else { FmmManual })));
+    true
+}
+
+// main.cpp 10195–10197, 10493–10543. An explicit manual plate wins.
+pub(super) fn finish_nozzle_mapping(
+    config: &mut DynamicPrintConfig,
+    supplied: bool,
+    explicit_plate: bool,
+    verbose: bool,
+) -> Result<bool> {
+    use crate::config::ConfigBase;
+    if verbose {
+        println!("Nozzle-map provenance: explicit config map={}", if supplied { "yes" } else { "no" });
+    }
+    let derived = !explicit_plate && apply_explicit_nozzle_mapping(config, supplied);
+    if verbose {
+        let mode = config.opt_serialize("filament_map_mode")?;
+        if derived {
+            println!("Nozzle-map derivation: filament_map=[{}] mode={mode}", config.opt_serialize("filament_map")?);
+        } else {
+            println!("Nozzle-map derivation: skipped mode={mode}");
+        }
+    }
+    Ok(derived)
 }
 
 /// main.cpp 3767–3985. The model has been scoped to this plate.
@@ -213,4 +303,42 @@ pub(super) fn check_plate_extruders(
         return Err(ManualMapRefusal(format!("Filament {id}{kind} cannot print with extruder {head}{side} of this printer{printer}, which the filament map names for it. Give it another extruder in --filament-map, or an automatic --filament-map-mode.")).into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod explicit_nozzle_mapping_tests {
+    use super::*;
+    use crate::config::{ConfigBase, ConfigOptionResolver};
+    use serde_json::Value;
+
+    #[test]
+    fn external_json_map_acceptance_matches_the_native_loader() {
+        for line in include_str!("../../tests/data/explicit_nozzle_mapping/loaded.jsonl").lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let accepted = row["input"].get("filament_nozzle_map").and_then(external_nozzle_map);
+            assert_eq!(accepted.is_some(), row["supplied"].as_bool().unwrap(), "{line}");
+            assert_eq!(serde_json::to_value(accepted).unwrap(), row["accepted"], "{line}");
+        }
+    }
+
+    #[test]
+    fn physical_nozzle_derivation_matches_the_native_front_end() {
+        for line in include_str!("../../tests/data/explicit_nozzle_mapping/derivation.jsonl").lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let mut cfg = DynamicPrintConfig::new();
+            cfg.set_deserialize_strict("filament_map_mode", row["mode"].as_str().unwrap(), false).unwrap();
+            for (key, value) in row["input"].as_object().unwrap() {
+                cfg.set_deserialize_strict(key, value.as_str().unwrap(), false).unwrap();
+            }
+            assert_eq!(apply_explicit_nozzle_mapping(&mut cfg, row["explicit"].as_bool().unwrap()),
+                       row["applied"].as_bool().unwrap(), "{line}");
+            let mut actual = serde_json::Map::new();
+            for key in ["filament_map_mode", "filament_map", "filament_map_2", "filament_nozzle_map"] {
+                if cfg.option(key).is_some() {
+                    actual.insert(key.into(), cfg.opt_serialize(key).unwrap().into());
+                }
+            }
+            assert_eq!(Value::Object(actual), row["result"], "{line}");
+        }
+    }
 }
