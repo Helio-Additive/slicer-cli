@@ -31,7 +31,8 @@ def slice_case(binary, directory, model_kind, plate_mode, value):
     settings.update(filament_map_mode="Manual", enable_prime_tower="0", wall_filament="1",
                     sparse_infill_filament="1", solid_infill_filament="2", change_filament_gcode="",
                     machine_start_gcode="; START", machine_end_gcode="; END",
-                    filament_start_gcode=["", ""], filament_end_gcode=["", ""])
+                    filament_start_gcode=["", ""],
+                    filament_end_gcode=["; HEAD {current_filament_id} {current_extruder_id} {layer_num}"])
     settings.pop("filament_nozzle_map")
     if value is not None:
         settings["filament_nozzle_map"] = value
@@ -44,7 +45,9 @@ def slice_case(binary, directory, model_kind, plate_mode, value):
     assert not errors, (directory.name, errors)
     result = {"messages": [row for row in log.splitlines() if row.startswith("Nozzle-map ")]}
     if model_kind != "embedded":
-        result["config"] = dict(MAPS.findall(output.read_text()))
+        gcode = output.read_text()
+        result["config"] = dict(MAPS.findall(gcode))
+        result["heads"] = re.findall(r"^; HEAD .*$", gcode, re.M)
     return result
 
 

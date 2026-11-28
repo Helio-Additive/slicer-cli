@@ -243,8 +243,20 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1016 | Protect the shared extrusion and retraction state with one lock per operation. | Extruder.cpp, Extruder.hpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1017 | Emit the departing filament end template on no-tower switches. | GCode.cpp, GCodeWriter.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1018 | Derive the manual filament map from an explicit external physical nozzle map. | root CLI main.cpp, plate filament map | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1019 | Hand the grouped filament map to the typed configuration on multi-filament jobs. | Print.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
+
+- R1019. The port wrote the grouped filament map into the raw settings, the
+  header and the full configuration, but into the typed configuration only
+  for single-filament jobs (R1013), so the live writer kept the old physical
+  extruder. A trace of the pin's `Print::update_filament_maps_to_config` on
+  six two-material, two-head projects gives the grouped map in both typed and
+  full configurations; with the handoff all 121 departing-template markers
+  agree on each project, and four complete files gain 60 in-order lines
+  (8,558 to 8,618) while the cross and manual controls stay level. The
+  portable explicit_nozzle_mapping.py now records the physical writer at each
+  switch: it fails with the gate off and passes with it on.
 
 - R1018. With an explicit `filament_nozzle_map` in the external settings
   file, `slicer_cli` derives a manual filament map before slicing; the port

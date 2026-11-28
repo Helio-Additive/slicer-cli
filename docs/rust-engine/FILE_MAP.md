@@ -8288,26 +8288,26 @@ Tier 1. C++ functions 236 (plus 12 constructors, 1 destructors, 7 operators), Ru
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :9281 (81%, 0.29x)
-- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :8196 (33%, 1.46x)
-- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :8433 (33%, 0.36x)
-- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :11428 (56%, 0.61x)
-- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :12554 (70%, 1.2x)
-- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :9832 (50%, 0.83x)
-- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :8345 (43%, 1.0x)
+- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :9287 (81%, 0.29x)
+- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :8202 (33%, 1.46x)
+- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :8439 (33%, 0.36x)
+- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :11434 (56%, 0.61x)
+- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :12560 (70%, 1.2x)
+- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :9838 (50%, 0.83x)
+- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :8351 (43%, 1.0x)
 - divergent: `Print::process` :2178 and `Print::process` :3290 (13%, 1.42x)
 - partial: `Print::export_gcode` :2839 and `Print::export_gcode` :790 (30%, 67.7x)
 - divergent: `Print::_make_skirt` :2869 and `Print::_make_skirt` :4645 (23%, 0.41x)
 - divergent: `Print::get_filament_temp_type` :3116 and `Print::get_filament_temp_type` :5011 (21%, 0.39x)
-- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :10007 (28%, 0.41x)
-- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :11268 (47%, 1.44x)
-- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :10529 (50%, 0.76x)
-- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :10615 (38%, 1.64x)
-- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :10686 (50%, 1.0x)
-- divergent: `to_json` :4596 and `PointsRef::to_json` :13376 (0%, 1.09x)
-- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :13735 (42%, 0.48x)
-- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :13880 (44%, 0.5x)
-- partial: `extract_support_layer` :5262 and `extract_support_layer` :13970 (52%, 0.79x)
+- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :10013 (28%, 0.41x)
+- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :11274 (47%, 1.44x)
+- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :10535 (50%, 0.76x)
+- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :10621 (38%, 1.64x)
+- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :10692 (50%, 1.0x)
+- divergent: `to_json` :4596 and `PointsRef::to_json` :13382 (0%, 1.09x)
+- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :13741 (42%, 0.48x)
+- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :13886 (44%, 0.5x)
+- partial: `extract_support_layer` :5262 and `extract_support_layer` :13976 (52%, 0.79x)
 
 Missing in the Rust file:
 
@@ -8395,135 +8395,135 @@ Rust only:
 - `Print::export_header_filament_nozzle_map` :6806
 - `Print::full_print_config_from_raw_settings` :6820
 - `Print::update_filament_maps_to_config_live` :6837
-- `Print::set_nozzle_group_result` :6876 — C++ has it in `GCode/WipeTower`
-- `Print::get_layered_nozzle_group_result` :6881
-- `Print::get_wipe_tower_depth` :6886
-- `Print::get_wipe_tower_bbx` :6891
-- `Print::get_rib_offset` :6896 — C++ has it in `GCode/WipeTower`
-- `Print::enable_timelapse_print` :6902 — C++ has it in `GCode`
-- `static_config_defaults` :7463
-- `boost_hash_combine` :7469
-- `static_config_hash` :7482
-- `static_config_equal` :7493
-- `cfg_bool` :7498
-- `cfg_int` :7503
-- `cfg_string` :7508
-- `cfg_points` :7517
-- `sort_remove_duplicates` :7526 — C++ has it in `libslic3r`
-- `nozzle_diameter_for_filament` :7534 — C++ has it in `PrintConfig`
-- `has_multiple_used_nozzle_diameters` :7550 — C++ has it in `AdaptiveLayerMerge`
-- `PrintStep::index` :7578
-- `PrintStep::from_index` :7581
-- `PrintObjectStep::index` :7610
-- `PrintObjectStep::from_index` :7613
-- `PrintRegion::new` :7671
-- `PrintRegion::with_hash` :7678
-- `PrintRegion::config` :7690 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintRegion::extruder` :7711 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
-- `PrintRegion::collect_object_printing_extruders_static` :7724
-- `PrintRegion::collect_object_printing_extruders` :7749 — C++ has it in `PrintRegion`
-- `PrintRegion::fmt` :7767
-- `PrintRegion::eq` :7779
-- `groupedVolumeSlices::default` :7809
-- `AlignedBox3f::default` :7860
-- `AlignedBox3f::new` :7867
-- `AlignedBox3f::extend` :7871 — C++ has it in `Line`
-- `AlignedBox3f::is_empty` :7878 — C++ has it in `PresetBundle`
-- `AlignedBox3f::intersects` :7882 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
-- `AlignedBox3f::contains` :7886 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
-- `PrintObject::with_model_object` :8085
-- `PrintObject::id` :8117 — C++ has it in `Extruder`, `Layer`, `ObjectID`
-- `PrintObject::model_object` :8121 — C++ has it in `Model`, `PrintBase`
-- `PrintObject::config` :8129 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintObject::lower_bound_by_predicate` :8145 — C++ has it in `libslic3r`
-- `PrintObject::get_support_layer_at_printz` :8161 — C++ has it in `PrintObject`
-- `PrintObject::get_layer_at_printz` :8172 — C++ has it in `PrintObject`
-- `PrintObject::get_first_layer_bellow_printz` :8182 — C++ has it in `PrintObject`
-- `PrintObject::trafo` :8192 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
-- `PrintObject::instances` :8206
-- `PrintObject::center_offset` :8225
-- `PrintObject::printing_region` :8257
-- `PrintObject::all_regions` :8261 — C++ has it in `PrintObject`
-- `PrintObject::slicing_parameters` :8299 — C++ has it in `PrintObject`
-- `PrintObject::support_stage_times` :8303
-- `PrintObject::firstLayerObjSlice` :8412
-- `PrintObject::firstLayerObjGroups` :8416
-- `PrintObject::is_step_done_unguarded` :8429 — C++ has it in `PrintBase`
-- `WipeTowerData::new` :8592
-- `PrintStatistics::new` :8694
-- `FilamentIndexKey::hash` :8787 — C++ has it in `Config`, `SLAPrintSteps`
-- `PrintIndexKey::hash` :8805 — C++ has it in `Config`, `SLAPrintSteps`
-- `nozzle_type_eumn_to_str` :8827
-- `FilamentIndexMap::config_index_lookup` :8856
-- `FilamentIndexMap::config_index_insert` :8862
-- `PrintIndexMap::config_index_lookup` :8869
-- `PrintIndexMap::config_index_insert` :8875
-- `Print::default` :9194
-- `Print::new` :9201
-- `Print::full_print_config` :9241 — C++ has it in `PrintConfig`
-- `Print::model` :9246 — C++ has it in `Model`
-- `Print::invalidate_all_steps` :9263 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
-- `Print::print_object_invalidate_step` :9384
-- `Print::invalidate_steps` :9421 — C++ has it in `PrintBase`
-- `Print::is_object_step_done` :9452
-- `Print::config` :9673 — C++ has it in `PrintApply`, `SLAPrint`
-- `Print::default_object_config` :9677
-- `Print::default_region_config` :9681
-- `Print::print_statistics` :9699
-- `Print::get_extruder_filament_info` :9709 — C++ has it in `PresetBundle`
-- `Print::get_slice_used_mixed_filaments` :9762
-- `Print::get_slice_directly_used_filaments` :9770
-- `Print::get_print_region` :9779
-- `Print::get_fake_wipe_tower` :9827
-- `Print::translate_point_to_print_space` :9996
-- `Print::print_object_object_extruders` :10423
-- `Print::extruder_printable_areas` :10520
-- `flow_new_from_config_width` :10705
-- `cfg_option_float` :10727
-- `bounding_box_offset` :10733
-- `custom_tool_changes_up_to` :10743 — C++ has it in `CustomGCode`
-- `LayeredNozzleGroupResult::get_nozzles_for_filament` :10758 — C++ has it in `MultiNozzleUtils`
-- `StaticNozzleGroupResult::get_nozzles_for_filament` :10764 — C++ has it in `MultiNozzleUtils`
-- `SupportLayerAreaGroup::new` :10829
-- `SupportLayer::new` :10837
-- `SupportLayer::area_group_area` :10858
-- `SupportLayer::area_group_area_mut` :10867
-- `SupportLayer::has_extrusions` :10876 — C++ has it in `Layer`
-- `SupportLayer::effective_print_height` :10884 — C++ has it in `Layer`
-- `SupportLayer::interface_id` :10888 — C++ has it in `Layer`
-- `Print::skirt_flow_for_filament` :11204
-- `Print::skirt_flow_for_object` :11209
-- `Print::wipe_tower_data` :11339
-- `offset_round` :11984
-- `clearance_point_lrint` :12095
-- `clearance_exclude_polys` :12101
-- `polygon_new_scale` :12845
-- `Print::default` :12856
-- `header_used_filament_lines` :12868
-- `jf` :13205
-- `obj` :13210
-- `push` :13218 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
-- `push_pair` :13227
-- `at_i` :13237
-- `size` :13243 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
-- `get_f64` :13254
-- `get_i64` :13271
-- `get_bool` :13287 — C++ has it in `AppConfig`, `Config`
-- `extrusion_role_from` :13292
-- `move_path_type_from` :13304
-- `move_path_type_value` :13313
-- `arc_direction_from` :13323
-- `arc_direction_value` :13331
-- `parse` :13353 — C++ has it in `PlaceholderParser`, `Semver`
-- `dump` :13358
-- `to_value` :13365
-- `expolygon_from` :13456
-- `surface_from` :13491
-- `polyline_from` :13587
-- `extrusion_path_from` :13623
-- `collection_to_json` :13707
-- `parse_error` :13857 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
-- `collection_from_json` :13861
+- `Print::set_nozzle_group_result` :6882 — C++ has it in `GCode/WipeTower`
+- `Print::get_layered_nozzle_group_result` :6887
+- `Print::get_wipe_tower_depth` :6892
+- `Print::get_wipe_tower_bbx` :6897
+- `Print::get_rib_offset` :6902 — C++ has it in `GCode/WipeTower`
+- `Print::enable_timelapse_print` :6908 — C++ has it in `GCode`
+- `static_config_defaults` :7469
+- `boost_hash_combine` :7475
+- `static_config_hash` :7488
+- `static_config_equal` :7499
+- `cfg_bool` :7504
+- `cfg_int` :7509
+- `cfg_string` :7514
+- `cfg_points` :7523
+- `sort_remove_duplicates` :7532 — C++ has it in `libslic3r`
+- `nozzle_diameter_for_filament` :7540 — C++ has it in `PrintConfig`
+- `has_multiple_used_nozzle_diameters` :7556 — C++ has it in `AdaptiveLayerMerge`
+- `PrintStep::index` :7584
+- `PrintStep::from_index` :7587
+- `PrintObjectStep::index` :7616
+- `PrintObjectStep::from_index` :7619
+- `PrintRegion::new` :7677
+- `PrintRegion::with_hash` :7684
+- `PrintRegion::config` :7696 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintRegion::extruder` :7717 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
+- `PrintRegion::collect_object_printing_extruders_static` :7730
+- `PrintRegion::collect_object_printing_extruders` :7755 — C++ has it in `PrintRegion`
+- `PrintRegion::fmt` :7773
+- `PrintRegion::eq` :7785
+- `groupedVolumeSlices::default` :7815
+- `AlignedBox3f::default` :7866
+- `AlignedBox3f::new` :7873
+- `AlignedBox3f::extend` :7877 — C++ has it in `Line`
+- `AlignedBox3f::is_empty` :7884 — C++ has it in `PresetBundle`
+- `AlignedBox3f::intersects` :7888 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
+- `AlignedBox3f::contains` :7892 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
+- `PrintObject::with_model_object` :8091
+- `PrintObject::id` :8123 — C++ has it in `Extruder`, `Layer`, `ObjectID`
+- `PrintObject::model_object` :8127 — C++ has it in `Model`, `PrintBase`
+- `PrintObject::config` :8135 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintObject::lower_bound_by_predicate` :8151 — C++ has it in `libslic3r`
+- `PrintObject::get_support_layer_at_printz` :8167 — C++ has it in `PrintObject`
+- `PrintObject::get_layer_at_printz` :8178 — C++ has it in `PrintObject`
+- `PrintObject::get_first_layer_bellow_printz` :8188 — C++ has it in `PrintObject`
+- `PrintObject::trafo` :8198 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
+- `PrintObject::instances` :8212
+- `PrintObject::center_offset` :8231
+- `PrintObject::printing_region` :8263
+- `PrintObject::all_regions` :8267 — C++ has it in `PrintObject`
+- `PrintObject::slicing_parameters` :8305 — C++ has it in `PrintObject`
+- `PrintObject::support_stage_times` :8309
+- `PrintObject::firstLayerObjSlice` :8418
+- `PrintObject::firstLayerObjGroups` :8422
+- `PrintObject::is_step_done_unguarded` :8435 — C++ has it in `PrintBase`
+- `WipeTowerData::new` :8598
+- `PrintStatistics::new` :8700
+- `FilamentIndexKey::hash` :8793 — C++ has it in `Config`, `SLAPrintSteps`
+- `PrintIndexKey::hash` :8811 — C++ has it in `Config`, `SLAPrintSteps`
+- `nozzle_type_eumn_to_str` :8833
+- `FilamentIndexMap::config_index_lookup` :8862
+- `FilamentIndexMap::config_index_insert` :8868
+- `PrintIndexMap::config_index_lookup` :8875
+- `PrintIndexMap::config_index_insert` :8881
+- `Print::default` :9200
+- `Print::new` :9207
+- `Print::full_print_config` :9247 — C++ has it in `PrintConfig`
+- `Print::model` :9252 — C++ has it in `Model`
+- `Print::invalidate_all_steps` :9269 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
+- `Print::print_object_invalidate_step` :9390
+- `Print::invalidate_steps` :9427 — C++ has it in `PrintBase`
+- `Print::is_object_step_done` :9458
+- `Print::config` :9679 — C++ has it in `PrintApply`, `SLAPrint`
+- `Print::default_object_config` :9683
+- `Print::default_region_config` :9687
+- `Print::print_statistics` :9705
+- `Print::get_extruder_filament_info` :9715 — C++ has it in `PresetBundle`
+- `Print::get_slice_used_mixed_filaments` :9768
+- `Print::get_slice_directly_used_filaments` :9776
+- `Print::get_print_region` :9785
+- `Print::get_fake_wipe_tower` :9833
+- `Print::translate_point_to_print_space` :10002
+- `Print::print_object_object_extruders` :10429
+- `Print::extruder_printable_areas` :10526
+- `flow_new_from_config_width` :10711
+- `cfg_option_float` :10733
+- `bounding_box_offset` :10739
+- `custom_tool_changes_up_to` :10749 — C++ has it in `CustomGCode`
+- `LayeredNozzleGroupResult::get_nozzles_for_filament` :10764 — C++ has it in `MultiNozzleUtils`
+- `StaticNozzleGroupResult::get_nozzles_for_filament` :10770 — C++ has it in `MultiNozzleUtils`
+- `SupportLayerAreaGroup::new` :10835
+- `SupportLayer::new` :10843
+- `SupportLayer::area_group_area` :10864
+- `SupportLayer::area_group_area_mut` :10873
+- `SupportLayer::has_extrusions` :10882 — C++ has it in `Layer`
+- `SupportLayer::effective_print_height` :10890 — C++ has it in `Layer`
+- `SupportLayer::interface_id` :10894 — C++ has it in `Layer`
+- `Print::skirt_flow_for_filament` :11210
+- `Print::skirt_flow_for_object` :11215
+- `Print::wipe_tower_data` :11345
+- `offset_round` :11990
+- `clearance_point_lrint` :12101
+- `clearance_exclude_polys` :12107
+- `polygon_new_scale` :12851
+- `Print::default` :12862
+- `header_used_filament_lines` :12874
+- `jf` :13211
+- `obj` :13216
+- `push` :13224 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
+- `push_pair` :13233
+- `at_i` :13243
+- `size` :13249 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
+- `get_f64` :13260
+- `get_i64` :13277
+- `get_bool` :13293 — C++ has it in `AppConfig`, `Config`
+- `extrusion_role_from` :13298
+- `move_path_type_from` :13310
+- `move_path_type_value` :13319
+- `arc_direction_from` :13329
+- `arc_direction_value` :13337
+- `parse` :13359 — C++ has it in `PlaceholderParser`, `Semver`
+- `dump` :13364
+- `to_value` :13371
+- `expolygon_from` :13462
+- `surface_from` :13497
+- `polyline_from` :13593
+- `extrusion_path_from` :13629
+- `collection_to_json` :13713
+- `parse_error` :13863 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
+- `collection_from_json` :13867
 
 ### `PrintApply` (.cpp) and `print_apply.rs`
 

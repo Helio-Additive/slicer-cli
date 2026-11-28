@@ -6851,7 +6851,13 @@ impl Print {
                 continue;
             }
             let values = crate::gcode::wipe_tower::cfg_ints(&fp.m_config, key);
-            if key == "filament_map" && crate::faithful_gate("PLATE_FILAMENT_ROUTING") && self.config.num_filaments() == 1 {
+            // Print.cpp 3241-3259 sets m_config.filament_map for every job, so the live writer
+            // reads the grouped map. TYPED_FILAMENT_MAP_GROUPED=0 keeps R1013's single-filament
+            // handoff, where a multi-filament job kept the settings' map in the typed config.
+            if key == "filament_map"
+                && crate::faithful_gate("PLATE_FILAMENT_ROUTING")
+                && (self.config.num_filaments() == 1 || crate::faithful_gate("TYPED_FILAMENT_MAP_GROUPED"))
+            {
                 self.config.filament_map.clone_from(&values);
             }
             let strings: Vec<serde_json::Value> = values.iter().map(|v| serde_json::Value::String(v.to_string())).collect();
