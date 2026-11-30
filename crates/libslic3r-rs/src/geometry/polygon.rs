@@ -1261,7 +1261,7 @@ pub fn get_extents_rotated_polygons(polygons: &[Polygon], angle: CoordF) -> Boun
 
 /// BoundingBox of points rotated by `angle` about the origin.
 /// `get_extents_rotated(const Points &points, double angle)` (Point.cpp helper).
-fn get_extents_rotated_points(points: &[Point], angle: CoordF) -> BoundingBox {
+pub(crate) fn get_extents_rotated_points(points: &[Point], angle: CoordF) -> BoundingBox {
     if polygon_rest_pin() {
         return get_extents_rotated_points_pin(points, angle);
     }

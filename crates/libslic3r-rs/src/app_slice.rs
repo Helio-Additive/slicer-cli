@@ -410,6 +410,22 @@ fn publish_single_nozzle_map(settings: &mut serde_json::Value) {
     settings["filament_nozzle_map"] = serde_json::Value::Array(vec![serde_json::Value::String("0".into()); n]);
 }
 
+/// The settings ask for a tree support type with something to support or a raft, the condition
+/// the STL path hands its Model over on (`support_type` tree, and `enable_support`, a raft or
+/// enforced layers; PrintObject.cpp 5920-5934 picks TreeSupport for a tree type).
+fn settings_ask_tree_support(settings: &serde_json::Value) -> bool {
+    let text = |key: &str| -> String {
+        match settings.get(key) {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Array(a)) => a.first().and_then(|v| v.as_str()).unwrap_or_default().to_owned(),
+            _ => String::new(),
+        }
+    };
+    let number = |key: &str| text(key).parse::<i64>().unwrap_or(0);
+    text("support_type").starts_with("tree")
+        && (text("enable_support") == "1" || number("raft_layers") > 0 || number("enforce_support_layers") > 0)
+}
+
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
     read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
@@ -2104,6 +2120,16 @@ pub fn slice_3mf_to_gcode_for_cli(
     } else {
         None
     };
+    // R1025 (gate TREE_SUPPORT_ORGANIC_PIN): the project's Model for the support step (the tree support
+    // types run on a faithful Print made from it, print.rs), as the STL path hands over its own.
+    let support_model = if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN") && mmu_facets.is_empty() && settings_ask_tree_support(&settings_value) {
+        if imported.is_none() {
+            imported = Some(load_bbs_model_and_config(input)?);
+        }
+        imported.as_ref().filter(|project| project.model.objects.len() == 1).map(|project| project.model.clone())
+    } else {
+        None
+    };
     let mut model_slots = None;
     let mut model_walls = None;
     let mut geometry_regions = None;
@@ -2237,8 +2263,67 @@ pub fn slice_3mf_to_gcode_for_cli(
     let mut paint_tb_trafo: Option<[f64; 16]> = None;
     let mut paint_tc: Option<[f64; 12]> = None;
     let mut paint_trafo_z: Option<f64> = None;
+    // R1025 (gate THREEMF_OBJECT_FRAME): the object's frame as the pin's importer leaves it, for the
+    // painted and the unpainted path alike. bbs_3mf.cpp 5752-5753 adds each volume with
+    // `modify_to_center_geometry`: ModelVolume::center_geometry_after_creation (Model.cpp 3513-3529)
+    // moves the mesh by minus the centre of its bounding box (in float) and the volume by plus it,
+    // unless the centre is exactly zero (`isApprox(Zero)`); bbs_3mf.cpp 2637-2657 then moves a single
+    // volume's offset into the instances. The slice runs in that frame (PrintApply.cpp 148-152) and
+    // the G-code adds `shift = new_scale(offset) + center_offset` (PrintApply.cpp 150, PrintObject.cpp
+    // 94, 114), which the frame block below computes from these inputs.
+    let object_frame = crate::faithful_gate("THREEMF_OBJECT_FRAME")
+        && paint_segments.len() == 1
+        && paint_segments[0].0 == 0
+        && paint_raw_vertices.len() == mesh.vertices().len();
+    let (paint_raw_vertices, paint_segments, paint_instance_matrix) = if object_frame {
+        let mut vertices = paint_raw_vertices;
+        let mut segments = paint_segments;
+        let mut instance = paint_instance_matrix;
+        // TriangleMesh::bounding_box over the float vertices, BoundingBoxf3::center.
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for v in &vertices {
+            for (k, c) in [v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64].into_iter().enumerate() {
+                lo[k] = lo[k].min(c);
+                hi[k] = hi[k].max(c);
+            }
+        }
+        let shift = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2., (lo[2] + hi[2]) / 2.];
+        if shift != [0., 0., 0.] {
+            let d = [-(shift[0] as f32), -(shift[1] as f32), -(shift[2] as f32)];
+            for v in vertices.iter_mut() {
+                v.x = (v.x as f32 + d[0]) as f64;
+                v.y = (v.y as f32 + d[1]) as f64;
+                v.z = (v.z as f32 + d[2]) as f64;
+            }
+            for k in 0..3 {
+                segments[0].2[9 + k] += shift[k];
+            }
+        }
+        // bbs_3mf.cpp 2641-2657 (one volume): the instance takes the world offset of the volume.
+        let vol = segments[0].2;
+        let world = [
+            instance[0] * vol[9] + instance[1] * vol[10] + instance[2] * vol[11] + instance[9],
+            instance[3] * vol[9] + instance[4] * vol[10] + instance[5] * vol[11] + instance[10],
+            instance[6] * vol[9] + instance[7] * vol[10] + instance[8] * vol[11] + instance[11],
+        ];
+        let inst = [instance[9], instance[10], instance[11]];
+        let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let diff = [world[0] - inst[0], world[1] - inst[1], world[2] - inst[2]];
+        // Only for an object of one volume: negative volumes count (`o->volumes.size() == 1`).
+        if negative_segments.is_empty() && norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
+            instance[9] = world[0];
+            instance[10] = world[1];
+            instance[11] = world[2];
+            segments[0].2[9] = 0.;
+            segments[0].2[10] = 0.;
+            segments[0].2[11] = 0.;
+        }
+        (vertices, segments, instance)
+    } else {
+        (paint_raw_vertices, paint_segments, paint_instance_matrix)
+    };
     let paint_pair: Option<([f64; 16], [f64; 16])> = if crate::faithful_gate("MMS_PAINT_FRAME")
-        && !mmu_facets.is_empty()
+        && (!mmu_facets.is_empty() || object_frame)
         && paint_segments.len() == 1
         && paint_segments[0].0 == 0
         && paint_raw_vertices.len() == mesh.vertices().len()
@@ -2556,6 +2641,10 @@ pub fn slice_3mf_to_gcode_for_cli(
     print.cli_bed_temperature = overrides.and_then(|o| o.values.get("bed_temperature")?.parse().ok());
     if let Some(model) = live_brim_model {
         print.set_live_brim_model(model);
+    }
+    if let Some(model) = support_model {
+        // After `apply`, which clears the live Print's model (print.rs).
+        print.set_model(model);
     }
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);

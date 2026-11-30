@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1024) |
+| Fixture | As brought over (R808) | Now (R1025) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1024:
+missing most often. Lines of the oracle's body the port has verbatim, at R1025:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1024 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1025 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -368,6 +368,22 @@ an eight-filament project, which crashed the flush-order solver, is 25,984 of
 26,244. A 3MF another program wrote is read without its settings, as
 bbs_3mf.cpp 2261-2271 does, and sliced on the defaults in one colour. What
 these jobs still lack is listed under "Front end" below.
+
+R1025 went on with those jobs; the fixtures keep their bytes. A 3MF project is
+sliced in the pin's object frame (`THREEMF_OBJECT_FRAME`: the importer centres
+a volume's mesh, Model.cpp 3513-3529, and moves the offset of an object's only
+volume into its instances, bbs_3mf.cpp 2637-2657), and the first layer's hull
+for the bed-mesh area holds the first-layer islands (Print.cpp 3229-3236). With
+both, `tests/fixtures/calib_base.3mf` (14,907 lines) and the two-colour painted
+cube (29,820 lines) are byte-identical to a one-thread `slicer_cli`; R1024 had
+10,186 of 25,366 and 25,984 of 26,244 lines in order. Normal supports print
+through the pin's `PrintObjectSupportMaterial::generate`
+(`NORMAL_SUPPORT_PIN`), a support-only layer is cooled with the next object
+layer (GCode.cpp 6399), and a travel's lift sees the layer's overhangs from the
+layer's start (GCode.cpp 8372-8384): the pillar under a slab is 9,112 of 9,119
+lines in order with normal(auto) supports (no support printed before), 23,530
+of 23,537 with tree(auto), and the Benchy with tree(auto) supports 119,153 of
+119,159. Tree supports print on the 3MF path too.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -572,27 +588,32 @@ without multi-material printing (main.cpp 10535-10583, R1024), the published
 `filament_nozzle_map` of a one-nozzle printer (Print.cpp 3241-3262, R1024), and
 the first layer's hull for the start G-code's bed-mesh area in print
 coordinates with the skirt's and brim's outer edge (Print.cpp 2756-2760,
-3013-3015; R1024). Open:
+3013-3015; R1024) and the first-layer islands (Print.cpp 3229-3236; R1025),
+the object frame of a 3MF project (bbs_3mf.cpp 2637-2657, Model.cpp 3513-3529,
+PrintApply.cpp 148-152; R1025), the project's Model for the support step on the
+3MF path (R1025), and normal supports through the pin's step (PrintObject.cpp
+5931-5934; R1025). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
-- The slice frame of the 3MF path: the pin centres a volume's mesh on import
-  (bbs_3mf.cpp 5752-5753), slices the object in its own frame and adds
-  `shift = new_scale(offset) + center_offset` on export (PrintApply.cpp
-  148-152, PrintObject.cpp 94, 114). The port slices a mesh placed in plate
-  coordinates as f32 and re-centres by the truncated centre of its bounding
-  box, one scaled unit off on `tests/fixtures/calib_base.3mf` (12799998
-  against 12799999), which is what that cube's 10,186 of 25,366 lines in order
-  and the last 1% of the two-colour cube come from.
-- The brim (#35): a job of two model files is refused (`slicer_cli` arranges
-  them, main.cpp 11178-11246), and the supports' brim differs on the one
-  recorded support job.
-- Supports: only the tree types print through the pin's step, and only on the
-  STL path; the 3MF path hands the support step no Model, and the normal
-  support types leave no toolpaths on the live path.
+- Several model files (#35): a job of two model files is refused. `slicer_cli`
+  arranges them (main.cpp 11178-11246) with libnest2d's nester, which is not
+  ported (`arrange.rs` has the helpers only), and the live STL path builds one
+  object per run.
+- Supports: a raft is not laid (the live slice numbers the object's layers from
+  the bed, the pin's start above the raft, PrintObjectSlice.cpp 37-60); the
+  slim, strong and hybrid tree styles differ on a few layers' branch outlines
+  (the pillar under a slab: 14,255 of 14,677, 12,771 of 13,009 and 11,461 of
+  12,267 lines in order). A supported job is otherwise off by one doubled
+  travel before the first support path of the first layer.
+- The fallback of the optional auxiliary fan's keys on a settings-file run
+  (Config.cpp 40-48): the config block says `optional_cooling_fan_speed = 0`
+  where `slicer_cli` says the standard fan's 70.
 - A job on the defaults (another program's 3MF): the feature blocks are
-  `slicer_cli`'s, but the preamble of a start without machine G-code, the
-  acceleration lines and the skirt's start differ (5,018 of 9,161 in order on
+  `slicer_cli`'s, the unretract speed (Extruder.cpp 206-215) and the layer
+  change without a template (GCode.cpp 5074-5099) too (R1025), but the
+  preamble of a start without machine G-code, the acceleration lines, the
+  skirt's corners and the sparse infill differ (5,693 of 8,635 in order on
   the painted cube).
 - The published `filament_nozzle_map` of a printer with more than one nozzle on
   a settings-file run (the port runs `update_filament_maps_to_config_live`

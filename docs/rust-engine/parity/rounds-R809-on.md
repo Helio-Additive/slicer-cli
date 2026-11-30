@@ -249,9 +249,79 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1022 | Remove the engine's last unsafe code that is not an operating-system or libm call; lay an object's own layer heights on the live 3MF path; compare PrintExtents, FillGyroid, SpiralVase, FillBase and CoolingBuffer helpers with the pin. | PrintBase, Extruder, GCodeWriter, Layer, AnyPtr, PrintObject, Slicing, PrintObjectSlice, cli_layer_ranges.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1023 | Sort what is left of Majora and the H2D job against the saved runs; remove the unused second CoolingBuffer; make the cooling sort and epsilon and `collect_polylines` the pin's; wire the brim on the STL path (opt-in). | SkeletalTrapezoidation, SeamPlacer, CoolingBuffer, ExtrusionEntity, ExtrusionEntityCollection, Surface, Brim, Print, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1024 | Jobs beyond the fixtures: the brim by default on the STL and 3MF path; tree supports through the pin's step by default, with its simplify, lift, wipe and cooling rules; the flush order with every filament; a 3MF from another program on the defaults; `its_convex_hull` as a quickhull; C++ names for the Surface, Point, Line and Polygon overloads. | Brim, Print, PrintObject, PrintApply, GCode, PerimeterGenerator, TriangleMesh, Point, Line, Polygon, Surface, SurfaceCollection, bbs_3mf, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1025 | A 3MF project in the pin's object frame; the first layer's hull with the first-layer islands; normal supports through the pin's step; cooling of support-only layers; lifts over overhangs from the layer's start; tree supports on the 3MF path; the unretract speed and the layer change of a job on the defaults; C++ overloads of Line, Polyline, MultiPoint and BoundingBox. | bbs_3mf, Model, PrintApply, Print, PrintObject, SupportMaterial, GCode, GCodeWriter, Extruder, BoundingBox, Line, Polyline, MultiPoint | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1025. More of the jobs beyond the fixtures (the fixtures keep R1024's bytes
+  with the round's gates on and off, and the three-gate arm stays
+  byte-identical to the one-worker `slicer_cli`).
+  - The 3MF path's frame (`THREEMF_OBJECT_FRAME`, faithful): the loader's
+    volume data goes through `ModelVolume::center_geometry_after_creation`
+    (Model.cpp 3513-3529) and, for an object of one volume (negative volumes
+    count, bbs_3mf.cpp 2641), the volume's offset moves into the instance
+    (2637-2657); the exact-frame block, until now the painted path's, then
+    slices every single-volume project in the object's frame and exports with
+    `shift = new_scale(offset) + center_offset` (PrintApply.cpp 148-152). A
+    first try moved Majora and the H2D job: both are one part and six
+    negative volumes, where the pin moves no offset.
+    `tests/fixtures/calib_base.3mf` is byte-identical to the one-worker
+    `slicer_cli` (14,907 lines).
+  - The bed-mesh area (`G29 A X Y I J`) of the two-colour painted cube was
+    0.001 off. Not the prime tower: without skirt or brim the pin's hull holds
+    the first-layer islands (Print.cpp 3229-3236; 109.99999 against the mesh
+    box's 110), and the port rounded the box to four decimals before the
+    placeholder printed six digits (GCode.cpp 2988-2994 hands the doubles).
+    With a brim the hull is the islands, the supports' included, united with
+    the brim's area (Print.cpp 2756-2760). All under
+    `FIRST_LAYER_HULL_ABSOLUTE`. The painted cube is byte-identical too
+    (29,820 lines).
+  - Normal supports (`NORMAL_SUPPORT_PIN`, faithful): PrintObject.cpp
+    5931-5934 runs `PrintObjectSupportMaterial::generate` for every type that
+    is not a tree; the live path ran the crate's old generator, which leaves
+    no toolpaths. A raft stays on the old path: the live slice does not lift
+    the object (PrintObjectSlice.cpp 37-60), and `layer.id() - raft_layers`
+    underflowed.
+  - `COOLING_FLUSH_AT_OBJECT_LAYER` (faithful): GCode.cpp 6399 flushes the
+    cooling buffer only after a layer with an object layer, so a support-only
+    layer is slowed down together with the next object layer.
+    `LAYER_HEIGHT_G6`: `; LAYER_HEIGHT:` is `%g` (GCode.cpp 5005-5006).
+  - Lifts: `LIFT_TRAVEL_BBOX_DEFINED` (GCode.cpp 8372-8374 forces the travel's
+    box defined and 8411 compares corners only; the port's box of a travel
+    along X or Y was undefined, so such a travel never crossed an overhang)
+    and `LIFT_OVERHANGS_AT_LAYER_START` (GCode.cpp 8376-8384 gathers the
+    layers by print_z at every travel; the port handed a layer's overhangs to
+    the writer only when the object's extrusions began, after its supports).
+  - The job on the defaults: `DERETRACT_SPEED_FALLBACK` (Extruder.cpp 206-215:
+    `G1 E.8 F1800`, was `F0`) and `LAYER_CHANGE_EMPTY_TEMPLATE_PIN` (GCode.cpp
+    5074-5099: without a `layer_change_gcode` only the fan marker).
+  - Scores in order against the one-worker `slicer_cli`: the pillar under a
+    slab with normal(auto) 3,310 of 6,185 to 9,112 of 9,119, snug 9,276 of
+    9,283, tree(auto) 23,438 of 23,513 to 23,530 of 23,537, tree_slim 14,255
+    of 14,677, tree_strong 12,771 of 13,009, tree_hybrid 11,461 of 12,267; a
+    raft not done (8,336 of 24,087 and 3,145 of 6,186); the Benchy with
+    tree(auto) supports 118,951 of 119,154 to 119,153 of 119,159; the painted
+    cube on the defaults 5,469 of 9,115 to 5,693 of 8,635.
+  - `BOUNDING_BOX_POINT_LRINT` (faithful): `translate` and `offset` of the 2D
+    box build `Point(double, double)`, which rounds (Point.hpp 181); the port
+    truncated (2,579 and 1,798 of 6,000 generated boxes). The fixtures do not
+    move. `get_extents(Polylines)` merged each point where the pin merges the
+    box of each polyline (BoundingBox.cpp 89-93), 489 of 4,000 cases; no
+    engine caller. The two `BoundingBox` types have clashing signatures for
+    the same names, so they are not one type yet; both are compared with the
+    pin in one test.
+  - Left: what the supported jobs still differ in is the config block's
+    `optional_cooling_fan_speed` (0 against 70: not a default, the fallback of
+    Config.cpp 40-48 from the standard fan's keys on a settings-file run) and
+    one doubled travel before the first support path of the first layer
+    (written between `extrude_support`'s unretract and the role tag; not the
+    collection printer's travel). Several model files need the arrangement's
+    nester (libnest2d: NFP placer, nlopt subplex, first-fit, R*-tree). #45's
+    refusal `No valid nozzle found. Please check nozzle count.` is thrown by
+    `FilamentGroup::calc_min_flush_group`; the live path does not build the
+    grouping context for that job. A first layer shorter than the layer time
+    keeps its speed in the port where the pin slows it down (`G1 F1234`
+    against `F3000` on a 6 x 6 mm pillar).
 - R1024. Jobs the four fixtures do not cover (the fixtures keep R1023's bytes
   with the round's fifteen gates on and off, and the three-gate arm stays
   byte-identical to the one-worker `slicer_cli`).

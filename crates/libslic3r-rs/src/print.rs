@@ -164,6 +164,10 @@ pub struct Print {
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
 
+    /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
+    /// coordinates, scaled; part of the first-layer hull.
+    live_brim_islands_area: Vec<crate::geometry::Polygon>,
+
     /// Minimum skirt length requirement (static in C++)
     /// Print.cpp:55
     min_skirt_length: f64,
@@ -464,6 +468,7 @@ impl Print {
             brim: ExtrusionEntityCollection::new(),
             live_brim_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
+            live_brim_islands_area: Vec::new(),
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
@@ -1199,6 +1204,11 @@ impl Print {
         } else {
             all_layers.len()
         };
+        // R1025 COOLING_FLUSH_AT_OBJECT_LAYER: per "; CHANGE_LAYER" written, whether the pin's process_layer
+        // asks the cooling buffer to flush after it (GCode.cpp:6399 `cooling_buffer_flush = object_layer ||
+        // raft_layer || last_layer`): a layer that holds supports only is kept and cooled together with the
+        // next object layer (GCodeEditor::process_layer appends until a flush).
+        let mut cooling_flush_flags: Vec<bool> = Vec::new();
         while i < all_layers.len() {
             let print_z = all_layers[i].layer.print_z;
             let mut j = i + 1;
@@ -1216,6 +1226,30 @@ impl Print {
 
             // -- change_layer() -- GCode.cpp:3922-3983 --
             writer.write_raw("; CHANGE_LAYER");
+            // A support-only entry carries its support layer in both members (collect_layers_to_print_object).
+            cooling_flush_flags
+                .push(all_layers[i..j].iter().any(|l| l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer))));
+            // R1025 LIFT_OVERHANGS_AT_LAYER_START (faithful): the pin's is_through_overhang gathers, at every
+            // travel, the object layers whose print_z lies in the 0.4 mm below `m_layer->print_z` and up to it
+            // (GCode.cpp:8376-8384, PrintObject::get_certain_layers), so a travel between the supports of a
+            // layer already sees that layer's own overhangs and registered supports. The port handed a
+            // layer's overhangs to the writer when the object's extrusions began, after its supports. Here
+            // they are handed over at the layer's start; a layer of supports only moves the window's low end.
+            // `=0`: at the object's extrusions, as before.
+            writer.layer_overhangs_preset = false;
+            if crate::faithful_gate("LIFT_OVERHANGS_AT_LAYER_START") {
+                let mut any_object_layer = false;
+                for l in &all_layers[i..j] {
+                    if l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer)) {
+                        writer.set_layer_overhangs(l.layer.print_z, &l.layer.loverhangs);
+                        any_object_layer = true;
+                    }
+                }
+                if !any_object_layer {
+                    writer.trim_layer_overhangs(print_z);
+                }
+                writer.layer_overhangs_preset = true;
+            }
             // Z_HEIGHT_G6 (on): GCode.cpp:5002 `sprintf(buf, "; Z_HEIGHT: %g\n", print_z)`,
             // six significant digits. =0 prints the shortest round-trip form of the
             // double.
@@ -1239,6 +1273,13 @@ impl Print {
                 let mut t = format!("{:.6}", height);
                 if t.contains('.') {
                     t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+                }
+                // R1025 LAYER_HEIGHT_G6 (faithful): GCode.cpp:5005-5006 `sprintf(buf, "; LAYER_HEIGHT: %g\n",
+                // height)` is six SIGNIFICANT digits; six decimals are the same only from 0.1 up. A support
+                // layer of an independent height can be thinner (0.0742857, where six decimals gave 0.074286).
+                // `=0`: six decimals.
+                if crate::faithful_gate("LAYER_HEIGHT_G6") {
+                    t = crate::gcode::exporter::fmt_g6(height as f64);
                 }
                 writer.write_raw(&format!("; LAYER_HEIGHT: {}", t));
                 // R234: layer change updates the per-path height register
@@ -1316,6 +1357,12 @@ impl Print {
                     // GCode.cpp:4111 — the template block ends with an extra newline.
                     writer.write_raw("");
                 }
+                writer.write_raw(";_SET_FAN_SPEED_CHANGING_LAYER");
+            } else if crate::faithful_gate("LAYER_CHANGE_EMPTY_TEMPLATE_PIN") {
+                // R1025 LAYER_CHANGE_EMPTY_TEMPLATE_PIN (faithful): GCode.cpp:5074-5099. Without a
+                // `layer_change_gcode` the pin writes nothing of its own here, only the marker the
+                // cooling buffer turns into the layer's fan speed. `=0`: the progress comments, M991 and
+                // the two fan lines the port wrote instead.
                 writer.write_raw(";_SET_FAN_SPEED_CHANGING_LAYER");
             } else {
                 writer.write_raw(&format!(
@@ -1926,6 +1973,23 @@ impl Print {
                 layer_starts.push(i);
             }
             // GCODE_LAST_WIPE_PIN: the end sequence is not a layer's (see above).
+            // R1025 COOLING_FLUSH_AT_OBJECT_LAYER (faithful): a layer the pin does not flush after (supports
+            // only, GCode.cpp:6399) is one cooling layer with those up to the next flush: the boundary after
+            // it goes, so its text is parsed and slowed down together with the next object layer's
+            // (GCode.cpp:3891, 4034 `gcode_editer.process_layer(.., in.cooling_buffer_flush, ..)`). The last
+            // layer always flushes. `=0`: every layer on its own.
+            if crate::faithful_gate("COOLING_FLUSH_AT_OBJECT_LAYER")
+                && cooling_flush_flags.len() == layer_starts.len()
+                && cooling_flush_flags.iter().any(|f| !*f)
+            {
+                let mut merged: Vec<usize> = Vec::with_capacity(layer_starts.len());
+                for (k, &start) in layer_starts.iter().enumerate() {
+                    if k == 0 || cooling_flush_flags[k - 1] {
+                        merged.push(start);
+                    }
+                }
+                layer_starts = merged;
+            }
             layer_starts.push(match end_sequence_offset {
                 Some(off) if off <= raw.len() && layer_starts.last().map_or(true, |&l| l <= off) => off,
                 _ => raw.len(),
@@ -2168,6 +2232,38 @@ impl Print {
                     }
                 }
 
+                // Print.cpp 2756-2760 and 3229-3236: the hull holds the first-layer islands of the objects
+                // and their supports (first_layer_islands) united with the brim's islands_area when the
+                // print has a brim, and the islands alone when neither skirt nor brim was made; around a
+                // skirt the islands lie inside it. In print coordinates.
+                if hull_absolute {
+                    for print_obj in &self.objects {
+                        let first_print_z = print_obj.layers.first().map(|l| l.print_z);
+                        let support = print_obj.support_layers.first().filter(|sl| first_print_z.is_some_and(|z| (sl.print_z - z).abs() < crate::libslic3r::EPSILON));
+                        for layer in print_obj.layers.first().into_iter().chain(support) {
+                            for expolygon in &layer.lslices {
+                                for pt in expolygon.contour.points() {
+                                    let x = crate::unscale(pt.x) + hull_dx;
+                                    let y = crate::unscale(pt.y) + hull_dy;
+                                    min_x = min_x.min(x);
+                                    min_y = min_y.min(y);
+                                    max_x = max_x.max(x);
+                                    max_y = max_y.max(y);
+                                }
+                            }
+                        }
+                    }
+                    for polygon in &self.live_brim_islands_area {
+                        for pt in polygon.points() {
+                            let (x, y) = (crate::unscale(pt.x), crate::unscale(pt.y));
+                            min_x = min_x.min(x);
+                            min_y = min_y.min(y);
+                            max_x = max_x.max(x);
+                            max_y = max_y.max(y);
+                        }
+                    }
+                }
+
                 // FIRST_LAYER_BBOX_WIPE_TOWER (faithful, R949): `print.first_layer_convex_hull()` also holds
                 // the tower's first-layer corners (Print.cpp:3229-3239 finalize_first_layer_convex_hull ->
                 // first_layer_wipe_tower_corners, Print.cpp:3082-3103), so the start G-code's bed-mesh area
@@ -2177,6 +2273,11 @@ impl Print {
                 // origin 0), then `Point(scale_(x), scale_(y))` (rounded) and unscaled again (GCode.cpp:1975-1979).
                 if crate::faithful_gate("FIRST_LAYER_BBOX_WIPE_TOWER") && !self.wipe_tower_results.is_empty() {
                     if let Some(((bx0, by0), (bx1, by1))) = self.wipe_tower_bbx {
+                        // Probe WT_CORNER_PROBE (diagnostics only): the tower box the corners come from.
+                        if crate::probe_enabled("WT_CORNER_PROBE") {
+                            eprintln!("WT_CORNER_PROBE bbx {bx0:.17} {by0:.17} {bx1:.17} {by1:.17} rib {:?} x {} y {}",
+                                self.wipe_tower_rib_offset, self.config.wipe_tower_x, self.config.wipe_tower_y);
+                        }
                         let width = bx1 - bx0;
                         let depth = by1 - by0;
                         let pt0 = (bx0 + self.wipe_tower_rib_offset.x as f64, by0 + self.wipe_tower_rib_offset.y as f64);
@@ -2200,10 +2301,20 @@ impl Print {
                     }
                 }
 
+                if crate::probe_enabled("WT_CORNER_PROBE") {
+                    eprintln!("WT_CORNER_PROBE box {min_x:.17} {min_y:.17} {max_x:.17} {max_y:.17} skirt {} brim {} support_brim {}",
+                        self.skirt.entities.len(), self.brim.entities.len(), self.live_support_brim.entities.len());
+                }
                 if min_x < f64::MAX {
                     let size_x = max_x - min_x;
                     let size_y = max_y - min_y;
                     let fmt = |v: f64| -> String {
+                        // GCode.cpp 2988-2994 hands the placeholder parser the doubles themselves
+                        // (ConfigOptionFloats), which it prints as it prints any float: the value is kept
+                        // whole here and not rounded to four decimals first (FIRST_LAYER_HULL_ABSOLUTE).
+                        if hull_absolute {
+                            return format!("{v}");
+                        }
                         let rounded = (v * 10000.0).round() / 10000.0;
                         let s = format!("{:.4}", rounded);
                         let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -3426,7 +3537,31 @@ impl Print {
                         tree_pin.as_ref().map_or(0, |p| p.m_objects.len())
                     );
                 }
+                // R1025 NORMAL_SUPPORT_PIN (faithful): the support types that are not trees through the pin's
+                // step too (PrintObject.cpp:5931-5934, PrintObjectSupportMaterial::generate), on a faithful
+                // Print of their own. Its Model is this Print's when the loader handed one over for the
+                // support step, else the one it hands over for the brim: the same objects, volumes and
+                // instances without the volumes' convex hulls, which no support generator reads. `=0`: the
+                // crate's old SupportGenerator, which prints nothing.
+                let mut normal_pin: Option<crate::print::faithful::Print> = None;
+                if crate::faithful_gate("NORMAL_SUPPORT_PIN")
+                    && self.objects.iter().any(|o| {
+                        o.config.support_type == crate::print_config::SupportType::Normal && (o.has_support() || o.config.raft_layers > 0)
+                    })
+                {
+                    if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
+                        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+                        if let Some(model) = model {
+                            normal_pin = Some(crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
+                        }
+                    }
+                }
                 for obj in &mut self.objects {
+                    if let Some(fp) = normal_pin.as_mut() {
+                        if obj.generate_support_material_normal_pin(fp)? {
+                            continue;
+                        }
+                    }
                     if let Some(fp) = tree_pin.as_mut() {
                         if obj.generate_support_material_tree_pin(fp)? {
                             if tree_pin_probe {
@@ -4737,7 +4872,7 @@ impl Print {
                 })
             })
             .collect();
-        let (brims, _islands_area) = crate::brim::live::make_live_brim(model, &config, &objects)
+        let (brims, islands_area) = crate::brim::live::make_live_brim(model, &config, &objects)
             .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
         let mut brim = ExtrusionEntityCollection::new();
         let mut support_brim = ExtrusionEntityCollection::new();
@@ -4746,6 +4881,7 @@ impl Print {
             support_brim.entities.extend(object_support_brim.entities);
         }
         self.live_support_brim = support_brim;
+        self.live_brim_islands_area = islands_area;
         // Probe LIVE_BRIM_DUMP (diagnostics only): the brim's entities in the object frame, scaled.
         if crate::probe_enabled("LIVE_BRIM_DUMP") {
             use crate::extrusion_entity::ExtrusionEntityType;
@@ -5378,7 +5514,9 @@ fn emit_layer_by_island(
     }
     // GCode.cpp:6979-6981 reaches the overhang region through `m_layer`; hand it
     // to the writer once per layer instead. R631.
-    writer.set_layer_overhangs(layer.print_z, &layer.loverhangs);
+    if !writer.layer_overhangs_preset {
+        writer.set_layer_overhangs(layer.print_z, &layer.loverhangs);
+    }
     let n_slices = layer.lslices.len();
     // GCode.cpp 5479-5537 bins each collection by tool, island and region.
     // In a single feature-assigned region there is one bucket per physical

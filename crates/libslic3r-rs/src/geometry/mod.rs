@@ -80,6 +80,8 @@ pub use geometry::{
 };
 pub use line::{get_extents as get_extents_lines, Line, LineF, Lines};
 pub use line::{line_alg, transform as line_transform, Line3, Line3float, Linef3};
+pub use line::{LineDirectionArg, LineMemberDistances};
+pub(crate) use polygon::get_extents_rotated_points as polygon_get_extents_rotated_points;
 pub use medial_axis::{
     compute_medial_axis, compute_medial_axis_multi, compute_medial_axis_thick,
     distance_to_boundary, MedialAxis, MedialAxisConfig, MedialAxisThickPolyline,
@@ -126,6 +128,8 @@ pub use polygon::{
     simplify_polygons_clipper, total_length,
 };
 pub use polyline::{foot_pt, to_lines_polylines, Polyline, Polylines};
+// Polyline.cpp:517-531 / Polyline.hpp:170-195 under the C++ names (generic over a Polyline or Polylines).
+pub use polyline::{get_extents as get_extents_polyline, to_lines as to_lines_polyline};
 // Polyline.cpp:534-556 the free remove_same_neighbor(Polyline&) / remove_same_neighbor(Polylines&), Polyline.hpp:230-247
 // polylines_merge, and the C++-named Polyline::split_at (PolylineSplitAt) / remove_same_neighbor (RemoveSameNeighbor).
 pub use polyline::{

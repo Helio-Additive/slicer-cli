@@ -3076,6 +3076,15 @@ pub fn extrude_collection(
             let dist_sq = dx * dx + dy * dy;
             // GCode.cpp:7611 — `|| m_need_change_layer_lift_z`: the layer's first
             // path travels even from its own first point (CHANGE_LAYER_RETRACT_CPP).
+            // R1025 probe COLL_TRAVEL_PROBE (diagnostic only): the terms of the travel decision below.
+            if crate::probe_enabled("COLL_TRAVEL_PROBE") {
+                let last = extrude_last_pos(writer);
+                eprintln!(
+                    "COLLTRAVEL role={:?} dist_sq={:e} last=({},{}) first=({},{}) need_lift_z={} path_end={:?}",
+                    entity_role, dist_sq, last.x, last.y, first_pt.x, first_pt.y, writer.m_need_change_layer_lift_z,
+                    writer.last_path_end.map(|p| (p.x, p.y))
+                );
+            }
             if travel_needed_to_first_point(writer, first_pt, dist_sq, false)
                 || (writer.m_need_change_layer_lift_z
                     && crate::faithful_gate("CHANGE_LAYER_RETRACT_CPP"))

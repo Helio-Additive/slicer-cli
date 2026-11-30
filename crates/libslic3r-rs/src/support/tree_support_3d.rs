@@ -10833,3 +10833,27 @@ pub fn generate_live_tree_support(
     print.m_objects.insert(k, po);
     Some(out)
 }
+
+/// The live caller of the supports that are not trees (gate `NORMAL_SUPPORT_PIN`, print.rs / print_object.rs):
+/// `PrintObject::_generate_support_material()` for normal(auto) and normal(manual) (PrintObject.cpp:5931-5934
+/// `PrintObjectSupportMaterial support_material(this, m_slicing_params); support_material.generate(*this);`) on
+/// the faithful PrintObject of the live object's ModelObject in `print` (made by `assemble_faithful_print`), with
+/// the live object's layers handed over (`faithful_layers_from_live`) and the engine's fillers
+/// (`EngineSupportFillFactory`). Returns the support layers in the live form
+/// (`live_support_layers_from_faithful`), or None when `print` has no object of that ModelObject.
+pub fn generate_live_normal_support(
+    print: &mut pf::Print,
+    model_object_id: usize,
+    live_layers: &[crate::layer::Layer],
+) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
+    let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
+    faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    let mut po = print.m_objects.remove(k);
+    let sp = po.slicing_parameters().clone();
+    let factory = EngineSupportFillFactory::new(None);
+    let res = crate::support::support_material::material::PrintObjectSupportMaterial::new(&po, print, &sp)
+        .and_then(|mut support_material| support_material.generate(&mut po, &factory));
+    let out = res.map(|()| live_support_layers_from_faithful(po.support_layers()));
+    print.m_objects.insert(k, po);
+    Some(out)
+}

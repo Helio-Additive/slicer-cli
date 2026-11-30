@@ -967,3 +967,33 @@ mod tests {
         assert_eq!(result[result.len() - 1], pts[pts.len() - 1]);
     }
 }
+
+/// MultiPoint.cpp:441-470 `BoundingBox get_extents_rotated(const Points &points, double angle)` and
+/// `get_extents_rotated(const MultiPoint &mp, double angle)` (a polygon or a polyline: its points).
+pub trait MultiPointGetExtentsRotated {
+    fn multi_point_get_extents_rotated(&self, angle: f64) -> BoundingBox;
+}
+impl MultiPointGetExtentsRotated for [Point] {
+    fn multi_point_get_extents_rotated(&self, angle: f64) -> BoundingBox {
+        crate::geometry::polygon_get_extents_rotated_points(self, angle)
+    }
+}
+impl MultiPointGetExtentsRotated for Vec<Point> {
+    fn multi_point_get_extents_rotated(&self, angle: f64) -> BoundingBox {
+        crate::geometry::polygon_get_extents_rotated_points(self, angle)
+    }
+}
+impl MultiPointGetExtentsRotated for crate::geometry::Polygon {
+    fn multi_point_get_extents_rotated(&self, angle: f64) -> BoundingBox {
+        crate::geometry::polygon_get_extents_rotated_points(&self.points, angle)
+    }
+}
+impl MultiPointGetExtentsRotated for crate::geometry::Polyline {
+    fn multi_point_get_extents_rotated(&self, angle: f64) -> BoundingBox {
+        crate::geometry::polygon_get_extents_rotated_points(&self.points, angle)
+    }
+}
+/// MultiPoint.cpp:441-470 `get_extents_rotated`: the overload of the argument's type.
+pub fn get_extents_rotated<T: MultiPointGetExtentsRotated + ?Sized>(src: &T, angle: f64) -> BoundingBox {
+    src.multi_point_get_extents_rotated(angle)
+}

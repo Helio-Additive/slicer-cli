@@ -5681,6 +5681,49 @@ lines={} grown_polys={} grown_verts={}",
         Ok(())
     }
 
+    /// Gate `NORMAL_SUPPORT_PIN` (faithful, R1025; print.rs calls this before `generate_support_material`): the
+    /// support types that are not trees go through the pin's support step instead of the crate's old
+    /// SupportGenerator, which leaves no toolpaths: PrintObject.cpp:891 (the same `do_generate` test), :5931-5934
+    /// (`PrintObjectSupportMaterial support_material(this, m_slicing_params); support_material.generate(*this);`)
+    /// on the faithful PrintObject of this object's ModelObject in `print`, with this object's layers handed over
+    /// and the support layers handed back (`support::tree_support_3d::generate_live_normal_support`), configs
+    /// wired as `generate_support_material` does. Returns Ok(false) when the type is a tree, there is nothing to
+    /// generate, or `print` holds no object of this ModelObject, so the caller runs `generate_support_material`.
+    pub fn generate_support_material_normal_pin(&mut self, print: &mut crate::print::faithful::Print) -> Result<bool> {
+        if self.is_step_done(PrintObjectStep::SupportMaterial) {
+            return Ok(false);
+        }
+        if self.config.support_type != crate::print_config::SupportType::Normal {
+            return Ok(false);
+        }
+        // The live slice does not put the object on a raft yet: its layers are numbered and placed from the
+        // bed, where the pin's start at `raft_layers` and above the raft (PrintObjectSlice.cpp:37-60), and the
+        // generator indexes by that (SupportMaterial.cpp new_contact_layer `layer.id() - raft_layers`). A job
+        // with a raft stays on the old path until the live slice makes the raft's layers.
+        if self.config.raft_layers > 0 {
+            return Ok(false);
+        }
+        // PrintObject.cpp:891
+        let do_generate = (self.has_support() && self.layers.len() > 1)
+            || (self.config.raft_layers > 0 && !self.layers.is_empty());
+        if !do_generate {
+            return Ok(false);
+        }
+        let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, self.model_object_id, &self.layers) else {
+            return Ok(false);
+        };
+        // PrintObject.cpp:858 `this->clear_support_layers();`
+        self.clear_support_layers();
+        self.support_layers = res?;
+        let object_config = Arc::new(self.config.clone());
+        let print_config = self.print_config.clone();
+        for layer in &mut self.support_layers {
+            layer.wire_config_hierarchy(&object_config, &print_config, &[]);
+        }
+        self.set_step_done(PrintObjectStep::SupportMaterial);
+        Ok(true)
+    }
+
     /// Gate `TREE_SUPPORT_ORGANIC_PIN` (opt_in_gate, R932; print.rs calls this before `generate_support_material`
     /// only with the gate on): the tree support types go through the pin's support step instead of the mapping to
     /// Normal in `generate_support_material`: PrintObject.cpp:891 (the same `do_generate` test), :5926-5930

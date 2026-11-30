@@ -15,6 +15,18 @@
 
 use crate::geometry::{Point, Point3, Polygon, Vec2d, Vec3d};
 
+/// `PointClass(x, y)` of the integer `Point` from doubles: Point.hpp:181 `Point(double x, double y) :
+/// Vec2crd(coord_t(lrint(x)), coord_t(lrint(y)))`, rounding to nearest, ties to even (the default rounding
+/// mode), under BOUNDING_BOX_POINT_LRINT (faithful); =0 keeps the earlier truncation toward zero.
+#[inline]
+fn point_coord(v: f64) -> i64 {
+    if crate::faithful_gate("BOUNDING_BOX_POINT_LRINT") {
+        v.round_ties_even() as i64
+    } else {
+        v as i64
+    }
+}
+
 /// 2D bounding box with scaled integer coordinates
 /// C++ Reference: BoundingBox.hpp - class BoundingBox : public BoundingBoxBase<Point>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,8 +265,8 @@ impl BoundingBox {
     /// NOTE: PointClass(x, y) for integer Point truncates the coordf_t values toward zero.
     pub fn translate(&mut self, x: f64, y: f64) {
         debug_assert!(self.defined);
-        let dx = x as i64;
-        let dy = y as i64;
+        let dx = point_coord(x);
+        let dy = point_coord(y);
         self.min.x += dx;
         self.min.y += dy;
         self.max.x += dx;
@@ -265,8 +277,8 @@ impl BoundingBox {
     /// BoundingBox.hpp:46
     /// C++: void translate(const Vec2d& v0) { PointClass v(v0.x(), v0.y()); this->min += v; this->max += v; }
     pub fn translate_vec(&mut self, v: Vec2d) {
-        let dx = v.x as i64;
-        let dy = v.y as i64;
+        let dx = point_coord(v.x);
+        let dy = point_coord(v.y);
         self.min.x += dx;
         self.min.y += dy;
         self.max.x += dx;
@@ -284,7 +296,7 @@ impl BoundingBox {
     /// C++: }
     /// NOTE: PointClass(delta, delta) for integer Point truncates delta toward zero.
     pub fn offset(&mut self, delta: f64) {
-        let d = delta as i64;
+        let d = point_coord(delta);
         self.min.x -= d;
         self.min.y -= d;
         self.max.x += d;

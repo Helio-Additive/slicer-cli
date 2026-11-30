@@ -316,6 +316,9 @@ pub struct GCodeWriter {
     /// `G17` came back 338 against C++'s 2,029, because 192 of 299 layers have no
     /// overhang of their own yet sit within 0.4mm of one that does.
     layer_overhangs: std::collections::VecDeque<(CoordF, Vec<crate::geometry::ExPolygon>)>,
+    /// R1025 (LIFT_OVERHANGS_AT_LAYER_START): the export handed this layer's overhangs over at the layer's
+    /// start, before its supports; the per-object call does not hand them over again.
+    pub layer_overhangs_preset: bool,
 
     /// GCode.cpp:4093-4096 `auto_lift_type`. When set, `retract()` uses this
     /// instead of consulting the travel predicate — C++ passes an explicit
@@ -539,6 +542,7 @@ impl GCodeWriter {
             // print is a normal lift, not a spiral.
             m_is_current_pos_clear: false,
             layer_overhangs: std::collections::VecDeque::new(),
+            layer_overhangs_preset: false,
             // GCode.cpp:6815 `LiftType lift_type = LiftType::SpiralLift;` — the
             // value needs_retraction starts from before it decides.
             m_pending_travel_lift_type: 1,
@@ -849,6 +853,14 @@ impl GCodeWriter {
         // `layer->print_z < start` (PrintObject::get_certain_layers, PrintObject.cpp; start a float).
         // float(1.2) - 0.4f = 0.80000004 drops the layer at 0.8 that the double 1.2 - 0.4 keeps.
         // =0 keeps the double window.
+        self.trim_layer_overhangs(print_z);
+    }
+
+    /// The low end of `is_through_overhang`'s window for a layer at `print_z` (GCode.cpp:8376-8380,
+    /// PrintObject::get_certain_layers): the object layers below it leave the window. Called alone for a
+    /// layer that holds supports only (R1025), where no object layer joins the window.
+    pub fn trim_layer_overhangs(&mut self, print_z: CoordF) {
+        const PROTECT_Z: CoordF = 0.4;
         let start = if crate::faithful_gate("OVERHANG_WINDOW_F32") {
             (0.0f32).max(print_z as f32 - 0.4f32) as CoordF
         } else {
@@ -879,6 +891,14 @@ impl GCodeWriter {
             return false;
         }
         let travel_bbox = crate::geometry::BoundingBox::from_points(&travel.points);
+        // R1025 LIFT_TRAVEL_BBOX_DEFINED (faithful): GCode.cpp:8372-8374 `BoundingBox travel_bbox =
+        // get_extents(travel); travel_bbox.inflated(1); travel_bbox.defined = true;` (`inflated` returns a
+        // copy, so only the flag changes), and :8411 `bbox1.overlap(travel_bbox)`, which compares the
+        // corners alone (BoundingBox.hpp `overlap`). The box of a travel along X or Y has no area and is
+        // not "defined" as it is built (BoundingBox.hpp:21-22); the port's test asked for defined boxes,
+        // so such a travel never counted as crossing an overhang and lifted on a slope where the pin
+        // lifts in a spiral. `=0`: the test on defined boxes.
+        let overlap_by_corners = crate::faithful_gate("LIFT_TRAVEL_BBOX_DEFINED");
         // R633: dump the predicate's TERMS. C++ translates the clipped travel into
         // the plate frame at GCode.cpp:7038 before testing; if our travel and our
         // overhangs live in different frames the intersection almost never fires,
@@ -905,7 +925,15 @@ impl GCodeWriter {
             for overhang in overhangs {
                 // GCode.cpp:7013-7017 — bbox reject before the clip.
                 let bbox = crate::geometry::get_extents(std::slice::from_ref(overhang));
-                if !bbox.intersects(&travel_bbox) {
+                let overlap = if overlap_by_corners {
+                    !(bbox.max.x < travel_bbox.min.x
+                        || bbox.min.x > travel_bbox.max.x
+                        || bbox.max.y < travel_bbox.min.y
+                        || bbox.min.y > travel_bbox.max.y)
+                } else {
+                    bbox.intersects(&travel_bbox)
+                };
+                if !overlap {
                     continue;
                 }
                 if !crate::clipper_utils::intersection_pl(&subject, std::slice::from_ref(overhang))
@@ -3274,7 +3302,17 @@ impl GCodeWriter {
             return;
         }
 
-        let unretract_speed = self.config.deretract_speed * 60.0;
+        // R1025 DERETRACT_SPEED_FALLBACK (faithful): Extruder.cpp:206-215 `deretract_speed()` is the
+        // rounded `deretraction_speed`, or the rounded `retraction_speed` when that is not above zero
+        // (the full print config's default is 0). The port wrote `G1 E.8 F0` there. `=0`: the value as
+        // it is.
+        let unretract_speed = if crate::faithful_gate("DERETRACT_SPEED_FALLBACK") {
+            let speed = (self.config.deretract_speed + 0.5).floor();
+            let speed = if speed > 0.0 { speed } else { (self.config.retract_speed + 0.5).floor() };
+            speed * 60.0
+        } else {
+            self.config.deretract_speed * 60.0
+        };
 
         // Call extruder.extrude(+length) to unretract
         // GCodeWriter.cpp:819

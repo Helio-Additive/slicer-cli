@@ -180,6 +180,8 @@ expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_la
 expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto
 expect_exit foreign-3mf-defaults 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_defaults.py" "$BIN"
 expect_exit single-filament-prime-tower 0 -- python3 "$ROOT/tests/rust-engine/single_filament_prime_tower.py" "$BIN"
+expect_exit threemf-object-frame 0 -- python3 "$ROOT/tests/rust-engine/threemf_object_frame.py" "$BIN"
+expect_exit threemf-tree-support 0 -- python3 "$ROOT/tests/rust-engine/threemf_tree_support.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
@@ -187,6 +189,11 @@ expect_exit single-filament-prime-tower 0 -- python3 "$ROOT/tests/rust-engine/si
 expect_exit first-layer-wall-order 0 -- python3 "$ROOT/tests/rust-engine/first_layer_wall_order.py" "$BIN"
 expect_exit painted-cube-two-colours 0 -- python3 "$ROOT/tests/rust-engine/painted_cube_two_colours.py" "$BIN"
 expect_exit tree-support-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_support_paths.py" "$BIN"
+# R1025: the unretract feedrate and the layer change of a job on the defaults (DERETRACT_SPEED_FALLBACK,
+# LAYER_CHANGE_EMPTY_TEMPLATE_PIN). tree-support-paths above also covers normal(auto), the snug, slim and strong
+# styles, the cooling of support-only layers and the lifts (NORMAL_SUPPORT_PIN, COOLING_FLUSH_AT_OBJECT_LAYER,
+# LAYER_HEIGHT_G6, LIFT_TRAVEL_BBOX_DEFINED, LIFT_OVERHANGS_AT_LAYER_START).
+expect_exit foreign-3mf-gcode-lines 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_gcode_lines.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -5876,5 +5876,51 @@
   "functions": [
    "GCode::extrude_path"
   ]
+ },
+ {
+  "unit": "Line",
+  "round": 1025,
+  "evidence": "tests/line_member_distances_native_parity.rs (line_member_distances_match_the_pin) against tests/data/line_member_distances/gen.cpp on 20,000 lines and points (spans 100 to 60,000,000 units, one line in eight degenerate): the member overloads distance_to_squared(point), distance_to_squared(point, closest_point) and distance_to_infinite_squared(point, closest_point) (Line.hpp:167-170, trait LineMemberDistances beside the static versions): the distances bit-equal and the closest points equal.",
+  "functions": [
+   "Line::distance_to_squared",
+   "Line::distance_to_infinite_squared"
+  ]
+ },
+ {
+  "unit": "Polyline",
+  "round": 1025,
+  "evidence": "tests/polyline_overloads_native_parity.rs (polyline_overloads_match_the_pin) against tests/data/polyline_overloads/gen.cpp on 4,000 sets of zero to three polylines of one to five points (duplicates; no empty polyline, for which the pin's to_lines(const Polylines &) is undefined): get_extents of a Polyline and of Polylines (Polyline.cpp:517-531) and to_lines of a Polyline and of Polylines (Polyline.hpp:170-195) equal. It found get_extents(Polylines) merging each point where the pin merges the box of the point set (BoundingBox.cpp:89-93): 489 cases, fixed (no engine caller).",
+  "functions": [
+   "get_extents",
+   "to_lines"
+  ]
+ },
+ {
+  "unit": "MultiPoint",
+  "round": 1025,
+  "evidence": "tests/multi_point_extents_rotated_native_parity.rs against tests/data/multi_point_extents_rotated/gen.cpp on 5,000 point sets (zero to six points, spans 1e5 and 3e7, angles at multiples of 45 degrees and random): get_extents_rotated(const Points &, double) and get_extents_rotated(const MultiPoint &, double) (MultiPoint.cpp:441-470) equal.",
+  "functions": [
+   "get_extents_rotated"
+  ]
+ },
+ {
+  "unit": "BoundingBox",
+  "round": 1025,
+  "evidence": "tests/bounding_box_members_native_parity.rs against tests/data/bounding_box_members/gen.cpp on 6,000 boxes built from one to four points (spans 100 to 30,000,000; one point, zero width, random): size, radius, center, scale, translate(x, y), offset, inflated, overlap, align_to_grid and rotated(angle) of the paired file's bounding_box::BoundingBox equal the pin on defined boxes with BOUNDING_BOX_POINT_LRINT (translate, translate(Vec2d) and offset build Point(double, double), which rounds with lrint, Point.hpp:181; =0 truncated: offset / inflated 1,798 and translate 2,579 cases differed); geometry::BoundingBox equals the pin on the same members (translate on defined boxes: it leaves an undefined box in place where the pin asserts).",
+  "functions": [
+   "BoundingBoxBase::translate",
+   "BoundingBoxBase::inflated",
+   "BoundingBox::rotated",
+   "BoundingBox::align_to_grid"
+  ]
+ },
+ {
+  "unit": "Support/SupportMaterial",
+  "round": 1025,
+  "evidence": "tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): a pillar under a slab in five cases. For normal(auto) and normal(auto) with the snug style slicer_cli-rust gives slicer_cli's support features in order, the extruding moves inside them (1,423 and 1,524 lines, per layer by count and SHA-256), wipe moves, feedrate lines, spiral lifts and LAYER_HEIGHT comments on all 94 layers; with NORMAL_SUPPORT_PIN=0 no support is printed and both cases fail. PrintObject.cpp 5931-5934: the live support step calls PrintObjectSupportMaterial::generate for the support types that are not trees.",
+  "functions": [
+   "PrintObjectSupportMaterial::generate"
+  ],
+  "notes": "Gate NORMAL_SUPPORT_PIN (faithful). A raft stays on the old path."
  }
 ]

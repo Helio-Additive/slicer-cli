@@ -1365,7 +1365,7 @@ fn line_parallel_to_angle(line: &Line, angle: CoordF) -> bool {
 // =============================================================================
 
 /// Polyline.cpp:517-520 `BoundingBox get_extents(const Polyline &polyline)`
-pub fn get_extents(polyline: &Polyline) -> BoundingBox {
+fn get_extents_polyline(polyline: &Polyline) -> BoundingBox {
     // Polyline.cpp:519
     polyline.bounding_box()
 }
@@ -1378,10 +1378,10 @@ pub fn get_extents_polylines(polylines: &Polylines) -> BoundingBox {
     if !polylines.is_empty() {
         bb = polylines[0].bounding_box();
         for i in 1..polylines.len() {
-            // C++: bb.merge(polylines[i].points) — merges each point.
-            for p in &polylines[i].points {
-                bb.merge_point(*p);
-            }
+            // C++: bb.merge(polylines[i].points): BoundingBox.cpp:89-93 `merge(const std::vector<PointClass>
+            // &points) { this->merge(BoundingBoxBase(points)); }`, the box of the points (defined only
+            // with a positive area), not each point.
+            bb.merge(&BoundingBox::from_points(&polylines[i].points));
         }
     }
     // Polyline.cpp:530
@@ -1628,7 +1628,7 @@ pub fn total_length(polylines: &Polylines) -> f64 {
 }
 
 /// Polyline.hpp:170-179 `inline Lines to_lines(const Polyline &poly)`
-pub fn to_lines(poly: &Polyline) -> Vec<Line> {
+fn to_lines_polyline(poly: &Polyline) -> Vec<Line> {
     // Polyline.hpp:172
     let mut lines: Vec<Line> = Vec::new();
     // Polyline.hpp:173
@@ -1941,5 +1941,117 @@ mod tests {
         let (idx, foot) = foot_pt(&pts, &Point::new(50, 20));
         assert_eq!(idx, 0);
         assert_eq!(foot, Point::new(50, 0));
+    }
+}
+
+/// Polyline.cpp:517-531 `BoundingBox get_extents(const Polyline &)`, `(const Polylines &)`.
+pub trait PolylineGetExtents {
+    fn polyline_get_extents(&self) -> BoundingBox;
+}
+impl PolylineGetExtents for Polyline {
+    fn polyline_get_extents(&self) -> BoundingBox {
+        get_extents_polyline(self)
+    }
+}
+impl PolylineGetExtents for Vec<Polyline> {
+    fn polyline_get_extents(&self) -> BoundingBox {
+        get_extents_polylines(self)
+    }
+}
+impl PolylineGetExtents for [Polyline] {
+    fn polyline_get_extents(&self) -> BoundingBox {
+        // Polyline.cpp:522-531 over a slice: the same steps as get_extents_polylines.
+        let mut bb = BoundingBox::new();
+        if !self.is_empty() {
+            bb = self[0].bounding_box();
+            for pl in &self[1..] {
+                bb.merge(&BoundingBox::from_points(&pl.points));
+            }
+        }
+        bb
+    }
+}
+/// Polyline.cpp:517-531 `get_extents`: the overload of the argument's type.
+pub fn get_extents<T: PolylineGetExtents + ?Sized>(src: &T) -> BoundingBox {
+    src.polyline_get_extents()
+}
+
+/// Polyline.hpp:170-195 `Lines to_lines(const Polyline &)`, `(const Polylines &)`.
+pub trait PolylineToLines {
+    fn polyline_to_lines(&self) -> Vec<Line>;
+}
+impl PolylineToLines for Polyline {
+    fn polyline_to_lines(&self) -> Vec<Line> {
+        to_lines_polyline(self)
+    }
+}
+impl PolylineToLines for Vec<Polyline> {
+    fn polyline_to_lines(&self) -> Vec<Line> {
+        to_lines_polylines(self)
+    }
+}
+/// Polyline.hpp:170-195 `to_lines`: the overload of the argument's type.
+pub fn to_lines<T: PolylineToLines + ?Sized>(src: &T) -> Vec<Line> {
+    src.polyline_to_lines()
+}
+
+impl Polyline {
+    /// Polyline.cpp:199-219 `template <class T> void Polyline::simplify_by_visibility(const T &area)`
+    /// (compiled out with `#if 0` at the pin, instantiated there for ExPolygon and ExPolygonCollection):
+    /// a point is dropped while the line that skips it lies inside `area`, and the pass repeats until it
+    /// drops nothing. Not called by the engine.
+    pub fn simplify_by_visibility<T: crate::ex_polygon::ExPolygonContains<Line> + ?Sized>(&mut self, area: &T) {
+        // Polyline.cpp:203-205
+        let mut s = 0usize;
+        let mut did_erase = false;
+        // Polyline.cpp:206-213
+        let mut i = s + 2;
+        while i < self.points.len() {
+            if area.contains(&Line::new(self.points[s], self.points[i])) {
+                self.points.drain(s + 1..i);
+                did_erase = true;
+            } else {
+                s += 1;
+            }
+            i = s + 2;
+        }
+        // Polyline.cpp:214-215
+        if did_erase {
+            self.simplify_by_visibility(area);
+        }
+    }
+}
+
+#[cfg(test)]
+mod simplify_by_visibility_tests {
+    use super::*;
+
+    // Polyline.cpp:199-219: inside a square every interior point is skipped; a point whose skipping
+    // line would leave the area stays.
+    #[test]
+    fn interior_points_are_dropped_until_nothing_changes() {
+        let square = crate::geometry::ExPolygon::new(crate::geometry::Polygon::from_points(vec![
+            Point::new(0, 0),
+            Point::new(1000, 0),
+            Point::new(1000, 1000),
+            Point::new(0, 1000),
+        ]));
+        let mut pl = Polyline::from_points(vec![Point::new(100, 100), Point::new(500, 900), Point::new(900, 100), Point::new(900, 900)]);
+        pl.simplify_by_visibility(&square);
+        assert_eq!(pl.points, vec![Point::new(100, 100), Point::new(900, 900)]);
+        // A U-shaped area: the line from one arm to the other leaves it, so the bottom points stay.
+        let u = crate::geometry::ExPolygon::new(crate::geometry::Polygon::from_points(vec![
+            Point::new(0, 0),
+            Point::new(1000, 0),
+            Point::new(1000, 1000),
+            Point::new(700, 1000),
+            Point::new(700, 300),
+            Point::new(300, 300),
+            Point::new(300, 1000),
+            Point::new(0, 1000),
+        ]));
+        let mut pl = Polyline::from_points(vec![Point::new(150, 900), Point::new(150, 150), Point::new(850, 150), Point::new(850, 900)]);
+        pl.simplify_by_visibility(&u);
+        assert_eq!(pl.points.len(), 4);
     }
 }

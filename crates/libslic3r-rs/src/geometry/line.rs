@@ -1162,3 +1162,29 @@ impl LineDirectionArg for &Line {
         line.perpendicular_to_line(self)
     }
 }
+
+/// The member overloads of Line.hpp:167-170 `distance_to_squared(const Point &point)`,
+/// `distance_to_squared(const Point &point, Point *closest_point)` and
+/// `distance_to_infinite_squared(const Point &point, Point *closest_point)`. Their names are taken by the
+/// static `Line::distance_to_squared(point, a, b)` / `distance_to_infinite_squared(point, a, b)` (Line.hpp
+/// 174, 180), which keep the path `Line::distance_to_squared(..)` and shadow a method call of the same
+/// name, so these are called as `LineMemberDistances::distance_to_squared(&line, ..)`.
+pub trait LineMemberDistances {
+    /// Line.hpp:167-168: without a closest point `distance_to_squared(point, this->a, this->b)`, with one
+    /// `line_alg::distance_to_squared(*this, point, closest_point)`.
+    fn distance_to_squared(&self, point: &Point, closest_point: Option<&mut Point>) -> f64;
+    /// Line.hpp:170 `line_alg::distance_to_infinite_squared(*this, point, closest_point)`.
+    fn distance_to_infinite_squared(&self, point: &Point, closest_point: &mut Point) -> f64;
+}
+
+impl LineMemberDistances for Line {
+    fn distance_to_squared(&self, point: &Point, closest_point: Option<&mut Point>) -> f64 {
+        match closest_point {
+            None => Line::distance_to_squared(*point, self.a, self.b),
+            Some(c) => line_alg::distance_to_squared(self, point, c),
+        }
+    }
+    fn distance_to_infinite_squared(&self, point: &Point, closest_point: &mut Point) -> f64 {
+        line_alg::distance_to_infinite_squared(self, point, closest_point)
+    }
+}
