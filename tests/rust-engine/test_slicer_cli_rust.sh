@@ -207,6 +207,10 @@ expect_exit first-layer-slowdown 0 -- python3 "$ROOT/tests/rust-engine/first_lay
 expect_exit skirt-first-layer 0 -- python3 "$ROOT/tests/rust-engine/skirt_first_layer.py" "$BIN"
 # A filament that does not retract at the layer change: XY first, then Z, after the timelapse block (GCode.cpp 4789-4790).
 expect_exit layer-change-without-retraction 0 -- python3 "$ROOT/tests/rust-engine/layer_change_without_retraction.py" "$BIN"
+# The time-lapse template's extruder ids through physical_extruder_map (GCode.cpp 4768-4769, ToolOrdering.cpp 1436-1470).
+expect_exit timelapse-physical-extruder 0 -- python3 "$ROOT/tests/rust-engine/timelapse_physical_extruder.py" "$BIN"
+# A prime tower without tool changes: the smooth time-lapse's tower, visited on every layer before the object (Print.cpp 3655-3669, GCode.cpp 5698-5726).
+expect_exit tower-without-tool-change 0 -- python3 "$ROOT/tests/rust-engine/tower_without_tool_change.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -6090,5 +6090,49 @@
    "SkipHeapAddressing::block_base",
    "SkipHeapAddressing::child_no"
   ]
+ },
+ {
+  "unit": "Geometry",
+  "round": 1029,
+  "evidence": "tests/geometry_small_helpers_native_parity.rs (geometry_small_helpers_match_the_pin) against tests/data/geometry_small_helpers/gen.cpp: orient (Geometry.hpp:36-44) on 4,000 point triples (spans 5, 1e5 and 5e8, collinear cases), is_ccw (:49-73) on 3,000 polygons, ray_ray_intersection and segment_segment_intersection (:75-115) on 4,000 vector quadruples (parallel and nearly parallel cases), rad2deg, deg2rad, angle_to_0_2PI and to_range_pi_pi (:293-318) on 3,000 angles, and Geometry::arrange (Geometry.cpp 160-280) on 1,500 part counts, sizes, gaps and beds with and without a bounding box: all results bit for bit. The test found the two intersections missing clang's multiply-add contractions (faithful gate GEOMETRY_INTERSECTION_FMA) and arrange's cell distance missing fma(xd, xd, yd*yd) (fixed).",
+  "functions": [
+   "orient",
+   "is_ccw",
+   "ray_ray_intersection",
+   "segment_segment_intersection",
+   "rad2deg",
+   "deg2rad",
+   "angle_to_0_2PI",
+   "to_range_pi_pi",
+   "arrange"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1029,
+  "evidence": "tests/model_overloads_native_parity.rs with tests/data/model_overloads/{gen.cpp, vectors.txt}: the pin's Model.cpp linked from the engine build runs a fixed script on one model (a box volume, instances with offsets, scales, rotations, mirrors) through the C++ overloads; the port runs the same script through the overload traits of model.rs; all 20 lines equal (doubles bit for bit, mesh FNV digests, bounding boxes): add_instance(const ModelInstance&) and add_instance(offset, scaling, rotation, mirror), instance_bounding_box / instance_convex_hull_bounding_box of an instance, the Axis setters of ModelInstance and ModelVolume, ModelVolume translate(x,y,z) / scale(x,y,z) / scale(s) / rotate(angle, Axis) / set_transformation(Transform3d) / transform_this_mesh(Matrix3d, bool) / scale_geometry_after_creation(float) / set_mesh(const TriangleMesh&) / set_mesh(shared_ptr), ModelObject scale(x,y,z) / rotate(angle, Axis), Model delete_object(ObjectID) and add_material(id, other).",
+  "functions": [
+   "ModelObject::add_instance",
+   "ModelObject::instance_bounding_box",
+   "ModelObject::instance_convex_hull_bounding_box",
+   "ModelInstance::set_offset",
+   "ModelInstance::set_scaling_factor",
+   "ModelInstance::set_mirror",
+   "ModelVolume::set_offset",
+   "ModelVolume::set_scaling_factor",
+   "ModelVolume::set_mirror",
+   "ModelVolume::translate",
+   "ModelVolume::scale",
+   "ModelVolume::rotate",
+   "ModelVolume::set_transformation",
+   "ModelVolume::transform_this_mesh",
+   "ModelVolume::scale_geometry_after_creation",
+   "ModelVolume::set_mesh",
+   "ModelObject::scale",
+   "ModelObject::rotate",
+   "Model::delete_object",
+   "Model::add_material"
+  ],
+  "notes": "The overloads live in model.rs (the paired file) as traits that call the port of each overload; FacetsAnnotation::get_facets (per type) is not in the script."
  }
 ]

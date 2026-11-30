@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1028) |
+| Fixture | As brought over (R808) | Now (R1029) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1028:
+missing most often. Lines of the oracle's body the port has verbatim, at R1029:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1028 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1029 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -413,17 +413,28 @@ publishes `slicer_cli`'s `filament_nozzle_map`.
 
 R1028 closed the job on the defaults: another program's 3MF, sliced on the
 full print config's defaults, is byte-identical to a one-thread `slicer_cli`
-(7,767 lines; the painted cube). What was left were the nozzle temperature
+(8,173 lines; the painted cube). What was left were the nozzle temperature
 lines of every extruder of the print, the lift window of the immediate lift,
 the order of the height tag and the fan marker, and the sparse infill: only a
 grid's paths may not be reversed (Fill.cpp 832-833), and the port froze the
 cubic, triangles and stars patterns too. A settings file's filament overrides
 apply to all fifteen retraction keys as at the pin; two more jobs (a cube with
 a settings file without the override keys, 13,756 lines, and one with a 50%
-retraction before the wipe, 15,240 lines) are byte-identical with that. The arrangement's own object function
-(`AutoArranger::objfunc`, Arrange.cpp 286-823) is in the engine and places 908
-items on 300 beds exactly as the pin does; first-fit and `arrange` are still
-missing. The fixtures keep their bytes.
+retraction before the wipe, 15,240 lines) are byte-identical with that. The
+arrangement's own object function (`AutoArranger::objfunc`, Arrange.cpp
+286-823) is in the engine and places 908 items on 300 beds exactly as the pin
+does. The fixtures keep their bytes.
+
+R1029 made three more jobs byte-identical to a one-thread `slicer_cli`: the
+X1C calibration project with an H2D machine's settings file (28,966 lines,
+#56: the smooth time-lapse alone gives the print a prime tower, Print.cpp
+3655-3669, and the time-lapse G-code names the physical extruder, GCode.cpp
+4768-4769), a cube without a retraction at the layer change (14,781 lines)
+and the pillar under a slab with two skirt loops and an outer brim (6,945
+lines). `arrangement::arrange` runs end to end for a rectangular bed: the
+nester, first-fit and the placer's `finalAlign` place 1,024 items on 200 beds
+exactly as the pin; it is not wired to the command line yet. The fixtures
+keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -644,7 +655,8 @@ every retraction key (PrintApply.cpp 229-246, PrintConfig.cpp 10573-10635;
 R1028), a painted object's regions for every filament of the job
 (PrintApply.cpp 2132-2139; R1028), and the refusal of the grouping for flush
 that `calculate_and_store_statistics` runs (ToolOrdering.cpp 2774-2776, 3622;
-R1028). Open:
+R1028), and the brim of the live STL path from an unknown position and with
+the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -654,11 +666,12 @@ R1028). Open:
   vertex helpers (R1026), the optimizer (`crate::nlopt`) and the placer's
   edge cache, `calcnfp` and `trypack` for a box bed (R1027), and the
   arrangement's own object function for a box bed (Arrange.cpp 286-823;
-  R1028), each equal to the pin on generated input. The placer's
-  `finalAlign`, the first-fit selection, `_Nester::execute` and `arrange`
-  itself are not ported, nor the circle and irregular beds and the R*-tree's
-  query order beyond 16 items on a plate; the live STL path builds one object
-  per run.
+  R1028), and `_Nester::execute`, the first-fit selection, the placer's
+  `finalAlign` and `arrange` itself for a rectangular or infinite bed
+  (Arrange.cpp 915-1099, 1195-1236; R1029), each equal to the pin on
+  generated input. Not ported: the circle and irregular beds and the
+  R*-tree's query order beyond 16 items on a plate. The live STL path builds
+  one object per run and does not call `arrange` yet.
 - Supports: a raft is not laid (the live slice numbers the object's layers from
   the bed, the pin's start above the raft, PrintObjectSlice.cpp 37-60); the
   slim and strong tree styles differ on the first layer, where the generator
@@ -670,20 +683,17 @@ R1028). Open:
 - The skirt: the pin's `_make_skirt` (Print.cpp 2869-3011) runs for one object,
   also around a brim (R1027, R1028); several objects (the instances' shifts,
   2913-2918) and a prime tower's corners (2922) still run the older code. On
-  the X1C settings the last point of a clipped skirt loop is 1 um off, and
-  with a skirt before a brim the wipe between the two differs (the pillar
-  under a slab with two skirt loops: 6,237 of 6,238 lines in order, with
-  tree(auto) supports 23,646 of 23,646 but not the same bytes, with an outer
-  brim 6,477 of 6,484).
-- A layer change without a retraction (`filament_retract_when_changing_layer`
-  0): the first travel of the first layer, to the brim, climbs on a slope
-  where `slicer_cli` moves in XY and then in Z (6 lines of 13,918 on a cube).
-- With a machine settings file of a two-nozzle printer over a one-nozzle
-  project, `slicer_cli` prints a prime tower the port does not (#56): the
-  smooth time-lapse alone makes `Print::has_wipe_tower()` true (Print.cpp
-  3655-3669), and the port builds a tower only for a print with tool changes.
-  The time-lapse G-code's `most_used_physical_extruder_id` is 0 where the pin
-  maps it through `physical_extruder_map` (GCode.cpp 4768-4769).
+  the X1C settings the last point of a clipped skirt loop is 1 um off (the
+  pillar under a slab with two skirt loops: 6,237 of 6,238 lines in order,
+  with tree(auto) supports 23,646 of 23,646 but not the same bytes).
+- A prime tower without tool changes on two extruders (a cube, synthetic
+  two-extruder settings with the smooth time-lapse): the tower blocks and
+  their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in
+  order, not looked into.
+- The multi-diameter mode: `slicer_cli` refuses a plate with one nozzle
+  diameter (`config_refused`, tag `PlateSingleNozzleDiameter`), the port
+  slices it; a nil `retraction_length` is not scaled to the nozzle's
+  diameter.
 - Layer heights per object on a model of several objects (#55): the live path
   merges the objects into one mesh. A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).

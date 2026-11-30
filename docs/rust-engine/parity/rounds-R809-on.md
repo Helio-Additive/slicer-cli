@@ -253,9 +253,69 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1026 | Close the supported jobs: one positioning travel in `extrude_support`, the first layer's slowdown, the optional fan's keys of a settings file; the start of a job on the defaults; the refusal of a grouping without a nozzle; the no-fit polygon and bed helpers of the arrangement; C++ names for libslic3r.h's templates, the path helpers of utils and two LayerRegion helpers. | GCode, GCodeEditor, Config, FilamentGroup, ToolOrdering, Arrange, libslic3r, utils, LayerRegion, PrintConfig, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1027 | NLopt's subplex and libnest2d's optimizer in the engine; the placer's edge cache, `calcnfp` and `trypack`; the published maps of a one-filament job on a multi-nozzle printer; `set_default_config`'s keys; `Print::extruders()` of the live print; the pin's skirt, lift window and unknown position after an empty time-lapse G-code on the defaults job; `parse_layer_gcode` in its paired file; `group_id` without path compression. | NLopt, libnest2d, Arrange, ToolOrdering, Print, main.cpp, GCode, GCodeWriter, GCodeEditor, LayerRegion | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1028 | The job on the defaults byte-identical: nozzle lines per extruder of the print, the lift window of every lift, reversible infill paths outside the grid pattern, the height tag before the fan marker, the skirt's unretract and the skirt around a brim; a settings file's filament overrides of all retraction keys; a painted object's regions for every filament; the grouping for flush's refusal; the position after a time-lapse template; `AutoArranger::objfunc`; C++ names of 23 Model overloads; Point, Polygon and both priority queues compared with the pin. | Fill, GCode, GCodeWriter, Print, PrintApply, PrintConfig, ToolOrdering, Arrange, Model, Point, Polygon, MutablePriorityQueue, libslic3r | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1029 | #56 closed: the prime tower of the smooth time-lapse without tool changes and the time-lapse's physical extruder; the live brim from an unknown position and with the skirt's wipe path; `arrange` end to end for a rectangular bed (nester, first-fit, `finalAlign`); clang's contractions in two Geometry intersections; Model's overloads compared with the pin; overload names in Preset, AppConfig and Config. | GCode, Print, WipeTower, Arrange, Geometry, Model, Preset, AppConfig, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1029. Three more jobs byte-identical (the fixtures keep R1028's bytes with
+  the round's five gates on and off; the three-gate arm stays byte-identical
+  to the one-worker `slicer_cli`; the eleven jobs of R1028 stay byte-identical
+  and three join them, fourteen in all).
+  - #56, the X1C calibration project with an H2D machine's settings file
+    (15,962 of 17,196 lines in order to 28,966 lines, the same bytes):
+    `TIMELAPSE_PHYSICAL_EXTRUDER_IDS` (faithful): `M9711 M1
+    E{most_used_physical_extruder_id}` and `curr_physical_extruder_id` go
+    through `physical_extruder_map` (GCode.cpp 4768-4769, 5082, 5621); the
+    port wrote 0; the printing filament of a one-filament print is the
+    startup filament. `WIPE_TOWER_WITHOUT_TOOL_CHANGE` (faithful): the driver
+    already planned the tower for the smooth time-lapse (`has_wipe_tower()`,
+    Print.cpp 3655-3669), but the export visited it only with several tools;
+    on a layer with one tool the wall is printed on its own first (GCode.cpp
+    1508-1512), the layer's finish comes before the objects (5698-5726) and
+    `; OBJECT_ID` follows the tower visit (5843). Tests
+    `tests/rust-engine/timelapse_physical_extruder.py` (three two-extruder
+    jobs with a template that writes both ids) and
+    `tests/rust-engine/tower_without_tool_change.py` (256 tower features, the
+    order tower, tower, object on all 128 layers; that synthetic job is
+    otherwise 22,817 of 26,380 in order).
+  - The live brim: `LIVE_BRIM_UNKNOWN_POSITION` (faithful): with the origin at
+    0 for the brim the port set a placeholder position and counted it as
+    known; `GCode::set_origin` moves `m_last_pos` only and the writer's
+    position stays unclear after the start G-code (GCode.cpp 3213) and the
+    time-lapse block (4789-4790), so the first travel goes in XY and then in
+    Z (GCodeWriter.cpp 724-733). A cube without a retraction at the layer
+    change: 13,873 of 13,918 to 14,781 lines, the same bytes.
+    `LIVE_BRIM_WIPE_PATH_FRAME` (faithful): the wipe path the last skirt loop
+    left (GCode.cpp 6830-6837) was in the live frame where the brim's travel
+    read it in the absolute one; the pillar under a slab with two skirt loops
+    and an outer brim: 6,477 of 6,484 to 6,945 lines, the same bytes. Cases in
+    `filament_overrides.py` and `skirt_first_layer.py`.
+  - `arrangement::arrange` (not wired): the placer writes back into the
+    caller's items as the C++ references do, `finalAlign(Box)`
+    (nfpplacer.hpp 1215-1363: the pile's hull, the excluded items' NFPs,
+    `projection_onto`), first-fit `packItems` (the BBS sort, plates, fixed
+    bins, unfit items, the extrusion-calibration retry), `_Nester::execute`,
+    the BBS sort and `operator()` of `AutoArranger`, `_arrange` (Arrange.cpp
+    915-1099) and `arrange` (1195-1236) for a rectangular or infinite bed;
+    1,024 items on 200 beds (convex and concave, fixed items, distances,
+    inflation, bed shrink, rotations, `align_to_y_axis`, sequential printing)
+    equal the pin's translation, rotation, plate and id bit for bit. A circle
+    or irregular bed returns false; not merged as evidence while those
+    branches are missing. An item to arrange needs `bed_idx` 0 as
+    `get_arrange_poly` sets it (ModelArrange.cpp 95-98).
+  - `GEOMETRY_INTERSECTION_FMA` (faithful): `ray_ray_intersection` and
+    `segment_segment_intersection` (Geometry.hpp 75-115) lacked clang's
+    contractions (2,070 of 4,000 generated cases in the last bits); live
+    callers are the lightning and conformal fills, which no fixture uses.
+    `Geometry::arrange`'s cell distance lacked one (36 of 1,500 orders); no
+    engine caller. `tests/geometry_small_helpers_native_parity.rs` (15,500
+    cases).
+  - Checklist: Model's overloads (20 functions) compared with the pin in
+    `tests/model_overloads_native_parity.rs`; overload names in `preset.rs`
+    (13), `app_config.rs` (6) and `config.rs` (5).
+  - Findings left open: `slicer_cli` refuses a multi-diameter job with one
+    nozzle diameter on the plate (`config_refused`,
+    `PlateSingleNozzleDiameter`), the port slices it.
 - R1028. The job on the defaults closes (the fixtures keep R1027's bytes with
   the round's eight gates on and off; the three-gate arm stays byte-identical
   to the one-worker `slicer_cli`; the eight jobs of R1026 stay byte-identical

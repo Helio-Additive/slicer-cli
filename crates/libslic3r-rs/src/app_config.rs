@@ -2177,3 +2177,62 @@ mod r953_checksum_tests {
         assert_eq!(dual_extruder_first_slice_video_app_config_key("Bambu Lab H2D"), "play_slicing_video_model_Bambu_Lab_H2D");
     }
 }
+
+// R1029: the C++ overloads of AppConfig.hpp / AppConfig.cpp under their C++ names, each calling the port of
+// that overload (the pattern of model.rs's overload traits). Called as `<AppConfig as Trait>::name(..)`.
+
+/// AppConfig.hpp:70-80 `bool get(const std::string &section, const std::string &key, std::string &value) const`:
+/// `value` cleared, then the stored value when there is one (`get_opt`).
+pub trait AppConfigGetToValue {
+    fn get(config: &AppConfig, section: &str, key: &str, value: &mut String) -> bool;
+}
+
+impl AppConfigGetToValue for AppConfig {
+    fn get(config: &AppConfig, section: &str, key: &str, value: &mut String) -> bool {
+        value.clear();
+        match config.get_opt(section, key) {
+            Some(v) => {
+                value.push_str(v);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// AppConfig.hpp:84-85 `std::string get(const std::string &key) const` (`get_key`), 147-148
+/// `bool has(const std::string &key) const` (`has_key`), 121-127 `void set(section, key, bool value)`
+/// (`set_bool`).
+pub trait AppConfigAppKeyOverloads {
+    fn get(config: &AppConfig, key: &str) -> String;
+    fn has(config: &AppConfig, key: &str) -> bool;
+    fn set(config: &mut AppConfig, section: &str, key: &str, value: bool);
+}
+
+impl AppConfigAppKeyOverloads for AppConfig {
+    fn get(config: &AppConfig, key: &str) -> String {
+        config.get_key(key)
+    }
+    fn has(config: &AppConfig, key: &str) -> bool {
+        config.has_key(key)
+    }
+    fn set(config: &mut AppConfig, section: &str, key: &str, value: bool) {
+        config.set_bool(section, key, value);
+    }
+}
+
+/// AppConfig.cpp:1225-1229 `void set_vendors(const AppConfig &from)` (`set_vendors_from`) and
+/// AppConfig.cpp:1517-1530 `static std::string config_path(EAppMode mode)` (`config_path_mode`).
+pub trait AppConfigOverloads {
+    fn set_vendors(config: &mut AppConfig, from: &AppConfig);
+    fn config_path(mode: EAppMode) -> String;
+}
+
+impl AppConfigOverloads for AppConfig {
+    fn set_vendors(config: &mut AppConfig, from: &AppConfig) {
+        config.set_vendors_from(from);
+    }
+    fn config_path(mode: EAppMode) -> String {
+        AppConfig::config_path_mode(mode)
+    }
+}

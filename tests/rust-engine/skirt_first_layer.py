@@ -37,9 +37,9 @@ CASES = {
     # Around a brim: the hull also takes the brim's area (Print.cpp 2752-2760, 2925-2926).
     "brim": {"brim_type": "outer_only", "brim_width": "3", "enable_support": "0", "skirt_loops": "2"},
 }
-# Known to differ from slicer_cli, by case: the wipe between the skirt and the brim (slicer_cli wipes
-# along the skirt loop's start, slicer_cli-rust in one straight move), so the line kinds are not compared there.
-OPEN = {"brim": ["kinds"]}
+# Known to differ from slicer_cli, by case (none since R1029: the wipe between the skirt and the brim
+# follows the skirt loop's start, print.rs LIVE_BRIM_WIPE_PATH_FRAME).
+OPEN = {}
 EXTRUDE = re.compile(r"G[123] .*E\.?\d")
 
 

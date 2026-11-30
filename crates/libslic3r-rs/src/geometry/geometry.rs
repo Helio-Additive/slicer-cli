@@ -105,10 +105,30 @@ pub fn is_ccw(poly: &Polygon) -> bool {
     o == Orientation::OrientationCcw
 }
 
+/// `GEOMETRY_INTERSECTION_FMA` (faithful: on unless `GEOMETRY_INTERSECTION_FMA=0`): ray_ray_intersection and
+/// segment_segment_intersection with the multiply-adds clang contracts in the pin (a native test of 4,000 cases
+/// found the last bits of the intersection point differing in about half of them without it). The `=0` arm is
+/// the earlier plain arithmetic.
+fn geometry_intersection_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("GEOMETRY_INTERSECTION_FMA"))
+}
+
 // Geometry.hpp:75-84
 /// Geometry.hpp:75-84 `ray_ray_intersection`
 #[inline]
 pub fn ray_ray_intersection(p1: &Vec2d, v1: &Vec2d, p2: &Vec2d, v2: &Vec2d, res: &mut Vec2d) -> bool {
+    if geometry_intersection_fma() {
+        // clang's contraction: `a*b - c*d` -> fma(a, b, -(c*d)); `p + t*v` -> fma(t, v, p)
+        let denom = v1.x.mul_add(v2.y, -(v2.x * v1.y));
+        if denom.abs() < EPSILON {
+            return false;
+        }
+        let t = v2.x.mul_add(p1.y - p2.y, -(v2.y * (p1.x - p2.x))) / denom;
+        res.x = t.mul_add(v1.x, p1.x);
+        res.y = t.mul_add(v1.y, p1.y);
+        return true;
+    }
     // Geometry.hpp:77
     let denom = v1.x * v2.y - v2.x * v1.y;
     // Geometry.hpp:78-79
@@ -134,6 +154,36 @@ pub fn segment_segment_intersection(
     v2: &Vec2d,
     res: &mut Vec2d,
 ) -> bool {
+    if geometry_intersection_fma() {
+        // clang's contraction as in ray_ray_intersection
+        let mut denom = v1.x.mul_add(v2.y, -(v2.x * v1.y));
+        if denom.abs() < EPSILON {
+            return false;
+        }
+        let s12_x = p1.x - p2.x;
+        let s12_y = p1.y - p2.y;
+        let mut s_numer = v1.x.mul_add(s12_y, -(v1.y * s12_x));
+        let mut denom_is_positive = false;
+        if denom < 0. {
+            denom_is_positive = true;
+            denom = -denom;
+            s_numer = -s_numer;
+        }
+        if s_numer < 0. {
+            return false;
+        }
+        let mut t_numer = v2.x.mul_add(s12_y, -(v2.y * s12_x));
+        if !denom_is_positive {
+            t_numer = -t_numer;
+        }
+        if t_numer < 0. || s_numer > denom || t_numer > denom {
+            return false;
+        }
+        let t = t_numer / denom;
+        res.x = t.mul_add(v1.x, p1.x);
+        res.y = t.mul_add(v1.y, p1.y);
+        return true;
+    }
     // Geometry.hpp:88
     let mut denom = v1.x * v2.y - v2.x * v1.y;
     // Geometry.hpp:89-91
@@ -430,7 +480,8 @@ pub fn arrange(
                 pos: PointF::new(cx, cy),
                 index_x: i,
                 index_y: j,
-                dist: xd * xd + yd * yd - ((cellw / 2) as f64 - (i as f64 + 0.5)).abs(),
+                // `xd * xd + yd * yd - fabs(...)`: clang contracts the first product, fma(xd, xd, yd * yd)
+                dist: xd.mul_add(xd, yd * yd) - ((cellw / 2) as f64 - (i as f64 + 0.5)).abs(),
             };
 
             // binary insertion sort

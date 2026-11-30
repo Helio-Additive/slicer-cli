@@ -3052,6 +3052,70 @@ pub mod nfpplacer {
         subtract(&[inner_nfp], &nfps)
     }
 
+    /// geometry_traits.hpp:1047-1112 `convexHull(const S& sh, const PathTag&)` (Andrew's monotone chain over
+    /// the int64 orientation `dir`) for the backend's counter-clockwise open contour, and :1115-1124 the
+    /// multi-shape overload, which first concatenates the contours.
+    pub fn convex_hull_path(sh: &[Point]) -> Vec<Point> {
+        let edges = sh.len();
+        if edges < 3 {
+            return Vec::new();
+        }
+        let mut closed = false;
+        let mut pts: Vec<Point> = sh.to_vec();
+        let (fpt, lpt) = (pts[0], pts[pts.len() - 1]);
+        if fpt.x == lpt.x && fpt.y == lpt.y {
+            closed = true;
+            pts.pop();
+        }
+        crate::clipper::libcxx_sort(pts.as_mut_slice(), |v1: &Point, v2: &Point| {
+            let (x1, x2, y1, y2) = (v1.x as i32 as i64, v2.x as i32 as i64, v1.y as i32 as i64, v2.y as i32 as i64);
+            if x1 == x2 {
+                y1 < y2
+            } else {
+                x1 < x2
+            }
+        });
+        let dir = |p: &Point, q: &Point, r: &Point| -> i64 {
+            let (px, py, qx, qy, rx, ry) =
+                (p.x as i32 as i64, p.y as i32 as i64, q.x as i32 as i64, q.y as i32 as i64, r.x as i32 as i64, r.y as i32 as i64);
+            (qy - py).wrapping_mul(rx - px).wrapping_sub((qx - px).wrapping_mul(ry - py))
+        };
+        let mut u: Vec<Point> = Vec::with_capacity(1 + edges / 2);
+        let mut l: Vec<Point> = Vec::with_capacity(1 + edges / 2);
+        for ik in &pts {
+            while u.len() > 1 && dir(&u[u.len() - 2], &u[u.len() - 1], ik) <= 0 {
+                u.pop();
+            }
+            while l.len() > 1 && dir(&l[l.len() - 2], &l[l.len() - 1], ik) >= 0 {
+                l.pop();
+            }
+            u.push(*ik);
+            l.push(*ik);
+        }
+        let mut ret: Vec<Point> = Vec::with_capacity(u.len() + l.len());
+        // not clockwise (the backend's OrientationType is COUNTER_CLOCKWISE)
+        for it in &l[..l.len() - 1] {
+            ret.push(*it);
+        }
+        for it in u.iter().rev().take(u.len() - 1) {
+            ret.push(*it);
+        }
+        if closed {
+            ret.push(u[0]);
+        }
+        ret
+    }
+
+    /// geometry_traits.hpp:1115-1124 `convexHull(const RawShapes& sh, const MultiPolygonTag&)`: the hull of all
+    /// contour points (via the polygon overload, which hulls the contour).
+    pub fn convex_hull_shapes(sh: &[ExPolygon]) -> ExPolygon {
+        let mut cntr: Vec<Point> = Vec::new();
+        for poly in sh {
+            cntr.extend(poly.contour.points.iter().copied());
+        }
+        ExPolygon::new(Polygon::from_points(convex_hull_path(&cntr)))
+    }
+
     /// placer_boilerplate.hpp:25-49 `class PackResult`: the placed item's translation and rotation (when it
     /// fits), the overfit and the score.
     #[derive(Clone)]
@@ -3167,6 +3231,142 @@ pub mod nfpplacer {
                 self.items_.push(item);
                 self.score_ += r.score_;
             }
+        }
+
+        /// nfpplacer.hpp:1215-1363 `finalAlign(Box bbin)`: the translation that aligns the pile of placed items
+        /// with the bin (CENTER, the corners or the user-defined point), corrected so the pile's convex hull
+        /// stays inside the bin and clear of the fixed items. Applied to the placer's items that are not
+        /// virtual objects; returned so the caller can move its own items (the C++ placer holds references).
+        /// None when the items are not moved.
+        pub fn final_align(&mut self) -> Option<Point> {
+            use super::libnest2d::{bounding_box, bounding_box_of_boxes, NfpPConfigAlignment};
+            use super::nfp::{correct_nfp_position, nfp_convex_only, nfp_inner_rect_bed, rightmost_up_vertex, subtract};
+            let bbin = self.bin_;
+            if self.items_.is_empty() || self.config_.alignment == NfpPConfigAlignment::DontAlign {
+                return None;
+            }
+            let mut bb = _Box::default();
+            for item in &self.items_ {
+                if !item.is_virt_object {
+                    bb = bounding_box_of_boxes(&item.bounding_box(), &bb);
+                }
+            }
+            let (ci, cb) = match self.config_.alignment {
+                NfpPConfigAlignment::Center => (bb.center(), bbin.center()),
+                NfpPConfigAlignment::BottomLeft => (bb.min_corner(), bbin.min_corner()),
+                NfpPConfigAlignment::BottomRight => (
+                    Point::new(bb.max_corner().x, bb.min_corner().y),
+                    Point::new(bbin.max_corner().x, bbin.min_corner().y),
+                ),
+                NfpPConfigAlignment::TopLeft => (
+                    Point::new(bb.min_corner().x, bb.max_corner().y),
+                    Point::new(bbin.min_corner().x, bbin.max_corner().y),
+                ),
+                NfpPConfigAlignment::TopRight => (bb.max_corner(), bbin.max_corner()),
+                NfpPConfigAlignment::UserDefined => (bb.center(), self.config_.best_object_pos),
+                NfpPConfigAlignment::DontAlign => (Point::new(0, 0), Point::new(0, 0)),
+            };
+            let sub = |a: &Point, b: &Point| {
+                Point::new((a.x as i32).wrapping_sub(b.x as i32) as i64, (a.y as i32).wrapping_sub(b.y as i32) as i64)
+            };
+            let add = |a: &Point, b: &Point| {
+                Point::new((a.x as i32).wrapping_add(b.x as i32) as i64, (a.y as i32).wrapping_add(b.y as i32) as i64)
+            };
+            let mut d = sub(&cb, &ci);
+            // BBS make sure the item won't clash with excluded regions
+            let mut objs_bed: Vec<ExPolygon> = Vec::new();
+            let mut objs_excl: Vec<ExPolygon> = Vec::new();
+            let mut excludes: Vec<ExPolygon> = Vec::new();
+            for item in &self.items_ {
+                if item.is_fixed() {
+                    excludes.push(item.transformed_shape());
+                    continue;
+                }
+                objs_bed.push(item.transformed_shape());
+                objs_excl.push(if item.use_raw_shape() { item.expected_infl_trans_shape() } else { item.transformed_shape() });
+            }
+            if objs_bed.is_empty() {
+                return None;
+            }
+            {
+                let hull_bed = convex_hull_shapes(&objs_bed);
+                let hull_excl = convex_hull_shapes(&objs_excl);
+                // calcExclNfp
+                let mut nfps: Vec<ExPolygon> = Vec::with_capacity(excludes.len());
+                let sliding_item = _Item::new(hull_excl.clone());
+                for stationary in &excludes {
+                    let mut subnfp_r = nfp_convex_only(stationary, &hull_excl);
+                    correct_nfp_position(&mut subnfp_r, stationary, &sliding_item);
+                    nfps.push(subnfp_r.0);
+                }
+                if !nfps.is_empty() {
+                    let offset = sub(&rightmost_up_vertex(&hull_bed), &rightmost_up_vertex(&hull_excl));
+                    for nfp in nfps.iter_mut() {
+                        super::libnest2d::translate(nfp, &offset);
+                    }
+                }
+                let inner_nfp = nfp_inner_rect_bed(&bbin, &hull_bed).0;
+                if inner_nfp.contour.points.is_empty() {
+                    return None;
+                }
+                let mut a = inner_nfp.contour.area();
+                for hole in &inner_nfp.holes {
+                    a -= -hole.area();
+                }
+                if a == 0.0 {
+                    let inner_bb = bounding_box(&inner_nfp);
+                    let (min_corner, max_corner) = (inner_bb.min_corner(), inner_bb.max_corner());
+                    if min_corner.x == max_corner.x && min_corner.y == max_corner.y {
+                        for nfp in &nfps {
+                            if point_within(&min_corner, nfp) {
+                                return None;
+                            }
+                        }
+                        nfps = vec![inner_nfp];
+                    } else {
+                        let mut clip: Vec<Polygon> = Vec::new();
+                        for e in &nfps {
+                            clip.push(e.contour.clone());
+                            clip.extend(e.holes.iter().cloned());
+                        }
+                        let lines = crate::clipper_utils::diff_pl_clib(&[Polyline::from_points(vec![min_corner, max_corner])], &clip);
+                        let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR) as f32 / 10.0f32) as f64;
+                        let mut out = Vec::with_capacity(lines.len());
+                        for line in &lines {
+                            if line.points.len() < 2 || line.points[0] == line.points[line.points.len() - 1] {
+                                continue;
+                            }
+                            for p in crate::clipper_utils::offset_polyline(line, band_delta) {
+                                if p.points.len() < 3 {
+                                    continue;
+                                }
+                                out.push(ExPolygon::new(p));
+                            }
+                        }
+                        nfps = out;
+                    }
+                } else {
+                    nfps = subtract(&[inner_nfp], &nfps);
+                }
+                if nfps.is_empty() {
+                    return None;
+                }
+                let hull_bed_item = _Item::new(hull_bed.clone());
+                let hull_bed_ref = hull_bed_item.reference_vertex();
+                let diff = sub(&hull_bed_ref, &bounding_box(&hull_bed).center());
+                let ref_aligned = add(&cb, &diff);
+                let ref_aligned_is_ok = nfps.iter().any(|nfp| point_within(&ref_aligned, nfp));
+                if !ref_aligned_is_ok {
+                    let ref_projected = crate::ex_polygon::projection_onto(&nfps, &ref_aligned);
+                    d = add(&d, &sub(&ref_projected, &ref_aligned));
+                }
+            }
+            for item in self.items_.iter_mut() {
+                if !item.is_virt_object {
+                    item.translate(&d);
+                }
+            }
+            Some(d)
         }
 
         /// nfpplacer.hpp:1407-1417 `placeOutsideOfBin(item)`: moves the item's bounding box to the right of
@@ -3987,6 +4187,43 @@ pub mod auto_arranger {
             }));
         }
         pconf.object_function = Some(AutoArranger::get_objfn(&state, &pconf));
+        // Arrange.cpp:733-756 the BBS sort of the items (priority, then single-colour objects first, bed
+        // temperature, filament types, height, area; sequential printing: bed temperature, height, area).
+        {
+            let params = params.clone();
+            pconf.sortfunc = Some(Rc::new(move |i1: &_Item, i2: &_Item| -> bool {
+                let (p1, p2) = (i1.priority(), i2.priority());
+                if p1 != p2 {
+                    return p1 > p2;
+                }
+                let first_key = |i: &_Item| i.extrude_id_filament_types.keys().next().copied().unwrap_or(0);
+                if params.is_seq_print {
+                    if i1.bed_temp != i2.bed_temp {
+                        i1.bed_temp > i2.bed_temp
+                    } else if i1.height != i2.height {
+                        i1.height < i2.height
+                    } else if (i1.area() / i2.area() - 1.0).abs() > 0.2 {
+                        i1.area() > i2.area()
+                    } else {
+                        first_key(i1) < first_key(i2)
+                    }
+                } else if i1.extrude_id_filament_types.len() != i2.extrude_id_filament_types.len() {
+                    if i1.extrude_id_filament_types.len() == 1 || i2.extrude_id_filament_types.len() == 1 {
+                        i1.extrude_id_filament_types.len() == 1
+                    } else {
+                        i1.extrude_id_filament_types.len() > i2.extrude_id_filament_types.len()
+                    }
+                } else if i1.bed_temp != i2.bed_temp {
+                    i1.bed_temp > i2.bed_temp
+                } else if i1.extrude_id_filament_types != i2.extrude_id_filament_types {
+                    first_key(i1) < first_key(i2)
+                } else if (i1.height / params.printable_height as f64 - i2.height / params.printable_height as f64).abs() > 0.05 {
+                    i1.height > i2.height
+                } else {
+                    i1.area() > i2.area()
+                }
+            }));
+        }
         {
             let st = state.clone();
             pconf.on_preload = Some(Rc::new(move |items: &[&_Item], cfg: &mut NfpPConfig| {
@@ -4040,5 +4277,441 @@ pub mod auto_arranger {
         }
         self.m_item_count += fixeditems.len();
     }
+
+    /// Arrange.cpp:762-767 `operator()(from, to)`: clears the big-item R-tree, counts the items and runs the
+    /// nester (`m_pck.execute`, nester.hpp:911-926, with the bin and `params.min_obj_distance` the
+    /// constructor gave it and the configuration `m_pck.configure(m_pconf)`).
+    pub fn call(state: &Rc<RefCell<AutoArranger>>, pconf: &NfpPConfig, items: &mut [_Item]) -> usize {
+        let (bin, min_obj_distance) = {
+            let mut st = state.borrow_mut();
+            st.m_rtree.clear();
+            st.m_item_count += items.len();
+            (st.m_bin, st.params.min_obj_distance)
+        };
+        let n = super::nester::execute(items, bin, min_obj_distance, pconf);
+        state.borrow_mut().m_item_count = 0;
+        n
     }
+    }
+}
+
+/// libnest2d nester.hpp `_Nester<_NofitPolyPlacer<ExPolygon, Box>, _FirstFitSelection<ExPolygon>>` (not on the
+/// live path).
+pub mod nester {
+    use super::libnest2d::{NfpPConfig, _Box, _Item};
+    use crate::Coord;
+
+    /// nester.hpp:911-926 `_Nester::execute(from, to)`: inflates every item by half the minimal object
+    /// distance (rounded up), packs them with the first-fit selection and deflates them again; returns the
+    /// number of bins.
+    pub fn execute(items: &mut [_Item], bin: _Box, min_obj_distance: Coord, pconfig: &NfpPConfig) -> usize {
+        let infl = (min_obj_distance as f64 / 2.0).ceil() as i32 as Coord;
+        if infl > 0 {
+            for item in items.iter_mut() {
+                item.inflate(infl);
+            }
+        }
+        let packed = super::firstfit::pack_items(items, bin, pconfig);
+        if min_obj_distance > 0 {
+            for item in items.iter_mut() {
+                item.inflate(-infl);
+            }
+        }
+        packed.len()
+    }
+}
+
+/// libnest2d selections/firstfit.hpp `_FirstFitSelection<ExPolygon>` (not on the live path).
+pub mod firstfit {
+    use super::libnest2d::{NfpPConfig, _Box, _Item, LARGE_COST_TO_REJECT};
+    use super::nfpplacer::{NofitPolyPlacer, PackResult};
+
+    /// common.hpp:14 `MAX_NUM_PLATES`.
+    pub const MAX_NUM_PLATES: usize = 36;
+    /// nester.hpp:13 `COST_OF_NEW_PLATE`.
+    pub const COST_OF_NEW_PLATE: f64 = 0.1;
+    /// nester.hpp:20 `BIN_ID_UNFIT`.
+    pub const BIN_ID_UNFIT: i32 = -1;
+
+    /// One placer of the selection with the caller's items it holds (the C++ placer holds references to
+    /// them; here `members[k]` is the caller's index of `placer.items_[k]`).
+    struct Plate {
+        placer: NofitPolyPlacer,
+        members: Vec<usize>,
+        plate_id: i32,
+    }
+
+    impl Plate {
+        /// nester.hpp:720-728 `getPackedSize()`: the items that are not fixed.
+        fn packed_size(&self) -> usize {
+            self.placer.items_.iter().filter(|i| !i.is_fixed()).count()
+        }
+
+        /// nfpplacer.hpp:591-600 `clearItems(...)` / the destructor: `finalAlign(bin_)` and its translation applied
+        /// to the caller's items too.
+        fn final_align(&mut self, items: &mut [_Item]) {
+            if let Some(d) = self.placer.final_align() {
+                for (k, idx) in self.members.iter().enumerate() {
+                    if !self.placer.items_[k].is_virt_object {
+                        items[*idx].translate(&d);
+                    }
+                }
+            }
+        }
+    }
+
+    /// firstfit.hpp:31-237 `packItems(first, last, bin, pconfig)`: the BBS sort, the plates (placers) tried in
+    /// order with the cost of a new plate, the fixed items preloaded into their plate, the extrusion
+    /// calibration retry, the unfit items; at the end each plate's `finalAlign` (the placers' destructors).
+    /// Returns the caller's indices of the items on each plate (`packed_bins_`).
+    pub fn pack_items(items: &mut [_Item], bin: _Box, pconfig: &NfpPConfig) -> Vec<Vec<usize>> {
+        let mut store: Vec<usize> = Vec::with_capacity(items.len());
+        let mut fixed_bins: Vec<Vec<usize>> = Vec::new();
+        for (idx, itm) in items.iter_mut().enumerate() {
+            if itm.is_fixed() {
+                if itm.bin_id() < 0 {
+                    itm.set_bin_id(0);
+                }
+                let binidx = itm.bin_id() as usize;
+                while fixed_bins.len() <= binidx {
+                    fixed_bins.push(Vec::new());
+                }
+                fixed_bins[binidx].push(idx);
+            } else {
+                store.push(idx);
+            }
+        }
+        // firstfit.hpp:70-84 the sort (libc++ std::sort with the comparator)
+        {
+            let items_ro: &[_Item] = items;
+            match &pconfig.sortfunc {
+                Some(sortfunc) => crate::clipper::libcxx_sort(store.as_mut_slice(), |a: &usize, b: &usize| sortfunc(&items_ro[*a], &items_ro[*b])),
+                None => crate::clipper::libcxx_sort(store.as_mut_slice(), |a: &usize, b: &usize| {
+                    let (i1, i2) = (&items_ro[*a], &items_ro[*b]);
+                    let (p1, p2) = (i1.priority(), i2.priority());
+                    if p1 != p2 {
+                        return p1 > p2;
+                    }
+                    if i1.bed_temp != i2.bed_temp {
+                        i1.bed_temp > i2.bed_temp
+                    } else if i1.height != i2.height {
+                        i1.height < i2.height
+                    } else {
+                        i1.area() > i2.area()
+                    }
+                }),
+            }
+        }
+        let mut plates: Vec<Plate> = Vec::new();
+        let mut packed_bins: Vec<Vec<usize>> = Vec::new();
+        let mut item_id = 0i32;
+        for si in 0..store.len() {
+            let it = store[si];
+            if items[it].bin_id() == BIN_ID_UNFIT {
+                continue;
+            }
+            let mut was_packed = false;
+            let mut best_bed_id: i64 = -1;
+            let mut bed_id_firstfit: i64 = -1;
+            let mut best_score = LARGE_COST_TO_REJECT + 1.0;
+            let mut score = LARGE_COST_TO_REJECT + 1.0;
+            let mut score_all_plates;
+            let mut score_all_plates_best = f64::MAX;
+            let mut result_best: Option<PackResult> = None;
+            let mut result_firstfit: Option<PackResult> = None;
+            let _ = score;
+            let mut j = 0usize;
+            let remaining: Vec<_Item> = store[si + 1..].iter().map(|i| items[*i].clone()).collect();
+            while !was_packed && plates.len() <= MAX_NUM_PLATES {
+                while j < plates.len() && !was_packed && j < MAX_NUM_PLATES {
+                    if items[it].is_wipe_tower && items[it].bin_id() != plates[j].plate_id {
+                        j += 1;
+                        continue;
+                    }
+                    let result = plates[j].placer._trypack(&mut items[it], &remaining);
+                    score = result.score_;
+                    score_all_plates = score + COST_OF_NEW_PLATE * j as f64;
+                    for p in &plates {
+                        score_all_plates += p.placer.score_;
+                    }
+                    if score >= 0.0 && score < LARGE_COST_TO_REJECT {
+                        if bed_id_firstfit == -1 {
+                            bed_id_firstfit = j as i64;
+                            result_firstfit = Some(result.clone());
+                        }
+                        if score_all_plates < score_all_plates_best {
+                            best_score = score;
+                            score_all_plates_best = score_all_plates;
+                            best_bed_id = j as i64;
+                            result_best = Some(result.clone());
+                        }
+                    }
+                    j += 1;
+                }
+                if best_bed_id == MAX_NUM_PLATES as i64 {
+                    if bed_id_firstfit == MAX_NUM_PLATES as i64 {
+                        items[it].set_bin_id(BIN_ID_UNFIT);
+                        break;
+                    } else {
+                        best_bed_id = bed_id_firstfit;
+                        result_best = result_firstfit.clone();
+                    }
+                }
+                if best_bed_id >= 0 {
+                    was_packed = true;
+                    j = best_bed_id as usize;
+                    items[it].set_bin_id(j as i32);
+                    items[it].set_item_id(item_id);
+                    item_id += 1;
+                    // accept(result_best): the caller's item takes the result's translation and rotation and
+                    // keeps the inflation the last trial left (nfpplacer.hpp:577-585)
+                    let rb = result_best.clone().expect("best result");
+                    items[it].set_translation(rb.move_);
+                    items[it].set_rotation(rb.rot_);
+                    let mut r = rb.clone();
+                    r.item = Some(items[it].clone());
+                    plates[j].placer.accept(&r);
+                    plates[j].members.push(it);
+                    // makeProgress: packed_bins_[j] = placer.getItems()
+                    packed_bins[j] = plates[j].members.clone();
+                }
+                let _ = best_score;
+                // firstfit.hpp:192-201 retry without the extrusion calibration object
+                let placer_not_packed = !was_packed && j > 0 && j == plates.len() && plates[j - 1].packed_size() == 0;
+                if placer_not_packed && !items[it].has_tried_without_extrusion_cali_obj {
+                    items[it].has_tried_without_extrusion_cali_obj = true;
+                    let pl = &mut plates[j - 1];
+                    pl.final_align(items);
+                    let mut keep_items = Vec::new();
+                    let mut keep_members = Vec::new();
+                    for (k, m) in pl.members.iter().enumerate() {
+                        if !pl.placer.items_[k].is_extrusion_cali_object {
+                            keep_items.push(pl.placer.items_[k].clone());
+                            keep_members.push(*m);
+                        }
+                    }
+                    pl.placer.items_ = keep_items;
+                    pl.members = keep_members;
+                    j -= 1;
+                    continue;
+                }
+                if !was_packed {
+                    if !plates.is_empty() && plates.last().expect("plate").packed_size() == 0 {
+                        items[it].set_bin_id(BIN_ID_UNFIT);
+                        if plates.len() > 1 {
+                            let mut last = plates.pop().expect("plate");
+                            last.final_align(items);
+                        }
+                        break;
+                    }
+                    if plates.len() < MAX_NUM_PLATES {
+                        let mut placer = NofitPolyPlacer::new(bin);
+                        let plate_id = plates.len() as i32;
+                        placer.configure(pconfig.clone());
+                        let mut members = Vec::new();
+                        if fixed_bins.len() > plates.len() {
+                            let fixed: Vec<_Item> = fixed_bins[plates.len()].iter().map(|i| items[*i].clone()).collect();
+                            placer.preload(&fixed);
+                            members = fixed_bins[plates.len()].clone();
+                        }
+                        plates.push(Plate { placer, members, plate_id });
+                        packed_bins.push(Vec::new());
+                        j = plates.len() - 1;
+                    } else {
+                        items[it].set_bin_id(BIN_ID_UNFIT);
+                        break;
+                    }
+                }
+            }
+        }
+        // the placers' destructors (libc++ destroys a vector's elements from the last): finalAlign each plate
+        while let Some(mut pl) = plates.pop() {
+            pl.final_align(items);
+        }
+        packed_bins
+    }
+}
+
+/// Arrange.cpp:915-1099 `_arrange<Box>(shapes, excludes, bin, params, progressfn, stopfn)` for a box bin: each
+/// item's allowed rotations and the inflation each rotation leaves room for (the pre-screen against the pure
+/// bin, the min-area rotation rescue, `align_to_y_axis`), the AutoArranger with `min_obj_distance = 0` (the
+/// items are inflated already), the fixed items preloaded and appended, the inflation reset, and the
+/// sequential-print edge clamp. Not on the live path.
+pub fn _arrange(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, bin: &_Box, params: &ArrangeParams) {
+    let mut mod_params = params.clone();
+    mod_params.min_obj_distance = 0; // items are already inflated
+    let pi = std::f64::consts::PI;
+    for itm in shapes.iter_mut() {
+        // If the item is too big, try to find a rotation that makes it fit
+        let mut allowed_angles: Vec<f64> = vec![0.0];
+        let bb = itm.bounding_box();
+        let mut pure_bin_width = bin.width() as f64 + scale_(params.bed_shrink_x as f64) * 2.0;
+        let mut pure_bin_height = bin.height() as f64 + scale_(params.bed_shrink_y as f64) * 2.0;
+        if params.is_seq_print {
+            pure_bin_width -= params.min_obj_distance as f64;
+            pure_bin_height -= params.min_obj_distance as f64;
+        }
+        let infl0 = itm.inflation() as i32;
+        let pure_item_width = bb.width().wrapping_sub(infl0.wrapping_mul(2));
+        let pure_item_height = bb.height().wrapping_sub(infl0.wrapping_mul(2));
+        if params.allow_rotations {
+            let angle = min_area_boundingbox_rotation(&itm.transformed_shape());
+            if angle.abs() < EPSILON {
+                allowed_angles = vec![0.0, pi * 0.25, pi * 0.5, pi * 0.75];
+            } else {
+                allowed_angles = vec![0.0, angle, angle + pi * 0.25, angle + pi * 0.5, angle + pi * 0.75];
+            }
+            // Fall back to the min-area-bbox rescue angle only if every candidate above is still oversized.
+            let mut any_candidate_fits = false;
+            for cand in &allowed_angles {
+                let mut rotsh = itm.raw_shape().clone();
+                libnest2d::rotate(&mut rotsh, *cand);
+                let cand_bb = libnest2d::bounding_box(&rotsh);
+                let cand_item_width = cand_bb.width().wrapping_sub(infl0.wrapping_mul(2));
+                let cand_item_height = cand_bb.height().wrapping_sub(infl0.wrapping_mul(2));
+                if cand_item_width as f64 <= pure_bin_width && cand_item_height as f64 <= pure_bin_height {
+                    any_candidate_fits = true;
+                    break;
+                }
+            }
+            if !any_candidate_fits {
+                allowed_angles.push(angle);
+            }
+        } else if pure_item_width as f64 > pure_bin_width || pure_item_height as f64 > pure_bin_height {
+            let angle = min_area_boundingbox_rotation(&itm.transformed_shape());
+            allowed_angles.push(angle);
+        } else if params.align_to_y_axis {
+            // only rotate the object if its long axis is significanly larger than its short axis (more than 10%)
+            if let Ok(bbox) = libnest2d::min_area_bounding_box(&itm.transformed_shape()) {
+                let (w, h) = (bbox.width(), bbox.height());
+                if w > h * 1.1 || h > w * 1.1 {
+                    if (bbox.angle_to_x() + pi / 2.0).abs() > EPSILON {
+                        allowed_angles = vec![bbox.angle_to_x() + pi / 2.0, 0.0];
+                    } else {
+                        allowed_angles = vec![0.0];
+                    }
+                }
+            }
+        }
+        itm.allowed_rotations.clear();
+        itm.allowed_rotations.reserve(allowed_angles.len());
+        let original_infl = itm.inflation();
+        for angle in allowed_angles {
+            let mut rotsh = itm.raw_shape().clone();
+            libnest2d::rotate(&mut rotsh, angle);
+            let bb = libnest2d::bounding_box(&rotsh);
+            let mut infl: Coord;
+            if params.is_seq_print {
+                if bb.width() as f64 > pure_bin_width + 1.0 || bb.height() as f64 > pure_bin_height + 1.0 {
+                    continue;
+                }
+                infl = original_infl;
+            } else {
+                let room = f64::min(pure_bin_width - bb.width() as f64, pure_bin_height - bb.height() as f64);
+                infl = std::cmp::min(original_infl, ((room.floor() / 2.0) as i32) as Coord);
+                // check and correct the inflation
+                if infl > 0 && infl < original_infl {
+                    libnest2d::offset(&mut rotsh, infl);
+                    let bx = libnest2d::bounding_box(&rotsh);
+                    let diff_w = bx.width() as f64 - pure_bin_width;
+                    let diff_h = bx.height() as f64 - pure_bin_height;
+                    if diff_w > 1.0 || diff_h > 1.0 {
+                        infl -= (f64::max(diff_w, diff_h) as i32) as Coord;
+                    }
+                }
+                if infl >= 0 && params.bed_shrink_x < 0.0 {
+                    infl = std::cmp::max(infl, (scale_(-(params.bed_shrink_x as f64)) as i32) as Coord);
+                }
+            }
+            if infl >= 0 {
+                itm.allowed_rotations.push((angle, infl));
+            }
+        }
+    }
+
+    // Integer ceiling the min distance from the bed perimeters
+    let md = (params.min_obj_distance as i32 / 2) as Coord;
+    let corrected_bin = *bin;
+    let (state, pconf) = auto_arranger::auto_arranger_config(corrected_bin, &mod_params);
+    // If there is something on the plate
+    if !excludes.is_empty() {
+        state.borrow_mut().preload(excludes);
+    }
+    let n_shapes = shapes.len();
+    let mut inp: Vec<_Item> = Vec::with_capacity(shapes.len() + excludes.len());
+    inp.append(shapes);
+    inp.append(excludes);
+    auto_arranger::AutoArranger::call(&state, &pconf, &mut inp);
+    for itm in inp.iter_mut() {
+        itm.set_inflation(0);
+    }
+    // Per-item edge clamp for placer rounding drift (sequential printing only).
+    if params.is_seq_print {
+        let k_edge_clamp_max: i32 = (0.05f64 / SCALING_FACTOR) as i32;
+        let raw_min = Point::new((bin.min_corner().x as i32).wrapping_add(md as i32) as Coord, (bin.min_corner().y as i32).wrapping_add(md as i32) as Coord);
+        let raw_max = Point::new((bin.max_corner().x as i32).wrapping_sub(md as i32) as Coord, (bin.max_corner().y as i32).wrapping_sub(md as i32) as Coord);
+        for itm in inp.iter_mut() {
+            if itm.bin_id() < 0 {
+                continue;
+            }
+            let bb = itm.bounding_box();
+            let (mut dx, mut dy) = (0i32, 0i32);
+            let d = (raw_min.x as i32).wrapping_sub(bb.min_corner().x as i32);
+            let d2 = (bb.max_corner().x as i32).wrapping_sub(raw_max.x as i32);
+            if d > 0 && d <= k_edge_clamp_max {
+                dx = d;
+            } else if d2 > 0 && d2 <= k_edge_clamp_max {
+                dx = -d2;
+            }
+            let d = (raw_min.y as i32).wrapping_sub(bb.min_corner().y as i32);
+            let d2 = (bb.max_corner().y as i32).wrapping_sub(raw_max.y as i32);
+            if d > 0 && d <= k_edge_clamp_max {
+                dy = d;
+            } else if d2 > 0 && d2 <= k_edge_clamp_max {
+                dy = -d2;
+            }
+            if dx != 0 || dy != 0 {
+                itm.translate(&Point::new(dx as Coord, dy as Coord));
+            }
+        }
+    }
+    let rest = inp.split_off(n_shapes);
+    *shapes = inp;
+    *excludes = rest;
+}
+
+/// Arrange.cpp:1195-1236 `arrange(arrangables, excludes, bed, params)`: the bed dispatch (`call_with_bed`) and
+/// the template body for a box bed (an infinite bed is a box bin too): the items and fixed items from the
+/// arrangeables, the fixed items deflated by 2 * EPSILON, `_arrange`, and the translation, rotation, plate
+/// and order written back. Returns false, leaving the arrangeables as they are, for a circular or an
+/// irregular bed, whose bins (`_Circle`, `ExPolygon`) the port does not cover yet.
+pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) -> bool {
+    let bin = match call_with_bed(bed, |b| match b {
+        ArrangeBed::Infinite(ib) => Some(ib.to_nestbin()),
+        ArrangeBed::Box(bb) => Some(bb.to_nestbin()),
+        ArrangeBed::Circle(_) | ArrangeBed::Polygon(_) => None,
+    }) {
+        Some(b) => b,
+        None => return false,
+    };
+    let mut items: Vec<_Item> = Vec::with_capacity(arrangables.len());
+    let mut fixeditems: Vec<_Item> = Vec::new();
+    for arrangeable in arrangables.iter() {
+        process_arrangeable(arrangeable, &mut items);
+    }
+    for fixed in excludes {
+        process_arrangeable(fixed, &mut fixeditems);
+    }
+    for itm in fixeditems.iter_mut() {
+        itm.inflate(scaled_f64(-2.0 * EPSILON));
+    }
+    _arrange(&mut items, &mut fixeditems, &bin, params);
+    for (i, item) in items.iter().enumerate() {
+        let tr = item.translation();
+        arrangables[i].translation = Point::new(tr.x as i32 as Coord, tr.y as i32 as Coord);
+        arrangables[i].rotation = item.rotation();
+        arrangables[i].bed_idx = item.bin_id();
+        arrangables[i].itemid = item.item_id();
+    }
+    true
 }

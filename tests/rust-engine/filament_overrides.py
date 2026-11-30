@@ -7,7 +7,8 @@ filament, a nil row keeping the printer's value. A key the settings file lacks c
 from set_default_config (main.cpp 1111-1376), so a file without filament_wipe prints
 without wipes. Jobs: the 25.6 mm cube with the calibration project's X1C settings as
 the settings file, without filament_wipe / filament_z_hop / filament_retraction_speed,
-and with a filament wipe distance and retract-before-wipe. Compared: the exit status, the number of
+with a filament wipe distance and retract-before-wipe, and with
+filament_retract_when_changing_layer off. Compared: the exit status, the number of
 lines and the SHA-256 of the G-code without its M73 lines, and the wipe and retraction
 counts. Pass the CLI executable and --record to regenerate the vectors from the pinned
 Bambu CLI.
@@ -28,6 +29,9 @@ VECTORS = Path(__file__).with_name("data") / "filament_overrides.json"
 CASES = {
     "without-overrides": ({}, ("filament_wipe", "filament_z_hop", "filament_retraction_speed")),
     "wipe-distance": ({"filament_wipe_distance": ["3"], "filament_retract_before_wipe": ["50%"]}, ()),
+    # No retraction at the layer change: the position is unclear after the timelapse block (GCode.cpp
+    # 4789-4790), so every first travel, the brim's included, goes in XY and then in Z.
+    "no-layer-change-retraction": ({"filament_retract_when_changing_layer": ["0"]}, ()),
 }
 
 

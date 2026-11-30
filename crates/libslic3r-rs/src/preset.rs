@@ -6323,6 +6323,117 @@ fn boost_to_lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
 
+// R1029: the C++ overloads of Preset.hpp under their C++ names, each calling the port of that overload
+// (the pattern of model.rs's overload traits). Called as `<T as Trait>::name(..)`.
+
+/// Preset.hpp:179 `const PrinterVariant* variant(const std::string &name) const` and the non-const
+/// overload it forwards to (Preset.hpp:170-177, `variant_mut`).
+pub trait PrinterModelVariantMut {
+    fn variant<'m>(model: &'m mut PrinterModel, name: &str) -> Option<&'m mut PrinterVariant>;
+}
+
+impl PrinterModelVariantMut for PrinterModel {
+    fn variant<'m>(model: &'m mut PrinterModel, name: &str) -> Option<&'m mut PrinterVariant> {
+        model.variant_mut(name)
+    }
+}
+
+/// Preset.cpp `VendorProfile::from_ini(const ptree &tree, const boost::filesystem::path &path, bool load_all)`
+/// (the inherent `from_ini` is the overload that reads the file first).
+pub trait VendorProfileFromIniTree {
+    fn from_ini(tree: &PTree, path: &str, load_all: bool) -> CfgResult<VendorProfile>;
+}
+
+impl VendorProfileFromIniTree for VendorProfile {
+    fn from_ini(tree: &PTree, path: &str, load_all: bool) -> CfgResult<VendorProfile> {
+        VendorProfile::from_ini_tree(tree, path, load_all)
+    }
+}
+
+/// Preset.hpp:321 `void set_dirty(const DynamicPrintConfig &config)` (`set_dirty_config`; the inherent
+/// `set_dirty` is `set_dirty(bool)`).
+pub trait PresetSetDirtyConfig {
+    fn set_dirty(preset: &mut Preset, config: &DynamicPrintConfig) -> CfgResult<()>;
+}
+
+impl PresetSetDirtyConfig for Preset {
+    fn set_dirty(preset: &mut Preset, config: &DynamicPrintConfig) -> CfgResult<()> {
+        preset.set_dirty_config(config)
+    }
+}
+
+/// The static `printer_technology(const DynamicPrintConfig &cfg)` of Preset (Preset.hpp:347) and of
+/// PhysicalPrinter (Preset.hpp:948) under the C++ name (`printer_technology_cfg`; the inherent
+/// `printer_technology` is the member one).
+pub trait PrinterTechnologyOfConfig {
+    fn printer_technology(cfg: &DynamicPrintConfig) -> PrinterTechnology;
+}
+
+impl PrinterTechnologyOfConfig for Preset {
+    fn printer_technology(cfg: &DynamicPrintConfig) -> PrinterTechnology {
+        Preset::printer_technology_cfg(cfg)
+    }
+}
+
+impl PrinterTechnologyOfConfig for PhysicalPrinter {
+    fn printer_technology(cfg: &DynamicPrintConfig) -> PrinterTechnology {
+        PhysicalPrinter::printer_technology_cfg(cfg)
+    }
+}
+
+/// PresetCollection's overloads under the C++ names: Preset.hpp:661-679 `first_compatible_idx(PreferedCondition)`
+/// (`first_compatible_idx_with`), the const `begin()` / `end()` (472, 475), and the const
+/// `find_preset_internal` / `find_preset_renamed` (812-813, 820-821: `const_cast` to the non-const ones).
+pub trait PresetCollectionOverloads {
+    fn first_compatible_idx<F: Fn(&Preset) -> i32>(collection: &PresetCollection, prefered_condition: F) -> usize;
+    fn begin(collection: &PresetCollection) -> usize;
+    fn end(collection: &PresetCollection) -> usize;
+    fn find_preset_internal(collection: &PresetCollection, name: &str) -> usize;
+    fn find_preset_renamed(collection: &PresetCollection, name: &str) -> usize;
+}
+
+impl PresetCollectionOverloads for PresetCollection {
+    fn first_compatible_idx<F: Fn(&Preset) -> i32>(collection: &PresetCollection, prefered_condition: F) -> usize {
+        collection.first_compatible_idx_with(prefered_condition)
+    }
+    fn begin(collection: &PresetCollection) -> usize {
+        collection.begin()
+    }
+    fn end(collection: &PresetCollection) -> usize {
+        collection.end()
+    }
+    fn find_preset_internal(collection: &PresetCollection, name: &str) -> usize {
+        collection.find_preset_internal(name)
+    }
+    fn find_preset_renamed(collection: &PresetCollection, name: &str) -> usize {
+        collection.find_preset_renamed(name)
+    }
+}
+
+/// PhysicalPrinterCollection's iterators under the C++ names (Preset.hpp:985-990): `cbegin()` (= begin),
+/// `cend()` (= end), and the other constness of `begin()` / `end()`, as indices into the printers.
+pub trait PhysicalPrinterCollectionIterators {
+    fn begin(collection: &PhysicalPrinterCollection) -> usize;
+    fn cbegin(collection: &PhysicalPrinterCollection) -> usize;
+    fn end(collection: &PhysicalPrinterCollection) -> usize;
+    fn cend(collection: &PhysicalPrinterCollection) -> usize;
+}
+
+impl PhysicalPrinterCollectionIterators for PhysicalPrinterCollection {
+    fn begin(collection: &PhysicalPrinterCollection) -> usize {
+        collection.begin()
+    }
+    fn cbegin(collection: &PhysicalPrinterCollection) -> usize {
+        collection.begin()
+    }
+    fn end(collection: &PhysicalPrinterCollection) -> usize {
+        collection.end()
+    }
+    fn cend(collection: &PhysicalPrinterCollection) -> usize {
+        collection.end()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

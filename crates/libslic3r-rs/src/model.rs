@@ -6342,6 +6342,63 @@ impl GeometryScalarOverloads for ModelVolume {
 /// Model.cpp:3622-3624 `set_transformation(const Transform3d &trafo)` (`set_transformation_matrix`),
 /// 3917-3927 `transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)`
 /// (`transform_this_mesh_matrix3`), Model.hpp:1096 `scale_geometry_after_creation(const float scale)`.
+/// `model_volume_list_changed`'s other overloads under the C++ name: Model.cpp:4767-4802 with a
+/// `TypeFilterFn` (`model_volume_list_changed_by`) and 4809-4814 with a list of types
+/// (`model_volume_list_changed_types`). Called as `<ModelObject as ModelVolumeListChangedOverloads<A>>::..`.
+pub trait ModelVolumeListChangedOverloads<A> {
+    fn model_volume_list_changed(model_object_old: &ModelObject, model_object_new: &ModelObject, filter: A) -> bool;
+}
+
+impl<'a> ModelVolumeListChangedOverloads<&'a dyn Fn(ModelVolumeType) -> bool> for ModelObject {
+    fn model_volume_list_changed(model_object_old: &ModelObject, model_object_new: &ModelObject, type_filter: &'a dyn Fn(ModelVolumeType) -> bool) -> bool {
+        model_volume_list_changed_by(model_object_old, model_object_new, type_filter)
+    }
+}
+
+impl<'a> ModelVolumeListChangedOverloads<&'a [ModelVolumeType]> for ModelObject {
+    fn model_volume_list_changed(model_object_old: &ModelObject, model_object_new: &ModelObject, types: &'a [ModelVolumeType]) -> bool {
+        model_volume_list_changed_types(model_object_old, model_object_new, types)
+    }
+}
+
+/// Model.cpp:1274-1277 `std::string propose_export_file_name_and_path(const std::string &new_extension) const`
+/// (`propose_export_file_name_and_path_ext`).
+pub trait ModelProposeExportWithExtension {
+    fn propose_export_file_name_and_path(model: &Model, new_extension: &str) -> String;
+}
+
+impl ModelProposeExportWithExtension for Model {
+    fn propose_export_file_name_and_path(model: &Model, new_extension: &str) -> String {
+        model.propose_export_file_name_and_path_ext(new_extension)
+    }
+}
+
+/// Model.cpp:4439-4455 `double get_auto_brim_width(double deltaT, double adhension) const`
+/// (`get_auto_brim_width_with`; the parent object and Model's static tables passed in).
+pub trait ModelInstanceAutoBrimWidth {
+    fn get_auto_brim_width(
+        instance: &ModelInstance,
+        object: &ModelObject,
+        delta_t: f64,
+        adhension: f64,
+        print_speed_map: &GlobalSpeedMap,
+        extruder_params: &BTreeMap<usize, ExtruderParams>,
+    ) -> f64;
+}
+
+impl ModelInstanceAutoBrimWidth for ModelInstance {
+    fn get_auto_brim_width(
+        instance: &ModelInstance,
+        object: &ModelObject,
+        delta_t: f64,
+        adhension: f64,
+        print_speed_map: &GlobalSpeedMap,
+        extruder_params: &BTreeMap<usize, ExtruderParams>,
+    ) -> f64 {
+        instance.get_auto_brim_width_with(object, delta_t, adhension, print_speed_map, extruder_params)
+    }
+}
+
 pub trait ModelVolumeMatrixOverloads {
     fn set_transformation(volume: &mut ModelVolume, trafo: &Transform3d);
     fn transform_this_mesh(volume: &mut ModelVolume, matrix: &Matrix3d, fix_left_handed: bool);

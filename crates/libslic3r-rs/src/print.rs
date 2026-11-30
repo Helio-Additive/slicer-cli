@@ -394,8 +394,16 @@ impl Print {
             .map(|l| l.print_z)
             .fold(0.0_f64, f64::max);
         ctx.set_float("max_layer_z", max_z);
-        ctx.set_int("most_used_physical_extruder_id", 0);
-        ctx.set_int("curr_physical_extruder_id", 0);
+        // R1029 TIMELAPSE_PHYSICAL_EXTRUDER_IDS: GCode.cpp:4768-4769; this block is taken only when
+        // the head that prints is the one that takes the photo, so both ids are the most used
+        // extruder's physical id.
+        let physical = if crate::faithful_gate("TIMELAPSE_PHYSICAL_EXTRUDER_IDS") {
+            self.export_physical_extruder_id(self.export_most_used_extruder())
+        } else {
+            0
+        };
+        ctx.set_int("most_used_physical_extruder_id", physical);
+        ctx.set_int("curr_physical_extruder_id", physical);
         // DefaultTimelapsePos, so has_timelapse_safe_pos is false.
         ctx.set_int("timelapse_pos_x", 0);
         ctx.set_int("timelapse_pos_y", 0);
@@ -418,6 +426,61 @@ impl Print {
     /// The `idx`-th value of a per-filament setting as the job gave it (a list
     /// of strings or one comma-separated string), for the per-filament values
     /// the config keeps as one.
+    /// ToolOrdering.cpp:1436-1470 `ToolOrdering::calc_most_used_extruder` on the live print: the
+    /// extruder that prints on the most layers (each layer counts an extruder once; of equals the
+    /// higher id), from the grouping's extruder of each filament of each layer. Without a group
+    /// result the pin returns early and the value stays 0. The layers' filaments are the tool order
+    /// of a print with several filaments, else the print's filaments on every layer.
+    fn export_most_used_extruder(&self) -> usize {
+        let Some(group) = self.nozzle_group_result.as_deref() else {
+            return 0;
+        };
+        let extruders = match self.raw_settings.as_ref().and_then(|s| s.get("nozzle_diameter")) {
+            Some(serde_json::Value::Array(a)) => a.len(),
+            Some(serde_json::Value::String(t)) => t.split(',').count(),
+            _ => 1,
+        }
+        .max(1);
+        let mut extruder_count = vec![0i32; extruders];
+        let mut count_layer = |filaments: &mut dyn Iterator<Item = i32>, layer_idx: i32| {
+            // count once only
+            let layer_extruder_count: std::collections::BTreeSet<i32> =
+                filaments.map(|filament| group.get_extruder_id(filament, layer_idx)).collect();
+            for extruder_id in layer_extruder_count {
+                if extruder_id >= 0 && (extruder_id as usize) < extruders {
+                    extruder_count[extruder_id as usize] += 1;
+                }
+            }
+        };
+        if !self.feature_tools.is_empty() && !self.optimized_layer_tools.is_empty() {
+            for (layer_idx, (_, ids)) in self.optimized_layer_tools.iter().enumerate() {
+                count_layer(&mut ids.iter().map(|&id| id as i32), layer_idx as i32);
+            }
+        } else {
+            let filaments = self.export_set_extruders_ids();
+            let layers = self.objects.iter().map(|o| o.layers.len()).max().unwrap_or(0);
+            for layer_idx in 0..layers {
+                count_layer(&mut filaments.iter().map(|&id| id as i32), layer_idx as i32);
+            }
+        }
+        // count most used extruder
+        let mut most_used_extruder = 0usize;
+        for extruder_id in 1..extruder_count.len() {
+            if extruder_count[extruder_id] >= extruder_count[most_used_extruder] {
+                most_used_extruder = extruder_id;
+            }
+        }
+        most_used_extruder
+    }
+
+    /// `m_config.physical_extruder_map.get_at(extruder)` (GCode.cpp:4768-4769, 5082, 5621): the
+    /// physical id of an extruder, the first value for an id beyond the vector, 0 without the key.
+    fn export_physical_extruder_id(&self, extruder: usize) -> i64 {
+        self.raw_setting_at("physical_extruder_map", extruder)
+            .or_else(|| self.raw_setting_at("physical_extruder_map", 0))
+            .map_or(0, |v| v as i64)
+    }
+
     fn raw_setting_at(&self, key: &str, idx: usize) -> Option<f64> {
         let v = self.raw_settings.as_ref()?.get(key)?;
         let text: String = match v {
@@ -1333,6 +1396,9 @@ impl Print {
         // asks the cooling buffer to flush after it (GCode.cpp:6399 `cooling_buffer_flush = object_layer ||
         // raft_layer || last_layer`): a layer that holds supports only is kept and cooled together with the
         // next object layer (GCodeEditor::process_layer appends until a flush).
+        // R1029 (gate TIMELAPSE_PHYSICAL_EXTRUDER_IDS): `tool_ordering.get_most_used_extruder()`, which
+        // process_layer is handed for the timelapse block (GCode.cpp:3865, 4008).
+        let most_used_extruder = self.export_most_used_extruder();
         let mut cooling_flush_flags: Vec<bool> = Vec::new();
         while i < all_layers.len() {
             let print_z = all_layers[i].layer.print_z;
@@ -1670,6 +1736,27 @@ impl Print {
                         }
                         tl_settings["most_used_physical_extruder_id"] = serde_json::json!(0);
                         tl_settings["curr_physical_extruder_id"] = serde_json::json!(0);
+                        // R1029 TIMELAPSE_PHYSICAL_EXTRUDER_IDS (faithful): GCode.cpp:4768-4769,
+                        // `physical_extruder_map.get_at(most_used_extruder)` and `.get_at(ctx.
+                        // curr_extruder_id)` (:4749, the printing filament's extruder,
+                        // Extruder.cpp:22-26). The port wrote 0 for both. `=0`: 0.
+                        if crate::faithful_gate("TIMELAPSE_PHYSICAL_EXTRUDER_IDS") {
+                            // The printing filament: the writer's, or for a print with one filament
+                            // (whose writer is not switched to it) the startup filament.
+                            let filament = if self.feature_tools.is_empty() {
+                                startup_filaments.as_ref().map_or(writer.extruder(), |startup| startup.initial as usize)
+                            } else {
+                                writer.extruder()
+                            };
+                            let curr_extruder = match self.nozzle_group_result.as_deref() {
+                                Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0) as i32).max(0) as usize,
+                                None => self.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as usize),
+                            };
+                            tl_settings["most_used_physical_extruder_id"] =
+                                serde_json::json!(self.export_physical_extruder_id(most_used_extruder));
+                            tl_settings["curr_physical_extruder_id"] =
+                                serde_json::json!(self.export_physical_extruder_id(curr_extruder));
+                        }
                         tl_settings["spiral_mode"] = serde_json::json!(0);
                         tl_settings["max_layer_z"] = serde_json::Value::String(fmt_z(print_z));
                     }
@@ -1804,6 +1891,15 @@ impl Print {
                         Some(first) => tools.any(|t| t != first),
                         None => false,
                     }
+                } || {
+                    // R1029 (gate WIPE_TOWER_WITHOUT_TOOL_CHANGE): a layer of one tool that visits the
+                    // tower writes the line after that visit too (GCode.cpp:5843).
+                    crate::faithful_gate("WIPE_TOWER_WITHOUT_TOOL_CHANGE")
+                        && crate::faithful_gate("WIPE_TOWER_EMIT")
+                        && self.wipe_tower_cpp_results
+                        && self.wipe_tower_results.iter().any(|grp| {
+                            grp.first().is_some_and(|r| (r.print_z as f64 - ltp.layer.print_z).abs() < 1e-4)
+                        })
                 });
                 if !object_id_per_pass {
                     writer.write_raw(&format!("; OBJECT_ID: {}", label_id));
@@ -4311,6 +4407,18 @@ impl Print {
             // the reduced driver below (`WipeTower::new` + `generate`).
             let cpp_driver = self.config.enable_prime_tower && crate::faithful_gate("WIPE_TOWER_CPP_DRIVER")
                 && self._make_wipe_tower(&layer_seqs, &layer_print_z, wipe_gate);
+            // MAKE_WIPE_TOWER_PROBE (diagnostic only): why a tower is or is not built.
+            if crate::probe_enabled("MAKE_WIPE_TOWER_PROBE") {
+                eprintln!(
+                    "MWT enable_prime_tower {} cpp_driver {cpp_driver} has_changes {has_changes} by_feature {by_feature} layers {} group {} results {} objects {} support_layers {}",
+                    self.config.enable_prime_tower,
+                    layer_seqs.len(),
+                    self.nozzle_group_result.is_some(),
+                    self.wipe_tower_results.len(),
+                    self.objects.len(),
+                    self.objects.first().map_or(0, |o| o.support_layers.len())
+                );
+            }
             if cpp_driver || !self.config.enable_prime_tower || (by_feature && !has_changes) {
                 self.optimized_layer_tools = optimized_layer_tools;
             } else if has_changes {
@@ -6274,11 +6382,24 @@ fn emit_layer_by_island(
     // are not tool changes are those of a layer without one (generate_new
     // merges the finish into a tool change otherwise, WipeTower.cpp:8054-8070),
     // so they print before the objects of the layer's last extruder.
+    // R1029 WIPE_TOWER_WITHOUT_TOOL_CHANGE (faithful): a print with one filament has a tower too when
+    // `Print::has_wipe_tower()` says so without tool changes (the smooth time-lapse, Print.cpp:3655-3669;
+    // `_make_wipe_tower` then plans a tower layer for every layer, ToolOrdering.cpp:1238-1244), and
+    // process_layer asks it for the layer's only extruder with `finish_layer` set (GCode.cpp:5698-5726):
+    // the wall on its own first (GCode.cpp:1508-1512), then the layer's finish, before the objects. The
+    // port visited the tower only on a layer with several tools. `=0`: no tower on such a layer.
+    let single_tool_tower = !multi_tool
+        && !by_feature
+        && wipe_tower_cpp_results
+        && wipe_tower_layer.is_some_and(|wt| !wt.is_empty())
+        && crate::faithful_gate("WIPE_TOWER_WITHOUT_TOOL_CHANGE");
     let finish_tool: Option<usize> = if wipe_tower_cpp_results && by_feature {
         tool_order.last().copied()
     } else if wipe_tower_cpp_results && multi_tool {
         tool_order.iter().copied().filter(|&tool| tool_has_work(tool))
             .last()
+    } else if single_tool_tower {
+        tool_order.last().copied()
     } else {
         None
     };
@@ -6359,6 +6480,25 @@ fn emit_layer_by_island(
                     );
                 }
                 let _ = crate::gcode::exporter::set_extruder_for_layer(tool, writer, layer.print_z, print_config, switch);
+            }
+        }
+        if single_tool_tower {
+            // GCode.cpp:1508-1512: the wall of the layer, on its own, first.
+            if let Some(wall) = out_wall_pending.take() {
+                let off = crate::gcode::wipe_tower::Vec2f::new(
+                    print_config.wipe_tower_x as f32,
+                    print_config.wipe_tower_y as f32,
+                );
+                crate::g_code::append_tcr(
+                    writer,
+                    wall,
+                    off,
+                    print_config,
+                    layer.print_z,
+                    *toolchange_count,
+                    total_tool_changes,
+                    is_first_layer,
+                );
             }
         }
         if finish_tool == Some(tool) {
@@ -14552,6 +14692,21 @@ fn extrude_live_brim_at_origin0(
         writer.set_position_xy(x as f64 * sf, y as f64 * sf);
     } else {
         writer.set_position_xy(0.0, 0.0);
+        // R1029 (gate LIVE_BRIM_UNKNOWN_POSITION): the origin change does not make an unknown
+        // position known (GCode::set_origin moves m_last_pos only; the writer's position stays
+        // unclear after the start G-code, GCode.cpp 3213, and after the timelapse block,
+        // 4789-4790), so the brim's first travel goes in XY and then in Z (GCodeWriter.cpp
+        // 724-733); =0, the placeholder position counted as known (a slope from (0, 0)).
+        if crate::faithful_gate("LIVE_BRIM_UNKNOWN_POSITION") {
+            writer.forget_current_position();
+        }
+    }
+    // R1029 (gate LIVE_BRIM_WIPE_PATH_FRAME): the wipe path the last extrusion left (a skirt loop
+    // printed in the live frame) goes into the brim's frame with the position, so the retraction
+    // before the brim's travel wipes along it (GCode.cpp 6830-6837: the wipe follows the path of the
+    // loop just printed); =0, the live-frame points read in the absolute frame.
+    if crate::faithful_gate("LIVE_BRIM_WIPE_PATH_FRAME") {
+        writer.translate_wipe_path(to_abs.x as f64 * sf, to_abs.y as f64 * sf);
     }
     crate::gcode::exporter::extrude_perimeters_entities(&brim_abs.entities, writer, config, true, false, None);
     let abs_pos = writer.position();

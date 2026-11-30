@@ -12,5 +12,12 @@
     "sha256": "75f17e0a9a97cf9aa99c73491714e2bf6f051d3c71fdffe73ae6cfa5165e976e",
     "wipes": 256,
     "retractions": 518
+  },
+  "no-layer-change-retraction": {
+    "status": 0,
+    "lines": 14561,
+    "sha256": "103f7b494e553c0d4eba02cbbdbe29366894f3153a8656cb122a0f0c0a9a5658",
+    "wipes": 256,
+    "retractions": 262
   }
 }

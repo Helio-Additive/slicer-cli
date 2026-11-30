@@ -9056,6 +9056,51 @@ impl<'a, R: std::io::Read + std::io::Seek> ReverseLineReader<'a, R> {
         }
     }
 }
+
+// R1029: the C++ overloads of Config.hpp / Config.cpp under their C++ names, each calling the port of
+// that overload (the pattern of model.rs's overload traits). Called as `<C as Trait>::name(..)`.
+
+/// ConfigBase's overloads: Config.hpp:2634 `set_deserialize_strict(std::initializer_list<SetDeserializeItem>)`
+/// (`set_deserialize_strict_items`), `get_abs_value(const t_config_option_key &opt_key, double ratio_over)`
+/// (`get_abs_value_over`), Config.cpp:885 `load_from_json(file, substitution_context, load_inherits_to_config,
+/// key_values, reason)` (`load_from_json_with_context`).
+pub trait ConfigBaseOverloads: ConfigBase {
+    fn set_deserialize_strict(config: &mut Self, items: &[SetDeserializeItem]) -> CfgResult<()> {
+        config.set_deserialize_strict_items(items)
+    }
+    fn get_abs_value(config: &Self, opt_key: &str, ratio_over: f64) -> CfgResult<f64> {
+        config.get_abs_value_over(opt_key, ratio_over)
+    }
+    fn load_from_json(
+        config: &mut Self,
+        file: &str,
+        substitution_context: &mut ConfigSubstitutionContext,
+        load_inherits_to_config: bool,
+        key_values: &mut std::collections::BTreeMap<String, String>,
+        reason: &mut String,
+    ) -> i32 {
+        config.load_from_json_with_context(file, substitution_context, load_inherits_to_config, key_values, reason)
+    }
+}
+
+impl<C: ConfigBase> ConfigBaseOverloads for C {}
+
+/// DynamicConfig's indexed accessors under the C++ names: Config.hpp:2829
+/// `int opt_enum(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_enum_at`) and
+/// `bool opt_bool(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_bool_at`).
+pub trait DynamicConfigIndexedOverloads {
+    fn opt_enum(config: &DynamicConfig, opt_key: &str, idx: u32) -> i32;
+    fn opt_bool(config: &DynamicConfig, opt_key: &str, idx: u32) -> bool;
+}
+
+impl DynamicConfigIndexedOverloads for DynamicConfig {
+    fn opt_enum(config: &DynamicConfig, opt_key: &str, idx: u32) -> i32 {
+        config.opt_enum_at(opt_key, idx)
+    }
+    fn opt_bool(config: &DynamicConfig, opt_key: &str, idx: u32) -> bool {
+        config.opt_bool_at(opt_key, idx)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
