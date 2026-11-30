@@ -7864,6 +7864,17 @@ pub fn reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
     layer_filaments: &[Vec<u32>],
     reorder_first_layer: bool,
 ) -> Option<(Vec<Vec<u32>>, Vec<i32>, Option<FilamentMapsToConfig>)> {
+    try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(config, layer_filaments, reorder_first_layer).ok()
+}
+
+/// [`reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps`] with the error the grouping
+/// throws out of Print::process (ToolOrdering.cpp:3536-3543 get_recommended_filament_maps; e.g.
+/// FilamentGroup.cpp:1029 `No valid nozzle found. Please check nozzle count.`).
+pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
+    config: &ToolOrderingPrintConfig,
+    layer_filaments: &[Vec<u32>],
+    reorder_first_layer: bool,
+) -> Result<(Vec<Vec<u32>>, Vec<i32>, Option<FilamentMapsToConfig>), crate::filament_group::FilamentGroupError> {
     use crate::print_config::enums::FilamentMapMode;
     let print = LiveGroupingPrint::new(config.clone());
     let nozzle_flush_mtx = group_reorder::prepare_flush_matrices(config);
@@ -7886,8 +7897,7 @@ pub fn reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
         &geometric_unprintables,
         &filament_unprintable_volumes,
         &Default::default(),
-    )
-    .ok()?;
+    )?;
     // :3601-3614
     if !print.is_sequential_print() {
         print.set_nozzle_group_result(std::sync::Arc::new(grouping_result.clone()));
@@ -7922,5 +7932,5 @@ pub fn reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
         Some(&mut filament_sequences),
         &HashMap::new(),
     );
-    Some((filament_sequences, filament_maps, maps_to_config))
+    Ok((filament_sequences, filament_maps, maps_to_config))
 }

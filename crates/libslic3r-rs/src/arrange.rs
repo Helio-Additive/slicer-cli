@@ -2688,3 +2688,261 @@ mod tests {
         assert_eq!(out[0].inflation(), 99_999);
     }
 }
+
+/// libnest2d's no-fit polygon of two convex polygons (geometry_traits_nfp.hpp), as the arrangement uses
+/// it (Arrange.cpp:42-48: `NfpImpl<S, NfpLevel::CONVEX_ONLY>` is `nfpConvexOnly<S, boost::rational<LargeInt>>`).
+/// The backend's polygon is counter-clockwise and open (backends/libslic3r/geometries.hpp:103-121).
+pub mod nfp {
+    use super::libnest2d::{dot, dotperp, magnsq, Rational};
+    use crate::geometry::{ExPolygon, Point, Polygon};
+
+    /// geometries.hpp `Point operator-` / `operator+`: int32 coordinates, wrapping.
+    #[inline]
+    fn psub(a: &Point, b: &Point) -> Point {
+        Point::new((a.x as i32).wrapping_sub(b.x as i32) as i64, (a.y as i32).wrapping_sub(b.y as i32) as i64)
+    }
+    #[inline]
+    fn padd(a: &Point, b: &Point) -> Point {
+        Point::new((a.x as i32).wrapping_add(b.x as i32) as i64, (a.y as i32).wrapping_add(b.y as i32) as i64)
+    }
+
+    /// geometry_traits_nfp.hpp:15-20 `_vsort`: y first, then x.
+    #[inline]
+    fn vsort(v1: &Point, v2: &Point) -> bool {
+        if v1.y == v2.y {
+            v1.x < v2.x
+        } else {
+            v1.y < v2.y
+        }
+    }
+
+    /// The sort key of geometry_traits_nfp.hpp:319-380 for one edge vector: its quadrant and the signed
+    /// `lcos^2 / l^2` the comparator compares within a quadrant.
+    fn quadrant(p: &Point) -> (usize, i64, i64) {
+        let ax = Point::new(1, 0);
+        // geometry_traits_nfp.hpp:343
+        let quadrants = [0usize, 3, 1, 2];
+        // geometry_traits_nfp.hpp:347-348
+        let lcos = dot(p, &ax);
+        let lsin = -dotperp(p, &ax);
+        // geometry_traits_nfp.hpp:351-354
+        let q = if lcos == 0 {
+            if lsin > 0 {
+                1
+            } else {
+                3
+            }
+        } else if lsin == 0 {
+            if lcos > 0 {
+                0
+            } else {
+                2
+            }
+        } else {
+            quadrants[(((lcos < 0) as usize) << 1) + (lsin < 0) as usize]
+        };
+        (q, lcos, lsin)
+    }
+
+    /// geometry_traits_nfp.hpp:319-380, the edge comparator of a counter-clockwise shape.
+    fn edge_less(e1: &(Point, Point), e2: &(Point, Point)) -> bool {
+        // geometry_traits_nfp.hpp:325-326
+        let p1 = psub(&e1.1, &e1.0);
+        let p2 = psub(&e2.1, &e2.0);
+        let (q0, lcos0, _) = quadrant(&p1);
+        let (q1, lcos1, _) = quadrant(&p2);
+        if q0 == q1 {
+            // geometry_traits_nfp.hpp:357-372
+            let lsq1 = magnsq(&p1);
+            let lsq2 = magnsq(&p2);
+            let sign: i128 = if q0 == 1 || q0 == 2 { -1 } else { 1 };
+            // `Ratio(lcos[0]) / lsq1 * sign * lcos[0]`; the edges have a positive length, so no division by zero.
+            let pcos1 = Rational::from_int(lcos0 as i128).div_int(lsq1 as i128).expect("edge of positive length").mul_int(sign).mul_int(lcos0 as i128);
+            let pcos2 = Rational::from_int(lcos1 as i128).div_int(lsq2 as i128).expect("edge of positive length").mul_int(sign).mul_int(lcos1 as i128);
+            // geometry_traits_nfp.hpp:367-370, not clockwise
+            return if q0 < 2 { pcos1.gt(&pcos2) } else { pcos1.lt(&pcos2) };
+        }
+        // geometry_traits_nfp.hpp:373-377, not clockwise
+        q0 < q1
+    }
+
+    /// geometry_traits_nfp.hpp:30-68 `__nfp::buildPolygon(edgelist, rpoly, top_nfp)`.
+    pub fn build_polygon(edgelist: &[(Point, Point)], rpoly: &mut ExPolygon, top_nfp: &mut Point) {
+        let rsh = &mut rpoly.contour.points;
+        // geometry_traits_nfp.hpp:39
+        rsh.reserve(2 * edgelist.len());
+        // geometry_traits_nfp.hpp:41-43
+        rsh.push(edgelist[0].0);
+        rsh.push(edgelist[0].1);
+        // geometry_traits_nfp.hpp:48-49 `*std::max_element(begin, end, _vsort)`: the first of the largest.
+        let mut top = rsh[0];
+        for p in rsh.iter().skip(1) {
+            if vsort(&top, p) {
+                top = *p;
+            }
+        }
+        // geometry_traits_nfp.hpp:51-67
+        let mut tmp = 1usize;
+        for e in &edgelist[1..] {
+            let d = psub(&rsh[tmp], &e.0);
+            let p = padd(&e.1, &d);
+            rsh.push(p);
+            if vsort(&top, &p) {
+                top = p;
+            }
+            tmp += 1;
+        }
+        *top_nfp = top;
+    }
+
+    /// geometry_traits_nfp.hpp:270-385 `nfpConvexOnly<RawShape, Ratio>(sh, other)` with
+    /// `Ratio = boost::rational<LargeInt>`: the NFP of the stationary `sh` and the orbiting `other`
+    /// (both strictly convex) and its reference vertex.
+    pub fn nfp_convex_only(sh: &ExPolygon, other: &ExPolygon) -> (ExPolygon, Point) {
+        let mut rsh = ExPolygon::new(Polygon::new());
+        let mut top_nfp = Point::new(0, 0);
+        let mut edgelist: Vec<(Point, Point)> = Vec::new();
+        let s = &sh.contour.points;
+        let o = &other.contour.points;
+        // geometry_traits_nfp.hpp:281-285
+        edgelist.reserve(s.len() + o.len());
+        // geometry_traits_nfp.hpp:286-290: an edge of zero length is not added
+        let mut add_edge = |v1: Point, v2: Point| {
+            if magnsq(&psub(&v2, &v1)) > 0 {
+                edgelist.push((v1, v2));
+            }
+        };
+        // geometry_traits_nfp.hpp:292-304, the backend is open: the closing edge added last
+        if !s.is_empty() {
+            for k in 0..s.len() - 1 {
+                if s[k] != s[k + 1] {
+                    add_edge(s[k], s[k + 1]);
+                }
+            }
+            add_edge(s[s.len() - 1], s[0]);
+        }
+        // geometry_traits_nfp.hpp:306-317: the orbiting shape's edges reversed
+        if !o.is_empty() {
+            for k in 0..o.len() - 1 {
+                if o[k] != o[k + 1] {
+                    add_edge(o[k + 1], o[k]);
+                }
+            }
+            add_edge(o[0], o[o.len() - 1]);
+        }
+        // geometry_traits_nfp.hpp:319-380 `std::sort` (libc++)
+        crate::clipper::libcxx_sort(&mut edgelist, |a, b| edge_less(a, b));
+        // geometry_traits_nfp.hpp:382
+        build_polygon(&edgelist, &mut rsh, &mut top_nfp);
+        (rsh, top_nfp)
+    }
+
+    /// geometry_traits_nfp.hpp:150-159 `leftmostDownVertex(sh)`: `std::min_element` over the contour
+    /// with `_vsort` (the first of equal minima); a default point for an empty shape.
+    pub fn leftmost_down_vertex(sh: &ExPolygon) -> Point {
+        let pts = &sh.contour.points;
+        if pts.is_empty() {
+            return Point::new(0, 0);
+        }
+        let mut smallest = 0usize;
+        for i in 1..pts.len() {
+            if vsort(&pts[i], &pts[smallest]) {
+                smallest = i;
+            }
+        }
+        pts[smallest]
+    }
+
+    /// geometry_traits_nfp.hpp:166-175 `rightmostUpVertex(sh)`: `std::max_element` over the contour
+    /// with `_vsort` (the first of equal maxima); a default point for an empty shape.
+    pub fn rightmost_up_vertex(sh: &ExPolygon) -> Point {
+        let pts = &sh.contour.points;
+        if pts.is_empty() {
+            return Point::new(0, 0);
+        }
+        let mut largest = 0usize;
+        for i in 1..pts.len() {
+            if vsort(&pts[largest], &pts[i]) {
+                largest = i;
+            }
+        }
+        pts[largest]
+    }
+
+    /// geometry_traits_nfp.hpp:182-191 `leftmostBottomVertex(sh)`: the body of `leftmostDownVertex`.
+    #[inline]
+    pub fn leftmost_bottom_vertex(sh: &ExPolygon) -> Point {
+        leftmost_down_vertex(sh)
+    }
+
+    /// geometry_traits_nfp.hpp:200-204 `referenceVertex(sh)`: `rightmostUpVertex(sh)`.
+    #[inline]
+    pub fn reference_vertex(sh: &ExPolygon) -> Point {
+        rightmost_up_vertex(sh)
+    }
+
+    /// geometry_traits_nfp.hpp:205-247 `nfpInnerRectBed<RawBox, RawShape>(bed, other)`: the rectangle the
+    /// reference vertex (`rightmostUpVertex`) of `other` may take inside `bed`, as a closed five-point
+    /// contour, and the reference point `{0, 0}`; an empty shape when `other` is wider or taller than the
+    /// bed by more than one unit (the BBS check against `TCompute<RawShape>(1)`, an int64). The offsets and
+    /// corners are int32 (`coord_t`).
+    pub fn nfp_inner_rect_bed(bed: &super::libnest2d::_Box, other: &ExPolygon) -> (ExPolygon, Point) {
+        // geometry_traits_nfp.hpp:211-219
+        let sbox = super::libnest2d::bounding_box(other);
+        let sheight = sbox.height();
+        let sliding_top = rightmost_up_vertex(other);
+        let left_offset = (sliding_top.x as i32).wrapping_sub(sbox.min_corner().x as i32);
+        let right_offset = (sliding_top.x as i32).wrapping_sub(sbox.max_corner().x as i32);
+        let top_offset = 0i32;
+        let bottom_offset = sheight;
+        // geometry_traits_nfp.hpp:225-228
+        let bed_minx = bed.min_corner().x as i32;
+        let bed_miny = bed.min_corner().y as i32;
+        let bed_maxx = bed.max_corner().x as i32;
+        let bed_maxy = bed.max_corner().y as i32;
+        // geometry_traits_nfp.hpp:230-233
+        let left = bed_minx.wrapping_add(left_offset);
+        let right = bed_maxx.wrapping_add(right_offset);
+        let top = bed_maxy.wrapping_add(top_offset);
+        let bottom = bed_miny.wrapping_add(bottom_offset);
+        // geometry_traits_nfp.hpp:235-241
+        let eps: i64 = 1;
+        if left as i64 > right as i64 + eps || bottom as i64 > top as i64 + eps {
+            return (ExPolygon::new(Polygon::new()), Point::new(0, 0));
+        }
+        // geometry_traits_nfp.hpp:243-247
+        let (l, r, t, b) = (left as i64, right as i64, top as i64, bottom as i64);
+        let mut contour = Polygon::new();
+        contour.points = vec![Point::new(l, t), Point::new(r, t), Point::new(r, b), Point::new(l, b), Point::new(l, t)];
+        (ExPolygon::new(contour), Point::new(0, 0))
+    }
+
+    /// What nfpplacer.hpp:359-405's two `correctNfpPosition` overloads read from the stationary shape: its
+    /// leftmost bottom vertex, of an `_Item` (`stationary.leftmostBottomVertex()`, :381) or of a raw shape
+    /// (`nfp::leftmostBottomVertex(stationary)`, :400).
+    pub trait NfpStationary {
+        fn stationary_leftmost_bottom_vertex(&self) -> Point;
+    }
+
+    impl NfpStationary for ExPolygon {
+        fn stationary_leftmost_bottom_vertex(&self) -> Point {
+            leftmost_bottom_vertex(self)
+        }
+    }
+
+    impl NfpStationary for super::libnest2d::_Item {
+        fn stationary_leftmost_bottom_vertex(&self) -> Point {
+            self.leftmost_bottom_vertex()
+        }
+    }
+
+    /// nfpplacer.hpp:358-405 `correctNfpPosition(nfp, stationary, orbiter)` (both overloads; the `#else`
+    /// arm the pin compiles): moves the NFP so that its leftmost bottom vertex touches the stationary
+    /// shape's (int32 differences and additions). The orbiter is not read by that arm.
+    pub fn correct_nfp_position<S: NfpStationary + ?Sized>(nfp: &mut (ExPolygon, Point), stationary: &S, _orbiter: &super::libnest2d::_Item) {
+        let touch_sh = stationary.stationary_leftmost_bottom_vertex();
+        let touch_nfp = leftmost_bottom_vertex(&nfp.0);
+        let dnfp = psub(&touch_sh, &touch_nfp);
+        super::libnest2d::translate(&mut nfp.0, &dnfp);
+    }
+}

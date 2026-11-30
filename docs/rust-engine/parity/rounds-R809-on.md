@@ -250,9 +250,81 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1023 | Sort what is left of Majora and the H2D job against the saved runs; remove the unused second CoolingBuffer; make the cooling sort and epsilon and `collect_polylines` the pin's; wire the brim on the STL path (opt-in). | SkeletalTrapezoidation, SeamPlacer, CoolingBuffer, ExtrusionEntity, ExtrusionEntityCollection, Surface, Brim, Print, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1024 | Jobs beyond the fixtures: the brim by default on the STL and 3MF path; tree supports through the pin's step by default, with its simplify, lift, wipe and cooling rules; the flush order with every filament; a 3MF from another program on the defaults; `its_convex_hull` as a quickhull; C++ names for the Surface, Point, Line and Polygon overloads. | Brim, Print, PrintObject, PrintApply, GCode, PerimeterGenerator, TriangleMesh, Point, Line, Polygon, Surface, SurfaceCollection, bbs_3mf, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1025 | A 3MF project in the pin's object frame; the first layer's hull with the first-layer islands; normal supports through the pin's step; cooling of support-only layers; lifts over overhangs from the layer's start; tree supports on the 3MF path; the unretract speed and the layer change of a job on the defaults; C++ overloads of Line, Polyline, MultiPoint and BoundingBox. | bbs_3mf, Model, PrintApply, Print, PrintObject, SupportMaterial, GCode, GCodeWriter, Extruder, BoundingBox, Line, Polyline, MultiPoint | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1026 | Close the supported jobs: one positioning travel in `extrude_support`, the first layer's slowdown, the optional fan's keys of a settings file; the start of a job on the defaults; the refusal of a grouping without a nozzle; the no-fit polygon and bed helpers of the arrangement; C++ names for libslic3r.h's templates, the path helpers of utils and two LayerRegion helpers. | GCode, GCodeEditor, Config, FilamentGroup, ToolOrdering, Arrange, libslic3r, utils, LayerRegion, PrintConfig, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1026. The supported jobs close (the fixtures keep R1025's bytes with the
+  round's seven gates on and off; the three-gate arm stays byte-identical to
+  the one-worker `slicer_cli`; `calib_base.3mf` and the two-colour painted
+  cube stay byte-identical).
+  - `SUPPORT_NESTED_FIRST_TRAVEL_PIN` (faithful): the pin's `extrude_support`
+    makes no travel of its own; for a nested collection it recurses (GCode.cpp
+    7068-7069) and the travel is `_extrude`'s, written only when the position
+    differs (7611). The port travelled to the nested collection's stored first
+    point, the nested call travelled again (the doubled `G1 X Y`), and its
+    loops were split from that stored point instead of the position the
+    nozzle left (GCode.cpp 7039-7042, 6679-6684), which is also what the
+    support-only layers of the slim, strong and hybrid styles differed in.
+  - `COOLING_FIRST_LAYER_SLOWDOWN_PIN` (faithful): GCodeEditor.cpp 117 takes
+    `cooling_slow_down_enabled` on every layer; the first layer is only kept
+    out of the outer walls' z smoothing (94, 227). The port switched the
+    slowdown off on the first layer (`G1 F3000` where the pin has `F1234` on
+    a 6 x 6 mm pillar).
+  - `CONFIG_LOAD_FROM_JSON_FAN_FALLBACK` (faithful): `ConfigBase::load_from_json`
+    (Config.cpp 1088-1131) copies an old file's `close_fan_the_first_x_layers`
+    and lets the optional auxiliary fan's four keys fall back to the standard
+    fan's (43-48). On the settings-file path only: `slicer_cli` prints a
+    project's own values as saved. `optional_cooling_fan_speed` was 0 against
+    70; it is not a definition default (a native test now compares all 602
+    keys of `full_print_config()`, the nine enum vectors included: none
+    differs).
+  - With these three: the pillar under a slab with tree(auto) (24,042 lines),
+    normal(auto) (9,713), the snug style, the same model without supports,
+    the brim job `outer-only-support` (24,114) and the Benchy with tree(auto)
+    supports (123,628) are byte-identical to the one-worker `slicer_cli`.
+    Slim 14,255 of 14,677 to 14,481 of 14,668, strong 12,771 of 13,009 to
+    12,893 of 13,004, hybrid 11,461 of 12,267 to 11,540 of 12,269.
+  - The job on the defaults (5,693 of 8,635 to 5,698 of 8,638):
+    `MACHINE_ENVELOPE_M204_PIN` (GCode.cpp 4147-4156: P from
+    `machine_max_acceleration_extruding`, T from `..._travel`; the port wrote
+    the X limit), `START_FAN_PIN` (2875-2882), `START_TEMPERATURES_PIN`
+    (3185-3190, 3248, 4195-4259: `M190` and `M104` before and `M109` after a
+    start G-code that sets no temperature).
+  - #45: no field of the nozzle list differed. The diameter filter of
+    `build_filament_group_context` (ToolOrdering.cpp 1921-1944) leaves no
+    nozzle installed, and the port's grouping already returned the pin's
+    error; the live wrapper dropped it and fell back to the single-matrix
+    order. `LIVE_GROUPING_RUNTIME_ERROR` (faithful) returns it, and the root
+    CLI reports it as main.cpp 12324-12330 does (event `slicing_error`, kind
+    `RuntimeError`, phase `process`, exit 1, no G-code).
+  - `GCode::needs_retraction` (GCode.cpp 8363-8496) has its name in
+    `g_code.rs`; three travel sites call it. No behaviour change.
+  - The arrangement: `arrange::nfp::nfp_convex_only` is libnest2d's
+    `nfpConvexOnly` with `boost::rational` edge comparison and libc++'s sort
+    (geometry_traits_nfp.hpp 31-68, 270-385), equal on 4,000 pairs;
+    `nfp_inner_rect_bed`, `correct_nfp_position` and the vertex helpers equal
+    on 9,000 cases. The optimizer is nlopt's LN_SBPLX (sbplx.c over nldrmd.c
+    and redblack.c); libnest2d sets no xtol, so 2.5.0 (the pin's deps) and
+    2.10.1 evaluate the same points. Not ported yet; nothing is wired.
+  - `PerlUtils::path_to_filename`, `path_to_stem`, `path_to_extension` and
+    `path_to_parent_path` used `std::path` and differed from
+    boost::filesystem's decomposition on 2,456 of 8,000 generated paths; now
+    a port of it. No engine caller.
+  - Findings left open: `sort_remove_duplicates` on doubles keeps the other
+    of `-0.0` and `0.0` in 501 of 3,000 cases (libc++ sorts arithmetic types
+    with a branchless introsort the port's `libcxx_sort` does not emulate;
+    the copies in `gcode/tool_ordering.rs` share it). The live
+    `resolve_group_id` (`region_expansion.rs`) compresses the path where the
+    pin's `group_id` (LayerRegion.cpp 241-250) does not: same roots, other
+    links, and LayerRegion.cpp 390 reads `candidate.group_id` directly. The
+    cooling pass the slice runs is `gcode/cooling.rs`'s `parse_layer_gcode`,
+    not the paired `gcode/g_code_editor.rs`; the start G-code's envelope and
+    temperature lines run in `GCodeHeader`, not in the functions of the
+    C++ names. A painted project sliced where the bundled profiles are not
+    found panics (`out.num_regions > 0`) instead of being refused. With an
+    H2D machine settings file over the X1C calibration project `slicer_cli`
+    prints a prime tower (256 blocks) and the port none (#56).
 - R1025. More of the jobs beyond the fixtures (the fixtures keep R1024's bytes
   with the round's gates on and off, and the three-gate arm stays
   byte-identical to the one-worker `slicer_cli`).

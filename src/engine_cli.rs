@@ -87,6 +87,21 @@ where
             println!("\n[[SLICER_EVENT]] {event}");
             return (format!("Error: {}", refusal.message), 1);
         }
+        if let Some(slicer::Error::ProcessRuntime(e)) = err.downcast_ref::<slicer::Error>() {
+            // main.cpp 12324-12330: the slicing_error event of phase process on stdout, then
+            // the sentence and the hint on stderr, exit 1.
+            let event = serde_json::json!({"event": "slicing_error", "kind": "RuntimeError",
+                "message": e.message, "phase": "process"});
+            println!("\n[[SLICER_EVENT]] {event}");
+            return (
+                format!(
+                    "Slicing RuntimeError: {}\n\nThis may indicate missing or incomplete configuration.\n\
+                     Try using BambuStudio config files with --machine, --filament, --process",
+                    e.message
+                ),
+                1,
+            );
+        }
         if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ConfigRefusal>() {
             // main.cpp:9583-9590: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;

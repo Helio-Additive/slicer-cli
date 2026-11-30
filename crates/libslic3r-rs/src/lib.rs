@@ -659,6 +659,11 @@ pub enum Error {
     #[error("Flow error: {0}")]
     Flow(#[from] crate::flow::FlowError),
 
+    /// A `Slic3r::RuntimeError` thrown out of Print::process (slicer_cli main.cpp 12324-12330
+    /// reports it as the `slicing_error` event of phase `process`).
+    #[error("{0}")]
+    ProcessRuntime(#[source] crate::exception::RuntimeError),
+
     #[error("Cancelled")]
     Cancelled,
 }

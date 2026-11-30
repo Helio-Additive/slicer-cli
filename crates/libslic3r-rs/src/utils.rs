@@ -1481,39 +1481,166 @@ pub fn split_string(s: &str, delimiter: char) -> Vec<String> {
 
 // Utils.cpp:1135  namespace PerlUtils
 pub mod perl_utils {
-    use std::path::Path;
+    //! boost::filesystem v3 (the default of the headers the pin compiles with, filesystem/config.hpp)
+    //! path decomposition on POSIX, the bodies `boost::filesystem::path(src).filename()` etc. run
+    //! (libs/filesystem/src/path.cpp: find_root_directory_start, find_filename_size, is_root_separator,
+    //! filename_v3, stem_v3, extension_v3, parent_path).
 
-    // Utils.cpp:1137  Get a file name including the extension.
-    pub fn path_to_filename(src: &str) -> String {
-        Path::new(src)
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
+    #[inline]
+    fn is_directory_separator(c: u8) -> bool {
+        c == b'/'
     }
 
-    // Utils.cpp:1139  Get a file name without the extension.
-    pub fn path_to_stem(src: &str) -> String {
-        Path::new(src)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
+    /// path.cpp `find_separator(p, size)`: the offset of the first separator, or `size`.
+    fn find_separator(p: &[u8]) -> usize {
+        p.iter().position(|c| is_directory_separator(*c)).unwrap_or(p.len())
     }
 
-    // Utils.cpp:1141  Get just the extension.
-    pub fn path_to_extension(src: &str) -> String {
-        // boost::filesystem extension() includes the leading dot.
-        match Path::new(src).extension() {
-            Some(ext) => format!(".{}", ext.to_string_lossy()),
-            None => String::new(),
+    /// path.cpp `find_root_directory_start(path, size, root_name_size)` (POSIX): the position of the root
+    /// directory (`size` when there is none) and the size of the root name (`//` alone, or `//net`).
+    fn find_root_directory_start(path: &[u8]) -> (usize, usize) {
+        let size = path.len();
+        let mut root_name_size = 0usize;
+        if size == 0 {
+            return (0, root_name_size);
+        }
+        if is_directory_separator(path[0]) {
+            if size >= 2 && is_directory_separator(path[1]) {
+                if size == 2 {
+                    // The whole path is just a pair of separators
+                    root_name_size = 2;
+                    return (2, root_name_size);
+                }
+                if !is_directory_separator(path[2]) {
+                    // case "//net {/}"
+                    let pos = 2 + find_separator(&path[2..]);
+                    root_name_size = pos;
+                    return (pos, root_name_size);
+                }
+            }
+            return (0, root_name_size);
+        }
+        (size, root_name_size)
+    }
+
+    /// path.cpp `is_root_separator(str, root_dir_pos, pos)`: whether the separator at `pos` belongs to the
+    /// root directory (redundant separators skipped).
+    fn is_root_separator(s: &[u8], root_dir_pos: usize, mut pos: usize) -> bool {
+        while pos > root_dir_pos && is_directory_separator(s[pos - 1]) {
+            pos -= 1;
+        }
+        pos == root_dir_pos
+    }
+
+    /// path.cpp `find_filename_size(str, root_name_size, end_pos)`.
+    fn find_filename_size(s: &[u8], root_name_size: usize, end_pos: usize) -> usize {
+        let mut pos = end_pos;
+        while pos > root_name_size {
+            pos -= 1;
+            if is_directory_separator(s[pos]) {
+                pos += 1; // filename starts past the separator
+                break;
+            }
+        }
+        end_pos - pos
+    }
+
+    /// path.cpp `path_algorithms::filename_v3(p)`.
+    fn filename_v3(s: &[u8]) -> Vec<u8> {
+        let size = s.len();
+        let (root_dir_pos, root_name_size) = find_root_directory_start(s);
+        let (pos, filename_size);
+        if root_dir_pos < size && is_directory_separator(s[size - 1]) && is_root_separator(s, root_dir_pos, size - 1) {
+            // Return root directory
+            pos = root_dir_pos;
+            filename_size = 1usize;
+        } else if root_name_size == size {
+            // Return root name
+            pos = 0usize;
+            filename_size = root_name_size;
+        } else {
+            filename_size = find_filename_size(s, root_name_size, size);
+            pos = size - filename_size;
+            if filename_size == 0 && pos > root_name_size && is_directory_separator(s[pos - 1]) && !is_root_separator(s, root_dir_pos, pos - 1) {
+                return b".".to_vec();
+            }
+        }
+        s[pos..pos + filename_size].to_vec()
+    }
+
+    /// path.cpp `path_algorithms::stem_v3(p)`: the filename up to its last dot, unless it is `.` or `..`.
+    fn stem_v3(s: &[u8]) -> Vec<u8> {
+        let mut name = filename_v3(s);
+        if name != b"." && name != b".." {
+            if let Some(pos) = name.iter().rposition(|c| *c == b'.') {
+                name.truncate(pos);
+            }
+        }
+        name
+    }
+
+    /// path.cpp `path_algorithms::extension_v3(p)`: from the filename's last dot, empty for `.` and `..`.
+    fn extension_v3(s: &[u8]) -> Vec<u8> {
+        let name = filename_v3(s);
+        if name == b"." || name == b".." {
+            return Vec::new();
+        }
+        match name.iter().rposition(|c| *c == b'.') {
+            Some(pos) => name[pos..].to_vec(),
+            None => Vec::new(),
         }
     }
 
-    // Utils.cpp:1143  Get a directory without the trailing slash.
+    /// path.cpp `path::parent_path()`.
+    fn parent_path(s: &[u8]) -> Vec<u8> {
+        let size = s.len();
+        let (root_dir_pos, root_name_size) = find_root_directory_start(s);
+        let filename_size = find_filename_size(s, root_name_size, size);
+        let mut end_pos = size - filename_size;
+        loop {
+            if end_pos <= root_name_size {
+                // Keep the root name as the parent path if there was a filename
+                if filename_size == 0 {
+                    end_pos = 0;
+                }
+                break;
+            }
+            end_pos -= 1;
+            if !is_directory_separator(s[end_pos]) {
+                end_pos += 1;
+                break;
+            }
+            if end_pos == root_dir_pos {
+                // Keep the trailing root directory if there was a filename
+                end_pos += (filename_size > 0) as usize;
+                break;
+            }
+        }
+        s[..end_pos].to_vec()
+    }
+
+    fn to_string(v: Vec<u8>) -> String {
+        String::from_utf8(v).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    }
+
+    // Utils.cpp:1116  Get a file name including the extension.
+    pub fn path_to_filename(src: &str) -> String {
+        to_string(filename_v3(src.as_bytes()))
+    }
+
+    // Utils.cpp:1118  Get a file name without the extension.
+    pub fn path_to_stem(src: &str) -> String {
+        to_string(stem_v3(src.as_bytes()))
+    }
+
+    // Utils.cpp:1120  Get just the extension.
+    pub fn path_to_extension(src: &str) -> String {
+        to_string(extension_v3(src.as_bytes()))
+    }
+
+    // Utils.cpp:1122  Get a directory without the trailing slash.
     pub fn path_to_parent_path(src: &str) -> String {
-        Path::new(src)
-            .parent()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        to_string(parent_path(src.as_bytes()))
     }
 }
 

@@ -8,5 +8,16 @@
   "layer num": 0,
   "update layer progress": 0,
   "M106 P2 S0": 0
- }
+ },
+ "m204": [
+  "M204 P1500 R1500 T1500"
+ ],
+ "before_start_gcode": [
+  "M104 S200 ; set nozzle temperature",
+  "M106 S0",
+  "M190 S35 ; set bed temperature and wait for it to be reached"
+ ],
+ "after_start_gcode": [
+  "M109 S200 ; set nozzle temperature and wait for it to be reached"
+ ]
 }

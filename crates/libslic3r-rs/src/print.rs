@@ -3941,12 +3941,29 @@ impl Print {
                                 v
                             })
                             .collect();
-                        if let Some((seqs, maps, maps_to_config)) =
+                        // LIVE_GROUPING_RUNTIME_ERROR (on): the grouping's RuntimeError leaves Print::process
+                        // (ToolOrdering.cpp:3536-3543; FilamentGroup.cpp:1029 `No valid nozzle found. Please
+                        // check nozzle count.`); =0, the single-matrix order below as before.
+                        let grouped = if crate::faithful_gate("LIVE_GROUPING_RUNTIME_ERROR") {
+                            match crate::gcode::tool_ordering::try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
+                                &cfg,
+                                &layer_filaments,
+                                !flo_gate,
+                            ) {
+                                Ok(grouped) => Some(grouped),
+                                Err(crate::filament_group::FilamentGroupError::Runtime(e)) => {
+                                    return Err(crate::Error::ProcessRuntime(e));
+                                }
+                                Err(_) => None,
+                            }
+                        } else {
                             crate::gcode::tool_ordering::reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
                                 &cfg,
                                 &layer_filaments,
                                 !flo_gate,
                             )
+                        };
+                        if let Some((seqs, maps, maps_to_config)) = grouped
                         {
                             pending_filament_maps = maps_to_config.map(|m| (cfg.clone(), m));
                             if crate::probe_enabled("H2DPROBE") {

@@ -3107,11 +3107,7 @@ pub fn extrude_collection(
                     // (min-travel, leaving-outer-wall force, reduce-infill skip).
                     let from = writer_last_pos(writer);
                     let to = crate::Point::new(crate::scale(tx), crate::scale(ty));
-                    if support_travel_skips_retraction(writer, from, to, entity_role) {
-                        false
-                    } else {
-                        writer.needs_retraction_faithful(from, to, entity_role, travel_len)
-                    }
+                    needs_retraction(writer, from, to, entity_role, travel_len)
                 } else {
                     writer.needs_retraction_for_travel(travel_len)
                 };
@@ -5315,6 +5311,38 @@ fn support_travel_skips_retraction(
     })
 }
 
+/// `GCode::needs_retraction` (GCode.cpp:8363-8496): whether the travel from `travel_from`
+/// to `travel_to` before an extrusion of `role` is retracted, with the lift type resolved
+/// for it (`GCode::travel_to` asks it, GCode.cpp:8207). The statements in the pin's order
+/// and where each one's body lives:
+/// - :8365-8368 a travel shorter than retraction_minimum_travel: no retraction
+///   (`GCodeWriter::needs_retraction_decision`, gcode/writer.rs);
+/// - :8371-8426 `is_through_overhang`, :8428-8439 the clipped travel it is asked about
+///   (`GCodeWriter::is_through_overhang` / `resolve_travel_lift_type`, gcode/writer.rs);
+/// - :8441-8451 the forced retraction after an outer or overhang wall
+///   (`needs_retraction_decision`);
+/// - :8453-8464 a support travel inside one of the support layer's islands: no
+///   retraction ([`support_travel_skips_retraction`], which tests the forced retraction
+///   before it as the pin does; the minimum travel returns false either way);
+/// - :8466-8486 reduce_infill_retraction inside the internal regions
+///   (`needs_retraction_decision`);
+/// - :8488-8495 otherwise a retraction with the lift type (`needs_retraction_decision`).
+/// A writer that is already retracted answers false (`needs_retraction_faithful`), as
+/// the call sites had it before this function took the pin's name (R1026, no change of
+/// behaviour).
+pub fn needs_retraction(
+    writer: &mut GCodeWriter,
+    travel_from: crate::Point,
+    travel_to: crate::Point,
+    role: crate::extrusion_entity::ExtrusionRole,
+    travel_len_mm: f64,
+) -> bool {
+    if support_travel_skips_retraction(writer, travel_from, travel_to, role) {
+        return false;
+    }
+    writer.needs_retraction_faithful(travel_from, travel_to, role, travel_len_mm)
+}
+
 /// Extrude support material fills.
 ///
 /// C++ reference: GCode::extrude_support()
@@ -5428,7 +5456,21 @@ pub fn extrude_support(
 
     // First positioning travel before the chained non-ironing group, matching
     // the prior behaviour (retract + travel to the reordered first point).
-    if let Some(first_pt) = extrusions.first().and_then(|e| {
+    // R1026 SUPPORT_NESTED_FIRST_TRAVEL_PIN (faithful), first half: the pin's extrude_support
+    // makes no travel; for a nested collection it recurses (GCode.cpp:7068-7069) and the travel
+    // is `_extrude`'s to the first path the nested call prints (GCode.cpp:7611), a loop
+    // being split at the point nearest the position the nozzle really left
+    // (GCode.cpp:6679-6684) and the nested entities chained from that position
+    // (GCode.cpp:7039-7042). The port went to the stored first point of the nested
+    // collection before recursing, so the nested call chained and split from there (the
+    // slim, strong and hybrid tree styles: the first layer's order and the support-only
+    // layers' loop starts). With a collection first, this call positions nothing; the
+    // nested one does. `=0`: the travel to the collection's first point, and the nested
+    // call's travel after it (below).
+    let nested_first = extrude_support_pin
+        && matches!(extrusions.first(), Some(ExtrusionEntityType::Collection(_)))
+        && crate::faithful_gate("SUPPORT_NESTED_FIRST_TRAVEL_PIN");
+    if let Some(first_pt) = extrusions.first().filter(|_| !nested_first).and_then(|e| {
         if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
             let from = if extrude_support_pin {
                 support_m_last_pos(writer)
@@ -5440,8 +5482,26 @@ pub fn extrude_support(
             get_entity_first_point(e)
         }
     }) {
-        // ZSMOOTH_FAITHFUL: faithful needs_retraction (R167).
-        {
+        // R1026 SUPPORT_NESTED_FIRST_TRAVEL_PIN (faithful), second half: the pin's extrude_support has no
+        // travel of its own (GCode.cpp:7011-7083); the travel is `_extrude`'s, written only
+        // `if (!m_last_pos_defined || m_last_pos != path.first_point() || m_need_change_layer_lift_z)`
+        // (GCode.cpp:7611). A nested collection (GCode.cpp:7068-7069 recurses) whose first
+        // path starts where the outer call's travel already went gets none; the port wrote
+        // a second `G1 X.. Y..` of no length there (the first support path of the first
+        // layer). `_extrude`'s unretract (GCode.cpp:7635) stays. `=0`: the travel always.
+        let pin_travel_needed = !(extrude_support_pin
+            && crate::faithful_gate("SUPPORT_NESTED_FIRST_TRAVEL_PIN"))
+            || {
+                let pos = writer.position();
+                let dx = pos.x - crate::unscale(first_pt.x());
+                let dy = pos.y - crate::unscale(first_pt.y());
+                travel_needed_to_first_point(writer, first_pt, dx * dx + dy * dy, false)
+                    || writer.m_need_change_layer_lift_z
+            };
+        if !pin_travel_needed {
+            writer.unretract();
+        } else {
+            // ZSMOOTH_FAITHFUL: faithful needs_retraction (R167).
             let __zs_do_retract = if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
                 let from = writer_last_pos(writer);
                 let dx = crate::unscale(first_pt.x()) - crate::unscale(from.x);
@@ -5451,11 +5511,7 @@ pub fn extrude_support(
                     .first()
                     .map(get_entity_role)
                     .unwrap_or(crate::extrusion_entity::ExtrusionRole::InternalInfill);
-                if support_travel_skips_retraction(writer, from, first_pt, role) {
-                    false
-                } else {
-                    writer.needs_retraction_faithful(from, first_pt, role, travel_len)
-                }
+                needs_retraction(writer, from, first_pt, role, travel_len)
             } else {
                 true
             };
@@ -5613,11 +5669,7 @@ fn loop_path_travel_first(writer: &mut GCodeWriter, path: &ExtrusionPath) {
         let did_retract = if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
             let from = writer_last_pos(writer);
             let to = crate::Point::new(crate::scale(tx), crate::scale(ty));
-            if support_travel_skips_retraction(writer, from, to, path.role) {
-                false
-            } else {
-                writer.needs_retraction_faithful(from, to, path.role, travel_len)
-            }
+            needs_retraction(writer, from, to, path.role, travel_len)
         } else {
             writer.needs_retraction_for_travel(travel_len)
         };
@@ -8661,11 +8713,35 @@ impl GCodeHeader {
             ));
             // M204: P=print accel (same as X), R=retract accel, T=travel accel (same as P)
             let print_accel = get_first("machine_max_acceleration_x", "20000");
+            // R1026 MACHINE_ENVELOPE_M204_PIN (faithful): GCode.cpp:4147-4156
+            // (print_machine_envelope) writes P from machine_max_acceleration_extruding and T
+            // from it as well for the legacy Marlin flavor, else from
+            // machine_max_acceleration_travel, each as `int(value + 0.5)`. The port wrote
+            // machine_max_acceleration_x for both (`M204 P1000 R1500 T1000` on the print
+            // config's defaults where the pin writes `P1500 R1500 T1500`). `=0`: the X limit.
+            let (m204_p, m204_t) = if crate::faithful_gate("MACHINE_ENVELOPE_M204_PIN") {
+                let rounded = |key: &str, default: &str| -> String {
+                    let value = get_first(key, default);
+                    match value.trim().parse::<f64>() {
+                        Ok(v) => ((v + 0.5) as i32).to_string(),
+                        Err(_) => value,
+                    }
+                };
+                let extruding = rounded("machine_max_acceleration_extruding", &print_accel);
+                let travel = if c.gcode_flavor == crate::print_config::GCodeFlavor::MarlinLegacy {
+                    extruding.clone()
+                } else {
+                    rounded("machine_max_acceleration_travel", &extruding)
+                };
+                (extruding, travel)
+            } else {
+                (print_accel.clone(), print_accel.clone())
+            };
             s.push_str(&format!(
                 "M204 P{} R{} T{}\n",
-                print_accel,
+                m204_p,
                 get_first("machine_max_acceleration_retracting", "5000"),
-                print_accel
+                m204_t
             ));
             s.push_str(&format!(
                 "M205 X{:.2} Y{:.2} Z{:.2} E{:.2}\n",
@@ -8685,7 +8761,37 @@ impl GCodeHeader {
             // Fan off before machine_start_gcode (matches BambuStudio GCode.cpp preamble)
             // Only emit for printers with auxiliary cooling fans (X1C, P1S, etc.)
             // A1 mini doesn't have P2 aux fan, so skip for those printers
-            if c.auxiliary_fan {
+            // R1026 START_FAN_PIN (faithful): GCode.cpp:2875-2882, `if
+            // (close_fan_the_first_x_layers.get_at(initial_extruder_id))` the part fan at
+            // first_x_layer_part_fan_speed (`m_writer.set_fan`), and the auxiliary fans at 0
+            // only for a printer that has them. The port wrote both lines for a printer with
+            // an auxiliary fan and none otherwise. `=0`: that.
+            if crate::faithful_gate("START_FAN_PIN") {
+                let initial = startup.map_or(0, |start| start.initial) as usize;
+                let at = |key: &str, default: i64| -> i64 {
+                    settings
+                        .get(key)
+                        .and_then(|v| match v {
+                            serde_json::Value::Array(a) => {
+                                a.get(initial).or(a.first()).and_then(|x| x.as_str()).map(str::to_owned)
+                            }
+                            serde_json::Value::String(t) => Some(t.clone()),
+                            _ => None,
+                        })
+                        .and_then(|t| t.trim().parse::<f64>().ok())
+                        .map_or(default, |f| f as i64)
+                };
+                if at("close_fan_the_first_x_layers", 1) != 0 {
+                    let mut fan_writer = crate::g_code_writer::GCodeWriter::new();
+                    fan_writer.update_config(|config| {
+                        config.gcode_flavor = c.gcode_flavor;
+                    });
+                    s.push_str(&fan_writer.set_fan(at("first_x_layer_part_fan_speed", 0).max(0) as u32));
+                    if c.auxiliary_fan {
+                        s.push_str("M106 P2 S0\n");
+                    }
+                }
+            } else if c.auxiliary_fan {
                 s.push_str("M106 S0\n");
                 s.push_str("M106 P2 S0\n");
             }
@@ -8706,6 +8812,8 @@ impl GCodeHeader {
         }
 
         // Machine start G-code — process template from settings if available
+        let custom_tag_at = s.len();
+        let mut temperatures_after_start = String::new();
         s.push_str("; FEATURE: Custom\n");
         let pp_live = crate::faithful_gate("PLACEHOLDER_PARSER_LIVE");
         if let (true, Some(settings)) = (pp_live, self.raw_settings.as_ref()) {
@@ -8729,6 +8837,13 @@ impl GCodeHeader {
                     startup.is_none(),
                 );
                 writeln_to(&mut s, &machine_start_gcode);
+                // R1026 START_TEMPERATURES_PIN (faithful): GCode.cpp:3185-3190 before the start
+                // G-code and :3248 after the `;VT` line.
+                if crate::faithful_gate("START_TEMPERATURES_PIN") {
+                    let (before, after) = self.first_layer_temperatures(settings, &machine_start_gcode, startup);
+                    s.insert_str(custom_tag_at, &before);
+                    temperatures_after_start = after;
+                }
             }
             s.push_str("; MACHINE_START_GCODE_END\n");
             // GCode.cpp:3214-3233: the start G-code of the first non-support filament, with the
@@ -8773,6 +8888,7 @@ impl GCodeHeader {
             } else {
                 s.push_str(&format!(";VT{initial}\n"));
             }
+            s.push_str(&temperatures_after_start);
             s.push_str(&preamble);
             // GCode.cpp 3363.
             if !crate::faithful_gate("EXPORT_PRINTER_KIND") || self.printer_is_bbl() {
@@ -8839,6 +8955,98 @@ impl GCodeHeader {
         // all temperature/positioning. No extra commands needed.
 
         s
+    }
+
+    /// The first layer's temperatures the export writes itself when the processed start G-code
+    /// does not set them (GCode.cpp:3185-3190, :3248): `_print_first_layer_bed_temperature`
+    /// (GCode.cpp:4195-4220, with wait) and `_print_first_layer_extruder_temperatures`
+    /// (GCode.cpp:4228-4259) without wait, both before the start G-code and not for Klipper,
+    /// and the extruder temperatures with wait after the `;VT` line. Returns the two texts.
+    /// The bed temperature is `get_bed_temperature(initial, true, curr_bed_type)`
+    /// (GCode.cpp:4173-4178), or for bed_temperature_formula = by_highest_temp the highest
+    /// (:4180-4189; the pin takes it over the first layer's filaments,
+    /// `get_slice_used_filaments(true)`, the header only has the job's used filaments and
+    /// takes it over those); the nozzle temperatures are
+    /// nozzle_temperature_initial_layer of the printing extruders (the first printing one
+    /// only with single_extruder_multi_material), plus standby_temperature_delta with
+    /// ooze_prevention, each written when above zero. The pin's list is `print.extruders()`
+    /// (the objects' and supports' extruders, a painted volume's filaments included); the
+    /// header has the job's used filaments and writes one line for each of those, so a
+    /// painted object sliced with one filament gets one line where the pin writes two.
+    /// R1026, gate START_TEMPERATURES_PIN.
+    fn first_layer_temperatures(
+        &self,
+        settings: &serde_json::Value,
+        machine_start_gcode: &str,
+        startup: Option<&ExportStartupFilaments>,
+    ) -> (String, String) {
+        use crate::g_code_writer::TemperatureCommandType;
+        use crate::print_config::GCodeFlavor;
+        let c = &self.config;
+        let initial = startup.map_or(0, |start| start.initial) as usize;
+        let text = |key: &str, idx: usize| -> Option<String> {
+            settings.get(key).and_then(|v| match v {
+                serde_json::Value::Array(a) => a.get(idx).or(a.first()).and_then(|x| x.as_str()).map(str::to_owned),
+                serde_json::Value::String(t) => Some(t.clone()),
+                _ => None,
+            })
+        };
+        let int = |key: &str, idx: usize| -> i32 {
+            text(key, idx).and_then(|t| t.trim().parse::<f64>().ok()).map_or(0, |f| f as i32)
+        };
+        let extruders: Vec<u32> = self.used_filaments.clone().unwrap_or_else(|| vec![initial as u32]);
+        let mut writer = crate::g_code_writer::GCodeWriter::new();
+        writer.update_config(|config| {
+            config.gcode_flavor = c.gcode_flavor;
+        });
+        let mut before = String::new();
+        if c.gcode_flavor != GCodeFlavor::Klipper {
+            let bed_type = text("curr_bed_type", 0)
+                .and_then(|name| crate::print_config::enums::s_keys_map_BedType.get(name.as_str()).copied())
+                .map_or(crate::print_config::enums::BedType::BtPC, crate::print_config::enums::BedType::from_i32);
+            let key = crate::print_config::config_def::get_bed_temp_1st_layer_key(bed_type);
+            let bed_temp = if text("bed_temperature_formula", 0).as_deref() == Some("by_highest_temp") {
+                extruders.iter().map(|&f| int(&key, f as usize)).max().unwrap_or(0)
+            } else {
+                int(&key, initial)
+            };
+            let mut temp_by_gcode = -1;
+            let temp_set_by_gcode =
+                gcode_class::custom_gcode_sets_temperature(machine_start_gcode, 140, 190, false, &mut temp_by_gcode);
+            let set_temp_gcode = writer.set_bed_temperature(bed_temp, true);
+            if !temp_set_by_gcode {
+                before.push_str(&set_temp_gcode);
+            }
+        }
+        let extruder_temperatures = |wait: bool| -> String {
+            let mut out = String::new();
+            let mut temp_by_gcode = -1;
+            let include_g10 = c.gcode_flavor == GCodeFlavor::RepRapFirmware;
+            if gcode_class::custom_gcode_sets_temperature(machine_start_gcode, 104, 109, include_g10, &mut temp_by_gcode) {
+                return out;
+            }
+            if text("single_extruder_multi_material", 0).as_deref() == Some("1") {
+                let temp = int("nozzle_temperature_initial_layer", initial);
+                if temp > 0 {
+                    out.push_str(&writer.set_temperature(temp as u32, wait, initial as i32, TemperatureCommandType::Default));
+                }
+            } else {
+                for &tool_id in &extruders {
+                    let mut temp = int("nozzle_temperature_initial_layer", tool_id as usize);
+                    if text("ooze_prevention", 0).as_deref() == Some("1") {
+                        temp += int("standby_temperature_delta", 0);
+                    }
+                    if temp > 0 {
+                        out.push_str(&writer.set_temperature(temp as u32, wait, tool_id as i32, TemperatureCommandType::Default));
+                    }
+                }
+            }
+            out
+        };
+        if c.gcode_flavor != GCodeFlavor::Klipper {
+            before.push_str(&extruder_temperatures(false));
+        }
+        (before, extruder_temperatures(true))
     }
 
     /// Generate the complete header (all blocks).

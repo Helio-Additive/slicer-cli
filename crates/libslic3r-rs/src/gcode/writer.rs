@@ -1700,6 +1700,10 @@ impl GCodeWriter {
         // travel acceleration (GCodeWriter.cpp:464-478).
         self.flush_deferred_travel_accel();
         let f = feedrate.unwrap_or(self.config.travel_speed * 60.0);
+        // R1026 probe TRAVEL_TO_CALLER_PROBE (diagnostic only): who asks for a travel of no length.
+        if crate::probe_enabled("TRAVEL_TO_CALLER_PROBE") && x == self.x && y == self.y {
+            eprintln!("TRAVELTO zero-length to ({x}, {y})\n{}", std::backtrace::Backtrace::force_capture());
+        }
 
         // Track travel distance and time
         let dx = x - self.x;

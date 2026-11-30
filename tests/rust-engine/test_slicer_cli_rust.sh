@@ -176,12 +176,15 @@ expect_exit printer-default-plate 0 -- python3 "$ROOT/tests/rust-engine/printer_
 expect_exit settings-nozzle-stats 0 -- python3 "$ROOT/tests/rust-engine/settings_nozzle_stats.py" "$BIN"
 expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_layer_heights.py" "$BIN"
 # The pin's brim (LIVE_BRIM_PIN): every job that matches slicer_cli byte for byte. Not yet: the job with two
-# model files (slicer_cli-rust takes one) and the one with supports (no support printed yet).
-expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto
+# model files (slicer_cli-rust takes one). The one with supports is in since R1026 (the supports' brim,
+# then the supports with one travel to their first path, GCode.cpp 7611).
+expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto,outer-only-support
 expect_exit foreign-3mf-defaults 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_defaults.py" "$BIN"
 expect_exit single-filament-prime-tower 0 -- python3 "$ROOT/tests/rust-engine/single_filament_prime_tower.py" "$BIN"
 expect_exit threemf-object-frame 0 -- python3 "$ROOT/tests/rust-engine/threemf_object_frame.py" "$BIN"
 expect_exit threemf-tree-support 0 -- python3 "$ROOT/tests/rust-engine/threemf_tree_support.py" "$BIN"
+expect_exit aux-fan-fallback 0 -- python3 "$ROOT/tests/rust-engine/aux_fan_fallback.py" "$BIN"
+expect_exit no-valid-nozzle 0 -- python3 "$ROOT/tests/rust-engine/no_valid_nozzle.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
@@ -194,6 +197,8 @@ expect_exit tree-support-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_suppor
 # styles, the cooling of support-only layers and the lifts (NORMAL_SUPPORT_PIN, COOLING_FLUSH_AT_OBJECT_LAYER,
 # LAYER_HEIGHT_G6, LIFT_TRAVEL_BBOX_DEFINED, LIFT_OVERHANGS_AT_LAYER_START).
 expect_exit foreign-3mf-gcode-lines 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_gcode_lines.py" "$BIN"
+# A first layer shorter than the layer time is slowed down like any other (GCodeEditor.cpp 117).
+expect_exit first-layer-slowdown 0 -- python3 "$ROOT/tests/rust-engine/first_layer_slowdown.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -54,6 +54,390 @@ pub fn unscale(coord: i64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
+// The free templates of libslic3r.h:130-400
+// ---------------------------------------------------------------------------
+
+/// The source of libslic3r.h's `append` / `append_reversed` overloads: a borrowed vector or slice
+/// (`const std::vector<T> &`, copied) or a mutable vector (`std::vector<T> &&`, moved out and left empty
+/// with no capacity, as `src.clear(); src.shrink_to_fit();`).
+pub trait AppendSource<T> {
+    /// libslic3r.h:131-137 / 140-149
+    fn append_to(self, dest: &mut Vec<T>);
+    /// libslic3r.h:163-169 / 173-184
+    fn append_reversed_to(self, dest: &mut Vec<T>);
+}
+
+impl<T: Clone> AppendSource<T> for &Vec<T> {
+    fn append_to(self, dest: &mut Vec<T>) {
+        self.as_slice().append_to(dest)
+    }
+    fn append_reversed_to(self, dest: &mut Vec<T>) {
+        self.as_slice().append_reversed_to(dest)
+    }
+}
+
+impl<T: Clone> AppendSource<T> for &[T] {
+    /// libslic3r.h:131-137: `if (dest.empty()) dest = src; else dest.insert(dest.end(), src.begin(), src.end());`
+    fn append_to(self, dest: &mut Vec<T>) {
+        if dest.is_empty() {
+            *dest = self.to_vec();
+        } else {
+            dest.extend_from_slice(self);
+        }
+    }
+    /// libslic3r.h:163-169: an empty `dest` takes `src` as it is (not reversed), else `src` is appended in
+    /// reverse.
+    fn append_reversed_to(self, dest: &mut Vec<T>) {
+        if dest.is_empty() {
+            *dest = self.to_vec();
+        } else {
+            dest.extend(self.iter().rev().cloned());
+        }
+    }
+}
+
+impl<T> AppendSource<T> for &mut Vec<T> {
+    /// libslic3r.h:140-149
+    fn append_to(self, dest: &mut Vec<T>) {
+        if dest.is_empty() {
+            *dest = std::mem::take(self);
+        } else {
+            dest.reserve(self.len());
+            dest.extend(self.drain(..));
+        }
+        clear_and_shrink(self);
+    }
+    /// libslic3r.h:173-184: an empty `dest` takes `src` as it is (not reversed).
+    fn append_reversed_to(self, dest: &mut Vec<T>) {
+        if dest.is_empty() {
+            *dest = std::mem::take(self);
+        } else {
+            dest.reserve(self.len());
+            dest.extend(self.drain(..).rev());
+        }
+        clear_and_shrink(self);
+    }
+}
+
+/// libslic3r.h:130-149 `append(dest, src)`, both overloads (see [`AppendSource`]).
+#[inline]
+pub fn append<T, S: AppendSource<T>>(dest: &mut Vec<T>, src: S) {
+    src.append_to(dest)
+}
+
+/// libslic3r.h:152-159 `clear_and_shrink(vec)`: swaps with an empty vector, so no capacity is left.
+#[inline]
+pub fn clear_and_shrink<T>(vec: &mut Vec<T>) {
+    let mut tmp = Vec::new();
+    std::mem::swap(vec, &mut tmp);
+    debug_assert!(vec.capacity() == 0);
+}
+
+/// libslic3r.h:161-184 `append_reversed(dest, src)`, both overloads (see [`AppendSource`]).
+#[inline]
+pub fn append_reversed<T, S: AppendSource<T>>(dest: &mut Vec<T>, src: S) {
+    src.append_reversed_to(dest)
+}
+
+/// The C-style conversion `(T_TO)a` of libslic3r.h:186-194's `cast`, for the arithmetic types (`as`: a
+/// float to an integer truncates toward zero, as C++ does for a value in range).
+pub trait CastFrom<F> {
+    fn cast_from(a: F) -> Self;
+}
+
+macro_rules! cast_from_impls {
+    ($($to:ty),*) => {
+        $(
+            impl CastFrom<f64> for $to { #[inline] fn cast_from(a: f64) -> Self { a as $to } }
+            impl CastFrom<f32> for $to { #[inline] fn cast_from(a: f32) -> Self { a as $to } }
+            impl CastFrom<i32> for $to { #[inline] fn cast_from(a: i32) -> Self { a as $to } }
+            impl CastFrom<i64> for $to { #[inline] fn cast_from(a: i64) -> Self { a as $to } }
+            impl CastFrom<u32> for $to { #[inline] fn cast_from(a: u32) -> Self { a as $to } }
+            impl CastFrom<usize> for $to { #[inline] fn cast_from(a: usize) -> Self { a as $to } }
+        )*
+    };
+}
+cast_from_impls!(f64, f32, i32, i64, u32, usize);
+
+/// libslic3r.h:186-194 `cast<T_TO>(src)`: each element converted with `(T_TO)a`.
+pub fn cast<TTo: CastFrom<TFrom>, TFrom: Copy>(src: &[TFrom]) -> Vec<TTo> {
+    let mut dst = Vec::with_capacity(src.len());
+    for a in src {
+        dst.push(TTo::cast_from(*a));
+    }
+    dst
+}
+
+/// libslic3r.h:196-202 `remove_nulls(vec)`: `std::remove_if` of the null pointers (`None` here), order kept.
+#[inline]
+pub fn remove_nulls<T>(vec: &mut Vec<Option<T>>) {
+    vec.retain(|ptr| ptr.is_some());
+}
+
+/// libslic3r.h:204-209 `sort_remove_duplicates(vec)`: libc++'s `std::sort` (so of equal elements, such as
+/// `-0.0` and `0.0`, the one `std::unique` keeps is the pin's), then `std::unique` with `==`.
+pub fn sort_remove_duplicates<T: Copy + PartialOrd>(vec: &mut Vec<T>) {
+    crate::clipper::libcxx_sort(vec.as_mut_slice(), |a, b| a < b);
+    // std::unique: keeps the first of each run of equal neighbours
+    if vec.is_empty() {
+        return;
+    }
+    let mut result = 0usize;
+    for first in 1..vec.len() {
+        if !(vec[result] == vec[first]) {
+            result += 1;
+            vec[result] = vec[first];
+        }
+    }
+    vec.truncate(result + 1);
+}
+
+/// libslic3r.h:211-215 `make_unique<T>(args...)`: a new owned `T`.
+#[inline]
+pub fn make_unique<T>(value: T) -> Box<T> {
+    Box::new(value)
+}
+
+/// libslic3r.h:219-238 `lower_bound_by_predicate(first, last, lower_than_key)`: the index of the first
+/// element for which `lower_than_key` is false, by the same halving loop.
+pub fn lower_bound_by_predicate<T, P: FnMut(&T) -> bool>(v: &[T], mut lower_than_key: P) -> usize {
+    let mut first = 0usize;
+    let mut count = v.len();
+    while count > 0 {
+        let mut it = first;
+        let step = count / 2;
+        it += step;
+        if lower_than_key(&v[it]) {
+            it += 1;
+            first = it;
+            count -= step + 1;
+        } else {
+            count = step;
+        }
+    }
+    first
+}
+
+/// libslic3r.h:241-250 `binary_find(first, last, value, comp)`: `std::lower_bound` (libc++'s halving loop,
+/// `comp(*it, value)`), then the index if `!comp(value, *first)`, else `v.len()` (`last`). The default
+/// `std::less<>` is `|a, b| a < b`.
+pub fn binary_find<T, C: FnMut(&T, &T) -> bool>(v: &[T], value: &T, mut comp: C) -> usize {
+    let first = lower_bound_by_predicate(v, |e| comp(e, value));
+    if first != v.len() && !comp(value, &v[first]) {
+        first
+    } else {
+        v.len()
+    }
+}
+
+/// libslic3r.h:253-262 `binary_find_by_predicate(first, last, lower_than_key, equal_to_key)`: the index, or
+/// `v.len()` (`last`).
+pub fn binary_find_by_predicate<T, L: FnMut(&T) -> bool, E: FnMut(&T) -> bool>(v: &[T], lower_thank_key: L, mut equal_to_key: E) -> usize {
+    let first = lower_bound_by_predicate(v, lower_thank_key);
+    if first != v.len() && equal_to_key(&v[first]) {
+        first
+    } else {
+        v.len()
+    }
+}
+
+/// libslic3r.h:264-267 `contains(c, v)`, both overloads (a container or an initializer list): `std::find`.
+#[inline]
+pub fn contains<T: PartialEq>(c: &[T], v: &T) -> bool {
+    c.iter().any(|e| e == v)
+}
+
+/// libslic3r.h:269-272 `one_of(v, c)`, both overloads: `contains(c, v)`.
+#[inline]
+pub fn one_of<T: PartialEq>(v: &T, c: &[T]) -> bool {
+    contains(c, v)
+}
+
+/// libslic3r.h:274-278 `sqr(x)`: `x * x`.
+#[inline]
+pub fn sqr<T: std::ops::Mul<Output = T> + Copy>(x: T) -> T {
+    x * x
+}
+
+/// The arithmetic of libslic3r.h:280-285's `lerp` for one value type.
+pub trait LerpValue: Copy {
+    fn lerp_value(a: Self, b: Self, t: f64) -> Self;
+}
+
+impl LerpValue for f64 {
+    /// `(Number(1) - t) * a + t * b` with clang's contraction of the first product into the addition
+    /// (`-ffp-contract=on`): `fma(1 - t, a, t * b)`.
+    #[inline]
+    fn lerp_value(a: f64, b: f64, t: f64) -> f64 {
+        (1.0 - t).mul_add(a, t * b)
+    }
+}
+
+/// libslic3r.h:280-285 `lerp(a, b, t)` with `Number = double`.
+#[inline]
+pub fn lerp<T: LerpValue>(a: &T, b: &T, t: f64) -> T {
+    debug_assert!(t >= -EPSILON && t <= 1.0 + EPSILON);
+    T::lerp_value(*a, *b, t)
+}
+
+/// A `Number` of libslic3r.h:287-299's `is_approx`: its conversion to double and the default precision
+/// `Number precision = EPSILON` (converted to `Number`, so 0 for an integer type).
+pub trait IsApproxNumber: Copy {
+    fn to_double(self) -> f64;
+    fn default_precision() -> Self;
+}
+
+impl IsApproxNumber for f64 {
+    fn to_double(self) -> f64 {
+        self
+    }
+    fn default_precision() -> Self {
+        EPSILON
+    }
+}
+
+impl IsApproxNumber for f32 {
+    fn to_double(self) -> f64 {
+        self as f64
+    }
+    fn default_precision() -> Self {
+        EPSILON as f32
+    }
+}
+
+impl IsApproxNumber for i32 {
+    fn to_double(self) -> f64 {
+        self as f64
+    }
+    fn default_precision() -> Self {
+        EPSILON as i32
+    }
+}
+
+impl IsApproxNumber for i64 {
+    fn to_double(self) -> f64 {
+        self as f64
+    }
+    fn default_precision() -> Self {
+        EPSILON as i64
+    }
+}
+
+/// The arguments of libslic3r.h's two `is_approx` overloads: a number with an optional precision (`None` is
+/// the default argument, `EPSILON` as the number type), or two `std::optional` numbers (no precision: `()`).
+pub trait IsApproxValue: Sized {
+    type Precision;
+    fn is_approx_with(self, test_value: Self, precision: Self::Precision) -> bool;
+}
+
+impl<N: IsApproxNumber> IsApproxValue for N {
+    type Precision = Option<N>;
+    /// libslic3r.h:287-291: `std::fabs(double(value) - double(test_value)) < double(precision)`.
+    fn is_approx_with(self, test_value: N, precision: Option<N>) -> bool {
+        let precision = precision.unwrap_or_else(N::default_precision);
+        (self.to_double() - test_value.to_double()).abs() < precision.to_double()
+    }
+}
+
+impl<N: IsApproxNumber> IsApproxValue for Option<N> {
+    type Precision = ();
+    /// libslic3r.h:293-299: both empty, or both set and approximately equal with the default precision.
+    fn is_approx_with(self, test_value: Option<N>, _precision: ()) -> bool {
+        match (self, test_value) {
+            (None, None) => true,
+            (Some(v), Some(t)) => v.is_approx_with(t, None),
+            _ => false,
+        }
+    }
+}
+
+/// libslic3r.h:287-299 `is_approx`, both overloads (see [`IsApproxValue`]).
+#[inline]
+pub fn is_approx<V: IsApproxValue>(value: V, test_value: V, precision: V::Precision) -> bool {
+    value.is_approx_with(test_value, precision)
+}
+
+/// libslic3r.h:337-344 `reserve_vector<T>(capacity)`: an empty vector, with that capacity reserved when it
+/// is positive.
+pub fn reserve_vector<T, I: Into<i128>>(capacity: I) -> Vec<T> {
+    let capacity: i128 = capacity.into();
+    let mut ret = Vec::new();
+    if capacity > 0 {
+        ret.reserve(capacity as usize);
+    }
+    ret
+}
+
+/// libslic3r.h:352-371 `template<class It> class Range`, over a slice: the positions `from` and `to`.
+#[derive(Debug, Clone, Copy)]
+pub struct Range<'a, T> {
+    cont: &'a [T],
+    from: usize,
+    to: usize,
+}
+
+impl<'a, T> Range<'a, T> {
+    /// libslic3r.h:366 `Range(It b, It e)`
+    pub fn new(cont: &'a [T], b: usize, e: usize) -> Self {
+        Range { cont, from: b, to: e }
+    }
+    /// libslic3r.h:358 `begin()`: the elements from `from` to `to`.
+    pub fn begin(&self) -> std::slice::Iter<'a, T> {
+        self.cont[self.from..self.to].iter()
+    }
+    /// libslic3r.h:359 `end()`: the position past the last element.
+    pub fn end(&self) -> usize {
+        self.to
+    }
+    /// libslic3r.h:369 `size()`: `std::distance(from, to)`.
+    pub fn size(&self) -> usize {
+        self.to - self.from
+    }
+    /// libslic3r.h:370 `empty()`: `from == to`.
+    pub fn empty(&self) -> bool {
+        self.from == self.to
+    }
+}
+
+impl<'a, T> IntoIterator for Range<'a, T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.begin()
+    }
+}
+
+/// libslic3r.h:373-376 `range(cont)`: the whole container.
+#[inline]
+pub fn range<T>(cont: &[T]) -> Range<'_, T> {
+    Range::new(cont, 0, cont.len())
+}
+
+/// The integer conversion `I(floor(a + 0.5))` of libslic3r.h:395-400's `fast_round_up` (`as`: truncation
+/// of the floored value; out of range it saturates as arm64's `fcvtzs` does).
+pub trait FastRoundUpInt: Copy {
+    fn from_floored(a: f64) -> Self;
+    fn zero() -> Self;
+}
+
+macro_rules! fast_round_up_impls {
+    ($($t:ty),*) => {
+        $( impl FastRoundUpInt for $t { #[inline] fn from_floored(a: f64) -> Self { a as $t } #[inline] fn zero() -> Self { 0 } } )*
+    };
+}
+fast_round_up_impls!(i32, i64, u32, usize);
+
+/// libslic3r.h:395-400 `fast_round_up<I>(a)`: `a == 0.49999999999999994 ? I(0) : I(floor(a + 0.5))`.
+#[inline]
+pub fn fast_round_up<I: FastRoundUpInt>(a: f64) -> I {
+    if a == 0.49999999999999994 {
+        I::zero()
+    } else {
+        I::from_floored((a + 0.5).floor())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Library Initialization
 // ---------------------------------------------------------------------------
 

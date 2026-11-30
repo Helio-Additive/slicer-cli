@@ -426,6 +426,36 @@ fn settings_ask_tree_support(settings: &serde_json::Value) -> bool {
         && (text("enable_support") == "1" || number("raft_layers") > 0 || number("enforce_support_layers") > 0)
 }
 
+/// Config.cpp 1088-1137 (ConfigBase::load_from_json, which reads a settings file and a project's
+/// settings): an old file's `close_fan_the_first_x_layers` is copied to
+/// `close_additional_fan_first_x_layers`, and the optional auxiliary fan's four keys fall back to the
+/// standard fan's (Config.cpp 43-48 `s_aux_fan_standard_to_optional_keys`) when the file sets the
+/// standard key and not the optional one. The new keys load_from_json adds to
+/// `different_settings_to_system` do not reach slicer_cli's CONFIG_BLOCK (the value printed is the
+/// file's), so they are not added here.
+fn apply_load_from_json_fan_fallbacks(settings: &mut serde_json::Value) {
+    const AUX_FAN: [(&str, &str); 4] = [
+        ("additional_cooling_fan_speed", "optional_cooling_fan_speed"),
+        ("close_additional_fan_first_x_layers", "close_optional_fan_first_x_layers"),
+        ("first_x_layer_fan_speed", "first_x_layer_optional_fan_speed"),
+        ("additional_fan_full_speed_layer", "optional_fan_full_speed_layer"),
+    ];
+    let Some(map) = settings.as_object_mut() else { return };
+    // Config.cpp 1088-1106
+    if map.contains_key("close_fan_the_first_x_layers") && !map.contains_key("close_additional_fan_first_x_layers") {
+        let value = map["close_fan_the_first_x_layers"].clone();
+        map.insert("close_additional_fan_first_x_layers".to_owned(), value);
+    }
+    // Config.cpp 1111-1131
+    for (standard, optional) in AUX_FAN {
+        if !map.contains_key(standard) || map.contains_key(optional) {
+            continue;
+        }
+        let value = map[standard].clone();
+        map.insert(optional.to_owned(), value);
+    }
+}
+
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
     read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
@@ -1019,6 +1049,9 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
     let mut settings_value: serde_json::Value = serde_json::from_str(&settings_str)
         .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?;
+    if crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+        apply_load_from_json_fan_fallbacks(&mut settings_value);
+    }
     if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
         if let Some(value) = settings_value.get(EXTRUSION_MODE) {
             let relative = external_extrusion_mode(settings_json, value).unwrap_or(true);
@@ -1988,6 +2021,11 @@ pub fn slice_3mf_to_gcode_for_cli(
 
     let mut settings_value: serde_json::Value =
         serde_json::from_str(settings_str).with_context(|| "Failed to parse 3MF settings JSON")?;
+    // A settings file over the project is read with load_from_json (its fallbacks); the project's
+    // own settings, as slicer_cli prints them, keep the optional fan's keys as saved.
+    if settings_override.is_some() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+        apply_load_from_json_fan_fallbacks(&mut settings_value);
+    }
     let mut imported = None;
     if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
         let requested = settings_value.get(EXTRUSION_MODE);

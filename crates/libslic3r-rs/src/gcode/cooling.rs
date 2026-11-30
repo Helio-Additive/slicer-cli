@@ -955,7 +955,14 @@ impl GCodeEditorState {
         let num_extruders = extruder_configs.len().max(1);
         // BambuStudio CoolingBuffer: first layer (layer_id == 0) skips speed slowdown.
         // _join_z_smooth = layer_id > 0; when false we are on the first layer.
-        let is_first_layer = !_join_z_smooth;
+        // R1026 COOLING_FIRST_LAYER_SLOWDOWN_PIN (faithful): GCodeEditor.cpp:117 takes
+        // `cooling_slow_down_enabled` from slow_down_for_layer_cooling on every layer;
+        // `join_z_smooth` (layer_id > 0, GCodeEditor.cpp:94) only keeps the first layer's
+        // outer walls out of the z smoothing (GCodeEditor.cpp:227). A first layer shorter
+        // than slow_down_layer_time is slowed like any other (`G1 F1234` on a 6 x 6 mm
+        // pillar where the port left `G1 F3000`). `=0`: no slowdown on the first layer.
+        let is_first_layer =
+            !_join_z_smooth && !crate::faithful_gate("COOLING_FIRST_LAYER_SLOWDOWN_PIN");
         let mut per_extruder_adjustments: Vec<PostProcAdjustments> = (0..num_extruders)
             .map(|i| {
                 let cfg = &extruder_configs[i.min(extruder_configs.len() - 1)];

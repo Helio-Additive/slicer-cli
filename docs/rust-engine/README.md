@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1025) |
+| Fixture | As brought over (R808) | Now (R1026) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1025:
+missing most often. Lines of the oracle's body the port has verbatim, at R1026:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1025 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1026 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -384,6 +384,18 @@ layer's start (GCode.cpp 8372-8384): the pillar under a slab is 9,112 of 9,119
 lines in order with normal(auto) supports (no support printed before), 23,530
 of 23,537 with tree(auto), and the Benchy with tree(auto) supports 119,153 of
 119,159. Tree supports print on the 3MF path too.
+
+R1026 closed the supported jobs; the fixtures keep their bytes. The pillar
+under a slab with tree(auto), with normal(auto) and with the snug style, the
+same model without supports, a brim job with supports and the Benchy with
+tree(auto) supports (123,628 lines) are byte-identical to a one-thread
+`slicer_cli`. Three causes: `extrude_support` positioned the nozzle a second
+time for a nested collection (GCode.cpp 7039-7042, 7068-7069, 7611), the
+layer-time slowdown was switched off on the first layer (GCodeEditor.cpp 117
+leaves it on), and a settings file did not get the optional auxiliary fan's
+fallback keys (Config.cpp 43-48, 1088-1131). The slim, strong and hybrid tree
+styles are 14,481 of 14,668, 12,893 of 13,004 and 11,540 of 12,269 lines in
+order; a raft is not laid yet.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -591,34 +603,40 @@ coordinates with the skirt's and brim's outer edge (Print.cpp 2756-2760,
 3013-3015; R1024) and the first-layer islands (Print.cpp 3229-3236; R1025),
 the object frame of a 3MF project (bbs_3mf.cpp 2637-2657, Model.cpp 3513-3529,
 PrintApply.cpp 148-152; R1025), the project's Model for the support step on the
-3MF path (R1025), and normal supports through the pin's step (PrintObject.cpp
-5931-5934; R1025). Open:
+3MF path (R1025), normal supports through the pin's step (PrintObject.cpp
+5931-5934; R1025), the optional auxiliary fan's keys of a settings file
+(Config.cpp 1088-1131; R1026), and the refusal `No valid nozzle found. Please
+check nozzle count.` of a grouping without an installed nozzle, with
+`slicer_cli`'s event, messages and exit status (FilamentGroup.cpp 1029,
+main.cpp 12324-12330; #45, R1026). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
 - Several model files (#35): a job of two model files is refused. `slicer_cli`
-  arranges them (main.cpp 11178-11246) with libnest2d's nester, which is not
-  ported (`arrange.rs` has the helpers only), and the live STL path builds one
-  object per run.
+  arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that,
+  `arrange.rs` has the no-fit polygon of two convex shapes and the placer's
+  bed and vertex helpers, each equal to the pin on generated input (R1026);
+  the optimizer (nlopt's subplex), the placer's `trypack` and the first-fit
+  selection are not ported, and the live STL path builds one object per run.
 - Supports: a raft is not laid (the live slice numbers the object's layers from
   the bed, the pin's start above the raft, PrintObjectSlice.cpp 37-60); the
-  slim, strong and hybrid tree styles differ on a few layers' branch outlines
-  (the pillar under a slab: 14,255 of 14,677, 12,771 of 13,009 and 11,461 of
-  12,267 lines in order). A supported job is otherwise off by one doubled
-  travel before the first support path of the first layer.
-- The fallback of the optional auxiliary fan's keys on a settings-file run
-  (Config.cpp 40-48): the config block says `optional_cooling_fan_speed = 0`
-  where `slicer_cli` says the standard fan's 70.
+  slim and strong tree styles print the first layer's closed support paths
+  in the other direction, and the hybrid style also differs from layer 47 up
+  (the pillar under a slab: 14,481 of 14,668, 12,893 of 13,004 and 11,540 of
+  12,269 lines in order).
 - A job on the defaults (another program's 3MF): the feature blocks are
-  `slicer_cli`'s, the unretract speed (Extruder.cpp 206-215) and the layer
-  change without a template (GCode.cpp 5074-5099) too (R1025), but the
-  preamble of a start without machine G-code, the acceleration lines, the
-  skirt's corners and the sparse infill differ (5,693 of 8,635 in order on
-  the painted cube).
+  `slicer_cli`'s, and so are the unretract speed, the layer change without a
+  template (R1025), the acceleration line, the start fan and the first
+  layer's temperatures around an empty start G-code (GCode.cpp 4147-4156,
+  2875-2882, 3185-3190; R1026). The skirt (`_make_skirt` is not the pin's:
+  Print.cpp 2889-2977), the nozzle lines per extruder of the print, the sparse
+  infill and the outer wall differ (5,698 of 8,638 in order on the painted
+  cube).
 - The published `filament_nozzle_map` of a printer with more than one nozzle on
   a settings-file run (the port runs `update_filament_maps_to_config_live`
-  only for ordered multi-extruder jobs), and automatic grouping's "No valid
-  nozzle found" refusal (FilamentGroup.cpp 1029) (#45).
+  only for ordered multi-extruder jobs) (#45). With a machine settings file of
+  a two-nozzle printer over a one-nozzle project, `slicer_cli` also prints a
+  prime tower the port does not (#56).
 - Layer heights per object on a model of several objects (#55): the live path
   merges the objects into one mesh. A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).

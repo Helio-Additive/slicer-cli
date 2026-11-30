@@ -458,3 +458,63 @@ impl LayerRegion {
         )
     }
 }
+
+/// LayerRegion.cpp:211-228 `static ExPolygons fill_surfaces_extract_expolygons(Surfaces &surfaces,
+/// std::initializer_list<SurfaceType> surface_types, double &thickness)`: the expolygons of the surfaces of
+/// the given types and `thickness` set to the last such surface's; with no such surface nothing changes
+/// and the result is empty. The pin's `std::move(surface.expolygon)` copies the points (Polygon.hpp:29
+/// `MultiPoint(std::move(other.points))` binds `MultiPoint(const Points &)`), so each surface keeps its
+/// contour; its (empty-by-move) holes are moved out.
+pub fn fill_surfaces_extract_expolygons(
+    surfaces: &mut [crate::surface::Surface],
+    surface_types: &[crate::surface::SurfaceType],
+    thickness: &mut f64,
+) -> crate::geometry::ExPolygons {
+    let mut cnt = 0usize;
+    for surface in surfaces.iter() {
+        if surface_types.contains(&surface.surface_type) {
+            cnt += 1;
+            *thickness = surface.thickness;
+        }
+    }
+    if cnt == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(cnt);
+    for surface in surfaces.iter_mut() {
+        if surface_types.contains(&surface.surface_type) {
+            let contour = surface.expolygon.contour.clone();
+            let holes = std::mem::take(&mut surface.expolygon.holes);
+            out.push(crate::geometry::ExPolygon { contour, holes });
+        }
+    }
+    out
+}
+
+/// The `group_id` member of LayerRegion.cpp:231-239's `struct Bridge` that `group_id()` reads and writes.
+pub trait BridgeGroupId {
+    fn bridge_group_id(&self) -> u32;
+    fn set_bridge_group_id(&mut self, id: u32);
+}
+
+impl BridgeGroupId for u32 {
+    fn bridge_group_id(&self) -> u32 {
+        *self
+    }
+    fn set_bridge_group_id(&mut self, id: u32) {
+        *self = id;
+    }
+}
+
+/// LayerRegion.cpp:241-250 `uint32_t group_id(std::vector<Bridge> &bridges, uint32_t src_id)`: follows the
+/// `group_id` links to the bridge that is its own group and returns it. The closing store writes the root's
+/// own id back to the root (no path compression).
+pub fn group_id<B: BridgeGroupId>(bridges: &mut [B], mut src_id: u32) -> u32 {
+    let mut group_id = bridges[src_id as usize].bridge_group_id();
+    while group_id != src_id {
+        src_id = group_id;
+        group_id = bridges[src_id as usize].bridge_group_id();
+    }
+    bridges[src_id as usize].set_bridge_group_id(group_id);
+    group_id
+}

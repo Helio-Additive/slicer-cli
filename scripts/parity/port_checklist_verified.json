@@ -5922,5 +5922,83 @@
    "PrintObjectSupportMaterial::generate"
   ],
   "notes": "Gate NORMAL_SUPPORT_PIN (faithful). A raft stays on the old path."
+ },
+ {
+  "unit": "libslic3r",
+  "round": 1026,
+  "evidence": "tests/libslic3r_templates_native_parity.rs (libslic3r_templates_match_the_pin) against tests/data/libslic3r_templates/gen.cpp, the pin's templates instantiated in a translation unit with slicer_cli's flags, 18,500 cases: append and append_reversed, both overloads (copy and move, the moved-from source left empty) on 2,000 vector pairs; cast<int>, cast<float> of doubles and cast<double> of ints on 2,000 vectors; remove_nulls on 2,000 pointer vectors; lower_bound_by_predicate, binary_find (std::less and std::greater on the reversed vector), binary_find_by_predicate, contains and one_of (container and initializer-list overloads) on 3,000 sorted vectors and keys; sqr (double, long long), lerp (double, bit for bit: the first product contracted into the addition), is_approx (default and given precision; double, float, int whose default precision is 0; the std::optional overload) and fast_round_up<int>, <long long> (0.49999999999999994, halves, random) on 6,000 inputs; range with Range::begin (iteration), end, size and empty on 500 vectors: all equal. clear_and_shrink runs inside the move overloads (the source compared).",
+  "functions": [
+   "append",
+   "clear_and_shrink",
+   "append_reversed",
+   "cast",
+   "remove_nulls",
+   "lower_bound_by_predicate",
+   "binary_find",
+   "binary_find_by_predicate",
+   "contains",
+   "one_of",
+   "sqr",
+   "lerp",
+   "is_approx",
+   "range",
+   "fast_round_up",
+   "Range::begin",
+   "Range::size",
+   "Range::empty",
+   "Range::end"
+  ]
+ },
+ {
+  "unit": "utils",
+  "round": 1026,
+  "evidence": "tests/utils_pure_native_parity.rs (utils_pure_helpers_match_the_pin) against tests/data/utils_pure/gen.cpp, linked with slicer_cli's libslic3r: 8,000 path strings from separators, dots, root names (//net), mixed-case suffixes and a UTF-8 letter for is_gcode_file, is_json_file, is_img_file, is_gallery_file(const std::string &, const char *), PerlUtils::path_to_filename, path_to_stem, path_to_extension and path_to_parent_path (boost::filesystem v3 decomposition, ported this round from std::path, which differed in 2,456 cases); 3,000 sizes for format_memsize_MB (thousands separators, rounding at 500,000); 3,000 diameters and precisions 0-3 for format_diameter_to_str: all equal.",
+  "functions": [
+   "is_gcode_file",
+   "is_json_file",
+   "is_img_file",
+   "is_gallery_file",
+   "path_to_filename",
+   "path_to_stem",
+   "path_to_extension",
+   "path_to_parent_path",
+   "format_memsize_MB",
+   "format_diameter_to_str"
+  ]
+ },
+ {
+  "unit": "LayerRegion",
+  "round": 1026,
+  "evidence": "tests/layer_region_helpers_native_parity.rs (layer_region_helpers_match_the_pin) against tests/data/layer_region_helpers/gen.cpp, which includes the pin's LayerRegion.cpp to reach its file-local helpers: 3,000 cases of fill_surfaces_extract_expolygons (LayerRegion.cpp:211-228; zero to three surface types, zero to six surfaces of random types and thicknesses): the extracted contours, the thickness bit for bit and the surfaces' contours after the call equal (the pin's move of the expolygon copies the contour, Polygon.hpp:29 binding MultiPoint(const Points &), which the port follows); 3,000 forests of bridge links for group_id (LayerRegion.cpp:241-250, one to six queries in order): the returned group ids and the links after the queries equal. No holes in the vectors.",
+  "functions": [
+   "fill_surfaces_extract_expolygons",
+   "group_id"
+  ]
+ },
+ {
+  "unit": "PrintConfig",
+  "round": 1026,
+  "evidence": "tests/print_config_defaults_native_parity.rs with tests/data/print_config_defaults/{gen.cpp, vectors.txt}: every option of the pin's DynamicPrintConfig::full_print_config() (602 keys) serialized with its default equals the port's, the 9 enum vectors included (written through the definition's enum key map, which the R949 comparison left out because the pin's static default has no key map of its own).",
+  "functions": [
+   "DynamicPrintConfig::full_print_config",
+   "PrintConfigDef::init_fff_params"
+  ],
+  "notes": "No definition default differs; adds the enum vectors to R911/R949's comparisons."
+ },
+ {
+  "unit": "GCode",
+  "round": 1026,
+  "evidence": "tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker: a pillar under a slab, calib_base's X1C settings, no brim, in five cases (tree(auto), normal(auto), normal(auto) snug, tree_slim, tree_strong). Per layer the support features, the extruding moves, wipe moves and feedrate lines inside them, and (new) the number of G-code lines between the last comment and the layer's first support feature (the travel to the first support path, the lowering, the unretraction). slicer_cli-rust gives slicer_cli's values on every layer of the first three cases and on every layer but the first of the slim and strong styles (the first layer's moves, for slim its wipes too, are listed as open); with SUPPORT_NESTED_FIRST_TRAVEL_PIN=0 (extrude_support travels itself to a nested collection's stored first point and the nested call travels again, where the pin's extrude_support makes no travel, recurses for a collection and leaves the travel to _extrude, GCode.cpp 7039-7042, 7068-7069, 7611, 6679-6684) the test fails in all five cases (the line count before the first support feature on the first layer; for slim and strong also the moves and wipes of layers 75, 78, 80, 82 and the feedrates of six layers). With the gate the whole G-code of the tee with tree(auto), tree_organic, normal(auto) and normal(auto) snug, of the 3DBenchy with tree(auto) supports and of the brim job outer-only-support (tests/rust-engine/live_brim.py, now in the registered job list) is byte-identical to slicer_cli limited to one worker.",
+  "functions": [
+   "GCode::extrude_support"
+  ]
+ },
+ {
+  "unit": "GCode",
+  "round": 1026,
+  "evidence": "g_code.rs now holds needs_retraction (GCode.cpp 8363-8496) and the travels of the collection printer, of extrude_support and between the paths of a loop ask it. tests/rust-engine/tree_support_paths.py with its record from slicer_cli limited to one worker runs it on every travel of five supported jobs: the number of spiral lifts of every layer, inside the support features and in the whole layer, the wipe moves and the retraction-dependent line count before each layer's first support feature equal slicer_cli's on every layer (slim and strong: outside the listed open layers); the test fails with LIFT_TRAVEL_BBOX_DEFINED=0 and with LIFT_OVERHANGS_AT_LAYER_START=0 (the lift type of a travel, GCode.cpp 8371-8426) and with GCODE_SUPPORT_ISLANDS_PIN=0 (a support travel inside a support island is not retracted, GCode.cpp 8453-8464). Four of the cases' whole G-code and tests/rust-engine/live_brim.py's outer-only-support are byte-identical to slicer_cli limited to one worker.",
+  "functions": [
+   "GCode::needs_retraction"
+  ]
  }
 ]

@@ -23,7 +23,13 @@ moves inside them, the wipe moves inside them, the feedrate lines inside them
 lifts inside them, the number of spiral lifts of the whole layer (a travel
 along X or Y over an overhang lifts in a spiral too, GCode.cpp 8372-8374, and
 a travel between a layer's supports sees that layer's own overhangs, GCode.cpp
-8376-8384) and the layer's LAYER_HEIGHT comments. The layers listed in
+8376-8384), the layer's LAYER_HEIGHT comments and the number of G-code lines
+between the last comment and the layer's first support feature (the travel to
+the first support path, the lowering and the unretraction: one travel, as
+`_extrude` writes it only when the nozzle is not at the path's first point,
+GCode.cpp 7611; a nested collection's paths are chained and its loops split
+from the position the nozzle really left, GCode.cpp 7039-7042, 7068-7069,
+6679-6684). The layers listed in
 OPEN are known to differ and are not compared (a differing layer outside OPEN
 fails the check; a layer of OPEN that has become equal is reported). Pass the
 CLI executable and --record to regenerate the vectors from the pinned Bambu CLI
@@ -57,11 +63,10 @@ CASES = {
 }
 
 # Layers (index = CHANGE_LAYER count - 1) that still differ from slicer_cli, by case and by what differs:
-# the slim and strong styles' first layer and four upper layers (branch outlines), and the slowed
-# feedrates of six lower layers of the slim style.
+# the slim and strong styles' first layer (closed support paths printed in the other direction).
 OPEN = {
-    "tree-slim": {"moves": [0, 75, 78, 80, 82], "wipes": [0, 75, 78, 80, 82], "speeds": [2, 4, 7, 9, 11, 14]},
-    "tree-strong": {"moves": [0, 75, 78, 80, 82], "wipes": [75, 78, 80, 82]},
+    "tree-slim": {"moves": [0], "wipes": [0]},
+    "tree-strong": {"moves": [0]},
 }
 
 SUPPORT = ("Support", "Support interface", "Support transition")
@@ -110,8 +115,8 @@ def slice_job(binary, directory, changes):
     idx = [i for i, l in enumerate(lines) if l.startswith("; CHANGE_LAYER")]
     layers = []
     for a, b in zip(idx, idx[1:] + [len(lines)]):
-        feature, features, moves, wipes, speeds, spirals, heights, lifts = None, [], [], [], [], 0, [], 0
-        for l in lines[a:b]:
+        feature, features, moves, wipes, speeds, spirals, heights, lifts, lead = None, [], [], [], [], 0, [], 0, 0
+        for n, l in enumerate(lines[a:b], a):
             if l.strip() == "G17":
                 lifts += 1
             if l.startswith("; LAYER_HEIGHT:") and feature is None:
@@ -119,6 +124,11 @@ def slice_job(binary, directory, changes):
             if l.startswith("; FEATURE:"):
                 feature = l.split(":", 1)[1].strip()
                 if feature in SUPPORT:
+                    if not features:
+                        k = n
+                        while k > a and lines[k - 1].strip() and not lines[k - 1].startswith(";"):
+                            k -= 1
+                        lead = n - k
                     features.append(feature)
             elif feature in SUPPORT:
                 if WIPE.match(l):
@@ -130,7 +140,7 @@ def slice_job(binary, directory, changes):
                 elif l.strip() == "G17":
                     spirals += 1
         layers.append({"features": features, "moves": digest(moves), "wipes": digest(wipes), "speeds": digest(speeds),
-                       "spirals": spirals, "heights": heights, "lifts": lifts})
+                       "spirals": spirals, "heights": heights, "lifts": lifts, "lead": lead})
     return {"status": run.returncode, "layers": layers}
 
 
@@ -157,7 +167,7 @@ def main():
         if a["status"] != e["status"] or len(a["layers"]) != len(e["layers"]):
             bad.append(f"{name}: status {a['status']} / {e['status']}, layers {len(a['layers'])} / {len(e['layers'])}")
             continue
-        for key in ("features", "moves", "wipes", "speeds", "spirals", "heights", "lifts"):
+        for key in ("features", "moves", "wipes", "speeds", "spirals", "heights", "lifts", "lead"):
             differing = [i for i, (x, y) in enumerate(zip(a["layers"], e["layers"])) if x[key] != y[key]]
             unexpected = [i for i in differing if i not in open_layers.get(key, [])]
             closed = [i for i in open_layers.get(key, []) if i not in differing]
