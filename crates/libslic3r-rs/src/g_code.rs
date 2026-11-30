@@ -3053,7 +3053,14 @@ pub fn extrude_collection(
         // extrude_entity -> extrude_loop's place_seam, :6667-6680), so the seam is
         // asked again from it here, not from the point the bucket travel reached.
         let bucket_from = BUCKET_PRE_TRAVEL_POS.with(|c| c.take());
-        let seam_from = bucket_from.unwrap_or_else(|| writer_last_pos(writer));
+        // R1027 SKIRT_PIN: a skirt loop is split at the point nearest `m_last_pos`
+        // (GCode.cpp:6677, 6684, extrude_loop with the description "skirt"), which before the
+        // export's first XY move is the bed's (0, 0) (see `support_m_last_pos`), not the
+        // object frame's origin the writer still holds.
+        let skirt_loop = entity_role == ExtrusionRole::Skirt
+            && matches!(entity, ExtrusionEntityType::Loop(_))
+            && crate::faithful_gate("SKIRT_PIN");
+        let seam_from = bucket_from.unwrap_or_else(|| if skirt_loop { support_m_last_pos(writer) } else { writer_last_pos(writer) });
         if crate::faithful_gate("ZSMOOTH_FAITHFUL") && loop_seam_pre_travel_gate() {
             let pre = if matches!(entity, ExtrusionEntityType::Loop(_)) {
                 Some(seam_from)
@@ -5407,23 +5414,49 @@ pub fn extrude_support(
         } else {
             writer_last_pos(writer)
         };
-        if crate::probe_enabled("EXTRUDE_SUPPORT_PROBE") {
-            eprintln!(
-                "ESP last_pos {} {} n {} no_sort {}",
-                m_last_pos.x,
-                m_last_pos.y,
-                extrusions.len(),
-                support_fills.no_sort
-            );
-            for e in &extrusions {
-                let f = get_entity_first_point(e);
-                eprintln!("ESP ent {:?} first {:?}", get_entity_role(e), f.map(|p| (p.x, p.y)));
+        // EXTRUDE_SUPPORT_PROBE (diagnostic only): the entities before and after the chaining, in mm,
+        // the same fields a twin of the pin prints (kind, first and last point, points, signed area).
+        let esp_dump = |tag: &str, extrusions: &[ExtrusionEntityType]| {
+            if !crate::probe_enabled("EXTRUDE_SUPPORT_PROBE") {
+                return;
             }
-        }
+            eprintln!(
+                "ESPR {tag} last_pos {:.5} {:.5} n {} no_sort {}",
+                unscale(m_last_pos.x),
+                unscale(m_last_pos.y),
+                extrusions.len(),
+                support_fills.no_sort as i32
+            );
+            for e in extrusions {
+                let (kind, np, area) = match e {
+                    ExtrusionEntityType::Path(p) => (
+                        "path",
+                        p.polyline.points().len(),
+                        crate::geometry::Polygon::from_points(p.polyline.points().to_vec()).area(),
+                    ),
+                    ExtrusionEntityType::Loop(_) => ("loop", 0, 0.0),
+                    ExtrusionEntityType::MultiPath(_) => ("multi", 0, 0.0),
+                    ExtrusionEntityType::Collection(_) => ("coll", 0, 0.0),
+                };
+                let f = get_entity_first_point(e).unwrap_or_default();
+                let l = crate::shortest_path::entity_last_point(e);
+                let sf = crate::libslic3r::SCALING_FACTOR;
+                eprintln!(
+                    "ESPR {tag} ent {kind} first {:.5} {:.5} last {:.5} {:.5} np {np} area {:.3}",
+                    unscale(f.x),
+                    unscale(f.y),
+                    unscale(l.x),
+                    unscale(l.y),
+                    area * sf * sf
+                );
+            }
+        };
+        esp_dump("before", &extrusions);
         crate::shortest_path::chain_and_reorder_extrusion_entities(
             &mut extrusions,
             Some(&m_last_pos),
         );
+        esp_dump("after", &extrusions);
     }
 
 

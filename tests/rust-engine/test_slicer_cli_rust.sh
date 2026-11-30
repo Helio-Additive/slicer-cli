@@ -185,6 +185,8 @@ expect_exit threemf-object-frame 0 -- python3 "$ROOT/tests/rust-engine/threemf_o
 expect_exit threemf-tree-support 0 -- python3 "$ROOT/tests/rust-engine/threemf_tree_support.py" "$BIN"
 expect_exit aux-fan-fallback 0 -- python3 "$ROOT/tests/rust-engine/aux_fan_fallback.py" "$BIN"
 expect_exit no-valid-nozzle 0 -- python3 "$ROOT/tests/rust-engine/no_valid_nozzle.py" "$BIN"
+expect_exit published-nozzle-map 0 -- python3 "$ROOT/tests/rust-engine/published_nozzle_map.py" "$BIN"
+expect_exit default-config-keys 0 -- python3 "$ROOT/tests/rust-engine/default_config_keys.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,

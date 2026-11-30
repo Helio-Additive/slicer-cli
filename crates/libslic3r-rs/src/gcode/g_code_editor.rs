@@ -13,6 +13,8 @@
 //! See the FLAGGED note near the bottom of this file / PORT_LEDGER for the blocked symbols.
 //! NOTE: `crate::gcode::cooling` contains a *separate, decoupled* cooling implementation; it is
 //! NOT a byte-faithful 1:1 port of these string-processing methods.
+//! Since R1027 the `parse_layer_gcode` the slice runs (the live editor's, GCodeEditor.cpp:100-349)
+//! is at the end of this file.
 //!
 //! C++ Reference:
 //! - GCode/GCodeEditor.hpp
@@ -846,6 +848,373 @@ pub fn mark_node_pos(
 // `circle::ArcSegment::calc_arc_length` (cpp:244), and `GCodeWriter::set_fan` /
 // `set_additional_fan` (cpp:466/475).
 // ---------------------------------------------------------------------------
+
+// `GCodeEditor::parse_layer_gcode` (GCodeEditor.cpp:100-349) as the slice runs it: the method of the
+// live editor (`crate::gcode::cooling::GCodeEditorState`, whose `process_layer` calls it), moved here,
+// to the file paired with GCodeEditor.cpp, in R1027 without a change. It parses into the live
+// editor's line and per-extruder types (`cooling::CoolingLine`, `cooling::PostProcAdjustments`), not
+// into the value types above.
+impl super::cooling::GCodeEditorState {
+    /// Parse layer G-code into per-extruder CoolingLine vectors.
+    /// Reference: GCodeEditor::parse_layer_gcode() (GCodeEditor.cpp:100-349)
+    pub(super) fn parse_layer_gcode(
+        &mut self,
+        gcode: &str,
+        extruder_configs: &[crate::print_config::PerExtruderCoolingConfig],
+        toolchange_prefix: &str,
+        use_relative_e: bool,
+        _object_label: &[i32],
+        _spiral_vase: bool,
+        _join_z_smooth: bool,
+    ) -> (Vec<super::cooling::PostProcAdjustments>, bool) {
+        use super::cooling::{
+            arc_segment_calc_arc_length, c_atof, calc_arc_length, cooling_layer_time_pin, cooling_length_pin, parse_axis, CoolingLine,
+            PostProcAdjustments,
+        };
+        let num_extruders = extruder_configs.len().max(1);
+        // BambuStudio CoolingBuffer: first layer (layer_id == 0) skips speed slowdown.
+        // _join_z_smooth = layer_id > 0; when false we are on the first layer.
+        // R1026 COOLING_FIRST_LAYER_SLOWDOWN_PIN (faithful): GCodeEditor.cpp:117 takes
+        // `cooling_slow_down_enabled` from slow_down_for_layer_cooling on every layer;
+        // `join_z_smooth` (layer_id > 0, GCodeEditor.cpp:94) only keeps the first layer's
+        // outer walls out of the z smoothing (GCodeEditor.cpp:227). A first layer shorter
+        // than slow_down_layer_time is slowed like any other (`G1 F1234` on a 6 x 6 mm
+        // pillar where the port left `G1 F3000`). `=0`: no slowdown on the first layer.
+        let is_first_layer =
+            !_join_z_smooth && !crate::faithful_gate("COOLING_FIRST_LAYER_SLOWDOWN_PIN");
+        let mut per_extruder_adjustments: Vec<PostProcAdjustments> = (0..num_extruders)
+            .map(|i| {
+                let cfg = &extruder_configs[i.min(extruder_configs.len() - 1)];
+                PostProcAdjustments {
+                    extruder_id: i as u32,
+                    // First layer: disable slowdown so initial_layer_speed is preserved.
+                    cooling_slow_down_enabled: if is_first_layer {
+                        false
+                    } else {
+                        cfg.slow_down_for_layer_cooling
+                    },
+                    lines: Vec::new(),
+                    slow_down_min_speed: cfg.slow_down_min_speed,
+                    slow_down_layer_time: cfg.slow_down_layer_time,
+                    cooling_slowdown_logic: cfg.cooling_slowdown_logic,
+                    cooling_perimeter_transition_distance: cfg
+                        .cooling_perimeter_transition_distance,
+                    n_lines_adjustable: 0,
+                    time_non_adjustable: 0.0,
+                    time_total: 0.0,
+                    time_maximum: 0.0,
+                    idx_line_begin: 0,
+                    idx_line_end: 0,
+                }
+            })
+            .collect();
+
+        let mut not_set_additional_fan = false;
+        let mut current_extruder = self.m_parse_gcode_extruder as usize;
+        if current_extruder >= num_extruders {
+            current_extruder = 0;
+        }
+        let mut adj_idx = current_extruder.min(num_extruders - 1);
+        let mut active_speed_modifier: Option<usize> = None;
+        let mut not_join_cooling = false;
+        // GCodeEditor.cpp:133-140 — outwall smooth-mark state
+        let mut object_id: i32 = -1;
+        let mut cooling_node_id: i32 = -1;
+        let current_pos = &mut self.m_current_pos;
+
+        let bytes = gcode.as_bytes();
+        let mut line_start_off = 0usize;
+
+        while line_start_off < bytes.len() {
+            let mut line_end_off = line_start_off;
+            while line_end_off < bytes.len() && bytes[line_end_off] != b'\n' {
+                line_end_off += 1;
+            }
+            let sline_end = line_end_off;
+            if line_end_off < bytes.len() {
+                line_end_off += 1; // include \n
+            }
+
+            let sline = &gcode[line_start_off..sline_end];
+            let mut cl = CoolingLine::new(line_start_off, line_end_off);
+
+            // Identify line type
+            if sline.starts_with("G0 ") {
+                cl.line_type = CoolingLine::TYPE_G0;
+            } else if sline.starts_with("G1 ") {
+                cl.line_type = CoolingLine::TYPE_G1;
+            } else if sline.starts_with("G92 ") {
+                cl.line_type = CoolingLine::TYPE_G92;
+            } else if sline.starts_with("G2 ") {
+                cl.line_type = CoolingLine::TYPE_G2;
+            } else if sline.starts_with("G3 ") {
+                cl.line_type = CoolingLine::TYPE_G3;
+            } else if sline.starts_with("; OBJECT_ID: ") {
+                // GCodeEditor.cpp:163-166
+                object_id = sline["; OBJECT_ID: ".len()..].trim().parse().unwrap_or(-1);
+            } else if sline.starts_with("; COOLING_NODE: ") {
+                // GCodeEditor.cpp:166-169
+                cooling_node_id = sline["; COOLING_NODE: ".len()..]
+                    .trim()
+                    .parse()
+                    .unwrap_or(-1);
+            } else if sline.contains(";not reset fan") {
+                not_set_additional_fan = true;
+            }
+
+            if cl.line_type != 0 {
+                // Parse axis values: X, Y, Z, E, F, I, J
+                let mut new_pos = *current_pos;
+                if let Some(x) = parse_axis(sline, 'X') {
+                    new_pos[0] = x;
+                }
+                if let Some(y) = parse_axis(sline, 'Y') {
+                    new_pos[1] = y;
+                }
+                if let Some(z) = parse_axis(sline, 'Z') {
+                    new_pos[2] = z;
+                }
+                if let Some(e) = parse_axis(sline, 'E') {
+                    new_pos[3] = e;
+                }
+                if let Some(f) = parse_axis(sline, 'F') {
+                    new_pos[4] = f / 60.0; // mm/min to mm/s
+                    if (cl.line_type & CoolingLine::TYPE_G92) == 0 {
+                        cl.line_type |= CoolingLine::TYPE_HAS_F;
+                    }
+                }
+                // I and J are relative offsets from current position to arc center
+                // Reference: GCodeEditor.cpp:186-199
+                if let Some(i_val) = parse_axis(sline, 'I') {
+                    new_pos[5] = current_pos[0] + i_val;
+                }
+                if let Some(j_val) = parse_axis(sline, 'J') {
+                    new_pos[6] = current_pos[1] + j_val;
+                }
+
+                let is_external = sline.contains(";_EXTERNAL_PERIMETER");
+                let is_wipe = sline.contains(";_WIPE");
+
+                if is_wipe {
+                    cl.line_type |= CoolingLine::TYPE_WIPE;
+                }
+
+                let is_new_speed_modifier =
+                    sline.contains(";_EXTRUDE_SET_SPEED") && !is_wipe && !not_join_cooling;
+                if is_new_speed_modifier {
+                    cl.line_type |= CoolingLine::TYPE_ADJUSTABLE;
+                    active_speed_modifier = Some(per_extruder_adjustments[adj_idx].lines.len());
+                }
+
+                if is_external {
+                    cl.line_type |= CoolingLine::TYPE_EXTERNAL_PERIMETER;
+                    // Don't slowdown external perimeters if config says so
+                    let ecfg = &extruder_configs[adj_idx.min(extruder_configs.len() - 1)];
+                    if ecfg.no_slow_down_for_cooling_on_outwalls {
+                        cl.line_type &= !CoolingLine::TYPE_ADJUSTABLE;
+                    }
+                    // GCodeEditor.cpp:222-227 mark_node_pos + :44-52
+                    // record_wall_lines — native records line_idx and stamps the
+                    // SAME line on the next iteration; collapsed to a direct set.
+                    if (cl.line_type & CoolingLine::TYPE_ADJUSTABLE) != 0
+                        && _join_z_smooth
+                        && !_spiral_vase
+                        && cooling_node_id != -1
+                    {
+                        if let Some(object_idx) =
+                            _object_label.iter().position(|&l| l == object_id)
+                        {
+                            cl.outwall_smooth_mark = true;
+                            cl.object_id = object_idx as i32;
+                            cl.cooling_node_id = cooling_node_id;
+                        }
+                    }
+                }
+
+                // Check for internal perimeter markers (ConsistentSurface)
+                if sline.contains(";_INTERNAL_PERIMETER") {
+                    cl.line_type |= CoolingLine::TYPE_INTERNAL_PERIMETER;
+                }
+                if sline.contains(";_FIRST_INTERNAL_PERIMETER") {
+                    cl.line_type |= CoolingLine::TYPE_FIRST_INTERNAL_PERIMETER;
+                }
+
+                if (cl.line_type & CoolingLine::TYPE_G92) == 0 {
+                    // G0/G1/G2/G3: Calculate duration
+                    if use_relative_e {
+                        current_pos[3] = 0.0;
+                    }
+
+                    let dif = [
+                        new_pos[0] - current_pos[0],
+                        new_pos[1] - current_pos[1],
+                        new_pos[2] - current_pos[2],
+                        new_pos[3] - current_pos[3],
+                    ];
+
+                    // Arc length for G2/G3, chord for G0/G1
+                    let dxy2 = if (cl.line_type & CoolingLine::TYPE_G2) != 0
+                        || (cl.line_type & CoolingLine::TYPE_G3) != 0
+                    {
+                        let start = (current_pos[0], current_pos[1]);
+                        let end = (new_pos[0], new_pos[1]);
+                        let center = (new_pos[5], new_pos[6]);
+                        let is_ccw = (cl.line_type & CoolingLine::TYPE_G3) != 0;
+                        let arc_len = if cooling_length_pin() {
+                            arc_segment_calc_arc_length(start, end, center, is_ccw)
+                        } else {
+                            calc_arc_length(start, end, center, is_ccw)
+                        };
+                        arc_len * arc_len
+                    } else if cooling_length_pin() {
+                        // GCodeEditor.cpp:251 `dif[0] * dif[0] + dif[1] * dif[1]`: one
+                        // expression, the left product fused into the add.
+                        dif[0].mul_add(dif[0], dif[1] * dif[1])
+                    } else {
+                        dif[0] * dif[0] + dif[1] * dif[1]
+                    };
+
+                    // GCodeEditor.cpp:253 `dxy2 + dif[2] * dif[2]`, fused likewise.
+                    let dxyz2 = if cooling_length_pin() {
+                        dif[2].mul_add(dif[2], dxy2)
+                    } else {
+                        dxy2 + dif[2] * dif[2]
+                    };
+
+                    if dxyz2 > 0.0 {
+                        cl.length = dxyz2.sqrt();
+                    } else if dif[3].abs() > 0.0 {
+                        cl.length = dif[3].abs();
+                    }
+
+                    cl.feedrate = new_pos[4];
+                    cl.origin_feedrate = new_pos[4];
+
+                    if cl.length > 0.0 && cl.feedrate > 0.0 {
+                        cl.time = cl.length / cl.feedrate;
+                    }
+                    if cl.feedrate == 0.0 {
+                        cl.time = 0.0;
+                    }
+
+                    let adj = &per_extruder_adjustments[adj_idx];
+                    cl.time_max = cl.time;
+                    if (cl.line_type & CoolingLine::TYPE_ADJUSTABLE) != 0
+                        || active_speed_modifier.is_some()
+                    {
+                        cl.time_max = if adj.slow_down_min_speed == 0.0 {
+                            f32::MAX
+                        } else {
+                            cl.time.max(cl.length / adj.slow_down_min_speed)
+                        };
+                    }
+                    cl.origin_time_max = cl.time_max;
+
+                    // Merge into active speed modifier if inside adjustable block
+                    if !is_new_speed_modifier {
+                        if let Some(sm_local_idx) = active_speed_modifier {
+                            let lines = &mut per_extruder_adjustments[adj_idx].lines;
+                            if sm_local_idx < lines.len()
+                                && (cl.line_type
+                                    & (CoolingLine::TYPE_G1
+                                        | CoolingLine::TYPE_G2
+                                        | CoolingLine::TYPE_G3))
+                                    != 0
+                            {
+                                let sm = &mut lines[sm_local_idx];
+                                sm.length += cl.length;
+                                sm.time += cl.time;
+                                if sm.time_max != f32::MAX {
+                                    if cl.time_max == f32::MAX {
+                                        sm.time_max = f32::MAX;
+                                    } else {
+                                        sm.time_max += cl.time_max;
+                                    }
+                                    sm.origin_time_max = sm.time_max;
+                                }
+                                cl.line_type = 0;
+                            }
+                        }
+                    }
+                }
+                *current_pos = new_pos;
+            } else if sline.starts_with("; Slow Down Start") {
+                not_join_cooling = true;
+            } else if sline.starts_with("; Slow Down End") {
+                not_join_cooling = false;
+            } else if sline.starts_with(";_EXTRUDE_END") {
+                cl.line_type = CoolingLine::TYPE_EXTRUDE_END;
+                active_speed_modifier = None;
+            } else if sline.starts_with(toolchange_prefix) && !toolchange_prefix.is_empty() {
+                // Tool change line
+                if let Ok(new_ext) = sline[toolchange_prefix.len()..].trim().parse::<u32>() {
+                    if (new_ext as usize) < num_extruders && new_ext as usize != current_extruder {
+                        cl.line_type = CoolingLine::TYPE_SET_TOOL;
+                        current_extruder = new_ext as usize;
+                        adj_idx = current_extruder;
+                    }
+                }
+            } else if sline.starts_with(";_OVERHANG_FAN_START") {
+                cl.line_type = CoolingLine::TYPE_OVERHANG_FAN_START;
+            } else if sline.starts_with(";_OVERHANG_FAN_END") {
+                cl.line_type = CoolingLine::TYPE_OVERHANG_FAN_END;
+            } else if sline.starts_with("G4 ") {
+                cl.line_type = CoolingLine::TYPE_G4;
+                if cooling_layer_time_pin() {
+                    // GCodeEditor.cpp:330-337: `pos_S = sline.find('S', 3)`, and
+                    // `(pos_S > 0) ? atof(sline.c_str() + pos_S + 1) : ...` is true
+                    // for npos too, where `npos + 1` wraps to the start of the line:
+                    // atof("G4 ...") is 0. So the P branch is never taken and a G4
+                    // without an S waits 0 s. float(atof(..)) of the rest of the line.
+                    let t = match sline.get(3..).and_then(|r| r.find('S')) {
+                        Some(k) => c_atof(&sline[3 + k + 1..]) as f32,
+                        None => c_atof(sline) as f32,
+                    };
+                    cl.time = t;
+                    cl.time_max = t;
+                } else if let Some(s) = parse_axis(sline, 'S') {
+                    cl.time = s;
+                    cl.time_max = s;
+                } else if let Some(p) = parse_axis(sline, 'P') {
+                    cl.time = p * 0.001;
+                    cl.time_max = p * 0.001;
+                }
+                cl.origin_time_max = cl.time_max;
+            } else if sline.starts_with(";_FORCE_RESUME_FAN_SPEED") {
+                cl.line_type = CoolingLine::TYPE_FORCE_RESUME_FAN;
+            } else if sline.starts_with(";_SET_FAN_SPEED_CHANGING_LAYER") {
+                cl.line_type = CoolingLine::TYPE_SET_FAN_CHANGING_LAYER;
+            } else if sline.starts_with("M624") {
+                cl.line_type = CoolingLine::TYPE_OBJECT_START;
+            } else if sline.starts_with("M625") {
+                cl.line_type = CoolingLine::TYPE_OBJECT_END;
+            } else if sline.contains(";set fan changing filament") {
+                cl.line_type = CoolingLine::TYPE_SET_FAN_CHANGING_FILAMENT;
+            } else if sline.contains(";not set fan changing filament") {
+                cl.line_type = CoolingLine::TYPE_NOT_SET_FAN_CHANGING_FILAMENT;
+            }
+
+            if cl.line_type != 0 {
+                let is_speed_mod = (cl.line_type & CoolingLine::TYPE_ADJUSTABLE) != 0
+                    && (cl.line_type
+                        & (CoolingLine::TYPE_G0
+                            | CoolingLine::TYPE_G1
+                            | CoolingLine::TYPE_G2
+                            | CoolingLine::TYPE_G3))
+                        != 0;
+                per_extruder_adjustments[adj_idx].lines.push(cl);
+                if is_speed_mod {
+                    active_speed_modifier = Some(per_extruder_adjustments[adj_idx].lines.len() - 1);
+                }
+            }
+
+            line_start_off = line_end_off;
+        }
+
+        self.m_parse_gcode_extruder = current_extruder as u32;
+        (per_extruder_adjustments, not_set_additional_fan)
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -161,6 +161,10 @@ pub struct Print {
     /// Print (brim.rs `live::make_live_brim`). Kept apart from `model`, which other live code reads.
     live_brim_model: Option<Model>,
 
+    /// R1027 (gate LIVE_PRINT_EXTRUDERS): the Model [`Print::extruders`] reads (the project's, its
+    /// paint included); kept apart from `model` and `live_brim_model`, which other live code reads.
+    extruders_model: Option<Model>,
+
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
 
@@ -467,6 +471,7 @@ impl Print {
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
             live_brim_model: None,
+            extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
             live_brim_islands_area: Vec::new(),
             min_skirt_length: 0.0,
@@ -505,6 +510,104 @@ impl Print {
     /// R1023 (gate LIVE_BRIM_PIN): the Model of the live job for the pin's brim (`make_brim_pin`).
     pub fn set_live_brim_model(&mut self, model: Model) {
         self.live_brim_model = Some(model);
+    }
+
+    /// R1027 (gate LIVE_PRINT_EXTRUDERS): the Model of the live job (the project's, paint included)
+    /// that [`Print::extruders`] reads, as the pin's Print reads `m_model`.
+    pub fn set_extruders_model(&mut self, model: Model) {
+        self.extruders_model = Some(model);
+    }
+
+    /// Print.cpp:481-521 `Print::object_extruders()` (the `#else` branch) on the live print: the
+    /// 0-based filaments of every volume of the objects' Model objects (paint included,
+    /// ModelVolume::get_extruders) and of their height ranges. Empty without the Model.
+    pub fn object_extruders(&self) -> Vec<u32> {
+        use crate::config::ConfigOptionResolver;
+        let mut extruders: Vec<u32> = Vec::new();
+        let Some(model) = self.extruders_model.as_ref() else { return extruders };
+        let filament_count = self.config.filament_diameters.len();
+        let owned;
+        let full = match (self.full_print_config.as_ref(), self.raw_settings.as_ref()) {
+            (Some(full), _) => full,
+            (None, Some(raw)) => {
+                owned = full_print_config_from_settings(raw);
+                &owned
+            }
+            (None, None) => return extruders,
+        };
+        // Print.cpp:494 GlobalFeatureFilaments::from_config(default_region_config(), filament_diameter.size())
+        let global_features = crate::model::GlobalFeatureFilaments::from_config(full, filament_count);
+        for mo in &model.objects {
+            for mv in &mo.volumes {
+                for extruder in mv.get_extruders(mo, &global_features) {
+                    debug_assert!(extruder > 0);
+                    extruders.push((extruder - 1) as u32);
+                }
+            }
+            // layer range
+            for (_, layer_range) in &mo.layer_config_ranges {
+                for key in ["extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament"] {
+                    if !layer_range.has(key) {
+                        continue;
+                    }
+                    let value = layer_range.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0);
+                    if value > 0 {
+                        extruders.push((value - 1) as u32);
+                    }
+                }
+            }
+        }
+        crate::libslic3r::sort_remove_duplicates(&mut extruders);
+        extruders
+    }
+
+    /// Print.cpp:523-555 `Print::support_material_extruders()` on the live print.
+    pub fn support_material_extruders(&self) -> Vec<u32> {
+        let mut extruders: Vec<u32> = Vec::new();
+        let mut support_uses_current_extruder = false;
+        let num_extruders = self.config.filament_diameters.len() as u32;
+        for object in &self.objects {
+            // PrintObject::has_support_material(): has_support() || has_raft()
+            if object.has_support() || object.config().raft_layers > 0 {
+                for filament in [self.config.support_filament, self.config.support_interface_filament] {
+                    if filament == 0 {
+                        support_uses_current_extruder = true;
+                    } else {
+                        let i = filament - 1;
+                        extruders.push(if i >= num_extruders { 0 } else { i });
+                    }
+                }
+            }
+        }
+        if support_uses_current_extruder {
+            // Add all object extruders to the support extruders as it is not know which one will be used to print supports.
+            extruders.extend(self.object_extruders());
+        }
+        crate::libslic3r::sort_remove_duplicates(&mut extruders);
+        extruders
+    }
+
+    /// Print.cpp:557-576 `Print::extruders(bool conside_custom_gcode)` on the live print: the
+    /// 0-based filaments the print uses (objects, supports, and with `conside_custom_gcode` the
+    /// plate's tool changes), sorted. Empty without the Model ([`Print::set_extruders_model`]).
+    pub fn extruders(&self, conside_custom_gcode: bool) -> Vec<u32> {
+        let mut extruders = self.object_extruders();
+        extruders.extend(self.support_material_extruders());
+        if conside_custom_gcode {
+            //BBS
+            let num_extruders = self.config.filament_colours.len() as i32;
+            if let Some(model) = self.extruders_model.as_ref() {
+                if let Some(info) = model.plates_custom_gcodes.get(&model.curr_plate_index) {
+                    for item in &info.gcodes {
+                        if item.gcode_type == crate::custom_g_code::Type::ToolChange && item.extruder <= num_extruders {
+                            extruders.push((item.extruder - 1) as u32);
+                        }
+                    }
+                }
+            }
+        }
+        crate::libslic3r::sort_remove_duplicates(&mut extruders);
+        extruders
     }
 
     /// GCode.cpp:203-206, what `get_path_of_change_filament` reads of each object: the bounding box of
@@ -819,6 +922,22 @@ impl Print {
 
         // Create G-code writer with config
         let mut writer = GCodeWriter::with_config(self.config.clone());
+        // R1027 (gate LIFT_ABOVE_BELOW_PIN, gcode/writer.rs `lazy_lift_faithful`): the Z window of the
+        // lifts, `retract_lift_above` / `retract_lift_below` of the first extruder (GCodeWriter.cpp:492-493
+        // reads them of the printing filament's extruder).
+        writer.lift_window = self.raw_settings.as_ref().and_then(|settings| {
+            let first = |key: &str| -> Option<f64> {
+                settings
+                    .get(key)
+                    .and_then(|v| match v {
+                        serde_json::Value::Array(a) => a.first().and_then(|x| x.as_str()).map(str::to_owned),
+                        serde_json::Value::String(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .and_then(|t| t.trim().parse::<f64>().ok())
+            };
+            Some((first("retract_lift_above")?, first("retract_lift_below")?))
+        });
         // R85 slice-frame centering export origin (SLICE_CENTER): slices are in the
         // CENTERED frame (raw − center). To re-align gcode to C++'s raw frame
         // (gcode = unscale(centered) + center), and since the writer SUBTRACTS
@@ -1603,6 +1722,14 @@ impl Print {
                             }
                         }
                     }
+                } else if crate::faithful_gate("TIMELAPSE_POSITION_UNCLEAR_PIN") {
+                    // R1027 TIMELAPSE_POSITION_UNCLEAR_PIN (faithful): GCode.cpp:4789-4790,
+                    // `if (!skip_pos_pick) m_writer.set_current_position_clear(false);` runs in
+                    // generate_timelapse_gcode whether the time_lapse_gcode template is empty or
+                    // not (:4763 only builds the text), so after every layer change the next
+                    // travel goes in XY first and then in Z (GCodeWriter.cpp:724-733). The port
+                    // kept the position unless a tool change's block had been written. `=0`: that.
+                    writer.forget_current_position();
                 }
             }
 
@@ -3665,9 +3792,26 @@ impl Print {
         }
         // ToolOrdering.cpp 3536-3543,3601-3614. Even a single filament
         // needs a nozzle assignment on a printer with two physical heads.
+        // LIVE_GROUPING_USED_FILAMENTS (on): the grouping takes the filaments the print uses
+        // (ToolOrdering.cpp 2789-2812 collect_layer_and_unprintable_data -> used_filaments,
+        // 3530-3543), so a job that declares several filaments and prints with one (every
+        // region's wall, sparse and solid infill filament the same) is grouped as one and its
+        // maps published (Print.cpp 3241-3290); =0, one declared filament only.
+        let prints_one_filament = if crate::faithful_gate("LIVE_GROUPING_USED_FILAMENTS") {
+            let mut slots = self.print_regions.iter().flat_map(|r| {
+                let c = r.config();
+                [c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament]
+            });
+            match slots.next() {
+                Some(first) => slots.all(|s| s == first),
+                None => num_filaments == 1,
+            }
+        } else {
+            num_filaments == 1
+        };
         let single_filament_grouping = crate::faithful_gate("PLATE_FILAMENT_ROUTING")
             && crate::faithful_gate("H2D_GROUP_ORDER")
-            && num_filaments == 1
+            && prints_one_filament
             && self.objects.len() == 1
             && self.objects[0].support_layers.is_empty()
             && self.full_print_config_from_raw_settings().is_some_and(Self::uses_static_extruder_groups);
@@ -4722,6 +4866,11 @@ impl Print {
             /// Print.cpp:2313
             return Ok(());
         }
+        // R1027 SKIRT_PIN (faithful): the pin's `_make_skirt` (Print.cpp:2869-3011) where the live
+        // print can run it; `=0`, or a job it does not take yet, keeps the earlier arm below.
+        if crate::faithful_gate("SKIRT_PIN") && self._make_skirt_pin()? {
+            return Ok(());
+        }
 
         /// Collect points from all first layer islands
         /// Print.cpp:2316
@@ -4843,6 +4992,144 @@ impl Print {
         self.skirt.reverse();
 
         Ok(())
+    }
+
+    /// Print.cpp:2869-3011 `void Print::_make_skirt()` on the live object: the convex hull of the
+    /// layers' `lslices` contours and of the support toolpaths up to the skirt's height
+    /// (:2881-2909), offset outwards loop by loop with round joins at `scale_(0.1)` and simplified
+    /// at `scale_(0.05)` (:2963-2981), each loop an `ExtrusionLoop(elrSkirt)` of one path started
+    /// at the polygon's first point (:2983-2992), the loops reversed at the end (:3010-3011). The
+    /// flow and the first layer's height are `Print::skirt_flow()` / `skirt_first_layer_height()`
+    /// of a faithful Print of the job (Print.cpp:2001-2035, 1903-1916). `min_skirt_length` is 0 at
+    /// the pin (Print.cpp:58), so no loop is added for it (:2992-3007).
+    /// Returns false, leaving the skirt to the earlier arm, for what this does not take yet: more
+    /// than one object (the instances' shifts, :2913-2918), a prime tower (its corners, :2922) and
+    /// a brim (the first layer's hull, :2925-2926), and a job without its settings or Model.
+    fn _make_skirt_pin(&mut self) -> Result<bool> {
+        use crate::config::ConfigBase;
+        use crate::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole};
+        let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else {
+            return Ok(false);
+        };
+        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+        let Some(model) = model else {
+            return Ok(false);
+        };
+        if self.objects.len() != 1 || !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty() {
+            return Ok(false);
+        }
+        let fp = crate::support::tree_support_3d::assemble_faithful_print(model, &cfg);
+        if fp.has_wipe_tower() {
+            return Ok(false);
+        }
+        // Print.cpp:2881-2887: how tall the skirt is.
+        let has_infinite_skirt = fp.has_infinite_skirt();
+        let skirt_height = cfg.opt_int("skirt_height").max(0) as usize;
+        let mut skirt_height_z = 0.0f64;
+        for object in &self.objects {
+            let layer_count = object.layers.len();
+            let skirt_layers = if has_infinite_skirt { layer_count } else { skirt_height.min(layer_count) };
+            if skirt_layers == 0 {
+                return Ok(false);
+            }
+            skirt_height_z = skirt_height_z.max(object.layers[skirt_layers - 1].print_z);
+        }
+        // Print.cpp:2889-2909: the points of all layers within the skirt's height.
+        let mut points: Vec<Point> = Vec::new();
+        for object in &self.objects {
+            for layer in &object.layers {
+                if layer.print_z > skirt_height_z {
+                    break;
+                }
+                for expoly in &layer.lslices {
+                    // The outer contour points only.
+                    points.extend(expoly.contour.points().iter().copied());
+                }
+            }
+            for layer in &object.support_layers {
+                if layer.print_z > skirt_height_z {
+                    break;
+                }
+                if let Some(fills) = layer.support_fills.as_ref() {
+                    fills.collect_points(&mut points);
+                }
+            }
+        }
+        if crate::probe_enabled("SKIRT_PIN_PROBE") {
+            eprintln!("SKIRTPIN points {} skirt_height {skirt_height} skirt_height_z {skirt_height_z} loops {}", points.len(), self.config.skirt_loops);
+        }
+        // Print.cpp:2928-2930
+        if points.len() < 3 {
+            return Ok(true);
+        }
+        self.throw_if_canceled()?;
+        let convex_hull = convex_hull_points(points);
+        // Print.cpp:2935-2938
+        let initial_layer_print_height = fp.skirt_first_layer_height();
+        let flow = fp.skirt_flow().map_err(|e| Error::Slicing(format!("skirt flow: {e:?}")))?;
+        let spacing = flow.spacing() as f32;
+        let mm3_per_mm = flow.mm3_per_mm().unwrap_or(0.0);
+        // Print.cpp:2954-2956
+        let mut n_skirts = self.config.skirt_loops as usize;
+        if has_infinite_skirt && n_skirts == 0 {
+            n_skirts = 1;
+        }
+        // Print.cpp:2960: `auto distance = float(scale_(skirt_distance - spacing / 2.f));`
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let mut distance = ((self.config.skirt_distance - (spacing / 2.0) as f64) / sf) as f32;
+        let mut loops_out: Vec<ExtrusionEntityType> = Vec::new();
+        for _i in (1..=n_skirts).rev() {
+            self.throw_if_canceled()?;
+            // Print.cpp:2967: `distance += float(scale_(spacing));`
+            distance += ((spacing as f64) / sf) as f32;
+            // Print.cpp:2972-2976
+            let loops = crate::clipper_utils::offset_polygons_clib_ml(
+                std::slice::from_ref(&convex_hull),
+                distance as f64,
+                crate::clipper_utils::OffsetJoinType::Round,
+                ((0.1 / sf) as f32) as f64,
+            );
+            if crate::probe_enabled("SKIRT_PIN_PROBE") {
+                eprintln!("SKIRTPIN offset gives {:?} points, hull area {}", loops.iter().map(|l| l.points().len()).collect::<Vec<_>>(), convex_hull.area());
+            }
+            // Geometry.cpp:58-71 `Geometry::simplify_polygons(loops, scale_(0.05), &loops)`: each polygon
+            // closed, through `MultiPoint::_douglas_peucker`, opened again, then Clipper's
+            // `simplify_polygons` over all of them.
+            let loops = {
+                let mut pp: Vec<GeomPolygon> = Vec::with_capacity(loops.len());
+                for polygon in &loops {
+                    let mut p = polygon.clone();
+                    p.points.push(p.points[0]);
+                    p.points = crate::multi_point::douglas_peucker(&p.points, 0.05 / sf);
+                    p.points.pop();
+                    pp.push(p);
+                }
+                crate::clipper_utils::cpp::simplify_polygons(&pp, false)
+            };
+            // SKIRT_PIN_PROBE (diagnostic only): the hull, the offset and the loop of each skirt line.
+            if crate::probe_enabled("SKIRT_PIN_PROBE") {
+                eprintln!(
+                    "SKIRTPIN hull {} points, skirt_height_z {skirt_height_z}, spacing {spacing}, distance {distance}, loops {} of {:?} points",
+                    convex_hull.points().len(),
+                    loops.len(),
+                    loops.iter().map(|l| l.points().len()).collect::<Vec<_>>()
+                );
+            }
+            let Some(skirt_loop) = loops.first() else {
+                break;
+            };
+            // Print.cpp:2979-2992
+            let mut path = ExtrusionPath::new(ExtrusionRole::Skirt);
+            path.polyline = skirt_loop.split_at_first_point();
+            path.mm3_per_mm = mm3_per_mm;
+            path.width = flow.width();
+            path.height = initial_layer_print_height;
+            loops_out.push(ExtrusionEntityType::Loop(ExtrusionLoop::from_path(path, ExtrusionLoopRole::SKIRT)));
+        }
+        self.skirt.entities.extend(loops_out);
+        // Print.cpp:3010-3011: generated inside out, reversed to print the outmost contour first.
+        self.skirt.reverse();
+        Ok(true)
     }
 
     /// Generate brim (first-layer adhesion helper around objects)

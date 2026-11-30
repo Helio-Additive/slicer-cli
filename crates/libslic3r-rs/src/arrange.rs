@@ -2837,6 +2837,24 @@ pub mod nfp {
         (rsh, top_nfp)
     }
 
+    /// geometries.hpp:257-261 `nfp::merge(shapes)`: `Slic3r::union_ex(shapes)` (ClipperUtils.cpp:815-816: one
+    /// NonZero union to Paths and one into a PolyTree, which `union_ex_clib` runs) over the contours and
+    /// holes.
+    pub fn merge(shapes: &[ExPolygon]) -> Vec<ExPolygon> {
+        let mut loops: Vec<Polygon> = Vec::new();
+        for e in shapes {
+            loops.push(e.contour.clone());
+            loops.extend(e.holes.iter().cloned());
+        }
+        crate::clipper_utils::union_ex_clib(&loops, 1)
+    }
+
+    /// geometries.hpp:264 `nfp::subtract(outerBinNfp, shapes)`: `Slic3r::diff_ex(outerBinNfp, shapes)`
+    /// (ClipperUtils.cpp:755-756, `difference_clib`).
+    pub fn subtract(outer_bin_nfp: &[ExPolygon], shapes: &[ExPolygon]) -> Vec<ExPolygon> {
+        crate::clipper_utils::difference_clib(outer_bin_nfp, shapes)
+    }
+
     /// geometry_traits_nfp.hpp:150-159 `leftmostDownVertex(sh)`: `std::min_element` over the contour
     /// with `_vsort` (the first of equal minima); a default point for an empty shape.
     pub fn leftmost_down_vertex(sh: &ExPolygon) -> Point {
@@ -2944,5 +2962,627 @@ pub mod nfp {
         let touch_nfp = leftmost_bottom_vertex(&nfp.0);
         let dnfp = psub(&touch_sh, &touch_nfp);
         super::libnest2d::translate(&mut nfp.0, &dnfp);
+    }
+}
+
+/// libnest2d placers/nfpplacer.hpp: the pieces of `_NofitPolyPlacer` (not on the live path).
+pub mod nfpplacer {
+    use super::libnest2d::{distance, _Box, _Item};
+    use super::nfp::{correct_nfp_position, nfp_convex_only, nfp_inner_rect_bed, rightmost_up_vertex, subtract};
+    use crate::geometry::{ExPolygon, Point, Polygon, Polyline};
+    use std::cell::RefCell;
+
+    /// nfpplacer.hpp:613-702 `calcnfp(trsh, bed, Lvl<NfpLevel::CONVEX_ONLY>)`: the NFPs of the item `trsh`
+    /// around each placed item (`items`, `items_` of the placer), re-anchored for a bed-flush item, cut out
+    /// of the inner NFP of the box bed; the degenerate inner NFP (a point or a segment) as the BBS code
+    /// handles it. (The point-collapse test uses `sl::isInside(point, nfp)`, boost::geometry::within.)
+    pub fn calcnfp(items: &[&_Item], trsh: &_Item, bed: &_Box) -> Vec<ExPolygon> {
+        let mut nfps: Vec<ExPolygon> = Vec::with_capacity(items.len());
+        // nfpplacer.hpp:633-646
+        for sh in items {
+            // bed-flush items use the inflated contour for part-vs-part spacing
+            let fixedp = if sh.use_raw_shape() { sh.expected_infl_trans_shape() } else { sh.transformed_shape() };
+            let orbp = if trsh.use_raw_shape() { trsh.expected_infl_trans_shape() } else { trsh.transformed_shape() };
+            let mut subnfp_r = nfp_convex_only(&fixedp, &orbp);
+            correct_nfp_position(&mut subnfp_r, &fixedp, trsh);
+            nfps.push(subnfp_r.0);
+        }
+        // nfpplacer.hpp:648-656: re-anchor to the raw contour's rightmost top vertex
+        if trsh.use_raw_shape() {
+            let raw_rmt = trsh.rightmost_top_vertex();
+            let infl_rmt = rightmost_up_vertex(&trsh.expected_infl_trans_shape());
+            let offset = Point::new(
+                (raw_rmt.x as i32).wrapping_sub(infl_rmt.x as i32) as i64,
+                (raw_rmt.y as i32).wrapping_sub(infl_rmt.y as i32) as i64,
+            );
+            for nfp in nfps.iter_mut() {
+                super::libnest2d::translate(nfp, &offset);
+            }
+        }
+        // nfpplacer.hpp:658-661
+        let inner_nfp = nfp_inner_rect_bed(bed, &trsh.transformed_shape()).0;
+        if inner_nfp.contour.points.is_empty() {
+            return Vec::new();
+        }
+        // nfpplacer.hpp:663-699: degenerate inner NFP (ExPolygon::area() == 0)
+        let mut a = inner_nfp.contour.area();
+        for hole in &inner_nfp.holes {
+            a -= -hole.area();
+        }
+        if a == 0.0 {
+            let inner_bb = super::libnest2d::bounding_box(&inner_nfp);
+            let (min_corner, max_corner) = (inner_bb.min_corner(), inner_bb.max_corner());
+            // NFP collapsed to a single point
+            if min_corner.x == max_corner.x && min_corner.y == max_corner.y {
+                for nfp in &nfps {
+                    if point_within(&min_corner, nfp) {
+                        return Vec::new();
+                    }
+                }
+                return vec![inner_nfp];
+            }
+            // NFP collapsed to a segment: the parts of it outside the NFPs, offset into a thin band
+            // ExPolygonsProvider: each contour, then its holes
+            let mut clip: Vec<Polygon> = Vec::new();
+            for e in &nfps {
+                clip.push(e.contour.clone());
+                clip.extend(e.holes.iter().cloned());
+            }
+            let lines = crate::clipper_utils::diff_pl_clib(&[Polyline::from_points(vec![min_corner, max_corner])], &clip);
+            // `float(SCALED_EPSILON) / 10.f`, SCALED_EPSILON = scale_(EPSILON) (libslic3r.h:84)
+            let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR) as f32 / 10.0f32) as f64;
+            let mut out = Vec::with_capacity(lines.len());
+            for line in &lines {
+                if line.points.len() < 2 {
+                    continue;
+                }
+                if line.points[0] == line.points[line.points.len() - 1] {
+                    continue;
+                }
+                for p in crate::clipper_utils::offset_polyline(line, band_delta) {
+                    if p.points.len() < 3 {
+                        continue;
+                    }
+                    out.push(ExPolygon::new(p));
+                }
+            }
+            return out;
+        }
+        // nfpplacer.hpp:701
+        subtract(&[inner_nfp], &nfps)
+    }
+
+    /// placer_boilerplate.hpp:25-49 `class PackResult`: the placed item's translation and rotation (when it
+    /// fits), the overfit and the score.
+    #[derive(Clone)]
+    pub struct PackResult {
+        pub item: Option<_Item>,
+        pub move_: Point,
+        pub rot_: f64,
+        pub overfit_: f64,
+        pub score_: f64,
+    }
+
+    impl PackResult {
+        /// placer_boilerplate.hpp:34-38 `PackResult(Item&)`.
+        fn of_item(item: &_Item) -> Self {
+            PackResult { item: Some(item.clone()), move_: item.translation(), rot_: item.rotation(), overfit_: 1.0, score_: -1.11 }
+        }
+        /// placer_boilerplate.hpp:40-41 `PackResult(double overfit)`.
+        fn of_overfit(overfit: f64) -> Self {
+            PackResult { item: None, move_: Point::new(0, 0), rot_: 0.0, overfit_: overfit, score_: -1.11 }
+        }
+        /// `operator bool()`.
+        pub fn ok(&self) -> bool {
+            self.item.is_some()
+        }
+    }
+
+    /// nfpplacer.hpp:760-768 `struct Optimum`.
+    #[derive(Debug, Clone, Copy)]
+    struct Optimum {
+        relpos: f64,
+        nfpidx: usize,
+        hidx: i32,
+    }
+
+    /// boost_alg.hpp:405-412 `boundingBox(const Shapes&, MultiPolygonTag)`: `boost::geometry::envelope` of
+    /// the exterior rings; `defined` stays false.
+    fn bounding_box_shapes(shapes: &[ExPolygon]) -> _Box {
+        let mut pts: Vec<Point> = Vec::new();
+        for s in shapes {
+            pts.extend(s.contour.points.iter().copied());
+        }
+        super::libnest2d::bounding_box_path(&pts)
+    }
+
+    /// nfpplacer.hpp:539-549 `overfit(const Box& bb, const Box& bin)`: the widths and heights the box
+    /// exceeds the bin by (int64 differences).
+    fn overfit_box_box(bb: &_Box, bin: &_Box) -> f64 {
+        let wdiff = bb.width() as i64 - bin.width() as i64;
+        let hdiff = bb.height() as i64 - bin.height() as i64;
+        let mut diff = 0.0;
+        if wdiff > 0 {
+            diff += wdiff as f64;
+        }
+        if hdiff > 0 {
+            diff += hdiff as f64;
+        }
+        diff
+    }
+
+    /// nfpplacer.hpp:459-1405 `template<class RawShape, class TBin> class _NofitPolyPlacer` for a box bin
+    /// (`TBin = Box`), as far as `_trypack` reaches. The placed items are held by value (the C++ holds
+    /// references to the caller's items).
+    pub struct NofitPolyPlacer {
+        pub bin_: _Box,
+        pub items_: Vec<_Item>,
+        pub config_: super::libnest2d::NfpPConfig,
+        pub norm_: f64,
+        pub score_: f64,
+        pub merged_pile_: Vec<ExPolygon>,
+    }
+
+    impl NofitPolyPlacer {
+        /// nfpplacer.hpp:493-500 the constructor: `norm_ = sqrt(abs(sl::area(bin)))`, the area of the box as
+        /// an int64.
+        pub fn new(bin: _Box) -> Self {
+            let area = bin.width() as i64 * bin.height() as i64;
+            NofitPolyPlacer {
+                bin_: bin,
+                items_: Vec::new(),
+                config_: super::libnest2d::NfpPConfig::default(),
+                norm_: (area.abs() as f64).sqrt(),
+                score_: 0.0,
+                merged_pile_: Vec::new(),
+            }
+        }
+
+        /// placer_boilerplate.hpp:62-64 `configure(config)`.
+        pub fn configure(&mut self, config: super::libnest2d::NfpPConfig) {
+            self.config_ = config;
+        }
+
+        /// nfpplacer.hpp:601-605 / placer_boilerplate.hpp:72-75 `preload(packeditems)`.
+        pub fn preload(&mut self, packeditems: &[_Item]) {
+            self.items_.extend(packeditems.iter().cloned());
+        }
+
+        /// nfpplacer.hpp:577-585 `accept(r)`.
+        pub fn accept(&mut self, r: &PackResult) {
+            if let Some(it) = &r.item {
+                let mut item = it.clone();
+                item.set_translation(r.move_);
+                item.set_rotation(r.rot_);
+                self.merged_pile_ = {
+                    let mut all = self.merged_pile_.clone();
+                    all.push(item.transformed_shape());
+                    super::nfp::merge(&all)
+                };
+                self.items_.push(item);
+                self.score_ += r.score_;
+            }
+        }
+
+        /// nfpplacer.hpp:1407-1417 `placeOutsideOfBin(item)`: moves the item's bounding box to the right of
+        /// the bin's top right corner (int32 coordinates).
+        fn place_outside_of_bin(&self, item: &mut _Item) {
+            let bb = item.bounding_box();
+            let binbb = self.bin_;
+            let v = Point::new(bb.max_corner().x, bb.min_corner().y);
+            let dx = (binbb.max_corner().x as i32).wrapping_sub(v.x as i32);
+            let dy = (binbb.max_corner().y as i32).wrapping_sub(v.y as i32);
+            item.translate(&Point::new(dx as i64, dy as i64));
+        }
+
+        /// nfpplacer.hpp:793-1061 `_trypack(item, remaining)` (the remaining items only reach
+        /// `config_.before_packing`, which the arrangement does not set; the progress messages and SVG output
+        /// are left out). The optimizer runs sequentially, as `__parallel::enumerate` does with the deferred
+        /// policy; with `parallel` the C++ runs the same independent calls on threads, with the same results.
+        pub fn _trypack(&mut self, item: &mut _Item) -> PackResult {
+            use super::libnest2d::{bounding_box_of_boxes, distance, is_inside_box_box, NfpPConfigAlignment};
+            use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
+
+            let mut can_pack = false;
+            let mut global_score = f64::MAX;
+
+            let initial_tr = item.translation();
+            let initial_rot = item.rotation();
+            let initial_infl = item.inflation();
+            let mut final_tr = Point::new(0, 0);
+            let mut final_rot = initial_rot;
+            let mut final_infl = item.inflation();
+            let mut final_use_raw_shape = false;
+
+            let bin = self.bin_;
+            let norm = self.norm_;
+            let pbb = bounding_box_shapes(&self.merged_pile_);
+            let binbb = self.bin_;
+            let mut origin = binbb.center();
+            if self.config_.alignment == NfpPConfigAlignment::BottomLeft {
+                origin = binbb.min_corner();
+            }
+            let alignment = self.config_.alignment;
+            let object_function = self.config_.object_function.clone();
+            let items_refs: Vec<_Item> = self.items_.clone();
+
+            // nfpplacer.hpp:826-867 the kernel of the object function
+            let objfunc = |item: &_Item| -> f64 {
+                if let Some(of) = &object_function {
+                    let refs: Vec<&_Item> = items_refs.iter().collect();
+                    return of(item, &refs);
+                }
+                let ibb = item.bounding_box();
+                let fullbb = bounding_box_of_boxes(&pbb, &ibb);
+                let mut score = distance(&ibb.center(), &origin);
+                if alignment == NfpPConfigAlignment::BottomLeft {
+                    score = ((ibb.center().y as i32).wrapping_sub(origin.y as i32)).abs() as f64;
+                }
+                score /= norm;
+                // ins_check
+                score += if alignment == NfpPConfigAlignment::DontAlign {
+                    if !is_inside_box_box(&fullbb, &binbb) {
+                        norm
+                    } else {
+                        0.0
+                    }
+                } else {
+                    let mut miss = overfit_box_box(&fullbb, &bin);
+                    miss = if miss > 0.0 { miss } else { 0.0 };
+                    miss.powf(2.0)
+                };
+                score
+            };
+
+            let allowed: Vec<(f64, crate::Coord)> = item.allowed_rotations.clone();
+            for (rot, infl) in allowed {
+                // nfpplacer.hpp:876-892
+                item.set_inflation(infl);
+                item.set_translation(initial_tr);
+                item.set_rotation(initial_rot + rot);
+                item.set_use_raw_shape(infl == 0 && initial_infl > 0);
+                let _ = item.bounding_box();
+                self.place_outside_of_bin(item);
+                if item.use_raw_shape() {
+                    item.cache_expected_infl_trans_shape(initial_infl);
+                }
+                let refs: Vec<&_Item> = self.items_.iter().collect();
+                let nfps = calcnfp(&refs, item, &binbb);
+                if nfps.is_empty() {
+                    continue;
+                }
+                let iv = item.reference_vertex();
+                let startpos = item.translation();
+                let mut ecache: Vec<EdgeCache> = Vec::with_capacity(nfps.len());
+                for nfp in &nfps {
+                    let mut ec = EdgeCache::new(nfp);
+                    ec.accuracy(self.config_.accuracy as f64);
+                    ecache.push(ec);
+                }
+                // rawobjfunc: d = (v - iv) + startpos
+                let rawobjfunc = |v: Point, itm: &mut _Item| -> f64 {
+                    let d = Point::new(
+                        ((v.x as i32).wrapping_sub(iv.x as i32)).wrapping_add(startpos.x as i32) as i64,
+                        ((v.y as i32).wrapping_sub(iv.y as i32)).wrapping_add(startpos.y as i32) as i64,
+                    );
+                    itm.set_translation(d);
+                    objfunc(itm)
+                };
+                let get_nfp_point = |opt: &Optimum| -> Point {
+                    if opt.hidx < 0 {
+                        ecache[opt.nfpidx].coords(opt.relpos)
+                    } else {
+                        ecache[opt.nfpidx].coords_hole(opt.hidx as usize, opt.relpos)
+                    }
+                };
+                let mut optimum = Optimum { relpos: 0.0, nfpidx: 0, hidx: -1 };
+                let mut best_score = f64::MAX;
+                let accuracy = self.config_.accuracy;
+                // nfpplacer.hpp:770-778 `Optimizer(accuracy)`
+                let solver_for = || {
+                    NloptOptimizer::subplex(StopCriteria {
+                        max_iterations: (1000.0f32 * accuracy).floor() as u32,
+                        relative_score_difference: 1e-20,
+                        ..Default::default()
+                    })
+                };
+                for ch in 0..ecache.len() {
+                    let corners = ecache[ch].corners();
+                    let mut results = Vec::with_capacity(corners.len());
+                    for pos in &corners {
+                        let mut solver = solver_for();
+                        let mut itemcpy = item.clone();
+                        let mut contour_ofn = |x: &[f64]| -> f64 {
+                            let op = Optimum { relpos: x[0], nfpidx: ch, hidx: -1 };
+                            rawobjfunc(get_nfp_point(&op), &mut itemcpy)
+                        };
+                        results.push(solver.optimize(&mut contour_ofn, &[*pos], &[bound(0.0, 1.0)]));
+                    }
+                    // std::min_element: the first of the smallest scores
+                    let mut mr = 0usize;
+                    for k in 1..results.len() {
+                        if results[k].score < results[mr].score {
+                            mr = k;
+                        }
+                    }
+                    if !results.is_empty() && results[mr].score < best_score {
+                        optimum = Optimum { relpos: results[mr].optimum[0], nfpidx: ch, hidx: -1 };
+                        best_score = results[mr].score;
+                    }
+                    for hidx in 0..ecache[ch].hole_count() {
+                        let hcorners = ecache[ch].corners_hole(hidx);
+                        let mut results = Vec::with_capacity(hcorners.len());
+                        for pos in &hcorners {
+                            let mut solver = solver_for();
+                            let mut itmcpy = item.clone();
+                            let mut hole_ofn = |x: &[f64]| -> f64 {
+                                let op = Optimum { relpos: x[0], nfpidx: ch, hidx: hidx as i32 };
+                                rawobjfunc(get_nfp_point(&op), &mut itmcpy)
+                            };
+                            results.push(solver.optimize(&mut hole_ofn, &[*pos], &[bound(0.0, 1.0)]));
+                        }
+                        let mut hmr = 0usize;
+                        for k in 1..results.len() {
+                            if results[k].score < results[hmr].score {
+                                hmr = k;
+                            }
+                        }
+                        if !results.is_empty() && results[hmr].score < best_score {
+                            optimum = Optimum { relpos: results[hmr].optimum[0], nfpidx: ch, hidx: hidx as i32 };
+                            best_score = results[hmr].score;
+                        }
+                    }
+                }
+                if best_score < global_score {
+                    let p = get_nfp_point(&optimum);
+                    final_tr = Point::new(
+                        ((p.x as i32).wrapping_sub(iv.x as i32)).wrapping_add(startpos.x as i32) as i64,
+                        ((p.y as i32).wrapping_sub(iv.y as i32)).wrapping_add(startpos.y as i32) as i64,
+                    );
+                    final_rot = initial_rot + rot;
+                    final_infl = infl;
+                    final_use_raw_shape = item.use_raw_shape();
+                    can_pack = true;
+                    global_score = best_score;
+                }
+            }
+
+            // nfpplacer.hpp:1039-1061
+            if can_pack {
+                item.set_inflation(final_infl);
+                item.set_translation(final_tr);
+                item.set_rotation(final_rot);
+                item.set_use_raw_shape(final_use_raw_shape);
+                if item.use_raw_shape() {
+                    item.cache_expected_infl_trans_shape(initial_infl);
+                }
+                let mut ret = PackResult::of_item(item);
+                ret.score_ = global_score;
+                ret
+            } else {
+                item.set_inflation(initial_infl);
+                item.set_translation(initial_tr);
+                item.set_rotation(initial_rot);
+                item.set_use_raw_shape(false);
+                PackResult::of_overfit(f64::MAX)
+            }
+        }
+    }
+
+    /// boost::geometry::within(point, polygon) for the backend's counter-clockwise open ExPolygon
+    /// (boost_alg.hpp:371-375): strictly inside the contour and outside every hole (a point on an edge is
+    /// not within), decided with exact integer orientation tests.
+    fn point_within(p: &Point, sh: &ExPolygon) -> bool {
+        fn ring(pts: &[Point], p: &Point) -> Option<bool> {
+            // Some(true) inside, Some(false) outside, None on the boundary
+            let n = pts.len();
+            if n < 3 {
+                return Some(false);
+            }
+            let mut inside = false;
+            for i in 0..n {
+                let a = pts[i];
+                let b = pts[(i + 1) % n];
+                let cross = (b.x as i128 - a.x as i128) * (p.y as i128 - a.y as i128) - (b.y as i128 - a.y as i128) * (p.x as i128 - a.x as i128);
+                if cross == 0 && p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y) {
+                    return None;
+                }
+                if (a.y > p.y) != (b.y > p.y) {
+                    let lhs = (p.x as i128 - a.x as i128) * (b.y as i128 - a.y as i128);
+                    let rhs = (b.x as i128 - a.x as i128) * (p.y as i128 - a.y as i128);
+                    let left = if b.y > a.y { lhs < rhs } else { lhs > rhs };
+                    if left {
+                        inside = !inside;
+                    }
+                }
+            }
+            Some(inside)
+        }
+        match ring(&sh.contour.points, p) {
+            Some(true) => {}
+            _ => return false,
+        }
+        for h in &sh.holes {
+            match ring(&h.points, p) {
+                Some(false) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+
+    /// nfpplacer.hpp:160-165 `struct ContourCache`.
+    #[derive(Debug, Clone, Default)]
+    pub struct ContourCache {
+        pub corners: RefCell<Vec<f64>>,
+        pub emap: Vec<(Point, Point)>,
+        pub distances: Vec<f64>,
+        pub full_distance: f64,
+    }
+
+    /// nfpplacer.hpp:155-353 `template<class RawShape> class EdgeCache`: the edges of a shape's contour and
+    /// holes with their running lengths, the starting points ("corners") of the optimizer sampled by
+    /// `accuracy`, and the point at a relative distance along a contour.
+    #[derive(Debug, Clone)]
+    pub struct EdgeCache {
+        contour_: ContourCache,
+        holes_: Vec<ContourCache>,
+        accuracy_: f64,
+    }
+
+    impl Default for EdgeCache {
+        fn default() -> Self {
+            EdgeCache { contour_: ContourCache::default(), holes_: Vec::new(), accuracy_: 1.0 }
+        }
+    }
+
+    /// nfpplacer.hpp:171-174 `length(e)`: `sqrt(e.sqlength<double>())` (geometry_traits.hpp:333-339, the
+    /// first product contracted into the addition, as `libnest2d::distance`).
+    #[inline]
+    fn length(e: &(Point, Point)) -> f64 {
+        distance(&e.0, &e.1)
+    }
+
+    /// geometry_traits.hpp:455-468 `_Segment::angleToXaxis()`: `atan2(dy, dx)` of the int32 differences,
+    /// plus 2*Pi when negative (signbit).
+    fn angle_to_xaxis(e: &(Point, Point)) -> f64 {
+        let dx = (e.1.x as i32).wrapping_sub(e.0.x as i32);
+        let dy = (e.1.y as i32).wrapping_sub(e.0.y as i32);
+        let mut a = (dy as f64).atan2(dx as f64);
+        if a.is_sign_negative() {
+            a += 2.0 * std::f64::consts::PI; // Pi_2 (common.hpp:100)
+        }
+        a
+    }
+
+    /// nfpplacer.hpp:176-217 the contour part of `createCache`: the edges between consecutive points and,
+    /// when the first and last points differ, the closing edge.
+    fn create_contour_cache(pts: &[Point]) -> ContourCache {
+        let mut cc = ContourCache::default();
+        cc.distances.reserve(pts.len());
+        for k in 1..pts.len() {
+            cc.emap.push((pts[k - 1], pts[k]));
+            cc.full_distance += length(cc.emap.last().expect("edge"));
+            cc.distances.push(cc.full_distance);
+        }
+        // `*sl::cbegin(sh) != *sl::rcbegin(sh)` (undefined for an empty contour in the C++)
+        if !pts.is_empty() && pts[0] != pts[pts.len() - 1] {
+            cc.emap.push((pts[pts.len() - 1], pts[0]));
+            cc.full_distance += length(cc.emap.last().expect("edge"));
+            cc.distances.push(cc.full_distance);
+        }
+        cc
+    }
+
+    impl EdgeCache {
+        /// nfpplacer.hpp:303-306 `EdgeCache(const RawShape&)` (and :298-301 for an item's transformed shape).
+        pub fn new(sh: &ExPolygon) -> Self {
+            let mut ec = EdgeCache::default();
+            ec.create_cache(sh);
+            ec
+        }
+
+        /// nfpplacer.hpp:176-217 `createCache(sh)`.
+        fn create_cache(&mut self, sh: &ExPolygon) {
+            self.contour_ = create_contour_cache(&sh.contour.points);
+            for h in &sh.holes {
+                self.holes_.push(create_contour_cache(&h.points));
+            }
+        }
+
+        /// nfpplacer.hpp:219-226 `stride(N)`: `round(N / pow(N, pow(accuracy, 1/3)))`, cast to `Coord` (int32).
+        fn stride(&self, n: usize) -> usize {
+            let nf = n as f64;
+            ((nf / nf.powf(self.accuracy_.powf(1.0 / 3.0))).round() as i32) as usize
+        }
+
+        /// nfpplacer.hpp:228-256 `fetchCorners` / `fetchHoleCorners`: 0 and every S-th running length but the
+        /// last, relative to the full length.
+        fn fetch_corners_of(&self, cache: &ContourCache) {
+            if !cache.corners.borrow().is_empty() {
+                return;
+            }
+            let n = cache.distances.len();
+            let s = self.stride(n);
+            let mut corners = cache.corners.borrow_mut();
+            corners.reserve(n / s + 1);
+            corners.push(0.0);
+            let n_1 = n.wrapping_sub(1);
+            let mut i = 0usize;
+            while i < n_1 {
+                corners.push(cache.distances[i] / cache.full_distance);
+                i += s;
+            }
+        }
+
+        /// nfpplacer.hpp:258-289 `coords(cache, distance)`.
+        fn coords_of(cache: &ContourCache, mut distance: f64) -> Point {
+            if cache.distances.is_empty() || cache.emap.is_empty() {
+                return Point::new(0, 0);
+            }
+            // Zero-perimeter contour: the only well-defined point is that single point itself.
+            if cache.full_distance <= 0.0 {
+                return cache.emap[0].0;
+            }
+            if distance > 1.0 {
+                distance %= 1.0; // std::fmod
+            }
+            // distance is from 0.0 to 1.0, scaled up to the full length of the circumference
+            let d = distance * cache.full_distance;
+            let distances = &cache.distances;
+            // std::lower_bound
+            let idx = distances.partition_point(|v| *v < d);
+            let edge = cache.emap[idx];
+            // the remaining distance on the target edge
+            let ed = d - if idx > 0 { distances[idx - 1] } else { 0.0 };
+            let angle = angle_to_xaxis(&edge);
+            let ret = edge.0;
+            let ox = (ed * angle.cos()).round() as i32;
+            let oy = (ed * angle.sin()).round() as i32;
+            Point::new((ret.x as i32).wrapping_add(ox) as i64, (ret.y as i32).wrapping_add(oy) as i64)
+        }
+
+        /// nfpplacer.hpp:309 `accuracy(a)`.
+        pub fn accuracy(&mut self, a: f64) {
+            self.accuracy_ = a;
+        }
+
+        /// nfpplacer.hpp:320-322 `coords(distance)` on the contour.
+        pub fn coords(&self, distance: f64) -> Point {
+            Self::coords_of(&self.contour_, distance)
+        }
+
+        /// nfpplacer.hpp:324-327 `coords(hidx, distance)` on a hole.
+        pub fn coords_hole(&self, hidx: usize, distance: f64) -> Point {
+            Self::coords_of(&self.holes_[hidx], distance)
+        }
+
+        /// nfpplacer.hpp:329-331 `circumference()`.
+        pub fn circumference(&self) -> f64 {
+            self.contour_.full_distance
+        }
+
+        /// nfpplacer.hpp:333-335 `circumference(hidx)`.
+        pub fn circumference_hole(&self, hidx: usize) -> f64 {
+            self.holes_[hidx].full_distance
+        }
+
+        /// nfpplacer.hpp:338-341 `corners()`.
+        pub fn corners(&self) -> Vec<f64> {
+            self.fetch_corners_of(&self.contour_);
+            self.contour_.corners.borrow().clone()
+        }
+
+        /// nfpplacer.hpp:344-348 `corners(holeidx)`.
+        pub fn corners_hole(&self, holeidx: usize) -> Vec<f64> {
+            self.fetch_corners_of(&self.holes_[holeidx]);
+            self.holes_[holeidx].corners.borrow().clone()
+        }
+
+        /// nfpplacer.hpp:351 `holeCount()`.
+        pub fn hole_count(&self) -> usize {
+            self.holes_.len()
+        }
     }
 }

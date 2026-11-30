@@ -233,6 +233,7 @@ pub mod multi_nozzle_utils;
 pub mod multi_point;
 pub mod mutable_polygon;
 pub mod mutable_priority_queue;
+pub mod nlopt;
 pub mod normal_utils;
 pub mod nozzle_inventory;
 pub mod nsvg_utils;

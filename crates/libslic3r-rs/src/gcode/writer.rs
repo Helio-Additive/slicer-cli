@@ -319,6 +319,10 @@ pub struct GCodeWriter {
     /// R1025 (LIFT_OVERHANGS_AT_LAYER_START): the export handed this layer's overhangs over at the layer's
     /// start, before its supports; the per-object call does not hand them over again.
     pub layer_overhangs_preset: bool,
+    /// `retract_lift_above` and `retract_lift_below` of the printing extruder, when the export knows
+    /// them (R1027, gate LIFT_ABOVE_BELOW_PIN): the Z window a lazy lift is made in
+    /// (GCodeWriter.cpp:487-498). `None`: a lift at any height, as before.
+    pub lift_window: Option<(CoordF, CoordF)>,
 
     /// GCode.cpp:4093-4096 `auto_lift_type`. When set, `retract()` uses this
     /// instead of consulting the travel predicate — C++ passes an explicit
@@ -543,6 +547,7 @@ impl GCodeWriter {
             m_is_current_pos_clear: false,
             layer_overhangs: std::collections::VecDeque::new(),
             layer_overhangs_preset: false,
+            lift_window: None,
             // GCode.cpp:6815 `LiftType lift_type = LiftType::SpiralLift;` — the
             // value needs_retraction starts from before it decides.
             m_pending_travel_lift_type: 1,
@@ -738,6 +743,16 @@ impl GCodeWriter {
     /// detection, tool change) or the start of export. R630.
     pub fn set_current_position_clear(&mut self, clear: bool) {
         self.m_is_current_pos_clear = clear;
+    }
+
+    /// `set_current_position_clear(false)` in both of the port's position flags: the pin's
+    /// (`m_is_current_pos_clear`) and the one `is_current_position_clear` reads by default
+    /// (`position_known`, see there). For the layer change's timelapse step without a template
+    /// (R1027, gate TIMELAPSE_POSITION_UNCLEAR_PIN; GCode.cpp:4789-4790), where no template text
+    /// follows that would make the next lift a normal one anyway.
+    pub fn forget_current_position(&mut self) {
+        self.m_is_current_pos_clear = false;
+        self.position_known = false;
     }
 
     /// Where the output stands, for `take_output_since`.
@@ -1963,7 +1978,17 @@ impl GCodeWriter {
     /// non-toolchange path. retract_lift_above/below default to always-active
     /// for this pipeline (0..huge); target = z_hop (self.retract_lift).
     pub fn lazy_lift_faithful(&mut self, lift_type: u8) {
-        let target_lift = self.retract_lift;
+        // R1027 LIFT_ABOVE_BELOW_PIN (faithful): GCodeWriter.cpp:487-498, `if (m_pos.z() >= above &&
+        // m_pos.z() <= below) target_lift = z_hop`: outside the window of retract_lift_above /
+        // retract_lift_below the target is 0 and nothing is lifted. Both are 0 on the print config's
+        // defaults, so a job on the defaults never lifts at a travel (the port lifted at every one).
+        // `=0`: the lift at any height.
+        let mut target_lift = self.retract_lift;
+        if let Some((above, below)) = self.lift_window {
+            if crate::faithful_gate("LIFT_ABOVE_BELOW_PIN") && !(self.z >= above && self.z <= below) {
+                target_lift = 0.0;
+            }
+        }
         if self.m_lifted == 0.0 && self.m_to_lift == 0.0 && target_lift > 0.0 {
             self.m_to_lift = target_lift;
             self.m_to_lift_type = lift_type;

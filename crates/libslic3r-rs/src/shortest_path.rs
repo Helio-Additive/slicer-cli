@@ -1467,7 +1467,7 @@ pub(crate) fn entity_first_point(ee: &ExtrusionEntityType) -> Point {
     }
 }
 
-fn entity_last_point(ee: &ExtrusionEntityType) -> Point {
+pub(crate) fn entity_last_point(ee: &ExtrusionEntityType) -> Point {
     match ee {
         ExtrusionEntityType::Path(p) => p.last_point(),
         ExtrusionEntityType::MultiPath(m) => m.last_point(),

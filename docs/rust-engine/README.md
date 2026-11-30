@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1026) |
+| Fixture | As brought over (R808) | Now (R1027) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1026:
+missing most often. Lines of the oracle's body the port has verbatim, at R1027:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1026 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1027 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -396,6 +396,20 @@ leaves it on), and a settings file did not get the optional auxiliary fan's
 fallback keys (Config.cpp 43-48, 1088-1131). The slim, strong and hybrid tree
 styles are 14,481 of 14,668, 12,893 of 13,004 and 11,540 of 12,269 lines in
 order; a raft is not laid yet.
+
+R1027 brought the arrangement's optimizer and placer into the engine and went
+on with the job on the defaults; the fixtures and the eight jobs above keep
+their bytes. `crate::nlopt` is a port of NLopt's subplex chain (sbplx.c,
+nldrmd.c, redblack.c, stop.c, qsort_r.c) and of libnest2d's `NloptOptimizer`;
+it replays 1,320 recorded optimizer runs evaluation by evaluation, bit for bit.
+On it, `arrange::nfpplacer` has libnest2d's `EdgeCache`, `calcnfp` and the
+placer's `trypack` for a box bed, equal to the pin on 2,500 shapes, 2,000 beds
+and 815 packed items. Nothing is wired yet: the arrangement's own object
+function and the first-fit selection are missing. A job on the defaults has
+`slicer_cli`'s config block (618 keys), skirt, travel lifts and the split first
+travel of a layer (5,918 of 7,753 lines in order on the painted cube, 5,698 of
+8,638 before), and a multi-nozzle printer's job that prints with one filament
+publishes `slicer_cli`'s `filament_nozzle_map`.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -608,35 +622,50 @@ PrintApply.cpp 148-152; R1025), the project's Model for the support step on the
 (Config.cpp 1088-1131; R1026), and the refusal `No valid nozzle found. Please
 check nozzle count.` of a grouping without an installed nozzle, with
 `slicer_cli`'s event, messages and exit status (FilamentGroup.cpp 1029,
-main.cpp 12324-12330; #45, R1026). Open:
+main.cpp 12324-12330; #45, R1026), the published maps of a multi-nozzle
+printer's job that prints with one filament (ToolOrdering.cpp 2789-2812,
+3530-3614; #45, R1027), and the keys `set_default_config` lays under every
+run (main.cpp 1111-1376; R1027). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
 - Several model files (#35): a job of two model files is refused. `slicer_cli`
-  arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that,
-  `arrange.rs` has the no-fit polygon of two convex shapes and the placer's
-  bed and vertex helpers, each equal to the pin on generated input (R1026);
-  the optimizer (nlopt's subplex), the placer's `trypack` and the first-fit
-  selection are not ported, and the live STL path builds one object per run.
+  arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
+  engine has the no-fit polygon of two convex shapes and the placer's bed and
+  vertex helpers (R1026), the optimizer (`crate::nlopt`) and the placer's
+  edge cache, `calcnfp` and `trypack` for a box bed (R1027), each equal to the
+  pin on generated input. The arrangement's own object function (Arrange.cpp
+  286-801), the circle and irregular beds, the first-fit selection,
+  `_Nester::execute` and `arrange` itself are not ported, and the live STL
+  path builds one object per run.
 - Supports: a raft is not laid (the live slice numbers the object's layers from
   the bed, the pin's start above the raft, PrintObjectSlice.cpp 37-60); the
-  slim and strong tree styles print the first layer's closed support paths
-  in the other direction, and the hybrid style also differs from layer 47 up
-  (the pillar under a slab: 14,481 of 14,668, 12,893 of 13,004 and 11,540 of
-  12,269 lines in order).
+  slim and strong tree styles differ on the first layer, where the generator
+  hands `extrude_support` the islands in another order, three of them in the
+  other direction (TreeSupport.cpp 3373-3382; found R1027, not the chaining),
+  and the hybrid style also differs from layer 47 up (the pillar under a
+  slab: 14,481 of 14,668, 12,893 of 13,004 and 11,540 of 12,269 lines in
+  order).
 - A job on the defaults (another program's 3MF): the feature blocks are
   `slicer_cli`'s, and so are the unretract speed, the layer change without a
   template (R1025), the acceleration line, the start fan and the first
-  layer's temperatures around an empty start G-code (GCode.cpp 4147-4156,
-  2875-2882, 3185-3190; R1026). The skirt (`_make_skirt` is not the pin's:
-  Print.cpp 2889-2977), the nozzle lines per extruder of the print, the sparse
-  infill and the outer wall differ (5,698 of 8,638 in order on the painted
-  cube).
-- The published `filament_nozzle_map` of a printer with more than one nozzle on
-  a settings-file run (the port runs `update_filament_maps_to_config_live`
-  only for ordered multi-extruder jobs) (#45). With a machine settings file of
-  a two-nozzle printer over a one-nozzle project, `slicer_cli` also prints a
-  prime tower the port does not (#56).
+  layer's temperatures around an empty start G-code (R1026), the config
+  block, the skirt of one object without brim and prime tower (Print.cpp
+  2869-3011), the Z window of the travel lifts (GCodeWriter.cpp 487-498) and
+  the first travel of a layer after an empty time-lapse G-code (GCode.cpp
+  4789-4790) (R1027). The nozzle lines per extruder of the print, the sparse
+  infill and the outer wall differ (5,918 of 7,753 in order on the painted
+  cube). The skirt of several objects, of a brim and of a prime tower still
+  runs the older code, and so does the lift window of an immediate lift
+  (GCodeWriter.cpp 540-553) and of a second extruder.
+- With a machine settings file of a two-nozzle printer over a one-nozzle
+  project, `slicer_cli` prints a prime tower the port does not (#56): the
+  smooth time-lapse alone makes `Print::has_wipe_tower()` true (Print.cpp
+  3655-3669), and the port builds a tower only for a print with tool changes.
+  The time-lapse G-code's `most_used_physical_extruder_id` is 0 where the pin
+  maps it through `physical_extruder_map` (GCode.cpp 4768-4769).
+- A settings file's filament overrides: `slicer_cli` applies every
+  `extruder_retract_keys` override (Print.cpp 3294-3315), the port five keys.
 - Layer heights per object on a model of several objects (#55): the live path
   merges the objects into one mesh. A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).

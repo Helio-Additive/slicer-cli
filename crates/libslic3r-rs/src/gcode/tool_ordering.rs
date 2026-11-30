@@ -2522,10 +2522,12 @@ fn sort_remove_duplicates_u32(v: &mut Vec<u32>) {
     v.dedup();
 }
 
-/// libslic3r.h `sort_remove_duplicates` of a `std::vector<coordf_t>`.
+/// libslic3r.h:204-209 `sort_remove_duplicates` of a `std::vector<coordf_t>`: the crate's one body
+/// (`crate::libslic3r::sort_remove_duplicates`). The one caller hands it the layers' print_z, all
+/// above zero, so which of two equal values survives cannot be seen (equal doubles other than the
+/// two zeros are the same bits).
 fn sort_remove_duplicates_f64(v: &mut Vec<f64>) {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    v.dedup_by(|a, b| *a == *b);
+    crate::libslic3r::sort_remove_duplicates(v);
 }
 
 /// `ExtrusionEntity::role()` of one entity of a collection.

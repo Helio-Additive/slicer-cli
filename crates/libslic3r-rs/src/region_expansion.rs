@@ -1978,17 +1978,15 @@ fn expand_expolygons_with_anchors(
     }
 }
 
-/// Union-find: resolve group_id to the root of the group.
-///
-/// Port of the `group_id()` helper in LayerRegion.cpp.
-fn resolve_group_id(bridges: &mut [BridgeInfo], src_id: u32) -> u32 {
-    let mut id = bridges[src_id as usize].group_id;
-    while id != bridges[id as usize].group_id {
-        id = bridges[id as usize].group_id;
+/// LayerRegion.cpp:241-250 `group_id(bridges, src_id)` reads and writes `Bridge::group_id`; the body
+/// is `crate::layer_region::group_id`.
+impl crate::layer_region::BridgeGroupId for BridgeInfo {
+    fn bridge_group_id(&self) -> u32 {
+        self.group_id
     }
-    // Path compression
-    bridges[src_id as usize].group_id = id;
-    id
+    fn set_bridge_group_id(&mut self, id: u32) {
+        self.group_id = id;
+    }
 }
 
 /// Group bridge surfaces by overlapping expansions within the same boundary region.
@@ -2060,8 +2058,8 @@ fn get_grouped_bridges(
                 let b_ex = vec![ExPolygon::new(exp_b.expolygon.contour.clone())];
                 if !intersection(&a_ex, &b_ex).is_empty() {
                     // The two bridge expansions intersect — give them the same group id
-                    let id_a = resolve_group_id(&mut result, exp_a.src_id);
-                    let id_b = resolve_group_id(&mut result, exp_b.src_id);
+                    let id_a = crate::layer_region::group_id(&mut result, exp_a.src_id);
+                    let id_b = crate::layer_region::group_id(&mut result, exp_b.src_id);
                     if id_a < id_b {
                         result[id_b as usize].group_id = id_a;
                     } else if id_b < id_a {
@@ -2784,7 +2782,7 @@ fn separate_bridge_directions(bridges: &mut [BridgeInfo]) -> Vec<bool> {
     // LayerRegion.cpp:375-378
     let mut overlap_groups: Vec<u32> = Vec::with_capacity(bridges.len());
     for bridge_id in 0..bridges.len() as u32 {
-        overlap_groups.push(resolve_group_id(bridges, bridge_id));
+        overlap_groups.push(crate::layer_region::group_id(bridges, bridge_id));
     }
 
     // LayerRegion.cpp:380-401 — get_grouped_bridges() always makes the lower id
@@ -3201,7 +3199,7 @@ fn merge_bridges(
 
     for bridge_id in 0..bridges.len() {
         // Only process group heads
-        if resolve_group_id(bridges, bridge_id as u32) != bridge_id as u32 {
+        if crate::layer_region::group_id(bridges, bridge_id as u32) != bridge_id as u32 {
             continue;
         }
         let overlap_group_id = bridges[bridge_id].overlap_group_id;
@@ -3211,7 +3209,7 @@ fn merge_bridges(
         let mut acc: ExPolygons = Vec::new();
         let mut bodies: ExPolygons = Vec::new();
         for bridge_id2 in bridge_id..bridges.len() {
-            if resolve_group_id(bridges, bridge_id2 as u32) == bridge_id as u32 {
+            if crate::layer_region::group_id(bridges, bridge_id2 as u32) == bridge_id as u32 {
                 if split {
                     bodies.push(bridges[bridge_id2].expolygon.clone());
                 }
@@ -3375,7 +3373,7 @@ pub fn expand_bridges_detect_orientations(
     if crate::probe_enabled("BRGROUP") && bridges.len() >= 4 {
         let mut heads = std::collections::BTreeSet::new();
         for i in 0..bridges.len() {
-            heads.insert(resolve_group_id(&mut bridges, i as u32));
+            heads.insert(crate::layer_region::group_id(&mut bridges, i as u32));
         }
         let ea: f64 = expansion_result
             .expansions
@@ -3415,7 +3413,7 @@ pub fn expand_bridges_detect_orientations(
         separate_bridge_directions(&mut bridges)
     } else {
         for bridge_id in 0..bridges.len() as u32 {
-            let head = resolve_group_id(&mut bridges, bridge_id);
+            let head = crate::layer_region::group_id(&mut bridges, bridge_id);
             bridges[bridge_id as usize].overlap_group_id = head;
         }
         vec![false; bridges.len()]
@@ -3777,7 +3775,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_group_id_self() {
+    fn test_group_id_self() {
         let ep = make_rect_expolygon(0.0, 0.0, 5.0, 5.0);
         let mut bridges = vec![super::BridgeInfo {
             expolygon: ep,
@@ -3786,11 +3784,11 @@ mod tests {
             expansion_begin: usize::MAX,
             overlap_group_id: 0,
         }];
-        assert_eq!(super::resolve_group_id(&mut bridges, 0), 0);
+        assert_eq!(crate::layer_region::group_id(&mut bridges, 0), 0);
     }
 
     #[test]
-    fn test_resolve_group_id_chain() {
+    fn test_group_id_chain() {
         // Bridge 0 -> self, Bridge 1 -> 0, Bridge 2 -> 1 (chain: 2 -> 1 -> 0)
         let ep = make_rect_expolygon(0.0, 0.0, 5.0, 5.0);
         let mut bridges = vec![
@@ -3817,9 +3815,9 @@ mod tests {
             },
         ];
         // Resolve bridge 2: should follow 2 -> 1 -> 0
-        assert_eq!(super::resolve_group_id(&mut bridges, 2), 0);
-        // After path compression, bridge 2's group_id should be 0 directly
-        assert_eq!(bridges[2].group_id, 0);
+        assert_eq!(crate::layer_region::group_id(&mut bridges, 2), 0);
+        // LayerRegion.cpp:241-250 stores the root's id on the root only: bridge 2 keeps its link.
+        assert_eq!(bridges[2].group_id, 1);
     }
 
     #[test]

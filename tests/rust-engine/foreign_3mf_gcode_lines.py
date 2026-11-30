@@ -18,7 +18,15 @@ Compared:
   (GCode.cpp 2875-2882) and, as the start G-code sets no temperature, the bed
   and nozzle temperatures of the first layer (GCode.cpp 3185-3190, 3248,
   4195-4259). How often a nozzle line is written is not compared: slicer_cli
-  writes one for each extruder of the print, a painted volume's included.
+  writes one for each extruder of the print, a painted volume's included;
+- the skirt's extrusion lines: the hull of the first layer's islands, offset
+  with round joints and simplified, one loop split at the point nearest the
+  nozzle (Print.cpp 2869-3011, GCode.cpp 6677-6684);
+- how many `G1 Z` lines and how many travels with X, Y and Z the body has:
+  retract_lift_below is 0 on the defaults, so no travel lifts
+  (GCodeWriter.cpp 487-498), and with an empty time_lapse_gcode the position
+  is unknown after each layer change, so the first travel of a layer is split
+  into its XY and Z parts (GCode.cpp 4789-4790, GCodeWriter.cpp 724-733).
 Pass the CLI executable and --record to regenerate the vectors from the pinned
 Bambu CLI.
 """
@@ -34,6 +42,9 @@ MODEL = ROOT / "crates/libslic3r-rs/tests/data/painted_cube.3mf"
 VECTORS = Path(__file__).with_name("data") / "foreign_3mf_gcode_lines.json"
 
 UNRETRACT = re.compile(r"G1 E\.?\d[\d.]* F([\d.]+)\s*$")
+SKIRT_LINE = re.compile(r"G1 X\S+ Y\S+ E")
+Z_MOVE = re.compile(r"G1 Z")
+XYZ_TRAVEL = re.compile(r"G1 X\S+ Y\S+ Z")
 KINDS = {
     "M991": re.compile(r"M991 "),
     "layer num": re.compile(r"; layer num/total_layer_count"),
@@ -47,13 +58,22 @@ def slice_job(binary, directory):
     run = subprocess.run([str(binary), "-o", str(output), str(MODEL)], cwd=directory, capture_output=True, text=True)
     if run.returncode or not output.exists():
         return {"status": run.returncode, "unretract_feedrates": [], "layer_change_lines": {}, "m204": [],
-                "before_start_gcode": None, "after_start_gcode": None}
+                "before_start_gcode": None, "after_start_gcode": None, "skirt": [], "z_moves": None,
+                "xyz_travels": None}
     lines = output.read_text().splitlines()
     start = next((i for i, l in enumerate(lines) if l.startswith("; CHANGE_LAYER")), 0)
     body = lines[start:]
     feedrates = sorted({m.group(1) for l in body for m in [UNRETRACT.match(l)] if m})
     counts = {name: sum(1 for l in body if rx.match(l)) for name, rx in KINDS.items()}
     head = lines[:start]
+    skirt, in_skirt = [], False
+    for line in body:
+        if line.startswith("; FEATURE:"):
+            in_skirt = line.strip() == "; FEATURE: Skirt"
+        elif line.startswith("; CHANGE_LAYER"):
+            in_skirt = False
+        elif in_skirt and SKIRT_LINE.match(line):
+            skirt.append(line.strip())
 
     def between(first, last):
         a = next((i for i, l in enumerate(head) if l.startswith(first)), None)
@@ -63,7 +83,10 @@ def slice_job(binary, directory):
     return {"status": run.returncode, "unretract_feedrates": feedrates, "layer_change_lines": counts,
             "m204": [l.strip() for l in head if l.startswith("M204 P")],
             "before_start_gcode": between("M205 ", "; FEATURE: Custom"),
-            "after_start_gcode": between(";VT", "G90")}
+            "after_start_gcode": between(";VT", "G90"),
+            "skirt": skirt,
+            "z_moves": sum(1 for l in body if Z_MOVE.match(l)),
+            "xyz_travels": sum(1 for l in body if XYZ_TRAVEL.match(l))}
 
 
 def main():

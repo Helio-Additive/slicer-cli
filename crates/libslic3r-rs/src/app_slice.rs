@@ -345,7 +345,58 @@ fn full_print_config_defaults_json() -> Result<String> {
             map.insert(key, serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect()));
         }
     }
+    if crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
+        set_default_config_keys(&config, &mut map);
+    }
     Ok(serde_json::Value::Object(map).to_string())
+}
+
+/// main.cpp 1111-1376 `set_default_config` (Bambu build), the base every run's settings are laid
+/// over: the keys it adds beside `FullPrintConfig::defaults()` (the preset ids, the printer
+/// technology and the filament options it initialises when they are missing). A float, int or
+/// percent option is created from its definition (`ConfigBase::option<T>(key, true)` checks the
+/// type tag only, so a nullable definition's default is kept) and takes the initial value only when
+/// that default is empty; a bool option is looked up without creating it and, when missing, takes
+/// the initial value (main.cpp 1253-1275).
+fn set_default_config_keys(config: &DynamicPrintConfig, map: &mut serde_json::Map<String, serde_json::Value>) {
+    use crate::config::ConfigBase;
+    const FILAMENT_KEYS: [(&str, &str); 36] = [
+        ("filament_flow_ratio", "1"), ("filament_max_volumetric_speed", "0"), ("filament_ramming_volumetric_speed", "0"),
+        ("filament_pre_cooling_temperature", "0"), ("filament_ramming_travel_time", "0"),
+        ("filament_ramming_volumetric_speed_nc", "0"), ("filament_pre_cooling_temperature_nc", "0"),
+        ("filament_ramming_travel_time_nc", "0"), ("filament_retraction_length", "0.8"), ("filament_retract_length_nc", "0"),
+        ("filament_z_hop", "0"), ("filament_retract_restart_extra", "0"), ("filament_retraction_speed", "20"),
+        ("filament_deretraction_speed", "20"), ("filament_retraction_minimum_travel", "0"),
+        ("filament_retract_when_changing_layer", "0"), ("filament_wipe", "0"), ("filament_wipe_distance", "0"),
+        ("filament_retract_before_wipe", "0%"), ("filament_long_retractions_when_cut", "0"),
+        ("filament_retraction_distances_when_cut", "0"), ("long_retractions_when_ec", "0"),
+        ("retraction_distances_when_ec", "0"), ("filament_flush_volumetric_speed", "0"),
+        ("override_process_overhang_speed", "0"), ("filament_enable_overhang_speed", "0"),
+        ("filament_adaptive_volumetric_speed", "0"), ("filament_bridge_speed", "0"), ("filament_overhang_1_4_speed", "0"),
+        ("filament_overhang_2_4_speed", "0"), ("filament_overhang_3_4_speed", "0"), ("filament_overhang_4_4_speed", "0"),
+        ("filament_overhang_totally_speed", "0"), ("nozzle_temperature", "200"), ("nozzle_temperature_initial_layer", "200"),
+        ("bed_temperature", "60"),
+    ];
+    // main.cpp 1123-1125 and 1343.
+    map.entry("print_settings_id").or_insert_with(|| "".into());
+    map.entry("filament_settings_id").or_insert_with(|| serde_json::json!([""]));
+    map.entry("printer_settings_id").or_insert_with(|| "".into());
+    map.entry("printer_technology").or_insert_with(|| "FFF".into());
+    let def = config.def();
+    for (key, initial) in FILAMENT_KEYS.into_iter().chain([("bed_temperature_initial_layer", "60")]) {
+        if map.contains_key(key) {
+            continue;
+        }
+        let Some(option_def) = def.and_then(|d| d.get(key)) else { continue };
+        let is_bool = matches!(option_def.r#type, crate::config::ConfigOptionType::CoBools);
+        let defaults = if is_bool {
+            None
+        } else {
+            option_def.default_value.as_ref().and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok())
+        };
+        let values = defaults.filter(|v| !v.is_empty()).unwrap_or_else(|| vec![initial.to_owned()]);
+        map.insert(key.to_owned(), serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect()));
+    }
 }
 
 /// main.cpp 10535-10583 (Bambu build): the front end turns the prime tower off when there is no
@@ -1052,6 +1103,14 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     if crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
         apply_load_from_json_fan_fallbacks(&mut settings_value);
     }
+    // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
+    // set_default_config (main.cpp 8307, 1111-1376), so the keys it adds stand where the file
+    // has none.
+    if crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
+        if let Some(map) = settings_value.as_object_mut() {
+            set_default_config_keys(&DynamicPrintConfig::full_print_config(), map);
+        }
+    }
     if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
         if let Some(value) = settings_value.get(EXTRUSION_MODE) {
             let relative = external_extrusion_mode(settings_json, value).unwrap_or(true);
@@ -1261,6 +1320,11 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     }
     // R1023 (gate LIVE_BRIM_PIN): the job's Model for the pin's brim (Print.cpp 2749-2760).
     if let Some(model) = live_brim_model {
+        // R1027 (gate LIVE_PRINT_EXTRUDERS): the same Model for the live Print::extruders()
+        // (Print.cpp 481-576).
+        if crate::faithful_gate("LIVE_PRINT_EXTRUDERS") {
+            print.set_extruders_model(model.clone());
+        }
         print.set_live_brim_model(model);
     }
     // FRAME_PAIR export origin (= the slice center applied above).
@@ -1284,6 +1348,10 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         .process(None, false)
         .with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
+    if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
+        // diagnostic only: what the live Print::extruders() hands the header
+        eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));
+    }
     Ok((print, __proc_s))
 }
 
@@ -2168,6 +2236,17 @@ pub fn slice_3mf_to_gcode_for_cli(
     } else {
         None
     };
+    // R1027 (gate LIVE_PRINT_EXTRUDERS): the project's Model, paint included, for the live
+    // Print::extruders() (Print.cpp 481-576), which the header reads for one temperature line per
+    // extruder (GCode.cpp; worker D's START_TEMPERATURES_PIN).
+    let extruders_model = if crate::faithful_gate("LIVE_PRINT_EXTRUDERS") {
+        if imported.is_none() {
+            imported = Some(load_bbs_model_and_config(input)?);
+        }
+        imported.as_ref().map(|project| project.model.clone())
+    } else {
+        None
+    };
     let mut model_slots = None;
     let mut model_walls = None;
     let mut geometry_regions = None;
@@ -2684,6 +2763,9 @@ pub fn slice_3mf_to_gcode_for_cli(
         // After `apply`, which clears the live Print's model (print.rs).
         print.set_model(model);
     }
+    if let Some(model) = extruders_model {
+        print.set_extruders_model(model);
+    }
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });
@@ -2708,6 +2790,10 @@ pub fn slice_3mf_to_gcode_for_cli(
         .process(None, false)
         .with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
+    if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
+        // diagnostic only: what the live Print::extruders() hands the header
+        eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));
+    }
 
     info!("Exporting G-code...");
     if let Some(parent) = output.parent() {

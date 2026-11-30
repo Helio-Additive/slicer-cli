@@ -251,9 +251,102 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1024 | Jobs beyond the fixtures: the brim by default on the STL and 3MF path; tree supports through the pin's step by default, with its simplify, lift, wipe and cooling rules; the flush order with every filament; a 3MF from another program on the defaults; `its_convex_hull` as a quickhull; C++ names for the Surface, Point, Line and Polygon overloads. | Brim, Print, PrintObject, PrintApply, GCode, PerimeterGenerator, TriangleMesh, Point, Line, Polygon, Surface, SurfaceCollection, bbs_3mf, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1025 | A 3MF project in the pin's object frame; the first layer's hull with the first-layer islands; normal supports through the pin's step; cooling of support-only layers; lifts over overhangs from the layer's start; tree supports on the 3MF path; the unretract speed and the layer change of a job on the defaults; C++ overloads of Line, Polyline, MultiPoint and BoundingBox. | bbs_3mf, Model, PrintApply, Print, PrintObject, SupportMaterial, GCode, GCodeWriter, Extruder, BoundingBox, Line, Polyline, MultiPoint | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1026 | Close the supported jobs: one positioning travel in `extrude_support`, the first layer's slowdown, the optional fan's keys of a settings file; the start of a job on the defaults; the refusal of a grouping without a nozzle; the no-fit polygon and bed helpers of the arrangement; C++ names for libslic3r.h's templates, the path helpers of utils and two LayerRegion helpers. | GCode, GCodeEditor, Config, FilamentGroup, ToolOrdering, Arrange, libslic3r, utils, LayerRegion, PrintConfig, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1027 | NLopt's subplex and libnest2d's optimizer in the engine; the placer's edge cache, `calcnfp` and `trypack`; the published maps of a one-filament job on a multi-nozzle printer; `set_default_config`'s keys; `Print::extruders()` of the live print; the pin's skirt, lift window and unknown position after an empty time-lapse G-code on the defaults job; `parse_layer_gcode` in its paired file; `group_id` without path compression. | NLopt, libnest2d, Arrange, ToolOrdering, Print, main.cpp, GCode, GCodeWriter, GCodeEditor, LayerRegion | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1027. The arrangement's optimizer and placer, and more of the job on the
+  defaults (the fixtures keep R1026's bytes with the round's six gates on and
+  off; the three-gate arm stays byte-identical to the one-worker `slicer_cli`;
+  the eight jobs of R1026 stay byte-identical to it).
+  - `crate::nlopt` (not wired): NLopt's `sbplx.c`, `nldrmd.c`, `redblack.c`,
+    `stop.c`, `qsort_r.c` and the subplex path of `options.c` / `optimize.c`,
+    with libnest2d's `NloptOptimizer` on top. `tests/nlopt_sbplx_native_parity.rs`
+    replays 200 + 720 + 400 recorded runs (LN_SBPLX and LN_NELDERMEAD, 1 to 8
+    dimensions, bounds, fixed dimensions, maximization, stop values and
+    tolerances, forced stops; 300 of them through libnest2d's
+    `TOptimizer<Method::L_SUBPLEX>`): every evaluation point and value, the
+    result code and the optimum, bit for bit. The traces are of NLopt 2.10.1
+    on macOS arm64; libnest2d sets no xtol, so 2.5.0 (the pin's deps)
+    evaluates the same points. Findings: the macOS `qsort_r` NLopt calls is
+    the BSD quicksort with insertion sort below 8 elements, NLopt's own
+    fallback (Windows) switches at 7, and they order 7 tied indices
+    differently (subplex with 7 or more coordinates; the placer optimizes one);
+    glibc's `qsort_r` is not ported. `nlopt_set_max_objective` turns an
+    infinite default stop value into `+HUGE_VAL` (options.c 353-355).
+  - `arrange::nfpplacer` (not wired): `EdgeCache` (nfpplacer.hpp 155-353;
+    2,500 shapes), `calcnfp` with `nfp::merge` / `nfp::subtract` (613-702;
+    2,000 beds with 0 to 5 placed items, the degenerate inner NFP of a bed the
+    item's size included) and `NofitPolyPlacer` for a box bed with `_trypack`,
+    `accept` and `preload` (793-1061; 400 beds, 815 items packed in turn, the
+    fit, translation, rotation and score bit for bit). Finding: libnest2d's
+    default object function never widens the item's box by the pile's
+    (`sl::boundingBox` of the merged pile leaves `defined` false,
+    geometry_traits.hpp 946-950); ported as it is. Missing before `arrange`
+    can be called: `AutoArranger::objfunc` with its R-trees (Arrange.cpp
+    286-801), the circle and irregular beds, `selections/firstfit.hpp`,
+    `_Nester::execute`, Arrange.cpp 916-1099 and 1195-1236.
+  - `LIVE_GROUPING_USED_FILAMENTS` (faithful; #45's second half): the pin's
+    ToolOrdering groups the filaments the print uses (ToolOrdering.cpp
+    2789-2812, 3530-3543) and writes the maps back (3601-3614, Print.cpp
+    3241-3290); the port grouped a one-filament job only when the settings
+    declared one filament. `calib_base.3mf` with a two-nozzle printer's
+    settings: `filament_nozzle_map` 1,0,0,... to 0,1,1,..., the whole config
+    block equal to the one-worker `slicer_cli`'s.
+    `tests/rust-engine/published_nozzle_map.py`.
+  - `CLI_SET_DEFAULT_CONFIG_KEYS` (faithful): `slicer_cli` lays every run over
+    `set_default_config` (main.cpp 1111-1376): the three settings ids,
+    `printer_technology` and the filament options a file lacks, a nullable
+    filament override created from its definition. The painted cube's config
+    block on the defaults 602 to 618 lines, a settings file without those
+    keys 617 to 624, both equal to `slicer_cli`'s.
+    `tests/rust-engine/default_config_keys.py`.
+  - `LIVE_PRINT_EXTRUDERS` (faithful, no output yet): `Print::extruders`,
+    `object_extruders` and `support_material_extruders` (Print.cpp 481-576) on
+    the live print over the project's Model; the header's nozzle temperature
+    loop does not call it yet.
+  - The job on the defaults, three faithful gates, each covered by
+    `tests/rust-engine/foreign_3mf_gcode_lines.py` (the painted cube in order
+    5,698 of 8,638 to 5,918 of 7,753; the reference's body is 7,767 lines):
+    `SKIRT_PIN`, the pin's `_make_skirt` (Print.cpp 2869-3011: the hull of the
+    first layers' islands and support fills, offset with round joints and
+    simplified, one `ExtrusionLoop`, split at the point nearest the nozzle,
+    GCode.cpp 6677-6684) for one object without brim and prime tower; the
+    instance shifts, the tower's corners and the first layer's hull (2913-2926)
+    are not ported and such a job keeps the older skirt.
+    `LIFT_ABOVE_BELOW_PIN`: a travel lifts only between `retract_lift_above`
+    and `retract_lift_below` (GCodeWriter.cpp 487-498), both 0 on the defaults
+    (342 `G1 Z` lines to the pin's 102); the same window of `eager_lift`
+    (540-553) and a second extruder's values are not ported.
+    `TIMELAPSE_POSITION_UNCLEAR_PIN`: with an empty `time_lapse_gcode` the pin
+    forgets the position at each layer change (GCode.cpp 4789-4790), so the
+    layer's first travel is written as an XY and a Z move (GCodeWriter.cpp
+    724-733). Left there: one `G17` and one arc the pin does not write, the
+    nozzle lines per extruder, the sparse infill, the outer wall.
+  - `parse_layer_gcode` (GCodeEditor.cpp 100-349) moved from `gcode/cooling.rs`
+    to the paired `gcode/g_code_editor.rs`; no byte moves.
+    `region_expansion.rs` calls `layer_region::group_id` (LayerRegion.cpp
+    241-250) and no longer compresses the path; it could not be seen, the
+    only direct reads of a link come after the links were reset.
+    `sort_remove_duplicates_f64` of `gcode/tool_ordering.rs` calls the
+    libslic3r.h template; its one caller sorts print_z values above zero.
+  - Findings left open. The slim and strong tree styles' first layer differs
+    before `chain_and_reorder_extrusion_entities`: the four small islands come
+    in the reverse order, three paths run the other way and coordinates are up
+    to 0.4 um apart, so the cause is the generator's first-layer paths
+    (TreeSupport.cpp 3373-3382, `tree_supports_generate_paths`). The painted
+    cube's `out.num_regions` is never 0 at the pin (8 layer regions per layer,
+    one for each filament of the project); the port's layers carry regions
+    only for the painted filaments, which the ported assert catches in a
+    build with debug assertions; the G-code is the same. #56's missing prime
+    tower: the smooth time-lapse makes `has_wipe_tower()` true without a tool
+    change, and `M9711 M1 E` takes the physical extruder (GCode.cpp
+    4768-4769). A settings file's `filament_wipe = 0` from
+    `set_default_config` switches the wipes off at the pin, which applies
+    every filament override (Print.cpp 3294-3315); the port applies five
+    keys. A two-extruder job with one filament and per-slot nozzle statistics
+    is refused by `slicer_cli` (`No valid nozzle found`) and sliced by the
+    port; the throwing caller is not found yet.
 - R1026. The supported jobs close (the fixtures keep R1025's bytes with the
   round's seven gates on and off; the three-gate arm stays byte-identical to
   the one-worker `slicer_cli`; `calib_base.3mf` and the two-colour painted

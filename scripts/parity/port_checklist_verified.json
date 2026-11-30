@@ -6000,5 +6000,13 @@
   "functions": [
    "GCode::needs_retraction"
   ]
+ },
+ {
+  "unit": "GCode/GCodeEditor",
+  "round": 1027,
+  "evidence": "tests/rust-engine/first_layer_slowdown.py with tests/rust-engine/data/first_layer_slowdown.json, recorded from slicer_cli limited to one worker: the pillar under a slab without supports, calib_base's X1C settings. The feedrate lines of all 60 layers equal slicer_cli's (the first layer's walls and bottom surface at the slowed G1 F1234, its wipe at G1 F3000); with COOLING_FIRST_LAYER_SLOWDOWN_PIN=0 (no slowdown on the first layer, where GCodeEditor.cpp 117 takes cooling_slow_down_enabled from slow_down_for_layer_cooling on every layer) the first layer differs and the test fails. The whole G-code of that job and of seven more is byte-identical to slicer_cli limited to one worker. The Rust body the test runs is parse_layer_gcode of gcode/g_code_editor.rs (GCodeEditor.cpp 100-349), which the live cooling pass calls since R1027.",
+  "functions": [
+   "GCodeEditor::parse_layer_gcode"
+  ]
  }
 ]
