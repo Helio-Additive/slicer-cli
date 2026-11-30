@@ -695,6 +695,12 @@ impl LayerRegion {
         self.layer_id
     }
 
+    /// R1030 LIVE_RAFT_SLICE: the region's copy of its layer's id, renumbered with the layer when the object
+    /// is laid above a raft (`m_layer->id()` in the C++, PrintObjectSlice.cpp:37-60).
+    pub fn set_layer_id(&mut self, layer_id: usize) {
+        self.layer_id = layer_id;
+    }
+
     /// Get region ID
     /// Layer.hpp:79
     pub fn region_id(&self) -> usize {
@@ -1265,7 +1271,10 @@ impl LayerRegion {
             // PrintConfig.cpp:942 — gates outer-wall LoopNode collection
             // (PG.cpp:1074); BBL profiles set 1, native default false.
             z_direction_outwall_speed_continuous: print_config.z_direction_outwall_speed_continuous,
-            raft_layers: 0,
+            // PerimeterGenerator.cpp:351, 667 `layer_id > object_config->raft_layers`: R1030 LIVE_RAFT_SLICE
+            // numbers an object on a raft after the raft's layers, so its first layer detects no overhang.
+            // `=0`: 0, as before (the object's layers are numbered from the bed then).
+            raft_layers: if object_config.raft_layers > 0 && crate::faithful_gate("LIVE_RAFT_SLICE") { object_config.raft_layers as usize } else { 0 },
             // LayerRegion.cpp:172 — g.overhang_flow = this->bridging_flow(frPerimeter, thick_bridges);
             // Used by detect_bridge_wall for the 100%-overhang (erOverhangPerimeter) walls.
             // R934 LayerRegion.cpp:196-198: a merged overhang wall takes the merged height,

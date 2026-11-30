@@ -3116,6 +3116,189 @@ pub mod nfpplacer {
         ExPolygon::new(Polygon::from_points(convex_hull_path(&cntr)))
     }
 
+    /// The bin of the placer: `_NofitPolyPlacer<ExPolygon, TBin>` with `TBin` = `Box`, `_Circle` or the
+    /// irregular bed `ExPolygon` (Arrange.cpp 1101-1104 `to_nestbin`).
+    #[derive(Debug, Clone)]
+    pub enum NestBin {
+        Box(_Box),
+        Circle(super::libnest2d::_Circle),
+        Polygon(ExPolygon),
+    }
+
+    impl NestBin {
+        /// geometry_traits.hpp `sl::boundingBox(bin)` for each bin kind.
+        pub fn bounding_box(&self) -> _Box {
+            match self {
+                NestBin::Box(b) => *b,
+                NestBin::Circle(c) => super::libnest2d::bounding_box_circle(c),
+                NestBin::Polygon(p) => super::libnest2d::bounding_box(p),
+            }
+        }
+        /// geometry_traits.hpp `sl::area(bin)`: `box.area<double>()`, `Pi_2 * r * r` (geometry_traits.hpp
+        /// 246-248, as the pin has it), the polygon's area.
+        pub fn area(&self) -> f64 {
+            match self {
+                NestBin::Box(b) => b.width() as f64 * b.height() as f64,
+                NestBin::Circle(c) => c.area(),
+                NestBin::Polygon(p) => super::libnest2d::area(p),
+            }
+        }
+    }
+
+    /// Exact orientation of `c` against the line `a`-`b` (sign of the cross product).
+    fn orient_i128(a: &Point, b: &Point, c: &Point) -> i128 {
+        (b.x as i128 - a.x as i128) * (c.y as i128 - a.y as i128) - (b.y as i128 - a.y as i128) * (c.x as i128 - a.x as i128)
+    }
+
+    fn on_segment(a: &Point, b: &Point, p: &Point) -> bool {
+        orient_i128(a, b, p) == 0 && p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y)
+    }
+
+    /// Point against a closed ring: Some(true) inside, Some(false) outside, None on the boundary.
+    fn ring_location(pts: &[Point], p: &Point) -> Option<bool> {
+        let n = pts.len();
+        if n < 3 {
+            return Some(false);
+        }
+        let mut inside = false;
+        for i in 0..n {
+            let a = pts[i];
+            let b = pts[(i + 1) % n];
+            if on_segment(&a, &b, p) {
+                return None;
+            }
+            if (a.y > p.y) != (b.y > p.y) {
+                let o = orient_i128(&a, &b, p);
+                if (b.y > a.y && o > 0) || (b.y < a.y && o < 0) {
+                    inside = !inside;
+                }
+            }
+        }
+        Some(inside)
+    }
+
+    /// Point against an ExPolygon: Some(true) inside, Some(false) outside, None on a boundary.
+    fn expolygon_location(sh: &ExPolygon, p: &Point) -> Option<bool> {
+        match ring_location(&sh.contour.points, p) {
+            Some(true) => {}
+            other => return other,
+        }
+        for h in &sh.holes {
+            match ring_location(&h.points, p) {
+                Some(false) => {}
+                Some(true) => return Some(false),
+                None => return None,
+            }
+        }
+        Some(true)
+    }
+
+    /// boost::geometry::within(polygon A, polygon B) (boost_alg.hpp:378-382, `sl::isInside(sh1, sh2)`) for a
+    /// convex A (the arrangement passes convex hulls): no point of A outside B and A's interior meeting B's:
+    /// every vertex of A inside or on B, no edge of A properly crossing an edge of B, no vertex of B strictly
+    /// inside A, and the midpoint of every edge of A inside or on B. Decided with exact integer orientations.
+    pub fn shape_within(a: &ExPolygon, b: &ExPolygon) -> bool {
+        let ap = &a.contour.points;
+        if ap.len() < 3 {
+            return false;
+        }
+        let mut any_inside = false;
+        for v in ap {
+            match expolygon_location(b, v) {
+                Some(false) => return false,
+                Some(true) => any_inside = true,
+                None => {}
+            }
+        }
+        let mut rings: Vec<&[Point]> = vec![&b.contour.points];
+        for h in &b.holes {
+            rings.push(&h.points);
+        }
+        let na = ap.len();
+        for i in 0..na {
+            let (p1, p2) = (ap[i], ap[(i + 1) % na]);
+            for r in &rings {
+                let nr = r.len();
+                for j in 0..nr {
+                    let (q1, q2) = (r[j], r[(j + 1) % nr]);
+                    let d1 = orient_i128(&p1, &p2, &q1).signum();
+                    let d2 = orient_i128(&p1, &p2, &q2).signum();
+                    let d3 = orient_i128(&q1, &q2, &p1).signum();
+                    let d4 = orient_i128(&q1, &q2, &p2).signum();
+                    if d1 * d2 < 0 && d3 * d4 < 0 {
+                        return false;
+                    }
+                }
+                // a vertex of B strictly inside A puts part of A outside B
+                for q in r.iter() {
+                    if ring_location(ap, q) == Some(true) {
+                        return false;
+                    }
+                }
+            }
+            // the edge's midpoint (doubled coordinates to stay exact)
+            let mid2 = Point::new(p1.x + p2.x, p1.y + p2.y);
+            let scaled = ExPolygon {
+                contour: Polygon::from_points(b.contour.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect()),
+                holes: b.holes.iter().map(|h| Polygon::from_points(h.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect())).collect(),
+            };
+            match expolygon_location(&scaled, &mid2) {
+                Some(false) => return false,
+                Some(true) => any_inside = true,
+                None => {}
+            }
+        }
+        if !any_inside {
+            // all of A on B's boundary: within only if A's interior is in B's interior (centroid test)
+            let n = ap.len() as i64;
+            let (sx, sy) = ap.iter().fold((0i64, 0i64), |acc, q| (acc.0 + q.x, acc.1 + q.y));
+            let scaled = ExPolygon {
+                contour: Polygon::from_points(b.contour.points.iter().map(|q| Point::new(n * q.x, n * q.y)).collect()),
+                holes: b.holes.iter().map(|h| Polygon::from_points(h.points.iter().map(|q| Point::new(n * q.x, n * q.y)).collect())).collect(),
+            };
+            return expolygon_location(&scaled, &Point::new(sx, sy)) == Some(true);
+        }
+        true
+    }
+
+    /// nfpplacer.hpp:407-458 `minimizeCircle(sh)` / :460-463 `boundingCircle(sh)`: the smallest circle around the
+    /// contour found by the subplex optimizer (30 evaluations, relative score difference 1e-3) over the
+    /// offset of the centre from the bounding box's, in units of the box diagonal; the radius is the score.
+    pub fn bounding_circle(sh: &ExPolygon) -> super::libnest2d::_Circle {
+        use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
+        let ctr = &sh.contour.points;
+        if ctr.is_empty() {
+            return super::libnest2d::_Circle::new(Point::new(0, 0), 0.0);
+        }
+        let bb = super::libnest2d::bounding_box(sh);
+        let capprx = bb.center();
+        let rapprx = distance(&bb.min_corner(), &bb.max_corner());
+        let mut solver = NloptOptimizer::subplex(StopCriteria { max_iterations: 30, relative_score_difference: 1e-3, ..Default::default() });
+        let centre = |xf: f64, yf: f64| -> Point {
+            // `getX(capprx) + rapprx*xf`: contracted, fma(rapprx, xf, x)
+            let xt = rapprx.mul_add(xf, capprx.x as i32 as f64).round() as i32;
+            let yt = rapprx.mul_add(yf, capprx.y as i32 as f64).round() as i32;
+            Point::new(xt as i64, yt as i64)
+        };
+        let mut f = |x: &[f64]| -> f64 {
+            let centr = centre(x[0], x[1]);
+            // std::max_element: the first largest
+            let mut mx = f64::MIN;
+            let mut first = true;
+            for v in ctr {
+                let d = distance(v, &centr);
+                if first || mx < d {
+                    mx = d;
+                    first = false;
+                }
+            }
+            mx
+        };
+        let result = solver.optimize(&mut f, &[0.0, 0.0], &[bound(-1.0, 1.0), bound(-1.0, 1.0)]);
+        let cc = centre(result.optimum[0], result.optimum[1]);
+        super::libnest2d::_Circle::new(cc, result.score)
+    }
+
     /// placer_boilerplate.hpp:25-49 `class PackResult`: the placed item's translation and rotation (when it
     /// fits), the overfit and the score.
     #[derive(Clone)]
@@ -3179,7 +3362,10 @@ pub mod nfpplacer {
     /// (`TBin = Box`), as far as `_trypack` reaches. The placed items are held by value (the C++ holds
     /// references to the caller's items).
     pub struct NofitPolyPlacer {
+        /// `sl::boundingBox(bin_)`, which the placer uses for the NFPs and the placement (for a box bin, the bin).
         pub bin_: _Box,
+        /// The bin itself.
+        pub nest_bin: NestBin,
         pub items_: Vec<_Item>,
         pub config_: super::libnest2d::NfpPConfig,
         pub norm_: f64,
@@ -3194,9 +3380,27 @@ pub mod nfpplacer {
             let area = bin.width() as i64 * bin.height() as i64;
             NofitPolyPlacer {
                 bin_: bin,
+                nest_bin: NestBin::Box(bin),
                 items_: Vec::new(),
                 config_: super::libnest2d::NfpPConfig::default(),
                 norm_: (area.abs() as f64).sqrt(),
+                score_: 0.0,
+                merged_pile_: Vec::new(),
+            }
+        }
+
+        /// nfpplacer.hpp:493-500 the constructor for any bin: `norm_ = sqrt(abs(sl::area(bin)))`.
+        pub fn new_bin(bin: NestBin) -> Self {
+            if let NestBin::Box(b) = bin {
+                return Self::new(b);
+            }
+            let norm = bin.area().abs().sqrt();
+            NofitPolyPlacer {
+                bin_: bin.bounding_box(),
+                nest_bin: bin,
+                items_: Vec::new(),
+                config_: super::libnest2d::NfpPConfig::default(),
+                norm_: norm,
                 score_: 0.0,
                 merged_pile_: Vec::new(),
             }
@@ -3240,6 +3444,23 @@ pub mod nfpplacer {
         /// None when the items are not moved.
         pub fn final_align(&mut self) -> Option<Point> {
             use super::libnest2d::{bounding_box, bounding_box_of_boxes, NfpPConfigAlignment};
+            // nfpplacer.hpp:1201-1213 `finalAlign(_Circle cbin)`: the pile's bounding circle onto the bin's centre
+            // (every item, virtual or not); nfpplacer.hpp:1196-1199 the polygon bin aligns to its bounding box.
+            if let NestBin::Circle(cbin) = &self.nest_bin {
+                if self.items_.is_empty() || self.config_.alignment == NfpPConfigAlignment::DontAlign {
+                    return None;
+                }
+                let m: Vec<ExPolygon> = self.items_.iter().map(|i| i.transformed_shape()).collect();
+                let c = bounding_circle(&convex_hull_shapes(&m));
+                let d = Point::new(
+                    (cbin.center().x as i32).wrapping_sub(c.center().x as i32) as i64,
+                    (cbin.center().y as i32).wrapping_sub(c.center().y as i32) as i64,
+                );
+                for item in self.items_.iter_mut() {
+                    item.translate(&d);
+                }
+                return Some(d);
+            }
             use super::nfp::{correct_nfp_position, nfp_convex_only, nfp_inner_rect_bed, rightmost_up_vertex, subtract};
             let bbin = self.bin_;
             if self.items_.is_empty() || self.config_.alignment == NfpPConfigAlignment::DontAlign {
@@ -3821,7 +4042,10 @@ pub mod auto_arranger {
     /// The mutable members of Arrange.cpp:286-321 the hooks write and the object function reads.
     #[derive(Clone)]
     pub struct AutoArranger {
+        /// `sl::boundingBox(m_bin)` (for a box bed, the bin).
         pub m_bin: _Box,
+        /// The bin itself (`TBin` = `Box`, `Circle` or `ExPolygon`).
+        pub m_nest_bin: super::nfpplacer::NestBin,
         pub m_bin_area: f64,
         pub m_norm: f64,
         pub m_rtree: Vec<SpatElement>,
@@ -4142,8 +4366,14 @@ pub mod auto_arranger {
     /// `fill_config`, the user-defined alignment, the excluded and calibration regions, the `before_packing`,
     /// `object_function` (`get_objfn`, Arrange.cpp:795-823) and `on_preload` hooks, and the BBS sort function.
     pub fn auto_arranger_config(bin: _Box, params: &ArrangeParams) -> (Rc<RefCell<AutoArranger>>, NfpPConfig) {
-        // `abs(sl::area(bin))`, `box.area<double>()` (geometry_traits.hpp:976-979)
-        let bin_area = (bin.width() as f64 * bin.height() as f64).abs();
+        auto_arranger_config_bin(super::nfpplacer::NestBin::Box(bin), params)
+    }
+
+    /// `auto_arranger_config` for any bin kind (`AutoArranger<Box>`, `<Circle>`, `<ExPolygon>`).
+    pub fn auto_arranger_config_bin(nest_bin: super::nfpplacer::NestBin, params: &ArrangeParams) -> (Rc<RefCell<AutoArranger>>, NfpPConfig) {
+        // `abs(sl::area(bin))`: `box.area<double>()` (geometry_traits.hpp:976-979), the circle's, the polygon's
+        let bin_area = nest_bin.area().abs();
+        let bin = nest_bin.bounding_box();
         let mut pconf = NfpPConfig::default();
         fill_config(&mut pconf, params);
         if (params.align_center.x - 0.5).abs() > 0.001 || (params.align_center.y - 0.5).abs() > 0.001 {
@@ -4167,6 +4397,7 @@ pub mod auto_arranger {
         }
         let state = Rc::new(RefCell::new(AutoArranger {
             m_bin: bin,
+            m_nest_bin: nest_bin.clone(),
             m_bin_area: bin_area,
             m_norm: (2.0 * bin_area).sqrt(),
             m_rtree: Vec::new(),
@@ -4249,6 +4480,68 @@ pub mod auto_arranger {
     /// (`score += miss * miss`, contracted) and the cap at 1.5 * LARGE_COST_TO_REJECT.
     impl AutoArranger {
     pub fn get_objfn(state: &Rc<RefCell<AutoArranger>>, pconf: &NfpPConfig) -> Rc<dyn Fn(&_Item, &[&_Item]) -> f64> {
+        use super::nfpplacer::{bounding_circle, convex_hull_shapes, shape_within, NestBin};
+        let nest_bin = state.borrow().m_nest_bin.clone();
+        match nest_bin {
+            NestBin::Box(_) => {}
+            NestBin::Circle(circ) => {
+                // Arrange.cpp:825-850 `AutoArranger<Circle>::get_objfn()`
+                let bb = state.borrow().m_bin;
+                let origin_pack = if pconf.starting_point == NfpPConfigAlignment::Center { bb.center() } else { bb.min_corner() };
+                let st = state.clone();
+                return Rc::new(move |item: &_Item, _packed: &[&_Item]| {
+                    let s = st.borrow();
+                    let (mut score, _fullbb) = s.objfunc(item, &origin_pack);
+                    if item.area() / s.m_bin_area > BIG_ITEM_TRESHOLD {
+                        let mut mp = s.m_merged_pile.clone();
+                        mp.push(item.transformed_shape());
+                        let chull = convex_hull_shapes(&mp);
+                        // Placer::overfit(chull, Circle) (nfpplacer.hpp:557-562)
+                        let mut miss = bounding_circle(&chull).radius() - circ.radius();
+                        if miss < 0.0 {
+                            miss = 0.0;
+                        }
+                        score = miss.mul_add(miss, score);
+                    }
+                    score
+                });
+            }
+            NestBin::Polygon(poly) => {
+                // Arrange.cpp:852-883 `AutoArranger<ExPolygon>::get_objfn()`
+                let bb = state.borrow().m_bin;
+                let origin_pack = if pconf.starting_point == NfpPConfigAlignment::Center { bb.center() } else { bb.min_corner() };
+                let starting_point = pconf.starting_point;
+                let st = state.clone();
+                return Rc::new(move |itm: &_Item, _packed: &[&_Item]| {
+                    let s = st.borrow();
+                    let (mut score, _fullbb) = s.objfunc(itm, &origin_pack);
+                    let mut mp = s.m_merged_pile.clone();
+                    mp.push(itm.transformed_shape());
+                    let chull = convex_hull_shapes(&mp);
+                    if starting_point == NfpPConfigAlignment::BottomLeft {
+                        if !shape_within(&chull, &poly) {
+                            score += LARGE_COST_TO_REJECT;
+                        }
+                    } else {
+                        // Placer::overfit(chull, bin) (nfpplacer.hpp:523-530): the hull moved onto the bin's box
+                        // centre, -1 inside, 1 outside
+                        let bbch = super::libnest2d::bounding_box(&chull);
+                        let bbin = super::libnest2d::bounding_box(&poly);
+                        let (cb, cc) = (bbin.center(), bbch.center());
+                        let d = Point::new(
+                            (cb.x as i32).wrapping_sub(cc.x as i32) as i64,
+                            (cb.y as i32).wrapping_sub(cc.y as i32) as i64,
+                        );
+                        let mut chullcpy = chull.clone();
+                        super::libnest2d::translate(&mut chullcpy, &d);
+                        let mut miss: f64 = if shape_within(&chullcpy, &poly) { -1.0 } else { 1.0 };
+                        miss = if miss > 0.0 { miss } else { 0.0 };
+                        score = miss.mul_add(miss, score);
+                    }
+                    score
+                });
+            }
+        }
         let bin = state.borrow().m_bin;
         let origin_pack = match pconf.starting_point {
             NfpPConfigAlignment::Center => bin.center(),
@@ -4286,7 +4579,7 @@ pub mod auto_arranger {
             let mut st = state.borrow_mut();
             st.m_rtree.clear();
             st.m_item_count += items.len();
-            (st.m_bin, st.params.min_obj_distance)
+            (st.m_nest_bin.clone(), st.params.min_obj_distance)
         };
         let n = super::nester::execute(items, bin, min_obj_distance, pconf);
         state.borrow_mut().m_item_count = 0;
@@ -4298,13 +4591,13 @@ pub mod auto_arranger {
 /// libnest2d nester.hpp `_Nester<_NofitPolyPlacer<ExPolygon, Box>, _FirstFitSelection<ExPolygon>>` (not on the
 /// live path).
 pub mod nester {
-    use super::libnest2d::{NfpPConfig, _Box, _Item};
+    use super::libnest2d::{NfpPConfig, _Item};
     use crate::Coord;
 
     /// nester.hpp:911-926 `_Nester::execute(from, to)`: inflates every item by half the minimal object
     /// distance (rounded up), packs them with the first-fit selection and deflates them again; returns the
     /// number of bins.
-    pub fn execute(items: &mut [_Item], bin: _Box, min_obj_distance: Coord, pconfig: &NfpPConfig) -> usize {
+    pub fn execute(items: &mut [_Item], bin: super::nfpplacer::NestBin, min_obj_distance: Coord, pconfig: &NfpPConfig) -> usize {
         let infl = (min_obj_distance as f64 / 2.0).ceil() as i32 as Coord;
         if infl > 0 {
             for item in items.iter_mut() {
@@ -4323,7 +4616,7 @@ pub mod nester {
 
 /// libnest2d selections/firstfit.hpp `_FirstFitSelection<ExPolygon>` (not on the live path).
 pub mod firstfit {
-    use super::libnest2d::{NfpPConfig, _Box, _Item, LARGE_COST_TO_REJECT};
+    use super::libnest2d::{NfpPConfig, _Item, LARGE_COST_TO_REJECT};
     use super::nfpplacer::{NofitPolyPlacer, PackResult};
 
     /// common.hpp:14 `MAX_NUM_PLATES`.
@@ -4350,9 +4643,11 @@ pub mod firstfit {
         /// nfpplacer.hpp:591-600 `clearItems(...)` / the destructor: `finalAlign(bin_)` and its translation applied
         /// to the caller's items too.
         fn final_align(&mut self, items: &mut [_Item]) {
+            let circle = matches!(self.placer.nest_bin, super::nfpplacer::NestBin::Circle(_));
             if let Some(d) = self.placer.final_align() {
                 for (k, idx) in self.members.iter().enumerate() {
-                    if !self.placer.items_[k].is_virt_object {
+                    // finalAlign(_Circle) moves every item, finalAlign(Box) the non-virtual ones
+                    if circle || !self.placer.items_[k].is_virt_object {
                         items[*idx].translate(&d);
                     }
                 }
@@ -4364,7 +4659,7 @@ pub mod firstfit {
     /// order with the cost of a new plate, the fixed items preloaded into their plate, the extrusion
     /// calibration retry, the unfit items; at the end each plate's `finalAlign` (the placers' destructors).
     /// Returns the caller's indices of the items on each plate (`packed_bins_`).
-    pub fn pack_items(items: &mut [_Item], bin: _Box, pconfig: &NfpPConfig) -> Vec<Vec<usize>> {
+    pub fn pack_items(items: &mut [_Item], bin: super::nfpplacer::NestBin, pconfig: &NfpPConfig) -> Vec<Vec<usize>> {
         let mut store: Vec<usize> = Vec::with_capacity(items.len());
         let mut fixed_bins: Vec<Vec<usize>> = Vec::new();
         for (idx, itm) in items.iter_mut().enumerate() {
@@ -4505,7 +4800,7 @@ pub mod firstfit {
                         break;
                     }
                     if plates.len() < MAX_NUM_PLATES {
-                        let mut placer = NofitPolyPlacer::new(bin);
+                        let mut placer = NofitPolyPlacer::new_bin(bin.clone());
                         let plate_id = plates.len() as i32;
                         placer.configure(pconfig.clone());
                         let mut members = Vec::new();
@@ -4538,10 +4833,21 @@ pub mod firstfit {
 /// items are inflated already), the fixed items preloaded and appended, the inflation reset, and the
 /// sequential-print edge clamp. Not on the live path.
 pub fn _arrange(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, bin: &_Box, params: &ArrangeParams) {
+    _arrange_bin(shapes, excludes, &nfpplacer::NestBin::Box(*bin), params)
+}
+
+/// Arrange.cpp:915-1099 `_arrange<BinT>` for every bin kind: the rotation and inflation pre-screen and the edge
+/// clamp exist only for a box bin (`if constexpr (std::is_same_v<BinT, Box>)`).
+pub fn _arrange_bin(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, nest_bin: &nfpplacer::NestBin, params: &ArrangeParams) {
     let mut mod_params = params.clone();
     mod_params.min_obj_distance = 0; // items are already inflated
     let pi = std::f64::consts::PI;
+    let is_box = matches!(nest_bin, nfpplacer::NestBin::Box(_));
+    let bin = &nest_bin.bounding_box();
     for itm in shapes.iter_mut() {
+        if !is_box {
+            break;
+        }
         // If the item is too big, try to find a rotation that makes it fit
         let mut allowed_angles: Vec<f64> = vec![0.0];
         let bb = itm.bounding_box();
@@ -4631,8 +4937,8 @@ pub fn _arrange(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, bin: &_Box, 
 
     // Integer ceiling the min distance from the bed perimeters
     let md = (params.min_obj_distance as i32 / 2) as Coord;
-    let corrected_bin = *bin;
-    let (state, pconf) = auto_arranger::auto_arranger_config(corrected_bin, &mod_params);
+    let corrected_bin = nest_bin.clone();
+    let (state, pconf) = auto_arranger::auto_arranger_config_bin(corrected_bin, &mod_params);
     // If there is something on the plate
     if !excludes.is_empty() {
         state.borrow_mut().preload(excludes);
@@ -4645,8 +4951,8 @@ pub fn _arrange(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, bin: &_Box, 
     for itm in inp.iter_mut() {
         itm.set_inflation(0);
     }
-    // Per-item edge clamp for placer rounding drift (sequential printing only).
-    if params.is_seq_print {
+    // Per-item edge clamp for placer rounding drift (sequential printing only, box bins).
+    if is_box && params.is_seq_print {
         let k_edge_clamp_max: i32 = (0.05f64 / SCALING_FACTOR) as i32;
         let raw_min = Point::new((bin.min_corner().x as i32).wrapping_add(md as i32) as Coord, (bin.min_corner().y as i32).wrapping_add(md as i32) as Coord);
         let raw_max = Point::new((bin.max_corner().x as i32).wrapping_sub(md as i32) as Coord, (bin.max_corner().y as i32).wrapping_sub(md as i32) as Coord);
@@ -4683,12 +4989,15 @@ pub fn _arrange(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, bin: &_Box, 
 /// Arrange.cpp:1195-1236 `arrange(arrangables, excludes, bed, params)`: the bed dispatch (`call_with_bed`) and
 /// the template body for a box bed (an infinite bed is a box bin too): the items and fixed items from the
 /// arrangeables, the fixed items deflated by 2 * EPSILON, `_arrange`, and the translation, rotation, plate
-/// and order written back. Returns false, leaving the arrangeables as they are, for a circular or an
-/// irregular bed, whose bins (`_Circle`, `ExPolygon`) the port does not cover yet.
+/// and order written back. Infinite and rectangular beds (box bins) are equal to the pin end to end. For a
+/// circular bed (`_Circle`) or an irregular bed (`ExPolygon`) the bins are ported (`_arrange_bin`) but not yet
+/// equal to the pin (R1030: 7 of 80 circular and 27 of 80 irregular generated beds differ; for the polygon bin
+/// boost::geometry::within throws inside the pin's object function, and libnest2d keeps a value-initialized
+/// optimizer result then); `arrange` returns false for those beds and leaves the arrangeables as they are.
 pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) -> bool {
     let bin = match call_with_bed(bed, |b| match b {
-        ArrangeBed::Infinite(ib) => Some(ib.to_nestbin()),
-        ArrangeBed::Box(bb) => Some(bb.to_nestbin()),
+        ArrangeBed::Infinite(ib) => Some(nfpplacer::NestBin::Box(ib.to_nestbin())),
+        ArrangeBed::Box(bb) => Some(nfpplacer::NestBin::Box(bb.to_nestbin())),
         ArrangeBed::Circle(_) | ArrangeBed::Polygon(_) => None,
     }) {
         Some(b) => b,
@@ -4705,7 +5014,7 @@ pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, be
     for itm in fixeditems.iter_mut() {
         itm.inflate(scaled_f64(-2.0 * EPSILON));
     }
-    _arrange(&mut items, &mut fixeditems, &bin, params);
+    _arrange_bin(&mut items, &mut fixeditems, &bin, params);
     for (i, item) in items.iter().enumerate() {
         let tr = item.translation();
         arrangables[i].translation = Point::new(tr.x as i32 as Coord, tr.y as i32 as Coord);

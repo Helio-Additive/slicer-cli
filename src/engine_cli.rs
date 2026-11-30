@@ -102,6 +102,14 @@ where
                 1,
             );
         }
+        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PlateNozzleDiameterRefusal>() {
+            // main.cpp 11960-11967: the config_refused event on stdout, the sentence on stderr, exit 1.
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(refusal.event_record().as_bytes());
+            let _ = out.flush();
+            return (refusal.stderr_text(), 1);
+        }
         if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ConfigRefusal>() {
             // main.cpp:9583-9590: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;

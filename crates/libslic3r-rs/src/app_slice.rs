@@ -1307,6 +1307,8 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         print_object.occlusion_place = Some((place.volume_offset, place.object_translation));
     }
 
+    // R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): main.cpp 11941-11970, before the plate is validated.
+    check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?;
     // Create Print and add object.
     info!("Creating Print...");
     let mut print = Print::new();
@@ -1492,6 +1494,197 @@ fn validation_refusal(validation: crate::print_base::StringObjectException) -> a
 /// `--flag-name` of a setting, as main.cpp:9524-9526 / 9574-9577 write it (`--` and the key with `_` as `-`).
 fn setting_flag(key: &str) -> String {
     format!("--{}", key.replace('_', "-"))
+}
+
+/// R1030 (several model files, #35), first stage, not called on the live path: the arrangement settings
+/// of main.cpp `arrange_on_bed` (Bambu arm), Step 2 (main.cpp 4659-4710; BambuStudio.cpp 5886-5909): the
+/// official CLI's option values (rotations off, several materials on one plate allowed, the extrusion
+/// calibration region not avoided), the clearances and the printable height from the printer, no minimal
+/// object distance, the bed shrunk by BED_SHRINK_SEQ_PRINT (0, Arrange.hpp 8) when printing by object,
+/// align_to_y_axis on an I3 printer; then update_arrange_params, update_selected_items_inflation,
+/// update_unselected_items_inflation and get_shrink_bedpts (arrange.rs). Returns the parameters and the bed.
+/// Not yet: `arrange_add_exclude_areas` (main.cpp 4708), the items from `get_instance_arrange_poly` and the
+/// prime tower's fixed item (4512-4651), the call of `arrangement::arrange` and applying its result
+/// (4713-4783): COMMON_DIFF "R1030 worker B".
+#[allow(dead_code)]
+pub(crate) fn cli_model_files_arrange_params(
+    config: &DynamicPrintConfig,
+    selected: &mut crate::arrange::ArrangePolygons,
+    unselected: &mut crate::arrange::ArrangePolygons,
+) -> (crate::arrange::ArrangeParams, crate::geometry::Points) {
+    use crate::config::ConfigOptionResolver;
+    let float_of = |key: &str| config.option(key).and_then(|o| o.get_float().ok()).unwrap_or(0.0);
+    let int_of = |key: &str| config.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0);
+    let mut params = crate::arrange::ArrangeParams::default();
+    // main.cpp 4506-4508: progressind quiet; is_seq_print from print_sequence (ByObject = 1)
+    params.progressind = None;
+    params.is_seq_print = int_of("print_sequence") == crate::print_config::PrintSequence::ByObject as i32;
+    // main.cpp 4676-4688
+    params.allow_rotations = false;
+    params.allow_multi_materials_on_same_plate = true;
+    params.avoid_extrusion_cali_region = false;
+    params.clearance_height_to_rod = float_of("extruder_clearance_height_to_rod") as f32;
+    params.clearance_height_to_lid = float_of("extruder_clearance_height_to_lid") as f32;
+    params.cleareance_radius = float_of("extruder_clearance_max_radius") as f32;
+    params.printable_height = float_of("printable_height") as f32;
+    params.min_obj_distance = 0;
+    if params.is_seq_print {
+        // BED_SHRINK_SEQ_PRINT (Bambu Arrange.hpp 8)
+        params.bed_shrink_x = 0.0;
+        params.bed_shrink_y = 0.0;
+    }
+    // main.cpp 4695-4696
+    if config.option("printer_structure").is_some() {
+        params.align_to_y_axis = int_of("printer_structure") == crate::print_config::enums::PrinterStructure::PsI3 as i32;
+    }
+    // main.cpp 4703-4706
+    crate::arrange::update_arrange_params(&mut params, config, selected);
+    crate::arrange::update_selected_items_inflation(selected, config, &mut params);
+    crate::arrange::update_unselected_items_inflation(unselected, config, &params);
+    let beds = crate::arrange::get_shrink_bedpts(config, &params);
+    (params, beds)
+}
+
+/// R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): the front end's mixed-nozzle-diameter check (Bambu
+/// build, main.cpp 11941-11970, BambuStudio.cpp 5066-5086 at v02.09.01.70): with multi_nozzle_diameter_mode on,
+/// a plate whose filaments all print with one nozzle diameter is refused: the `config_refused` event (tag
+/// `PlateSingleNozzleDiameter`) on stdout, `Error: <sentence> <detail>` on stderr, exit 1.
+#[derive(Debug, Clone)]
+pub struct PlateNozzleDiameterRefusal {
+    pub plate: i32,
+    pub nozzle_diameter: String,
+}
+
+impl PlateNozzleDiameterRefusal {
+    /// main.cpp 3178 `cli_error_sentence(CLI_MULTI_NOZZLE_DIAMETER_INVALID)` (Bambu build).
+    pub const SENTENCE: &'static str = "Multi-nozzle diameter mode is enabled, but one or more plates use only a single nozzle \
+diameter. Please turn off multi-diameter mode, or use more than one nozzle diameter on every plate, in Bambu Studio \
+before uploading.";
+    fn detail(&self) -> String {
+        format!("Plate {} uses only nozzle diameter {} with multi_nozzle_diameter_mode on.", self.plate, self.nozzle_diameter)
+    }
+    /// main.cpp 11960-11965 `emit_event(...)`.
+    pub fn event_record(&self) -> String {
+        let event = serde_json::json!({"event": "config_refused", "tag": "PlateSingleNozzleDiameter", "plate": self.plate,
+            "nozzle_diameter": self.nozzle_diameter, "message": format!("{} {}", Self::SENTENCE, self.detail())});
+        format!("\n[[SLICER_EVENT]] {event}\n")
+    }
+    /// main.cpp 11966
+    pub fn stderr_text(&self) -> String {
+        format!("Error: {} {}", Self::SENTENCE, self.detail())
+    }
+}
+
+impl std::fmt::Display for PlateNozzleDiameterRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", Self::SENTENCE, self.detail())
+    }
+}
+
+impl std::error::Error for PlateNozzleDiameterRefusal {}
+
+/// main.cpp 3767-3880 `arrange_plate_extruders` (Bambu arm): the 1-based filaments of the plate's printable
+/// instances: each volume's extruders (ModelVolume::get_extruders with the global feature filaments), the height
+/// ranges' filaments, and the support filaments of an object with support or a raft.
+fn arrange_plate_extruders(model: &crate::model::Model, full_config: &DynamicPrintConfig) -> Vec<i32> {
+    use crate::config::ConfigOptionResolver;
+    let int_of = |key: &str| full_config.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0);
+    let bool_of = |key: &str| full_config.option(key).and_then(|o| o.get_bool().ok()).unwrap_or(false);
+    let mut plate_extruders = Vec::new();
+    let glb_support_intf_extr = int_of("support_interface_filament");
+    let glb_support_extr = int_of("support_filament");
+    let global_features = crate::model::GlobalFeatureFilaments::from_full_config(full_config);
+    const RANGE_KEYS: [&str; 4] = ["extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament"];
+    let glb_enable_support = bool_of("enable_support");
+    let glb_raft_layers = int_of("raft_layers");
+    for object in &model.objects {
+        for instance in &object.instances {
+            if !instance.printable {
+                continue;
+            }
+            for mv in &object.volumes {
+                plate_extruders.extend(mv.get_extruders(object, &global_features));
+            }
+            for layer_range in object.layer_config_ranges.values() {
+                for key in RANGE_KEYS {
+                    if layer_range.has(key) {
+                        let id = layer_range.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0);
+                        if id > 0 {
+                            plate_extruders.push(id);
+                        }
+                    }
+                }
+            }
+            let obj_enable_support =
+                object.config.option("enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(glb_enable_support);
+            let obj_raft_layers = object.config.option("raft_layers").and_then(|o| o.get_int().ok()).unwrap_or(glb_raft_layers);
+            if obj_enable_support || obj_raft_layers > 0 {
+                let obj_support_intf_extr = object.config.option("support_interface_filament").and_then(|o| o.get_int().ok()).unwrap_or(0);
+                if obj_support_intf_extr != 0 {
+                    plate_extruders.push(obj_support_intf_extr);
+                } else if glb_support_intf_extr != 0 {
+                    plate_extruders.push(glb_support_intf_extr);
+                }
+                let obj_support_extr = object.config.option("support_filament").and_then(|o| o.get_int().ok()).unwrap_or(0);
+                if obj_support_extr != 0 {
+                    plate_extruders.push(obj_support_extr);
+                } else if glb_support_extr != 0 {
+                    plate_extruders.push(glb_support_extr);
+                }
+            }
+        }
+    }
+    plate_extruders.sort_unstable();
+    plate_extruders.dedup();
+    plate_extruders
+}
+
+/// cli_nozzle_diameter.cpp 93-113 `collect_selected_filament_diameters` and 155-161
+/// `plate_single_nozzle_diameter`: the one diameter `filament_diameter_map` selects for every filament of the
+/// plate, or empty when there are none or several (a semicolon list does not count).
+fn plate_single_nozzle_diameter(settings: &serde_json::Value, plate_filaments: &[i32]) -> String {
+    if plate_filaments.is_empty() {
+        return String::new();
+    }
+    let dia_map: Vec<String> = match settings.get("filament_diameter_map") {
+        Some(serde_json::Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect(),
+        Some(serde_json::Value::String(s)) => s.split(',').map(str::to_owned).collect(),
+        _ => return String::new(),
+    };
+    let mut diameters = std::collections::BTreeSet::new();
+    for &filament_id in plate_filaments {
+        if filament_id <= 0 {
+            continue;
+        }
+        let Some(raw) = dia_map.get((filament_id - 1) as usize) else { continue };
+        if raw.is_empty() || raw.contains(';') {
+            continue;
+        }
+        // std::atof: the leading number in the classic locale, 0 when there is none
+        let diameter = crate::locales_utils::string_to_double_decimal_point(raw).0;
+        if diameter > 0.0 {
+            diameters.insert(crate::utils::format_diameter_to_str_default(diameter));
+        }
+    }
+    if diameters.len() == 1 { diameters.into_iter().next().unwrap() } else { String::new() }
+}
+
+/// main.cpp 11941-11970: the check for the job's one plate (a model file's plate is number 1).
+fn check_plate_single_nozzle_diameter(model: Option<&crate::model::Model>, settings: &serde_json::Value) -> Result<()> {
+    if !crate::faithful_gate("PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL") {
+        return Ok(());
+    }
+    let Some(model) = model else { return Ok(()) };
+    let full = crate::g_code::full_print_config_from_settings(settings);
+    if !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&full) {
+        return Ok(());
+    }
+    let plate_filaments = arrange_plate_extruders(model, &full);
+    let single = plate_single_nozzle_diameter(settings, &plate_filaments);
+    if single.is_empty() {
+        return Ok(());
+    }
+    Err(PlateNozzleDiameterRefusal { plate: 1, nozzle_diameter: single }.into())
 }
 
 /// A refusal of the configuration check (main.cpp:9549-9593): the settings `DynamicPrintConfig::validate(true)`
@@ -2743,6 +2936,8 @@ pub fn slice_3mf_to_gcode_for_cli(
     // subtraction in 2D per layer (slices_to_regions, PrintObjectSlice.cpp:403).
     print_object.set_negative_mesh(negative_mesh);
 
+    // R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): main.cpp 11941-11970, before the plate is validated.
+    check_plate_single_nozzle_diameter(extruders_model.as_ref(), &settings_value)?;
     info!("Creating Print...");
     let mut print = Print::new();
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
@@ -5076,5 +5271,52 @@ mod cli_temperature_tests {
             }).collect::<BTreeMap<_, _>>();
             assert_eq!(values, case.values, "{row}");
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_model_files_arrange_params_tests {
+    use super::*;
+
+    fn settings(print_sequence: &str, structure: &str) -> serde_json::Value {
+        serde_json::json!({
+            "print_sequence": print_sequence,
+            "printer_structure": structure,
+            "extruder_clearance_height_to_rod": "36",
+            "extruder_clearance_height_to_lid": "90",
+            "extruder_clearance_max_radius": "68",
+            "printable_height": "250",
+            "printable_area": ["0x0", "256x0", "256x256", "0x256"],
+        })
+    }
+
+    /// main.cpp 4659-4710: the arrangement settings the front end takes from the printer.
+    #[test]
+    fn parameters_follow_main_cpp() {
+        let config = crate::g_code::full_print_config_from_settings(&settings("by layer", "corexy"));
+        let (mut selected, mut unselected) = (crate::arrange::ArrangePolygons::new(), crate::arrange::ArrangePolygons::new());
+        let (params, beds) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        assert!(!params.is_seq_print);
+        assert!(!params.allow_rotations);
+        assert!(params.allow_multi_materials_on_same_plate);
+        assert!(!params.avoid_extrusion_cali_region);
+        assert_eq!(params.clearance_height_to_rod, 36.0);
+        assert_eq!(params.clearance_height_to_lid, 90.0);
+        assert_eq!(params.cleareance_radius, 68.0);
+        assert_eq!(params.printable_height, 250.0);
+        assert_eq!(params.min_obj_distance, 0);
+        assert!(!params.align_to_y_axis);
+        // the printable area, scaled, shrunk the same on every side by get_shrink_bedpts
+        let bb = crate::geometry::BoundingBox::from_points(&beds);
+        assert_eq!(beds.len(), 4);
+        assert!(bb.min.x > 0 && bb.min.x == bb.min.y);
+        // (a unit of rounding apart on the far side)
+        assert!((crate::scale(256.0) - bb.max.x - bb.min.x).abs() <= 1);
+        assert!((crate::scale(256.0) - bb.max.y - bb.min.y).abs() <= 1);
+
+        let config = crate::g_code::full_print_config_from_settings(&settings("by object", "i3"));
+        let (params, _) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        assert!(params.is_seq_print);
+        assert!(params.align_to_y_axis);
     }
 }

@@ -438,6 +438,10 @@ pub struct GCodeWriter {
     /// R227: native m_is_first_layer (GCodeWriter set_first_layer) — travel
     /// accel selection reads m_first_layer_travel_accelerations on layer 0.
     pub is_first_layer: bool,
+    /// R1030 RAFT_OBJECT_BASE_SPEEDS (opt-in): the object layer being printed is the first one above a raft with a gap
+    /// (GCode.cpp:7752-7779: `path_starts_at_object_base(path)` and `slicing_parameters().gap_raft_object > 0`),
+    /// whose bottom surface takes the bridge speed. Set by the export for each object layer.
+    pub object_base_over_raft_gap: bool,
     /// R227: native m_acceleration — feature/reset accels are STORED here and
     /// only emitted (deduped vs the shared last_travel_accel register) by the
     /// next extrusion move (GCodeWriter.cpp:168-171 set_acceleration stores;
@@ -584,6 +588,7 @@ impl GCodeWriter {
             deferred_travel_accel: None,
             last_height_tag: 0.0,
             is_first_layer: false,
+            object_base_over_raft_gap: false,
             pending_accel: 0,
             pending_speed: None,
             force_analyzer_tags: false,

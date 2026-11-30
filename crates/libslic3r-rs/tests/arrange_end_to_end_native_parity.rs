@@ -91,6 +91,11 @@ fn arrange_end_to_end_matches_the_pin() {
         let want: Vec<String> = rhs.split_ascii_whitespace().map(|s| s.to_string()).collect();
         cases += 1;
         if got != want {
+            if std::env::var("ARRANGE_E2E_LIST").is_ok() {
+                let kind = if nb == 4 { "box" } else if nb > 40 { "circle" } else { "polygon" };
+                let diff = got.iter().zip(want.iter()).position(|(a, b)| a != b).unwrap_or(0);
+                eprintln!("MISMATCH case {} {kind} seq {} items {m}: first diff field {diff}: got {} want {}", cases - 1, params.is_seq_print, got[diff], want[diff]);
+            }
             bad += 1;
             if first.len() < 3 {
                 first.push(format!("case {} (m {m}, k {k}, seq {}, rot {}, yaxis {}, dist {}): want {:?}\n got {:?}", cases - 1, params.is_seq_print, params.allow_rotations, params.align_to_y_axis, params.min_obj_distance, want, got));

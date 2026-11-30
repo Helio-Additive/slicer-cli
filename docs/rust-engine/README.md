@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1029) |
+| Fixture | As brought over (R808) | Now (R1030) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1029:
+missing most often. Lines of the oracle's body the port has verbatim, at R1030:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1029 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1030 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -435,6 +435,14 @@ lines). `arrangement::arrange` runs end to end for a rectangular bed: the
 nester, first-fit and the placer's `finalAlign` place 1,024 items on 200 beds
 exactly as the pin; it is not wired to the command line yet. The fixtures
 keep their bytes.
+
+R1030 lays the raft in the live slice: an object on a raft starts above it, as
+PrintObjectSlice.cpp 37-60 numbers and lifts its layers, and both support
+generators build the raft under it. The pillar under a slab on two raft layers
+is 23,892 of 24,029 lines in order with tree(auto) supports (8,337 of 24,086
+before) and 9,153 of 9,202 with normal(auto) (3,146 of 6,187). A job in the
+multi-diameter mode with one nozzle diameter on the plate is refused as
+`slicer_cli` refuses it. The fixtures keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -656,7 +664,9 @@ R1028), a painted object's regions for every filament of the job
 (PrintApply.cpp 2132-2139; R1028), and the refusal of the grouping for flush
 that `calculate_and_store_statistics` runs (ToolOrdering.cpp 2774-2776, 3622;
 R1028), and the brim of the live STL path from an unknown position and with
-the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029). Open:
+the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029), and the refusal of
+a multi-diameter plate with one nozzle diameter (main.cpp 11941-11970,
+cli_nozzle_diameter.cpp 93-113; R1030). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -669,11 +679,19 @@ the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029). Open:
   R1028), and `_Nester::execute`, the first-fit selection, the placer's
   `finalAlign` and `arrange` itself for a rectangular or infinite bed
   (Arrange.cpp 915-1099, 1195-1236; R1029), each equal to the pin on
-  generated input. Not ported: the circle and irregular beds and the
-  R*-tree's query order beyond 16 items on a plate. The live STL path builds
-  one object per run and does not call `arrange` yet.
-- Supports: a raft is not laid (the live slice numbers the object's layers from
-  the bed, the pin's start above the raft, PrintObjectSlice.cpp 37-60); the
+  generated input. The circle and irregular beds are ported but not yet
+  equal to the pin (7 of 80 circular and 27 of 80 irregular generated beds
+  differ, so `arrange` still returns false for them), and the R*-tree's query
+  order beyond 16 items on a plate is not ported. The command line's
+  arrangement parameters (main.cpp 4659-4710) are ported; the item polygons,
+  the exclusion areas, the call and the write-back are not, so the live STL
+  path builds one object per run.
+- Supports: on three raft layers the object's first layers differ (two bridge
+  and seven solid infill blocks at the pin, three and nine in the port;
+  13,697 of 23,989 lines in order with tree(auto), 6,939 of 9,341 with
+  normal(auto)); on the first object layer above a raft the pin prints the
+  bottom surface at the bridge speed (GCode.cpp 7752-7779; behind an opt-in
+  gate until the time estimate agrees). The
   slim and strong tree styles differ on the first layer, where the generator
   hands `extrude_support` the islands in another order, three of them in the
   other direction (TreeSupport.cpp 3373-3382; found R1027, not the chaining),
@@ -690,9 +708,9 @@ the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029). Open:
   two-extruder settings with the smooth time-lapse): the tower blocks and
   their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in
   order, not looked into.
-- The multi-diameter mode: `slicer_cli` refuses a plate with one nozzle
-  diameter (`config_refused`, tag `PlateSingleNozzleDiameter`), the port
-  slices it; a nil `retraction_length` is not scaled to the nozzle's
+- The multi-diameter mode: a `filament_diameter_map` given as a list
+  (`0.4;0.6`) is resolved by `slicer_cli` before its refusal and skipped by
+  the port's; a nil `retraction_length` is not scaled to the nozzle's
   diameter.
 - Layer heights per object on a model of several objects (#55): the live path
   merges the objects into one mesh. A height range's other settings take

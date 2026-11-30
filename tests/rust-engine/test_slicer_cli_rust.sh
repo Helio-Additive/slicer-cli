@@ -188,6 +188,7 @@ expect_exit no-valid-nozzle 0 -- python3 "$ROOT/tests/rust-engine/no_valid_nozzl
 expect_exit published-nozzle-map 0 -- python3 "$ROOT/tests/rust-engine/published_nozzle_map.py" "$BIN"
 expect_exit default-config-keys 0 -- python3 "$ROOT/tests/rust-engine/default_config_keys.py" "$BIN"
 expect_exit filament-overrides 0 -- python3 "$ROOT/tests/rust-engine/filament_overrides.py" "$BIN"
+expect_exit plate-nozzle-diameter 0 -- python3 "$ROOT/tests/rust-engine/plate_nozzle_diameter.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
@@ -211,6 +212,8 @@ expect_exit layer-change-without-retraction 0 -- python3 "$ROOT/tests/rust-engin
 expect_exit timelapse-physical-extruder 0 -- python3 "$ROOT/tests/rust-engine/timelapse_physical_extruder.py" "$BIN"
 # A prime tower without tool changes: the smooth time-lapse's tower, visited on every layer before the object (Print.cpp 3655-3669, GCode.cpp 5698-5726).
 expect_exit tower-without-tool-change 0 -- python3 "$ROOT/tests/rust-engine/tower_without_tool_change.py" "$BIN"
+# An object on a raft: laid above the raft and numbered after its layers (PrintObjectSlice.cpp 37-60), raft and supports below it.
+expect_exit raft-live-slice 0 -- python3 "$ROOT/tests/rust-engine/raft_live_slice.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

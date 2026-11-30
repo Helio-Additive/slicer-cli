@@ -4503,6 +4503,10 @@ pub fn extrude_entity(
                         ExtrusionRole::SolidInfill => config.solid_infill_speed,
                         ExtrusionRole::TopSolidInfill => config.top_solid_infill_speed,
                         ExtrusionRole::BridgeInfill => config.bridge_speed,
+                        // GCode.cpp:7752-7779: a bottom surface off the bed that starts at the object's base over
+                        // a raft gap bridges that gap (bridge speed). R1030 RAFT_OBJECT_BASE_SPEEDS sets the flag; the
+                        // pin's other non-bed bottom surfaces (internal_solid_infill_speed) are not ported here.
+                        ExtrusionRole::BottomSurface if writer.object_base_over_raft_gap => config.bridge_speed,
                         ExtrusionRole::GapFill => config.gap_fill_speed,
                         ExtrusionRole::FloatingVerticalShell if use_seperate_speed => {
                             config.bridge_speed

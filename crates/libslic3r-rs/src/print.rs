@@ -1860,7 +1860,16 @@ impl Print {
             // -- Per-object iteration -- GCode.cpp:4570-4768 --
             for ltp in &all_layers[i..j] {
                 let object = &self.objects[ltp.object_idx];
-                let is_first_layer = ltp.layer_idx == 0;
+                // GCode.hpp:713 on_first_layer(): `m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON`. R1030
+                // RAFT_OBJECT_BASE_SPEEDS (opt-in, with LIVE_RAFT_SLICE): an object laid above a raft (`raft_lift`)
+                // has no first layer of its own: its first layer is numbered after the raft's and starts above it,
+                // so its walls take their own speeds and accelerations, and its bottom surface the bridge speed
+                // over a raft gap (GCode.cpp:7752-7779, path_starts_at_object_base, GCode.hpp:719-723). Opt-in:
+                // the layer's lines then equal slicer_cli's, but the port's print time estimate (M73) moves away
+                // from slicer_cli's on the raft jobs and lowers their in-order score.
+                let raft_object_base = object.raft_lift.is_some() && ltp.layer_idx == 0 && crate::opt_in_gate("RAFT_OBJECT_BASE_SPEEDS");
+                let is_first_layer = ltp.layer_idx == 0 && !raft_object_base;
+                writer.object_base_over_raft_gap = raft_object_base && object.raft_gap_object > 0.;
 
                 // GCode.cpp:4589-4602 -- M624 label object start
                 // Use label_id (from model_settings.config identify_id) if set,
@@ -3666,6 +3675,17 @@ impl Print {
             //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
             // }
             // TODO: Port timing
+
+            // R1030 LIVE_RAFT_SLICE (faithful): an object on a raft is sliced on the pin's slicing parameters
+            // (PrintObject.cpp:3847-3859 compute_slicing_parameters, Slicing.cpp SlicingParameters::create_from_config:
+            // the first object layer is a regular one, the object starts at object_print_z_min) and laid as
+            // PrintObjectSlice.cpp:1099-1109 lays it (layer_height_profile_from_ranges, generate_object_layers),
+            // then numbered and placed above the raft (print_object.rs slice, new_layers). Only for a Model of one
+            // object without its own layer heights, the case the live slice handles; `=0`: the object is sliced
+            // from the bed as before.
+            if crate::faithful_gate("LIVE_RAFT_SLICE") && self.objects.len() == 1 && self.objects[0].config.raft_layers > 0 {
+                self.prepare_live_raft_slice();
+            }
 
             // Print.cpp:1920-1931
             for obj in &mut self.objects {
@@ -7483,6 +7503,51 @@ impl Print {
 
     /// Print.hpp `const DynamicPrintConfig& full_print_config() const`. Made
     /// from `raw_settings` the first time it is read (see the field).
+    /// R1030 LIVE_RAFT_SLICE: the object layers and the raft's lift of the one live object on a raft, from
+    /// the pin's slicing parameters (PrintObject.cpp:3847-3859, Slicing.cpp create_from_config) over the Model
+    /// the loader handed over: PrintObjectSlice.cpp:1099-1109 (layer_height_profile_from_ranges, Slicing.cpp;
+    /// generate_object_layers, Slicing.cpp:723-779) and new_layers' numbering (PrintObjectSlice.cpp:37-60).
+    /// Leaves the object as it is without a Model of one object, with an object that already has its layers
+    /// laid, or with one that has its own layer heights (update_layer_height_profile's other branches).
+    fn prepare_live_raft_slice(&mut self) {
+        let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else { return };
+        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+        let Some(model) = model else { return };
+        let [model_object] = model.objects.as_slice() else { return };
+        if model_object.has_custom_layering() || !model_object.layer_config_ranges.is_empty() {
+            return;
+        }
+        let obj = &self.objects[0];
+        if obj.object_layers.is_some() || obj.is_step_done(crate::print_object::PrintObjectStep::Slice) {
+            return;
+        }
+        let Some(mesh) = obj.mesh() else { return };
+        let bb = mesh.compute_bounding_box();
+        let object_height = bb.max.z as f64 - bb.min.z as f64;
+        let params = crate::print_object::faithful::slicing_parameters_for_object_height(&cfg, model_object, Some(model), object_height, Vec::new());
+        if !params.has_raft() {
+            return;
+        }
+        let profile = crate::slicing::layer_height_profile_from_ranges(&params, &model_object.layer_config_ranges);
+        let precise_z = { use crate::config::ConfigBase; cfg.opt_bool("precise_z_height") };
+        let layers = crate::slicing::generate_object_layers(&params, &profile, precise_z);
+        if layers.len() < 2 {
+            return;
+        }
+        if crate::probe_enabled("LIVE_RAFT_SLICE_PROBE") {
+            eprintln!(
+                "LIVE_RAFT_SLICE probe: raft_layers {} object_print_z_min {} first object layers {:?}",
+                params.raft_layers(),
+                params.object_print_z_min,
+                &layers[..layers.len().min(6)]
+            );
+        }
+        let obj = &mut self.objects[0];
+        obj.object_layers = Some(layers);
+        obj.raft_lift = Some((params.raft_layers(), params.object_print_z_min));
+        obj.raft_gap_object = params.gap_raft_object;
+    }
+
     fn full_print_config_from_raw_settings(&mut self) -> Option<&crate::print_config::config_def::DynamicPrintConfig> {
         if self.full_print_config.is_none() {
             let settings = self.raw_settings.as_ref()?;

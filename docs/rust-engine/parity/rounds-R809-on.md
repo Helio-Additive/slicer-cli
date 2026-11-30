@@ -254,9 +254,71 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1027 | NLopt's subplex and libnest2d's optimizer in the engine; the placer's edge cache, `calcnfp` and `trypack`; the published maps of a one-filament job on a multi-nozzle printer; `set_default_config`'s keys; `Print::extruders()` of the live print; the pin's skirt, lift window and unknown position after an empty time-lapse G-code on the defaults job; `parse_layer_gcode` in its paired file; `group_id` without path compression. | NLopt, libnest2d, Arrange, ToolOrdering, Print, main.cpp, GCode, GCodeWriter, GCodeEditor, LayerRegion | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1028 | The job on the defaults byte-identical: nozzle lines per extruder of the print, the lift window of every lift, reversible infill paths outside the grid pattern, the height tag before the fan marker, the skirt's unretract and the skirt around a brim; a settings file's filament overrides of all retraction keys; a painted object's regions for every filament; the grouping for flush's refusal; the position after a time-lapse template; `AutoArranger::objfunc`; C++ names of 23 Model overloads; Point, Polygon and both priority queues compared with the pin. | Fill, GCode, GCodeWriter, Print, PrintApply, PrintConfig, ToolOrdering, Arrange, Model, Point, Polygon, MutablePriorityQueue, libslic3r | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1029 | #56 closed: the prime tower of the smooth time-lapse without tool changes and the time-lapse's physical extruder; the live brim from an unknown position and with the skirt's wipe path; `arrange` end to end for a rectangular bed (nester, first-fit, `finalAlign`); clang's contractions in two Geometry intersections; Model's overloads compared with the pin; overload names in Preset, AppConfig and Config. | GCode, Print, WipeTower, Arrange, Geometry, Model, Preset, AppConfig, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1030 | The raft in the live slice; the refusal of a multi-diameter plate with one nozzle diameter; the arrangement parameters of several model files; circle and irregular bins of the arrangement (not equal yet); BoundingBox `merge` and `contains` compared with the pin; `option_throw` under its C++ name. | PrintObjectSlice, Slicing, SupportMaterial, TreeSupport, PerimeterGenerator, GCode, main.cpp, Arrange, BoundingBox, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1030. The raft (the fixtures keep R1029's bytes with the round's two gates
+  on and off; the three-gate arm stays byte-identical to the one-worker
+  `slicer_cli`; the fourteen identical jobs stay byte-identical).
+  - `LIVE_RAFT_SLICE` (faithful): `Print::prepare_live_raft_slice` takes the
+    object's slicing parameters (`SlicingParameters::create_from_config`,
+    `layer_height_profile_from_ranges`, `generate_object_layers`) for one live
+    object on a raft without its own layer heights; after slicing, the layer
+    ids start at `raft_layers` and print_z rises by `object_print_z_min`
+    (PrintObjectSlice.cpp 37-60), the regions follow, there is no elephant
+    foot compensation above a raft (2277-2280), overhangs for the lift are
+    detected from `raft_layers + 1` (PrintObject.cpp 1293-1300), and the
+    perimeter generator reads `raft_layers` from the object (PerimeterGenerator.cpp
+    351, 667; it was 0). Normal supports with a raft now go through the pin's
+    step too (R1025's underflow came from the ids). The pillar under a slab:
+    tree(auto) on 2 raft layers 8,337 of 24,086 to 23,892 of 24,029, on 3
+    4,426 of 25,066 to 13,697 of 23,989; normal(auto) on 2 3,146 of 6,187 to
+    9,153 of 9,202, on 3 3,135 of 6,187 to 6,939 of 9,341.
+    `tests/rust-engine/raft_live_slice.py` (four jobs).
+  - `RAFT_OBJECT_BASE_SPEEDS` (opt-in): the first object layer above a raft is
+    not a first layer (GCode.hpp 713) and its bottom surface takes the bridge
+    speed over the raft gap (GCode.cpp 7752-7779). That layer then matches
+    `slicer_cli` line for line, but the port's time estimate drops from 6m48s
+    to 6m24s and the `M73` lines after it differ, so the scores fall; it stays
+    opt-in until the estimate is localized.
+  - `PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL` (faithful): with
+    `multi_nozzle_diameter_mode` on, a plate whose filaments all select one
+    diameter of `filament_diameter_map` is refused (main.cpp 11941-11970 with
+    `arrange_plate_extruders` 3767-3880, cli_nozzle_diameter.cpp 93-113,
+    155-161): the `config_refused` event with tag `PlateSingleNozzleDiameter`,
+    the sentence on stderr, exit 1, no G-code, as `slicer_cli`.
+    `tests/rust-engine/plate_nozzle_diameter.py`.
+  - Several model files, first stage (not wired): the arrangement parameters
+    of main.cpp `arrange_on_bed` (4659-4710: no rotations, several materials
+    on a plate, the printer's clearances and height, `min_obj_distance` 0,
+    the bed shrink of sequential printing, `align_to_y_axis` on an I3
+    printer). `slicer_cli` arranges model files only with `--slice`
+    (main.cpp 11181) and reports each object's centre in the `arranged`
+    event (4764-4776, 3542-3547). Left: `get_instance_arrange_poly`
+    (ModelArrange.cpp 117-150, with the bed and print temperatures),
+    `arrange_add_exclude_areas` (main.cpp 3709-3745), the prime tower's fixed
+    item (4512-4651), the two `arrange` calls and `apply_arrange_polys` /
+    `ensure_on_bed` (4713-4762).
+  - The arrangement's circle and irregular bins (not wired, not equal yet):
+    `NestBin`, `finalAlign(Circle)`, `minimizeCircle` over `crate::nlopt`,
+    `boost::geometry::within` for a hull in a polygon (equal to the pin's
+    `sl::isInside` on 2,997 cases), the `get_objfn` of a circle and of a
+    polygon. 7 of 80 circular and 27 of 80 irregular generated beds still
+    differ; on the polygon bed the pin's `within` sometimes throws
+    `boost::numeric::negative_overflow`, NLopt's C++ wrapper turns it into a
+    failure and `_trypack` keeps a zero result that wins (not ported).
+  - Checklist: `merge` and `contains` of `BoundingBoxBase` and
+    `BoundingBox3Base` under the C++ names in `bounding_box.rs`, compared with
+    the pin on 8,000 cases; the `option_throw` overloads in `config.rs`.
+  - Findings left open: on three raft layers the object's first layers have a
+    third bridge block and two more solid infill blocks than at the pin; on
+    the tree raft the pin alternates the support's speed on the first object
+    layer (`F9000` / `F7709`); the live speed table gives an off-bed bottom
+    surface the perimeter speed where the pin gives the internal solid infill
+    speed. A raft job with its own layer heights still slices from the bed.
+    The `--config` path's resolution of a `filament_diameter_map` list is not
+    found.
 - R1029. Three more jobs byte-identical (the fixtures keep R1028's bytes with
   the round's five gates on and off; the three-gate arm stays byte-identical
   to the one-worker `slicer_cli`; the eleven jobs of R1028 stay byte-identical

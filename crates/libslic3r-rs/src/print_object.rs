@@ -313,6 +313,12 @@ pub struct PrintObject {
     /// layer height profile (PrintObjectSlice.cpp:1099-1109:
     /// update_layer_height_profile, then generate_object_layers).
     pub object_layers: Option<Vec<f64>>,
+    /// R1030 LIVE_RAFT_SLICE — `(raft_layers, object_print_z_min)` of the pin's slicing parameters for an
+    /// object printed on a raft: new_layers numbers the object's layers from `raft_layers` and places them
+    /// at `hi + object_print_z_min` (PrintObjectSlice.cpp:37-60). Set by the Print before slicing.
+    pub raft_lift: Option<(usize, f64)>,
+    /// R1030 LIVE_RAFT_SLICE — the pin's `gap_raft_object` of that object (Slicing.cpp create_from_config).
+    pub raft_gap_object: f64,
     /// R811 — the translations the seam placer's occlusion mesh goes through in
     /// C++ when the caller placed the object: the volume matrix's, then
     /// `trafo_centered()`'s (SeamPlacer.cpp 577-604). With `raw_local_mesh`.
@@ -377,6 +383,8 @@ impl PrintObject {
             raw_local_mesh: None,
             slice_center_override: None,
             object_layers: None,
+            raft_lift: None,
+            raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
             seam_facets: None,
@@ -416,6 +424,8 @@ impl PrintObject {
             raw_local_mesh: None,
             slice_center_override: None,
             object_layers: None,
+            raft_lift: None,
+            raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
             seam_facets: None,
@@ -623,6 +633,20 @@ impl PrintObject {
         // Store the layers
         // PrintObjectSlice.cpp:802
         self.layers = layers;
+        // R1030 LIVE_RAFT_SLICE (faithful): PrintObjectSlice.cpp:37-60 new_layers, `Layer(id ++, .., hi - lo,
+        // hi + zmin, slice_z)` with `id = raft_layers()` and `zmin = object_print_z_min`: the object's layers sit
+        // above the raft and are numbered after its layers. The slice Z (0.5 * (lo + hi)) stays in the object's
+        // frame. `raft_lift` is only set with the gate on (print.rs).
+        if let Some((raft_layers, zmin)) = self.raft_lift {
+            for layer in self.layers.iter_mut() {
+                let id = layer.id() + raft_layers;
+                layer.set_id(id);
+                layer.print_z += zmin;
+                for region in layer.regions_mut().iter_mut() {
+                    region.set_layer_id(id);
+                }
+            }
+        }
 
         // C++ gives every Layer one LayerRegion per print-object region
         // (Layer::add_region for each region id during slicing — empty
@@ -636,7 +660,9 @@ impl PrintObject {
         // surfaces into these.
         let num_regions = self.num_printing_regions();
         if num_regions > 1 {
-            for (layer_id, layer) in self.layers.iter_mut().enumerate() {
+            for layer in self.layers.iter_mut() {
+                // The layer's own id: its index from the bed, or after the raft's layers (LIVE_RAFT_SLICE).
+                let layer_id = layer.id();
                 while layer.regions().len() < num_regions {
                     let region_id = layer.regions().len();
                     layer.add_region(crate::layer::LayerRegion::new(layer_id, region_id));
@@ -2107,6 +2133,10 @@ impl PrintObject {
         let object_config = &self.config;
         let l0_efc_done_in_slice = self.l0_efc_done_in_slice;
         let efc_value = self.config.elephant_foot_compensation;
+        // PrintObjectSlice.cpp:2277-2280: "Only enable Elephant foot compensation if printing directly on the print
+        // bed" (`m_config.raft_layers == 0`). R1030 LIVE_RAFT_SLICE: an object laid above a raft (`raft_lift`, set
+        // only with the gate on) is not compensated; `=0` compensates its first layer as before.
+        let efc_on = self.config.elephant_foot_compensation > 0.0 && self.raft_lift.is_none();
         // R935: the layer-0 elephant-foot step of the loop below as a closure, so that it can run before the
         // object's layers are copied for Layer.cpp:304-351 (the pin compensates while slicing, so its
         // get_layer(0) slices are the compensated ones). No other layer's perimeters read layer 0's region
@@ -2134,7 +2164,7 @@ impl PrintObject {
                 // The multi-region branch already ran in slice().
             } else if idx == 0
                 && crate::faithful_gate("L0_EFC")
-                && object_config.elephant_foot_compensation > 0.0
+                && efc_on
             {
                 // R316: native L0 (PrintObjectSlice.cpp:1228-46): slices.set(
                 // union_ex(Slic3r::elephant_foot_compensation(raw, ext_perimeter
@@ -2189,7 +2219,7 @@ impl PrintObject {
                             .collect();
                     }
                 }
-            } else if idx == 0 && object_config.elephant_foot_compensation > 0.0 {
+            } else if idx == 0 && efc_on {
                 for region in layer.regions_mut().iter_mut() {
                     region.elephant_foot_compensation_step(efc_value);
                 }
@@ -2197,7 +2227,7 @@ impl PrintObject {
             // AUTO_CIRCLE_COMPENSATION_LIVE: the pin compensates the first layer after its Elephant foot
             // step (PrintObjectSlice.cpp:2295-2313, then 2385-2387); here that step runs for one region,
             // so the compensation follows it (`apply_circle_compensation_live_all_layers` skips layer 0).
-            if idx == 0 && !l0_efc_done_in_slice && object_config.elephant_foot_compensation > 0.0 {
+            if idx == 0 && !l0_efc_done_in_slice && efc_on {
                 if let Some((params, manual_offset)) = &circle_comp_l0 {
                     layer.apply_auto_circle_compensation_with(params, *manual_offset);
                 }
@@ -5507,7 +5537,9 @@ lines={} grown_polys={} grown_verts={}",
         const G_MIN_OVERHANG_PERCENT_FOR_LIFT: crate::CoordF = 0.3;
         let min_overlap = self.config.line_width * G_MIN_OVERHANG_PERCENT_FOR_LIFT;
         let open_delta = 0.1 * self.config.line_width;
-        let num_raft_layers = self.slicing_params.raft_layers();
+        // PrintObject.cpp:1293 `m_slicing_params.raft_layers()`: R1030 LIVE_RAFT_SLICE keeps the raft's layer count
+        // in `raft_lift` (the live object's own slicing parameters carry no raft).
+        let num_raft_layers = self.raft_lift.map_or_else(|| self.slicing_params.raft_layers(), |(raft_layers, _)| raft_layers);
 
         // PrintObject.cpp:823
         self.clear_overhangs_for_lift();
@@ -5700,7 +5732,9 @@ lines={} grown_polys={} grown_verts={}",
         // bed, where the pin's start at `raft_layers` and above the raft (PrintObjectSlice.cpp:37-60), and the
         // generator indexes by that (SupportMaterial.cpp new_contact_layer `layer.id() - raft_layers`). A job
         // with a raft stays on the old path until the live slice makes the raft's layers.
-        if self.config.raft_layers > 0 {
+        // R1030: with LIVE_RAFT_SLICE the live slice lays the object above the raft and numbers it after the
+        // raft's layers (`raft_lift`), as the generator expects.
+        if self.config.raft_layers > 0 && self.raft_lift.is_none() {
             return Ok(false);
         }
         // PrintObject.cpp:891

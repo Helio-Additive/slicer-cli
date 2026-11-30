@@ -1980,3 +1980,103 @@ impl BoundingBoxCastBase<BoundingBoxf3> for BoundingBox3 {
         BoundingBoxf3 { min, max, defined: min.x < max.x && min.y < max.y }
     }
 }
+
+// ----------------------------------------------------------------------------------------------------------------
+// BoundingBox.hpp:37-160 / BoundingBox.cpp:73-160: the `merge` and `contains` overload families of BoundingBoxBase
+// and BoundingBox3Base under the C++ names (R1030), delegating to the per-overload bodies above.
+// ----------------------------------------------------------------------------------------------------------------
+
+/// An argument of `merge`: a point (BoundingBox.cpp:73-84 / 117-130), a point set (:89-93 / 133-137) or another box
+/// (:97-111 / 140-155).
+pub trait BoundingBoxMergeArg<B> {
+    fn merge_into(self, bb: &mut B);
+}
+
+/// An argument of `contains`: a point (BoundingBox.hpp:50 / 150) or another box (:54 / 154).
+pub trait BoundingBoxContainsArg<B> {
+    fn contained_in(self, bb: &B) -> bool;
+}
+
+impl BoundingBoxMergeArg<BoundingBox> for Point {
+    fn merge_into(self, bb: &mut BoundingBox) {
+        bb.merge_point(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox> for &[Point] {
+    fn merge_into(self, bb: &mut BoundingBox) {
+        bb.merge_points(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox> for &Vec<Point> {
+    fn merge_into(self, bb: &mut BoundingBox) {
+        bb.merge_points(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox> for &BoundingBox {
+    fn merge_into(self, bb: &mut BoundingBox) {
+        bb.merge_bb(self)
+    }
+}
+impl BoundingBoxContainsArg<BoundingBox> for Point {
+    fn contained_in(self, bb: &BoundingBox) -> bool {
+        bb.contains_point(self)
+    }
+}
+impl BoundingBoxContainsArg<BoundingBox> for &BoundingBox {
+    fn contained_in(self, bb: &BoundingBox) -> bool {
+        bb.contains_bb(self)
+    }
+}
+
+impl BoundingBox {
+    /// BoundingBoxBase::merge, all three overloads (see [`BoundingBoxMergeArg`]).
+    pub fn merge<A: BoundingBoxMergeArg<BoundingBox>>(&mut self, a: A) {
+        a.merge_into(self)
+    }
+    /// BoundingBoxBase::contains, both overloads (see [`BoundingBoxContainsArg`]).
+    pub fn contains<A: BoundingBoxContainsArg<BoundingBox>>(&self, a: A) -> bool {
+        a.contained_in(self)
+    }
+}
+
+impl BoundingBoxMergeArg<BoundingBox3> for Point3 {
+    fn merge_into(self, bb: &mut BoundingBox3) {
+        bb.merge_point(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox3> for &[Point3] {
+    fn merge_into(self, bb: &mut BoundingBox3) {
+        bb.merge_points(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox3> for &Vec<Point3> {
+    fn merge_into(self, bb: &mut BoundingBox3) {
+        bb.merge_points(self)
+    }
+}
+impl BoundingBoxMergeArg<BoundingBox3> for &BoundingBox3 {
+    fn merge_into(self, bb: &mut BoundingBox3) {
+        bb.merge_bb(self)
+    }
+}
+impl BoundingBoxContainsArg<BoundingBox3> for Point3 {
+    fn contained_in(self, bb: &BoundingBox3) -> bool {
+        bb.contains_point(self)
+    }
+}
+impl BoundingBoxContainsArg<BoundingBox3> for &BoundingBox3 {
+    fn contained_in(self, bb: &BoundingBox3) -> bool {
+        bb.contains_bb(self)
+    }
+}
+
+impl BoundingBox3 {
+    /// BoundingBox3Base::merge, all three overloads (see [`BoundingBoxMergeArg`]).
+    pub fn merge<A: BoundingBoxMergeArg<BoundingBox3>>(&mut self, a: A) {
+        a.merge_into(self)
+    }
+    /// BoundingBox3Base::contains, both overloads (see [`BoundingBoxContainsArg`]).
+    pub fn contains<A: BoundingBoxContainsArg<BoundingBox3>>(&self, a: A) -> bool {
+        a.contained_in(self)
+    }
+}

@@ -6134,5 +6134,27 @@
    "Model::add_material"
   ],
   "notes": "The overloads live in model.rs (the paired file) as traits that call the port of each overload; FacetsAnnotation::get_facets (per type) is not in the script."
+ },
+ {
+  "unit": "BoundingBox",
+  "round": 1030,
+  "evidence": "tests/bounding_box_rest_native_parity.rs (bounding_box_merge_contains_match_the_pin) against tests/data/bounding_box_rest/gen.cpp: 4,000 cases on BoundingBoxBase<Point> (BoundingBox) and 4,000 on BoundingBox3Base<Vec3crd> (BoundingBox3), from defined, undefined and degenerate boxes (spans 20 and 3e7): merge of a point, of a point set (1 to 4 points; the pin leaves the box of an empty range uninitialised) and of another box (BoundingBox.cpp:73-160), and contains of a point and of another box (BoundingBox.hpp:50-54, 150-154): the resulting corners and defined flag, and the booleans, equal. Rust: bounding_box.rs BoundingBox::merge / contains and BoundingBox3::merge / contains (C++-named overload families over the existing per-overload bodies).",
+  "functions": [
+   "BoundingBoxBase::merge",
+   "BoundingBoxBase::contains",
+   "BoundingBox3Base::merge",
+   "BoundingBox3Base::contains"
+  ]
+ },
+ {
+  "unit": "Slicing",
+  "round": 1030,
+  "evidence": "tests/rust-engine/raft_live_slice.py with tests/rust-engine/data/raft_live_slice.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings with raft_layers 2 and 3, under tree(auto) and normal(auto) supports (four jobs). The live print takes the object's slicing parameters from SlicingParameters::create_from_config (raft branch: base / interface / contact raft layers, gap_raft_object on the layer grid, object_print_z_min) and its layers from layer_height_profile_from_ranges and generate_object_layers; every layer's Z_HEIGHT (63, 64, 98 and 99 layers), the layer count and the support feature counts equal slicer_cli's in all four jobs; with LIVE_RAFT_SLICE=0 (the object sliced from the bed) all four fail.",
+  "functions": [
+   "SlicingParameters::create_from_config",
+   "SlicingParameters::has_raft",
+   "SlicingParameters::raft_layers",
+   "SlicingParameters::first_object_layer_height_fixed"
+  ]
  }
 ]

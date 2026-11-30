@@ -9085,6 +9085,36 @@ pub trait ConfigBaseOverloads: ConfigBase {
 
 impl<C: ConfigBase> ConfigBaseOverloads for C {}
 
+/// Config.hpp:2509-2516 `template<typename TYPE> const TYPE* option_throw(const t_config_option_key&) const`
+/// (`option_throw_typed`).
+pub trait ConfigOptionResolverOptionThrowTyped: ConfigOptionResolverTyped {
+    fn option_throw<'a, T: ConfigOptionStaticType>(config: &'a Self, opt_key: &str) -> CfgResult<&'a T> {
+        config.option_throw_typed::<T>(opt_key)
+    }
+}
+
+impl<C: ConfigOptionResolverTyped + ?Sized> ConfigOptionResolverOptionThrowTyped for C {}
+
+/// Config.hpp:2564-2570 `ConfigOption* option_throw(const t_config_option_key &opt_key, bool create = false)`
+/// (`option_throw_mut`).
+pub trait ConfigBaseOptionThrowMut: ConfigBase {
+    fn option_throw<'a>(config: &'a mut Self, opt_key: &str, create: bool) -> CfgResult<&'a mut dyn ConfigOption> {
+        config.option_throw_mut(opt_key, create)
+    }
+}
+
+impl<C: ConfigBase + ?Sized> ConfigBaseOptionThrowMut for C {}
+
+/// Config.hpp:2572-2579 `template<typename TYPE> TYPE* option_throw(const t_config_option_key &opt_key, bool create)`
+/// (`option_throw_typed_mut`).
+pub trait ConfigBaseOptionThrowTypedMut: ConfigBaseTyped {
+    fn option_throw<'a, T: ConfigOptionStaticType>(config: &'a mut Self, opt_key: &str, create: bool) -> CfgResult<&'a mut T> {
+        config.option_throw_typed_mut::<T>(opt_key, create)
+    }
+}
+
+impl<C: ConfigBaseTyped> ConfigBaseOptionThrowTypedMut for C {}
+
 /// DynamicConfig's indexed accessors under the C++ names: Config.hpp:2829
 /// `int opt_enum(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_enum_at`) and
 /// `bool opt_bool(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_bool_at`).
