@@ -1,0 +1,124 @@
+"""Record or check how a skirt is printed on a profile with wipe and lift.
+
+The job is a 6 mm pillar under a 20 x 20 x 2 mm slab, sliced with calib_base's
+X1C settings, no brim, two skirt loops, once without supports and once with
+tree(auto) supports (whose first layer the skirt goes around, Print.cpp
+2903-2909), and once with a 3 mm outer brim (which the skirt goes around too,
+Print.cpp 2752-2760, 2925-2926). slicer_cli prints the skirt's loops first on the first layer
+(GCode.cpp process_layer), each through extrude_loop: `_extrude` travels to
+the loop, lowers the nozzle and unretracts before the first one (GCode.cpp
+7611-7635), and the travel to the object after the last one wipes, retracts
+and lifts.
+Compared per case: the exit status, the number of layers, the number of the
+skirt's extruding moves, the feedrate lines of the first layer, and the kinds
+of the first layer's lines up to the first feature after the skirt (the G-code
+word and the letters of its arguments, e.g. `G1 XYE`, `G1 Z`, `G1 EF`; a wipe
+move as `G1 XYE-`; comments in full), so that a missing lowering, unretraction,
+wipe or lift shows whatever the coordinates are. The coordinates are not
+compared here: the last point of a clipped loop is still 1 um off.
+Pass the CLI executable and --record to regenerate the vectors from the pinned
+Bambu CLI (the recorded file was written by a build of it limited to one
+worker); --jobs limits the check to some cases.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+from tree_support_paths import PROJECT, SPEED, TEE, boxes_stl
+
+VECTORS = Path(__file__).with_name("data") / "skirt_first_layer.json"
+CASES = {
+    "plain": {"brim_type": "no_brim", "enable_support": "0", "skirt_loops": "2"},
+    "tree-auto": {"brim_type": "no_brim", "enable_support": "1", "skirt_loops": "2"},
+    # Around a brim: the hull also takes the brim's area (Print.cpp 2752-2760, 2925-2926).
+    "brim": {"brim_type": "outer_only", "brim_width": "3", "enable_support": "0", "skirt_loops": "2"},
+}
+# Known to differ from slicer_cli, by case: the wipe between the skirt and the brim (slicer_cli wipes
+# along the skirt loop's start, slicer_cli-rust in one straight move), so the line kinds are not compared there.
+OPEN = {"brim": ["kinds"]}
+EXTRUDE = re.compile(r"G[123] .*E\.?\d")
+
+
+def kind(line):
+    """The G-code word and the letters of its arguments; a comment in full."""
+    text = line.strip()
+    if not text or text.startswith(";"):
+        return text
+    words = text.split(";")[0].split()
+    letters = "".join(w[0] for w in words[1:])
+    if any(w.startswith("E-") for w in words[1:]):
+        letters += "-"
+    return f"{words[0]} {letters}".strip()
+
+
+def slice_job(binary, directory, changes):
+    directory.mkdir()
+    with ZipFile(PROJECT) as project:
+        settings = json.loads(project.read("Metadata/project_settings.config"))
+    settings.update(changes)
+    profile, output, model = directory / "settings.json", directory / "out.gcode", directory / "tee.stl"
+    profile.write_text(json.dumps(settings))
+    boxes_stl(model, TEE)
+    run = subprocess.run([str(binary), "--config", str(profile), "-o", str(output), str(model)], cwd=directory,
+                         capture_output=True, text=True)
+    if run.returncode or not output.exists():
+        return {"status": run.returncode, "layers": 0, "skirt_moves": 0, "speeds": [], "kinds": []}
+    lines = [l for l in output.read_text().splitlines() if not l.startswith("M73")]
+    idx = [i for i, l in enumerate(lines) if l.startswith("; CHANGE_LAYER")]
+    first = lines[idx[0]:idx[1] if len(idx) > 1 else len(lines)]
+    skirt_moves, feature, features_seen, kinds = 0, None, 0, []
+    for line in first:
+        if line.startswith("; FEATURE:"):
+            feature = line.split(":", 1)[1].strip()
+            features_seen += 1
+        elif feature == "Skirt" and EXTRUDE.match(line):
+            skirt_moves += 1
+        # Up to the tag of the first feature after the skirt's (one tag for all its loops).
+        if features_seen < 2 or (features_seen == 2 and line.startswith("; FEATURE:")):
+            kinds.append(kind(line))
+    return {"status": run.returncode, "layers": len(idx), "skirt_moves": skirt_moves,
+            "speeds": [l.strip() for l in first if SPEED.match(l)], "kinds": kinds}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--record", action="store_true")
+    parser.add_argument("--jobs", help="comma-separated case names (default: all)")
+    args = parser.parse_args()
+    jobs = args.jobs.split(",") if args.jobs else list(CASES)
+    with tempfile.TemporaryDirectory() as tmp:
+        actual = {name: slice_job(args.binary.resolve(), Path(tmp) / name, CASES[name]) for name in jobs}
+    if args.record:
+        VECTORS.write_text(json.dumps(actual) + "\n")
+        for name, r in actual.items():
+            print(name, "status", r["status"], "layers", r["layers"], "skirt moves", r["skirt_moves"],
+                  "line kinds", len(r["kinds"]), "speeds", r["speeds"][:3])
+        return
+    expected = json.loads(VECTORS.read_text())
+    bad = []
+    for name in jobs:
+        a, e = actual[name], expected[name]
+        differing = [key for key in ("status", "layers", "skirt_moves", "speeds", "kinds")
+                     if a[key] != e[key] and key not in OPEN.get(name, [])]
+        closed = [key for key in OPEN.get(name, []) if a[key] == e[key]]
+        if closed:
+            print(f"note: {name} {closed} are equal now; take them out of OPEN")
+        if differing:
+            first = next((i for i, (x, y) in enumerate(zip(a["kinds"], e["kinds"])) if x != y),
+                         min(len(a["kinds"]), len(e["kinds"])))
+            bad.append(f"{name}: {differing} differ; skirt moves {a['skirt_moves']} / {e['skirt_moves']}; "
+                       f"first differing line kind {first}: {a['kinds'][first:first + 1]} / {e['kinds'][first:first + 1]}")
+        else:
+            print(f"{name}: equal: {a['layers']} layers, {a['skirt_moves']} skirt moves, {len(a['kinds'])} line kinds")
+    for line in bad:
+        print("DIFFERS", line)
+    raise SystemExit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

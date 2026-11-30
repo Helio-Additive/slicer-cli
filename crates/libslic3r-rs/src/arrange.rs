@@ -3088,7 +3088,7 @@ pub mod nfpplacer {
 
     /// boost_alg.hpp:405-412 `boundingBox(const Shapes&, MultiPolygonTag)`: `boost::geometry::envelope` of
     /// the exterior rings; `defined` stays false.
-    fn bounding_box_shapes(shapes: &[ExPolygon]) -> _Box {
+    pub fn bounding_box_shapes(shapes: &[ExPolygon]) -> _Box {
         let mut pts: Vec<Point> = Vec::new();
         for s in shapes {
             pts.extend(s.contour.points.iter().copied());
@@ -3098,7 +3098,7 @@ pub mod nfpplacer {
 
     /// nfpplacer.hpp:539-549 `overfit(const Box& bb, const Box& bin)`: the widths and heights the box
     /// exceeds the bin by (int64 differences).
-    fn overfit_box_box(bb: &_Box, bin: &_Box) -> f64 {
+    pub fn overfit_box_box(bb: &_Box, bin: &_Box) -> f64 {
         let wdiff = bb.width() as i64 - bin.width() as i64;
         let hdiff = bb.height() as i64 - bin.height() as i64;
         let mut diff = 0.0;
@@ -3146,6 +3146,11 @@ pub mod nfpplacer {
         /// nfpplacer.hpp:601-605 / placer_boilerplate.hpp:72-75 `preload(packeditems)`.
         pub fn preload(&mut self, packeditems: &[_Item]) {
             self.items_.extend(packeditems.iter().cloned());
+            // nfpplacer.hpp:603-604
+            if let Some(on_preload) = self.config_.on_preload.clone() {
+                let refs: Vec<&_Item> = packeditems.iter().collect();
+                on_preload(&refs, &mut self.config_);
+            }
         }
 
         /// nfpplacer.hpp:577-585 `accept(r)`.
@@ -3175,11 +3180,11 @@ pub mod nfpplacer {
             item.translate(&Point::new(dx as i64, dy as i64));
         }
 
-        /// nfpplacer.hpp:793-1061 `_trypack(item, remaining)` (the remaining items only reach
-        /// `config_.before_packing`, which the arrangement does not set; the progress messages and SVG output
-        /// are left out). The optimizer runs sequentially, as `__parallel::enumerate` does with the deferred
-        /// policy; with `parallel` the C++ runs the same independent calls on threads, with the same results.
-        pub fn _trypack(&mut self, item: &mut _Item) -> PackResult {
+        /// nfpplacer.hpp:793-1061 `_trypack(item, remaining)` (the remaining items reach
+        /// `config_.before_packing`; the progress messages and SVG output are left out). The optimizer runs
+        /// sequentially, as `__parallel::enumerate` does with the deferred policy; with `parallel` the C++ runs
+        /// the same independent calls on threads, with the same results.
+        pub fn _trypack(&mut self, item: &mut _Item, remaining: &[_Item]) -> PackResult {
             use super::libnest2d::{bounding_box_of_boxes, distance, is_inside_box_box, NfpPConfigAlignment};
             use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
 
@@ -3234,6 +3239,8 @@ pub mod nfpplacer {
                 score
             };
 
+            // nfpplacer.hpp:872 `Pile merged_pile = merged_pile_;`
+            let merged_pile = self.merged_pile_.clone();
             let allowed: Vec<(f64, crate::Coord)> = item.allowed_rotations.clone();
             for (rot, infl) in allowed {
                 // nfpplacer.hpp:876-892
@@ -3277,6 +3284,12 @@ pub mod nfpplacer {
                 };
                 let mut optimum = Optimum { relpos: 0.0, nfpidx: 0, hidx: -1 };
                 let mut best_score = f64::MAX;
+                // nfpplacer.hpp:927-928
+                if let Some(before_packing) = &self.config_.before_packing {
+                    let refs: Vec<&_Item> = self.items_.iter().collect();
+                    let rem: Vec<&_Item> = remaining.iter().collect();
+                    before_packing(&merged_pile, &refs, &rem);
+                }
                 let accuracy = self.config_.accuracy;
                 // nfpplacer.hpp:770-778 `Optimizer(accuracy)`
                 let solver_for = || {
@@ -3584,5 +3597,448 @@ pub mod nfpplacer {
         pub fn hole_count(&self) -> usize {
             self.holes_.len()
         }
+    }
+}
+
+/// Arrange.cpp:286-801 `template<class TBin> class AutoArranger` for a box bed (`TBin = Box`): the state the
+/// object function reads (filled by the `before_packing` hook before each placement), the object function
+/// itself and the hooks it installs into the placer's configuration. Not on the live path.
+///
+/// The two R-trees (`bgi::rtree<std::pair<Box, unsigned>, bgi::rstar<16, 4>>`, Arrange.cpp:76-77) are kept as
+/// insertion-ordered lists: up to 16 elements an R*-tree is one leaf node, which stores and returns its
+/// elements in insertion order, and the object function sums over the query result in that order. Beyond 16
+/// items on a plate the node splits and the query order is the tree's (not ported).
+pub mod auto_arranger {
+    use super::libnest2d::{bounding_box_of_boxes, distance, NfpPConfig, NfpPConfigAlignment, _Box, _Item, LARGE_COST_TO_REJECT};
+    use super::{fill_config, fixed_overfit, ArrangeParams, BIG_ITEM_TRESHOLD};
+    use crate::geometry::{ExPolygon, Point};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Arrange.cpp:76 `using SpatElement = std::pair<Box, unsigned>`.
+    pub type SpatElement = (_Box, u32);
+
+    /// The mutable members of Arrange.cpp:286-321 the hooks write and the object function reads.
+    #[derive(Clone)]
+    pub struct AutoArranger {
+        pub m_bin: _Box,
+        pub m_bin_area: f64,
+        pub m_norm: f64,
+        pub m_rtree: Vec<SpatElement>,
+        pub m_smallsrtree: Vec<SpatElement>,
+        pub m_merged_pile: Vec<ExPolygon>,
+        pub m_pilebb: _Box,
+        pub m_remaining: Vec<_Item>,
+        pub m_items: Vec<_Item>,
+        pub m_excluded_and_extru_cali_regions: Vec<_Box>,
+        pub m_item_count: usize,
+        pub params: ArrangeParams,
+        pub starting_point: NfpPConfigAlignment,
+    }
+
+    /// boost::geometry::intersects of two closed boxes (`bgi::intersects(ibb)`): touching counts.
+    fn boxes_intersect(a: &_Box, b: &_Box) -> bool {
+        let (amin, amax, bmin, bmax) = (a.min_corner(), a.max_corner(), b.min_corner(), b.max_corner());
+        !(amax.x < bmin.x || bmax.x < amin.x || amax.y < bmin.y || bmax.y < amin.y)
+    }
+
+    /// `rtree::query(bgi::intersects(ibb))` of a one-leaf R*-tree: the elements whose box intersects `ibb`, in
+    /// insertion order.
+    fn query_intersects(index: &[SpatElement], ibb: &_Box) -> Vec<SpatElement> {
+        index.iter().filter(|e| boxes_intersect(&e.0, ibb)).copied().collect()
+    }
+
+    /// `rtree::bounds()`: the box of all elements.
+    fn rtree_bounds(index: &[SpatElement]) -> _Box {
+        let mut minx = i64::MAX;
+        let mut miny = i64::MAX;
+        let mut maxx = i64::MIN;
+        let mut maxy = i64::MIN;
+        for (b, _) in index {
+            minx = minx.min(b.min_corner().x);
+            miny = miny.min(b.min_corner().y);
+            maxx = maxx.max(b.max_corner().x);
+            maxy = maxy.max(b.max_corner().y);
+        }
+        let mut bb = _Box::default();
+        *bb.min_corner_mut() = Point::new(minx, miny);
+        *bb.max_corner_mut() = Point::new(maxx, maxy);
+        bb
+    }
+
+    impl AutoArranger {
+        /// Arrange.cpp:323-326 `norm(val)`: `double(val) / m_norm`.
+        pub fn norm(&self, val: f64) -> f64 {
+            val / self.m_norm
+        }
+
+        /// Arrange.cpp:333-347 `dist_for_BOTTOM_LEFT(ibb, origin_pack)`.
+        pub fn dist_for_bottom_left(&self, ibb: &_Box, origin_pack: &Point) -> f64 {
+            let dist_corner_y = ((ibb.min_corner().y as i32).wrapping_sub(origin_pack.y as i32)) as f64;
+            let dist_corner_x = ((ibb.min_corner().x as i32).wrapping_sub(origin_pack.x as i32)) as f64;
+            // occupy as few rows as possible if we have rotations
+            let mut bindist = ((ibb.max_corner().y as i32).wrapping_sub(ibb.min_corner().y as i32)) as f64;
+            if dist_corner_x >= 0.0 && dist_corner_y >= 0.0 {
+                // `dist_corner_y + 1 * dist_corner_x` (the product by 1 contracted: exact)
+                bindist += 1.0f64.mul_add(dist_corner_x, dist_corner_y);
+            } else {
+                if dist_corner_x < 0.0 {
+                    bindist = 10.0f64.mul_add(-dist_corner_x, bindist);
+                }
+                if dist_corner_y < 0.0 {
+                    bindist = 10.0f64.mul_add(-dist_corner_y, bindist);
+                }
+            }
+            self.norm(bindist)
+        }
+
+        /// Arrange.cpp:349-360 `dist_to_bin(ibb, origin_pack, starting_point_alignment)`.
+        pub fn dist_to_bin(&self, ibb: &_Box, origin_pack: &Point, starting_point_alignment: NfpPConfigAlignment) -> f64 {
+            if starting_point_alignment == NfpPConfigAlignment::BottomLeft {
+                self.norm(distance(&ibb.min_corner(), origin_pack))
+            } else if starting_point_alignment == NfpPConfigAlignment::TopRight {
+                self.norm(distance(&ibb.max_corner(), origin_pack))
+            } else {
+                self.norm(distance(&ibb.center(), origin_pack))
+            }
+        }
+
+        /// Arrange.cpp:367-636 `objfunc(item, origin_pack)`: the score and the full bounding box. clang
+        /// contracts `a*b + c*d` into `fma(a, b, c*d)` and `s += a*b` into `fma(a, b, s)`; the same here.
+        pub fn objfunc(&self, item: &_Item, origin_pack: &Point) -> (f64, _Box) {
+            let bin_area = self.m_bin_area;
+            let spatindex = &self.m_rtree;
+            let smalls_spatindex = &self.m_smallsrtree;
+            let is_big = |a: f64| a / bin_area > BIG_ITEM_TRESHOLD;
+
+            let ibb = item.bounding_box();
+            let fullbb = bounding_box_of_boxes(&self.m_pilebb, &ibb);
+            let bigbb = if spatindex.is_empty() { fullbb } else { rtree_bounds(spatindex) };
+
+            let mut score;
+            let item_area = item.area();
+            let bigitems = is_big(item_area) || spatindex.is_empty();
+            #[derive(PartialEq)]
+            enum Case {
+                BigItem,
+                LastBigItem,
+                SmallItem,
+            }
+            let compute_case = if !self.params.is_seq_print && bigitems && !self.m_remaining.is_empty() {
+                Case::BigItem
+            } else if bigitems && self.m_remaining.is_empty() {
+                Case::LastBigItem
+            } else {
+                Case::SmallItem
+            };
+
+            match compute_case {
+                Case::BigItem => {
+                    let minc = ibb.min_corner();
+                    let maxc = ibb.max_corner();
+                    let top_left = Point::new(minc.x, maxc.y);
+                    let bottom_right = Point::new(maxc.x, minc.y);
+                    let cc = fullbb.center();
+                    let dists = [
+                        distance(&minc, &cc),
+                        distance(&maxc, &cc),
+                        distance(&ibb.center(), &cc),
+                        distance(&top_left, &cc),
+                        distance(&bottom_right, &cc),
+                    ];
+                    // std::min_element: the first smallest
+                    let mut mn = dists[0];
+                    for d in &dists[1..] {
+                        if *d < mn {
+                            mn = *d;
+                        }
+                    }
+                    let mut dist = self.norm(mn);
+                    if self.starting_point == NfpPConfigAlignment::BottomLeft {
+                        let bindist = self.dist_for_bottom_left(&ibb, origin_pack);
+                        score = 0.2f64.mul_add(dist, 0.8 * bindist);
+                    } else {
+                        dist = self.dist_to_bin(&ibb, origin_pack, self.starting_point);
+                        let mut alignment_score = 1.0;
+                        let index = if is_big(item_area) { spatindex } else { smalls_spatindex };
+                        let result = query_intersects(index, &ibb);
+                        for e in &result {
+                            let p = &self.m_items[e.1 as usize];
+                            let parea = p.area();
+                            if (1.0 - parea / item_area).abs() < 1e-6 {
+                                let bb = bounding_box_of_boxes(&p.bounding_box(), &ibb);
+                                // `bb.area()`: `_Box::area<TCompute>()`, an int64 product
+                                let bbarea = (bb.width() as i64 * bb.height() as i64) as f64;
+                                let ascore = 1.0 - (item_area + parea) / bbarea;
+                                if ascore < alignment_score {
+                                    alignment_score = ascore;
+                                }
+                            }
+                        }
+                        let density = (self.norm(fullbb.width() as f64) * self.norm(fullbb.height() as f64)).sqrt();
+                        let r = self.m_remaining.len() as f64 / self.m_item_count as f64;
+                        let ibb_area = (ibb.width() as i64 * ibb.height() as i64) as f64;
+                        let alignment_weight = f64::max(0.3, 0.6 * item_area / ibb_area);
+                        if result.is_empty() {
+                            score = 0.50f64.mul_add(dist, 0.50 * density);
+                        } else {
+                            // ((1 - 0.2 - aw) * dist + (1 - R) * 0.2 * density) + aw * ascore
+                            let t = (1.0 - 0.2 - alignment_weight).mul_add(dist, (1.0 - r) * 0.20 * density);
+                            score = alignment_weight.mul_add(alignment_score, t);
+                        }
+                    }
+                }
+                Case::LastBigItem => {
+                    if self.starting_point == NfpPConfigAlignment::BottomLeft {
+                        score = self.dist_for_bottom_left(&ibb, origin_pack);
+                    } else if self.m_pilebb.defined {
+                        score = 0.5 * self.norm(distance(&ibb.center(), &self.m_pilebb.center()));
+                    } else {
+                        score = 0.5 * self.norm(distance(&ibb.center(), origin_pack));
+                    }
+                }
+                Case::SmallItem => {
+                    if self.starting_point == NfpPConfigAlignment::BottomLeft {
+                        score = self.dist_for_bottom_left(&ibb, origin_pack);
+                    } else {
+                        let a = self.norm(distance(&ibb.center(), &bigbb.center()));
+                        let b = self.norm(distance(&ibb.center(), origin_pack));
+                        score = 0.8f64.mul_add(a, 0.2 * b);
+                    }
+                }
+            }
+
+            if self.params.is_seq_print {
+                let clearance_height_to_lid = self.params.clearance_height_to_lid as f64;
+                let clearance_height_to_rod = self.params.clearance_height_to_rod as f64;
+                let mut has_row_height_conflict = false;
+                let mut has_lid_height_conflict = false;
+                let ibb2 = item.bounding_box();
+                let (iy1, iy2, ix1) = (ibb2.min_corner().y, ibb2.max_corner().y, ibb2.min_corner().x);
+                for p in &self.m_items {
+                    if p.is_virt_object {
+                        continue;
+                    }
+                    let pbb = p.bounding_box();
+                    let (px1, py1, py2) = (pbb.min_corner().x, pbb.min_corner().y, pbb.max_corner().y);
+                    let inter_min = iy1.max(py1);
+                    let inter_max = iy2.min(py2);
+                    if iy2 < py1 {
+                        has_row_height_conflict |= item.height > clearance_height_to_rod;
+                    } else if inter_max - inter_min > 0 {
+                        let h = if ix1 < px1 { item.height } else { p.height };
+                        has_row_height_conflict |= h > clearance_height_to_rod;
+                    }
+                    has_lid_height_conflict |= p.height > clearance_height_to_lid;
+                }
+                let lambda3 = LARGE_COST_TO_REJECT * 1.1;
+                let lambda4 = LARGE_COST_TO_REJECT * 1.2;
+                for p in &self.m_items {
+                    if p.is_virt_object {
+                        continue;
+                    }
+                    if !crate::print::Print::is_filaments_compatible(&[item.filament_temp_type, p.filament_temp_type]) {
+                        score += lambda3;
+                    }
+                }
+                // `score += lambda4 * row + lambda4 * lid`: fma(lambda4, row, lambda4 * lid), then the addition
+                score += lambda4.mul_add(has_row_height_conflict as i32 as f64, lambda4 * has_lid_height_conflict as i32 as f64);
+            } else {
+                let mut height_score = 0.0;
+                let height_weight: f64 = 0.1;
+                let index = if is_big(item_area) { spatindex } else { smalls_spatindex };
+                let result = query_intersects(index, &ibb);
+                for e in &result {
+                    let p = &self.m_items[e.1 as usize];
+                    let n = self.norm(distance(&ibb.center(), &p.bounding_box().center()));
+                    height_score = ((item.height - p.height).abs() / self.params.printable_height as f64).mul_add(n, height_score);
+                }
+                if !result.is_empty() {
+                    height_score /= result.len() as f64;
+                    score = (1.0 - height_weight).mul_add(score, height_weight * height_score);
+                }
+                for p in &self.m_items {
+                    if p.is_virt_object {
+                        continue;
+                    }
+                    if !crate::print::Print::is_filaments_compatible(&[item.filament_temp_type, p.filament_temp_type]) {
+                        score += LARGE_COST_TO_REJECT;
+                        break;
+                    }
+                }
+            }
+
+            let mut extruder_id_types: std::collections::BTreeMap<i32, String> = std::collections::BTreeMap::new();
+            let mut tpu_extruder_ids: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+            for p in &self.m_items {
+                if p.is_virt_object {
+                    continue;
+                }
+                // std::map::insert keeps an existing key's value
+                for (k, v) in &p.extrude_id_filament_types {
+                    extruder_id_types.entry(*k).or_insert_with(|| v.clone());
+                }
+                for (k, v) in &p.extrude_id_filament_types {
+                    if v == "TPU" {
+                        tpu_extruder_ids.insert(*k);
+                    }
+                }
+            }
+            for (k, v) in &item.extrude_id_filament_types {
+                if v == "TPU" {
+                    tpu_extruder_ids.insert(*k);
+                }
+            }
+            if tpu_extruder_ids.len() > 1 {
+                score += LARGE_COST_TO_REJECT;
+            } else if !self.params.allow_multi_materials_on_same_plate {
+                let first_object = extruder_id_types.is_empty();
+                // std::includes over the (key, value) pairs of two sorted maps
+                let same_color_with_previous_items =
+                    item.extrude_id_filament_types.iter().all(|(k, v)| extruder_id_types.get(k).map(|w| w == v).unwrap_or(false));
+                if !(first_object || same_color_with_previous_items) {
+                    score += LARGE_COST_TO_REJECT * 1.3;
+                }
+            }
+            let last_extruder_cnt = extruder_id_types.len() as i32;
+            for (k, v) in &item.extrude_id_filament_types {
+                extruder_id_types.entry(*k).or_insert_with(|| v.clone());
+            }
+            let new_extruder_cnt = extruder_id_types.len() as i32;
+            if !self.params.is_seq_print {
+                score += (1 * (new_extruder_cnt - last_extruder_cnt)) as f64;
+            }
+            (score, fullbb)
+        }
+
+        /// Arrange.cpp:673-701 the `before_packing` hook: the packed items, the merged pile and its box, the
+        /// remaining items, and the R-trees (big items and all items) rebuilt in item order.
+        pub fn before_packing(&mut self, merged_pile: &[ExPolygon], items: &[&_Item], remaining: &[&_Item]) {
+            self.m_items = items.iter().map(|i| (*i).clone()).collect();
+            self.m_merged_pile = merged_pile.to_vec();
+            self.m_remaining = remaining.iter().map(|i| (*i).clone()).collect();
+            self.m_pilebb.defined = false;
+            if !merged_pile.is_empty() {
+                self.m_pilebb = super::nfpplacer::bounding_box_shapes(merged_pile);
+                self.m_pilebb.defined = true;
+            }
+            self.m_rtree.clear();
+            self.m_smallsrtree.clear();
+            let bin_area = self.m_bin_area;
+            let is_big = |a: f64| a / bin_area > BIG_ITEM_TRESHOLD;
+            for (idx, itm) in items.iter().enumerate() {
+                if itm.is_virt_object {
+                    continue;
+                }
+                if is_big(itm.area()) {
+                    self.m_rtree.push((itm.bounding_box(), idx as u32));
+                }
+                self.m_smallsrtree.push((itm.bounding_box(), idx as u32));
+            }
+        }
+    }
+
+    /// Arrange.cpp:641-760 the constructor's configuration for a box bed: `m_bin_area`, `m_norm`,
+    /// `fill_config`, the user-defined alignment, the excluded and calibration regions, the `before_packing`,
+    /// `object_function` (`get_objfn`, Arrange.cpp:795-823) and `on_preload` hooks, and the BBS sort function.
+    pub fn auto_arranger_config(bin: _Box, params: &ArrangeParams) -> (Rc<RefCell<AutoArranger>>, NfpPConfig) {
+        // `abs(sl::area(bin))`, `box.area<double>()` (geometry_traits.hpp:976-979)
+        let bin_area = (bin.width() as f64 * bin.height() as f64).abs();
+        let mut pconf = NfpPConfig::default();
+        fill_config(&mut pconf, params);
+        if (params.align_center.x - 0.5).abs() > 0.001 || (params.align_center.y - 0.5).abs() > 0.001 {
+            let binbb = bin;
+            let off = Point::new(
+                (binbb.width() as f64 * params.align_center.x).round_ties_even() as i32 as i64,
+                (binbb.height() as f64 * params.align_center.y).round_ties_even() as i32 as i64,
+            );
+            pconf.best_object_pos = Point::new(
+                (binbb.min_corner().x as i32).wrapping_add(off.x as i32) as i64,
+                (binbb.min_corner().y as i32).wrapping_add(off.y as i32) as i64,
+            );
+            pconf.alignment = NfpPConfigAlignment::UserDefined;
+        }
+        let mut excluded: Vec<_Box> = Vec::new();
+        for region in &pconf.m_excluded_regions {
+            excluded.push(region.bounding_box());
+        }
+        for region in &pconf.m_nonprefered_regions {
+            excluded.push(region.bounding_box());
+        }
+        let state = Rc::new(RefCell::new(AutoArranger {
+            m_bin: bin,
+            m_bin_area: bin_area,
+            m_norm: (2.0 * bin_area).sqrt(),
+            m_rtree: Vec::new(),
+            m_smallsrtree: Vec::new(),
+            m_merged_pile: Vec::new(),
+            m_pilebb: _Box::default(),
+            m_remaining: Vec::new(),
+            m_items: Vec::new(),
+            m_excluded_and_extru_cali_regions: excluded,
+            m_item_count: 0,
+            params: params.clone(),
+            starting_point: pconf.starting_point,
+        }));
+        {
+            let st = state.clone();
+            pconf.before_packing = Some(Rc::new(move |merged_pile: &[ExPolygon], items: &[&_Item], remaining: &[&_Item]| {
+                st.borrow_mut().before_packing(merged_pile, items, remaining);
+            }));
+        }
+        pconf.object_function = Some(AutoArranger::get_objfn(&state, &pconf));
+        {
+            let st = state.clone();
+            pconf.on_preload = Some(Rc::new(move |items: &[&_Item], cfg: &mut NfpPConfig| {
+                if items.is_empty() {
+                    return;
+                }
+                let binbb = st.borrow().m_bin;
+                let starting_point = match cfg.starting_point {
+                    NfpPConfigAlignment::BottomLeft => binbb.min_corner(),
+                    NfpPConfigAlignment::TopRight => binbb.max_corner(),
+                    _ => binbb.center(),
+                };
+                let st2 = st.clone();
+                cfg.object_function = Some(Rc::new(move |item: &_Item, _packed: &[&_Item]| {
+                    fixed_overfit(&st2.borrow().objfunc(item, &starting_point), &binbb)
+                }));
+            }));
+        }
+        (state, pconf)
+    }
+
+    /// Arrange.cpp:795-823 `AutoArranger<Box>::get_objfn()`: the object function with the overfit penalty
+    /// (`score += miss * miss`, contracted) and the cap at 1.5 * LARGE_COST_TO_REJECT.
+    impl AutoArranger {
+    pub fn get_objfn(state: &Rc<RefCell<AutoArranger>>, pconf: &NfpPConfig) -> Rc<dyn Fn(&_Item, &[&_Item]) -> f64> {
+        let bin = state.borrow().m_bin;
+        let origin_pack = match pconf.starting_point {
+            NfpPConfigAlignment::Center => bin.center(),
+            NfpPConfigAlignment::TopRight => bin.max_corner(),
+            _ => bin.min_corner(),
+        };
+        let st = state.clone();
+        Rc::new(move |itm: &_Item, _packed: &[&_Item]| {
+            let s = st.borrow();
+            let (mut score, fullbb) = s.objfunc(itm, &origin_pack);
+            let mut miss = super::nfpplacer::overfit_box_box(&fullbb, &s.m_bin);
+            miss = if miss > 0.0 { miss } else { 0.0 };
+            score = miss.mul_add(miss, score);
+            if score > LARGE_COST_TO_REJECT {
+                score = 1.5 * LARGE_COST_TO_REJECT;
+            }
+            score
+        })
+    }
+
+    /// Arrange.cpp:771-778 `preload(fixeditems)`: marks the fixed items as fixed in their bins and counts them.
+    pub fn preload(&mut self, fixeditems: &mut [_Item]) {
+        for itm in fixeditems.iter_mut() {
+            let b = itm.bin_id();
+            itm.mark_as_fixed_in_bin(b);
+        }
+        self.m_item_count += fixeditems.len();
+    }
     }
 }

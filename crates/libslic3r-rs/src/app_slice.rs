@@ -1160,7 +1160,11 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
-    patch_filament_overrides_in_json(&mut settings_value);
+    if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
+        apply_filament_overrides_in_json(&mut settings_value);
+    } else {
+        patch_filament_overrides_in_json(&mut settings_value);
+    }
     let raw_settings_json = Some(settings_value.clone());
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
     // R1023 (gate LIVE_BRIM_PIN, wired with the desktop placement only): the pin keeps an
@@ -2298,7 +2302,11 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
-    patch_filament_overrides_in_json(&mut settings_value);
+    if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
+        apply_filament_overrides_in_json(&mut settings_value);
+    } else {
+        patch_filament_overrides_in_json(&mut settings_value);
+    }
     let raw_settings_json = Some(settings_value.clone());
     let (mut print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
     // R1024 (gate LIVE_BRIM_PIN, with the project's Model): an auto_brim keeps its width, as on the
@@ -2743,11 +2751,23 @@ pub fn slice_3mf_to_gcode_for_cli(
         .unwrap_or_default().into_iter();
     let first = live_regions.next().unwrap_or(region_config);
     let split_geometry = !live_regions.as_slice().is_empty();
+    let job_filament_count = print_config.num_filaments();
     print.apply(print_config, first);
     print.add_geometry_regions(live_regions);
     print.region_filaments_resolved = route_features && model_slots.is_some();
     // Declare one region per painted extruder (PrintApply.cpp:1062-1078 shape)
     // BEFORE add_object so they share into PrintObjectRegions::all_regions.
+    // R1028 (gate PAINTED_REGIONS_EVERY_FILAMENT): a painted object gets a painting region for every
+    // filament of the job, painted or not (PrintApply.cpp 2132-2139: with more than one filament
+    // and a volume carrying mmu_segmentation_facets, painting_extruders = 1..num_extruders), so no
+    // layer misses the region of a colour MultiMaterialSegmentation asks about (its assert at
+    // MultiMaterialSegmentation.cpp 1572); =0, the painted filaments only.
+    if !painting_extruders.is_empty()
+        && job_filament_count > 1
+        && crate::faithful_gate("PAINTED_REGIONS_EVERY_FILAMENT")
+    {
+        painting_extruders = (1..=job_filament_count.min(u8::MAX as usize) as u8).collect();
+    }
     if !painting_extruders.is_empty() {
         print.install_painted_regions(&painting_extruders);
     }
@@ -4183,6 +4203,102 @@ fn patch_filament_overrides_in_json(json: &mut serde_json::Value) {
                 }
             }
         }
+    }
+}
+
+/// The extruder retraction keys a filament overrides (PrintConfig.cpp 7604-7620
+/// `m_extruder_retract_keys`, sorted).
+const EXTRUDER_RETRACT_KEYS: [&str; 15] = [
+    "deretraction_speed", "long_retractions_when_cut", "retract_before_wipe", "retract_lift_above",
+    "retract_lift_below", "retract_restart_extra", "retract_when_changing_layer", "retraction_distances_when_cut",
+    "retraction_length", "retraction_minimum_travel", "retraction_speed", "wipe", "wipe_distance", "z_hop", "z_hop_types",
+];
+
+/// R1028 (gate FILAMENT_OVERRIDES_ALL_KEYS): the filament overrides of every extruder retraction
+/// key, as Print::apply hands them to the print's config (PrintApply.cpp 229-246
+/// `print_config_diffs` -> PrintConfig.cpp 10601-10635 `compute_filament_override_value`, the same
+/// at Print.cpp 3294-3315): the machine value cloned, `apply_override` (Config.hpp 773-813) with
+/// the filament's values, one row per filament, a nil row taking the machine value of its default
+/// index (PrintConfig.cpp 10573-10599 `filament_override_default_indices`). Below level 2
+/// (EnableFilament) of enable_long_retraction_when_cut the filament's long_retractions_when_cut
+/// rows count as nil, and its retraction_distances_when_cut override is empty, so the machine value
+/// stays (PrintConfig.cpp 10608-10622, `cnt < 1` at Config.hpp 788-790).
+/// FIDELITY-NOTE: the nil rows of retraction_length are not scaled to the selected nozzle diameter in
+/// multi_nozzle_diameter_mode (apply_multi_nozzle_retraction_length, PrintConfig.cpp 10626-10628).
+fn apply_filament_overrides_in_json(json: &mut serde_json::Value) {
+    // filament_options_with_variant (PrintConfig.cpp) among the overrides
+    const VARIANT_KEYS: [&str; 13] = [
+        "retraction_length", "z_hop", "z_hop_types", "retract_restart_extra", "retraction_speed", "deretraction_speed",
+        "retraction_minimum_travel", "retract_when_changing_layer", "wipe", "wipe_distance", "retract_before_wipe",
+        "long_retractions_when_cut", "retraction_distances_when_cut",
+    ];
+    let Some(obj) = json.as_object_mut() else { return };
+    let strings = |obj: &serde_json::Map<String, serde_json::Value>, key: &str| -> Option<Vec<String>> {
+        match obj.get(key)? {
+            serde_json::Value::Array(a) => Some(a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect()),
+            serde_json::Value::String(s) => Some(s.split(',').map(str::to_owned).collect()),
+            other => Some(vec![other.to_string()]),
+        }
+    };
+    let ints = |obj: &serde_json::Map<String, serde_json::Value>, key: &str| -> Option<Vec<i32>> {
+        strings(obj, key).map(|v| v.iter().map(|s| s.trim().parse().unwrap_or(0)).collect())
+    };
+    let filament_map_indices: Vec<i32> = ints(obj, "filament_map").unwrap_or_default().iter().map(|m| m - 1).collect();
+    let self_index = ints(obj, "filament_self_index");
+    let variants = strings(obj, "filament_extruder_variant");
+    let machine_variants = strings(obj, "printer_extruder_variant");
+    let long_level = ints(obj, "enable_long_retraction_when_cut").and_then(|v| v.first().copied()).unwrap_or(0);
+    for key in EXTRUDER_RETRACT_KEYS {
+        let (Some(mut filament), Some(machine)) = (strings(obj, &format!("filament_{key}")), strings(obj, key)) else { continue };
+        if long_level != 2 {
+            if key == "long_retractions_when_cut" {
+                filament = vec!["nil".to_owned(); filament.len()];
+            } else if key == "retraction_distances_when_cut" {
+                continue;
+            }
+        }
+        if machine.is_empty() || filament.is_empty() {
+            continue;
+        }
+        // PrintConfig.cpp 10573-10599
+        let rows = filament.len();
+        let mut indices = filament_map_indices.clone();
+        indices.resize(rows, 0);
+        if let (true, Some(self_index), Some(variants)) = (VARIANT_KEYS.contains(&key), self_index.as_ref(), variants.as_ref()) {
+            if self_index.len() == rows && variants.len() == rows {
+                for row in 0..rows {
+                    let f = self_index[row] - 1;
+                    indices[row] = if f >= 0 && (f as usize) < filament_map_indices.len() { filament_map_indices[f as usize] } else { 0 };
+                    if let Some(mv) = machine_variants.as_ref() {
+                        if indices[row] >= 0 && (indices[row] as usize) < mv.len() && mv[indices[row] as usize] == variants[row] {
+                            continue;
+                        }
+                    }
+                    // find_printer_variant_index (PrintConfig.cpp 1010-1020)
+                    if let Some(mv) = machine_variants.as_ref() {
+                        if !variants[row].is_empty() {
+                            if let Some(i) = mv.iter().position(|v| *v == variants[row]) {
+                                indices[row] = i as i32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Config.hpp 788-813
+        let values: Vec<serde_json::Value> = (0..rows)
+            .map(|i| {
+                let v = if filament[i] != "nil" {
+                    filament[i].clone()
+                } else if indices[i] >= 0 && (indices[i] as usize) < machine.len() {
+                    machine[indices[i] as usize].clone()
+                } else {
+                    machine[0].clone()
+                };
+                serde_json::Value::String(v)
+            })
+            .collect();
+        obj.insert(key.to_owned(), serde_json::Value::Array(values));
     }
 }
 

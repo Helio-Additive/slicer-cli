@@ -563,17 +563,22 @@ impl SkipHeapAddressing {
         // Address of a parent miniheap block. One miniheap branches at (block_size / 2) leaves to (block_size) miniheaps.
         // MutablePriorityQueue.hpp:227
         // C++: auto const parent_base = block_base(node_root / block_size - 1); // 0
-        let parent_base = self.block_base(node_root / self.block_size - 1); // 0
+        // size_t arithmetic: for the root of the first block (node 1) the C++ wraps around and the caller
+        // (update_heap_up, :401-403) discards the result; wrapping here keeps that instead of an overflow panic.
+        let parent_base = self.block_base((node_root / self.block_size).wrapping_sub(1)); // 0
         // Index of a leaf of a parent miniheap, which is a parent of node_no.
         // MutablePriorityQueue.hpp:229
         // C++: auto const child = ((node_no - block_size) / block_size - parent_base) / 2;
-        let child = ((node_no - self.block_size) / self.block_size - parent_base) / 2;
+        let child = ((node_no.wrapping_sub(self.block_size) / self.block_size).wrapping_sub(parent_base)) / 2;
         // MutablePriorityQueue.hpp:230-234
         // C++: return parent_base + block_size / 2 + child; // 30
         // Address of a parent miniheap
-        parent_base +
-            // Address of a leaf of a parent miniheap
-            self.block_size / 2 + child // 30
+        parent_base
+            .wrapping_add(
+                // Address of a leaf of a parent miniheap
+                self.block_size / 2,
+            )
+            .wrapping_add(child) // 30
     }
 
     /// Leafs are stored inside the second half of a block.

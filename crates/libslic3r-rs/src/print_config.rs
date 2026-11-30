@@ -2637,6 +2637,18 @@ pub fn parse_pct(s: &str) -> Option<f64> {
     }
 }
 
+/// R1028 (gate RETRACT_BEFORE_WIPE_PERCENT): retract_before_wipe is a ConfigOptionPercents
+/// (PrintConfig.cpp `retract_before_wipe`), and its readers take the percentage and scale it
+/// themselves (Extruder.cpp 181-182 `retract_before_wipe() * 0.01`; gcode/writer.rs, extruder.rs);
+/// =0, the value divided by 100 here (read as a factor, then scaled again).
+pub fn parse_retract_before_wipe(s: &str) -> Option<f64> {
+    if crate::faithful_gate("RETRACT_BEFORE_WIPE_PERCENT") {
+        s.trim_end_matches('%').parse::<f64>().ok()
+    } else {
+        parse_pct(s)
+    }
+}
+
 pub fn parse_bool(s: &str) -> Option<bool> {
     Some(s == "1" || s.eq_ignore_ascii_case("true"))
 }
@@ -2834,7 +2846,7 @@ impl PrintConfig {
                 true
             }
             "retract_before_wipe" => {
-                if let Some(v) = parse_pct(value) {
+                if let Some(v) = parse_retract_before_wipe(value) {
                     self.retract_before_wipe = v;
                 }
                 true
@@ -6950,7 +6962,7 @@ impl PrintObjectConfig {
                 }
             }
             "retract_before_wipe" | "filament_retract_before_wipe" => {
-                if let Some(v) = parse_pct(value) {
+                if let Some(v) = parse_retract_before_wipe(value) {
                     self.retract_before_wipe = v;
                 }
             }

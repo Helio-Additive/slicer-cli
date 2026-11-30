@@ -5123,7 +5123,21 @@ impl Layer {
                 // (`params.can_reverse = false`, then `set_reverse()` on every
                 // path); FillGrid turns them around itself on odd layers.
                 // FILL_GRID_NO_REVERSE=0 leaves them reversible.
+                // R1028 FILL_NO_REVERSE_GRID_ONLY (faithful): Fill.cpp:832 tests the surface's own
+                // pattern, `ipGrid` (or ipFloatingConcentric); the triangles, stars and cubic patterns
+                // reach this point as Grid (fill/mod.rs maps them; FILL_MULTILINES_PIN lays their
+                // three sweeps), and their paths stay reversible at the pin, so the chaining of
+                // extrude_infill may enter one at its far end. `=0`: not reversible, as a grid's.
+                let mapped_to_grid = matches!(
+                    surface_fill.params.sparse_pattern,
+                    Some(
+                        crate::print_config::InfillPattern::Triangles
+                            | crate::print_config::InfillPattern::Stars
+                            | crate::print_config::InfillPattern::Cubic
+                    )
+                ) && crate::faithful_gate("FILL_NO_REVERSE_GRID_ONLY");
                 if fill_pattern == InfillPattern::Grid
+                    && !mapped_to_grid
                     && crate::faithful_gate("FILL_GRID_NO_REVERSE")
                 {
                     for ent in collection.entities.iter_mut() {

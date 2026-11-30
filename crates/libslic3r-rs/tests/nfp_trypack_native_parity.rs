@@ -83,7 +83,7 @@ fn trypack_matches_the_pin() {
         placer.preload(&fixed);
         let mut got: Vec<String> = Vec::new();
         for it in items.iter_mut() {
-            let res = placer._trypack(it);
+            let res = placer._trypack(it, &[]);
             packs += 1;
             got.push((res.ok() as i32).to_string());
             got.push(it.translation().x.to_string());

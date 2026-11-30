@@ -9,7 +9,9 @@ and marks every nozzle whose diameter is not the printer's as not installed
 slicer_cli reports it (main.cpp 12324-12330): the slicing_error event of phase
 process, the sentence and a hint on stderr, exit 1, no G-code. Jobs: the 25.6 mm
 cube on synthetic two-extruder settings (0.4 and 0.6 mm nozzles, Auto For Flush,
-one nozzle per extruder), with and without the nozzle inventory.
+one nozzle per extruder), with and without the nozzle inventory, and with one
+filament printing and the settings' nozzle map kept (Manual: the throw comes from the
+statistics' flush grouping, ToolOrdering.cpp 3622 and 2774-2776).
 Compared: the exit status, the slicing_error event line, the stderr lines and
 whether a G-code file was written. Pass the CLI executable and --record to
 regenerate the vectors from the pinned Bambu CLI.
@@ -35,6 +37,13 @@ CASES = {
     "stats-present": (dict(HARDWARE, **MATERIALS, filament_map_mode="Auto For Flush",
                            extruder_max_nozzle_count=["1", "1"], extruder_nozzle_stats=["Standard#1", "High Flow#1"]),
                       ("filament_nozzle_map",)),
+    # One filament prints, the settings keep their nozzle map: the front end takes Manual
+    # (main.cpp 1085-1100) and the grouping keeps the map, then the statistics group the filaments
+    # once more for flush (ToolOrdering.cpp 3622, 2774-2776), which throws.
+    "manual-one-filament": (dict(HARDWARE, **TWO_MATERIALS, enable_prime_tower="0", wall_filament="1",
+                                 sparse_infill_filament="1", solid_infill_filament="1",
+                                 filament_map_mode="Auto For Flush", extruder_max_nozzle_count=["1", "1"],
+                                 extruder_nozzle_stats=["Standard#1", "High Flow#1"]), ()),
 }
 HINT = ("Slicing RuntimeError:", "This may indicate missing or incomplete configuration.", "Try using BambuStudio config")
 

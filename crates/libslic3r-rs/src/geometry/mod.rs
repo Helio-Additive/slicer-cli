@@ -91,6 +91,10 @@ pub use point::{
     has_duplicate_points, shorter_then, turn90_ccw, ClosestPointInRadiusLookup, Point, Point3,
     Point3F, PointF, Points, Points3,
 };
+// Point.hpp:331-344 and 598-619 under the C++ names (R1028).
+pub use point::{
+    apply as point_apply, has_duplicate_successive_points, has_duplicate_successive_points_closed, MinMax, MinMaxApply,
+};
 // Point.hpp free functions under the C++ names (R934); the aliases keep them apart from the
 // functions of the same names in other geometry files.
 pub use point::{
@@ -126,6 +130,10 @@ pub use polygon::{
     remove_same_neighbor as remove_same_neighbor_polygon, remove_same_neighbor_polygons,
     remove_small as remove_small_polygons, remove_sticks, remove_sticks_polygons,
     simplify_polygons_clipper, total_length,
+};
+// Polygon.hpp:184-229 / Polygon.cpp:443-450 under the C++ names (R1028).
+pub use polygon::{
+    count_points as count_points_polygons, get_extents_vector as get_extents_vector_polygons, to_polyline as to_polyline_polygon,
 };
 pub use polyline::{foot_pt, to_lines_polylines, Polyline, Polylines};
 // Polyline.cpp:517-531 / Polyline.hpp:170-195 under the C++ names (generic over a Polyline or Polylines).

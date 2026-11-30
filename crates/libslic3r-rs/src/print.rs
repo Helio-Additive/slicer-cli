@@ -922,21 +922,27 @@ impl Print {
 
         // Create G-code writer with config
         let mut writer = GCodeWriter::with_config(self.config.clone());
-        // R1027 (gate LIFT_ABOVE_BELOW_PIN, gcode/writer.rs `lazy_lift_faithful`): the Z window of the
-        // lifts, `retract_lift_above` / `retract_lift_below` of the first extruder (GCodeWriter.cpp:492-493
-        // reads them of the printing filament's extruder).
-        writer.lift_window = self.raw_settings.as_ref().and_then(|settings| {
-            let first = |key: &str| -> Option<f64> {
-                settings
-                    .get(key)
-                    .and_then(|v| match v {
-                        serde_json::Value::Array(a) => a.first().and_then(|x| x.as_str()).map(str::to_owned),
-                        serde_json::Value::String(t) => Some(t.clone()),
-                        _ => None,
-                    })
-                    .and_then(|t| t.trim().parse::<f64>().ok())
+        // R1027/R1028 (gate LIFT_ABOVE_BELOW_PIN, gcode/writer.rs `lift_target`): the Z window of the
+        // lifts, `retract_lift_above` / `retract_lift_below` of every extruder (GCodeWriter.cpp:492-493
+        // and 546-547 read them of the printing filament's extruder).
+        writer.lift_windows = self.raw_settings.as_ref().map_or(Vec::new(), |settings| {
+            let values = |key: &str| -> Vec<f64> {
+                match settings.get(key) {
+                    Some(serde_json::Value::Array(a)) => {
+                        a.iter().filter_map(|x| x.as_str()).filter_map(|t| t.trim().parse::<f64>().ok()).collect()
+                    }
+                    Some(serde_json::Value::String(t)) => t.split(',').filter_map(|t| t.trim().parse::<f64>().ok()).collect(),
+                    _ => Vec::new(),
+                }
             };
-            Some((first("retract_lift_above")?, first("retract_lift_below")?))
+            let (above, below) = (values("retract_lift_above"), values("retract_lift_below"));
+            if above.is_empty() || below.is_empty() {
+                return Vec::new();
+            }
+            // `get_at(i)`: the value of the extruder, the first one beyond the vector.
+            (0..above.len().max(below.len()))
+                .map(|i| (*above.get(i).unwrap_or(&above[0]), *below.get(i).unwrap_or(&below[0])))
+                .collect()
         });
         // R85 slice-frame centering export origin (SLICE_CENTER): slices are in the
         // CENTERED frame (raw − center). To re-align gcode to C++'s raw frame
@@ -1698,6 +1704,16 @@ impl Print {
                     // the writer no longer knows where it is; the next lift must
                     // be a normal lift, not a spiral. R630.
                     writer.set_current_position_clear(false);
+                    // R1028 TIMELAPSE_TEMPLATE_POSITION_UNCLEAR (faithful): GCode.cpp:4789-4790 also in
+                    // the flag the port reads by default (`position_known`), so after the timelapse
+                    // block the next travel cannot climb on a slope: a layer change without a
+                    // retraction (retract_when_changing_layer off) travels in XY first and then in Z
+                    // (GCodeWriter.cpp:724-733), where the port wrote one sloped `G1 X.. Y.. Z..`
+                    // and a second leg. With the retraction the eager lift comes before the block
+                    // and nothing changes. `=0`: the position stays known.
+                    if crate::faithful_gate("TIMELAPSE_TEMPLATE_POSITION_UNCLEAR") {
+                        writer.forget_current_position();
+                    }
                     writer.write_raw(""); // blank separator matching C++ output
                     // TIMELAPSE_F_NOTED (on): the template's own feedrate is the
                     // current one after it, as the cooling buffer reads the text.
@@ -2603,6 +2619,9 @@ impl Print {
             // R943 (worker C): the used filaments and the tool ordering's nozzle map the header and
             // the CONFIG_BLOCK write (GCode.cpp:2646-2655, Print.cpp:3258-3261).
             provisional_header.used_filaments = self.export_header_used_filaments();
+            // R1028 (gate START_TEMPERATURES_PRINT_EXTRUDERS, g_code.rs): `print.extruders()` for the start
+            // temperatures (GCode.cpp:4248).
+            provisional_header.print_extruders = Some(self.extruders(false));
             provisional_header.filament_nozzle_map = self.export_header_filament_nozzle_map();
             let mut full_gcode = provisional_header.complete_header_with_progress(defer_progress, startup_filaments.as_ref());
             full_gcode.push_str(&String::from_utf8_lossy(&body));
@@ -2652,6 +2671,9 @@ impl Print {
         header.cli_bed_temperature = self.cli_bed_temperature;
         header.cli_profile_parent.clone_from(&self.cli_profile_parent);
         header.used_filaments = self.export_header_used_filaments();
+        // R1028 (gate START_TEMPERATURES_PRINT_EXTRUDERS, g_code.rs): `print.extruders()` for the start
+        // temperatures (GCode.cpp:4248).
+        header.print_extruders = Some(self.extruders(false));
         header.filament_nozzle_map = self.export_header_filament_nozzle_map();
         let header_str = header.complete_header_with_progress(defer_progress, startup_filaments.as_ref());
         // HEADER_USED_FILAMENT_PROCESSOR (faithful, R950): the header's three used-filament lines are the
@@ -5003,8 +5025,8 @@ impl Print {
     /// of a faithful Print of the job (Print.cpp:2001-2035, 1903-1916). `min_skirt_length` is 0 at
     /// the pin (Print.cpp:58), so no loop is added for it (:2992-3007).
     /// Returns false, leaving the skirt to the earlier arm, for what this does not take yet: more
-    /// than one object (the instances' shifts, :2913-2918), a prime tower (its corners, :2922) and
-    /// a brim (the first layer's hull, :2925-2926), and a job without its settings or Model.
+    /// than one object (the instances' shifts, :2913-2918), a prime tower (its corners, :2922),
+    /// a brim that LIVE_BRIM_PIN did not make, and a job without its settings or Model.
     fn _make_skirt_pin(&mut self) -> Result<bool> {
         use crate::config::ConfigBase;
         use crate::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole};
@@ -5015,7 +5037,9 @@ impl Print {
         let Some(model) = model else {
             return Ok(false);
         };
-        if self.objects.len() != 1 || !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty() {
+        // A brim of the pin's making (LIVE_BRIM_PIN) leaves its islands' area; another brim does not.
+        let has_brim = !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty();
+        if self.objects.len() != 1 || (has_brim && self.live_brim_islands_area.is_empty()) {
             return Ok(false);
         }
         let fp = crate::support::tree_support_3d::assemble_faithful_print(model, &cfg);
@@ -5053,6 +5077,54 @@ impl Print {
                 if let Some(fills) = layer.support_fills.as_ref() {
                     fills.collect_points(&mut points);
                 }
+            }
+        }
+        // R1028: Print.cpp:2925-2926, `if (config().draft_shield == dsDisabled) append(points,
+        // m_first_layer_convex_hull.points);`. At this point that hull holds, for a print with a brim,
+        // the points of `union_(first_layer_islands(), islands_area)` with the brim's islands_area
+        // through `douglas_peucker(SCALED_RESOLUTION)` (Print.cpp:2752-2760), and nothing without a
+        // brim. A union's convex hull is the hull of its polygons' points, so the points go in as they
+        // are: the first support layer's islands (Print.cpp:3061-3080 first_layer_islands; the first
+        // object layer's are in already) and the brim's area, which is in print coordinates and comes
+        // back into the object's frame by the origin the export adds.
+        if has_brim
+            && crate::gcode::wipe_tower::cfg_enum(&cfg, "draft_shield") == crate::print_config::enums::DraftShield::DsDisabled as i32
+        {
+            let sf = crate::libslic3r::SCALING_FACTOR;
+            // The origin of the object's frame in print coordinates, as make_brim_pin takes it.
+            let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
+            if crate::faithful_gate("SLICE_CENTER") {
+                if let Some(obj) = self.objects.first() {
+                    let (cx, cy) = obj.slice_center_offset;
+                    if cx != 0.0 || cy != 0.0 {
+                        origin = (cx, cy);
+                    }
+                    if let Some((sx, sy)) = obj.instance_shift {
+                        if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                            origin = (sx as f64 * sf, sy as f64 * sf);
+                        }
+                    }
+                }
+            }
+            let (ox, oy) = ((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64);
+            for object in &self.objects {
+                if let Some(support_layer) = object.support_layers.first() {
+                    for expoly in &support_layer.lslices {
+                        points.extend(expoly.contour.points().iter().copied());
+                    }
+                }
+            }
+            for polygon in &self.live_brim_islands_area {
+                // Polygon::douglas_peucker(SCALED_RESOLUTION), libslic3r.h:63-64 RESOLUTION = 0.0125: closed,
+                // simplified, opened again.
+                let mut pts = polygon.points().to_vec();
+                if pts.is_empty() {
+                    continue;
+                }
+                pts.push(pts[0]);
+                let mut pts = crate::multi_point::douglas_peucker(&pts, 0.0125 / sf);
+                pts.pop();
+                points.extend(pts.into_iter().map(|pt| Point::new(pt.x - ox, pt.y - oy)));
             }
         }
         if crate::probe_enabled("SKIRT_PIN_PROBE") {

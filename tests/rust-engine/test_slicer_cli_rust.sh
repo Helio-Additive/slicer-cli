@@ -187,6 +187,7 @@ expect_exit aux-fan-fallback 0 -- python3 "$ROOT/tests/rust-engine/aux_fan_fallb
 expect_exit no-valid-nozzle 0 -- python3 "$ROOT/tests/rust-engine/no_valid_nozzle.py" "$BIN"
 expect_exit published-nozzle-map 0 -- python3 "$ROOT/tests/rust-engine/published_nozzle_map.py" "$BIN"
 expect_exit default-config-keys 0 -- python3 "$ROOT/tests/rust-engine/default_config_keys.py" "$BIN"
+expect_exit filament-overrides 0 -- python3 "$ROOT/tests/rust-engine/filament_overrides.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
@@ -201,6 +202,11 @@ expect_exit tree-support-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_suppor
 expect_exit foreign-3mf-gcode-lines 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_gcode_lines.py" "$BIN"
 # A first layer shorter than the layer time is slowed down like any other (GCodeEditor.cpp 117).
 expect_exit first-layer-slowdown 0 -- python3 "$ROOT/tests/rust-engine/first_layer_slowdown.py" "$BIN"
+# The pin's skirt on a profile with wipe and lift (SKIRT_PIN): lowered and unretracted before it, wiped,
+# retracted and lifted after it (Print.cpp 2869-3011, GCode.cpp 7611-7635).
+expect_exit skirt-first-layer 0 -- python3 "$ROOT/tests/rust-engine/skirt_first_layer.py" "$BIN"
+# A filament that does not retract at the layer change: XY first, then Z, after the timelapse block (GCode.cpp 4789-4790).
+expect_exit layer-change-without-retraction 0 -- python3 "$ROOT/tests/rust-engine/layer_change_without_retraction.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

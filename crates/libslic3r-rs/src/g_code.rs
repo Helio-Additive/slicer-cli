@@ -3142,6 +3142,13 @@ pub fn extrude_collection(
                 }
             }
         }
+        // R1028 SKIRT_PIN: `_extrude` unretracts before every path (GCode.cpp:7635), also when
+        // this travel did not retract: a skirt is the layer's first extrusion, reached with the
+        // layer change's retraction and lift still on (the object and support printers of the
+        // port unretract themselves; the skirt comes straight through here).
+        if skirt_loop {
+            writer.unretract();
+        }
         // GCODE_LOOP_ROLE_PIN: a loop's tag is the role of its first path after the
         // seam split (GCode.cpp:6667-6684, then `_extrude` writes the tag of each path
         // on a role change, :7880-7884), taken at the position the travel left.
@@ -4547,6 +4554,7 @@ pub fn extrude_entity(
                 width_tag_before_speed(writer, path);
                 // R937 GCODE_COOLING_MARKERS_PIN: GCode.cpp:7914-7922, after the tags, before set_speed.
                 if path_ovh_fan {
+                    height_tag_before_fan_marker(writer, path);
                     writer.write_raw(";_OVERHANG_FAN_START");
                 }
                 if speed > 0.0 {
@@ -5077,7 +5085,31 @@ pub fn extrude_infill_entities(
             continue;
         }
         let m_last_pos = writer_last_pos(writer);
+        // INFILL_CHAIN_PROBE (diagnostic only): the fills before and after the chaining, in mm, the
+        // fields a twin of the pin's extrude_infill prints, and whether each may be reversed.
+        let inf_dump = |tag: &str, es: &[ExtrusionEntityType]| {
+            if !crate::probe_enabled("INFILL_CHAIN_PROBE") {
+                return;
+            }
+            eprintln!("INFR {tag} z {:.3} last_pos {:.5} {:.5} n {}", writer.z(), unscale(m_last_pos.x), unscale(m_last_pos.y), es.len());
+            for e in es {
+                let (kind, n, no_sort, can_reverse) = match e {
+                    ExtrusionEntityType::Path(p) => ("path", 0, -1, p.can_reverse() as i32),
+                    ExtrusionEntityType::MultiPath(_) => ("multi", 0, -1, -1),
+                    ExtrusionEntityType::Loop(_) => ("loop", 0, -1, -1),
+                    ExtrusionEntityType::Collection(c) => ("coll", c.entities.len(), c.no_sort as i32, -1),
+                };
+                let f = get_entity_first_point(e).unwrap_or_default();
+                let l = crate::shortest_path::entity_last_point(e);
+                eprintln!(
+                    "INFR {tag} ent {kind} first {:.5} {:.5} last {:.5} {:.5} n {n} no_sort {no_sort} can_reverse {can_reverse}",
+                    unscale(f.x), unscale(f.y), unscale(l.x), unscale(l.y)
+                );
+            }
+        };
+        inf_dump("before", &extrusions);
         crate::shortest_path::chain_and_reorder_extrusion_entities(&mut extrusions, Some(&m_last_pos));
+        inf_dump("after", &extrusions);
         // INFILL_BUCKET_CHAIN_FIRST (faithful, R951): the pin writes no bucket travel; the first
         // fill, a collection, is chained from `m_last_pos` (`eec->chained_path_from(m_last_pos)`,
         // GCode.cpp:6997-7000) and `_extrude` of its first entity travels to that entity
@@ -7984,6 +8016,23 @@ fn first_extrusion_path(
     }
 }
 
+/// R1028 HEIGHT_TAG_BEFORE_FAN_MARKER (faithful): `_extrude` writes the height tag
+/// (GCode.cpp:7900-7904, when the path's height leaves `m_last_height`) before the cooling
+/// markers (:7914-7922), so a thick bridge's `; LAYER_HEIGHT: 0.4` precedes the fan line its
+/// `;_OVERHANG_FAN_START` becomes. The port wrote the marker here and the tag later in
+/// `extrude_path`. The register is updated, so `extrude_path` does not write the tag again.
+/// `=0`: the tag after the marker.
+fn height_tag_before_fan_marker(writer: &mut GCodeWriter, path: &ExtrusionPath) {
+    if crate::faithful_gate("HEIGHT_TAG_BEFORE_FAN_MARKER")
+        && crate::gcode::writer::lift_faithful_gate()
+        && path.height > 0.0
+        && (writer.last_height_tag - path.height).abs() > 1e-4
+    {
+        writer.last_height_tag = path.height;
+        writer.write_comment(&format!("LAYER_HEIGHT: {}", fmt_g6(path.height)));
+    }
+}
+
 fn width_tag_before_speed(writer: &mut GCodeWriter, path: &ExtrusionPath) {
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *G.get_or_init(|| {
@@ -8312,6 +8361,13 @@ pub struct GCodeHeader {
     /// (print.rs). Gate HEADER_USED_FILAMENTS_PIN.
     pub used_filaments: Option<Vec<u32>>,
 
+    /// `print.extruders()` of the live print (Print.cpp:557-576; 0-based, sorted: the objects' and
+    /// supports' filaments, a painted volume's included), which the start temperatures are written
+    /// for (GCode.cpp:4248, `_print_first_layer_extruder_temperatures`). `None` or empty (a print
+    /// without its Model): the used filaments as before. Set by the export (print.rs). Gate
+    /// START_TEMPERATURES_PRINT_EXTRUDERS.
+    pub print_extruders: Option<Vec<u32>>,
+
     /// The nozzle map the tool ordering hands `Print::update_filament_maps_to_config`
     /// (ToolOrdering.cpp, `grouping_result.get_nozzle_map(-1)`), which the pin's
     /// `full_print_config()` and so the CONFIG_BLOCK carry (Print.cpp:3258-3261). Set by the export
@@ -8377,6 +8433,7 @@ impl GCodeHeader {
             cli_bed_temperature: None,
             cli_profile_parent: None,
             used_filaments: None,
+            print_extruders: None,
             filament_nozzle_map: None,
         }
     }
@@ -9003,10 +9060,9 @@ impl GCodeHeader {
     /// nozzle_temperature_initial_layer of the printing extruders (the first printing one
     /// only with single_extruder_multi_material), plus standby_temperature_delta with
     /// ooze_prevention, each written when above zero. The pin's list is `print.extruders()`
-    /// (the objects' and supports' extruders, a painted volume's filaments included); the
-    /// header has the job's used filaments and writes one line for each of those, so a
-    /// painted object sliced with one filament gets one line where the pin writes two.
-    /// R1026, gate START_TEMPERATURES_PIN.
+    /// (the objects' and supports' extruders, a painted volume's filaments included), which
+    /// the export hands over as `print_extruders` (R1028); without it the job's used
+    /// filaments. R1026, gate START_TEMPERATURES_PIN.
     fn first_layer_temperatures(
         &self,
         settings: &serde_json::Value,
@@ -9027,7 +9083,14 @@ impl GCodeHeader {
         let int = |key: &str, idx: usize| -> i32 {
             text(key, idx).and_then(|t| t.trim().parse::<f64>().ok()).map_or(0, |f| f as i32)
         };
-        let extruders: Vec<u32> = self.used_filaments.clone().unwrap_or_else(|| vec![initial as u32]);
+        // R1028 START_TEMPERATURES_PRINT_EXTRUDERS (faithful): GCode.cpp:4248 loops over
+        // `print.extruders()`, the filaments of the print's objects and supports, a painted volume's
+        // included whether they print or not (two lines on a painted cube sliced with one filament).
+        // `=0`, or a print that could not tell them: the job's used filaments.
+        let extruders: Vec<u32> = match self.print_extruders.as_ref() {
+            Some(list) if !list.is_empty() && crate::faithful_gate("START_TEMPERATURES_PRINT_EXTRUDERS") => list.clone(),
+            _ => self.used_filaments.clone().unwrap_or_else(|| vec![initial as u32]),
+        };
         let mut writer = crate::g_code_writer::GCodeWriter::new();
         writer.update_config(|config| {
             config.gcode_flavor = c.gcode_flavor;

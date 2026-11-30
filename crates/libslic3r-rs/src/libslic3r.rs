@@ -28,6 +28,15 @@ pub const EPSILON: f64 = 1e-4;
 /// C++: constexpr double SCALED_EPSILON = 10.0;
 pub const SCALED_EPSILON: f64 = 10.0;
 
+/// libslic3r.h:63 `static constexpr double RESOLUTION = 0.0125;` (mm)
+pub const RESOLUTION: f64 = 0.0125;
+
+/// libslic3r.h:65 `static constexpr double SPARSE_INFILL_RESOLUTION = 0.04;` (mm)
+pub const SPARSE_INFILL_RESOLUTION: f64 = 0.04;
+
+/// libslic3r.h:68 `static constexpr double SUPPORT_RESOLUTION = 0.0375;` (mm)
+pub const SUPPORT_RESOLUTION: f64 = 0.0375;
+
 /// Overlap tolerance for perimeter/infill operations
 /// libslic3r.h:72
 /// C++: constexpr double INSET_OVERLAP_TOLERANCE = 0.4;

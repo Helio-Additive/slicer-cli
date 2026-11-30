@@ -22,5 +22,17 @@
       "Try using BambuStudio config files with --machine, --filament, --process"
     ],
     "gcode": false
+  },
+  "manual-one-filament": {
+    "status": 1,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"slicing_error\",\"kind\":\"RuntimeError\",\"message\":\"No valid nozzle found. Please check nozzle count.\",\"phase\":\"process\"}"
+    ],
+    "stderr": [
+      "Slicing RuntimeError: No valid nozzle found. Please check nozzle count.",
+      "This may indicate missing or incomplete configuration.",
+      "Try using BambuStudio config files with --machine, --filament, --process"
+    ],
+    "gcode": false
   }
 }

@@ -6008,5 +6008,87 @@
   "functions": [
    "GCodeEditor::parse_layer_gcode"
   ]
+ },
+ {
+  "unit": "Arrange",
+  "round": 1028,
+  "evidence": "tests/auto_arranger_objfunc_native_parity.rs (auto_arranger_objfunc_matches_the_pin) against tests/data/auto_arranger_objfunc/gen.cpp: the pin's _NofitPolyPlacer<ExPolygon, Box> configured with AutoArranger<Box>::config() (the constructor's configuration, the before_packing and on_preload hooks, get_objfn) and m_item_count counted by AutoArranger::preload, on 300 box beds (256 x 256 mm and random) with 0 to 3 fixed items and 1 to 5 items packed in turn with the items still to come as the remaining range (sequential and non-sequential printing, so dist_for_BOTTOM_LEFT and dist_to_bin both run; multi-material plates allowed or not, TPU extruders, filament temperature types, priorities, align_center 0.5/0.5 and 0.3/0.7, rotations, accuracies 0.65/1/0.3): for all 908 packed items the fit, translation, rotation and score equal bit for bit. Rust bodies in arrange.rs auto_arranger::AutoArranger. get_objfn is the Box specialization (Arrange.cpp 795-823); the Circle and ExPolygon specializations are not ported. The R*-trees are ported as one leaf (exact up to 16 items per plate). AutoArranger::get_objfn is ported for the Box bed only and is not listed.",
+  "functions": [
+   "AutoArranger::norm",
+   "AutoArranger::dist_for_BOTTOM_LEFT",
+   "AutoArranger::dist_to_bin",
+   "AutoArranger::objfunc",
+   "AutoArranger::preload"
+  ]
+ },
+ {
+  "unit": "Point",
+  "round": 1028,
+  "evidence": "tests/point_small_helpers_native_parity.rs (point_small_helpers_match_the_pin) against tests/data/point_small_helpers/gen.cpp: turn90_ccw (Point.hpp:272) on 2,000 points over the int32 range, has_duplicate_successive_points and has_duplicate_successive_points_closed (Point.hpp:331-344) on 3,000 point vectors of 0 to 6 points with repeated and closing points, and both apply overloads (Point.hpp:603-619, a value and an std::optional) for double (4,000: NaN, signed zeros, values on the limits, unordered limits) and int (3,000): results and clamped values equal.",
+  "functions": [
+   "turn90_ccw",
+   "has_duplicate_successive_points",
+   "has_duplicate_successive_points_closed",
+   "apply"
+  ]
+ },
+ {
+  "unit": "Polygon",
+  "round": 1028,
+  "evidence": "tests/polygon_small_helpers_native_parity.rs (polygon_small_helpers_match_the_pin) against tests/data/polygon_small_helpers/gen.cpp: polygons_rotate, polygons_reverse, count_points, to_polyline (Polygon.hpp:165-229) and get_extents_vector (Polygon.cpp:443-450) on 2,000 sets of 1 to 3 random and star-shaped polygons (angles at multiples of 90 degrees and random); Polygon::new_scale (Polygon.hpp:30-36) on 1,500 point lists; Polygon::convex_points / concave_points (Polygon.cpp:299-307, which run filter_convex_concave_points_by_angle_threshold and filter_points_by_vectors, :263-297) on 2,000 polygons with thresholds 0, 30 degrees and random, some with a repeated vertex; remove_sticks (Polygon.cpp:540-560, which runs is_stick :518-538) on 2,000 polygons with inserted sticks: all outputs equal.",
+  "functions": [
+   "polygons_rotate",
+   "polygons_reverse",
+   "count_points",
+   "to_polyline",
+   "get_extents_vector",
+   "Polygon::new_scale",
+   "Polygon::convex_points",
+   "Polygon::concave_points",
+   "filter_points_by_vectors",
+   "filter_convex_concave_points_by_angle_threshold",
+   "is_stick",
+   "remove_sticks"
+  ]
+ },
+ {
+  "unit": "MutablePriorityQueue",
+  "round": 1028,
+  "evidence": "tests/mutable_priority_queue_native_parity.rs (mutable_priority_queue_matches_the_pin) against tests/data/mutable_priority_queue/gen.cpp: 3,000 random operation sequences of up to 30 operations (push, pop after top, update after changing the key, remove; keys with many ties; ResetIndexWhenRemoved true and false) on the pin's MutablePriorityQueue built by make_mutable_priority_queue with reserve: after every operation the size, the heap order and the index the setter stored for every element equal (update and remove run update_heap_up and update_heap_down).",
+  "functions": [
+   "make_mutable_priority_queue",
+   "MutablePriorityQueue::reserve",
+   "MutablePriorityQueue::update",
+   "MutablePriorityQueue::size",
+   "MutablePriorityQueue::push",
+   "MutablePriorityQueue::pop",
+   "MutablePriorityQueue::remove",
+   "MutablePriorityQueue::update_heap_up",
+   "MutablePriorityQueue::update_heap_down"
+  ]
+ },
+ {
+  "unit": "MutablePriorityQueue",
+  "round": 1028,
+  "evidence": "tests/mutable_skip_heap_priority_queue_native_parity.rs (mutable_skip_heap_priority_queue_matches_the_pin) against tests/data/mutable_skip_heap_priority_queue/gen.cpp: 3,000 random operation sequences of up to 40 operations (push, pop after top, update after changing the key, remove; tied keys) on the pin's MutableSkipHeapPriorityQueue built by make_miniheap_mutable_priority_queue with block sizes 4, 8 and 16 and ResetIndexWhenRemoved true and false, after reserve: after every operation the size, the top element and the heap index the setter stored for every element equal. The test found SkipHeapAddressing::parent_of overflowing (a debug panic) for node 1, where the C++ size_t arithmetic wraps and update_heap_up discards the value; fixed with wrapping arithmetic. The addressing helpers run inside these operations (child_of / is_block_leaf / child_no / block_base in update_heap_down, parent_of / is_block_root / block_offset in update_heap_up, is_padding in push, pop and remove).",
+  "functions": [
+   "make_miniheap_mutable_priority_queue",
+   "MutableSkipHeapPriorityQueue::reserve",
+   "MutableSkipHeapPriorityQueue::update",
+   "MutableSkipHeapPriorityQueue::push",
+   "MutableSkipHeapPriorityQueue::update_heap_up",
+   "MutableSkipHeapPriorityQueue::update_heap_down",
+   "MutableSkipHeapPriorityQueue::size",
+   "MutableSkipHeapPriorityQueue::pop",
+   "MutableSkipHeapPriorityQueue::remove",
+   "SkipHeapAddressing::parent_of",
+   "SkipHeapAddressing::child_of",
+   "SkipHeapAddressing::is_block_leaf",
+   "SkipHeapAddressing::is_padding",
+   "SkipHeapAddressing::is_block_root",
+   "SkipHeapAddressing::block_offset",
+   "SkipHeapAddressing::block_base",
+   "SkipHeapAddressing::child_no"
+  ]
  }
 ]

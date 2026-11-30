@@ -319,10 +319,11 @@ pub struct GCodeWriter {
     /// R1025 (LIFT_OVERHANGS_AT_LAYER_START): the export handed this layer's overhangs over at the layer's
     /// start, before its supports; the per-object call does not hand them over again.
     pub layer_overhangs_preset: bool,
-    /// `retract_lift_above` and `retract_lift_below` of the printing extruder, when the export knows
-    /// them (R1027, gate LIFT_ABOVE_BELOW_PIN): the Z window a lazy lift is made in
-    /// (GCodeWriter.cpp:487-498). `None`: a lift at any height, as before.
-    pub lift_window: Option<(CoordF, CoordF)>,
+    /// `retract_lift_above` and `retract_lift_below` of every extruder, when the export knows them
+    /// (R1027/R1028, gate LIFT_ABOVE_BELOW_PIN): the Z window a lift is made in, read of the
+    /// printing filament's extruder (GCodeWriter.cpp:487-498 lazy_lift, 541-552 eager_lift).
+    /// Empty: a lift at any height, as before.
+    pub lift_windows: Vec<(CoordF, CoordF)>,
 
     /// GCode.cpp:4093-4096 `auto_lift_type`. When set, `retract()` uses this
     /// instead of consulting the travel predicate — C++ passes an explicit
@@ -547,7 +548,7 @@ impl GCodeWriter {
             m_is_current_pos_clear: false,
             layer_overhangs: std::collections::VecDeque::new(),
             layer_overhangs_preset: false,
-            lift_window: None,
+            lift_windows: Vec::new(),
             // GCode.cpp:6815 `LiftType lift_type = LiftType::SpiralLift;` — the
             // value needs_retraction starts from before it decides.
             m_pending_travel_lift_type: 1,
@@ -1884,7 +1885,11 @@ impl GCodeWriter {
     /// the lift type. The `to_lift < EPSILON` early-out at `:459` is why C++'s
     /// 7,542 forced retracts yield 7,538 spirals and not more. R638.
     fn eager_lift(&mut self, lift_type: u8) {
-        let to_lift = self.retract_lift - self.m_lifted;
+        // R1028 (gate LIFT_ABOVE_BELOW_PIN): GCodeWriter.cpp:541-556, `to_lift = target_lift -
+        // m_lifted` with the target of the lift window (0 outside it), and `m_lifted = target_lift`
+        // after the move (:593).
+        let target_lift = self.lift_target();
+        let to_lift = target_lift - self.m_lifted;
         if to_lift < 1e-4 {
             // GCodeWriter.cpp:459-460 — nothing to lift; C++ returns an empty move.
             return;
@@ -1899,7 +1904,7 @@ impl GCodeWriter {
                     self.set_travel_acceleration(0.0);
                 }
                 self.travel_to_z(self.z + to_lift, None);
-                self.m_lifted = self.retract_lift;
+                self.m_lifted = target_lift;
                 self.m_to_lift = 0.0;
             }
         }
@@ -1977,18 +1982,32 @@ impl GCodeWriter {
     /// R205: GCodeWriter::lazy_lift (GCodeWriter.cpp:425-452), non-spiral-vase,
     /// non-toolchange path. retract_lift_above/below default to always-active
     /// for this pipeline (0..huge); target = z_hop (self.retract_lift).
+    /// The `target_lift` of GCodeWriter.cpp:487-498 (lazy_lift) and 541-552 (eager_lift): z_hop while
+    /// the position's Z is inside `[retract_lift_above, retract_lift_below]` of the printing
+    /// filament's extruder (`config.retract_lift_above.get_at(filament()->extruder_id())`; `get_at`
+    /// takes the first value for an index beyond the vector), else 0. LIFT_ABOVE_BELOW_PIN=0, or no
+    /// windows handed over: z_hop at any height. (`prime_tower_lift_height` of a tool change is the
+    /// caller's, `retract_leaving_tower`.)
+    fn lift_target(&self) -> CoordF {
+        if self.lift_windows.is_empty() || !crate::faithful_gate("LIFT_ABOVE_BELOW_PIN") {
+            return self.retract_lift;
+        }
+        let extruder_id = self.current_physical_extruder.unwrap_or(0).max(0) as usize;
+        let (above, below) = self.lift_windows.get(extruder_id).copied().unwrap_or(self.lift_windows[0]);
+        if self.z >= above && self.z <= below {
+            self.retract_lift
+        } else {
+            0.0
+        }
+    }
+
     pub fn lazy_lift_faithful(&mut self, lift_type: u8) {
         // R1027 LIFT_ABOVE_BELOW_PIN (faithful): GCodeWriter.cpp:487-498, `if (m_pos.z() >= above &&
         // m_pos.z() <= below) target_lift = z_hop`: outside the window of retract_lift_above /
         // retract_lift_below the target is 0 and nothing is lifted. Both are 0 on the print config's
         // defaults, so a job on the defaults never lifts at a travel (the port lifted at every one).
         // `=0`: the lift at any height.
-        let mut target_lift = self.retract_lift;
-        if let Some((above, below)) = self.lift_window {
-            if crate::faithful_gate("LIFT_ABOVE_BELOW_PIN") && !(self.z >= above && self.z <= below) {
-                target_lift = 0.0;
-            }
-        }
+        let target_lift = self.lift_target();
         if self.m_lifted == 0.0 && self.m_to_lift == 0.0 && target_lift > 0.0 {
             self.m_to_lift = target_lift;
             self.m_to_lift_type = lift_type;
@@ -2000,7 +2019,9 @@ impl GCodeWriter {
     /// STATIC spiral (ij = {radius, 0}), immediate emission, m_lifted set so the
     /// next unretract's unlift restores Z.
     pub fn eager_spiral_lift(&mut self) {
-        let to_lift = self.retract_lift - self.m_lifted;
+        // R1028 (gate LIFT_ABOVE_BELOW_PIN): the target of the lift window, GCodeWriter.cpp:541-556.
+        let target_lift = self.lift_target();
+        let to_lift = target_lift - self.m_lifted;
         if to_lift < 1e-4 {
             return;
         }
@@ -2012,7 +2033,7 @@ impl GCodeWriter {
                 self.set_travel_acceleration(0.0);
             }
             self.travel_to_z(self.z + to_lift, None);
-            self.m_lifted = self.retract_lift;
+            self.m_lifted = target_lift;
             self.m_to_lift = 0.0;
             return;
         }
@@ -2035,7 +2056,7 @@ impl GCodeWriter {
         ));
         self.z = target_z;
         self.last_emitted_f = travel_f;
-        self.m_lifted = self.retract_lift;
+        self.m_lifted = target_lift;
         self.m_to_lift = 0.0;
     }
 
@@ -3962,6 +3983,36 @@ impl fmt::Debug for GCodeWriter {
 
 #[cfg(test)]
 mod tests {
+
+    /// GCodeWriter.cpp:487-498 and 541-552: the lift's target is z_hop inside the window of the
+    /// printing filament's extruder and 0 outside it; `get_at` of an extruder beyond the vector is
+    /// the first value.
+    #[test]
+    fn lift_target_reads_the_window_of_the_printing_extruder() {
+        let mut writer = GCodeWriter::new();
+        writer.retract_lift = 0.4;
+        writer.z = 1.0;
+        // No windows handed over: z_hop at any height.
+        assert_eq!(writer.lift_target(), 0.4);
+        writer.lift_windows = vec![(0.0, 10.0), (0.0, 0.0)];
+        writer.current_physical_extruder = Some(0);
+        assert_eq!(writer.lift_target(), 0.4);
+        writer.current_physical_extruder = Some(1);
+        assert_eq!(writer.lift_target(), 0.0);
+        writer.current_physical_extruder = Some(5);
+        assert_eq!(writer.lift_target(), 0.4);
+        // Above the first extruder's window.
+        writer.current_physical_extruder = Some(0);
+        writer.z = 10.5;
+        assert_eq!(writer.lift_target(), 0.0);
+        // A lazy lift outside the window sets nothing; an eager one moves nothing.
+        writer.lazy_lift_faithful(0);
+        assert_eq!(writer.m_to_lift, 0.0);
+        let before = writer.gcode.len();
+        writer.eager_lift(0);
+        assert_eq!(writer.gcode.len(), before);
+        assert_eq!(writer.m_lifted, 0.0);
+    }
     use super::*;
 
     // GCodeWriter.cpp 70–83, 419–426, 1081–1090. Initial selection uses

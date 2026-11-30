@@ -252,9 +252,109 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1025 | A 3MF project in the pin's object frame; the first layer's hull with the first-layer islands; normal supports through the pin's step; cooling of support-only layers; lifts over overhangs from the layer's start; tree supports on the 3MF path; the unretract speed and the layer change of a job on the defaults; C++ overloads of Line, Polyline, MultiPoint and BoundingBox. | bbs_3mf, Model, PrintApply, Print, PrintObject, SupportMaterial, GCode, GCodeWriter, Extruder, BoundingBox, Line, Polyline, MultiPoint | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1026 | Close the supported jobs: one positioning travel in `extrude_support`, the first layer's slowdown, the optional fan's keys of a settings file; the start of a job on the defaults; the refusal of a grouping without a nozzle; the no-fit polygon and bed helpers of the arrangement; C++ names for libslic3r.h's templates, the path helpers of utils and two LayerRegion helpers. | GCode, GCodeEditor, Config, FilamentGroup, ToolOrdering, Arrange, libslic3r, utils, LayerRegion, PrintConfig, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1027 | NLopt's subplex and libnest2d's optimizer in the engine; the placer's edge cache, `calcnfp` and `trypack`; the published maps of a one-filament job on a multi-nozzle printer; `set_default_config`'s keys; `Print::extruders()` of the live print; the pin's skirt, lift window and unknown position after an empty time-lapse G-code on the defaults job; `parse_layer_gcode` in its paired file; `group_id` without path compression. | NLopt, libnest2d, Arrange, ToolOrdering, Print, main.cpp, GCode, GCodeWriter, GCodeEditor, LayerRegion | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1028 | The job on the defaults byte-identical: nozzle lines per extruder of the print, the lift window of every lift, reversible infill paths outside the grid pattern, the height tag before the fan marker, the skirt's unretract and the skirt around a brim; a settings file's filament overrides of all retraction keys; a painted object's regions for every filament; the grouping for flush's refusal; the position after a time-lapse template; `AutoArranger::objfunc`; C++ names of 23 Model overloads; Point, Polygon and both priority queues compared with the pin. | Fill, GCode, GCodeWriter, Print, PrintApply, PrintConfig, ToolOrdering, Arrange, Model, Point, Polygon, MutablePriorityQueue, libslic3r | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1028. The job on the defaults closes (the fixtures keep R1027's bytes with
+  the round's eight gates on and off; the three-gate arm stays byte-identical
+  to the one-worker `slicer_cli`; the eight jobs of R1026 stay byte-identical
+  and three more join them).
+  - The painted cube of another program on the full print config's defaults:
+    5,918 of 7,753 in order to 7,767 of 7,767, the same bytes as the
+    one-worker `slicer_cli`. Four causes, all faithful gates:
+    `FILL_NO_REVERSE_GRID_ONLY` (`layer.rs` `make_fills`): Fill.cpp 832-833
+    forbids reversing the paths of `ipGrid` and `ipFloatingConcentric` only;
+    the port's cubic, triangles and stars patterns reach that test as Grid, so
+    `extrude_infill`'s chaining entered every path at its first point (the
+    sparse infill of every layer, and the outer wall after it). Found with a
+    twin of the pin's `extrude_infill`.
+    `START_TEMPERATURES_PRINT_EXTRUDERS`: the header's nozzle lines for
+    `Print::extruders()` of the live print (GCode.cpp 4248; the default
+    argument, false), so a painted volume's second filament gets its `M104`
+    and `M109`. `LIFT_ABOVE_BELOW_PIN`, finished: one `lift_target` for the
+    lazy lift, the immediate lift and the spiral lift (GCodeWriter.cpp
+    487-498, 541-556, 593), the window per printing extruder; the port's one
+    `G17` and arc were the last retraction's immediate lift.
+    `HEIGHT_TAG_BEFORE_FAN_MARKER`: the height tag (GCode.cpp 7900-7904)
+    before the cooling markers (7914-7922).
+  - `SKIRT_PIN`, extended: `_extrude`'s unretract (GCode.cpp 7635) before a
+    skirt loop that is the layer's first extrusion (with a layer-change lift
+    the port printed the skirt retracted and lifted), and the hull around a
+    brim (the first support layer's islands and the brim's area, Print.cpp
+    2752-2760, 2925-2926, 3061-3080). The pillar under a slab with two skirt
+    loops: 6,206 of 6,229 to 6,237 of 6,238; with tree(auto) supports 23,605
+    of 23,638 to 23,646 of 23,646 in order (a clipped loop's last point is
+    1 um off, so not the same bytes); with an outer brim 6,346 of 7,676 to
+    6,477 of 6,484. `tests/rust-engine/skirt_first_layer.py`.
+  - `TIMELAPSE_TEMPLATE_POSITION_UNCLEAR` (faithful): the pin's writer has no
+    known position after the time-lapse block whatever the template (GCode.cpp
+    4789-4790); the port set a flag nothing reads by default. With
+    `filament_retract_when_changing_layer` 0 the first travel of a layer
+    climbed on a slope where the pin moves in XY and then in Z
+    (GCodeWriter.cpp 724-733): a cube 13,116 of 13,918 to 13,873 of 13,918.
+    `tests/rust-engine/layer_change_without_retraction.py`.
+  - `FILAMENT_OVERRIDES_ALL_KEYS` (faithful): the print gets every filament
+    override of the fifteen extruder retraction keys (PrintApply.cpp 229-246,
+    PrintConfig.cpp 10573-10635, Config.hpp 773-813: a nil filament value
+    keeps the printer's value at its default index, and the
+    long-retraction-when-cut rule); the port patched five keys.
+    `RETRACT_BEFORE_WIPE_PERCENT` (faithful): the loader divided
+    `retract_before_wipe` by 100 and its readers scaled it by 0.01 again
+    (Extruder.cpp 181-182): 50% retracted `G1 E-.004` for the pin's
+    `G1 E-.4`; every fixture has 0%. With both, a cube sliced with a settings
+    file without `filament_wipe`, `filament_z_hop` and
+    `filament_retraction_speed` (13,756 lines; no wipes, as
+    `set_default_config`'s `filament_wipe` 0 says) and one with
+    `filament_wipe_distance` 3 and 50% before the wipe (15,240 lines; 12,874
+    of 14,377 body lines in order before) are byte-identical; the pillar
+    under a slab without the three keys went from 12,245 of 23,539 in order
+    to the same bytes. `tests/rust-engine/filament_overrides.py`.
+  - `PAINTED_REGIONS_EVERY_FILAMENT` (faithful): a painted object gets a
+    painting region for every filament of the job (PrintApply.cpp 2132-2139),
+    not for the painted ones only, so `out.num_regions` is never 0 and a
+    build with debug assertions no longer trips the ported assert
+    (MultiMaterialSegmentation.cpp 1572). The bytes do not move;
+    `tests/painted_cube_regions.rs` slices the tagged painted cube with debug
+    assertions on and compares with the one-worker `slicer_cli`'s G-code.
+  - `LIVE_GROUPING_STATISTICS` (faithful): after the ordering the live
+    wrapper calls `ToolOrdering::calculate_and_store_statistics`
+    (ToolOrdering.cpp 3622), whose second grouping for flush in a mode other
+    than Auto For Flush (2774-2776) throws `No valid nozzle found` for a
+    two-extruder job with one filament and per-slot nozzle statistics, as
+    `slicer_cli` does. Only the call and its error are taken; the live export
+    does not read the statistics.
+  - `arrange::auto_arranger` (not wired): `AutoArranger` with `norm`,
+    `dist_for_BOTTOM_LEFT`, `dist_to_bin`, `objfunc`, `before_packing`,
+    `preload` and the box bed's `get_objfn` (Arrange.cpp 286-823); with the
+    placer it places 908 items on 300 beds exactly as the pin (fit,
+    translation, rotation, score bit for bit; sequential printing, fixed
+    items, the remaining items, TPU and multi-material plates, priorities).
+    The R*-trees are kept as lists in insertion order, exact while a plate has
+    at most 16 items (one leaf). Next: the placer holds clones where the
+    pin's holds references to the caller's items (`accept` and `finalAlign`
+    move them), then `finalAlign(Box)`, first-fit, `_Nester::execute`,
+    `arrange`.
+  - Checklist: 23 C++ overloads of Model as traits in `model.rs`; Point's
+    `apply` for both overloads; `turn90_ccw`, the duplicate-point tests, twelve
+    Polygon helpers, `MutablePriorityQueue` and
+    `MutableSkipHeapPriorityQueue` with its addressing helpers compared with
+    the pin on generated input. Found there: `SkipHeapAddressing::parent_of`
+    overflowed in a debug build for node 1, where the pin's `size_t`
+    arithmetic wraps and the value is discarded; now wrapping.
+    `RESOLUTION`, `SPARSE_INFILL_RESOLUTION` and `SUPPORT_RESOLUTION`
+    (libslic3r.h 63-68) in `libslic3r.rs`.
+  - Findings left open. Every other test of the Grid pattern in `layer.rs`
+    also sees cubic, triangles and stars as Grid and is not checked against
+    the pin yet. The lift window lives in `gcode/writer.rs`, not in the
+    paired `g_code_writer.rs`; the live infill printer is
+    `extrude_infill_entities`, not `extrude_infill`; the filament override
+    rule runs on the settings path, not in `print_config.rs`. With a skirt
+    before a brim the port retracts in one straight move where the pin wipes
+    along the skirt loop it just printed (GCode.cpp 6830-6837). In
+    multi-diameter mode a nil `retraction_length` is not scaled to the
+    nozzle's diameter. Not started: #56's prime tower without tool changes
+    and `M9711`'s physical extruder, the raft, the tree styles' first layer.
 - R1027. The arrangement's optimizer and placer, and more of the job on the
   defaults (the fixtures keep R1026's bytes with the round's six gates on and
   off; the three-gate arm stays byte-identical to the one-worker `slicer_cli`;

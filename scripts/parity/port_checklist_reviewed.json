@@ -206,5 +206,13 @@
   "functions": [
    "GCodeProcessor::process_custom_gcode_time"
   ]
+ },
+ {
+  "unit": "Model",
+  "round": "1028",
+  "functions": [
+   "Model::assign_new_unique_ids_recursive",
+   "ModelObject::is_fuzzy_skin_painted"
+  ]
  }
 ]

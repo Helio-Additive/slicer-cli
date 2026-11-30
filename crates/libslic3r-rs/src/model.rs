@@ -6183,6 +6183,224 @@ impl<'a> ModelObjectAddVolume<(&'a ModelVolume, ModelVolumeType)> for ModelObjec
     }
 }
 
+/// Model's other overloads under the C++ names, each calling the port of that overload: Model.cpp:701-717
+/// `delete_object(ObjectID id)` (`delete_object_by_id`) and 796-807 `add_material(material_id, const
+/// ModelMaterial &other)` (`add_material_copy`). Called as `<Model as ModelDeleteObject<A>>::delete_object(..)`
+/// and `<Model as ModelAddMaterial<A>>::add_material(..)`.
+pub trait ModelDeleteObject<A> {
+    fn delete_object(model: &mut Model, which: A) -> bool;
+}
+
+impl ModelDeleteObject<ObjectID> for Model {
+    // Model.cpp:701-717 `bool delete_object(ObjectID id)`
+    fn delete_object(model: &mut Model, id: ObjectID) -> bool {
+        model.delete_object_by_id(id)
+    }
+}
+
+pub trait ModelAddMaterial<A> {
+    fn add_material<'m>(model: &'m mut Model, args: A) -> &'m mut ModelMaterial;
+}
+
+impl<'a> ModelAddMaterial<(&'a str, &'a ModelMaterial)> for Model {
+    // Model.cpp:796-807 `ModelMaterial* add_material(t_model_material_id material_id, const ModelMaterial &other)`
+    fn add_material<'m>(model: &'m mut Model, args: (&'a str, &'a ModelMaterial)) -> &'m mut ModelMaterial {
+        model.add_material_copy(args.0, args.1)
+    }
+}
+
+/// ModelObject's instance bounding boxes of a given instance under the C++ names (Model.cpp:1789-1797
+/// `instance_bounding_box(const ModelInstance& instance, bool dont_translate)`, 1805-1814
+/// `instance_convex_hull_bounding_box(const ModelInstance* instance, bool dont_translate)`), calling
+/// `instance_bounding_box_of` / `instance_convex_hull_bounding_box_of`.
+pub trait ModelObjectInstanceBoxes {
+    fn instance_bounding_box(object: &ModelObject, instance: &ModelInstance, dont_translate: bool) -> BoundingBoxf3;
+    fn instance_convex_hull_bounding_box(object: &ModelObject, instance: &ModelInstance, dont_translate: bool) -> BoundingBoxf3;
+}
+
+impl ModelObjectInstanceBoxes for ModelObject {
+    // Model.cpp:1789-1797
+    fn instance_bounding_box(object: &ModelObject, instance: &ModelInstance, dont_translate: bool) -> BoundingBoxf3 {
+        object.instance_bounding_box_of(instance, dont_translate)
+    }
+    // Model.cpp:1805-1814
+    fn instance_convex_hull_bounding_box(object: &ModelObject, instance: &ModelInstance, dont_translate: bool) -> BoundingBoxf3 {
+        object.instance_convex_hull_bounding_box_of(instance, dont_translate)
+    }
+}
+
+/// Model.hpp:790 `FacetsAnnotation::get_facets`'s per-type overload under the C++ name (the inherent
+/// `get_facets` is the one of a single type, Model.hpp:788). Called as
+/// `<ModelFacetsAnnotation as FacetsAnnotationGetFacetsPerType>::get_facets(annotation, mesh, facets_per_type)`.
+pub trait FacetsAnnotationGetFacetsPerType {
+    fn get_facets(annotation: &ModelFacetsAnnotation, mesh: &ModelMesh, facets_per_type: &mut Vec<indexed_triangle_set>);
+}
+
+impl FacetsAnnotationGetFacetsPerType for ModelFacetsAnnotation {
+    // Model.cpp:4608-4613 `get_facets(const ModelVolume& mv, std::vector<indexed_triangle_set>& facets_per_type)`
+    fn get_facets(annotation: &ModelFacetsAnnotation, mesh: &ModelMesh, facets_per_type: &mut Vec<indexed_triangle_set>) {
+        annotation.get_facets_per_type(mesh, facets_per_type);
+    }
+}
+
+/// Model.hpp: `ModelObject::add_instance`'s other C++ overloads under the C++ name, each calling the port
+/// of that overload (the inherent `ModelObject::add_instance` is `add_instance()`). Called as
+/// `<ModelObject as ModelObjectAddInstance<A>>::add_instance(object, args)`.
+pub trait ModelObjectAddInstance<A> {
+    fn add_instance<'m>(object: &'m mut ModelObject, args: A) -> &'m mut ModelInstance;
+}
+
+impl<'a> ModelObjectAddInstance<&'a ModelInstance> for ModelObject {
+    // Model.cpp:1614-1620 `add_instance(const ModelInstance &other)`
+    fn add_instance<'m>(object: &'m mut ModelObject, other: &'a ModelInstance) -> &'m mut ModelInstance {
+        object.add_instance_copy(other)
+    }
+}
+
+impl<'a> ModelObjectAddInstance<(&'a Vec3d, &'a Vec3d, &'a Vec3d, &'a Vec3d)> for ModelObject {
+    // Model.cpp:1622-1630 `add_instance(const Vec3d &offset, const Vec3d &scaling_factor, const Vec3d &rotation,
+    // const Vec3d &mirror)`
+    fn add_instance<'m>(object: &'m mut ModelObject, args: (&'a Vec3d, &'a Vec3d, &'a Vec3d, &'a Vec3d)) -> &'m mut ModelInstance {
+        object.add_instance_with(args.0, args.1, args.2, args.3)
+    }
+}
+
+/// The `(Axis axis, double value)` overloads of the transformation setters under the C++ names, each
+/// calling the port of that overload (`set_offset_axis`, `set_scaling_factor_axis`, `set_mirror_axis`):
+/// ModelVolume Model.hpp:1137, 1148, 1155; ModelInstance Model.hpp:1506, 1527 and Model.cpp:4012-4016.
+/// Called as `<T as AxisTransformationSetters>::set_offset(x, axis, value)`.
+pub trait AxisTransformationSetters {
+    fn set_offset(this: &mut Self, axis: Axis, offset: f64);
+    fn set_scaling_factor(this: &mut Self, axis: Axis, scaling_factor: f64);
+    fn set_mirror(this: &mut Self, axis: Axis, mirror: f64);
+}
+
+impl AxisTransformationSetters for ModelVolume {
+    // Model.hpp:1137 `set_offset(Axis axis, double offset)`
+    fn set_offset(this: &mut Self, axis: Axis, offset: f64) {
+        this.set_offset_axis(axis, offset);
+    }
+    // Model.hpp:1148 `set_scaling_factor(Axis axis, double scaling_factor)`
+    fn set_scaling_factor(this: &mut Self, axis: Axis, scaling_factor: f64) {
+        this.set_scaling_factor_axis(axis, scaling_factor);
+    }
+    // Model.hpp:1155 `set_mirror(Axis axis, double mirror)`
+    fn set_mirror(this: &mut Self, axis: Axis, mirror: f64) {
+        this.set_mirror_axis(axis, mirror);
+    }
+}
+
+impl AxisTransformationSetters for ModelInstance {
+    // Model.hpp:1506 `set_offset(Axis axis, double offset)`
+    fn set_offset(this: &mut Self, axis: Axis, offset: f64) {
+        this.set_offset_axis(axis, offset);
+    }
+    // Model.cpp:4012-4016 `set_scaling_factor(Axis axis, double scaling_factor)`
+    fn set_scaling_factor(this: &mut Self, axis: Axis, scaling_factor: f64) {
+        this.set_scaling_factor_axis(axis, scaling_factor);
+    }
+    // Model.hpp:1527 `set_mirror(Axis axis, double mirror)`
+    fn set_mirror(this: &mut Self, axis: Axis, mirror: f64) {
+        this.set_mirror_axis(axis, mirror);
+    }
+}
+
+/// The scalar and `Axis` overloads of the geometry operations under the C++ names, each calling the port
+/// of the overload it forwards to: ModelObject Model.hpp:482 `scale(double x, double y, double z)`,
+/// Model.cpp:1940-1947 `rotate(double angle, Axis axis)`; ModelVolume Model.hpp:1085
+/// `translate(double x, double y, double z)`, 1088 `scale(double x, double y, double z)`, 1089
+/// `scale(double s)`, Model.cpp:3865-3874 `rotate(double angle, Axis axis)`. Called as
+/// `<T as GeometryScalarOverloads>::scale(x, ...)` and so on.
+pub trait GeometryScalarOverloads {
+    fn scale(this: &mut Self, x: f64, y: f64, z: f64);
+    fn rotate(this: &mut Self, angle: f64, axis: Axis);
+}
+
+impl GeometryScalarOverloads for ModelObject {
+    // Model.hpp:482 `void scale(double x, double y, double z) { this->scale(Vec3d(x, y, z)); }`
+    fn scale(this: &mut Self, x: f64, y: f64, z: f64) {
+        this.scale(&Vec3d::new(x, y, z));
+    }
+    // Model.cpp:1940-1947
+    fn rotate(this: &mut Self, angle: f64, axis: Axis) {
+        this.rotate_axis(angle, axis);
+    }
+}
+
+impl GeometryScalarOverloads for ModelVolume {
+    // Model.hpp:1088 `void scale(double x, double y, double z) { scale(Vec3d(x, y, z)); }`
+    fn scale(this: &mut Self, x: f64, y: f64, z: f64) {
+        this.scale(&Vec3d::new(x, y, z));
+    }
+    // Model.cpp:3865-3874
+    fn rotate(this: &mut Self, angle: f64, axis: Axis) {
+        this.rotate_axis(angle, axis);
+    }
+}
+
+/// ModelVolume's matrix and scalar overloads under the C++ names, each calling the port of that overload:
+/// Model.cpp:3622-3624 `set_transformation(const Transform3d &trafo)` (`set_transformation_matrix`),
+/// 3917-3927 `transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)`
+/// (`transform_this_mesh_matrix3`), Model.hpp:1096 `scale_geometry_after_creation(const float scale)`.
+pub trait ModelVolumeMatrixOverloads {
+    fn set_transformation(volume: &mut ModelVolume, trafo: &Transform3d);
+    fn transform_this_mesh(volume: &mut ModelVolume, matrix: &Matrix3d, fix_left_handed: bool);
+    fn scale_geometry_after_creation(volume: &mut ModelVolume, scale: f32);
+}
+
+impl ModelVolumeMatrixOverloads for ModelVolume {
+    // Model.cpp:3622-3624
+    fn set_transformation(volume: &mut ModelVolume, trafo: &Transform3d) {
+        volume.set_transformation_matrix(trafo);
+    }
+    // Model.cpp:3917-3927
+    fn transform_this_mesh(volume: &mut ModelVolume, matrix: &Matrix3d, fix_left_handed: bool) {
+        volume.transform_this_mesh_matrix3(matrix, fix_left_handed);
+    }
+    // Model.hpp:1096 `{ this->scale_geometry_after_creation(Vec3f(scale, scale, scale)); }`
+    fn scale_geometry_after_creation(volume: &mut ModelVolume, scale: f32) {
+        volume.scale_geometry_after_creation(&Vec3f::new(scale, scale, scale));
+    }
+}
+
+/// ModelVolume's remaining scalar overloads under the C++ names (Model.hpp:1085, 1089).
+pub trait ModelVolumeScalarOverloads {
+    fn translate(volume: &mut ModelVolume, x: f64, y: f64, z: f64);
+    fn scale(volume: &mut ModelVolume, s: f64);
+}
+
+impl ModelVolumeScalarOverloads for ModelVolume {
+    // Model.hpp:1085 `void translate(double x, double y, double z) { translate(Vec3d(x, y, z)); }`
+    fn translate(volume: &mut ModelVolume, x: f64, y: f64, z: f64) {
+        volume.translate(&Vec3d::new(x, y, z));
+    }
+    // Model.hpp:1089 `void scale(double s) { scale(Vec3d(s, s, s)); }`
+    fn scale(volume: &mut ModelVolume, s: f64) {
+        volume.scale(&Vec3d::new(s, s, s));
+    }
+}
+
+/// ModelVolume::set_mesh's copying and shared-pointer overloads under the C++ name (Model.hpp:990, 994;
+/// the inherent `set_mesh` is the moving overload, 991). Called as
+/// `<ModelVolume as ModelVolumeSetMesh<A>>::set_mesh(volume, mesh)`.
+pub trait ModelVolumeSetMesh<A> {
+    fn set_mesh(volume: &mut ModelVolume, mesh: A);
+}
+
+impl<'a> ModelVolumeSetMesh<&'a ModelMesh> for ModelVolume {
+    // Model.hpp:990 `set_mesh(const TriangleMesh &mesh) { m_mesh = std::make_shared<const TriangleMesh>(mesh); }`
+    fn set_mesh(volume: &mut ModelVolume, mesh: &'a ModelMesh) {
+        volume.set_mesh(mesh.clone());
+    }
+}
+
+impl ModelVolumeSetMesh<Arc<ModelMesh>> for ModelVolume {
+    // Model.hpp:994 `set_mesh(std::shared_ptr<const TriangleMesh> &mesh) { m_mesh = mesh; }`
+    fn set_mesh(volume: &mut ModelVolume, mesh: Arc<ModelMesh>) {
+        volume.set_mesh_shared(mesh);
+    }
+}
+
 /// ModelObject methods for geometry and instance management.
 impl ModelObject {
     /// An object of the loaders: one merged mesh and one default instance (the IDs as

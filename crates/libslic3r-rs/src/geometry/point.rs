@@ -1790,31 +1790,61 @@ pub struct MinMax<T> {
     pub max: T,
 }
 
-/// Clamp `val` to the `[limit.min, limit.max]` range, returning whether it was modified.
-/// Point.hpp:608-619 (`template<typename T> static bool apply(T &val, const MinMax<T> &limit)`)
-pub fn apply<T: PartialOrd + Copy>(val: &mut T, limit: &MinMax<T>) -> bool {
-    // Point.hpp:610-613
-    if *val > limit.max {
-        *val = limit.max;
-        return true;
-    }
-    // Point.hpp:614-617
-    if *val < limit.min {
-        *val = limit.min;
-        return true;
-    }
-    // Point.hpp:618
-    false
+/// The value types of Point.hpp:603-619's two `apply` overloads: a value `T` (:608-619) or an
+/// `std::optional<T>` (:603-607, `Option<T>`), clamped to a `MinMax<T>`.
+pub trait MinMaxApply {
+    type T: PartialOrd + Copy;
+    /// Point.hpp:603-619 `apply(val, limit)`.
+    fn apply(&mut self, limit: &MinMax<Self::T>) -> bool;
 }
 
-/// Clamp an optional `val` to the `[limit.min, limit.max]` range.
-/// Point.hpp:603-607 (`static bool apply(std::optional<T> &val, const MinMax<T> &limit)`)
-pub fn apply_opt<T: PartialOrd + Copy>(val: &mut Option<T>, limit: &MinMax<T>) -> bool {
-    // Point.hpp:605-606
-    match val {
-        None => false,
-        Some(v) => apply(v, limit),
+macro_rules! min_max_apply_scalars {
+    ($($t:ty),*) => {
+        $(
+            impl MinMaxApply for $t {
+                type T = $t;
+                /// Point.hpp:608-619 `template<typename T> static bool apply(T &val, const MinMax<T> &limit)`.
+                fn apply(&mut self, limit: &MinMax<$t>) -> bool {
+                    // Point.hpp:610-613
+                    if *self > limit.max {
+                        *self = limit.max;
+                        return true;
+                    }
+                    // Point.hpp:614-617
+                    if *self < limit.min {
+                        *self = limit.min;
+                        return true;
+                    }
+                    // Point.hpp:618
+                    false
+                }
+            }
+        )*
+    };
+}
+min_max_apply_scalars!(f64, f32, i32, i64, u32, usize);
+
+impl<S: MinMaxApply<T = S> + PartialOrd + Copy> MinMaxApply for Option<S> {
+    type T = S;
+    /// Point.hpp:603-607 `template<typename T> static bool apply(std::optional<T> &val, const MinMax<T> &limit)`.
+    fn apply(&mut self, limit: &MinMax<S>) -> bool {
+        // Point.hpp:605-606
+        match self {
+            None => false,
+            Some(v) => v.apply(limit),
+        }
     }
+}
+
+/// Clamp `val` to the `[limit.min, limit.max]` range, returning whether it was modified: Point.hpp:603-619's
+/// `apply`, both overloads (a value, or an optional value), through [`MinMaxApply`].
+pub fn apply<V: MinMaxApply>(val: &mut V, limit: &MinMax<V::T>) -> bool {
+    val.apply(limit)
+}
+
+/// Clamp an optional `val` to the `[limit.min, limit.max]` range (Point.hpp:603-607): [`apply`] on an `Option`.
+pub fn apply_opt<T: MinMaxApply<T = T> + PartialOrd + Copy>(val: &mut Option<T>, limit: &MinMax<T>) -> bool {
+    apply(val, limit)
 }
 
 /// To be used by hash maps as a spatial hash of a point.

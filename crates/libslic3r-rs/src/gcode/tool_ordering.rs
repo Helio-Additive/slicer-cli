@@ -7934,5 +7934,38 @@ pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
         Some(&mut filament_sequences),
         &HashMap::new(),
     );
+    // R1028 (gate LIVE_GROUPING_STATISTICS): :3622-3629 Stage 6, calculate_and_store_statistics. On a
+    // printer with several extruders in a mode other than Auto For Flush it groups the filaments once
+    // more for flush (:2774-2776 get_recommended_filament_maps(.., fmmAutoForFlush, ..)), which throws
+    // when no nozzle is installed (FilamentGroup.cpp 1029). The statistics are not read by the live
+    // export (FIDELITY-NOTE: only the call and its error are taken).
+    if crate::faithful_gate("LIVE_GROUPING_STATISTICS") {
+        let layer_data = LayerData {
+            layer_filaments: layer_filaments.to_vec(),
+            used_filaments: used_filaments.clone(),
+            physical_unprintables: physical_unprintables.clone(),
+            geometric_unprintables: geometric_unprintables.clone(),
+            filament_unprintable_volumes: filament_unprintable_volumes.clone(),
+        };
+        // :2815-2842 prepare_ordering_context
+        let support_multi_nozzle = cfg_ints(config, "extruder_max_nozzle_count").iter().any(|&v| v > 1)
+            && (cfg_bool(config, "handle_hotend_as_extruder") || cfg_floats(config, "nozzle_diameter").len() > 1);
+        let ordering_context = OrderingContext {
+            filament_lists: filament_lists.clone(),
+            get_custom_seq: group_reorder::create_custom_seq_function(config, !reorder_first_layer, &first_layer_filaments),
+            support_multi_nozzle,
+            support_dynamic_map: cfg_bool(config, "enable_filament_dynamic_map"),
+        };
+        let mut ordering = ToolOrdering::new(ToolOrderingConfig::default());
+        ordering.calculate_and_store_statistics(
+            &print,
+            config,
+            &grouping_result,
+            &layer_data,
+            &ordering_context,
+            &nozzle_flush_mtx,
+            &filament_sequences,
+        )?;
+    }
     Ok((filament_sequences, filament_maps, maps_to_config))
 }
