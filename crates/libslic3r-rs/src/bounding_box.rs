@@ -429,47 +429,27 @@ impl BoundingBox {
     /// C++:     out.merge(Point(this->max(0), this->min(1)).rotated(angle));
     /// C++:     return out;
     /// C++: }
-    pub fn rotated(&self, angle: f64) -> Self {
-        let mut out = Self::new();
-        out.merge_point(self.min.rotate(angle));
-        out.merge_point(self.max.rotate(angle));
-        out.merge_point(Point::new(self.min.x, self.max.y).rotate(angle));
-        out.merge_point(Point::new(self.max.x, self.min.y).rotate(angle));
-        out
+    /// BoundingBox.cpp:35-54 `rotated(angle)` / `rotated(angle, center)`, both overloads (see
+    /// [`BoundingBoxRotateArg`]: an angle, or an angle and a centre).
+    pub fn rotated<A: BoundingBoxRotateArg>(&self, a: A) -> Self {
+        a.rotated_box(self)
     }
 
-    /// Return a rotated bounding box (around a center point)
-    /// BoundingBox.cpp:46-54
-    /// C++: BoundingBox BoundingBox::rotated(double angle, const Point &center) const
-    /// C++: {
-    /// C++:     BoundingBox out;
-    /// C++:     out.merge(this->min.rotated(angle, center));
-    /// C++:     out.merge(this->max.rotated(angle, center));
-    /// C++:     out.merge(Point(this->min(0), this->max(1)).rotated(angle, center));
-    /// C++:     out.merge(Point(this->max(0), this->min(1)).rotated(angle, center));
-    /// C++:     return out;
-    /// C++: }
+    /// Return a rotated bounding box (around a center point): `rotated((angle, center))`.
     pub fn rotated_around(&self, angle: f64, center: Point) -> Self {
-        let mut out = Self::new();
-        out.merge_point(self.min.rotate_around(angle, center));
-        out.merge_point(self.max.rotate_around(angle, center));
-        out.merge_point(Point::new(self.min.x, self.max.y).rotate_around(angle, center));
-        out.merge_point(Point::new(self.max.x, self.min.y).rotate_around(angle, center));
-        out
+        self.rotated((angle, center))
     }
 
-    /// Rotate the bounding box in place
-    /// BoundingBox.hpp:205
-    /// C++: void rotate(double angle) { (*this) = this->rotated(angle); }
-    pub fn rotate(&mut self, angle: f64) {
-        *self = self.rotated(angle);
+    /// BoundingBox.hpp:205-206 `rotate(angle)` / `rotate(angle, center)`: `(*this) = this->rotated(...)`.
+    pub fn rotate<A: BoundingBoxRotateArg>(&mut self, a: A) {
+        *self = self.rotated(a);
     }
 
     /// Rotate the bounding box around a center point in place
     /// BoundingBox.hpp:206
     /// C++: void rotate(double angle, const Point &center) { (*this) = this->rotated(angle, center); }
     pub fn rotate_around(&mut self, angle: f64, center: Point) {
-        *self = self.rotated_around(angle, center);
+        self.rotate((angle, center));
     }
 
     /// Align the min corner to a grid of cell_size x cell_size cells
@@ -2078,5 +2058,37 @@ impl BoundingBox3 {
     /// BoundingBox3Base::contains, both overloads (see [`BoundingBoxContainsArg`]).
     pub fn contains<A: BoundingBoxContainsArg<BoundingBox3>>(&self, a: A) -> bool {
         a.contained_in(self)
+    }
+}
+
+/// The arguments of BoundingBox's `rotated` / `rotate` overloads (BoundingBox.cpp:35-54, BoundingBox.hpp:205-206):
+/// an angle (rotation about the origin) or an angle and a centre.
+pub trait BoundingBoxRotateArg {
+    fn rotated_box(self, bb: &BoundingBox) -> BoundingBox;
+}
+
+impl BoundingBoxRotateArg for f64 {
+    /// BoundingBox.cpp:35-44 `BoundingBox::rotated(double angle)`: the box of the four rotated corners.
+    fn rotated_box(self, bb: &BoundingBox) -> BoundingBox {
+        let angle = self;
+        let mut out = BoundingBox::new();
+        out.merge_point(bb.min.rotate(angle));
+        out.merge_point(bb.max.rotate(angle));
+        out.merge_point(Point::new(bb.min.x, bb.max.y).rotate(angle));
+        out.merge_point(Point::new(bb.max.x, bb.min.y).rotate(angle));
+        out
+    }
+}
+
+impl BoundingBoxRotateArg for (f64, Point) {
+    /// BoundingBox.cpp:46-54 `BoundingBox::rotated(double angle, const Point &center)`.
+    fn rotated_box(self, bb: &BoundingBox) -> BoundingBox {
+        let (angle, center) = self;
+        let mut out = BoundingBox::new();
+        out.merge_point(bb.min.rotate_around(angle, center));
+        out.merge_point(bb.max.rotate_around(angle, center));
+        out.merge_point(Point::new(bb.min.x, bb.max.y).rotate_around(angle, center));
+        out.merge_point(Point::new(bb.max.x, bb.min.y).rotate_around(angle, center));
+        out
     }
 }

@@ -4507,6 +4507,12 @@ pub fn extrude_entity(
                         // a raft gap bridges that gap (bridge speed). R1030 RAFT_OBJECT_BASE_SPEEDS sets the flag; the
                         // pin's other non-bed bottom surfaces (internal_solid_infill_speed) are not ported here.
                         ExtrusionRole::BottomSurface if writer.object_base_over_raft_gap => config.bridge_speed,
+                        // GCode.cpp:7777-7778: any other bottom surface off the bed (a gapless raft interface, a
+                        // zero-gap support contact) prints at `internal_solid_infill_speed` (`solid_infill_speed`
+                        // here). R1031 BOTTOM_SURFACE_OFF_BED_SPEED (faithful); `=0`: the wall speed as before.
+                        ExtrusionRole::BottomSurface if crate::faithful_gate("BOTTOM_SURFACE_OFF_BED_SPEED") => {
+                            config.solid_infill_speed
+                        }
                         ExtrusionRole::GapFill => config.gap_fill_speed,
                         ExtrusionRole::FloatingVerticalShell if use_seperate_speed => {
                             config.bridge_speed

@@ -1418,8 +1418,18 @@ impl Print {
             // -- change_layer() -- GCode.cpp:3922-3983 --
             writer.write_raw("; CHANGE_LAYER");
             // A support-only entry carries its support layer in both members (collect_layers_to_print_object).
-            cooling_flush_flags
-                .push(all_layers[i..j].iter().any(|l| l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer))));
+            // R1031 COOLING_FLUSH_AT_RAFT_LAYER (faithful): GCode.cpp:6399 `cooling_buffer_flush = object_layer ||
+            // raft_layer || last_layer`, `raft_layer` a support layer whose id is below the object's raft layers
+            // (GCode.cpp:4941-4949); the raft's count is the live slice's `raft_lift` (LIVE_RAFT_SLICE). `=0`: a
+            // raft layer was cooled together with the next object layer.
+            let raft_flush = crate::faithful_gate("COOLING_FLUSH_AT_RAFT_LAYER");
+            cooling_flush_flags.push(all_layers[i..j].iter().any(|l| {
+                l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer))
+                    || (raft_flush
+                        && l.support_layer.map_or(false, |sl| {
+                            self.objects[l.object_idx].raft_lift.map_or(false, |(raft_layers, _)| sl.id() < raft_layers)
+                        }))
+            }));
             // R1025 LIFT_OVERHANGS_AT_LAYER_START (faithful): the pin's is_through_overhang gathers, at every
             // travel, the object layers whose print_z lies in the 0.4 mm below `m_layer->print_z` and up to it
             // (GCode.cpp:8376-8384, PrintObject::get_certain_layers), so a travel between the supports of a
@@ -1861,13 +1871,21 @@ impl Print {
             for ltp in &all_layers[i..j] {
                 let object = &self.objects[ltp.object_idx];
                 // GCode.hpp:713 on_first_layer(): `m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON`. R1030
-                // RAFT_OBJECT_BASE_SPEEDS (opt-in, with LIVE_RAFT_SLICE): an object laid above a raft (`raft_lift`)
-                // has no first layer of its own: its first layer is numbered after the raft's and starts above it,
-                // so its walls take their own speeds and accelerations, and its bottom surface the bridge speed
-                // over a raft gap (GCode.cpp:7752-7779, path_starts_at_object_base, GCode.hpp:719-723). Opt-in:
-                // the layer's lines then equal slicer_cli's, but the port's print time estimate (M73) moves away
-                // from slicer_cli's on the raft jobs and lowers their in-order score.
-                let raft_object_base = object.raft_lift.is_some() && ltp.layer_idx == 0 && crate::opt_in_gate("RAFT_OBJECT_BASE_SPEEDS");
+                // RAFT_OBJECT_BASE_SPEEDS (faithful since R1031, with LIVE_RAFT_SLICE): an object laid above a raft
+                // (`raft_lift`) has no first layer of its own: its first layer is numbered after the raft's and starts
+                // above it, so its walls take their own speeds and accelerations, and its bottom surface the bridge
+                // speed over a raft gap (GCode.cpp:7752-7779, path_starts_at_object_base, GCode.hpp:719-723). It was
+                // opt-in in R1030 because it also lifted the raft's base layer (below, RAFT_BASE_LAYER_FIRST) and the
+                // raft's layers were cooled with the object's (COOLING_FLUSH_AT_RAFT_LAYER); with both the raft jobs'
+                // G-code is slicer_cli's. `=0`: every object's layer_idx 0 is a first layer.
+                // R1031 RAFT_BASE_LAYER_FIRST (faithful): `layer_idx` 0 is also the raft's base layer (a support-only
+                // entry carries the support layer's id, collect_layers_to_print_object), which IS a first layer (id 0,
+                // bottom_z 0): only the object's own first layer is lifted. `=0`: R1030's opt-in arm.
+                let is_object_layer = ltp.support_layer.map_or(true, |sl| !std::ptr::eq(sl, ltp.layer));
+                let raft_object_base = object.raft_lift.is_some()
+                    && ltp.layer_idx == 0
+                    && crate::faithful_gate("RAFT_OBJECT_BASE_SPEEDS")
+                    && (is_object_layer || !crate::faithful_gate("RAFT_BASE_LAYER_FIRST"));
                 let is_first_layer = ltp.layer_idx == 0 && !raft_object_base;
                 writer.object_base_over_raft_gap = raft_object_base && object.raft_gap_object > 0.;
 

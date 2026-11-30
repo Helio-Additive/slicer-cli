@@ -5274,6 +5274,181 @@ mod cli_temperature_tests {
     }
 }
 
+/// R1031 (several model files, #35), stage 2, not called on the live path: ModelArrange.cpp 117-150
+/// `get_instance_arrange_poly` (`get_arrange_poly`, 91-111: the instance's arrange polygon, `bed_idx` 0;
+/// then the first extruder's bed and print temperatures). FIDELITY-NOTE: the filament temperature types
+/// (150-160) are not set; they matter only for jobs mixing temperature types.
+fn cli_instance_arrange_poly(
+    object: &crate::model::ModelObject,
+    instance: &crate::model::ModelInstance,
+    config: &DynamicPrintConfig,
+) -> crate::arrange::ArrangePolygon {
+    use crate::config::ConfigOptionResolver;
+    let mut ap = crate::arrange::ArrangePolygon::default();
+    instance.get_arrange_polygon(object, &mut ap, config, &std::collections::BTreeMap::new());
+    ap.bed_idx = 0;
+    let first_extruder_id = ap.extrude_id_filament_types.keys().next().copied().unwrap_or(1) - 1;
+    let int_at = |key: &str, idx: i32| -> Option<i32> {
+        let opt = config.option(key)?;
+        let v = opt.as_vector_base()?.vserialize().ok()?;
+        let s = v.get(idx.max(0) as usize).or_else(|| v.first())?;
+        s.parse::<i32>().ok()
+    };
+    if config.option("curr_bed_type").is_some() {
+        ap.bed_temp = 0;
+        ap.first_bed_temp = 0;
+        let bed = crate::print_config::enums::BedType::from_i32(
+            config.option("curr_bed_type").and_then(|o| o.get_int().ok()).unwrap_or(0),
+        );
+        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_key(bed), first_extruder_id) {
+            ap.bed_temp = v;
+        }
+        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_1st_layer_key(bed), first_extruder_id) {
+            ap.first_bed_temp = v;
+        }
+    }
+    if let Some(v) = int_at("nozzle_temperature", first_extruder_id) {
+        ap.print_temp = v;
+    }
+    if let Some(v) = int_at("nozzle_temperature_initial_layer", first_extruder_id) {
+        ap.first_print_temp = v;
+    }
+    if let Some(v) = int_at("temperature_vitrification", first_extruder_id) {
+        ap.vitrify_temp = v;
+    }
+    ap
+}
+
+/// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` (one bed): the
+/// wrapping region when wrapping detection is on, then one fixed virtual item per four points of
+/// `bed_exclude_area`, inflated by `inflation`.
+fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, config: &DynamicPrintConfig, inflation: crate::Coord) {
+    use crate::config::ConfigOptionResolver;
+    let points_of = |key: &str| -> Vec<(f64, f64)> {
+        let Some(opt) = config.option(key) else { return Vec::new() };
+        let Some(v) = opt.as_vector_base().and_then(|v| v.vserialize().ok()) else { return Vec::new() };
+        v.iter()
+            .filter_map(|s| {
+                let (x, y) = s.split_once('x')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            })
+            .collect()
+    };
+    let virt = |contour: crate::geometry::Polygon, name: String| {
+        let mut ret = crate::arrange::ArrangePolygon::default();
+        ret.poly.contour = contour;
+        ret.translation = crate::Point::new(0, 0);
+        ret.rotation = 0.0;
+        ret.is_virt_object = true;
+        ret.bed_idx = 0;
+        ret.height = 1.0;
+        ret.name = name;
+        ret.inflation = inflation;
+        ret
+    };
+    let wrapping = config.option("enable_wrapping_detection").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+    if wrapping {
+        let area = points_of("wrapping_exclude_area");
+        if !area.is_empty() {
+            let contour = crate::geometry::Polygon::from_points(area.iter().map(|&(x, y)| crate::Point::new(crate::scale(x), crate::scale(y))).collect());
+            out.push(virt(contour, "WrappingRegion".to_owned()));
+        }
+    }
+    // arrange_exclude_boxes: a box per four points
+    let area = points_of("bed_exclude_area");
+    let mut boxes = Vec::new();
+    let mut bb: Option<(f64, f64, f64, f64)> = None;
+    for (index, &(x, y)) in area.iter().enumerate() {
+        if index % 4 == 0 {
+            bb = None;
+        }
+        bb = Some(match bb {
+            None => (x, y, x, y),
+            Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x), d.max(y)),
+        });
+        if index % 4 == 3 {
+            boxes.push(bb.unwrap());
+        }
+    }
+    for (index, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
+        let s = crate::scale;
+        let contour = crate::geometry::Polygon::from_points(vec![
+            crate::Point::new(s(x0), s(y0)),
+            crate::Point::new(s(x1), s(y0)),
+            crate::Point::new(s(x1), s(y1)),
+            crate::Point::new(s(x0), s(y1)),
+        ]);
+        out.push(virt(contour, format!("ExcludedRegion{index}")));
+    }
+}
+
+/// main.cpp 4471-4783 `arrange_on_bed` for model files (Bambu arm), not called on the live path: the
+/// instances' polygons, the exclusion areas, the arrangement settings, `arrangement::arrange`, the results
+/// written back (`apply_arrange_result`, ModelArrange.cpp 98-107), `ensure_on_bed`, and each object's
+/// centre as the `arranged` event reports it (main.cpp 3542-3547, 4764-4770). FIDELITY-NOTE: the prime
+/// tower's fixed item (4512-4651) is not added; `None` when the arrangement fails.
+#[allow(dead_code)]
+pub(crate) fn cli_arrange_model_files(model: &mut crate::model::Model, config: &DynamicPrintConfig) -> Option<Vec<(String, f64, f64)>> {
+    for object in model.objects.iter_mut() {
+        object.ensure_on_bed(false);
+    }
+    let mut selected = crate::arrange::ArrangePolygons::new();
+    let mut unprintable = crate::arrange::ArrangePolygons::new();
+    let mut owners: Vec<(usize, usize)> = Vec::new();
+    let mut unprintable_owners: Vec<(usize, usize)> = Vec::new();
+    for (oi, object) in model.objects.iter().enumerate() {
+        for (ii, instance) in object.instances.iter().enumerate() {
+            let mut ap = cli_instance_arrange_poly(object, instance, config);
+            if instance.printable {
+                ap.itemid = selected.len() as i32;
+                selected.push(ap);
+                owners.push((oi, ii));
+            } else {
+                ap.itemid = unprintable.len() as i32;
+                unprintable.push(ap);
+                unprintable_owners.push((oi, ii));
+            }
+        }
+    }
+    let mut unselected = crate::arrange::ArrangePolygons::new();
+    // main.cpp 4657
+    cli_arrange_add_exclude_areas(&mut unselected, config, 0);
+    let (mut params, beds) = cli_model_files_arrange_params(config, &mut selected, &mut unselected);
+    // main.cpp 4710
+    cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0));
+    // main.cpp 4713-4714
+    crate::arrange::arrange(&mut selected, &unselected, &beds, &params);
+    crate::arrange::arrange(&mut unprintable, &crate::arrange::ArrangePolygons::new(), &beds, &params);
+    if selected.iter().any(|ap| ap.bed_idx != 0) {
+        return None;
+    }
+    for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
+        for (ap, &(oi, ii)) in aps.iter().zip(owners.iter()) {
+            if ap.is_arranged() {
+                let t = crate::geometry::geometry::Vec2d::new(ap.translation.x as f64, ap.translation.y as f64);
+                crate::model::ModelInstance::apply_arrange_result(&mut model.objects[oi], ii, &t, ap.rotation);
+            }
+        }
+    }
+    for object in model.objects.iter_mut() {
+        object.ensure_on_bed(false);
+    }
+    Some(
+        model
+            .objects
+            .iter()
+            .map(|object| {
+                let mut bb = crate::bounding_box::BoundingBoxf3::default();
+                for i in 0..object.instances.len() {
+                    bb.merge_bb(&object.instance_bounding_box(i, false));
+                }
+                let c = bb.center();
+                (object.name.clone(), c.x, c.y)
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod cli_model_files_arrange_params_tests {
     use super::*;
@@ -5318,5 +5493,60 @@ mod cli_model_files_arrange_params_tests {
         let (params, _) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
         assert!(params.is_seq_print);
         assert!(params.align_to_y_axis);
+    }
+}
+
+#[cfg(test)]
+mod cli_arrange_model_files_tests {
+    use super::*;
+
+    fn calib_settings() -> serde_json::Value {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let file = std::fs::File::open(root.join("tests/fixtures/calib_base.3mf")).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("Metadata/project_settings.config").unwrap(), &mut text).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// Model files loaded as the command line loads them (cli_model_load.cpp desktop_place_on_bed,
+    /// Plater.cpp 9151-9166, 9550-9560): centred on their origin and set on the bed, then centred again with
+    /// one instance.
+    fn load_cubes(count: usize) -> crate::model::Model {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let stl = root.join("tests/rust-engine/fixtures/Cube_25.6.stl");
+        let mut model = crate::model::Model::new();
+        for name in ["a.stl", "b.stl", "c.stl"].into_iter().take(count) {
+            // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
+            assert!(crate::stl::load_stl(&stl, &mut model, Some(name), None, 80));
+        }
+        for object in model.objects.iter_mut() {
+            object.center_around_origin(false);
+            object.ensure_on_bed(false);
+            if object.instances.is_empty() {
+                object.center_around_origin(true);
+                object.add_instance();
+            }
+            object.ensure_on_bed(false);
+        }
+        model
+    }
+
+    /// The `arranged` events of the one-worker slicer_cli for `--config <calib settings> --slice 1
+    /// -o out.gcode a.stl b.stl [c.stl]` with copies of Cube_25.6.stl (main.cpp 4764-4776), as the event prints
+    /// the centres.
+    #[test]
+    fn cubes_as_slicer_cli_places_them() {
+        let config = crate::g_code::full_print_config_from_settings(&calib_settings());
+        let cases: [(usize, &[(&str, f64, f64)]); 2] = [
+            (2, &[("a.stl", 128.0, 141.79999), ("b.stl", 127.99999000000003, 114.20001)]),
+            (3, &[("a.stl", 141.79999, 141.79999), ("b.stl", 141.79999, 114.20001), ("c.stl", 114.20001, 127.99999000000003)]),
+        ];
+        for (count, expected) in cases {
+            let mut model = load_cubes(count);
+            let placed = cli_arrange_model_files(&mut model, &config).expect("arranged");
+            let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
+            assert_eq!(placed, expected, "{count} cubes");
+        }
     }
 }

@@ -6156,5 +6156,45 @@
    "SlicingParameters::raft_layers",
    "SlicingParameters::first_object_layer_height_fixed"
   ]
+ },
+ {
+  "unit": "BoundingBox",
+  "round": 1031,
+  "evidence": "tests/bounding_box_rotate_native_parity.rs (bounding_box_rotate_scale_match_the_pin) against tests/data/bounding_box_rotate/gen.cpp: BoundingBox::rotated and rotate, both overloads (about the origin and about a centre; BoundingBox.cpp:35-54, BoundingBox.hpp:205-206), on 4,000 boxes and angles (multiples of 90 degrees and random; spans 1e3 and 3e7); BoundingBox::scaled (BoundingBox.cpp:56-61), BoundingBoxBase::scale and reset (BoundingBox.hpp:37, BoundingBox.cpp:63-70) on 3,000 boxes; BoundingBoxBase<Vec2d>::scale on 2,000 BoundingBoxf boxes: corners and defined flags equal bit for bit.",
+  "functions": [
+   "BoundingBox::rotated",
+   "BoundingBox::rotate",
+   "BoundingBox::scaled",
+   "BoundingBoxBase::reset",
+   "BoundingBoxBase::scale"
+  ]
+ },
+ {
+  "unit": "utils",
+  "round": 1031,
+  "evidence": "tests/utils_dirs_native_parity.rs (utils_dirs_match_the_pin) against tests/data/utils_dirs/gen.cpp, linked with slicer_cli's libslic3r: 3,000 cases setting the var, resources, temporary, localization, system-shapes and data directories to generated strings (separators, dots, a UTF-8 letter, empty) and reading them back, var() of non-existent file names (empty, relative, '/'-leading), custom_shapes_dir(), is_shapes_dir() and encode_path / decode_path: all strings and booleans equal. The test found var() joining with std::path where the pin uses boost::filesystem v3's operator/ (faithful gate UTILS_VAR_BOOST_APPEND).",
+  "functions": [
+   "set_var_dir",
+   "var",
+   "set_resources_dir",
+   "set_temporary_dir",
+   "set_local_dir",
+   "set_sys_shapes_dir",
+   "set_data_dir",
+   "custom_shapes_dir",
+   "is_shapes_dir",
+   "encode_path",
+   "decode_path"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1031,
+  "evidence": "app_slice.rs cli_arrange_model_files_tests: two and three Cube_25.6.stl loaded as the command line loads model files, arranged with the calibration project's X1C settings through ModelInstance::get_arrange_polygon, arrangement::arrange and ModelInstance::apply_arrange_result; each object's centre equals the one-worker slicer_cli's `arranged` event for `--config <settings> --slice 1` with the same files (exact doubles: 128.0, 141.79999, 127.99999000000003, 114.20001 for two cubes; 141.79999 / 114.20001 / 127.99999000000003 for three).",
+  "functions": [
+   "ModelInstance::get_arrange_polygon",
+   "ModelInstance::apply_arrange_result"
+  ],
+  "notes": "The check runs the whole arrangement (arrange.rs, worker A's, verified separately); the prime tower's fixed item of main.cpp 4512-4651 is not added by the front-end function and does not change these two jobs."
  }
 ]

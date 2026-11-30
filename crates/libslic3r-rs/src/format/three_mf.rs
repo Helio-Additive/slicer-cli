@@ -4824,3 +4824,49 @@ impl coordinate_policy_scientific {
         coordinate_policy_fixed::trailing_zeros(n)
     }
 }
+
+/// R1031: the static expat callbacks of `_3MF_Importer` under their C++ names (3mf.cpp 2221-2254: each casts
+/// `userData` to the importer and, when it is not null, calls the member of the same name). `user_data` is the
+/// importer or `None` (the null `userData`). Called as `<_3MF_Importer as _3MFImporterXmlCallbacks>::name(..)`.
+pub trait _3MFImporterXmlCallbacks {
+    fn _handle_start_model_xml_element(user_data: Option<&mut Self>, name: &str, attributes: &[(String, String)]) -> std::result::Result<(), VersionError>;
+    fn _handle_end_model_xml_element(user_data: Option<&mut Self>, name: &str) -> std::result::Result<(), VersionError>;
+    fn _handle_model_xml_characters(user_data: Option<&mut Self>, s: &str);
+    fn _handle_start_config_xml_element(user_data: Option<&mut Self>, name: &str, attributes: &[(String, String)]);
+    fn _handle_end_config_xml_element(user_data: Option<&mut Self>, name: &str);
+}
+
+impl<'a> _3MFImporterXmlCallbacks for _3MF_Importer<'a> {
+    // 3mf.cpp 2221-2226
+    fn _handle_start_model_xml_element(user_data: Option<&mut Self>, name: &str, attributes: &[(String, String)]) -> std::result::Result<(), VersionError> {
+        match user_data {
+            Some(importer) => importer._handle_start_model_xml_element(name, attributes),
+            None => Ok(()),
+        }
+    }
+    // 3mf.cpp 2228-2233
+    fn _handle_end_model_xml_element(user_data: Option<&mut Self>, name: &str) -> std::result::Result<(), VersionError> {
+        match user_data {
+            Some(importer) => importer._handle_end_model_xml_element(name),
+            None => Ok(()),
+        }
+    }
+    // 3mf.cpp 2235-2240
+    fn _handle_model_xml_characters(user_data: Option<&mut Self>, s: &str) {
+        if let Some(importer) = user_data {
+            importer._handle_model_xml_characters(s);
+        }
+    }
+    // 3mf.cpp 2242-2247
+    fn _handle_start_config_xml_element(user_data: Option<&mut Self>, name: &str, attributes: &[(String, String)]) {
+        if let Some(importer) = user_data {
+            importer._handle_start_config_xml_element(name, attributes);
+        }
+    }
+    // 3mf.cpp 2249-2254
+    fn _handle_end_config_xml_element(user_data: Option<&mut Self>, name: &str) {
+        if let Some(importer) = user_data {
+            importer._handle_end_config_xml_element(name);
+        }
+    }
+}

@@ -9115,6 +9115,19 @@ pub trait ConfigBaseOptionThrowTypedMut: ConfigBaseTyped {
 
 impl<C: ConfigBaseTyped> ConfigBaseOptionThrowTypedMut for C {}
 
+/// Config.hpp:2770-2771 `template<class T> T* opt(const t_config_option_key &opt_key, bool create = false)`:
+/// `dynamic_cast<T*>(this->option(opt_key, create))` (the option, created when asked, as the type `T` when it
+/// is one).
+pub trait DynamicConfigOptMut {
+    fn opt<'a, T: 'static>(config: &'a mut DynamicConfig, opt_key: &str, create: bool) -> CfgResult<Option<&'a mut T>>;
+}
+
+impl DynamicConfigOptMut for DynamicConfig {
+    fn opt<'a, T: 'static>(config: &'a mut DynamicConfig, opt_key: &str, create: bool) -> CfgResult<Option<&'a mut T>> {
+        Ok(config.option_mut(opt_key, create)?.and_then(|o| o.as_any_mut().downcast_mut::<T>()))
+    }
+}
+
 /// DynamicConfig's indexed accessors under the C++ names: Config.hpp:2829
 /// `int opt_enum(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_enum_at`) and
 /// `bool opt_bool(const t_config_option_key &opt_key, unsigned int idx) const` (`opt_bool_at`).

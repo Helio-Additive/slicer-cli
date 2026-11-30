@@ -438,7 +438,7 @@ pub struct GCodeWriter {
     /// R227: native m_is_first_layer (GCodeWriter set_first_layer) — travel
     /// accel selection reads m_first_layer_travel_accelerations on layer 0.
     pub is_first_layer: bool,
-    /// R1030 RAFT_OBJECT_BASE_SPEEDS (opt-in): the object layer being printed is the first one above a raft with a gap
+    /// R1030 RAFT_OBJECT_BASE_SPEEDS (faithful since R1031): the object layer being printed is the first one above a raft with a gap
     /// (GCode.cpp:7752-7779: `path_starts_at_object_base(path)` and `slicing_parameters().gap_raft_object > 0`),
     /// whose bottom surface takes the bridge speed. Set by the export for each object layer.
     pub object_base_over_raft_gap: bool,

@@ -255,9 +255,80 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1028 | The job on the defaults byte-identical: nozzle lines per extruder of the print, the lift window of every lift, reversible infill paths outside the grid pattern, the height tag before the fan marker, the skirt's unretract and the skirt around a brim; a settings file's filament overrides of all retraction keys; a painted object's regions for every filament; the grouping for flush's refusal; the position after a time-lapse template; `AutoArranger::objfunc`; C++ names of 23 Model overloads; Point, Polygon and both priority queues compared with the pin. | Fill, GCode, GCodeWriter, Print, PrintApply, PrintConfig, ToolOrdering, Arrange, Model, Point, Polygon, MutablePriorityQueue, libslic3r | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1029 | #56 closed: the prime tower of the smooth time-lapse without tool changes and the time-lapse's physical extruder; the live brim from an unknown position and with the skirt's wipe path; `arrange` end to end for a rectangular bed (nester, first-fit, `finalAlign`); clang's contractions in two Geometry intersections; Model's overloads compared with the pin; overload names in Preset, AppConfig and Config. | GCode, Print, WipeTower, Arrange, Geometry, Model, Preset, AppConfig, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1030 | The raft in the live slice; the refusal of a multi-diameter plate with one nozzle diameter; the arrangement parameters of several model files; circle and irregular bins of the arrangement (not equal yet); BoundingBox `merge` and `contains` compared with the pin; `option_throw` under its C++ name. | PrintObjectSlice, Slicing, SupportMaterial, TreeSupport, PerimeterGenerator, GCode, main.cpp, Arrange, BoundingBox, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1031 | The raft closed (five raft jobs byte-identical); the concentric fill's truncated spacing; the arrangement on a circular bed; the command line's arrangement of several model files (not wired); `var()`'s path join; BoundingBox's rotations and utils' directories compared with the pin; overload names in 3mf, Model, Preset, Config. | GCode, Fill, FillConcentric, Arrange, main.cpp, ModelArrange, utils, BoundingBox, 3mf, Model, Preset, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1031. The raft closes (the fixtures keep R1030's bytes with the round's
+  seven gates on and off; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the fourteen identical jobs stay byte-identical and
+  five raft jobs join them, nineteen in all).
+  - The pillar under a slab on a raft, against the one-worker `slicer_cli`:
+    normal(auto) on 2 raft layers 9,153 of 9,202 to 9,810 lines, the same
+    bytes; tree(auto) on 2 23,892 of 24,029 to 24,555; normal(auto) on 3
+    6,939 of 9,341 to 9,958; tree(auto) on 3 13,697 of 23,989 to 24,540; a
+    raft without a contact gap 9,195 of 9,207 (its gate off) to 9,816.
+    `RAFT_OBJECT_BASE_SPEEDS` is faithful now: its 6m24s were not the
+    estimator's, its condition also caught the raft's base layer, which then
+    printed at `F9000` / `M204 S10000` instead of the first layer's `F3000` /
+    `S500`; `RAFT_BASE_LAYER_FIRST` (faithful) keeps the base layer a first
+    layer. `COOLING_FLUSH_AT_RAFT_LAYER` (faithful): every raft layer is
+    cooled on its own (GCode.cpp 4941-4949, 6399; the second raft layer had
+    no fan start and no slowdown). `FILL_LAYER_ID_ABOVE_RAFT` (faithful): the
+    filler's layer id counts from the object's first layer (Fill.cpp 701,
+    914); with three raft layers the solid infill was turned by 90 degrees.
+    `BOTTOM_SURFACE_OFF_BED_SPEED` (faithful): a bottom surface off the bed
+    and not over a raft gap prints at `internal_solid_infill_speed`
+    (GCode.cpp 7777-7778), not the wall speed.
+    `FILL_CONCENTRIC_MIN_SPACING_TRUNC` (faithful): `coord_t min_spacing =
+    scale_(spacing)` truncates (FillConcentric.cpp 22); the port rounded
+    (45708 against 45707) and every loop drifted one unit further.
+    `tests/rust-engine/raft_live_slice.py` compares the whole file now and has
+    the gapless case; `tests/rust-engine/tree_first_layer_paths.py` (tree
+    strong and hybrid, the first layer's support end points).
+  - The tree styles' first layer: the generator's paths equal a twin of the
+    pin's TreeSupport.cpp; `chain_and_reorder_extrusion_entities`
+    (TreeSupport.cpp 3491) orders eleven closed paths differently (pin 10, 9,
+    8r, 7r, 1, 2, 3, 4, 5r, 6, 0; port 7r, 8, 9, 10, 1, 2, 3r, 4r, 5r, 6, 0):
+    the tie between a closed path's two equal end points is broken
+    differently in `shortest_path.rs` or `kd_tree_indirect.rs`. Slim 14,481
+    of 14,668 to 14,557 of 14,669, strong 12,893 to 12,905 of 13,004, hybrid
+    11,540 to 11,544 of 12,269.
+  - The Grid audit on the pillar without supports: cubic, triangles,
+    tri-hexagon and grid byte-identical; support cubic (the adaptive octree is
+    not wired, so it fills as Grid) 5,073 of 6,187, honeycomb 6,280 of 6,406,
+    3D honeycomb 5,035 of 7,363, lightning 5,032 of 5,343; adaptive cubic is
+    refused.
+  - The arrangement: a circular bed agrees with the pin end to end (the
+    object function through `_trypack` on 200 beds, first-fit and
+    `finalAlign(Circle)` on 200, `bounding_circle` on 2,000 hulls, libnest2d's
+    `convexHull` on 3,000 sets; `arrange` on 80 circular beds), so `arrange`
+    accepts it. R1030's circular mismatches were beds of an odd number of
+    points, which `call_with_bed` takes for irregular in both engines (the
+    box's centre lies about r/1000 off the circle's). An irregular bed stays
+    refused: `boost/geometry/strategies/cartesian/intersection.hpp`
+    `assign()` multiplies coordinates of tens of millimetres in int64, the
+    product wraps and the cast back throws `negative_overflow`, which NLopt's
+    wrapper turns into a failure and `_trypack` into a zero score that wins.
+  - Several model files, stage 2 (not wired): `get_instance_arrange_poly`
+    (ModelArrange.cpp 91-150), `arrange_add_exclude_areas` (main.cpp
+    3685-3745), the two `arrange` calls, `apply_arrange_result`,
+    `ensure_on_bed` and the centres of the `arranged` event (3542-3547): two
+    and three cubes land where the one-worker `slicer_cli --slice 1` puts
+    them, bit for bit. Not ported: the prime tower's fixed item (4512-4651).
+    Without `--slice` `slicer_cli` slices two model files where they lie.
+  - `UTILS_VAR_BOOST_APPEND` (faithful): `var()` joins as boost::filesystem
+    v3's `operator/` (an empty name leaves the directory, a name starting
+    with `/` is appended); 670 of 3,000 generated cases differed.
+  - Checklist: BoundingBox `rotated` / `rotate` about the origin and about a
+    centre, `scaled`, `reset`, `scale`; utils' directory setters, `var`,
+    `encode_path`, `decode_path`; `ModelInstance::get_arrange_polygon` and
+    `apply_arrange_result` through the arrangement test; overload names in
+    `format/three_mf.rs`, `model.rs`, `preset.rs`, `config.rs`.
+  - Findings left open: the `filament_diameter_map` list is resolved in
+    PresetBundle (PresetBundle.cpp 3921-4460), not in the front end;
+    normal(auto) with `support_top_z_distance` 0 is 97.75% in order, not
+    looked into.
 - R1030. The raft (the fixtures keep R1029's bytes with the round's two gates
   on and off; the three-gate arm stays byte-identical to the one-worker
   `slicer_cli`; the fourteen identical jobs stay byte-identical).

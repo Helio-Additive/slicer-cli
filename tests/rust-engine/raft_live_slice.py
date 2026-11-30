@@ -16,11 +16,15 @@ carry the layer's id, LayerRegion.cpp 28 `m_layer->id() == 0`) and the
 extruding moves of its outer wall (no Elephant foot compensation above a raft,
 PrintObjectSlice.cpp 2277-2280), and the SHA-256 of that layer's lines less
 M73, and the number of spiral lifts (`G17`; the lift's overhangs are detected
-from the object layer above `raft_layers + 1`, PrintObject.cpp 1293-1300). The case normal-raft2 runs again with the port's opt-in gate
-RAFT_OBJECT_BASE_SPEEDS=1 (the first object layer is not a first layer: its own
-speeds and accelerations, the bridge speed for its bottom surface over the raft
-gap, GCode.hpp 713, GCode.cpp 7752-7779) and is compared with the same record,
-the layer's lines included; the
+from the object layer above `raft_layers + 1`, PrintObject.cpp 1293-1300), and
+the SHA-256 of the whole G-code: the first object layer is not a first layer
+(its own speeds and accelerations, the bridge speed for its bottom surface over
+the raft gap, GCode.hpp 713, GCode.cpp 7752-7779) while the raft's base layer
+is one, and every raft layer is cooled on its own (GCode.cpp 4941-4949, 6399
+`cooling_buffer_flush = object_layer || raft_layer || last_layer`), so with two
+raft layers, and with three (the filler's layer id less the object's first\nlayer's, Fill.cpp 701 and 914), the port's file is slicer_cli's byte for byte;
+so is it on a gapless raft, whose first object layer's bottom surface prints at
+internal_solid_infill_speed (GCode.cpp 7777-7778). The
 keys listed in OPEN are printed, not asserted, until the port matches them. Pass the
 CLI executable and --record to regenerate the vectors from the pinned Bambu CLI
 (the recorded file was written by a build of it limited to one worker).
@@ -44,13 +48,17 @@ CASES = {
     "tree-raft3": {"raft_layers": "3"},
     "normal-raft2": {"support_type": "normal(auto)", "raft_layers": "2"},
     "normal-raft3": {"support_type": "normal(auto)", "raft_layers": "3"},
+    # A gapless raft (raft_contact_distance 0): the first object layer's bottom surface is off the bed and does not
+    # bridge a gap, so it prints at internal_solid_infill_speed (GCode.cpp 7777-7778; set apart from the wall speed).
+    "normal-raft2-gapless": {"support_type": "normal(auto)", "raft_layers": "2", "raft_contact_distance": "0",
+                             "internal_solid_infill_speed": "100"},
 }
-# Not equal yet: with three raft layers the slab's first layers take a third Bridge block and two more
-# Internal solid infill blocks than slicer_cli prints.
-OPEN = {"tree-raft3": ["features", "object_base_layer"], "normal-raft3": ["features", "object_base_layer", "spiral_lifts"],
-        "tree-raft2": ["object_base_layer"], "normal-raft2": ["object_base_layer"]}
+# Keys printed, not asserted, until the port matches them: none since R1031 (the filler's layer id counts from
+# the object's first layer, Fill.cpp 701 and 914, so the third raft layer no longer turns the slab's solid infill
+# by 90 degrees).
+OPEN = {}
 # Run again with an environment for the port, compared with the record of the named case.
-OPT_IN = {"normal-raft2+RAFT_OBJECT_BASE_SPEEDS": ("normal-raft2", {"RAFT_OBJECT_BASE_SPEEDS": "1"})}
+OPT_IN = {}
 
 
 def slice_case(binary, directory, changes, env=None):
@@ -92,6 +100,7 @@ def slice_case(binary, directory, changes, env=None):
         if z == base_z and not line.startswith("M73"):
             base_layer.append(line)
     return {"status": run.returncode,
+            "gcode": hashlib.sha256(output.read_bytes()).hexdigest(),
             "object_base_layer": hashlib.sha256("\n".join(base_layer).encode()).hexdigest(),
             "object_base_wall_widths": base_walls,
             "object_base_outer_wall": base_outer,

@@ -6342,6 +6342,43 @@ impl GeometryScalarOverloads for ModelVolume {
 /// Model.cpp:3622-3624 `set_transformation(const Transform3d &trafo)` (`set_transformation_matrix`),
 /// 3917-3927 `transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)`
 /// (`transform_this_mesh_matrix3`), Model.hpp:1096 `scale_geometry_after_creation(const float scale)`.
+/// Model.cpp:4065-4069 `BoundingBoxf3 transform_bounding_box_in_assembly_view(const ModelVolume &volume) const`
+/// (`transform_volume_bounding_box_in_assembly_view`).
+pub trait ModelInstanceAssemblyViewVolumeBox {
+    fn transform_bounding_box_in_assembly_view(instance: &ModelInstance, volume: &ModelVolume) -> BoundingBoxf3;
+}
+
+impl ModelInstanceAssemblyViewVolumeBox for ModelInstance {
+    fn transform_bounding_box_in_assembly_view(instance: &ModelInstance, volume: &ModelVolume) -> BoundingBoxf3 {
+        instance.transform_volume_bounding_box_in_assembly_view(volume)
+    }
+}
+
+/// Model.cpp:4426-4437 `double getThermalLength(const std::vector<ModelVolume*> modelVolumePtrs)`
+/// (`get_thermal_length_volumes`, the object's volumes).
+pub trait ModelThermalLengthOfVolumes {
+    fn get_thermal_length(object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64;
+}
+
+impl ModelThermalLengthOfVolumes for Model {
+    fn get_thermal_length(object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64 {
+        Model::get_thermal_length_volumes(object, extruder_params)
+    }
+}
+
+/// Model.cpp:766-769 `int get_object_backup_id(ModelObject const& object) const`: the id the object already has
+/// (`object_backup_id_map.find(id)->second`; the C++ reads past the end for an object without one, the port
+/// panics). The inherent `get_object_backup_id` is the overload that makes a new one (757-764).
+pub trait ModelGetObjectBackupIdConst {
+    fn get_object_backup_id(model: &Model, object: &ModelObject) -> i32;
+}
+
+impl ModelGetObjectBackupIdConst for Model {
+    fn get_object_backup_id(model: &Model, object: &ModelObject) -> i32 {
+        model.object_backup_id_map[&object.id().id]
+    }
+}
+
 /// `model_volume_list_changed`'s other overloads under the C++ name: Model.cpp:4767-4802 with a
 /// `TypeFilterFn` (`model_volume_list_changed_by`) and 4809-4814 with a list of types
 /// (`model_volume_list_changed_types`). Called as `<ModelObject as ModelVolumeListChangedOverloads<A>>::..`.

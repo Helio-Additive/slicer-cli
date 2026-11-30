@@ -1,4 +1,4 @@
-//! Native parity of arrangement::arrange end to end on rectangular beds (Arrange.cpp 1195-1236 `arrange` with
+//! Native parity of arrangement::arrange end to end on rectangular and circular beds (Arrange.cpp 1195-1236 `arrange` with
 //! process_arrangeable, 915-1099 `_arrange`, the AutoArranger, the nester, first-fit and finalAlign;
 //! arrange::arrange) against vectors the pin's arrange wrote (tests/data/arrange_end_to_end/gen.cpp): 2 to 8
 //! convex and concave items, 0 to 2 unselected (fixed) items, min_obj_distance, inflation, bed shrink,
@@ -78,7 +78,7 @@ fn arrange_end_to_end_matches_the_pin() {
         let mut selected: Vec<ArrangePolygon> = (0..m).map(|_| r.ap()).collect();
         let k = r.i() as usize;
         let unselected: Vec<ArrangePolygon> = (0..k).map(|_| r.ap()).collect();
-        assert!(arrange(&mut selected, &unselected, &bed, &params), "a box bed");
+        assert!(arrange(&mut selected, &unselected, &bed, &params), "a rectangular or circular bed");
         let mut got: Vec<String> = Vec::new();
         for ap in &selected {
             got.push(ap.translation.x.to_string());
@@ -103,6 +103,6 @@ fn arrange_end_to_end_matches_the_pin() {
         }
     }
     eprintln!("arrange end to end: {cases} beds, {nitems} items, {bad} mismatching beds");
-    assert_eq!(cases, 200);
+    assert_eq!(cases, 280);
     assert!(first.is_empty(), "{bad} mismatches:\n{}", first.join("\n"));
 }

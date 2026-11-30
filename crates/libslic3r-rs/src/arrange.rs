@@ -4989,16 +4989,18 @@ pub fn _arrange_bin(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, nest_bin
 /// Arrange.cpp:1195-1236 `arrange(arrangables, excludes, bed, params)`: the bed dispatch (`call_with_bed`) and
 /// the template body for a box bed (an infinite bed is a box bin too): the items and fixed items from the
 /// arrangeables, the fixed items deflated by 2 * EPSILON, `_arrange`, and the translation, rotation, plate
-/// and order written back. Infinite and rectangular beds (box bins) are equal to the pin end to end. For a
-/// circular bed (`_Circle`) or an irregular bed (`ExPolygon`) the bins are ported (`_arrange_bin`) but not yet
-/// equal to the pin (R1030: 7 of 80 circular and 27 of 80 irregular generated beds differ; for the polygon bin
-/// boost::geometry::within throws inside the pin's object function, and libnest2d keeps a value-initialized
-/// optimizer result then); `arrange` returns false for those beds and leaves the arrangeables as they are.
+/// and order written back. Infinite, rectangular (box bins) and circular beds (`_Circle`) are equal to the pin end
+/// to end. For an irregular bed (`ExPolygon`) the bin is ported (`_arrange_bin`) but not equal to the pin: there
+/// the pin's boost::geometry::within throws boost::numeric::negative_overflow on some hulls (its cartesian
+/// intersection strategy casts an int64 product that wrapped back to int32), NLopt's wrapper turns that into a
+/// failure and libnest2d's `_trypack` keeps a value-initialized optimizer result; `arrange` returns false for
+/// an irregular bed and leaves the arrangeables as they are.
 pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) -> bool {
     let bin = match call_with_bed(bed, |b| match b {
         ArrangeBed::Infinite(ib) => Some(nfpplacer::NestBin::Box(ib.to_nestbin())),
         ArrangeBed::Box(bb) => Some(nfpplacer::NestBin::Box(bb.to_nestbin())),
-        ArrangeBed::Circle(_) | ArrangeBed::Polygon(_) => None,
+        ArrangeBed::Circle(c) => Some(nfpplacer::NestBin::Circle(c.to_nestbin())),
+        ArrangeBed::Polygon(_) => None,
     }) {
         Some(b) => b,
         None => return false,

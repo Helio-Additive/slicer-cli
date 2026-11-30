@@ -7196,6 +7196,28 @@ impl<'a> TreeSupport<'a> {
         let support_density: CoordF = min1(support_flow.spacing() / support_spacing);
         self.m_object.m_support_layers[layer_id].support_fills.no_sort = false;
 
+        // R1031 probe TS_GROUPS_PROBE (diagnostics only): the first layer's area groups, as a twin of the pin's
+        // TreeSupport.cpp 3237 loop prints them.
+        if layer_id == 0 && crate::probe_enabled("TS_GROUPS_PROBE") {
+            for (gi, ag) in area_groups.iter().enumerate() {
+                let ep = self.m_object.m_support_layers[layer_id].area_group_area(ag);
+                let mut line = format!(
+                    "TSG {} type={} holes={} n={} p0={},{} area={:.6}",
+                    gi,
+                    ag.type_ as i32,
+                    ep.holes.len(),
+                    ep.contour.points.len(),
+                    ep.contour.points[0].x(),
+                    ep.contour.points[0].y(),
+                    ep.contour.area() * 1e-10
+                );
+                for h in &ep.holes {
+                    line.push_str(&format!(" h(n={} a={:.6})", h.points.len(), h.area() * 1e-10));
+                }
+                eprintln!("{}", line);
+            }
+        }
+
         for area_group in &area_groups {
             filler_interface.fill_mut().bounding_box = bbox_object.clone();
             filler_roof1st_layer.fill_mut().bounding_box = bbox_object.clone();
@@ -7395,6 +7417,42 @@ impl<'a> TreeSupport<'a> {
                         true,
                         false,
                     )?;
+                    // R1031 probe TS_GROUPS_PROBE (diagnostics only): the first layer's paths after the sheath fill.
+                    if layer_id == 0 && crate::probe_enabled("TS_GROUPS_PROBE") {
+                        eprintln!(
+                            "TSS spacing={:.16e} density={:.16e} fw={:.16e} fh={:.16e} nd={:.16e} sspacing={:.16e}",
+                            filler_support.fill().spacing,
+                            density as f64,
+                            flow.width() as f64,
+                            flow.height() as f64,
+                            flow.nozzle_diameter() as f64,
+                            flow.scaled_spacing() as f64
+                        );
+                    }
+                    if layer_id == 0 && crate::probe_enabled("TS_GROUPS_PROBE") {
+                        for (ei, ee) in entities.iter().enumerate() {
+                            match ee {
+                                ExtrusionEntityType::Path(pp) => {
+                                    let pts = pp.polyline.points();
+                                    let mut a2 = 0f64;
+                                    for k in 0..pts.len().saturating_sub(1) {
+                                        a2 += pts[k].x() as f64 * pts[k + 1].y() as f64 - pts[k + 1].x() as f64 * pts[k].y() as f64;
+                                    }
+                                    eprintln!(
+                                        "TSE {} n={} first={},{} last={},{} a2={:.0}",
+                                        ei,
+                                        pts.len(),
+                                        pts[0].x(),
+                                        pts[0].y(),
+                                        pts[pts.len() - 1].x(),
+                                        pts[pts.len() - 1].y(),
+                                        a2
+                                    );
+                                }
+                                _ => eprintln!("TSE {} nonpath", ei),
+                            }
+                        }
+                    }
                 } else if need_infill && self.m_support_params.base_fill_pattern != InfillPattern::Lightning {
                     // allow infill-only mode if support is thick enough (so min_wall_count is 0);
                     // otherwise must draw 1 wall

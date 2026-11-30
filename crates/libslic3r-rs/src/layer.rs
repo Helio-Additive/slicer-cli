@@ -2253,6 +2253,10 @@ pub struct Layer {
     /// Layer.hpp:153
     object_id: usize,
 
+    /// R1031 FILL_LAYER_ID_ABOVE_RAFT: the id of the object's first layer (`this->object()->get_layer(0)->id()`,
+    /// Fill.cpp:701, 914): the raft's layer count when LIVE_RAFT_SLICE lays the object above a raft, else 0.
+    object_first_layer_id: usize,
+
     // Layer connectivity
     /// Layer.hpp:156-157
     pub upper_layer_id: Option<usize>,
@@ -2334,6 +2338,7 @@ impl Layer {
         Self {
             id,
             object_id,
+            object_first_layer_id: 0,
             upper_layer_id: None,
             lower_layer_id: None,
             slicing_errors: false,
@@ -2368,6 +2373,21 @@ impl Layer {
     /// Layer.hpp:205
     pub fn set_id(&mut self, id: usize) {
         self.id = id;
+    }
+
+    /// R1031: record the id of the object's first layer (`object()->get_layer(0)->id()`), set by the raft lift.
+    pub fn set_object_first_layer_id(&mut self, id: usize) {
+        self.object_first_layer_id = id;
+    }
+
+    /// Fill.cpp:701, 914 `f->layer_id = this->id() - this->object()->get_layer(0)->id(); // We need to subtract
+    /// raft layers.` R1031 FILL_LAYER_ID_ABOVE_RAFT (faithful): `=0` keeps the layer's own id.
+    pub fn fill_layer_id(&self) -> usize {
+        if crate::faithful_gate("FILL_LAYER_ID_ABOVE_RAFT") {
+            self.id - self.object_first_layer_id
+        } else {
+            self.id
+        }
     }
 
     /// Get object ID
@@ -3631,7 +3651,7 @@ impl Layer {
         // Fill.cpp:611 — f->layer_id = this->id() - this->object()->get_layer(0)->id().
         // Captured up front so no borrow of `self` overlaps the region mutation
         // below; consumed by the concentric fillers (FillBase.hpp:111).
-        let fill_layer_id = self.id();
+        let fill_layer_id = self.fill_layer_id();
 
         // Fill.cpp:588-590
         // C++: for (LayerRegion *layerm : m_regions)
@@ -4429,7 +4449,7 @@ impl Layer {
                             crate::fill::fill_rectilinear::generate_multilines_raw_lines(
                                 &expoly,
                                 &infill_config,
-                                self.id as usize,
+                                fill_layer_id,
                                 p,
                                 self.print_z,
                             )
@@ -4438,7 +4458,7 @@ impl Layer {
                             None => crate::fill::fill_rectilinear::generate_grid_raw_lines(
                                 &expoly,
                                 &infill_config,
-                                self.id as usize,
+                                fill_layer_id,
                             ),
                         };
                         pair_boundary = boundary;
@@ -4457,7 +4477,7 @@ impl Layer {
                         crate::fill::fill_rectilinear::generate_fill_honeycomb_pin(
                             &[expoly],
                             &infill_config,
-                            self.id as usize,
+                            fill_layer_id,
                             density as f64,
                             surface_fill.params.multiline,
                             surface_fill.params.anchor_length as f64,
@@ -4476,7 +4496,7 @@ impl Layer {
                         crate::fill::fill_rectilinear::generate_fill_line_pin(
                             &[expoly],
                             &infill_config,
-                            self.id as usize,
+                            fill_layer_id,
                         )
                     }
                     InfillPattern::Rectilinear | InfillPattern::Grid => {
@@ -4493,7 +4513,7 @@ impl Layer {
                         generate_fill_rectilinear(
                             &[expoly],
                             &infill_config,
-                            self.id as usize,
+                            fill_layer_id,
                             is_grid,
                         )
                     }
@@ -4564,7 +4584,7 @@ impl Layer {
                                 out.extend(generate_fill_rectilinear_monotonic(
                                     std::slice::from_ref(area),
                                     &mono_config,
-                                    self.id as usize,
+                                    fill_layer_id,
                                     is_grid,
                                     true,
                                 ));
@@ -4575,14 +4595,14 @@ impl Layer {
                             route_scan_angle = crate::fill::fill_rectilinear::live_monotonic_line_scan_angle(
                                 &expoly,
                                 &mono_config,
-                                self.id as usize,
+                                fill_layer_id,
                             );
                             out
                         } else {
                             generate_fill_rectilinear_monotonic(
                                 &mono_areas,
                                 &mono_config,
-                                self.id as usize,
+                                fill_layer_id,
                                 is_grid,
                                 true,
                             )
@@ -4963,7 +4983,7 @@ impl Layer {
                     // (FillRectilinear.cpp:3127-3129).
                     // (FillGrid only: FillTriangles, FillStars and FillCubic return the lines
                     // as connected, FillRectilinear.cpp:3133-3165.)
-                    if (self.id as usize) % 2 == 1 && multilines_pattern.is_none() && crate::faithful_gate("GRID_ODD_REVERSE") {
+                    if fill_layer_id % 2 == 1 && multilines_pattern.is_none() && crate::faithful_gate("GRID_ODD_REVERSE") {
                         for pl in polylines.iter_mut() {
                             pl.points.reverse();
                         }
@@ -5795,7 +5815,7 @@ impl Layer {
                         crate::fill::fill_rectilinear::generate_multilines_raw_lines(
                             &expoly,
                             &infill_config,
-                            self.id as usize,
+                            self.fill_layer_id(),
                             p,
                             self.print_z,
                         )
@@ -5804,14 +5824,14 @@ impl Layer {
                         None => crate::fill::fill_rectilinear::generate_grid_raw_lines(
                             &expoly,
                             &infill_config,
-                            self.id as usize,
+                            self.fill_layer_id(),
                         ),
                     };
                     // FillRectilinear.cpp:3064-3069: one line alone is appended as it is.
                     // FILL_ANCHOR_ONE_LINE_PIN (on unless =0); =0 connects it as before.
                     if raw.len() <= 1 && crate::faithful_gate("FILL_ANCHOR_ONE_LINE_PIN") {
                         let mut raw = raw;
-                        if (self.id as usize) % 2 == 1
+                        if self.fill_layer_id() % 2 == 1
                             && anchor_multilines.is_none()
                             && crate::faithful_gate("GRID_ODD_REVERSE")
                         {
@@ -5837,7 +5857,7 @@ impl Layer {
                         infill_config.line_spacing,
                         &fp,
                     );
-                    if (self.id as usize) % 2 == 1
+                    if self.fill_layer_id() % 2 == 1
                         && anchor_multilines.is_none()
                         && crate::faithful_gate("GRID_ODD_REVERSE")
                     {
@@ -5943,7 +5963,7 @@ impl Layer {
                         generate_fill_rectilinear(
                             &[expoly],
                             &infill_config,
-                            self.id as usize,
+                            self.fill_layer_id(),
                             is_grid,
                         )
                     }

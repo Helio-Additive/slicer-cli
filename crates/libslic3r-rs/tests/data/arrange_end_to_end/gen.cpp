@@ -3,7 +3,10 @@
 // process_arrangeable, _arrange 915-1099 for a box bed, AutoArranger, _Nester, first-fit, finalAlign), with
 // parameters of the kind main.cpp 4665-4714 passes (min_obj_distance, the items' inflation, bed shrink,
 // allow_rotations, align_to_y_axis, sequential printing) on 2 to 8 convex and concave items, 0 to 2
-// unselected (fixed) items, rectangular beds (256 x 256 mm, shrunk, random, too small for all items).
+// unselected (fixed) items, rectangular beds (256 x 256 mm, shrunk, random, too small for all items), then
+// circular beds (an even number, 48 to 78, of points on a circle: call_with_bed's CircleBed; with an odd count the
+// bounding box centre is off the circle and the bed is an irregular polygon). Irregular beds are not part of the
+// test: arrange() refuses them (the polygon bin's boost::geometry::within path is not ported).
 // Build: target/parity-tools/build.sh <this file> <output binary>; run: <binary> | gzip -9n > vectors.txt.gz
 // Format: E <nbed> <x y>* <seq> <rot> <y_axis> <final> <mindist> <shrink bits> <acc bits> <ph bits> <m> (<ap>)* <k> (<ap>)*
 //   -> per arrangeable: <tx> <ty> <rot bits> <bed_idx> <itemid>
@@ -119,12 +122,28 @@ static void print_ap(const APSpec &s) {
 }
 
 int main() {
-    for (int c = 0; c < 200; ++c) {
+    for (int c = 0; c < 280; ++c) {
         coord_t bw = (c % 3 == 0) ? 25600000 : coord_t(9000000 + xs() % 20000000), bh = (c % 3 == 0) ? 25600000 : coord_t(9000000 + xs() % 20000000);
         coord_t bx = (c % 4 == 1) ? coord_t(500000) : 0;
         int64_t span = (c % 2) ? 4000000 : 1500000;
         if (c % 7 == 6) span = 7000000;
         Points bed = {Point(bx, bx), Point(bx + bw, bx), Point(bx + bw, bx + bh), Point(bx, bx + bh)};
+        if (c >= 200 && c < 280) {  // circular bed (call_with_bed: CircleBed)
+            double r = 0.5 * double(std::min(bw, bh));
+            bed.clear();
+            int n = 48 + 2 * int(xs() % 16);  // even: an odd count moves the bounding box centre off the circle
+            for (int i = 0; i < n; ++i) {
+                double a = 2. * M_PI * i / n;
+                bed.emplace_back(coord_t(bx + std::lround(r + r * std::cos(a))), coord_t(bx + std::lround(r + r * std::sin(a))));
+            }
+        } else if (c >= 280) {  // irregular bed (call_with_bed: Polygon): chamfered corners or an L shape
+            coord_t ch = coord_t(std::min(bw, bh) / (4 + int(xs() % 4)));
+            if (xs() % 2)
+                bed = {Point(bx + ch, bx), Point(bx + bw - ch, bx), Point(bx + bw, bx + ch), Point(bx + bw, bx + bh - ch), Point(bx + bw - ch, bx + bh),
+                       Point(bx + ch, bx + bh), Point(bx, bx + bh - ch), Point(bx, bx + ch)};
+            else
+                bed = {Point(bx, bx), Point(bx + bw, bx), Point(bx + bw, bx + bh / 2), Point(bx + bw / 2, bx + bh / 2), Point(bx + bw / 2, bx + bh), Point(bx, bx + bh)};
+        }
         arrangement::ArrangeParams params;
         params.is_seq_print = (c % 6 == 5);
         params.allow_rotations = (xs() % 2) == 0;

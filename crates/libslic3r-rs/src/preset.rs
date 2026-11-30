@@ -6323,6 +6323,20 @@ fn boost_to_lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
 
+/// R1031: Preset.cpp:845-853 `bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const
+/// PresetWithVendorProfile &active_printer)` under the C++ name (`is_compatible_with_printer_2`; the free
+/// `is_compatible_with_printer` is the overload with `extra_config`). Called as
+/// `<PresetWithVendorProfile as IsCompatibleWithPrinter>::is_compatible_with_printer(..)`.
+pub trait IsCompatibleWithPrinter {
+    fn is_compatible_with_printer(preset: &PresetWithVendorProfile, active_printer: &PresetWithVendorProfile) -> bool;
+}
+
+impl<'a> IsCompatibleWithPrinter for PresetWithVendorProfile<'a> {
+    fn is_compatible_with_printer(preset: &PresetWithVendorProfile, active_printer: &PresetWithVendorProfile) -> bool {
+        is_compatible_with_printer_2(preset, active_printer)
+    }
+}
+
 // R1029: the C++ overloads of Preset.hpp under their C++ names, each calling the port of that overload
 // (the pattern of model.rs's overload traits). Called as `<T as Trait>::name(..)`.
 

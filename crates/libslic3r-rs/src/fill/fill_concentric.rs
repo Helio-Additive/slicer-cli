@@ -95,7 +95,14 @@ impl<'a> FillConcentric<'a> {
         let bounding_box: BoundingBox = expolygon.contour.bounding_box();
 
         // FillConcentric.cpp:22  coord_t min_spacing = scale_(this->spacing);
-        let min_spacing: Coord = scale(self.spacing);
+        // `scale_` is a double (libslic3r.h `val / SCALING_FACTOR`) and the conversion to coord_t truncates;
+        // `crate::scale` rounds (0.4570796 mm: 45707 against 45708, and every loop of a concentric fill drifts by
+        // a unit more). R1031 FILL_CONCENTRIC_MIN_SPACING_TRUNC (faithful); `=0`: rounded as before.
+        let min_spacing: Coord = if crate::faithful_gate("FILL_CONCENTRIC_MIN_SPACING_TRUNC") {
+            (self.spacing / crate::libslic3r::SCALING_FACTOR) as Coord
+        } else {
+            scale(self.spacing)
+        };
         // FillConcentric.cpp:23  coord_t distance = coord_t(min_spacing / params.density);
         // `min_spacing / params.density` is coord_t over float: a float division (FillParams::density is a
         // float, FillBase.hpp:45). Gate FILL_CONCENTRIC_LOOPS_PIN (faithful): the float division, the

@@ -1082,8 +1082,34 @@ pub fn var(file_name: &str) -> String {
         return file_name.to_string();
     }
     // Utils.cpp:210-211  auto file = (path(g_var_dir) / file_name).make_preferred();
+    if utils_var_boost_append() {
+        return path_append_v3(&G_VAR_DIR.lock().unwrap(), file_name);
+    }
     let file = std::path::Path::new(&*G_VAR_DIR.lock().unwrap()).join(file_name);
     file.to_string_lossy().into_owned()
+}
+
+/// `UTILS_VAR_BOOST_APPEND` (faithful: on unless `UTILS_VAR_BOOST_APPEND=0`): `var()` joins with boost::filesystem
+/// v3's `operator/` (an empty name leaves the directory as it is, a name starting with '/' is appended, not
+/// substituted) where the `=0` arm used `std::path::Path::join` (a trailing '/' for an empty name, an absolute
+/// name replacing the directory). The native test found 670 of 3,000 cases differing.
+fn utils_var_boost_append() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("UTILS_VAR_BOOST_APPEND"))
+}
+
+/// boost::filesystem v3 `path::operator/=` on POSIX (path.cpp `path_algorithms::append_v3`): nothing for an empty
+/// right side; otherwise a separator when the left side is not empty, does not end with one and the right side
+/// does not start with one, then the right side.
+pub fn path_append_v3(lhs: &str, rhs: &str) -> String {
+    let mut out = lhs.to_string();
+    if !rhs.is_empty() {
+        if !rhs.starts_with('/') && !out.is_empty() && !out.ends_with('/') {
+            out.push('/');
+        }
+        out.push_str(rhs);
+    }
+    out
 }
 
 // Utils.cpp:214  static std::string g_resources_dir;

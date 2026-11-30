@@ -641,6 +641,7 @@ impl PrintObject {
             for layer in self.layers.iter_mut() {
                 let id = layer.id() + raft_layers;
                 layer.set_id(id);
+                layer.set_object_first_layer_id(raft_layers);
                 layer.print_z += zmin;
                 for region in layer.regions_mut().iter_mut() {
                     region.set_layer_id(id);

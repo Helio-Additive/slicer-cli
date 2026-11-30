@@ -214,6 +214,8 @@ expect_exit timelapse-physical-extruder 0 -- python3 "$ROOT/tests/rust-engine/ti
 expect_exit tower-without-tool-change 0 -- python3 "$ROOT/tests/rust-engine/tower_without_tool_change.py" "$BIN"
 # An object on a raft: laid above the raft and numbered after its layers (PrintObjectSlice.cpp 37-60), raft and supports below it.
 expect_exit raft-live-slice 0 -- python3 "$ROOT/tests/rust-engine/raft_live_slice.py" "$BIN"
+# The tree styles' first layer: the concentric filler's loops step by a truncated min_spacing (FillConcentric.cpp 22).
+expect_exit tree-first-layer-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_first_layer_paths.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
