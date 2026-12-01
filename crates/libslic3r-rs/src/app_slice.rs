@@ -1035,7 +1035,26 @@ pub fn slice_to_gcode_with_job_settings(
 pub fn slice_to_gcode_for_cli(
     input: &Path, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let (print, __proc_s) = slice_stl_print(input, settings_json, legacy_gcode, job, verbose)?;
+    slice_files_to_gcode_for_cli(&[input.to_path_buf()], false, settings_json, output, legacy_gcode, job, verbose)
+}
+
+/// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in; several model files, #35, stage 3): `slicer_cli --slice N
+/// a.stl b.stl ...` (main.cpp 11181: model files are arranged only with `--slice`): the files loaded as the
+/// command line loads them, arranged (`cli_arrange_model_files`, main.cpp 4471-4783), one live PrintObject per
+/// file at its placement, and one G-code for them all. FIDELITY-NOTE: the export's single-object sites
+/// (COMMON_DIFF, R1032 worker B) are not generalised yet; the arranged prime-tower position is not handed to
+/// the slice; no `arranged` event is printed.
+pub fn slice_stl_files_to_gcode_for_cli(
+    inputs: &[std::path::PathBuf], settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<()> {
+    slice_files_to_gcode_for_cli(inputs, true, settings_json, output, legacy_gcode, job, verbose)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slice_files_to_gcode_for_cli(
+    inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<()> {
+    let (print, __proc_s) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -1074,6 +1093,59 @@ pub fn slice_stl_to_print(input: &Path, settings_json: &Path) -> Result<Print> {
 }
 
 fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<(Print, f64)> {
+    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose)
+}
+
+/// The model files loaded into one Model as the command line loads them (cli_model_load.cpp
+/// `desktop_place_on_bed`, Plater.cpp 9151-9166, 9550-9560), for the arrangement (R1032).
+fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::Model> {
+    let mut model = crate::model::Model::new();
+    for path in inputs {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
+        if !crate::stl::load_stl(path, &mut model, Some(&name), None, 80) {
+            anyhow::bail!("Failed to load STL: {:?}", path);
+        }
+    }
+    cli_model_files_place_on_bed(&mut model);
+    Ok(model)
+}
+
+/// cli_model_load.cpp `desktop_place_on_bed` for each loaded model file: centred on its origin and set on the
+/// bed, then centred again with one instance.
+fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
+    for object in model.objects.iter_mut() {
+        object.center_around_origin(false);
+        object.ensure_on_bed(false);
+        if object.instances.is_empty() {
+            object.center_around_origin(true);
+            object.add_instance();
+        }
+        object.ensure_on_bed(false);
+    }
+}
+
+/// Where the arrangement puts each model file's instance (xy), in the order of the files (R1032).
+fn cli_model_files_arranged_offsets(inputs: &[std::path::PathBuf], settings: &serde_json::Value) -> Result<Vec<(f64, f64)>> {
+    let mut model = cli_model_files_model(inputs)?;
+    let mut config = crate::g_code::full_print_config_from_settings(settings);
+    cli_arrange_model_files(&mut model, &mut config, false, "")
+        .context("Arranging failed: not all objects fit on the plate")?;
+    Ok(model
+        .objects
+        .iter()
+        .map(|o| {
+            let offset = o.instances[0].get_offset();
+            (offset.x, offset.y)
+        })
+        .collect())
+}
+
+/// [`slice_stl_print`] for one or (with `arrange`, R1032 gate CLI_SEVERAL_MODEL_FILES) several model files.
+fn slice_stl_print_files(
+    inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<(Print, f64)> {
+    let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, .. } = job;
     info!("Slicing (in-process): {:?}", input);
 
@@ -1092,6 +1164,10 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     info!("Loading STL...");
     let mut mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
     info!("Loaded {} triangles", mesh.triangle_count());
+    let mut more_meshes = Vec::new();
+    for other in &inputs[1..] {
+        more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
+    }
 
 
     // Load BambuStudio project_settings.config JSON.
@@ -1182,9 +1258,23 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     // pre-R809 driver): `slicer_cli` places a model file on the plate the way
     // the desktop does on load (cli_model_load.cpp `desktop_place_on_bed`).
     let frame_origin_legacy = (0.0, 0.0);
+    let file_name_of = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // R1032 (several model files): each file at the arrangement's placement.
+    let mut more_places: Vec<(DesktopPlacement, String)> = Vec::new();
     let desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
-        Some(desktop_place_stl(&mesh, &settings_value))
+        if arrange {
+            let offsets = cli_model_files_arranged_offsets(inputs, &settings_value)?;
+            for (k, other) in more_meshes.iter().enumerate() {
+                more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
+            }
+            Some(desktop_place_stl_at(&mesh, offsets[0]))
+        } else {
+            Some(desktop_place_stl(&mesh, &settings_value))
+        }
     } else {
+        if arrange {
+            anyhow::bail!("several model files need STL_DESKTOP_PLACE");
+        }
         None
     };
     if let Some(place) = &desktop_place {
@@ -1253,7 +1343,13 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
                 && (object_config.enable_support || object_config.enforce_support_layers > 0 || object_config.raft_layers > 0) =>
         {
             let name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            Some(live_model_from_desktop_placement(place, &settings_value, &name))
+            if more_places.is_empty() {
+                Some(live_model_from_desktop_placement(place, &settings_value, &name))
+            } else {
+                let mut all = vec![(place, name)];
+                all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
+                Some(live_model_from_desktop_placements(&all, true))
+            }
         }
         _ => None,
     };
@@ -1261,7 +1357,13 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     let live_brim_model = match &desktop_place {
         Some(place) if crate::faithful_gate("LIVE_BRIM_PIN") => {
             let name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            Some(live_model_from_desktop_placement_hull(place, &settings_value, &name, false))
+            if more_places.is_empty() {
+                Some(live_model_from_desktop_placement_hull(place, &settings_value, &name, false))
+            } else {
+                let mut all = vec![(place, name)];
+                all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
+                Some(live_model_from_desktop_placements(&all, false))
+            }
         }
         _ => None,
     };
@@ -1297,6 +1399,7 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
 
     // Create PrintObject — slicing happens internally during Print::process().
     info!("Creating PrintObject...");
+    let more_object_config = object_config.clone();
     let mut print_object = PrintObject::with_config(mesh, object_config);
     if let Some(place) = desktop_place {
         // The volume-local mesh goes through the exact composed f32 slicing
@@ -1339,6 +1442,17 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
         info!("Progress: {}% - {}", percent, message);
     });
     print.add_object(print_object);
+    // R1032 (several model files): one live PrintObject per further file, in the order of the files.
+    for (k, (place, _name)) in more_places.into_iter().enumerate() {
+        let mut other = PrintObject::with_config(place.placed_mesh.clone(), more_object_config.clone());
+        // The object's index in the live Model (the brim and support steps find it by it).
+        other.model_object_id = k + 1;
+        other.paint_tb_trafo = Some(place.trafo16);
+        other.raw_local_mesh = Some(place.local_mesh);
+        other.slice_center_override = Some(place.center_mm);
+        other.occlusion_place = Some((place.volume_offset, place.object_translation));
+        print.add_object(other);
+    }
 
     // Run Print::process() pipeline.
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
@@ -1925,6 +2039,8 @@ struct DesktopPlacement {
     /// The volume matrix's translation, then `trafo_centered()`'s.
     volume_offset: [f64; 3],
     object_translation: [f64; 3],
+    /// The instance's xy offset: the bed centre, or (several model files, R1032) where the arrangement put it.
+    instance_xy: (f64, f64),
 }
 
 /// The Model `slicer_cli` holds for one placed model file (gate `TREE_SUPPORT_ORGANIC_PIN`, R933): what the pin's
@@ -1947,9 +2063,26 @@ fn live_model_from_desktop_placement(place: &DesktopPlacement, settings: &serde_
 /// (`ModelVolume::get_convex_hull_2d`, print.rs sequential/layered clearance and
 /// `print_instance_hull`), none of which the live brim runs (brim.rs reads the volumes' meshes and
 /// bounding boxes): R1024, the live brim's Model of a large mesh (Benchy: the hull ran for minutes).
-fn live_model_from_desktop_placement_hull(place: &DesktopPlacement, settings: &serde_json::Value, name: &str, convex_hull: bool) -> crate::model::Model {
+fn live_model_from_desktop_placement_hull(place: &DesktopPlacement, _settings: &serde_json::Value, name: &str, convex_hull: bool) -> crate::model::Model {
+    let mut model = crate::model::Model::new();
+    add_live_object_from_desktop_placement(&mut model, place, name, convex_hull);
+    model
+}
+
+/// The Model of several placed model files (R1032, gate CLI_SEVERAL_MODEL_FILES): one object per file, in the
+/// order of the files, as `slicer_cli` loads them (cli_model_load.cpp).
+fn live_model_from_desktop_placements(places: &[(&DesktopPlacement, String)], convex_hull: bool) -> crate::model::Model {
+    let mut model = crate::model::Model::new();
+    for (place, name) in places {
+        add_live_object_from_desktop_placement(&mut model, place, name, convex_hull);
+    }
+    model
+}
+
+/// One placed model file's object, added to `model` (see [`live_model_from_desktop_placement_hull`]).
+fn add_live_object_from_desktop_placement(model: &mut crate::model::Model, place: &DesktopPlacement, name: &str, convex_hull: bool) {
     use crate::geometry::geometry::Vec3d;
-    use crate::model::{Model, ModelMesh, ModelVolumeType};
+    use crate::model::{ModelMesh, ModelVolumeType};
     use crate::normal_utils::{indexed_triangle_set, Vec3crd, Vec3f};
     let mut its = indexed_triangle_set::default();
     its.vertices = place.local_mesh.vertices().iter().map(|p| Vec3f::new(p.x as f32, p.y as f32, p.z as f32)).collect();
@@ -1959,8 +2092,7 @@ fn live_model_from_desktop_placement_hull(place: &DesktopPlacement, settings: &s
             Vec3crd::new(t[0] as i32, t[1] as i32, t[2] as i32)
         })
         .collect();
-    let (bed_x, bed_y) = bed_box_center(settings);
-    let mut model = Model::new();
+    let (bed_x, bed_y) = place.instance_xy;
     let o = model.add_object_new();
     o.name = name.to_string();
     {
@@ -1979,7 +2111,6 @@ fn live_model_from_desktop_placement_hull(place: &DesktopPlacement, settings: &s
     }
     o.add_instance().set_offset(&Vec3d::new(bed_x, bed_y, place.object_translation[2]));
     o.invalidate_bounding_box();
-    model
 }
 
 /// The bounding box of the `printable_area` points (cli_model_load.cpp `bed_box`;
@@ -2040,6 +2171,12 @@ fn bed_box_center(settings: &serde_json::Value) -> (f64, f64) {
 ///    the raw bounding box's centre and is added to the shift;
 ///    `trafo_centered()` (Print.hpp) takes it off again in mm.
 fn desktop_place_stl(mesh: &TriangleMesh, settings: &serde_json::Value) -> DesktopPlacement {
+    desktop_place_stl_at(mesh, bed_box_center(settings))
+}
+
+/// [`desktop_place_stl`] with the instance's xy offset given: the bed centre for one model file, the
+/// arrangement's placement for several (R1032, gate CLI_SEVERAL_MODEL_FILES).
+fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> DesktopPlacement {
     let sf = crate::libslic3r::SCALING_FACTOR;
     let verts = mesh.vertices();
 
@@ -2100,7 +2237,7 @@ fn desktop_place_stl(mesh: &TriangleMesh, settings: &serde_json::Value) -> Deskt
     let inst_z = if z_offset != 0.0 { 0.0 + z_offset } else { 0.0 };
 
     // 4./5. The instance at the bed centre; its shift truncates.
-    let (bed_x, bed_y) = bed_box_center(settings);
+    let (bed_x, bed_y) = instance_xy;
     let mut shift = ((bed_x / sf) as i64, (bed_y / sf) as i64);
 
     // 6. m_center_offset from raw_bounding_box (instance matrix without its
@@ -2157,6 +2294,7 @@ fn desktop_place_stl(mesh: &TriangleMesh, settings: &serde_json::Value) -> Deskt
         placed_mesh,
         volume_offset: vo,
         object_translation: [-(co.0 as f64 * sf), -(co.1 as f64 * sf), inst_z],
+        instance_xy,
     }
 }
 
@@ -5382,13 +5520,461 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
     }
 }
 
+/// main.cpp 3665-3678 `arrange_opt` (Bambu build): the config's option, else `FullPrintConfig::defaults()`'s.
+fn cli_arrange_opt<'a>(config: &'a DynamicPrintConfig, key: &str) -> Option<&'a dyn crate::config::ConfigOption> {
+    use crate::config::ConfigOptionResolver;
+    config.option(key).or_else(|| crate::print_config::config_def::static_print_config_defaults("FullPrintConfig").option(key))
+}
+
+/// The values of a `ConfigOptionFloats` (`dynamic_cast<const ConfigOptionFloats*>(...)->values`), empty when the
+/// option is absent.
+fn cli_arrange_floats(opt: Option<&dyn crate::config::ConfigOption>) -> Vec<f64> {
+    opt.and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()).map(|v| v.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect()).unwrap_or_default()
+}
+
+/// Config.hpp `ConfigOptionVector::get_at`: the value at `i`, the first one past the end.
+fn cli_arrange_get_at(values: &[f64], i: usize) -> f64 {
+    if i < values.len() { values[i] } else { values.first().copied().unwrap_or(0.0) }
+}
+
+/// Config.hpp `ConfigOptionVector::set_at(rhs, i, 0)` of a `ConfigOptionFloat` into the floats `key`
+/// (`config.option<ConfigOptionFloats>(key, true)`): a short list grows with copies of its first value.
+fn cli_arrange_set_floats_at(config: &mut DynamicPrintConfig, key: &str, i: usize, value: f32) {
+    use crate::config::ConfigOptionResolver;
+    let mut values = cli_arrange_floats(config.option(key));
+    if values.is_empty() {
+        values = cli_arrange_floats(cli_arrange_opt(config, key));
+    }
+    if values.len() <= i {
+        let v = values.first().copied().unwrap_or(0.0);
+        values.resize(i + 1, v);
+    }
+    values[i] = value as f64;
+    let mut opt = crate::config::ConfigOptionFloats::new();
+    opt.values = values;
+    config.set_key_value(key, Box::new(opt));
+}
+
+/// The points of a `ConfigOptionPoints` (`printable_area`, `bed_exclude_area`), empty when absent.
+fn cli_arrange_points(config: &DynamicPrintConfig, key: &str) -> Vec<crate::geometry::Vec2d> {
+    use crate::config::ConfigOptionResolver;
+    let Some(opt) = config.option(key) else { return Vec::new() };
+    let Some(v) = opt.as_vector_base().and_then(|v| v.vserialize().ok()) else { return Vec::new() };
+    v.iter()
+        .filter_map(|s| {
+            let (x, y) = s.split_once('x')?;
+            Some(crate::geometry::Vec2d::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+/// main.cpp 3685-3699 `arrange_exclude_boxes`: one box per four points of `bed_exclude_area`.
+fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding_box::BoundingBoxf> {
+    let area = cli_arrange_points(config, "bed_exclude_area");
+    let mut boxes = Vec::new();
+    let mut bx = crate::bounding_box::BoundingBoxf::new();
+    for (index, pt) in area.iter().enumerate() {
+        if index % 4 == 0 {
+            bx = crate::bounding_box::BoundingBoxf::new();
+        }
+        bx.merge_point(*pt);
+        if index % 4 == 3 {
+            boxes.push(bx.clone());
+        }
+    }
+    boxes
+}
+
+/// main.cpp 3985-4008 `arrange_instance_totally_inside` (PartPlate::contain_instance_totally(obj, 0) before
+/// the arrange): the first instance's convex hull box inside the plate box and clear of every exclusion box.
+fn cli_arrange_instance_totally_inside(
+    object: &crate::model::ModelObject,
+    plate_box_in: &crate::bounding_box::BoundingBoxf3,
+    exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+) -> bool {
+    if object.instances.is_empty() {
+        return false;
+    }
+    let instance_box = object.instance_convex_hull_bounding_box(0, false);
+    let mut plate_box = plate_box_in.clone();
+    if instance_box.max.z > plate_box.min.z {
+        plate_box.min.z += instance_box.min.z; // not considering outsize if sinking
+    }
+    if !plate_box.contains_bb(&instance_box) {
+        return false;
+    }
+    for b in exclude_boxes {
+        if b.min.x < instance_box.max.x && instance_box.min.x < b.max.x && b.min.y < instance_box.max.y && instance_box.min.y < b.max.y {
+            return false;
+        }
+    }
+    true
+}
+
+/// main.cpp 4021-4146 `arrange_estimate_wipe_tower_size` (PartPlate::estimate_wipe_tower_size, Bambu
+/// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with the official command line's
+/// `legacy_behavior` and no global model: the tower's width, depth and height for `plate_extruder_size`
+/// filaments over the objects that lie wholly on the plate. The filament-change length, filament diameter
+/// and extra rib length are `FullPrintConfig::defaults()`'s, as the plate's fresh Print holds them.
+#[allow(clippy::too_many_arguments)]
+fn cli_arrange_estimate_wipe_tower_size(
+    model: &crate::model::Model,
+    config: &DynamicPrintConfig,
+    w: f64,
+    wipe_volume: f64,
+    extruder_count: i32,
+    plate_extruder_size: i32,
+    enable_wrapping_detection: bool,
+    plate_box: &crate::bounding_box::BoundingBoxf3,
+    exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+) -> crate::geometry::Vec3d {
+    use crate::config::ConfigOptionResolver;
+    use crate::gcode::wipe_tower::WipeTower;
+    let legacy_behavior = true;
+    let mut wipe_tower_size = crate::geometry::Vec3d::zero();
+    let mut layer_height: f64 = 0.08f32 as f64; // hard code layer height
+    let mut max_height: f64 = 0.0;
+    if let Some(opt) = config.option("layer_height") {
+        layer_height = opt.get_float().unwrap_or(layer_height);
+    }
+    if plate_extruder_size == 0 {
+        return wipe_tower_size;
+    }
+    for mo in &model.objects {
+        if !cli_arrange_instance_totally_inside(mo, plate_box, exclude_boxes) {
+            continue;
+        }
+        for i in 0..mo.instances.len() {
+            let bbox = mo.instance_bounding_box(i, false);
+            max_height = max_height.max(bbox.max.z);
+        }
+    }
+    wipe_tower_size.z = max_height;
+    // TimelapseType::tlSmooth = 1 (PrintConfig.hpp)
+    let timelapse_type = config.option("timelapse_type").and_then(|o| o.get_int().ok());
+    let smooth_timelapse = timelapse_type == Some(1);
+    let need_wipe_tower = smooth_timelapse | enable_wrapping_detection;
+    let extra_spacing = cli_arrange_opt(config, "prime_tower_infill_gap").and_then(|o| o.get_float().ok()).unwrap_or(0.0) / 100.;
+    let print_defaults = crate::print_config::config_def::static_print_config_defaults("FullPrintConfig");
+    let use_rib_wall = config.option("prime_tower_rib_wall").and_then(|o| o.get_bool().ok()).unwrap_or(true);
+    let mut rib_width = cli_arrange_opt(config, "prime_tower_rib_width").and_then(|o| o.get_float().ok()).unwrap_or(0.0);
+    let extra_rib_length = print_defaults.option("prime_tower_extra_rib_length").and_then(|o| o.get_float().ok()).unwrap_or(0.0);
+    let mut depth: f64;
+    let filament_change_volume = {
+        let filament_change_lengths = cli_arrange_floats(print_defaults.option("filament_change_length"));
+        let length = if filament_change_lengths.is_empty() { 0.0 } else { crate::utils::get_max_element(&filament_change_lengths) };
+        let diameters = cli_arrange_floats(print_defaults.option("filament_diameter"));
+        let diameter = if diameters.is_empty() { 1.75 } else { crate::utils::get_max_element(&diameters) };
+        length * std::f64::consts::PI * diameter * diameter / 4.
+    };
+    // Bambu PartPlate.cpp 2396-2409
+    let mut filament_depth_count = if extruder_count == 2 { plate_extruder_size } else { plate_extruder_size - 1 };
+    if !legacy_behavior && plate_extruder_size == 1 && smooth_timelapse {
+        filament_depth_count = 1;
+    }
+    let mut volume = wipe_volume * filament_depth_count as f64;
+    if extruder_count == 2 {
+        volume += filament_change_volume * (plate_extruder_size / 2) as f64;
+    }
+    if config.option("handle_hotend_as_extruder").and_then(|o| o.get_bool().ok()).unwrap_or(false)
+        && plate_extruder_size >= 2
+        && filament_change_volume > 0.
+    {
+        volume += filament_change_volume * (plate_extruder_size - 1) as f64;
+    }
+    if use_rib_wall {
+        depth = (volume / layer_height * extra_spacing).sqrt();
+        if need_wipe_tower || plate_extruder_size > 1 {
+            let min_wipe_tower_depth = WipeTower::get_limit_depth_by_height(max_height as f32);
+            let volume_depth = depth;
+            depth = (min_wipe_tower_depth as f64).max(depth);
+            // Slicing forces a wrapping tower to this depth (Bambu PartPlate.cpp 2420-2422).
+            if enable_wrapping_detection {
+                depth = depth.max(crate::gcode::wipe_tower::WRAPPING_WIPE_TOWER_DEPTH as f64);
+            }
+            rib_width = rib_width.min(depth / 2.);
+            depth = rib_width / 2f64.sqrt() + (depth + extra_rib_length).max(volume_depth);
+            wipe_tower_size.x = depth;
+            wipe_tower_size.y = depth;
+        }
+    } else {
+        depth = volume / (layer_height * w) * extra_spacing;
+        if need_wipe_tower || depth > crate::libslic3r::EPSILON {
+            let min_wipe_tower_depth = WipeTower::get_limit_depth_by_height(max_height as f32);
+            depth = (min_wipe_tower_depth as f64).max(depth);
+            // Bambu PartPlate.cpp 2432-2434
+            if enable_wrapping_detection {
+                depth = depth.max(crate::gcode::wipe_tower::WRAPPING_WIPE_TOWER_DEPTH as f64);
+            }
+        }
+        wipe_tower_size.x = w;
+        wipe_tower_size.y = depth;
+    }
+    wipe_tower_size
+}
+
+/// main.cpp 4425-4446 `tower_reach_box`: the plate's bounding box narrowed by every extruder's own area
+/// (`extruder_printable_area`), where every nozzle reaches.
+fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec2d]) -> crate::bounding_box::BoundingBoxf {
+    use crate::config::ConfigOptionResolver;
+    let mut plate_bbox = crate::bounding_box::BoundingBoxf::new();
+    for pt in area {
+        plate_bbox.merge_point(*pt);
+    }
+    if let Some(extruder_areas) =
+        config.option("extruder_printable_area").and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPointsGroups>())
+    {
+        for points in &extruder_areas.values {
+            let mut boxf = crate::bounding_box::BoundingBoxf::new();
+            for pt in points {
+                boxf.merge_point(*pt);
+            }
+            plate_bbox.min = crate::geometry::Vec2d::new(plate_bbox.min.x.max(boxf.min.x), plate_bbox.min.y.max(boxf.min.y));
+            plate_bbox.max = crate::geometry::Vec2d::new(plate_bbox.max.x.min(boxf.max.x), plate_bbox.max.y.min(boxf.max.y));
+        }
+    }
+    plate_bbox
+}
+
+/// main.cpp 4786-4800 `tower_default_corner` (Bambu build): the desktop's default prime-tower corner,
+/// WIPE_TOWER_DEFAULT_X_POS / _Y_POS, the I3 one on a psI3 structure, and the A2L's ("N9") own y.
+fn cli_tower_default_corner(config: &DynamicPrintConfig, printer_model_id: &str) -> (f64, f64) {
+    use crate::config::ConfigOptionResolver;
+    let mut corner = (165., 250.);
+    // PrinterStructure::psI3 = 1 (PrintConfig.hpp)
+    if config.option("printer_structure").and_then(|o| o.get_int().ok()) == Some(1) {
+        corner = (0., 250.);
+    }
+    if printer_model_id == "N9" {
+        corner.1 = 160.;
+    }
+    corner
+}
+
+/// main.cpp 4825-4853 `TowerWipeParams` / `tower_wipe_params` (Bambu build).
+struct CliTowerWipeParams {
+    width: f32,
+    volume: f64,
+    extruder_count: i32,
+    wrapping: bool,
+}
+
+fn cli_tower_wipe_params(config: &DynamicPrintConfig) -> CliTowerWipeParams {
+    use crate::config::ConfigOptionResolver;
+    let width = cli_arrange_opt(config, "prime_tower_width").and_then(|o| o.get_float().ok()).unwrap_or(0.0) as f32;
+    let mut volumes = cli_arrange_floats(cli_arrange_opt(config, "filament_prime_volume"));
+    // PrimeVolumeMode::pvmSaving = 1 (PrintConfig.hpp 333-337)
+    if config.option("prime_volume_mode").and_then(|o| o.get_int().ok()) == Some(1) {
+        for val in volumes.iter_mut() {
+            *val = 15.0f32 as f64;
+        }
+    }
+    let volume = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
+    let extruder_count = config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size().max(1) as i32).unwrap_or(1);
+    let wrapping = config.option("enable_wrapping_detection").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+    CliTowerWipeParams { width, volume, extruder_count, wrapping }
+}
+
+/// main.cpp 4862-4904 `assemble_tower_inside_plate` (Bambu build; PartPlateList::
+/// set_default_wipe_tower_pos_for_plate, Bambu PartPlate.cpp 4615-4702): the plate's tower position (the
+/// default corner, or with `keep_existing` the saved one) clamped WIPE_TOWER_MARGIN inside the area every
+/// nozzle reaches, for a tower sized for two filaments; written back to `wipe_tower_x/y[plate_index]`.
+fn cli_assemble_tower_inside_plate(
+    config: &mut DynamicPrintConfig,
+    model: &crate::model::Model,
+    plate_index: usize,
+    keep_existing: bool,
+    printer_model_id: &str,
+) {
+    use crate::config::ConfigOptionResolver;
+    let wipe_x = cli_arrange_floats(config.option("wipe_tower_x").or_else(|| cli_arrange_opt(config, "wipe_tower_x")));
+    let wipe_y = cli_arrange_floats(config.option("wipe_tower_y").or_else(|| cli_arrange_opt(config, "wipe_tower_y")));
+    let corner = cli_tower_default_corner(config, printer_model_id);
+    let (mut x, mut y) = (corner.0 as f32, corner.1 as f32);
+    if keep_existing && wipe_x.len() > plate_index && wipe_y.len() > plate_index {
+        x = cli_arrange_get_at(&wipe_x, plate_index) as f32;
+        y = cli_arrange_get_at(&wipe_y, plate_index) as f32;
+    }
+    let area = cli_arrange_points(config, "printable_area");
+    if area.len() < 3 {
+        return;
+    }
+    let plate_bbox = cli_tower_reach_box(config, &area);
+    let height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.);
+    let plate_box = crate::bounding_box::BoundingBoxf3::new_from_points(
+        crate::geometry::Vec3d::new(plate_bbox.min.x, plate_bbox.min.y, 0.),
+        crate::geometry::Vec3d::new(plate_bbox.max.x, plate_bbox.max.y, height),
+    );
+    let wipe = cli_tower_wipe_params(config);
+    let tower = cli_arrange_estimate_wipe_tower_size(
+        model,
+        config,
+        wipe.width as f64,
+        wipe.volume,
+        wipe.extruder_count,
+        2,
+        wipe.wrapping,
+        &plate_box,
+        &cli_arrange_exclude_boxes(config),
+    );
+    // libslic3r.h:77 WIPE_TOWER_MARGIN
+    let margin = 15.0f64 as f32;
+    if x + margin + tower.x as f32 > plate_bbox.max.x as f32 {
+        x = plate_bbox.max.x as f32 - tower.x as f32 - margin;
+    } else if x < margin + plate_bbox.min.x as f32 {
+        x = margin + plate_bbox.min.x as f32;
+    }
+    if y + margin + tower.y as f32 > plate_bbox.max.y as f32 {
+        y = plate_bbox.max.y as f32 - tower.y as f32 - margin;
+    } else if y < margin {
+        y = margin;
+    }
+    cli_arrange_set_floats_at(config, "wipe_tower_x", plate_index, x);
+    cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, y);
+}
+
+/// main.cpp 4547-4651 (Bambu build): the prime tower as a fixed item of the arrangement (BambuStudio.cpp
+/// 5770-5878), where the plate's `wipe_tower_x/y` put it, clamped inside the bed; the clamped position is
+/// written back to the plate's entry. Nothing is added for a one-filament plate without smooth timelapse or
+/// wrapping detection.
+fn cli_arrange_add_wipe_tower_item(
+    model: &crate::model::Model,
+    config: &mut DynamicPrintConfig,
+    unselected: &mut crate::arrange::ArrangePolygons,
+    selected_count: usize,
+    enable_timelapse: bool,
+    printer_model_id: &str,
+) {
+    use crate::config::ConfigOptionResolver;
+    let plate_index = 0usize;
+    let area = cli_arrange_points(config, "printable_area");
+    if area.len() < 3 {
+        return;
+    }
+    let mut bed = crate::bounding_box::BoundingBoxf::new();
+    for pt in &area {
+        bed.merge_point(*pt);
+    }
+    let bed_height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.);
+    // PrintSequence::ByObject = 1 (PrintConfig.hpp)
+    let is_seq_print = config.option("print_sequence").and_then(|o| o.get_int().ok()) == Some(1);
+    let plate_box = crate::bounding_box::BoundingBoxf3::new_from_points(
+        crate::geometry::Vec3d::new(bed.min.x, bed.min.y, 0.),
+        crate::geometry::Vec3d::new(bed.max.x, bed.max.y, bed_height),
+    );
+    let exclude_boxes = cli_arrange_exclude_boxes(config);
+    let enable_wrapping_detect = config.option("enable_wrapping_detection").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+    let wrapping_area_empty = cli_arrange_points(config, "wrapping_exclude_area").is_empty();
+    // BambuStudio.cpp 4183-4187: --enable-timelapse with a smooth timelapse_type
+    let is_smooth_timelapse = enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
+    if !(config.has("wipe_tower_x") && (is_smooth_timelapse || !is_seq_print || selected_count <= 1)) {
+        return;
+    }
+    let mut x = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_x")), plate_index) as f32;
+    let mut y = cli_arrange_get_at(&cli_arrange_floats(cli_arrange_opt(config, "wipe_tower_y")), plate_index) as f32;
+    let mut w = cli_arrange_opt(config, "prime_tower_width").and_then(|o| o.get_float().ok()).unwrap_or(0.0) as f32;
+    let a = cli_arrange_opt(config, "wipe_tower_rotation_angle").and_then(|o| o.get_float().ok()).unwrap_or(0.0) as f32;
+    let mut volumes = cli_arrange_floats(cli_arrange_opt(config, "filament_prime_volume"));
+    if config.option("prime_volume_mode").and_then(|o| o.get_int().ok()).unwrap_or(0) == 1 {
+        for val in volumes.iter_mut() {
+            *val = 15.0f32 as f64;
+        }
+    }
+    let v = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
+    // A model file's plate has no slice_info: the filaments its objects use.
+    let filaments_cnt = arrange_plate_extruders(model, config).len() as u32;
+    if filaments_cnt <= 1 && !is_smooth_timelapse && (!enable_wrapping_detect || wrapping_area_empty) {
+        // Not a multi-colour plate: no tower to keep clear of.
+        return;
+    }
+    let extruder_count = config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size().max(1) as i32).unwrap_or(1);
+    let wipe_tower_size = cli_arrange_estimate_wipe_tower_size(
+        model,
+        config,
+        w as f64,
+        v,
+        extruder_count,
+        filaments_cnt as i32,
+        enable_wrapping_detect,
+        &plate_box,
+        &exclude_boxes,
+    );
+    let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
+    let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };
+    let depth = wipe_tower_size.y as f32;
+    let margin = 15.0f32;
+    let mut wp_brim_width = 0.0f32;
+    if let Some(opt) = config.option("prime_tower_brim_width") {
+        wp_brim_width = opt.get_float().unwrap_or(0.0) as f32;
+        if wp_brim_width < 0. {
+            wp_brim_width = crate::gcode::wipe_tower::WipeTower::get_auto_brim_by_height(wipe_tower_size.z as f32);
+        }
+    }
+    w = wipe_tower_size.x as f32;
+    // Nozzles that each reach only part of the bed (H2D, H2C): a tower outside the shared area moves inside
+    // it (Bambu PartPlate.cpp 5141-5154, Plater.cpp 12275 at v02.09.01.70).
+    let reach = cli_tower_reach_box(config, &area);
+    let several_areas = config
+        .option("extruder_printable_area")
+        .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPointsGroups>())
+        .is_some_and(|o| o.values.len() > 1);
+    if several_areas
+        && ((x as f64) < reach.min.x || ((x + w) as f64) > reach.max.x || (y as f64) < reach.min.y || ((y + depth) as f64) > reach.max.y)
+    {
+        cli_assemble_tower_inside_plate(config, model, plate_index, true, printer_model_id);
+        x = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_x")), plate_index) as f32;
+        y = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_y")), plate_index) as f32;
+    }
+    if (y + depth + margin + wp_brim_width) > plate_depth as f32 {
+        y = plate_depth as f32 - depth - margin - wp_brim_width;
+    }
+    if (x + w + margin + wp_brim_width) > plate_width as f32 {
+        x = plate_width as f32 - w - margin - wp_brim_width;
+    }
+    if x < margin {
+        x = margin;
+    }
+    if y < margin {
+        y = margin;
+    }
+    // The clamped position is the plate's tower position from here on.
+    cli_arrange_set_floats_at(config, "wipe_tower_x", plate_index, x);
+    cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, y);
+
+    // Point.hpp 536-541 `scaled<coord_t>(float)`: `coord_t(v / float(SCALING_FACTOR))`, in float.
+    let scaled_f = |v: f32| -> crate::Coord { (v / 0.00001f64 as f32) as crate::Coord };
+    let mut wipe_tower_ap = crate::arrange::ArrangePolygon::default();
+    wipe_tower_ap.bed_idx = 0;
+    wipe_tower_ap.poly.contour = crate::geometry::Polygon::from_points(vec![
+        crate::Point::new(scaled_f(x - wp_brim_width), scaled_f(y - wp_brim_width)),
+        crate::Point::new(scaled_f(x + w + wp_brim_width), scaled_f(y - wp_brim_width)),
+        crate::Point::new(scaled_f(x + w + wp_brim_width), scaled_f(y + depth + wp_brim_width)),
+        crate::Point::new(scaled_f(x - wp_brim_width), scaled_f(y + depth + wp_brim_width)),
+    ]);
+    wipe_tower_ap.translation = crate::Point::new(scaled_f(0.), scaled_f(0.));
+    wipe_tower_ap.rotation = a as f64;
+    wipe_tower_ap.name = "WipeTower".to_owned();
+    wipe_tower_ap.is_virt_object = true;
+    wipe_tower_ap.is_wipe_tower = true;
+    wipe_tower_ap.priority += 1;
+    unselected.push(wipe_tower_ap);
+}
+
 /// main.cpp 4471-4783 `arrange_on_bed` for model files (Bambu arm), not called on the live path: the
 /// instances' polygons, the exclusion areas, the arrangement settings, `arrangement::arrange`, the results
 /// written back (`apply_arrange_result`, ModelArrange.cpp 98-107), `ensure_on_bed`, and each object's
-/// centre as the `arranged` event reports it (main.cpp 3542-3547, 4764-4770). FIDELITY-NOTE: the prime
-/// tower's fixed item (4512-4651) is not added; `None` when the arrangement fails.
+/// centre as the `arranged` event reports it (main.cpp 3542-3547, 4764-4770). The prime tower's fixed item
+/// (4547-4651; R1032, gate CLI_ARRANGE_PRIME_TOWER_ITEM, faithful) with `enable_timelapse` the
+/// `--enable-timelapse` switch and `printer_model_id` the printer preset's model id
+/// (`g_preset_printer_model_id`); its clamped position is written back to `config`. `None` when the
+/// arrangement fails.
 #[allow(dead_code)]
-pub(crate) fn cli_arrange_model_files(model: &mut crate::model::Model, config: &DynamicPrintConfig) -> Option<Vec<(String, f64, f64)>> {
+pub(crate) fn cli_arrange_model_files(
+    model: &mut crate::model::Model,
+    config: &mut DynamicPrintConfig,
+    enable_timelapse: bool,
+    printer_model_id: &str,
+) -> Option<Vec<(String, f64, f64)>> {
     for object in model.objects.iter_mut() {
         object.ensure_on_bed(false);
     }
@@ -5411,6 +5997,11 @@ pub(crate) fn cli_arrange_model_files(model: &mut crate::model::Model, config: &
         }
     }
     let mut unselected = crate::arrange::ArrangePolygons::new();
+    // main.cpp 4547-4651
+    if crate::faithful_gate("CLI_ARRANGE_PRIME_TOWER_ITEM") {
+        cli_arrange_add_wipe_tower_item(model, config, &mut unselected, selected.len(), enable_timelapse, printer_model_id);
+    }
+    let config: &DynamicPrintConfig = config;
     // main.cpp 4657
     cli_arrange_add_exclude_areas(&mut unselected, config, 0);
     let (mut params, beds) = cli_model_files_arrange_params(config, &mut selected, &mut unselected);
@@ -5516,19 +6107,11 @@ mod cli_arrange_model_files_tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let stl = root.join("tests/rust-engine/fixtures/Cube_25.6.stl");
         let mut model = crate::model::Model::new();
-        for name in ["a.stl", "b.stl", "c.stl"].into_iter().take(count) {
+        for name in ["a.stl", "b.stl", "c.stl", "d.stl", "e.stl", "f.stl", "g.stl", "h.stl"].into_iter().take(count) {
             // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
             assert!(crate::stl::load_stl(&stl, &mut model, Some(name), None, 80));
         }
-        for object in model.objects.iter_mut() {
-            object.center_around_origin(false);
-            object.ensure_on_bed(false);
-            if object.instances.is_empty() {
-                object.center_around_origin(true);
-                object.add_instance();
-            }
-            object.ensure_on_bed(false);
-        }
+        cli_model_files_place_on_bed(&mut model);
         model
     }
 
@@ -5538,15 +6121,45 @@ mod cli_arrange_model_files_tests {
     #[test]
     fn cubes_as_slicer_cli_places_them() {
         let config = crate::g_code::full_print_config_from_settings(&calib_settings());
-        let cases: [(usize, &[(&str, f64, f64)]); 2] = [
+        let cases: [(usize, &[(&str, f64, f64)]); 5] = [
             (2, &[("a.stl", 128.0, 141.79999), ("b.stl", 127.99999000000003, 114.20001)]),
             (3, &[("a.stl", 141.79999, 141.79999), ("b.stl", 141.79999, 114.20001), ("c.stl", 114.20001, 127.99999000000003)]),
+            (4, &[("a.stl", 141.79999, 141.79999), ("b.stl", 141.79999, 114.20001), ("c.stl", 114.20001, 141.79999), ("d.stl", 114.20001, 114.20001)]),
+            (6, &[("a.stl", 141.79999, 155.59998000000002), ("b.stl", 141.79999, 128.0), ("c.stl", 114.20001, 155.59998000000002),
+                  ("d.stl", 114.20001, 128.0), ("e.stl", 141.79999, 100.40002000000001), ("f.stl", 114.20001, 100.40002000000001)]),
+            (8, &[("a.stl", 155.59998000000002, 155.59998000000002), ("b.stl", 155.59998000000002, 128.0), ("c.stl", 128.0, 155.59998000000002),
+                  ("d.stl", 128.0, 128.0), ("e.stl", 155.59998000000002, 100.40002000000001), ("f.stl", 128.0, 100.40002000000001),
+                  ("g.stl", 100.40002000000001, 155.59998000000002), ("h.stl", 100.40002000000001, 127.99999000000003)]),
         ];
         for (count, expected) in cases {
             let mut model = load_cubes(count);
-            let placed = cli_arrange_model_files(&mut model, &config).expect("arranged");
+            let placed = cli_arrange_model_files(&mut model, &mut config.clone(), false, "").expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes");
+        }
+    }
+
+    /// R1032: the prime tower's fixed item (main.cpp 4547-4651) moves the placements. The `arranged` events
+    /// of the one-worker slicer_cli for `--config <calib settings with timelapse_type 1> --enable-timelapse
+    /// --slice 1 a.stl ...` (smooth timelapse: a tower on a one-filament plate); without the switch the same
+    /// cubes land as in `cubes_as_slicer_cli_places_them`.
+    #[test]
+    fn cubes_around_the_prime_tower_as_slicer_cli_places_them() {
+        let mut settings = calib_settings();
+        settings["timelapse_type"] = serde_json::Value::String("1".to_owned());
+        let config = crate::g_code::full_print_config_from_settings(&settings);
+        let cases: [(usize, &[(&str, f64, f64)]); 2] = [
+            (4, &[("a.stl", 141.79999, 141.79999), ("b.stl", 141.79999, 114.20001), ("c.stl", 114.20001, 141.79999), ("d.stl", 114.20001, 114.2)]),
+            (8, &[("a.stl", 155.59998000000002, 169.39997000000002), ("b.stl", 155.59998000000002, 141.79999), ("c.stl", 128.0, 169.39997000000002),
+                  ("d.stl", 128.0, 141.79999), ("e.stl", 155.59998000000002, 114.20001), ("f.stl", 128.0, 114.20001),
+                  ("g.stl", 100.40002000000001, 114.20001), ("h.stl", 128.0, 86.60003)]),
+        ];
+        for (count, expected) in cases {
+            let mut model = load_cubes(count);
+            let mut run_config = config.clone();
+            let placed = cli_arrange_model_files(&mut model, &mut run_config, true, "").expect("arranged");
+            let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
+            assert_eq!(placed, expected, "{count} cubes around the tower");
         }
     }
 }

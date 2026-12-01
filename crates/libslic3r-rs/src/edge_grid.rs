@@ -1545,9 +1545,19 @@ impl EdgeGrid {
         addr += stride;
         let f10 = self.signed_distance_field[addr];
         let f11 = self.signed_distance_field[addr + 1];
-        let f0 = (1.0 - tx) * f00 + tx * f01;
-        let f1 = (1.0 - tx) * f10 + tx * f11;
-        let mut f = (1.0 - ty) * f0 + ty * f1;
+        // EdgeGrid.cpp:1018-1020; clang contracts `a*b + c*d` into fma(a, b, c*d) (float)
+        let (f0, f1, mut f) = if edge_grid_bilinear_fma() {
+            let f0 = (1.0f32 - tx).mul_add(f00, tx * f01);
+            let f1 = (1.0f32 - tx).mul_add(f10, tx * f11);
+            let f = (1.0f32 - ty).mul_add(f0, ty * f1);
+            (f0, f1, f)
+        } else {
+            let f0 = (1.0 - tx) * f00 + tx * f01;
+            let f1 = (1.0 - tx) * f10 + tx * f11;
+            let f = (1.0 - ty) * f0 + ty * f1;
+            (f0, f1, f)
+        };
+        let _ = (f0, f1);
 
         // EdgeGrid.cpp:1022-1042 — adjust the interpolated value for clamped points.
         if clamped {
@@ -2461,4 +2471,12 @@ mod tests {
         assert!(contour.is_open());
         assert_eq!(contour.num_segments(), 2); // Open: n-1 segments
     }
+}
+
+/// `EDGE_GRID_BILINEAR_FMA` (faithful: on unless `EDGE_GRID_BILINEAR_FMA=0`): `Grid::signed_distance_bilinear`'s
+/// three interpolations with the multiply-adds clang contracts in the pin (EdgeGrid.cpp:1018-1020); a native test
+/// of 6,000 queries found the float result differing in the last bit in 519 without them.
+fn edge_grid_bilinear_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("EDGE_GRID_BILINEAR_FMA"))
 }

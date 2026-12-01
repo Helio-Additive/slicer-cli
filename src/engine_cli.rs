@@ -262,8 +262,16 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     CLI_INVALID_PARAMS,
                 )
             })?;
-            slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
-                .map_err(failed)
+            if request.slice_plate.is_some() {
+                // R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): the model files arranged and sliced together.
+                let mut inputs = vec![request.input.clone()];
+                inputs.extend(request.more_inputs.iter().cloned());
+                slicer::app_slice::slice_stl_files_to_gcode_for_cli(&inputs, config, &request.output, legacy_gcode, job, request.verbose)
+                    .map_err(failed)
+            } else {
+                slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
+                    .map_err(failed)
+            }
         }
         "3mf" => {
             // main.cpp 9411-9431: a project 3MF whose presets do not resolve slices from the flat
@@ -410,6 +418,8 @@ mod tests {
             request,
             Ok(Request::Slice(SliceRequest {
                 input: "m.stl".into(),
+                more_inputs: Vec::new(),
+                slice_plate: None,
                 config: Some("c.json".into()),
                 output: "out.gcode".into(),
                 verbose: true,

@@ -590,7 +590,7 @@ pub fn closest_point_to_triangle(p: &Point3F, a: &Point3F, b: &Point3F, c: &Poin
 
     // Check if P in edge region of AB
     // AABBTreeIndirect.hpp:493-497
-    let vc = d1 * d4 - d3 * d2;
+    let vc = if aabb_closest_point_fma() { d1.mul_add(d4, -(d3 * d2)) } else { d1 * d4 - d3 * d2 };
     if a != b && vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
         let v = d1 / (d1 - d3);
         return Point3F::new(a.x + ab.x * v, a.y + ab.y * v, a.z + ab.z * v);
@@ -607,7 +607,7 @@ pub fn closest_point_to_triangle(p: &Point3F, a: &Point3F, b: &Point3F, c: &Poin
 
     // Check if P in edge region of AC
     // AABBTreeIndirect.hpp:505-509
-    let vb = d5 * d2 - d1 * d6;
+    let vb = if aabb_closest_point_fma() { d5.mul_add(d2, -(d1 * d6)) } else { d5 * d2 - d1 * d6 };
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
         let w = d2 / (d2 - d6);
         return Point3F::new(a.x + ac.x * w, a.y + ac.y * w, a.z + ac.z * w);
@@ -615,7 +615,7 @@ pub fn closest_point_to_triangle(p: &Point3F, a: &Point3F, b: &Point3F, c: &Poin
 
     // Check if P in edge region of BC
     // AABBTreeIndirect.hpp:511-515
-    let va = d3 * d6 - d5 * d4;
+    let va = if aabb_closest_point_fma() { d3.mul_add(d6, -(d5 * d4)) } else { d3 * d6 - d5 * d4 };
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
         let bc = Point3F::new(c.x - b.x, c.y - b.y, c.z - b.z);
@@ -1169,7 +1169,19 @@ fn bbox_squared_exterior_distance(bbox: &BoundingBox3F, p: &Point3F) -> f64 {
     } else {
         0.0
     };
-    dx * dx + dy * dy + dz * dz
+    if aabb_exterior_distance_fma() {
+        // Eigen AlignedBox.h `squaredExteriorDistance`: `dist2 += aux * aux` per axis outside
+        // the box; clang contracts it into fma(aux, aux, dist2).
+        let mut dist2 = 0.0f64;
+        for aux in [dx, dy, dz] {
+            if aux != 0.0 {
+                dist2 = aux.mul_add(aux, dist2);
+            }
+        }
+        dist2
+    } else {
+        dx * dx + dy * dy + dz * dz
+    }
 }
 
 /// Recursive closest-primitive search with AABB pruning.
@@ -2057,4 +2069,18 @@ mod tests {
         // Should project onto triangle plane
         assert!((closest.z - 0.0).abs() < 0.001);
     }
+}
+
+/// `AABB_CLOSEST_POINT_FMA` (faithful: on unless `AABB_CLOSEST_POINT_FMA=0`): `closest_point_to_triangle`'s
+/// barycentric terms `vc`, `vb`, `va` (AABBTreeIndirect.hpp:493, 505, 511) with the multiply-add clang contracts
+/// in the pin, fma(a, b, -(c*d)); a native test of 3,000 queries found the closest point and squared distance
+/// differing in the last bits in 114 without it.
+fn aabb_closest_point_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("AABB_CLOSEST_POINT_FMA"))
+}
+
+fn aabb_exterior_distance_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("AABB_EXTERIOR_DISTANCE_FMA"))
 }

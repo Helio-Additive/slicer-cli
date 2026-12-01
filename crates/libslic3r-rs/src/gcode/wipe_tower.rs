@@ -64,7 +64,7 @@ fn nozzle_change_width_for_nozzle(nozzle_diameter: f32) -> f32 {
 
 /// Default wipe tower depth used for wrapping-detection / timelapse layers.
 // WipeTower.cpp:1559 — const double wrapping_wipe_tower_depth = 10;
-const WRAPPING_WIPE_TOWER_DEPTH: f32 = 10.0;
+pub(crate) const WRAPPING_WIPE_TOWER_DEPTH: f32 = 10.0;
 
 /// Default flat iron area
 const FLAT_IRON_AREA: f32 = 4.0;

@@ -6196,5 +6196,167 @@
    "ModelInstance::apply_arrange_result"
   ],
   "notes": "The check runs the whole arrangement (arrange.rs, worker A's, verified separately); the prime tower's fixed item of main.cpp 4512-4651 is not added by the front-end function and does not change these two jobs."
+ },
+ {
+  "unit": "EdgeGrid",
+  "round": 1032,
+  "evidence": "tests/edge_grid_sdf_native_parity.rs (edge_grid_sdf_matches_the_pin) against tests/data/edge_grid_sdf/gen.cpp: 150 EdgeGrid::Grid built from 1 to 3 random and star-shaped polygons of either orientation (create(Polygons, resolution) with resolutions 0.5 to 4.5 mm, calculate_sdf): has_intersecting_edges and every contour's open / closed / num_segments / get_segment(0) equal; for 6,000 query points with search radii of one to three cells signed_distance_bilinear (float, bit for bit), signed_distance_edges (found, distance, on_segment) and signed_distance (found, distance) equal. The test found the bilinear interpolation missing clang's float multiply-adds (faithful gate EDGE_GRID_BILINEAR_FMA, 519 of 6,000 differing without it).",
+  "functions": [
+   "Contour::open",
+   "Contour::closed",
+   "Contour::num_segments",
+   "Contour::get_segment",
+   "EdgeGrid::Grid::signed_distance_bilinear",
+   "EdgeGrid::Grid::signed_distance_edges",
+   "EdgeGrid::Grid::signed_distance",
+   "EdgeGrid::Grid::has_intersecting_edges"
+  ]
+ },
+ {
+  "unit": "AABBTreeIndirect",
+  "round": 1032,
+  "evidence": "tests/aabb_tree_indirect_queries_native_parity.rs (aabb_tree_indirect_queries_match_the_pin) against tests/data/aabb_tree_indirect_queries/gen.cpp: 60 meshes with double vertices (UV spheres of 6 to 15 by 4 to 11 cells and 1 to 80 random triangles) and their trees; for 3,000 queries intersect_ray_first_hit (found, face, float t bit for bit, axis-aligned rays included), intersect_ray_all_hits (every face and float t), squared_distance_to_indexed_triangle_set (distance, face index and closest point bit for bit), is_any_triangle_in_radius and all_triangles_in_radius (the list in order) equal. The test found two missing clang contractions: closest_point_to_triangle's vc / vb / va (faithful gate AABB_CLOSEST_POINT_FMA, 113 of 3,000 differing without it) and Eigen AlignedBox::squaredExteriorDistance's `dist2 += aux * aux` (faithful gate AABB_EXTERIOR_DISTANCE_FMA, 1 differing without it: a tie between two faces at the same distance resolved by the visit order).",
+  "functions": [
+   "ray_box_intersect_invdir",
+   "intersect_ray_recursive_first_hit",
+   "intersect_ray_recursive_all_hits",
+   "closest_point_to_triangle",
+   "squared_distance_to_indexed_primitives_recursive",
+   "indexed_primitives_within_distance_squared_recurisve",
+   "intersect_ray_first_hit",
+   "intersect_ray_all_hits",
+   "squared_distance_to_indexed_triangle_set",
+   "is_any_triangle_in_radius",
+   "all_triangles_in_radius",
+   "IndexedTriangleSetDistancer::closest_point_to_origin"
+  ]
+ },
+ {
+  "unit": "AABBTreeIndirect",
+  "round": 1032,
+  "evidence": "tests/aabb_tree_indirect_build_native_parity.rs (aabb_tree_indirect_build_matches_the_pin) against tests/data/aabb_tree_indirect_build/gen.cpp, the double tree: 80 meshes (UV spheres, 0 to 120 random triangles, flat integer grids with equal centroids along the split axes, repeated copies of one triangle with identical boxes): the tree's emptiness, node count and every node's index, inner / leaf state and box (double bits) equal, 19,480 nodes, the children of every inner node addressed by left_child_idx / right_child_idx, clear() empties the tree; for 2,000 queries get_candidate_idxs (points on vertices included) and traverse with the pin's intersecting and within predicates, and with a callback that stops after 1 to 6 leaves, visit the same leaves in the same order. tests/aabb_tree_indirect_float_native_parity.rs (aabb_tree_indirect_float_matches_the_pin) against tests/data/aabb_tree_indirect_float/gen.cpp runs the same on the float tree (Tree3f over an indexed_triangle_set, 80 meshes, 19,016 nodes, 2,400 queries): every node equal in float bits, squared_distance_to_indexed_triangle_set's distance, face and closest point bit for bit, traverse with intersecting (stopping included) in the same order.",
+  "functions": [
+   "Tree::clear",
+   "Tree::build",
+   "Tree::build_modify_input",
+   "Tree::empty",
+   "Tree::left_child_idx",
+   "Tree::right_child_idx",
+   "Tree::build_recursive",
+   "Tree::partition_input",
+   "Tree::Node::is_valid",
+   "Tree::Node::is_inner",
+   "Tree::Node::is_leaf",
+   "get_candidate_idxs",
+   "traverse_recurse",
+   "traverse"
+  ]
+ },
+ {
+  "unit": "EdgeGrid",
+  "round": 1032,
+  "evidence": "tests/edge_grid_cells_native_parity.rs (edge_grid_cells_match_the_pin) against tests/data/edge_grid_cells/gen.cpp: 120 EdgeGrid::Grid built from 1 to 3 random and star-shaped polygons of either orientation (create(Polygons, resolution), resolutions 0.05 to 0.45 mm): bbox, resolution, rows and cols equal; for 2,400 query boxes partly or wholly outside the grid visit_cells_intersecting_box visits the same cells in the same order (19,077 cells, a visitor that stops after 1 to 400 cells included), each visited cell's entries (cell_data_range: contour and segment index) and the segment() of every entry equal (3,323 non-empty cells); closest_point_signed_distance's validity, contour, start point, distance and t bit for bit (291 found within the radius).",
+  "functions": [
+   "Grid::resolution",
+   "Grid::rows",
+   "Grid::cols",
+   "Grid::visit_cells_intersecting_box",
+   "Grid::segment"
+  ]
+ },
+ {
+  "unit": "clipper/clipper",
+  "round": 1032,
+  "evidence": "tests/clipper_tree_walk_native_parity.rs (clipper_tree_walk_matches_the_pin) against tests/data/clipper_tree_walk/gen.cpp, the pin's src/clipper compiled without CLIPPERLIB_USE_XYZ: 600 cases of 1 to 4 star-shaped subject and clip polygons of either orientation with near-duplicate and nearly collinear points: ReversePaths (through ReversePath) and CleanPolygons(in, out, distance) (the overload of clipper.cpp:3990, distances 0 to 7.1) equal; ClipperBase::GetBounds after AddPaths equal; Clipper::Execute into a PolyTree for every clip type and fill-type pair, walked with PolyTree::GetFirst and PolyNode::GetNext (through GetNextSiblingUp), gives the same nodes in the same order (1,342 nodes: hole and open state, child count, contour), the same Total() and ChildCount(); after Clipper::Clear (ClipperBase::Clear and the out-records disposed) GetBounds is the empty rectangle and the same clipper's next Execute into paths equal.",
+  "functions": [
+   "ReversePath",
+   "ReversePaths",
+   "CleanPolygons",
+   "ClipperBase::Clear",
+   "ClipperBase::GetBounds",
+   "Clipper::Clear",
+   "PolyNode::GetNext",
+   "PolyNode::GetNextSiblingUp",
+   "PolyTree::GetFirst"
+  ]
+ },
+ {
+  "unit": "BoundingBox",
+  "round": 1032,
+  "evidence": "tests/bounding_box_construct_native_parity.rs (bounding_box_construct_matches_the_pin) against tests/data/bounding_box_construct/gen.cpp: BoundingBoxBase::construct (BoundingBox.hpp:85-102, called directly in the generator) with IncludeBoundary false and true, on BoundingBox (Point) and BoundingBoxf (Vec2d), from an undefined box and from a defined one, over 3,000 point sets of 0 to 6 points (empty, single, repeated, vertical, horizontal and general): defined, min and max equal (doubles bit for bit); the point-set constructors (BoundingBox.hpp:27-35) equal construct<false>.",
+  "functions": [
+   "BoundingBoxBase::construct"
+  ]
+ },
+ {
+  "unit": "Point",
+  "round": 1032,
+  "evidence": "tests/closest_point_in_radius_native_parity.rs (closest_point_in_radius_matches_the_pin) against tests/data/closest_point_in_radius/gen.cpp: ClosestPointInRadiusLookup over point indices with an accessor that maps every eleventh value to no point, 200 lookups (search radii 1 to 200,000, 0 to 300 points over one to eight radii, duplicates included): insert of every value, erase of random values (present, already erased and pointless ones) returns the same; for 6,000 query points find gives the same value and squared distance (5,020 found) and find_all the same values and squared distances in the same order as the pin's unordered_multimap.",
+  "functions": [
+   "ClosestPointInRadiusLookup::insert",
+   "ClosestPointInRadiusLookup::erase",
+   "ClosestPointInRadiusLookup::find",
+   "ClosestPointInRadiusLookup::find_all"
+  ]
+ },
+ {
+  "unit": "Geometry",
+  "round": 1032,
+  "evidence": "tests/geometry_transformation_native_parity.rs (transformations_match_the_pin, rerun in R1032 with 0 differing lines) against tests/data/geometry_transformation/gen.cpp: every line compared exactly with the pin's output (doubles bit for bit), the test failing on any differing line: assemble_transform (the overload returning a Transform3d, with mirrors), translation_transform and scale_transform(Vec3d) over the assembly cases; rotation_xyz_diff (quaternion) and rotation_diff_z over random and Z-only rotation pairs; mat_around_a_point_rotate over random transformations, points, axes and angles; generate_transform over scaled orthonormal frames.",
+  "functions": [
+   "assemble_transform",
+   "translation_transform",
+   "scale_transform",
+   "rotation_xyz_diff",
+   "rotation_diff_z",
+   "mat_around_a_point_rotate",
+   "generate_transform"
+  ]
+ },
+ {
+  "unit": "Polyline",
+  "round": 1032,
+  "evidence": "tests/polyline_members_native_parity.rs (polyline_members_match_the_pin) against tests/data/polyline_members/gen.cpp: 500 cases of 1 to 4 polylines (1,229 polylines: straight, with repeated points, random, a third closed) with spacing distances 1,000 to 61,000 and tolerances 0 to 20,000: Polyline::lines, is_closed, is_straight, equally_spaced_points, equally_spaced_lines, simplify, rebase_at (closed and open), append_before and clear equal; total_length (bits) and remove_degenerate (return value and the remaining polylines) of each case's polylines equal.",
+  "functions": [
+   "total_length",
+   "remove_degenerate",
+   "Polyline::lines",
+   "Polyline::append_before",
+   "Polyline::clear",
+   "Polyline::equally_spaced_points",
+   "Polyline::is_closed",
+   "Polyline::simplify",
+   "Polyline::equally_spaced_lines",
+   "Polyline::is_straight",
+   "Polyline::rebase_at"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1032,
+  "evidence": "app_slice.rs cli_arrange_model_files_tests::cubes_as_slicer_cli_places_them (R1032: also 4, 6 and 8 Cube_25.6.stl) and cubes_around_the_prime_tower_as_slicer_cli_places_them (4 and 8 cubes around a smooth time-lapse's prime tower): the files loaded as the command line loads model files, centred with ModelObject::center_around_origin, arranged through ModelInstance::get_arrange_polygon, arrangement::arrange and ModelInstance::apply_arrange_result, then ModelObject::ensure_on_bed; each object's centre equals the one-worker slicer_cli's `arranged` event for `--config <settings> --slice 1` with the same files (exact doubles).",
+  "functions": [
+   "ModelInstance::get_arrange_polygon",
+   "ModelInstance::apply_arrange_result",
+   "ModelObject::center_around_origin",
+   "ModelObject::ensure_on_bed"
+  ]
+ },
+ {
+  "unit": "Fill/Fill3DHoneycomb",
+  "round": 1032,
+  "evidence": "tests/rust-engine/tee_infill_patterns.py with tests/rust-engine/data/tee_infill_patterns.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, supports off, sparse_infill_pattern 3dhoneycomb (15 %). The live sparse infill and its anchors are laid by Fill3DHoneycomb::_fill_surface_single (makeGrid, makeActualGrid, getCriticalPoints, perpendPoints, colinearPoints, troctWave, triWave, sgn, zip) through Fill::fill_surface with the layer's print_z (generate_fill_3d_honeycomb_pin, gate FILL_3D_HONEYCOMB_PIN); the whole G-code file (6,560 lines, every layer's 3D honeycomb lines) is byte-identical to slicer_cli's; with FILL_3D_HONEYCOMB_PIN=0 the case fails.",
+  "functions": [
+   "Fill3DHoneycomb::_fill_surface_single",
+   "makeGrid",
+   "makeActualGrid",
+   "getCriticalPoints",
+   "perpendPoints",
+   "colinearPoints",
+   "troctWave",
+   "triWave",
+   "sgn",
+   "zip"
+  ]
  }
 ]

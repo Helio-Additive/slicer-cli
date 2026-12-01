@@ -15,7 +15,10 @@ of the first layer's lines up to the first feature after the skirt (the G-code
 word and the letters of its arguments, e.g. `G1 XYE`, `G1 Z`, `G1 EF`; a wipe
 move as `G1 XYE-`; comments in full), so that a missing lowering, unretraction,
 wipe or lift shows whatever the coordinates are. The coordinates are not
-compared here: the last point of a clipped loop is still 1 um off.
+compared here: the last point of a clipped loop is still 1 um off. Also
+compared (R1032): the start G-code's bed-mesh line (`G29 A ... I.. J..`),
+whose area is the first layer's box (GCode.cpp first_layer_projection), which
+takes the skirt's m_skirt_convex_hull (Print.cpp 3013-3015).
 Pass the CLI executable and --record to regenerate the vectors from the pinned
 Bambu CLI (the recorded file was written by a build of it limited to one
 worker); --jobs limits the check to some cases.
@@ -66,7 +69,7 @@ def slice_job(binary, directory, changes):
     run = subprocess.run([str(binary), "--config", str(profile), "-o", str(output), str(model)], cwd=directory,
                          capture_output=True, text=True)
     if run.returncode or not output.exists():
-        return {"status": run.returncode, "layers": 0, "skirt_moves": 0, "speeds": [], "kinds": []}
+        return {"status": run.returncode, "layers": 0, "skirt_moves": 0, "speeds": [], "kinds": [], "bed_mesh": []}
     lines = [l for l in output.read_text().splitlines() if not l.startswith("M73")]
     idx = [i for i, l in enumerate(lines) if l.startswith("; CHANGE_LAYER")]
     first = lines[idx[0]:idx[1] if len(idx) > 1 else len(lines)]
@@ -81,7 +84,8 @@ def slice_job(binary, directory, changes):
         if features_seen < 2 or (features_seen == 2 and line.startswith("; FEATURE:")):
             kinds.append(kind(line))
     return {"status": run.returncode, "layers": len(idx), "skirt_moves": skirt_moves,
-            "speeds": [l.strip() for l in first if SPEED.match(l)], "kinds": kinds}
+            "speeds": [l.strip() for l in first if SPEED.match(l)], "kinds": kinds,
+            "bed_mesh": [l.strip() for l in lines[:idx[0]] if l.strip().startswith("G29 A")]}
 
 
 def main():
@@ -103,7 +107,7 @@ def main():
     bad = []
     for name in jobs:
         a, e = actual[name], expected[name]
-        differing = [key for key in ("status", "layers", "skirt_moves", "speeds", "kinds")
+        differing = [key for key in ("status", "layers", "skirt_moves", "speeds", "kinds", "bed_mesh")
                      if a[key] != e[key] and key not in OPEN.get(name, [])]
         closed = [key for key in OPEN.get(name, []) if a[key] == e[key]]
         if closed:

@@ -5587,6 +5587,30 @@ impl<'a> TreeSupport<'a> {
             data.collision_base = std::mem::take(&mut collision.collision_base);
             data.area_poly = area_poly;
             data.extra_wall_area = extra_wall_area;
+            // R1032 probe TSC_PROBE (diagnostics only): per layer, the nodes' overhang degrees and the cooldown
+            // area, as a twin of the pin's draw_circles prints them before `data.cooldown_area = ...`.
+            if crate::probe_enabled("TSC_PROBE") {
+                let a: f64 = cooldown_area.iter().map(|e| e.area()).sum();
+                let (mut nn, mut n2, mut dsum) = (0usize, 0usize, 0f64);
+                for &q in &curr_layer_nodes {
+                    let d = self.m_ts_data.contact_nodes[q].overhang_degree;
+                    nn += 1;
+                    dsum += d;
+                    if d >= 2.0 {
+                        n2 += 1;
+                    }
+                }
+                eprintln!(
+                    "TSC {} z={:.5} nodes={} deg2={} dsum={:.6} ncool={} a={:.0}",
+                    layer_nr,
+                    self.m_ts_data.layer_heights[layer_nr].print_z,
+                    nn,
+                    n2,
+                    dsum,
+                    cooldown_area.len(),
+                    a
+                );
+            }
             data.cooldown_area = cooldown_area;
             // std::sort(..., a.width > b.width): the order of libc++ for equal widths
             {
@@ -7481,6 +7505,9 @@ impl<'a> TreeSupport<'a> {
                     crate::support::support_common::tree_supports_generate_paths(entities, &loops, &wall_flow, &support_params)?;
                 }
 
+                if crate::probe_enabled("TSC_PROBE") {
+                    eprintln!("TSCN {} need_cooling={} entities={}", layer_id, area_group.need_cooling as i32, entities.len());
+                }
                 if area_group.need_cooling {
                     // `setOverhangDegreeImpl(&ts_layer->support_fills)`: every extrusion the layer has so far
                     set_overhang_degree_impl(entities);

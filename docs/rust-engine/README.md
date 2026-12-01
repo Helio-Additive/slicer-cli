@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1031) |
+| Fixture | As brought over (R808) | Now (R1032) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1031:
+missing most often. Lines of the oracle's body the port has verbatim, at R1032:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1031 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1032 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -456,6 +456,24 @@ first layer (Fill.cpp 701, 914), the speed of a bottom surface off the bed
 the command line's arrangement of several model files places two and three
 cubes where `slicer_cli` places them; the live path still builds one object.
 The fixtures keep their bytes.
+
+R1032 made the slim, strong and hybrid tree styles byte-identical to a
+one-thread `slicer_cli` on the pillar under a slab (14,666, 13,004 and 12,275
+lines), and the honeycomb and 3D honeycomb infill patterns on it without
+supports (6,425 and 6,101 lines). The pin chains a layer's support twice at
+export, first with `chained_path_from` (GCode.cpp 5908, 6286;
+ExtrusionEntityCollection.cpp 89-98) and then in `extrude_support` (7042);
+a support loop with an overhang degree takes no speed tag (7930-7936); the
+honeycomb's anchors are laid by its own filler (Fill.cpp 912, 971), and 3D
+honeycomb runs through `Fill::fill_surface` with the layer's `print_z` and
+the region's density (Fill3DHoneycomb.cpp 190-296). The start G-code's
+bed-mesh box takes the skirt's convex hull (Print.cpp 3013-3015). The command
+line's arrangement of model files places a smooth time-lapse's prime tower as
+a fixed item (main.cpp 4547-4651), and four, six and eight cubes land where
+`slicer_cli` puts them; slicing several model files runs behind an opt-in
+gate. EdgeGrid's signed distance, the AABB tree's queries and build (double
+and float), clipper's tree walk and Polyline's members agree with the pin on
+generated input. The fixtures keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -679,7 +697,8 @@ that `calculate_and_store_statistics` runs (ToolOrdering.cpp 2774-2776, 3622;
 R1028), and the brim of the live STL path from an unknown position and with
 the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029), and the refusal of
 a multi-diameter plate with one nozzle diameter (main.cpp 11941-11970,
-cli_nozzle_diameter.cpp 93-113; R1030). Open:
+cli_nozzle_diameter.cpp 93-113; R1030), and the skirt's convex hull for the
+start G-code's bed-mesh box (Print.cpp 3013-3015; R1032). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -697,28 +716,31 @@ cli_nozzle_diameter.cpp 93-113; R1030). Open:
   throws, and libnest2d keeps a zero score that wins (not ported); the
   R*-tree's query order beyond 16 items on a plate is not ported. The command
   line's arrangement of model files (main.cpp 3685-3745, 4659-4762,
-  ModelArrange.cpp 91-150) places two and three cubes where `slicer_cli`
-  does (R1031), without the prime tower's fixed item (4512-4651); the live
-  STL path builds one object per run and refuses `--slice`, the flag
-  `slicer_cli` arranges model files with (11181).
-- Supports: the slim and strong tree styles differ on the first layer only:
-  the generator's paths are the pin's, but `chain_and_reorder_extrusion_entities`
-  (TreeSupport.cpp 3491) breaks the tie between a closed path's two equal end
-  points differently; the hybrid style also differs between Z 5.69 and 7.4
-  (the pillar under a slab: 14,557 of 14,669, 12,905 of 13,004 and 11,544 of
-  12,269 lines in order). A raft job with its own layer heights still slices
-  from the bed.
+  ModelArrange.cpp 91-150) places two to eight cubes where `slicer_cli`
+  does (R1031, R1032), around a prime tower's fixed item too (4547-4651,
+  R1032). The live STL path builds one object per run and refuses
+  `--slice`, the flag `slicer_cli` arranges model files with (11181).
+  Behind the opt-in gate `CLI_SEVERAL_MODEL_FILES` it slices them, each file
+  its own object at its own origin with its own brim (GCode.cpp 5869,
+  5925-5937, 6446-6456): two cubes are 96.86% in order, the label-object
+  block (`M624`, the object ids of each layer, the header's label ids) still
+  differs.
+- Supports: a raft job with its own layer heights still slices from the bed.
+  The live export prints a layer's support in one pass; the pin prints it in
+  two when `support_filament` and `support_interface_filament` differ
+  (GCode.cpp 5405-5422).
 - Infill patterns on the pillar without supports: cubic, triangles,
-  tri-hexagon and grid are `slicer_cli`'s byte for byte; support cubic (the
-  adaptive octree is not wired: 5,073 of 6,187), honeycomb (6,280 of 6,406),
-  3D honeycomb (5,035 of 7,363) and lightning (5,032 of 5,343) differ, and
-  adaptive cubic is refused.
+  tri-hexagon, grid, honeycomb and 3D honeycomb are `slicer_cli`'s byte for
+  byte; lightning prints no sparse infill (the ported
+  `fill::lightning::Generator` is not wired into `make_fills`: 5,032 of
+  5,343), support cubic fills as grid (the adaptive octree is not wired:
+  5,073 of 6,187), and adaptive cubic is refused.
 - The skirt: the pin's `_make_skirt` (Print.cpp 2869-3011) runs for one object,
   also around a brim (R1027, R1028); several objects (the instances' shifts,
   2913-2918) and a prime tower's corners (2922) still run the older code. On
   the X1C settings the last point of a clipped skirt loop is 1 um off (the
-  pillar under a slab with two skirt loops: 6,237 of 6,238 lines in order,
-  with tree(auto) supports 23,646 of 23,646 but not the same bytes).
+  pillar under a slab with two skirt loops: 6,237 of 6,238 lines in order;
+  with tree(auto) supports the same bytes since R1032).
 - A prime tower without tool changes on two extruders (a cube, synthetic
   two-extruder settings with the smooth time-lapse): the tower blocks and
   their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in

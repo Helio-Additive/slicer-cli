@@ -167,10 +167,18 @@ pub struct Print {
 
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
+    /// R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): each live object's brim, in its own
+    /// frame, by object index (GCode.cpp 5925-5937 prints `m_brimMap[object id]` at the object's pass). Empty
+    /// otherwise.
+    live_object_brims: Vec<ExtrusionEntityCollection>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
     live_brim_islands_area: Vec<crate::geometry::Polygon>,
+    /// R1032 (gate SKIRT_CONVEX_HULL_PIN): `m_skirt_convex_hull` of the pin's `_make_skirt` (Print.cpp
+    /// 3013-3015, the outer edge of the last skirt line), in the skirt's (live) frame, scaled; part of the
+    /// first-layer hull. Empty where SKIRT_PIN did not make the skirt.
+    live_skirt_convex_hull: Vec<crate::geometry::Point>,
 
     /// Minimum skirt length requirement (static in C++)
     /// Print.cpp:55
@@ -536,7 +544,9 @@ impl Print {
             live_brim_model: None,
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
+            live_object_brims: Vec::new(),
             live_brim_islands_area: Vec::new(),
+            live_skirt_convex_hull: Vec::new(),
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
@@ -1939,6 +1949,23 @@ impl Print {
                         label_id
                     ));
                 }
+                // R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): GCode.cpp 5864-5869, each
+                // instance prints at its own origin, `set_origin(unscale(offset))` with the instance's shift.
+                // The object's origin as the export's first one is taken (SLICE_CENTER, GCODE_ORIGIN_INSTANCE_SHIFT
+                // above), for this object.
+                if self.objects.len() > 1 && crate::opt_in_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER") {
+                    let sf = crate::libslic3r::SCALING_FACTOR;
+                    let (cx, cy) = object.slice_center_offset;
+                    let mut origin = (cx != 0.0 || cy != 0.0).then_some((cx, cy));
+                    if let Some((sx, sy)) = object.instance_shift {
+                        if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                            origin = Some((sx as f64 * sf, sy as f64 * sf));
+                        }
+                    }
+                    if let Some(origin) = origin {
+                        gcode_set_origin(&mut writer, origin);
+                    }
+                }
 
                 // GCode.cpp:4671-4676 -- brim on first layer, after OBJECT_ID
                 // R1023/R1024 (gate LIVE_BRIM_PIN): the object's brim is printed after its supports,
@@ -2017,7 +2044,15 @@ impl Print {
                 }
 
                 // GCode.cpp 5925-5937 (gate LIVE_BRIM_PIN): the object's brim before its first island.
-                if live_brim_pin && first_layer && !brim_done {
+                // R1032 (opt-in gate CLI_SEVERAL_MODEL_FILES): several objects, each its own at its own pass.
+                if live_brim_pin && first_layer && !self.live_object_brims.is_empty() {
+                    if let Some(object_brim) = self.live_object_brims.get(ltp.object_idx) {
+                        if !object_brim.entities.is_empty() {
+                            extrude_live_brim_at_origin0(&mut writer, object_brim, first_object_config);
+                        }
+                    }
+                    brim_done = true;
+                } else if live_brim_pin && first_layer && !brim_done {
                     if !self.brim.entities.is_empty() {
                         extrude_live_brim_at_origin0(&mut writer, &self.brim, first_object_config);
                     }
@@ -2482,10 +2517,30 @@ impl Print {
                         0.5 * (p.width as f64 - p.height as f64 * (1.0 - 0.25 * std::f64::consts::PI))
                     })
                 }
+                // R1032 SKIRT_CONVEX_HULL_PIN (faithful): where SKIRT_PIN made the skirt, the hull takes the pin's
+                // m_skirt_convex_hull (Print.cpp 3013-3015, 3231: the objects' hull offset by the last loop's
+                // distance + 0.5 * spacing, round joins), not the loops' points widened by half a spacing (a
+                // fraction of a micron off at the rounded corners). =0 keeps the loops' points.
+                let skirt_hull_pin = hull_absolute
+                    && crate::faithful_gate("SKIRT_CONVEX_HULL_PIN")
+                    && !self.live_skirt_convex_hull.is_empty();
+                if skirt_hull_pin {
+                    for pt in &self.live_skirt_convex_hull {
+                        let x = crate::unscale(pt.x) + hull_dx;
+                        let y = crate::unscale(pt.y) + hull_dy;
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                }
                 for (collection, margin) in [
                     (&self.skirt, if hull_absolute { half_spacing(&self.skirt) } else { 0.0 }),
                     (&self.brim, if hull_absolute { half_spacing(&self.brim) } else { 0.0 }),
                 ] {
+                    if skirt_hull_pin && std::ptr::eq(collection, &self.skirt) {
+                        continue;
+                    }
                     for entity in &collection.entities {
                         for pt in Self::entity_points(entity) {
                             let x = crate::unscale(pt.x) + hull_dx;
@@ -5347,6 +5402,18 @@ impl Print {
         self.skirt.entities.extend(loops_out);
         // Print.cpp:3010-3011: generated inside out, reversed to print the outmost contour first.
         self.skirt.reverse();
+        // Print.cpp:3013-3015: `for (Polygon &poly : offset(convex_hull, distance + 0.5f * float(scale_(spacing)),
+        // ClipperLib::jtRound, float(scale_(0.1)))) append(m_skirt_convex_hull, std::move(poly.points));`
+        let hull_delta = distance + 0.5f32 * (((spacing as f64) / sf) as f32);
+        self.live_skirt_convex_hull = crate::clipper_utils::offset_polygons_clib_ml(
+            std::slice::from_ref(&convex_hull),
+            hull_delta as f64,
+            crate::clipper_utils::OffsetJoinType::Round,
+            ((0.1 / sf) as f32) as f64,
+        )
+        .into_iter()
+        .flat_map(|polygon| polygon.points)
+        .collect();
         Ok(true)
     }
 
@@ -5381,6 +5448,23 @@ impl Print {
             }
         }
         let origin = crate::geometry::Point::new((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64);
+        // R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): each object's own origin, taken as
+        // the export takes it for that object (GCode.cpp 5869 `set_origin(unscale(offset))` per instance).
+        let several = self.objects.len() > 1 && crate::opt_in_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER");
+        let origin_of = |o: &PrintObject| -> crate::geometry::Point {
+            if !several {
+                return origin;
+            }
+            let (cx, cy) = o.slice_center_offset;
+            let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
+            if let Some((sx, sy)) = o.instance_shift {
+                if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                    own = (sx as f64 * sf, sy as f64 * sf);
+                }
+            }
+            crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
+        };
+        let object_indices: Vec<usize> = self.objects.iter().enumerate().filter(|(_, o)| !o.layers.is_empty()).map(|(i, _)| i).collect();
         let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = self
             .objects
             .iter()
@@ -5388,7 +5472,7 @@ impl Print {
                 o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer {
                     model_object: o.model_object_id,
                     first_layer: layer,
-                    origin,
+                    origin: origin_of(o),
                     // The support layer printed with the first layer (the same print_z).
                     first_support_layer: o.support_layers.first().filter(|sl| (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON),
                 })
@@ -5398,6 +5482,15 @@ impl Print {
             .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
         let mut brim = ExtrusionEntityCollection::new();
         let mut support_brim = ExtrusionEntityCollection::new();
+        self.live_object_brims.clear();
+        if several {
+            self.live_object_brims = vec![ExtrusionEntityCollection::new(); self.objects.len()];
+            for (k, (object_brim, _)) in brims.iter().enumerate() {
+                if let Some(&idx) = object_indices.get(k) {
+                    self.live_object_brims[idx] = object_brim.clone();
+                }
+            }
+        }
         for (object_brim, object_support_brim) in brims {
             brim.entities.extend(object_brim.entities);
             support_brim.entities.extend(object_support_brim.entities);
@@ -14744,6 +14837,24 @@ pub mod print_json {
         }
         Ok(())
     }
+}
+
+/// GCode.cpp 6446-6456 `GCode::set_origin` (R1032, several model files): the last position and the wipe path
+/// move by the change of the origin, `scale_` of the difference rounded to a Point, then the origin is set.
+/// The writer keeps `-m_origin`. FIDELITY-NOTE: a position not known yet is left as it is.
+fn gcode_set_origin(writer: &mut crate::gcode::GCodeWriter, origin: (f64, f64)) {
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    let (gox, goy) = writer.gcode_origin();
+    let tx = ((-gox - origin.0) / sf).round() as i64;
+    let ty = ((-goy - origin.1) / sf).round() as i64;
+    if writer.is_position_known() {
+        let pos = writer.position();
+        let x = (pos.x / sf).round() as i64 + tx;
+        let y = (pos.y / sf).round() as i64 + ty;
+        writer.set_position_xy(x as f64 * sf, y as f64 * sf);
+    }
+    writer.translate_wipe_path(tx as f64 * sf, ty as f64 * sf);
+    writer.set_gcode_origin(-origin.0, -origin.1);
 }
 
 /// R1023/R1024 (gate LIVE_BRIM_PIN): a brim of the live job (live frame) printed as the pin prints the

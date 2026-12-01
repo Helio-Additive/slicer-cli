@@ -2932,8 +2932,24 @@ pub fn extrude_collection(
         } else {
             feature_speed
         };
+        // R1032 SUPPORT_LOOP_COOLING_PARTICIPATION_PIN (faithful): GCode.cpp 7930-7936 writes
+        // ";_EXTRUDE_SET_SPEED" only for a path with `get_overhang_degree() <=
+        // overhang_threshold_participating_cooling`; GCode::extrude_loop hands every path of a support
+        // loop to `_extrude` (GCode.cpp 7070-7071), so a loop of a cooldown area (overhang degree 10,
+        // TreeSupport.cpp 3416-3420, SupportCommon.cpp 2743-2747: every path of the loop) stays out of
+        // the slowdown as R1024's support paths do. The threshold's largest value is 5
+        // (PrintConfig.hpp 286-293). Only the pre-speed carries the loop's F here (extrude_loop sets
+        // none for a support role). =0 marks such a loop adjustable.
+        let support_loop_outside_cooling = crate::faithful_gate("SUPPORT_LOOP_COOLING_PARTICIPATION_PIN")
+            && crate::faithful_gate("SUPPORT_COOLING_PARTICIPATION_PIN")
+            && matches!(entity, crate::extrusion_entity::ExtrusionEntityType::Loop(_))
+            && matches!(
+                entity_role,
+                ExtrusionRole::SupportMaterial | ExtrusionRole::SupportMaterialInterface | ExtrusionRole::SupportTransition
+            )
+            && first_extrusion_path(entity).is_some_and(|p| (p.overhang_degree as i32) > 5);
         // Cooling markers for the CoolingBuffer post-processor (C++ GCode.cpp:6253-6272).
-        let cooling_comment = if entity_role == ExtrusionRole::BridgeInfill {
+        let cooling_comment = if entity_role == ExtrusionRole::BridgeInfill || support_loop_outside_cooling {
             // Bridge moves are not adjustable
             ""
         } else if entity_role == ExtrusionRole::ExternalPerimeter {
@@ -5326,8 +5342,34 @@ pub fn extrude_support_layer(
     is_first_layer: bool,
 ) {
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = Some(support_islands.to_vec()));
-    extrude_support(support_fills, writer, config, is_first_layer);
+    if support_chained_path_from_gate() {
+        // GCode.cpp 5908 / 6286: process_layer prints
+        // `extrude_support(object_by_extruder.support->chained_path_from(m_last_pos, support_extrusion_role))`:
+        // ExtrusionEntityCollection.hpp 102-103 / ExtrusionEntityCollection.cpp 89-98 (a filtered,
+        // cloned copy chained from m_last_pos; a no_sort collection is copied as it is), and
+        // GCode::extrude_support chains that copy again (GCode.cpp 7041-7042). GCode.cpp 5416-5417:
+        // with the support and its interface on one extruder (the live export's one support pass)
+        // `support_extrusion_role` is erMixed, which filters nothing.
+        let m_last_pos = if extrude_support_pin_gate() {
+            support_m_last_pos(writer)
+        } else {
+            writer_last_pos(writer)
+        };
+        let chained = support_fills.chained_path_from_self(&m_last_pos, crate::extrusion_entity::ExtrusionRole::Mixed);
+        extrude_support(&chained, writer, config, is_first_layer);
+    } else {
+        extrude_support(support_fills, writer, config, is_first_layer);
+    }
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = None);
+}
+
+/// SUPPORT_CHAINED_PATH_FROM_PIN (faithful_gate, R1032): the live support pass chains the
+/// layer's support extrusions from `m_last_pos` before `GCode::extrude_support` chains them
+/// again (GCode.cpp 5908 / 6286 `support->chained_path_from(m_last_pos, role)`). On the
+/// tree styles' first layer the second chain prints closed concentric paths in the other
+/// direction. =0 hands the stored collection to `extrude_support` as before.
+pub fn support_chained_path_from_gate() -> bool {
+    crate::faithful_gate("SUPPORT_CHAINED_PATH_FROM_PIN")
 }
 
 /// GCode.cpp:8453-8462 (`needs_retraction`): `if (role == erSupportMaterial || role ==
@@ -5483,13 +5525,20 @@ pub fn extrude_support(
                 let f = get_entity_first_point(e).unwrap_or_default();
                 let l = crate::shortest_path::entity_last_point(e);
                 let sf = crate::libslic3r::SCALING_FACTOR;
+                let degs: Vec<f64> = match e {
+                    ExtrusionEntityType::Path(p) => vec![p.overhang_degree],
+                    ExtrusionEntityType::Loop(lp) => lp.paths.iter().map(|q| q.overhang_degree).collect(),
+                    ExtrusionEntityType::MultiPath(mp) => mp.paths.iter().map(|q| q.overhang_degree).collect(),
+                    ExtrusionEntityType::Collection(_) => Vec::new(),
+                };
                 eprintln!(
-                    "ESPR {tag} ent {kind} first {:.5} {:.5} last {:.5} {:.5} np {np} area {:.3}",
+                    "ESPR {tag} ent {kind} first {:.5} {:.5} last {:.5} {:.5} np {np} area {:.3} deg {:?}",
                     unscale(f.x),
                     unscale(f.y),
                     unscale(l.x),
                     unscale(l.y),
-                    area * sf * sf
+                    area * sf * sf,
+                    degs
                 );
             }
         };

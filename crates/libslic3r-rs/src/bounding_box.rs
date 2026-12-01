@@ -104,27 +104,38 @@ impl BoundingBox {
     /// C++:         out.defined = IncludeBoundary || (out.min.x() < out.max.x() && out.min.y() < out.max.y());
     /// C++:     }
     /// C++: }
-    pub fn from_iterator<I>(mut points: I) -> Self
+    pub fn from_iterator<I>(points: I) -> Self
     where
         I: Iterator<Item = Point>,
     {
         let mut bb = Self::new();
+        Self::construct(&mut bb, points, false);
+        bb
+    }
+
+    /// BoundingBox.hpp:85-102 `template<bool IncludeBoundary = false, class BoundingBoxType, class It>
+    /// static void construct(BoundingBoxType &out, It from, It to)`: if `include_boundary`, the box is
+    /// defined even for a single point, otherwise only when it has a positive area. `out` is expected
+    /// to be undefined on entry; an empty range leaves it as it is.
+    pub fn construct<I>(out: &mut Self, mut points: I, include_boundary: bool)
+    where
+        I: Iterator<Item = Point>,
+    {
         // BoundingBox.hpp:91 - if (from != to)
         if let Some(first) = points.next() {
             // BoundingBox.hpp:93-94
-            bb.min = first;
-            bb.max = first;
+            out.min = first;
+            out.max = out.min;
             // BoundingBox.hpp:95-99
             for point in points {
-                bb.min.x = bb.min.x.min(point.x);
-                bb.min.y = bb.min.y.min(point.y);
-                bb.max.x = bb.max.x.max(point.x);
-                bb.max.y = bb.max.y.max(point.y);
+                out.min.x = out.min.x.min(point.x);
+                out.min.y = out.min.y.min(point.y);
+                out.max.x = out.max.x.max(point.x);
+                out.max.y = out.max.y.max(point.y);
             }
-            // BoundingBox.hpp:100 - IncludeBoundary == false
-            bb.defined = bb.min.x < bb.max.x && bb.min.y < bb.max.y;
+            // BoundingBox.hpp:100
+            out.defined = include_boundary || (out.min.x < out.max.x && out.min.y < out.max.y);
         }
-        bb
     }
 
     /// Reset the bounding box to undefined state
@@ -960,23 +971,32 @@ impl BoundingBoxf {
 
     /// Create from an iterator (construct template, IncludeBoundary = false)
     /// BoundingBox.hpp:88-102
-    pub fn from_iterator<I>(mut points: I) -> Self
+    pub fn from_iterator<I>(points: I) -> Self
     where
         I: Iterator<Item = Vec2d>,
     {
         let mut bb = Self::new();
-        if let Some(first) = points.next() {
-            bb.min = first;
-            bb.max = first;
-            for point in points {
-                bb.min.x = bb.min.x.min(point.x);
-                bb.min.y = bb.min.y.min(point.y);
-                bb.max.x = bb.max.x.max(point.x);
-                bb.max.y = bb.max.y.max(point.y);
-            }
-            bb.defined = bb.min.x < bb.max.x && bb.min.y < bb.max.y;
-        }
+        Self::construct(&mut bb, points, false);
         bb
+    }
+
+    /// BoundingBox.hpp:85-102 `BoundingBoxBase<Vec2d>::construct<IncludeBoundary>(out, from, to)`; see
+    /// [`BoundingBox::construct`].
+    pub fn construct<I>(out: &mut Self, mut points: I, include_boundary: bool)
+    where
+        I: Iterator<Item = Vec2d>,
+    {
+        if let Some(first) = points.next() {
+            out.min = first;
+            out.max = out.min;
+            for point in points {
+                out.min.x = out.min.x.min(point.x);
+                out.min.y = out.min.y.min(point.y);
+                out.max.x = out.max.x.max(point.x);
+                out.max.y = out.max.y.max(point.y);
+            }
+            out.defined = include_boundary || (out.min.x < out.max.x && out.min.y < out.max.y);
+        }
     }
 
     /// Reset the bounding box to undefined state

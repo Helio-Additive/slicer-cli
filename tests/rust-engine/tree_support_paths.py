@@ -62,12 +62,10 @@ CASES = {
     "tree-strong": {"support_style": "tree_strong"},
 }
 
-# Layers (index = CHANGE_LAYER count - 1) that still differ from slicer_cli, by case and by what differs:
-# the slim and strong styles' first layer (closed support paths printed in the other direction).
-OPEN = {
-    "tree-slim": {"moves": [0], "wipes": [0]},
-    "tree-strong": {"moves": [0]},
-}
+# Layers (index = CHANGE_LAYER count - 1) that still differ from slicer_cli, by case and by what differs.
+# R1032: none (the slim and strong styles' first layer prints its closed support paths in the pin's
+# direction since the export chains them from m_last_pos twice, GCode.cpp 5908 / 6286).
+OPEN = {}
 
 SUPPORT = ("Support", "Support interface", "Support transition")
 EXTRUDE = re.compile(r"G[123] .*E\.?\d")

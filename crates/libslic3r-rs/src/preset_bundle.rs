@@ -7936,3 +7936,45 @@ mod tests {
         assert_eq!(remove_ini_suffix("x.json"), "x.json");
     }
 }
+
+// R1032: the C++ overloads of PresetBundle.hpp under their C++ names, each calling the port of that
+// overload (the pattern of preset.rs's and model.rs's overload traits). Called as `<PresetBundle as
+// Trait>::name(..)`.
+
+/// PresetBundle.hpp:225, PresetBundle.cpp:945-1022 `PresetsConfigSubstitutions
+/// PresetBundle::load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string,
+/// std::string>> &my_presets, ForwardCompatibilitySubstitutionRule rule)` (`load_user_presets_2`; the
+/// inherent `load_user_presets` is the overload of PresetBundle.hpp:224 with the user's name).
+pub trait PresetBundleLoadUserPresetsFromAppConfig {
+    fn load_user_presets(
+        bundle: &mut PresetBundle,
+        config: &mut AppConfig,
+        my_presets: &mut BTreeMap<String, BTreeMap<String, String>>,
+        substitution_rule: ForwardCompatibilitySubstitutionRule,
+    ) -> CfgResult<PresetsConfigSubstitutions>;
+}
+
+impl PresetBundleLoadUserPresetsFromAppConfig for PresetBundle {
+    fn load_user_presets(
+        bundle: &mut PresetBundle,
+        config: &mut AppConfig,
+        my_presets: &mut BTreeMap<String, BTreeMap<String, String>>,
+        substitution_rule: ForwardCompatibilitySubstitutionRule,
+    ) -> CfgResult<PresetsConfigSubstitutions> {
+        bundle.load_user_presets_2(config, my_presets, substitution_rule)
+    }
+}
+
+/// PresetBundle.hpp:490, PresetBundle.cpp:6992-7102 `VendorProfile::PrinterModel
+/// PresetBundle::load_vendor_configs_from_json(const std::string &path)` (`load_vendor_configs_from_json_2`;
+/// the inherent `load_vendor_configs_from_json` is the overload of PresetBundle.hpp:488 that loads a vendor
+/// directory).
+pub trait PresetBundleLoadVendorConfigsFromJsonPath {
+    fn load_vendor_configs_from_json(bundle: &PresetBundle, path: &str) -> CfgResult<PrinterModel>;
+}
+
+impl PresetBundleLoadVendorConfigsFromJsonPath for PresetBundle {
+    fn load_vendor_configs_from_json(bundle: &PresetBundle, path: &str) -> CfgResult<PrinterModel> {
+        bundle.load_vendor_configs_from_json_2(path)
+    }
+}

@@ -256,9 +256,74 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1029 | #56 closed: the prime tower of the smooth time-lapse without tool changes and the time-lapse's physical extruder; the live brim from an unknown position and with the skirt's wipe path; `arrange` end to end for a rectangular bed (nester, first-fit, `finalAlign`); clang's contractions in two Geometry intersections; Model's overloads compared with the pin; overload names in Preset, AppConfig and Config. | GCode, Print, WipeTower, Arrange, Geometry, Model, Preset, AppConfig, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1030 | The raft in the live slice; the refusal of a multi-diameter plate with one nozzle diameter; the arrangement parameters of several model files; circle and irregular bins of the arrangement (not equal yet); BoundingBox `merge` and `contains` compared with the pin; `option_throw` under its C++ name. | PrintObjectSlice, Slicing, SupportMaterial, TreeSupport, PerimeterGenerator, GCode, main.cpp, Arrange, BoundingBox, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1031 | The raft closed (five raft jobs byte-identical); the concentric fill's truncated spacing; the arrangement on a circular bed; the command line's arrangement of several model files (not wired); `var()`'s path join; BoundingBox's rotations and utils' directories compared with the pin; overload names in 3mf, Model, Preset, Config. | GCode, Fill, FillConcentric, Arrange, main.cpp, ModelArrange, utils, BoundingBox, 3mf, Model, Preset, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1032 | The three tree styles, honeycomb and 3D honeycomb byte-identical (the support chained twice at export, a support loop's speed tag, the fillers' own anchors and z); the skirt's convex hull for the bed-mesh box; the prime tower's fixed item in the arrangement of model files; several model files sliced behind an opt-in gate; EdgeGrid, AABBTreeIndirect, clipper's tree walk, Polyline compared with the pin. | GCode, ExtrusionEntityCollection, Fill, FillHoneycomb, Fill3DHoneycomb, Print, main.cpp, EdgeGrid, AABBTreeIndirect, clipper, BoundingBox, Point, Polyline, Geometry, Model, PresetBundle | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1032. The fixtures keep R1031's bytes with the round's nine faithful gates
+  on and off; the three-gate arm stays byte-identical to the one-worker
+  `slicer_cli`; the nineteen identical jobs stay byte-identical and six join
+  them (the three tree styles, honeycomb, 3D honeycomb, and two skirt loops
+  around tree(auto) supports), twenty-five in all.
+  - The tree styles, against the one-worker `slicer_cli`: slim 14,557 of
+    14,669 to 14,666 (the same bytes), strong 12,905 of 13,004 to 13,004,
+    hybrid 11,544 of 12,269 to 12,275. `SUPPORT_CHAINED_PATH_FROM_PIN`
+    (faithful): the pin chains a layer's support collection with
+    `chained_path_from(m_last_pos, role)` before `extrude_support` chains
+    it again (GCode.cpp 5908 / 6286, ExtrusionEntityCollection.cpp 89-98,
+    7042); the port chained once. R1031's reading was wrong: the order it
+    quoted for the pin was taken after the first chain, and the pin's
+    `chain_extrusion_entities` on the generator's eleven entities gives the
+    port's order. `SUPPORT_LOOP_COOLING_PARTICIPATION_PIN` (faithful): a
+    support loop with an overhang degree takes no `;_EXTRUDE_SET_SPEED`
+    (GCode.cpp 7930-7936; R1024's gate covered paths only); that was all of
+    the hybrid style's difference, feedrates between Z 5.69 and 8.70.
+  - Infill patterns without supports: honeycomb 6,280 of 6,406 to 6,425 (the
+    same bytes), `FILL_ANCHOR_HONEYCOMB_PIN` (faithful): the anchors of the
+    internal bridge come from FillHoneycomb (Fill.cpp 912, 971), the old
+    helper's lines turned the bridge at Z 11.2 by about 17 degrees. 3D
+    honeycomb 5,021 of 7,369 to 6,101 (the same bytes),
+    `FILL_3D_HONEYCOMB_PIN` (faithful): Fill3DHoneycomb through
+    `Fill::fill_surface` with `f->z = print_z` and the region's density
+    (Fill.cpp 703, 916; Fill3DHoneycomb.cpp 190-296), where a shim gave it z
+    0 and density 1, and no adjusted spacing of an earlier solid fill (it
+    re-spaced the single-line layers to 0.42222 mm). Lightning is unchanged
+    (the generator is not wired).
+  - `SKIRT_CONVEX_HULL_PIN` (faithful): the start G-code's `G29 A ... I/J` box
+    takes `m_skirt_convex_hull` (Print.cpp 3013-3015), not the skirt loops
+    plus half a spacing; two skirt loops around tree(auto) supports are the
+    same bytes now.
+  - The arrangement of model files: `CLI_ARRANGE_PRIME_TOWER_ITEM`
+    (faithful): the prime tower's fixed item (main.cpp 4547-4651, with
+    the tower's size estimate 4021-4146, the instance test 3985-4008, the
+    exclusion boxes 3685-3699 and the options 3665-3678); four and eight
+    cubes around a smooth time-lapse's tower, and four, six and eight cubes
+    without one, land where the one-worker `slicer_cli --slice 1` puts them.
+    Several model files sliced (opt-in `CLI_SEVERAL_MODEL_FILES`): one live
+    object per file at its arranged offset, `GCode::set_origin` per object
+    (GCode.cpp 5869, 6446-6456), each object's brim at its pass
+    (5925-5937); two cubes 43.7% to 96.86% in order, the label-object block
+    left.
+  - `EDGE_GRID_BILINEAR_FMA`, `AABB_CLOSEST_POINT_FMA`,
+    `AABB_EXTERIOR_DISTANCE_FMA` (faithful): the multiply-adds clang contracts
+    in `Grid::signed_distance_bilinear` (EdgeGrid.cpp 1018-1020), in
+    `closest_point_to_triangle` (AABBTreeIndirect.hpp 475-521) and in Eigen's
+    `squaredExteriorDistance` for the double tree; generated tests found 519,
+    113 and one result differing without them. No fixture moved.
+  - Checklist: EdgeGrid's signed distance and cell walk, AABBTreeIndirect's
+    build, traversal and queries (double and float trees), clipper's tree
+    walk, `BoundingBoxBase::construct`, `ClosestPointInRadiusLookup`,
+    Polyline's members, Geometry's transformations, ModelObject's
+    `center_around_origin` and `ensure_on_bed`, Fill3DHoneycomb.
+  - Findings left open: the R*-tree's query order beyond 16 items (about
+    2,400 lines of boost's rstar); `transform3d_from_string` reads a 3MF
+    transform with Rust's `parse` where the pin uses `boost::split` and
+    `atof` (a leading space or an `atof` prefix such as `1.5x` differ);
+    `normalize_utf8_nfc` returns its input, the pin normalizes with ICU; the
+    seam placer's AABB tree takes float centroids when the vertices fit in
+    floats; the `filament_diameter_map` list is resolved only while presets
+    load for `--load-settings` / `--load-filaments`, which `slicer_cli-rust`
+    refuses.
 - R1031. The raft closes (the fixtures keep R1030's bytes with the round's
   seven gates on and off; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the fourteen identical jobs stay byte-identical and

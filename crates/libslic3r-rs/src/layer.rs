@@ -4484,6 +4484,27 @@ impl Layer {
                             surface_fill.params.anchor_length_max as f64,
                         )
                     }
+                    // R1032 FILL_3D_HONEYCOMB_PIN (on unless =0): ip3DHoneycomb is filled by Fill3DHoneycomb
+                    // through Fill::fill_surface (FillBase.cpp 99-113, Fill3DHoneycomb.cpp 190-296) with the
+                    // FillParams of Fill.cpp 789-797 and `f->z = this->print_z` (Fill.cpp 703); =0 takes the
+                    // generate_infill helper (z 0, density 1, unshrunk, unconnected).
+                    InfillPattern::Honeycomb3D
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Honeycomb3D)
+                            && crate::faithful_gate("FILL_3D_HONEYCOMB_PIN") =>
+                    {
+                        fss_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_3d_honeycomb_pin(
+                            &[expoly],
+                            &infill_config,
+                            fill_layer_id,
+                            self.print_z,
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
                     // FILL_LINE_PIN (on unless =0): ipLine as group_fills left it is filled by
                     // FillLine (FillBase.cpp:44; Fill::fill_surface FillBase.cpp:99-113,
                     // FillLine.cpp:10-120), not by the rectilinear filler fill/mod.rs maps it to.
@@ -5949,6 +5970,47 @@ impl Layer {
 
                 let mut rect_connected = false;
                 let generated = match fill_pattern {
+                    // R1032 FILL_ANCHOR_HONEYCOMB_PIN (on unless =0): Fill.cpp 912 / 971 create the
+                    // region's own filler, so the anchors of a honeycomb sparse infill are FillHoneycomb's
+                    // (FillBase.cpp 99-113, FillHoneycomb.cpp 9-84, connected there), the lines make_fills
+                    // lays behind FILL_HONEYCOMB_PIN; they set the internal bridge's angle above
+                    // (PrintObject bridge_over_infill). =0 takes the generate_infill helper as before.
+                    InfillPattern::Honeycomb
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Honeycomb)
+                            && crate::faithful_gate("FILL_HONEYCOMB_PIN")
+                            && crate::faithful_gate("FILL_ANCHOR_HONEYCOMB_PIN") =>
+                    {
+                        rect_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_honeycomb_pin(
+                            &[expoly],
+                            &infill_config,
+                            self.fill_layer_id(),
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
+                    // R1032 (FILL_3D_HONEYCOMB_PIN): the anchors of a 3D honeycomb are Fill3DHoneycomb's,
+                    // as make_fills lays them (Fill.cpp 912 / 916 / 971).
+                    InfillPattern::Honeycomb3D
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Honeycomb3D)
+                            && crate::faithful_gate("FILL_3D_HONEYCOMB_PIN") =>
+                    {
+                        rect_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_3d_honeycomb_pin(
+                            &[expoly],
+                            &infill_config,
+                            self.fill_layer_id(),
+                            self.print_z,
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
                     InfillPattern::Rectilinear | InfillPattern::Grid => {
                         // FillRectilinear.cpp:3074-3092 — `FillRectilinear::fill_surface`
                         // returns what `fill_surface_by_lines` laid: the lines are

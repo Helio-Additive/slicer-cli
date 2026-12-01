@@ -15,6 +15,11 @@ pub enum Request {
 #[derive(Debug, PartialEq, Eq)]
 pub struct SliceRequest {
     pub input: PathBuf,
+    /// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): the further model files of a `--slice` call.
+    pub more_inputs: Vec<PathBuf>,
+    /// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): `--slice N` (cli_options.hpp; main.cpp 11181 arranges
+    /// model files only with it).
+    pub slice_plate: Option<i32>,
     pub config: Option<PathBuf>,
     pub output: PathBuf,
     pub verbose: bool,
@@ -78,6 +83,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut verbose = false;
     let mut normalize_legacy_gcode = true;
     let mut help = false;
+    let mut slice_plate: Option<i32> = None;
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -213,6 +219,15 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     geometry.overrides.insert(key.into(), value()?.to_string_lossy().into_owned());
                 }
                 "single-instance" if native => {}
+                // R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): `--slice N` for model files (cli_options.hpp;
+                // main.cpp 11181).
+                "slice" if native && slicer::opt_in_gate("CLI_SEVERAL_MODEL_FILES") => {
+                    let word = value()?;
+                    let text = word.to_str().expect("arguments are UTF-8 strings");
+                    slice_plate = Some(text.trim().parse::<i32>().map_err(|_| (
+                        format!("Error: --{flag}: '{text}' is not a value BambuStudio takes for this flag; it takes a whole number"), 1,
+                    ))?);
+                }
                 // cli_command_line.cpp 572, cli_options.hpp 29.
                 "no-normalize-legacy-gcode" if slicer::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;
@@ -235,17 +250,26 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
-    if inputs.len() > 1 {
+    if inputs.len() > 1 && slice_plate.is_none() {
         return Err(multiple_models());
     }
-    let input = inputs.pop().ok_or_else(|| {
-        (
+    // R1032: `--slice` here arranges model files; a project's plates are not taken yet.
+    if slice_plate.is_some()
+        && inputs.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")))
+    {
+        return Err((refusal("--slice"), CLI_INVALID_PARAMS));
+    }
+    if inputs.is_empty() {
+        return Err((
             format!("No model file was given. Run {PROGRAM} --help for the call."),
             CLI_INVALID_PARAMS,
-        )
-    })?;
+        ));
+    }
+    let input = inputs.remove(0);
     Ok(Request::Slice(SliceRequest {
         input,
+        more_inputs: inputs,
+        slice_plate,
         config,
         output: output.unwrap_or_else(|| PathBuf::from("output.gcode")),
         verbose,

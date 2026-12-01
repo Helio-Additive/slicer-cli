@@ -214,8 +214,11 @@ expect_exit timelapse-physical-extruder 0 -- python3 "$ROOT/tests/rust-engine/ti
 expect_exit tower-without-tool-change 0 -- python3 "$ROOT/tests/rust-engine/tower_without_tool_change.py" "$BIN"
 # An object on a raft: laid above the raft and numbered after its layers (PrintObjectSlice.cpp 37-60), raft and supports below it.
 expect_exit raft-live-slice 0 -- python3 "$ROOT/tests/rust-engine/raft_live_slice.py" "$BIN"
-# The tree styles' first layer: the concentric filler's loops step by a truncated min_spacing (FillConcentric.cpp 22).
+# The tree styles' first layer: the concentric filler's loops step by a truncated min_spacing (FillConcentric.cpp 22),
+# the export chains the support from m_last_pos twice (GCode.cpp 5908 / 6286); a cooldown loop stays out of the slowdown.
 expect_exit tree-first-layer-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_first_layer_paths.py" "$BIN"
+# The pillar without supports per sparse infill pattern: the anchors of the internal bridge are the region's own filler's.
+expect_exit tee-infill-patterns 0 -- python3 "$ROOT/tests/rust-engine/tee_infill_patterns.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

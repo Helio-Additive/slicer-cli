@@ -7,9 +7,16 @@ concentric filler and a sheath (TreeSupport.cpp 3373-3382,
 SupportCommon.cpp fill_expolygons_with_sheath_generate_paths), and the
 concentric filler steps its loops by `coord_t min_spacing = scale_(spacing)`
 (FillConcentric.cpp 22), a truncation, not a rounding. Compared per case: the
-exit status and the sorted XY end points of every move of the first layer's
+exit status, the sorted XY end points of every move of the first layer's
 Support feature (travels, extrusions, arcs), which do not depend on the
-direction the export prints a path in (that direction is not equal yet). Pass
+direction the export prints a path in, and those moves in the order printed
+(R1032): process_layer hands `support->chained_path_from(m_last_pos, role)`
+to GCode::extrude_support (GCode.cpp 5908 / 6286), a second chaining that
+turns several closed concentric paths around; and the feedrate lines of the
+Support feature on every layer (R1032): a support loop of a cooldown area
+(overhang degree 10, TreeSupport.cpp 3416-3420) gets no ";_EXTRUDE_SET_SPEED"
+(GCode.cpp 7930-7936), so the layer-time slowdown leaves it at the support
+speed. Pass
 the CLI executable and --record to regenerate the vectors from the pinned Bambu
 CLI (the recorded file was written by a build of it limited to one worker).
 """
@@ -28,11 +35,13 @@ import tree_support_paths as tee  # noqa: E402
 
 VECTORS = Path(__file__).with_name("data") / "tree_first_layer_paths.json"
 CASES = {
+    "tree-slim": {"support_style": "tree_slim"},
     "tree-strong": {"support_style": "tree_strong"},
     "tree-hybrid": {"support_style": "tree_hybrid"},
 }
 MOVE = re.compile(r"G[0-3] ")
 XY = re.compile(r"X(-?[\d.]+) Y(-?[\d.]+)")
+FEEDRATE = re.compile(r"G1 F[\d.]+$")
 
 
 def slice_case(binary, directory, changes):
@@ -47,19 +56,26 @@ def slice_case(binary, directory, changes):
                          capture_output=True, text=True)
     if run.returncode or not output.exists():
         return {"status": run.returncode}
-    z, feature, points = None, None, []
+    z, feature, points, moves, feedrates = None, None, [], [], []
     for line in output.read_text().splitlines():
         if line.startswith("; Z_HEIGHT:"):
             z = line.split(":", 1)[1].strip()
         elif line.startswith("; FEATURE:"):
             feature = line.split(":", 1)[1].strip()
-        elif z == "0.2" and feature == "Support" and MOVE.match(line):
+        elif feature == "Support" and FEEDRATE.match(line):
+            feedrates.append(f"{z} {line}")
+        if z == "0.2" and feature == "Support" and MOVE.match(line):
+            moves.append(line)
             m = XY.search(line)
             if m:
                 points.append([m.group(1), m.group(2)])
     points.sort()
     return {"status": run.returncode, "first_layer_support_points": len(points),
-            "first_layer_support_points_sha256": hashlib.sha256(json.dumps(points).encode()).hexdigest()}
+            "first_layer_support_points_sha256": hashlib.sha256(json.dumps(points).encode()).hexdigest(),
+            "first_layer_support_moves": len(moves),
+            "first_layer_support_moves_sha256": hashlib.sha256("\n".join(moves).encode()).hexdigest(),
+            "support_feedrates": len(feedrates),
+            "support_feedrates_sha256": hashlib.sha256("\n".join(feedrates).encode()).hexdigest()}
 
 
 def main():

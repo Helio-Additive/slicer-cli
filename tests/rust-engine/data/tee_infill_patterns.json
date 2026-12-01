@@ -1,0 +1,12 @@
+{
+ "honeycomb": {
+  "status": 0,
+  "lines": 6884,
+  "gcode": "d87d4ad9f9118d8e5f3a7cd1a73e408548517149c8d81e0b2b3d0a33d8466e06"
+ },
+ "3dhoneycomb": {
+  "status": 0,
+  "lines": 6560,
+  "gcode": "c0d62d2781140ceb7a8fee6627e15f5e4526399db648243573ba82c9039c6379"
+ }
+}
