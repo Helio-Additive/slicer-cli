@@ -1844,8 +1844,17 @@ pub fn transform3d_from_string(transform_str: &str) -> Transform3d {
     // Geometry.cpp:698
     if !transform_str.is_empty() {
         // Geometry.cpp:700-701 — boost::split(... is_any_of(" "), token_compress_on);
-        let mat_elements_str: Vec<&str> =
-            transform_str.split(' ').filter(|s| !s.is_empty()).collect();
+        // R1033 TRANSFORM3D_FROM_STRING_ATOF (faithful): adjacent spaces are one separator, but a leading or a
+        // trailing space still leaves an empty first or last token (so 16 numbers become 17 and the identity
+        // stays); `=0` drops every empty token.
+        let faithful = crate::faithful_gate("TRANSFORM3D_FROM_STRING_ATOF");
+        let mat_elements_str: Vec<&str> = if faithful {
+            let tokens: Vec<&str> = transform_str.split(' ').collect();
+            let last = tokens.len() - 1;
+            tokens.iter().enumerate().filter(|&(k, s)| k == 0 || k == last || !s.is_empty()).map(|(_, s)| *s).collect()
+        } else {
+            transform_str.split(' ').filter(|s| !s.is_empty()).collect()
+        };
 
         // Geometry.cpp:703
         let size = mat_elements_str.len();
@@ -1857,7 +1866,11 @@ pub fn transform3d_from_string(transform_str: &str) -> Transform3d {
             for r in 0..4 {
                 for c in 0..4 {
                     // transform(r, c) = ::atof(mat_elements_str[i++].c_str());
-                    transform[(r, c)] = mat_elements_str[i].parse::<f64>().unwrap_or(0.0);
+                    transform[(r, c)] = if faithful {
+                        c_atof(mat_elements_str[i])
+                    } else {
+                        mat_elements_str[i].parse::<f64>().unwrap_or(0.0)
+                    };
                     i += 1;
                 }
             }
@@ -1866,6 +1879,163 @@ pub fn transform3d_from_string(transform_str: &str) -> Transform3d {
 
     // Geometry.cpp:717
     transform
+}
+
+/// C's `atof(s)` (`strtod(s, nullptr)`) in the C locale, as Geometry.cpp:712 calls it: leading white space
+/// skipped, an optional sign, then the longest prefix that is a decimal number (an exponent only with digits
+/// after it), a hexadecimal one (`0x`, `p` exponent), `inf` / `infinity` or `nan` (`nan(...)`), case
+/// insensitive; 0 when there is none. Decimal prefixes are read with Rust's correctly rounded parser, as strtod
+/// rounds (macOS libc, glibc).
+pub fn c_atof(s: &str) -> f64 {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        i += 1;
+    }
+    let number_start = i;
+    let mut negative = false;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        negative = b[i] == b'-';
+        i += 1;
+    }
+    let signed = |v: f64| if negative { -v } else { v };
+    let rest = &b[i..];
+    let starts_ci = |word: &[u8]| rest.len() >= word.len() && rest[..word.len()].eq_ignore_ascii_case(word);
+    if starts_ci(b"inf") {
+        return signed(f64::INFINITY);
+    }
+    if starts_ci(b"nan") {
+        // `nan(n-char-sequence)`: the sequence read as an unsigned integer (strtoull, base 0) is the quiet
+        // NaN's payload (macOS libc and glibc), a sequence it does not read whole giving none.
+        let mut payload = 0u64;
+        if rest.len() > 3 && rest[3] == b'(' {
+            let seq_len = rest[4..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            if rest.get(4 + seq_len) == Some(&b')') {
+                let seq = std::str::from_utf8(&rest[4..4 + seq_len]).unwrap_or("");
+                let parsed = if let Some(h) = seq.strip_prefix("0x").or_else(|| seq.strip_prefix("0X")) {
+                    u64::from_str_radix(h, 16).ok()
+                } else if seq.len() > 1 && seq.starts_with('0') {
+                    u64::from_str_radix(&seq[1..], 8).ok()
+                } else {
+                    seq.parse::<u64>().ok()
+                };
+                payload = parsed.unwrap_or(0) & 0x0007_ffff_ffff_ffff;
+            }
+        }
+        return signed(f64::from_bits(f64::NAN.to_bits() | payload));
+    }
+    if rest.len() >= 2 && rest[0] == b'0' && (rest[1] == b'x' || rest[1] == b'X') {
+        if let Some(v) = c_atof_hex(&rest[2..]) {
+            return signed(v);
+        }
+        // "0x" without a hexadecimal digit: the "0" is the number.
+        return signed(0.0);
+    }
+    let mut j = 0usize;
+    let mut digits = 0usize;
+    while j < rest.len() && rest[j].is_ascii_digit() {
+        j += 1;
+        digits += 1;
+    }
+    if j < rest.len() && rest[j] == b'.' {
+        j += 1;
+        while j < rest.len() && rest[j].is_ascii_digit() {
+            j += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return 0.0;
+    }
+    if j < rest.len() && (rest[j] == b'e' || rest[j] == b'E') {
+        let mut k = j + 1;
+        if k < rest.len() && (rest[k] == b'+' || rest[k] == b'-') {
+            k += 1;
+        }
+        if k < rest.len() && rest[k].is_ascii_digit() {
+            while k < rest.len() && rest[k].is_ascii_digit() {
+                k += 1;
+            }
+            j = k;
+        }
+    }
+    std::str::from_utf8(&b[number_start..i + j]).ok().and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0)
+}
+
+/// The hexadecimal form of [`c_atof`] after the `0x`: hexadecimal digits with an optional point and an optional
+/// binary exponent (`p`, only with digits after it). None without a hexadecimal digit.
+fn c_atof_hex(rest: &[u8]) -> Option<f64> {
+    let hex = |c: u8| (c as char).to_digit(16);
+    let (mut mant, mut exp2, mut digits, mut sticky) = (0u128, 0i64, 0usize, false);
+    let mut push = |d: u32, fraction: bool, mant: &mut u128, exp2: &mut i64, sticky: &mut bool| {
+        if *mant >> 120 == 0 {
+            *mant = (*mant << 4) | d as u128;
+            if fraction {
+                *exp2 -= 4;
+            }
+        } else {
+            *sticky |= d != 0;
+            if !fraction {
+                *exp2 += 4;
+            }
+        }
+    };
+    let mut j = 0usize;
+    while j < rest.len() {
+        let Some(d) = hex(rest[j]) else { break };
+        push(d, false, &mut mant, &mut exp2, &mut sticky);
+        digits += 1;
+        j += 1;
+    }
+    if j < rest.len() && rest[j] == b'.' {
+        j += 1;
+        while j < rest.len() {
+            let Some(d) = hex(rest[j]) else { break };
+            push(d, true, &mut mant, &mut exp2, &mut sticky);
+            digits += 1;
+            j += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if j < rest.len() && (rest[j] == b'p' || rest[j] == b'P') {
+        let mut k = j + 1;
+        let mut neg = false;
+        if k < rest.len() && (rest[k] == b'+' || rest[k] == b'-') {
+            neg = rest[k] == b'-';
+            k += 1;
+        }
+        if k < rest.len() && rest[k].is_ascii_digit() {
+            let mut e: i64 = 0;
+            while k < rest.len() && rest[k].is_ascii_digit() {
+                e = (e * 10 + (rest[k] - b'0') as i64).min(1 << 40);
+                k += 1;
+            }
+            exp2 += if neg { -e } else { e };
+        }
+    }
+    if sticky {
+        mant |= 1;
+    }
+    if mant == 0 {
+        return Some(0.0);
+    }
+    // The mantissa rounded once to a double, then scaled by a power of two in steps (exact unless the result
+    // is subnormal).
+    let mut v = mant as f64;
+    let mut e = exp2;
+    while e > 0 {
+        let step = e.min(1000);
+        v *= 2f64.powi(step as i32);
+        e -= step;
+    }
+    while e < 0 {
+        let step = (-e).min(1000);
+        v /= 2f64.powi(step as i32);
+        e += step;
+    }
+    Some(v)
 }
 
 // Geometry.cpp:720-727

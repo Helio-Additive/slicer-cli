@@ -1,9 +1,10 @@
 //! The AABB tree over an indexed triangle set against the pin: every node of
 //! `build_aabb_tree_over_indexed_triangle_set` (AABBTreeIndirect.hpp `Tree::build`,
 //! `build_recursive`, `partition_input`), `get_candidate_idxs` and `traverse` with the pin's
-//! `intersecting` / `within` predicates (AABBTreeIndirect.hpp 899-1007), including a callback that
+//! `intersecting` / `within` predicates (the crate's `intersecting` / `within`) (AABBTreeIndirect.hpp 899-1007), including a callback that
 //! stops the traversal. Vectors: tests/data/aabb_tree_indirect_build/gen.cpp.
-use slicer::aabb_tree_indirect::{build_aabb_tree_over_indexed_triangle_set, get_candidate_idxs, traverse, Node, Tree};
+use slicer::aabb_tree_indirect::{build_aabb_tree_over_indexed_triangle_set, get_candidate_idxs, intersecting, traverse, within, Node, Tree};
+use slicer::geometry::BoundingBox3F;
 use slicer::geometry::Point3F;
 use std::io::Read;
 
@@ -95,15 +96,24 @@ fn aabb_tree_indirect_build_matches_the_pin() {
         let mut cand = Vec::new();
         get_candidate_idxs(&tree, p, &mut cand, 0);
         let (mut hits_i, mut hits_w, mut hits_s) = (Vec::new(), Vec::new(), Vec::new());
-        traverse(&tree, |n| intersects(&lo, &hi, n), |n| {
+        // the pin's predicates `intersecting(box)` / `within(box)` (AABBTreeIndirect.hpp 923-956) as the crate ports
+        // them, checked against the Eigen semantics written out here
+        let qbox = BoundingBox3F::from_points_minmax(lo, hi);
+        let mut pi = intersecting(qbox.clone());
+        let mut pw = within(qbox.clone());
+        for n in tree.nodes().iter().filter(|n| n.is_valid()) {
+            let w = if n.is_leaf() { contains(&lo, &hi, n) } else { intersects(&lo, &hi, n) };
+            assert_eq!((pi(n), pw(n)), (intersects(&lo, &hi, n), w), "predicates");
+        }
+        traverse(&tree, intersecting(qbox.clone()), |n| {
             hits_i.push(n.idx);
             true
         });
-        traverse(&tree, |n| if n.is_leaf() { contains(&lo, &hi, n) } else { intersects(&lo, &hi, n) }, |n| {
+        traverse(&tree, within(qbox.clone()), |n| {
             hits_w.push(n.idx);
             true
         });
-        traverse(&tree, |n| intersects(&lo, &hi, n), |n| {
+        traverse(&tree, intersecting(qbox), |n| {
             hits_s.push(n.idx);
             hits_s.len() < stop
         });

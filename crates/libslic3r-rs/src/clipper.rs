@@ -282,6 +282,94 @@ pub fn clean_polygons(in_polys: &Paths, out_polys: &mut Paths, distance: f64) {
     }
 }
 
+/// clipper.cpp:4003-4044 `void Minkowski(const Path& poly, const Path& path, Paths& solution, bool isSum, bool isClosed)`:
+/// `path` with every point of `poly` added (subtracted for a difference), then one quadrilateral per pair of
+/// consecutive path points (the last to the first when closed) and consecutive poly points, oriented
+/// positively (`if (!Orientation(quad)) ReversePath(quad)`). The sums are `cInt` additions, as in the C++.
+pub fn minkowski(poly: &Path, path: &Path, solution: &mut Paths, is_sum: bool, is_closed: bool) {
+    let delta: usize = if is_closed { 1 } else { 0 };
+    let poly_cnt = poly.len();
+    let path_cnt = path.len();
+    let mut pp: Paths = Vec::with_capacity(path_cnt);
+    if is_sum {
+        for i in 0..path_cnt {
+            let mut p: Path = Vec::with_capacity(poly_cnt);
+            for j in 0..poly.len() {
+                p.push(IntPoint::new(path[i].x.wrapping_add(poly[j].x), path[i].y.wrapping_add(poly[j].y)));
+            }
+            pp.push(p);
+        }
+    } else {
+        for i in 0..path_cnt {
+            let mut p: Path = Vec::with_capacity(poly_cnt);
+            for j in 0..poly.len() {
+                p.push(IntPoint::new(path[i].x.wrapping_sub(poly[j].x), path[i].y.wrapping_sub(poly[j].y)));
+            }
+            pp.push(p);
+        }
+    }
+    solution.clear();
+    solution.reserve((path_cnt + delta) * (poly_cnt + 1));
+    // `pathCnt - 1 + delta` is a size_t expression: an empty open path wraps it (the C++ then reads out of range)
+    for i in 0..(path_cnt.wrapping_sub(1).wrapping_add(delta)) {
+        for j in 0..poly_cnt {
+            let mut quad: Path = Vec::with_capacity(4);
+            quad.push(pp[i % path_cnt][j % poly_cnt]);
+            quad.push(pp[(i + 1) % path_cnt][j % poly_cnt]);
+            quad.push(pp[(i + 1) % path_cnt][(j + 1) % poly_cnt]);
+            quad.push(pp[i % path_cnt][(j + 1) % poly_cnt]);
+            if !orientation(&quad) {
+                reverse_path(&mut quad);
+            }
+            solution.push(quad);
+        }
+    }
+}
+
+/// clipper.cpp:4047-4053 `void MinkowskiSum(const Path& pattern, const Path& path, Paths& solution, bool pathIsClosed)`:
+/// the quadrilaterals of `minkowski`, united (`pftNonZero`).
+pub fn minkowski_sum(pattern: &Path, path: &Path, solution: &mut Paths, path_is_closed: bool) {
+    minkowski(pattern, path, solution, true, path_is_closed);
+    let mut c = Clipper::new(0);
+    c.add_paths(solution, PolyType::ptSubject, true);
+    c.execute(ClipType::ctUnion, solution, PolyFillType::pftNonZero, PolyFillType::pftNonZero);
+}
+
+/// clipper.cpp:4056-4062 `void TranslatePath(const Path& input, Path& output, const IntPoint& delta)`.
+pub fn translate_path(input: &Path, output: &mut Path, delta: &IntPoint) {
+    // precondition: input != output
+    output.resize(input.len(), IntPoint::default());
+    for i in 0..input.len() {
+        output[i] = IntPoint::new(input[i].x.wrapping_add(delta.x), input[i].y.wrapping_add(delta.y));
+    }
+}
+
+/// clipper.cpp:4065-4081 `void MinkowskiSum(const Path& pattern, const Paths& paths, Paths& solution, bool pathIsClosed)`:
+/// the quadrilaterals of every path as subjects, each closed path translated by the pattern's first point as a
+/// clip, united (`pftNonZero`).
+pub fn minkowski_sum_paths(pattern: &Path, paths: &Paths, solution: &mut Paths, path_is_closed: bool) {
+    let mut c = Clipper::new(0);
+    for i in 0..paths.len() {
+        let mut tmp: Paths = Vec::new();
+        minkowski(pattern, &paths[i], &mut tmp, true, path_is_closed);
+        c.add_paths(&tmp, PolyType::ptSubject, true);
+        if path_is_closed {
+            let mut tmp2: Path = Vec::new();
+            translate_path(&paths[i], &mut tmp2, &pattern[0]);
+            c.add_path(&tmp2, PolyType::ptClip, true);
+        }
+    }
+    c.execute(ClipType::ctUnion, solution, PolyFillType::pftNonZero, PolyFillType::pftNonZero);
+}
+
+/// clipper.cpp:4084-4090 `void MinkowskiDiff(const Path& poly1, const Path& poly2, Paths& solution)`.
+pub fn minkowski_diff(poly1: &Path, poly2: &Path, solution: &mut Paths) {
+    minkowski(poly1, poly2, solution, false, true);
+    let mut c = Clipper::new(0);
+    c.add_paths(solution, PolyType::ptSubject, true);
+    c.execute(ClipType::ctUnion, solution, PolyFillType::pftNonZero, PolyFillType::pftNonZero);
+}
+
 // ---------------------------------------------------------------------------
 // The clipper's own types and helpers (clipper.hpp:72-131, 216-248;
 // clipper.cpp:74-85, 117-120, 316-474). They are `static` or `inline` in the

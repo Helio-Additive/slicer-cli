@@ -1188,3 +1188,19 @@ impl LineMemberDistances for Line {
         line_alg::distance_to_infinite_squared(self, point, closest_point)
     }
 }
+
+/// `Line::rotate(double angle, const Point &center)` (Line.hpp:161) under the C++ name, in place:
+/// `this->a.rotate(angle, center); this->b.rotate(angle, center);` (Point.cpp:48-58, `PointRotate`). The
+/// inherent `Line::rotate(angle)` rotates about the origin and keeps its meaning; call this one as
+/// `LineRotate::rotate(&mut line, (angle, &center))`.
+pub trait LineRotate<A> {
+    fn rotate(&mut self, args: A);
+}
+
+impl LineRotate<(CoordF, &Point)> for Line {
+    #[inline]
+    fn rotate(&mut self, (angle, center): (CoordF, &Point)) {
+        crate::geometry::PointRotate::<(CoordF, &Point)>::rotate(&mut self.a, (angle, center));
+        crate::geometry::PointRotate::<(CoordF, &Point)>::rotate(&mut self.b, (angle, center));
+    }
+}

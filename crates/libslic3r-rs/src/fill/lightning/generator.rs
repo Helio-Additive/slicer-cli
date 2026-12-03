@@ -31,8 +31,7 @@
 //   #include "ExPolygon.hpp"
 use super::layer::Layer;
 use crate::bounding_box::BoundingBox;
-use crate::clipper_utils::{diff_polygons, offset_polygons, OffsetJoinType};
-use crate::geometry::{to_polygons as expolygons_to_polygons, Polygon};
+use crate::geometry::Polygon;
 use crate::print_object::PrintObject;
 use crate::surface::SurfaceType;
 use crate::Coord;
@@ -214,58 +213,10 @@ impl Generator {
         print_object: &PrintObject,
         throw_on_cancel_callback: &dyn Fn(),
     ) {
-        // Generator.cpp:135
-        self.m_overhang_per_layer
-            .resize(print_object.layers().len(), Vec::new());
-
-        // Generator.cpp:137
-        let mut infill_area_above: Vec<Polygon> = Vec::new();
-        // Generator.cpp:138-139 — Iterate from top to bottom, to subtract the
-        // overhang areas above from the overhang areas on the layer below, to get
-        // only overhang in the top layer where it is overhanging.
-        for layer_nr in (0..print_object.layers().len() as i64).rev() {
-            // Generator.cpp:140
-            throw_on_cancel_callback();
-            // Generator.cpp:141
-            let mut infill_area_here: Vec<Polygon> = Vec::new();
-            // Generator.cpp:142-145
-            for layerm in print_object.layers()[layer_nr as usize].regions() {
-                for surface in &layerm.fill_surfaces.surfaces {
-                    if surface.surface_type == SurfaceType::Internal
-                        || surface.surface_type == SurfaceType::InternalVoid
-                    {
-                        append(&mut infill_area_here, surface.expolygon.to_polygons());
-                    }
-                }
-            }
-
-            // Generator.cpp:147-148 — Remove the part of the infill area that is
-            // already supported by the walls.
-            //   Polygons overhang = diff(offset(infill_area_here, -float(m_wall_supporting_radius)), infill_area_above);
-            // `offset(Polygons, delta)` and `diff(Polygons, Polygons)` are Clipper
-            // wrappers that take/return `Polygons`. `offset_polygons` mirrors
-            // `offset(...)` and `diff_polygons` mirrors `diff(Polygons, Polygons)`.
-            //
-            // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib.
-            // `offset_polygons` runs through the `geo` crate at the fixed
-            // GEO_CLIPPER_SCALE (1000) and expects its `delta` in unscaled mm,
-            // whereas C++ `offset` works directly at coord_t (scaled) precision.
-            // The delta is therefore unscaled here so the *physical* offset
-            // distance matches C++ (`-float(m_wall_supporting_radius)` coord_t ==
-            // `-unscale(m_wall_supporting_radius)` mm); the resulting geometry is
-            // a ClipperLib approximation, not bit-identical.
-            let offset_here: Vec<Polygon> = expolygons_to_polygons(&offset_polygons(
-                &infill_area_here,
-                -crate::unscale(self.m_wall_supporting_radius),
-                OffsetJoinType::Miter,
-            ));
-            let overhang: Vec<Polygon> = diff_polygons(&offset_here, &infill_area_above);
-
-            // Generator.cpp:150
-            self.m_overhang_per_layer[layer_nr as usize] = overhang;
-            // Generator.cpp:151
-            infill_area_above = std::mem::take(&mut infill_area_here);
-        }
+        // Generator.cpp:150-167: the infill area of each layer (its stInternal and stInternalVoid fill surfaces,
+        // 156-160) gathered first, then the loop from the top layer down (ClipperLib `offset` / `diff`).
+        let infill_outlines = Self::infill_outlines_of_object(print_object);
+        self.generate_initial_internal_overhangs_from_outlines(&infill_outlines, throw_on_cancel_callback);
     }
 
     /// Generator.cpp:155-159 — `const Layer& Generator::getTreesForLayer(
@@ -580,6 +531,171 @@ impl Generator {
                 );
             }
         }
+    }
+}
+
+impl Generator {
+    /// Generator.cpp:66-98 — `Generator::Generator(const PrintObject &print_object, const std::function<void()>
+    /// &throw_on_cancel_callback)`: the generator of an object's lightning sparse infill (FillLightning.cpp 34-37
+    /// `build_generator`, PrintObject.cpp 1467-1477 `prepare_lightning_infill_data`), over the live
+    /// `crate::print_object::PrintObject`.
+    ///
+    /// FIDELITY-NOTE: the live typed PrintConfig holds one nozzle diameter (`nozzle_diameter` is a scalar), so
+    /// `*std::max_element(nozzle_diameters)` is that value, `primary_nozzle_diameter` and
+    /// `nozzle_diameter_for_filament` are that value, and `multi_nozzle_diameter_mode_enabled` is false (a plate of
+    /// several nozzle diameters is not sliced by the live path); `Flow::extrusion_width_for_nozzle` then returns the
+    /// width as written (Flow.cpp 100-102). The live region config keeps `sparse_infill_density` as a fraction
+    /// (`fill_density`, the percent / 100); the C++ divides by the percent itself.
+    pub fn new_for_object(print_object: &PrintObject, throw_on_cancel_callback: &dyn Fn()) -> Self {
+        let mut this = Self::with_object_parameters(print_object);
+        // Generator.cpp:96-97
+        this.generate_initial_internal_overhangs(print_object, throw_on_cancel_callback);
+        this.generate_trees(print_object, throw_on_cancel_callback);
+        this
+    }
+
+    /// The stInternal and stInternalVoid fill surfaces of each layer of the object, as polygons, in the order
+    /// Generator.cpp 154-161 and 183-189 gather them (the regions, then their surfaces): what
+    /// `generateInitialInternalOverhangs` and `generateTrees` read of the object.
+    pub fn infill_outlines_of_object(print_object: &PrintObject) -> Vec<Vec<Polygon>> {
+        let n = print_object.layers().len();
+        let mut infill_outlines: Vec<Vec<Polygon>> = vec![Vec::new(); n];
+        for layer_id in (0..n).rev() {
+            for layerm in print_object.layers()[layer_id].regions() {
+                for surface in &layerm.fill_surfaces.surfaces {
+                    if surface.surface_type == SurfaceType::Internal || surface.surface_type == SurfaceType::InternalVoid {
+                        append(&mut infill_outlines[layer_id], surface.expolygon.to_polygons());
+                    }
+                }
+            }
+        }
+        infill_outlines
+    }
+
+    /// `new_for_object` over the infill outlines of the object's layers taken when the C++ builds the generator
+    /// (`infill_outlines_of_object` at PrintObject.cpp 2942): the live PrintObject is shared between threads and
+    /// cannot hold the generator's trees, so it keeps these outlines and the generator is built from them where
+    /// it is used (the same trees each time).
+    pub fn new_for_object_outlines(
+        print_object: &PrintObject,
+        infill_outlines: &[Vec<Polygon>],
+        throw_on_cancel_callback: &dyn Fn(),
+    ) -> Self {
+        let mut this = Self::with_object_parameters(print_object);
+        // Generator.cpp:96-97
+        this.generate_initial_internal_overhangs_from_outlines(infill_outlines, throw_on_cancel_callback);
+        this.generate_trees_from_outlines(infill_outlines.to_vec(), throw_on_cancel_callback);
+        this
+    }
+
+    /// Generator.cpp:68-94: the members the constructor sets from the object's configuration.
+    fn with_object_parameters(print_object: &PrintObject) -> Self {
+        let mut this = Generator::default();
+        // Generator.cpp:68-70
+        let print_ref = print_object.print();
+        let print_config = print_ref.config();
+        let object_config = print_object.config();
+        let region_config = print_object.printing_region(0).expect("all_regions.front()").config();
+        // Generator.cpp:71-72
+        let max_nozzle_diameter: f64 = print_config.nozzle_diameter;
+        // Generator.cpp:74: `float Flow::auto_extrusion_width(FlowRole, float)` (Flow.cpp 22-37), `1.125f *
+        // nozzle_diameter` of floats for the infill
+        let default_infill_extrusion_width: f64 = (1.125f32 * (max_nozzle_diameter as f32)) as f64;
+        // Note: There's not going to be a layer below the first one, so the 'initial layer height' doesn't have to be taken into account.
+        // Generator.cpp:76: `scaled<double>(v)` is `v / SCALING_FACTOR`
+        let layer_thickness: f64 = crate::scaled_f(object_config.layer_height);
+
+        // Generator.cpp:80-84: `scaled<float>(double)` is `float(v / SCALING_FACTOR)`
+        this.m_infill_extrusion_width = crate::scaled_f(crate::flow::Flow::extrusion_width_for_nozzle(
+            &crate::config::ConfigOptionFloat::with_value(region_config.sparse_infill_line_width),
+            max_nozzle_diameter as f32,
+            max_nozzle_diameter as f32,
+            false,
+        )) as f32;
+        // Generator.cpp:85-86
+        if this.m_infill_extrusion_width < (crate::scaled_f(1e-4) as f32) {
+            this.m_infill_extrusion_width = crate::scaled_f(default_infill_extrusion_width) as f32;
+        }
+        // Generator.cpp:87: `coord_t(m_infill_extrusion_width) * 100 / region_config.sparse_infill_density`, an
+        // int64 product divided by the percent (a double), cut back to coord_t.
+        let percent = sparse_infill_density_percent(region_config.fill_density);
+        this.m_supporting_radius = (((this.m_infill_extrusion_width as Coord) * 100) as f64 / percent) as Coord;
+
+        // Generator.cpp:89-94: doubles assigned to coord_t members
+        let lightning_infill_overhang_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        let lightning_infill_prune_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        let lightning_infill_straightening_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        this.m_wall_supporting_radius = (layer_thickness * lightning_infill_overhang_angle.tan()) as Coord;
+        this.m_prune_length = (layer_thickness * lightning_infill_prune_angle.tan()) as Coord;
+        this.m_straightening_max_distance = (layer_thickness * lightning_infill_straightening_angle.tan()) as Coord;
+
+        this
+    }
+
+    /// The body of `generateInitialInternalOverhangs` (Generator.cpp 150-167) over the gathered infill area of
+    /// each layer (`infill_area_here`, Generator.cpp 156-160).
+    pub fn generate_initial_internal_overhangs_from_outlines(&mut self, infill_outlines: &[Vec<Polygon>], throw_on_cancel_callback: &dyn Fn()) {
+        use crate::clipper::JoinType;
+        use crate::support::support_common::cu;
+        // Generator.cpp:150
+        self.m_overhang_per_layer.resize(infill_outlines.len(), Vec::new());
+
+        // Generator.cpp:152
+        let mut infill_area_above: Vec<Polygon> = Vec::new();
+        //Iterate from top to bottom, to subtract the overhang areas above from the overhang areas on the layer below, to get only overhang in the top layer where it is overhanging.
+        // Generator.cpp:154-167
+        for layer_nr in (0..infill_outlines.len()).rev() {
+            throw_on_cancel_callback();
+            let infill_area_here: Vec<Polygon> = infill_outlines[layer_nr].clone();
+
+            //Remove the part of the infill area that is already supported by the walls.
+            // Generator.cpp:163
+            let overhang: Vec<Polygon> = cu::diff(
+                &cu::offset(&infill_area_here, -(self.m_wall_supporting_radius as f32), JoinType::jtMiter, 3.0),
+                &infill_area_above,
+                cu::ApplySafetyOffset::No,
+            );
+
+            // Generator.cpp:165-166
+            self.m_overhang_per_layer[layer_nr] = overhang;
+            infill_area_above = infill_area_here;
+        }
+    }
+
+    /// Generator.cpp:176-230 — `void Generator::generateTrees(const PrintObject &print_object, const
+    /// std::function<void()> &throw_on_cancel_callback)`. Its loop is `generateTreesforSupport`'s (Generator.cpp
+    /// 238-278, ported as `generate_trees_for_support`) over the infill outlines of the object's layers.
+    pub fn generate_trees(&mut self, print_object: &PrintObject, throw_on_cancel_callback: &dyn Fn()) {
+        // Generator.cpp:180-189
+        let infill_outlines = Self::infill_outlines_of_object(print_object);
+        self.generate_trees_from_outlines(infill_outlines, throw_on_cancel_callback);
+    }
+
+    /// The body of `generateTrees` after the outlines are gathered (Generator.cpp 178-179, 191-229).
+    pub fn generate_trees_from_outlines(&mut self, mut infill_outlines: Vec<Vec<Polygon>>, throw_on_cancel_callback: &dyn Fn()) {
+        // Generator.cpp:178-179
+        let n = infill_outlines.len();
+        self.m_lightning_layers.resize(n, Layer::default());
+        self.bboxs.resize(n, BoundingBox::default());
+        // Generator.cpp:191-229: the same locator and per-layer loop as generateTreesforSupport. With no layer the
+        // C++ reads `infill_outlines[size_t(-1)]`; an object always has layers here.
+        if n == 0 {
+            return;
+        }
+        self.generate_trees_for_support(&mut infill_outlines, throw_on_cancel_callback);
+    }
+}
+
+/// `ConfigOptionPercent::value` of `sparse_infill_density` (the percent as written, 15 for "15%") from the live
+/// region config's fraction (print_config.rs `parse_pct`: the percent / 100): the shortest percent that gives the
+/// fraction back, else the product.
+fn sparse_infill_density_percent(fraction: f64) -> f64 {
+    let product = fraction * 100.0;
+    let rounded = (product * 1e9).round() / 1e9;
+    if rounded / 100.0 == fraction {
+        rounded
+    } else {
+        product
     }
 }
 

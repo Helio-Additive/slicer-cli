@@ -6358,5 +6358,100 @@
    "sgn",
    "zip"
   ]
+ },
+ {
+  "unit": "AABBTreeIndirect",
+  "round": 1033,
+  "evidence": "tests/aabb_tree_indirect_build_native_parity.rs (aabb_tree_indirect_build_matches_the_pin) against tests/data/aabb_tree_indirect_build/gen.cpp: traverse with the crate's intersecting(box) and within(box) (the pin's predicates of AABBTreeIndirect.hpp 923-956, on the double tree) visits the same leaves in the same order as the pin's traverse with intersecting / within over 80 trees and 2,000 query boxes (a callback that stops after 1 to 6 leaves included); each predicate is also checked on every valid node against Eigen's AlignedBox::intersects / contains.",
+  "functions": [
+   "intersecting",
+   "within"
+  ]
+ },
+ {
+  "unit": "EdgeGrid",
+  "round": 1033,
+  "evidence": "tests/edge_grid_contours_native_parity.rs (edge_grid_contours_match_the_pin) against tests/data/edge_grid_contours/gen.cpp: 300 grids created from 1 to 4 polylines of 1 to 10 points (a third closed by repeating the first point), as open polylines or as polygons (create(const std::vector<Points>&, resolution, open_polylines), EdgeGrid.cpp 52-73): the same 698 contours, and for each num_segments, open, segment_idx_prev and segment_idx_next of every segment and get_segments equal.",
+  "functions": [
+   "Contour::segment_idx_prev",
+   "Contour::segment_idx_next",
+   "Contour::get_segments"
+  ]
+ },
+ {
+  "unit": "clipper/clipper",
+  "round": 1033,
+  "evidence": "tests/clipper_minkowski_native_parity.rs (clipper_minkowski_matches_the_pin) against tests/data/clipper_minkowski/gen.cpp, the pin's src/clipper without CLIPPERLIB_USE_XYZ: 400 cases of a 3 to 8 point pattern, a 2 to 10 point path and 1 to 3 further paths (convex and star-shaped, either orientation), open and closed: Minkowski sum and difference (the quadrilaterals, their order and orientation), MinkowskiSum of a path and of paths (Path and Paths overloads, minkowski_sum / minkowski_sum_paths), MinkowskiDiff and TranslatePath give the same paths with the same points.",
+  "functions": [
+   "Minkowski",
+   "MinkowskiSum",
+   "TranslatePath",
+   "MinkowskiDiff"
+  ]
+ },
+ {
+  "unit": "Line",
+  "round": 1033,
+  "evidence": "tests/line_rotate_native_parity.rs (line_rotate_matches_the_pin) against tests/data/line_rotate/gen.cpp: Line::rotate(double angle, const Point &center) (Line.hpp 161, Point::rotate of Point.cpp 48-58 on both ends; geometry/line.rs LineRotate) over 5,000 lines with coordinates up to 1e3, 1e6 and 1e8, random centres, quarter turns and random angles: both ends equal.",
+  "functions": [
+   "Line::rotate"
+  ]
+ },
+ {
+  "unit": "Geometry",
+  "round": 1033,
+  "evidence": "crates/libslic3r-rs/tests/transform3d_from_string_native_parity.rs: 17 matrix strings (leading and trailing spaces, doubled spaces, a tab inside a token, atof prefixes such as 1.5x, 1e, 1e+, -0x1p3, inf, nan, 15 / 17 / 16 numbers) through the pin's Geometry::transform3d_from_string linked from the engine build (tests/data/transform3d_from_string/gen.cpp), every entry's bits equal; 73 tokens through the C library's atof equal to the port's c_atof (decimal, hexadecimal, inf, nan with payload, overflow, subnormal, white space). With TRANSFORM3D_FROM_STRING_ATOF=0, 7 of the 90 rows differ.",
+  "functions": [
+   "transform3d_from_string"
+  ],
+  "notes": "c_atof is the C library's atof (strtod), not a libslic3r function."
+ },
+ {
+  "unit": "Fill/Lightning/Generator",
+  "round": 1033,
+  "evidence": "tests/rust-engine/tee_infill_patterns.py with tests/rust-engine/data/tee_infill_patterns.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, supports off, sparse_infill_pattern lightning at 15 % and at 40 % (cases lightning, lightning-40). PrintObject::bridge_over_infill builds the object's generator through prepare_lightning_infill_data -> build_generator -> the constructor, which runs Generator::generateInitialInternalOverhangs (ClipperLib offset / diff of each layer's stInternal and stInternalVoid fill surfaces) and Generator::generateTrees (the infill outlines, then generateTreesforSupport's locator loop); its trees lay the anchors of the internal bridges and the sparse infill of every layer (gate FILL_LIGHTNING_PIN). The whole G-code files (6,066 and 6,755 lines) are byte-identical to slicer_cli's; with FILL_LIGHTNING_PIN=0 both cases fail.",
+  "functions": [
+   "Generator::generateInitialInternalOverhangs",
+   "Generator::generateTrees"
+  ]
+ },
+ {
+  "unit": "Fill/FillLightning",
+  "round": 1033,
+  "evidence": "tests/rust-engine/tee_infill_patterns.py with tests/rust-engine/data/tee_infill_patterns.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, supports off, sparse_infill_pattern lightning at 15 % and at 40 % (cases lightning, lightning-40). The live sparse infill and its anchors are laid by Filler::_fill_surface_single (Layer::convertToLines of the layer's trees, multiline_fill, ClipperLib intersection_pl with the expolygon, chain_polylines or connect_infill) through Fill::fill_surface (generate_fill_lightning_pin), with the generator build_generator returns; the whole G-code files are byte-identical to slicer_cli's; with FILL_LIGHTNING_PIN=0 both cases fail.",
+  "functions": [
+   "Filler::_fill_surface_single",
+   "build_generator"
+  ]
+ },
+ {
+  "unit": "PrintObject",
+  "round": 1033,
+  "evidence": "tests/rust-engine/tee_infill_patterns.py with tests/rust-engine/data/tee_infill_patterns.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, supports off, sparse_infill_pattern lightning at 15 % and at 40 % (cases lightning, lightning-40). PrintObject::prepare_lightning_infill_data (the region test of sparse_infill_density and the lightning pattern, then build_generator) is run by bridge_over_infill on the fill surfaces grown under the bridges (PrintObject.cpp 2865-2952); the whole G-code files are byte-identical to slicer_cli's; with FILL_LIGHTNING_PIN=0 both cases fail.",
+  "functions": [
+   "PrintObject::prepare_lightning_infill_data"
+  ]
+ },
+ {
+  "unit": "Fill/FillAdaptive",
+  "round": 1033,
+  "evidence": "crates/libslic3r-rs/tests/fill_adaptive_native_parity.rs with tests/data/fill_adaptive/vectors.txt, written by tests/data/fill_adaptive/gen.cpp against the pin's FillAdaptive.cpp: a mesh of two stacked boxes (the upper one wider: an overhang) in the octree's frame, build_octree for an adaptive cubic infill (line spacing 4.5 and 2.25 mm, every triangle) and a support cubic infill (4.5 mm, overhang triangles only, transform_to_octree's up vector), then the polylines Fill::fill_surface returns (the square with a hole offset by half a spacing, Filler::_fill_surface_single per island: the octree's lines of the three directions, multiline_fill, ClipperLib intersection_pl, connect_lines_using_hooks with anchor 2 / 12 mm, connect_infill) at six heights: 18 of 18 cases equal point for point, in order.",
+  "functions": [
+   "build_octree",
+   "make_cubes_properties",
+   "Octree::insert_triangle",
+   "triangle_AABB_intersects",
+   "is_overhang_triangle",
+   "transform_center",
+   "FillContext::rotate",
+   "generate_infill_lines_recursive",
+   "connect_lines_using_hooks",
+   "add_hook",
+   "get_nearest_intersection",
+   "Intersection::fresh",
+   "Intersection::other_hook",
+   "Intersection::intersect_line_dir",
+   "Filler::_fill_surface_single"
+  ]
  }
 ]

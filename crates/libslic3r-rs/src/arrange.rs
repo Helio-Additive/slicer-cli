@@ -4025,10 +4025,10 @@ pub mod nfpplacer {
 /// object function reads (filled by the `before_packing` hook before each placement), the object function
 /// itself and the hooks it installs into the placer's configuration. Not on the live path.
 ///
-/// The two R-trees (`bgi::rtree<std::pair<Box, unsigned>, bgi::rstar<16, 4>>`, Arrange.cpp:76-77) are kept as
-/// insertion-ordered lists: up to 16 elements an R*-tree is one leaf node, which stores and returns its
-/// elements in insertion order, and the object function sums over the query result in that order. Beyond 16
-/// items on a plate the node splits and the query order is the tree's (not ported).
+/// The two R-trees (`bgi::rtree<std::pair<Box, unsigned>, bgi::rstar<16, 4>>`, Arrange.cpp:76-77) are the
+/// R*-trees of boost_rtree_rstar.rs (faithful gate ARRANGE_RSTAR_TREE), whose query order the object function
+/// sums in. The earlier arm keeps them as insertion-ordered lists, which agree with the trees up to 16
+/// elements (one leaf node, insertion order) only.
 pub mod auto_arranger {
     use super::libnest2d::{bounding_box_of_boxes, distance, NfpPConfig, NfpPConfigAlignment, _Box, _Item, LARGE_COST_TO_REJECT};
     use super::{fill_config, fixed_overfit, ArrangeParams, BIG_ITEM_TRESHOLD};
@@ -4050,6 +4050,10 @@ pub mod auto_arranger {
         pub m_norm: f64,
         pub m_rtree: Vec<SpatElement>,
         pub m_smallsrtree: Vec<SpatElement>,
+        /// The same two indexes as the pin's R*-trees (boost_rtree_rstar.rs), filled in the same order;
+        /// queried instead of the insertion-ordered lists under the faithful gate ARRANGE_RSTAR_TREE.
+        pub m_rtree_rs: crate::boost_rtree_rstar::RStarTree<u32>,
+        pub m_smallsrtree_rs: crate::boost_rtree_rstar::RStarTree<u32>,
         pub m_merged_pile: Vec<ExPolygon>,
         pub m_pilebb: _Box,
         pub m_remaining: Vec<_Item>,
@@ -4070,6 +4074,38 @@ pub mod auto_arranger {
     /// insertion order.
     fn query_intersects(index: &[SpatElement], ibb: &_Box) -> Vec<SpatElement> {
         index.iter().filter(|e| boxes_intersect(&e.0, ibb)).copied().collect()
+    }
+
+    /// `rtree::query(bgi::intersects(ibb), std::back_inserter(result))` (Arrange.cpp 454-460, 571-575) on the
+    /// R*-tree itself (boost_rtree_rstar.rs): the elements in the order the tree's nodes hold them, which
+    /// beyond 16 elements is not the insertion order. The boxes are `_Box<Slic3r::Point>` with `int32_t`
+    /// coordinates in the pin.
+    fn query_intersects_rstar(index: &crate::boost_rtree_rstar::RStarTree<u32>, ibb: &_Box) -> Vec<SpatElement> {
+        index
+            .query_intersects(&to_rbox(ibb))
+            .into_iter()
+            .map(|(b, i)| {
+                let mut bb = _Box::default();
+                *bb.min_corner_mut() = Point::new(b.min[0] as i64, b.min[1] as i64);
+                *bb.max_corner_mut() = Point::new(b.max[0] as i64, b.max[1] as i64);
+                (bb, i)
+            })
+            .collect()
+    }
+
+    /// A box with the pin's `coord_t` (`int32_t`) coordinates.
+    fn to_rbox(b: &_Box) -> crate::boost_rtree_rstar::RBox {
+        crate::boost_rtree_rstar::RBox::new(
+            [b.min_corner().x as i32, b.min_corner().y as i32],
+            [b.max_corner().x as i32, b.max_corner().y as i32],
+        )
+    }
+
+    /// Faithful gate ARRANGE_RSTAR_TREE: query the R*-trees (boost_rtree_rstar.rs) rather than the
+    /// insertion-ordered lists, which agree with them up to 16 elements only.
+    fn arrange_rstar_tree() -> bool {
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| crate::faithful_gate("ARRANGE_RSTAR_TREE"))
     }
 
     /// `rtree::bounds()`: the box of all elements.
@@ -4185,7 +4221,11 @@ pub mod auto_arranger {
                         dist = self.dist_to_bin(&ibb, origin_pack, self.starting_point);
                         let mut alignment_score = 1.0;
                         let index = if is_big(item_area) { spatindex } else { smalls_spatindex };
-                        let result = query_intersects(index, &ibb);
+                        let result = if arrange_rstar_tree() {
+                            query_intersects_rstar(if is_big(item_area) { &self.m_rtree_rs } else { &self.m_smallsrtree_rs }, &ibb)
+                        } else {
+                            query_intersects(index, &ibb)
+                        };
                         for e in &result {
                             let p = &self.m_items[e.1 as usize];
                             let parea = p.area();
@@ -4271,7 +4311,11 @@ pub mod auto_arranger {
                 let mut height_score = 0.0;
                 let height_weight: f64 = 0.1;
                 let index = if is_big(item_area) { spatindex } else { smalls_spatindex };
-                let result = query_intersects(index, &ibb);
+                let result = if arrange_rstar_tree() {
+                    query_intersects_rstar(if is_big(item_area) { &self.m_rtree_rs } else { &self.m_smallsrtree_rs }, &ibb)
+                } else {
+                    query_intersects(index, &ibb)
+                };
                 for e in &result {
                     let p = &self.m_items[e.1 as usize];
                     let n = self.norm(distance(&ibb.center(), &p.bounding_box().center()));
@@ -4348,6 +4392,8 @@ pub mod auto_arranger {
             }
             self.m_rtree.clear();
             self.m_smallsrtree.clear();
+            self.m_rtree_rs.clear();
+            self.m_smallsrtree_rs.clear();
             let bin_area = self.m_bin_area;
             let is_big = |a: f64| a / bin_area > BIG_ITEM_TRESHOLD;
             for (idx, itm) in items.iter().enumerate() {
@@ -4356,8 +4402,10 @@ pub mod auto_arranger {
                 }
                 if is_big(itm.area()) {
                     self.m_rtree.push((itm.bounding_box(), idx as u32));
+                    self.m_rtree_rs.insert(to_rbox(&itm.bounding_box()), idx as u32);
                 }
                 self.m_smallsrtree.push((itm.bounding_box(), idx as u32));
+                self.m_smallsrtree_rs.insert(to_rbox(&itm.bounding_box()), idx as u32);
             }
         }
     }
@@ -4402,6 +4450,8 @@ pub mod auto_arranger {
             m_norm: (2.0 * bin_area).sqrt(),
             m_rtree: Vec::new(),
             m_smallsrtree: Vec::new(),
+            m_rtree_rs: crate::boost_rtree_rstar::RStarTree::new(),
+            m_smallsrtree_rs: crate::boost_rtree_rstar::RStarTree::new(),
             m_merged_pile: Vec::new(),
             m_pilebb: _Box::default(),
             m_remaining: Vec::new(),
@@ -4578,6 +4628,7 @@ pub mod auto_arranger {
         let (bin, min_obj_distance) = {
             let mut st = state.borrow_mut();
             st.m_rtree.clear();
+            st.m_rtree_rs.clear();
             st.m_item_count += items.len();
             (st.m_nest_bin.clone(), st.params.min_obj_distance)
         };

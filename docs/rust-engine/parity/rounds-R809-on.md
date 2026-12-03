@@ -257,9 +257,73 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1030 | The raft in the live slice; the refusal of a multi-diameter plate with one nozzle diameter; the arrangement parameters of several model files; circle and irregular bins of the arrangement (not equal yet); BoundingBox `merge` and `contains` compared with the pin; `option_throw` under its C++ name. | PrintObjectSlice, Slicing, SupportMaterial, TreeSupport, PerimeterGenerator, GCode, main.cpp, Arrange, BoundingBox, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1031 | The raft closed (five raft jobs byte-identical); the concentric fill's truncated spacing; the arrangement on a circular bed; the command line's arrangement of several model files (not wired); `var()`'s path join; BoundingBox's rotations and utils' directories compared with the pin; overload names in 3mf, Model, Preset, Config. | GCode, Fill, FillConcentric, Arrange, main.cpp, ModelArrange, utils, BoundingBox, 3mf, Model, Preset, Config | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1032 | The three tree styles, honeycomb and 3D honeycomb byte-identical (the support chained twice at export, a support loop's speed tag, the fillers' own anchors and z); the skirt's convex hull for the bed-mesh box; the prime tower's fixed item in the arrangement of model files; several model files sliced behind an opt-in gate; EdgeGrid, AABBTreeIndirect, clipper's tree walk, Polyline compared with the pin. | GCode, ExtrusionEntityCollection, Fill, FillHoneycomb, Fill3DHoneycomb, Print, main.cpp, EdgeGrid, AABBTreeIndirect, clipper, BoundingBox, Point, Polyline, Geometry, Model, PresetBundle | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1033 | Lightning infill wired (three jobs byte-identical); the skirt clipped in print coordinates and around a prime tower; boost's R*-tree in the arrangement (17 to 60 items equal to the pin); several model files with `--slice` byte-identical (opt-in on the command line); a 3MF's transforms read with `boost::split` and `atof`; the seam placer's float radius search; FillAdaptive, EdgeGrid contours, clipper's Minkowski, `Line::rotate` compared with the pin. | PrintObject, FillLightning, Lightning/Generator, GCode, Print, Polyline, Arrange, boost rstar, main.cpp, ShortestPath, Geometry, SeamPlacer, AABBTreeIndirect, FillAdaptive, EdgeGrid, clipper, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1033. The fixtures keep R1032's bytes with the round's six faithful gates
+  on and off; the three-gate arm stays byte-identical to the one-worker
+  `slicer_cli`; the twenty-five identical jobs stay byte-identical and three
+  join them (the pillar under a slab with lightning at 15% and 40%, the
+  Benchy without supports with lightning), twenty-eight in all.
+  - `FILL_LIGHTNING_PIN` (faithful): `bridge_over_infill`'s lightning section
+    (PrintObject.cpp 2865-2952, in ascending layer order as one worker runs
+    the pin's loop), `PrintObject::prepare_lightning_infill_data`
+    (1467-1477), `build_generator` (FillLightning.cpp 34-37) and
+    `Generator` over the live object (Generator.cpp 66-98, the initial
+    overhangs with ClipperLib, `generateTrees`); the anchors and
+    `make_fills` take the generator. The pillar with lightning at 15%
+    5,032 of 5,343 to 6,321 (the same bytes), at 40% 5,088 to the same
+    bytes, the Benchy without supports 93,577 of 100,282 to 105,508.
+  - `SKIRT_CLIP_PRINT_FRAME` (faithful): the pin prints the skirt with the
+    origin at 0 (GCode.cpp 5761) and `Polyline::clip_end` truncates its
+    cast toward zero (Polyline.cpp 67), a floor in print coordinates and a
+    ceiling in the port's negative object frame; the loops are clipped in
+    print coordinates now (two skirt loops: 6,237 of 6,238 to the same
+    bytes). `SKIRT_WIPE_TOWER_CORNERS` (faithful): the hull takes the
+    tower's first-layer corners (Print.cpp 2922-2923, 3082-3104) and
+    `_make_skirt` no longer falls back for a print with a tower (the pillar
+    with two filaments and two skirt loops 8,258 of 9,576 to 8,325 of 8,381
+    on the painted cube's settings, 13,958 of 19,807 to 13,989 of 18,602 on
+    the calibration settings; the export order on the first layer is left).
+  - `ARRANGE_RSTAR_TREE` (faithful): boost::geometry::index rstar<16,4>
+    (insertion with forced reinsertion, the R* split, `choose_next_node`,
+    the spatial query) in `boost_rtree_rstar.rs`; the visit order of 400
+    trees of 1 to 300 boxes over 4,800 queries equals boost's, and
+    `arrange` on 90 beds of 17 to 60 items (3,547 items) equals the pin.
+  - Several model files: the instances of a layer in the order of
+    `chain_print_object_instances` from the tower's position (GCode.cpp
+    5545-5563), the brim's objects in that order (Print.cpp 2731-2740), the
+    label-object block (GCode.cpp 2580-2625, 3207-3210, 3568-3582,
+    4818-4835, 5843-5855, 6004-6012) and the `arranged` event (main.cpp
+    4764-4776): two, three, four, six and eight cubes with `--slice 1`
+    byte-identical to the one-worker `slicer_cli`
+    (two and three in `tests/rust-engine/several_model_files.py`). The G-code goes to
+    `plate_<N>.gcode` in the current directory, as `slicer_cli` writes it
+    (main.cpp 13310-13317); the flag stays opt-in until the mode's
+    `result.json` and the refusal of a plate past the last one are ported.
+  - `TRANSFORM3D_FROM_STRING_ATOF` (faithful): a 3MF's transform is split
+    with `boost::split(..., token_compress_on)` (a leading or trailing space
+    gives an empty token, 17 tokens and the identity) and read with C's
+    `atof` (a prefix such as `1.5x`, hex, `inf`, `nan` with its payload);
+    7 of 90 generated rows differed.
+  - `SEAM_RADIUS_TREE3F` (faithful): the seam placer's enforcer and blocker
+    lookups search a float tree as the pin's `Tree3f` (SeamPlacer.cpp
+    287-299); a generated test of 4,800 points (half on the radius) found
+    139 differing with the double search. The other callers of the double
+    builder keep float centroids unless `AABB_DOUBLE_CENTROID_PIN=1`
+    (opt-in; they build what the pin builds as `Tree3f`).
+  - Checklist: FillAdaptive's octree and filler (`build_octree`,
+    `Octree::insert_triangle`, `generate_infill_lines_recursive`,
+    `connect_lines_using_hooks`, `Filler::_fill_surface_single` and their
+    helpers) against the pin on a generated mesh, not wired; the lightning
+    generator; AABBTreeIndirect's `intersecting` / `within`; EdgeGrid's
+    contour walk; clipper's Minkowski functions; `Line::rotate` about a
+    centre; `transform3d_from_string`.
+  - Findings left open: the adaptive octree on the live path; support in two
+    passes when the support and interface filaments differ (GCode.cpp
+    5405-5422); the skirt of several objects; NFC names (no vendored
+    normalizer: a table generated from the pin's ICU is the offline way).
 - R1032. The fixtures keep R1031's bytes with the round's nine faithful gates
   on and off; the three-gate arm stays byte-identical to the one-worker
   `slicer_cli`; the nineteen identical jobs stay byte-identical and six join

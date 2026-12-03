@@ -15,9 +15,9 @@ pub enum Request {
 #[derive(Debug, PartialEq, Eq)]
 pub struct SliceRequest {
     pub input: PathBuf,
-    /// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): the further model files of a `--slice` call.
+    /// R1032 (gate CLI_SEVERAL_MODEL_FILES): the further model files of a `--slice` call.
     pub more_inputs: Vec<PathBuf>,
-    /// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): `--slice N` (cli_options.hpp; main.cpp 11181 arranges
+    /// R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` (cli_options.hpp; main.cpp 11181 arranges
     /// model files only with it).
     pub slice_plate: Option<i32>,
     pub config: Option<PathBuf>,
@@ -47,6 +47,14 @@ pub(crate) fn nozzle_override_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_NOZZLE_OVERRIDE")
 }
 
+/// R1033 (gate CLI_SEVERAL_MODEL_FILES, opt-in on the command line): `--slice N` with one or several model
+/// files. The G-code is slicer_cli's byte for byte (the engine's several-object path is faithful), but the
+/// slice mode's other outputs are not ported yet: `result.json` in `--outputdir` (main.cpp 12918-12925) and
+/// the refusal of a plate past the last one (main.cpp 13178-13195), so the flag stays opt-in.
+pub(crate) fn several_model_files_enabled() -> bool {
+    native_tokens() && slicer::opt_in_gate("CLI_SEVERAL_MODEL_FILES")
+}
+
 pub(crate) fn temperature_options_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_TEMPERATURE_OPTIONS")
 }
@@ -63,8 +71,9 @@ pub fn refusal(flag: &str) -> String {
     let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
     let timing = if slicer::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
+    let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
     format!(
-        "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{extra}{timing} so far. \
+        "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use slicer_cli (the Bambu Studio engine) for {flag}."
     )
 }
@@ -219,9 +228,9 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     geometry.overrides.insert(key.into(), value()?.to_string_lossy().into_owned());
                 }
                 "single-instance" if native => {}
-                // R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): `--slice N` for model files (cli_options.hpp;
+                // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
                 // main.cpp 11181).
-                "slice" if native && slicer::opt_in_gate("CLI_SEVERAL_MODEL_FILES") => {
+                "slice" if several_model_files_enabled() => {
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
                     slice_plate = Some(text.trim().parse::<i32>().map_err(|_| (

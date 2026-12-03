@@ -14,8 +14,15 @@ skirt's extruding moves, the feedrate lines of the first layer, and the kinds
 of the first layer's lines up to the first feature after the skirt (the G-code
 word and the letters of its arguments, e.g. `G1 XYE`, `G1 Z`, `G1 EF`; a wipe
 move as `G1 XYE-`; comments in full), so that a missing lowering, unretraction,
-wipe or lift shows whatever the coordinates are. The coordinates are not
-compared here: the last point of a clipped loop is still 1 um off. Also
+wipe or lift shows whatever the coordinates are. Since R1033 also the skirt's
+extruding moves in full (key skirt_lines; the last point of a clipped loop is
+clipped in print coordinates, GCode.cpp 5761 `set_origin(0., 0.)` and
+Polyline::clip_end's truncation, Polyline.cpp 67) and the SHA-256 of the whole
+file (key gcode). Case tower (R1033): two filaments, the sparse infill on the
+second, the prime tower on: the skirt also goes around the tower's first-layer
+corners (Print.cpp 2922-2923, first_layer_wipe_tower_corners 3082-3104); key
+skirt_tower_side holds the convex hull's corners of the skirt's moves on the
+tower's side of the bed (X > 140 mm). Also
 compared (R1032): the start G-code's bed-mesh line (`G29 A ... I.. J..`),
 whose area is the first layer's box (GCode.cpp first_layer_projection), which
 takes the skirt's m_skirt_convex_hull (Print.cpp 3013-3015).
@@ -24,6 +31,7 @@ Bambu CLI (the recorded file was written by a build of it limited to one
 worker); --jobs limits the check to some cases.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -39,10 +47,16 @@ CASES = {
     "tree-auto": {"brim_type": "no_brim", "enable_support": "1", "skirt_loops": "2"},
     # Around a brim: the hull also takes the brim's area (Print.cpp 2752-2760, 2925-2926).
     "brim": {"brim_type": "outer_only", "brim_width": "3", "enable_support": "0", "skirt_loops": "2"},
+    # Around the prime tower too (Print.cpp 2922-2923).
+    "tower": {"brim_type": "no_brim", "enable_support": "0", "skirt_loops": "2", "enable_prime_tower": "1",
+              "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"], "sparse_infill_filament": "2"},
 }
 # Known to differ from slicer_cli, by case (none since R1029: the wipe between the skirt and the brim
 # follows the skirt loop's start, print.rs LIVE_BRIM_WIPE_PATH_FRAME).
-OPEN = {}
+# tower (R1033): on the first layer the pin primes the tower before the skirt (GCode.cpp process_layer: the tool
+# change of the layer's first extruder, then its skirt loops), the port prints the skirt first, so the skirt starts
+# elsewhere and the lines differ; the skirt's loops (skirt_tower_side) are the pin's.
+OPEN = {"tower": ["skirt_moves", "speeds", "kinds", "skirt_lines", "gcode"]}
 EXTRUDE = re.compile(r"G[123] .*E\.?\d")
 
 
@@ -58,6 +72,25 @@ def kind(line):
     return f"{words[0]} {letters}".strip()
 
 
+def convex_hull(points):
+    """Andrew's monotone chain, counter-clockwise, collinear points dropped."""
+    points = sorted(set(points))
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
 def slice_job(binary, directory, changes):
     directory.mkdir()
     with ZipFile(PROJECT) as project:
@@ -69,23 +102,30 @@ def slice_job(binary, directory, changes):
     run = subprocess.run([str(binary), "--config", str(profile), "-o", str(output), str(model)], cwd=directory,
                          capture_output=True, text=True)
     if run.returncode or not output.exists():
-        return {"status": run.returncode, "layers": 0, "skirt_moves": 0, "speeds": [], "kinds": [], "bed_mesh": []}
+        return {"status": run.returncode, "layers": 0, "skirt_moves": 0, "speeds": [], "kinds": [], "bed_mesh": [],
+                "skirt_lines": [], "gcode": "", "skirt_tower_side": []}
+    data = output.read_bytes()
     lines = [l for l in output.read_text().splitlines() if not l.startswith("M73")]
     idx = [i for i, l in enumerate(lines) if l.startswith("; CHANGE_LAYER")]
     first = lines[idx[0]:idx[1] if len(idx) > 1 else len(lines)]
-    skirt_moves, feature, features_seen, kinds = 0, None, 0, []
+    skirt_moves, feature, features_seen, kinds, skirt_lines = 0, None, 0, [], []
     for line in first:
         if line.startswith("; FEATURE:"):
             feature = line.split(":", 1)[1].strip()
             features_seen += 1
         elif feature == "Skirt" and EXTRUDE.match(line):
             skirt_moves += 1
+            skirt_lines.append(line.strip())
         # Up to the tag of the first feature after the skirt's (one tag for all its loops).
         if features_seen < 2 or (features_seen == 2 and line.startswith("; FEATURE:")):
             kinds.append(kind(line))
     return {"status": run.returncode, "layers": len(idx), "skirt_moves": skirt_moves,
             "speeds": [l.strip() for l in first if SPEED.match(l)], "kinds": kinds,
-            "bed_mesh": [l.strip() for l in lines[:idx[0]] if l.strip().startswith("G29 A")]}
+            "bed_mesh": [l.strip() for l in lines[:idx[0]] if l.strip().startswith("G29 A")],
+            "skirt_lines": skirt_lines, "gcode": hashlib.sha256(data).hexdigest(),
+            "skirt_tower_side": [f"X{x:g} Y{y:g}" for x, y in convex_hull(
+                [(float(l.split()[1][1:]), float(l.split()[2][1:])) for l in skirt_lines
+                 if l.split()[1].startswith("X") and l.split()[2].startswith("Y")]) if x > 140]}
 
 
 def main():
@@ -107,7 +147,8 @@ def main():
     bad = []
     for name in jobs:
         a, e = actual[name], expected[name]
-        differing = [key for key in ("status", "layers", "skirt_moves", "speeds", "kinds", "bed_mesh")
+        differing = [key for key in ("status", "layers", "skirt_moves", "speeds", "kinds", "bed_mesh", "skirt_lines", "gcode",
+                                 "skirt_tower_side")
                      if a[key] != e[key] and key not in OPEN.get(name, [])]
         closed = [key for key in OPEN.get(name, []) if a[key] == e[key]]
         if closed:

@@ -1038,7 +1038,7 @@ pub fn slice_to_gcode_for_cli(
     slice_files_to_gcode_for_cli(&[input.to_path_buf()], false, settings_json, output, legacy_gcode, job, verbose)
 }
 
-/// R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in; several model files, #35, stage 3): `slicer_cli --slice N
+/// R1032 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1033; several model files, #35, stage 3): `slicer_cli --slice N
 /// a.stl b.stl ...` (main.cpp 11181: model files are arranged only with `--slice`): the files loaded as the
 /// command line loads them, arranged (`cli_arrange_model_files`, main.cpp 4471-4783), one live PrintObject per
 /// file at its placement, and one G-code for them all. FIDELITY-NOTE: the export's single-object sites
@@ -1125,12 +1125,70 @@ fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
     }
 }
 
+/// R1033: the label id `slicer_cli` gives the instance of model file `k` of `n` (`ModelInstance::get_labeled_id`,
+/// Model.hpp: `loaded_id`, 0 for a model file, else the ObjectBase id). The pin's load of a one-volume STL
+/// (cli_model_load.cpp, Model::read_from_file and the copies into the plate's Model) allocates 25 ObjectBase ids
+/// per file before the instances, which come last and in file order, after 3 others: `25 n + 3 + k`. Measured
+/// on the one-worker slicer_cli's `; model label id` for 1, 2, 4, 6 and 8 Cube_25.6 (28; 53,54; 103-106;
+/// 153-158; 203-210); the single file's 28 is STL_OBJECT_ID_28's.
+fn cli_model_files_label_id(n: usize, k: usize) -> usize {
+    25 * n + 3 + k
+}
+
+/// main.cpp 3227-3235 `mm_text`: one decimal, a trailing ".0" dropped.
+fn cli_mm_text(v: f64) -> String {
+    let t = format!("{:.1}", v);
+    match t.strip_suffix(".0") {
+        Some(s) if t.len() > 2 => s.to_owned(),
+        _ => t,
+    }
+}
+
+/// main.cpp 3531-3540 `bed_size_text`: the printable area's size and the printable height, "W x D x H mm".
+fn cli_bed_size_text(config: &DynamicPrintConfig) -> String {
+    use crate::config::ConfigOptionResolver;
+    let area = cli_arrange_points(config, "printable_area");
+    if area.is_empty() {
+        return "unknown".to_owned();
+    }
+    let mut bed = crate::bounding_box::BoundingBoxf::new();
+    for pt in &area {
+        bed.merge_point(*pt);
+    }
+    let size = bed.size();
+    let mut text = format!("{} x {}", cli_mm_text(size.x), cli_mm_text(size.y));
+    if let Some(height) = config.option("printable_height").and_then(|o| o.get_float().ok()) {
+        text += &format!(" x {}", cli_mm_text(height));
+    }
+    text + " mm"
+}
+
+/// main.cpp 4764-4776 (and main.cpp 191-209 `emit_event`): the `ObjectsArranged` event, one JSON object with
+/// its keys in order, on its own line of stdout.
+fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintConfig) {
+    let objects: Vec<serde_json::Value> = placed
+        .iter()
+        .map(|(name, x, y)| serde_json::json!({"center_x_mm": x, "center_y_mm": y, "object": name}))
+        .collect();
+    let mut m = serde_json::Map::new();
+    m.insert("event".into(), "arranged".into());
+    m.insert("message".into(), format!("Placed {} object(s) on the {} bed", placed.len(), cli_bed_size_text(config)).into());
+    m.insert("objects".into(), serde_json::Value::Array(objects));
+    m.insert("tag".into(), "ObjectsArranged".into());
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+    let _ = out.flush();
+}
+
 /// Where the arrangement puts each model file's instance (xy), in the order of the files (R1032).
 fn cli_model_files_arranged_offsets(inputs: &[std::path::PathBuf], settings: &serde_json::Value) -> Result<Vec<(f64, f64)>> {
     let mut model = cli_model_files_model(inputs)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
-    cli_arrange_model_files(&mut model, &mut config, false, "")
+    let placed = cli_arrange_model_files(&mut model, &mut config, false, "")
         .context("Arranging failed: not all objects fit on the plate")?;
+    // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre.
+    cli_emit_arranged_event(&placed, &config);
     Ok(model
         .objects
         .iter()
@@ -1141,7 +1199,7 @@ fn cli_model_files_arranged_offsets(inputs: &[std::path::PathBuf], settings: &se
         .collect())
 }
 
-/// [`slice_stl_print`] for one or (with `arrange`, R1032 gate CLI_SEVERAL_MODEL_FILES) several model files.
+/// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<(Print, f64)> {
@@ -1441,12 +1499,18 @@ fn slice_stl_print_files(
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });
+    // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
+    let file_count = 1 + more_places.len();
+    if arrange {
+        print_object.label_id = cli_model_files_label_id(file_count, 0);
+    }
     print.add_object(print_object);
     // R1032 (several model files): one live PrintObject per further file, in the order of the files.
     for (k, (place, _name)) in more_places.into_iter().enumerate() {
         let mut other = PrintObject::with_config(place.placed_mesh.clone(), more_object_config.clone());
         // The object's index in the live Model (the brim and support steps find it by it).
         other.model_object_id = k + 1;
+        other.label_id = cli_model_files_label_id(file_count, k + 1);
         other.paint_tb_trafo = Some(place.trafo16);
         other.raw_local_mesh = Some(place.local_mesh);
         other.slice_center_override = Some(place.center_mm);

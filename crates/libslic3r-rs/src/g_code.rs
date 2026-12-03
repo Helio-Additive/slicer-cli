@@ -2360,7 +2360,27 @@ pub fn extrude_loop(
         let seam_gap_pct = config.seam_gap;
         let clip_length = crate::scale(nozzle) as f64 * (seam_gap_pct / 100.0);
         let mut tmp = Vec::new();
-        loop_copy.clip_end(clip_length, &mut tmp);
+        // R1033 SKIRT_CLIP_PRINT_FRAME: a loop the caller hands over in the object's frame while the pin
+        // prints it in print coordinates (the skirt, GCode.cpp 5761 `set_origin(0., 0.)`, Print.cpp 2895-2909)
+        // is clipped in print coordinates: Polyline::clip_end's `cast<coord_t>()` (Polyline.cpp 67) truncates
+        // toward zero, which is not the same point in the two frames.
+        let frame_shift = LOOP_CLIP_FRAME_SHIFT.with(|c| c.get());
+        let shift_frame = frame_shift != (0, 0)
+            && loop_copy.paths.iter().all(|p| p.polyline.fitting_result.is_empty());
+        if shift_frame {
+            let v = crate::geometry::Point::new(frame_shift.0, frame_shift.1);
+            let mut shifted = loop_copy.clone();
+            for path in &mut shifted.paths {
+                path.polyline.translate(v);
+            }
+            shifted.clip_end(clip_length, &mut tmp);
+            let back = crate::geometry::Point::new(-frame_shift.0, -frame_shift.1);
+            for path in &mut tmp {
+                path.polyline.translate(back);
+            }
+        } else {
+            loop_copy.clip_end(clip_length, &mut tmp);
+        }
         if tmp.is_empty() {
             return;
         }
@@ -2807,6 +2827,21 @@ pub fn expprof_report() {
         EXPPROF_WRITE_CALLS.load(Relaxed),
     );
 }
+thread_local! {
+    /// R1033 SKIRT_CLIP_PRINT_FRAME: the translation (scaled) from the frame of the loops `extrude_loop` is
+    /// handed to the print coordinates the pin clips them in; (0, 0) clips in the frame they come in.
+    static LOOP_CLIP_FRAME_SHIFT: std::cell::Cell<(i64, i64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Runs `f` with the loops of `extrude_loop` clipped in a frame shifted by `shift` (scaled), restoring the
+/// earlier shift after (R1033 SKIRT_CLIP_PRINT_FRAME).
+pub fn with_loop_clip_frame_shift<R>(shift: (i64, i64), f: impl FnOnce() -> R) -> R {
+    let previous = LOOP_CLIP_FRAME_SHIFT.with(|c| c.replace(shift));
+    let r = f();
+    LOOP_CLIP_FRAME_SHIFT.with(|c| c.set(previous));
+    r
+}
+
 pub fn extrude_collection(
     collection: &ExtrusionEntityCollection,
     writer: &mut GCodeWriter,
@@ -8382,6 +8417,11 @@ pub struct GCodeHeader {
     /// Software name and version.
     pub software_version: String,
 
+    /// R1033 (several objects): with `m_enable_label_object`, the header's `; model label id` and
+    /// `; object max height` lines (GCode.cpp:2580-2621) and the `; remaining object ids` / `M639` text
+    /// written after `; MACHINE_START_GCODE_END` (GCode.cpp:3207-3210). None otherwise.
+    pub label_objects: Option<(String, String)>,
+
     /// Accel-aware estimated printing time for the "normal" time mode,
     /// formatted via `utils::get_time_dhms` (e.g. "43m 0s"). Computed by running
     /// the faithful `GCodeProcessor` over the assembled body; mirrors the C++
@@ -8494,6 +8534,7 @@ impl GCodeHeader {
             used_filaments: None,
             print_extruders: None,
             filament_nozzle_map: None,
+            label_objects: None,
         }
     }
 
@@ -8553,6 +8594,10 @@ impl GCodeHeader {
             "; total filament weight [g] : {:.2}\n",
             self.stats.filament_weight_g
         ));
+        // GCode.cpp:2580-2621: the label ids and the objects' heights, with m_enable_label_object.
+        if let Some((lines, _)) = &self.label_objects {
+            header.push_str(lines);
+        }
         // GCode.cpp:2628-2634: `m_config.filament_density.serialize()` and
         // `m_config.filament_diameter.serialize()`, every filament's value as the config writes it.
         // Gate GCODE_CONFIG_BLOCK_PIN.
@@ -8995,6 +9040,10 @@ impl GCodeHeader {
                 }
             }
             s.push_str("; MACHINE_START_GCODE_END\n");
+            // GCode.cpp:3207-3210: the objects the print starts with, with m_enable_label_object.
+            if let Some((_, remaining)) = &self.label_objects {
+                s.push_str(remaining);
+            }
             // GCode.cpp:3214-3233: the start G-code of the first non-support filament, with the
             // filament in the override and `layer_num` the export's `m_layer_index` (-1 before the
             // first layer), through `file.writeln`.

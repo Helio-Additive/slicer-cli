@@ -263,10 +263,15 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 )
             })?;
             if request.slice_plate.is_some() {
-                // R1032 (gate CLI_SEVERAL_MODEL_FILES, opt-in): the model files arranged and sliced together.
+                // R1032 (gate CLI_SEVERAL_MODEL_FILES): the model files arranged and sliced together.
                 let mut inputs = vec![request.input.clone()];
                 inputs.extend(request.more_inputs.iter().cloned());
-                slicer::app_slice::slice_stl_files_to_gcode_for_cli(&inputs, config, &request.output, legacy_gcode, job, request.verbose)
+                // main.cpp 12836, 13310-13317: the slice mode writes `<--outputdir>/plate_<N>.gcode` (the current
+                // directory when --outputdir is not given; `-o` names no output in this mode, 12918-12929);
+                // `--slice 0` slices every plate, and model files make one.
+                let plate = request.slice_plate.unwrap_or(1).max(1);
+                let output = std::path::PathBuf::from(format!("plate_{plate}.gcode"));
+                slicer::app_slice::slice_stl_files_to_gcode_for_cli(&inputs, config, &output, legacy_gcode, job, request.verbose)
                     .map_err(failed)
             } else {
                 slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
@@ -357,7 +362,10 @@ pub fn run(args: &[String]) -> u8 {
             let thermal = if crate::cli_command_line::temperature_options_enabled() {
                 "      --temp C           Set the nozzle temperature after the first layer\n      --bed-temp C       Set the selected plate temperature for both phases\n"
             } else { "" };
-            print!("{USAGE}{additional}{geometry}{diameter}{nozzle}{thermal}{legacy}{timing}{USAGE_TAIL}");
+            let slice = if crate::cli_command_line::several_model_files_enabled() {
+                "      --slice N          Arrange the model files on the plate and slice them together\n"
+            } else { "" };
+            print!("{USAGE}{additional}{geometry}{diameter}{nozzle}{thermal}{slice}{legacy}{timing}{USAGE_TAIL}");
             return exit_status(CLI_SUCCESS);
         }
         Request::Slice(request) => request,

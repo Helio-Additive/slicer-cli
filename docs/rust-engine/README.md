@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1032) |
+| Fixture | As brought over (R808) | Now (R1033) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1032:
+missing most often. Lines of the oracle's body the port has verbatim, at R1033:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1032 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1033 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -474,6 +474,21 @@ a fixed item (main.cpp 4547-4651), and four, six and eight cubes land where
 gate. EdgeGrid's signed distance, the AABB tree's queries and build (double
 and float), clipper's tree walk and Polyline's members agree with the pin on
 generated input. The fixtures keep their bytes.
+
+R1033 wired the lightning infill: the object's lightning generator is built
+as the pin builds it (PrintObject.cpp 1467-1477, 2865-2952; FillLightning.cpp
+34-37; Generator.cpp 66-98), and the pillar under a slab at 15% and 40% and
+the Benchy without supports are byte-identical to a one-thread `slicer_cli`
+(5,032, 5,088 and 93,577 lines in order before).
+The skirt's loops are clipped in print coordinates (GCode.cpp 5761,
+Polyline.cpp 67), which closes the last micrometre of a clipped loop, and the
+skirt goes around a prime tower's corners (Print.cpp 2922-2923). The
+arrangement takes boost's R*-tree (`boost_rtree_rstar.rs`): plates of 17 to
+60 items now land where the pin puts them. Two to eight cubes sliced
+together with `--slice 1` are `slicer_cli`'s G-code byte for byte, behind
+an opt-in gate on the command line. A 3MF's transforms are read with
+`boost::split` and C's `atof` as the pin reads them. The fixtures keep their
+bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -713,34 +728,37 @@ start G-code's bed-mesh box (Print.cpp 3013-3015; R1032). Open:
   (Arrange.cpp 915-1099, 1195-1236; R1029), each equal to the pin on
   generated input, a circular bed too (R1031). An irregular bed is refused:
   the pin's `boost::geometry::within` overflows in int64 on some hulls and
-  throws, and libnest2d keeps a zero score that wins (not ported); the
-  R*-tree's query order beyond 16 items on a plate is not ported. The command
-  line's arrangement of model files (main.cpp 3685-3745, 4659-4762,
-  ModelArrange.cpp 91-150) places two to eight cubes where `slicer_cli`
-  does (R1031, R1032), around a prime tower's fixed item too (4547-4651,
-  R1032). The live STL path builds one object per run and refuses
-  `--slice`, the flag `slicer_cli` arranges model files with (11181).
-  Behind the opt-in gate `CLI_SEVERAL_MODEL_FILES` it slices them, each file
-  its own object at its own origin with its own brim (GCode.cpp 5869,
-  5925-5937, 6446-6456): two cubes are 96.86% in order, the label-object
-  block (`M624`, the object ids of each layer, the header's label ids) still
-  differs.
+  throws, and libnest2d keeps a zero score that wins (not ported). The
+  R*-tree the object function queries (boost's rstar<16,4>) is ported
+  (R1033). The command line's arrangement of model files (main.cpp
+  3685-3745, 4659-4762, ModelArrange.cpp 91-150) places two to eight cubes
+  where `slicer_cli` does (R1031, R1032), around a prime tower's fixed item
+  too (4547-4651, R1032). With `--slice N`, the flag `slicer_cli` arranges
+  model files with (11181), two, three, four, six and eight cubes sliced
+  together are `slicer_cli`'s G-code byte for byte, each file its own object
+  (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033). The flag stays
+  behind the opt-in gate `CLI_SEVERAL_MODEL_FILES`: the slice mode's
+  `result.json` (main.cpp 12918-12925) and its refusal of a plate past the
+  last one (13178-13195) are not ported, so `slicer_cli-rust` refuses
+  `--slice` by default.
 - Supports: a raft job with its own layer heights still slices from the bed.
   The live export prints a layer's support in one pass; the pin prints it in
   two when `support_filament` and `support_interface_filament` differ
   (GCode.cpp 5405-5422).
 - Infill patterns on the pillar without supports: cubic, triangles,
-  tri-hexagon, grid, honeycomb and 3D honeycomb are `slicer_cli`'s byte for
-  byte; lightning prints no sparse infill (the ported
-  `fill::lightning::Generator` is not wired into `make_fills`: 5,032 of
-  5,343), support cubic fills as grid (the adaptive octree is not wired:
-  5,073 of 6,187), and adaptive cubic is refused.
+  tri-hexagon, grid, honeycomb, 3D honeycomb and lightning are `slicer_cli`'s
+  byte for byte; support cubic fills as grid (the adaptive octree is not
+  wired: 5,073 of 6,187), and adaptive cubic is refused. FillAdaptive's
+  octree and filler agree with the pin on a generated mesh (R1033) but are
+  not on the live path.
 - The skirt: the pin's `_make_skirt` (Print.cpp 2869-3011) runs for one object,
-  also around a brim (R1027, R1028); several objects (the instances' shifts,
-  2913-2918) and a prime tower's corners (2922) still run the older code. On
-  the X1C settings the last point of a clipped skirt loop is 1 um off (the
-  pillar under a slab with two skirt loops: 6,237 of 6,238 lines in order;
-  with tree(auto) supports the same bytes since R1032).
+  also around a brim (R1027, R1028) and around a prime tower (R1033); several
+  objects (the instances' shifts, 2913-2918) still run the older code. With a
+  prime tower the first layer prints the skirt before the tower, the pin
+  primes the tower first (the pillar with two filaments and two skirt loops:
+  13,989 of 18,602 lines in order on the calibration settings).
+- Unicode names: `normalize_utf8_nfc` returns its input; `slicer_cli`
+  normalizes to NFC with boost.locale on ICU. No normalizer is vendored.
 - A prime tower without tool changes on two extruders (a cube, synthetic
   two-extruder settings with the smooth time-lapse): the tower blocks and
   their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in

@@ -136,6 +136,8 @@ pub use polygon::{
     count_points as count_points_polygons, get_extents_vector as get_extents_vector_polygons, to_polyline as to_polyline_polygon,
 };
 pub use polyline::{foot_pt, to_lines_polylines, Polyline, Polylines};
+// Line.hpp:161 `Line::rotate(double angle, const Point &center)` under the C++ name (R1033).
+pub use line::LineRotate;
 // Polyline.hpp:163-168 `total_length(const Polylines&)` and Polyline.cpp:571-586 `remove_degenerate(Polylines&)`.
 pub use polyline::{remove_degenerate as remove_degenerate_polylines, total_length as total_length_polylines};
 // Polyline.cpp:517-531 / Polyline.hpp:170-195 under the C++ names (generic over a Polyline or Polylines).

@@ -8,5 +8,15 @@
   "status": 0,
   "lines": 6560,
   "gcode": "c0d62d2781140ceb7a8fee6627e15f5e4526399db648243573ba82c9039c6379"
+ },
+ "lightning": {
+  "status": 0,
+  "lines": 6066,
+  "gcode": "11f2f68310bf32e631a1b9873fb75a95d7054b4859b322344bdf72952a8612b6"
+ },
+ "lightning-40": {
+  "status": 0,
+  "lines": 6755,
+  "gcode": "1289796bf669765d2625d9382b11a3a8c5c61e75ce1738fa9105216ad97f7981"
  }
 }

@@ -9,7 +9,10 @@ takes its angle from the lower layer's sparse infill lines
 region's own filler, FillHoneycomb), so anchors laid by another generator turn
 the bridge. 3dhoneycomb (R1032): Fill3DHoneycomb through Fill::fill_surface
 with the layer's print_z and the region's density (Fill3DHoneycomb.cpp
-190-296), for the sparse infill and its anchors. Pass the CLI executable and --record to regenerate the vectors from
+190-296), for the sparse infill and its anchors. lightning (R1033): the object's
+FillLightning::Generator (PrintObject.cpp 2865-2952 builds it in
+bridge_over_infill on the fill surfaces grown under the bridges, Generator.cpp
+66-230) handed to the sparse infill and its anchors (Fill.cpp 723 / 921). Pass the CLI executable and --record to regenerate the vectors from
 the pinned Bambu CLI (the recorded file was written by a build of it limited to
 one worker).
 """
@@ -29,6 +32,8 @@ VECTORS = Path(__file__).with_name("data") / "tee_infill_patterns.json"
 CASES = {
     "honeycomb": {"sparse_infill_pattern": "honeycomb"},
     "3dhoneycomb": {"sparse_infill_pattern": "3dhoneycomb"},
+    "lightning": {"sparse_infill_pattern": "lightning"},
+    "lightning-40": {"sparse_infill_pattern": "lightning", "sparse_infill_density": "40%"},
 }
 # Keys a case is known to differ in still (case -> keys); checked to keep differing so a fix shows up.
 OPEN = {}

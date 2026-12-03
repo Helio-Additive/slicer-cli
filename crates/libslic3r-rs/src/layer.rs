@@ -3639,6 +3639,19 @@ impl Layer {
         lower_unsupport_faithful: Option<&[crate::geometry::ExPolygon]>,
         object_base_z: f64,
     ) -> Result<()> {
+        self.make_fills_at_object_base_lightning(lower_internal_areas, lower_sparse_polys, lower_unsupport_faithful, object_base_z, None)
+    }
+
+    /// `make_fills_at_object_base` with the object's lightning generator (Fill.cpp 678
+    /// `Layer::make_fills(..., FillLightning::Generator* lightning_generator)`, handed to the filler at 723).
+    pub fn make_fills_at_object_base_lightning(
+        &mut self,
+        lower_internal_areas: &[crate::geometry::ExPolygon],
+        lower_sparse_polys: &[crate::geometry::Polygon],
+        lower_unsupport_faithful: Option<&[crate::geometry::ExPolygon]>,
+        object_base_z: f64,
+        lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
+    ) -> Result<()> {
         // Fill.cpp:600
         // C++: const auto resolution = this->object()->print()->config().resolution.value;
         // Read up front through the layer's own print-config Arc (stamped by
@@ -4503,6 +4516,28 @@ impl Layer {
                             surface_fill.params.multiline,
                             surface_fill.params.anchor_length as f64,
                             surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
+                    // R1033 FILL_LIGHTNING_PIN (on unless =0): ipLightning is filled by FillLightning::Filler
+                    // with the object's generator (Fill.cpp 722-723, FillLightning.cpp 10-26) through
+                    // Fill::fill_surface (FillBase.cpp 99-113) with the FillParams of Fill.cpp 789-797; =0 takes
+                    // the generate_infill helper (no lines).
+                    InfillPattern::Lightning
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Lightning)
+                            && lightning_generator.is_some()
+                            && crate::faithful_gate("FILL_LIGHTNING_PIN") =>
+                    {
+                        fss_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_lightning_pin(
+                            &[expoly],
+                            &infill_config,
+                            fill_layer_id,
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                            lightning_generator.unwrap(),
                         )
                     }
                     // FILL_LINE_PIN (on unless =0): ipLine as group_fills left it is filled by
@@ -5666,6 +5701,16 @@ impl Layer {
         &self,
         object_base_z: f64,
     ) -> Result<Vec<Polyline>> {
+        self.generate_sparse_infill_polylines_for_anchoring_at_object_base_lightning(object_base_z, None)
+    }
+
+    /// `generate_sparse_infill_polylines_for_anchoring_at_object_base` with the object's lightning generator
+    /// (Fill.cpp 869 `lightning_generator`, handed to the filler at 920-921).
+    pub fn generate_sparse_infill_polylines_for_anchoring_at_object_base_lightning(
+        &self,
+        object_base_z: f64,
+        lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
+    ) -> Result<Vec<Polyline>> {
         // NOTE: `surface_fill.params.pattern` is `crate::fill::InfillPattern`
         // (group_fills' type), which is the `InfillPattern` already imported at
         // the top of this module (layer.rs:23). Do NOT import
@@ -5736,7 +5781,14 @@ impl Layer {
             // produce anchor lines -> skip them (no anchors, faithful to
             // "no adaptive/lightning" Benchy case). `fill::InfillPattern`
             // collapses ipAdaptiveCubic/ipSupportCubic into `Adaptive`.
+            // R1033 FILL_LIGHTNING_PIN: with the object's generator a lightning sparse infill lays its
+            // anchors (Fill.cpp 886, 920-921); without one the Filler lays nothing (FillLightning.cpp 17).
+            let lightning_anchors = fill_pattern == InfillPattern::Lightning
+                && surface_fill.params.pin_pattern == Some(crate::print_config::InfillPattern::Lightning)
+                && lightning_generator.is_some()
+                && crate::faithful_gate("FILL_LIGHTNING_PIN");
             match fill_pattern {
+                InfillPattern::Lightning if lightning_anchors => {}
                 InfillPattern::Adaptive | InfillPattern::Lightning => continue,
                 _ => {}
             }
@@ -5990,6 +6042,21 @@ impl Layer {
                             surface_fill.params.multiline,
                             surface_fill.params.anchor_length as f64,
                             surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
+                    // R1033 FILL_LIGHTNING_PIN: the anchors of a lightning sparse infill are FillLightning's
+                    // with the object's generator, as make_fills lays them (Fill.cpp 912 / 920-921 / 971).
+                    InfillPattern::Lightning if lightning_anchors => {
+                        rect_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_lightning_pin(
+                            &[expoly],
+                            &infill_config,
+                            self.fill_layer_id(),
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                            lightning_generator.unwrap(),
                         )
                     }
                     // R1032 (FILL_3D_HONEYCOMB_PIN): the anchors of a 3D honeycomb are Fill3DHoneycomb's,

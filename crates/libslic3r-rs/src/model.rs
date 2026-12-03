@@ -8778,3 +8778,37 @@ pub fn load_model(path: &PathBuf) -> crate::Result<Model> {
 
 #[allow(dead_code)]
 fn _unused_legacy_bbox(_b: BoundingBox3F) {}
+
+// R1033: two more C++ overloads of Model under their C++ names (the pattern above).
+
+/// Model.cpp:683-699 `bool Model::delete_object(ModelObject* object)`: the object given by its id (`None` for a
+/// null pointer) removed from the Model; false when it is not one of its objects. The inherent `delete_object`
+/// is the index overload (674-681), `delete_object_by_id` the ObjectID one (701-717).
+pub trait ModelDeleteObjectByPointer {
+    fn delete_object(model: &mut Model, object: Option<ObjectID>) -> bool;
+}
+
+impl ModelDeleteObjectByPointer for Model {
+    fn delete_object(model: &mut Model, object: Option<ObjectID>) -> bool {
+        if let Some(id) = object {
+            if let Some(idx) = model.objects.iter().position(|o| o.id() == id) {
+                // BBS: backup (Slic3r::delete_object_mesh: the port keeps no backup meshes)
+                model.objects.remove(idx);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Model.cpp:1204-1216 `std::string Model::get_backup_path(const std::string &sub_path)` under the C++ name
+/// (`get_backup_path_sub`); the inherent `get_backup_path` is the overload without a sub path (1122-1202).
+pub trait ModelGetBackupPathSub {
+    fn get_backup_path(model: &mut Model, sub_path: &str) -> String;
+}
+
+impl ModelGetBackupPathSub for Model {
+    fn get_backup_path(model: &mut Model, sub_path: &str) -> String {
+        model.get_backup_path_sub(sub_path)
+    }
+}

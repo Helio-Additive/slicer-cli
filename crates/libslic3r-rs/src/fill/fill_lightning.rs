@@ -18,7 +18,6 @@
 //   #include "Lightning/Generator.hpp"
 use super::lightning::generator::Generator;
 use super::{connect_infill_expolygon, multiline_fill, FillParams};
-use crate::clipper_utils::intersection_pl;
 use crate::geometry::{ExPolygon, Point, Polyline};
 use crate::shortest_path::chain_polylines;
 use crate::{scaled, CoordF};
@@ -94,8 +93,10 @@ impl<'a> Filler<'a> {
         // C++ uses the (Polylines, ExPolygon) overload (ClipperUtils.hpp:529); the
         // single-element `&[expolygon]` slice drives the equivalent (Polylines,
         // ExPolygons) overload (ClipperUtils.hpp:533) — same Clipper boolean.
-        // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib.
-        let all_polylines: Vec<Polyline> = intersection_pl(&fill_lines, std::slice::from_ref(&expolygon));
+        // ClipperLib's `_clipper_pl_open` over the expolygon (ClipperUtils.cpp), as the tree support's lightning
+        // layer intersects (support_common.rs `cu`).
+        let all_polylines: Vec<Polyline> =
+            crate::support::support_common::cu::intersection_pl_ex(&fill_lines, std::slice::from_ref(&expolygon));
         // FillLightning.cpp:24
         if params.dont_connect() || all_polylines.len() <= 1 {
             // FillLightning.cpp:25
@@ -128,27 +129,14 @@ impl GeneratorDeleter {
     }
 }
 
-/// FillLightning.cpp:34 — `GeneratorPtr build_generator(const PrintObject &print_object, ...)`.
-///
-/// BLOCKED: the body `return GeneratorPtr(new Generator(print_object,
-/// throw_on_cancel_callback));` requires:
-///   1. `PrintObject`, which is not yet threaded through the fill pipeline, and
-///   2. `Generator::generateTrees` (Lightning/Generator.cpp), the R-tree /
-///      distance-field tree-growth algorithm, which is a separate not-yet-ported
-///      dependency (currently only stubbed in `lightning/generator.rs`).
-///
-/// Once `PrintObject` and the Lightning generator are ported, this becomes:
-/// `Box::new(Generator::new(print_object, throw_on_cancel_callback))`.
-//
-// pub fn build_generator(
-//     print_object: &PrintObject,
-//     throw_on_cancel_callback: &dyn Fn(),
-// ) -> Box<Generator> {
-//     // FillLightning.cpp:36
-//     Box::new(Generator::new(print_object, throw_on_cancel_callback))
-// }
-
-// FillLightning.cpp:39 — } // namespace Slic3r::FillAdaptive
+/// FillLightning.cpp:34-37 — `GeneratorPtr build_generator(const PrintObject &print_object, const
+/// std::function<void()> &throw_on_cancel_callback)`, over the live PrintObject.
+pub fn build_generator(
+    print_object: &crate::print_object::PrintObject,
+    throw_on_cancel_callback: &dyn Fn(),
+) -> Box<Generator> {
+    Box::new(Generator::new_for_object(print_object, throw_on_cancel_callback))
+}
 
 /// `append(dst, src)` — Slic3r helper that moves all elements of `src` onto the
 /// end of `dst`. Used at FillLightning.cpp:25.

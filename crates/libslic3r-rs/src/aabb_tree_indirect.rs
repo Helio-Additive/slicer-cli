@@ -724,6 +724,39 @@ pub fn build_aabb_tree_over_indexed_triangle_set(
     vertices: &[Point3F],
     faces: &[[usize; 3]],
 ) -> Tree {
+    // Opt-in gate AABB_DOUBLE_CENTROID_PIN: the pin's `Tree<3, double>` (double vertices) always takes the double
+    // centroid. Off (the default while the callers that build what the pin builds as a `Tree3f` still come
+    // here: sla/indexed_mesh.rs, aabb_mesh.rs, mesh_raycast.rs, texture_to_color), a triangle whose
+    // coordinates are all floats gets the float centroid.
+    let mode = if aabb_double_centroid_pin() { CentroidMode::Double } else { CentroidMode::FloatWhenFloats };
+    build_aabb_tree_over_indexed_triangle_set_impl(vertices, faces, mode)
+}
+
+/// `build_aabb_tree_over_indexed_triangle_set` over float vertices (`Tree3f`, `std::vector<Vec3f>`,
+/// AABBTreeIndirect.hpp 691-719), as SeamPlacer.cpp 634 and 665-666 build it: the vertices are floats held as
+/// doubles, the boxes the floats' minima and maxima (exact in double) and the centroid the float
+/// `(1./3.) * (v1 + v2 + v3)`, `float(1./3.) * ((v1 + v2) + v3)`. The queries then run on this tree as on the
+/// pin's `Tree3f` (its boxes cast to the query's scalar).
+pub fn build_aabb_tree_over_indexed_triangle_set_tree3f(vertices: &[Point3F], faces: &[[usize; 3]]) -> Tree {
+    build_aabb_tree_over_indexed_triangle_set_impl(vertices, faces, CentroidMode::Float)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CentroidMode {
+    /// `Tree<3, double>`: the double centroid.
+    Double,
+    /// `Tree3f`: the float centroid.
+    Float,
+    /// The earlier arm: the float centroid when the triangle's coordinates are all floats.
+    FloatWhenFloats,
+}
+
+fn aabb_double_centroid_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::opt_in_gate("AABB_DOUBLE_CENTROID_PIN"))
+}
+
+fn build_aabb_tree_over_indexed_triangle_set_impl(vertices: &[Point3F], faces: &[[usize; 3]], mode: CentroidMode) -> Tree {
     // Create input nodes for each triangle
     // AABBTreeIndirect.hpp:695-713
     // C++: std::vector<InputType> input;
@@ -773,7 +806,12 @@ pub fn build_aabb_tree_over_indexed_triangle_set(
         let is_f32 = |p: &Point3F| {
             (p.x as f32) as f64 == p.x && (p.y as f32) as f64 == p.y && (p.z as f32) as f64 == p.z
         };
-        let centroid = if is_f32(v1) && is_f32(v2) && is_f32(v3) {
+        let float_centroid = match mode {
+            CentroidMode::Double => false,
+            CentroidMode::Float => true,
+            CentroidMode::FloatWhenFloats => is_f32(v1) && is_f32(v2) && is_f32(v3),
+        };
+        let centroid = if float_centroid {
             let third = (1.0f64 / 3.0) as f32;
             let c = |a: f64, b: f64, c: f64| (third * ((a as f32 + b as f32) + c as f32)) as f64;
             Point3F { x: c(v1.x, v2.x, v3.x), y: c(v1.y, v2.y, v3.y), z: c(v1.z, v2.z, v3.z) }
@@ -1939,6 +1977,23 @@ pub fn squared_distance_to_indexed_triangle_set_f(vertices: &[Vec3f], faces: &[V
     }
 }
 
+/// AABBTreeIndirect.hpp:835-866 `is_any_triangle_in_radius` over a `Tree3f` with a `Vec3f` point: the search
+/// runs in float (`VectorType::Scalar`), bounded by `max_distance_squared`, from a NaN hit point; a triangle is
+/// in the radius when the search wrote a finite hit point.
+pub fn is_any_triangle_in_radius_f(vertices: &[Vec3f], faces: &[Vec3i], tree: &TreeF, point: &Vec3f, max_distance_squared: f32) -> bool {
+    // AABBTreeIndirect.hpp:857-858
+    let mut hit_idx: usize = 0;
+    let mut hit_point = Vec3f::new(f32::NAN, f32::NAN, f32::NAN);
+    // AABBTreeIndirect.hpp:860-863
+    if tree.empty() {
+        return false;
+    }
+    // AABBTreeIndirect.hpp:865
+    squared_distance_to_indexed_triangles_recursive_f(vertices, faces, tree, point, 0, 0.0, max_distance_squared, &mut hit_idx, &mut hit_point);
+    // AABBTreeIndirect.hpp:867 `return hit_point.allFinite();`
+    hit_point.x.is_finite() && hit_point.y.is_finite() && hit_point.z.is_finite()
+}
+
 /// AABBTreeIndirect.hpp:994-1006 `traverse` over a `Tree3f`
 pub fn traverse_f<P, F>(tree: &TreeF, mut pred: P, mut callback: F)
 where
@@ -1967,6 +2022,30 @@ where
         callback(tree.node(idx))
     } else {
         traverse_recurse_f(tree, TreeF::left_child_idx(idx), pred, callback) && traverse_recurse_f(tree, TreeF::right_child_idx(idx), pred, callback)
+    }
+}
+
+/// AABBTreeIndirect.hpp:923-939 `intersecting(const Eigen::AlignedBox<double, 3> &)` for the double tree: the
+/// predicate `Intersecting::operator()`, `box.intersects(node.bbox)` (Eigen `AlignedBox::intersects`:
+/// `(m_min <= b.max).all() && (b.min <= m_max).all()`).
+pub fn intersecting(bbox: BoundingBox3F) -> impl FnMut(&Node) -> bool {
+    move |node: &Node| {
+        let b = &node.bbox;
+        bbox.min.x <= b.max.x && bbox.min.y <= b.max.y && bbox.min.z <= b.max.z && b.min.x <= bbox.max.x && b.min.y <= bbox.max.y && b.min.z <= bbox.max.z
+    }
+}
+
+/// AABBTreeIndirect.hpp:941-956 `within(const Eigen::AlignedBox<double, 3> &)` for the double tree: the predicate
+/// `Within::operator()`, `node.is_leaf() ? box.contains(node.bbox) : box.intersects(node.bbox)` (Eigen
+/// `AlignedBox::contains(box)`: `(m_min <= b.min).all() && (b.max <= m_max).all()`).
+pub fn within(bbox: BoundingBox3F) -> impl FnMut(&Node) -> bool {
+    move |node: &Node| {
+        let b = &node.bbox;
+        if node.is_leaf() {
+            bbox.min.x <= b.min.x && bbox.min.y <= b.min.y && bbox.min.z <= b.min.z && b.max.x <= bbox.max.x && b.max.y <= bbox.max.y && b.max.z <= bbox.max.z
+        } else {
+            bbox.min.x <= b.max.x && bbox.min.y <= b.max.y && bbox.min.z <= b.max.z && b.min.x <= bbox.max.x && b.min.y <= bbox.max.y && b.min.z <= bbox.max.z
+        }
     }
 }
 

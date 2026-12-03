@@ -500,6 +500,10 @@ pub struct GCodeWriter {
     /// to write once an extrusion ends within 0.5 mm of it (GCode.cpp 7946-7973).
     farthest_timelapse: Option<((f64, f64), String)>,
     farthest_timelapse_inserted: bool,
+    /// GCodeWriter.hpp:195-196 `m_gcode_label_objects_start` / `m_gcode_label_objects_end`: the object
+    /// label text written at the next travel (R1033, several objects).
+    gcode_label_objects_start: String,
+    gcode_label_objects_end: String,
 
     /// Last emitted extrusion role, for `; FEATURE:` comment deduplication.
     /// C++ `GCode::m_last_extrusion_role` (GCode.hpp:538) — a PERSISTENT member
@@ -603,6 +607,8 @@ impl GCodeWriter {
             gcode_origin_y: 0.0,
             farthest_timelapse: None,
             farthest_timelapse_inserted: false,
+            gcode_label_objects_start: String::new(),
+            gcode_label_objects_end: String::new(),
             last_extrusion_role: None,
             config,
         }
@@ -1127,6 +1133,15 @@ impl GCodeWriter {
     /// Clamps to machine_max_acceleration_extruding (C++ GCodeWriter.cpp:230-235).
     /// Tracks state to avoid duplicate M204 lines.
     pub fn set_travel_acceleration(&mut self, accel: f64) {
+        // GCode.cpp:8265-8290 (GCode::travel_to): the pending object labels go out before the travel's
+        // acceleration; the export sets it right before each travel. The writer's own Z moves and lifts
+        // (GCodeWriter::_travel_to_z) use `set_travel_acceleration_writer`, which leaves them.
+        self.add_object_change_labels();
+        self.set_travel_acceleration_writer(accel);
+    }
+
+    /// GCodeWriter.cpp:266-296 `GCodeWriter::set_travel_acceleration`, as the writer's own moves call it.
+    fn set_travel_acceleration_writer(&mut self, accel: f64) {
         // ZSMOOTH_FAITHFUL: native GCodeWriter::set_travel_acceleration reads
         // the per-extruder `travel_acceleration` CONFIG (10000 on H2D) and
         // routes through the SAME set_acceleration_impl register as the
@@ -1173,6 +1188,8 @@ impl GCodeWriter {
         dest_role: crate::extrusion_entity::ExtrusionRole,
         travel_len_mm: CoordF,
     ) {
+        // GCode.cpp:8265-8290: the pending object labels before the travel's acceleration.
+        self.add_object_change_labels();
         use crate::extrusion_entity::ExtrusionRole;
         let short = self.config.travel_short_distance_acceleration;
         // GCode.cpp:8272-8283: `use_short_travel_accel` is only decided off the first
@@ -1541,6 +1558,48 @@ impl GCodeWriter {
         self.gcode.append(content);
     }
 
+    /// GCodeWriter.hpp:125 `void set_object_start_str(std::string start_string)`
+    pub fn set_object_start_str(&mut self, start_string: String) {
+        self.gcode_label_objects_start = start_string;
+    }
+
+    /// GCodeWriter.hpp:126 `bool empty_object_start_str()`
+    pub fn empty_object_start_str(&self) -> bool {
+        self.gcode_label_objects_start.is_empty()
+    }
+
+    /// GCodeWriter.hpp:127 `void set_object_end_str(std::string end_string)`
+    pub fn set_object_end_str(&mut self, end_string: String) {
+        self.gcode_label_objects_end = end_string;
+    }
+
+    /// GCodeWriter.hpp:128 `bool empty_object_end_str()`
+    pub fn empty_object_end_str(&self) -> bool {
+        self.gcode_label_objects_end.is_empty()
+    }
+
+    /// GCodeWriter.cpp:1050-1056 `void GCodeWriter::add_object_start_labels(std::string& gcode)`
+    pub fn add_object_start_labels(&mut self) {
+        if !self.gcode_label_objects_start.is_empty() {
+            let text = std::mem::take(&mut self.gcode_label_objects_start);
+            self.gcode.append(&text);
+        }
+    }
+
+    /// GCodeWriter.cpp:1058-1064 `void GCodeWriter::add_object_end_labels(std::string& gcode)`
+    pub fn add_object_end_labels(&mut self) {
+        if !self.gcode_label_objects_end.is_empty() {
+            let text = std::mem::take(&mut self.gcode_label_objects_end);
+            self.gcode.append(&text);
+        }
+    }
+
+    /// GCodeWriter.cpp:1066-1070 `void GCodeWriter::add_object_change_labels(std::string& gcode)`
+    pub fn add_object_change_labels(&mut self) {
+        self.add_object_end_labels();
+        self.add_object_start_labels();
+    }
+
     /// Write a comment.
     pub fn write_comment(&mut self, comment: &str) {
         self.gcode.append_comment(comment);
@@ -1717,6 +1776,8 @@ impl GCodeWriter {
 
     /// Travel move (no extrusion).
     pub fn travel_to(&mut self, x: CoordF, y: CoordF, feedrate: Option<CoordF>) {
+        // GCode.cpp:8265-8266 (GCode::travel_to): the pending object labels before the travel's lines.
+        self.add_object_change_labels();
         // TRAVEL_ACCEL_AFTER_XY_UNCLEAR: GCodeWriter::travel_to_xy prefixes its line with the
         // travel acceleration (GCodeWriter.cpp:464-478).
         self.flush_deferred_travel_accel();
@@ -1906,7 +1967,7 @@ impl GCodeWriter {
                 // EAGER_LIFT_TRAVEL_ACCEL (on): `_travel_to_z` returns
                 // `set_travel_acceleration() + w.string()`.
                 if crate::faithful_gate("EAGER_LIFT_TRAVEL_ACCEL") {
-                    self.set_travel_acceleration(0.0);
+                    self.set_travel_acceleration_writer(0.0);
                 }
                 self.travel_to_z(self.z + to_lift, None);
                 self.m_lifted = target_lift;
@@ -2035,7 +2096,7 @@ impl GCodeWriter {
         // normal lift when it is not. R630.
         if !self.is_current_position_clear() {
             if crate::faithful_gate("EAGER_LIFT_TRAVEL_ACCEL") {
-                self.set_travel_acceleration(0.0);
+                self.set_travel_acceleration_writer(0.0);
             }
             self.travel_to_z(self.z + to_lift, None);
             self.m_lifted = target_lift;
@@ -2050,7 +2111,7 @@ impl GCodeWriter {
         // `set_travel_acceleration() + "G17\n" + ..` (GCodeWriter.cpp:800). =0
         // writes no acceleration.
         if crate::faithful_gate("SPIRAL_LIFT_ACCEL") {
-            self.set_travel_acceleration(0.0);
+            self.set_travel_acceleration_writer(0.0);
         }
         self.write_command(&GCodeCommand::SelectXYPlane);
         self.write_raw(&format!(
@@ -2094,6 +2155,8 @@ impl GCodeWriter {
     /// combined XYZ travel at the lifted Z. `z` = the destination nominal Z
     /// (current layer z). Plate offsets are 0 in this pipeline.
     pub fn travel_to_xyz(&mut self, x: CoordF, y: CoordF, z: CoordF) {
+        // GCode.cpp:8265-8266 (GCode::travel_to): the pending object labels before the travel's lines.
+        self.add_object_change_labels();
         const EPSILON: CoordF = 1e-4;
         // TRAVEL_ACCEL_AFTER_XY_UNCLEAR: with the position clear the acceleration is the prefix
         // of the result (GCodeWriter.cpp:715, 742); with it unclear `travel_to_z` writes it after
@@ -2135,7 +2198,7 @@ impl GCodeWriter {
                     // TRAVEL_TO_Z_TRAVEL_ACCEL (faithful, R951): `_spiral_travel_to_z` returns
                     // `set_travel_acceleration() + "G17\n" + ..` (GCodeWriter.cpp:783-800).
                     if crate::faithful_gate("TRAVEL_TO_Z_TRAVEL_ACCEL") {
-                        self.set_travel_acceleration(0.0);
+                        self.set_travel_acceleration_writer(0.0);
                     }
                     self.write_command(&GCodeCommand::SelectXYPlane);
                     // native _spiral_travel_to_z: "G3 Z<z> I<i> J<j> P1  F<f>"
@@ -2256,7 +2319,7 @@ impl GCodeWriter {
         // acceleration into the shared register (set_acceleration_impl, GCodeWriter.cpp:288-296).
         // =0 writes only the value a caller held back.
         if crate::faithful_gate("TRAVEL_TO_Z_TRAVEL_ACCEL") {
-            self.set_travel_acceleration(0.0);
+            self.set_travel_acceleration_writer(0.0);
         }
         let f = feedrate.unwrap_or(self.config.travel_speed * 60.0);
 

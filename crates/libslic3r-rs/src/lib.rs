@@ -129,6 +129,7 @@ pub mod arrange;
 pub mod blacklisted_library_check;
 pub use ::boost_polygon_voronoi;
 pub mod bounding_box;
+pub mod boost_rtree_rstar;
 pub mod bridge_detector;
 pub mod brim;
 pub mod brim_ears_point;

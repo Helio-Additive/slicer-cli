@@ -2261,3 +2261,112 @@ pub fn generate_infill_lines(
     }
     polylines_out
 }
+
+/// FillAdaptive.hpp:56-75 — `class Filler : public Slic3r::Fill`, the adaptive cubic and support cubic filler.
+///
+/// The base `Slic3r::Fill` members its `_fill_surface_single` reads (`z`, `spacing`, `adapt_fill_octree`) are
+/// held here, as `fill_lightning::Filler` holds its own.
+#[derive(Clone, Copy, Default)]
+pub struct Filler<'a> {
+    /// Base `Fill::z` (FillBase.hpp).
+    pub z: f64,
+    /// Base `Fill::spacing` in unscaled coordinates (FillBase.hpp:115).
+    pub spacing: f64,
+    /// Base `Fill::adapt_fill_octree` (FillBase.hpp): the octree of the object for this pattern.
+    pub adapt_fill_octree: Option<&'a Octree>,
+}
+
+impl<'a> Filler<'a> {
+    /// FillAdaptive.hpp:73 — `bool no_sort() const override { return false; }`.
+    pub fn no_sort(&self) -> bool {
+        false
+    }
+
+    /// FillAdaptive.hpp:74 — `bool is_self_crossing() override { return true; }`.
+    pub fn is_self_crossing(&self) -> bool {
+        true
+    }
+
+    /// FillAdaptive.cpp:1326-1417 — `void Filler::_fill_surface_single(const FillParams &params, unsigned int
+    /// thickness_layers, const std::pair<float, Point> &direction, ExPolygon expolygon, Polylines &polylines_out)`.
+    pub fn _fill_surface_single(
+        &self,
+        params: &super::FillParams,
+        _thickness_layers: u32,
+        _direction: &(f32, Point),
+        expolygon: ExPolygon,
+        polylines_out: &mut Vec<Polyline>,
+    ) {
+        // FillAdaptive.cpp:1333 — assert(this->adapt_fill_octree);
+        let octree = self.adapt_fill_octree.expect("Filler::adapt_fill_octree");
+
+        // FillAdaptive.cpp:1335
+        let mut all_polylines: Vec<Polyline>;
+        {
+            // 3 contexts for three directions of infill lines
+            // FillAdaptive.cpp:1338-1342
+            let mut contexts = [FillContext::new(octree, self.z, 0), FillContext::new(octree, self.z, 1), FillContext::new(octree, self.z, 2)];
+            // Generate the infill lines along the octree cells, merge touching lines of the same direction.
+            // FillAdaptive.cpp:1344-1348
+            let mut num_lines = 0usize;
+            for context in contexts.iter_mut() {
+                generate_infill_lines_recursive(context, &octree.pool, octree.root_cube, 0, octree.cubes_properties.len() as i32 - 1);
+                num_lines += context.output_lines.len() + context.temp_lines.len();
+            }
+
+            // Collect the lines.
+            // FillAdaptive.cpp:1366-1373
+            let mut lines: Vec<Line> = Vec::with_capacity(num_lines);
+            for context in contexts.iter() {
+                lines.extend_from_slice(&context.output_lines);
+                for line in &context.temp_lines {
+                    if line.a.x() != Coord::MAX {
+                        lines.push(*line);
+                    }
+                }
+            }
+            // Convert lines to polylines.
+            // FillAdaptive.cpp:1374-1376
+            all_polylines = lines.iter().map(|l| Polyline::from_points(vec![l.a, l.b])).collect();
+
+            // Apply multiline offset if needed
+            // FillAdaptive.cpp:1379
+            super::multiline_fill(&mut all_polylines, params, self.spacing as f32);
+
+            // Crop all polylines
+            // FillAdaptive.cpp:1382: `intersection_pl(Polylines &&, const ExPolygon &)`, ClipperLib's.
+            all_polylines =
+                crate::support::support_common::cu::intersection_pl_ex(&all_polylines, std::slice::from_ref(&expolygon));
+        }
+
+        // After intersection_pl some polylines with only one line are split into more lines
+        // FillAdaptive.cpp:1387-1391
+        for polyline in all_polylines.iter_mut() {
+            //FIXME assert that all the points are collinear and in between the start and end point.
+            if polyline.points.len() > 2 {
+                let last = *polyline.points.last().unwrap();
+                polyline.points.truncate(1);
+                polyline.points.push(last);
+            }
+        }
+
+        // FillAdaptive.cpp:1401-1402: `coordf_t(std::min<float>(std::numeric_limits<coord_t>::max(),
+        // scale_(params.anchor_length)))`, both operands as floats.
+        let hook_length = (Coord::MAX as f32).min((params.anchor_length / crate::libslic3r::SCALING_FACTOR) as f32) as f64;
+        let hook_length_max = (Coord::MAX as f32).min((params.anchor_length_max / crate::libslic3r::SCALING_FACTOR) as f32) as f64;
+
+        // FillAdaptive.cpp:1404
+        let all_polylines_with_hooks = if all_polylines.len() > 1 {
+            connect_lines_using_hooks(all_polylines, &expolygon, self.spacing, hook_length, hook_length_max)
+        } else {
+            all_polylines
+        };
+
+        // FillAdaptive.cpp:1413-1416
+        if params.dont_connect() || all_polylines_with_hooks.len() <= 1 {
+            polylines_out.extend(chain_polylines(all_polylines_with_hooks, None));
+        } else {
+            super::connect_infill_expolygon(all_polylines_with_hooks, &expolygon, self.spacing, params, polylines_out);
+        }
+    }
+}

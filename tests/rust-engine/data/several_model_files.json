@@ -1,0 +1,15 @@
+{
+  "comment": "Recorded from the pinned Bambu CLI (a build limited to one worker): slicer_cli --config settings.json --slice 1 --outputdir out <files>, settings.json the Metadata/project_settings.config of tests/fixtures/calib_base.3mf, every file a copy of tests/rust-engine/fixtures/Cube_25.6.stl. sha256 is of out/plate_1.gcode; event is the ObjectsArranged line.",
+  "cases": [
+    {
+      "files": ["a.stl", "b.stl"],
+      "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
+      "event": {"event":"arranged","message":"Placed 2 object(s) on the 256 x 256 x 250 mm bed","objects":[{"center_x_mm":128.0,"center_y_mm":141.79999,"object":"a.stl"},{"center_x_mm":127.99999000000003,"center_y_mm":114.20001,"object":"b.stl"}],"tag":"ObjectsArranged"}
+    },
+    {
+      "files": ["a.stl", "b.stl", "c.stl"],
+      "sha256": "be2b6818d378d4e12aaeefed09d72bf71cdb2526850d50d497b4b3e0703f7869",
+      "event": {"event":"arranged","message":"Placed 3 object(s) on the 256 x 256 x 250 mm bed","objects":[{"center_x_mm":141.79999,"center_y_mm":141.79999,"object":"a.stl"},{"center_x_mm":141.79999,"center_y_mm":114.20001,"object":"b.stl"},{"center_x_mm":114.20001,"center_y_mm":127.99999000000003,"object":"c.stl"}],"tag":"ObjectsArranged"}
+    }
+  ]
+}

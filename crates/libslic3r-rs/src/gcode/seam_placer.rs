@@ -898,6 +898,10 @@ pub struct GlobalModelInfo {
     pub enforcers_tree: Tree3F,
     // SeamPlacer.cpp:285
     pub blockers_tree: Tree3F,
+    /// The two trees as the pin's `Tree3f` (aabb_tree_indirect.rs `TreeF`), for `is_any_triangle_in_radius`
+    /// in float (faithful gate SEAM_RADIUS_TREE3F).
+    pub enforcers_tree_f: crate::aabb_tree_indirect::TreeF,
+    pub blockers_tree_f: crate::aabb_tree_indirect::TreeF,
 }
 
 impl Default for GlobalModelInfo {
@@ -911,6 +915,8 @@ impl Default for GlobalModelInfo {
             blockers: indexed_triangle_set::default(),
             enforcers_tree: Tree3F::new(),
             blockers_tree: Tree3F::new(),
+            enforcers_tree_f: crate::aabb_tree_indirect::TreeF::new(),
+            blockers_tree_f: crate::aabb_tree_indirect::TreeF::new(),
         }
     }
 }
@@ -924,6 +930,16 @@ impl GlobalModelInfo {
             return false;
         }
         let radius_sqr = radius * radius;
+        if seam_radius_tree3f() {
+            // SeamPlacer.cpp:291: `is_any_triangle_in_radius` over the `Tree3f` with the `Vec3f` position: float
+            return crate::aabb_tree_indirect::is_any_triangle_in_radius_f(
+                &self.enforcers.vertices,
+                &self.enforcers.indices,
+                &self.enforcers_tree_f,
+                position,
+                radius_sqr,
+            );
+        }
         Self::any_triangle_in_radius(&self.enforcers, &self.enforcers_tree, position, radius_sqr)
     }
 
@@ -933,6 +949,16 @@ impl GlobalModelInfo {
             return false;
         }
         let radius_sqr = radius * radius;
+        if seam_radius_tree3f() {
+            // SeamPlacer.cpp:298, as is_enforced
+            return crate::aabb_tree_indirect::is_any_triangle_in_radius_f(
+                &self.blockers.vertices,
+                &self.blockers.indices,
+                &self.blockers_tree_f,
+                position,
+                radius_sqr,
+            );
+        }
         Self::any_triangle_in_radius(&self.blockers, &self.blockers_tree, position, radius_sqr)
     }
 
@@ -1363,10 +1389,15 @@ pub fn gather_enforcers_blockers(result: &mut GlobalModelInfo, po: &PrintObject)
             .iter()
             .map(|i| [i.x as usize, i.y as usize, i.z as usize])
             .collect();
-        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(&v, &f)
+        // SeamPlacer.cpp:665-666 build `Tree3f`s over the float vertices
+        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&v, &f)
     };
     result.enforcers_tree = build(&result.enforcers);
     result.blockers_tree = build(&result.blockers);
+    result.enforcers_tree_f =
+        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_f(&result.enforcers.vertices, &result.enforcers.indices, 0.0);
+    result.blockers_tree_f =
+        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_f(&result.blockers.vertices, &result.blockers.indices, 0.0);
     if std::env::var("OCCDBG").is_ok() {
         eprintln!(
             "OCCDBG-R seam enforcers tris={} blockers tris={}",
@@ -1441,8 +1472,9 @@ fn finish_global_occlusion(
         .map(|i| [i.x as usize, i.y as usize, i.z as usize])
         .collect();
     let __t = std::time::Instant::now();
+    // a `Tree3f` (float vertices) in the pin: the float centroid
     let raycasting_tree =
-        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(&verts_f64, &faces_usize);
+        crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&verts_f64, &faces_usize);
     SPPROF_AABB.fetch_add(__t.elapsed().as_nanos() as usize, std::sync::atomic::Ordering::Relaxed);
 
     // SeamPlacer.cpp:637 — raycast per-sample visibility.
@@ -4702,4 +4734,12 @@ mod prepared_geometry_tests {
         assert_eq!(original.stats().layer_count, 2);
         assert_eq!(snapshot.stats().layer_count, 1);
     }
+}
+
+/// Faithful gate SEAM_RADIUS_TREE3F: `GlobalModelInfo::is_enforced` / `is_blocked` (SeamPlacer.cpp 287-299) ask
+/// `is_any_triangle_in_radius` of the `Tree3f` with a `Vec3f` position, so the search runs in float; off, the
+/// earlier arm searches the double tree in double.
+fn seam_radius_tree3f() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("SEAM_RADIUS_TREE3F"))
 }

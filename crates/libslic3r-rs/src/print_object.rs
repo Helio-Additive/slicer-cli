@@ -348,6 +348,14 @@ pub struct PrintObject {
     /// Total configured filament slots (PrintConfig::num_filaments at setup) —
     /// the `num_extruders` the MMU segmentation indexes by (MMS.cpp:2097).
     pub num_total_filaments: usize,
+
+    /// Print.hpp `FillLightning::GeneratorPtr m_lightning_generator`: built by bridge_over_infill
+    /// (PrintObject.cpp 2942) when a region uses ipLightning, read by the anchors (2983) and make_fills (1231).
+    /// R1033 FILL_LIGHTNING_PIN.
+    /// The generator's trees are not shared between threads and this object is: it keeps the infill outlines
+    /// the generator is built from (`Generator::infill_outlines_of_object` at that point) and the generator is
+    /// built from them where it is read.
+    lightning_infill_outlines: Option<Vec<Vec<crate::geometry::Polygon>>>,
 }
 
 impl PrintObject {
@@ -390,6 +398,7 @@ impl PrintObject {
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
+            lightning_infill_outlines: None,
         }
     }
 
@@ -431,6 +440,7 @@ impl PrintObject {
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
+            lightning_infill_outlines: None,
         }
     }
 
@@ -2721,6 +2731,25 @@ impl PrintObject {
     /// `discover_horizontal_shells`. It does not depend on `clip_fill_surfaces`
     /// (PrintObject.cpp:709) having run — that step only trims fill surfaces
     /// against the slices, which is orthogonal to the void-detection here.
+    /// PrintObject.cpp 1467-1477 — `FillLightning::GeneratorPtr PrintObject::prepare_lightning_infill_data()`:
+    /// the object's lightning generator when a printing region has a lightning sparse infill of some density.
+    /// The cancel callback (`this->throw_if_canceled()`) has nothing to do on the CLI path.
+    fn prepare_lightning_infill_data(&self) -> Option<Box<crate::fill::lightning::generator::Generator>> {
+        let mut has_lightning_infill = false;
+        for region_id in 0..self.num_printing_regions() {
+            let config = self.printing_region(region_id).unwrap().config();
+            if config.fill_density > 0.0 && config.fill_pattern == crate::print_config::InfillPattern::Lightning {
+                has_lightning_infill = true;
+                break;
+            }
+        }
+        if has_lightning_infill {
+            Some(crate::fill::fill_lightning::build_generator(self, &|| {}))
+        } else {
+            None
+        }
+    }
+
     fn bridge_over_infill(&mut self) -> Result<()> {
         use crate::aabb_tree_lines::LinesDistancer;
         use crate::clipper_utils::{
@@ -3121,9 +3150,122 @@ impl PrintObject {
         // ====================================================================
         let has_lightning_infill = (0..self.num_printing_regions())
             .any(|i| self.printing_region(i).unwrap().config().fill_pattern == InfillPattern::Lightning);
-        if has_lightning_infill {
-            // The lightning expansion path is not ported (depends on the
-            // lightning generator). Surfaces are left as gathered.
+        // R1033 FILL_LIGHTNING_PIN (on unless =0): PrintObject.cpp 2865-2952. The areas of a layer that bridge over
+        // a lightning sparse infill are grown by 3 mm into its sparse infill (made solid) on a copy of the fill
+        // surfaces, the generator is built on that copy (prepare_lightning_infill_data), and the surfaces are
+        // restored. =0 builds no generator: ipLightning lays no sparse infill, as before.
+        let mut lightning_generator: Option<Box<crate::fill::lightning::generator::Generator>> = None;
+        if has_lightning_infill && crate::faithful_gate("FILL_LIGHTNING_PIN") {
+            use crate::clipper::{ClipType, PolyFillType};
+            use crate::support::support_common::cu;
+            // PrintObject.cpp 2877-2880: the backup of the fill surfaces of the layers that are changed.
+            let mut backup_surfaces: BTreeMap<usize, Vec<(usize, crate::surface_collection::SurfaceCollection)>> =
+                BTreeMap::new();
+            // PrintObject.cpp 2882-2938: a tbb loop over the layers in which a layer reads the stInternal
+            // surfaces of the layer below while that layer's own pass may have changed them. On one worker (the
+            // oracle the port is measured with) the layers run in ascending order, so a layer reads the lower
+            // layer's changed surfaces; this loop does the same.
+            let n_layers = self.layers.len();
+            for lidx in 0..n_layers {
+                let Some(cands) = surfaces_by_layer.get(&lidx) else { continue };
+                let Some(lower_id) = self.layers[lidx].lower_layer_id else { continue };
+                // PrintObject.cpp 2895-2904
+                let mut lightning_fill: Vec<Polygon> = Vec::new();
+                for region in self.layers[lower_id].regions() {
+                    if region.region().config().fill_pattern == InfillPattern::Lightning {
+                        let lf: Vec<Polygon> = ex_to_polygons(
+                            &region
+                                .fill_surfaces
+                                .filter_by_type(SurfaceType::Internal)
+                                .into_iter()
+                                .map(|surface| surface.expolygon.clone())
+                                .collect::<Vec<_>>(),
+                        );
+                        lightning_fill.extend(lf);
+                    }
+                }
+                if lightning_fill.is_empty() {
+                    continue;
+                }
+                // PrintObject.cpp 2906-2911: every region of the layer is backed up.
+                let layer = &self.layers[lidx];
+                let mut copies: Vec<crate::surface_collection::SurfaceCollection> =
+                    layer.regions().iter().map(|region| region.fill_surfaces.clone()).collect();
+                // PrintObject.cpp 2913-2937
+                for (ridx, region_fill) in copies.iter_mut().enumerate() {
+                    let mut sparse_infill: Vec<ExPolygon> = region_fill
+                        .filter_by_type(SurfaceType::Internal)
+                        .into_iter()
+                        .map(|surface| surface.expolygon.clone())
+                        .collect();
+                    let mut solid_infill: Vec<ExPolygon> = region_fill
+                        .filter_by_type(SurfaceType::InternalSolid)
+                        .into_iter()
+                        .map(|surface| surface.expolygon.clone())
+                        .collect();
+                    if sparse_infill.is_empty() {
+                        break;
+                    }
+                    for surface in cands {
+                        if surface.region_idx != ridx {
+                            continue;
+                        }
+                        // `intersection_ex(sparse_infill, expand(surface.new_polys, scaled<float>(3.0)))`
+                        let expanded = cu::expand(
+                            &surface.new_polys,
+                            crate::scaled_f(3.0) as f32,
+                            cu::DEFAULT_JOIN_TYPE,
+                            cu::DEFAULT_MITER_LIMIT,
+                        );
+                        let expansion = crate::clipper_utils::_clipper_ex(
+                            ClipType::ctIntersection,
+                            &cu::expolygons_provider(&sparse_infill),
+                            &cu::polygons_provider(&expanded),
+                            cu::ApplySafetyOffset::No,
+                            PolyFillType::pftNonZero,
+                        );
+                        solid_infill.extend(expansion);
+                    }
+                    // `union_safety_offset_ex(ExPolygons)` = `offset_ex(expolygons, ClipperSafetyOffset)`
+                    // (ClipperUtils.hpp 373)
+                    solid_infill = cu::offset_ex_expolygons(
+                        &solid_infill,
+                        cu::CLIPPER_SAFETY_OFFSET,
+                        cu::DEFAULT_JOIN_TYPE,
+                        cu::DEFAULT_MITER_LIMIT,
+                    );
+                    sparse_infill = cu::diff_ex_ee(&sparse_infill, &solid_infill, cu::ApplySafetyOffset::No);
+
+                    region_fill.remove_types(&[SurfaceType::InternalSolid, SurfaceType::Internal]);
+                    for ep in &solid_infill {
+                        region_fill.surfaces.push(Surface::new(SurfaceType::InternalSolid, ep.clone()));
+                    }
+                    for ep in &sparse_infill {
+                        region_fill.surfaces.push(Surface::new(SurfaceType::Internal, ep.clone()));
+                    }
+                }
+                let mut backups = Vec::new();
+                for (ridx, copy) in copies.into_iter().enumerate() {
+                    let region = &mut self.layers[lidx].regions_mut()[ridx];
+                    backups.push((ridx, std::mem::replace(&mut region.fill_surfaces, copy)));
+                }
+                backup_surfaces.insert(lidx, backups);
+            }
+
+            // PrintObject.cpp 2941-2942: `m_lightning_generator = prepare_lightning_infill_data()`, on the surfaces
+            // changed above. The generator is used for the anchors below; the object keeps the outlines it was
+            // built from for make_fills.
+            lightning_generator = self.prepare_lightning_infill_data();
+            self.lightning_infill_outlines = lightning_generator
+                .as_ref()
+                .map(|_| crate::fill::lightning::generator::Generator::infill_outlines_of_object(self));
+
+            // PrintObject.cpp 2944-2952: the original surfaces back.
+            for (lidx, backups) in backup_surfaces {
+                for (ridx, original) in backups {
+                    self.layers[lidx].regions_mut()[ridx].fill_surfaces = original;
+                }
+            }
         }
 
         // ====================================================================
@@ -3156,7 +3298,24 @@ impl PrintObject {
             // per-layer read → compute in parallel, insert into the ordered map
             // serially. Byte-identical (each lower_idx independent).
             let layers_ref = &self.layers;
-            let anchor_results: Result<Vec<(usize, Vec<Polyline>)>> = {
+            // R1033 FILL_LIGHTNING_PIN: with a lightning generator (PrintObject.cpp 2983) the anchors are
+            // generated one layer after the other (the generator's trees are not shared between threads).
+            let anchor_results: Result<Vec<(usize, Vec<Polyline>)>> = if let Some(generator) =
+                lightning_generator.as_deref()
+            {
+                layers_to_generate_infill
+                    .iter()
+                    .map(|&lower_idx| {
+                        Ok((
+                            lower_idx,
+                            layers_ref[lower_idx].generate_sparse_infill_polylines_for_anchoring_at_object_base_lightning(
+                                layers_ref.first().map_or(0., |l| l.bottom_z()),
+                                Some(generator),
+                            )?,
+                        ))
+                    })
+                    .collect()
+            } else {
                 use rayon::prelude::*;
                 layers_to_generate_infill
                     .into_par_iter()
@@ -5223,6 +5382,26 @@ lines={} grown_polys={} grown_verts={}",
             // Fill.cpp:228-229: layers().front()->bottom_z(), 0. for no layers (FILL_GROUP_PIN reads it).
             let fill_object_base_z: f64 = self.layers.first().map_or(0., |l| l.bottom_z());
             let canceled = self.canceled.clone();
+            // R1033 FILL_LIGHTNING_PIN: with the object's lightning generator (PrintObject.cpp 1231) the layers
+            // are filled one after the other (the generator's trees are not shared between threads).
+            let lightning_generator = self.lightning_infill_outlines.as_ref().map(|outlines| {
+                crate::fill::lightning::generator::Generator::new_for_object_outlines(self, outlines, &|| {})
+            });
+            if let Some(generator) = lightning_generator.as_ref() {
+                for (layer_idx, layer) in self.layers.iter_mut().enumerate() {
+                    if canceled.load(Ordering::Relaxed) {
+                        return Err(Error::Cancelled);
+                    }
+                    let (lower_internal_areas, lower_sparse_polys, lower_unsupport) = &lower_snapshots[layer_idx];
+                    layer.make_fills_at_object_base_lightning(
+                        lower_internal_areas,
+                        lower_sparse_polys,
+                        lower_unsupport.as_deref(),
+                        fill_object_base_z,
+                        Some(generator),
+                    )?;
+                }
+            } else {
             self.layers
                 .par_iter_mut()
                 .enumerate()
@@ -5245,6 +5424,7 @@ lines={} grown_polys={} grown_verts={}",
                     }
                     r
                 })?;
+            }
             // PrintObject.cpp:1236
             crate::fill::fill_radial_zig_zag::reset_n_lock();
 

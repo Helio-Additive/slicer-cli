@@ -167,7 +167,7 @@ pub struct Print {
 
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
-    /// R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): each live object's brim, in its own
+    /// R1032 (several model files, gate CLI_SEVERAL_MODEL_FILES): each live object's brim, in its own
     /// frame, by object index (GCode.cpp 5925-5937 prints `m_brimMap[object id]` at the object's pass). Empty
     /// otherwise.
     live_object_brims: Vec<ExtrusionEntityCollection>,
@@ -498,6 +498,36 @@ impl Print {
             _ => return None,
         };
         text.trim().parse::<f64>().ok()
+    }
+
+    /// R1033: ShortestPath.cpp:1981-2008 `chain_print_object_instances(print)` over the live objects (one
+    /// instance each, its shift the object's instance shift or, on the STL path, its slice centre), with several
+    /// objects under the gate CLI_SEVERAL_MODEL_FILES; the index order otherwise.
+    pub(crate) fn print_object_instances_ordering(&self) -> Vec<usize> {
+        if self.objects.len() <= 1 || !crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
+            return (0..self.objects.len()).collect();
+        }
+        let all: Vec<usize> = (0..self.objects.len()).collect();
+        self.chain_print_object_instances_of(&all, None)
+    }
+
+    /// ShortestPath.cpp:1981-2003 `chain_print_object_instances(print_objects, start_near)` over the live objects
+    /// `objects` (one instance each; its shift the instance shift or, on the STL path, the slice centre), as
+    /// object indices in the chained order.
+    fn chain_print_object_instances_of(&self, objects: &[usize], start_near: Option<&crate::geometry::Point>) -> Vec<usize> {
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let points: Vec<crate::geometry::Point> = objects
+            .iter()
+            .map(|&i| {
+                let o = &self.objects[i];
+                match o.instance_shift {
+                    Some((sx, sy)) => crate::geometry::Point::new(sx, sy),
+                    None => crate::geometry::Point::new((o.slice_center_offset.0 / sf).round() as i64, (o.slice_center_offset.1 / sf).round() as i64),
+                }
+            })
+            .collect();
+        let ordered = crate::shortest_path::chain_segments_greedy(|idx, _| points[idx], points.len(), start_near);
+        ordered.into_iter().map(|(idx, _)| objects[idx]).collect()
     }
 
     pub fn is_bbl_printer(&self) -> bool {
@@ -1207,6 +1237,26 @@ impl Print {
                 .partial_cmp(&b.layer.print_z)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        // R1033 (several objects, gate CLI_SEVERAL_MODEL_FILES): GCode.cpp:5545-5563, by layer the objects
+        // printed on it in the reverse of `chain_print_object_instances(print_objects, &wt_pos)`, `wt_pos` the
+        // plate's wipe_tower_x / wipe_tower_y taken as a Point of millimetres (Point(double, double) rounds).
+        if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
+            let wt_pos = crate::geometry::Point::new(self.config.wipe_tower_x.round_ties_even() as i64, self.config.wipe_tower_y.round_ties_even() as i64);
+            let mut g = 0;
+            while g < all_layers.len() {
+                let z = all_layers[g].layer.print_z;
+                let mut h = g + 1;
+                while h < all_layers.len() && (all_layers[h].layer.print_z - z).abs() < 1e-6 {
+                    h += 1;
+                }
+                let mut present: Vec<usize> = all_layers[g..h].iter().map(|l| l.object_idx).collect();
+                present.sort();
+                present.dedup();
+                let order = self.chain_print_object_instances_of(&present, Some(&wt_pos));
+                all_layers[g..h].sort_by_key(|l| order.iter().rev().position(|&o| o == l.object_idx).unwrap_or(usize::MAX));
+                g = h;
+            }
+        }
         let __gen_layers_ms = __gen_setup_t.elapsed().as_secs_f64() * 1000.0;
 
         // -- SeamPlacer::init per object -- GCode.cpp / SeamPlacer.cpp:1395 --
@@ -1265,6 +1315,12 @@ impl Print {
         // Group layers by print_z for by-layer printing
         let __gen_setup_ms = __gen_setup_t.elapsed().as_secs_f64() * 1000.0;
         let __gen_loop_t = std::time::Instant::now();
+        // R1033: GCode.cpp:2580-2625 `m_enable_label_object` and the remaining-objects bookkeeping, for a
+        // print of several object instances (each live PrintObject has one).
+        let label_layers: Vec<(usize, f64)> = all_layers.iter().map(|l| (l.object_idx, l.layer.print_z)).collect();
+        let mut label_objects = LabelObjects::new(self, &label_layers);
+        let label_header = label_objects.as_ref().map(|lo| (lo.header_lines(), lo.remaining_objects_gcode()));
+        let mut layer_group_idx: usize = 0;
         let mut i = 0;
         // Cross-layer tool-change continuity (Tier-1 multicolour): the last tool
         // printed on the previous layer, so the next layer can start with it and
@@ -1416,6 +1472,14 @@ impl Print {
             while j < all_layers.len() && (all_layers[j].layer.print_z - print_z).abs() < 1e-6 {
                 j += 1;
             }
+            // GCode.cpp:3866-3870: after a layer, the objects that finished on it are cleared (serially,
+            // before the next layer is generated).
+            if let Some(lo) = label_objects.as_mut() {
+                if layer_group_idx > 0 {
+                    lo.mark_objects_finished(layer_group_idx - 1);
+                }
+            }
+            layer_group_idx += 1;
             if skip_no_extruders && !group_has_extruders(&all_layers[i..j]) {
                 // GCode.cpp:4962-4963 `if (layer_tools.extruders.empty()) return result;`
                 i = j;
@@ -1529,6 +1593,15 @@ impl Print {
                     self.config.z_hop_type,
                     is_spiral_vase,
                 );
+                // GCode.cpp:6488 (change_layer): the pending object labels after its retraction.
+                writer.add_object_change_labels();
+                // GCode.cpp:5073-5076: the objects still to print, after one finished on the previous layer.
+                if let Some(lo) = label_objects.as_mut() {
+                    if lo.pending {
+                        writer.write_raw_content(&lo.remaining_objects_gcode());
+                        lo.pending = false;
+                    }
+                }
             } else if !writer.is_retracted() {
                 // Retract without z-hop (change_layer does its own z-hop after)
                 writer.retract_no_lift();
@@ -1806,6 +1879,11 @@ impl Print {
                     }
                     let processed =
                         crate::gcode::process_gcode_template(tl_tmpl, &tl_settings, &self.config);
+                    // GCode.cpp:4818-4835: the layer's object labels around the timelapse block.
+                    let layer_labels = label_objects.as_ref().and_then(|lo| lo.layer_labels(all_layers[i..j].iter().map(|l| l.object_idx), layer_index, is_bbl_printer));
+                    if let Some((start, _)) = &layer_labels {
+                        writer.write_raw_content(start);
+                    }
                     writer.write_raw_content(&processed);
                     // GCode.cpp:4538 — the spliced template may move the head, so
                     // the writer no longer knows where it is; the next lift must
@@ -1822,6 +1900,9 @@ impl Print {
                         writer.forget_current_position();
                     }
                     writer.write_raw(""); // blank separator matching C++ output
+                    if let Some((_, end)) = &layer_labels {
+                        writer.write_raw_content(end);
+                    }
                     // TIMELAPSE_F_NOTED (on): the template's own feedrate is the
                     // current one after it, as the cooling buffer reads the text.
                     if crate::faithful_gate("TIMELAPSE_F_NOTED") {
@@ -1866,12 +1947,18 @@ impl Print {
 
             // GCode.cpp:4078-4082 -- skirt on first extruder
             if !skirt_done && !self.skirt.entities.is_empty() {
-                let _ = exporter::extrude_collection(
-                    &self.skirt,
-                    &mut writer,
-                    first_object_config,
-                    first_layer,
-                );
+                // R1033 SKIRT_CLIP_PRINT_FRAME (on unless =0): the pin prints the skirt in print coordinates
+                // (GCode.cpp 5761 `set_origin(0., 0.)`; Print.cpp 2895-2909 adds each instance's shift to the
+                // points), so its loops are clipped there (Polyline::clip_end truncates toward zero); the live
+                // skirt of one object is in the object's frame.
+                let frame_shift = if self.objects.len() == 1 && crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME") {
+                    self.live_object_frame_origin_scaled()
+                } else {
+                    (0, 0)
+                };
+                let _ = crate::g_code::with_loop_clip_frame_shift(frame_shift, || {
+                    exporter::extrude_collection(&self.skirt, &mut writer, first_object_config, first_layer)
+                });
                 skirt_done = true;
             }
 
@@ -1943,17 +2030,27 @@ impl Print {
                 }
                 // C++ GCode.cpp:2122-2124: m_enable_label_object is only true when
                 // num_object_instances > 1. For single-object prints, skip this comment.
-                if self.objects.len() > 1 {
+                if let Some(lo) = label_objects.as_ref() {
+                    // GCode.cpp:5843-5855: the start label goes out with the object's first travel.
+                    let mut start_str = format!("; start printing object, unique label id: {}\n", label_id);
+                    // FIDELITY-NOTE: another printer's `; printing object <get_instance_name>` line (GCode.cpp
+                    // 5850-5852) is not written: the live PrintObject carries neither the model object's name nor
+                    // its klipper id.
+                    if is_bbl_printer {
+                        start_str += &format!("M624 {}\n", lo.encode_label_ids_to_base64(&[label_id]));
+                    }
+                    writer.set_object_start_str(start_str);
+                } else if self.objects.len() > 1 {
                     writer.write_raw(&format!(
                         "; start printing object, unique label id: {}",
                         label_id
                     ));
                 }
-                // R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): GCode.cpp 5864-5869, each
+                // R1032 (several model files, gate CLI_SEVERAL_MODEL_FILES): GCode.cpp 5864-5869, each
                 // instance prints at its own origin, `set_origin(unscale(offset))` with the instance's shift.
                 // The object's origin as the export's first one is taken (SLICE_CENTER, GCODE_ORIGIN_INSTANCE_SHIFT
                 // above), for this object.
-                if self.objects.len() > 1 && crate::opt_in_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER") {
+                if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER") {
                     let sf = crate::libslic3r::SCALING_FACTOR;
                     let (cx, cy) = object.slice_center_offset;
                     let mut origin = (cx != 0.0 || cy != 0.0).then_some((cx, cy));
@@ -2044,7 +2141,7 @@ impl Print {
                 }
 
                 // GCode.cpp 5925-5937 (gate LIVE_BRIM_PIN): the object's brim before its first island.
-                // R1032 (opt-in gate CLI_SEVERAL_MODEL_FILES): several objects, each its own at its own pass.
+                // R1032 (gate CLI_SEVERAL_MODEL_FILES): several objects, each its own at its own pass.
                 if live_brim_pin && first_layer && !self.live_object_brims.is_empty() {
                     if let Some(object_brim) = self.live_object_brims.get(ltp.object_idx) {
                         if !object_brim.entities.is_empty() {
@@ -2123,8 +2220,19 @@ impl Print {
                     );
                 });
 
-                // GCode.cpp:4750-4758 -- M625 label object end (only when m_enable_label_object)
-                if self.objects.len() > 1 {
+                // GCode.cpp:6004-6012 -- the end label, written at the next travel, only when the start label
+                // went out.
+                if label_objects.is_some() {
+                    if !writer.empty_object_start_str() {
+                        writer.set_object_start_str(String::new());
+                    } else {
+                        let mut end_str = format!("; stop printing object, unique label id: {}\n", label_id);
+                        if is_bbl_printer {
+                            end_str += "M625\n";
+                        }
+                        writer.set_object_end_str(end_str);
+                    }
+                } else if self.objects.len() > 1 {
                     writer.write_raw(&format!(
                         "; stop printing object, unique label id: {}",
                         label_id
@@ -2170,6 +2278,12 @@ impl Print {
                 writer.retract_with_lift_type_is_last(1, true, true);
             } else {
                 writer.retract_with_lift_type(1, true);
+            }
+            // 3568-3573: the pending object labels; 3577-3581: nothing is left to skip.
+            writer.add_object_change_labels();
+            if let Some(lo) = label_objects.as_mut() {
+                lo.remaining = 0;
+                writer.write_raw_content(&lo.remaining_objects_gcode());
             }
             // 3584: m_writer.set_fan(0).
             writer.write_raw("M106 S0");
@@ -2801,6 +2915,7 @@ impl Print {
             // temperatures (GCode.cpp:4248).
             provisional_header.print_extruders = Some(self.extruders(false));
             provisional_header.filament_nozzle_map = self.export_header_filament_nozzle_map();
+            provisional_header.label_objects = label_header.clone();
             let mut full_gcode = provisional_header.complete_header_with_progress(defer_progress, startup_filaments.as_ref());
             full_gcode.push_str(&String::from_utf8_lossy(&body));
 
@@ -2853,6 +2968,7 @@ impl Print {
         // temperatures (GCode.cpp:4248).
         header.print_extruders = Some(self.extruders(false));
         header.filament_nozzle_map = self.export_header_filament_nozzle_map();
+        header.label_objects = label_header.clone();
         let header_str = header.complete_header_with_progress(defer_progress, startup_filaments.as_ref());
         // HEADER_USED_FILAMENT_PROCESSOR (faithful, R950): the header's three used-filament lines are the
         // placeholders `TimeProcessor::post_process` fills from the processor's
@@ -5228,24 +5344,90 @@ impl Print {
     /// Returns false, leaving the skirt to the earlier arm, for what this does not take yet: more
     /// than one object (the instances' shifts, :2913-2918), a prime tower (its corners, :2922),
     /// a brim that LIVE_BRIM_PIN did not make, and a job without its settings or Model.
+    /// The origin of the first object's frame in print coordinates (scaled), as `_make_skirt_pin` takes it for
+    /// the brim's area: the slice centre, or the instance's shift of a placed 3MF object.
+    fn live_object_frame_origin_scaled(&self) -> (i64, i64) {
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
+        if crate::faithful_gate("SLICE_CENTER") {
+            if let Some(obj) = self.objects.first() {
+                let (cx, cy) = obj.slice_center_offset;
+                if cx != 0.0 || cy != 0.0 {
+                    origin = (cx, cy);
+                }
+                if let Some((sx, sy)) = obj.instance_shift {
+                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                        origin = (sx as f64 * sf, sy as f64 * sf);
+                    }
+                }
+            }
+        }
+        ((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64)
+    }
+
     fn _make_skirt_pin(&mut self) -> Result<bool> {
         use crate::config::ConfigBase;
         use crate::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole};
+        let probe = crate::probe_enabled("SKIRT_PIN_PROBE");
         let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else {
+            if probe {
+                eprintln!("SKIRTPIN fallback: no raw settings");
+            }
             return Ok(false);
         };
         let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
         let Some(model) = model else {
+            if probe {
+                eprintln!("SKIRTPIN fallback: no model");
+            }
             return Ok(false);
         };
         // A brim of the pin's making (LIVE_BRIM_PIN) leaves its islands' area; another brim does not.
         let has_brim = !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty();
         if self.objects.len() != 1 || (has_brim && self.live_brim_islands_area.is_empty()) {
+            if probe {
+                eprintln!("SKIRTPIN fallback: objects {} has_brim {has_brim} islands {}", self.objects.len(), self.live_brim_islands_area.len());
+            }
             return Ok(false);
         }
         let fp = crate::support::tree_support_3d::assemble_faithful_print(model, &cfg);
+        // R1033 SKIRT_WIPE_TOWER_CORNERS (on unless =0): Print.cpp 2922-2923 `append(points,
+        // this->first_layer_wipe_tower_corners())` (Print.cpp 3082-3104: nothing while the tower has no tool
+        // changes; else the tower box `m_wipe_tower_data.bbx` + `rib_offset` rotated by
+        // `wipe_tower_rotation_angle`, moved to `wipe_tower_x/y` of the plate, `Point(scale_(x), scale_(y))`), from
+        // the live tower `_make_wipe_tower` made before (Print.cpp 2546-2593 runs before 2609), brought into the
+        // object's frame the skirt's points are in. =0, or a tower the live print did not make, falls back.
+        let mut tower_corners: Vec<Point> = Vec::new();
         if fp.has_wipe_tower() {
-            return Ok(false);
+            if !crate::faithful_gate("SKIRT_WIPE_TOWER_CORNERS") {
+                return Ok(false);
+            }
+            if probe {
+                eprintln!("SKIRTPIN tower: results {} bbx {:?}", self.wipe_tower_results.len(), self.wipe_tower_bbx);
+            }
+            if !self.wipe_tower_results.is_empty() {
+                let Some(((bx0, by0), (bx1, by1))) = self.wipe_tower_bbx else {
+                    return Ok(false);
+                };
+                let (ox, oy) = self.live_object_frame_origin_scaled();
+                let width = bx1 - bx0;
+                let depth = by1 - by0;
+                let pt0 = (bx0 + self.wipe_tower_rib_offset.x as f64, by0 + self.wipe_tower_rib_offset.y as f64);
+                let angle = cfg.opt_float("wipe_tower_rotation_angle").to_radians();
+                let (sin, cos) = (angle.sin(), angle.cos());
+                for pt in [pt0, (pt0.0 + width, pt0.1), (pt0.0 + width, pt0.1 + depth), (pt0.0, pt0.1 + depth)] {
+                    // Eigen::Rotation2Dd(deg2rad(angle)) * pt: the rows of the rotation matrix times pt.
+                    let x = (-sin).mul_add(pt.1, cos * pt.0);
+                    let y = cos.mul_add(pt.1, sin * pt.0);
+                    // BBS: add partplate logic (the plate's origin is 0 on the CLI's one plate)
+                    let x = x + (self.config.wipe_tower_x + 0.0);
+                    let y = y + (self.config.wipe_tower_y + 0.0);
+                    // Point(scale_(x), scale_(y)): Point(double, double) rounds.
+                    let px = (x / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+                    let py = (y / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+                    tower_corners.push(Point::new(px - ox, py - oy));
+                }
+            }
         }
         // Print.cpp:2881-2887: how tall the skirt is.
         let has_infinite_skirt = fp.has_infinite_skirt();
@@ -5280,6 +5462,8 @@ impl Print {
                 }
             }
         }
+        // Print.cpp:2922-2923: the wipe tower's corners (SKIRT_WIPE_TOWER_CORNERS).
+        points.extend(tower_corners);
         // R1028: Print.cpp:2925-2926, `if (config().draft_shield == dsDisabled) append(points,
         // m_first_layer_convex_hull.points);`. At this point that hull holds, for a print with a brim,
         // the points of `union_(first_layer_islands(), islands_area)` with the brim's islands_area
@@ -5448,9 +5632,9 @@ impl Print {
             }
         }
         let origin = crate::geometry::Point::new((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64);
-        // R1032 (several model files, opt-in gate CLI_SEVERAL_MODEL_FILES): each object's own origin, taken as
+        // R1032 (several model files, gate CLI_SEVERAL_MODEL_FILES): each object's own origin, taken as
         // the export takes it for that object (GCode.cpp 5869 `set_origin(unscale(offset))` per instance).
-        let several = self.objects.len() > 1 && crate::opt_in_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER");
+        let several = self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER");
         let origin_of = |o: &PrintObject| -> crate::geometry::Point {
             if !several {
                 return origin;
@@ -5464,10 +5648,12 @@ impl Print {
             }
             crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
         };
-        let object_indices: Vec<usize> = self.objects.iter().enumerate().filter(|(_, o)| !o.layers.is_empty()).map(|(i, _)| i).collect();
-        let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = self
-            .objects
+        // R1033: the brim's objects in `print_object_instances_ordering` (Print.cpp 2731-2740 objPrintVec).
+        let order = self.print_object_instances_ordering();
+        let object_indices: Vec<usize> = order.iter().copied().filter(|&i| !self.objects[i].layers.is_empty()).collect();
+        let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = order
             .iter()
+            .map(|&i| &self.objects[i])
             .filter_map(|o| {
                 o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer {
                     model_object: o.model_object_id,
@@ -14836,6 +15022,135 @@ pub mod print_json {
             }
         }
         Ok(())
+    }
+}
+
+/// R1033: GCode.cpp `m_enable_label_object` with `m_label_objects_ids` (2580-2625), the remaining-objects
+/// bitmap (8130-8194) and the label encoding (8104-8122), for a print of several object instances (one per
+/// live PrintObject). Calibration prints (`CalibMode` other than none) do not reach the live export.
+struct LabelObjects {
+    /// `m_label_objects_ids`, sorted.
+    ids: Vec<usize>,
+    /// The label ids by object index, and the objects' heights (`layers().back()->print_z`).
+    by_object: Vec<usize>,
+    heights: Vec<f64>,
+    /// `m_remaining_objects_bitmap`, `m_pending_remaining_objects_gcode`.
+    remaining: u64,
+    pending: bool,
+    /// `m_objects_finished_at_layer` (8159-8177), by layer group.
+    finished_at_layer: std::collections::BTreeMap<usize, Vec<usize>>,
+}
+
+impl LabelObjects {
+    /// GCode.cpp:2580-2584: labels for more than one and at most `g_max_label_object` (162: 64) instances.
+    fn new(print: &Print, all_layers: &[(usize, f64)]) -> Option<LabelObjects> {
+        let count = print.objects.len();
+        // Gate CLI_SEVERAL_MODEL_FILES (faithful): `=0` writes the earlier comments only.
+        if count <= 1 || count > 64 || !crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
+            return None;
+        }
+        let by_object: Vec<usize> = (0..count).map(|idx| print_label_id(print, idx)).collect();
+        let heights: Vec<f64> = print.objects.iter().map(|o| o.layers.last().map_or(0.0, |l| l.print_z)).collect();
+        let mut ids = by_object.clone();
+        ids.sort();
+        // GCode.cpp:8159-8177 `_precompute_object_last_layers`: the last layer group of each object.
+        let mut last_layer_of_object: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        let (mut i, mut group) = (0usize, 0usize);
+        while i < all_layers.len() {
+            let print_z = all_layers[i].1;
+            let mut j = i + 1;
+            while j < all_layers.len() && (all_layers[j].1 - print_z).abs() < 1e-6 {
+                j += 1;
+            }
+            for &(object_idx, _) in &all_layers[i..j] {
+                last_layer_of_object.insert(object_idx, group);
+            }
+            group += 1;
+            i = j;
+        }
+        let mut finished_at_layer: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for (&object_idx, &layer) in &last_layer_of_object {
+            finished_at_layer.entry(layer).or_default().push(by_object[object_idx]);
+        }
+        // GCode.cpp:8130-8137 `_init_remaining_objects_bitmap`.
+        let remaining = if ids.len() >= 64 { !0u64 } else { (1u64 << ids.len()) - 1 };
+        Some(LabelObjects { ids, by_object, heights, remaining, pending: false, finished_at_layer })
+    }
+
+    /// GCode.cpp:2591-2620: the header's `; model label id` and `; object max height` lines, ordered by id.
+    fn header_lines(&self) -> String {
+        let mut pairs: Vec<(usize, f64)> = self.by_object.iter().copied().zip(self.heights.iter().copied()).collect();
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        let ids: Vec<String> = pairs.iter().map(|p| p.0.to_string()).collect();
+        let heights: Vec<String> = pairs.iter().map(|p| format!("{:.2}", p.1)).collect();
+        format!("; model label id: {}\n; object max height: {}\n", ids.join(","), heights.join(","))
+    }
+
+    /// GCode.cpp:8104-8122 `_encode_label_ids_to_base64`: the ids' positions in the sorted list as a bitset.
+    fn encode_label_ids_to_base64(&self, ids: &[usize]) -> String {
+        let mut bitset: u64 = 0;
+        for id in ids {
+            if let Ok(index) = self.ids.binary_search(id) {
+                bitset |= 1u64 << index;
+            }
+        }
+        crate::g_code::gcode_class::encode_base64(bitset)
+    }
+
+    /// GCode.cpp:8141-8153 `_remaining_objects_gcode`.
+    fn remaining_objects_gcode(&self) -> String {
+        let ids: Vec<String> = self
+            .ids
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.remaining & (1u64 << i) != 0)
+            .map(|(_, id)| id.to_string())
+            .collect();
+        format!("; remaining object ids: {}\nM639 {}\n", ids.join(","), crate::g_code::gcode_class::encode_base64(self.remaining))
+    }
+
+    /// GCode.cpp:8179-8195 `_clear_remaining_object` / `_mark_objects_finished`.
+    fn mark_objects_finished(&mut self, layer_idx: usize) {
+        let Some(ids) = self.finished_at_layer.get(&layer_idx).cloned() else {
+            return;
+        };
+        for id in ids {
+            if let Ok(pos) = self.ids.binary_search(&id) {
+                self.remaining &= !(1u64 << pos);
+            }
+        }
+        self.pending = true;
+    }
+
+    /// GCode.cpp:4818-4835: the start and end text around a layer's timelapse block (BBL printers), the ids of
+    /// the objects printed on the layer in increasing order.
+    fn layer_labels(&self, group: impl Iterator<Item = usize>, layer_index: i32, is_bbl_printer: bool) -> Option<(String, String)> {
+        if !is_bbl_printer {
+            return None;
+        }
+        let mut ids: Vec<usize> = group.map(|object_idx| self.by_object[object_idx]).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return None;
+        }
+        let list = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+        let start = format!("; object ids of layer {} start: {}\nM624 {}\n", layer_index, list, self.encode_label_ids_to_base64(&ids));
+        let end = format!("; object ids of this layer{} end: {}\nM625\n", layer_index, list);
+        Some((start, end))
+    }
+}
+
+/// The label id the export writes for object `idx` (`; OBJECT_ID`): the object's own (a project's identify_id,
+/// or the several-model-files path's), else the single STL's emulated instance id plus the index.
+fn print_label_id(print: &Print, idx: usize) -> usize {
+    let object = &print.objects[idx];
+    if object.label_id > 0 {
+        object.label_id
+    } else if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
+        idx + stl_instance_object_id()
+    } else {
+        idx
     }
 }
 
