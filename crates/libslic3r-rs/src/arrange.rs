@@ -3193,6 +3193,189 @@ pub mod nfpplacer {
         Some(true)
     }
 
+    thread_local! {
+        /// A C++ exception the pin would throw in an object function evaluation (boost's numeric_cast inside
+        /// `sl::isInside`), pending until the optimizer call that ran the evaluation looks at it.
+        static PIN_EXCEPTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The object function threw (see `PIN_EXCEPTION`).
+    pub fn raise_pin_exception() {
+        PIN_EXCEPTION.with(|e| e.set(true));
+    }
+
+    /// Takes the pending exception: true when an evaluation since the last call threw.
+    pub fn take_pin_exception() -> bool {
+        PIN_EXCEPTION.with(|e| e.replace(false))
+    }
+
+    /// Faithful gate ARRANGE_POLYGON_BED_PIN: an irregular bed is arranged as the pin arranges it, with the
+    /// exceptions boost::geometry::within throws in the object function and their effect (`boost_within_throws`,
+    /// `_trypack`); off, `arrange` refuses an irregular bed.
+    pub fn arrange_polygon_bed_pin() -> bool {
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| crate::faithful_gate("ARRANGE_POLYGON_BED_PIN"))
+    }
+
+    /// Whether the pin's `boost::geometry::within(A, B)` (boost_alg.hpp:378-382) throws for these two ExPolygons, which
+    /// the backend registers as counter-clockwise open polygons of `int32_t` (coord_t) points. Within for two areal
+    /// geometries computes the turns of A against B (relate, get_turns: every edge of A against every edge of B's
+    /// rings, iterated reversed because the declared order is counter-clockwise); for each pair whose ranges overlap
+    /// and that crosses (boost 1.90 strategies/cartesian/intersection.hpp `unified`, 395-529) the intersection point
+    /// is computed (`segment_intersection_info::calculate` / `assign`, 158-245): Cramer's determinants in the
+    /// coordinate type (`int32_t`, wrapping), the ratio normalised by sign, then
+    /// `numeric_cast<int32_t>(math::divide<int64_t>(numerator * dx, denominator))`, which throws
+    /// `boost::numeric::negative_overflow` / `positive_overflow` when the quotient leaves `int32_t`.
+    pub fn boost_within_throws(a: &ExPolygon, b: &ExPolygon) -> bool {
+        let mut rings_b: Vec<&[Point]> = vec![&b.contour.points];
+        for h in &b.holes {
+            rings_b.push(&h.points);
+        }
+        let ra = &a.contour.points;
+        let na = ra.len();
+        for i in 0..na {
+            // reversed iteration: the edge (p[i] -> p[i+1]) is walked as (p[i+1] -> p[i])
+            let (p1, p2) = (ra[(i + 1) % na], ra[i]);
+            for r in &rings_b {
+                let nr = r.len();
+                for j in 0..nr {
+                    let (q1, q2) = (r[(j + 1) % nr], r[j]);
+                    if boost_segments_intersection_throws(&p1, &p2, &q1, &q2) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// strategies/cartesian/intersection.hpp `cartesian_segments::apply` / `unified` with the relate policy for
+    /// segments p (p1, p2) and q (q1, q2) of `int32_t` points: true when the policy's `segments_crosses` computes the
+    /// intersection point and the cast back to `int32_t` throws.
+    fn boost_segments_intersection_throws(p1: &Point, p2: &Point, q1: &Point, q2: &Point) -> bool {
+        let pt = |p: &Point| (p.x as i32, p.y as i32);
+        let (p1, p2, q1, q2) = (pt(p1), pt(p2), pt(q1), pt(q2));
+        // 290-293: the differences in the calculation type (int32_t)
+        let dx_a = p2.0.wrapping_sub(p1.0);
+        let dx_b = q2.0.wrapping_sub(q1.0);
+        let dy_a = p2.1.wrapping_sub(p1.1);
+        let dy_b = q2.1.wrapping_sub(q1.1);
+        let p_is_point = p1 == p2;
+        let q_is_point = q1 == q2;
+        if p_is_point && q_is_point {
+            return false; // degenerate or disjoint, no intersection point computed
+        }
+        // disjoint_by_range<0>, <1>
+        let disjoint_by_range = |a1: i32, a2: i32, b1: i32, b2: i32| {
+            let (mut minp, mut maxp, mut minq, mut maxq) = (a1, a2, b1, b2);
+            if minp > maxp {
+                std::mem::swap(&mut minp, &mut maxp);
+            }
+            if minq > maxq {
+                std::mem::swap(&mut minq, &mut maxq);
+            }
+            maxp < minq || maxq < minp
+        };
+        if disjoint_by_range(p1.0, p2.0, q1.0, q2.0) || disjoint_by_range(p1.1, p2.1, q1.1, q2.1) {
+            return false;
+        }
+        // side_by_triangle with all-integral coordinates: the differences in int32_t, the determinant in int64_t
+        let side = |s1: (i32, i32), s2: (i32, i32), p: (i32, i32)| -> i32 {
+            let dx = s2.0.wrapping_sub(s1.0) as i64;
+            let dy = s2.1.wrapping_sub(s1.1) as i64;
+            let dpx = p.0.wrapping_sub(s1.0) as i64;
+            let dpy = p.1.wrapping_sub(s1.1) as i64;
+            let v = dx.wrapping_mul(dpy).wrapping_sub(dy.wrapping_mul(dpx));
+            v.signum() as i32
+        };
+        let (s0a, s0b) = (side(q1, q2, p1), side(q1, q2, p2));
+        if s0a * s0b == 1 {
+            return false;
+        }
+        let (s1a, s1b) = (side(p1, p2, q1), side(p1, p2, q2));
+        if s1a * s1b == 1 {
+            return false;
+        }
+        let mut collinear = s0a == 0 && s0b == 0 && s1a == 0 && s1b == 0;
+        // determinant<int32_t>(ux, uy, vx, vy) = ux * vy - uy * vx, wrapping
+        let det32 = |ux: i32, uy: i32, vx: i32, vy: i32| ux.wrapping_mul(vy).wrapping_sub(uy.wrapping_mul(vx));
+        let (mut nom_a, mut den_a, mut nom_b, mut den_b) = (0i32, 1i32, 0i32, 1i32);
+        if !collinear {
+            nom_a = det32(dx_b, dy_b, p1.0.wrapping_sub(q1.0), p1.1.wrapping_sub(q1.1));
+            den_a = det32(dx_a, dy_a, dx_b, dy_b);
+            nom_b = det32(dx_a, dy_a, q1.0.wrapping_sub(p1.0), q1.1.wrapping_sub(p1.1));
+            den_b = det32(dx_b, dy_b, dx_a, dy_a);
+            if den_a == 0 || den_b == 0 {
+                collinear = true;
+            }
+        }
+        if collinear {
+            // relate_collinear (is_x_more_significant(...).second holds unless both segments are points): no point
+            // calculation
+            return false;
+        }
+        if p1 == q1 || p1 == q2 || p2 == q1 || p2 == q2 {
+            return false; // segments_share_common_point: the point is the shared one
+        }
+        // segment_ratio<int32_t>::initialize: 1/-4 => -1/4; the approximation in double, scale 1e6
+        let ratio = |n: i32, d: i32| -> (i32, i32, f64) {
+            let (n, d) = if d < 0 { (n.wrapping_neg(), d.wrapping_neg()) } else { (n, d) };
+            let approx = if d == 0 { 0.0 } else { n as f64 * 1_000_000.0 / d as f64 };
+            (n, d, approx)
+        };
+        let ra = ratio(nom_a, den_a);
+        let rb = ratio(nom_b, den_b);
+        let edge_value = |r: &(i32, i32, f64)| -> f64 {
+            let v = 2.0 * (0.5 - r.2 / 1_000_000.0).abs();
+            if v > 1.0 {
+                1.0
+            } else {
+                v
+            }
+        };
+        // comparable_length_a/b (137-145): `dx * dx + dy * dy` in int32_t, returned as double. A sum of squares cannot
+        // be negative unless it overflowed (undefined behaviour), so clang converts its low 32 bits as unsigned
+        // (uitofp); the pin's values are those bits read as an unsigned integer (checked against the pin's
+        // segment_intersection_info by a probe: 2,270,005,328 where the signed bits read -2,024,961,968).
+        let cla = dx_a.wrapping_mul(dx_a).wrapping_add(dy_a.wrapping_mul(dy_a)) as u32 as f64;
+        let clb = dx_b.wrapping_mul(dx_b).wrapping_add(dy_b.wrapping_mul(dy_b)) as u32 as f64;
+        // detail_usage::use_a<true> (76-102); `mev * eva + mrcl * rcla` contracted by clang
+        let use_a = {
+            let clm = if cla < clb { clb } else { cla };
+            if clm <= 0.0 {
+                true
+            } else {
+                let rcla = 1.0 - cla / clm;
+                let rclb = 1.0 - clb / clm;
+                5.0f64.mul_add(edge_value(&ra), 1.0 * rcla) > 5.0f64.mul_add(edge_value(&rb), 1.0 * rclb)
+            }
+        };
+        let (dx, dy, r) = if use_a { (dx_a, dy_a, ra) } else { (dx_b, dy_b, rb) };
+        // assign (158-182): calc_type = promote_integral<int32_t> = int64_t; math::divide rounds to nearest
+        let divide = |n: i64, d: i64| -> i64 {
+            if n == 0 {
+                0
+            } else if n < 0 {
+                if d < 0 {
+                    (n + (-d + 1) / 2) / d + 1
+                } else {
+                    (n + (d + 1) / 2) / d - 1
+                }
+            } else if d < 0 {
+                (n - (-d + 1) / 2) / d - 1
+            } else {
+                (n - (d + 1) / 2) / d + 1
+            }
+        };
+        let (numerator, denominator) = (r.0 as i64, r.1 as i64);
+        let qx = divide(numerator * dx as i64, denominator);
+        if qx < i32::MIN as i64 || qx > i32::MAX as i64 {
+            return true; // numeric_cast<int32_t>: negative_overflow / positive_overflow
+        }
+        let qy = divide(numerator * dy as i64, denominator);
+        qy < i32::MIN as i64 || qy > i32::MAX as i64
+    }
+
     /// boost::geometry::within(polygon A, polygon B) (boost_alg.hpp:378-382, `sl::isInside(sh1, sh2)`) for a
     /// convex A (the arrangement passes convex hulls): no point of A outside B and A's interior meeting B's:
     /// every vertex of A inside or on B, no edge of A properly crossing an edge of B, no vertex of B strictly
@@ -3607,7 +3790,7 @@ pub mod nfpplacer {
         /// the same independent calls on threads, with the same results.
         pub fn _trypack(&mut self, item: &mut _Item, remaining: &[_Item]) -> PackResult {
             use super::libnest2d::{bounding_box_of_boxes, distance, is_inside_box_box, NfpPConfigAlignment};
-            use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
+            use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, OptResult, StopCriteria};
 
             let mut can_pack = false;
             let mut global_score = f64::MAX;
@@ -3730,7 +3913,13 @@ pub mod nfpplacer {
                             let op = Optimum { relpos: x[0], nfpidx: ch, hidx: -1 };
                             rawobjfunc(get_nfp_point(&op), &mut itemcpy)
                         };
-                        results.push(solver.optimize(&mut contour_ofn, &[*pos], &[bound(0.0, 1.0)]));
+                        take_pin_exception();
+                        let r = solver.optimize(&mut contour_ofn, &[*pos], &[bound(0.0, 1.0)]);
+                        // nfpplacer.hpp:962-968: an exception from the object function reaches NLopt's C++ wrapper
+                        // (nlopt.hpp myfunc: forced stop with NLOPT_FAILURE, then mythrow: std::runtime_error), passes
+                        // the boilerplate (it catches nlopt::forced_stop only) and is caught here: results[n] stays
+                        // the value-initialized OptResult (score 0, optimum 0)
+                        results.push(if take_pin_exception() { OptResult { resultcode: 0, optimum: vec![0.0], score: 0.0 } } else { r });
                     }
                     // std::min_element: the first of the smallest scores
                     let mut mr = 0usize;
@@ -3753,7 +3942,10 @@ pub mod nfpplacer {
                                 let op = Optimum { relpos: x[0], nfpidx: ch, hidx: hidx as i32 };
                                 rawobjfunc(get_nfp_point(&op), &mut itmcpy)
                             };
-                            results.push(solver.optimize(&mut hole_ofn, &[*pos], &[bound(0.0, 1.0)]));
+                            take_pin_exception();
+                            let r = solver.optimize(&mut hole_ofn, &[*pos], &[bound(0.0, 1.0)]);
+                            // nfpplacer.hpp:1006-1015, as for the contour
+                            results.push(if take_pin_exception() { OptResult { resultcode: 0, optimum: vec![0.0], score: 0.0 } } else { r });
                         }
                         let mut hmr = 0usize;
                         for k in 1..results.len() {
@@ -4569,6 +4761,11 @@ pub mod auto_arranger {
                     mp.push(itm.transformed_shape());
                     let chull = convex_hull_shapes(&mp);
                     if starting_point == NfpPConfigAlignment::BottomLeft {
+                        if super::nfpplacer::arrange_polygon_bed_pin() && super::nfpplacer::boost_within_throws(&chull, &poly) {
+                            // sl::isInside throws (Arrange.cpp 869): the evaluation ends here; NLopt's wrapper returns HUGE_VAL
+                            super::nfpplacer::raise_pin_exception();
+                            return f64::INFINITY;
+                        }
                         if !shape_within(&chull, &poly) {
                             score += LARGE_COST_TO_REJECT;
                         }
@@ -4584,6 +4781,11 @@ pub mod auto_arranger {
                         );
                         let mut chullcpy = chull.clone();
                         super::libnest2d::translate(&mut chullcpy, &d);
+                        if super::nfpplacer::arrange_polygon_bed_pin() && super::nfpplacer::boost_within_throws(&chullcpy, &poly) {
+                            // sl::isInside in Placer::overfit throws (nfpplacer.hpp 527): as above
+                            super::nfpplacer::raise_pin_exception();
+                            return f64::INFINITY;
+                        }
                         let mut miss: f64 = if shape_within(&chullcpy, &poly) { -1.0 } else { 1.0 };
                         miss = if miss > 0.0 { miss } else { 0.0 };
                         score = miss.mul_add(miss, score);
@@ -5051,7 +5253,15 @@ pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, be
         ArrangeBed::Infinite(ib) => Some(nfpplacer::NestBin::Box(ib.to_nestbin())),
         ArrangeBed::Box(bb) => Some(nfpplacer::NestBin::Box(bb.to_nestbin())),
         ArrangeBed::Circle(c) => Some(nfpplacer::NestBin::Circle(c.to_nestbin())),
-        ArrangeBed::Polygon(_) => None,
+        // Arrange.cpp 1101-1103: an irregular bed is an ExPolygon bin; under ARRANGE_POLYGON_BED_PIN arranged as the
+        // pin does (the object function's within exceptions included), refused otherwise
+        ArrangeBed::Polygon(p) => {
+            if nfpplacer::arrange_polygon_bed_pin() {
+                Some(nfpplacer::NestBin::Polygon(p.to_nestbin()))
+            } else {
+                None
+            }
+        }
     }) {
         Some(b) => b,
         None => return false,

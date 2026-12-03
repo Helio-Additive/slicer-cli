@@ -143,7 +143,8 @@ impl AABBImpl {
         // IndexedMesh.cpp:32-33
         // C++: m_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(
         // C++:     its.vertices, its.indices);
-        self.m_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(
+        // `m_tree` is a `Tree3f` (IndexedMesh.cpp:19) over the float vertices: the float centroid.
+        self.m_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(
             &self.vertices_f64,
             &self.faces,
         );

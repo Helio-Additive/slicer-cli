@@ -51,7 +51,8 @@ fn benchy() {
     let verts_f64: Vec<slicer::geometry::Point3F> =
         its.vertices.iter().map(|v| slicer::geometry::Point3F::new(v.x as f64, v.y as f64, v.z as f64)).collect();
     let faces: Vec<[usize; 3]> = its.indices.iter().map(|i| [i.x as usize, i.y as usize, i.z as usize]).collect();
-    let tree = slicer::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(&verts_f64, &faces);
+    // SeamPlacer.cpp:634 builds a `Tree3f` over the float vertices
+    let tree = slicer::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&verts_f64, &faces);
     let got = raycast_visibility(&tree, &its, &verts_f64, &faces, &samples, its.indices.len());
 
     assert_eq!(got.len(), want.len());

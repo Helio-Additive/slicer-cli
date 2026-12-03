@@ -50,13 +50,21 @@ CASES = {
     # Around the prime tower too (Print.cpp 2922-2923).
     "tower": {"brim_type": "no_brim", "enable_support": "0", "skirt_loops": "2", "enable_prime_tower": "1",
               "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"], "sparse_infill_filament": "2"},
+    # With a brim too (R1034): the tower, the skirt, then the object's brim (GCode.cpp 5925-5937).
+    "tower-brim": {"brim_type": "outer_only", "brim_width": "3", "enable_support": "0", "skirt_loops": "2",
+                   "enable_prime_tower": "1", "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+                   "sparse_infill_filament": "2"},
 }
 # Known to differ from slicer_cli, by case (none since R1029: the wipe between the skirt and the brim
 # follows the skirt loop's start, print.rs LIVE_BRIM_WIPE_PATH_FRAME).
-# tower (R1033): on the first layer the pin primes the tower before the skirt (GCode.cpp process_layer: the tool
-# change of the layer's first extruder, then its skirt loops), the port prints the skirt first, so the skirt starts
-# elsewhere and the lines differ; the skirt's loops (skirt_tower_side) are the pin's.
-OPEN = {"tower": ["skirt_moves", "speeds", "kinds", "skirt_lines", "gcode"]}
+# tower (R1033): the skirt's loops (skirt_tower_side) are the pin's. R1034: the whole file is slicer_cli's: on the
+# first layer the tower is primed before the skirt (SKIRT_AFTER_FIRST_TOOL_CHANGE, GCode.cpp process_layer: the tool
+# change of the layer's first extruder, then its skirt loops), the tower's G-code moved by its rib offset too
+# (WIPE_TOWER_RIB_OFFSET_PIN, GCode.cpp 759-779) with its arcs (TOWER_XFORM_ARCS, 1403-1404), the analyzer tags
+# forced for every extruder of a tower layer (TOWER_ROLE_EVERY_EXTRUDER, 5755-5757), the space before a template
+# comment kept where the F word goes (EDITOR_F_WORD_TAIL_PIN, GCodeEditor.cpp 646-664) and the tool change's travel
+# points from the job's Model (GCODE_TRAVEL_POINTS_LIVE_MODEL, GCode.cpp 195-215).
+OPEN = {}
 EXTRUDE = re.compile(r"G[123] .*E\.?\d")
 
 

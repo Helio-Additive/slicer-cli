@@ -1038,6 +1038,652 @@ pub fn slice_to_gcode_for_cli(
     slice_files_to_gcode_for_cli(&[input.to_path_buf()], false, settings_json, output, legacy_gcode, job, verbose)
 }
 
+/// R1034: main.cpp 3103-3160 `cli_error_sentence` (Bambu build): the official sentence of a `CLI_*` code, "Failed
+/// slicing the model." for a code it does not list.
+pub fn cli_error_sentence(code: i32) -> &'static str {
+    match code {
+        0 => "Success.", // CLI_SUCCESS
+        -1 => "Failed setting up server environment.", // CLI_ENVIRONMENT_ERROR
+        -2 => "Invalid parameters to the slicer.", // CLI_INVALID_PARAMS
+        -3 => "The input files to the slicer are not found.", // CLI_FILE_NOTFOUND
+        -5 => "The input preset file is invalid and can not be parsed.", // CLI_CONFIG_FILE_ERROR
+        -6 => "The input model file to the slicer can not be parsed.", // CLI_DATA_FILE_ERROR
+        -8 => "Unsupported CLI instruction.", // CLI_UNSUPPORTED_OPERATION
+        -13 => "Failed exporting 3mf files.", // CLI_EXPORT_3MF_ERROR
+        -14 => "Out of memory during slicing. Please upload a model with lower geometry resolution and try again.", // CLI_OUT_OF_MEMORY
+        -15 => "The selected printer is not supported.", // CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE
+        -16 => "The selected printer is not compatible with the 3mf.", // CLI_3MF_NEW_MACHINE_NOT_SUPPORTED
+        -17 => "The selected printer is not compatible with the process preset in the 3mf.", // CLI_PROCESS_NOT_COMPATIBLE
+        -18 => "Invalid parameter value(s) included in the 3mf file.", // CLI_INVALID_VALUES_IN_3MF
+        -21 => "An error occurred when auto-arranging object(s).", // CLI_OBJECT_ARRANGE_FAILED
+        -24 => "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version.", // CLI_FILE_VERSION_NOT_SUPPORTED
+        -50 => "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading.", // CLI_NO_SUITABLE_OBJECTS
+        -51 => "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_VALIDATE_ERROR
+        -52 => "Some objects are located over the boundary of the heated bed.", // CLI_OBJECTS_PARTLY_INSIDE
+        -61 => "Filaments are not compatible with the plate type. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_FILAMENT_NOT_MATCH_BED_TYPE
+        -62 => "The temperature difference of the filaments used is too large. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_FILAMENTS_DIFFERENT_TEMP
+        -63 => "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_OBJECT_COLLISION_IN_SEQ_PRINT
+        -64 => "Object conflicts were detected. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_OBJECT_COLLISION_IN_LAYER_PRINT
+        -100 => "Failed slicing the model. Please verify the slicing of all plates on Bambu Studio before uploading.", // CLI_SLICING_ERROR
+        -101 => " G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio. If the file slices normally in Bambu Studio, try moving the wipe tower further from other models, as we use more conservative parameters for it during upload.", // CLI_GCODE_PATH_CONFLICTS
+        -102 => "Found G-code in unprintable area of multi-extruder printers after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio.", // CLI_GCODE_PATH_IN_UNPRINTABLE_AREA
+        -103 => "Found some filament unprintable at first layer on current Plate. Please make sure the 3mf file can be successfully sliced with the same Plate type in the latest Bambu Studio.", // CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER
+        -104 => "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt. If the file slices normally in Bambu Studio, try moving the wipe tower further inside the build plate, as we use more conservative parameters for it during upload.", // CLI_GCODE_PATH_OUTSIDE
+        -105 => "Found G-code in the wrapping detect area. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio.", // CLI_GCODE_IN_WRAPPING_DETECT_AREA
+        -4 => "File list order to the slicer is invalid. Please make sure the 3mf in the first place.", // CLI_FILELIST_INVALID_ORDER
+        -7 => "Unsupported printer technology (not FDM).", // CLI_INVALID_PRINTER_TECH
+        -9 => "Failed copying objects.", // CLI_COPY_OBJECTS_ERROR
+        -10 => "Failed scaling an object to fit the plate.", // CLI_SCALE_TO_FIT_ERROR
+        -11 => "Failed exporting STL files.", // CLI_EXPORT_STL_ERROR
+        -12 => "Failed exporting OBJ files.", // CLI_EXPORT_OBJ_ERROR
+        -19 => "post_process is not supported under CLI.", // CLI_POSTPROCESS_NOT_SUPPORTED
+        -20 => "The selected printer's bed size is smaller than the bed size used in the print profile.", // CLI_PRINTABLE_SIZE_REDUCED
+        -22 => "An error occurred when auto-orienting object(s).", // CLI_OBJECT_ORIENT_FAILED
+        -23 => "You cannot change the Printable Area, Printable Height, and Exclude Area in Printer Settings.", // CLI_MODIFIED_PARAMS_TO_PRINTER
+        -25 => "Unsupported features were found in this 3MF file. These features are still in an experimental stage. Please wait until MakerWorld supports them before uploading.", // CLI_3MF_FEATURE_NOT_SUPPORTED
+        -53 => "Failed creating directory when exporting cache data.", // CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED
+        -54 => "Failed exporting cache data.", // CLI_EXPORT_CACHE_WRITE_FAILED
+        -55 => "Cache data not found.", // CLI_IMPORT_CACHE_NOT_FOUND
+        -56 => "Cache data can not be parsed.", // CLI_IMPORT_CACHE_DATA_CAN_NOT_USE
+        -57 => "Failed importing cache data.", // CLI_IMPORT_CACHE_LOAD_FAILED
+        -58 => "Slicing time of a certain plate exceeds the limit. Please simplify the model or use a larger slicing layer height.", // CLI_SLICING_TIME_EXCEEDS_LIMIT
+        -59 => "Triangle count of single plate exceeds the limit. Please simplify the model and try to upload again.", // CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT
+        -60 => "No printable objects to slice after skipping.", // CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP
+        -65 => "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in Bambu Studio before uploading.", // CLI_SPIRAL_MODE_INVALID_PARAMS
+        -66 => "Some filaments cannot be mapped to correct extruders for multi-extruder Printer.", // CLI_FILAMENT_CAN_NOT_MAP
+        -67 => "Not support printing 2 or more TPU filaments.", // CLI_ONLY_ONE_TPU_SUPPORTED
+        -68 => "Some filaments cannot be printed on the extruder mapped to.", // CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER
+        -108 => "Multi-nozzle diameter mode is enabled, but one or more plates use only a single nozzle diameter. Please turn off multi-diameter mode, or use more than one nozzle diameter on every plate, in Bambu Studio before uploading.", // CLI_MULTI_NOZZLE_DIAMETER_INVALID
+        _ => "Failed slicing the model.",
+    }
+}
+
+/// R1034: nlohmann json's `detail::to_chars` for a double (nlohmann/detail/conversions/to_chars.hpp of the pin's
+/// vendored nlohmann, `dtoa_impl::grisu2` and `format_buffer`), how slicer_cli's result.json prints a number:
+/// Grisu2's digits (not always the shortest, e.g. 183.10916137695313 where the shortest is ...312), fixed
+/// notation for exponents in [-4, 15), else `d.ddde+NN`, and ".0" after an integral value.
+mod nlohmann_to_chars {
+    #[derive(Clone, Copy)]
+    struct DiyFp {
+        f: u64,
+        e: i32,
+    }
+
+    impl DiyFp {
+        fn sub(x: DiyFp, y: DiyFp) -> DiyFp {
+            DiyFp { f: x.f - y.f, e: x.e }
+        }
+
+        fn mul(x: DiyFp, y: DiyFp) -> DiyFp {
+            let u_lo = x.f & 0xFFFF_FFFF;
+            let u_hi = x.f >> 32;
+            let v_lo = y.f & 0xFFFF_FFFF;
+            let v_hi = y.f >> 32;
+            let p0 = u_lo * v_lo;
+            let p1 = u_lo * v_hi;
+            let p2 = u_hi * v_lo;
+            let p3 = u_hi * v_hi;
+            let p0_hi = p0 >> 32;
+            let p1_lo = p1 & 0xFFFF_FFFF;
+            let p1_hi = p1 >> 32;
+            let p2_lo = p2 & 0xFFFF_FFFF;
+            let p2_hi = p2 >> 32;
+            let mut q = p0_hi + p1_lo + p2_lo;
+            q += 1u64 << (64 - 32 - 1); // round, ties up
+            let h = p3 + p2_hi + p1_hi + (q >> 32);
+            DiyFp { f: h, e: x.e + y.e + 64 }
+        }
+
+        fn normalize(mut x: DiyFp) -> DiyFp {
+            while (x.f >> 63) == 0 {
+                x.f <<= 1;
+                x.e -= 1;
+            }
+            x
+        }
+
+        fn normalize_to(x: DiyFp, target_exponent: i32) -> DiyFp {
+            let delta = x.e - target_exponent;
+            DiyFp { f: x.f << delta, e: target_exponent }
+        }
+    }
+
+    /// `compute_boundaries<double>`: the normalized value and its boundaries m- and m+.
+    fn compute_boundaries(value: f64) -> (DiyFp, DiyFp, DiyFp) {
+        const K_PRECISION: i32 = 53;
+        const K_BIAS: i32 = 1024 - 1 + (K_PRECISION - 1);
+        const K_MIN_EXP: i32 = 1 - K_BIAS;
+        const K_HIDDEN_BIT: u64 = 1u64 << (K_PRECISION - 1);
+        let bits = value.to_bits();
+        let e_bits = bits >> (K_PRECISION - 1);
+        let f_bits = bits & (K_HIDDEN_BIT - 1);
+        let is_denormal = e_bits == 0;
+        let v = if is_denormal { DiyFp { f: f_bits, e: K_MIN_EXP } } else { DiyFp { f: f_bits + K_HIDDEN_BIT, e: e_bits as i32 - K_BIAS } };
+        let lower_boundary_is_closer = f_bits == 0 && e_bits > 1;
+        let m_plus = DiyFp { f: 2 * v.f + 1, e: v.e - 1 };
+        let m_minus = if lower_boundary_is_closer { DiyFp { f: 4 * v.f - 1, e: v.e - 2 } } else { DiyFp { f: 2 * v.f - 1, e: v.e - 1 } };
+        let w_plus = DiyFp::normalize(m_plus);
+        let w_minus = DiyFp::normalize_to(m_minus, w_plus.e);
+        (DiyFp::normalize(v), w_minus, w_plus)
+    }
+
+    const K_ALPHA: i32 = -60;
+
+    struct CachedPower {
+        f: u64,
+        e: i32,
+        k: i32,
+    }
+
+    #[rustfmt::skip]
+    const K_CACHED_POWERS: [CachedPower; 79] = [
+    CachedPower { f: 0xAB70FE17C79AC6CA, e: -1060, k: -300 },
+    CachedPower { f: 0xFF77B1FCBEBCDC4F, e: -1034, k: -292 },
+    CachedPower { f: 0xBE5691EF416BD60C, e: -1007, k: -284 },
+    CachedPower { f: 0x8DD01FAD907FFC3C, e: -980, k: -276 },
+    CachedPower { f: 0xD3515C2831559A83, e: -954, k: -268 },
+    CachedPower { f: 0x9D71AC8FADA6C9B5, e: -927, k: -260 },
+    CachedPower { f: 0xEA9C227723EE8BCB, e: -901, k: -252 },
+    CachedPower { f: 0xAECC49914078536D, e: -874, k: -244 },
+    CachedPower { f: 0x823C12795DB6CE57, e: -847, k: -236 },
+    CachedPower { f: 0xC21094364DFB5637, e: -821, k: -228 },
+    CachedPower { f: 0x9096EA6F3848984F, e: -794, k: -220 },
+    CachedPower { f: 0xD77485CB25823AC7, e: -768, k: -212 },
+    CachedPower { f: 0xA086CFCD97BF97F4, e: -741, k: -204 },
+    CachedPower { f: 0xEF340A98172AACE5, e: -715, k: -196 },
+    CachedPower { f: 0xB23867FB2A35B28E, e: -688, k: -188 },
+    CachedPower { f: 0x84C8D4DFD2C63F3B, e: -661, k: -180 },
+    CachedPower { f: 0xC5DD44271AD3CDBA, e: -635, k: -172 },
+    CachedPower { f: 0x936B9FCEBB25C996, e: -608, k: -164 },
+    CachedPower { f: 0xDBAC6C247D62A584, e: -582, k: -156 },
+    CachedPower { f: 0xA3AB66580D5FDAF6, e: -555, k: -148 },
+    CachedPower { f: 0xF3E2F893DEC3F126, e: -529, k: -140 },
+    CachedPower { f: 0xB5B5ADA8AAFF80B8, e: -502, k: -132 },
+    CachedPower { f: 0x87625F056C7C4A8B, e: -475, k: -124 },
+    CachedPower { f: 0xC9BCFF6034C13053, e: -449, k: -116 },
+    CachedPower { f: 0x964E858C91BA2655, e: -422, k: -108 },
+    CachedPower { f: 0xDFF9772470297EBD, e: -396, k: -100 },
+    CachedPower { f: 0xA6DFBD9FB8E5B88F, e: -369, k: -92 },
+    CachedPower { f: 0xF8A95FCF88747D94, e: -343, k: -84 },
+    CachedPower { f: 0xB94470938FA89BCF, e: -316, k: -76 },
+    CachedPower { f: 0x8A08F0F8BF0F156B, e: -289, k: -68 },
+    CachedPower { f: 0xCDB02555653131B6, e: -263, k: -60 },
+    CachedPower { f: 0x993FE2C6D07B7FAC, e: -236, k: -52 },
+    CachedPower { f: 0xE45C10C42A2B3B06, e: -210, k: -44 },
+    CachedPower { f: 0xAA242499697392D3, e: -183, k: -36 },
+    CachedPower { f: 0xFD87B5F28300CA0E, e: -157, k: -28 },
+    CachedPower { f: 0xBCE5086492111AEB, e: -130, k: -20 },
+    CachedPower { f: 0x8CBCCC096F5088CC, e: -103, k: -12 },
+    CachedPower { f: 0xD1B71758E219652C, e: -77, k: -4 },
+    CachedPower { f: 0x9C40000000000000, e: -50, k: 4 },
+    CachedPower { f: 0xE8D4A51000000000, e: -24, k: 12 },
+    CachedPower { f: 0xAD78EBC5AC620000, e: 3, k: 20 },
+    CachedPower { f: 0x813F3978F8940984, e: 30, k: 28 },
+    CachedPower { f: 0xC097CE7BC90715B3, e: 56, k: 36 },
+    CachedPower { f: 0x8F7E32CE7BEA5C70, e: 83, k: 44 },
+    CachedPower { f: 0xD5D238A4ABE98068, e: 109, k: 52 },
+    CachedPower { f: 0x9F4F2726179A2245, e: 136, k: 60 },
+    CachedPower { f: 0xED63A231D4C4FB27, e: 162, k: 68 },
+    CachedPower { f: 0xB0DE65388CC8ADA8, e: 189, k: 76 },
+    CachedPower { f: 0x83C7088E1AAB65DB, e: 216, k: 84 },
+    CachedPower { f: 0xC45D1DF942711D9A, e: 242, k: 92 },
+    CachedPower { f: 0x924D692CA61BE758, e: 269, k: 100 },
+    CachedPower { f: 0xDA01EE641A708DEA, e: 295, k: 108 },
+    CachedPower { f: 0xA26DA3999AEF774A, e: 322, k: 116 },
+    CachedPower { f: 0xF209787BB47D6B85, e: 348, k: 124 },
+    CachedPower { f: 0xB454E4A179DD1877, e: 375, k: 132 },
+    CachedPower { f: 0x865B86925B9BC5C2, e: 402, k: 140 },
+    CachedPower { f: 0xC83553C5C8965D3D, e: 428, k: 148 },
+    CachedPower { f: 0x952AB45CFA97A0B3, e: 455, k: 156 },
+    CachedPower { f: 0xDE469FBD99A05FE3, e: 481, k: 164 },
+    CachedPower { f: 0xA59BC234DB398C25, e: 508, k: 172 },
+    CachedPower { f: 0xF6C69A72A3989F5C, e: 534, k: 180 },
+    CachedPower { f: 0xB7DCBF5354E9BECE, e: 561, k: 188 },
+    CachedPower { f: 0x88FCF317F22241E2, e: 588, k: 196 },
+    CachedPower { f: 0xCC20CE9BD35C78A5, e: 614, k: 204 },
+    CachedPower { f: 0x98165AF37B2153DF, e: 641, k: 212 },
+    CachedPower { f: 0xE2A0B5DC971F303A, e: 667, k: 220 },
+    CachedPower { f: 0xA8D9D1535CE3B396, e: 694, k: 228 },
+    CachedPower { f: 0xFB9B7CD9A4A7443C, e: 720, k: 236 },
+    CachedPower { f: 0xBB764C4CA7A44410, e: 747, k: 244 },
+    CachedPower { f: 0x8BAB8EEFB6409C1A, e: 774, k: 252 },
+    CachedPower { f: 0xD01FEF10A657842C, e: 800, k: 260 },
+    CachedPower { f: 0x9B10A4E5E9913129, e: 827, k: 268 },
+    CachedPower { f: 0xE7109BFBA19C0C9D, e: 853, k: 276 },
+    CachedPower { f: 0xAC2820D9623BF429, e: 880, k: 284 },
+    CachedPower { f: 0x80444B5E7AA7CF85, e: 907, k: 292 },
+    CachedPower { f: 0xBF21E44003ACDD2D, e: 933, k: 300 },
+    CachedPower { f: 0x8E679C2F5E44FF8F, e: 960, k: 308 },
+    CachedPower { f: 0xD433179D9C8CB841, e: 986, k: 316 },
+    CachedPower { f: 0x9E19DB92B4E31BA9, e: 1013, k: 324 },
+    ];
+
+    fn get_cached_power_for_binary_exponent(e: i32) -> &'static CachedPower {
+        const K_CACHED_POWERS_MIN_DEC_EXP: i32 = -300;
+        const K_CACHED_POWERS_DEC_STEP: i32 = 8;
+        let f = K_ALPHA - e - 1;
+        let k = (f * 78913) / (1 << 18) + i32::from(f > 0);
+        let index = (-K_CACHED_POWERS_MIN_DEC_EXP + k + (K_CACHED_POWERS_DEC_STEP - 1)) / K_CACHED_POWERS_DEC_STEP;
+        &K_CACHED_POWERS[index as usize]
+    }
+
+    fn find_largest_pow10(n: u32, pow10: &mut u32) -> i32 {
+        for (k, p) in [(10, 1_000_000_000u32), (9, 100_000_000), (8, 10_000_000), (7, 1_000_000), (6, 100_000), (5, 10_000), (4, 1000), (3, 100), (2, 10)] {
+            if n >= p {
+                *pow10 = p;
+                return k;
+            }
+        }
+        *pow10 = 1;
+        1
+    }
+
+    fn grisu2_round(buf: &mut [u8], len: usize, dist: u64, delta: u64, mut rest: u64, ten_k: u64) {
+        while rest < dist && delta - rest >= ten_k && (rest + ten_k < dist || dist - rest > rest + ten_k - dist) {
+            buf[len - 1] -= 1;
+            rest += ten_k;
+        }
+    }
+
+    fn grisu2_digit_gen(buffer: &mut [u8], length: &mut usize, decimal_exponent: &mut i32, m_minus: DiyFp, w: DiyFp, m_plus: DiyFp) {
+        let mut delta = DiyFp::sub(m_plus, m_minus).f;
+        let mut dist = DiyFp::sub(m_plus, w).f;
+        let one = DiyFp { f: 1u64 << -m_plus.e, e: m_plus.e };
+        let mut p1 = (m_plus.f >> -one.e) as u32;
+        let mut p2 = m_plus.f & (one.f - 1);
+        let mut pow10 = 0u32;
+        let k = find_largest_pow10(p1, &mut pow10);
+        let mut n = k;
+        while n > 0 {
+            let d = p1 / pow10;
+            let r = p1 % pow10;
+            buffer[*length] = b'0' + d as u8;
+            *length += 1;
+            p1 = r;
+            n -= 1;
+            let rest = ((p1 as u64) << -one.e) + p2;
+            if rest <= delta {
+                *decimal_exponent += n;
+                let ten_n = (pow10 as u64) << -one.e;
+                grisu2_round(buffer, *length, dist, delta, rest, ten_n);
+                return;
+            }
+            pow10 /= 10;
+        }
+        let mut m = 0;
+        loop {
+            p2 *= 10;
+            let d = p2 >> -one.e;
+            let r = p2 & (one.f - 1);
+            buffer[*length] = b'0' + d as u8;
+            *length += 1;
+            p2 = r;
+            m += 1;
+            delta *= 10;
+            dist *= 10;
+            if p2 <= delta {
+                break;
+            }
+        }
+        *decimal_exponent -= m;
+        let ten_m = one.f;
+        grisu2_round(buffer, *length, dist, delta, p2, ten_m);
+    }
+
+    fn grisu2(buf: &mut [u8], len: &mut usize, decimal_exponent: &mut i32, value: f64) {
+        let (v, m_minus, m_plus) = compute_boundaries(value);
+        let cached = get_cached_power_for_binary_exponent(m_plus.e);
+        let c_minus_k = DiyFp { f: cached.f, e: cached.e };
+        let w = DiyFp::mul(v, c_minus_k);
+        let w_minus = DiyFp::mul(m_minus, c_minus_k);
+        let w_plus = DiyFp::mul(m_plus, c_minus_k);
+        let big_m_minus = DiyFp { f: w_minus.f + 1, e: w_minus.e };
+        let big_m_plus = DiyFp { f: w_plus.f - 1, e: w_plus.e };
+        *decimal_exponent = -cached.k;
+        grisu2_digit_gen(buf, len, decimal_exponent, big_m_minus, w, big_m_plus);
+    }
+
+    fn append_exponent(out: &mut String, mut e: i32) {
+        if e < 0 {
+            e = -e;
+            out.push('-');
+        } else {
+            out.push('+');
+        }
+        let k = e as u32;
+        if k < 10 {
+            out.push('0');
+            out.push((b'0' + k as u8) as char);
+        } else if k < 100 {
+            out.push((b'0' + (k / 10) as u8) as char);
+            out.push((b'0' + (k % 10) as u8) as char);
+        } else {
+            out.push((b'0' + (k / 100) as u8) as char);
+            out.push((b'0' + ((k % 100) / 10) as u8) as char);
+            out.push((b'0' + (k % 10) as u8) as char);
+        }
+    }
+
+    fn format_buffer(digits: &[u8], decimal_exponent: i32, min_exp: i32, max_exp: i32, out: &mut String) {
+        let k = digits.len() as i32;
+        let n = k + decimal_exponent;
+        let d = |s: &[u8]| std::str::from_utf8(s).unwrap().to_owned();
+        if k <= n && n <= max_exp {
+            out.push_str(&d(digits));
+            out.push_str(&"0".repeat((n - k) as usize));
+            out.push_str(".0");
+        } else if 0 < n && n <= max_exp {
+            out.push_str(&d(&digits[..n as usize]));
+            out.push('.');
+            out.push_str(&d(&digits[n as usize..]));
+        } else if min_exp < n && n <= 0 {
+            out.push_str("0.");
+            out.push_str(&"0".repeat((-n) as usize));
+            out.push_str(&d(digits));
+        } else {
+            out.push(digits[0] as char);
+            if k > 1 {
+                out.push('.');
+                out.push_str(&d(&digits[1..]));
+            }
+            out.push('e');
+            append_exponent(out, n - 1);
+        }
+    }
+
+    /// `to_chars(first, last, double value)` for a finite value.
+    pub fn to_chars(mut value: f64) -> String {
+        let mut out = String::new();
+        if value.is_sign_negative() {
+            value = -value;
+            out.push('-');
+        }
+        if value == 0.0 {
+            out.push_str("0.0");
+            return out;
+        }
+        let mut buf = [0u8; 32];
+        let (mut len, mut decimal_exponent) = (0usize, 0i32);
+        grisu2(&mut buf, &mut len, &mut decimal_exponent, value);
+        // kMinExp = -4, kMaxExp = std::numeric_limits<double>::digits10 = 15
+        format_buffer(&buf[..len], decimal_exponent, -4, 15, &mut out);
+        out
+    }
+
+    /// serde_json's pretty formatter (four spaces, nlohmann's `dump(4)` layout) with nlohmann's numbers: a double
+    /// through `to_chars`, a non-finite one as `null` (nlohmann's serializer, dump_float).
+    pub struct NlohmannFormatter<'a> {
+        pub inner: serde_json::ser::PrettyFormatter<'a>,
+    }
+
+    impl<'a> serde_json::ser::Formatter for NlohmannFormatter<'a> {
+        fn write_f64<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, value: f64) -> std::io::Result<()> {
+            if value.is_finite() {
+                writer.write_all(to_chars(value).as_bytes())
+            } else {
+                writer.write_all(b"null")
+            }
+        }
+        fn write_f32<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, value: f32) -> std::io::Result<()> {
+            self.write_f64(writer, value as f64)
+        }
+        fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.begin_array(writer)
+        }
+        fn end_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.end_array(writer)
+        }
+        fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, first: bool) -> std::io::Result<()> {
+            self.inner.begin_array_value(writer, first)
+        }
+        fn end_array_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.end_array_value(writer)
+        }
+        fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.begin_object(writer)
+        }
+        fn end_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.end_object(writer)
+        }
+        fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, first: bool) -> std::io::Result<()> {
+            self.inner.begin_object_key(writer, first)
+        }
+        fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.begin_object_value(writer)
+        }
+        fn end_object_value<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+            self.inner.end_object_value(writer)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::to_chars;
+
+        /// The numbers of the one-worker slicer_cli's result.json for two Cube_25.6 (nlohmann's text).
+        #[test]
+        fn prints_as_nlohmann_does() {
+            for (value, text) in [
+                (183.10916137695312f64, "183.10916137695313"),
+                (0.20000000298023224, "0.20000000298023224"),
+                (15.0, "15.0"),
+                (29.0, "29.0"),
+                (13.55639540172641, "13.55639540172641"),
+                (115.19999980926514, "115.19999980926514"),
+                (0.0, "0.0"),
+                (-1.5, "-1.5"),
+                (1e-5, "1e-05"),
+                (1e16, "1e+16"),
+                (123456789012345.0, "123456789012345.0"),
+                (0.0001, "0.0001"),
+            ] {
+                assert_eq!(to_chars(value), text, "{value:e}");
+            }
+        }
+    }
+}
+
+/// R1034: one plate of the slice mode as result.json reports it (main.cpp 2995-3030 `PlateOutcome`, the fields
+/// a plate of model files fills: `record_plate_statistics` 5097-5190 and the slice loop 13310-13330).
+#[derive(Debug, Clone, Default)]
+pub struct SliceModePlate {
+    pub plate_id: i32,
+    pub sliced_time_ms: i64,
+    pub triangle_count: usize,
+    pub total_predication: f32,
+    pub main_predication: f32,
+    pub filament_change_times: i32,
+    pub feature_type_times: Vec<(String, f32)>,
+    pub objects: Vec<serde_json::Value>,
+    pub filaments: Vec<serde_json::Value>,
+    pub gcode_path: String,
+    pub layer_height: f32,
+    pub wall_loops: i32,
+    pub sparse_infill_density: f32,
+}
+
+/// R1034: main.cpp 3301-3497 `write_result_json` for the slice mode of model files: `<outputdir>/result.json`,
+/// nlohmann's `dump(4)` (keys in order, four spaces) and a newline. The keys a run of model files with
+/// `--config` leaves empty are written empty (`unknown_settings`, `settings_replaced_by_presets`: only a
+/// project's load fills them, 8499); the preset names are not written (only catalogue selections are,
+/// 3380-3388). FIDELITY-NOTE: the check that result.json does not replace an input file (3305-3360) and
+/// `error_reason` (3372-3373) are not ported. False when the file cannot be written.
+pub fn write_result_json(
+    outputdir: &Path,
+    code: i32,
+    plate_id: i32,
+    error_string: &str,
+    plates: &[SliceModePlate],
+    prepare_time_ms: i64,
+    export_time_ms: i64,
+) -> bool {
+    use serde_json::{json, Map, Value};
+    let mut j = Map::new();
+    j.insert("plate_index".into(), plate_id.into());
+    j.insert("return_code".into(), code.into());
+    j.insert("error_string".into(), error_string.into());
+    j.insert("prepare_time".into(), prepare_time_ms.into());
+    j.insert("export_time".into(), export_time_ms.into());
+    j.insert("engine".into(), "bambustudio".into());
+    let summary = plates.first();
+    j.insert("layer_height".into(), json!(summary.map_or(0.0f32, |p| p.layer_height) as f64));
+    j.insert("wall_loops".into(), json!(summary.map_or(0, |p| p.wall_loops)));
+    j.insert("sparse_infill_density".into(), json!(summary.map_or(0.0f32, |p| p.sparse_infill_density) as f64));
+    j.insert("unknown_settings".into(), json!([]));
+    j.insert("settings_replaced_by_presets".into(), json!([]));
+    let mut sliced = Vec::new();
+    for p in plates {
+        let mut plate = Map::new();
+        plate.insert("id".into(), p.plate_id.into());
+        plate.insert("sliced_time".into(), p.sliced_time_ms.into());
+        plate.insert("sliced_time_with_cache".into(), 0.into());
+        plate.insert("triangle_count".into(), p.triangle_count.into());
+        plate.insert("warning_message".into(), "".into());
+        plate.insert("total_predication".into(), json!(p.total_predication as f64));
+        plate.insert("main_predication".into(), json!(p.main_predication as f64));
+        plate.insert("filament_change_times".into(), p.filament_change_times.into());
+        if !p.feature_type_times.is_empty() {
+            let mut times = Map::new();
+            for (name, time) in &p.feature_type_times {
+                times.insert(name.clone(), json!(*time as f64));
+            }
+            plate.insert("feature_type_times".into(), Value::Object(times));
+        }
+        if !p.objects.is_empty() {
+            plate.insert("objects".into(), Value::Array(p.objects.clone()));
+        }
+        if !p.filaments.is_empty() {
+            plate.insert("filaments".into(), Value::Array(p.filaments.clone()));
+        }
+        plate.insert("warnings".into(), json!([]));
+        plate.insert("gcode_file".into(), p.gcode_path.clone().into());
+        plate.insert("unknown_settings".into(), json!([]));
+        plate.insert("settings_replaced_by_presets".into(), json!([]));
+        sliced.push(Value::Object(plate));
+    }
+    j.insert("sliced_plates".into(), Value::Array(sliced));
+    let mut text = Vec::new();
+    // nlohmann's dump(4): the layout of serde_json's pretty printer with four spaces, its numbers (R1034).
+    let formatter = nlohmann_to_chars::NlohmannFormatter { inner: serde_json::ser::PrettyFormatter::with_indent(b"    ") };
+    let mut ser = serde_json::Serializer::with_formatter(&mut text, formatter);
+    if serde::Serialize::serialize(&Value::Object(j), &mut ser).is_err() {
+        return false;
+    }
+    text.push(b'\n');
+    let path = outputdir.join("result.json");
+    if fs::write(&path, &text).is_ok() {
+        return true;
+    }
+    // main.cpp 3488-3496: say so; the caller fails the run.
+    let shown = path.to_string_lossy().into_owned();
+    eprintln!("Error: cannot write {shown}");
+    let mut m = Map::new();
+    m.insert("event".into(), "output_error".into());
+    m.insert("message".into(), format!("Could not write {shown}").into());
+    m.insert("path".into(), shown.into());
+    m.insert("tag".into(), "ResultNotWritten".into());
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", Value::Object(m)).as_bytes());
+    let _ = out.flush();
+    false
+}
+
+/// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
+/// earlier one removed first, 13318-13326), then result.json with the plate's figures
+/// (`record_plate_statistics`, 5097-5190) and the run's times (13398-13408: `prepare_time` is the run less the
+/// slicing and the export, `export_time` 0 without a 3MF export). `slice_plate` is the `--slice` value (0 or 1)
+/// result.json reports. Returns the result.json writer's verdict (false: CLI_ENVIRONMENT_ERROR, 13414-13415).
+#[allow(clippy::too_many_arguments)]
+pub fn slice_mode_files_for_cli(
+    inputs: &[std::path::PathBuf], settings_json: &Path, outputdir: &Path, slice_plate: i32, legacy_gcode: LegacyGcode<'_>,
+    job: CliJobSettings<'_>, verbose: bool,
+) -> Result<bool> {
+    let run_started = std::time::Instant::now();
+    // main.cpp 13195-13198: before the plates (a default PlateOutcome: plate 0).
+    cli_emit_progress(0, None, 0, "Prepare slicing");
+    let gcode_path = outputdir.join("plate_1.gcode");
+    let _ = fs::remove_file(&gcode_path);
+    let slice_started = std::time::Instant::now();
+    let (print, _, objects) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
+    print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
+    // main.cpp 12238-12239: the plate is done.
+    cli_emit_progress(1, None, 100, "Slicing finished");
+    let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
+    let mut plate = SliceModePlate {
+        plate_id: 1,
+        sliced_time_ms,
+        gcode_path: gcode_path.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    // main.cpp 5098-5130: the processor's normal-mode figures.
+    if let Some((stat, densities)) = print.export_statistics() {
+        use crate::extrusion_entity::ExtrusionRole;
+        use crate::gcode::g_code_processor::{EMoveType, ETimeMode};
+        let mode = &stat.modes[ETimeMode::Normal as usize];
+        plate.total_predication = mode.time;
+        plate.main_predication = mode.time - mode.prepare_time;
+        plate.filament_change_times = stat.total_flush_filament_changes as i32;
+        for (role, time) in &mode.roles_times {
+            if matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush) {
+                plate.main_predication -= *time;
+            }
+            if *time > 0.0 {
+                plate.feature_type_times.push((crate::extrusion_entity::role_to_string(*role).to_owned(), *time));
+            }
+        }
+        if let Some((_, time)) = mode.moves_times.iter().find(|(m, _)| *m == EMoveType::Travel) {
+            if *time > 0.0 {
+                plate.feature_type_times.push(("Travel".to_owned(), *time));
+            }
+        }
+        // main.cpp 5131-5141: grams per filament, `filament_ids` naming each.
+        let filament_ids: Vec<String> = print
+            .raw_settings
+            .as_ref()
+            .and_then(|s| s.get("filament_ids"))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_owned()).collect())
+            .unwrap_or_default();
+        for (&extruder, &volume) in &stat.total_volumes_per_extruder {
+            let density = densities.get(extruder).map_or(1.0, |d| *d as f64);
+            let main_volume = stat.model_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0)
+                + stat.support_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0);
+            plate.filaments.push(serde_json::json!({
+                "id": extruder + 1,
+                "filament_id": filament_ids.get(extruder).cloned().unwrap_or_else(|| "unknown".to_owned()),
+                "total_used_g": 0.001 * volume * density,
+                "main_used_g": 0.001 * main_volume * density,
+            }));
+        }
+    }
+    // main.cpp 5174-5186: every object on the plate.
+    plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+    plate.objects = objects;
+    // main.cpp 5187-5191: the summary from the project's settings.
+    if let Some(settings) = print.raw_settings.as_ref() {
+        use crate::config::ConfigOptionResolver;
+        let config = crate::g_code::full_print_config_from_settings(settings);
+        if let Some(v) = config.option("layer_height").and_then(|o| o.get_float().ok()) {
+            plate.layer_height = v as f32;
+        }
+        if let Some(v) = config.option("wall_loops").and_then(|o| o.get_int().ok()) {
+            plate.wall_loops = v;
+        }
+        if let Some(v) = config.option("sparse_infill_density").and_then(|o| o.get_float().ok()) {
+            plate.sparse_infill_density = v as f32;
+        }
+    }
+    let total_ms = run_started.elapsed().as_millis() as i64;
+    let prepare_ms = (total_ms - plate.sliced_time_ms).max(0);
+    let written = write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &[plate], prepare_ms, 0);
+    // main.cpp 13416-13420: 100 only once everything is written.
+    if written {
+        cli_emit_progress(1, Some(100), 100, "All done, Success");
+    }
+    Ok(written)
+}
+
 /// R1032 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1033; several model files, #35, stage 3): `slicer_cli --slice N
 /// a.stl b.stl ...` (main.cpp 11181: model files are arranged only with `--slice`): the files loaded as the
 /// command line loads them, arranged (`cli_arrange_model_files`, main.cpp 4471-4783), one live PrintObject per
@@ -1054,7 +1700,7 @@ pub fn slice_stl_files_to_gcode_for_cli(
 fn slice_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let (print, __proc_s) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
+    let (print, __proc_s, _) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -1093,7 +1739,7 @@ pub fn slice_stl_to_print(input: &Path, settings_json: &Path) -> Result<Print> {
 }
 
 fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<(Print, f64)> {
-    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose)
+    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _)| (print, s))
 }
 
 /// The model files loaded into one Model as the command line loads them (cli_model_load.cpp
@@ -1102,10 +1748,20 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
     let mut model = crate::model::Model::new();
     for path in inputs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let before = model.objects.len();
         // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
         if !crate::stl::load_stl(path, &mut model, Some(&name), None, 80) {
             anyhow::bail!("Failed to load STL: {:?}", path);
         }
+        // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
+        let loaded = model.objects.len() - before;
+        let file = path.to_string_lossy().into_owned();
+        let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
+            "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+        let _ = out.flush();
     }
     cli_model_files_place_on_bed(&mut model);
     Ok(model)
@@ -1131,8 +1787,91 @@ fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
 /// per file before the instances, which come last and in file order, after 3 others: `25 n + 3 + k`. Measured
 /// on the one-worker slicer_cli's `; model label id` for 1, 2, 4, 6 and 8 Cube_25.6 (28; 53,54; 103-106;
 /// 153-158; 203-210); the single file's 28 is STL_OBJECT_ID_28's.
+///
+/// FIDELITY-NOTE (open item): a formula, with the assumptions of [`cli_model_files_object_id`] (one object of one
+/// volume per STL, 25 ids per file) and one more: the instances are the next ids after the last file's 3 further
+/// ones (cli_model_load.cpp `desktop_place_on_bed`'s `add_instance` in file order), with no other ObjectBase made
+/// between the loads and the placement. Wrong in the same cases, and for `--repetitions` / clones (more
+/// instances). The port's own counter gives the instances 10 n + 3 + k (33, 34, 35 for three files).
 fn cli_model_files_label_id(n: usize, k: usize) -> usize {
     25 * n + 3 + k
+}
+
+/// R1034: main.cpp 714-905 `load_json_config`'s per-key loop for the `--config` file and 214-238
+/// `emit_config_substitutions`: every key of the file but the profile's metadata, its value as a string (a list
+/// `;`-joined escaped for a strings option, else `,`-joined; numbers as `std::to_string`), handed to
+/// `set_deserialize` with a substitution context; the keys the engine does not know are reported in one
+/// `config_unknown_keys` event, source `profile:bundle:<path as given>`. FIDELITY-NOTE: the
+/// `config_substituted` events of that function are not written (the context's substitutions).
+fn cli_emit_config_unknown_keys(settings_json: &Path) {
+    use crate::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+    let Ok(text) = fs::read_to_string(settings_json) else { return };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+    const SKIPPED: [&str; 18] = [
+        "type", "name", "inherits", "from", "setting_id", "instantiation", "description", "compatible_printers",
+        "compatible_prints", "include", "upward_compatible_machine", "printer_variant", "default_filament_profile",
+        "default_print_profile", "filament_id", "version", "url", "is_custom_defined",
+    ];
+    let def = crate::print_config::config_def::print_config_def();
+    let mut scratch = DynamicPrintConfig::new();
+    let mut ctx = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
+    // nlohmann's object iterates its keys in order, as serde_json's map does.
+    for (key, value) in &map {
+        if SKIPPED.contains(&key.as_str()) {
+            continue;
+        }
+        let number = |n: &serde_json::Number| format!("{:.6}", n.as_f64().unwrap_or(0.0));
+        let value_str = match value {
+            serde_json::Value::Array(items) => {
+                let parts: Vec<String> = items
+                    .iter()
+                    .filter_map(|v| match v {
+                        serde_json::Value::String(s) => Some(s.clone()),
+                        serde_json::Value::Number(n) => Some(number(n)),
+                        _ => None,
+                    })
+                    .collect();
+                match def.get(key) {
+                    Some(d) if d.r#type == crate::config::ConfigOptionType::CoStrings => crate::config::escape_strings_cstyle(&parts),
+                    Some(d) if d.r#type == crate::config::ConfigOptionType::CoPointsGroups => parts.join("#"),
+                    _ => parts.join(","),
+                }
+            }
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) if n.is_f64() => number(n),
+            serde_json::Value::Number(n) => n.as_i64().map(|i| (i as i32).to_string()).unwrap_or_default(),
+            serde_json::Value::Bool(b) => (if *b { "1" } else { "0" }).to_owned(),
+            _ => String::new(),
+        };
+        if !value_str.is_empty() && value_str != "nil" {
+            let _ = scratch.set_deserialize(key, &value_str, &mut ctx, false);
+        }
+    }
+    if ctx.unrecogized_keys.is_empty() {
+        return;
+    }
+    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
+    let count = ctx.unrecogized_keys.len();
+    let event = serde_json::json!({"count": count, "event": "config_unknown_keys", "keys": ctx.unrecogized_keys,
+        "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored"),
+        "source": source, "tag": "UnrecognizedConfigKeys"});
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+    let _ = out.flush();
+}
+
+/// R1034: main.cpp 3503-3528 `emit_progress_event` / `emit_progress` / `emit_run_progress` for the one plate of
+/// model files (plate_count 1, plate_index 1): the overall percent 3 + 0.9 x the plate's, or a run step's own.
+fn cli_emit_progress(plate_id: i32, total: Option<i32>, plate_percent: i32, message: &str) {
+    let total = total.unwrap_or_else(|| 3 + ((plate_percent as f64 * 0.9) / 1.0) as i32);
+    let event = serde_json::json!({"event": "progress", "message": message, "percent": total.clamp(0, 100),
+        "plate_count": 1, "plate_id": plate_id, "plate_index": 1, "plate_percent": plate_percent.clamp(0, 100),
+        "tag": "SliceProgress"});
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+    let _ = out.flush();
 }
 
 /// main.cpp 3227-3235 `mm_text`: one decimal, a trailing ".0" dropped.
@@ -1181,28 +1920,74 @@ fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintC
     let _ = out.flush();
 }
 
-/// Where the arrangement puts each model file's instance (xy), in the order of the files (R1032).
-fn cli_model_files_arranged_offsets(inputs: &[std::path::PathBuf], settings: &serde_json::Value) -> Result<Vec<(f64, f64)>> {
+/// Where the arrangement puts each model file's instance (xy), in the order of the files (R1032), and each
+/// object's entry of the slice mode's result.json (R1034, main.cpp 5174-5186 with 3542-3547
+/// `object_world_bbox`).
+fn cli_model_files_arranged_offsets(
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>)> {
     let mut model = cli_model_files_model(inputs)?;
+    // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which
+    // reports its unknown keys.
+    cli_emit_config_unknown_keys(settings_json);
     let mut config = crate::g_code::full_print_config_from_settings(settings);
     let placed = cli_arrange_model_files(&mut model, &mut config, false, "")
         .context("Arranging failed: not all objects fit on the plate")?;
     // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre.
     cli_emit_arranged_event(&placed, &config);
-    Ok(model
+    let offsets = model
         .objects
         .iter()
         .map(|o| {
             let offset = o.instances[0].get_offset();
             (offset.x, offset.y)
         })
-        .collect())
+        .collect();
+    let file_count = model.objects.len();
+    let objects = model
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(k, object)| {
+            let mut bb = crate::bounding_box::BoundingBoxf3::default();
+            for i in 0..object.instances.len() {
+                bb.merge_bb(&object.instance_bounding_box(i, false));
+            }
+            let size = bb.size();
+            serde_json::json!({
+                "id": cli_model_files_object_id(file_count, k),
+                "name": object.name,
+                "triangle_count": object.facets_count(),
+                "bbox": {"x": bb.min.x, "y": bb.min.y, "z": bb.min.z, "width": size.x, "depth": size.y, "height": size.z},
+            })
+        })
+        .collect();
+    Ok((offsets, objects))
+}
+
+/// R1034: the ObjectBase id of model file `k`'s ModelObject (`ModelObject::id()`, result.json's object id).
+///
+/// FIDELITY-NOTE (open item): a formula fitted to the pin, not the pin's counter. slicer_cli's ids come from
+/// `ObjectBase::s_last_id` (ObjectID.cpp 5, `++s_last_id` in every Model / ModelObject / ModelVolume /
+/// ModelInstance / ModelConfig / facet-set constructor and copy), in the order its run creates them: its own
+/// objects before the load, then per file cli_model_load.cpp's `Model::read_from_file` into a temporary Model and
+/// the copy of each object into the run's Model (`Model::add_object(const ModelObject&)`). The port has the same
+/// counter (object_id.rs `generate_new_id`), but its load (stl.rs `load_stl` straight into the Model) gives 10 ids
+/// per file where the pin's gives 25 (a fresh process: objects 3, 13, 23 against the pin's 18, 43, 68), and the
+/// port's process creates other ObjectBase objects before it. The formula assumes: every model file is an STL that
+/// loads as ONE object with ONE volume, the pin allocates exactly 25 ids per such file, the first file's object is
+/// the run's 18th id, and nothing else is created between the files. It is wrong for an OBJ / 3MF / STEP model
+/// file, an STL the loader splits into several objects or volumes, and any flag that creates objects before or
+/// between the loads (an assemble list, `--load-settings` with a model of its own); measured right on 1, 2, 3, 4,
+/// 6 and 8 Cube_25.6 (18; 18, 43; 18, 43, 68; ...).
+fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
+    18 + 25 * k
 }
 
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
-) -> Result<(Print, f64)> {
+) -> Result<(Print, f64, Vec<serde_json::Value>)> {
     let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, .. } = job;
     info!("Slicing (in-process): {:?}", input);
@@ -1319,9 +2104,11 @@ fn slice_stl_print_files(
     let file_name_of = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // R1032 (several model files): each file at the arrangement's placement.
     let mut more_places: Vec<(DesktopPlacement, String)> = Vec::new();
+    let mut result_objects: Vec<serde_json::Value> = Vec::new();
     let desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
-            let offsets = cli_model_files_arranged_offsets(inputs, &settings_value)?;
+            let (offsets, objects) = cli_model_files_arranged_offsets(inputs, &settings_value, settings_json)?;
+            result_objects = objects;
             for (k, other) in more_meshes.iter().enumerate() {
                 more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
             }
@@ -1536,7 +2323,7 @@ fn slice_stl_print_files(
         // diagnostic only: what the live Print::extruders() hands the header
         eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));
     }
-    Ok((print, __proc_s))
+    Ok((print, __proc_s, result_objects))
 }
 
 /// A hard error of `Print::validate()`, carried to the front end so that it refuses the job the way

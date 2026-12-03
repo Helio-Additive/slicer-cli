@@ -12,7 +12,14 @@ with the layer's print_z and the region's density (Fill3DHoneycomb.cpp
 190-296), for the sparse infill and its anchors. lightning (R1033): the object's
 FillLightning::Generator (PrintObject.cpp 2865-2952 builds it in
 bridge_over_infill on the fill surfaces grown under the bridges, Generator.cpp
-66-230) handed to the sparse infill and its anchors (Fill.cpp 723 / 921). Pass the CLI executable and --record to regenerate the vectors from
+66-230) handed to the sparse infill and its anchors (Fill.cpp 723 / 921).
+supportcubic and adaptivecubic (R1034): the object's octrees
+(PrintObject::prepare_adaptive_infill_data, PrintObject.cpp 1430-1465: the
+mesh rotated into the octree's frame and the internal bridges triangulated,
+built in bridge_over_infill, 2958-2966) handed to FillAdaptive::Filler for the
+sparse infill and its anchors (Fill.cpp 705 / 918), whose paths stay
+reversible, and no lower sparse lines for the floating vertical shell above
+such an infill (Fill.cpp 748-754). Pass the CLI executable and --record to regenerate the vectors from
 the pinned Bambu CLI (the recorded file was written by a build of it limited to
 one worker).
 """
@@ -34,6 +41,8 @@ CASES = {
     "3dhoneycomb": {"sparse_infill_pattern": "3dhoneycomb"},
     "lightning": {"sparse_infill_pattern": "lightning"},
     "lightning-40": {"sparse_infill_pattern": "lightning", "sparse_infill_density": "40%"},
+    "supportcubic": {"sparse_infill_pattern": "supportcubic"},
+    "adaptivecubic": {"sparse_infill_pattern": "adaptivecubic"},
 }
 # Keys a case is known to differ in still (case -> keys); checked to keep differing so a fix shows up.
 OPEN = {}

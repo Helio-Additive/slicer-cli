@@ -46,13 +46,15 @@ fn edge_grid_cells_match_the_pin() {
                 g.push_str(&format!(" {},{}:{}", iy, ix, range.len()));
                 for &(ci, si) in range {
                     let seg = grid.segment((ci, si));
+                    let ln = grid.line((ci, si));
                     g.push_str(&format!(" {}/{}/{}/{}/{}/{}", ci, si, seg.a.x, seg.a.y, seg.b.x, seg.b.y));
+                    g.push_str(&format!("/{}/{}/{}/{}", ln.a.x, ln.a.y, ln.b.x, ln.b.y));
                 }
                 visited += 1;
                 visited < stop
             });
             let r = grid.closest_point_signed_distance(&pt, radius);
-            g.push_str(&format!(" | {} {} {} {:016x} {:016x}", r.is_valid() as i32, r.contour_idx as u64, r.start_point_idx as u64, r.distance.to_bits(), r.t.to_bits()));
+            g.push_str(&format!(" | {} {} {} {:016x} {:016x}", r.valid() as i32, r.contour_idx as u64, r.start_point_idx as u64, r.distance.to_bits(), r.t.to_bits()));
             g
         };
         if got.trim() != rhs.trim() {

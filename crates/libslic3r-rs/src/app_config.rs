@@ -2236,3 +2236,24 @@ impl AppConfigOverloads for AppConfig {
         AppConfig::config_path_mode(mode)
     }
 }
+
+/// R1034: AppConfig.hpp:70-81 `bool get(const std::string &section, const std::string &key, std::string &value)
+/// const` under its C++ name (the inherent `get_opt` returns the value instead of filling one): `value` cleared,
+/// then the stored value when the section and the key exist; false when either is missing.
+pub trait AppConfigGetIntoValue {
+    fn get(config: &AppConfig, section: &str, key: &str, value: &mut String) -> bool;
+}
+
+impl AppConfigGetIntoValue for AppConfig {
+    fn get(config: &AppConfig, section: &str, key: &str, value: &mut String) -> bool {
+        value.clear();
+        let Some(it) = config.m_storage.get(section) else {
+            return false;
+        };
+        let Some(it2) = it.get(key) else {
+            return false;
+        };
+        *value = it2.clone();
+        true
+    }
+}

@@ -529,10 +529,23 @@ pub fn post_process_wipe_tower_moves_tc(
     // Process line-by-line. Splitting on '\n' and re-joining on '\n' preserves
     // the original newline structure exactly (unlike the C++ getline loop, which
     // appends one trailing blank line, added at the end under TOWER_XFORM_TRAILING_BLANK).
+    // R1034 TOWER_XFORM_ARCS (faithful): GCode.cpp 1403-1404 transforms the `G2 ` and `G3 ` lines as the `G1 `
+    // ones (their X and Y; I and J stay as they are), each rebuilt with its own command. `=0`: `G1 ` only, the
+    // arcs left in the tower's frame.
+    let arcs_gate = crate::faithful_gate("TOWER_XFORM_ARCS");
     let processed: Vec<String> = gcode
         .split('\n')
         .map(|line| {
-            if !line.starts_with("G1 ") {
+            let cur_gcode_start = if line.starts_with("G1 ") {
+                "G1 "
+            } else if arcs_gate && line.starts_with("G2 ") {
+                "G2 "
+            } else if arcs_gate && line.starts_with("G3 ") {
+                "G3 "
+            } else {
+                ""
+            };
+            if cur_gcode_start.is_empty() {
                 // GCode.cpp:1133-1145: after the change-filament placeholder the
                 // tracker forgets its position, so the next move re-emits X and Y.
                 if line == "[change_filament_gcode]" && crate::faithful_gate("TOWER_XFORM_TC_RESET") {
@@ -586,7 +599,7 @@ pub fn post_process_wipe_tower_moves_tc(
             let ty = pos.x * sin_a + pos.y * cos_a + translation.y;
 
             if tx != old_pos.x || ty != old_pos.y {
-                let mut oss = String::from("G1 ");
+                let mut oss = String::from(cur_gcode_start);
                 if tx != old_pos.x {
                     oss.push_str(&format!(" X{:.3}", tx));
                 }
@@ -595,8 +608,8 @@ pub fn post_process_wipe_tower_moves_tc(
                 }
                 oss.push(' ');
                 old_pos = crate::gcode::wipe_tower::Vec2f::new(tx, ty);
-                // Replace the leading "G1 " of line_out with the rebuilt prefix.
-                line_out.replacen("G1 ", &oss, 1)
+                // Replace the leading command of line_out with the rebuilt prefix.
+                line_out.replacen(cur_gcode_start, &oss, 1)
             } else {
                 // Transformed position unchanged from the previous move. C++ leaves
                 // `line` as-is here (GCode.cpp:1120-1132 only rewrites inside the
@@ -2279,7 +2292,12 @@ pub fn extrude_loop(
     if split_at_last_pos {
         // GCode.cpp:6684 — `loop.split_at(last_pos, false)`, with the default
         // epsilon of ExtrusionEntity.hpp, scaled<double>(0.001).
-        loop_copy.split_at(&last_pos, false, crate::scale(0.001) as f64);
+        // R1034 SKIRT_SPLIT_PRINT_FRAME (faithful): a loop the pin prints in print coordinates (the skirt,
+        // GCode.cpp 5761) is split there too: the projection of `last_pos` onto a segment is cast to coord_t
+        // (Polyline::split_at, Line point casts), which truncates toward zero, so the split point of the
+        // object-frame loop can be 1 unit off. With the frame shift of SKIRT_CLIP_PRINT_FRAME set, the loop and
+        // last_pos are moved into print coordinates for the split and back. `=0`: split in the object frame.
+        split_loop_at_last_pos(&mut loop_copy, last_pos);
     } else {
         // SeamPlacer.cpp:1521-1527 — try the vertex rotate first, project only as a
         // fallback. See `apply_seam_split`.
@@ -2831,6 +2849,32 @@ thread_local! {
     /// R1033 SKIRT_CLIP_PRINT_FRAME: the translation (scaled) from the frame of the loops `extrude_loop` is
     /// handed to the print coordinates the pin clips them in; (0, 0) clips in the frame they come in.
     static LOOP_CLIP_FRAME_SHIFT: std::cell::Cell<(i64, i64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// GCode.cpp:6684 `loop.split_at(last_pos, false)` (the default epsilon of ExtrusionEntity.hpp,
+/// scaled<double>(0.001)). R1034 SKIRT_SPLIT_PRINT_FRAME (faithful): a loop the pin prints in print coordinates
+/// (the skirt, GCode.cpp 5761) is split there: the projection of `last_pos` onto a segment is cast to coord_t,
+/// which truncates toward zero, so the object frame's split point can be 1 unit off. With the frame shift of
+/// SKIRT_CLIP_PRINT_FRAME set, the loop and `last_pos` go into print coordinates for the split and come back.
+/// `=0`: the split in the object frame.
+fn split_loop_at_last_pos(loop_: &mut crate::extrusion_entity::ExtrusionLoop, last_pos: Point) {
+    let shift = LOOP_CLIP_FRAME_SHIFT.with(|c| c.get());
+    if shift != (0, 0)
+        && loop_.paths.iter().all(|p| p.polyline.fitting_result.is_empty())
+        && crate::faithful_gate("SKIRT_SPLIT_PRINT_FRAME")
+    {
+        let v = Point::new(shift.0, shift.1);
+        for path in &mut loop_.paths {
+            path.polyline.translate(v);
+        }
+        loop_.split_at(&Point::new(last_pos.x + shift.0, last_pos.y + shift.1), false, crate::scale(0.001) as f64);
+        let back = Point::new(-shift.0, -shift.1);
+        for path in &mut loop_.paths {
+            path.polyline.translate(back);
+        }
+    } else {
+        loop_.split_at(&last_pos, false, crate::scale(0.001) as f64);
+    }
 }
 
 /// Runs `f` with the loops of `extrude_loop` clipped in a frame shifted by `shift` (scaled), restoring the
@@ -3495,7 +3539,7 @@ fn travel_target_for_entity(
             // split at the nozzle's position; the travel goes to its first point.
             let mut probe = l.clone();
             probe.make_counter_clockwise();
-            probe.split_at(&last_pos, false, crate::scale(0.001) as f64);
+            split_loop_at_last_pos(&mut probe, last_pos);
             if let Some(fp) = probe
                 .paths
                 .first()
@@ -3601,7 +3645,7 @@ fn loop_first_role_as_extruded(
     let polygon = probe.as_polygon();
     let split_at_last_pos = loop_is_split_at_last_pos(&probe);
     if split_at_last_pos {
-        probe.split_at(&last_pos, false, crate::scale(0.001) as f64);
+        split_loop_at_last_pos(&mut probe, last_pos);
     } else {
         let seam_point = match active_place_seam(writer, &probe, &polygon, last_pos) {
             Some(p) => p,

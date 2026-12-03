@@ -724,10 +724,11 @@ pub fn build_aabb_tree_over_indexed_triangle_set(
     vertices: &[Point3F],
     faces: &[[usize; 3]],
 ) -> Tree {
-    // Opt-in gate AABB_DOUBLE_CENTROID_PIN: the pin's `Tree<3, double>` (double vertices) always takes the double
-    // centroid. Off (the default while the callers that build what the pin builds as a `Tree3f` still come
-    // here: sla/indexed_mesh.rs, aabb_mesh.rs, mesh_raycast.rs, texture_to_color), a triangle whose
-    // coordinates are all floats gets the float centroid.
+    // Faithful gate AABB_DOUBLE_CENTROID_PIN: the pin's `Tree<3, double>` (double vertices) always takes the double
+    // centroid. Every caller that builds what the pin builds as a `Tree3f` uses
+    // `build_aabb_tree_over_indexed_triangle_set_tree3f` (seam_placer.rs, sla/indexed_mesh.rs, aabb_mesh.rs,
+    // texture_to_color.rs, color_utils.rs; mesh_raycast.rs builds its float tree itself). Off, the earlier arm gives a
+    // triangle whose coordinates are all floats the float centroid.
     let mode = if aabb_double_centroid_pin() { CentroidMode::Double } else { CentroidMode::FloatWhenFloats };
     build_aabb_tree_over_indexed_triangle_set_impl(vertices, faces, mode)
 }
@@ -753,7 +754,7 @@ enum CentroidMode {
 
 fn aabb_double_centroid_pin() -> bool {
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *G.get_or_init(|| crate::opt_in_gate("AABB_DOUBLE_CENTROID_PIN"))
+    *G.get_or_init(|| crate::faithful_gate("AABB_DOUBLE_CENTROID_PIN"))
 }
 
 fn build_aabb_tree_over_indexed_triangle_set_impl(vertices: &[Point3F], faces: &[[usize; 3]], mode: CentroidMode) -> Tree {

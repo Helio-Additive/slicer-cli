@@ -1,6 +1,7 @@
 // Native vectors for tests/edge_grid_contours_native_parity.rs: EdgeGrid::Grid::create(const std::vector<Points>&,
 // resolution, open_polylines) (EdgeGrid.cpp 52-73: an open polyline whose ends meet is a closed contour without
-// its last point) over open and closed polylines, then for every contour num_segments, open, segment_idx_prev
+// its last point) over open and closed polylines, then for every contour its points [begin, end), num_segments, open,
+// segment_idx_prev
 // and segment_idx_next of every segment (EdgeGrid.hpp 50-62) and get_segments (72-81).
 // Build against the slicer_cli build tree's flags; run with no arguments, output on stdout.
 #include "libslic3r/EdgeGrid.hpp"
@@ -30,6 +31,8 @@ int main() {
         std::printf(" -> %zu", grid.contours().size());
         for (const auto &ct : grid.contours()) {
             std::printf(" [%zu %d", ct.num_segments(), int(ct.open()));
+            std::printf(" %d", int(ct.end() - ct.begin()));
+            for (const Point *p = ct.begin(); p != ct.end(); ++p) std::printf(" %d %d", int(p->x()), int(p->y()));
             for (size_t i = 0; i < ct.num_segments(); ++i) {
                 if (i > 0 || ! ct.open()) std::printf(" %zu", ct.segment_idx_prev(i)); else std::printf(" -");
                 std::printf(" %zu", ct.segment_idx_next(i));

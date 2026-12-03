@@ -1,6 +1,6 @@
 // Native vectors for tests/edge_grid_cells_native_parity.rs: EdgeGrid::Grid built from polygons,
 // its bbox / resolution / rows / cols, visit_cells_intersecting_box (an early stop included) with
-// every visited cell's cell_data_range and the segment() of each entry, and
+// every visited cell's cell_data_range and the segment() and line() of each entry, and
 // closest_point_signed_distance. Build against the slicer_cli build tree's flags; run with no
 // arguments, output on stdout.
 #include "libslic3r/EdgeGrid.hpp"
@@ -48,7 +48,9 @@ int main() {
                 std::printf(" %d,%d:%d", int(iy), int(ix), int(range.second - range.first));
                 for (auto it = range.first; it != range.second; ++it) {
                     auto seg = grid.segment(*it);
+                    Line ln = grid.line(*it);
                     std::printf(" %zu/%zu/%d/%d/%d/%d", it->first, it->second, int(seg.first.x()), int(seg.first.y()), int(seg.second.x()), int(seg.second.y()));
+                    std::printf("/%d/%d/%d/%d", int(ln.a.x()), int(ln.a.y()), int(ln.b.x()), int(ln.b.y()));
                 }
                 return ++visited < stop;
             };

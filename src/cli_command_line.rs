@@ -20,6 +20,9 @@ pub struct SliceRequest {
     /// R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` (cli_options.hpp; main.cpp 11181 arranges
     /// model files only with it).
     pub slice_plate: Option<i32>,
+    /// R1034: `--outputdir DIR`, where the slice mode writes `plate_<N>.gcode` and `result.json` (main.cpp 12836:
+    /// the current directory when not given).
+    pub outputdir: Option<PathBuf>,
     pub config: Option<PathBuf>,
     pub output: PathBuf,
     pub verbose: bool,
@@ -47,12 +50,11 @@ pub(crate) fn nozzle_override_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_NOZZLE_OVERRIDE")
 }
 
-/// R1033 (gate CLI_SEVERAL_MODEL_FILES, opt-in on the command line): `--slice N` with one or several model
-/// files. The G-code is slicer_cli's byte for byte (the engine's several-object path is faithful), but the
-/// slice mode's other outputs are not ported yet: `result.json` in `--outputdir` (main.cpp 12918-12925) and
-/// the refusal of a plate past the last one (main.cpp 13178-13195), so the flag stays opt-in.
+/// R1033/R1034 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1034): `--slice N` and `--outputdir DIR` with one or
+/// several model files: slicer_cli's G-code byte for byte in `<outputdir>/plate_1.gcode`, its result.json
+/// (main.cpp 3301-3497, 5097-5190), the refusal of a plate past the one plate (13178-13195). `=0` refuses them.
 pub(crate) fn several_model_files_enabled() -> bool {
-    native_tokens() && slicer::opt_in_gate("CLI_SEVERAL_MODEL_FILES")
+    native_tokens() && slicer::faithful_gate("CLI_SEVERAL_MODEL_FILES")
 }
 
 pub(crate) fn temperature_options_enabled() -> bool {
@@ -93,6 +95,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut normalize_legacy_gcode = true;
     let mut help = false;
     let mut slice_plate: Option<i32> = None;
+    let mut outputdir: Option<PathBuf> = None;
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -230,6 +233,8 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "single-instance" if native => {}
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
                 // main.cpp 11181).
+                // R1034: `--outputdir DIR` (cli_options.hpp), read by the slice mode.
+                "outputdir" if several_model_files_enabled() => outputdir = Some(value()?),
                 "slice" if several_model_files_enabled() => {
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
@@ -279,6 +284,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         input,
         more_inputs: inputs,
         slice_plate,
+        outputdir,
         config,
         output: output.unwrap_or_else(|| PathBuf::from("output.gcode")),
         verbose,

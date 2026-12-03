@@ -6453,5 +6453,123 @@
    "Intersection::intersect_line_dir",
    "Filler::_fill_surface_single"
   ]
+ },
+ {
+  "unit": "utils",
+  "round": 1034,
+  "evidence": "tests/normalize_utf8_nfc_native_parity.rs (normalize_utf8_nfc_matches_the_pin) against tests/data/normalize_utf8_nfc/gen.cpp, the pin's normalize_utf8_nfc (boost::locale::normalize(norm_nfc) on ICU 78.3, locale C.UTF-8): every code point but the surrogates as a one-character string (1,112,063; the 1,120 whose NFC differs listed with their NFC, every other one its own) and 15,000 random strings of 1 to 10 characters from starters, combining marks of many classes, precomposed letters, Hangul jamo and syllables, composition exclusions, singletons, CJK compatibility ideographs, musical symbols and two-part Indic vowels: equal. The data are the pin's ICU's (data/icu_nfc/gen.cpp through icu::Normalizer2::getNFCInstance). With the gate NORMALIZE_UTF8_NFC_ICU at 0 (the earlier identity) 9,391 differ.",
+  "functions": [
+   "normalize_utf8_nfc"
+  ]
+ },
+ {
+  "unit": "Arrange",
+  "round": 1034,
+  "evidence": "tests/arrange_polygon_bed_native_parity.rs (arrange_polygon_bed_matches_the_pin) against tests/data/arrange_polygon_bed/gen.cpp: arrangement::arrange on the 80 irregular beds of the end-to-end generator (chamfered corners and L shapes, an ExPolygon bin; 2 to 8 items, 0 to 2 fixed, rotations, distances, sequential printing), every item's translation, rotation, bed index and item id equal (397 items), with the object function of AutoArranger<ExPolygon> (Arrange.cpp 852-883) raising the pin's exception where boost::geometry::within throws and _trypack keeping the value-initialized optimizer result (nfpplacer.hpp 962-968, 1006-1015). tests/boost_within_polygon_native_parity.rs against tests/data/boost_within_polygon/gen.cpp: for 4,000 convex hulls against chamfered and L-shaped beds, sl::isInside's result or throw (173 throw) equal to arrange.rs boost_within_throws / shape_within.",
+  "functions": [
+   "AutoArranger::get_objfn"
+  ]
+ },
+ {
+  "unit": "Geometry",
+  "round": 1034,
+  "evidence": "tests/geometry_extract_native_parity.rs (geometry_extract_matches_the_pin) against tests/data/geometry_extract/gen.cpp (which includes Geometry.cpp to reach its statics): 2,000 transforms, assembled ones (translations, rotations about three axes and about Z, uniform and non-uniform scales, mirrors) and general 3x3 parts with skew: extract_rotation_matrix, extract_rotation_scale (both matrices), extract_scale (Transform::computeRotationScaling), contains_skew and extract_rotation equal, matrices and angles bit for bit.",
+  "functions": [
+   "extract_rotation",
+   "extract_rotation_matrix",
+   "extract_rotation_scale",
+   "extract_scale",
+   "contains_skew"
+  ]
+ },
+ {
+  "unit": "Polyline",
+  "round": 1034,
+  "evidence": "tests/polyline_foot_pt_native_parity.rs (polyline_foot_pt_matches_the_pin) against tests/data/polyline_foot_pt/gen.cpp: foot_pt over 3,000 polylines of 0 to 10 points (repeated points, query points on vertices and away) returns the same segment index and foot point; Polyline::new_scale over 3,000 lists of 0 to 5 unscaled points gives the same points.",
+  "functions": [
+   "foot_pt",
+   "Polyline::new_scale"
+  ]
+ },
+ {
+  "unit": "Geometry",
+  "round": 1034,
+  "evidence": "tests/polyline_foot_pt_native_parity.rs (polyline_foot_pt_matches_the_pin) against tests/data/polyline_foot_pt/gen.cpp: Geometry::contains(const ExPolygons&, const Point&) over 3,000 sets of 0 to 3 star-shaped ExPolygons (some with a hole) and points on a vertex, inside and outside: equal (839 inside).",
+  "functions": [
+   "contains"
+  ]
+ },
+ {
+  "unit": "utils",
+  "round": 1034,
+  "evidence": "tests/utils_headers_native_parity.rs (utils_headers_match_the_pin) against tests/data/utils_headers/gen.cpp: header_slic3r_generated() and header_gcodeviewer_generated() of the slicer_cli build (\"BambuStudio 02.09.01.70\", \"BambuStudio G-code Viewer 02.09.01.70\") equal.",
+  "functions": [
+   "header_slic3r_generated",
+   "header_gcodeviewer_generated"
+  ]
+ },
+ {
+  "unit": "Polyline",
+  "round": 1034,
+  "evidence": "tests/polyline_fitting_native_parity.rs (polyline_fitting_matches_the_pin) against tests/data/polyline_fitting/gen.cpp: 1,500 pairs of polylines with arcs and straight runs, three quarters fitted by the pin's simplify_by_fitting_arc: append of a point (append_fitting_result_after_append_points), append of a fitted or unfitted polyline onto a fitted, unfitted or empty one (append_fitting_result_after_append_polyline) and reset_to_linear_move give the same points and fitting results (start, end, path type).",
+  "functions": [
+   "Polyline::append_fitting_result_after_append_points",
+   "Polyline::append_fitting_result_after_append_polyline",
+   "Polyline::reset_to_linear_move"
+  ]
+ },
+ {
+  "unit": "EdgeGrid",
+  "round": 1034,
+  "evidence": "tests/edge_grid_line_cells_native_parity.rs (edge_grid_line_cells_match_the_pin) against tests/data/edge_grid_line_cells/gen.cpp: visit_cells_intersecting_line with need_consider_eps false and true (edge_grid.rs visit_cells_intersecting_line / visit_cells_intersecting_line_eps) over 150 grids and 3,000 segments inside the grid's box, endpoints on cell boundaries and a few units off them (within the scaled 10 * EPSILON) included: the same cells in the same order, a visitor that stops after 1 to 300 cells included. tests/edge_grid_cells_native_parity.rs (R1033 vectors) now reads closest_point_signed_distance's validity through ClosestPointResult::valid (EdgeGrid.hpp 147): equal on 2,400 queries.",
+  "functions": [
+   "Grid::visit_cells_intersecting_line",
+   "Grid::ClosestPointResult::valid"
+  ]
+ },
+ {
+  "unit": "EdgeGrid",
+  "round": 1034,
+  "evidence": "tests/edge_grid_cells_native_parity.rs (vectors regenerated with line()) against tests/data/edge_grid_cells/gen.cpp: for 3,323 non-empty cells of 19,077 visited, every entry of cell_data_range (contour and segment index), its segment() and its line() (EdgeGrid.hpp 402-407) equal. tests/edge_grid_contours_native_parity.rs (vectors regenerated with the points of [begin, end)) against tests/data/edge_grid_contours/gen.cpp: every contour's points from Contour::begin to Contour::end equal for 698 contours.",
+  "functions": [
+   "Grid::line",
+   "Grid::cell_data_range",
+   "Contour::begin",
+   "Contour::end"
+  ]
+ },
+ {
+  "unit": "Line",
+  "round": 1034,
+  "evidence": "tests/line_members_native_parity.rs (line_members_match_the_pin) against tests/data/line_members/gen.cpp: 4,000 lines with coordinates up to 1e3, 1e6 and 5e7, integer and fractional scale factors, collinear and vertical second lines: Line::scale (Point::operator*= truncating to coord_t, faithful gate LINE_SCALE_TRUNCATE_PIN; 3,003 differ with the earlier rounding arm), Line::translate, Line::reverse and line_alg::intersection (Line::intersection; 849 intersect) equal.",
+  "functions": [
+   "Line::scale",
+   "Line::reverse",
+   "intersection"
+  ]
+ },
+ {
+  "unit": "AABBTreeIndirect",
+  "round": 1034,
+  "evidence": "tests/aabb_tree_indirect_build_native_parity.rs and tests/aabb_tree_indirect_queries_native_parity.rs against their generators (the pin's Tree<3, double> over double vertices): with AABB_DOUBLE_CENTROID_PIN now faithful (always the double centroid, AABBTreeIndirect.hpp 707), every node of 80 trees (19,480 nodes, flat integer grids whose coordinates are floats included) and 2,000 + 3,000 queries equal. Every crate caller that the pin builds as a Tree3f now calls build_aabb_tree_over_indexed_triangle_set_tree3f (SLA/IndexedMesh.cpp 19/32, AABBMesh.cpp 17/30, TextureToColor.cpp 632-634, ColorUtils.cpp 714-716, SeamPlacer.cpp 634/665-666).",
+  "functions": [
+   "build_aabb_tree_over_indexed_triangle_set"
+  ]
+ },
+ {
+  "unit": "PrintObject",
+  "round": 1034,
+  "evidence": "tests/rust-engine/tee_infill_patterns.py with tests/rust-engine/data/tee_infill_patterns.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, supports off, sparse_infill_pattern supportcubic and adaptivecubic (cases supportcubic, adaptivecubic); also the Benchy of identical_jobs' benchy-tree-auto with supports off and the two patterns (108,702 and 108,662 lines). bridge_over_infill hands the bridge candidates' original surfaces with their layer's bottom to PrintObject::prepare_adaptive_infill_data (adaptive_fill_line_spacing, the object's mesh through to_octree * trafo_centered() in float, triangulate_expolygon_3d of the surfaces rotated into the octree's frame, build_octree for the adaptive and the support line spacing); the octrees lay the sparse infill and its anchors through FillAdaptive::Filler (gate FILL_ADAPTIVE_OCTREE_PIN). The four G-code files are byte-identical to slicer_cli's; with FILL_ADAPTIVE_OCTREE_PIN=0 both test cases fail (support cubic is laid as a grid, adaptive cubic is refused).",
+  "functions": [
+   "PrintObject::prepare_adaptive_infill_data"
+  ]
+ },
+ {
+  "unit": "GCode",
+  "round": 1034,
+  "evidence": "tests/rust-engine/skirt_first_layer.py case tower with tests/rust-engine/data/skirt_first_layer.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, two filament colours (sparse infill on the second), the prime tower and two skirt loops. With several extruders the export publishes the objects' first-instance bounding boxes (the job's live Model for a model file, gate GCODE_TRAVEL_POINTS_LIVE_MODEL) and get_path_of_change_filament turns them, start_end_points and bed_exclude_area into travel_point_1..3, which the tool change template writes on the second tool change (`M620.1 X54 Y0 ... P0/P1`, `M620.1 X54 Y245 ... P2`); the whole G-code file (18,671 body lines) is byte-identical to slicer_cli's (key gcode); with GCODE_TRAVEL_POINTS_LIVE_MODEL=0 the points are 0 and the case fails.",
+  "functions": [
+   "get_path_of_change_filament"
+  ]
  }
 ]

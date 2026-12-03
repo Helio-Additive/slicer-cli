@@ -1466,13 +1466,182 @@ pub fn decode_path(src: &str) -> String {
     src.to_string()
 }
 
-// Utils.cpp:1117  std::string normalize_utf8_nfc(const char *src)
-// BLOCKED for true NFC normalization: boost::locale::normalize(norm_nfc) needs
-// an ICU/locale backend (native, not wasm-safe). Faithfully returns the input
-// unchanged, which matches NFC for already-normalized ASCII/UTF-8 inputs.
+// utils.cpp:1096-1100  std::string normalize_utf8_nfc(const char *src)
+//   static std::locale locale_utf8(boost::locale::generator().generate(""));
+//   return boost::locale::normalize(src, boost::locale::norm_nfc, locale_utf8);
+// boost.locale's ICU backend converts the string to UTF-16 and asks ICU's NFC normalizer. Under the faithful gate
+// NORMALIZE_UTF8_NFC_ICU this is that normalization, from the data of the pin's ICU (data/icu_nfc/nfc.txt, written
+// by data/icu_nfc/gen.cpp through icu::Normalizer2::getNFCInstance): full canonical decomposition, canonical
+// ordering, canonical composition, Hangul by arithmetic. The locale is the environment's; with a UTF-8 one (as
+// C.UTF-8) the input is UTF-8 and this is the result. Off, the earlier arm returns the input unchanged.
 pub fn normalize_utf8_nfc(src: &str) -> String {
-    // Utils.cpp:1119-1120
-    src.to_string()
+    if !normalize_utf8_nfc_icu() {
+        return src.to_string();
+    }
+    let decomposed = nfc_decompose_and_reorder(src);
+    nfc_compose(decomposed).into_iter().filter_map(char::from_u32).collect()
+}
+
+fn normalize_utf8_nfc_icu() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("NORMALIZE_UTF8_NFC_ICU"))
+}
+
+/// The NFC data of the pin's ICU (data/icu_nfc/nfc.txt): canonical combining classes, raw canonical
+/// decompositions and the canonical composition pairs.
+struct NfcData {
+    ccc: std::collections::HashMap<u32, u8>,
+    decomposition: std::collections::HashMap<u32, Vec<u32>>,
+    composition: std::collections::HashMap<(u32, u32), u32>,
+}
+
+fn nfc_data() -> &'static NfcData {
+    static DATA: std::sync::OnceLock<NfcData> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icu_nfc/nfc.txt"));
+        let mut d = NfcData {
+            ccc: std::collections::HashMap::new(),
+            decomposition: std::collections::HashMap::new(),
+            composition: std::collections::HashMap::new(),
+        };
+        for line in text.lines() {
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            let mut f = line.split(' ');
+            let cp = u32::from_str_radix(f.next().expect("cp"), 16).expect("cp hex");
+            let ccc: u8 = f.next().expect("ccc").parse().expect("ccc");
+            if ccc != 0 {
+                d.ccc.insert(cp, ccc);
+            }
+            match f.next() {
+                Some("-") | None => {}
+                Some(list) => {
+                    let cps: Vec<u32> = list.split(',').map(|h| u32::from_str_radix(h, 16).expect("hex")).collect();
+                    if f.next() == Some("c") {
+                        d.composition.insert((cps[0], cps[1]), cp);
+                    }
+                    d.decomposition.insert(cp, cps);
+                }
+            }
+        }
+        d
+    })
+}
+
+// Hangul syllables (Unicode chapter 3.12, as ICU's Hangul helpers compute them).
+const HANGUL_S_BASE: u32 = 0xAC00;
+const HANGUL_L_BASE: u32 = 0x1100;
+const HANGUL_V_BASE: u32 = 0x1161;
+const HANGUL_T_BASE: u32 = 0x11A7;
+const HANGUL_L_COUNT: u32 = 19;
+const HANGUL_V_COUNT: u32 = 21;
+const HANGUL_T_COUNT: u32 = 28;
+const HANGUL_N_COUNT: u32 = HANGUL_V_COUNT * HANGUL_T_COUNT;
+const HANGUL_S_COUNT: u32 = HANGUL_L_COUNT * HANGUL_N_COUNT;
+
+fn nfc_ccc(cp: u32) -> u8 {
+    nfc_data().ccc.get(&cp).copied().unwrap_or(0)
+}
+
+/// The full canonical decomposition of `cp` (the raw decompositions applied recursively, Hangul by arithmetic).
+fn nfc_decompose_char(cp: u32, out: &mut Vec<u32>) {
+    if (HANGUL_S_BASE..HANGUL_S_BASE + HANGUL_S_COUNT).contains(&cp) {
+        let s_index = cp - HANGUL_S_BASE;
+        out.push(HANGUL_L_BASE + s_index / HANGUL_N_COUNT);
+        out.push(HANGUL_V_BASE + (s_index % HANGUL_N_COUNT) / HANGUL_T_COUNT);
+        let t = HANGUL_T_BASE + s_index % HANGUL_T_COUNT;
+        if t != HANGUL_T_BASE {
+            out.push(t);
+        }
+        return;
+    }
+    match nfc_data().decomposition.get(&cp) {
+        Some(d) => {
+            for &c in d {
+                nfc_decompose_char(c, out);
+            }
+        }
+        None => out.push(cp),
+    }
+}
+
+/// Canonical decomposition, then the canonical ordering of every run of non-starters (a stable sort by class).
+fn nfc_decompose_and_reorder(src: &str) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::with_capacity(src.len());
+    for ch in src.chars() {
+        nfc_decompose_char(ch as u32, &mut out);
+    }
+    // canonical ordering: bubble each non-starter back past higher classes
+    for i in 1..out.len() {
+        let cc = nfc_ccc(out[i]);
+        if cc == 0 {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 {
+            let pc = nfc_ccc(out[j - 1]);
+            if pc > cc {
+                out.swap(j - 1, j);
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// `composePair(a, b)`: Hangul LV and LV + T by arithmetic, the canonical composition pairs otherwise.
+fn nfc_compose_pair(a: u32, b: u32) -> Option<u32> {
+    if (HANGUL_L_BASE..HANGUL_L_BASE + HANGUL_L_COUNT).contains(&a) && (HANGUL_V_BASE..HANGUL_V_BASE + HANGUL_V_COUNT).contains(&b) {
+        return Some(HANGUL_S_BASE + ((a - HANGUL_L_BASE) * HANGUL_V_COUNT + (b - HANGUL_V_BASE)) * HANGUL_T_COUNT);
+    }
+    if (HANGUL_S_BASE..HANGUL_S_BASE + HANGUL_S_COUNT).contains(&a)
+        && (a - HANGUL_S_BASE) % HANGUL_T_COUNT == 0
+        && b > HANGUL_T_BASE
+        && b < HANGUL_T_BASE + HANGUL_T_COUNT
+    {
+        return Some(a + (b - HANGUL_T_BASE));
+    }
+    nfc_data().composition.get(&(a, b)).copied()
+}
+
+/// Canonical composition: each character joins the last starter when nothing between blocks it (a character
+/// of class zero or of a class not lower than its own) and the pair composes.
+fn nfc_compose(mut s: Vec<u32>) -> Vec<u32> {
+    if s.is_empty() {
+        return s;
+    }
+    let mut starter_pos = 0usize;
+    let mut starter_ch = s[0];
+    let mut last_class: u32 = nfc_ccc(starter_ch) as u32;
+    if last_class != 0 {
+        last_class = 256; // a string starting with a non-starter: nothing composes with it
+    }
+    let mut comp_pos = 1usize;
+    for decomp_pos in 1..s.len() {
+        let ch = s[decomp_pos];
+        let ch_class = nfc_ccc(ch) as u32;
+        let composite = nfc_compose_pair(starter_ch, ch);
+        match composite {
+            Some(c) if last_class < ch_class || last_class == 0 => {
+                s[starter_pos] = c;
+                starter_ch = c;
+            }
+            _ => {
+                if ch_class == 0 {
+                    starter_pos = comp_pos;
+                    starter_ch = ch;
+                }
+                last_class = ch_class;
+                s[comp_pos] = ch;
+                comp_pos += 1;
+            }
+        }
+    }
+    s.truncate(comp_pos);
+    s
 }
 
 // utils.cpp:1102  std::vector<std::string> split_string(const std::string &str, char delimiter)

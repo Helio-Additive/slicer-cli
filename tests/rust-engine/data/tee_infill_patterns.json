@@ -18,5 +18,15 @@
   "status": 0,
   "lines": 6755,
   "gcode": "1289796bf669765d2625d9382b11a3a8c5c61e75ce1738fa9105216ad97f7981"
+ },
+ "supportcubic": {
+  "status": 0,
+  "lines": 6140,
+  "gcode": "b383d7ea64e92c8f35521655b0ef0a7d51c83a22e869cbf7a4ae9b540023a2b5"
+ },
+ "adaptivecubic": {
+  "status": 0,
+  "lines": 6140,
+  "gcode": "4052b776889d61eee403b1db7bb754bd28e5d1efc6ab1a4c8123fd26e02dbd9b"
  }
 }

@@ -6911,6 +6911,61 @@ pub fn generate_fill_lightning_pin(
     paths
 }
 
+/// R1034 FILL_ADAPTIVE_OCTREE_PIN: ipAdaptiveCubic / ipSupportCubic as make_fills lays them: FillAdaptive::Filler
+/// (FillBase.cpp 49-50) with the object's octree of the pattern (Fill.cpp 705), `f->z = this->print_z` (Fill.cpp
+/// 703), through Fill::fill_surface (FillBase.cpp 99-113: offset by half a spacing, the island's direction,
+/// `_fill_surface_single` = FillAdaptive.cpp 1326-1417) with the FillParams of Fill.cpp 789-797.
+pub fn generate_fill_adaptive_pin(
+    fill_area: &[ExPolygon],
+    config: &InfillConfig,
+    layer_index: usize,
+    z: f64,
+    density: f64,
+    multiline: i32,
+    anchor_length: f64,
+    anchor_length_max: f64,
+    octree: &super::fill_adaptive::Octree,
+) -> Vec<InfillPath> {
+    // FillAdaptive never writes `this->spacing`: no adjusted spacing is handed to the slicing path.
+    ADJUSTED_SPACING_MM.with(|c| c.set(None));
+    let mut paths = Vec::new();
+    let mut base = Fill::new();
+    live_fill_members(&mut base, config, layer_index);
+    let mut f = super::fill_adaptive::Filler { z, spacing: base.spacing, adapt_fill_octree: Some(octree) };
+    // Fill.cpp:789-797
+    let mut params = FillParams::new();
+    params.density = density;
+    params.multiline = multiline;
+    params.dont_adjust = false;
+    params.anchor_length = anchor_length;
+    params.anchor_length_max = anchor_length_max;
+    for expoly in fill_area {
+        let surface = live_surface(expoly, config);
+        // Fill.cpp:844 — the spacing is reset for each expolygon.
+        f.spacing = base.spacing;
+        // FillBase.cpp:102
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let expp = crate::clipper_utils::offset_ex_expolygon_clib(
+            &surface.expolygon,
+            delta as f64,
+            crate::clipper_utils::OffsetJoinType::Miter,
+            3.0,
+        );
+        // FillBase.cpp:104-111
+        let direction = base._infill_direction(&surface);
+        let mut polylines: Vec<Polyline> = Vec::new();
+        for ex in expp {
+            f._fill_surface_single(&params, surface.thickness_layers as u32, &direction, ex, &mut polylines);
+        }
+        for polyline in polylines {
+            if polyline.points.len() >= 2 {
+                paths.push(InfillPath::Line(polyline));
+            }
+        }
+    }
+    paths
+}
+
 /// The monotonic lines of a top surface through `FillMonotonicLineWGapFill::fill_surface_by_lines`
 /// (FILL_RECTILINEAR_PIN): the slicing path hands the spacing of the flow over as the extrusion width.
 fn generate_fill_monotonic_line_w_gap_fill_pin(fill_area: &[ExPolygon], config: &InfillConfig, layer_index: usize) -> Vec<InfillPath> {

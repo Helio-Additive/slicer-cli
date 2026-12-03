@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1033) |
+| Fixture | As brought over (R808) | Now (R1034) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1033:
+missing most often. Lines of the oracle's body the port has verbatim, at R1034:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1033 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1034 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -489,6 +489,22 @@ together with `--slice 1` are `slicer_cli`'s G-code byte for byte, behind
 an opt-in gate on the command line. A 3MF's transforms are read with
 `boost::split` and C's `atof` as the pin reads them. The fixtures keep their
 bytes.
+
+R1034 put the adaptive octree on the live path (PrintObject.cpp 1430-1465,
+2958-2966; Model.cpp 1708-1735): support cubic and adaptive cubic on the
+pillar under a slab and on the Benchy without supports are byte-identical to
+a one-thread `slicer_cli`, and adaptive cubic is no longer refused. With a
+prime tower the first layer primes the tower before the skirt (GCode.cpp
+5696-5786) and the tower's G-code takes its rib offset (759-779): the pillar
+with two filaments, a tower and two skirt loops is byte-identical, with a
+brim too. The skirt goes around several objects (Print.cpp 2893-2918).
+`--slice` is taken by default now: the slice mode writes `plate_<N>.gcode`
+and `result.json` in `--outputdir` as `slicer_cli` writes them, refuses a
+plate past the last one, and prints its own events; two and three cubes, and
+two cubes with a skirt, are byte-identical. Names are normalized to NFC from
+tables generated from the pin's ICU, and an irregular bed is arranged as the
+pin arranges it, its int64 overflow included. Ten jobs joined the
+byte-identical list, thirty-eight in all. The fixtures keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -713,7 +729,11 @@ R1028), and the brim of the live STL path from an unknown position and with
 the skirt's wipe path (GCode.cpp 3213, 6830-6837; R1029), and the refusal of
 a multi-diameter plate with one nozzle diameter (main.cpp 11941-11970,
 cli_nozzle_diameter.cpp 93-113; R1030), and the skirt's convex hull for the
-start G-code's bed-mesh box (Print.cpp 3013-3015; R1032). Open:
+start G-code's bed-mesh box (Print.cpp 3013-3015; R1032), and the slice mode
+of `--slice N` for model files: `--outputdir`, `plate_<N>.gcode`,
+`result.json` (main.cpp 3103-3160, 3301-3497, 5097-5190), the refusal of a
+plate past the last one (13178-13195), the `model_loaded`,
+`config_unknown_keys` and front-end progress events (R1034). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -726,39 +746,35 @@ start G-code's bed-mesh box (Print.cpp 3013-3015; R1032). Open:
   R1028), and `_Nester::execute`, the first-fit selection, the placer's
   `finalAlign` and `arrange` itself for a rectangular or infinite bed
   (Arrange.cpp 915-1099, 1195-1236; R1029), each equal to the pin on
-  generated input, a circular bed too (R1031). An irregular bed is refused:
-  the pin's `boost::geometry::within` overflows in int64 on some hulls and
-  throws, and libnest2d keeps a zero score that wins (not ported). The
-  R*-tree the object function queries (boost's rstar<16,4>) is ported
-  (R1033). The command line's arrangement of model files (main.cpp
+  generated input, a circular bed too (R1031), an irregular bed too (R1034:
+  the pin's `boost::geometry::within` wraps in int32 and int64 on some hulls
+  and throws, and `_trypack` keeps a zero score that wins; the port follows
+  that path). The R*-tree the object function queries (boost's rstar<16,4>)
+  is ported (R1033). The command line's arrangement of model files (main.cpp
   3685-3745, 4659-4762, ModelArrange.cpp 91-150) places two to eight cubes
   where `slicer_cli` does (R1031, R1032), around a prime tower's fixed item
   too (4547-4651, R1032). With `--slice N`, the flag `slicer_cli` arranges
   model files with (11181), two, three, four, six and eight cubes sliced
   together are `slicer_cli`'s G-code byte for byte, each file its own object
-  (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033). The flag stays
-  behind the opt-in gate `CLI_SEVERAL_MODEL_FILES`: the slice mode's
-  `result.json` (main.cpp 12918-12925) and its refusal of a plate past the
-  last one (13178-13195) are not ported, so `slicer_cli-rust` refuses
-  `--slice` by default.
+  (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033), and the slice
+  mode's outputs are `slicer_cli`'s (R1034). Open there: the object and label
+  ids in `result.json` and the label-object block come from formulas that
+  hold for STL files of one object each (the pin counts `ObjectBase` ids as
+  cli_model_load.cpp creates and copies its Models); the engine's own
+  progress lines (`Print::set_status`), `filament_map_limited` and
+  `config_substituted` are not printed; `--slice` takes STL files only.
 - Supports: a raft job with its own layer heights still slices from the bed.
   The live export prints a layer's support in one pass; the pin prints it in
   two when `support_filament` and `support_interface_filament` differ
   (GCode.cpp 5405-5422).
-- Infill patterns on the pillar without supports: cubic, triangles,
-  tri-hexagon, grid, honeycomb, 3D honeycomb and lightning are `slicer_cli`'s
-  byte for byte; support cubic fills as grid (the adaptive octree is not
-  wired: 5,073 of 6,187), and adaptive cubic is refused. FillAdaptive's
-  octree and filler agree with the pin on a generated mesh (R1033) but are
-  not on the live path.
-- The skirt: the pin's `_make_skirt` (Print.cpp 2869-3011) runs for one object,
-  also around a brim (R1027, R1028) and around a prime tower (R1033); several
-  objects (the instances' shifts, 2913-2918) still run the older code. With a
-  prime tower the first layer prints the skirt before the tower, the pin
-  primes the tower first (the pillar with two filaments and two skirt loops:
-  13,989 of 18,602 lines in order on the calibration settings).
-- Unicode names: `normalize_utf8_nfc` returns its input; `slicer_cli`
-  normalizes to NFC with boost.locale on ICU. No normalizer is vendored.
+- Infill patterns: every sparse pattern measured on the pillar without
+  supports is `slicer_cli`'s byte for byte (R1034: support cubic and
+  adaptive cubic). `adaptive_fill_line_spacing` does not take
+  `extrusion_width_for_nozzle` for a printer of several nozzles.
+- The brim of an object with supports, and several objects' brims, are still
+  printed before the skirt's tool change on a first layer with a prime tower
+  (the deferral of GCode.cpp 5843, 5925-5937 covers one object without
+  supports).
 - A prime tower without tool changes on two extruders (a cube, synthetic
   two-extruder settings with the smooth time-lapse): the tower blocks and
   their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in

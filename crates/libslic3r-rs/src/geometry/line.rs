@@ -418,9 +418,15 @@ impl Line {
         }
     }
 
-    /// Scale the line about the origin.
+    /// Scale the line about the origin. Line.hpp:158 `void scale(double factor) { this->a *= factor; this->b *= factor; }`:
+    /// Point.hpp:199 `Point::operator*=(const double&)` converts `x * rhs` back to coord_t (int32_t) by truncation
+    /// (faithful gate LINE_SCALE_TRUNCATE_PIN); the earlier arm rounds half to even.
     #[inline]
     pub fn scale(&self, factor: CoordF) -> Self {
+        if line_scale_truncate_pin() {
+            let mul = |p: &Point| Point::new(((p.x as i32) as CoordF * factor) as i32 as Coord, ((p.y as i32) as CoordF * factor) as i32 as Coord);
+            return Self { a: mul(&self.a), b: mul(&self.b) };
+        }
         Self {
             a: self.a * factor,
             b: self.b * factor,
@@ -1203,4 +1209,9 @@ impl LineRotate<(CoordF, &Point)> for Line {
         crate::geometry::PointRotate::<(CoordF, &Point)>::rotate(&mut self.a, (angle, center));
         crate::geometry::PointRotate::<(CoordF, &Point)>::rotate(&mut self.b, (angle, center));
     }
+}
+
+fn line_scale_truncate_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("LINE_SCALE_TRUNCATE_PIN"))
 }

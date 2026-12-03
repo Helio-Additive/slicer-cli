@@ -31,6 +31,12 @@ fn edge_grid_contours_match_the_pin() {
         for ct in grid.contours() {
             contours += 1;
             got.push_str(&format!(" [{} {}", ct.num_segments(), ct.open() as i32));
+            // Contour::begin / end: the points of [begin, end)
+            let pts: Vec<&Point> = ct.begin().take(ct.begin().len() - ct.end().len()).collect();
+            got.push_str(&format!(" {}", pts.len()));
+            for p in pts {
+                got.push_str(&format!(" {} {}", p.x, p.y));
+            }
             for i in 0..ct.num_segments() {
                 if i > 0 || !ct.open() {
                     got.push_str(&format!(" {}", ct.segment_idx_prev(i)));

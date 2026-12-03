@@ -356,6 +356,15 @@ pub struct PrintObject {
     /// the generator is built from (`Generator::infill_outlines_of_object` at that point) and the generator is
     /// built from them where it is read.
     lightning_infill_outlines: Option<Vec<Vec<crate::geometry::Polygon>>>,
+
+    /// Print.hpp `std::pair<FillAdaptive::OctreePtr, FillAdaptive::OctreePtr> m_adaptive_fill_octrees`: the adaptive
+    /// cubic and the support cubic octree, built by bridge_over_infill (PrintObject.cpp 2966,
+    /// `prepare_adaptive_infill_data`), read by the anchors (2981-2983) and make_fills (1231). R1034
+    /// FILL_ADAPTIVE_OCTREE_PIN.
+    adaptive_fill_octrees: (
+        Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
+        Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
+    ),
 }
 
 impl PrintObject {
@@ -399,6 +408,7 @@ impl PrintObject {
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
+            adaptive_fill_octrees: (None, None),
         }
     }
 
@@ -441,6 +451,7 @@ impl PrintObject {
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
+            adaptive_fill_octrees: (None, None),
         }
     }
 
@@ -2750,6 +2761,149 @@ impl PrintObject {
         }
     }
 
+    /// Model.cpp 1708-1735 `ModelObject::raw_indexed_triangle_set()`, with Print.hpp 421-422 `trafo_centered()`,
+    /// from what the live object keeps of its ModelObject: the volumes of the seam placer's occlusion mesh (a
+    /// project: each volume's own mesh, its matrix, then `trafo_centered()`; the model parts only) or, for a model
+    /// file, its volume-local mesh with the volume offset and the translation of `trafo_centered()`
+    /// (`occlusion_place`). Each vertex goes through `(m * v.cast<double>()).cast<float>()` (Transform.h
+    /// `transform_right_product_impl`), the indices of a left-handed volume swap their first two. None when the
+    /// object keeps neither.
+    fn raw_indexed_triangle_set_and_trafo_centered(
+        &self,
+    ) -> Option<(Vec<[f32; 3]>, Vec<[usize; 3]>, crate::geometry::geometry::eigen::Transform3d)> {
+        use crate::geometry::geometry::eigen;
+        let from12 = |m: &[f64; 12]| -> eigen::Transform3d {
+            let mut t = eigen::identity();
+            for r in 0..3 {
+                for c in 0..3 {
+                    t[(r, c)] = m[r * 3 + c];
+                }
+                t[(r, 3)] = m[9 + r];
+            }
+            t
+        };
+        let translation = |v: &[f64; 3]| -> eigen::Transform3d {
+            let mut t = eigen::identity();
+            for r in 0..3 {
+                t[(r, 3)] = v[r];
+            }
+            t
+        };
+        let mut volumes: Vec<(&crate::triangle_mesh::TriangleMesh, eigen::Transform3d)> = Vec::new();
+        let trafo_centered = if let Some((vols, tc)) = self.occlusion_volumes.as_ref() {
+            // Model.cpp 1712 / 1721 `if (v->is_model_part())`.
+            for (mesh, m, negative) in vols {
+                if !*negative {
+                    volumes.push((mesh, from12(m)));
+                }
+            }
+            from12(tc)
+        } else if let (Some((vo, ot)), Some(local)) = (self.occlusion_place, self.raw_local_mesh.as_ref()) {
+            volumes.push((local, translation(&vo)));
+            translation(&ot)
+        } else {
+            return None;
+        };
+        let mut vertices: Vec<[f32; 3]> = Vec::new();
+        let mut indices: Vec<[usize; 3]> = Vec::new();
+        for (mesh, m) in volumes {
+            // Model.cpp 1723-1731
+            let i0 = vertices.len();
+            for v in mesh.vertices() {
+                let p = eigen::transform_mul_vec(&m, &eigen::Vec3d::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64));
+                vertices.push([p.x as f32, p.y as f32, p.z as f32]);
+            }
+            // ModelVolume::is_left_handed (Transformation::is_left_handed: the linear part's determinant < 0).
+            let left_handed = eigen::determinant3(&eigen::linear(&m)) < 0.0;
+            for i in 0..mesh.triangle_count() {
+                let t = mesh.triangle_indices(i);
+                let mut tri = [t[0] as usize + i0, t[1] as usize + i0, t[2] as usize + i0];
+                if left_handed {
+                    tri.swap(0, 1);
+                }
+                indices.push(tri);
+            }
+        }
+        Some((vertices, indices, trafo_centered))
+    }
+
+    /// PrintObject.cpp 1430-1465 — `std::pair<FillAdaptive::OctreePtr, FillAdaptive::OctreePtr>
+    /// PrintObject::prepare_adaptive_infill_data(const std::vector<std::pair<const Surface *, float>>
+    /// &surfaces_w_bottom_z) const`: the adaptive cubic and the support cubic octree of the object, built on its
+    /// mesh rotated into the octree's frame and on the triangulated internal bridges. The tbb loop over the
+    /// surfaces writes one output vector per surface and gathers them in order, as this serial loop does. None
+    /// for both when the object keeps no mesh (`raw_indexed_triangle_set_and_trafo_centered`).
+    fn prepare_adaptive_infill_data(
+        &self,
+        surfaces_w_bottom_z: &[(&crate::geometry::ExPolygon, f32)],
+    ) -> (Option<crate::fill::fill_adaptive::Octree>, Option<crate::fill::fill_adaptive::Octree>) {
+        use crate::fill::fill_adaptive::{adaptive_fill_line_spacing, build_octree};
+        use crate::geometry::aabb_tree::{IndexedTriangleSet, Vec3 as AVec3};
+        use crate::geometry::geometry::eigen;
+        // PrintObject.cpp 1435-1437
+        let (adaptive_line_spacing, support_line_spacing) = adaptive_fill_line_spacing(self);
+        if (adaptive_line_spacing == 0. && support_line_spacing == 0.) || self.layers.is_empty() {
+            return (None, None);
+        }
+        // PrintObject.cpp 1439
+        let Some((raw_vertices, raw_indices, trafo_centered)) = self.raw_indexed_triangle_set_and_trafo_centered()
+        else {
+            return (None, None);
+        };
+        // PrintObject.cpp 1441: `transform_to_octree().toRotationMatrix()`, FillAdaptive.cpp 407-410
+        // (AngleAxis * AngleAxis * AngleAxis: Quaternion products).
+        let rot = crate::fill::fill_adaptive::OCTREE_ROT;
+        let to_octree = eigen::Quaterniond::from_angle_axis(-rot[0], &eigen::Vec3d::new(1.0, 0.0, 0.0))
+            .mul(&eigen::Quaterniond::from_angle_axis(-rot[1], &eigen::Vec3d::new(0.0, 1.0, 0.0)))
+            .mul(&eigen::Quaterniond::from_angle_axis(-rot[2], &eigen::Vec3d::new(0.0, 0.0, 1.0)))
+            .to_rotation_matrix();
+        // PrintObject.cpp 1442: `its_transform(mesh, to_octree * this->trafo_centered(), true)`; Matrix3d *
+        // Transform3d (Transform.h `transform_left_product_impl<..., Dim, Dim>`: the top rows of the product).
+        let mut t = eigen::identity();
+        let linear = eigen::mat3_mul(&to_octree, &eigen::linear(&trafo_centered));
+        let translation = eigen::mat3_mul_vec(&to_octree, &eigen::translation(&trafo_centered));
+        for r in 0..3 {
+            for c in 0..3 {
+                t[(r, c)] = linear[(r, c)];
+            }
+            t[(r, 3)] = translation[r];
+        }
+        // TriangleMesh.hpp its_transform: `(t * v.cast<double>()).cast<float>()`; `fix_left_handed` swaps the
+        // indices when the linear part's determinant is negative.
+        let vertices: Vec<AVec3> = raw_vertices
+            .iter()
+            .map(|v| {
+                let p = eigen::transform_mul_vec(&t, &eigen::Vec3d::new(v[0] as f64, v[1] as f64, v[2] as f64));
+                AVec3::new(p.x as f32 as f64, p.y as f32 as f64, p.z as f32 as f64)
+            })
+            .collect();
+        let mut triangles = raw_indices;
+        if eigen::determinant3(&linear) < 0.0 {
+            for tri in triangles.iter_mut() {
+                tri.swap(0, 1);
+            }
+        }
+        let mesh = IndexedTriangleSet::new(vertices, triangles);
+
+        // PrintObject.cpp 1444-1457: the internal bridges triangulated at their layer's bottom and rotated.
+        let mut overhangs: Vec<AVec3> = Vec::new();
+        for (expolygon, bottom_z) in surfaces_w_bottom_z {
+            let triangles =
+                crate::tesselate::triangulate_expolygon_3d(expolygon, *bottom_z as f64, crate::tesselate::NORMALS_UP)
+                    .unwrap_or_default();
+            for p in triangles {
+                let q = eigen::mat3_mul_vec(&to_octree, &eigen::Vec3d::new(p.x(), p.y(), p.z));
+                overhangs.push(AVec3::new(q.x, q.y, q.z));
+            }
+        }
+
+        // PrintObject.cpp 1461-1464
+        (
+            if adaptive_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, adaptive_line_spacing, false)) } else { None },
+            if support_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, support_line_spacing, true)) } else { None },
+        )
+    }
+
     fn bridge_over_infill(&mut self) -> Result<()> {
         use crate::aabb_tree_lines::LinesDistancer;
         use crate::clipper_utils::{
@@ -3268,6 +3422,27 @@ impl PrintObject {
             }
         }
 
+        // R1034 FILL_ADAPTIVE_OCTREE_PIN: PrintObject.cpp 2958-2966 — each candidate's original surface with its
+        // layer's bottom (`c.region->m_layer->bottom_z()` as a float), in the order of `surfaces_by_layer`, then
+        // `m_adaptive_fill_octrees = prepare_adaptive_infill_data(surfaces_w_bottom_z)`. =0 builds no octree (a
+        // support cubic infill is laid as a grid and an adaptive cubic one is refused, as before).
+        if crate::faithful_gate("FILL_ADAPTIVE_OCTREE_PIN") {
+            let octrees = {
+                let mut surfaces_w_bottom_z: Vec<(&ExPolygon, f32)> = Vec::new();
+                for cands in surfaces_by_layer.values() {
+                    for c in cands {
+                        let layer = &self.layers[c.layer_index];
+                        surfaces_w_bottom_z.push((
+                            &layer.regions()[c.region_idx].fill_surfaces.surfaces[c.original_solid_idx].expolygon,
+                            layer.bottom_z() as f32,
+                        ));
+                    }
+                }
+                self.prepare_adaptive_infill_data(&surfaces_w_bottom_z)
+            };
+            self.adaptive_fill_octrees = (octrees.0.map(std::sync::Arc::new), octrees.1.map(std::sync::Arc::new));
+        }
+
         // ====================================================================
         // SECTION to generate infill polylines — PrintObject.cpp:2372-2407.
         // For each layer that hosts a bridge candidate (key `lidx` in
@@ -3298,6 +3473,7 @@ impl PrintObject {
             // per-layer read → compute in parallel, insert into the ordered map
             // serially. Byte-identical (each lower_idx independent).
             let layers_ref = &self.layers;
+            let adaptive_octrees = &self.adaptive_fill_octrees;
             // R1033 FILL_LIGHTNING_PIN: with a lightning generator (PrintObject.cpp 2983) the anchors are
             // generated one layer after the other (the generator's trees are not shared between threads).
             let anchor_results: Result<Vec<(usize, Vec<Polyline>)>> = if let Some(generator) =
@@ -3308,8 +3484,10 @@ impl PrintObject {
                     .map(|&lower_idx| {
                         Ok((
                             lower_idx,
-                            layers_ref[lower_idx].generate_sparse_infill_polylines_for_anchoring_at_object_base_lightning(
+                            layers_ref[lower_idx].generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(
                                 layers_ref.first().map_or(0., |l| l.bottom_z()),
+                                adaptive_octrees.0.as_deref(),
+                                adaptive_octrees.1.as_deref(),
                                 Some(generator),
                             )?,
                         ))
@@ -3323,8 +3501,12 @@ impl PrintObject {
                         Ok((
                             lower_idx,
                             // Fill.cpp:228-229: layers().front()->bottom_z() (FILL_GROUP_PIN reads it).
-                            layers_ref[lower_idx].generate_sparse_infill_polylines_for_anchoring_at_object_base(
+                            // R1034 FILL_ADAPTIVE_OCTREE_PIN: PrintObject.cpp 2981-2983 hand the octrees over.
+                            layers_ref[lower_idx].generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(
                                 layers_ref.first().map_or(0., |l| l.bottom_z()),
+                                adaptive_octrees.0.as_deref(),
+                                adaptive_octrees.1.as_deref(),
+                                None,
                             )?,
                         ))
                     })
@@ -5247,6 +5429,30 @@ impl PrintObject {
                     .lower_layer_id
                     .and_then(|lid| self.layers.get(lid))
                     .map(|lower| {
+                        // R1034 FILL_ADAPTIVE_OCTREE_PIN: Fill.cpp 748-754 — `detect_lower_sparse_lines` is false
+                        // when a fill of the lower layer has the pattern ipAdaptiveCubic, ipLightning or
+                        // ipSupportCubic (group_fills gives a fill the region's sparse pattern for its stInternal
+                        // surfaces): no lower sparse lines then. =0: the anchors of the lower layer (a support
+                        // cubic infill's laid as a grid's).
+                        if crate::faithful_gate("FILL_ADAPTIVE_OCTREE_PIN")
+                            && lower.regions().iter().any(|layerm| {
+                                let config = layerm.region().config();
+                                config.fill_density > 0.0
+                                    && matches!(
+                                        config.fill_pattern,
+                                        crate::print_config::InfillPattern::AdaptiveCubic
+                                            | crate::print_config::InfillPattern::Lightning
+                                            | crate::print_config::InfillPattern::SupportCubic
+                                    )
+                                    && layerm
+                                        .fill_surfaces
+                                        .surfaces
+                                        .iter()
+                                        .any(|s| s.surface_type == crate::surface::SurfaceType::Internal)
+                            })
+                        {
+                            return Vec::new();
+                        }
                         let __t_anch = std::time::Instant::now();
                         let lines = lower
                             .generate_sparse_infill_polylines_for_anchoring()
@@ -5387,17 +5593,20 @@ lines={} grown_polys={} grown_verts={}",
             let lightning_generator = self.lightning_infill_outlines.as_ref().map(|outlines| {
                 crate::fill::lightning::generator::Generator::new_for_object_outlines(self, outlines, &|| {})
             });
+            let adaptive_octrees = self.adaptive_fill_octrees.clone();
             if let Some(generator) = lightning_generator.as_ref() {
                 for (layer_idx, layer) in self.layers.iter_mut().enumerate() {
                     if canceled.load(Ordering::Relaxed) {
                         return Err(Error::Cancelled);
                     }
                     let (lower_internal_areas, lower_sparse_polys, lower_unsupport) = &lower_snapshots[layer_idx];
-                    layer.make_fills_at_object_base_lightning(
+                    layer.make_fills_at_object_base_octrees(
                         lower_internal_areas,
                         lower_sparse_polys,
                         lower_unsupport.as_deref(),
                         fill_object_base_z,
+                        adaptive_octrees.0.as_deref(),
+                        adaptive_octrees.1.as_deref(),
                         Some(generator),
                     )?;
                 }
@@ -5412,11 +5621,16 @@ lines={} grown_polys={} grown_verts={}",
                     let (lower_internal_areas, lower_sparse_polys, lower_unsupport) =
                         &lower_snapshots[layer_idx];
                     let __t_mk = std::time::Instant::now();
-                    let r = layer.make_fills_at_object_base(
+                    // R1034 FILL_ADAPTIVE_OCTREE_PIN: PrintObject.cpp 1231 `make_fills(m_adaptive_fill_octrees.first.get(),
+                    // m_adaptive_fill_octrees.second.get(), ...)`.
+                    let r = layer.make_fills_at_object_base_octrees(
                         lower_internal_areas,
                         lower_sparse_polys,
                         lower_unsupport.as_deref(),
                         fill_object_base_z,
+                        adaptive_octrees.0.as_deref(),
+                        adaptive_octrees.1.as_deref(),
+                        None,
                     );
                     if flprof {
                         fl_make.lock().unwrap()

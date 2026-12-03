@@ -277,6 +277,11 @@ impl ClosestPointResult {
     pub fn is_valid(&self) -> bool {
         self.contour_idx != usize::MAX
     }
+
+    /// EdgeGrid.hpp:147 `bool valid() const { return contour_idx != size_t(-1); }` under the C++ name.
+    pub fn valid(&self) -> bool {
+        self.contour_idx != usize::MAX
+    }
 }
 
 /// Intersection result for line-edge queries
@@ -394,6 +399,14 @@ impl EdgeGrid {
     pub fn cell_data_range_at(&self, row: usize, col: usize) -> &[(usize, usize)] {
         // EdgeGrid.hpp:391-392
         self.cell_data_range(row, col)
+    }
+
+    /// EdgeGrid.hpp:402-407 `Line line(const std::pair<size_t, size_t> &contour_and_segment_idx) const`: the segment
+    /// of the contour as a Line.
+    pub fn line(&self, contour_and_segment_idx: (usize, usize)) -> Line {
+        let contour = &self.contours[contour_and_segment_idx.0];
+        let iseg = contour_and_segment_idx.1;
+        Line::new(*contour.segment_start(iseg), *contour.segment_end(iseg))
     }
 
     /// Return the segment (start, end) referenced by a (contour_idx, segment_idx) pair.

@@ -3652,6 +3652,30 @@ impl Layer {
         object_base_z: f64,
         lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
     ) -> Result<()> {
+        self.make_fills_at_object_base_octrees(
+            lower_internal_areas,
+            lower_sparse_polys,
+            lower_unsupport_faithful,
+            object_base_z,
+            None,
+            None,
+            lightning_generator,
+        )
+    }
+
+    /// `make_fills_at_object_base` with the object's adaptive cubic and support cubic octrees and its lightning
+    /// generator (Fill.cpp 678 `Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree*
+    /// support_fill_octree, FillLightning::Generator* lightning_generator)`; the octree goes to the filler at 705).
+    pub fn make_fills_at_object_base_octrees(
+        &mut self,
+        lower_internal_areas: &[crate::geometry::ExPolygon],
+        lower_sparse_polys: &[crate::geometry::Polygon],
+        lower_unsupport_faithful: Option<&[crate::geometry::ExPolygon]>,
+        object_base_z: f64,
+        adaptive_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
+        support_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
+        lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
+    ) -> Result<()> {
         // Fill.cpp:600
         // C++: const auto resolution = this->object()->print()->config().resolution.value;
         // Read up front through the layer's own print-config Arc (stamped by
@@ -4098,6 +4122,20 @@ impl Layer {
 
             let density = fill_params_density(surface_fill.params.density);
             let is_grid = fill_pattern == InfillPattern::Grid;
+            // R1034 FILL_ADAPTIVE_OCTREE_PIN (on unless =0): ipAdaptiveCubic and ipSupportCubic are filled by
+            // FillAdaptive::Filler (FillBase.cpp 49-50) with the object's octree of that pattern (Fill.cpp 705 /
+            // 918: `(pattern == ipSupportCubic) ? support_fill_octree : adaptive_fill_octree`); =0 lays a support
+            // cubic infill as a grid and refuses an adaptive cubic one, as before.
+            let adaptive_filler_octree: Option<&crate::fill::fill_adaptive::Octree> =
+                if crate::faithful_gate("FILL_ADAPTIVE_OCTREE_PIN") {
+                    match surface_fill.params.pin_pattern {
+                        Some(crate::print_config::InfillPattern::SupportCubic) => support_fill_octree,
+                        Some(crate::print_config::InfillPattern::AdaptiveCubic) => adaptive_fill_octree,
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             // C++: FillParams::dont_connect() == (anchor_length_max < 0.05f)
             // (FillBase.hpp). The infill traversal connects lines whenever
             // dont_connect() is false; link_max_length only bounds the length
@@ -4328,7 +4366,7 @@ impl Layer {
                 // connect_infill (fill_base, FillBase.cpp:1501) — C++
                 // fill_surface_by_multilines. Only the GRID 2-direction path uses
                 // this; single-direction rectilinear keeps fill_surface_by_lines.
-                let emitter_pair_grid = is_grid;
+                let emitter_pair_grid = is_grid && adaptive_filler_octree.is_none();
                 // FILL_MULTILINES_PIN (on unless =0): a region whose sparse pattern is ipTriangles,
                 // ipStars or ipCubic is filled by FillTriangles / FillStars / FillCubic
                 // (FillBase.cpp:46-48; FillRectilinear.cpp:3133-3165: three sweeps 60 degrees
@@ -4392,6 +4430,23 @@ impl Layer {
                 let mut route_island_end: Vec<usize> = Vec::new();
                 let mut route_scan_angle: f32 = 0.0;
                 let generated = match fill_pattern {
+                    // R1034 FILL_ADAPTIVE_OCTREE_PIN: FillAdaptive::Filler through Fill::fill_surface
+                    // (FillBase.cpp 99-113, FillAdaptive.cpp 1326-1417) with the FillParams of Fill.cpp 789-797
+                    // and `f->z = this->print_z` (Fill.cpp 703).
+                    _ if adaptive_filler_octree.is_some() => {
+                        fss_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_adaptive_pin(
+                            &[expoly],
+                            &infill_config,
+                            fill_layer_id,
+                            self.print_z,
+                            density as f64,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                            adaptive_filler_octree.unwrap(),
+                        )
+                    }
                     // FillRectilinear.cpp:3080 — `return conformal_out;`: the paths
                     // are final, nothing connects them again.
                     _ if conformal_polylines.is_some() => {
@@ -5221,8 +5276,11 @@ impl Layer {
                             | crate::print_config::InfillPattern::Cubic
                     )
                 ) && crate::faithful_gate("FILL_NO_REVERSE_GRID_ONLY");
+                // R1034 FILL_ADAPTIVE_OCTREE_PIN: a support cubic infill reaches this point as Grid too (fill/mod.rs
+                // maps ipSupportCubic to it); FillAdaptive's paths stay reversible at the pin.
                 if fill_pattern == InfillPattern::Grid
                     && !mapped_to_grid
+                    && adaptive_filler_octree.is_none()
                     && crate::faithful_gate("FILL_GRID_NO_REVERSE")
                 {
                     for ent in collection.entities.iter_mut() {
@@ -5711,6 +5769,18 @@ impl Layer {
         object_base_z: f64,
         lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
     ) -> Result<Vec<Polyline>> {
+        self.generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(object_base_z, None, None, lightning_generator)
+    }
+
+    /// `generate_sparse_infill_polylines_for_anchoring_at_object_base` with the object's adaptive cubic and support
+    /// cubic octrees and its lightning generator (Fill.cpp 869, the octree handed to the filler at 918).
+    pub fn generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(
+        &self,
+        object_base_z: f64,
+        adaptive_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
+        support_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
+        lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
+    ) -> Result<Vec<Polyline>> {
         // NOTE: `surface_fill.params.pattern` is `crate::fill::InfillPattern`
         // (group_fills' type), which is the `InfillPattern` already imported at
         // the top of this module (layer.rs:23). Do NOT import
@@ -5789,6 +5859,12 @@ impl Layer {
                 && crate::faithful_gate("FILL_LIGHTNING_PIN");
             match fill_pattern {
                 InfillPattern::Lightning if lightning_anchors => {}
+                // R1034 FILL_ADAPTIVE_OCTREE_PIN: with the object's adaptive cubic octree its sparse infill lays
+                // its anchors (Fill.cpp 888, 918, 971).
+                InfillPattern::Adaptive
+                    if adaptive_fill_octree.is_some()
+                        && surface_fill.params.pin_pattern == Some(crate::print_config::InfillPattern::AdaptiveCubic)
+                        && crate::faithful_gate("FILL_ADAPTIVE_OCTREE_PIN") => {}
                 InfillPattern::Adaptive | InfillPattern::Lightning => continue,
                 _ => {}
             }
@@ -5815,6 +5891,20 @@ impl Layer {
             // Fill.cpp:846-854 — FillParams. params.density = 0.01 * density.
             let density = fill_params_density(surface_fill.params.density);
             let is_grid = fill_pattern == InfillPattern::Grid;
+            // R1034 FILL_ADAPTIVE_OCTREE_PIN (on unless =0): ipAdaptiveCubic and ipSupportCubic are filled by
+            // FillAdaptive::Filler (FillBase.cpp 49-50) with the object's octree of that pattern (Fill.cpp 705 /
+            // 918: `(pattern == ipSupportCubic) ? support_fill_octree : adaptive_fill_octree`); =0 lays a support
+            // cubic infill as a grid and refuses an adaptive cubic one, as before.
+            let adaptive_filler_octree: Option<&crate::fill::fill_adaptive::Octree> =
+                if crate::faithful_gate("FILL_ADAPTIVE_OCTREE_PIN") {
+                    match surface_fill.params.pin_pattern {
+                        Some(crate::print_config::InfillPattern::SupportCubic) => support_fill_octree,
+                        Some(crate::print_config::InfillPattern::AdaptiveCubic) => adaptive_fill_octree,
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             // Mirror make_fills' dont_connect derivation
             // (anchor_length_max < 0.05 disables connection; FillBase.hpp).
             let dont_connect = surface_fill.params.anchor_length_max < 0.05;
@@ -5856,6 +5946,29 @@ impl Layer {
                 }
 
                 let boundary_contour = expoly.contour.clone();
+
+                // R1034 FILL_ADAPTIVE_OCTREE_PIN: the anchors of an adaptive or support cubic sparse infill are
+                // FillAdaptive::Filler's with the object's octree, as make_fills lays them (Fill.cpp 912 / 918 /
+                // 971).
+                if let Some(octree) = adaptive_filler_octree {
+                    for path in crate::fill::fill_rectilinear::generate_fill_adaptive_pin(
+                        &[expoly],
+                        &infill_config,
+                        self.fill_layer_id(),
+                        self.print_z,
+                        density as f64,
+                        surface_fill.params.multiline,
+                        surface_fill.params.anchor_length as f64,
+                        surface_fill.params.anchor_length_max as f64,
+                        octree,
+                    ) {
+                        match path {
+                            InfillPath::Line(pl) => sparse_infill_polylines.push(pl),
+                            InfillPath::Loop(poly) => sparse_infill_polylines.push(poly.split_at_first_point()),
+                        }
+                    }
+                    continue;
+                }
 
                 // Fill.cpp:971 — `f->fill_surface(&surface, params)` is the very
                 // filler make_fills uses, so a grid goes through

@@ -1307,9 +1307,17 @@ impl GCodeEditorState {
                             if let Some(comment) = keep_comment {
                                 // :649-670 — the F word goes, a bare "G1"/"G0" is not
                                 // kept, and the comment follows untouched.
+                                // R1034 EDITOR_F_WORD_TAIL_PIN (faithful): GCodeEditor.cpp 646-664 keeps what
+                                // follows the F value up to the comment, its whitespace included
+                                // (`G1 E23.7 F1234 ; c` -> `G1 E23.7 ; c`). `=0`: the text before the comment
+                                // trimmed first.
+                                if crate::faithful_gate("EDITOR_F_WORD_TAIL_PIN") {
+                                    new_gcode.push_str(&remove_f_word_before_comment(&sline[..end_pos]));
+                                } else {
                                 let without_f = remove_f_param(sline[..end_pos].trim_end());
                                 if !without_f.is_empty() && without_f != "G1" && without_f != "G0" {
                                     new_gcode.push_str(&without_f);
+                                }
                                 }
                                 new_gcode.push_str(comment);
                                 new_gcode.push('\n');
@@ -1333,9 +1341,17 @@ impl GCodeEditorState {
                             if let Some(comment) = keep_comment {
                                 // :649-670 — the F word goes, a bare "G1"/"G0" is not
                                 // kept, and the comment follows untouched.
+                                // R1034 EDITOR_F_WORD_TAIL_PIN (faithful): GCodeEditor.cpp 646-664 keeps what
+                                // follows the F value up to the comment, its whitespace included
+                                // (`G1 E23.7 F1234 ; c` -> `G1 E23.7 ; c`). `=0`: the text before the comment
+                                // trimmed first.
+                                if crate::faithful_gate("EDITOR_F_WORD_TAIL_PIN") {
+                                    new_gcode.push_str(&remove_f_word_before_comment(&sline[..end_pos]));
+                                } else {
                                 let without_f = remove_f_param(sline[..end_pos].trim_end());
                                 if !without_f.is_empty() && without_f != "G1" && without_f != "G0" {
                                     new_gcode.push_str(&without_f);
+                                }
                                 }
                                 new_gcode.push_str(comment);
                                 new_gcode.push('\n');
@@ -1609,6 +1625,25 @@ fn strip_cooling_markers_str(s: &str) -> String {
         .to_string()
 }
 
+/// GCodeEditor.cpp 646-664: the F word removed from the part of a line before its comment: the text before the
+/// F word without its trailing whitespace (nothing when only `G1` / `G0` is left, :651-654), then what follows the
+/// F value up to the comment, whitespace included (:656-660).
+fn remove_f_word_before_comment(part: &str) -> String {
+    // :613 `strstr(line_start + 2, " F") + 2`
+    let Some(f_start) = part.get(2..).and_then(|rest| rest.find(" F")).map(|i| i + 2) else {
+        return part.to_string();
+    };
+    let after = &part[f_start + 2..];
+    let f_end = after.find(|c: char| c == ' ' || c == ';' || c == '\n').unwrap_or(after.len());
+    let head = part[..f_start].trim_end_matches([' ', '\t']);
+    let mut out = String::with_capacity(part.len());
+    if !(head == "G1" || head == "G0") {
+        out.push_str(head);
+    }
+    out.push_str(&after[f_end..]);
+    out
+}
+
 /// Remove the F parameter from a G-code line
 fn remove_f_param(line: &str) -> String {
     if let Some(f_start) = line.find(" F") {
@@ -1654,6 +1689,15 @@ mod tests {
         assert!(!path_overhang_fan_marker(&cfg, &mk(ExtrusionRole::Perimeter, 0.0)));
         cfg.enable_overhang_bridge_fan = false;
         assert!(!path_overhang_fan_marker(&cfg, &mk(ExtrusionRole::BridgeInfill, 0.0)));
+    }
+
+    /// GCodeEditor.cpp 646-664: the whitespace between the F value and the comment stays; a bare `G1` goes.
+    #[test]
+    fn f_word_removed_before_comment_keeps_the_tail() {
+        assert_eq!(remove_f_word_before_comment("G1 E23.7 F523.843 "), "G1 E23.7 ");
+        assert_eq!(remove_f_word_before_comment("G1 E23.7 F523.843"), "G1 E23.7");
+        assert_eq!(remove_f_word_before_comment("G1 F600 "), " ");
+        assert_eq!(remove_f_word_before_comment("G1 X1 F600 Y2 "), "G1 X1 Y2 ");
     }
 
     /// `atof` as the G4 parse of GCodeEditor.cpp:330-337 uses it: a prefix of the

@@ -1,18 +1,25 @@
-"""Check `--slice 1` with several model files against the pinned Bambu CLI.
+"""Check the slice mode with several model files against the pinned Bambu CLI.
 
 slicer_cli arranges model files only with `--slice` (main.cpp 11181, arrange_on_bed 4471-4783), prints the
-`arranged` event with each object's centre (4764-4776), and slices one PrintObject per file into one G-code with
-the label-object block of the export (GCode.cpp 2580-2625 header, 3207-3210 and 3568-3582 M639, 4818-4835 layer
-labels, 5843-5855 / 6004-6012 object labels; the instances ordered by chain_print_object_instances from the
-wipe tower position, 5545-5563). Two and three copies of Cube_25.6.stl on calib_base's X1C settings (an outer
-brim of 5 mm, so the brims of neighbouring cubes meet): the whole G-code's SHA-256 and the event must be the
-recorded ones (data/several_model_files.json).
+`arranged` event with each object's centre (4764-4776), and slices one PrintObject per file into
+`<--outputdir>/plate_1.gcode` (13310-13317) with the label-object block of the export (GCode.cpp 2580-2625
+header, 3207-3210 and 3568-3582 M639, 4818-4835 layer labels, 5843-5855 / 6004-6012 object labels; the instances
+ordered by chain_print_object_instances from the wipe tower position, 5545-5563), then writes result.json
+(write_result_json 3301-3497, record_plate_statistics 5097-5190). `--slice 0` slices every plate (model files
+make one) and reports plate 0; `--slice 2` is refused (13178-13195: result.json, a line on stderr, the
+PlateOutOfRange event, CLI_INVALID_PARAMS). Two and three copies of Cube_25.6.stl on calib_base's X1C settings
+(an outer brim of 5 mm, so the brims of neighbouring cubes meet): the whole G-code's SHA-256, the event and
+result.json and, in order, the events of the kinds the port prints (model_loaded, cli_model_load.cpp 269-271;
+config_unknown_keys, main.cpp 214-238; the front end's own progress lines) must be the recorded ones
+(data/several_model_files.json), less the machine's times and the
+`settings_replaced_by_presets` keys the recorded build did not write yet.
 
 Usage: python3 several_model_files.py <slicer_cli-rust>
 """
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +27,20 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TIMES = {"prepare_time", "export_time", "sliced_time"}
+# The event kinds compared in order: main.cpp's own progress lines (13195-13198, 12238-12239, 13416-13420) and
+# events; the engine's progress lines (libslic3r's Print::set_status) are not ported yet.
+KINDS = ("UnrecognizedConfigKeys", "ModelFileLoaded", "ObjectsArranged", "PlateOutOfRange")
+FRONT = ("Prepare slicing", "Slicing finished", "All done, Success")
+NEWER = {"settings_replaced_by_presets"}
+
+
+def comparable(value):
+    if isinstance(value, dict):
+        return {k: comparable(v) for k, v in value.items() if k not in TIMES and k not in NEWER}
+    if isinstance(value, list):
+        return [comparable(v) for v in value]
+    return value
 
 
 def main():
@@ -35,25 +56,50 @@ def main():
         for case in data["cases"]:
             for name in case["files"]:
                 shutil.copyfile(cube, os.path.join(tmp, name))
-            # The slice mode writes <--outputdir>/plate_<N>.gcode as slicer_cli does (main.cpp 13310-13317); the
-            # flag is opt-in until the mode's result.json is ported (CLI_SEVERAL_MODEL_FILES=1).
-            gcode = os.path.join(tmp, "plate_1.gcode")
-            run = subprocess.run([binary, "--config", "settings.json", "--slice", "1", "-o", "out.gcode"] + case["files"],
-                                 cwd=tmp, capture_output=True, text=True,
-                                 env=dict(os.environ, CLI_SEVERAL_MODEL_FILES="1"))
-            label = "+".join(case["files"])
-            if run.returncode != 0:
-                print(f"{label}: exit {run.returncode}: {run.stderr[:300]}")
-                failures += 1
-                continue
-            digest = hashlib.sha256(open(gcode, "rb").read()).hexdigest()
+            outdir = os.path.join(tmp, "out")
+            shutil.rmtree(outdir, ignore_errors=True)
+            run = subprocess.run([binary, "--config", "settings.json", "--slice", str(case["slice"]), "--outputdir", "out"]
+                                 + case["files"], cwd=tmp, capture_output=True, text=True)
+            label = f"--slice {case['slice']} " + "+".join(case["files"])
+            want_exit = case.get("exit", 0)
+            problems = []
+            if run.returncode != want_exit:
+                problems.append(f"exit {run.returncode}, want {want_exit}: {run.stderr[:300]}")
+            if "sha256" in case:
+                gcode = os.path.join(outdir, "plate_1.gcode")
+                digest = hashlib.sha256(open(gcode, "rb").read()).hexdigest() if os.path.exists(gcode) else "missing"
+                if digest != case["sha256"]:
+                    problems.append(f"G-code {digest}")
+            tag = case["event"]["tag"]
             events = [json.loads(line.split("[[SLICER_EVENT]] ", 1)[1]) for line in run.stdout.splitlines()
-                      if "[[SLICER_EVENT]] " in line and '"ObjectsArranged"' in line]
-            ok_hash = digest == case["sha256"]
-            ok_event = events == [case["event"]]
-            print(f"{label}: G-code {'equal' if ok_hash else 'DIFFERS ' + digest}, event {'equal' if ok_event else 'DIFFERS ' + str(events)}")
-            failures += (not ok_hash) + (not ok_event)
-            os.remove(gcode)
+                      if "[[SLICER_EVENT]] " in line and f'"{tag}"' in line]
+            if events != [case["event"]]:
+                problems.append(f"event {events}")
+            # The event kinds the port prints, in order (data/several_model_files.json "events").
+            ported = []
+            for line in run.stdout.splitlines():
+                if "[[SLICER_EVENT]] " not in line:
+                    continue
+                e = json.loads(line.split("[[SLICER_EVENT]] ", 1)[1])
+                if e.get("tag") in KINDS or (e.get("tag") == "SliceProgress" and e.get("message") in FRONT):
+                    ported.append(e)
+            if ported != case["events"]:
+                problems.append(f"events {[(e.get('tag'), e.get('message')) for e in ported]}")
+            if "stderr_line" in case and case["stderr_line"] not in run.stderr.splitlines():
+                problems.append(f"stderr {run.stderr[:300]!r}")
+            result_path = os.path.join(outdir, "result.json")
+            result = json.load(open(result_path)) if os.path.exists(result_path) else None
+            if result is None or comparable(result) != comparable(case["result"]):
+                problems.append(f"result.json {json.dumps(comparable(result))[:400] if result else 'missing'}")
+            elif "result_text" in case:
+                # nlohmann's dump(4) byte for byte (write_result_json; its numbers by Grisu2), the times masked.
+                lines = [re.sub(r'("(prepare_time|export_time|sliced_time)": )\d+', r'\1T', line)
+                         for line in open(result_path).read().splitlines() if '"settings_replaced_by_presets"' not in line]
+                if lines != case["result_text"]:
+                    first = next((i for i, (a, b) in enumerate(zip(lines, case["result_text"])) if a != b), len(lines))
+                    problems.append(f"result.json text at line {first + 1}")
+            print(f"{label}: " + ("equal" if not problems else "DIFFERS " + "; ".join(problems)))
+            failures += bool(problems)
     sys.exit(1 if failures else 0)
 
 

@@ -1220,7 +1220,8 @@ pub fn remesh_mesh(bbs_mesh: &mut TriMesh, face_labels: &mut Vec<usize>, target_
     let old_indices: TriFaces = std::mem::take(&mut bbs_mesh.indices);
     let tree_vertices: Vec<Point3F> = old_vertices.iter().map(|v| Point3F::new(v.x as f64, v.y as f64, v.z as f64)).collect();
     let tree_faces: Vec<[usize; 3]> = old_indices.iter().map(|f| [f[0] as usize, f[1] as usize, f[2] as usize]).collect();
-    let original_mesh_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(&tree_vertices, &tree_faces);
+    // ColorUtils.cpp:714-716: a `Tree3f` over `TriVertices` (`std::vector<stl_vertex>`, TriMesh.hpp:8)
+    let original_mesh_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&tree_vertices, &tree_faces);
 
     let mut feature_edges: HashSet<SM_Edge_index> = HashSet::new();
     let mut feature_vertices: HashSet<SM_Vertex_index> = HashSet::new();

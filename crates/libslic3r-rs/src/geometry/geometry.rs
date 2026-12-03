@@ -751,7 +751,7 @@ pub fn extract_euler_angles(transform: &Transform3d) -> Vec3d {
 // Geometry.cpp:348-354
 // static Transform3d extract_rotation_matrix(const Transform3d &trafo)
 /// Geometry.cpp:348-354 `extract_rotation_matrix`
-fn extract_rotation_matrix(trafo: &Transform3d) -> Transform3d {
+pub fn extract_rotation_matrix(trafo: &Transform3d) -> Transform3d {
     // Geometry.cpp:350-352 — trafo.computeRotationScaling(&rotation, &scale);
     let (rotation, _scale) = compute_rotation_scaling(trafo);
     // Geometry.cpp:353
@@ -763,7 +763,7 @@ fn extract_rotation_matrix(trafo: &Transform3d) -> Transform3d {
 
 // Geometry.cpp:356-362
 /// Geometry.cpp:356-362 `extract_rotation_scale`
-fn extract_rotation_scale(trafo: &Transform3d) -> (Transform3d, Transform3d) {
+pub fn extract_rotation_scale(trafo: &Transform3d) -> (Transform3d, Transform3d) {
     // Geometry.cpp:358-360
     let (rotation, scale) = compute_rotation_scaling(trafo);
     // Geometry.cpp:361
@@ -775,7 +775,7 @@ fn extract_rotation_scale(trafo: &Transform3d) -> (Transform3d, Transform3d) {
 
 // Geometry.cpp:364-370
 /// Geometry.cpp:364-370 `extract_scale`
-fn extract_scale(trafo: &Transform3d) -> Transform3d {
+pub fn extract_scale(trafo: &Transform3d) -> Transform3d {
     // Geometry.cpp:366-368
     let (_rotation, scale) = compute_rotation_scaling(trafo);
     // Geometry.cpp:369
@@ -819,7 +819,7 @@ fn compute_rotation_scaling(trafo: &Transform3d) -> (Matrix3<f64>, Matrix3<f64>)
 // Geometry.cpp:374-396
 // static bool contains_skew(const Transform3d &trafo)
 /// Geometry.cpp:374-396 `contains_skew`
-fn contains_skew(trafo: &Transform3d) -> bool {
+pub fn contains_skew(trafo: &Transform3d) -> bool {
     // Geometry.cpp:376-378
     let (_rotation, scale) = compute_rotation_scaling(trafo);
 

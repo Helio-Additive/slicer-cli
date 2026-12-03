@@ -22,6 +22,8 @@ pub const CLI_SUCCESS: i32 = 0;
 pub const CLI_INVALID_PARAMS: i32 = -2;
 /// `CLI_FILE_NOTFOUND` (Utils.hpp).
 pub const CLI_FILE_NOTFOUND: i32 = -3;
+/// `CLI_ENVIRONMENT_ERROR` (Utils.hpp).
+pub const CLI_ENVIRONMENT_ERROR: i32 = -1;
 /// `CLI_SLICING_ERROR` (Utils.hpp).
 pub const CLI_SLICING_ERROR: i32 = -100;
 
@@ -144,7 +146,53 @@ fn report_legacy_alias(keys: &[&str], count: usize) {
     let _ = out.flush();
 }
 
+/// R1034: main.cpp 12836 `outdir`: `--outputdir`, else the current directory.
+fn slice_mode_outdir(request: &SliceRequest) -> std::path::PathBuf {
+    request.outputdir.clone().unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+/// R1034: what the slice mode checks before it slices model files (main.cpp 13066-13195, one plate): the output
+/// folder is made, every model file is there, and `--slice` names no plate past the one plate model files make.
+/// A refusal writes result.json, as the official run does.
+fn slice_mode_checks(request: &SliceRequest) -> Result<(), (String, i32)> {
+    use slicer::app_slice::{cli_error_sentence, write_result_json};
+    let outdir = slice_mode_outdir(request);
+    let slice_plate = request.slice_plate.unwrap_or(0);
+    // 13066-13070
+    if let Err(e) = std::fs::create_dir_all(&outdir) {
+        return Err((format!("Error: cannot create --outputdir {}: {e}", outdir.display()), CLI_ENVIRONMENT_ERROR));
+    }
+    // 13113-13120: a missing model file.
+    for input in std::iter::once(&request.input).chain(request.more_inputs.iter()) {
+        if !input.exists() {
+            let _ = write_result_json(&outdir, CLI_FILE_NOTFOUND, slice_plate, cli_error_sentence(CLI_FILE_NOTFOUND), &[], 0, 0);
+            let shown = input.display().to_string();
+            let event = serde_json::json!({"event": "input_error", "message": format!("No such file: {shown}"),
+                "path": shown, "tag": "InputNotFound"});
+            println!("\n[[SLICER_EVENT]] {event}");
+            return Err((format!("No such file: {shown}"), CLI_FILE_NOTFOUND));
+        }
+    }
+    // 13178-13195: model files make one plate.
+    let plate_count = 1;
+    if slice_plate > plate_count {
+        let detail = format!("--slice {slice_plate} but the file has only {plate_count} plate(s)");
+        let _ = write_result_json(&outdir, CLI_INVALID_PARAMS, slice_plate,
+            &format!("{} {detail}.", cli_error_sentence(CLI_INVALID_PARAMS)), &[], 0, 0);
+        let event = serde_json::json!({"event": "input_error", "message": detail, "plate_count": plate_count,
+            "requested_plate": slice_plate, "tag": "PlateOutOfRange"});
+        // The sentence first (std::cerr), then the event (stdout).
+        eprintln!("Error: {detail}");
+        println!("\n[[SLICER_EVENT]] {event}");
+        return Err((String::new(), CLI_INVALID_PARAMS));
+    }
+    Ok(())
+}
+
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
+    if request.slice_plate.is_some() {
+        slice_mode_checks(request)?;
+    }
     if !request.input.is_file() {
         return Err((
             format!("The model file {} was not found.", request.input.display()),
@@ -267,12 +315,23 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 let mut inputs = vec![request.input.clone()];
                 inputs.extend(request.more_inputs.iter().cloned());
                 // main.cpp 12836, 13310-13317: the slice mode writes `<--outputdir>/plate_<N>.gcode` (the current
-                // directory when --outputdir is not given; `-o` names no output in this mode, 12918-12929);
-                // `--slice 0` slices every plate, and model files make one.
-                let plate = request.slice_plate.unwrap_or(1).max(1);
-                let output = std::path::PathBuf::from(format!("plate_{plate}.gcode"));
-                slicer::app_slice::slice_stl_files_to_gcode_for_cli(&inputs, config, &output, legacy_gcode, job, request.verbose)
-                    .map_err(failed)
+                // directory when --outputdir is not given; `-o` names no output in this mode, 12918-12929) and
+                // result.json; `--slice 0` slices every plate, and model files make one.
+                let outdir = slice_mode_outdir(request);
+                let slice_plate = request.slice_plate.unwrap_or(1);
+                match slicer::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose) {
+                    Ok(true) => Ok(()),
+                    // main.cpp 13414-13415: no result document is a failed run.
+                    Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
+                    Err(e) => {
+                        let (sentence, code) = failed(e);
+                        // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
+                        // FIDELITY-NOTE: the official sentence alone, without the engine's detail.
+                        let _ = slicer::app_slice::write_result_json(&outdir, code, 1,
+                            slicer::app_slice::cli_error_sentence(code), &[], 0, 0);
+                        Err((sentence, code))
+                    }
+                }
             } else {
                 slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
                     .map_err(failed)
@@ -377,7 +436,10 @@ pub fn run(args: &[String]) -> u8 {
     match slice(&request) {
         Ok(()) => exit_status(CLI_SUCCESS),
         Err((sentence, code)) => {
-            eprintln!("{sentence}");
+            // An empty sentence: the refusal has written its own lines (the slice mode's).
+            if !sentence.is_empty() {
+                eprintln!("{sentence}");
+            }
             exit_status(code)
         }
     }
@@ -428,6 +490,7 @@ mod tests {
                 input: "m.stl".into(),
                 more_inputs: Vec::new(),
                 slice_plate: None,
+                outputdir: None,
                 config: Some("c.json".into()),
                 output: "out.gcode".into(),
                 verbose: true,

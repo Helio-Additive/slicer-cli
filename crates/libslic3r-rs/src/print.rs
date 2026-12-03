@@ -171,6 +171,9 @@ pub struct Print {
     /// frame, by object index (GCode.cpp 5925-5937 prints `m_brimMap[object id]` at the object's pass). Empty
     /// otherwise.
     live_object_brims: Vec<ExtrusionEntityCollection>,
+    /// R1034: the export's processor statistics (`GCodeProcessorResult::print_statistics`) and filament
+    /// densities, what main.cpp `record_plate_statistics` (5097-5190) reads for the slice mode's result.json.
+    export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -210,6 +213,10 @@ pub struct Print {
     /// Computed in the psWipeTower phase (Print.cpp:_make_wipe_tower); emitted by
     /// the export step. Empty for single-material prints (no wipe tower).
     pub wipe_tower_results: Vec<Vec<crate::gcode::wipe_tower::ToolChangeResult>>,
+    /// R1034 TOWER_ROLE_EVERY_EXTRUDER: the print_z of the tool ordering's layers with `has_wipe_tower`
+    /// (ToolOrdering.hpp 185), set by the C++ driver of `_make_wipe_tower`; a layer above the tower's last
+    /// result can have it.
+    wipe_tower_layers_with_tower: Vec<f64>,
 
     /// `m_wipe_tower_data.bbx` (Print.cpp:4362): `WipeTower::get_bbx()` after
     /// the tower is generated, in the tower's own coordinates.
@@ -503,6 +510,11 @@ impl Print {
     /// R1033: ShortestPath.cpp:1981-2008 `chain_print_object_instances(print)` over the live objects (one
     /// instance each, its shift the object's instance shift or, on the STL path, its slice centre), with several
     /// objects under the gate CLI_SEVERAL_MODEL_FILES; the index order otherwise.
+    /// R1034: the last export's processor statistics and filament densities (see `export_statistics`).
+    pub fn export_statistics(&self) -> Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)> {
+        self.export_statistics.lock().ok().and_then(|s| s.clone())
+    }
+
     pub(crate) fn print_object_instances_ordering(&self) -> Vec<usize> {
         if self.objects.len() <= 1 || !crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
             return (0..self.objects.len()).collect();
@@ -575,6 +587,7 @@ impl Print {
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
+            export_statistics: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             min_skirt_length: 0.0,
@@ -585,6 +598,7 @@ impl Print {
             cli_profile_parent: None,
             gcode_origin: (0.0, 0.0),
             wipe_tower_results: Vec::new(),
+            wipe_tower_layers_with_tower: Vec::new(),
             wipe_tower_bbx: None,
             optimized_layer_tools: Vec::new(),
             feature_tools: Vec::new(),
@@ -727,8 +741,18 @@ impl Print {
         use crate::geometry::geometry::{Transform3d, Vec3d as EVec3d};
         let sf = crate::libslic3r::SCALING_FACTOR;
         let mut out = Vec::with_capacity(self.objects.len());
+        // R1034 GCODE_TRAVEL_POINTS_LIVE_MODEL (faithful): a model file's print has no Model of its own here; the
+        // live Model of the job (the one the brim and the skirt read, `live_brim_model`) is the pin's Print's
+        // Model, whose objects' bounding boxes GCode.cpp 203-206 reads. `=0`: none (the points stay 0).
+        let model = if !self.model.objects.is_empty() {
+            Some(&self.model)
+        } else if crate::faithful_gate("GCODE_TRAVEL_POINTS_LIVE_MODEL") {
+            self.live_brim_model.as_ref()
+        } else {
+            None
+        };
         for obj in &self.objects {
-            if let Some(mo) = self.model.objects.get(obj.model_object_id) {
+            if let Some(mo) = model.and_then(|m| m.objects.get(obj.model_object_id)) {
                 let bb = mo.bounding_box();
                 out.push((
                     crate::geometry::Vec3d::new(bb.min.x, bb.min.y, bb.min.z),
@@ -1945,17 +1969,51 @@ impl Print {
                 second_layer_things_done = true;
             }
 
+            // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE (faithful): GCode.cpp 5696-5760 — process_layer asks the tower for
+            // the layer's first extruder (`m_wipe_tower->tool_change`) and prints that extruder's skirt loops after it
+            // (on the first layer every loop goes to `layer_tools.extruders.front()`, GCode.cpp 4433-4447, 4507-4527):
+            // with a prime tower on the first layer the tower is primed before the skirt. The skirt of a print with
+            // one object, no brim and a tower layer here is handed to emit_layer_by_island, which prints it after the
+            // first tool's tower visit. `=0`: the skirt before the objects' pass, as before.
+            // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM (faithful): the live brim of an object without supports goes
+            // with it (GCode.cpp 5925-5937 prints the object's brim in the extruder's instance loop, after the tool
+            // change and the skirt). `=0`: a print with a brim keeps the skirt before the objects' pass.
+            let defer_brim_to_first_tool = !self.brim.entities.is_empty()
+                && crate::faithful_gate("LIVE_BRIM_PIN")
+                && self.live_brim_model.is_some()
+                && self.live_support_brim.entities.is_empty()
+                && self.objects.first().is_some_and(|o| o.support_layers.is_empty())
+                && crate::faithful_gate("SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM");
+            let defer_skirt_to_first_tool = !skirt_done
+                && !self.skirt.entities.is_empty()
+                && first_layer
+                && self.objects.len() == 1
+                && (self.brim.entities.is_empty() || defer_brim_to_first_tool)
+                && self.live_object_brims.is_empty()
+                && self.wipe_tower_cpp_results
+                && crate::faithful_gate("WIPE_TOWER_EMIT")
+                && self.wipe_tower_results.iter().any(|grp| {
+                    grp.first().is_some_and(|r| (r.print_z as f64 - print_z).abs() < 1e-4)
+                })
+                && crate::faithful_gate("SKIRT_AFTER_FIRST_TOOL_CHANGE");
             // GCode.cpp:4078-4082 -- skirt on first extruder
-            if !skirt_done && !self.skirt.entities.is_empty() {
+            if !skirt_done && !defer_skirt_to_first_tool && !self.skirt.entities.is_empty() {
                 // R1033 SKIRT_CLIP_PRINT_FRAME (on unless =0): the pin prints the skirt in print coordinates
                 // (GCode.cpp 5761 `set_origin(0., 0.)`; Print.cpp 2895-2909 adds each instance's shift to the
                 // points), so its loops are clipped there (Polyline::clip_end truncates toward zero); the live
                 // skirt of one object is in the object's frame.
-                let frame_shift = if self.objects.len() == 1 && crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME") {
+                // R1034 SKIRT_SEVERAL_OBJECTS_PIN: the skirt of several objects is in the first object's frame too.
+                let frame_shift = if (self.objects.len() == 1
+                    || (!self.live_skirt_convex_hull.is_empty() && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_PIN")))
+                    && crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME")
+                {
                     self.live_object_frame_origin_scaled()
                 } else {
                     (0, 0)
                 };
+                if crate::probe_enabled("SKIRT_PIN_PROBE") {
+                    eprintln!("SKIRTPIN export frame_shift {frame_shift:?} writer origin {:?}", writer.gcode_origin());
+                }
                 let _ = crate::g_code::with_loop_clip_frame_shift(frame_shift, || {
                     exporter::extrude_collection(&self.skirt, &mut writer, first_object_config, first_layer)
                 });
@@ -2068,6 +2126,11 @@ impl Print {
                 // R1023/R1024 (gate LIVE_BRIM_PIN): the object's brim is printed after its supports,
                 // before its first island (GCode.cpp 5925-5937; below, after the support block).
                 let live_brim_pin = crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some();
+                // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: the brim is printed after the skirt, by emit_layer_by_island.
+                let brim_with_skirt = defer_skirt_to_first_tool && defer_brim_to_first_tool && !skirt_done && !brim_done;
+                if brim_with_skirt {
+                    brim_done = true;
+                }
                 if live_brim_pin && first_layer && !brim_done {
                     brim_done = self.brim.entities.is_empty() && self.live_support_brim.entities.is_empty();
                 }
@@ -2196,9 +2259,45 @@ impl Print {
                     .iter()
                     .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
                     .map(|(_, m)| m);
+                // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE: the skirt, printed by emit_layer_by_island after the layer's first
+                // tool's tower visit (GCode.cpp 5726-5786), as the block above prints it.
+                let mut skirt_after_first_tool = |writer: &mut crate::gcode::GCodeWriter| {
+                    let frame_shift = if crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME") {
+                        self.live_object_frame_origin_scaled()
+                    } else {
+                        (0, 0)
+                    };
+                    let _ = crate::g_code::with_loop_clip_frame_shift(frame_shift, || {
+                        exporter::extrude_collection(&self.skirt, writer, first_object_config, first_layer)
+                    });
+                };
+                // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: the object's brim after the pass's `; OBJECT_ID` line.
+                let mut brim_deferred_printed = false;
+                let mut brim_after_object_id = |writer: &mut crate::gcode::GCodeWriter| {
+                    extrude_live_brim_at_origin0(writer, &self.brim, first_object_config);
+                };
+                let mut skirt_deferred_printed = false;
+                let defer_here = defer_skirt_to_first_tool && !skirt_done;
                 // GCode.cpp 5837, 6682. Scope the layer to this exporter.
                 exporter::with_layer_seam(&mut writer, seam_placers.get(ltp.object_idx), ltp.layer_idx, |writer| {
+                    let mut after_first_tool = |writer: &mut crate::gcode::GCodeWriter| {
+                        skirt_after_first_tool(writer);
+                        skirt_deferred_printed = true;
+                    };
+                    let mut before_islands = |writer: &mut crate::gcode::GCodeWriter| {
+                        brim_after_object_id(writer);
+                        brim_deferred_printed = true;
+                    };
                     emit_layer_by_island(
+                        if defer_here { Some(&mut after_first_tool) } else { None },
+                        if brim_with_skirt { Some(&mut before_islands) } else { None },
+                        self.wipe_tower_rib_offset,
+                        self.wipe_tower_cpp_results
+                            && crate::faithful_gate("WIPE_TOWER_EMIT")
+                            && self
+                                .wipe_tower_layers_with_tower
+                                .iter()
+                                .any(|z| (z - ltp.layer.print_z).abs() < 1e-4),
                         switch_templates.as_ref().map(|templates| (templates, layer_index - 1)),
                         ltp.layer,
                         writer,
@@ -2219,6 +2318,16 @@ impl Print {
                         self.wipe_tower_cpp_results,
                     );
                 });
+                if defer_here {
+                    // The layer had no tool to print with: the skirt after the pass.
+                    if !skirt_deferred_printed {
+                        skirt_after_first_tool(&mut writer);
+                    }
+                    skirt_done = true;
+                }
+                if brim_with_skirt && !brim_deferred_printed {
+                    brim_after_object_id(&mut writer);
+                }
 
                 // GCode.cpp:6004-6012 -- the end label, written at the next travel, only when the start label
                 // went out.
@@ -2947,6 +3056,10 @@ impl Print {
                         result.print_time, result.filament_used_mm
                     ),
                 );
+            }
+            // R1034: the statistics the slice mode's result.json reports (main.cpp 5097-5190).
+            if let Ok(mut slot) = self.export_statistics.lock() {
+                *slot = Some((result.print_statistics.clone(), result.filament_densities.clone()));
             }
             (result.print_time, processor.get_prepare_time(ETimeMode::Normal), processor)
         };
@@ -4097,6 +4210,7 @@ impl Print {
         // inline per-layer tool order (Rust has no central ToolOrdering.layer_tools).
         // Gated to multicolour with a prime tower enabled; single-material skips it.
         self.wipe_tower_results = Vec::new();
+        self.wipe_tower_layers_with_tower = Vec::new();
         self.wipe_tower_bbx = None;
         self.wipe_tower_cpp_results = false;
         let num_filaments = self.config.num_filaments();
@@ -5376,6 +5490,16 @@ impl Print {
             return Ok(false);
         };
         let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+        // R1034 SKIRT_PIN_PAINTED_MODEL (faithful): a painted project hands neither the support Model nor the
+        // live brim's; the pin's skirt reads the Print's own Model (Print.cpp 2905-2935), paint included, which
+        // is the live `extruders_model`. `=0`: the older arm.
+        let model = model.or_else(|| {
+            if crate::faithful_gate("SKIRT_PIN_PAINTED_MODEL") {
+                self.extruders_model.as_ref()
+            } else {
+                None
+            }
+        });
         let Some(model) = model else {
             if probe {
                 eprintln!("SKIRTPIN fallback: no model");
@@ -5384,7 +5508,12 @@ impl Print {
         };
         // A brim of the pin's making (LIVE_BRIM_PIN) leaves its islands' area; another brim does not.
         let has_brim = !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty();
-        if self.objects.len() != 1 || (has_brim && self.live_brim_islands_area.is_empty()) {
+        // R1034 SKIRT_SEVERAL_OBJECTS_PIN (faithful): several objects (Print.cpp 2893-2918) when no brim is
+        // printed; their points are brought into the first object's frame below. `=0`: one object only.
+        let several_objects = self.objects.len() > 1
+            && !has_brim
+            && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_PIN");
+        if (self.objects.len() != 1 && !several_objects) || (has_brim && self.live_brim_islands_area.is_empty()) {
             if probe {
                 eprintln!("SKIRTPIN fallback: objects {} has_brim {has_brim} islands {}", self.objects.len(), self.live_brim_islands_area.len());
             }
@@ -5442,8 +5571,30 @@ impl Print {
             skirt_height_z = skirt_height_z.max(object.layers[skirt_layers - 1].print_z);
         }
         // Print.cpp:2889-2909: the points of all layers within the skirt's height.
+        // R1034 SKIRT_SEVERAL_OBJECTS_PIN: Print.cpp 2913-2918 adds each instance's shift to its object's points
+        // (print coordinates); the live objects are each in their own frame, whose origin in print coordinates is
+        // the instance's shift (or the slice centre), so an object's points move by its origin minus the first
+        // object's (`live_object_frame_origin_scaled`) into the first object's frame the skirt is made in.
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let object_origin_scaled = |object: &PrintObject| -> (i64, i64) {
+            let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
+            if crate::faithful_gate("SLICE_CENTER") {
+                let (cx, cy) = object.slice_center_offset;
+                if cx != 0.0 || cy != 0.0 {
+                    origin = (cx, cy);
+                }
+                if let Some((sx, sy)) = object.instance_shift {
+                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                        origin = (sx as f64 * sf, sy as f64 * sf);
+                    }
+                }
+            }
+            ((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64)
+        };
+        let first_origin = self.objects.first().map_or((0, 0), |o| object_origin_scaled(o));
         let mut points: Vec<Point> = Vec::new();
         for object in &self.objects {
+            let first_point = points.len();
             for layer in &object.layers {
                 if layer.print_z > skirt_height_z {
                     break;
@@ -5459,6 +5610,13 @@ impl Print {
                 }
                 if let Some(fills) = layer.support_fills.as_ref() {
                     fills.collect_points(&mut points);
+                }
+            }
+            if several_objects {
+                let origin = object_origin_scaled(object);
+                let (dx, dy) = (origin.0 - first_origin.0, origin.1 - first_origin.1);
+                for pt in &mut points[first_point..] {
+                    *pt = Point::new(pt.x + dx, pt.y + dy);
                 }
             }
         }
@@ -6226,6 +6384,16 @@ fn stl_instance_object_id() -> usize {
 }
 
 fn emit_layer_by_island(
+    // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE: a step run once, after the first tool's tower visit of the layer (the
+    // first layer's skirt, GCode.cpp 5726-5786); None: nothing.
+    mut after_first_tool: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter)>,
+    // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: a step run once, after the first pass's `; OBJECT_ID` line, before the
+    // islands (the object's brim, GCode.cpp 5843 / 5925-5937); None: nothing.
+    mut before_first_islands: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter)>,
+    // R1034 WIPE_TOWER_RIB_OFFSET_PIN: the tower's rib offset (`Print::get_rib_offset()`, GCode.cpp 3487).
+    wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f,
+    // R1034 TOWER_ROLE_EVERY_EXTRUDER: `layer_tools.has_wipe_tower` of this layer (GCode.cpp 5755).
+    layer_has_wipe_tower: bool,
     switch: Option<(&crate::g_code::FilamentEndTemplates<'_>, i32)>,
     layer: &crate::layer::Layer,
     writer: &mut crate::gcode::GCodeWriter,
@@ -6260,6 +6428,16 @@ fn emit_layer_by_island(
     // asks for it, before the objects of the layer's last extruder.
     wipe_tower_cpp_results: bool,
 ) {
+    // R1034 WIPE_TOWER_RIB_OFFSET_PIN (faithful): WipeTowerIntegration::append_tcr moves the tower's G-code by
+    // `m_wipe_tower_pos + m_rib_offset` (GCode.cpp 759-779; a priming result has no position, none is printed
+    // here), the sum in float. The port moved it by the tower's position alone, so a tower with rib walls was
+    // printed `rib_offset` away from where its results (and the skirt around it) put it. `=0`: the position alone.
+    let tower_off = if crate::faithful_gate("WIPE_TOWER_RIB_OFFSET_PIN") {
+        crate::gcode::wipe_tower::Vec2f::new(print_config.wipe_tower_x as f32, print_config.wipe_tower_y as f32)
+            + wipe_tower_rib_offset
+    } else {
+        crate::gcode::wipe_tower::Vec2f::new(print_config.wipe_tower_x as f32, print_config.wipe_tower_y as f32)
+    };
     use crate::extrusion_entity::ExtrusionEntityType;
     let zsmooth_gate = crate::faithful_gate("ZSMOOTH_FAITHFUL");
     // Faithful needs_retraction context (RetractWhenCrossingPerimeters):
@@ -6727,10 +6905,7 @@ fn emit_layer_by_island(
                 continue;
             }
             if let Some(wall) = out_wall_pending.take() {
-                let off = crate::gcode::wipe_tower::Vec2f::new(
-                    print_config.wipe_tower_x as f32,
-                    print_config.wipe_tower_y as f32,
-                );
+                let off = tower_off;
                 crate::g_code::append_tcr(
                     writer,
                     wall,
@@ -6753,10 +6928,7 @@ fn emit_layer_by_island(
                     .find(|r| r.is_tool_change && r.new_tool == tool as i32)
             });
             if let Some(tcr) = tower_tcr {
-                let off = crate::gcode::wipe_tower::Vec2f::new(
-                    print_config.wipe_tower_x as f32,
-                    print_config.wipe_tower_y as f32,
-                );
+                let off = tower_off;
                 // GCode.cpp:837 — the template sees the 1-based index of THIS
                 // change (m_toolchange_count + 1).
                 *toolchange_count += 1;
@@ -6802,10 +6974,7 @@ fn emit_layer_by_island(
         if single_tool_tower {
             // GCode.cpp:1508-1512: the wall of the layer, on its own, first.
             if let Some(wall) = out_wall_pending.take() {
-                let off = crate::gcode::wipe_tower::Vec2f::new(
-                    print_config.wipe_tower_x as f32,
-                    print_config.wipe_tower_y as f32,
-                );
+                let off = tower_off;
                 crate::g_code::append_tcr(
                     writer,
                     wall,
@@ -6819,10 +6988,7 @@ fn emit_layer_by_island(
             }
         }
         if finish_tool == Some(tool) {
-            let off = crate::gcode::wipe_tower::Vec2f::new(
-                print_config.wipe_tower_x as f32,
-                print_config.wipe_tower_y as f32,
-            );
+            let off = tower_off;
             for fin in wipe_tower_layer
                 .into_iter()
                 .flatten()
@@ -6839,6 +7005,23 @@ fn emit_layer_by_island(
                     is_first_layer,
                 );
             }
+        }
+        // R1034 TOWER_ROLE_EVERY_EXTRUDER (faithful): GCode.cpp 5755-5757 `if (layer_tools.has_wipe_tower &&
+        // m_wipe_tower) m_last_processor_extrusion_role = erWipeTower;` for every extruder of a layer with a tower,
+        // whether the tower printed for it or not (is_empty_wipe_tower_gcode, 5697): the next path writes its Width
+        // and Height tags (7867-7903). The port armed them only after a tower block. `=0`: that.
+        if (multi_tool || single_tool_tower)
+            && (wipe_tower_layer.is_some_and(|wt| !wt.is_empty()) || layer_has_wipe_tower)
+            && crate::faithful_gate("TOWER_ROLE_EVERY_EXTRUDER")
+        {
+            writer.set_force_analyzer_tags();
+            // The role the next path's `;FEATURE` tag is compared with (GCode.cpp 7879-7883).
+            writer.set_last_extrusion_role(Some(crate::extrusion_entity::ExtrusionRole::WipeTower));
+        }
+        // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE: GCode.cpp 5760-5786, the skirt loops of this (the layer's first)
+        // extruder after its tower visit.
+        if let Some(step) = after_first_tool.take() {
+            step(writer);
         }
         // This tool prints on this layer (multi-tool reaches here only after the
         // has_work gate); remember it for the next layer's boundary continuity.
@@ -6868,6 +7051,9 @@ fn emit_layer_by_island(
         }
         if let Some(id) = object_id_per_pass {
             writer.write_raw(&format!("; OBJECT_ID: {}", id));
+        }
+        if let Some(step) = before_first_islands.take() {
+            step(writer);
         }
         for &isl_idx in &emit_order {
             let island = &islands[isl_idx];
@@ -6947,10 +7133,7 @@ fn emit_layer_by_island(
                     .collect()
             };
         for fin in fins {
-            let off = crate::gcode::wipe_tower::Vec2f::new(
-                print_config.wipe_tower_x as f32,
-                print_config.wipe_tower_y as f32,
-            );
+            let off = tower_off;
             // finish_layer tcr: not a tool change, so no change_filament block
             // (and no placeholder in its gcode) — the count is passed unchanged.
             // R603's `M73 E` splice is guarded on `tcr.is_tool_change`, so it
@@ -8013,6 +8196,7 @@ impl Print {
 
         // :4159 — m_wipe_tower_data.clear() (Print.hpp:799-808).
         self.wipe_tower_results = Vec::new();
+        self.wipe_tower_layers_with_tower = Vec::new();
         self.wipe_tower_bbx = None;
         self.wipe_tower_final_purge = None;
         self.wipe_tower_used_filament = Vec::new();
@@ -8077,6 +8261,8 @@ impl Print {
         all_extruders.sort_unstable();
         all_extruders.dedup();
 
+        self.wipe_tower_layers_with_tower =
+            layer_tools.iter().filter(|lt| lt.has_wipe_tower).map(|lt| lt.print_z).collect();
         // :4169-4171 — ToolOrdering.hpp:352 has_wipe_tower()
         if !(!layer_tools.is_empty() && first_extruder != u32::MAX && layer_tools[0].has_wipe_tower) {
             // Don't generate any wipe tower.

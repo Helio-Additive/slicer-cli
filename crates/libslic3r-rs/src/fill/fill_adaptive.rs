@@ -415,7 +415,7 @@ fn set_component(v: &mut Vec3d, idx: usize, value: f64) {
 
 // FillAdaptive.cpp:400
 // (Geometry::deg2rad(215.264) inlined to radians.)
-const OCTREE_ROT: [f64; 3] = [
+pub(crate) const OCTREE_ROT: [f64; 3] = [
     5.0 * PI / 4.0,
     215.264 * PI / 180.0,
     PI / 6.0,
@@ -2024,7 +2024,8 @@ pub fn adaptive_fill_line_spacing(print_object: &PrintObject) -> (f64, f64) {
             if cnt > 0 {
                 let density = density / cnt as f64;
                 let extrusion_width = extrusion_width / cnt as f64;
-                extrusion_width / (density * 0.333_333_333_f64)
+                // `0.333333333f` is a float literal: its value as a double (R1034).
+                extrusion_width / (density * (0.333_333_333_f32 as f64))
             } else {
                 0.0
             }

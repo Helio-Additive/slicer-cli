@@ -801,7 +801,8 @@ fn resample_face_colors(mesh: &mut TriMesh, face_colors: &mut Vec<RGB>, repaired
     let old_indices: TriFaces = std::mem::take(&mut mesh.indices);
     let tree_vertices: Vec<Point3F> = old_vertices.iter().map(|v| Point3F::new(v.x as f64, v.y as f64, v.z as f64)).collect();
     let tree_faces: Vec<[usize; 3]> = old_indices.iter().map(|f| [f[0] as usize, f[1] as usize, f[2] as usize]).collect();
-    let aabb_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set(&tree_vertices, &tree_faces);
+    // TextureToColor.cpp:632-634: a `Tree3f` over `TriVertices` (`std::vector<stl_vertex>`, TriMesh.hpp:8)
+    let aabb_tree = aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&tree_vertices, &tree_faces);
     *mesh = repaired_mesh;
 
     // C++ logs whether the repaired mesh is closed

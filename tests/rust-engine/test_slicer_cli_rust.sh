@@ -219,6 +219,8 @@ expect_exit raft-live-slice 0 -- python3 "$ROOT/tests/rust-engine/raft_live_slic
 expect_exit tree-first-layer-paths 0 -- python3 "$ROOT/tests/rust-engine/tree_first_layer_paths.py" "$BIN"
 # The pillar without supports per sparse infill pattern: the anchors of the internal bridge are the region's own filler's.
 expect_exit tee-infill-patterns 0 -- python3 "$ROOT/tests/rust-engine/tee_infill_patterns.py" "$BIN"
+# The skirt around two model files sliced together (Print.cpp 2893-2918: each object's points moved by its instance's shift).
+expect_exit skirt-several-objects 0 -- python3 "$ROOT/tests/rust-engine/skirt_several_objects.py" "$BIN"
 # Several model files with --slice 1: arranged, sliced together, labelled; slicer_cli's G-code byte for byte.
 expect_exit several-model-files 0 -- python3 "$ROOT/tests/rust-engine/several_model_files.py" "$BIN"
 

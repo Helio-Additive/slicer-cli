@@ -1,15 +1,870 @@
 {
-  "comment": "Recorded from the pinned Bambu CLI (a build limited to one worker): slicer_cli --config settings.json --slice 1 --outputdir out <files>, settings.json the Metadata/project_settings.config of tests/fixtures/calib_base.3mf, every file a copy of tests/rust-engine/fixtures/Cube_25.6.stl. sha256 is of out/plate_1.gcode; event is the ObjectsArranged line.",
+  "comment": "Recorded from the pinned Bambu CLI (a build limited to one worker): slicer_cli --config settings.json --slice N --outputdir out <files>, settings.json the Metadata/project_settings.config of tests/fixtures/calib_base.3mf, every file a copy of tests/rust-engine/fixtures/Cube_25.6.stl. sha256 is of out/plate_1.gcode; event is the ObjectsArranged line; result is out/result.json (the times prepare_time, export_time and sliced_time depend on the machine and are not compared); stderr_line is the refusal's line on stderr. events are, in order, the lines of the kinds the port prints (ObjectsArranged, ModelFileLoaded, UnrecognizedConfigKeys, PlateOutOfRange, and the front end's own SliceProgress lines Prepare slicing / Slicing finished / All done, Success; the engine's SliceProgress lines are not ported). result_text is result.json's text with those times as T (nlohmann's dump(4), its numbers by Grisu2).",
   "cases": [
     {
-      "files": ["a.stl", "b.stl"],
+      "files": [
+        "a.stl",
+        "b.stl"
+      ],
       "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
-      "event": {"event":"arranged","message":"Placed 2 object(s) on the 256 x 256 x 250 mm bed","objects":[{"center_x_mm":128.0,"center_y_mm":141.79999,"object":"a.stl"},{"center_x_mm":127.99999000000003,"center_y_mm":114.20001,"object":"b.stl"}],"tag":"ObjectsArranged"}
+      "event": {
+        "event": "arranged",
+        "message": "Placed 2 object(s) on the 256 x 256 x 250 mm bed",
+        "objects": [
+          {
+            "center_x_mm": 128.0,
+            "center_y_mm": 141.79999,
+            "object": "a.stl"
+          },
+          {
+            "center_x_mm": 127.99999000000003,
+            "center_y_mm": 114.20001,
+            "object": "b.stl"
+          }
+        ],
+        "tag": "ObjectsArranged"
+      },
+      "slice": 1,
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Success.",
+        "export_time": 0,
+        "layer_height": 0.20000000298023224,
+        "plate_index": 1,
+        "prepare_time": 14,
+        "return_code": 0,
+        "sliced_plates": [
+          {
+            "feature_type_times": {
+              "Bottom surface": 48.87993621826172,
+              "Bridge": 52.176475524902344,
+              "Brim": 40.07085418701172,
+              "Custom": 422.2223815917969,
+              "Flush": 29.0,
+              "Inner wall": 123.93641662597656,
+              "Internal solid infill": 94.79578399658203,
+              "Outer wall": 183.10916137695312,
+              "Sparse infill": 360.34466552734375,
+              "Top surface": 31.25532341003418,
+              "Travel": 143.48907470703125,
+              "Undefined": 128.0634002685547
+            },
+            "filament_change_times": 0,
+            "filaments": [
+              {
+                "filament_id": "GFA00",
+                "id": 1,
+                "main_used_g": 13.55639540172641,
+                "total_used_g": 13.55639540172641
+              }
+            ],
+            "gcode_file": "out/plate_1.gcode",
+            "id": 1,
+            "main_predication": 1049.0899658203125,
+            "objects": [
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.600000381469727,
+                  "x": 115.19999980926514,
+                  "y": 128.99998980926514,
+                  "z": 0.0
+                },
+                "id": 18,
+                "name": "a.stl",
+                "triangle_count": 12
+              },
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.60000038146974,
+                  "x": 115.19998980926515,
+                  "y": 101.40000980926514,
+                  "z": 0.0
+                },
+                "id": 43,
+                "name": "b.stl",
+                "triangle_count": 12
+              }
+            ],
+            "sliced_time": 1165,
+            "sliced_time_with_cache": 0,
+            "total_predication": 1513.8560791015625,
+            "triangle_count": 24,
+            "unknown_settings": [],
+            "warning_message": "",
+            "warnings": []
+          }
+        ],
+        "sparse_infill_density": 15.0,
+        "unknown_settings": [],
+        "wall_loops": 2
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Success.\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.20000000298023224,",
+        "    \"plate_index\": 1,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": 0,",
+        "    \"sliced_plates\": [",
+        "        {",
+        "            \"feature_type_times\": {",
+        "                \"Bottom surface\": 48.87993621826172,",
+        "                \"Bridge\": 52.176475524902344,",
+        "                \"Brim\": 40.07085418701172,",
+        "                \"Custom\": 422.2223815917969,",
+        "                \"Flush\": 29.0,",
+        "                \"Inner wall\": 123.93641662597656,",
+        "                \"Internal solid infill\": 94.79578399658203,",
+        "                \"Outer wall\": 183.10916137695313,",
+        "                \"Sparse infill\": 360.34466552734375,",
+        "                \"Top surface\": 31.25532341003418,",
+        "                \"Travel\": 143.48907470703125,",
+        "                \"Undefined\": 128.0634002685547",
+        "            },",
+        "            \"filament_change_times\": 0,",
+        "            \"filaments\": [",
+        "                {",
+        "                    \"filament_id\": \"GFA00\",",
+        "                    \"id\": 1,",
+        "                    \"main_used_g\": 13.55639540172641,",
+        "                    \"total_used_g\": 13.55639540172641",
+        "                }",
+        "            ],",
+        "            \"gcode_file\": \"out/plate_1.gcode\",",
+        "            \"id\": 1,",
+        "            \"main_predication\": 1049.0899658203125,",
+        "            \"objects\": [",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.600000381469727,",
+        "                        \"x\": 115.19999980926514,",
+        "                        \"y\": 128.99998980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 18,",
+        "                    \"name\": \"a.stl\",",
+        "                    \"triangle_count\": 12",
+        "                },",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.60000038146974,",
+        "                        \"x\": 115.19998980926515,",
+        "                        \"y\": 101.40000980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 43,",
+        "                    \"name\": \"b.stl\",",
+        "                    \"triangle_count\": 12",
+        "                }",
+        "            ],",
+        "            \"sliced_time\": T,",
+        "            \"sliced_time_with_cache\": 0,",
+        "            \"total_predication\": 1513.8560791015625,",
+        "            \"triangle_count\": 24,",
+        "            \"unknown_settings\": [],",
+        "            \"warning_message\": \"\",",
+        "            \"warnings\": []",
+        "        }",
+        "    ],",
+        "    \"sparse_infill_density\": 15.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 2",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "progress",
+          "message": "Prepare slicing",
+          "percent": 3,
+          "plate_count": 1,
+          "plate_id": 0,
+          "plate_index": 1,
+          "plate_percent": 0,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from a.stl",
+          "objects": 1,
+          "path": "a.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from b.stl",
+          "objects": 1,
+          "path": "b.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "count": 3,
+          "event": "config_unknown_keys",
+          "keys": [
+            "apply_top_surface_compensation",
+            "nozzle_type",
+            "reduce_infill_retraction"
+          ],
+          "message": "The engine did not recognize 3 configuration key(s) from profile:bundle:settings.json; they were ignored",
+          "source": "profile:bundle:settings.json",
+          "tag": "UnrecognizedConfigKeys"
+        },
+        {
+          "event": "arranged",
+          "message": "Placed 2 object(s) on the 256 x 256 x 250 mm bed",
+          "objects": [
+            {
+              "center_x_mm": 128.0,
+              "center_y_mm": 141.79999,
+              "object": "a.stl"
+            },
+            {
+              "center_x_mm": 127.99999000000003,
+              "center_y_mm": 114.20001,
+              "object": "b.stl"
+            }
+          ],
+          "tag": "ObjectsArranged"
+        },
+        {
+          "event": "progress",
+          "message": "Slicing finished",
+          "percent": 93,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "progress",
+          "message": "All done, Success",
+          "percent": 100,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        }
+      ]
     },
     {
-      "files": ["a.stl", "b.stl", "c.stl"],
+      "files": [
+        "a.stl",
+        "b.stl",
+        "c.stl"
+      ],
       "sha256": "be2b6818d378d4e12aaeefed09d72bf71cdb2526850d50d497b4b3e0703f7869",
-      "event": {"event":"arranged","message":"Placed 3 object(s) on the 256 x 256 x 250 mm bed","objects":[{"center_x_mm":141.79999,"center_y_mm":141.79999,"object":"a.stl"},{"center_x_mm":141.79999,"center_y_mm":114.20001,"object":"b.stl"},{"center_x_mm":114.20001,"center_y_mm":127.99999000000003,"object":"c.stl"}],"tag":"ObjectsArranged"}
+      "event": {
+        "event": "arranged",
+        "message": "Placed 3 object(s) on the 256 x 256 x 250 mm bed",
+        "objects": [
+          {
+            "center_x_mm": 141.79999,
+            "center_y_mm": 141.79999,
+            "object": "a.stl"
+          },
+          {
+            "center_x_mm": 141.79999,
+            "center_y_mm": 114.20001,
+            "object": "b.stl"
+          },
+          {
+            "center_x_mm": 114.20001,
+            "center_y_mm": 127.99999000000003,
+            "object": "c.stl"
+          }
+        ],
+        "tag": "ObjectsArranged"
+      },
+      "slice": 1,
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Success.",
+        "export_time": 0,
+        "layer_height": 0.20000000298023224,
+        "plate_index": 1,
+        "prepare_time": 7,
+        "return_code": 0,
+        "sliced_plates": [
+          {
+            "feature_type_times": {
+              "Bottom surface": 73.14289855957031,
+              "Bridge": 78.26473999023438,
+              "Brim": 54.454708099365234,
+              "Custom": 422.1459655761719,
+              "Flush": 29.0,
+              "Inner wall": 185.90455627441406,
+              "Internal solid infill": 142.19357299804688,
+              "Outer wall": 274.66400146484375,
+              "Sparse infill": 540.5057373046875,
+              "Top surface": 46.89704513549805,
+              "Travel": 202.060791015625,
+              "Undefined": 186.72259521484375
+            },
+            "filament_change_times": 0,
+            "filaments": [
+              {
+                "filament_id": "GFA00",
+                "id": 1,
+                "main_used_g": 20.136858758072794,
+                "total_used_g": 20.136858758072794
+              }
+            ],
+            "gcode_file": "out/plate_1.gcode",
+            "id": 1,
+            "main_predication": 1569.1043701171875,
+            "objects": [
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.600000381469727,
+                  "x": 128.99998980926514,
+                  "y": 128.99998980926514,
+                  "z": 0.0
+                },
+                "id": 18,
+                "name": "a.stl",
+                "triangle_count": 12
+              },
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.600000381469727,
+                  "x": 128.99998980926514,
+                  "y": 101.40000980926514,
+                  "z": 0.0
+                },
+                "id": 43,
+                "name": "b.stl",
+                "triangle_count": 12
+              },
+              {
+                "bbox": {
+                  "depth": 25.60000038146974,
+                  "height": 25.600000381469727,
+                  "width": 25.600000381469727,
+                  "x": 101.40000980926514,
+                  "y": 115.19998980926515,
+                  "z": 0.0
+                },
+                "id": 68,
+                "name": "c.stl",
+                "triangle_count": 12
+              }
+            ],
+            "sliced_time": 1210,
+            "sliced_time_with_cache": 0,
+            "total_predication": 2033.881591796875,
+            "triangle_count": 36,
+            "unknown_settings": [],
+            "warning_message": "",
+            "warnings": []
+          }
+        ],
+        "sparse_infill_density": 15.0,
+        "unknown_settings": [],
+        "wall_loops": 2
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Success.\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.20000000298023224,",
+        "    \"plate_index\": 1,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": 0,",
+        "    \"sliced_plates\": [",
+        "        {",
+        "            \"feature_type_times\": {",
+        "                \"Bottom surface\": 73.14289855957031,",
+        "                \"Bridge\": 78.26473999023438,",
+        "                \"Brim\": 54.454708099365234,",
+        "                \"Custom\": 422.1459655761719,",
+        "                \"Flush\": 29.0,",
+        "                \"Inner wall\": 185.90455627441406,",
+        "                \"Internal solid infill\": 142.19357299804688,",
+        "                \"Outer wall\": 274.66400146484375,",
+        "                \"Sparse infill\": 540.5057373046875,",
+        "                \"Top surface\": 46.89704513549805,",
+        "                \"Travel\": 202.060791015625,",
+        "                \"Undefined\": 186.72259521484375",
+        "            },",
+        "            \"filament_change_times\": 0,",
+        "            \"filaments\": [",
+        "                {",
+        "                    \"filament_id\": \"GFA00\",",
+        "                    \"id\": 1,",
+        "                    \"main_used_g\": 20.136858758072794,",
+        "                    \"total_used_g\": 20.136858758072794",
+        "                }",
+        "            ],",
+        "            \"gcode_file\": \"out/plate_1.gcode\",",
+        "            \"id\": 1,",
+        "            \"main_predication\": 1569.1043701171875,",
+        "            \"objects\": [",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.600000381469727,",
+        "                        \"x\": 128.99998980926514,",
+        "                        \"y\": 128.99998980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 18,",
+        "                    \"name\": \"a.stl\",",
+        "                    \"triangle_count\": 12",
+        "                },",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.600000381469727,",
+        "                        \"x\": 128.99998980926514,",
+        "                        \"y\": 101.40000980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 43,",
+        "                    \"name\": \"b.stl\",",
+        "                    \"triangle_count\": 12",
+        "                },",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.60000038146974,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.600000381469727,",
+        "                        \"x\": 101.40000980926514,",
+        "                        \"y\": 115.19998980926515,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 68,",
+        "                    \"name\": \"c.stl\",",
+        "                    \"triangle_count\": 12",
+        "                }",
+        "            ],",
+        "            \"sliced_time\": T,",
+        "            \"sliced_time_with_cache\": 0,",
+        "            \"total_predication\": 2033.881591796875,",
+        "            \"triangle_count\": 36,",
+        "            \"unknown_settings\": [],",
+        "            \"warning_message\": \"\",",
+        "            \"warnings\": []",
+        "        }",
+        "    ],",
+        "    \"sparse_infill_density\": 15.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 2",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "progress",
+          "message": "Prepare slicing",
+          "percent": 3,
+          "plate_count": 1,
+          "plate_id": 0,
+          "plate_index": 1,
+          "plate_percent": 0,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from a.stl",
+          "objects": 1,
+          "path": "a.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from b.stl",
+          "objects": 1,
+          "path": "b.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from c.stl",
+          "objects": 1,
+          "path": "c.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "count": 3,
+          "event": "config_unknown_keys",
+          "keys": [
+            "apply_top_surface_compensation",
+            "nozzle_type",
+            "reduce_infill_retraction"
+          ],
+          "message": "The engine did not recognize 3 configuration key(s) from profile:bundle:settings.json; they were ignored",
+          "source": "profile:bundle:settings.json",
+          "tag": "UnrecognizedConfigKeys"
+        },
+        {
+          "event": "arranged",
+          "message": "Placed 3 object(s) on the 256 x 256 x 250 mm bed",
+          "objects": [
+            {
+              "center_x_mm": 141.79999,
+              "center_y_mm": 141.79999,
+              "object": "a.stl"
+            },
+            {
+              "center_x_mm": 141.79999,
+              "center_y_mm": 114.20001,
+              "object": "b.stl"
+            },
+            {
+              "center_x_mm": 114.20001,
+              "center_y_mm": 127.99999000000003,
+              "object": "c.stl"
+            }
+          ],
+          "tag": "ObjectsArranged"
+        },
+        {
+          "event": "progress",
+          "message": "Slicing finished",
+          "percent": 93,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "progress",
+          "message": "All done, Success",
+          "percent": 100,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        }
+      ]
+    },
+    {
+      "files": [
+        "a.stl",
+        "b.stl"
+      ],
+      "slice": 0,
+      "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Success.",
+        "export_time": 0,
+        "layer_height": 0.20000000298023224,
+        "plate_index": 0,
+        "prepare_time": 6,
+        "return_code": 0,
+        "sliced_plates": [
+          {
+            "feature_type_times": {
+              "Bottom surface": 48.87993621826172,
+              "Bridge": 52.176475524902344,
+              "Brim": 40.07085418701172,
+              "Custom": 422.2223815917969,
+              "Flush": 29.0,
+              "Inner wall": 123.93641662597656,
+              "Internal solid infill": 94.79578399658203,
+              "Outer wall": 183.10916137695312,
+              "Sparse infill": 360.34466552734375,
+              "Top surface": 31.25532341003418,
+              "Travel": 143.48907470703125,
+              "Undefined": 128.0634002685547
+            },
+            "filament_change_times": 0,
+            "filaments": [
+              {
+                "filament_id": "GFA00",
+                "id": 1,
+                "main_used_g": 13.55639540172641,
+                "total_used_g": 13.55639540172641
+              }
+            ],
+            "gcode_file": "out/plate_1.gcode",
+            "id": 1,
+            "main_predication": 1049.0899658203125,
+            "objects": [
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.600000381469727,
+                  "x": 115.19999980926514,
+                  "y": 128.99998980926514,
+                  "z": 0.0
+                },
+                "id": 18,
+                "name": "a.stl",
+                "triangle_count": 12
+              },
+              {
+                "bbox": {
+                  "depth": 25.600000381469727,
+                  "height": 25.600000381469727,
+                  "width": 25.60000038146974,
+                  "x": 115.19998980926515,
+                  "y": 101.40000980926514,
+                  "z": 0.0
+                },
+                "id": 43,
+                "name": "b.stl",
+                "triangle_count": 12
+              }
+            ],
+            "sliced_time": 1138,
+            "sliced_time_with_cache": 0,
+            "total_predication": 1513.8560791015625,
+            "triangle_count": 24,
+            "unknown_settings": [],
+            "warning_message": "",
+            "warnings": []
+          }
+        ],
+        "sparse_infill_density": 15.0,
+        "unknown_settings": [],
+        "wall_loops": 2
+      },
+      "event": {
+        "event": "arranged",
+        "message": "Placed 2 object(s) on the 256 x 256 x 250 mm bed",
+        "objects": [
+          {
+            "center_x_mm": 128.0,
+            "center_y_mm": 141.79999,
+            "object": "a.stl"
+          },
+          {
+            "center_x_mm": 127.99999000000003,
+            "center_y_mm": 114.20001,
+            "object": "b.stl"
+          }
+        ],
+        "tag": "ObjectsArranged"
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Success.\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.20000000298023224,",
+        "    \"plate_index\": 0,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": 0,",
+        "    \"sliced_plates\": [",
+        "        {",
+        "            \"feature_type_times\": {",
+        "                \"Bottom surface\": 48.87993621826172,",
+        "                \"Bridge\": 52.176475524902344,",
+        "                \"Brim\": 40.07085418701172,",
+        "                \"Custom\": 422.2223815917969,",
+        "                \"Flush\": 29.0,",
+        "                \"Inner wall\": 123.93641662597656,",
+        "                \"Internal solid infill\": 94.79578399658203,",
+        "                \"Outer wall\": 183.10916137695313,",
+        "                \"Sparse infill\": 360.34466552734375,",
+        "                \"Top surface\": 31.25532341003418,",
+        "                \"Travel\": 143.48907470703125,",
+        "                \"Undefined\": 128.0634002685547",
+        "            },",
+        "            \"filament_change_times\": 0,",
+        "            \"filaments\": [",
+        "                {",
+        "                    \"filament_id\": \"GFA00\",",
+        "                    \"id\": 1,",
+        "                    \"main_used_g\": 13.55639540172641,",
+        "                    \"total_used_g\": 13.55639540172641",
+        "                }",
+        "            ],",
+        "            \"gcode_file\": \"out/plate_1.gcode\",",
+        "            \"id\": 1,",
+        "            \"main_predication\": 1049.0899658203125,",
+        "            \"objects\": [",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.600000381469727,",
+        "                        \"x\": 115.19999980926514,",
+        "                        \"y\": 128.99998980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 18,",
+        "                    \"name\": \"a.stl\",",
+        "                    \"triangle_count\": 12",
+        "                },",
+        "                {",
+        "                    \"bbox\": {",
+        "                        \"depth\": 25.600000381469727,",
+        "                        \"height\": 25.600000381469727,",
+        "                        \"width\": 25.60000038146974,",
+        "                        \"x\": 115.19998980926515,",
+        "                        \"y\": 101.40000980926514,",
+        "                        \"z\": 0.0",
+        "                    },",
+        "                    \"id\": 43,",
+        "                    \"name\": \"b.stl\",",
+        "                    \"triangle_count\": 12",
+        "                }",
+        "            ],",
+        "            \"sliced_time\": T,",
+        "            \"sliced_time_with_cache\": 0,",
+        "            \"total_predication\": 1513.8560791015625,",
+        "            \"triangle_count\": 24,",
+        "            \"unknown_settings\": [],",
+        "            \"warning_message\": \"\",",
+        "            \"warnings\": []",
+        "        }",
+        "    ],",
+        "    \"sparse_infill_density\": 15.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 2",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "progress",
+          "message": "Prepare slicing",
+          "percent": 3,
+          "plate_count": 1,
+          "plate_id": 0,
+          "plate_index": 1,
+          "plate_percent": 0,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from a.stl",
+          "objects": 1,
+          "path": "a.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "event": "model_loaded",
+          "message": "Loaded 1 object(s) from b.stl",
+          "objects": 1,
+          "path": "b.stl",
+          "tag": "ModelFileLoaded"
+        },
+        {
+          "count": 3,
+          "event": "config_unknown_keys",
+          "keys": [
+            "apply_top_surface_compensation",
+            "nozzle_type",
+            "reduce_infill_retraction"
+          ],
+          "message": "The engine did not recognize 3 configuration key(s) from profile:bundle:settings.json; they were ignored",
+          "source": "profile:bundle:settings.json",
+          "tag": "UnrecognizedConfigKeys"
+        },
+        {
+          "event": "arranged",
+          "message": "Placed 2 object(s) on the 256 x 256 x 250 mm bed",
+          "objects": [
+            {
+              "center_x_mm": 128.0,
+              "center_y_mm": 141.79999,
+              "object": "a.stl"
+            },
+            {
+              "center_x_mm": 127.99999000000003,
+              "center_y_mm": 114.20001,
+              "object": "b.stl"
+            }
+          ],
+          "tag": "ObjectsArranged"
+        },
+        {
+          "event": "progress",
+          "message": "Slicing finished",
+          "percent": 93,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        },
+        {
+          "event": "progress",
+          "message": "All done, Success",
+          "percent": 100,
+          "plate_count": 1,
+          "plate_id": 1,
+          "plate_index": 1,
+          "plate_percent": 100,
+          "tag": "SliceProgress"
+        }
+      ]
+    },
+    {
+      "files": [
+        "a.stl",
+        "b.stl"
+      ],
+      "slice": 2,
+      "exit": 254,
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Invalid parameters to the slicer. --slice 2 but the file has only 1 plate(s).",
+        "export_time": 0,
+        "layer_height": 0.0,
+        "plate_index": 2,
+        "prepare_time": 0,
+        "return_code": -2,
+        "sliced_plates": [],
+        "sparse_infill_density": 0.0,
+        "unknown_settings": [],
+        "wall_loops": 0
+      },
+      "stderr_line": "Error: --slice 2 but the file has only 1 plate(s)",
+      "event": {
+        "event": "input_error",
+        "message": "--slice 2 but the file has only 1 plate(s)",
+        "plate_count": 1,
+        "requested_plate": 2,
+        "tag": "PlateOutOfRange"
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Invalid parameters to the slicer. --slice 2 but the file has only 1 plate(s).\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.0,",
+        "    \"plate_index\": 2,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": -2,",
+        "    \"sliced_plates\": [],",
+        "    \"sparse_infill_density\": 0.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 0",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "input_error",
+          "message": "--slice 2 but the file has only 1 plate(s)",
+          "plate_count": 1,
+          "requested_plate": 2,
+          "tag": "PlateOutOfRange"
+        }
+      ]
     }
   ]
 }
