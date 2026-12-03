@@ -273,6 +273,110 @@ fn at(line: &[u8], i: usize) -> u8 {
     }
 }
 
+/// objparser.cpp:379-382 `static bool mtl_is_space(char c)`
+fn mtl_is_space(c: u8) -> bool {
+    c == b' ' || c == b'\t' || c == b'\r'
+}
+
+/// objparser.cpp:384-389 `static const char* mtl_skip_ws(const char *line)` (an index into `line`; a NUL ends it)
+fn mtl_skip_ws(line: &[u8], mut p: usize) -> usize {
+    while mtl_is_space(at(line, p)) {
+        p += 1;
+    }
+    p
+}
+
+/// objparser.cpp:391-396 `static const char* mtl_skip_token(const char *line)`
+fn mtl_skip_token(line: &[u8], mut p: usize) -> usize {
+    while at(line, p) != 0 && !mtl_is_space(at(line, p)) {
+        p += 1;
+    }
+    p
+}
+
+/// objparser.cpp:398-402 `static bool mtl_token_equals(const char *begin, const char *end, const char *token)`
+fn mtl_token_equals(line: &[u8], begin: usize, end: usize, token: &[u8]) -> bool {
+    end - begin == token.len() && &line[begin..end] == token
+}
+
+/// objparser.cpp:404-411 `static std::string mtl_trim_value(const char *line)`
+fn mtl_trim_value(line: &[u8], p: usize) -> Vec<u8> {
+    let begin = mtl_skip_ws(line, p);
+    let mut end = begin + cstr_tail(line, begin).len();
+    while end > begin && mtl_is_space(line[end - 1]) {
+        end -= 1;
+    }
+    line[begin..end].to_vec()
+}
+
+/// objparser.cpp:413-424 `static bool mtl_skip_numeric_token(const char *&line)`: `strtod` reads a number that ends at
+/// white space or at the end of the line.
+fn mtl_skip_numeric_token(line: &[u8], p: &mut usize) -> bool {
+    let begin = mtl_skip_ws(line, *p);
+    if at(line, begin) == 0 {
+        return false;
+    }
+    let (_, endptr) = strtod(line, begin);
+    if endptr == begin || (!mtl_is_space(at(line, endptr)) && at(line, endptr) != 0) {
+        return false;
+    }
+    *p = mtl_skip_ws(line, endptr);
+    true
+}
+
+/// objparser.cpp:426-436 `static bool mtl_skip_required_tokens(const char *&line, int count)`
+fn mtl_skip_required_tokens(line: &[u8], p: &mut usize, count: i32) -> bool {
+    for _ in 0..count {
+        *p = mtl_skip_ws(line, *p);
+        if at(line, *p) == 0 {
+            return false;
+        }
+        *p = mtl_skip_token(line, *p);
+    }
+    *p = mtl_skip_ws(line, *p);
+    true
+}
+
+/// objparser.cpp:438-478 `static std::string mtl_parse_texture_name(const char *line)`: the file name of a
+/// `map_Kd` line past its options (`-o` / `-s` / `-t` with up to three numbers, `-mm` with two arguments, `-bm`,
+/// `-boost`, `-texres`, `-clamp`, `-blendu`, `-blendv`, `-cc`, `-imfchan`, `-type` with one); an option it does not
+/// know, or one without its arguments, gives the whole value trimmed.
+fn mtl_parse_texture_name(line: &[u8]) -> Vec<u8> {
+    let original = mtl_skip_ws(line, 0);
+    let mut current = original;
+    while at(line, current) == b'-' {
+        let option_begin = current;
+        let option_end = mtl_skip_token(line, current);
+        current = option_end;
+        if mtl_token_equals(line, option_begin, option_end, b"-o")
+            || mtl_token_equals(line, option_begin, option_end, b"-s")
+            || mtl_token_equals(line, option_begin, option_end, b"-t")
+        {
+            let mut skipped = 0;
+            while skipped < 3 && mtl_skip_numeric_token(line, &mut current) {
+                skipped += 1;
+            }
+            if skipped == 0 {
+                return mtl_trim_value(line, original);
+            }
+            continue;
+        }
+        let mut option_args = -1;
+        if mtl_token_equals(line, option_begin, option_end, b"-mm") {
+            option_args = 2;
+        } else if [&b"-bm"[..], b"-boost", b"-texres", b"-clamp", b"-blendu", b"-blendv", b"-cc", b"-imfchan", b"-type"]
+            .iter()
+            .any(|token| mtl_token_equals(line, option_begin, option_end, token))
+        {
+            option_args = 1;
+        }
+        if option_args < 0 || !mtl_skip_required_tokens(line, &mut current, option_args) {
+            return mtl_trim_value(line, original);
+        }
+    }
+    mtl_trim_value(line, current)
+}
+
 /// objparser.cpp:12 — `#define EATWS() while (*line == ' ' || *line == '\t') ++line`
 #[inline]
 fn eatws(line: &[u8], p: &mut usize) {
@@ -1113,9 +1217,14 @@ fn mtl_parseline(line: &[u8], data: &mut MtlData, cur_mtl_name: &mut String) -> 
                 }
             }
             eatws(line, &mut p);
-            // objparser.cpp:413-415
+            // objparser.cpp:413-415 (pin 515-518): R1035 MTL_TEXTURE_OPTIONS (faithful), the texture's file name past
+            // its options (`mtl_parse_texture_name`); `=0` the whole rest of the line.
             if let Some(mtl) = data.new_mtl_unmap.get_mut(cur_mtl_name.as_str()) {
-                Arc::make_mut(mtl).map_kd = lossy(cstr_tail(line, p));
+                Arc::make_mut(mtl).map_kd = if crate::faithful_gate("MTL_TEXTURE_OPTIONS") {
+                    lossy(&mtl_parse_texture_name(cstr_tail(line, p)))
+                } else {
+                    lossy(cstr_tail(line, p))
+                };
             }
         }
         // objparser.cpp:418-436
@@ -1505,57 +1614,79 @@ pub fn objparse_stream<R: Read>(reader: R, data: &mut ObjData) -> bool {
 
 /// objparser.cpp:731-740 — `template<typename T> bool savevector(FILE*, const std::vector<T>&)`
 /// instantiated for `float`.
-fn savevector_f32(f: &mut dyn Write, v: &[f32]) -> bool {
-    let cnt = v.len();
-    let _ = f.write_all(&cnt.to_ne_bytes());
-    // FIXME sizeof(T) works for data types leaving no gaps in the allocated
-    // vector because of alignment of the T type.
-    if !v.is_empty() {
-        for x in v {
-            let _ = f.write_all(&x.to_ne_bytes());
+/// objparser.cpp:834-855 `savevector`: the template for vectors of plain elements (`float`, `ObjSmoothingGroup`,
+/// `ObjVertex`: the count, then the elements' bytes) and the overload for `std::vector<std::string>` (the count, then
+/// each string's length and bytes), under the C++ name (R1035; were savevector_f32 / _smoothing / _vertex /
+/// _string). Called as `<[T] as SaveVector>::savevector(..)`.
+trait SaveVector {
+    fn savevector(f: &mut dyn Write, v: &Self) -> bool;
+}
+
+/// objparser.cpp:871-905 `loadvector`: the template and the `std::vector<std::string>` overload, under the C++ name
+/// (R1035; were loadvector_f32 / _smoothing / _vertex / _string). Called as `<Vec<T> as LoadVector>::loadvector(..)`.
+trait LoadVector {
+    fn loadvector(r: &mut dyn Read, v: &mut Self) -> bool;
+}
+
+impl SaveVector for [f32] {
+    fn savevector(f: &mut dyn Write, v: &Self) -> bool {
+        let cnt = v.len();
+        let _ = f.write_all(&cnt.to_ne_bytes());
+        // FIXME sizeof(T) works for data types leaving no gaps in the allocated
+        // vector because of alignment of the T type.
+        if !v.is_empty() {
+            for x in v {
+                let _ = f.write_all(&x.to_ne_bytes());
+            }
         }
+        true
     }
-    true
 }
 
 /// objparser.cpp:731-740 instantiated for `ObjSmoothingGroup` (two `int`s).
-fn savevector_smoothing(f: &mut dyn Write, v: &[ObjSmoothingGroup]) -> bool {
-    let cnt = v.len();
-    let _ = f.write_all(&cnt.to_ne_bytes());
-    if !v.is_empty() {
-        for g in v {
-            let _ = f.write_all(&g.vertex_idx_first.to_ne_bytes());
-            let _ = f.write_all(&g.smoothing_group_id.to_ne_bytes());
+impl SaveVector for [ObjSmoothingGroup] {
+    fn savevector(f: &mut dyn Write, v: &Self) -> bool {
+        let cnt = v.len();
+        let _ = f.write_all(&cnt.to_ne_bytes());
+        if !v.is_empty() {
+            for g in v {
+                let _ = f.write_all(&g.vertex_idx_first.to_ne_bytes());
+                let _ = f.write_all(&g.smoothing_group_id.to_ne_bytes());
+            }
         }
+        true
     }
-    true
 }
 
 /// objparser.cpp:731-740 instantiated for `ObjVertex` (three `int`s, in
 /// declaration order: coordIdx, textureCoordIdx, normalIdx).
-fn savevector_vertex(f: &mut dyn Write, v: &[ObjVertex]) -> bool {
-    let cnt = v.len();
-    let _ = f.write_all(&cnt.to_ne_bytes());
-    if !v.is_empty() {
-        for x in v {
-            let _ = f.write_all(&x.coord_idx.to_ne_bytes());
-            let _ = f.write_all(&x.texture_coord_idx.to_ne_bytes());
-            let _ = f.write_all(&x.normal_idx.to_ne_bytes());
+impl SaveVector for [ObjVertex] {
+    fn savevector(f: &mut dyn Write, v: &Self) -> bool {
+        let cnt = v.len();
+        let _ = f.write_all(&cnt.to_ne_bytes());
+        if !v.is_empty() {
+            for x in v {
+                let _ = f.write_all(&x.coord_idx.to_ne_bytes());
+                let _ = f.write_all(&x.texture_coord_idx.to_ne_bytes());
+                let _ = f.write_all(&x.normal_idx.to_ne_bytes());
+            }
         }
+        true
     }
-    true
 }
 
 /// objparser.cpp:742-752 — `bool savevector(FILE*, const std::vector<std::string>&)`
-fn savevector_string(f: &mut dyn Write, v: &[String]) -> bool {
-    let cnt = v.len();
-    let _ = f.write_all(&cnt.to_ne_bytes());
-    for s in v {
-        let len = s.len();
-        let _ = f.write_all(&len.to_ne_bytes());
-        let _ = f.write_all(s.as_bytes());
+impl SaveVector for [String] {
+    fn savevector(f: &mut dyn Write, v: &Self) -> bool {
+        let cnt = v.len();
+        let _ = f.write_all(&cnt.to_ne_bytes());
+        for s in v {
+            let len = s.len();
+            let _ = f.write_all(&len.to_ne_bytes());
+            let _ = f.write_all(s.as_bytes());
+        }
+        true
     }
-    true
 }
 
 /// objparser.cpp:754-766 — `template<typename T> bool savevectornameidx(...)`:
@@ -1611,96 +1742,104 @@ fn read_bytes(r: &mut dyn Read, len: usize) -> Option<Vec<u8>> {
 
 /// objparser.cpp:768-782 — `template<typename T> bool loadvector(FILE*, std::vector<T>&)`
 /// instantiated for `float`.
-fn loadvector_f32(r: &mut dyn Read, v: &mut Vec<f32>) -> bool {
-    v.clear();
-    let cnt = match read_usize(r) {
-        Some(c) => c,
-        None => return false,
-    };
-    // FIXME sizeof(T) works for data types leaving no gaps in the allocated
-    // vector because of alignment of the T type.
-    for _ in 0..cnt {
-        match read_f32(r) {
-            Some(x) => v.push(x),
+impl LoadVector for Vec<f32> {
+    fn loadvector(r: &mut dyn Read, v: &mut Self) -> bool {
+        v.clear();
+        let cnt = match read_usize(r) {
+            Some(c) => c,
             None => return false,
+        };
+        // FIXME sizeof(T) works for data types leaving no gaps in the allocated
+        // vector because of alignment of the T type.
+        for _ in 0..cnt {
+            match read_f32(r) {
+                Some(x) => v.push(x),
+                None => return false,
+            }
         }
+        true
     }
-    true
 }
 
 /// objparser.cpp:768-782 instantiated for `ObjSmoothingGroup`.
-fn loadvector_smoothing(r: &mut dyn Read, v: &mut Vec<ObjSmoothingGroup>) -> bool {
-    v.clear();
-    let cnt = match read_usize(r) {
-        Some(c) => c,
-        None => return false,
-    };
-    for _ in 0..cnt {
-        let vertex_idx_first = match read_i32(r) {
-            Some(x) => x,
+impl LoadVector for Vec<ObjSmoothingGroup> {
+    fn loadvector(r: &mut dyn Read, v: &mut Self) -> bool {
+        v.clear();
+        let cnt = match read_usize(r) {
+            Some(c) => c,
             None => return false,
         };
-        let smoothing_group_id = match read_i32(r) {
-            Some(x) => x,
-            None => return false,
-        };
-        v.push(ObjSmoothingGroup {
-            vertex_idx_first,
-            smoothing_group_id,
-        });
+        for _ in 0..cnt {
+            let vertex_idx_first = match read_i32(r) {
+                Some(x) => x,
+                None => return false,
+            };
+            let smoothing_group_id = match read_i32(r) {
+                Some(x) => x,
+                None => return false,
+            };
+            v.push(ObjSmoothingGroup {
+                vertex_idx_first,
+                smoothing_group_id,
+            });
+        }
+        true
     }
-    true
 }
 
 /// objparser.cpp:768-782 instantiated for `ObjVertex`.
-fn loadvector_vertex(r: &mut dyn Read, v: &mut Vec<ObjVertex>) -> bool {
-    v.clear();
-    let cnt = match read_usize(r) {
-        Some(c) => c,
-        None => return false,
-    };
-    for _ in 0..cnt {
-        let coord_idx = match read_i32(r) {
-            Some(x) => x,
+impl LoadVector for Vec<ObjVertex> {
+    fn loadvector(r: &mut dyn Read, v: &mut Self) -> bool {
+        v.clear();
+        let cnt = match read_usize(r) {
+            Some(c) => c,
             None => return false,
         };
-        let texture_coord_idx = match read_i32(r) {
-            Some(x) => x,
-            None => return false,
-        };
-        let normal_idx = match read_i32(r) {
-            Some(x) => x,
-            None => return false,
-        };
-        v.push(ObjVertex {
-            coord_idx,
-            texture_coord_idx,
-            normal_idx,
-        });
+        for _ in 0..cnt {
+            let coord_idx = match read_i32(r) {
+                Some(x) => x,
+                None => return false,
+            };
+            let texture_coord_idx = match read_i32(r) {
+                Some(x) => x,
+                None => return false,
+            };
+            let normal_idx = match read_i32(r) {
+                Some(x) => x,
+                None => return false,
+            };
+            v.push(ObjVertex {
+                coord_idx,
+                texture_coord_idx,
+                normal_idx,
+            });
+        }
+        true
     }
-    true
 }
 
 /// objparser.cpp:784-801 — `bool loadvector(FILE*, std::vector<std::string>&)`
-fn loadvector_string(r: &mut dyn Read, v: &mut Vec<String>) -> bool {
-    v.clear();
-    let cnt = match read_usize(r) {
-        Some(c) => c,
-        None => return false,
-    };
-    for _ in 0..cnt {
-        let len = match read_usize(r) {
-            Some(l) => l,
+impl LoadVector for Vec<String> {
+    fn loadvector(r: &mut dyn Read, v: &mut Self) -> bool {
+        v.clear();
+        let cnt = match read_usize(r) {
+            Some(c) => c,
             None => return false,
         };
-        // objparser.cpp:795-797 — std::string s(" ", len) then fread into it.
-        let bytes = match read_bytes(r, len) {
-            Some(b) => b,
-            None => return false,
-        };
-        v.push(lossy(&bytes));
+        for _ in 0..cnt {
+            let len = match read_usize(r) {
+                Some(l) => l,
+                None => return false,
+            };
+            // objparser.cpp:795-797 — std::string s(" ", len) then fread into it.
+            let bytes = match read_bytes(r, len) {
+                Some(b) => b,
+                None => return false,
+            };
+            v.push(lossy(&bytes));
+        }
+        true
     }
-    true
 }
 
 /// objparser.cpp:803-822 — `template<typename T> bool loadvectornameidx(...)`:
@@ -1759,16 +1898,16 @@ pub fn objbinsave(path: &Path, data: &ObjData) -> bool {
     let _ = w.write_all(&version.to_ne_bytes());
 
     // objparser.cpp:833-843
-    let result = savevector_f32(&mut w, &data.coordinates)
-        && savevector_f32(&mut w, &data.texture_coordinates)
-        && savevector_f32(&mut w, &data.normals)
-        && savevector_f32(&mut w, &data.parameters)
-        && savevector_string(&mut w, &data.mtllibs)
+    let result = <[f32] as SaveVector>::savevector(&mut w, &data.coordinates)
+        && <[f32] as SaveVector>::savevector(&mut w, &data.texture_coordinates)
+        && <[f32] as SaveVector>::savevector(&mut w, &data.normals)
+        && <[f32] as SaveVector>::savevector(&mut w, &data.parameters)
+        && <[String] as SaveVector>::savevector(&mut w, &data.mtllibs)
         && savevectornameidx(&mut w, &data.usemtls, usemtl_nameidx)
         && savevectornameidx(&mut w, &data.objects, object_nameidx)
         && savevectornameidx(&mut w, &data.groups, group_nameidx)
-        && savevector_smoothing(&mut w, &data.smoothing_groups)
-        && savevector_vertex(&mut w, &data.vertices);
+        && <[ObjSmoothingGroup] as SaveVector>::savevector(&mut w, &data.smoothing_groups)
+        && <[ObjVertex] as SaveVector>::savevector(&mut w, &data.vertices);
 
     // objparser.cpp:845-846 — ::fclose(pFile); (write errors are ignored, as in C++)
     let _ = w.flush();
@@ -1802,11 +1941,11 @@ pub fn objbinload(path: &Path, data: &mut ObjData) -> bool {
         return false;
     }
     // objparser.cpp:866-876
-    let result = loadvector_f32(&mut file, &mut data.coordinates)
-        && loadvector_f32(&mut file, &mut data.texture_coordinates)
-        && loadvector_f32(&mut file, &mut data.normals)
-        && loadvector_f32(&mut file, &mut data.parameters)
-        && loadvector_string(&mut file, &mut data.mtllibs)
+    let result = <Vec<f32> as LoadVector>::loadvector(&mut file, &mut data.coordinates)
+        && <Vec<f32> as LoadVector>::loadvector(&mut file, &mut data.texture_coordinates)
+        && <Vec<f32> as LoadVector>::loadvector(&mut file, &mut data.normals)
+        && <Vec<f32> as LoadVector>::loadvector(&mut file, &mut data.parameters)
+        && <Vec<String> as LoadVector>::loadvector(&mut file, &mut data.mtllibs)
         && loadvectornameidx(&mut file, &mut data.usemtls, |idx, name| {
             let mut m = ObjUseMtl::new();
             m.vertex_idx_first = idx;
@@ -1821,8 +1960,8 @@ pub fn objbinload(path: &Path, data: &mut ObjData) -> bool {
             vertex_idx_first: idx,
             name,
         })
-        && loadvector_smoothing(&mut file, &mut data.smoothing_groups)
-        && loadvector_vertex(&mut file, &mut data.vertices);
+        && <Vec<ObjSmoothingGroup> as LoadVector>::loadvector(&mut file, &mut data.smoothing_groups)
+        && <Vec<ObjVertex> as LoadVector>::loadvector(&mut file, &mut data.vertices);
 
     // objparser.cpp:878-879
     result

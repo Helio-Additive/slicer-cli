@@ -53,7 +53,7 @@ pub use circle::{
 };
 pub use convex_hull::{
     convex_hull_3d, convex_hull_expolygons, convex_hull_points, convex_hull_polygons,
-    convex_hull_polylines, decompose_convex_polygon_top_bottom, inside_convex_polygon,
+    convex_hull_polylines, convex_polygons_intersect, decompose_convex_polygon_top_bottom, inside_convex_polygon,
 };
 pub use expolygon::{
     area_expolygons, count_points, count_points_expoly, expolygons_append, expolygons_contain,
@@ -111,7 +111,11 @@ pub use point::{
 pub use point::{
     get_extents as get_extents_points, get_extents_vec_of_points, PointProjectionOntoMultiPoint,
 };
+// Point.hpp:138-141 to_string overloads under the C++ name (R1035).
+pub use point::{to_string as point_to_string, PointToString};
 pub use polygon::{Polygon, Polygons};
+// Polygon.hpp:310-391 boost::polygon traits (R1035).
+pub use polygon::{PolygonMutableTraitsPolygon, PolygonSetMutableTraitsPolygons, PolygonSetTraitsPolygons, PolygonTraitsPolygon};
 // Polygon.hpp overloads as traits under the C++ names (R950).
 pub use polygon::{
     PathsToPolygons, PolygonContains, PolygonsAppend, PolygonsArea, PolygonsToLines, PolygonsToPolylines,

@@ -206,6 +206,28 @@ pub struct OutPt {
     pub prev: usize,
 }
 
+/// clipper.cpp:108-115 `inline IntPoint IntPoint2d(cInt x, cInt y)`: the point (x, y); under `CLIPPERLIB_USE_XYZ` its
+/// z is 0 (`IntPoint::new` sets the coordinates this build has).
+pub fn int_point2d(x: cInt, y: cInt) -> IntPoint {
+    IntPoint::new(x, y)
+}
+
+/// clipper.cpp:205-215 `bool PointIsVertex(const IntPoint &Pt, OutPt *pp)`: whether a point of the ring from `pp`
+/// (the arena index of an OutPt) equals `pt` (x and y).
+pub fn point_is_vertex(pt: &IntPoint, out_pts: &[OutPt], pp: usize) -> bool {
+    let mut pp2 = pp;
+    loop {
+        if out_pts[pp2].pt == *pt {
+            return true;
+        }
+        pp2 = out_pts[pp2].next;
+        if pp2 == pp {
+            break;
+        }
+    }
+    false
+}
+
 /// clipper.cpp:3914-3921
 /// C++: OutPt* ExcludeOp(OutPt* op)
 pub fn exclude_op(out_pts: &mut [OutPt], op: usize) -> usize {

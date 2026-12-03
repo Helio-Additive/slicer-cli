@@ -2551,3 +2551,79 @@ impl PolygonToPoints for Vec<Polygon> {
 pub fn to_points<T: PolygonToPoints + ?Sized>(src: &T) -> Vec<Point> {
     src.polygon_to_points()
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Polygon.hpp:310-391: the boost::polygon traits of Slic3r::Polygon and Slic3r::Polygons (R1035).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// boost::polygon `polygon_traits<Slic3r::Polygon>` (Polygon.hpp:316-341).
+pub struct PolygonTraitsPolygon;
+
+impl PolygonTraitsPolygon {
+    /// Polygon.hpp:323-325 `begin_points(t)`: `t.points.begin()`.
+    pub fn begin_points(t: &Polygon) -> std::slice::Iter<'_, Point> {
+        t.points.iter()
+    }
+    /// Polygon.hpp:328-330 `end_points(t)`: `t.points.end()` (an exhausted iterator of the same range).
+    pub fn end_points(t: &Polygon) -> std::slice::Iter<'_, Point> {
+        t.points[t.points.len()..].iter()
+    }
+    /// Polygon.hpp:333-335 `size(t)`: `t.points.size()`.
+    pub fn size(t: &Polygon) -> usize {
+        t.points.len()
+    }
+    /// Polygon.hpp:338-340 `winding(t)`: `unknown_winding`.
+    pub fn winding(_t: &Polygon) -> crate::ex_polygon::WindingDirection {
+        crate::ex_polygon::WindingDirection::UnknownWinding
+    }
+}
+
+/// boost::polygon `polygon_mutable_traits<Slic3r::Polygon>` (Polygon.hpp:343-357).
+pub struct PolygonMutableTraitsPolygon;
+
+impl PolygonMutableTraitsPolygon {
+    /// Polygon.hpp:346-356 `set_points(polygon, input_begin, input_end)`: the points assigned one by one, then the last
+    /// one dropped (boost repeats the first point at the end).
+    pub fn set_points<'a, I: IntoIterator<Item = &'a Point>>(polygon: &mut Polygon, input: I) -> &mut Polygon {
+        polygon.points.clear();
+        for p in input {
+            polygon.points.push(*p);
+        }
+        // skip last point since Boost will set last point = first point
+        polygon.points.pop();
+        polygon
+    }
+}
+
+/// boost::polygon `polygon_set_traits<Slic3r::Polygons>` (Polygon.hpp:362-381).
+pub struct PolygonSetTraitsPolygons;
+
+impl PolygonSetTraitsPolygons {
+    /// Polygon.hpp:369-371 `begin(polygon_set)`
+    pub fn begin(polygon_set: &[Polygon]) -> std::slice::Iter<'_, Polygon> {
+        polygon_set.iter()
+    }
+    /// Polygon.hpp:373-375 `end(polygon_set)`
+    pub fn end(polygon_set: &[Polygon]) -> std::slice::Iter<'_, Polygon> {
+        polygon_set[polygon_set.len()..].iter()
+    }
+    /// Polygon.hpp:378 `clean`: false.
+    pub fn clean(_polygon_set: &[Polygon]) -> bool {
+        false
+    }
+    /// Polygon.hpp:379 `sorted`: false.
+    pub fn sorted(_polygon_set: &[Polygon]) -> bool {
+        false
+    }
+}
+
+/// boost::polygon `polygon_set_mutable_traits<Slic3r::Polygons>` (Polygon.hpp:383-389).
+pub struct PolygonSetMutableTraitsPolygons;
+
+impl PolygonSetMutableTraitsPolygons {
+    /// Polygon.hpp:385-388 `set(polygons, input_begin, input_end)`: `polygons.assign(input_begin, input_end)`.
+    pub fn set<'a, I: IntoIterator<Item = &'a Polygon>>(polygons: &mut Polygons, input: I) {
+        polygons.clear();
+        polygons.extend(input.into_iter().cloned());
+    }
+}

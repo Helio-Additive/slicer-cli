@@ -10,7 +10,8 @@ make one) and reports plate 0; `--slice 2` is refused (13178-13195: result.json,
 PlateOutOfRange event, CLI_INVALID_PARAMS). Two and three copies of Cube_25.6.stl on calib_base's X1C settings
 (an outer brim of 5 mm, so the brims of neighbouring cubes meet): the whole G-code's SHA-256, the event and
 result.json and, in order, the events of the kinds the port prints (model_loaded, cli_model_load.cpp 269-271;
-config_unknown_keys, main.cpp 214-238; the front end's own progress lines) must be the recorded ones
+config_unknown_keys and config_substituted, main.cpp 214-238; every progress line, the engine's Print::set_status
+lines included) must be the recorded ones
 (data/several_model_files.json), less the machine's times and the
 `settings_replaced_by_presets` keys the recorded build did not write yet.
 
@@ -28,10 +29,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TIMES = {"prepare_time", "export_time", "sliced_time"}
-# The event kinds compared in order: main.cpp's own progress lines (13195-13198, 12238-12239, 13416-13420) and
-# events; the engine's progress lines (libslic3r's Print::set_status) are not ported yet.
-KINDS = ("UnrecognizedConfigKeys", "ModelFileLoaded", "ObjectsArranged", "PlateOutOfRange")
-FRONT = ("Prepare slicing", "Slicing finished", "All done, Success")
+# The event kinds compared in order: every progress line (main.cpp's own, 13195-13198, 12238-12239, 13416-13420,
+# and the engine's Print::set_status lines, main.cpp 11842-11865) and the load / settings / arrangement events.
+KINDS = ("UnrecognizedConfigKeys", "ModelFileLoaded", "ObjectsArranged", "PlateOutOfRange",
+         "ForwardCompatibilitySubstitution", "SliceProgress")
 NEWER = {"settings_replaced_by_presets"}
 
 
@@ -53,7 +54,11 @@ def main():
             with open(settings, "wb") as out:
                 out.write(archive.read("Metadata/project_settings.config"))
         cube = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
+        base_settings = json.load(open(settings))
         for case in data["cases"]:
+            changed = dict(base_settings, **case.get("settings_changes", {}))
+            with open(settings, "w") as out:
+                json.dump(changed, out)
             for name in case["files"]:
                 shutil.copyfile(cube, os.path.join(tmp, name))
             outdir = os.path.join(tmp, "out")
@@ -81,7 +86,7 @@ def main():
                 if "[[SLICER_EVENT]] " not in line:
                     continue
                 e = json.loads(line.split("[[SLICER_EVENT]] ", 1)[1])
-                if e.get("tag") in KINDS or (e.get("tag") == "SliceProgress" and e.get("message") in FRONT):
+                if e.get("tag") in KINDS:
                     ported.append(e)
             if ported != case["events"]:
                 problems.append(f"events {[(e.get('tag'), e.get('message')) for e in ported]}")

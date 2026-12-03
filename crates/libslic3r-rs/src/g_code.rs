@@ -5442,6 +5442,39 @@ pub fn extrude_support_layer(
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = None);
 }
 
+/// R1035 SUPPORT_FILAMENT_PASSES: one extruder's support pass of GCode::process_layer (GCode.cpp 5895-5912), the
+/// layer's support extrusions of `role` (erMixed: all; erSupportMaterial: the base; erSupportMaterialInterface: the
+/// interface, then its ironing) chained from `m_last_pos` (ExtrusionEntityCollection.hpp 102-103, a no_sort
+/// collection copied whole), with `m_layer` the support layer (its islands, GCode.cpp 8453-8462).
+pub fn extrude_support_layer_role(
+    support_fills: &ExtrusionEntityCollection,
+    support_islands: Option<&[crate::geometry::ExPolygon]>,
+    writer: &mut GCodeWriter,
+    config: &crate::print_config::PrintObjectConfig,
+    is_first_layer: bool,
+    role: crate::extrusion_entity::ExtrusionRole,
+) {
+    use crate::extrusion_entity::ExtrusionRole;
+    if let Some(islands) = support_islands {
+        SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = Some(islands.to_vec()));
+    }
+    let last_pos = |writer: &GCodeWriter| {
+        if extrude_support_pin_gate() {
+            support_m_last_pos(writer)
+        } else {
+            writer_last_pos(writer)
+        }
+    };
+    let chained = support_fills.chained_path_from_self(&last_pos(writer), role);
+    extrude_support(&chained, writer, config, is_first_layer);
+    if role == ExtrusionRole::SupportMaterialInterface {
+        // GCode.cpp 5909-5912: the interface may be mixed with erSupportIroning, printed here too.
+        let chained = support_fills.chained_path_from_self(&last_pos(writer), ExtrusionRole::SupportIroning);
+        extrude_support(&chained, writer, config, is_first_layer);
+    }
+    SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = None);
+}
+
 /// SUPPORT_CHAINED_PATH_FROM_PIN (faithful_gate, R1032): the live support pass chains the
 /// layer's support extrusions from `m_last_pos` before `GCode::extrude_support` chains them
 /// again (GCode.cpp 5908 / 6286 `support->chained_path_from(m_last_pos, role)`). On the

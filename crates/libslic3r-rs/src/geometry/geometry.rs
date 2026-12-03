@@ -3685,3 +3685,23 @@ pub fn transform_normal<N: TransformNormalArg>(transform: &Transform3d, normal: 
         Vec3d::new(n.x / len, n.y / len, n.z / len)
     }
 }
+
+/// Geometry.cpp:284-291 `template<typename T> T dist(const boost::polygon::point_data<T> &p1, const
+/// boost::polygon::point_data<T> &p2)` for `T = double`: `sqrt(dx*dx + dy*dy)`, the sum contracted by clang
+/// (`fma(dx, dx, dy*dy)`).
+pub fn dist(p1: &crate::geometry::PointF, p2: &crate::geometry::PointF) -> f64 {
+    let dx = p2.x - p1.x;
+    let dy = p2.y - p1.y;
+    dx.mul_add(dx, dy * dy).sqrt()
+}
+
+/// Geometry.cpp:293-304 `project_point_to_segment(segment_type &seg, point_type &px)` for
+/// `boost::polygon::segment_data<double>` / `point_data<double>` (`low(seg)`, `high(seg)`: the endpoints as stored):
+/// `t = (dir . dproj) / (dir . dir)` and `p0 + t * dir`, each sum contracted by clang. The assert on t is compiled out.
+pub fn project_point_to_segment(seg: &(crate::geometry::PointF, crate::geometry::PointF), px: &crate::geometry::PointF) -> crate::geometry::PointF {
+    let (p0, p1) = (&seg.0, &seg.1);
+    let dir = (p1.x - p0.x, p1.y - p0.y);
+    let dproj = (px.x - p0.x, px.y - p0.y);
+    let t = dir.0.mul_add(dproj.0, dir.1 * dproj.1) / dir.0.mul_add(dir.0, dir.1 * dir.1);
+    crate::geometry::PointF::new(t.mul_add(dir.0, p0.x), t.mul_add(dir.1, p0.y))
+}

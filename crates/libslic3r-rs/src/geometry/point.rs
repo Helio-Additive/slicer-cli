@@ -1595,6 +1595,46 @@ impl PointsGetExtents for Vec<PointF> {
     }
 }
 
+/// The arguments of Point.hpp:138-141's `to_string` overloads: `Vec2crd` (Point), `Vec2d` (PointF), `Vec3crd`
+/// (Point3) and `Vec3d` (Point3F).
+pub trait PointToString {
+    fn point_to_string(&self) -> String;
+}
+impl PointToString for Point {
+    /// Point.hpp:138 `to_string(const Vec2crd&)`: the coord_t (int32_t) coordinates as doubles.
+    fn point_to_string(&self) -> String {
+        use crate::locales_utils::float_to_string_decimal_point as f2s;
+        format!("[{}, {}]", f2s(self.x as i32 as f64, -1), f2s(self.y as i32 as f64, -1))
+    }
+}
+impl PointToString for PointF {
+    /// Point.hpp:139 `to_string(const Vec2d&)`
+    fn point_to_string(&self) -> String {
+        use crate::locales_utils::float_to_string_decimal_point as f2s;
+        format!("[{}, {}]", f2s(self.x, -1), f2s(self.y, -1))
+    }
+}
+impl PointToString for Point3 {
+    /// Point.hpp:140 `to_string(const Vec3crd&)`
+    fn point_to_string(&self) -> String {
+        use crate::locales_utils::float_to_string_decimal_point as f2s;
+        format!("[{}, {}, {}]", f2s(self.x as i32 as f64, -1), f2s(self.y as i32 as f64, -1), f2s(self.z as i32 as f64, -1))
+    }
+}
+impl PointToString for Point3F {
+    /// Point.hpp:141 `to_string(const Vec3d&)`
+    fn point_to_string(&self) -> String {
+        use crate::locales_utils::float_to_string_decimal_point as f2s;
+        format!("[{}, {}, {}]", f2s(self.x, -1), f2s(self.y, -1), f2s(self.z, -1))
+    }
+}
+
+/// Point.hpp:138-141 `to_string`: `"[" + float_to_string_decimal_point(x) + ", " + ... + "]"` for the overload of the
+/// argument's type.
+pub fn to_string<T: PointToString + ?Sized>(pt: &T) -> String {
+    pt.point_to_string()
+}
+
 /// Point.cpp:252-280 `get_extents`: the overload of the argument's type.
 pub fn get_extents<T: PointsGetExtents + ?Sized>(pts: &T, include_boundary: bool) -> T::Output {
     pts.points_get_extents(include_boundary)

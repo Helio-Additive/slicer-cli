@@ -29,7 +29,7 @@
 // #include <sstream>
 // #include "Utils.hpp"
 
-use crate::clipper_utils::{diff_pl, intersection_pl, offset_polyline};
+use crate::clipper_utils::{intersection_pl, offset_polyline};
 use crate::flow::Flow;
 use crate::geometry::{foot_pt, ExPolygon, Line, Point, Polygon, Polyline, Polylines};
 use crate::libslic3r::EPSILON;
@@ -423,10 +423,16 @@ impl ExtrusionPath {
         collection: &[ExPolygon],
         retval: &mut ExtrusionEntityCollection,
     ) {
-        // ExtrusionEntity.cpp:26
-        // FIDELITY-NOTE(F1): diff_pl is the geo-clipper open-path approximation.
+        // ExtrusionEntity.cpp:26 `diff_pl(Polylines{ this->polyline }, collection)`: ClipperUtils' open-path
+        // difference (`_clipper_pl_open(ctDifference, ...)` over ExPolygonsProvider: each contour, then its
+        // holes), the vendored ClipperLib's `diff_pl_clib` (R1035 native test; the geo-clipper approximation
+        // `diff_pl` matched 18 of 400 cases).
+        let clip: Vec<Polygon> = collection
+            .iter()
+            .flat_map(|e| std::iter::once(e.contour.clone()).chain(e.holes.iter().cloned()))
+            .collect();
         self._inflate_collection(
-            &diff_pl(std::slice::from_ref(&self.polyline), collection),
+            &crate::clipper_utils::diff_pl_clib(std::slice::from_ref(&self.polyline), &clip),
             retval,
         );
     }
@@ -1686,7 +1692,9 @@ impl ExtrusionLoopSloped {
         // ExtrusionEntity.cpp:571
         while path_iter != original_paths.len() && remaining_length > 0.0 {
             // ExtrusionEntity.cpp:572
-            let path_len = original_paths[path_iter].length() / SCALING_FACTOR;
+            // libslic3r.h:82 `unscale_(val)` is `(val) * SCALING_FACTOR` (0.00001), a multiplication; the crate's
+            // SCALING_FACTOR is its inverse, and a division by it differs by an ulp (R1035 native test).
+            let path_len = original_paths[path_iter].length() * crate::libslic3r::SCALING_FACTOR;
             // ExtrusionEntity.cpp:573
             if path_len > remaining_length {
                 // Split current path into slope and non-slope part
@@ -1696,8 +1704,9 @@ impl ExtrusionLoopSloped {
                 // C++ `scale_(val)` is `((val) / SCALING_FACTOR)` (libslic3r.h:81) = a raw
                 // double (val * 100000), NOT the rounded integer `scale_()`/`scaled<>()`.
                 // Reproduce the unrounded multiply rather than `scale()` (which rounds to i64).
+                // libslic3r.h:81 `scale_(val)` is `(val) / SCALING_FACTOR`, a division by 0.00001.
                 original_paths[path_iter].polyline.split_at_length(
-                    remaining_length * SCALING_FACTOR,
+                    remaining_length / crate::libslic3r::SCALING_FACTOR,
                     &mut slope_path,
                     &mut flat_path,
                 );
@@ -1808,7 +1817,7 @@ impl ExtrusionLoopSloped {
         // C++ `scale_(val)` (libslic3r.h:81) is the unrounded `val / SCALING_FACTOR`
         // (= val * 100000), not the rounded integer `scale()`. Reproduce the raw multiply.
         if self.role() == ExtrusionRole::Perimeter {
-            clip_dist = self.slope_path_length() * SCALING_FACTOR * SLOPE_INNER_OUTER_WALL_GAP;
+            clip_dist = self.slope_path_length() / crate::libslic3r::SCALING_FACTOR * SLOPE_INNER_OUTER_WALL_GAP;
         }
 
         // ExtrusionEntity.cpp:358 — std::vector<ExtrusionPathSloped> &start_slope = this->starts;
@@ -1838,7 +1847,9 @@ impl ExtrusionLoopSloped {
         let mut total_length = 0.0;
         // ExtrusionEntity.cpp:378-380
         for start_ep in &self.starts {
-            total_length += start_ep.length() / SCALING_FACTOR;
+            // libslic3r.h:82 `unscale_`: a multiplication by 0.00001; `total_length += x * S` is one expression,
+            // fused by clang (fma).
+            total_length = start_ep.length().mul_add(crate::libslic3r::SCALING_FACTOR, total_length);
         }
         // ExtrusionEntity.cpp:381
         total_length
@@ -1859,10 +1870,10 @@ impl ExtrusionLoopSloped {
         // ExtrusionEntity.cpp:391-397
         for start_ep in &mut self.starts {
             start_ep.slope_begin.speed_record = speed_update;
-            count_length += start_ep.length() / SCALING_FACTOR;
-            // mapping speed for each path
+            count_length = start_ep.length().mul_add(crate::libslic3r::SCALING_FACTOR, count_length);
+            // mapping speed for each path; clang contracts `speed_base + d * r` into fma(d, r, speed_base).
             start_ep.slope_end.speed_record =
-                speed_base + (self.target_speed - speed_base) * (count_length / total_length);
+                (self.target_speed - speed_base).mul_add(count_length / total_length, speed_base);
             speed_update = start_ep.slope_end.speed_record;
         }
 
@@ -1973,7 +1984,9 @@ pub fn string_to_role(role: &str) -> ExtrusionRole {
 #[inline]
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     // assert((t >= -EPSILON) && (t <= 1 + EPSILON));
-    (1.0 - t) * a + t * b
+    // `(Number(1) - t) * a + t * b` in one expression: clang fuses the left product into the add,
+    // fma(1 - t, a, t * b) (R1035 native test).
+    (1.0 - t).mul_add(a, t * b)
 }
 
 /// libslic3r.h:287-291 `template <typename Number> constexpr inline bool is_approx(Number value, Number test_value, Number precision = EPSILON)`

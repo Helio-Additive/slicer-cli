@@ -30,7 +30,9 @@ pub fn circle_center(a: Vec2d, bsrc: Vec2d, csrc: Vec2d, epsilon: CoordF) -> Vec
     let lb = b.x() * b.x() + b.y() * b.y(); // b.squaredNorm()
     let lc = c.x() * c.x() + c.y() * c.y(); // c.squaredNorm()
                                             // Circle.hpp:20
-    let d = b.x() * c.y() - b.y() * c.x();
+    // `b.x() * c.y() - b.y() * c.x()`: clang contracts it into fma(b.x, c.y, -(b.y * c.x)) (faithful gate
+    // CIRCLE_CENTER_FMA_PIN): for collinear points the fused residual is not 0 and the centre is finite
+    let d = if circle_center_fma_pin() { b.x().mul_add(c.y(), -(b.y() * c.x())) } else { b.x() * c.y() - b.y() * c.x() };
     if d.abs() < epsilon {
         // The three points are collinear. Take the center of the two points
         // furthest away from each other.
@@ -278,6 +280,9 @@ pub fn circle_center_taubin_newton(input: &[Vec2d], cycles: usize) -> Vec2d {
     // Circle.cpp:29
     let centroid = sum / n_flt;
 
+    if taubin_newton_fma_pin() {
+        return circle_center_taubin_newton_fma(input, cycles, centroid, n_flt);
+    }
     // Compute the normalized moments of the data set.
     // Circle.cpp:32
     let mut mxx = 0.0;
@@ -882,4 +887,82 @@ mod tests {
         assert!((c.center.y + 1.0).abs() < 1e-3);
         assert!((c.radius - 3.0).abs() < 1e-3);
     }
+}
+
+fn circle_center_fma_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("CIRCLE_CENTER_FMA_PIN"))
+}
+
+fn taubin_newton_fma_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::opt_in_gate("TAUBIN_NEWTON_FMA_PIN"))
+}
+
+/// Circle.cpp:31-95 after the centroid, with the multiply-adds clang contracts (`-ffp-contract=on`; OPT-IN gate
+/// TAUBIN_NEWTON_FMA_PIN): `a*b + c*d` fuses the left product, `x - b*c` is fma(-b, c, x); the moment sums are not
+/// fused (the pin's loop does not fuse them). Equal to the pin's centre on 89% of the fits of
+/// tests/geometry_circle_native_parity.rs, off by ulps on the rest (not localized): opt-in until it is equal.
+fn circle_center_taubin_newton_fma(input: &[Vec2d], cycles: usize, centroid: Vec2d, n_flt: f64) -> Vec2d {
+    let (mut mxx, mut myy, mut mxy, mut mxz, mut myz, mut mzz) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for it in input.iter() {
+        let xi = it.x() - centroid.x();
+        let yi = it.y() - centroid.y();
+        // Circle.cpp:37 `Zi {Xi*Xi + Yi*Yi}`
+        let zi = xi.mul_add(xi, yi * yi);
+        // Circle.cpp:38-43 `M += (a*b)`: not fused in the pin's build (the vectors of the native test say so)
+        mxy += xi * yi;
+        mxx += xi * xi;
+        myy += yi * yi;
+        mxz += xi * zi;
+        myz += yi * zi;
+        mzz += zi * zi;
+    }
+    mxx /= n_flt;
+    myy /= n_flt;
+    mxy /= n_flt;
+    mxz /= n_flt;
+    myz /= n_flt;
+    mzz /= n_flt;
+    // Circle.cpp:56-61
+    let mz = mxx + myy;
+    let cov_xy = mxx.mul_add(myy, -(mxy * mxy));
+    let c3 = 4.0 * mz;
+    let c2 = (-3.0f64).mul_add(mz * mz, -mzz);
+    // `Mz*(Mzz - (Mz*Mz)) + 4.0*Mz*Cov_xy - (Mxz*Mxz) - (Myz*Myz)`
+    let t = (-mz).mul_add(mz, mzz);
+    let c1 = (-myz).mul_add(myz, (-mxz).mul_add(mxz, mz.mul_add(t, (4.0 * mz) * cov_xy)));
+    // `(Mxz*Mxz)*Myy + (Myz*Myz)*Mxx - 2.0*Mxz*Myz*Mxy - Cov_xy*(Mzz - (Mz*Mz))`
+    let c0 = (-cov_xy).mul_add(t, (-((2.0 * mxz) * myz)).mul_add(mxy, (mxz * mxz).mul_add(myy, (myz * myz) * mxx)));
+    let c22 = c2 + c2;
+    let c33 = c3 + c3 + c3;
+    let mut xnew = 0.0f64;
+    let mut ynew = 1e20f64;
+    let mut i = 0;
+    while i < cycles {
+        let yold = ynew;
+        // Circle.cpp:72 `C0 + xnew * (C1 + xnew*(C2 + xnew * C3))`
+        ynew = xnew.mul_add(xnew.mul_add(xnew.mul_add(c3, c2), c1), c0);
+        if ynew.abs() > yold.abs() {
+            log::error!("Geometry: Fit is going in the wrong direction.\n");
+            return Vec2d::new(f64::NAN, f64::NAN);
+        }
+        // Circle.cpp:77 `C1 + xnew*(C22 + xnew*C33)`
+        let dy = xnew.mul_add(xnew.mul_add(c33, c22), c1);
+        let xold = xnew;
+        xnew = xold - (ynew / dy);
+        if ((xnew - xold) / xnew).abs() < 1e-12 {
+            i = cycles;
+        }
+        if xnew < 0.0 {
+            xnew = 0.0;
+        }
+        i += 1;
+    }
+    // Circle.cpp:91 `xnew*xnew - xnew*Mz + Cov_xy`
+    let det = xnew.mul_add(xnew, -(xnew * mz)) + cov_xy;
+    // Circle.cpp:93 `Mxz * (Myy - xnew) - Myz * Mxy`, `Myz * (Mxx - xnew) - Mxz*Mxy`
+    let mut center = Vec2d::new(mxz.mul_add(myy - xnew, -(myz * mxy)), myz.mul_add(mxx - xnew, -(mxz * mxy)));
+    center = center / (det * 2.0);
+    center + centroid
 }

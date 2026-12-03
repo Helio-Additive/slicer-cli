@@ -239,6 +239,10 @@ pub struct Print {
     /// (region id, index in `fills.entities`) -> the tool that prints them
     /// (`WipingExtrusions::entity_map` after `Print::_make_wipe_tower`).
     pub wiping_layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)>,
+    /// R1035 SUPPORT_DONTCARE_PASSES: per layer (by print_z) whose tool changes flushed into its supports, the
+    /// filaments `WipingExtrusions::get_support_extruder_overrides` / `get_support_interface_extruder_overrides`
+    /// give (-1: none; ToolOrdering.cpp 4133-4150), after `Print::_make_wipe_tower`.
+    pub wiping_support_overrides: Vec<(f64, (i32, i32))>,
 
     /// `m_wipe_tower_data` (Print.hpp:774-808) besides the tool changes and the
     /// box: what `Print::_make_wipe_tower` keeps of the tower (Print.cpp:4359-4389).
@@ -604,6 +608,7 @@ impl Print {
             feature_tools: Vec::new(),
             region_filaments_resolved: true,
             wiping_layer_overrides: Vec::new(),
+            wiping_support_overrides: Vec::new(),
             wipe_tower_depth: 0.0,
             wipe_tower_brim_width: 0.0,
             wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f::zero(),
@@ -1038,6 +1043,8 @@ impl Print {
     ///    g. End-of-layer retraction and progress
     pub fn export_gcode(&self, output_path: &std::path::Path) -> Result<()> {
         let export_t0 = std::time::Instant::now();
+        // R1035: Print.cpp 2845-2852, with a processor result (the command line's): "Generating G-code".
+        self.set_status(80, "Generating G-code");
         use crate::gcode::exporter;
         use crate::gcode::GCodeWriter;
         use crate::gcode::{GCodeHeader, GCodeStats};
@@ -1178,6 +1185,9 @@ impl Print {
         let end_sequence_cpp = crate::faithful_gate("END_SEQUENCE_CPP");
         let change_layer_retract_cpp = crate::faithful_gate("CHANGE_LAYER_RETRACT_CPP");
         let mut skirt_done = false;
+        // R1035 SUPPORT_FILAMENT_PASSES: the supports printed in the tool loop when process() planned the layers'
+        // tools with them (physical_region_tools / physical_feature_order).
+        let support_passes_export = self.support_filament_passes().filter(|_| !self.feature_tools.is_empty());
 
         let default_config = crate::print_config::PrintObjectConfig::default();
         let first_object_config = self
@@ -1504,6 +1514,8 @@ impl Print {
                 }
             }
             layer_group_idx += 1;
+            // R1035: GCode.cpp 3857-3859, every layer of layers_to_print.
+            self.set_status(80, &format!("Generating G-code: layer {layer_group_idx}"));
             if skip_no_extruders && !group_has_extruders(&all_layers[i..j]) {
                 // GCode.cpp:4962-4963 `if (layer_tools.extruders.empty()) return result;`
                 i = j;
@@ -1978,11 +1990,17 @@ impl Print {
             // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM (faithful): the live brim of an object without supports goes
             // with it (GCode.cpp 5925-5937 prints the object's brim in the extruder's instance loop, after the tool
             // change and the skirt). `=0`: a print with a brim keeps the skirt before the objects' pass.
+            // R1035 SKIRT_AFTER_FIRST_TOOL_CHANGE_SUPPORT_BRIM (faithful): also an object with supports when they
+            // are printed in the tool loop (SUPPORT_FILAMENT_PASSES): its pass prints the supports' brim and the
+            // supports after the `; OBJECT_ID` line, then the object's brim before the first island (GCode.cpp
+            // 5876-5937). `=0`: an object with supports keeps the skirt before the objects' pass.
             let defer_brim_to_first_tool = !self.brim.entities.is_empty()
                 && crate::faithful_gate("LIVE_BRIM_PIN")
                 && self.live_brim_model.is_some()
-                && self.live_support_brim.entities.is_empty()
-                && self.objects.first().is_some_and(|o| o.support_layers.is_empty())
+                && ((self.live_support_brim.entities.is_empty()
+                    && self.objects.first().is_some_and(|o| o.support_layers.is_empty()))
+                    || (support_passes_export.is_some()
+                        && crate::faithful_gate("SKIRT_AFTER_FIRST_TOOL_CHANGE_SUPPORT_BRIM")))
                 && crate::faithful_gate("SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM");
             let defer_skirt_to_first_tool = !skirt_done
                 && !self.skirt.entities.is_empty()
@@ -2161,7 +2179,11 @@ impl Print {
                 // GCODE_SUPPORT_LAYERS_PIN: the paired support layer's extrusions (GCode.cpp:5262-5300
                 // `layer_to_print.support_layer`); a support-only entry's `layer` is that support layer.
                 // GCode.cpp 5876-5890 (gate LIVE_BRIM_PIN): the supports' brim before the supports.
-                if live_brim_pin && first_layer && !brim_done && !self.live_support_brim.entities.is_empty() {
+                // R1035 SUPPORT_FILAMENT_PASSES: the supports (and their brim) are printed in the tool loop.
+                let support_in_tool_loop = support_passes_export.is_some();
+                if live_brim_pin && first_layer && !brim_done && !self.live_support_brim.entities.is_empty()
+                    && !support_in_tool_loop
+                {
                     extrude_live_brim_at_origin0(&mut writer, &self.live_support_brim, first_object_config);
                 }
                 let support_fills_of = match ltp.support_layer {
@@ -2180,7 +2202,7 @@ impl Print {
                     None => None,
                 };
                 if let Some(support_fills) = support_fills_of {
-                    if !support_fills.entities.is_empty() {
+                    if !support_fills.entities.is_empty() && !support_in_tool_loop {
                         match support_islands_of {
                             Some(islands) if crate::faithful_gate("GCODE_SUPPORT_ISLANDS_PIN") => {
                                 exporter::extrude_support_layer(
@@ -2276,6 +2298,88 @@ impl Print {
                 let mut brim_after_object_id = |writer: &mut crate::gcode::GCodeWriter| {
                     extrude_live_brim_at_origin0(writer, &self.brim, first_object_config);
                 };
+                // R1035 SUPPORT_FILAMENT_PASSES: GCode.cpp 5262-5422 assigns the support layer's base to the support
+                // filament (erMixed when the interface goes with it) and its interface to the interface filament, and
+                // 5895-5912 prints each in that extruder's pass, after the pass's `; OBJECT_ID` line, the supports'
+                // brim first (5876-5890).
+                let mut support_brim_pending = live_brim_pin && first_layer && !brim_done
+                    && !self.live_support_brim.entities.is_empty();
+                let support_islands_pass = support_islands_of
+                    .filter(|_| crate::faithful_gate("GCODE_SUPPORT_ISLANDS_PIN"))
+                    .map(|islands| islands.as_slice());
+                // R1035 SUPPORT_DONTCARE_PASSES: the filaments the layer's tool changes flushed into its supports.
+                let support_overrides_here = self
+                    .wiping_support_overrides
+                    .iter()
+                    .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
+                    .map_or((-1, -1), |(_, o)| *o);
+                let layer_extruders: &[usize] = optimized_tools.unwrap_or_default();
+                let mut support_pass = |writer: &mut crate::gcode::GCodeWriter, tool: usize, wipe_pass: bool| {
+                    use crate::extrusion_entity::ExtrusionRole;
+                    let Some((support_set, interface_set)) = support_passes_export else { return };
+                    let Some(fills) = support_fills_of.filter(|f| !f.entities.is_empty()) else { return };
+                    let role = fills.role();
+                    let has_support = matches!(
+                        role,
+                        ExtrusionRole::Mixed | ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition
+                    );
+                    let has_interface = matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterialInterface);
+                    // GCode.cpp 5292-5306: a "don't care" filament the tool change flushed into the support.
+                    let (support_ov, interface_ov) = support_overrides_here;
+                    let mut support_extruder = support_set.or((support_ov >= 0).then_some(support_ov as usize));
+                    let mut interface_extruder = interface_set.or((interface_ov >= 0).then_some(interface_ov as usize));
+                    // `layer_tools.extruders.front()` (GCode.cpp 4971).
+                    let first_extruder_id = layer_extruders.first().copied().unwrap_or(tool);
+                    match (support_extruder, interface_extruder) {
+                        (None, Some(interface)) => {
+                            // GCode.cpp 5333-5366: the layer's first filament that is not the interface's (none is
+                            // soluble here, Print::support_filament_passes).
+                            support_extruder = Some(
+                                layer_extruders.iter().copied().find(|&e| e != interface).unwrap_or(first_extruder_id),
+                            );
+                        }
+                        (s, i) if s.is_none() || i.is_none() => {
+                            // GCode.cpp 5367-5401: the layer's first filament (none is soluble or a support filament).
+                            support_extruder = Some(s.unwrap_or(first_extruder_id));
+                            interface_extruder = Some(i.unwrap_or(first_extruder_id));
+                        }
+                        _ => {}
+                    }
+                    let (Some(support_tool), Some(interface_tool)) = (support_extruder, interface_extruder) else {
+                        return;
+                    };
+                    let single_extruder = !has_support || support_tool == interface_tool;
+                    let base_tool = if has_support { support_tool } else { interface_tool };
+                    let pass_role = if tool == base_tool {
+                        if single_extruder { ExtrusionRole::Mixed } else { ExtrusionRole::SupportMaterial }
+                    } else if !single_extruder && has_interface && tool == interface_tool {
+                        ExtrusionRole::SupportMaterialInterface
+                    } else {
+                        return;
+                    };
+                    // GCode.cpp 5893-5904: printed in the wipe pass when a tool change flushed into it, else in the
+                    // extruder's own pass; the supports' brim in the latter only (5876).
+                    let is_overridden = if pass_role == ExtrusionRole::SupportMaterialInterface {
+                        interface_ov >= 0
+                    } else {
+                        support_ov >= 0
+                    };
+                    if is_overridden != wipe_pass {
+                        return;
+                    }
+                    if support_brim_pending && !wipe_pass {
+                        extrude_live_brim_at_origin0(writer, &self.live_support_brim, first_object_config);
+                        support_brim_pending = false;
+                    }
+                    exporter::extrude_support_layer_role(
+                        fills,
+                        support_islands_pass,
+                        writer,
+                        &object.config,
+                        is_first_layer,
+                        pass_role,
+                    );
+                };
                 let mut skirt_deferred_printed = false;
                 let defer_here = defer_skirt_to_first_tool && !skirt_done;
                 // GCode.cpp 5837, 6682. Scope the layer to this exporter.
@@ -2291,6 +2395,7 @@ impl Print {
                     emit_layer_by_island(
                         if defer_here { Some(&mut after_first_tool) } else { None },
                         if brim_with_skirt { Some(&mut before_islands) } else { None },
+                        if support_in_tool_loop { Some(&mut support_pass) } else { None },
                         self.wipe_tower_rib_offset,
                         self.wipe_tower_cpp_results
                             && crate::faithful_gate("WIPE_TOWER_EMIT")
@@ -3048,7 +3153,9 @@ impl Print {
             processor.process_gcode(&full_gcode);
 
             let result = processor.result();
-            if result.print_time > 0.0 {
+            // R1035 STATUS_LINES_PIN (faithful): the pin makes no status call here (Print.cpp 2845-2860, GCode.cpp
+            // do_export); `=0` keeps the port's own line.
+            if result.print_time > 0.0 && !crate::faithful_gate("STATUS_LINES_PIN") {
                 self.set_status(
                     100,
                     &format!(
@@ -3990,6 +4097,8 @@ impl Print {
             }
 
             // Print.cpp:1920-1931
+            // R1035: the status callback, for the objects' status lines (PrintObject's m_print->set_status).
+            let status = self.status_callback.clone();
             for obj in &mut self.objects {
                 // if (need_slicing_objects.count(obj) != 0) {
                 //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
@@ -4001,6 +4110,14 @@ impl Print {
                 //         obj->set_done(posPerimeters);
                 // }
                 // TODO: Port make_perimeters with caching logic
+                // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
+                // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
+                if let Some(status) = status.as_ref() {
+                    for percent in [5, 10, 10, 12, 14] {
+                        status(percent, "Slicing mesh");
+                    }
+                    status(15, "Generating walls");
+                }
                 phase!("perimeters(+slice)", {
                     obj.make_perimeters()?;
                     crate::stage_dump::pp_perimeters(obj.layers());
@@ -4027,6 +4144,11 @@ impl Print {
                 //         obj->set_done(posInfill);
                 // }
                 // TODO: Port infill with caching logic
+                // R1035: PrintObject.cpp 909 (prepare_infill) and 1163 (infill).
+                if let Some(status) = status.as_ref() {
+                    status(25, "Generating infill regions");
+                    status(35, "Generating infill toolpath");
+                }
                 phase!("infill", {
                     obj.infill()?;
                     crate::stage_dump::pp_infill(obj.layers());
@@ -4124,6 +4246,16 @@ impl Print {
                     }
                 }
                 for obj in &mut self.objects {
+                    // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines (no_check_flag
+                    // off on the command line).
+                    if let Some(status) = status.as_ref() {
+                        if !obj.has_support() {
+                            status(50, "Checking support necessity");
+                        }
+                        if (obj.has_support() && obj.layers().len() > 1) || (obj.config.raft_layers > 0 && !obj.layers().is_empty()) {
+                            status(50, "Generating support");
+                        }
+                    }
                     if let Some(fp) = normal_pin.as_mut() {
                         if obj.generate_support_material_normal_pin(fp)? {
                             continue;
@@ -4152,6 +4284,10 @@ impl Print {
             // Print.cpp:1991-1999. Every object needs slicing in this pipeline,
             // so the cached branch (set_started/set_done only) has no analogue. R631.
             for obj in &mut self.objects {
+                // R1035: PrintObject.cpp 1295.
+                if let Some(status) = status.as_ref() {
+                    status(71, "Detect overhangs for auto-lift");
+                }
                 obj.detect_overhangs_for_lift();
             }
         } else {
@@ -4386,7 +4522,8 @@ impl Print {
                         == crate::extrusion_entity::ExtrusionRole::InternalInfill
             };
             let mut planned_features = if by_feature {
-                physical_feature_order(object, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref())
+                physical_feature_order(object, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
+                    self.support_filament_passes(), self.config.flush_into_support)
             } else {
                 Vec::new()
             }.into_iter();
@@ -4948,6 +5085,7 @@ impl Print {
                             *z,
                             self.config.flush_into_objects,
                             self.config.flush_into_infill,
+                            None,
                             by_feature,
                         )
                     } else {
@@ -5251,6 +5389,8 @@ impl Print {
         //     this->set_done(psSkirtBrim);
         // }
         // TODO: Port entire skirt/brim phase
+        // R1035: Print.cpp 2610.
+        self.set_status(70, "Generating skirt & brim");
         phase!("skirt+brim", {
             if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
@@ -5281,8 +5421,15 @@ impl Print {
         // Optimize toolpaths: DP-simplify / arc-fit every extrusion path at
         // scaled(resolution). Without this pass walls/infill/gap-fill stay at full
         // medial-axis / fill vertex density (gap-fill G1 count ~3.5x native).
+        let status = self.status_callback.clone();
         phase!("simplify", {
             for obj in self.objects.iter_mut() {
+                // R1035: PrintObject.cpp 1377, 1395, 1413 (walls, infill, support paths).
+                if let Some(status) = status.as_ref() {
+                    for _ in 0..3 {
+                        status(75, "Optimizing toolpath");
+                    }
+                }
                 obj.simplify_extrusion_path();
             }
         });
@@ -6390,6 +6537,9 @@ fn emit_layer_by_island(
     // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: a step run once, after the first pass's `; OBJECT_ID` line, before the
     // islands (the object's brim, GCode.cpp 5843 / 5925-5937); None: nothing.
     mut before_first_islands: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter)>,
+    // R1035 SUPPORT_FILAMENT_PASSES: the layer's supports of one extruder's pass, after its `; OBJECT_ID` line
+    // (GCode.cpp 5895-5912), called with the pass's tool; None: the supports were printed before the tool loop.
+    mut support_pass: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter, usize, bool)>,
     // R1034 WIPE_TOWER_RIB_OFFSET_PIN: the tower's rib offset (`Print::get_rib_offset()`, GCode.cpp 3487).
     wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f,
     // R1034 TOWER_ROLE_EVERY_EXTRUDER: `layer_tools.has_wipe_tower` of this layer (GCode.cpp 5755).
@@ -7010,7 +7160,12 @@ fn emit_layer_by_island(
         // m_wipe_tower) m_last_processor_extrusion_role = erWipeTower;` for every extruder of a layer with a tower,
         // whether the tower printed for it or not (is_empty_wipe_tower_gcode, 5697): the next path writes its Width
         // and Height tags (7867-7903). The port armed them only after a tower block. `=0`: that.
-        if (multi_tool || single_tool_tower)
+        // R1035 TOWER_ROLE_SINGLE_TOOL_LAYER (faithful): also a layer of one tool whose layer tools have the tower
+        // (`layer_tools.has_wipe_tower`) without a tower result here (the tower ended below, a layer above the last
+        // tool change). `=0`: only a layer of several tools or one that visits the tower.
+        if (multi_tool
+            || single_tool_tower
+            || (layer_has_wipe_tower && crate::faithful_gate("TOWER_ROLE_SINGLE_TOOL_LAYER")))
             && (wipe_tower_layer.is_some_and(|wt| !wt.is_empty()) || layer_has_wipe_tower)
             && crate::faithful_gate("TOWER_ROLE_EVERY_EXTRUDER")
         {
@@ -7032,6 +7187,10 @@ fn emit_layer_by_island(
             if let Some(id) = object_id_per_pass {
                 writer.write_raw(&format!("; OBJECT_ID: {}", id));
             }
+            // R1035 SUPPORT_DONTCARE_PASSES: the supports a tool change flushed into (GCode.cpp 5893-5904).
+            if let Some(step) = support_pass.as_mut() {
+                step(writer, tool, true);
+            }
             for &isl_idx in &emit_order {
                 for bucket in islands[isl_idx].iter() {
                     let wipes: Vec<ExtrusionEntityType> = bucket
@@ -7051,6 +7210,9 @@ fn emit_layer_by_island(
         }
         if let Some(id) = object_id_per_pass {
             writer.write_raw(&format!("; OBJECT_ID: {}", id));
+        }
+        if let Some(step) = support_pass.as_mut() {
+            step(writer, tool, false);
         }
         if let Some(step) = before_first_islands.take() {
             step(writer);
@@ -7417,6 +7579,10 @@ fn physical_feature_order(
     use_first_layer_order: bool,
     wipe_into_infill: bool,
     full_config: Option<&crate::print_config::config_def::DynamicPrintConfig>,
+    // R1035 SUPPORT_FILAMENT_PASSES: the 0-based (support, interface) filaments of Print::support_filament_passes
+    // (`None`: "don't care"), and the object's flush_into_support.
+    support_passes: Option<(Option<usize>, Option<usize>)>,
+    flush_into_support: bool,
 ) -> Vec<Vec<usize>> {
     use crate::gcode::tool_ordering::{HandleDontcareExtruder, LayerTools, ToolOrdering, ToolOrderingConfig};
     let soluble = full_config.map(|cfg| crate::gcode::wipe_tower::cfg_bools(cfg, "filament_soluble")).unwrap_or_default();
@@ -7448,6 +7614,43 @@ fn physical_feature_order(
                 tools.extruders.extend(fill_slots);
             }
         }
+        // R1035 SUPPORT_FILAMENT_PASSES: ToolOrdering.cpp 1112-1194, the support layer's filaments: the base's (0 for
+        // "don't care"; with a set interface Print::support_filament_passes made sure the layer has a filament to
+        // reuse, so `has_reusable_layer_extruder()` holds) and the interface's.
+        if let Some((support_tool, interface_tool)) = support_passes {
+            let extruder_support = support_tool.map_or(0, |t| t as u32 + 1);
+            let extruder_interface = interface_tool.map_or(0, |t| t as u32 + 1);
+            let support_layer = object.support_layers.iter()
+                .find(|sl| (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON);
+            if let Some(fills) = support_layer.and_then(|sl| sl.support_fills.as_ref()) {
+                use crate::extrusion_entity::ExtrusionRole;
+                let (mut has_support, mut has_interface) = (false, false);
+                for ee in &fills.entities {
+                    let er = crate::gcode::exporter::get_entity_role(ee);
+                    if er == ExtrusionRole::SupportMaterial || er == ExtrusionRole::SupportTransition {
+                        has_support = true;
+                    }
+                    if er == ExtrusionRole::SupportMaterialInterface {
+                        has_interface = true;
+                    }
+                }
+                if has_support {
+                    tools.extruders.push(extruder_support);
+                }
+                if has_interface {
+                    tools.extruders.push(extruder_interface);
+                }
+                if has_support || has_interface {
+                    tools.has_support = true;
+                    tools.wiping_extrusions_mut().is_support_overriddable_and_mark(
+                        fills.role(),
+                        flush_into_support,
+                        extruder_support,
+                        extruder_interface,
+                    );
+                }
+            }
+        }
         tools.extruders.sort_unstable();
         tools.extruders.dedup();
         if tools.has_object && tools.extruders.is_empty() {
@@ -7473,6 +7676,9 @@ fn wiping_objects_for_layer(
     z: f32,
     flush_into_objects: bool,
     flush_into_infill: bool,
+    // R1035 SUPPORT_DONTCARE_PASSES: hands the planner the object's support layer at `z` with its support settings
+    // (Print::support_filament_passes with a "don't care" filament).
+    support: Option<WipingSupport>,
     by_feature: bool,
 ) -> Vec<crate::gcode::tool_ordering::WipingObject> {
     use crate::gcode::tool_ordering::{WipingEntity, WipingObject, WipingRegion};
@@ -7510,14 +7716,33 @@ fn wiping_objects_for_layer(
         num_of_copies: 1,
         flush_into_objects,
         flush_into_infill,
-        // Support layers are not handed to the planner yet.
-        flush_into_support: false,
-        support_filament: 0,
-        support_interface_filament: 0,
-        support_interface_not_for_body: false,
+        // Support layers are handed to the planner with SUPPORT_DONTCARE_PASSES only.
+        flush_into_support: support.is_some_and(|s| s.flush_into_support),
+        support_filament: support.map_or(0, |s| s.support_filament),
+        support_interface_filament: support.map_or(0, |s| s.support_interface_filament),
+        support_interface_not_for_body: support.is_some_and(|s| s.support_interface_not_for_body),
         regions,
-        support_layer: None,
+        support_layer: support.and_then(|_| {
+            let sl = object.support_layers.iter().find(|sl| (sl.print_z as f32 - z).abs() < 1e-4)?;
+            let fills = sl.support_fills.as_ref()?;
+            Some(crate::gcode::tool_ordering::WipingSupportLayer {
+                planned_filament_id: 0,
+                planned_interface_filament_id: 0,
+                entities: fills.entities.iter().map(wiping_role_volume).collect(),
+            })
+        }),
     }]
+}
+
+/// R1035 SUPPORT_DONTCARE_PASSES: the object's support settings `WipingExtrusions::mark_wiping_extrusions` reads
+/// (ToolOrdering.cpp 4045-4090): flush_into_support, the 1-based support and interface filaments (0: "don't care")
+/// and support_interface_not_for_body.
+#[derive(Debug, Clone, Copy)]
+struct WipingSupport {
+    flush_into_support: bool,
+    support_filament: i32,
+    support_interface_filament: i32,
+    support_interface_not_for_body: bool,
 }
 
 /// The role and volume `WipingExtrusions::is_obj_overriddable` reads of an
@@ -7816,16 +8041,20 @@ impl Print {
     /// several tools. Support and virtual filaments use additional layer
     /// registrations outside this physical object-only path.
     fn physical_region_tools(&mut self) -> Vec<usize> {
+        // R1035 SUPPORT_FILAMENT_PASSES: an object with supports takes this path when both support filaments are
+        // set (support_filament_passes).
+        let support_passes = self.support_filament_passes();
         if !crate::faithful_gate("FEATURE_FILAMENT_ORDER") || !self.region_filaments_resolved
             || self.config.flush_into_objects || self.objects.len() != 1 || self.print_regions.len() != 1
-            || !self.objects[0].support_layers.is_empty() || !self.objects[0].painted_submeshes.is_empty()
+            || (!self.objects[0].support_layers.is_empty() && support_passes.is_none())
+            || !self.objects[0].painted_submeshes.is_empty()
         {
             return Vec::new();
         }
         let cfg = self.print_regions[0].config();
         let slots = [cfg.wall_filament, cfg.sparse_infill_filament, cfg.solid_infill_filament];
         let count = self.config.num_filaments();
-        if slots.iter().all(|&s| s == slots[0]) || !slots.iter().all(|s| (1..=count).contains(s)) {
+        if (slots.iter().all(|&s| s == slots[0]) && support_passes.is_none()) || !slots.iter().all(|s| (1..=count).contains(s)) {
             return Vec::new();
         }
         if let Some(full) = self.full_print_config_from_raw_settings() {
@@ -7842,6 +8071,91 @@ impl Print {
             }
         }
         tools
+    }
+
+    /// R1035 SUPPORT_FILAMENT_PASSES (faithful): the 0-based (support, support interface) filaments of the one
+    /// object (`None`: "don't care") when its supports are printed in the tool loop as the pin prints them:
+    /// ToolOrdering::collect_extruders gives each support layer's base and interface filament to the layer's tools
+    /// (ToolOrdering.cpp 1112-1194), and GCode::process_layer prints the base after the change to the support
+    /// filament and the interface after the change to its own (GCode.cpp 5262-5422, 5895-5912). Taken for one object
+    /// with support layers, both filaments set or both "don't care" (R1035 SUPPORT_DONTCARE_PASSES: the layer's
+    /// first filament or the one a tool change flushed into the support, GCode.cpp 5292-5306, 5366-5401), no soluble
+    /// or support filament, every support layer at the print_z of an object layer, and more than one filament among
+    /// the region's three and the set support filaments. The port printed the supports before the layer's tool loop
+    /// with the current filament. `None` (or `=0`): that.
+    fn support_filament_passes(&self) -> Option<(Option<usize>, Option<usize>)> {
+        if self.objects.len() != 1 || self.print_regions.len() != 1 || self.config.filament_soluble
+            || self.config.filament_is_support
+        {
+            return None;
+        }
+        let object = &self.objects[0];
+        if object.support_layers.is_empty() {
+            return None;
+        }
+        let count = self.config.num_filaments();
+        let (s, i) = (self.config.support_filament as usize, self.config.support_interface_filament as usize);
+        let dontcare = s == 0 && i == 0;
+        // R1035 SUPPORT_DONTCARE_PASSES also for one of the two "don't care" and the other set.
+        let mixed = (s == 0) != (i == 0);
+        if dontcare || mixed {
+            if !crate::faithful_gate("SUPPORT_DONTCARE_PASSES") {
+                return None;
+            }
+        }
+        if (s != 0 && !(1..=count).contains(&s)) || (i != 0 && !(1..=count).contains(&i)) {
+            return None;
+        }
+        let cfg = self.print_regions[0].config();
+        let mut slots = vec![cfg.wall_filament, cfg.sparse_infill_filament, cfg.solid_infill_filament];
+        slots.extend([s, i].into_iter().filter(|&f| f != 0));
+        if slots.iter().all(|&slot| slot == slots[0]) {
+            return None;
+        }
+        let at_object_layer = object.support_layers.iter().all(|sl| {
+            object.layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
+        });
+        if !at_object_layer || !crate::faithful_gate("SUPPORT_FILAMENT_PASSES") {
+            return None;
+        }
+        // A "don't care" base beside a set interface takes the layer's filament only when the layer has one it may
+        // reuse (ToolOrdering.cpp 1150-1160 has_reusable_layer_extruder); the other arm, the minimal flush from the
+        // interface's filament over the print's (get_next_extruder, 1161-1178), is not ported: taken only when
+        // every support layer with a base has an object layer whose walls print with another filament than the
+        // interface's (support_interface_not_for_body) or any filament.
+        if s == 0 && i != 0 {
+            let not_for_body = self.support_interface_not_for_body();
+            let reusable_everywhere = object.support_layers.iter().all(|sl| {
+                let has_base = sl.support_fills.as_ref().is_some_and(|f| {
+                    f.entities.iter().any(|e| {
+                        matches!(
+                            crate::gcode::exporter::get_entity_role(e),
+                            crate::extrusion_entity::ExtrusionRole::SupportMaterial
+                                | crate::extrusion_entity::ExtrusionRole::SupportTransition
+                        )
+                    })
+                });
+                !has_base
+                    || object.layers().iter().filter(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON).any(|l| {
+                        l.regions().iter().any(|r| {
+                            !r.perimeters.entities.is_empty()
+                                && (!not_for_body || r.region().config().wall_filament != i)
+                        })
+                    })
+            });
+            if !reusable_everywhere {
+                return None;
+            }
+        }
+        Some(((s != 0).then(|| s - 1), (i != 0).then(|| i - 1)))
+    }
+
+    /// `object.config().support_interface_not_for_body` of the one object (PrintConfig.cpp, default true).
+    fn support_interface_not_for_body(&self) -> bool {
+        self.full_print_config
+            .as_ref()
+            .filter(|c| crate::config::ConfigOptionResolver::has(*c, "support_interface_not_for_body"))
+            .map_or(true, |c| c.opt_bool("support_interface_not_for_body"))
     }
 
     /// The ids `GCode::_do_export` hands `set_extruders` (GCode.cpp:2790-2851):
@@ -8174,7 +8488,30 @@ impl Print {
             wipe_tower_sparse_layers_skipped, ToolChangeResult, Vec2f, WipeTower,
         };
 
-        if self.objects.len() != 1 || !self.objects[0].support_layers.is_empty() || layer_seqs.len() != layer_print_z.len() {
+        // R1035 SUPPORT_FILAMENT_PASSES: an object with supports whose filaments the layer tools hold.
+        let support_passes_of = self.support_filament_passes().filter(|_| !self.feature_tools.is_empty());
+        let support_passes = support_passes_of.is_some();
+        // R1035 SUPPORT_DONTCARE_PASSES: a "don't care" support takes the flush of a tool change
+        // (WipingExtrusions::mark_wiping_extrusions, ToolOrdering.cpp 4045-4090, with flush_into_support), as the
+        // infill does with WIPE_INTO_INFILL (one object, not into objects, no soluble filament).
+        let interface_not_for_body = self.support_interface_not_for_body();
+        let wipe_support_passes = support_passes_of
+            .filter(|&(s, i)| s.is_none() || i.is_none())
+            .filter(|_| {
+                self.config.flush_into_support
+                    && !self.config.flush_into_objects
+                    && crate::faithful_gate("WIPE_INTO_INFILL")
+            })
+            .map(|(s, i)| WipingSupport {
+                flush_into_support: self.config.flush_into_support,
+                support_filament: s.map_or(0, |t| t as i32 + 1),
+                support_interface_filament: i.map_or(0, |t| t as i32 + 1),
+                support_interface_not_for_body: interface_not_for_body,
+            });
+        let wipe_gate = wipe_gate || wipe_support_passes.is_some();
+        if self.objects.len() != 1 || (!self.objects[0].support_layers.is_empty() && !support_passes)
+            || layer_seqs.len() != layer_print_z.len()
+        {
             return false;
         }
         let Some(config) = self.full_print_config_from_raw_settings().cloned() else {
@@ -8215,7 +8552,12 @@ impl Print {
             .map(|((_, _, tools), &print_z)| WipeTowerLayerTools {
                 print_z,
                 has_object: true,
-                has_support: false,
+                // R1035 SUPPORT_FILAMENT_PASSES: ToolOrdering.cpp 1191-1193, a layer whose support layer prints.
+                has_support: support_passes
+                    && self.objects[0].support_layers.iter().any(|sl| {
+                        (sl.print_z - print_z).abs() < crate::libslic3r::EPSILON
+                            && sl.support_fills.as_ref().is_some_and(|f| !f.entities.is_empty())
+                    }),
                 extruders: tools.iter().map(|&t| t as u32).collect(),
                 has_wipe_tower: false,
                 wipe_tower_partitions: 0,
@@ -8346,6 +8688,7 @@ impl Print {
 
         let mut used_filament_ids: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
         let mut wiping_layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)> = Vec::new();
+        let mut wiping_support_overrides: Vec<(f64, (i32, i32))> = Vec::new();
         // :4241-4342
         {
             let nozzle_nums = nozzle_diameter.len();
@@ -8405,7 +8748,8 @@ impl Print {
 
                 // layer_tools.wiping_extrusions() (Print.cpp:4308, 4329).
                 let wiping_objects = if wipe_gate {
-                    wiping_objects_for_layer(object, print_z, self.config.flush_into_objects, self.config.flush_into_infill, !self.feature_tools.is_empty())
+                    wiping_objects_for_layer(object, print_z, self.config.flush_into_objects, self.config.flush_into_infill,
+                        wipe_support_passes, !self.feature_tools.is_empty())
                 } else {
                     Vec::new()
                 };
@@ -8427,6 +8771,26 @@ impl Print {
                     })
                 }) {
                     wiping_extrusions.mark_overridable();
+                }
+                // R1035 SUPPORT_DONTCARE_PASSES: is_support_overriddable_and_mark (ToolOrdering.cpp 1191-1193) with
+                // the support layer's role (ExtrusionEntityCollection::role).
+                for o in &wiping_objects {
+                    if let Some(sl) = o.support_layer.as_ref().filter(|sl| !sl.entities.is_empty()) {
+                        let mut role = crate::extrusion_entity::ExtrusionRole::None;
+                        for &(er, _) in &sl.entities {
+                            role = if role == crate::extrusion_entity::ExtrusionRole::None || role == er {
+                                er
+                            } else {
+                                crate::extrusion_entity::ExtrusionRole::Mixed
+                            };
+                        }
+                        wiping_extrusions.is_support_overriddable_and_mark(
+                            role,
+                            o.flush_into_support,
+                            o.support_filament as u32,
+                            o.support_interface_filament as u32,
+                        );
+                    }
                 }
 
                 for &filament_id in &layer_tools_cur.extruders {
@@ -8496,8 +8860,18 @@ impl Print {
                 if wipe_gate {
                     wiping_extrusions.ensure_perimeters_infills_order(&wiping_layer);
                     let map = wiping_overrides_of(&wiping_extrusions, &wiping_objects);
-                    if !map.is_empty() {
+                    // R1035 SUPPORT_DONTCARE_PASSES: GCode.cpp 5822 `is_anything_overridden()` also counts the
+                    // supports a tool change flushed into: the layer gets its wipe passes then.
+                    let support_overrides = (
+                        wiping_extrusions.get_support_extruder_overrides(0),
+                        wiping_extrusions.get_support_interface_extruder_overrides(0),
+                    );
+                    let support_overridden = wipe_support_passes.is_some() && support_overrides != (-1, -1);
+                    if !map.is_empty() || support_overridden {
                         wiping_layer_overrides.push((layer_seqs[li].0 as f64, map));
+                    }
+                    if support_overridden {
+                        wiping_support_overrides.push((layer_seqs[li].0 as f64, support_overrides));
                     }
                 }
 
@@ -8627,6 +9001,7 @@ impl Print {
         self.wipe_tower_results = tool_changes;
         self.wipe_tower_cpp_results = true;
         self.wiping_layer_overrides = wiping_layer_overrides;
+        self.wiping_support_overrides = wiping_support_overrides;
         true
     }
 }

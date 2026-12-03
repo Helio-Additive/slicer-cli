@@ -117,76 +117,374 @@ pub mod bicubic_internal {
     use super::{BicubicFloat, KernelCoeffs};
     use std::marker::PhantomData;
 
-    macro_rules! kernel_struct {
-        ($(#[$m:meta])* $name:ident, [$a00:expr, $a01:expr, $a02:expr, $a03:expr, $a10:expr, $a11:expr, $a12:expr, $a13:expr,
-          $a20:expr, $a21:expr, $a22:expr, $a23:expr, $a30:expr, $a31:expr, $a32:expr, $a33:expr]) => {
-            $(#[$m])*
-            #[derive(Debug, Clone, Copy, Default)]
-            pub struct $name<T>(PhantomData<T>);
+    /// bicubic.h:13-35: linear kernel, to test the cubic methods with hat kernels; `T(0.)`, `T(1.)`, `T(-1.)`.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct LinearKernel<T>(PhantomData<T>);
 
-            impl<T: BicubicFloat> $name<T> {
-                pub fn a00() -> T { T::from_f64($a00) }
-                pub fn a01() -> T { T::from_f64($a01) }
-                pub fn a02() -> T { T::from_f64($a02) }
-                pub fn a03() -> T { T::from_f64($a03) }
-                pub fn a10() -> T { T::from_f64($a10) }
-                pub fn a11() -> T { T::from_f64($a11) }
-                pub fn a12() -> T { T::from_f64($a12) }
-                pub fn a13() -> T { T::from_f64($a13) }
-                pub fn a20() -> T { T::from_f64($a20) }
-                pub fn a21() -> T { T::from_f64($a21) }
-                pub fn a22() -> T { T::from_f64($a22) }
-                pub fn a23() -> T { T::from_f64($a23) }
-                pub fn a30() -> T { T::from_f64($a30) }
-                pub fn a31() -> T { T::from_f64($a31) }
-                pub fn a32() -> T { T::from_f64($a32) }
-                pub fn a33() -> T { T::from_f64($a33) }
-            }
-
-            impl<T: BicubicFloat> KernelCoeffs for $name<T> {
-                type FloatType = T;
-                fn k00() -> T { Self::a00() }
-                fn k01() -> T { Self::a01() }
-                fn k02() -> T { Self::a02() }
-                fn k03() -> T { Self::a03() }
-                fn k10() -> T { Self::a10() }
-                fn k11() -> T { Self::a11() }
-                fn k12() -> T { Self::a12() }
-                fn k13() -> T { Self::a13() }
-                fn k20() -> T { Self::a20() }
-                fn k21() -> T { Self::a21() }
-                fn k22() -> T { Self::a22() }
-                fn k23() -> T { Self::a23() }
-                fn k30() -> T { Self::a30() }
-                fn k31() -> T { Self::a31() }
-                fn k32() -> T { Self::a32() }
-                fn k33() -> T { Self::a33() }
-            }
-        };
+    impl<T: BicubicFloat> LinearKernel<T> {
+        /// bicubic.h:19 `static T a00()`
+        pub fn a00() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:20 `static T a01()`
+        pub fn a01() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:21 `static T a02()`
+        pub fn a02() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:22 `static T a03()`
+        pub fn a03() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:23 `static T a10()`
+        pub fn a10() -> T {
+            T::from_f64(1.)
+        }
+        /// bicubic.h:24 `static T a11()`
+        pub fn a11() -> T {
+            T::from_f64(-1.)
+        }
+        /// bicubic.h:25 `static T a12()`
+        pub fn a12() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:26 `static T a13()`
+        pub fn a13() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:27 `static T a20()`
+        pub fn a20() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:28 `static T a21()`
+        pub fn a21() -> T {
+            T::from_f64(1.)
+        }
+        /// bicubic.h:29 `static T a22()`
+        pub fn a22() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:30 `static T a23()`
+        pub fn a23() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:31 `static T a30()`
+        pub fn a30() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:32 `static T a31()`
+        pub fn a31() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:33 `static T a32()`
+        pub fn a32() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:34 `static T a33()`
+        pub fn a33() -> T {
+            T::from_f64(0.)
+        }
     }
 
-    // bicubic.h:13-35 `template<typename T> struct LinearKernel`: `T(0.)`, `T(1.)`, `T(-1.)`.
-    kernel_struct!(
-        /// bicubic.h:13-35: linear kernel, to test the cubic methods with hat kernels.
-        LinearKernel,
-        [0., 0., 0., 0., 1., -1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0.]
-    );
+    impl<T: BicubicFloat> KernelCoeffs for LinearKernel<T> {
+        type FloatType = T;
+        fn k00() -> T {
+            Self::a00()
+        }
+        fn k01() -> T {
+            Self::a01()
+        }
+        fn k02() -> T {
+            Self::a02()
+        }
+        fn k03() -> T {
+            Self::a03()
+        }
+        fn k10() -> T {
+            Self::a10()
+        }
+        fn k11() -> T {
+            Self::a11()
+        }
+        fn k12() -> T {
+            Self::a12()
+        }
+        fn k13() -> T {
+            Self::a13()
+        }
+        fn k20() -> T {
+            Self::a20()
+        }
+        fn k21() -> T {
+            Self::a21()
+        }
+        fn k22() -> T {
+            Self::a22()
+        }
+        fn k23() -> T {
+            Self::a23()
+        }
+        fn k30() -> T {
+            Self::a30()
+        }
+        fn k31() -> T {
+            Self::a31()
+        }
+        fn k32() -> T {
+            Self::a32()
+        }
+        fn k33() -> T {
+            Self::a33()
+        }
+    }
 
-    // bicubic.h:37-60 `template<typename T> struct CubicCatmulRomKernel`: `(T)-5./2.` is
-    // `((T)-5.) / 2.`, a double division of an exact value, then converted to T on return.
-    kernel_struct!(
-        /// bicubic.h:37-60: the interpolation kernel aka Catmul-Rom aka Keyes kernel.
-        CubicCatmulRomKernel,
-        [0., -0.5, 1., -0.5, 1., 0., -5. / 2., 3. / 2., 0., 0.5, 2., -3. / 2., 0., 0., -0.5, 0.5]
-    );
+    /// bicubic.h:37-60: the interpolation kernel aka Catmul-Rom aka Keyes kernel; `(T)-5./2.` is `((T)-5.) / 2.`, a double division of an exact value, then converted to T on return.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct CubicCatmulRomKernel<T>(PhantomData<T>);
 
-    // bicubic.h:62-85 `template<typename T> struct CubicBSplineKernel`: `(T) 1./6.` is the double
-    // `1. / 6.` converted to T on return.
-    kernel_struct!(
-        /// bicubic.h:62-85: the B-spline kernel.
-        CubicBSplineKernel,
-        [1. / 6., -3. / 6., 3. / 6., -1. / 6., 4. / 6., 0., -6. / 6., 3. / 6., 1. / 6., 3. / 6., 3. / 6., -3. / 6., 0., 0., 0., 1. / 6.]
-    );
+    impl<T: BicubicFloat> CubicCatmulRomKernel<T> {
+        /// bicubic.h:43 `static T a00()`
+        pub fn a00() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:44 `static T a01()`
+        pub fn a01() -> T {
+            T::from_f64(-0.5)
+        }
+        /// bicubic.h:45 `static T a02()`
+        pub fn a02() -> T {
+            T::from_f64(1.)
+        }
+        /// bicubic.h:46 `static T a03()`
+        pub fn a03() -> T {
+            T::from_f64(-0.5)
+        }
+        /// bicubic.h:47 `static T a10()`
+        pub fn a10() -> T {
+            T::from_f64(1.)
+        }
+        /// bicubic.h:48 `static T a11()`
+        pub fn a11() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:49 `static T a12()`
+        pub fn a12() -> T {
+            T::from_f64(-5. / 2.)
+        }
+        /// bicubic.h:50 `static T a13()`
+        pub fn a13() -> T {
+            T::from_f64(3. / 2.)
+        }
+        /// bicubic.h:51 `static T a20()`
+        pub fn a20() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:52 `static T a21()`
+        pub fn a21() -> T {
+            T::from_f64(0.5)
+        }
+        /// bicubic.h:53 `static T a22()`
+        pub fn a22() -> T {
+            T::from_f64(2.)
+        }
+        /// bicubic.h:54 `static T a23()`
+        pub fn a23() -> T {
+            T::from_f64(-3. / 2.)
+        }
+        /// bicubic.h:55 `static T a30()`
+        pub fn a30() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:56 `static T a31()`
+        pub fn a31() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:57 `static T a32()`
+        pub fn a32() -> T {
+            T::from_f64(-0.5)
+        }
+        /// bicubic.h:58 `static T a33()`
+        pub fn a33() -> T {
+            T::from_f64(0.5)
+        }
+    }
+
+    impl<T: BicubicFloat> KernelCoeffs for CubicCatmulRomKernel<T> {
+        type FloatType = T;
+        fn k00() -> T {
+            Self::a00()
+        }
+        fn k01() -> T {
+            Self::a01()
+        }
+        fn k02() -> T {
+            Self::a02()
+        }
+        fn k03() -> T {
+            Self::a03()
+        }
+        fn k10() -> T {
+            Self::a10()
+        }
+        fn k11() -> T {
+            Self::a11()
+        }
+        fn k12() -> T {
+            Self::a12()
+        }
+        fn k13() -> T {
+            Self::a13()
+        }
+        fn k20() -> T {
+            Self::a20()
+        }
+        fn k21() -> T {
+            Self::a21()
+        }
+        fn k22() -> T {
+            Self::a22()
+        }
+        fn k23() -> T {
+            Self::a23()
+        }
+        fn k30() -> T {
+            Self::a30()
+        }
+        fn k31() -> T {
+            Self::a31()
+        }
+        fn k32() -> T {
+            Self::a32()
+        }
+        fn k33() -> T {
+            Self::a33()
+        }
+    }
+
+    /// bicubic.h:62-85: the B-spline kernel; `(T) 1./6.` is the double `1. / 6.` converted to T on return.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct CubicBSplineKernel<T>(PhantomData<T>);
+
+    impl<T: BicubicFloat> CubicBSplineKernel<T> {
+        /// bicubic.h:67 `static T a00()`
+        pub fn a00() -> T {
+            T::from_f64(1. / 6.)
+        }
+        /// bicubic.h:68 `static T a01()`
+        pub fn a01() -> T {
+            T::from_f64(-3. / 6.)
+        }
+        /// bicubic.h:69 `static T a02()`
+        pub fn a02() -> T {
+            T::from_f64(3. / 6.)
+        }
+        /// bicubic.h:70 `static T a03()`
+        pub fn a03() -> T {
+            T::from_f64(-1. / 6.)
+        }
+        /// bicubic.h:71 `static T a10()`
+        pub fn a10() -> T {
+            T::from_f64(4. / 6.)
+        }
+        /// bicubic.h:72 `static T a11()`
+        pub fn a11() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:73 `static T a12()`
+        pub fn a12() -> T {
+            T::from_f64(-6. / 6.)
+        }
+        /// bicubic.h:74 `static T a13()`
+        pub fn a13() -> T {
+            T::from_f64(3. / 6.)
+        }
+        /// bicubic.h:75 `static T a20()`
+        pub fn a20() -> T {
+            T::from_f64(1. / 6.)
+        }
+        /// bicubic.h:76 `static T a21()`
+        pub fn a21() -> T {
+            T::from_f64(3. / 6.)
+        }
+        /// bicubic.h:77 `static T a22()`
+        pub fn a22() -> T {
+            T::from_f64(3. / 6.)
+        }
+        /// bicubic.h:78 `static T a23()`
+        pub fn a23() -> T {
+            T::from_f64(-3. / 6.)
+        }
+        /// bicubic.h:79 `static T a30()`
+        pub fn a30() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:80 `static T a31()`
+        pub fn a31() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:81 `static T a32()`
+        pub fn a32() -> T {
+            T::from_f64(0.)
+        }
+        /// bicubic.h:82 `static T a33()`
+        pub fn a33() -> T {
+            T::from_f64(1. / 6.)
+        }
+    }
+
+    impl<T: BicubicFloat> KernelCoeffs for CubicBSplineKernel<T> {
+        type FloatType = T;
+        fn k00() -> T {
+            Self::a00()
+        }
+        fn k01() -> T {
+            Self::a01()
+        }
+        fn k02() -> T {
+            Self::a02()
+        }
+        fn k03() -> T {
+            Self::a03()
+        }
+        fn k10() -> T {
+            Self::a10()
+        }
+        fn k11() -> T {
+            Self::a11()
+        }
+        fn k12() -> T {
+            Self::a12()
+        }
+        fn k13() -> T {
+            Self::a13()
+        }
+        fn k20() -> T {
+            Self::a20()
+        }
+        fn k21() -> T {
+            Self::a21()
+        }
+        fn k22() -> T {
+            Self::a22()
+        }
+        fn k23() -> T {
+            Self::a23()
+        }
+        fn k30() -> T {
+            Self::a30()
+        }
+        fn k31() -> T {
+            Self::a31()
+        }
+        fn k32() -> T {
+            Self::a32()
+        }
+        fn k33() -> T {
+            Self::a33()
+        }
+    }
 
     /// bicubic.h:87-92 `template<class T> inline T clamp(T a, T lower, T upper)`
     pub fn clamp<T: PartialOrd>(a: T, lower: T, upper: T) -> T {

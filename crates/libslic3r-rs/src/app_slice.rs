@@ -1742,16 +1742,60 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
     slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _)| (print, s))
 }
 
-/// The model files loaded into one Model as the command line loads them (cli_model_load.cpp
-/// `desktop_place_on_bed`, Plater.cpp 9151-9166, 9550-9560), for the arrangement (R1032).
+/// R1035: the model files loaded into the run's Model as cli_model_load.cpp loads them (110-280; gate
+/// CLI_MODEL_LOAD_PIN, faithful), so the port's ObjectBase counter (object_id.rs) advances as the pin's does and the
+/// objects' and instances' ids are the pin's: the run's Model (main.cpp's, made before the load), then per file a
+/// `Model loaded;` (Model.cpp default constructor: the Model and its wipe tower), `Model::read_from_file` (its own
+/// Model, the object and its volume, LoadStrategy::LoadModel: no instance) moved into it (Model.hpp 1807, a default
+/// wipe tower id), `ensure_on_bed` on its objects and each object cloned into the run's Model
+/// (`Model::add_object(const ModelObject&)`, Model.cpp 623: `ModelObject::new_clone`, new ids), then the
+/// `model_loaded` event; `cli_model_files_place_on_bed` gives the instances. `=0`: the earlier direct load.
 fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::Model> {
+    let pin_sequence = crate::faithful_gate("CLI_MODEL_LOAD_PIN");
     let mut model = crate::model::Model::new();
     for path in inputs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let before = model.objects.len();
-        // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
-        if !crate::stl::load_stl(path, &mut model, Some(&name), None, 80) {
-            anyhow::bail!("Failed to load STL: {:?}", path);
+        if pin_sequence {
+            // cli_model_load.cpp 147-171
+            #[allow(unused_assignments)]
+            let mut loaded = crate::model::Model::new();
+            let mut file_config = DynamicPrintConfig::new();
+            let mut subst = crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
+            let mut plates = crate::format::bbs_3mf::PlateDataPtrs::new();
+            let mut presets: Vec<crate::preset::Preset> = Vec::new();
+            let mut is_bbl_3mf = false;
+            let path_text = path.to_string_lossy().into_owned();
+            let read = crate::model::Model::read_from_file(
+                &path_text,
+                Some(&mut file_config),
+                Some(&mut subst),
+                crate::format::bbs_3mf::LoadStrategy::LoadModel,
+                Some(&mut plates),
+                Some(&mut presets),
+                Some(&mut is_bbl_3mf),
+                None,
+                None,
+                None,
+                None,
+                -1,
+                None,
+            )
+            .map_err(|e| anyhow::anyhow!("{}: {:?}", name, e))?;
+            loaded = crate::model::Model::move_construct(read);
+            // cli_model_load.cpp 258-266 (no --load-filament-ids, no --clone-objects)
+            for object in loaded.objects.iter_mut() {
+                object.ensure_on_bed(false);
+            }
+            for object in &loaded.objects {
+                let added = model.add_object_clone(object);
+                added.input_file = path_text.clone();
+            }
+        } else {
+            // stl.rs DEFAULT_CUSTOM_HEADER_LENGTH = LABEL_SIZE = 80
+            if !crate::stl::load_stl(path, &mut model, Some(&name), None, 80) {
+                anyhow::bail!("Failed to load STL: {:?}", path);
+            }
         }
         // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
         let loaded = model.objects.len() - before;
@@ -1801,8 +1845,8 @@ fn cli_model_files_label_id(n: usize, k: usize) -> usize {
 /// `emit_config_substitutions`: every key of the file but the profile's metadata, its value as a string (a list
 /// `;`-joined escaped for a strings option, else `,`-joined; numbers as `std::to_string`), handed to
 /// `set_deserialize` with a substitution context; the keys the engine does not know are reported in one
-/// `config_unknown_keys` event, source `profile:bundle:<path as given>`. FIDELITY-NOTE: the
-/// `config_substituted` events of that function are not written (the context's substitutions).
+/// `config_unknown_keys` event, source `profile:bundle:<path as given>`, after a `config_substituted` event for
+/// each substituted value (R1035).
 fn cli_emit_config_unknown_keys(settings_json: &Path) {
     use crate::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     let Ok(text) = fs::read_to_string(settings_json) else { return };
@@ -1847,15 +1891,28 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
             let _ = scratch.set_deserialize(key, &value_str, &mut ctx, false);
         }
     }
+    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
+    use std::io::Write;
+    // R1035: main.cpp 216-228, one `config_substituted` event per substitution, before the unknown keys.
+    for sub in &ctx.substitutions {
+        let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
+        let shown = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_else(|| "<unknown>".to_owned());
+        let new_value = sub.new_value.as_ref().and_then(|v| v.serialize().ok()).unwrap_or_default();
+        let event = serde_json::json!({"event": "config_substituted",
+            "message": format!("Setting '{shown}' had an unusable value '{}'; the engine substituted a default", sub.old_value),
+            "new_value": new_value, "old_value": sub.old_value, "opt_key": opt_key, "source": source,
+            "tag": "ForwardCompatibilitySubstitution"});
+        let mut out = std::io::stdout();
+        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+        let _ = out.flush();
+    }
     if ctx.unrecogized_keys.is_empty() {
         return;
     }
-    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
     let count = ctx.unrecogized_keys.len();
     let event = serde_json::json!({"count": count, "event": "config_unknown_keys", "keys": ctx.unrecogized_keys,
         "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored"),
         "source": source, "tag": "UnrecognizedConfigKeys"});
-    use std::io::Write;
     let mut out = std::io::stdout();
     let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
     let _ = out.flush();
@@ -1925,7 +1982,7 @@ fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintC
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
     inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
-) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>)> {
+) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>)> {
     let mut model = cli_model_files_model(inputs)?;
     // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which
     // reports its unknown keys.
@@ -1944,6 +2001,15 @@ fn cli_model_files_arranged_offsets(
         })
         .collect();
     let file_count = model.objects.len();
+    // R1035 (gate CLI_MODEL_LOAD_PIN): the ids the port's counter gave, as the pin's (cli_model_files_model);
+    // `=0`, the formulas fitted to the pin.
+    let pin_ids = crate::faithful_gate("CLI_MODEL_LOAD_PIN");
+    let label_ids: Vec<usize> = model
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(k, o)| if pin_ids { o.instances[0].get_labeled_id() } else { cli_model_files_label_id(file_count, k) })
+        .collect();
     let objects = model
         .objects
         .iter()
@@ -1955,14 +2021,14 @@ fn cli_model_files_arranged_offsets(
             }
             let size = bb.size();
             serde_json::json!({
-                "id": cli_model_files_object_id(file_count, k),
+                "id": if pin_ids { object.id().id } else { cli_model_files_object_id(file_count, k) },
                 "name": object.name,
                 "triangle_count": object.facets_count(),
                 "bbox": {"x": bb.min.x, "y": bb.min.y, "z": bb.min.z, "width": size.x, "depth": size.y, "height": size.z},
             })
         })
         .collect();
-    Ok((offsets, objects))
+    Ok((offsets, objects, label_ids))
 }
 
 /// R1034: the ObjectBase id of model file `k`'s ModelObject (`ModelObject::id()`, result.json's object id).
@@ -2105,10 +2171,12 @@ fn slice_stl_print_files(
     // R1032 (several model files): each file at the arrangement's placement.
     let mut more_places: Vec<(DesktopPlacement, String)> = Vec::new();
     let mut result_objects: Vec<serde_json::Value> = Vec::new();
+    let mut label_ids: Vec<usize> = Vec::new();
     let desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
-            let (offsets, objects) = cli_model_files_arranged_offsets(inputs, &settings_value, settings_json)?;
+            let (offsets, objects, labels) = cli_model_files_arranged_offsets(inputs, &settings_value, settings_json)?;
             result_objects = objects;
+            label_ids = labels;
             for (k, other) in more_meshes.iter().enumerate() {
                 more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
             }
@@ -2283,13 +2351,21 @@ fn slice_stl_print_files(
     }
     // FRAME_PAIR export origin (= the slice center applied above).
     print.gcode_origin = frame_origin;
-    print.set_status_callback(|percent, message| {
-        info!("Progress: {}% - {}", percent, message);
-    });
+    if arrange && crate::faithful_gate("STATUS_LINES_PIN") {
+        // R1035 (gate STATUS_LINES_PIN): the slice mode reports the engine's status lines (main.cpp 11842-11865: `emit_progress(outcome,
+        // status.percent, status.text)` for a percent >= 0; the one plate of model files).
+        print.set_status_callback(|percent, message| {
+            cli_emit_progress(1, None, percent as i32, message);
+        });
+    } else {
+        print.set_status_callback(|percent, message| {
+            info!("Progress: {}% - {}", percent, message);
+        });
+    }
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
     if arrange {
-        print_object.label_id = cli_model_files_label_id(file_count, 0);
+        print_object.label_id = label_ids.first().copied().unwrap_or_else(|| cli_model_files_label_id(file_count, 0));
     }
     print.add_object(print_object);
     // R1032 (several model files): one live PrintObject per further file, in the order of the files.
@@ -2297,7 +2373,7 @@ fn slice_stl_print_files(
         let mut other = PrintObject::with_config(place.placed_mesh.clone(), more_object_config.clone());
         // The object's index in the live Model (the brim and support steps find it by it).
         other.model_object_id = k + 1;
-        other.label_id = cli_model_files_label_id(file_count, k + 1);
+        other.label_id = label_ids.get(k + 1).copied().unwrap_or_else(|| cli_model_files_label_id(file_count, k + 1));
         other.paint_tb_trafo = Some(place.trafo16);
         other.raw_local_mesh = Some(place.local_mesh);
         other.slice_center_override = Some(place.center_mm);

@@ -1,81 +1,67 @@
-// Reference vectors for ray_circle_intersections_r2_lv2_c and ray_circle_intersections in
-// crates/libslic3r-rs/src/geometry/circle.rs, taken from Geometry/Circle.hpp at the pin.
-//
-// The functions are header templates; the program instantiates them for double as slicer_cli's
-// libslic3r does (clang, -O3, -ffp-contract=on, the default on arm64 macOS: `r2 * lv2 - c * c`
-// and `x0 + b * d` are fused). ray_circle_intersections itself calls an undefined
-// `ray_circle_intersections_r2_lv2_c2` and cannot be instantiated at the pin; its cases here run
-// its body (Circle.hpp:176-182) with the defined function in that place. Build with the include
-// paths and flags of a libslic3r source file of a configured Bambu Studio engine build tree, then:
-//   ./circle_gen | gzip -9n > crates/libslic3r-rs/tests/data/geometry_circle/vectors.txt.gz
-//
-// Doubles are written as the hex of their bits. One case per line:
-//   R2 r2 a b lv2 c -> n x1 y1 x2 y2          ray_circle_intersections_r2_lv2_c (out as left when n == 0)
-//   RC r a b c -> n x1 y1 x2 y2               ray_circle_intersections (body of Circle.hpp:174-183)
-
+// Native vectors for tests/geometry_circle_native_parity.rs: Geometry/Circle.hpp / Circle.cpp of the pin:
+// circle_center, CircleSq / Circle (invalid, valid, contains, contains with epsilon, inflated, make_invalid),
+// circle_center_taubin_newton and circle_taubin_newton of Vec2ds, circle_ransac, smallest_enclosing_circle2_welzl
+// and smallest_enclosing_circle_welzl of Points.
+// Build against the slicer_cli build tree's flags; run with no arguments, output on stdout.
 #include "libslic3r/Geometry/Circle.hpp"
-
+#include <boost/log/core.hpp>
+#include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-
 using namespace Slic3r;
-
-static uint64_t s = 0x9E3779B97F4A7C15ull;
-static uint64_t rnd() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
-static double   unit() { return double(rnd() >> 11) / double(1ull << 53); }
-static double   uni(double a, double b) { return a + (b - a) * unit(); }
-static unsigned long long db(double d) { unsigned long long u; memcpy(&u, &d, 8); return u; }
-
-using RVec = Eigen::Matrix<double, 2, 1, Eigen::DontAlign>;
-
-static void out(int n, const std::pair<RVec, RVec> &p)
-{
-    printf(" %d %016llx %016llx %016llx %016llx\n", n, db(p.first.x()), db(p.first.y()), db(p.second.x()), db(p.second.y()));
-}
-
-// Circle.hpp:174-183 with the defined function in place of the undefined one.
-static int ray_circle_intersections_body(double r, double a, double b, double c, std::pair<RVec, RVec> &out)
-{
-    double lv2 = a * a + b * b;
-    if (lv2 < double(SCALED_EPSILON * SCALED_EPSILON))
-        return false;
-    return Geometry::ray_circle_intersections_r2_lv2_c(r * r, a, b, a * a + b * b, c, out);
-}
-
-int main()
-{
-    for (int i = 0; i < 1500; ++ i) {
-        double r2, a, b, lv2, c;
-        if (i % 2 == 0) {
-            // As FillBase.cpp:708 calls it: a segment end point, a line point and vector, scaled.
-            Vec2d segment_pt(uni(-2e7, 2e7), uni(-2e7, 2e7));
-            Vec2d line_pt = segment_pt + Vec2d(uni(-1e6, 1e6), uni(-1e6, 1e6));
-            Vec2d line_vec(uni(-2e6, 2e6), uni(-2e6, 2e6));
-            double offset = uni(1e3, 1e6);
-            r2 = offset * offset;
-            Vec2d p0 = line_pt - segment_pt;
-            lv2 = line_vec.squaredNorm();
-            a = line_vec.y();
-            b = - line_vec.x();
-            c = - line_vec.y() * p0.x() + line_vec.x() * p0.y();
-        } else {
-            a = uni(-1e4, 1e4); b = uni(-1e4, 1e4); c = uni(-1e7, 1e7);
-            lv2 = a * a + b * b; r2 = uni(0, 2e6) * uni(0, 2e6);
-            if (i % 10 == 1) c = std::sqrt(r2 * lv2) * (rnd() & 1 ? 1. : -1.);
+using namespace Slic3r::Geometry;
+static uint64_t g = 0x4C957F2D5851F42DULL;
+static uint64_t xs() { g ^= g << 13; g ^= g >> 7; g ^= g << 17; return g; }
+static double rd() { return double(int64_t(xs() >> 11)) / double(1ull << 53); }
+static coord_t rc(int64_t s) { return coord_t(int64_t(xs() % uint64_t(2 * s + 1)) - s); }
+static uint64_t bits(double d) { uint64_t u; std::memcpy(&u, &d, 8); return u; }
+static void pv(const Vec2d &v) { std::printf(" %016" PRIx64 " %016" PRIx64, bits(v.x()), bits(v.y())); }
+int main() {
+    boost::log::core::get()->set_logging_enabled(false);  // the fits log "going in the wrong direction" to stdout
+    for (int c = 0; c < 1500; ++c) {
+        double sc = (c % 3 == 0) ? 1. : (c % 3 == 1 ? 1000. : 1e6);
+        Vec2d a((rd() - 0.5) * sc, (rd() - 0.5) * sc), b((rd() - 0.5) * sc, (rd() - 0.5) * sc), d((rd() - 0.5) * sc, (rd() - 0.5) * sc);
+        if (c % 7 == 0) d = a + (b - a) * 0.5;  // collinear
+        double eps = (c % 2) ? 1e-9 * sc : 0.;
+        Vec2d p((rd() - 0.5) * sc, (rd() - 0.5) * sc);
+        double ie = rd() * sc * 0.01;
+        std::printf("C"); pv(a); pv(b); pv(d); pv(p);
+        std::printf(" %016" PRIx64 " %016" PRIx64 " ->", bits(eps), bits(ie));
+        pv(circle_center(a, b, d, eps));
+        CircleSq<Vec2d> s2(a, b), s3(a, b, d, eps);
+        Circle<Vec2d> c2(a, b), c3(a, b, d, eps);
+        for (auto *s : {&s2, &s3}) {
+            std::printf(" %d %d %d %d", int(s->invalid()), int(s->valid()), int(s->contains(p)), int(s->contains(p, ie * ie)));
+            if (s->valid()) { auto si = s->inflated(ie); pv(si.center); std::printf(" %016" PRIx64, bits(si.radius2)); }
         }
-        std::pair<RVec, RVec> p{RVec(0, 0), RVec(0, 0)};
-        int n = Geometry::ray_circle_intersections_r2_lv2_c(r2, a, b, lv2, c, p);
-        printf("R2 %016llx %016llx %016llx %016llx %016llx ->", db(r2), db(a), db(b), db(lv2), db(c));
-        out(n, p);
-    }
-    for (int i = 0; i < 700; ++ i) {
-        double r = uni(0, 2e6), a = uni(-2e4, 2e4), b = uni(-2e4, 2e4), c = uni(-2e9, 2e9);
-        if (i % 7 == 0) { a = uni(-12, 12); b = uni(-12, 12); }
-        std::pair<RVec, RVec> p{RVec(0, 0), RVec(0, 0)};
-        int n = ray_circle_intersections_body(r, a, b, c, p);
-        printf("RC %016llx %016llx %016llx %016llx ->", db(r), db(a), db(b), db(c));
-        out(n, p);
+        for (auto *s : {&c2, &c3}) {
+            std::printf(" %d %d %d %d", int(s->invalid()), int(s->valid()), int(s->contains(p)), int(s->contains(p, ie)));
+            if (s->valid()) { auto si = s->inflated(ie); pv(si.center); std::printf(" %016" PRIx64, bits(si.radius)); }
+        }
+        auto mi = CircleSq<Vec2d>::make_invalid(); auto mc = Circle<Vec2d>::make_invalid();
+        std::printf(" %016" PRIx64 " %016" PRIx64 "\n", bits(mi.radius2), bits(mc.radius));
+        // fits over points near a circle
+        int n = 3 + int(xs() % 20);
+        double r = 10 + rd() * 1000, cx = (rd() - 0.5) * 1000, cy = (rd() - 0.5) * 1000;
+        Vec2ds v;
+        Points pts;
+        for (int i = 0; i < n; ++i) {
+            double an = rd() * 2 * M_PI, rr = r * (1 + (rd() - 0.5) * 0.05);
+            v.emplace_back(cx + rr * std::cos(an), cy + rr * std::sin(an));
+            pts.emplace_back(coord_t(std::lround(v.back().x() * 1000)), coord_t(std::lround(v.back().y() * 1000)));
+        }
+        size_t cycles = 1 + xs() % 30;
+        std::printf("F %zu", cycles);
+        for (auto &q : v) pv(q);
+        std::printf(" ->");
+        pv(circle_center_taubin_newton(v, cycles));
+        Circled ct = circle_taubin_newton(v, cycles);
+        pv(ct.center); std::printf(" %016" PRIx64, bits(ct.radius));
+        auto w2 = smallest_enclosing_circle2_welzl<Vec2d>(pts, 10.);
+        pv(w2.center); std::printf(" %016" PRIx64, bits(w2.radius2));
+        auto w = smallest_enclosing_circle_welzl(pts);
+        pv(w.center); std::printf(" %016" PRIx64 "\n", bits(w.radius));
     }
     return 0;
 }

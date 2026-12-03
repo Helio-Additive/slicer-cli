@@ -223,6 +223,8 @@ expect_exit tee-infill-patterns 0 -- python3 "$ROOT/tests/rust-engine/tee_infill
 expect_exit skirt-several-objects 0 -- python3 "$ROOT/tests/rust-engine/skirt_several_objects.py" "$BIN"
 # Several model files with --slice 1: arranged, sliced together, labelled; slicer_cli's G-code byte for byte.
 expect_exit several-model-files 0 -- python3 "$ROOT/tests/rust-engine/several_model_files.py" "$BIN"
+# Supports with the base on filament 1 and the interface on filament 2 (ToolOrdering.cpp 1112-1194, GCode.cpp 5895-5912).
+expect_exit support-filament-passes 0 -- python3 "$ROOT/tests/rust-engine/support_filament_passes.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

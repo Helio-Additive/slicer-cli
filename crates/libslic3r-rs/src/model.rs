@@ -8812,3 +8812,15 @@ impl ModelGetBackupPathSub for Model {
         model.get_backup_path_sub(sub_path)
     }
 }
+
+impl Model {
+    /// R1035: Model.hpp:1807 `Model(Model &&rhs) : ObjectBase(-1) { this->assign_copy(std::move(rhs)); }`, the move
+    /// construction of a Model returned by value (Model::read_from_file's `return model;`, which has two return
+    /// objects and so no copy elision): the member `wipe_tower` is default-constructed first (`ModelWipeTower()`,
+    /// a new ObjectBase id), then `assign_copy` takes every member of `rhs`, its ids included. The port moves
+    /// `rhs` whole; the id the default member takes is allocated all the same, as the pin's counter advances.
+    pub fn move_construct(rhs: Model) -> Model {
+        let _default_member = ModelWipeTower::new();
+        rhs
+    }
+}

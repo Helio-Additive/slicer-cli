@@ -26,16 +26,14 @@ use crate::geometry::{
     Polygons, Polyline, Polylines, ThickLine, ThickLines, ThickPolylines, Vec2d,
 };
 use crate::surface::{Surface, Surfaces, SurfacesPtr};
-use crate::{scale, scaled, unscale, Coord, CoordF};
+use crate::{scale, scaled, Coord, CoordF};
 
 // SVG.hpp:177   static float to_svg_coord(float x) throw() { return unscale<float>(x) * 10.f; }
 #[inline]
 fn to_svg_coord(x: f32) -> f32 {
-    // C++ `unscale<float>(coord_t)` casts the integer coordinate to float and
-    // multiplies by the (float) scaling factor; we route through the crate
-    // `unscale` to stay consistent with the rest of the crate's coordinate
-    // convention, then narrow to `f32` to honour the `float` template arg.
-    (unscale(x as Coord) as f32) * 10.0f32
+    // libslic3r.h:112 `unscale<float>(v)`: `float(v) * float(SCALING_FACTOR)`, then `* 10.f`, all in float (the
+    // argument is already a float: the coordinate difference converted at the call)
+    (x * crate::libslic3r::SCALING_FACTOR as f32) * 10.0f32
 }
 
 // SVG.hpp:178   static float to_svg_x(float x) throw() { return to_svg_coord(x); }
@@ -214,8 +212,10 @@ impl SVG {
     }
 
     // SVG.hpp:26   bbox_offset = scale_(1.), flipY = true defaults
+    /// SVG.hpp:26-28 `SVG(const char* afilename, const BoundingBox &bbox, const coord_t bbox_offset = scale_(1.), bool
+    /// flipY = true)`: `scale_(1.)` is `1. / SCALING_FACTOR` = 99999.99999999999, truncated to coord_t: 99999.
     pub fn new_bbox_default(afilename: &str, bbox: &BoundingBox) -> Self {
-        Self::new_bbox(afilename, bbox, scale(1.0), true)
+        Self::new_bbox(afilename, bbox, (1.0 / crate::libslic3r::SCALING_FACTOR) as Coord, true)
     }
 
     // SVG.hpp:43   bool is_opened() { return f != NULL; }
@@ -240,9 +240,9 @@ impl SVG {
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
              <!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.0//EN\" \"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\">\n\
              <svg height=\"2000\" width=\"2000\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:svg=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n\
-                <marker id=\"endArrow\" markerHeight=\"8\" markerUnits=\"strokeWidth\" markerWidth=\"10\" orient=\"auto\" refX=\"1\" refY=\"5\" viewBox=\"0 0 10 10\">\n\
-                   <polyline fill=\"darkblue\" points=\"0,0 10,5 0,10 1,5\" />\n\
-                </marker>\n"
+             \x20  <marker id=\"endArrow\" markerHeight=\"8\" markerUnits=\"strokeWidth\" markerWidth=\"10\" orient=\"auto\" refX=\"1\" refY=\"5\" viewBox=\"0 0 10 10\">\n\
+             \x20     <polyline fill=\"darkblue\" points=\"0,0 10,5 0,10 1,5\" />\n\
+             \x20  </marker>\n"
         );
         // SVG.cpp:24   fprintf(this->f, "<rect fill='white' stroke='none' x='0' y='0' width='%f' height='%f'/>\n", 2000.f, 2000.f);
         let _ = write!(
@@ -287,9 +287,9 @@ impl SVG {
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
              <!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.0//EN\" \"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\">\n\
              <svg height=\"{:.6}\" width=\"{:.6}\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:svg=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n\
-                <marker id=\"endArrow\" markerHeight=\"8\" markerUnits=\"strokeWidth\" markerWidth=\"10\" orient=\"auto\" refX=\"1\" refY=\"5\" viewBox=\"0 0 10 10\">\n\
-                   <polyline fill=\"darkblue\" points=\"0,0 10,5 0,10 1,5\" />\n\
-                </marker>\n",
+             \x20  <marker id=\"endArrow\" markerHeight=\"8\" markerUnits=\"strokeWidth\" markerWidth=\"10\" orient=\"auto\" refX=\"1\" refY=\"5\" viewBox=\"0 0 10 10\">\n\
+             \x20     <polyline fill=\"darkblue\" points=\"0,0 10,5 0,10 1,5\" />\n\
+             \x20  </marker>\n",
             h, w
         );
         // SVG.cpp:47   fprintf(this->f, "<rect fill='white' stroke='none' x='0' y='0' width='%f' height='%f'/>\n", w, h);
@@ -1049,6 +1049,216 @@ impl SVG {
 }
 
 // SVG.hpp:35   ~SVG() { if (f != NULL) Close(); }
+// ----------------------------------------------------------------------------------------------------------------
+// SVG.hpp:44-77: the `draw` and `draw_outline` overloads under the C++ names. Each overload is a tuple of the
+// C++ arguments (defaults written out) delegating to the per-overload body above:
+// `svg.draw((&line, "black", 0.0))`, `svg.draw_outline((&expolygon, "black", "blue", 0.0))`.
+// ----------------------------------------------------------------------------------------------------------------
+
+/// The argument tuple of one `SVG::draw` overload.
+pub trait SvgDraw {
+    fn draw_into(self, svg: &mut SVG);
+}
+
+/// The argument tuple of one `SVG::draw_outline` overload.
+pub trait SvgDrawOutline {
+    fn draw_outline_into(self, svg: &mut SVG);
+}
+
+impl SVG {
+    /// SVG.hpp:45-75 `draw`, every overload (see [`SvgDraw`]).
+    pub fn draw<A: SvgDraw>(&mut self, a: A) {
+        a.draw_into(self)
+    }
+
+    /// SVG.hpp:50-64 `draw_outline`, every overload (see [`SvgDrawOutline`]).
+    pub fn draw_outline<A: SvgDrawOutline>(&mut self, a: A) {
+        a.draw_outline_into(self)
+    }
+}
+
+/// SVG.hpp:45 `draw(const Line&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:52-60)
+impl<'a, 'b, 'c> SvgDraw for (&'a Line, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_line(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:46 `draw(const ThickLine&, const std::string &fill, const std::string &stroke, coordf_t stroke_width = 0)` (SVG.cpp:62-81)
+impl<'a, 'b, 'c> SvgDraw for (&'a ThickLine, &'b str, &'c str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_thick_line(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:47 `draw(const Lines&, ...)` (SVG.cpp:83-87)
+impl<'a, 'b, 'c> SvgDraw for (&'a Lines, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_lines(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:49 `draw(const ExPolygon&, std::string fill = "grey", const float fill_opacity = 1.f)` (SVG.cpp:89-96)
+impl<'a, 'b, 'c> SvgDraw for (&'a ExPolygon, &'b str, f32) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_expolygon(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:51 `draw(const ExPolygons&, ...)` (SVG.cpp:106-110)
+impl<'a, 'b, 'c> SvgDraw for (&'a [ExPolygon], &'b str, f32) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_expolygons(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:54 `draw(const Surface&, ...)` (SVG.cpp:118-121)
+impl<'a, 'b, 'c> SvgDraw for (&'a Surface, &'b str, f32) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_surface(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:56 `draw(const Surfaces&, ...)` (SVG.cpp:128-132)
+impl<'a, 'b, 'c> SvgDraw for (&'a Surfaces, &'b str, f32) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_surfaces(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:58 `draw(const SurfacesPtr&, ...)` (SVG.cpp:140-144)
+impl<'a, 'b, 'c> SvgDraw for (&'a SurfacesPtr<'c>, &'b str, f32) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_surfaces_ptr(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:61 `draw(const Polygon&, std::string fill = "grey")` (SVG.cpp:152-156)
+impl<'a, 'b, 'c> SvgDraw for (&'a Polygon, &'b str) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_polygon(self.0, self.1)
+    }
+}
+
+/// SVG.hpp:63 `draw(const Polygons&, ...)` (SVG.cpp:158-167)
+impl<'a, 'b, 'c> SvgDraw for (&'a Polygons, &'b str) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_polygons(self.0, self.1)
+    }
+}
+
+/// SVG.hpp:65 `draw(const Polyline&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:169-173)
+impl<'a, 'b, 'c> SvgDraw for (&'a Polyline, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_polyline(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:66 `draw(const Polylines&, ...)` (SVG.cpp:175-179)
+impl<'a, 'b, 'c> SvgDraw for (&'a Polylines, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_polylines(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:67 `draw(const ThickLines&, const std::string &fill = "lime", const std::string &stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:181-185)
+impl<'a, 'b, 'c> SvgDraw for (&'a ThickLines, &'b str, &'c str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_thick_lines(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:68 `draw(const ThickPolylines&, const std::string &stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:187-191)
+impl<'a, 'b, 'c> SvgDraw for (&'a ThickPolylines, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_thick_polylines_stroke(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:69 `draw(const ThickPolylines&, const std::string &fill, const std::string &stroke, coordf_t stroke_width)` (SVG.cpp:193-197)
+impl<'a, 'b, 'c> SvgDraw for (&'a ThickPolylines, &'b str, &'c str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_thick_polylines(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:70 `draw(const Point&, std::string fill = "black", coord_t radius = 0)` (SVG.cpp:199-208)
+impl<'a, 'b, 'c> SvgDraw for (&'a Point, &'b str, Coord) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_point(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:71 `draw(const Points&, ...)` (SVG.cpp:210-214)
+impl<'a, 'b, 'c> SvgDraw for (&'a [Point], &'b str, Coord) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_points(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:74 `draw(const ClipperLib::Path&, double scale, std::string fill = "grey", coordf_t stroke_width = 0)` (SVG.cpp:216-220)
+impl<'a, 'b, 'c> SvgDraw for (&'a [Point], f64, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_clipper_path(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:75 `draw(const ClipperLib::Paths&, double scale, ...)` (SVG.cpp:222-226)
+impl<'a, 'b, 'c> SvgDraw for (&'a [Vec<Point>], f64, &'b str, CoordF) {
+    fn draw_into(self, svg: &mut SVG) {
+        svg.draw_clipper_paths(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:50 `draw_outline(const ExPolygon&, std::string stroke_outer = "black", std::string stroke_holes = "blue", coordf_t stroke_width = 0)` (SVG.cpp:98-104)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a ExPolygon, &'b str, &'c str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_expolygon(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:52 `draw_outline(const ExPolygons&, ...)` (SVG.cpp:112-116)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a [ExPolygon], &'b str, &'c str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_expolygons(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:55 `draw_outline(const Surface&, ...)` (SVG.cpp:123-126)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a Surface, &'b str, &'c str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_surface(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:57 `draw_outline(const Surfaces&, ...)` (SVG.cpp:134-138)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a Surfaces, &'b str, &'c str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_surfaces(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:62 `draw_outline(const Polygon&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:228-232)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a Polygon, &'b str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_polygon(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:64 `draw_outline(const Polygons&, ...)` (SVG.cpp:234-238)
+impl<'a, 'b, 'c> SvgDrawOutline for (&'a Polygons, &'b str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_polygons(self.0, self.1, self.2)
+    }
+}
+
+/// SVG.hpp:59 `draw_outline(const SurfacesPtr&, ...)` (SVG.cpp:146-150)
+impl<'a, 'b, 'c, 'd> SvgDrawOutline for (&'a SurfacesPtr<'d>, &'b str, &'c str, CoordF) {
+    fn draw_outline_into(self, svg: &mut SVG) {
+        svg.draw_outline_surfaces_ptr(self.0, self.1, self.2, self.3)
+    }
+}
+
 impl Drop for SVG {
     fn drop(&mut self) {
         if self.f.is_some() {
@@ -1341,6 +1551,17 @@ pub fn expolygons_from_json(j: &serde_json::Value) -> crate::Result<Vec<ExPolygo
     }
 }
 
+/// `nlohmann::json::dump(4)`: pretty printed with an indentation of 4 spaces (serde_json's pretty printer with a
+/// 4-space indent writes the same text for these values: arrays, objects with sorted keys, integers).
+fn json_dump4(j: &serde_json::Value) -> String {
+    use serde::Serialize;
+    let mut buf = Vec::new();
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
+    let _ = j.serialize(&mut ser);
+    String::from_utf8(buf).unwrap_or_default()
+}
+
 // SVG.cpp:616   void dumpExPolygonToJson(const ExPolygon &exPolygon, const std::string &filePath)
 // Function to dump ExPolygons to JSON
 pub fn dump_expolygon_to_json(ex_polygon: &ExPolygon, file_path: &str) {
@@ -1351,7 +1572,7 @@ pub fn dump_expolygon_to_json(ex_polygon: &ExPolygon, file_path: &str) {
     match std::fs::File::create(file_path) {
         Ok(mut file) => {
             // SVG.cpp:626   file << j.dump(4); // Pretty print with 4 spaces of indentation
-            let s = serde_json::to_string_pretty(&j).unwrap_or_default();
+            let s = json_dump4(&j);
             let _ = file.write_all(s.as_bytes());
             // SVG.cpp:627   file.close();
             // SVG.cpp:629   std::cout << "ExPolygons dumped to " << filePath << "\n";
@@ -1374,7 +1595,7 @@ pub fn dump_expolygons_to_json(ex_polygons: &[ExPolygon], file_path: &str) {
     match std::fs::File::create(file_path) {
         Ok(mut file) => {
             // SVG.cpp:643   file << j.dump(4); // Pretty print with 4 spaces of indentation
-            let s = serde_json::to_string_pretty(&j).unwrap_or_default();
+            let s = json_dump4(&j);
             let _ = file.write_all(s.as_bytes());
             // SVG.cpp:644   file.close();
             // SVG.cpp:646   std::cout << "ExPolygons dumped to " << filePath << "\n";
