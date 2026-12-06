@@ -2638,6 +2638,7 @@ pub fn build_graph(_layer_idx: usize, color_poly: &[Vec<ColoredLine>]) -> MmuGra
                 )
             })
             .collect();
+        crate::geometry::voronoi_diagram::bv_reach_probe("multi_material_segmentation::bv::Builder");
         let diagram_opt = bv::Builder::<i64>::default()
             .with_segments(bv_segments.iter())
             .and_then(|b| b.build())

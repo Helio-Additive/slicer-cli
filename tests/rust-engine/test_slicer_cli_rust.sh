@@ -192,6 +192,7 @@ expect_exit plate-nozzle-diameter 0 -- python3 "$ROOT/tests/rust-engine/plate_no
 expect_exit single-diameter-map 0 -- python3 "$ROOT/tests/rust-engine/single_diameter_map.py" "$BIN"
 expect_exit filament-map-limited 0 -- python3 "$ROOT/tests/rust-engine/filament_map_limited.py" "$BIN"
 expect_exit result-events 0 -- python3 "$ROOT/tests/rust-engine/result_events.py" "$BIN"
+expect_exit production-3mf 0 -- python3 "$ROOT/tests/rust-engine/production_3mf.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,
@@ -227,6 +228,8 @@ expect_exit tee-infill-patterns 0 -- python3 "$ROOT/tests/rust-engine/tee_infill
 expect_exit skirt-several-objects 0 -- python3 "$ROOT/tests/rust-engine/skirt_several_objects.py" "$BIN"
 # Several model files with --slice 1: arranged, sliced together, labelled; slicer_cli's G-code byte for byte.
 expect_exit several-model-files 0 -- python3 "$ROOT/tests/rust-engine/several_model_files.py" "$BIN"
+# Two cubes with the sparse infill on filament 2 and a prime tower: extruder-outer, instance-inner (GCode.cpp 5698-6010).
+expect_exit several-objects-tool-loop 0 -- python3 "$ROOT/tests/rust-engine/several_objects_tool_loop.py" "$BIN"
 # Supports with the base on filament 1 and the interface on filament 2 (ToolOrdering.cpp 1112-1194, GCode.cpp 5895-5912).
 expect_exit support-filament-passes 0 -- python3 "$ROOT/tests/rust-engine/support_filament_passes.py" "$BIN"
 

@@ -2050,6 +2050,31 @@ fn cli_emit_gcode_check(check: &crate::gcode::g_code_processor::GCodeCheckResult
 /// prints when the export's GCodeProcessorResult carries `limit_filament_maps` (GCode.cpp 2135-2139 runs the check
 /// whenever the print has a nozzle grouping), right after the export (before the slice mode's "Slicing finished").
 fn cli_emit_filament_map_limited(print: &Print) {
+    // R1038 SLICE_WARNINGS_PIN: main.cpp 314-323, one slice_warning per GCodeProcessorResult warning, first of the
+    // result diagnostics; the level tag of main.cpp 255-262.
+    if let Some(warnings) = print.export_slice_warnings() {
+        for w in warnings {
+            let level = match w.level {
+                0 => "tip",
+                1 => "warning",
+                2 => "error",
+                _ => "unknown",
+            };
+            let mut m = serde_json::Map::new();
+            m.insert("error_code".into(), w.error_code.clone().into());
+            m.insert("event".into(), "slice_warning".into());
+            m.insert("level".into(), level.into());
+            m.insert("message".into(), w.msg.clone().into());
+            if !w.params.is_empty() {
+                m.insert("params".into(), serde_json::Value::Array(w.params.iter().cloned().map(serde_json::Value::from).collect()));
+            }
+            m.insert("tag".into(), w.msg.clone().into());
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+            let _ = out.flush();
+        }
+    }
     // main.cpp 270-310 `emit_gcode_check_result`, which main.cpp 340 runs before the filament_map_limited event.
     if let Some(check) = print.export_gcode_check() {
         cli_emit_gcode_check(&check);
@@ -4265,6 +4290,65 @@ pub fn slice_3mf_to_gcode_for_cli(
     Ok(())
 }
 
+/// R1038 THREEMF_PRODUCTION_PARTS: the main model XML with the `<object>` elements of every model part a
+/// `<component p:path=...>` names placed at the start of its `<resources>`. `None` (the XML is used as it is) when
+/// there is no such component, the build has more than one item, a part cannot be read, or an object id of a part is
+/// also used by another file: the 3MF production extension scopes ids per part, which one merged resource list cannot
+/// hold.
+fn splice_3mf_production_parts<R: std::io::Read + std::io::Seek>(model_xml: &str, archive: &mut zip::ZipArchive<R>) -> Option<String> {
+    use std::io::Read;
+    let object_ids = |xml: &str| -> Vec<String> {
+        let mut ids = Vec::new();
+        let mut rest = xml;
+        while let Some(at) = rest.find("<object ") {
+            rest = &rest[at + 8..];
+            let tag_end = rest.find('>').unwrap_or(rest.len());
+            let tag = &rest[..tag_end];
+            if let Some(i) = tag.find(" id=\"").map(|i| i + 5).or_else(|| tag.strip_prefix("id=\"").map(|_| 4)) {
+                if let Some(j) = tag[i..].find('"') {
+                    ids.push(tag[i..i + j].to_string());
+                }
+            }
+        }
+        ids
+    };
+    let mut paths: Vec<String> = Vec::new();
+    let mut rest = model_xml;
+    while let Some(at) = rest.find("p:path=\"") {
+        rest = &rest[at + 8..];
+        let end = rest.find('"')?;
+        let path = rest[..end].trim_start_matches('/').to_string();
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    // One build item only: the live 3MF path slices a project as one merged PrintObject (#55), which is the
+    // project only when it has one object; with several the refusal stays until each becomes its own PrintObject.
+    if model_xml.matches("<item ").count() != 1 {
+        return None;
+    }
+    let mut seen: Vec<String> = object_ids(model_xml);
+    let mut objects = String::new();
+    for path in &paths {
+        let mut part = String::new();
+        archive.by_name(path).ok()?.read_to_string(&mut part).ok()?;
+        for id in object_ids(&part) {
+            if seen.contains(&id) {
+                return None;
+            }
+            seen.push(id);
+        }
+        let start = part.find("<resources>")? + "<resources>".len();
+        let end = part.rfind("</resources>")?;
+        objects.push_str(&part[start..end]);
+    }
+    let at = model_xml.find("<resources>")? + "<resources>".len();
+    Some(format!("{}{}{}", &model_xml[..at], objects, &model_xml[at..]))
+}
+
 /// Result of parsing a `3D/3dmodel.model` XML: the merged printable mesh plus
 /// the painted-MMU per-triangle annotation (empty when the model is unpainted).
 #[derive(Debug)]
@@ -4463,6 +4547,16 @@ fn load_3mf_model(path: &Path, inspect_settings: bool) -> Result<(Loaded3mf, Sco
             .read_to_string(&mut buf)
             .with_context(|| "Failed to read 3D/3dmodel.model")?;
         buf
+    };
+
+    // R1038 THREEMF_PRODUCTION_PARTS (faithful): a project that keeps its meshes in model parts
+    // (`<component p:path="/3D/Objects/object_N.model" objectid=...>`, the 3MF production extension Bambu Studio
+    // writes, bbs_3mf.cpp _load_model_from_file / _extract_model_from_archive) has those parts' objects read too:
+    // they go into the main model's resources, where the component's objectid finds them.
+    let model_xml = if crate::faithful_gate("THREEMF_PRODUCTION_PARTS") {
+        splice_3mf_production_parts(&model_xml, &mut archive).unwrap_or(model_xml)
+    } else {
+        model_xml
     };
 
     // Parse vertices, triangles, and painted-MMU state from the XML
@@ -5524,6 +5618,12 @@ fn apply_filament_arrays(config: &mut PrintConfig, json: &serde_json::Value) {
     };
 
     config.filament_colours = get_str_array("filament_colour");
+    // R1038: filament_soluble / filament_is_support are coBools (one entry per filament); the scalars keep element 0.
+    let get_bool_array = |key: &str| -> Vec<bool> {
+        get_str_array(key).iter().map(|s| matches!(s.trim(), "1" | "true")).collect()
+    };
+    config.filament_soluble_values = get_bool_array("filament_soluble");
+    config.filament_is_support_values = get_bool_array("filament_is_support");
     config.filament_diameters = get_f64_array("filament_diameter");
     config.filament_densities = get_f64_array("filament_density");
     // PrintConfig.cpp:2385 (coInts). Read as f64 then truncated, because the 3MF

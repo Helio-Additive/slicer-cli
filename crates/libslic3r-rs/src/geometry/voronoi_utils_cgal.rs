@@ -629,6 +629,7 @@ impl VoronoiUtilsCgal {
     //
     // Geometry/VoronoiUtilsCgal.hpp: is_voronoi_diagram_planar_intersection
     pub fn is_voronoi_diagram_planar_intersection(_voronoi_diagram: &VoronoiDiagram) -> bool {
+        crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_utils_cgal::is_voronoi_diagram_planar_intersection");
         // A valid Voronoi diagram is planar by construction; non-planarity only
         // arises from numerical issues in boost::polygon. Without the CGAL exact
         // sweep we cannot enumerate self-intersections here.
@@ -645,6 +646,7 @@ impl VoronoiUtilsCgal {
         voronoi_diagram: &VoronoiDiagram,
         segments: &[Line],
     ) -> bool {
+        crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_utils_cgal::is_voronoi_diagram_planar_angle");
         let diagram = voronoi_diagram.diagram();
 
         // VoronoiUtilsCgal.cpp:299 for (const VD::vertex_type &vertex : voronoi_diagram.vertices()) {

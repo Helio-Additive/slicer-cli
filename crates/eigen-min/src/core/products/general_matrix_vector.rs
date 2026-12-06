@@ -66,3 +66,26 @@ pub fn gemv_col_major_minus(rows: usize, cols: usize, lhs: impl Fn(usize, usize)
     }
 }
 
+
+/// [`gemv_row_major`] for `double` (Packet2d, no smaller half packet): per row, a packet accumulator fused over the
+/// full packets of columns, `predux`, the scalar tail with a separate product and add, `res += 1 * cc` contracted.
+pub fn gemv_row_major_f64(rows: usize, cols: usize, lhs: impl Fn(usize, usize) -> f64, rhs: &[f64]) -> Vec<f64> {
+    let full_col_block_end = 2 * (cols / 2);
+    let mut res = vec![0.0f64; rows];
+    for r in 0..rows {
+        let mut c = [0.0f64; 2];
+        let mut j = 0;
+        while j < full_col_block_end {
+            for l in 0..2 {
+                c[l] = lhs(r, j + l).mul_add(rhs[j + l], c[l]);
+            }
+            j += 2;
+        }
+        let mut cc = c[0] + c[1];
+        for j in full_col_block_end..cols {
+            cc = cc + lhs(r, j) * rhs[j];
+        }
+        res[r] = 1.0f64.mul_add(cc, res[r]);
+    }
+    res
+}

@@ -15,6 +15,13 @@ refuses a filament whose other-layers temperature is 0 (Print.cpp 1806-1825), so
 temperature of 0 under a non-zero one. Job: the cube on the Cool Plate with cool_plate_temp_initial_layer 0 and
 cool_plate_temp 35 (fires, filament 0, "cool_plate"); the jobs above do not fire it.
 
+slice_warning (main.cpp 314-323): GCodeProcessorResult::warnings of update_slice_warnings (GCodeProcessor.cpp
+6509-6563, from finalize, 2885): the traditional timelapse unsupported (an i3 printer without a generated wipe tower,
+GCode.cpp 2101-2106: 10018003 and 1000C003) and the timelapse warning code's bits (10014001, 10014002, 10018004).
+Jobs: the smooth timelapse jobs above (10018004); the calibration settings with printer_structure i3 and the
+traditional timelapse (no tower: 10018003, 1000C003); the same in spiral vase mode (refused by both); the same
+printing by object (adds 10014002 and timelapse code 2).
+
 validation_error (main.cpp 470-490, 12045-12048): a plate Print::validate refuses (Print.cpp 1806-1829: the Cool Plate
 with cool_plate_temp 0) exits 1 with the event printed once. Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI.
 """
@@ -30,13 +37,18 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
 MODEL = ROOT / "tests/rust-engine/fixtures/Cube_25.6.stl"
 VECTORS = Path(__file__).with_name("data") / "result_events.json"
-KINDS = ('"event":"timelapse_warning"', '"event":"filament_unprintable"', '"event":"validation_error"')
+KINDS = ('"event":"slice_warning"', '"event":"timelapse_warning"', '"event":"filament_unprintable"', '"event":"validation_error"')
 CASES = {
     "smooth-no-tower": {"timelapse_type": "1", "enable_prime_tower": "0"},
     "smooth-tower-one-filament": {"timelapse_type": "1", "enable_prime_tower": "1"},
     "traditional": {"timelapse_type": "0"},
     "first-layer-bed-zero": {"curr_bed_type": "Cool Plate", "cool_plate_temp_initial_layer": ["0"], "cool_plate_temp": ["35"]},
     "refused-plate-bed-zero": {"curr_bed_type": "Cool Plate", "cool_plate_temp_initial_layer": ["0"], "cool_plate_temp": ["0"]},
+    "i3-traditional": {"printer_structure": "i3", "timelapse_type": "0"},
+    "i3-spiral": {"printer_structure": "i3", "timelapse_type": "0", "spiral_mode": "1"},
+    # R1038: print_sequence "by object" reaches the live configuration (PRINT_SEQUENCE_LOAD_PIN): 10014002 and
+    # timelapse code 2 besides the unsupported traditional timelapse.
+    "i3-by-object": {"printer_structure": "i3", "timelapse_type": "0", "print_sequence": "by object"},
 }
 
 

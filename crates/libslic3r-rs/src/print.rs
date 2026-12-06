@@ -177,6 +177,8 @@ pub struct Print {
     /// R1037 FILAMENT_MAP_LIMITED_PIN: the last export's `GCodeProcessorResult::limit_filament_maps` (GCode.cpp 2135-2139),
     /// which slicer_cli reports as the filament_map_limited event (main.cpp 371-379).
     export_limit_filament_maps: std::sync::Mutex<Option<(crate::gcode::g_code_processor::GCodeCheckResult, Vec<i32>, Option<(Vec<i32>, String)>)>>,
+    /// R1038 SLICE_WARNINGS_PIN: the last export's `GCodeProcessorResult::warnings` (GCodeProcessor.cpp 6509-6563).
+    export_slice_warnings: std::sync::Mutex<Option<Vec<crate::gcode::g_code_processor::SliceWarning>>>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -533,6 +535,11 @@ impl Print {
         self.export_limit_filament_maps.lock().ok().and_then(|s| s.as_ref().map(|(check, _, _)| check.clone()))
     }
 
+    /// R1038 SLICE_WARNINGS_PIN: the last export's slice warnings; `None` when the gate is off.
+    pub fn export_slice_warnings(&self) -> Option<Vec<crate::gcode::g_code_processor::SliceWarning>> {
+        self.export_slice_warnings.lock().ok().and_then(|s| s.clone())
+    }
+
     /// R1037 FILAMENT_UNPRINTABLE_EVENT: the last export's `filament_printable_reuslt` (GCode.cpp 2117-2127): the
     /// first layer's filaments that the plate type cannot take, and the plate type's G-code name.
     pub fn export_filament_printable(&self) -> Option<(Vec<i32>, String)> {
@@ -613,6 +620,7 @@ impl Print {
             live_object_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
             export_limit_filament_maps: std::sync::Mutex::new(None),
+            export_slice_warnings: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             min_skirt_length: 0.0,
@@ -1221,6 +1229,7 @@ impl Print {
                         toolchange_count: 0,
                         has_layer: false,
                         total_tool_changes: 0,
+                        first_layer_contacts: None,
                     };
                     if writer.before_travel_accelerations(|w| crate::g_code::set_extruder_multiple_extruders(w, startup.initial, &st)) {
                         initial_toolchanges = 1;
@@ -1240,7 +1249,9 @@ impl Print {
             && crate::faithful_gate("FILAMENT_START_END_GCODE")
         {
             self.raw_settings.as_ref().map(|settings| {
+                // R1038 FIRST_LAYER_PHASE_PIN: the bed contacts GCode::filament_in_first_layer_phase reads.
                 crate::g_code::FilamentEndTemplates::new(settings, self.nozzle_group_result.as_deref())
+                    .with_first_layer_contacts(self.first_layer_contacts())
             })
         } else {
             None
@@ -1251,6 +1262,10 @@ impl Print {
         let mut max_layer_z: f64 = 0.0;
         let mut layer_index: i32 = 0;
         let mut second_layer_things_done = false;
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path print extruder-outer, instance-inner
+        // (GCode.cpp 5698-6010); `several_brims_printed` is `m_objsWithBrim` (an object's brim goes out once, 5927-5936).
+        let several_tool_loop = !self.feature_tools.is_empty() && self.objects.len() > 1 && self.several_objects_tool_loop();
+        let mut several_brims_printed = vec![false; self.objects.len()];
         // R810 — Print::is_BBL_Printer as `slicer_cli` sets it (main.cpp
         // 11010-11023): the settings' printer_model starts with "Bambu Lab"; with
         // no printer_model, the printer preset's name does.
@@ -2093,9 +2108,9 @@ impl Print {
             let defer_skirt_to_first_tool = !skirt_done
                 && !self.skirt.entities.is_empty()
                 && first_layer
-                && self.objects.len() == 1
+                && (self.objects.len() == 1 || several_tool_loop)
                 && (self.brim.entities.is_empty() || defer_brim_to_first_tool)
-                && self.live_object_brims.is_empty()
+                && (self.live_object_brims.is_empty() || several_tool_loop)
                 && self.wipe_tower_cpp_results
                 && crate::faithful_gate("WIPE_TOWER_EMIT")
                 && self.wipe_tower_results.iter().any(|grp| {
@@ -2128,8 +2143,27 @@ impl Print {
 
             let mut brim_done = false;
 
+            // R1038 SEVERAL_OBJECTS_TOOL_LOOP: GCode.cpp 5698-6010, for every extruder of the layer's tools, every
+            // instance with extrusions of it (`filament_to_print_instances[extruder_id]`); the tower's visit goes with
+            // the pass's first instance. None: one object-by-object walk with every pass inside.
+            let several_passes: Vec<Option<usize>> = match self
+                .optimized_layer_tools
+                .iter()
+                .find(|(z, _)| (z - print_z).abs() < 1e-4)
+                .filter(|_| several_tool_loop && j - i > 1)
+            {
+                Some((_, tools)) if !tools.is_empty() => tools.iter().map(|&t| Some(t)).collect(),
+                _ => vec![None],
+            };
+            for &pass_tool in &several_passes {
+            let mut pass_tower_pending = true;
             // -- Per-object iteration -- GCode.cpp:4570-4768 --
             for ltp in &all_layers[i..j] {
+                if let Some(tool) = pass_tool {
+                    if !layer_feature_tools(ltp.layer).contains(&tool) {
+                        continue;
+                    }
+                }
                 let object = &self.objects[ltp.object_idx];
                 // GCode.hpp:713 on_first_layer(): `m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON`. R1030
                 // RAFT_OBJECT_BASE_SPEEDS (faithful since R1031, with LIVE_RAFT_SLICE): an object laid above a raft
@@ -2192,6 +2226,7 @@ impl Print {
                 if !object_id_per_pass {
                     writer.write_raw(&format!("; OBJECT_ID: {}", label_id));
                 }
+                let mut pass_start_str: Option<String> = None;
                 // C++ GCode.cpp:2122-2124: m_enable_label_object is only true when
                 // num_object_instances > 1. For single-object prints, skip this comment.
                 if let Some(lo) = label_objects.as_ref() {
@@ -2203,7 +2238,13 @@ impl Print {
                     if is_bbl_printer {
                         start_str += &format!("M624 {}\n", lo.encode_label_ids_to_base64(&[label_id]));
                     }
-                    writer.set_object_start_str(start_str);
+                    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: in an extruder's pass the label is set after the tower's visit
+                    // and the `; OBJECT_ID` line (GCode.cpp 5843-5856), by emit_layer_by_island.
+                    if pass_tool.is_some() {
+                        pass_start_str = Some(start_str);
+                    } else {
+                        writer.set_object_start_str(start_str);
+                    }
                 } else if self.objects.len() > 1 {
                     writer.write_raw(&format!(
                         "; start printing object, unique label id: {}",
@@ -2214,6 +2255,7 @@ impl Print {
                 // instance prints at its own origin, `set_origin(unscale(offset))` with the instance's shift.
                 // The object's origin as the export's first one is taken (SLICE_CENTER, GCODE_ORIGIN_INSTANCE_SHIFT
                 // above), for this object.
+                let mut pass_origin: Option<(f64, f64)> = None;
                 if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER") {
                     let sf = crate::libslic3r::SCALING_FACTOR;
                     let (cx, cy) = object.slice_center_offset;
@@ -2224,7 +2266,13 @@ impl Print {
                         }
                     }
                     if let Some(origin) = origin {
-                        gcode_set_origin(&mut writer, origin);
+                        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: in an extruder's pass the origin is set after the tower's
+                        // visit and the skirt (GCode.cpp 5873), by emit_layer_by_island.
+                        if pass_tool.is_some() {
+                            pass_origin = Some(origin);
+                        } else {
+                            gcode_set_origin(&mut writer, origin);
+                        }
                     }
                 }
 
@@ -2233,7 +2281,9 @@ impl Print {
                 // before its first island (GCode.cpp 5925-5937; below, after the support block).
                 let live_brim_pin = crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some();
                 // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: the brim is printed after the skirt, by emit_layer_by_island.
-                let brim_with_skirt = defer_skirt_to_first_tool && defer_brim_to_first_tool && !skirt_done && !brim_done;
+                // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects print their own brims in their passes (below).
+                let brim_with_skirt = defer_skirt_to_first_tool && defer_brim_to_first_tool && !skirt_done && !brim_done
+                    && pass_tool.is_none();
                 if brim_with_skirt {
                     brim_done = true;
                 }
@@ -2316,9 +2366,13 @@ impl Print {
                 // GCode.cpp 5925-5937 (gate LIVE_BRIM_PIN): the object's brim before its first island.
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): several objects, each its own at its own pass.
                 if live_brim_pin && first_layer && !self.live_object_brims.is_empty() {
-                    if let Some(object_brim) = self.live_object_brims.get(ltp.object_idx) {
-                        if !object_brim.entities.is_empty() {
-                            extrude_live_brim_at_origin0(&mut writer, object_brim, first_object_config);
+                    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: in an extruder's pass the brim goes before the first island
+                    // (GCode.cpp 5925-5937), by emit_layer_by_island.
+                    if pass_tool.is_none() {
+                        if let Some(object_brim) = self.live_object_brims.get(ltp.object_idx) {
+                            if !object_brim.entities.is_empty() {
+                                extrude_live_brim_at_origin0(&mut writer, object_brim, first_object_config);
+                            }
                         }
                     }
                     brim_done = true;
@@ -2372,7 +2426,12 @@ impl Print {
                 // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE: the skirt, printed by emit_layer_by_island after the layer's first
                 // tool's tower visit (GCode.cpp 5726-5786), as the block above prints it.
                 let mut skirt_after_first_tool = |writer: &mut crate::gcode::GCodeWriter| {
-                    let frame_shift = if crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME") {
+                    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects' skirt in the first object's frame when the
+                    // block above takes it so (SKIRT_SEVERAL_OBJECTS_PIN).
+                    let frame_shift = if crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME")
+                        && (self.objects.len() == 1
+                            || (!self.live_skirt_convex_hull.is_empty() && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_PIN")))
+                    {
                         self.live_object_frame_origin_scaled()
                     } else {
                         (0, 0)
@@ -2408,6 +2467,24 @@ impl Print {
                 let soluble_flags = self.filament_flags("filament_soluble");
                 let support_flags = self.filament_flags("filament_is_support");
                 let flag_at = |flags: &[bool], id: usize| soluble_arms && flags.get(id).or(flags.first()).copied().unwrap_or(false);
+                // R1038 NOZZLE_CAN_PRINT_LAYER_PIN (faithful): GCode.cpp 5316-5330, a "don't care" pick whose nozzle cannot
+                // extrude the support layer's height (`adaptive_layer_height_range(nozzle_diameter_for_filament)`) moves to
+                // the layer's first filament that can (5346-5355, 5390-5397). FIDELITY-NOTE: the live support layer keeps
+                // no `base_slab_height` / `interface_slab_height` (a tree support's merged slab), so both are its height.
+                // `=0`: every nozzle taken as able.
+                let nozzle_pin = crate::faithful_gate("NOZZLE_CAN_PRINT_LAYER_PIN");
+                let support_layer_height = ltp.support_layer.map_or(ltp.layer.height, |sl| sl.height);
+                let full_config_for_nozzles = self.full_print_config.as_ref();
+                let nozzle_can_print_height = |extruder_id: usize, height: f64| -> bool {
+                    match full_config_for_nozzles {
+                        Some(cfg) if nozzle_pin => {
+                            let nozzle = crate::print::faithful::nozzle_diameter_for_filament(cfg, extruder_id as u32 + 1) as f64;
+                            nozzle <= crate::libslic3r::EPSILON
+                                || crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).contains(height)
+                        }
+                        _ => true,
+                    }
+                };
                 let mut support_pass = |writer: &mut crate::gcode::GCodeWriter, tool: usize, wipe_pass: bool| {
                     use crate::extrusion_entity::ExtrusionRole;
                     let Some((support_set, interface_set)) = support_passes_export else { return };
@@ -2424,22 +2501,35 @@ impl Print {
                     let mut interface_extruder = interface_set.or((interface_ov >= 0).then_some(interface_ov as usize));
                     // `layer_tools.extruders.front()` (GCode.cpp 4971).
                     let first_extruder_id = layer_extruders.first().copied().unwrap_or(tool);
+                    // GCode.cpp 5326-5330 nozzle_can_print_layer: only the roles still "don't care" constrain the pick.
+                    let (support_dontcare, interface_dontcare) = (support_extruder.is_none(), interface_extruder.is_none());
+                    let nozzle_can_print_layer = |extruder_id: usize| -> bool {
+                        (!support_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
+                            && (!interface_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
+                    };
                     match (support_extruder, interface_extruder) {
                         (None, Some(interface)) => {
                             // GCode.cpp 5333-5366: the layer's first filament that is neither soluble nor the
                             // interface's.
-                            support_extruder = Some(
-                                layer_extruders
-                                    .iter()
-                                    .copied()
-                                    .find(|&e| !flag_at(&soluble_flags, e) && e != interface)
-                                    .unwrap_or(first_extruder_id),
-                            );
+                            let mut dontcare_extruder = layer_extruders
+                                .iter()
+                                .copied()
+                                .find(|&e| !flag_at(&soluble_flags, e) && e != interface)
+                                .unwrap_or(first_extruder_id);
+                            // GCode.cpp 5346-5355 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
+                            if !nozzle_can_print_layer(dontcare_extruder) {
+                                if let Some(e) = layer_extruders.iter().copied().find(|&e| {
+                                    !flag_at(&soluble_flags, e) && e != interface && nozzle_can_print_layer(e)
+                                }) {
+                                    dontcare_extruder = e;
+                                }
+                            }
+                            support_extruder = Some(dontcare_extruder);
                         }
                         (s, i) if s.is_none() || i.is_none() => {
                             // GCode.cpp 5367-5401: the layer's first filament; when it is soluble, the layer's first
                             // non-soluble one, then when that is a support filament, the layer's first that is not
-                            // (R1036 SUPPORT_SOLUBLE_ARMS; `nozzle_can_print_layer` is taken as true).
+                            // (R1036 SUPPORT_SOLUBLE_ARMS), then one whose nozzle can print the layer.
                             let mut dontcare_extruder = first_extruder_id;
                             if flag_at(&soluble_flags, dontcare_extruder) {
                                 if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&soluble_flags, e)) {
@@ -2448,6 +2538,16 @@ impl Print {
                             }
                             if flag_at(&support_flags, dontcare_extruder) {
                                 if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&support_flags, e)) {
+                                    dontcare_extruder = e;
+                                }
+                            }
+                            // GCode.cpp 5390-5397 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
+                            if !nozzle_can_print_layer(dontcare_extruder) {
+                                if let Some(e) = layer_extruders
+                                    .iter()
+                                    .copied()
+                                    .find(|&e| nozzle_can_print_layer(e) && !flag_at(&soluble_flags, e))
+                                {
                                     dontcare_extruder = e;
                                 }
                             }
@@ -2503,9 +2603,28 @@ impl Print {
                         brim_after_object_id(writer);
                         brim_deferred_printed = true;
                     };
+                    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: the object's brim before its first island of the first pass
+                    // that prints it (GCode.cpp 5925-5937, `m_objsWithBrim`).
+                    let pass_brim = pass_tool.is_some()
+                        && live_brim_pin
+                        && first_layer
+                        && !several_brims_printed[ltp.object_idx]
+                        && self.live_object_brims.get(ltp.object_idx).is_some_and(|b| !b.entities.is_empty());
+                    let mut object_brim_step = |writer: &mut crate::gcode::GCodeWriter| {
+                        extrude_live_brim_at_origin0(writer, &self.live_object_brims[ltp.object_idx], first_object_config);
+                    };
+                    if pass_brim {
+                        several_brims_printed[ltp.object_idx] = true;
+                    }
                     emit_layer_by_island(
                         if defer_here { Some(&mut after_first_tool) } else { None },
-                        if brim_with_skirt { Some(&mut before_islands) } else { None },
+                        if brim_with_skirt {
+                            Some(&mut before_islands)
+                        } else if pass_brim {
+                            Some(&mut object_brim_step)
+                        } else {
+                            None
+                        },
                         if support_in_tool_loop { Some(&mut support_pass) } else { None },
                         self.wipe_tower_rib_offset,
                         self.wipe_tower_cpp_results
@@ -2532,8 +2651,10 @@ impl Print {
                         wiping_overrides,
                         if object_id_per_pass { Some(label_id) } else { None },
                         self.wipe_tower_cpp_results,
+                        pass_tool.map(|tool| (tool, pass_tower_pending, pass_origin, pass_start_str.take())),
                     );
                 });
+                pass_tower_pending = false;
                 if defer_here {
                     // The layer had no tool to print with: the skirt after the pass.
                     if !skirt_deferred_printed {
@@ -2563,6 +2684,7 @@ impl Print {
                         label_id
                     ));
                 }
+            }
             }
 
             // GCode.cpp:4806-4828 -- end of layer retraction
@@ -3322,7 +3444,38 @@ impl Print {
                         *slot = Some((processor.result().gcode_check_result.clone(), processor.result().limit_filament_maps.clone(), filament_printable));
                     }
                 }
+                // R1038 SLICE_WARNINGS_PIN (faithful): GCode.cpp 2089-2106 hands the processor the timelapse warning code
+                // and whether the traditional timelapse is supported before finalize (GCodeProcessor.cpp 2885 builds the
+                // slice warnings from them). FIDELITY-NOTE: off the i3 printers the pin takes the export's
+                // m_support_traditional_timelapse, which turns false only on a two-nozzle printer with the traditional
+                // timelapse when a layer ends on a filament of the less used extruder without a tower and without the
+                // timelapse inserted (GCode.cpp 6375-6390); the port's export does not track it and keeps true.
+                let slice_warnings = crate::faithful_gate("SLICE_WARNINGS_PIN");
+                if slice_warnings {
+                    let i3 = self.raw_settings.as_ref().and_then(|s| s.get("printer_structure")).and_then(|v| v.as_str()) == Some("i3");
+                    let mut code = 0i32;
+                    if i3 && self.config.spiral_vase {
+                        code += 1;
+                    }
+                    if i3 && self.config.print_sequence == crate::print_config::PrintSequence::ByObject {
+                        code += 1 << 1;
+                    }
+                    // TimelapseType: tlTraditional = 0, tlSmooth = 1 (PrintConfig.hpp 245-248).
+                    if self.config.timelapse_type == 1 && !self.config.enable_prime_tower {
+                        code += 1 << 2;
+                    }
+                    let is_i3_traditional_timelapse = i3 && self.config.timelapse_type == 0;
+                    let has_generated_wipe_tower = !self.wipe_tower_results.is_empty();
+                    let result = processor.result_mut();
+                    result.timelapse_warning_code = code;
+                    result.support_traditional_timelapse = if is_i3_traditional_timelapse { has_generated_wipe_tower } else { true };
+                }
                 processor.finalize(false);
+                if slice_warnings {
+                    if let Ok(mut slot) = self.export_slice_warnings.lock() {
+                        *slot = Some(processor.result().warnings.clone());
+                    }
+                }
             } else {
                 processor.process_gcode(&full_gcode);
             }
@@ -4696,14 +4849,31 @@ impl Print {
                     && fill_role_volume(ent).0
                         == crate::extrusion_entity::ExtrusionRole::InternalInfill
             };
+            let support_own_layers = by_feature && self.support_own_layers_passes();
             let mut planned_features = if by_feature {
-                physical_feature_order(object, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
-                    self.support_filament_passes(), self.config.flush_into_support)
+                // R1038 SEVERAL_OBJECTS_TOOL_LOOP: every object (one object otherwise).
+                let feature_objects: Vec<&PrintObject> = if self.objects.len() > 1 && self.several_objects_tool_loop() {
+                    self.objects.iter().collect()
+                } else {
+                    vec![object]
+                };
+                physical_feature_order(&feature_objects, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
+                    self.support_filament_passes(), self.config.flush_into_support, support_own_layers)
             } else {
                 Vec::new()
             }.into_iter();
+            // R1038 SUPPORT_OWN_LAYERS_PASSES: the support's own layers are tool layers too, in print_z order.
+            if support_own_layers {
+                for (print_z, height, tools) in planned_features.by_ref() {
+                    layer_seqs.push((print_z as f32, height as f32, tools));
+                    layer_print_z.push(print_z);
+                }
+            }
             for layer in object.layers() {
-                if let Some(tools) = planned_features.next() {
+                if support_own_layers {
+                    break;
+                }
+                if let Some((_, _, tools)) = planned_features.next() {
                     layer_seqs.push((layer.print_z as f32, layer.height as f32, tools));
                     layer_print_z.push(layer.print_z);
                     continue;
@@ -5267,8 +5437,13 @@ impl Print {
                         Vec::new()
                     };
                     let extruders: Vec<u32> = tools.iter().map(|&t| t as u32).collect();
-                    let filament_soluble = |_: u32| self.config.filament_soluble;
-                    let filament_is_support = |_: u32| self.config.filament_is_support;
+                    // R1038 FILAMENT_FLAGS_LIST_PIN (faithful): `filament_soluble.get_at(f)` / `filament_is_support.get_at(f)`
+                    // (ToolOrdering.cpp WipingExtrusions); =0: filament 1's flag for every filament.
+                    let flags_list = crate::faithful_gate("FILAMENT_FLAGS_LIST_PIN");
+                    let filament_soluble =
+                        |f: u32| if flags_list { self.config.filament_soluble_at(f as usize) } else { self.config.filament_soluble };
+                    let filament_is_support =
+                        |f: u32| if flags_list { self.config.filament_is_support_at(f as usize) } else { self.config.filament_is_support };
                     let wiping_layer = crate::gcode::tool_ordering::WipingLayer {
                         objects: &wiping_objects,
                         extruders: &extruders,
@@ -5832,8 +6007,15 @@ impl Print {
         let has_brim = !self.brim.entities.is_empty() || !self.live_support_brim.entities.is_empty();
         // R1034 SKIRT_SEVERAL_OBJECTS_PIN (faithful): several objects (Print.cpp 2893-2918) when no brim is
         // printed; their points are brought into the first object's frame below. `=0`: one object only.
+        // R1038 SKIRT_SEVERAL_OBJECTS_BRIM (faithful): also with a brim of the pin's making (its islands' area, the
+        // `m_first_layer_convex_hull` of Print.cpp 2752-2760, goes in below as for one object) when no object has
+        // supports (their islands would need each object's shift). `=0`: several objects with a brim fall back.
+        let several_with_brim = has_brim
+            && !self.live_brim_islands_area.is_empty()
+            && self.objects.iter().all(|o| o.support_layers.is_empty())
+            && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_BRIM");
         let several_objects = self.objects.len() > 1
-            && !has_brim
+            && (!has_brim || several_with_brim)
             && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_PIN");
         if (self.objects.len() != 1 && !several_objects) || (has_brim && self.live_brim_islands_area.is_empty()) {
             if probe {
@@ -6752,6 +6934,13 @@ fn emit_layer_by_island(
     // the layer that is not a tool change is printed where GCode::process_layer
     // asks for it, before the objects of the layer's last extruder.
     wipe_tower_cpp_results: bool,
+    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: `Some((tool, tower))` prints only that extruder's pass of this object
+    // (GCode.cpp 5838-6010, one instance of `filament_to_print_instances[extruder_id]`), with the tower's visit, its
+    // tool change and the analyzer's role (5697-5757) only when `tower` is set (the pass's first instance); None:
+    // every pass of the layer. The third value is the instance's origin, set after the tower's visit and the skirt
+    // (GCode.cpp 5873 `set_origin(unscale(offset))`).
+    // The fourth is the instance's start label (GCode.cpp 5845-5856 `set_object_start_str`), set there too.
+    mut pass_filter: Option<(usize, bool, Option<(f64, f64)>, Option<String>)>,
 ) {
     // R1034 WIPE_TOWER_RIB_OFFSET_PIN (faithful): WipeTowerIntegration::append_tcr moves the tower's G-code by
     // `m_wipe_tower_pos + m_rib_offset` (GCode.cpp 759-779; a priming result has no position, none is printed
@@ -7098,7 +7287,13 @@ fn emit_layer_by_island(
     // region 0 the default). Tool index = slot - 1 (T0-based).
     //
     // Layers with one physical tool keep their island-major order.
-    let multi_tool = region_tools.iter().any(|&t| t != region_tools[0]);
+    // R1038 SUPPORT_OWN_LAYERS_PASSES: GCode::process_layer calls set_extruder for the layer's tool whatever the
+    // region's feature filaments are (GCode.cpp 5713-5719); a layer of one tool after a support layer of its own that
+    // left another filament in the nozzle changes back. The port changed tools only on a layer of several.
+    let multi_tool = region_tools.iter().any(|&t| t != region_tools[0])
+        || (by_feature
+            && optimized_tools.is_some_and(|tools| tools.len() == 1 && tools[0] != writer.extruder())
+            && crate::faithful_gate("SUPPORT_OWN_LAYERS_PASSES"));
     // Unique tools in first-appearance (region-id ascending) order.
     let mut tool_order: Vec<usize> = Vec::new();
     for &t in &region_tools {
@@ -7224,7 +7419,17 @@ fn emit_layer_by_island(
         None
     };
     for &tool in &tool_order {
-        if multi_tool {
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: one extruder's pass; its tower visit with the pass's first instance.
+        let tower_here = match pass_filter {
+            Some((only, tower, _, _)) => {
+                if tool != only {
+                    continue;
+                }
+                tower
+            }
+            None => true,
+        };
+        if multi_tool && tower_here {
             // Skip the toolchange when this tool has no work on this layer.
             if !by_feature && !tool_has_work(tool) {
                 continue;
@@ -7309,6 +7514,8 @@ fn emit_layer_by_island(
                             toolchange_count: *toolchange_count,
                             has_layer: true,
                             total_tool_changes,
+                            // R1038 FIRST_LAYER_PHASE_PIN: GCode.hpp:713 on_first_layer() of this layer.
+                            first_layer_contacts: Some((templates.first_layer_contacts(), is_first_layer)),
                         };
                         if crate::g_code::set_extruder_multiple_extruders(writer, tool as u32, &st) {
                             *toolchange_count += 1;
@@ -7322,7 +7529,7 @@ fn emit_layer_by_island(
                 }
             }
         }
-        if single_tool_tower {
+        if single_tool_tower && tower_here {
             // GCode.cpp:1508-1512: the wall of the layer, on its own, first.
             if let Some(wall) = out_wall_pending.take() {
                 let off = tower_off;
@@ -7338,7 +7545,7 @@ fn emit_layer_by_island(
                 );
             }
         }
-        if finish_tool == Some(tool) {
+        if finish_tool == Some(tool) && tower_here {
             let off = tower_off;
             for fin in wipe_tower_layer
                 .into_iter()
@@ -7369,6 +7576,7 @@ fn emit_layer_by_island(
             || (layer_has_wipe_tower && crate::faithful_gate("TOWER_ROLE_SINGLE_TOOL_LAYER")))
             && (wipe_tower_layer.is_some_and(|wt| !wt.is_empty()) || layer_has_wipe_tower)
             && crate::faithful_gate("TOWER_ROLE_EVERY_EXTRUDER")
+            && tower_here
         {
             writer.set_force_analyzer_tags();
             // The role the next path's `;FEATURE` tag is compared with (GCode.cpp 7879-7883).
@@ -7385,6 +7593,15 @@ fn emit_layer_by_island(
         // R1036 TOWER_WIPE_ORIGIN_ZERO: this pass prints its objects next, each after `set_origin(unscale(offset))`
         // (GCode.cpp 5873, 5896, 5944): the C++ origin is an object's from here on.
         writer.set_pin_origin_at_zero(false);
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: the instance's origin (GCode.cpp 5873).
+        if let Some((_, _, origin, start_str)) = pass_filter.as_mut() {
+            if let Some(start_str) = start_str.take() {
+                writer.set_object_start_str(start_str);
+            }
+            if let Some(origin) = *origin {
+                gcode_set_origin_last_pos(writer, origin);
+            }
+        }
         // GCode.cpp:5826-5828 — the overridden extrusions print first (the
         // `print_wipe_extrusions` pass, GCode.cpp:9080-9086), then the rest.
         if wiping_overrides.is_some() {
@@ -7777,8 +7994,35 @@ fn fill_collection_tool(region: &crate::layer::LayerRegion, entity: &crate::extr
 
 /// ToolOrdering.cpp 939-1017,1197-1204. A region registers its wall tool
 /// for perimeters and all its fill tools when any fill is non-overridable.
+/// R1038 SEVERAL_OBJECTS_TOOL_LOOP: the 0-based filaments one object's layer prints with on the feature path, as
+/// ToolOrdering::collect_extruders gives them to the layer's tools (ToolOrdering.cpp 1043-1110: the walls' filament
+/// for a region with perimeters, each fill's own; no wiping on this path): the instances an extruder's pass prints
+/// (`filament_to_print_instances`, GCode.cpp 5479-5537).
+fn layer_feature_tools(layer: &crate::layer::Layer) -> Vec<usize> {
+    let mut tools = Vec::new();
+    for region in layer.regions() {
+        if !region.perimeters.entities.is_empty()
+            || (!crate::faithful_gate("THIN_FILLS_CLONE") && !region.thin_fills.entities.is_empty())
+        {
+            tools.push(region.region().config().wall_filament.max(1) - 1);
+        }
+        for entity in &region.fills.entities {
+            if matches!(entity, crate::extrusion_entity::ExtrusionEntityType::Collection(c) if c.entities.is_empty()) {
+                continue;
+            }
+            tools.push(fill_collection_tool(region, entity));
+        }
+    }
+    tools.sort_unstable();
+    tools.dedup();
+    tools
+}
+
 fn physical_feature_order(
-    object: &PrintObject,
+    // R1038 SEVERAL_OBJECTS_TOOL_LOOP: every object of the print, their layers at the same print_z
+    // (Print::several_objects_tool_loop); ToolOrdering.cpp 305-347 collects each object's extruders into the
+    // LayerTools of its print_z, sorted and deduplicated afterwards (ToolOrdering.cpp 1196-1201).
+    objects: &[&PrintObject],
     first_layer_order: &[usize],
     use_first_layer_order: bool,
     wipe_into_infill: bool,
@@ -7787,13 +8031,40 @@ fn physical_feature_order(
     // (`None`: "don't care"), and the object's flush_into_support.
     support_passes: Option<(Option<usize>, Option<usize>)>,
     flush_into_support: bool,
-) -> Vec<Vec<usize>> {
+    // R1038 SUPPORT_OWN_LAYERS_PASSES: the support layers off the object's print_z get layer tools of their own,
+    // in print_z order with the object's layers (GCode.cpp 1626-1650 / ToolOrdering.cpp 305-347).
+    support_own_layers: bool,
+) -> Vec<(f64, f64, Vec<usize>)> {
     use crate::gcode::tool_ordering::{HandleDontcareExtruder, LayerTools, ToolOrdering, ToolOrderingConfig};
     let soluble = full_config.map(|cfg| crate::gcode::wipe_tower::cfg_bools(cfg, "filament_soluble")).unwrap_or_default();
     let mut ordering = ToolOrdering::new(ToolOrderingConfig::default());
-    for layer in object.layers() {
-        let mut tools = LayerTools::new(layer.print_z);
-        for region in layer.regions() {
+    let object = objects[0];
+    // (object layer index, the support layer printed at that print_z, print_z, height)
+    let entries: Vec<(Option<usize>, Option<&crate::layer::Layer>, f64, f64)> = if support_own_layers {
+        collect_layers_to_print_object(object.layers(), &object.support_layers)
+            .into_iter()
+            .map(|(i, l, sl)| {
+                let is_object_layer = sl.map_or(true, |s| !std::ptr::eq(s, l));
+                (is_object_layer.then_some(i), sl, l.print_z, l.height)
+            })
+            .collect()
+    } else {
+        object
+            .layers()
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let sl = object.support_layers.iter().find(|sl| (sl.print_z - l.print_z).abs() < crate::libslic3r::EPSILON);
+                (Some(i), sl, l.print_z, l.height)
+            })
+            .collect()
+    };
+    for &(layer_idx, support_layer, print_z, _) in &entries {
+        let mut tools = LayerTools::new(print_z);
+        let object_regions = layer_idx.into_iter().flat_map(|layer_idx| {
+            objects.iter().filter_map(move |o| o.layers().get(layer_idx)).flat_map(|l| l.regions().iter())
+        });
+        for region in object_regions {
             if !region.perimeters.entities.is_empty()
                 || (!crate::faithful_gate("THIN_FILLS_CLONE") && !region.thin_fills.entities.is_empty())
             {
@@ -7824,8 +8095,6 @@ fn physical_feature_order(
         if let Some((support_tool, interface_tool)) = support_passes {
             let extruder_support = support_tool.map_or(0, |t| t as u32 + 1);
             let extruder_interface = interface_tool.map_or(0, |t| t as u32 + 1);
-            let support_layer = object.support_layers.iter()
-                .find(|sl| (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON);
             if let Some(fills) = support_layer.and_then(|sl| sl.support_fills.as_ref()) {
                 use crate::extrusion_entity::ExtrusionRole;
                 let (mut has_support, mut has_interface) = (false, false);
@@ -7868,7 +8137,12 @@ fn physical_feature_order(
     } else {
         ordering.handle_dontcare_extruder(u32::MAX);
     }
-    ordering.layer_tools().iter().map(|layer| layer.extruders.iter().map(|&t| t as usize).collect()).collect()
+    ordering
+        .layer_tools()
+        .iter()
+        .zip(&entries)
+        .map(|(layer, &(_, _, print_z, height))| (print_z, height, layer.extruders.iter().map(|&t| t as usize).collect()))
+        .collect()
 }
 
 /// The view of one layer that `WipingExtrusions` reads (Print.cpp:4308, 4329;
@@ -8244,12 +8518,45 @@ impl Print {
     /// ToolOrdering.cpp 829-1017. A single applied region can require
     /// several tools. Support and virtual filaments use additional layer
     /// registrations outside this physical object-only path.
+    /// R1038 SEVERAL_OBJECTS_TOOL_LOOP (faithful): several objects take the per-feature tool path as one object does.
+    /// ToolOrdering's constructor for a print collects every object's extruders into one LayerTools per print_z
+    /// (ToolOrdering.cpp 305-347 initialize_layers / collect_extruders per object), and GCode::process_layer prints
+    /// each extruder's pass over every instance that has extrusions of it (GCode.cpp 5698-6010: the tower's visit
+    /// for the extruder, its skirt loops, then per instance `; OBJECT_ID`, the label, `set_origin`, the object's brim
+    /// before its first island on the first layer, its islands). Taken for objects without supports, without
+    /// painted parts, whose layers lie at the same print_z, all of one region configuration; otherwise (and `=0`)
+    /// several objects keep the port's object-by-object export with each region's wall filament.
+    fn several_objects_tool_loop(&self) -> bool {
+        if self.objects.len() < 2 || !crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP") {
+            return false;
+        }
+        let first = &self.objects[0];
+        let zs: Vec<f64> = first.layers().iter().map(|l| l.print_z).collect();
+        let slots = |r: &PrintRegion| {
+            let c = r.config();
+            (c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament)
+        };
+        !self.print_regions.is_empty()
+            && self.print_regions.iter().all(|r| slots(r) == slots(&self.print_regions[0]))
+            && self.objects.iter().all(|o| {
+                o.support_layers.is_empty()
+                    && o.painted_submeshes.is_empty()
+                    && o.raft_lift.is_none()
+                    && o.layers().len() == zs.len()
+                    && o.layers().iter().zip(&zs).all(|(l, z)| (l.print_z - z).abs() < crate::libslic3r::EPSILON)
+            })
+    }
+
     fn physical_region_tools(&mut self) -> Vec<usize> {
         // R1035 SUPPORT_FILAMENT_PASSES: an object with supports takes this path when both support filaments are
         // set (support_filament_passes).
         let support_passes = self.support_filament_passes();
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects of one region configuration.
+        let several = self.several_objects_tool_loop();
         if !crate::faithful_gate("FEATURE_FILAMENT_ORDER") || !self.region_filaments_resolved
-            || self.config.flush_into_objects || self.objects.len() != 1 || self.print_regions.len() != 1
+            || self.config.flush_into_objects
+            || (self.objects.len() != 1 && !several)
+            || (self.print_regions.len() != 1 && !several)
             || (!self.objects[0].support_layers.is_empty() && support_passes.is_none())
             || !self.objects[0].painted_submeshes.is_empty()
         {
@@ -8350,7 +8657,18 @@ impl Print {
         let at_object_layer = object.support_layers.iter().all(|sl| {
             object.layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
         });
-        if !at_object_layer || !crate::faithful_gate("SUPPORT_FILAMENT_PASSES") {
+        // R1038 SUPPORT_OWN_LAYERS_PASSES (faithful): without a prime tower the support layers keep their own
+        // heights (no synchronisation with the object's, PrintObjectSlice / SupportMaterial), and ToolOrdering gives
+        // a support layer between two object layers a LayerTools of its own (ToolOrdering.cpp 305-347
+        // initialize_layers over the object's and the support's print_z, 1112-1194 collect_extruders of the support
+        // layer); GCode::process_layer prints such a layer as one more layer with its own tool passes. Taken for
+        // both support filaments set. `=0`: supports off the object's layers keep the refusal.
+        let own_layers = !at_object_layer
+            && s != 0
+            && i != 0
+            && !self.config.enable_prime_tower
+            && crate::faithful_gate("SUPPORT_OWN_LAYERS_PASSES");
+        if (!at_object_layer && !own_layers) || !crate::faithful_gate("SUPPORT_FILAMENT_PASSES") {
             return None;
         }
         // A "don't care" base beside a set interface takes the layer's filament only when the layer has one it may
@@ -8383,6 +8701,70 @@ impl Print {
             }
         }
         Some(((s != 0).then(|| s - 1), (i != 0).then(|| i - 1)))
+    }
+
+    /// R1038 SUPPORT_OWN_LAYERS_PASSES: the supports print in the tool loop (support_filament_passes) and some of
+    /// their layers lie between the object's layers: the tool ordering takes those layers too.
+    fn support_own_layers_passes(&self) -> bool {
+        self.objects.len() == 1
+            && self.support_filament_passes().is_some()
+            && !self.objects[0].support_layers.iter().all(|sl| {
+                self.objects[0].layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
+            })
+    }
+
+    /// R1038 FIRST_LAYER_PHASE_PIN: GCode.cpp 4862-4908, the `last_contact_z` of GCode::filament_in_first_layer_phase
+    /// for every 0-based filament: the highest print_z of an object layer's fill surface that reaches the bed (its
+    /// thickness, or the layer's height, down to 0) printed with it, over the objects that start on the bed, and of a
+    /// support layer that reaches the bed printed with the support or the interface filament. FIDELITY-NOTE: the
+    /// mixed filament slots (`filament_is_mixed`, 4850-4860), the adaptive merge patches (4868-4874) and the support
+    /// layer's planned filaments (`planned_filament_id`, 4899-4906) are not in the live layers; a support layer's
+    /// `effective_print_height` is its height.
+    fn first_layer_contacts(&self) -> Vec<f64> {
+        use crate::flow::FlowRole;
+        let eps = crate::libslic3r::EPSILON;
+        let mut contacts = vec![0.0_f64; self.config.num_filaments()];
+        let mut consider = |filament_1based: u32, print_z: f64| {
+            if filament_1based > 0 {
+                if let Some(c) = contacts.get_mut(filament_1based as usize - 1) {
+                    *c = c.max(print_z);
+                }
+            }
+        };
+        for object in &self.objects {
+            if object.layers().is_empty() || object.layers()[0].bottom_z().abs() > eps {
+                continue;
+            }
+            for layer in object.layers() {
+                for region in layer.regions() {
+                    for surface in &region.fill_surfaces.surfaces {
+                        let height = if surface.thickness == -1.0 { layer.height } else { surface.thickness };
+                        if layer.print_z - height > eps {
+                            continue;
+                        }
+                        let role = if surface.is_top() {
+                            FlowRole::TopSolidInfill
+                        } else if surface.is_solid() {
+                            FlowRole::SolidInfill
+                        } else {
+                            FlowRole::Infill
+                        };
+                        let configured = region.region().extruder(role).unwrap_or(0);
+                        consider(configured.max(1), layer.print_z);
+                    }
+                }
+            }
+        }
+        for object in &self.objects {
+            for support_layer in &object.support_layers {
+                if support_layer.print_z - support_layer.height > eps {
+                    continue;
+                }
+                consider(self.config.support_filament, support_layer.print_z);
+                consider(self.config.support_interface_filament, support_layer.print_z);
+            }
+        }
+        contacts
     }
 
     /// R1036 SUPPORT_SOLUBLE_ARMS: the per-filament values of a bool vector of the full configuration
@@ -8788,7 +9170,9 @@ impl Print {
                 support_interface_not_for_body: interface_not_for_body,
             });
         let wipe_gate = wipe_gate || wipe_support_passes.is_some();
-        if self.objects.len() != 1 || (!self.objects[0].support_layers.is_empty() && !support_passes)
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path (their layers at the same print_z).
+        let several = self.objects.len() > 1 && !self.feature_tools.is_empty() && self.several_objects_tool_loop();
+        if (self.objects.len() != 1 && !several) || (!self.objects[0].support_layers.is_empty() && !support_passes)
             || layer_seqs.len() != layer_print_z.len()
         {
             return false;
@@ -8851,17 +9235,24 @@ impl Print {
             })
             .collect();
         // ToolOrdering.cpp:457-469
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP: over every object (`for (const auto& object : print.objects())`): the
+        // bottom z is the last object's, the layer height the largest.
+        let several_objects: Vec<&PrintObject> =
+            if several { self.objects.iter().collect() } else { vec![object] };
         let mut object_bottom_z = 0.0_f64;
-        for layer in object.layers() {
-            if layer.regions().iter().any(|r| r.has_extrusions()) {
-                object_bottom_z = layer.print_z - layer.height;
-                break;
+        let mut max_object_layer_height = 0.0_f64;
+        for object in &several_objects {
+            for layer in object.layers() {
+                if layer.regions().iter().any(|r| r.has_extrusions()) {
+                    object_bottom_z = layer.print_z - layer.height;
+                    break;
+                }
             }
+            max_object_layer_height = max_object_layer_height.max(object.config().layer_height);
         }
         // ToolOrdering.cpp:223-241 object_max_layer_height / calc_max_layer_height
         // (no single-diameter layering nozzle here).
         let max_layer_height = {
-            let max_object_layer_height = object.config().layer_height;
             let config_max_layer_height = cfg_floats(&config, "max_layer_height");
             let mut max_layer_height = f64::MAX;
             for i in 0..nozzle_diameter.len() {
@@ -16004,6 +16395,26 @@ fn print_label_id(print: &Print, idx: usize) -> usize {
 /// GCode.cpp 6446-6456 `GCode::set_origin` (R1032, several model files): the last position and the wipe path
 /// move by the change of the origin, `scale_` of the difference rounded to a Point, then the origin is set.
 /// The writer keeps `-m_origin`. FIDELITY-NOTE: a position not known yet is left as it is.
+/// R1038 SEVERAL_OBJECTS_TOOL_LOOP: GCode::set_origin as an extruder's pass runs it per instance (GCode.cpp 5873):
+/// `m_last_pos` moves with the origin whenever it is defined, also when the writer's position is not clear after
+/// a layer change (gcode_set_origin moves it only while the position is known). FIDELITY-NOTE: `m_last_pos_defined`
+/// is taken as a known position or one away from the bed's (0, 0), where the writer starts.
+fn gcode_set_origin_last_pos(writer: &mut crate::gcode::GCodeWriter, origin: (f64, f64)) {
+    let pos = writer.position();
+    if writer.is_position_known() || pos.x != 0.0 || pos.y != 0.0 {
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let (gox, goy) = writer.gcode_origin();
+        let tx = ((-gox - origin.0) / sf).round() as i64;
+        let ty = ((-goy - origin.1) / sf).round() as i64;
+        if !writer.is_position_known() {
+            let x = (pos.x / sf).round() as i64 + tx;
+            let y = (pos.y / sf).round() as i64 + ty;
+            writer.translate_last_pos_xy(x as f64 * sf, y as f64 * sf);
+        }
+    }
+    gcode_set_origin(writer, origin);
+}
+
 fn gcode_set_origin(writer: &mut crate::gcode::GCodeWriter, origin: (f64, f64)) {
     let sf = crate::libslic3r::SCALING_FACTOR;
     let (gox, goy) = writer.gcode_origin();

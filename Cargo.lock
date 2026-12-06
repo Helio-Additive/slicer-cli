@@ -200,6 +200,7 @@ name = "cgal-min"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "libcxx-sort",
 ]
 
 [[package]]

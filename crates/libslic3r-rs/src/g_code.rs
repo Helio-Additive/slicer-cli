@@ -1216,6 +1216,13 @@ pub(crate) fn append_tcr(
                 }
             }
         }
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP (faithful): GCode.cpp 881-882 / 947, the pending end label of the
+        // instance printed last goes right after the tool change's retract (`toolchange_retract_str +
+        // object_end_label_temp + end_filament_gcode_str`), before the old filament's end G-code; the port wrote it
+        // at the travel to the tower after the change. Only several instances have labels. `=0`: that.
+        if crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP") {
+            writer.add_object_end_labels();
+        }
         entry_retract_text = Some(writer.take_output_since(mark));
         // :1124-1142 — toolchange_gcode_str as the writer sees it.
         let toolchange_gcode_str =
@@ -4155,9 +4162,11 @@ pub fn extrude_path_with_arc_fitting(
     // leaves the m_last_height register by > EPSILON (GCode.cpp:6619-6623;
     // bridges print at 0.4 over 0.2 layers). Register also fed by layer
     // changes (print.rs, GCode.cpp:4065).
+    // R1038 HEIGHT_TAG_FORCE_ONCE: the forced Height tag already out before the cooling markers.
+    let force_height = force_tags && !writer.take_forced_height_tag_written();
     if crate::gcode::writer::lift_faithful_gate()
         && path.height > 0.0
-        && ((writer.last_height_tag - path.height).abs() > 1e-4 || force_tags)
+        && ((writer.last_height_tag - path.height).abs() > 1e-4 || force_height)
     {
         writer.last_height_tag = path.height;
         writer.write_comment(&format!("LAYER_HEIGHT: {}", fmt_g6(path.height)));
@@ -6395,6 +6404,9 @@ pub(crate) struct FilamentEndTemplates<'a> {
     settings: &'a serde_json::Value,
     settings_key: u64,
     group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,
+    /// R1038 FIRST_LAYER_PHASE_PIN: per 0-based filament, the highest print_z of a path of it that reaches the bed
+    /// (GCode::filament_in_first_layer_phase's `last_contact_z`, GCode.cpp 4862-4908); empty: not known.
+    first_layer_contacts: Vec<f64>,
 }
 
 pub(crate) fn set_extruder_for_layer(
@@ -6584,6 +6596,72 @@ pub(crate) struct SetExtruderState<'a> {
     /// The processor's total of tool changes for the `M73 E` countdown it puts after each T command
     /// (GCodeProcessor.cpp 601, 1119); 0: none written.
     pub total_tool_changes: i64,
+    /// R1038 FIRST_LAYER_PHASE_PIN: the print's per-filament `last_contact_z` and `on_first_layer()` of the layer
+    /// (GCode.hpp:713); None: the first-layer phase is taken as the first layer.
+    pub first_layer_contacts: Option<(&'a [f64], bool)>,
+}
+
+/// R1038 FIRST_LAYER_PHASE_PIN (faithful): GCode.cpp 4844-4911 `bool GCode::filament_in_first_layer_phase(unsigned
+/// int filament_id) const`: no layer, no phase; a filament without a path that reaches the bed is in its phase on the
+/// first layer (`on_first_layer()`); otherwise up to the highest print_z of such a path. The contacts come from
+/// Print::first_layer_contacts (print.rs). `=0`, or no contacts: the first layer (`layer_index == 0`).
+fn filament_in_first_layer_phase(st: &SetExtruderState<'_>, filament_id: u32) -> bool {
+    if !st.has_layer {
+        return false;
+    }
+    match st.first_layer_contacts {
+        Some((contacts, on_first_layer)) if !contacts.is_empty() && crate::faithful_gate("FIRST_LAYER_PHASE_PIN") => {
+            let last_contact_z = contacts.get(filament_id as usize).copied().unwrap_or(0.0);
+            if last_contact_z <= crate::libslic3r::EPSILON {
+                return on_first_layer;
+            }
+            st.print_z <= last_contact_z + crate::libslic3r::EPSILON
+        }
+        _ => st.layer_index == 0,
+    }
+}
+
+#[cfg(test)]
+mod first_layer_phase_tests {
+    use super::{filament_in_first_layer_phase, SetExtruderState};
+
+    fn state<'a>(settings: &'a serde_json::Value, contacts: Option<(&'a [f64], bool)>, print_z: f64, layer_index: i32) -> SetExtruderState<'a> {
+        SetExtruderState {
+            settings,
+            print_z,
+            layer_index,
+            max_layer_z: print_z,
+            toolchange_count: 0,
+            has_layer: true,
+            total_tool_changes: 0,
+            first_layer_contacts: contacts,
+        }
+    }
+
+    /// GCode.cpp 4909-4911: a filament with a bed contact stays in its first-layer phase up to that contact's
+    /// print_z; one without (last_contact_z 0) follows `on_first_layer()`; no layer, no phase (4846-4847).
+    #[test]
+    fn contacts_and_first_layer() {
+        let settings = serde_json::Value::Null;
+        let contacts = [0.4, 0.0];
+        // Layer 2 (print_z 0.4, not the first layer): filament 0 reaches the bed through a 0.4 mm surface.
+        let st = state(&settings, Some((&contacts, false)), 0.4, 1);
+        assert!(filament_in_first_layer_phase(&st, 0));
+        assert!(!filament_in_first_layer_phase(&st, 1));
+        // Layer 3: past every contact.
+        let st = state(&settings, Some((&contacts, false)), 0.6, 2);
+        assert!(!filament_in_first_layer_phase(&st, 0));
+        // The first layer: a filament without a contact is in its phase there.
+        let st = state(&settings, Some((&contacts, true)), 0.2, 0);
+        assert!(filament_in_first_layer_phase(&st, 1));
+        // No layer.
+        let mut st = state(&settings, Some((&contacts, true)), 0.2, 0);
+        st.has_layer = false;
+        assert!(!filament_in_first_layer_phase(&st, 0));
+        // No contacts known: the first layer.
+        let st = state(&settings, None, 0.4, 1);
+        assert!(!filament_in_first_layer_phase(&st, 0));
+    }
 }
 
 /// GCode.cpp 8617-8988 `std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object)`,
@@ -6631,6 +6709,12 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         writer.retract_for_toolchange_with_lift(1, false);
         writer.reset_e_after_retract();
         writer.reset_wipe_path();
+        // R1038 SEVERAL_OBJECTS_TOOL_LOOP (faithful): GCode.cpp 8680-8683, `m_writer.add_object_end_labels(gcode)`
+        // after the retract (not by object): the pending end label of the instance printed last, before the old
+        // filament's end G-code; the port wrote it at the next travel. Only several instances have labels.
+        if crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP") {
+            writer.add_object_end_labels();
+        }
         let mut gcode = writer.take_output_since(mark);
         // GCode.cpp 8686-8706: the old filament's end G-code. `m_writer.get_curr_extruder_id()` is the writer's
         // physical extruder (GCodeWriter.cpp 1081-1090 sets it from nozzle 0 for the first filament); the nozzle is
@@ -6682,7 +6766,7 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
             0.0
         };
         // GCode.cpp 4844-4870: without a layer the first-layer phase is false.
-        let in_first_layer_phase = |_id: u32| -> bool { st.has_layer && st.layer_index == 0 };
+        let in_first_layer_phase = |id: u32| -> bool { filament_in_first_layer_phase(st, id) };
         let mut new_filament_temp = if in_first_layer_phase(new_filament_id) {
             pp_get_at(&temp_initial, new_cfg_idx)
         } else {
@@ -8565,13 +8649,23 @@ fn first_extrusion_path(
 /// `extrude_path`. The register is updated, so `extrude_path` does not write the tag again.
 /// `=0`: the tag after the marker.
 fn height_tag_before_fan_marker(writer: &mut GCodeWriter, path: &ExtrusionPath) {
+    // R1038 HEIGHT_TAG_FORCE_ONCE (faithful): GCode.cpp 7900-7904 is one statement, `if (last_was_wipe_tower ||
+    // (m_last_height != path.height))`: after a tower visit the tag written here is the forced one too, so
+    // `extrude_path` is told it is out (as WIDTH_TAG_FORCE_ONCE does for the Width tag); it wrote it a second time
+    // because it was forced. `=0`: that.
+    let force_once = crate::faithful_gate("HEIGHT_TAG_FORCE_ONCE")
+        && crate::faithful_gate("WIPE_TOWER_FORCE_TAGS")
+        && writer.peek_force_analyzer_tags();
     if crate::faithful_gate("HEIGHT_TAG_BEFORE_FAN_MARKER")
         && crate::gcode::writer::lift_faithful_gate()
         && path.height > 0.0
-        && (writer.last_height_tag - path.height).abs() > 1e-4
+        && ((writer.last_height_tag - path.height).abs() > 1e-4 || force_once)
     {
         writer.last_height_tag = path.height;
         writer.write_comment(&format!("LAYER_HEIGHT: {}", fmt_g6(path.height)));
+        if force_once {
+            writer.mark_forced_height_tag_written();
+        }
     }
 }
 
@@ -12864,7 +12958,18 @@ impl<'a> FilamentEndTemplates<'a> {
         settings: &'a serde_json::Value,
         group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,
     ) -> Self {
-        Self { settings, settings_key: export_placeholders_key(settings, 0.0), group }
+        Self { settings, settings_key: export_placeholders_key(settings, 0.0), group, first_layer_contacts: Vec::new() }
+    }
+
+    /// R1038 FIRST_LAYER_PHASE_PIN: the print's per-filament bed contacts (`last_contact_z`).
+    pub(crate) fn with_first_layer_contacts(mut self, contacts: Vec<f64>) -> Self {
+        self.first_layer_contacts = contacts;
+        self
+    }
+
+    /// R1038 FIRST_LAYER_PHASE_PIN: the print's per-filament bed contacts.
+    pub(crate) fn first_layer_contacts(&self) -> &[f64] {
+        &self.first_layer_contacts
     }
 
     fn render(&self, filament: u32, physical: i32, layer: i32) -> String {

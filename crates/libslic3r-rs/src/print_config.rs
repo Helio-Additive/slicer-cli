@@ -807,6 +807,14 @@ pub struct PrintConfig {
     /// Whether filament is soluble.
     /// BambuStudio: `filament_soluble`.
     pub filament_soluble: bool,
+    /// R1038: `filament_soluble` as the def table types it (coBools, PrintConfig.cpp), one entry per filament; the
+    /// scalar above holds element 0 (load_bambustudio_settings passes the first entry). Read with
+    /// [`PrintConfig::filament_soluble_at`].
+    #[serde(default)]
+    pub filament_soluble_values: Vec<bool>,
+    /// R1038: `filament_is_support` (coBools) per filament; see [`PrintConfig::filament_is_support_at`].
+    #[serde(default)]
+    pub filament_is_support_values: Vec<bool>,
     /// Retract when changing layer.
     /// BambuStudio: `retract_when_changing_layer`.
     pub retract_when_changing_layer: bool,
@@ -918,6 +926,25 @@ pub const CIRCLE_COMPENSATION_FLOATS_KEYS: [&str; 12] = [
     "hole_limit_min",
     "hole_limit_max",
 ];
+
+impl PrintConfig {
+    /// R1038: `filament_soluble.get_at(idx)` (ConfigOptionVector::get_at, Config.hpp: the entry, or the first past
+    /// the end); the scalar when the settings carried no list.
+    pub fn filament_soluble_at(&self, idx: usize) -> bool {
+        bools_get_at(&self.filament_soluble_values, idx).unwrap_or(self.filament_soluble)
+    }
+
+    /// R1038: `filament_is_support.get_at(idx)`; the scalar when the settings carried no list.
+    pub fn filament_is_support_at(&self, idx: usize) -> bool {
+        bools_get_at(&self.filament_is_support_values, idx).unwrap_or(self.filament_is_support)
+    }
+}
+
+/// ConfigOptionVector<T>::get_at (Config.hpp): `values[i]` when `i < size()`, else `values.front()`; `None` for an
+/// empty vector (the C++ asserts it is not empty).
+fn bools_get_at(values: &[bool], idx: usize) -> Option<bool> {
+    values.get(idx).or_else(|| values.first()).copied()
+}
 
 impl PrintConfig {
     /// PrintConfig.hpp:1312-1342, Config.hpp:918-939. Keep all configured limits while
@@ -1688,6 +1715,8 @@ impl Default for PrintConfig {
             // Filament (additional)
             filament_is_support: false,
             filament_soluble: false,
+            filament_soluble_values: Vec::new(),
+            filament_is_support_values: Vec::new(),
             retract_when_changing_layer: false,
 
             // Wipe tower position
@@ -3618,6 +3647,10 @@ impl PrintConfig {
                 self.apply_key_value(key, value);
                 true
             }
+            // R1038 PRINT_SEQUENCE_LOAD_PIN (faithful): `print_sequence` (PrintConfig.cpp, coEnum, a PrintConfig option)
+            // reaches the live configuration as load_from_json sets it; set_deserialize had no arm for it and only
+            // apply_key_value parsed it, so a settings file's "by object" was lost (the live print read ByLayer).
+            "print_sequence" if crate::faithful_gate("PRINT_SEQUENCE_LOAD_PIN") => self.apply_key_value(key, value),
             _ => {
                 // ZSMOOTH_FAITHFUL: delegate a VETTED set of keys to
                 // apply_key_value (R170 audit: the two config-application fns

@@ -144,5 +144,83 @@
   "symbol": "CGAL::Color",
   "rust": "",
   "note": "debug output colours only, not ported"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::colPivHouseholderQr",
+  "rust": "crates/eigen-min/src/qr/col_piv_householder_qr.rs:ColPivHouseholderQrF64",
+  "note": "MatrixXd (Measure.cpp 813)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cross",
+  "rust": "crates/eigen-min/src/geometry/ortho_methods.rs:cross3",
+  "note": "3-vectors"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::JacobiSVD",
+  "rust": "crates/eigen-min/src/svd/jacobi_svd.rs:jacobi_svd3",
+  "note": "Matrix3d without a preconditioner, and the 2x3 of setFromTwoVectors (jacobi_svd_2x3_v_col2)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::isApprox",
+  "rust": "crates/eigen-min/src/core/fuzzy.rs:is_approx3",
+  "note": "Matrix3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::normalized",
+  "rust": "crates/eigen-min/src/core/dot.rs:normalized3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::squaredNorm",
+  "rust": "crates/eigen-min/src/core/dot.rs:squared_norm3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::norm",
+  "rust": "crates/eigen-min/src/core/dot.rs:norm3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Constrained_triangulation_face_base_2",
+  "rust": "crates/cgal-min/src/triangulation_data_structure_2.rs:Face",
+  "note": "Constrained_triangulation_face_base_2<Epick> on Triangulation_ds_face_base_2: vertices, neighbours, constraint flags"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Triangulation_vertex_base_with_info_2",
+  "rust": "crates/cgal-min/src/triangulation_data_structure_2.rs:Vertex",
+  "note": "Triangulation_vertex_base_with_info_2<uint32_t, Epick>: point, face, info"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::POSITIVE",
+  "rust": "crates/cgal-min/src/enum.rs:Sign",
+  "note": "enum.h:30 `POSITIVE = 1`, the variant Sign::POSITIVE"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::LEFT_TURN",
+  "rust": "crates/cgal-min/src/enum.rs:LEFT_TURN",
+  "note": "enum.h:33"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::RIGHT_TURN",
+  "rust": "crates/cgal-min/src/enum.rs:RIGHT_TURN",
+  "note": "enum.h:33"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::COLLINEAR",
+  "rust": "crates/cgal-min/src/enum.rs:COLLINEAR",
+  "note": "enum.h:37"
  }
 ]

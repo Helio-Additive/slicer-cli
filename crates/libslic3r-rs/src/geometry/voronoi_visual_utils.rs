@@ -326,6 +326,7 @@ pub const EXTERNAL_COLOR: usize = 1;
 /// Pointer-identity comparisons (`e != v->incident_edge()`) map to comparing
 /// `EdgeIndex` values.
 pub fn color_exterior(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
+    crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_visual_utils::color_exterior");
     // VoronoiVisualUtils.hpp:218-219
     //   if (edge->color() == EXTERNAL_COLOR) return;
     if diagram

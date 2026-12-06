@@ -467,6 +467,9 @@ pub struct GCodeWriter {
     /// statement, placed ahead of the speed), so `extrude_path` must not write
     /// it a second time.
     forced_width_tag_written: bool,
+    /// R1038 HEIGHT_TAG_FORCE_ONCE: the forced Height tag of the armed `_extrude` was written before the cooling
+    /// markers (height_tag_before_fan_marker), so `extrude_path` does not write it again.
+    forced_height_tag_written: bool,
     /// Per-layer context for the faithful needs_retraction (ZSMOOTH_FAITHFUL):
     /// internal-island polygons + wall boundary lines of the current layer.
     pub zsmooth_retract_ctx: Option<RetractCtx>,
@@ -602,6 +605,7 @@ impl GCodeWriter {
             pending_speed: None,
             force_analyzer_tags: false,
             forced_width_tag_written: false,
+            forced_height_tag_written: false,
             zsmooth_retract_ctx: None,
             wipe_tower_bbx: None,
             m_retracted_length: 0.0,
@@ -1393,6 +1397,17 @@ impl GCodeWriter {
     pub fn set_force_analyzer_tags(&mut self) {
         self.force_analyzer_tags = true;
         self.forced_width_tag_written = false;
+        self.forced_height_tag_written = false;
+    }
+
+    /// R1038 HEIGHT_TAG_FORCE_ONCE: note that the armed `_extrude`'s Height tag is out.
+    pub(crate) fn mark_forced_height_tag_written(&mut self) {
+        self.forced_height_tag_written = true;
+    }
+
+    /// R1038 HEIGHT_TAG_FORCE_ONCE: read and clear the note.
+    pub(crate) fn take_forced_height_tag_written(&mut self) -> bool {
+        std::mem::replace(&mut self.forced_height_tag_written, false)
     }
 
     /// Whether the force-emit is armed, without clearing it.
@@ -4080,6 +4095,14 @@ impl GCodeWriter {
     pub fn set_position_xy(&mut self, x: CoordF, y: CoordF) {
         self.update_xy(x, y);
         self.position_known = true;
+    }
+
+    /// R1038 SEVERAL_OBJECTS_TOOL_LOOP: GCode::set_origin moves `m_last_pos` whenever it is defined
+    /// (GCode.cpp `if (m_last_pos_defined) m_last_pos += m_origin - pointf`), whether or not the writer's own
+    /// position is clear (`set_current_position_clear(false)` after a layer change, GCodeWriter.hpp:126); the
+    /// next extrusion's chaining starts from it. Moves the position without changing whether it is known.
+    pub(crate) fn translate_last_pos_xy(&mut self, x: CoordF, y: CoordF) {
+        self.update_xy(x, y);
     }
 }
 

@@ -48,7 +48,7 @@ LIBRARIES = [
     ("CGAL", [r"\bCGAL::" + Q], ["crates/cgal-min/src"], [
         ("earcutr", r"\bearcutr::")]),
     ("Eigen", [r"\bEigen::" + Q], ["crates/eigen-transform/src", "crates/eigen-min/src"], [
-        ("nalgebra", r"\.(?:try_inverse|try_inverse_mut|pseudo_inverse|determinant|svd|try_svd|svd_unordered|qr|lu|"
+        ("nalgebra", r"(?#needs-import:nalgebra)\.(?:try_inverse|try_inverse_mut|pseudo_inverse|determinant|svd|try_svd|svd_unordered|qr|lu|"
                      r"full_piv_lu|col_piv_qr|cholesky|symmetric_eigen|symmetric_eigenvalues|"
                      r"solve_upper_triangular|solve_lower_triangular|solve_upper_triangular_mut|"
                      r"solve_lower_triangular_mut)\(")]),
@@ -187,6 +187,9 @@ def stand_in_sites(stand_ins):
     out = []
     for crate, pat in stand_ins:
         rx = re.compile(pat)
+        # `(?#needs-import:<crate>)`: only files that name the crate (a method of the same name on an engine type,
+        # e.g. Transform2D::determinant, is not the stand-in).
+        need = re.search(r"\(\?#needs-import:(\w+)\)", pat)
         for root in ENGINE_SRC:
             for d, _, fs in os.walk(root):
                 for f in sorted(fs):
@@ -195,7 +198,10 @@ def stand_in_sites(stand_ins):
                     path = os.path.join(d, f)
                     rel = os.path.relpath(path, fm.REPO)
                     in_test = False
-                    lines = open(path, errors="replace").read().split("\n")
+                    text = open(path, errors="replace").read()
+                    if need and need.group(1) not in text:
+                        continue
+                    lines = text.split("\n")
                     for i, line in enumerate(lines, 1):
                         if line.startswith("#[cfg(test)]"):
                             in_test = True
@@ -205,6 +211,21 @@ def stand_in_sites(stand_ins):
                             # whose `else` holds this line.
                             above = "\n".join(lines[max(0, i - 7):i - 1])
                             gated = bool(re.search(r"(_pin|_eigen|faithful_gate)\s*\(", above)) and "else" in above
+                            if not gated:
+                                # `if <gate>() { ... return ...; }` earlier in the same function: this line is the
+                                # gate's =0 arm.
+                                for k in range(i - 2, max(0, i - 41), -1):
+                                    t = lines[k]
+                                    if re.match(r"\s*(pub )?fn ", t):
+                                        break
+                                    m = re.match(r"(\s*)if [\w:]*(_pin|transformation_eigen|faithful_gate)\w*\s*\(.*\)\s*\{\s*$", t)
+                                    if m:
+                                        ind = m.group(1)
+                                        body = lines[k + 1:i - 1]
+                                        close = next((j for j, b in enumerate(body) if b == ind + "}"), None)
+                                        if close is not None and any("return" in b for b in body[:close]):
+                                            gated = True
+                                        break
                             out.append((crate, "%s:%d" % (rel, i), code.strip() + (" [the =0 arm of a gate]" if gated else "")))
     return out
 

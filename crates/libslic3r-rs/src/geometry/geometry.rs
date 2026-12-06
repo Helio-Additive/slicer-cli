@@ -2344,98 +2344,91 @@ pub fn transformation_eigen() -> bool {
 /// destination (`Transform3d * Vec3d`, which multiplies the 4x4 matrix by `(x, y, z, 1)`) is two
 /// packets.
 pub mod eigen {
+    //! R1038: the kernels moved to crates/eigen-min under Eigen's header names (core/, geometry/, jacobi/, misc/,
+    //! svd/); this module keeps the engine's nalgebra-typed API and converts at the boundary, so no caller changes.
+    use eigen_min::core::{dot as em_dot, fuzzy as em_fuzzy, math_functions as em_math, product_evaluators as em_prod};
+    use eigen_min::geometry::{angle_axis as em_aa, euler_angles as em_euler, quaternion as em_quat, transform as em_tr};
     use nalgebra::{Matrix3, Matrix4, Vector3};
 
     pub type Matrix3d = Matrix3<f64>;
     pub type Vec3d = Vector3<f64>;
     pub type Transform3d = Matrix4<f64>;
 
-    /// `std::max(a, b)`: `(a < b) ? b : a`.
+    #[inline]
+    fn v3(v: &Vec3d) -> [f64; 3] {
+        [v.x, v.y, v.z]
+    }
+    #[inline]
+    fn from_v3(a: [f64; 3]) -> Vec3d {
+        Vec3d::new(a[0], a[1], a[2])
+    }
+    #[inline]
+    fn m4(t: &Transform3d) -> [[f64; 4]; 4] {
+        let mut a = [[0.0; 4]; 4];
+        for (r, row) in a.iter_mut().enumerate() {
+            for (c, x) in row.iter_mut().enumerate() {
+                *x = t[(r, c)];
+            }
+        }
+        a
+    }
+    #[inline]
+    fn from_m4(a: &[[f64; 4]; 4]) -> Transform3d {
+        let mut t = Transform3d::zeros();
+        for r in 0..4 {
+            for c in 0..4 {
+                t[(r, c)] = a[r][c];
+            }
+        }
+        t
+    }
+
+    /// `std::max(a, b)` (eigen-min core/math_functions.rs).
     #[inline]
     pub fn maxi(a: f64, b: f64) -> f64 {
-        if a < b {
-            b
-        } else {
-            a
-        }
+        em_math::maxi(a, b)
     }
 
-    /// `std::min(a, b)`: `(b < a) ? b : a`.
+    /// `std::min(a, b)` (eigen-min core/math_functions.rs).
     #[inline]
     pub fn mini(a: f64, b: f64) -> f64 {
-        if b < a {
-            b
-        } else {
-            a
-        }
+        em_math::mini(a, b)
     }
 
-    /// One row of a lazy product evaluated in a packet (ProductEvaluators.h
-    /// `etor_product_packet_impl<ColMajor>`): `pmul` then `pmadd` (vfmaq_f64).
+    /// One row of a lazy product evaluated in a packet (eigen-min core/product_evaluators.rs).
     #[inline]
     pub fn packet_dot3(a0: f64, a1: f64, a2: f64, x0: f64, x1: f64, x2: f64) -> f64 {
-        a2.mul_add(x2, a1.mul_add(x1, a0 * x0))
+        em_prod::packet_dot3(a0, a1, a2, x0, x1, x2)
     }
 
-    /// One coefficient of a lazy product evaluated alone (ProductEvaluators.h `coeff()`, the redux
-    /// of Redux.h `redux_novec_unroller`): `e0 + (e1 + e2)`, unfused.
+    /// One coefficient of a lazy product evaluated alone (eigen-min core/product_evaluators.rs).
     #[inline]
     pub fn coeff_dot3(a0: f64, a1: f64, a2: f64, x0: f64, x1: f64, x2: f64) -> f64 {
-        a0 * x0 + (a1 * x1 + a2 * x2)
+        em_prod::coeff_dot3(a0, a1, a2, x0, x1, x2)
     }
 
-    /// `Matrix3d * Matrix3d` (also `Matrix3d * Matrix3d.transpose()`: pass the transpose).
+    /// `Matrix3d * Matrix3d` (eigen-min `mat3_mul`).
     pub fn mat3_mul(a: &Matrix3d, b: &Matrix3d) -> Matrix3d {
-        let mut r = Matrix3d::zeros();
-        for c in 0..3 {
-            for row in 0..2 {
-                r[(row, c)] = packet_dot3(a[(row, 0)], a[(row, 1)], a[(row, 2)], b[(0, c)], b[(1, c)], b[(2, c)]);
-            }
-            r[(2, c)] = coeff_dot3(a[(2, 0)], a[(2, 1)], a[(2, 2)], b[(0, c)], b[(1, c)], b[(2, c)]);
-        }
-        r
+        from_arr3(&em_prod::mat3_mul(&to_arr3(a), &to_arr3(b)))
     }
 
-    /// A 3x3 product evaluated one coefficient at a time ([`coeff_dot3`] for every coefficient):
-    /// the product assigned through a temporary of the opposite storage order, as Eigen does for
-    /// `(a * b) * c.transpose()` assigned to a block (Product.h: a product whose left side is a
-    /// product and whose right side is row-major is row-major; the lazy product evaluates column
-    /// major, so the assignment does not vectorize).
+    /// A 3x3 product evaluated one coefficient at a time (eigen-min `mat3_mul_coeff`).
     pub fn mat3_mul_coeff(a: &Matrix3d, b: &Matrix3d) -> Matrix3d {
-        let mut r = Matrix3d::zeros();
-        for c in 0..3 {
-            for row in 0..3 {
-                r[(row, c)] = coeff_dot3(a[(row, 0)], a[(row, 1)], a[(row, 2)], b[(0, c)], b[(1, c)], b[(2, c)]);
-            }
-        }
-        r
+        from_arr3(&em_prod::mat3_mul_coeff(&to_arr3(a), &to_arr3(b)))
     }
 
-    /// `Matrix3d * Vec3d`.
+    /// `Matrix3d * Vec3d` (eigen-min `mat3_mul_vec`).
     pub fn mat3_mul_vec(m: &Matrix3d, v: &Vec3d) -> Vec3d {
-        Vec3d::new(
-            packet_dot3(m[(0, 0)], m[(0, 1)], m[(0, 2)], v.x, v.y, v.z),
-            packet_dot3(m[(1, 0)], m[(1, 1)], m[(1, 2)], v.x, v.y, v.z),
-            coeff_dot3(m[(2, 0)], m[(2, 1)], m[(2, 2)], v.x, v.y, v.z),
-        )
+        from_v3(em_prod::mat3_mul_vec(&to_arr3(m), &v3(v)))
     }
 
-    /// `Matrix3d * DiagonalMatrix` (DiagonalProduct: `m(i, j) * d(j)`).
+    /// `Matrix3d * DiagonalMatrix` (eigen-min `mat3_mul_diag`).
     pub fn mat3_mul_diag(m: &Matrix3d, d: &Vec3d) -> Matrix3d {
-        let mut r = *m;
-        for c in 0..3 {
-            for row in 0..3 {
-                r[(row, c)] = m[(row, c)] * d[c];
-            }
-        }
-        r
+        from_arr3(&em_prod::mat3_mul_diag(&to_arr3(m), &v3(d)))
     }
 
-    /// Eigen/src/LU/Determinant.h:21-24, 47-51: `bruteforce_det3_helper(m,0,1,2) -
-    /// bruteforce_det3_helper(m,1,0,2) + bruteforce_det3_helper(m,2,0,1)`, each helper
-    /// `m(0,a) * (m(1,b) * m(2,c) - m(1,c) * m(2,b))` with the difference fused.
+    /// Eigen/src/LU/Determinant.h (eigen-min lu/determinant.rs).
     pub fn determinant3(m: &Matrix3d) -> f64 {
-        // R1037: crates/eigen-min lu/determinant.rs (the same kernel, verified in eigen_min_lu_native_parity).
         eigen_min::lu::determinant::determinant3(&to_arr3(m))
     }
 
@@ -2467,6 +2460,13 @@ pub mod eigen {
         Matrix3d::from_column_slice(&inv)
     }
 
+    /// R1038 faithful gate EIGEN_MIN_COL_PIV_QR_PIN: Measure.cpp 807-814 solves with Eigen's ColPivHouseholderQR
+    /// (eigen-min); =0 keeps the earlier minimum-norm nalgebra solve.
+    pub fn eigen_min_col_piv_qr_pin() -> bool {
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| crate::faithful_gate("EIGEN_MIN_COL_PIV_QR_PIN"))
+    }
+
     /// `Matrix3f::inverse()` (InverseImpl.h, eigen-min).
     pub fn mat3f_inverse(m: &Matrix3<f32>) -> Matrix3<f32> {
         from_arr3(&eigen_min::lu::inverse_impl::compute_inverse_size3(&to_arr3(m)))
@@ -2492,73 +2492,42 @@ pub mod eigen {
         Vec3d::new(t[(0, 3)], t[(1, 3)], t[(2, 3)])
     }
 
-    /// `Transform::makeAffine()`: the last row `(0, 0, 0, 1)`.
+    /// `Transform::makeAffine()` (eigen-min geometry/transform.rs).
     #[inline]
     pub fn make_affine(t: &mut Transform3d) {
-        t[(3, 0)] = 0.0;
-        t[(3, 1)] = 0.0;
-        t[(3, 2)] = 0.0;
-        t[(3, 3)] = 1.0;
+        let mut a = m4(t);
+        em_tr::make_affine(&mut a);
+        *t = from_m4(&a);
     }
 
-    /// `Transform3d(const Matrix3d &)` (Transform.h `transform_construct_from_matrix<..., Dim,
-    /// Dim>`): the linear part, a zero translation, `makeAffine()`.
+    /// `Transform3d(const Matrix3d &)` (eigen-min `transform_from_linear`).
     pub fn transform_from_linear(m: &Matrix3d) -> Transform3d {
-        let mut t = Transform3d::zeros();
-        t.fixed_view_mut::<3, 3>(0, 0).copy_from(m);
-        make_affine(&mut t);
-        t
+        from_m4(&em_tr::transform_from_linear(&to_arr3(m)))
     }
 
-    /// `Transform * Transform` of two affine transforms (Transform.h
-    /// `transform_transform_product_impl`): `res.linear() = lhs.linear() * rhs.linear();
-    /// res.translation() = lhs.linear() * rhs.translation() + lhs.translation(); res.makeAffine()`.
-    /// The product of the translation is evaluated before the sum.
+    /// `Transform * Transform` of two affine transforms (eigen-min `transform_mul`).
     pub fn transform_mul(a: &Transform3d, b: &Transform3d) -> Transform3d {
-        let mut r = Transform3d::zeros();
-        for c in 0..4 {
-            for row in 0..2 {
-                r[(row, c)] = packet_dot3(a[(row, 0)], a[(row, 1)], a[(row, 2)], b[(0, c)], b[(1, c)], b[(2, c)]);
-            }
-            r[(2, c)] = coeff_dot3(a[(2, 0)], a[(2, 1)], a[(2, 2)], b[(0, c)], b[(1, c)], b[(2, c)]);
-        }
-        for row in 0..3 {
-            r[(row, 3)] += a[(row, 3)];
-        }
-        make_affine(&mut r);
-        r
+        from_m4(&em_tr::transform_mul(&m4(a), &m4(b)))
     }
 
-    /// `Transform * DiagonalMatrix` (Transform.h `operator*(const DiagonalBase &)`: `res.linearExt()
-    /// *= b`, the columns of the linear part scaled).
+    /// `Transform * DiagonalMatrix` (eigen-min `transform_mul_diag`).
     pub fn transform_mul_diag(t: &Transform3d, d: &Vec3d) -> Transform3d {
-        let mut r = *t;
-        for c in 0..3 {
-            for row in 0..3 {
-                r[(row, c)] = t[(row, c)] * d[c];
-            }
-        }
-        r
+        from_m4(&em_tr::transform_mul_diag(&m4(t), &v3(d)))
     }
 
-    /// `Transform3d * Vec3d` (Transform.h `transform_right_product_impl<..., 2, 1>`: the 4x4 matrix
-    /// times `(x, y, z, 1)`, two packets of two rows; the last term `t * 1` adds the translation).
+    /// `Transform3d * Vec3d` (eigen-min `transform_mul_vec`).
     pub fn transform_mul_vec(t: &Transform3d, v: &Vec3d) -> Vec3d {
-        let row = |r: usize| t[(r, 3)].mul_add(1.0, packet_dot3(t[(r, 0)], t[(r, 1)], t[(r, 2)], v.x, v.y, v.z));
-        Vec3d::new(row(0), row(1), row(2))
+        from_v3(em_tr::transform_mul_vec(&m4(t), &v3(v)))
     }
 
-    /// `Transform3d::inverse()` of an affine transform (Transform.h 1171-1192, `hint & Affine`): the
-    /// linear part inverted ([`mat3_inverse`]), the translation `-linear_inv * translation()`, the
-    /// negated block times the translation (the signs of zero products follow the negated block).
+    /// `Transform3d::inverse()` of an affine transform (eigen-min `transform3d_affine_inverse`).
     pub fn transform_inverse(t: &Transform3d) -> Transform3d {
-        // R1037: crates/eigen-min geometry/transform.rs (the same kernel, verified in eigen_min_lu_native_parity).
         let a = [
             [t[(0, 0)], t[(0, 1)], t[(0, 2)], t[(0, 3)]],
             [t[(1, 0)], t[(1, 1)], t[(1, 2)], t[(1, 3)]],
             [t[(2, 0)], t[(2, 1)], t[(2, 2)], t[(2, 3)]],
         ];
-        let inv = eigen_min::geometry::transform::transform3d_affine_inverse(&a);
+        let inv = em_tr::transform3d_affine_inverse(&a);
         let mut r = Transform3d::identity();
         for row in 0..3 {
             for c in 0..4 {
@@ -2568,61 +2537,48 @@ pub mod eigen {
         r
     }
 
-    /// `Transform::translate(v)` (Transform.h: `translationExt() += linearExt() * other`).
+    /// `Transform::translate(v)` (eigen-min `translate`).
     pub fn translate(t: &mut Transform3d, v: &Vec3d) {
-        let p0 = packet_dot3(t[(0, 0)], t[(0, 1)], t[(0, 2)], v.x, v.y, v.z);
-        let p1 = packet_dot3(t[(1, 0)], t[(1, 1)], t[(1, 2)], v.x, v.y, v.z);
-        let p2 = coeff_dot3(t[(2, 0)], t[(2, 1)], t[(2, 2)], v.x, v.y, v.z);
-        t[(0, 3)] += p0;
-        t[(1, 3)] += p1;
-        t[(2, 3)] += p2;
+        let mut a = m4(t);
+        em_tr::translate(&mut a, &v3(v));
+        *t = from_m4(&a);
     }
 
-    /// `Transform::rotate(rotation)` with the rotation as a matrix (Transform.h: `linearExt() *=
-    /// toRotationMatrix(rotation)`, the product evaluated into a temporary).
+    /// `Transform::rotate(rotation)` with the rotation as a matrix (eigen-min `rotate`).
     pub fn rotate(t: &mut Transform3d, rot: &Matrix3d) {
-        let l = mat3_mul(&linear(t), rot);
-        t.fixed_view_mut::<3, 3>(0, 0).copy_from(&l);
+        let mut a = m4(t);
+        em_tr::rotate(&mut a, &to_arr3(rot));
+        *t = from_m4(&a);
     }
 
-    /// `Transform::scale(const Vec3d &)` (Transform.h: `linearExt().noalias() = linearExt() *
-    /// other.asDiagonal()`).
+    /// `Transform::scale(const Vec3d &)` (eigen-min `scale`).
     pub fn scale(t: &mut Transform3d, s: &Vec3d) {
-        for c in 0..3 {
-            for row in 0..3 {
-                t[(row, c)] *= s[c];
-            }
-        }
+        let mut a = m4(t);
+        em_tr::scale(&mut a, &v3(s));
+        *t = from_m4(&a);
     }
 
     /// `Transform3d::Identity()`.
     #[inline]
     pub fn identity() -> Transform3d {
-        Transform3d::identity()
+        from_m4(&em_tr::identity4())
     }
 
-    /// `Vec3d::squaredNorm()` (Dot.h `squared_norm_impl`: the redux of the squares, Redux.h
-    /// LinearVectorizedTraversal: a packet of the first two, `predux`, then the third added).
+    /// `Vec3d::squaredNorm()` (eigen-min core/dot.rs).
     #[inline]
     pub fn squared_norm3(v: &Vec3d) -> f64 {
-        (v.x * v.x + v.y * v.y) + v.z * v.z
+        em_dot::squared_norm3(&v3(v))
     }
 
-    /// `Vec3d::norm()`.
+    /// `Vec3d::norm()` (eigen-min core/dot.rs).
     #[inline]
     pub fn norm3(v: &Vec3d) -> f64 {
-        squared_norm3(v).sqrt()
+        em_dot::norm3(&v3(v))
     }
 
-    /// `Vec3d::normalized()` (Dot.h: `n / sqrt(z)` when `z > 0`, else a copy).
+    /// `Vec3d::normalized()` (eigen-min core/dot.rs).
     pub fn normalized3(v: &Vec3d) -> Vec3d {
-        let z = squared_norm3(v);
-        if z > 0.0 {
-            let s = z.sqrt();
-            Vec3d::new(v.x / s, v.y / s, v.z / s)
-        } else {
-            *v
-        }
+        from_v3(em_dot::normalized3(&v3(v)))
     }
 
     /// `Vec3d::normalize()`.
@@ -2630,153 +2586,46 @@ pub mod eigen {
         *v = normalized3(v);
     }
 
-    /// `a.dot(b)` of two `Vec3d` (InnerProduct.h `inner_product_impl<Evaluator, true>`: a packet of
-    /// the first two products, `predux`, then `pmadd` of the third).
+    /// `a.dot(b)` of two `Vec3d` (eigen-min core/dot.rs).
     #[inline]
     pub fn dot3(a: &Vec3d, b: &Vec3d) -> f64 {
-        a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+        em_dot::dot3(&v3(a), &v3(b))
     }
 
-    /// `a.cross(b)` (OrthoMethods.h `cross_impl<..., 3>`, each difference fused).
+    /// `a.cross(b)` (eigen-min geometry/ortho_methods.rs).
     #[inline]
     pub fn cross3(a: &Vec3d, b: &Vec3d) -> Vec3d {
-        Vec3d::new(
-            a.y.mul_add(b.z, -(a.z * b.y)),
-            a.z.mul_add(b.x, -(a.x * b.z)),
-            a.x.mul_add(b.y, -(a.y * b.x)),
-        )
+        from_v3(eigen_min::geometry::ortho_methods::cross3(&v3(a), &v3(b)))
     }
 
-    /// `m.trace()` of a 3x3 matrix (the redux of the diagonal, not packet accessible:
-    /// `d0 + (d1 + d2)`).
+    /// `m.trace()` of a 3x3 matrix (eigen-min core/redux.rs).
     #[inline]
     pub fn trace3(m: &Matrix3d) -> f64 {
-        m[(0, 0)] + (m[(1, 1)] + m[(2, 2)])
+        eigen_min::core::redux::trace3(&to_arr3(m))
     }
 
-    /// The sum of the squares of the nine coefficients of a 3x3 matrix (Redux.h
-    /// LinearVectorizedTraversal over 9: four packets added as `(p0 + p1) + (p2 + p3)`, `predux`,
-    /// then the ninth added).
-    fn sum_abs2_9(e: &[f64; 9]) -> f64 {
-        let s = |k: usize| e[k] * e[k];
-        let lane0 = (s(0) + s(2)) + (s(4) + s(6));
-        let lane1 = (s(1) + s(3)) + (s(5) + s(7));
-        (lane0 + lane1) + s(8)
-    }
-
-    /// `a.isApprox(b)` of two 3x3 matrices with the default precision (Fuzzy.h
-    /// `isApprox_selector`): `(a - b).cwiseAbs2().sum() <= prec * prec * min(a.cwiseAbs2().sum(),
-    /// b.cwiseAbs2().sum())`, prec = 1e-12.
+    /// `a.isApprox(b)` of two 3x3 matrices (eigen-min core/fuzzy.rs).
     pub fn is_approx3(a: &Matrix3d, b: &Matrix3d) -> bool {
-        let prec = 1e-12;
-        let mut d = [0.0; 9];
-        let mut ea = [0.0; 9];
-        let mut eb = [0.0; 9];
-        for k in 0..9 {
-            // column-major linear index
-            let (r, c) = (k % 3, k / 3);
-            d[k] = a[(r, c)] - b[(r, c)];
-            ea[k] = a[(r, c)];
-            eb[k] = b[(r, c)];
-        }
-        sum_abs2_9(&d) <= prec * prec * mini(sum_abs2_9(&ea), sum_abs2_9(&eb))
+        em_fuzzy::is_approx3(&to_arr3(a), &to_arr3(b))
     }
 
-    /// `m.isDiagonal()` with the default precision (Eigen/src/Core/Fuzzy.h, MatrixBase::isDiagonal):
-    /// every off-diagonal coefficient much smaller than the largest diagonal one, `|x| <= |y| *
-    /// prec`, prec = 1e-12.
+    /// `m.isDiagonal()` (eigen-min core/fuzzy.rs).
     pub fn is_diagonal3(m: &Matrix3d) -> bool {
-        let prec = 1e-12;
-        let mut max_abs_on_diagonal = -1.0;
-        for j in 0..3 {
-            let abs_on_diagonal = m[(j, j)].abs();
-            if abs_on_diagonal > max_abs_on_diagonal {
-                max_abs_on_diagonal = abs_on_diagonal;
-            }
-        }
-        for j in 0..3 {
-            for i in 0..j {
-                if !(m[(i, j)].abs() <= max_abs_on_diagonal.abs() * prec) {
-                    return false;
-                }
-                if !(m[(j, i)].abs() <= max_abs_on_diagonal.abs() * prec) {
-                    return false;
-                }
-            }
-        }
-        true
+        em_fuzzy::is_diagonal3(&to_arr3(m))
     }
 
-    /// Eigen's `numext::hypot` (MathFunctionsImpl.h `positive_real_hypot`): `p * sqrt(1 + qp * qp)`
-    /// with the sum fused.
+    /// Eigen's `numext::hypot` (eigen-min core/math_functions.rs).
     pub fn hypot(x: f64, y: f64) -> f64 {
-        let (x, y) = (x.abs(), y.abs());
-        if x.is_infinite() || y.is_infinite() {
-            return f64::INFINITY;
-        }
-        if x.is_nan() || y.is_nan() {
-            return f64::NAN;
-        }
-        let p = maxi(x, y);
-        if p == 0.0 {
-            return 0.0;
-        }
-        let qp = mini(y, x) / p;
-        p * qp.mul_add(qp, 1.0).sqrt()
+        em_math::hypot(x, y)
     }
 
-    /// `MatrixBase::eulerAngles(a0, a1, a2)` of a 3x3 matrix (Eigen/src/Geometry/EulerAngles.h).
+    /// `MatrixBase::eulerAngles(a0, a1, a2)` of a 3x3 matrix (eigen-min geometry/euler_angles.rs).
     pub fn euler_angles(m: &Matrix3d, a0: usize, a1: usize, a2: usize) -> Vec3d {
-        let pi = std::f64::consts::PI;
-        let mut res = [0.0_f64; 3];
-        let odd = if (a0 + 1) % 3 == a1 { 0 } else { 1 };
-        let i = a0;
-        let j = (a0 + 1 + odd) % 3;
-        let k = (a0 + 2 - odd) % 3;
-        let odd = odd != 0;
-        if a0 == a2 {
-            res[0] = m[(j, i)].atan2(m[(k, i)]);
-            if (odd && res[0] < 0.0) || (!odd && res[0] > 0.0) {
-                if res[0] > 0.0 {
-                    res[0] -= pi;
-                } else {
-                    res[0] += pi;
-                }
-                let s2 = hypot(m[(j, i)], m[(k, i)]);
-                res[1] = -s2.atan2(m[(i, i)]);
-            } else {
-                let s2 = hypot(m[(j, i)], m[(k, i)]);
-                res[1] = s2.atan2(m[(i, i)]);
-            }
-            let s1 = res[0].sin();
-            let c1 = res[0].cos();
-            res[2] = c1.mul_add(m[(j, k)], -(s1 * m[(k, k)])).atan2(c1.mul_add(m[(j, j)], -(s1 * m[(k, j)])));
-        } else {
-            res[0] = m[(j, k)].atan2(m[(k, k)]);
-            let c2 = hypot(m[(i, i)], m[(i, j)]);
-            if (odd && res[0] < 0.0) || (!odd && res[0] > 0.0) {
-                if res[0] > 0.0 {
-                    res[0] -= pi;
-                } else {
-                    res[0] += pi;
-                }
-                res[1] = (-m[(i, k)]).atan2(-c2);
-            } else {
-                res[1] = (-m[(i, k)]).atan2(c2);
-            }
-            let s1 = res[0].sin();
-            let c1 = res[0].cos();
-            res[2] = s1.mul_add(m[(k, i)], -(c1 * m[(j, i)])).atan2(c1.mul_add(m[(j, j)], -(s1 * m[(k, j)])));
-        }
-        if !odd {
-            for r in res.iter_mut() {
-                *r = -*r;
-            }
-        }
-        Vec3d::new(res[0], res[1], res[2])
+        from_v3(em_euler::euler_angles(&to_arr3(m), a0, a1, a2))
     }
 
-    /// `Eigen::Quaterniond`, its coefficients in Eigen's order (x, y, z, w).
+    /// `Eigen::Quaterniond`, its coefficients in Eigen's order (x, y, z, w); the arithmetic is eigen-min's
+    /// geometry/quaternion.rs.
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct Quaterniond {
         pub x: f64,
@@ -2786,119 +2635,53 @@ pub mod eigen {
     }
 
     impl Quaterniond {
+        #[inline]
+        fn em(&self) -> em_quat::Quaterniond {
+            em_quat::Quaterniond { x: self.x, y: self.y, z: self.z, w: self.w }
+        }
+        #[inline]
+        fn of(q: em_quat::Quaterniond) -> Self {
+            Quaterniond { x: q.x, y: q.y, z: q.z, w: q.w }
+        }
+
         pub fn new(w: f64, x: f64, y: f64, z: f64) -> Self {
             Quaterniond { x, y, z, w }
         }
 
         pub fn identity() -> Self {
-            Quaterniond { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+            Self::of(em_quat::Quaterniond::identity())
         }
 
-        /// `Quaterniond(AngleAxisd(angle, axis))` (Quaternion.h `QuaternionBase::operator=(const
-        /// AngleAxisType &)`): `w = cos(angle / 2)`, `vec = sin(angle / 2) * axis`.
+        /// `Quaterniond(AngleAxisd(angle, axis))`.
         pub fn from_angle_axis(angle: f64, axis: &Vec3d) -> Self {
-            let ha = 0.5 * angle;
-            let s = ha.sin();
-            Quaterniond { w: ha.cos(), x: s * axis.x, y: s * axis.y, z: s * axis.z }
+            Self::of(em_quat::Quaterniond::from_angle_axis(angle, &v3(axis)))
         }
 
-        /// `Quaterniond(const Matrix3d &)` (Quaternion.h `quaternionbase_assign_impl<Other, 3, 3>`,
-        /// Shoemake's algorithm).
+        /// `Quaterniond(const Matrix3d &)`.
         pub fn from_rotation_matrix(mat: &Matrix3d) -> Self {
-            let mut q = [0.0_f64; 4]; // x y z w
-            let mut t = trace3(mat);
-            if t > 0.0 {
-                t = (t + 1.0).sqrt();
-                q[3] = 0.5 * t;
-                t = 0.5 / t;
-                q[0] = (mat[(2, 1)] - mat[(1, 2)]) * t;
-                q[1] = (mat[(0, 2)] - mat[(2, 0)]) * t;
-                q[2] = (mat[(1, 0)] - mat[(0, 1)]) * t;
-            } else {
-                let mut i = 0;
-                if mat[(1, 1)] > mat[(0, 0)] {
-                    i = 1;
-                }
-                if mat[(2, 2)] > mat[(i, i)] {
-                    i = 2;
-                }
-                let j = (i + 1) % 3;
-                let k = (j + 1) % 3;
-                t = (mat[(i, i)] - mat[(j, j)] - mat[(k, k)] + 1.0).sqrt();
-                q[i] = 0.5 * t;
-                t = 0.5 / t;
-                q[3] = (mat[(k, j)] - mat[(j, k)]) * t;
-                q[j] = (mat[(j, i)] + mat[(i, j)]) * t;
-                q[k] = (mat[(k, i)] + mat[(i, k)]) * t;
-            }
-            Quaterniond { x: q[0], y: q[1], z: q[2], w: q[3] }
+            Self::of(em_quat::Quaterniond::from_rotation_matrix(&to_arr3(mat)))
         }
 
-        /// `a * b` (Geometry/arch/Geometry_SIMD.h `quat_product<Architecture::Target, ..., double>`,
-        /// the arm64 / SSE specialization: packets, nothing fused).
+        /// `a * b`.
         pub fn mul(&self, b: &Quaterniond) -> Quaterniond {
-            let a = self;
-            // t1 = ww*xy + yy*zw; t2 = zz*xy - xx*zw; res.xy = t1 +/- swap(t2)
-            let t1_0 = a.w * b.x + a.y * b.z;
-            let t1_1 = a.w * b.y + a.y * b.w;
-            let t2_0 = a.z * b.x - a.x * b.z;
-            let t2_1 = a.z * b.y - a.x * b.w;
-            let x = t1_0 - t2_1;
-            let y = t1_1 + t2_0;
-            // t1 = ww*zw - yy*xy; t2 = zz*zw + xx*xy; res.zw = swap(swap(t1) +/- t2)
-            let u1_0 = a.w * b.z - a.y * b.x;
-            let u1_1 = a.w * b.w - a.y * b.y;
-            let u2_0 = a.z * b.z + a.x * b.x;
-            let u2_1 = a.z * b.w + a.x * b.y;
-            let z = u1_0 + u2_1;
-            let w = u1_1 - u2_0;
-            Quaterniond { x, y, z, w }
+            Self::of(self.em().mul(&b.em()))
         }
 
-        /// `toRotationMatrix()` (Quaternion.h).
+        /// `toRotationMatrix()`.
         pub fn to_rotation_matrix(&self) -> Matrix3d {
-            let tx = 2.0 * self.x;
-            let ty = 2.0 * self.y;
-            let tz = 2.0 * self.z;
-            let twx = tx * self.w;
-            let twy = ty * self.w;
-            let twz = tz * self.w;
-            let txx = tx * self.x;
-            let txy = ty * self.x;
-            let txz = tz * self.x;
-            let tyy = ty * self.y;
-            let tyz = tz * self.y;
-            let tzz = tz * self.z;
-            let mut res = Matrix3d::zeros();
-            res[(0, 0)] = 1.0 - (tyy + tzz);
-            res[(0, 1)] = txy - twz;
-            res[(0, 2)] = txz + twy;
-            res[(1, 0)] = txy + twz;
-            res[(1, 1)] = 1.0 - (txx + tzz);
-            res[(1, 2)] = tyz - twx;
-            res[(2, 0)] = txz - twy;
-            res[(2, 1)] = tyz + twx;
-            res[(2, 2)] = 1.0 - (txx + tyy);
-            res
+            from_arr3(&self.em().to_rotation_matrix())
         }
 
-        /// `coeffs().squaredNorm()` of the four coefficients (Redux.h LinearVectorizedTraversal:
-        /// two packets added, then `predux`).
+        /// `coeffs().squaredNorm()`.
         pub fn squared_norm(&self) -> f64 {
-            (self.x * self.x + self.z * self.z) + (self.y * self.y + self.w * self.w)
+            self.em().squared_norm()
         }
 
-        /// `normalize()` (Dot.h `MatrixBase::normalize`: divided by the norm when the squared norm
-        /// is positive).
+        /// `normalize()`.
         pub fn normalize(&mut self) {
-            let z = self.squared_norm();
-            if z > 0.0 {
-                let s = z.sqrt();
-                self.x /= s;
-                self.y /= s;
-                self.z /= s;
-                self.w /= s;
-            }
+            let mut q = self.em();
+            q.normalize();
+            *self = Self::of(q);
         }
 
         /// `vec()`.
@@ -2906,29 +2689,13 @@ pub mod eigen {
             Vec3d::new(self.x, self.y, self.z)
         }
 
-        /// `setFromTwoVectors(a, b)` (Quaternion.h 690-731). The branch of nearly opposite vectors
-        /// takes the axis from a 2x3 JacobiSVD with a column-pivoting QR preconditioner
-        /// ([`jacobi_svd_2x3_v_col2`]).
+        /// `setFromTwoVectors(a, b)`.
         pub fn set_from_two_vectors(a: &Vec3d, b: &Vec3d) -> Self {
-            let v0 = normalized3(a);
-            let v1 = normalized3(b);
-            let mut c = dot3(&v1, &v0);
-            // if dot == -1, vectors are nearly opposites
-            if c < -1.0 + 1e-12 {
-                c = maxi(c, -1.0);
-                let axis = jacobi_svd_2x3_v_col2(&v0, &v1);
-                let w2 = (1.0 + c) * 0.5;
-                let s = (1.0 - w2).sqrt();
-                return Quaterniond { w: w2.sqrt(), x: axis.x * s, y: axis.y * s, z: axis.z * s };
-            }
-            let axis = cross3(&v0, &v1);
-            let s = ((1.0 + c) * 2.0).sqrt();
-            let invs = 1.0 / s;
-            Quaterniond { x: axis.x * invs, y: axis.y * invs, z: axis.z * invs, w: s * 0.5 }
+            Self::of(em_quat::Quaterniond::set_from_two_vectors(&v3(a), &v3(b)))
         }
     }
 
-    /// `Eigen::AngleAxisd`.
+    /// `Eigen::AngleAxisd` (eigen-min geometry/angle_axis.rs).
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct AngleAxisd {
         pub angle: f64,
@@ -2936,483 +2703,60 @@ pub mod eigen {
     }
 
     impl AngleAxisd {
+        #[inline]
+        fn em(&self) -> em_aa::AngleAxisd {
+            em_aa::AngleAxisd { angle: self.angle, axis: v3(&self.axis) }
+        }
+        #[inline]
+        fn of(a: em_aa::AngleAxisd) -> Self {
+            AngleAxisd { angle: a.angle, axis: from_v3(a.axis) }
+        }
+
         pub fn new(angle: f64, axis: Vec3d) -> Self {
             AngleAxisd { angle, axis }
         }
 
-        /// `AngleAxis::operator=(const QuaternionBase &)` (AngleAxis.h 178-193).
+        /// `AngleAxis::operator=(const QuaternionBase &)`.
         pub fn from_quaternion(q: &Quaterniond) -> Self {
-            let v = q.vec();
-            let mut n = norm3(&v);
-            if n < f64::EPSILON {
-                n = stable_norm3(&v);
-            }
-            if n != 0.0 {
-                let angle = 2.0 * n.atan2(q.w.abs());
-                if q.w < 0.0 {
-                    n = -n;
-                }
-                AngleAxisd { angle, axis: Vec3d::new(v.x / n, v.y / n, v.z / n) }
-            } else {
-                AngleAxisd { angle: 0.0, axis: Vec3d::new(1.0, 0.0, 0.0) }
-            }
+            Self::of(em_aa::AngleAxisd::from_quaternion(&q.em()))
         }
 
-        /// `AngleAxisd(const Matrix3d &)` (AngleAxis.h 199-203: through the quaternion).
+        /// `AngleAxisd(const Matrix3d &)`.
         pub fn from_rotation_matrix(m: &Matrix3d) -> Self {
-            Self::from_quaternion(&Quaterniond::from_rotation_matrix(m))
+            Self::of(em_aa::AngleAxisd::from_rotation_matrix(&to_arr3(m)))
         }
 
-        /// `toRotationMatrix()` (AngleAxis.h 213-240; the diagonal `cos1_axis.cwiseProduct(axis) +
-        /// c` vector operations, unfused).
+        /// `toRotationMatrix()`.
         pub fn to_rotation_matrix(&self) -> Matrix3d {
-            let axis = &self.axis;
-            let sa = self.angle.sin();
-            let sin_axis = Vec3d::new(sa * axis.x, sa * axis.y, sa * axis.z);
-            let c = self.angle.cos();
-            let c1 = 1.0 - c;
-            let cos1_axis = Vec3d::new(c1 * axis.x, c1 * axis.y, c1 * axis.z);
-            let mut res = Matrix3d::zeros();
-            let mut tmp = cos1_axis.x * axis.y;
-            res[(0, 1)] = tmp - sin_axis.z;
-            res[(1, 0)] = tmp + sin_axis.z;
-            tmp = cos1_axis.x * axis.z;
-            res[(0, 2)] = tmp + sin_axis.y;
-            res[(2, 0)] = tmp - sin_axis.y;
-            tmp = cos1_axis.y * axis.z;
-            res[(1, 2)] = tmp - sin_axis.x;
-            res[(2, 1)] = tmp + sin_axis.x;
-            res[(0, 0)] = cos1_axis.x * axis.x + c;
-            res[(1, 1)] = cos1_axis.y * axis.y + c;
-            res[(2, 2)] = cos1_axis.z * axis.z + c;
-            res
+            from_arr3(&self.em().to_rotation_matrix())
         }
     }
 
-    /// `Vec3d::stableNorm()` (StableNorm.h `stable_norm_impl`, one block).
+    /// `Vec3d::stableNorm()` (eigen-min core/stable_norm.rs).
     pub fn stable_norm3(v: &Vec3d) -> f64 {
-        let mut scale = 0.0_f64;
-        let mut inv_scale = 1.0_f64;
-        let mut ssq = 0.0_f64;
-        let max_coeff = maxi(maxi(v.x.abs(), v.y.abs()), v.z.abs());
-        if max_coeff > scale {
-            let r = scale / max_coeff;
-            ssq = ssq * (r * r);
-            let tmp = 1.0 / max_coeff;
-            if tmp > f64::MAX {
-                inv_scale = f64::MAX;
-                scale = 1.0 / inv_scale;
-            } else if max_coeff > f64::MAX {
-                inv_scale = 1.0;
-                scale = max_coeff;
-            } else {
-                scale = max_coeff;
-                inv_scale = tmp;
-            }
-        } else if max_coeff != max_coeff {
-            scale = max_coeff;
-        }
-        if scale > 0.0 {
-            let b = Vec3d::new(v.x * inv_scale, v.y * inv_scale, v.z * inv_scale);
-            ssq += squared_norm3(&b);
-        }
-        scale * ssq.sqrt()
+        eigen_min::core::stable_norm::stable_norm3(&v3(v))
     }
 
-    /// `Transform::rotate(Eigen::AngleAxisd(z, UnitZ) * Eigen::AngleAxisd(y, UnitY) *
-    /// Eigen::AngleAxisd(x, UnitX))`'s rotation: the quaternion product `(qz * qy) * qx`.
+    /// The rotation of `Transform::rotate(AngleAxisd(z, UnitZ) * AngleAxisd(y, UnitY) * AngleAxisd(x, UnitX))`.
     pub fn zyx_quaternion(rotation: &Vec3d) -> Quaterniond {
-        let qz = Quaterniond::from_angle_axis(rotation.z, &Vec3d::new(0.0, 0.0, 1.0));
-        let qy = Quaterniond::from_angle_axis(rotation.y, &Vec3d::new(0.0, 1.0, 0.0));
-        let qx = Quaterniond::from_angle_axis(rotation.x, &Vec3d::new(1.0, 0.0, 0.0));
-        qz.mul(&qy).mul(&qx)
+        Quaterniond::of(em_quat::zyx_quaternion(&v3(rotation)))
     }
 
-    /// The scalar loop of Jacobi.h `apply_rotation_in_the_plane_selector` (the rows and columns of a
-    /// 3x3 or 2x2 matrix are not packet aligned): `x = c * x + s * y`, `y = -s * x + c * y`, each
-    /// fused; nothing when `c == 1 && s == 0`.
-    #[inline]
-    fn rotate_pair(x: &mut f64, y: &mut f64, c: f64, s: f64) {
-        let (xi, yi) = (*x, *y);
-        *x = c.mul_add(xi, s * yi);
-        *y = (-s).mul_add(xi, c * yi);
-    }
-
-    /// `JacobiRotation<double>`.
-    #[derive(Debug, Clone, Copy)]
-    struct JacobiRotation {
-        c: f64,
-        s: f64,
-    }
-
-    impl JacobiRotation {
-        fn transpose(&self) -> Self {
-            JacobiRotation { c: self.c, s: -self.s }
-        }
-        /// Jacobi.h `operator*`: `(c * o.c - s * o.s, c * o.s + s * o.c)`, each fused.
-        fn mul(&self, o: &JacobiRotation) -> Self {
-            JacobiRotation { c: self.c.mul_add(o.c, -(self.s * o.s)), s: self.c.mul_add(o.s, self.s * o.c) }
-        }
-        fn is_identity(&self) -> bool {
-            self.c == 1.0 && self.s == 0.0
-        }
-        /// Jacobi.h `makeJacobi(x, y, z)`.
-        fn make_jacobi(x: f64, y: f64, z: f64) -> Self {
-            let deno = 2.0 * y.abs();
-            if deno < f64::MIN_POSITIVE {
-                return JacobiRotation { c: 1.0, s: 0.0 };
-            }
-            let tau = (x - z) / deno;
-            let w = (tau * tau + 1.0).sqrt();
-            let t = if tau > 0.0 { 1.0 / (tau + w) } else { 1.0 / (tau - w) };
-            let sign_t = if t > 0.0 { 1.0 } else { -1.0 };
-            let n = 1.0 / (t * t + 1.0).sqrt();
-            JacobiRotation { c: n, s: -sign_t * (y / y.abs()) * t.abs() * n }
-        }
-    }
-
-    /// `applyOnTheLeft(p, q, j)` of a 3x3 matrix: rows p and q.
-    fn apply_on_the_left3(m: &mut Matrix3d, p: usize, q: usize, j: &JacobiRotation) {
-        if j.is_identity() {
-            return;
-        }
-        for i in 0..3 {
-            let (mut x, mut y) = (m[(p, i)], m[(q, i)]);
-            rotate_pair(&mut x, &mut y, j.c, j.s);
-            m[(p, i)] = x;
-            m[(q, i)] = y;
-        }
-    }
-
-    /// `applyOnTheRight(p, q, j)` of a 3x3 matrix: columns p and q with `j.transpose()`.
-    fn apply_on_the_right3(m: &mut Matrix3d, p: usize, q: usize, j: &JacobiRotation) {
-        let jt = j.transpose();
-        if jt.is_identity() {
-            return;
-        }
-        for i in 0..3 {
-            let (mut x, mut y) = (m[(i, p)], m[(i, q)]);
-            rotate_pair(&mut x, &mut y, jt.c, jt.s);
-            m[(i, p)] = x;
-            m[(i, q)] = y;
-        }
-    }
-
-    /// misc/RealSvd2x2.h `real_2x2_jacobi_svd` of the block (p, q) of `m`: `(j_left, j_right)`.
-    fn real_2x2_jacobi_svd(m: &Matrix3d, p: usize, q: usize) -> (JacobiRotation, JacobiRotation) {
-        let mut m2 = [[m[(p, p)], m[(p, q)]], [m[(q, p)], m[(q, q)]]];
-        let t = m2[0][0] + m2[1][1];
-        let d = m2[1][0] - m2[0][1];
-        let rot1 = if d.abs() < f64::MIN_POSITIVE {
-            JacobiRotation { c: 1.0, s: 0.0 }
-        } else {
-            let u = t / d;
-            let tmp = (1.0 + u * u).sqrt();
-            JacobiRotation { c: u / tmp, s: 1.0 / tmp }
-        };
-        // m.applyOnTheLeft(0, 1, rot1)
-        if !rot1.is_identity() {
-            for i in 0..2 {
-                let (mut x, mut y) = (m2[0][i], m2[1][i]);
-                rotate_pair(&mut x, &mut y, rot1.c, rot1.s);
-                m2[0][i] = x;
-                m2[1][i] = y;
-            }
-        }
-        let j_right = JacobiRotation::make_jacobi(m2[0][0], m2[0][1], m2[1][1]);
-        let j_left = rot1.mul(&j_right.transpose());
-        (j_left, j_right)
-    }
-
-    /// `JacobiSVD<Matrix3d, ComputeFullU | ComputeFullV>(m)` (SVD/JacobiSVD.h `compute_impl`, the
-    /// square case without a QR preconditioner, real scalars): `(U, V, singular values)`, the
-    /// singular values sorted in decreasing order. A matrix with a coefficient that is not finite
-    /// returns the identities and zeros (Eigen marks it invalid).
+    /// `JacobiSVD<Matrix3d, ComputeFullU | ComputeFullV>(m)`: `(U, V, singular values)` (eigen-min svd/jacobi_svd.rs).
     pub fn jacobi_svd3(matrix: &Matrix3d) -> (Matrix3d, Matrix3d, Vec3d) {
-        let precision = 2.0 * f64::EPSILON;
-        let consider_as_zero = f64::MIN_POSITIVE;
-        // maxCoeff<PropagateNaN> of the absolute values
-        let mut scale = 0.0_f64;
-        let mut nan = false;
-        for k in 0..9 {
-            let a = matrix[(k % 3, k / 3)].abs();
-            if a.is_nan() {
-                nan = true;
-            }
-            scale = maxi(scale, a);
-        }
-        if nan || !scale.is_finite() {
-            return (Matrix3d::identity(), Matrix3d::identity(), Vec3d::zeros());
-        }
-        if scale == 0.0 {
-            scale = 1.0;
-        }
-        let mut work = Matrix3d::zeros();
-        for c in 0..3 {
-            for r in 0..3 {
-                work[(r, c)] = matrix[(r, c)] / scale;
-            }
-        }
-        let mut u = Matrix3d::identity();
-        let mut v = Matrix3d::identity();
-        let mut max_diag_entry = maxi(maxi(work[(0, 0)].abs(), work[(1, 1)].abs()), work[(2, 2)].abs());
-        let mut finished = false;
-        while !finished {
-            finished = true;
-            for p in 1..3 {
-                for q in 0..p {
-                    let threshold = maxi(consider_as_zero, precision * max_diag_entry);
-                    if work[(p, q)].abs() > threshold || work[(q, p)].abs() > threshold {
-                        finished = false;
-                        let (j_left, j_right) = real_2x2_jacobi_svd(&work, p, q);
-                        apply_on_the_left3(&mut work, p, q, &j_left);
-                        apply_on_the_right3(&mut u, p, q, &j_left.transpose());
-                        apply_on_the_right3(&mut work, p, q, &j_right);
-                        apply_on_the_right3(&mut v, p, q, &j_right);
-                        max_diag_entry = maxi(max_diag_entry, maxi(work[(p, p)].abs(), work[(q, q)].abs()));
-                    }
-                }
-            }
-        }
-        let mut sv = Vec3d::zeros();
-        for i in 0..3 {
-            let a = work[(i, i)];
-            sv[i] = a.abs();
-            if a < 0.0 {
-                for r in 0..3 {
-                    u[(r, i)] = -u[(r, i)];
-                }
-            }
-        }
-        for i in 0..3 {
-            sv[i] *= scale;
-        }
-        for i in 0..3 {
-            // maxCoeff(&pos) of the tail: the first index of the largest value
-            let mut pos = 0;
-            let mut max = sv[i];
-            for k in (i + 1)..3 {
-                if sv[k] > max {
-                    max = sv[k];
-                    pos = k - i;
-                }
-            }
-            if max == 0.0 {
-                break;
-            }
-            if pos != 0 {
-                let pos = pos + i;
-                sv.swap_rows(i, pos);
-                u.swap_columns(i, pos);
-                v.swap_columns(i, pos);
-            }
-        }
-        (u, v, sv)
+        let (u, v, sv) = eigen_min::svd::jacobi_svd::jacobi_svd3(&to_arr3(matrix));
+        (from_arr3(&u), from_arr3(&v), from_v3(sv))
     }
 
-    /// `Transform::computeRotationScaling(&rotation, &scaling)` (Geometry/Transform.h 1052-1067)
-    /// of the linear part.
+    /// `Transform::computeRotationScaling(&rotation, &scaling)` of the linear part (eigen-min geometry/transform.rs).
     pub fn compute_rotation_scaling(lin: &Matrix3d) -> (Matrix3d, Matrix3d) {
-        let (u, v, sv) = jacobi_svd3(lin);
-        let vt = v.transpose();
-        let x = if determinant3(&mat3_mul(&u, &vt)) < 0.0 { -1.0 } else { 1.0 };
-        let mut sv = sv;
-        sv[2] *= x;
-        // scaling = V * sv.asDiagonal() * V.adjoint()
-        let scaling = mat3_mul(&mat3_mul_diag(&v, &sv), &vt);
-        // rotation = (U with its last column times x) * V.adjoint()
-        let mut m = u;
-        for r in 0..3 {
-            m[(r, 2)] *= x;
-        }
-        let rotation = mat3_mul(&m, &vt);
-        (rotation, scaling)
+        let (r, s) = em_tr::compute_rotation_scaling(&to_arr3(lin));
+        (from_arr3(&r), from_arr3(&s))
     }
 
-    /// The third column of V of `JacobiSVD<Matrix<double, 2, 3>, ComputeFullV>` of the matrix with
-    /// rows `v0` and `v1` (Quaternion.h setFromTwoVectors). Eigen preconditions the 2x3 matrix with
-    /// a ColPivHouseholderQR of its adjoint (SVD/JacobiSVD.h `qr_preconditioner_impl<...,
-    /// PreconditionIfMoreColsThanRows>`), `V = householderQ()`; the Jacobi sweeps of the 2x2 block
-    /// and the sorting only touch columns 0 and 1, so the column is the third column of that Q.
-    /// QR/ColPivHouseholderQR.h `computeInPlace`, Householder/Householder.h `makeHouseholder` /
-    /// `applyHouseholderOnTheLeft`, Householder/HouseholderSequence.h `evalTo`; the products of
-    /// `applyHouseholderOnTheLeft` are an inner product (a 1x1 result) or a row-major GEMV
-    /// (Core/products/GeneralMatrixVector.h: packets of two products from zero, `predux`, the
-    /// result added to the zeroed destination).
+    /// The third column of V of the 2x3 JacobiSVD of Quaternion.h setFromTwoVectors (eigen-min svd/jacobi_svd.rs).
     pub fn jacobi_svd_2x3_v_col2(v0: &Vec3d, v1: &Vec3d) -> Vec3d {
-        // JacobiSVD compute_impl: scale = max |m_ij|; the matrix divided by it
-        let mut scale = 0.0_f64;
-        for k in 0..3 {
-            scale = maxi(scale, maxi(v0[k].abs(), v1[k].abs()));
-        }
-        if !scale.is_finite() {
-            return Vec3d::new(f64::NAN, f64::NAN, f64::NAN);
-        }
-        if scale == 0.0 {
-            scale = 1.0;
-        }
-        // m_adjoint = (matrix / scale).adjoint(): 3x2, column 0 = v0, column 1 = v1
-        let mut a = [[0.0_f64; 2]; 3];
-        for i in 0..3 {
-            a[i][0] = v0[i] / scale;
-            a[i][1] = v1[i] / scale;
-        }
-        // ColPivHouseholderQR::computeInPlace (rows 3, cols 2, size 2)
-        let (rows, cols, size) = (3usize, 2usize, 2usize);
-        let col_norm = |a: &[[f64; 2]; 3], k: usize| squared_norm3(&Vec3d::new(a[0][k], a[1][k], a[2][k])).sqrt();
-        let mut norms_direct = [col_norm(&a, 0), col_norm(&a, 1)];
-        let mut norms_updated = norms_direct;
-        let max_norm = maxi(norms_updated[0], norms_updated[1]);
-        let th = max_norm * f64::EPSILON;
-        let threshold_helper = (th * th) / rows as f64;
-        let norm_downdate_threshold = f64::EPSILON.sqrt();
-        let mut nonzero_pivots = size;
-        let mut h_coeffs = [0.0_f64; 2];
-        for k in 0..size {
-            // the first column of the largest updated norm
-            let mut biggest = k;
-            for j in (k + 1)..cols {
-                if norms_updated[j] > norms_updated[biggest] {
-                    biggest = j;
-                }
-            }
-            let biggest_col_sq_norm = norms_updated[biggest] * norms_updated[biggest];
-            if nonzero_pivots == size && biggest_col_sq_norm < threshold_helper * (rows - k) as f64 {
-                nonzero_pivots = k;
-            }
-            if k != biggest {
-                for row in a.iter_mut() {
-                    row.swap(k, biggest);
-                }
-                norms_updated.swap(k, biggest);
-                norms_direct.swap(k, biggest);
-            }
-            // makeHouseholderInPlace of a[k..3][k]
-            let c0 = a[k][k];
-            let tail_sq_norm = if rows - k == 1 {
-                0.0
-            } else if rows - k - 1 == 1 {
-                a[k + 1][k] * a[k + 1][k]
-            } else {
-                a[k + 1][k] * a[k + 1][k] + a[k + 2][k] * a[k + 2][k]
-            };
-            let (tau, beta);
-            if tail_sq_norm <= f64::MIN_POSITIVE {
-                tau = 0.0;
-                beta = c0;
-                for i in (k + 1)..rows {
-                    a[i][k] = 0.0;
-                }
-            } else {
-                let mut b = (c0 * c0 + tail_sq_norm).sqrt();
-                if c0 >= 0.0 {
-                    b = -b;
-                }
-                beta = b;
-                for i in (k + 1)..rows {
-                    a[i][k] /= c0 - beta;
-                }
-                tau = (beta - c0) / beta;
-            }
-            h_coeffs[k] = tau;
-            a[k][k] = beta;
-            // bottomRightCorner(rows - k, cols - k - 1).applyHouseholderOnTheLeft(essential, tau)
-            for j in (k + 1)..cols {
-                if rows - k == 1 {
-                    a[k][j] *= 1.0 - tau;
-                } else if tau != 0.0 {
-                    // tmp = essential.adjoint() * bottom: a 1x1 inner product (packet, predux)
-                    let mut d = 0.0;
-                    let n = rows - k - 1;
-                    if n == 2 {
-                        d = a[k + 1][k] * a[k + 1][j] + a[k + 2][k] * a[k + 2][j];
-                    } else if n == 1 {
-                        d = a[k + 1][k] * a[k + 1][j];
-                    }
-                    let mut tmp = 1.0f64.mul_add(d, 0.0);
-                    tmp += a[k][j];
-                    a[k][j] -= tau * tmp;
-                    for i in (k + 1)..rows {
-                        let l = tau * a[i][k];
-                        a[i][j] -= tmp * l;
-                    }
-                }
-            }
-            // update the table of norms of the columns
-            for j in (k + 1)..cols {
-                if norms_updated[j] != 0.0 {
-                    let mut temp = a[k][j].abs() / norms_updated[j];
-                    temp = (1.0 + temp) * (1.0 - temp);
-                    temp = if temp < 0.0 { 0.0 } else { temp };
-                    let q = norms_updated[j] / norms_direct[j];
-                    let temp2 = temp * (q * q);
-                    if temp2 <= norm_downdate_threshold {
-                        let n = rows - k - 1;
-                        let sq = if n == 2 {
-                            a[k + 1][j] * a[k + 1][j] + a[k + 2][j] * a[k + 2][j]
-                        } else if n == 1 {
-                            a[k + 1][j] * a[k + 1][j]
-                        } else {
-                            0.0
-                        };
-                        norms_direct[j] = sq.sqrt();
-                        norms_updated[j] = norms_direct[j];
-                    } else {
-                        norms_updated[j] *= temp.sqrt();
-                    }
-                }
-            }
-        }
-        let _ = nonzero_pivots;
-        // householderQ().evalTo(V): V = I, then for k = 1, 0 the bottom-right corner of size
-        // 3 - k applyHouseholderOnTheLeft(essentialVector(k), hCoeffs(k))
-        let mut q = [[0.0_f64; 3]; 3];
-        for (i, row) in q.iter_mut().enumerate() {
-            row[i] = 1.0;
-        }
-        for k in (0..size).rev() {
-            let tau = h_coeffs[k];
-            let corner = rows - k;
-            if corner == 1 {
-                q[k][k] *= 1.0 - tau;
-                continue;
-            }
-            if tau == 0.0 {
-                continue;
-            }
-            let n = corner - 1; // essential size
-            let ess: Vec<f64> = ((k + 1)..rows).map(|i| a[i][k]).collect();
-            let mut tmp = vec![0.0_f64; corner];
-            for (jj, t) in tmp.iter_mut().enumerate() {
-                let j = k + jj;
-                if corner == 1 {
-                    // a 1x1 result: the inner product
-                    *t = 1.0f64.mul_add(ess[0] * q[k + 1][j], 0.0);
-                } else if n == 2 {
-                    // row-major GEMV, two products in a packet from zero, predux
-                    let l0 = ess[0].mul_add(q[k + 1][j], 0.0);
-                    let l1 = ess[1].mul_add(q[k + 2][j], 0.0);
-                    *t = 1.0f64.mul_add(l0 + l1, 0.0);
-                } else {
-                    // row-major GEMV of depth 1: no packet, `cc = 0; cc += l * b`
-                    let cc = 0.0 + ess[0] * q[k + 1][j];
-                    *t = 1.0f64.mul_add(cc, 0.0);
-                }
-            }
-            for (jj, t) in tmp.iter_mut().enumerate() {
-                *t += q[k][k + jj];
-            }
-            for (jj, t) in tmp.iter().enumerate() {
-                q[k][k + jj] -= tau * t;
-            }
-            let l: Vec<f64> = ess.iter().map(|e| tau * e).collect();
-            for (jj, t) in tmp.iter().enumerate() {
-                for (ii, li) in l.iter().enumerate() {
-                    q[k + 1 + ii][k + jj] -= t * li;
-                }
-            }
-        }
-        Vec3d::new(q[0][2], q[1][2], q[2][2])
+        from_v3(eigen_min::svd::jacobi_svd::jacobi_svd_2x3_v_col2(&v3(v0), &v3(v1)))
     }
 }
 

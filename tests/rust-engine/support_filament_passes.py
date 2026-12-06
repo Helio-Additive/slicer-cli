@@ -52,6 +52,10 @@ CASES = {
     # GCode::set_extruder (GCode.cpp 8617-8988: change_filament_gcode with the flush in place, the M104 of a shared
     # extruder without a tower, 8928-8933) and the processor's M73 E countdown (GCodeProcessor.cpp 601, 1119).
     "no-tower-dontcare": dict(DONTCARE, enable_prime_tower="0"),
+    # R1038 SUPPORT_OWN_LAYERS_PASSES: the normal(auto) job with both support filaments set, without the prime
+    # tower: the support layers keep their own heights, each one off the object's print_z gets layer tools of its
+    # own (ToolOrdering.cpp 305-347, 1112-1194), and an object layer after it changes back (GCode.cpp 5713-5719).
+    "no-tower-normal-auto": dict(TWO, support_type="normal(auto)", enable_prime_tower="0"),
 }
 # None (R1035): every file is slicer_cli's.
 OPEN = {}

@@ -672,6 +672,7 @@ mod detail {
 // reset_inside_outside_annotations  (VoronoiOffset.cpp:640-648)
 // ---------------------------------------------------------------------------
 pub fn reset_inside_outside_annotations(diagram: &mut bv::Diagram) {
+    crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_offset::reset_inside_outside_annotations");
     // VoronoiOffset.cpp:642-643
     // for (const VD::vertex_type &v : vd.vertices())
     //     set_vertex_category(v, VertexCategory::Unknown);
@@ -700,6 +701,7 @@ pub fn reset_inside_outside_annotations(diagram: &mut bv::Diagram) {
 // signed_vertex_distances  (VoronoiOffset.cpp:969-1010)
 // ---------------------------------------------------------------------------
 pub fn signed_vertex_distances(diagram: &bv::Diagram, lines: &[Line]) -> Vec<f64> {
+    crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_offset::signed_vertex_distances");
     // vd shall be annotated.
     // assert(debug::verify_inside_outside_annotations(vd));
 
@@ -1293,6 +1295,7 @@ pub fn offset(
 // skeleton_edges_rough  (VoronoiOffset.cpp:1535-1635)
 // ---------------------------------------------------------------------------
 pub fn skeleton_edges_rough(diagram: &bv::Diagram, lines: &[Line], threshold_alpha: f64) -> Vec<Vec2d> {
+    crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_offset::skeleton_edges_rough");
     // vd shall be annotated.
     // assert(debug::verify_inside_outside_annotations(vd));
 

@@ -7211,5 +7211,61 @@
    "CGAL::Polygon_mesh_processing::face_area"
   ],
   "notes": "Rust: cgal-min polygon_mesh_processing/measure.rs face_area / squared_area (moved from texture_to_color/color_utils.rs, which calls it at ColorUtils.cpp:1470's place)."
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1038,
+  "evidence": "tests/eigen_min_col_piv_qr_native_parity.rs (eigen_min_col_piv_qr_matches_eigen) against tests/data/eigen_min_col_piv_qr/gen.cpp, Eigen 5.0.1 compiled with the engine's flags: 1,000 cases of Measure.cpp 807-814 intersection_plane_plane (b = (o1.dot(n1), o2.dot(n2)) through core/inner_product.rs dot_f64, x = m.colPivHouseholderQr().solve(b) on the 2x3 matrix through qr/col_piv_householder_qr.rs ColPivHouseholderQrF64, n1.cross(n2) through geometry/ortho_methods.rs cross3 and its normalized()), 1,000 of 1,000 bit for bit, and 700 general solves (2x2, 2x3, 3x2, 3x3, 4x3, 3x4, 5x5; every third one rank-deficient), 700 of 700.",
+  "functions": [
+   "MatrixBase::colPivHouseholderQr",
+   "MatrixBase::cross"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1038,
+  "evidence": "tests/geometry_transformation_native_parity.rs against the pin's Geometry.cpp outputs (extract_euler_angles, Transformation::from_transform, TransformationSVD, rotation_from_two_vectors, rotation_xyz_diff, mat_around_a_point_rotate under the faithful TRANSFORMATION_EIGEN): the kernels these run moved in R1038 from the engine's geometry::eigen module into crates/eigen-min (svd/jacobi_svd.rs jacobi_svd3 and jacobi_svd_2x3_v_col2 with jacobi/jacobi.rs and misc/real_svd2x2.rs, geometry/euler_angles.rs, geometry/quaternion.rs, geometry/angle_axis.rs, core/fuzzy.rs is_approx3), the engine's module converting at the boundary; the test passes unchanged, and the fixtures and the 52 identical jobs keep their bytes.",
+  "functions": [
+   "Eigen::JacobiSVD",
+   "MatrixBase::eulerAngles",
+   "Eigen::Quaterniond",
+   "Eigen::AngleAxisd",
+   "MatrixBase::setFromTwoVectors",
+   "MatrixBase::toRotationMatrix",
+   "MatrixBase::isApprox"
+  ]
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1038,
+  "evidence": "tests/rust-engine/result_events.py, recorded from the one-worker slicer_cli: the slice_warning events (main.cpp 314-323, GCodeProcessorResult::warnings) of the calibration settings with the cube equal to the port's, whose processor runs GCodeProcessor::update_slice_warnings (gcode/g_code_processor.rs) from finalize as GCodeProcessor.cpp 2885 does: a smooth timelapse without a tower (10018004, level error), the same in a one-filament job whose tower Print::apply turns off (10018004), an i3 printer with the traditional timelapse and no tower (10018003 level error, then 1000C003 level 3 'unknown'), the traditional timelapse on CoreXY (none). With SLICE_WARNINGS_PIN=0 the events are missing.",
+  "functions": [
+   "GCodeProcessor::update_slice_warnings"
+  ],
+  "notes": "The function's own branches all run except the 10014001 / 10014002 ones (an i3 printer in spiral vase mode or by object; the i3 spiral job is refused by both programs before slicing). Its input support_traditional_timelapse comes from the export (print.rs); the export's m_support_traditional_timelapse is not tracked (FIDELITY note), which only matters on a two-nozzle printer with the traditional timelapse."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1038,
+  "evidence": "crates/cgal-min/tests/constrained_delaunay_triangulation_2_native_parity.rs (vectors from crates/cgal-min/tests/data/constrained_delaunay_triangulation_2/gen.cpp mode cdt, built with CGAL 5.4's headers and the engine's link line: Constrained_Delaunay_triangulation_2<Epick, Triangulation_data_structure_2<Triangulation_vertex_base_with_info_2<uint32_t, Epick>, Constrained_triangulation_face_base_2<Epick>>, Exact_predicates_tag> built as Triangulation.cpp 108-134 builds it (spatial_sort, insert with the previous face as hint, info, insert_constraint), on fixed-seed star polygons, polygons with holes, rectangles with collinear points on their sides, grids with constraints through grid vertices, large random clouds with a star of constraints, big grids, points on vertical lines, collinear sets (dimension 1), one to three points, repeated points, one-unit coordinates: every face of finite_face_handles() in iteration order with its three vertex infos and three constraint flags, 226 cases, 33,839 faces equal; and 40 sets of random crossing constraints (CGAL's intersect with Exact_predicates_tag: crossing points computed, snapped, constrained edges split; faces compared by the bits of their vertices' points, since CGAL leaves the inserted vertices' info uninitialised, and the number of vertices): 38 cases with crossings, 5,845 faces equal; 1 passed.",
+  "functions": [
+   "CGAL::Constrained_Delaunay_triangulation_2",
+   "CGAL::Triangulation_data_structure_2",
+   "CGAL::Constrained_triangulation_face_base_2",
+   "CGAL::Triangulation_vertex_base_with_info_2",
+   "CGAL::Exact_predicates_tag"
+  ],
+  "notes": "Rust: crates/cgal-min/src/triangulation_data_structure_2.rs (Face, Vertex, create_face, flip, insert_first/second, insert_in_face, insert_in_edge, insert_dim_up, is_edge, mirror_index on Compact_container storage), triangulation_2.rs (locate = inexact_locate then exact_locate, march_locate_1D/2D with the local rand48 coin, insert_*), triangulation_line_face_circulator_2.rs, constrained_triangulation_2.rs (insert, insert_constraint, find_intersected_faces, intersect, intersection, compute_intersection, limit_intersection, triangulate_hole, triangulate_half_hole, constraint updates), constrained_delaunay_triangulation_2.rs (insert, is_flipable, flip, flip_around, propagating_flip incl. the non-recursive one, propagating_flip over the edge set), intersections_2/segment_2_segment_2.rs, distance_2/point_2_line_2.rs, bbox_2.rs. Exact_predicates_tag is the unit struct of constrained_triangulation_2.rs. The face and vertex bases (Rust names Face, Vertex) are mapped in scripts/parity/third_party_map.json."
+ },
+ {
+  "unit": "Triangulation",
+  "round": 1038,
+  "evidence": "crates/libslic3r-rs/tests/triangulation_native_parity.rs (vectors from crates/cgal-min/tests/data/constrained_delaunay_triangulation_2/gen.cpp mode tri, calling the pin's Slic3r::Triangulation::triangulate for every overload on inputs that meet Triangulation.cpp 89-100's preconditions): 208 Points + HalfEdges, 38 Polygon, 27 Polygons, 8 ExPolygon, 35 ExPolygons (12 with two contours sharing a vertex: collect_duplicates / create_changes / the changes2 remap), 24,644 index triples equal in order; triangulation_gate_off_returns_no_triangles checks TRIANGULATION_CGAL_CDT=0 and on; 2 passed.",
+  "functions": [
+   "Triangulation::triangulate",
+   "insert_edges",
+   "Triangulation::create_changes"
+  ],
+  "notes": "triangulation.rs runs crates/cgal-min's Constrained_Delaunay_triangulation_2 behind the faithful gate TRIANGULATION_CGAL_CDT (=0: no triangles, the earlier arm). The C++ asserts are debug_assert! (NDEBUG in the pin's build). The vectors keep to Triangulation.cpp:89-100's preconditions because the Rust tests run with debug assertions; crossing constraints themselves are covered by the CGAL test."
  }
 ]

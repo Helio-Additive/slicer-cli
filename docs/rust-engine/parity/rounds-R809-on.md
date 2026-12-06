@@ -262,9 +262,59 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1035 | Supports in the tool loop (two support filaments, "don't care" filaments flushed into, the interface filament alone, the brim after the supports); the ids of `--slice` jobs from the `ObjectBase` counter; the engine's progress lines and `config_substituted` events; the circle centre's fused multiply-add; MTL texture options; native tests of SVG, SLA bicubic, Point, Polygon, clipper, Circle, ConvexHull, ExtrusionLine, sloped extrusion loops and the binary OBJ writer; five jobs joined the identical list. | GCode, ToolOrdering, Print, PrintObject, main.cpp, cli_model_load, Model, Format/objparser, SVG, SLA/bicubic, Point, Polygon, ExPolygon, clipper, Geometry/Circle, Geometry/ConvexHull, Arachne/utils/ExtrusionLine, ExtrusionEntity | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1036 | The configuration structs from the pin's defaults; a settings file's lists split; a nil retraction length scaled per nozzle; the single-diameter filament map emptied as Print::apply does (an H2D job no longer refused); the first layer's tower wipe in the bed frame; a raft under an object's own height ranges; "don't care" supports with soluble or support filaments; the open-path clipping through ClipperLib; the Taubin fit and the polynomial fit bit for bit; four jobs joined the identical list. | PrintConfig, Config, main.cpp, PrintApply, GCode, GCodeWriter, PrintObject, Slicing, ToolOrdering, ClipperUtils, Geometry/Circle, Geometry/Curves, Polygon, Surface, SurfaceCollection, Model, ShortestPath, ExtrusionEntityCollection, Fill/FillBase, Flow | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1037 | Third-party code as minimal crates: `crates/eigen-min` (inverse, determinant, HouseholderQR, FullPivHouseholderQR, PartialPivLU) under the engine's inverses and `crates/cgal-min` (exact predicates, spatial_sort, Surface_mesh, polygon-soup repairs); the checklist's third-party section; the multi-diameter tower on the C++ driver with its blocks' width; the tree raft under a height range; set_extruder for tool changes without a tower; four of slicer_cli's result events; five jobs joined the identical list. | Eigen, CGAL, Geometry/VoronoiUtilsCgal, TriangleSelector, PrintApply, Measure, WipeTower, Print, PrintConfig, SupportParameters, GCode, GCodeWriter, GCode/GCodeProcessor, TriangleMesh, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1038 | Several objects one filament at a time across all objects (tower, brim, skirt, no tower); support layers off the object layers without a tower; CGAL's constrained Delaunay triangulation in cgal-min and Triangulation on it; ColPivHouseholderQR, JacobiSVD, quaternions and Euler angles in eigen-min; production-extension 3MF parts; print_sequence kept; per-filament soluble and support flags; slice_warning; expat's duplicate attributes and internal entities; eight jobs joined the identical list. | GCode, ToolOrdering, Print, GCodeWriter, Triangulation, CGAL, Eigen, Measure, PrintConfig, bbs_3mf, expat, GCode/GCodeProcessor, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1038. The fixtures keep R1037's bytes with the round's fourteen new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the fifty-two identical jobs stay byte-identical
+  and eight join them, sixty in all.
+  - `SEVERAL_OBJECTS_TOOL_LOOP`: objects of one region configuration and
+    layer height without supports, paint or raft take the per-feature tool
+    path: the tool ordering collects every object's filaments per layer
+    (ToolOrdering.cpp 305-347), the tower is planned over all objects
+    (457-469), and the export prints one filament at a time across the
+    objects, each with its `; OBJECT_ID`, label, origin, brim and islands
+    (GCode.cpp 5698-6010, 5843-5873; the end label after the tool change's
+    retract, 881-882, 947, 8680-8683). Two cubes with a tower and a brim
+    22,766 of 26,399 to byte-identical; two cubes without a tower 38,576 of
+    38,816 to byte-identical. `SKIRT_SEVERAL_OBJECTS_BRIM` (Print.cpp
+    2893-2926), `HEIGHT_TAG_FORCE_ONCE` (GCode.cpp 7900-7904; one cube with
+    walls on the second filament and a tower had one line too many).
+  - `SUPPORT_OWN_LAYERS_PASSES` (ToolOrdering.cpp 305-347, 1112-1194;
+    GCode.cpp 5713-5719): two support filaments without a tower 9,062 of
+    9,159 to byte-identical. `NOZZLE_CAN_PRINT_LAYER_PIN` (GCode.cpp
+    5316-5355, 5390-5397; no job reaches it) and `FIRST_LAYER_PHASE_PIN`
+    (GCode.cpp 4844-4911, in place of `layer_index == 0`; no job moves).
+  - `TRIANGULATION_CGAL_CDT`: cgal-min's `Triangulation_data_structure_2`,
+    `Triangulation_2` (the zig-zag walk with its rand48 coin),
+    `Constrained_triangulation_2` and `Constrained_Delaunay_triangulation_2`,
+    264 cases and 39,684 faces equal to CGAL 5.4 in its face order;
+    `Triangulation::triangulate` on it, 316 cases and 24,644 triangles equal
+    to the pin's (its callers write no G-code).
+  - `EIGEN_MIN_COL_PIV_QR_PIN`: Measure.cpp 807-814 on eigen-min's
+    ColPivHouseholderQR (nalgebra gave the minimum-norm solution, not
+    Eigen's basic one), 1,700 cases bit for bit; JacobiSVD, eulerAngles,
+    Quaterniond, AngleAxisd and the transform products moved into eigen-min.
+    The crates.io `boostvoronoi` is built by no fixture and no identical
+    job (probe `VORONOI_REACH_PROBE`); against Boost it is nondeterministic
+    on 2 of 600 generated inputs and attributes 1,728 of 12,480 cells
+    differently.
+  - `THREEMF_PRODUCTION_PARTS`: a 3MF's objects in `3D/Objects/*.model`
+    parts are read (slicer_cli's `--export-3mf` of one cube was refused,
+    now byte-identical). `PRINT_SEQUENCE_LOAD_PIN`: `print_sequence` reached
+    the config block but not the live config (`set_deserialize` had no arm
+    for it); the timelapse and slice warnings of printing by object now
+    match. `FILAMENT_FLAGS_LIST_PIN`: `filament_soluble` / `filament_is_support`
+    per filament. `SLICE_WARNINGS_PIN` (GCodeProcessor.cpp 2885, GCode.cpp
+    2089-2106, main.cpp 314-323). `EXPAT_DUPLICATE_ATTRIBUTE`,
+    `EXPAT_INTERNAL_ENTITIES`: 18 crafted documents equal to libexpat.
+  - Findings left open: printing by object (GCode.cpp 3860-3990); several
+    objects with supports or different settings; a project of several
+    objects (#55); Epeck and the corefinement; slicing_adaptive's `prepare`
+    without clang's fused cross product and with a stable sort where the pin
+    sorts unstably.
 - R1037. The fixtures keep R1036's bytes with the round's nine new faithful
   gates on and =0; the three-gate arm stays byte-identical to the one-worker
   `slicer_cli`; the forty-seven identical jobs stay byte-identical and five

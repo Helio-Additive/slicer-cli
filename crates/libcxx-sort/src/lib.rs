@@ -2,6 +2,9 @@
 //! polygon sweeps. This ports the LLVM 17 and later libc++ introsort.
 #![forbid(unsafe_code)]
 
+pub mod nth_element;
+pub use nth_element::libcxx_nth_element;
+
 // ---------------------------------------------------------------------------
 // `std::sort` as libc++ implements it (`<__algorithm/sort.h>`, the `__introsort`
 // of LLVM 17 and later). ClipperLib sorts the local minima by Y and the
@@ -15,7 +18,7 @@
 // ---------------------------------------------------------------------------
 
 /// sort.h `__sort3` (the arm without `__use_branchless_sort`): stable, 0-2 swaps.
-fn libcxx_sort3<T: Copy, F: FnMut(&T, &T) -> bool>(v: &mut [T], x: usize, y: usize, z: usize, c: &mut F) -> bool {
+pub(crate) fn libcxx_sort3<T: Copy, F: FnMut(&T, &T) -> bool>(v: &mut [T], x: usize, y: usize, z: usize, c: &mut F) -> bool {
     if !c(&v[y], &v[x]) {
         // if x <= y
         if !c(&v[z], &v[y]) {

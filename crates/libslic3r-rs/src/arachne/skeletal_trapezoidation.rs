@@ -746,6 +746,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         } else {
             // The `boostvoronoi` crate's diagram, built from the segments without detection
             // or repair.
+            crate::geometry::voronoi_diagram::bv_reach_probe("arachne::SkeletalTrapezoidation (voronoi_port off)");
             let mut vd = VoronoiDiagram::new();
             if vd.construct_voronoi(&lines, false).is_err() {
                 return;

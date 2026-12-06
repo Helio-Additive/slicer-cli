@@ -348,6 +348,7 @@ fn on_site(diagram: &bv::Diagram, cell_id: bv::CellIndex, lines: &[Line], pt: Po
 /// Port of `Slic3r::Voronoi::annotate_inside_outside()` from VoronoiOffset.cpp
 /// lines 650-965
 pub fn annotate_inside_outside(diagram: &mut bv::Diagram, lines: &[Line]) {
+    crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_annotation::annotate_inside_outside");
     // Step 1: Reset all annotations to Unknown
     reset_annotations(diagram);
 

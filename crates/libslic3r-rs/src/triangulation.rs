@@ -6,31 +6,15 @@
 //! - Triangulation.hpp (71 lines)
 //! - Triangulation.cpp (329 lines)
 //!
-//! BLOCKED SYMBOL (native CGAL backend; byte-exactness, not just wasm):
-//! The core `triangulate(points, half_edges)` (Triangulation.cpp:86-206) is
-//! implemented in C++ entirely on top of CGAL's
-//! `Constrained_Delaunay_triangulation_2<K, Tds, Exact_predicates_tag>`
-//! (kernel `Exact_predicates_inexact_constructions_kernel`), `CGAL::spatial_sort`,
-//! and the CGAL triangulation data structure with vertex info. There is no CGAL
-//! FFI in this crate and no pure-Rust constrained-Delaunay backend is wired in
-//! (no `spade`/`cdt`/`delaunator` in Cargo.toml).
-//!
-//! Two reasons this stays blocked rather than swapping in a Rust CDT crate:
-//!   1. CGAL is a native C++ library and is NOT wasm-safe, so per the porting
-//!      rules we do not add it as a system/dylib dep.
-//!   2. Even a *wasm-safe* pure-Rust CDT (e.g. `spade`) could NOT reproduce this
-//!      result byte-for-byte: the emitted triangle set depends on CGAL's exact
-//!      predicates, on the specific `CGAL::spatial_sort` insertion order (which
-//!      drives the Delaunay tie-breaking), on CGAL's internal face/vertex
-//!      ordering, and on the constrained-edge flood-fill traversal order over
-//!      `cdt.finite_face_handles()`. A different backend yields a different (even
-//!      if geometrically valid) `Vec3i32` index list, breaking G-code/mesh
-//!      parity. Faking a result here would violate the no-stubs rule.
-//!
-//! Everything that does NOT depend on the CGAL kernel is ported faithfully below
-//! (all edge assembly, change-map/duplicate handling, and the precondition
-//! checks); the CGAL kernel body itself is left returning an empty index set and
-//! documented as blocked.
+//! The core `triangulate(points, half_edges)` (Triangulation.cpp:86-206) runs on CGAL's
+//! `Constrained_Delaunay_triangulation_2<Epick, Tds, Exact_predicates_tag>` with vertex info and
+//! `CGAL::spatial_sort`; here on `crates/cgal-min`, the faithful port of exactly that CGAL 5.4
+//! (the same insertion order, predicates, face storage order and flips, so the same index
+//! triples), behind the faithful gate `TRIANGULATION_CGAL_CDT` (=0: the earlier arm, no
+//! triangles). Verified against the pin's `Triangulation::triangulate` for every overload
+//! (tests/triangulation_native_parity.rs). Constraints that cross (outside Triangulation.cpp:100's
+//! precondition) go through CGAL's `intersect` with `Exact_predicates_tag` as in C++; the vertices it
+//! adds have info 0 here where CGAL leaves the info uninitialised.
 //!
 //! Sole on-path C++ callers of the blocked symbol: `WipeTower.cpp` (rib-tower /
 //! rib-brim cap meshes via `its_make_rib_tower` / `its_make_rib_brim`) and
@@ -43,6 +27,10 @@ use crate::geometry::{
 };
 use crate::intersection_points::get_intersections_lines;
 use crate::Result;
+use cgal_min::constrained_delaunay_triangulation_2::Constrained_Delaunay_triangulation_2;
+use cgal_min::exact_predicates_inexact_constructions_kernel::Point_2;
+use cgal_min::spatial_sort::spatial_sort;
+use cgal_min::triangulation_data_structure_2::{Vertex_handle, NULL_HANDLE};
 
 /// Half-edge definition: oriented connection of 2 vertices (by index)
 /// Triangulation.hpp:18
@@ -66,6 +54,46 @@ pub type Changes = Vec<u32>;
 // namespace priv { ... }  (Triangulation.cpp:10-68)
 // ============================================================================
 
+/// Triangulation.cpp: the overload with the changes map; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_changes {
+    use super::*;
+
+    /// Triangulation.cpp:11-24
+    #[inline]
+    pub fn insert_edges(
+        edges: &mut HalfEdges,
+        offset: &mut u32,
+        polygon: &Polygon,
+        changes: &Changes,
+    ) {
+        // Triangulation.cpp:12
+        let pts = &polygon.points;
+        // Triangulation.cpp:13
+        let size = pts.len() as u32;
+        // Triangulation.cpp:14
+        let last_index = *offset + size - 1;
+        // Triangulation.cpp:15
+        let mut prev_index = changes[last_index as usize];
+        // Triangulation.cpp:16
+        for i in 0..size {
+            // Triangulation.cpp:17
+            let index = changes[(*offset + i) as usize];
+            // when duplicit points are neighbor
+            // Triangulation.cpp:19
+            if prev_index == index {
+                continue;
+            }
+            // Triangulation.cpp:20
+            edges.push((prev_index, index));
+            // Triangulation.cpp:21
+            prev_index = index;
+        }
+        // Triangulation.cpp:23
+        *offset += size;
+    }
+}
+
 /// Triangulation.cpp:11-24
 #[inline]
 fn insert_edges_with_changes(
@@ -74,30 +102,7 @@ fn insert_edges_with_changes(
     polygon: &Polygon,
     changes: &Changes,
 ) {
-    // Triangulation.cpp:12
-    let pts = &polygon.points;
-    // Triangulation.cpp:13
-    let size = pts.len() as u32;
-    // Triangulation.cpp:14
-    let last_index = *offset + size - 1;
-    // Triangulation.cpp:15
-    let mut prev_index = changes[last_index as usize];
-    // Triangulation.cpp:16
-    for i in 0..size {
-        // Triangulation.cpp:17
-        let index = changes[(*offset + i) as usize];
-        // when duplicit points are neighbor
-        // Triangulation.cpp:19
-        if prev_index == index {
-            continue;
-        }
-        // Triangulation.cpp:20
-        edges.push((prev_index, index));
-        // Triangulation.cpp:21
-        prev_index = index;
-    }
-    // Triangulation.cpp:23
-    *offset += size;
+    of_changes::insert_edges(edges, offset, polygon, changes)
 }
 
 /// Triangulation.cpp:26-36
@@ -184,240 +189,376 @@ fn has_self_intersection(points: &Points, constrained_half_edges: &HalfEdges) ->
 ///
 /// Triangulation.cpp:86-206
 ///
-/// NOTE (blocked): the CGAL Constrained Delaunay backend is a native,
-/// non-wasm-safe dependency and is not wired into this crate, so the actual
-/// triangulation step (Triangulation.cpp:101-205) is unavailable. The faithful
-/// pre-conditions (assertions) are preserved below. See module docs.
+/// The triangulation runs on crates/cgal-min's `Constrained_Delaunay_triangulation_2` (a port
+/// of CGAL 5.4's), behind the faithful gate TRIANGULATION_CGAL_CDT. The C++ `assert`s are
+/// compiled out in the pin's build (NDEBUG), so they are `debug_assert!`s here.
 pub fn triangulate(points: &Points, constrained_half_edges: &HalfEdges) -> Result<Indices> {
     // Triangulation.cpp:89
-    assert!(!points.is_empty());
+    debug_assert!(!points.is_empty());
     // Triangulation.cpp:90
-    assert!(!constrained_half_edges.is_empty());
+    debug_assert!(!constrained_half_edges.is_empty());
     // constrained must be sorted
     // Triangulation.cpp:92-93
-    assert!(constrained_half_edges.windows(2).all(|w| w[0] <= w[1]));
+    debug_assert!(constrained_half_edges.windows(2).all(|w| w[0] <= w[1]));
     // check that there is no duplicit constrained edge
     // Triangulation.cpp:95
-    assert!(constrained_half_edges
+    debug_assert!(constrained_half_edges
         .windows(2)
         .all(|w| w[0] != w[1]));
     // edges can NOT contain bidirectional constrained
     // Triangulation.cpp:97
-    assert!(!has_bidirectional_constrained(constrained_half_edges));
+    debug_assert!(!has_bidirectional_constrained(constrained_half_edges));
     // check that there is only unique poistion of points
     // Triangulation.cpp:99
-    assert!(is_unique(points));
+    debug_assert!(is_unique(points));
     // Triangulation.cpp:100
-    assert!(!has_self_intersection(points, constrained_half_edges));
+    debug_assert!(!has_self_intersection(points, constrained_half_edges));
 
-    // --- BLOCKED: CGAL Constrained_Delaunay_triangulation_2 backend ---
-    // Triangulation.cpp:101-205
-    //
-    // FIDELITY-NOTE(blocked-dep): the whole triangulation body (cpp:101-205) is
-    // built on CGAL's Constrained_Delaunay_triangulation_2<K, Tds,
-    // Exact_predicates_tag> with the Exact_predicates_inexact_constructions
-    // kernel, CGAL::spatial_sort, and the CGAL triangulation data structure
-    // carrying per-vertex `info`. The C++ body:
-    //   1. spatial-sorts the points (cpp:113-123) — drives Delaunay tie-breaking,
-    //   2. inserts vertices with their original index as `info` (cpp:125-130),
-    //   3. inserts the constrained half-edges (cpp:133-134),
-    //   4. unmarks constrained edges of outside faces (cpp:139-154),
-    //   5. flood-fills the `inside` predicate across non-constrained neighbour
-    //      edges to keep only faces inside the constrained region (cpp:171-193),
-    //   6. emits the surviving faces as `Vec3i32` triangles (cpp:195-199).
-    //
-    // Wiring this faithfully is a CROSS-CUTTING change, not a per-file fix:
-    //   - CGAL is a native C++ library and is NOT wasm-safe, so per the porting
-    //     rules we do not add it as a system/dylib dependency.
-    //   - No pure-Rust constrained-Delaunay backend is in Cargo.toml. The only
-    //     tessellator present, `earcutr` (used by tesselate.rs / Tesselate.cpp),
-    //     is an ear-clipping triangulator over a single ring-with-holes polygon;
-    //     it accepts neither a free point set nor constrained half-edges, and
-    //     even adapted it would emit a different (non-Delaunay) triangle index
-    //     list, breaking parity. A different backend cannot reproduce CGAL's
-    //     exact-predicate / spatial-sort-ordered output byte-for-byte.
-    //
-    // There are no on-path Rust callers of this symbol; the sole C++ callers are
-    // off the slicing path (WipeTower rib caps, Emboss text). Returning an empty
-    // index set (the least-harmful blocked behaviour) rather than a fake result.
-    // Triangulation.cpp:205: return indices;
-    let _ = (points, constrained_half_edges);
-    Ok(Vec::new())
+    // TRIANGULATION_CGAL_CDT=0 keeps the earlier arm: no triangles (the CGAL triangulation was
+    // not ported then).
+    if !crate::faithful_gate("TRIANGULATION_CGAL_CDT") {
+        return Ok(Vec::new());
+    }
+
+    // Triangulation.cpp:102-106: K = Epick, Vb = Triangulation_vertex_base_with_info_2<uint32_t, K>,
+    // Fb = Constrained_triangulation_face_base_2<K>, CDT with Exact_predicates_tag (cgal-min).
+    // Triangulation.cpp:108
+    let mut cdt = Constrained_Delaunay_triangulation_2::new();
+    {
+        // Triangulation.cpp:111
+        let mut vertices_handle: Vec<Vertex_handle> = vec![NULL_HANDLE; points.len()]; // for constriants
+        // Triangulation.cpp:112-114: Point_with_ord = pair<CDT::Point, size_t>, SearchTrait =
+        // Spatial_sort_traits_adapter_2<K, First_of_pair_property_map<Point_with_ord>>
+        // Triangulation.cpp:116-120
+        let mut cdt_points: Vec<(Point_2, usize)> = Vec::with_capacity(points.len());
+        for (ord, p) in points.iter().enumerate() {
+            cdt_points.push((Point_2::new(p.x as f64, p.y as f64), ord));
+        }
+        // Triangulation.cpp:122-123
+        spatial_sort(&mut cdt_points, |p: &(Point_2, usize)| p.0);
+        // Triangulation.cpp:124
+        let mut f = NULL_HANDLE;
+        // Triangulation.cpp:125-130
+        for p in &cdt_points {
+            let handle = cdt.insert(p.0, f);
+            cdt.vm(handle).info = p.1 as u32;
+            vertices_handle[p.1] = handle;
+            f = cdt.v(handle).face();
+        }
+        // Triangulation.cpp:133-134
+        for edge in constrained_half_edges {
+            cdt.insert_constraint(vertices_handle[edge.0 as usize], vertices_handle[edge.1 as usize]);
+        }
+    }
+
+    // Triangulation.cpp:137
+    let faces = cdt.finite_face_handles();
+
+    // Unmark constrained edges of outside faces.
+    // Triangulation.cpp:139-154
+    let mut num_faces: usize = 0;
+    for &fh in &faces {
+        for i in 0..3 {
+            if !cdt.f(fh).is_constrained(i) {
+                continue;
+            }
+            let key = (cdt.v(cdt.f(fh).vertex((i + 2) % 3)).info, cdt.v(cdt.f(fh).vertex((i + 1) % 3)).info);
+            let it = constrained_half_edges.partition_point(|e| *e < key);
+            if it == constrained_half_edges.len() || constrained_half_edges[it] != key {
+                continue;
+            }
+            // This face is outside, as there is a constrained edge in it, but in the wrong direction.
+            for j in 0..3 {
+                cdt.fm(fh).set_constraint(j, false);
+            }
+            num_faces = num_faces.wrapping_sub(1);
+            break;
+        }
+        num_faces = num_faces.wrapping_add(1);
+    }
+
+    // Triangulation.cpp:156-161
+    let inside = |cdt: &Constrained_Delaunay_triangulation_2, fh: usize| -> bool {
+        let f = cdt.f(fh);
+        f.neighbor(0) != fh && (f.is_constrained(0) || f.is_constrained(1) || f.is_constrained(2))
+    };
+
+    // Triangulation.cpp:172-193
+    let mut queue: Vec<usize> = Vec::with_capacity(num_faces);
+    for &seed in &faces {
+        if !inside(&cdt, seed) {
+            continue;
+        }
+        queue.push(seed);
+        while let Some(fh) = queue.pop() {
+            for i in 0..3 {
+                if cdt.f(fh).is_constrained(i) {
+                    continue;
+                }
+                cdt.fm(fh).set_constraint(i, true);
+                let nh = cdt.f(fh).neighbor(i);
+                let was_inside = inside(&cdt, nh);
+                let ni = cdt.f(nh).index_of_neighbor(fh);
+                cdt.fm(nh).set_constraint(ni, true);
+                if !was_inside {
+                    queue.push(nh);
+                }
+            }
+        }
+    }
+
+    // Triangulation.cpp:195-199
+    let mut indices: Indices = Vec::with_capacity(num_faces);
+    for &fh in &faces {
+        if inside(&cdt, fh) {
+            let f = cdt.f(fh);
+            indices.push([cdt.v(f.vertex(0)).info as i32, cdt.v(f.vertex(1)).info as i32, cdt.v(f.vertex(2)).info as i32]);
+        }
+    }
+
+    // Triangulation.cpp:205
+    Ok(indices)
+}
+
+/// Triangulation.cpp: the overload of a Polygon; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_polygon {
+    use super::*;
+
+    /// Triangulation.cpp:208-217
+    pub fn triangulate(polygon: &Polygon) -> Result<Indices> {
+        // Triangulation.cpp:210
+        let pts = &polygon.points;
+        // Triangulation.cpp:211
+        let mut edges: HalfEdges = HalfEdges::new();
+        // Triangulation.cpp:212
+        edges.reserve(pts.len());
+        // Triangulation.cpp:213
+        let mut offset: u32 = 0;
+        // Triangulation.cpp:214
+        insert_edges(&mut edges, &mut offset, polygon);
+        // Triangulation.cpp:215
+        edges.sort();
+        // Triangulation.cpp:216
+        super::triangulate(pts, &edges)
+    }
 }
 
 /// Triangulation.cpp:208-217
 pub fn triangulate_polygon(polygon: &Polygon) -> Result<Indices> {
-    // Triangulation.cpp:210
-    let pts = &polygon.points;
-    // Triangulation.cpp:211
-    let mut edges: HalfEdges = HalfEdges::new();
-    // Triangulation.cpp:212
-    edges.reserve(pts.len());
-    // Triangulation.cpp:213
-    let mut offset: u32 = 0;
-    // Triangulation.cpp:214
-    insert_edges(&mut edges, &mut offset, polygon);
-    // Triangulation.cpp:215
-    edges.sort();
-    // Triangulation.cpp:216
-    triangulate(pts, &edges)
+    of_polygon::triangulate(polygon)
+}
+
+/// Triangulation.cpp: the overload of Polygons; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_polygons {
+    use super::*;
+
+    /// Triangulation.cpp:219-236
+    pub fn triangulate(polygons: &Polygons) -> Result<Indices> {
+        // Triangulation.cpp:221: size_t count = count_points(polygons);
+        let count: usize = polygons.iter().map(|p| p.points.len()).sum();
+        // Triangulation.cpp:222
+        let mut points: Points = Points::new();
+        // Triangulation.cpp:223
+        points.reserve(count);
+
+        // Triangulation.cpp:225
+        let mut edges: HalfEdges = HalfEdges::new();
+        // Triangulation.cpp:226
+        edges.reserve(count);
+        // Triangulation.cpp:227
+        let mut offset: u32 = 0;
+
+        // Triangulation.cpp:229
+        for polygon in polygons {
+            // Triangulation.cpp:230: Slic3r::append(points, polygon.points);
+            points.extend_from_slice(&polygon.points);
+            // Triangulation.cpp:231
+            insert_edges(&mut edges, &mut offset, polygon);
+        }
+
+        // Triangulation.cpp:234
+        edges.sort();
+        // Triangulation.cpp:235
+        super::triangulate(&points, &edges)
+    }
 }
 
 /// Triangulation.cpp:219-236
 pub fn triangulate_polygons(polygons: &Polygons) -> Result<Indices> {
-    // Triangulation.cpp:221: size_t count = count_points(polygons);
-    let count: usize = polygons.iter().map(|p| p.points.len()).sum();
-    // Triangulation.cpp:222
-    let mut points: Points = Points::new();
-    // Triangulation.cpp:223
-    points.reserve(count);
+    of_polygons::triangulate(polygons)
+}
 
-    // Triangulation.cpp:225
-    let mut edges: HalfEdges = HalfEdges::new();
-    // Triangulation.cpp:226
-    edges.reserve(count);
-    // Triangulation.cpp:227
-    let mut offset: u32 = 0;
+/// Triangulation.cpp: the overload of an ExPolygon; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_expolygon {
+    use super::*;
 
-    // Triangulation.cpp:229
-    for polygon in polygons {
-        // Triangulation.cpp:230: Slic3r::append(points, polygon.points);
-        points.extend_from_slice(&polygon.points);
-        // Triangulation.cpp:231
-        insert_edges(&mut edges, &mut offset, polygon);
+    /// Triangulation.cpp:238-241
+    pub fn triangulate(expolygon: &ExPolygon) -> Result<Indices> {
+        // Triangulation.cpp:239: ExPolygons expolys({expolygon});
+        let expolys: ExPolygons = vec![expolygon.clone()];
+        // Triangulation.cpp:240
+        triangulate_expolygons(&expolys)
     }
-
-    // Triangulation.cpp:234
-    edges.sort();
-    // Triangulation.cpp:235
-    triangulate(&points, &edges)
 }
 
 /// Triangulation.cpp:238-241
 pub fn triangulate_expolygon(expolygon: &ExPolygon) -> Result<Indices> {
-    // Triangulation.cpp:239: ExPolygons expolys({expolygon});
-    let expolys: ExPolygons = vec![expolygon.clone()];
-    // Triangulation.cpp:240
-    triangulate_expolygons(&expolys)
+    of_expolygon::triangulate(expolygon)
+}
+
+/// Triangulation.cpp: the overload of ExPolygons; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_expolygons {
+    use super::*;
+
+    /// Triangulation.cpp:243-260
+    pub fn triangulate(expolygons: &ExPolygons) -> Result<Indices> {
+        // Triangulation.cpp:244
+        let pts: Points = to_points(expolygons);
+        // Triangulation.cpp:245
+        let d_pts: Points = collect_duplicates(pts.clone());
+        // Triangulation.cpp:246
+        if d_pts.is_empty() {
+            return triangulate_expolygons_with_points(expolygons, &pts);
+        }
+
+        // Triangulation.cpp:248
+        let changes: Changes = create_changes(&pts, &d_pts);
+        // Triangulation.cpp:249
+        let mut indices: Indices = triangulate_expolygons_with_changes(expolygons, &pts, &changes)?;
+        // reverse map for changes
+        // Triangulation.cpp:251: Changes changes2(changes.size(), numeric_limits<uint32_t>::max());
+        let mut changes2: Changes = vec![u32::MAX; changes.len()];
+        // Triangulation.cpp:252-253
+        for i in 0..changes.len() {
+            changes2[changes[i] as usize] = i as u32;
+        }
+
+        // convert indices into expolygons indicies
+        // Triangulation.cpp:256-257
+        for t in indices.iter_mut() {
+            for ti in 0..3 {
+                t[ti] = changes2[t[ti] as usize] as i32;
+            }
+        }
+
+        // Triangulation.cpp:259
+        Ok(indices)
+    }
 }
 
 /// Triangulation.cpp:243-260
 pub fn triangulate_expolygons(expolygons: &ExPolygons) -> Result<Indices> {
-    // Triangulation.cpp:244
-    let pts: Points = to_points(expolygons);
-    // Triangulation.cpp:245
-    let d_pts: Points = collect_duplicates(pts.clone());
-    // Triangulation.cpp:246
-    if d_pts.is_empty() {
-        return triangulate_expolygons_with_points(expolygons, &pts);
-    }
+    of_expolygons::triangulate(expolygons)
+}
 
-    // Triangulation.cpp:248
-    let changes: Changes = create_changes(&pts, &d_pts);
-    // Triangulation.cpp:249
-    let mut indices: Indices = triangulate_expolygons_with_changes(expolygons, &pts, &changes)?;
-    // reverse map for changes
-    // Triangulation.cpp:251: Changes changes2(changes.size(), numeric_limits<uint32_t>::max());
-    let mut changes2: Changes = vec![u32::MAX; changes.len()];
-    // Triangulation.cpp:252-253
-    for i in 0..changes.len() {
-        changes2[changes[i] as usize] = i as u32;
-    }
+/// Triangulation.cpp: the overload of ExPolygons and their Points; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_expolygons_points {
+    use super::*;
 
-    // convert indices into expolygons indicies
-    // Triangulation.cpp:256-257
-    for t in indices.iter_mut() {
-        for ti in 0..3 {
-            t[ti] = changes2[t[ti] as usize] as i32;
+    /// Triangulation.cpp:262-278
+    pub fn triangulate(
+        expolygons: &ExPolygons,
+        points: &Points,
+    ) -> Result<Indices> {
+        // Triangulation.cpp:264
+        debug_assert!(count_points(expolygons) == points.len());
+        // when contain duplicit coordinate in points will not work properly
+        // Triangulation.cpp:266
+        debug_assert!(collect_duplicates(points.clone()).is_empty());
+
+        // Triangulation.cpp:268
+        let mut edges: HalfEdges = HalfEdges::new();
+        // Triangulation.cpp:269
+        edges.reserve(points.len());
+        // Triangulation.cpp:270
+        let mut offset: u32 = 0;
+        // Triangulation.cpp:271
+        for expolygon in expolygons {
+            // Triangulation.cpp:272
+            insert_edges(&mut edges, &mut offset, &expolygon.contour);
+            // Triangulation.cpp:273
+            for hole in &expolygon.holes {
+                insert_edges(&mut edges, &mut offset, hole);
+            }
         }
+        // Triangulation.cpp:276
+        edges.sort();
+        // Triangulation.cpp:277
+        super::triangulate(points, &edges)
     }
-
-    // Triangulation.cpp:259
-    Ok(indices)
 }
 
 /// Triangulation.cpp:262-278
-pub fn triangulate_expolygons_with_points(
-    expolygons: &ExPolygons,
-    points: &Points,
-) -> Result<Indices> {
-    // Triangulation.cpp:264
-    assert!(count_points(expolygons) == points.len());
-    // when contain duplicit coordinate in points will not work properly
-    // Triangulation.cpp:266
-    assert!(collect_duplicates(points.clone()).is_empty());
+pub fn triangulate_expolygons_with_points(expolygons: &ExPolygons, points: &Points) -> Result<Indices> {
+    of_expolygons_points::triangulate(expolygons, points)
+}
 
-    // Triangulation.cpp:268
-    let mut edges: HalfEdges = HalfEdges::new();
-    // Triangulation.cpp:269
-    edges.reserve(points.len());
-    // Triangulation.cpp:270
-    let mut offset: u32 = 0;
-    // Triangulation.cpp:271
-    for expolygon in expolygons {
-        // Triangulation.cpp:272
-        insert_edges(&mut edges, &mut offset, &expolygon.contour);
-        // Triangulation.cpp:273
-        for hole in &expolygon.holes {
-            insert_edges(&mut edges, &mut offset, hole);
+/// Triangulation.cpp: the overload of ExPolygons, Points and Changes; a second overload of a name lives in a
+/// small module named after what it takes, and the earlier name forwards to it.
+pub mod of_expolygons_changes {
+    use super::*;
+
+    /// Triangulation.cpp:280-302
+    pub fn triangulate(
+        expolygons: &ExPolygons,
+        points: &Points,
+        changes: &Changes,
+    ) -> Result<Indices> {
+        // Triangulation.cpp:282
+        debug_assert!(!points.is_empty());
+        // Triangulation.cpp:283
+        debug_assert!(count_points(expolygons) == points.len());
+        // Triangulation.cpp:284
+        debug_assert!(changes.len() == points.len());
+        // IMPROVE: search from end and somehow distiquish that value is not a change
+        // Triangulation.cpp:286: uint32_t count_points = *std::max_element(changes...)+1;
+        let count_points: u32 = *changes.iter().max().unwrap() + 1;
+        // Triangulation.cpp:287: Points pts(count_points);
+        let mut pts: Points = vec![Point::new(0, 0); count_points as usize];
+        // Triangulation.cpp:288-289
+        for i in 0..changes.len() {
+            pts[changes[i] as usize] = points[i];
         }
+
+        // Triangulation.cpp:291
+        let mut edges: HalfEdges = HalfEdges::new();
+        // Triangulation.cpp:292
+        edges.reserve(points.len());
+        // Triangulation.cpp:293
+        let mut offset: u32 = 0;
+        // Triangulation.cpp:294
+        for expolygon in expolygons {
+            // Triangulation.cpp:295
+            insert_edges_with_changes(&mut edges, &mut offset, &expolygon.contour, changes);
+            // Triangulation.cpp:296
+            for hole in &expolygon.holes {
+                insert_edges_with_changes(&mut edges, &mut offset, hole, changes);
+            }
+        }
+
+        // Triangulation.cpp:300
+        edges.sort();
+        // Triangulation.cpp:301
+        super::triangulate(&pts, &edges)
     }
-    // Triangulation.cpp:276
-    edges.sort();
-    // Triangulation.cpp:277
-    triangulate(points, &edges)
 }
 
 /// Triangulation.cpp:280-302
-pub fn triangulate_expolygons_with_changes(
-    expolygons: &ExPolygons,
-    points: &Points,
-    changes: &Changes,
-) -> Result<Indices> {
-    // Triangulation.cpp:282
-    assert!(!points.is_empty());
-    // Triangulation.cpp:283
-    assert!(count_points(expolygons) == points.len());
-    // Triangulation.cpp:284
-    assert!(changes.len() == points.len());
-    // IMPROVE: search from end and somehow distiquish that value is not a change
-    // Triangulation.cpp:286: uint32_t count_points = *std::max_element(changes...)+1;
-    let count_points: u32 = *changes.iter().max().unwrap() + 1;
-    // Triangulation.cpp:287: Points pts(count_points);
-    let mut pts: Points = vec![Point::new(0, 0); count_points as usize];
-    // Triangulation.cpp:288-289
-    for i in 0..changes.len() {
-        pts[changes[i] as usize] = points[i];
-    }
-
-    // Triangulation.cpp:291
-    let mut edges: HalfEdges = HalfEdges::new();
-    // Triangulation.cpp:292
-    edges.reserve(points.len());
-    // Triangulation.cpp:293
-    let mut offset: u32 = 0;
-    // Triangulation.cpp:294
-    for expolygon in expolygons {
-        // Triangulation.cpp:295
-        insert_edges_with_changes(&mut edges, &mut offset, &expolygon.contour, changes);
-        // Triangulation.cpp:296
-        for hole in &expolygon.holes {
-            insert_edges_with_changes(&mut edges, &mut offset, hole, changes);
-        }
-    }
-
-    // Triangulation.cpp:300
-    edges.sort();
-    // Triangulation.cpp:301
-    triangulate(&pts, &edges)
+pub fn triangulate_expolygons_with_changes(expolygons: &ExPolygons, points: &Points, changes: &Changes) -> Result<Indices> {
+    of_expolygons_changes::triangulate(expolygons, points, changes)
 }
 
 /// Triangulation.cpp:304-329
 pub fn create_changes(points: &Points, duplicits: &Points) -> Changes {
     // Triangulation.cpp:306
-    assert!(!duplicits.is_empty());
+    debug_assert!(!duplicits.is_empty());
     // Triangulation.cpp:307
-    assert!(duplicits.len() < points.len() / 2);
+    debug_assert!(duplicits.len() < points.len() / 2);
     // Triangulation.cpp:308: duplicit_indices(duplicits.size(), numeric_limits<uint32_t>::max())
     let mut duplicit_indices: Vec<u32> = vec![u32::MAX; duplicits.len()];
     // Triangulation.cpp:309

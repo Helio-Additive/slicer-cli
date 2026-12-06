@@ -16,15 +16,15 @@
 //! |-|-|-|-|
 //! | `Exact_predicates_inexact_constructions_kernel` (`Epick`) | 102 | Exact_predicates_inexact_constructions_kernel.h:29-39 | [`exact_predicates_inexact_constructions_kernel`] (the 2D predicates) |
 //! | `Epick::Point_2` constructed from two doubles | 119 | Cartesian/Point_2.h | [`exact_predicates_inexact_constructions_kernel::Point_2`] |
-//! | `Triangulation_vertex_base_with_info_2<uint32_t, K>`, `info()` | 103, 127, 144, 197 | Triangulation_vertex_base_with_info_2.h:25-54 | open |
-//! | `Constrained_triangulation_face_base_2<K>`: `is_constrained(i)`, `set_constraint(i, b)` | 104, 143, 151, 162-164, 181-187 | Constrained_triangulation_face_base_2.h:25-110 | open |
-//! | `Triangulation_data_structure_2<Vb, Fb>` | 105 | Triangulation_data_structure_2.h:45 | open |
-//! | `Constrained_Delaunay_triangulation_2<K, Tds, Exact_predicates_tag>` | 106, 109 | Constrained_Delaunay_triangulation_2.h:93 | open |
-//! | `CDT::insert(const Point&, Face_handle)` | 126 | Constrained_Delaunay_triangulation_2.h (insert), Constrained_triangulation_2.h, Triangulation_2.h (locate, insert_in_face/edge, outside hull) | open |
-//! | `Vertex_handle::face()` | 129 | Triangulation_ds_vertex_base_2.h | open |
-//! | `CDT::insert_constraint(Vertex_handle, Vertex_handle)` | 134 | Constrained_Delaunay_triangulation_2.h:252, Constrained_triangulation_2.h:781 | open |
-//! | `finite_face_handles()` (iteration order of the face Compact_container) | 137 | Triangulation_2.h:469, 3179; Compact_container.h | open |
-//! | `Face_handle::vertex(i)`, `neighbor(i)`, `index(fh)` | 144, 161, 185 | Triangulation_ds_face_base_2.h | open |
+//! | `Triangulation_vertex_base_with_info_2<uint32_t, K>`, `info()` | 103, 127, 144, 197 | Triangulation_vertex_base_with_info_2.h:25-54 | [`triangulation_data_structure_2::Vertex`] |
+//! | `Constrained_triangulation_face_base_2<K>`: `is_constrained(i)`, `set_constraint(i, b)` | 104, 143, 151, 162-164, 181-187 | Constrained_triangulation_face_base_2.h:25-110 | [`triangulation_data_structure_2::Face`] |
+//! | `Triangulation_data_structure_2<Vb, Fb>` | 105 | Triangulation_data_structure_2.h:45 | [`triangulation_data_structure_2`] |
+//! | `Constrained_Delaunay_triangulation_2<K, Tds, Exact_predicates_tag>` | 106, 109 | Constrained_Delaunay_triangulation_2.h:93 | [`constrained_delaunay_triangulation_2`] (on [`constrained_triangulation_2`], [`triangulation_2`]) |
+//! | `CDT::insert(const Point&, Face_handle)` | 126 | Constrained_Delaunay_triangulation_2.h (insert), Constrained_triangulation_2.h, Triangulation_2.h (locate, insert_in_face/edge, outside hull) | [`constrained_delaunay_triangulation_2`], [`triangulation_2`] |
+//! | `Vertex_handle::face()` | 129 | Triangulation_ds_vertex_base_2.h | [`triangulation_data_structure_2::Vertex`] |
+//! | `CDT::insert_constraint(Vertex_handle, Vertex_handle)` | 134 | Constrained_Delaunay_triangulation_2.h:252, Constrained_triangulation_2.h:781 (with `intersect`, Intersections_2/Segment_2_Segment_2.h) | [`constrained_triangulation_2`], [`intersections_2`], [`distance_2`], [`bbox_2`], [`triangulation_line_face_circulator_2`] |
+//! | `finite_face_handles()` (iteration order of the face Compact_container) | 137 | Triangulation_2.h:469, 3179; Compact_container.h | [`triangulation_2`], [`compact_container`] |
+//! | `Face_handle::vertex(i)`, `neighbor(i)`, `index(fh)` | 144, 161, 185 | Triangulation_ds_face_base_2.h | [`triangulation_data_structure_2::Face`] |
 //! | `Spatial_sort_traits_adapter_2<K, First_of_pair_property_map<pair<Point,size_t>>>` | 113-114 | Spatial_sort_traits_adapter_2.h:26-62, property_map.h:269 | [`spatial_sort`] (generic key extraction) |
 //! | `CGAL::spatial_sort(begin, end, traits)` | 123 | spatial_sort.h:28-51, 152-160; Multiscale_sort.h; Hilbert_sort_2.h; Hilbert_sort_median_2.h; Hilbert_sort_base.h:26-40; algorithm.h:296-309 (`cpp98::random_shuffle`); boost/random rand48 + random_number_generator | [`spatial_sort`] |
 //!
@@ -107,8 +107,17 @@
 //! * [`exact_predicates_inexact_constructions_kernel`]: `Point_2`, `Point_3`, `orientation_2`,
 //!   `orientation_3`, `side_of_oriented_circle_2`, `less_x_2`, `less_y_2`, `compare_x_2`,
 //!   `compare_y_2`, `compare_xy_2` with the filter chain static -> interval -> exact.
-//! * Moved from libslic3r's `texture_to_color/cgal_utils.rs` (written from CGAL 6.1.1's source; the
-//!   check against 5.4 is open): [`surface_mesh`], [`kernel::function_objects`] (the 3D constructions
+//! * The constrained Delaunay triangulation of Triangulation.cpp (R1038): [`compact_container`],
+//!   [`triangulation_data_structure_2`] (with the vertex and face bases), [`triangulation_2`]
+//!   (structurally filtered locate, zig-zag walk, insertion in a face, an edge, outside the hull and
+//!   the affine hull), [`triangulation_line_face_circulator_2`], [`constrained_triangulation_2`]
+//!   (`insert_constraint` with `intersect` for `Exact_predicates_tag`, the half-hole
+//!   triangulation), [`constrained_delaunay_triangulation_2`] (flips, `propagating_flip` over a
+//!   `flat_set` ordered by `Cdt_2_less_edge`), [`intersections_2::segment_2_segment_2`],
+//!   [`distance_2::point_2_line_2`], [`bbox_2`]. Verified face by face against CGAL 5.4
+//!   (tests/constrained_delaunay_triangulation_2_native_parity.rs).
+//! * Moved from libslic3r's `texture_to_color/cgal_utils.rs` (written from CGAL 6.1.1's source;
+//!   re-checked against 5.4 in R1038, see the file): [`surface_mesh`], [`kernel::function_objects`] (the 3D constructions
 //!   and exact predicates the TextureToColor units and the AABB tree use), [`aabb_tree`],
 //!   [`centroid`], [`polygon_mesh_processing::compute_normal`], [`polygon_mesh_processing::border`],
 //!   [`boost::graph::helpers`] (`is_closed`).
@@ -135,18 +144,27 @@
 #![allow(non_camel_case_types, non_snake_case, clippy::too_many_arguments, clippy::many_single_char_names)]
 
 pub mod aabb_tree;
+pub mod bbox_2;
 pub mod boost;
 pub mod centroid;
 pub mod compact_container;
+pub mod distance_2;
+pub mod constrained_delaunay_triangulation_2;
+pub mod constrained_triangulation_2;
 pub mod r#enum;
 pub mod exact_predicates_inexact_constructions_kernel;
 pub mod interval_nt;
+pub mod intersections_2;
 pub mod kernel;
 pub mod kernel_ft_c2;
 pub mod kernel_ft_c3;
 pub mod libcxx_nth_element;
 pub mod mpzf;
+pub mod origin;
 pub mod polygon_mesh_processing;
 pub mod spatial_sort;
 pub mod static_filters;
 pub mod surface_mesh;
+pub mod triangulation_2;
+pub mod triangulation_data_structure_2;
+pub mod triangulation_line_face_circulator_2;

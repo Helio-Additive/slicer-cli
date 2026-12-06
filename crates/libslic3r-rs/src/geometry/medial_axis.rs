@@ -203,6 +203,7 @@ pub fn compute_medial_axis_thick(expoly: &ExPolygon, config: &MedialAxisConfig) 
         })
         .collect();
 
+    crate::geometry::voronoi_diagram::bv_reach_probe("medial_axis::compute_medial_axis_thick");
     let diagram = match bv::Builder::<i64>::default()
         .with_segments(bv_segments.iter())
         .and_then(|b| b.build())

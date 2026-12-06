@@ -4,8 +4,15 @@
 //!
 //! Moved here in R1037 from libslic3r's `texture_to_color/cgal_utils.rs`, which re-exports it as
 //! `CGALMesh` (CgalUtils.hpp:18). That port was written from the CGAL 6.1.1 source; the pin builds
-//! CGAL 5.4, and the members ported here have the same bodies in both for what the units call
-//! (re-checking each against 5.4 is open).
+//! CGAL 5.4. Re-checked against 5.4 in R1038 (Surface_mesh/Surface_mesh.h and
+//! boost/graph/Euler_operations.h of both versions compared line by line): `add_vertex` (5.4:931-
+//! 960), `add_edge` (962-1000), `add_face()` (1002-1017), `add_face(v0, v1, v2)` (1029-1034, a
+//! `boost::array` in 5.4), `Euler::add_face` (Euler_operations.h:694-890, 6.1.1 adds only a
+//! precondition), `halfedge(source, target)` (1748-1762), `is_border` (1813-1830), `is_isolated`
+//! (1892-1896) and `adjust_incoming_halfedge` (2117-2135) have the same bodies. The one difference is
+//! in the per-element `is_valid` (5.4:1531-1600): 5.4 does not test `has_valid_index` first, so for an
+//! index past the arrays it reads out of bounds (undefined behaviour); the port keeps 6.1.1's test
+//! and answers false there. For every index in range the two agree.
 //!
 //! FIDELITY-NOTE: the struct holds the connectivity arrays of `Surface_mesh` (`vconn_`, `hconn_`,
 //! `fconn_`, `vpoint_`) and the members the ported units call, each following the CGAL source named
@@ -506,7 +513,8 @@ impl Surface_mesh {
         self.fremoved_.get(f.idx()).copied().unwrap_or(false)
     }
 
-    /// `Surface_mesh::is_valid(Vertex_index v)`
+    /// `Surface_mesh::is_valid(Vertex_index v)` (Surface_mesh.h:1531-1539 in 5.4; the first test,
+    /// for an index out of range, is 6.1.1's: 5.4 reads past the array there)
     pub fn is_valid_v(&self, v: SM_Vertex_index) -> bool {
         if !self.has_valid_index_v(v) {
             return false;
@@ -518,7 +526,8 @@ impl Surface_mesh {
         true
     }
 
-    /// `Surface_mesh::is_valid(Halfedge_index h)`
+    /// `Surface_mesh::is_valid(Halfedge_index h)` (Surface_mesh.h:1541-1578 in 5.4; the first test
+    /// is 6.1.1's)
     pub fn is_valid_h(&self, h: SM_Halfedge_index) -> bool {
         if !self.has_valid_index_h(h) {
             return false;
@@ -557,7 +566,8 @@ impl Surface_mesh {
         self.is_valid_h(h) && self.is_valid_h(self.opposite(h))
     }
 
-    /// `Surface_mesh::is_valid(Face_index f)`
+    /// `Surface_mesh::is_valid(Face_index f)` (Surface_mesh.h:1589-1597 in 5.4; the first test is
+    /// 6.1.1's)
     pub fn is_valid_f(&self, f: SM_Face_index) -> bool {
         if !self.has_valid_index_f(f) {
             return false;

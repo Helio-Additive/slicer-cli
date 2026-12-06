@@ -65,3 +65,59 @@ pub fn redux_sum(size: usize, coeff: impl Fn(usize) -> f32) -> f32 {
     }
 }
 
+
+/// `redux_impl<scalar_sum_op, ..., LinearVectorizedTraversal, NoUnrolling>::run` for `double`: NEON packets of two
+/// (Packet2d, `predux` = `vaddvq_f64`, `a0 + a1`), two packet accumulators, then the tail one scalar add at a time;
+/// the same structure as [`redux_sum`] with a packet size of 2.
+pub fn redux_sum_f64(size: usize, coeff: impl Fn(usize) -> f64) -> f64 {
+    if size == 0 {
+        return 0.0;
+    }
+    const PS: usize = 2;
+    let packet = |index: usize| -> [f64; 2] { [coeff(index), coeff(index + 1)] };
+    let padd = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] { [a[0] + b[0], a[1] + b[1]] };
+    let aligned_size2 = (size / (2 * PS)) * (2 * PS);
+    let aligned_size = (size / PS) * PS;
+    if aligned_size > 0 {
+        let mut packet_res0 = packet(0);
+        if aligned_size > PS {
+            let mut packet_res1 = packet(PS);
+            let mut index = 2 * PS;
+            while index < aligned_size2 {
+                packet_res0 = padd(packet_res0, packet(index));
+                packet_res1 = padd(packet_res1, packet(index + PS));
+                index += 2 * PS;
+            }
+            packet_res0 = padd(packet_res0, packet_res1);
+            if aligned_size > aligned_size2 {
+                packet_res0 = padd(packet_res0, packet(aligned_size2));
+            }
+        }
+        let mut res = packet_res0[0] + packet_res0[1];
+        for index in aligned_size..size {
+            res = res + coeff(index);
+        }
+        res
+    } else {
+        let mut res = coeff(0);
+        for index in 1..size {
+            res = res + coeff(index);
+        }
+        res
+    }
+}
+
+/// `Matrix3d::trace()` (the redux of the diagonal, not packet accessible: `d0 + (d1 + d2)`).
+#[inline]
+pub fn trace3(m: &crate::scalar::M3) -> f64 {
+    m[0][0] + (m[1][1] + m[2][2])
+}
+
+/// The sum of the squares of the nine coefficients of a `Matrix3d`, column-major (`cwiseAbs2().sum()`,
+/// LinearVectorizedTraversal over 9: four packets added as `(p0 + p1) + (p2 + p3)`, `predux`, then the ninth).
+pub fn sum_abs2_9(e: &[f64; 9]) -> f64 {
+    let s = |k: usize| e[k] * e[k];
+    let lane0 = (s(0) + s(2)) + (s(4) + s(6));
+    let lane1 = (s(1) + s(3)) + (s(5) + s(7));
+    (lane0 + lane1) + s(8)
+}

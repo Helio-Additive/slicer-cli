@@ -7224,7 +7224,11 @@ impl GCodeProcessor {
             self.update_preview_layers_times_stats();
         }
 
-        // BLOCKED(deps): update_slice_warnings — needs config/bed warnings.
+        // GCodeProcessor.cpp:2884-2885 `update_slice_warnings();` (R1038, faithful SLICE_WARNINGS_PIN): the inputs,
+        // support_traditional_timelapse and timelapse_warning_code, are the export's (GCode.cpp 2089-2106).
+        if crate::faithful_gate("SLICE_WARNINGS_PIN") {
+            self.update_slice_warnings();
+        }
 
         // ---- parity-facing summary fields (not C++ Result members) ----
         self.m_result.print_time =

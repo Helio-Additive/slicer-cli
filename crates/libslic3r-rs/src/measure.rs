@@ -1829,6 +1829,26 @@ fn angle_plane_plane(p1: &(i32, Vec3d, Vec3d), p2: &(i32, Vec3d, Vec3d)) -> Angl
 
     // Measure.cpp:807-814 — intersection_plane_plane lambda
     let intersection_plane_plane = |n1: &Vec3d, o1: &Vec3d, n2: &Vec3d, o2: &Vec3d| -> (Vec3d, Vec3d) {
+        // R1038 EIGEN_MIN_COL_PIV_QR_PIN: `m.colPivHouseholderQr().solve(b)` with b's Vector3d dots and
+        // `n1.cross(n2).normalized()` as Eigen computes them (eigen-min; tests/eigen_min_col_piv_qr_native_parity.rs).
+        if crate::geometry::geometry::eigen::eigen_min_col_piv_qr_pin() {
+            let (a1, a2) = ([n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z]);
+            let b = [
+                eigen_min::core::inner_product::dot_f64(&[o1.x, o1.y, o1.z], &a1),
+                eigen_min::core::inner_product::dot_f64(&[o2.x, o2.y, o2.z], &a2),
+            ];
+            let m = [n1.x, n2.x, n1.y, n2.y, n1.z, n2.z];
+            let x = eigen_min::qr::col_piv_householder_qr::ColPivHouseholderQrF64::new(2, 3, &m).solve(&b);
+            let cr = eigen_min::geometry::ortho_methods::cross3(&a1, &a2);
+            let z = (cr[0] * cr[0] + cr[1] * cr[1]) + cr[2] * cr[2];
+            let dir = if z > 0.0 {
+                let s = z.sqrt();
+                Vec3d::new(cr[0] / s, cr[1] / s, cr[2] / s)
+            } else {
+                Vec3d::new(cr[0], cr[1], cr[2])
+            };
+            return (dir, Vec3d::new(x[0], x[1], x[2]));
+        }
         // m is 2x3, b is 2x1; solve via column-pivot QR (least-norm / least-squares).
         let m = nalgebra::Matrix2x3::<f64>::new(n1.x, n1.y, n1.z, n2.x, n2.y, n2.z);
         let b = nalgebra::Vector2::<f64>::new(o1.dot(n1), o2.dot(n2));

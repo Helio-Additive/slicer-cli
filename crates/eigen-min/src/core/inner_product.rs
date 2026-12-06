@@ -78,3 +78,65 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     result
 }
 
+
+/// [`dot`] for `double` (NEON Packet2d with FMA): four packet accumulators of two, `pmul` first, `pmadd` (fused)
+/// after, added pairwise, `predux` (`a0 + a1`), the tail through the scalar fused `pmadd`; fewer than two
+/// coefficients take the scalar loop.
+pub fn dot_f64(a: &[f64], b: &[f64]) -> f64 {
+    let size = a.len();
+    const PS: usize = 2;
+    if size < PS {
+        if size == 0 {
+            return 0.0;
+        }
+        return a[0] * b[0];
+    }
+    let pmul = |k: usize| -> [f64; 2] { [a[k] * b[k], a[k + 1] * b[k + 1]] };
+    let pmadd = |acc: [f64; 2], k: usize| -> [f64; 2] { [a[k].mul_add(b[k], acc[0]), a[k + 1].mul_add(b[k + 1], acc[1])] };
+    let padd = |x: [f64; 2], y: [f64; 2]| -> [f64; 2] { [x[0] + y[0], x[1] + y[1]] };
+    let packet_end = size / PS * PS;
+    let quad_end = size / (4 * PS) * (4 * PS);
+    let num_packets = size / PS;
+    let num_rem_packets = (packet_end - quad_end) / PS;
+    let mut presult0 = pmul(0);
+    let mut presult1 = [0.0f64; 2];
+    let mut presult2 = [0.0f64; 2];
+    if num_packets >= 2 {
+        presult1 = pmul(PS);
+    }
+    if num_packets >= 3 {
+        presult2 = pmul(2 * PS);
+    }
+    if num_packets >= 4 {
+        let mut presult3 = pmul(3 * PS);
+        let mut k = 4 * PS;
+        while k < quad_end {
+            presult0 = pmadd(presult0, k);
+            presult1 = pmadd(presult1, k + PS);
+            presult2 = pmadd(presult2, k + 2 * PS);
+            presult3 = pmadd(presult3, k + 3 * PS);
+            k += 4 * PS;
+        }
+        if num_rem_packets >= 1 {
+            presult0 = pmadd(presult0, quad_end);
+        }
+        if num_rem_packets >= 2 {
+            presult1 = pmadd(presult1, quad_end + PS);
+        }
+        if num_rem_packets == 3 {
+            presult2 = pmadd(presult2, quad_end + 2 * PS);
+        }
+        presult2 = padd(presult2, presult3);
+    }
+    if num_packets >= 3 {
+        presult1 = padd(presult1, presult2);
+    }
+    if num_packets >= 2 {
+        presult0 = padd(presult0, presult1);
+    }
+    let mut result = presult0[0] + presult0[1];
+    for k in packet_end..size {
+        result = a[k].mul_add(b[k], result);
+    }
+    result
+}

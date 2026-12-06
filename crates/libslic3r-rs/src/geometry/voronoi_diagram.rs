@@ -142,6 +142,7 @@ impl VoronoiDiagram {
             })
             .collect();
 
+        bv_reach_probe("voronoi_diagram::VoronoiDiagram::construct_voronoi");
         // Build initial diagram
         self.diagram = bv::Builder::<i64>::default()
             .with_segments(bv_segments.iter())
@@ -455,5 +456,13 @@ mod tests {
         assert_eq!(rotated.len(), lines.len());
         // Segments should still be connected
         assert_eq!(rotated[0].b, rotated[1].a);
+    }
+}
+
+/// R1038 diagnostic probe VORONOI_REACH_PROBE (stderr only, never output-changing): one line per use of the
+/// crates.io `boostvoronoi` diagram, naming the site, so the jobs that reach each walker can be counted.
+pub fn bv_reach_probe(site: &str) {
+    if crate::probe_enabled("VORONOI_REACH_PROBE") {
+        eprintln!("VORONOI_REACH {site}");
     }
 }

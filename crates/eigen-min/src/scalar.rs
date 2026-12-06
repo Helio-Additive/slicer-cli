@@ -27,3 +27,10 @@ impl Scalar for f64 {
         f64::mul_add(self, a, b)
     }
 }
+
+/// A `Matrix3d` as eigen-min stores it: `m[row][column]`.
+pub type M3 = [[f64; 3]; 3];
+/// A `Vector3d`.
+pub type V3 = [f64; 3];
+/// A `Transform3d`'s 4x4 matrix: `t[row][column]`.
+pub type M4 = [[f64; 4]; 4];

@@ -1838,18 +1838,33 @@ fn normalize_line_ends(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(s.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-/// The start tag's attributes as expat hands them to the handlers.
-fn expat_attributes(e: &quick_xml::events::BytesStart) -> Option<Vec<(String, String)>> {
-    let mut atts = Vec::new();
-    for attr in e.attributes() {
-        let attr = attr.ok()?;
+/// The start tag's attributes as expat hands them to the handlers. `Err` carries expat's error string
+/// (`XML_ErrorString`).
+fn expat_attributes(e: &quick_xml::events::BytesStart, entities: &HashMap<String, String>) -> Result<Vec<(String, String)>, &'static str> {
+    const INVALID: &str = "not well-formed (invalid token)";
+    // R1038 EXPAT_DUPLICATE_ATTRIBUTE (faithful): expat reports an attribute given twice in one tag as
+    // XML_ERROR_DUPLICATE_ATTRIBUTE, "duplicate attribute" (xmlparse.c storeAtts); quick-xml's checked iterator
+    // fails on it like on any malformed attribute. tests/expat_semantics_native_parity.rs compares with libexpat.
+    let duplicate_pin = crate::faithful_gate("EXPAT_DUPLICATE_ATTRIBUTE");
+    let mut atts: Vec<(String, String)> = Vec::new();
+    let mut iter = e.attributes();
+    if duplicate_pin {
+        iter.with_checks(false);
+    }
+    for attr in iter {
+        let attr = attr.map_err(|_| INVALID)?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
         let raw = normalize_raw_attribute(&attr.value);
         let raw_str = String::from_utf8_lossy(&raw).into_owned();
-        let value = quick_xml::escape::unescape(&raw_str).ok()?.into_owned();
+        let value = quick_xml::escape::unescape_with(&raw_str, |name| entities.get(name).map(|v| v.as_str()))
+            .map_err(|_| INVALID)?
+            .into_owned();
+        if duplicate_pin && atts.iter().any(|(k, _)| *k == key) {
+            return Err("duplicate attribute");
+        }
         atts.push((key, value));
     }
-    Some(atts)
+    Ok(atts)
 }
 
 /// The outcome of [`expat_parse`] that is not a success.
@@ -1864,10 +1879,38 @@ pub struct ExpatError {
     pub aborted: bool,
 }
 
+/// The internal general entity declarations of a DOCTYPE's internal subset, `<!ENTITY name "value">` or with
+/// single quotes, in document order; parameter entities (`<!ENTITY % ...`) and external ones (SYSTEM / PUBLIC) are
+/// skipped (expat does not expand an external entity without an external-entity handler).
+fn expat_internal_entity_decls(doctype: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = doctype;
+    while let Some(at) = rest.find("<!ENTITY") {
+        rest = &rest[at + "<!ENTITY".len()..];
+        let body = rest.trim_start();
+        if body.starts_with('%') {
+            continue;
+        }
+        let name_len = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len());
+        let name = body[..name_len].to_string();
+        let after = body[name_len..].trim_start();
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+        let Some(end) = after[1..].find(quote) else { break };
+        out.push((name, after[1..1 + end].to_string()));
+        rest = &after[1 + end..];
+    }
+    out
+}
+
 /// `XML_Parse` of a complete document: calls `handler` for every event in document order and
 /// stops as soon as it returns `false` (`XML_StopParser`).
 pub fn expat_parse(data: &[u8], handler: &mut dyn FnMut(SaxEvent) -> bool) -> Result<(), ExpatError> {
     use quick_xml::events::Event;
+    // R1038 EXPAT_INTERNAL_ENTITIES (faithful): the engine leaves XML_SetEntityDeclHandler and
+    // XML_SetExternalEntityRefHandler null (bbs_3mf.cpp 2925-2926, 2968-2969, 6524), so expat expands the internal
+    // general entities the document's DTD declares, in character data and in attribute values; quick-xml knows only
+    // the five predefined ones. The replacement texts, fully expanded, keyed by name.
+    let mut entities: HashMap<String, String> = HashMap::new();
     let mut reader = quick_xml::Reader::from_reader(data);
     reader.check_end_names(true);
     reader.trim_text(false);
@@ -1884,9 +1927,9 @@ pub fn expat_parse(data: &[u8], handler: &mut dyn FnMut(SaxEvent) -> bool) -> Re
         match ev {
             Ok(Event::Start(e)) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let atts = match expat_attributes(&e) {
-                    Some(a) => a,
-                    None => return Err(err("not well-formed (invalid token)", line_at(pos_before))),
+                let atts = match expat_attributes(&e, &entities) {
+                    Ok(a) => a,
+                    Err(message) => return Err(err(message, line_at(pos_before))),
                 };
                 if depth == 0 && seen_root {
                     return Err(err("junk after document element", line_at(pos_before)));
@@ -1899,9 +1942,9 @@ pub fn expat_parse(data: &[u8], handler: &mut dyn FnMut(SaxEvent) -> bool) -> Re
             }
             Ok(Event::Empty(e)) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let atts = match expat_attributes(&e) {
-                    Some(a) => a,
-                    None => return Err(err("not well-formed (invalid token)", line_at(pos_before))),
+                let atts = match expat_attributes(&e, &entities) {
+                    Ok(a) => a,
+                    Err(message) => return Err(err(message, line_at(pos_before))),
                 };
                 if depth == 0 && seen_root {
                     return Err(err("junk after document element", line_at(pos_before)));
@@ -1929,7 +1972,7 @@ pub fn expat_parse(data: &[u8], handler: &mut dyn FnMut(SaxEvent) -> bool) -> Re
                     }
                     return Err(err("not well-formed (invalid token)", line_at(pos_before)));
                 }
-                let text = match quick_xml::escape::unescape(&raw) {
+                let text = match quick_xml::escape::unescape_with(&raw, |name| entities.get(name).map(|v| v.as_str())) {
                     Ok(t) => t.into_owned(),
                     Err(_) => return Err(err("undefined entity", line_at(pos_before))),
                 };
@@ -1945,7 +1988,21 @@ pub fn expat_parse(data: &[u8], handler: &mut dyn FnMut(SaxEvent) -> bool) -> Re
                     return Err(stop(line_at(pos_before)));
                 }
             }
-            Ok(Event::Decl(_)) | Ok(Event::Comment(_)) | Ok(Event::PI(_)) | Ok(Event::DocType(_)) => {}
+            Ok(Event::DocType(d)) => {
+                if crate::faithful_gate("EXPAT_INTERNAL_ENTITIES") {
+                    let doctype = String::from_utf8_lossy(d.as_ref()).into_owned();
+                    for (name, literal) in expat_internal_entity_decls(&doctype) {
+                        // The replacement text is parsed again where the entity is referenced: its own references
+                        // (the predefined ones and the entities declared before it) expand then.
+                        let value = quick_xml::escape::unescape_with(&literal, |n| entities.get(n).map(|v| v.as_str()))
+                            .map(|v| v.into_owned())
+                            .unwrap_or(literal);
+                        // The first declaration of a name binds (XML 1.0 4.2).
+                        entities.entry(name).or_insert(value);
+                    }
+                }
+            }
+            Ok(Event::Decl(_)) | Ok(Event::Comment(_)) | Ok(Event::PI(_)) => {}
             Ok(Event::Eof) => {
                 if depth > 0 || !seen_root {
                     return Err(err("no element found", line_at(data.len())));
