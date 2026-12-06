@@ -259,9 +259,84 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1032 | The three tree styles, honeycomb and 3D honeycomb byte-identical (the support chained twice at export, a support loop's speed tag, the fillers' own anchors and z); the skirt's convex hull for the bed-mesh box; the prime tower's fixed item in the arrangement of model files; several model files sliced behind an opt-in gate; EdgeGrid, AABBTreeIndirect, clipper's tree walk, Polyline compared with the pin. | GCode, ExtrusionEntityCollection, Fill, FillHoneycomb, Fill3DHoneycomb, Print, main.cpp, EdgeGrid, AABBTreeIndirect, clipper, BoundingBox, Point, Polyline, Geometry, Model, PresetBundle | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1033 | Lightning infill wired (three jobs byte-identical); the skirt clipped in print coordinates and around a prime tower; boost's R*-tree in the arrangement (17 to 60 items equal to the pin); several model files with `--slice` byte-identical (opt-in on the command line); a 3MF's transforms read with `boost::split` and `atof`; the seam placer's float radius search; FillAdaptive, EdgeGrid contours, clipper's Minkowski, `Line::rotate` compared with the pin. | PrintObject, FillLightning, Lightning/Generator, GCode, Print, Polyline, Arrange, boost rstar, main.cpp, ShortestPath, Geometry, SeamPlacer, AABBTreeIndirect, FillAdaptive, EdgeGrid, clipper, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1034 | The adaptive octree on the live path (support cubic and adaptive cubic byte-identical); the tower primed before the skirt and its rib offset; the skirt around several objects; `--slice` taken by default with the slice mode's outputs; NFC names from the pin's ICU; the irregular bed with boost's overflow; ten jobs joined the identical list. | PrintObject, Model, FillAdaptive, Fill, GCode, WipeTower, GCodeEditor, Print, main.cpp, cli_model_load, utils, Arrange, boost geometry, AABBTreeIndirect, Geometry, Polyline, EdgeGrid, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1035 | Supports in the tool loop (two support filaments, "don't care" filaments flushed into, the interface filament alone, the brim after the supports); the ids of `--slice` jobs from the `ObjectBase` counter; the engine's progress lines and `config_substituted` events; the circle centre's fused multiply-add; MTL texture options; native tests of SVG, SLA bicubic, Point, Polygon, clipper, Circle, ConvexHull, ExtrusionLine, sloped extrusion loops and the binary OBJ writer; five jobs joined the identical list. | GCode, ToolOrdering, Print, PrintObject, main.cpp, cli_model_load, Model, Format/objparser, SVG, SLA/bicubic, Point, Polygon, ExPolygon, clipper, Geometry/Circle, Geometry/ConvexHull, Arachne/utils/ExtrusionLine, ExtrusionEntity | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1035. The fixtures keep R1034's bytes with the round's eight new faithful
+  gates on and off; the three-gate arm stays byte-identical to the one-worker
+  `slicer_cli`; the thirty-eight identical jobs stay byte-identical and five
+  join them (the pillar under a slab with two support filaments under normal
+  and tree supports, on "don't care" filaments with two skirt loops, with a
+  3 mm brim too, and with only the interface filament set), forty-three in
+  all. The round's code was committed without its records; this entry, the
+  map, the checklist and the evidence were added after it was verified.
+  - `SUPPORT_FILAMENT_PASSES`: an object with supports takes the per-feature
+    tool path when its support filaments are set; ToolOrdering::collect_extruders
+    gives each support layer's base and interface filament to the layer's
+    tools (ToolOrdering.cpp 1112-1194), the tower driver takes the support
+    layers, and the export prints the base in the support filament's pass and
+    the interface (then its ironing) in the interface filament's, each after
+    the pass's `; OBJECT_ID` line, the supports' brim first (GCode.cpp
+    5262-5422, 5876-5912). Normal supports 7,504 of 9,186 in order to the same
+    bytes; tree supports 26,982 of 26,999 to the same bytes.
+  - `SUPPORT_DONTCARE_PASSES`: "don't care" support filaments (0) push 0 into
+    the layer tools, `is_support_overriddable_and_mark` (ToolOrdering.cpp
+    1191-1193), the wipe arm runs for `flush_into_support`, the overrides are
+    kept per layer and the support is printed in the overriding filament's
+    wipe pass, otherwise with the layer's first filament (GCode.cpp 5292-5306,
+    5333-5401); one support filament set and the other "don't care" takes the
+    layer's first filament that is not the interface's. Tree supports on
+    "don't care" filaments with sparse infill on the second filament and two
+    skirt loops 13,915 of 23,646 to the same bytes; the interface filament
+    alone byte-identical.
+  - `TOWER_ROLE_SINGLE_TOOL_LAYER` (GCode.cpp 5755-5757 on a layer of one tool
+    above the last tool change) and `SKIRT_AFTER_FIRST_TOOL_CHANGE_SUPPORT_BRIM`
+    (R1034's deferral for an object whose supports go in the tool loop:
+    tower, skirt, `; OBJECT_ID`, the supports, the brim, the islands; GCode.cpp
+    5876-5937): with a 3 mm brim 13,986 of 23,716 to the same bytes.
+  - `CLI_MODEL_LOAD_PIN`: cli_model_load.cpp's load sequence (110-280): the
+    run's Model, per file `Model::read_from_file` moved into a temporary
+    (`Model(Model&&)` default-constructs its `wipe_tower`, a new id; Model.hpp
+    1807), `ensure_on_bed`, `Model::add_object` clones; the object ids of
+    `result.json` and the label ids of the export come from the counter. One
+    to eight cubes byte-identical with equal ids.
+  - `STATUS_LINES_PIN`: `Print::set_status` at the pin's points (PrintObjectSlice.cpp
+    277, 1098, 1128, 1130, 2143; PrintObject.cpp 482, 909, 1163, 1295, 1338,
+    1359, 1377, 1395, 1413; Print.cpp 2610, 2845-2852; GCode.cpp 3859), printed
+    by the slice mode as `SliceProgress` events (main.cpp 11842-11865); the
+    port's own "Print time" status line, which the pin does not make, goes.
+    Every progress line equal for two and three cubes and `--slice 0`; the
+    `config_substituted` events (main.cpp 216-228) equal on a settings file
+    with two bad enum values.
+  - `MTL_TEXTURE_OPTIONS`: `map_Kd`'s options skipped as objparser.cpp 379-478
+    skips them (27 materials equal to the pin's `mtlparse`, 18 differed).
+    `objbinsave` is byte-identical; the pin's `objbinload` cannot read its
+    own files (the version is written as `size_t` and read as `int`).
+  - `CIRCLE_CENTER_FMA_PIN`: `circle_center`'s determinant fused as clang
+    fuses it (collinear points give the pin's finite centre; used by
+    `circle_ransac` for a circular bed). `TAUBIN_NEWTON_FMA_PIN` (opt-in):
+    the Taubin fit with clang's fused operations is equal on 90.5% of fits,
+    the rest differ by ulps (not localized).
+  - Native tests against the pin: `draw` / `draw_outline` of SVG and its JSON
+    dumps (the header's indentation, `to_svg_coord` in float, the default
+    offset truncated, `dump(4)` fixed; debug output only), the SLA bicubic
+    kernels' coefficients, Point's `to_string`, the boost::polygon traits of
+    Polygon and ExPolygon, the clipper's `PointIsVertex`, the circle fits,
+    `convex_polygons_intersect`, Arachne's `ExtrusionLine` (eleven
+    functions), the sloped extrusion loops (sixteen functions; the lerp, the
+    scaling by 0.00001 and the speed mapping fused or rounded as the pin
+    does, `subtract_expolygons` through the vendored ClipperLib; nothing live
+    calls them), the binary OBJ writer.
+  - Findings left open: the port's `PrintConfig` struct defaults
+    `wipe_tower_x` / `wipe_tower_y` are 0, the pin's 15 / 220 (PrintConfig.cpp
+    7054-7062); `clipper_utils::diff_pl` (the geo-clipper approximation)
+    differs from ClipperUtils' on 382 of 400 polylines against rectangles;
+    the live 3MF path cannot read a 3MF with the production extension, which
+    a project of several objects needs (#55); `filament_map_limited`;
+    `fit_polynomial` (Curves.hpp 51) solves with nalgebra's QR, not Eigen's
+    float `householderQr`: its new native test, committed failing (400 of
+    400 fits off by ulps), is ignored with that reason until it is ported.
 - R1034. The fixtures keep R1033's bytes with the round's sixteen faithful
   gates on and off; the three-gate arm stays byte-identical to the one-worker
   `slicer_cli`; the twenty-eight identical jobs stay byte-identical and ten

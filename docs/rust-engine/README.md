@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1034) |
+| Fixture | As brought over (R808) | Now (R1035) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1034:
+missing most often. Lines of the oracle's body the port has verbatim, at R1035:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1034 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1035 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -505,6 +505,24 @@ two cubes with a skirt, are byte-identical. Names are normalized to NFC from
 tables generated from the pin's ICU, and an irregular bed is arranged as the
 pin arranges it, its int64 overflow included. Ten jobs joined the
 byte-identical list, thirty-eight in all. The fixtures keep their bytes.
+
+R1035 printed the supports inside the tool loop as the pin does (GCode.cpp
+5262-5422, 5876-5912; ToolOrdering.cpp 1112-1194): the base in the support
+filament's pass and the interface in the interface filament's, "don't care"
+support filaments flushed into by a tool change, and an object's brim after
+its supports on a first layer with a prime tower. The pillar with two support
+filaments under normal and tree supports, on "don't care" filaments with a
+skirt, with a brim too, and with only the interface filament set, is
+byte-identical to a one-thread `slicer_cli`. The ids of `--slice` jobs come
+from the `ObjectBase` counter as cli_model_load.cpp creates and copies its
+Models, and the slice mode prints the engine's progress lines and the
+`config_substituted` events as `slicer_cli` does. A circle's centre takes
+clang's fused multiply-add, an MTL file's texture options are skipped as the
+pin skips them, and native tests cover SVG, the SLA bicubic kernels, Point,
+Polygon, the clipper's vertex test, the circle fits, the convex polygons'
+intersection, Arachne's extrusion lines, the sloped extrusion loops and the
+binary OBJ writer. Five jobs joined the byte-identical list, forty-three in
+all. The fixtures keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -733,7 +751,10 @@ start G-code's bed-mesh box (Print.cpp 3013-3015; R1032), and the slice mode
 of `--slice N` for model files: `--outputdir`, `plate_<N>.gcode`,
 `result.json` (main.cpp 3103-3160, 3301-3497, 5097-5190), the refusal of a
 plate past the last one (13178-13195), the `model_loaded`,
-`config_unknown_keys` and front-end progress events (R1034). Open:
+`config_unknown_keys` and front-end progress events (R1034), and the ids of
+`--slice` jobs from the `ObjectBase` counter (cli_model_load.cpp 110-280,
+Model.hpp 1807), the engine's progress lines and the `config_substituted`
+events of the slice mode (main.cpp 216-228, 11842-11865; R1035). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -757,28 +778,27 @@ plate past the last one (13178-13195), the `model_loaded`,
   model files with (11181), two, three, four, six and eight cubes sliced
   together are `slicer_cli`'s G-code byte for byte, each file its own object
   (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033), and the slice
-  mode's outputs are `slicer_cli`'s (R1034). Open there: the object and label
-  ids in `result.json` and the label-object block come from formulas that
-  hold for STL files of one object each (the pin counts `ObjectBase` ids as
-  cli_model_load.cpp creates and copies its Models); the engine's own
-  progress lines (`Print::set_status`), `filament_map_limited` and
-  `config_substituted` are not printed; `--slice` takes STL files only.
+  mode's outputs are `slicer_cli`'s (R1034), the ids and progress lines too
+  (R1035). Open there: `filament_map_limited` is not printed; `--slice`
+  takes STL files only.
 - Supports: a raft job with its own layer heights still slices from the bed.
-  The live export prints a layer's support in one pass; the pin prints it in
-  two when `support_filament` and `support_interface_filament` differ
-  (GCode.cpp 5405-5422).
+  The supports go in the tool loop (R1035) for one object whose support
+  filaments are set or "don't care"; a soluble or support-only filament,
+  several objects or regions with supports, and `nozzle_can_print_layer`
+  (a printer of several nozzle diameters) still print them before the loop.
 - Infill patterns: every sparse pattern measured on the pillar without
   supports is `slicer_cli`'s byte for byte (R1034: support cubic and
   adaptive cubic). `adaptive_fill_line_spacing` does not take
   `extrusion_width_for_nozzle` for a printer of several nozzles.
-- The brim of an object with supports, and several objects' brims, are still
-  printed before the skirt's tool change on a first layer with a prime tower
-  (the deferral of GCode.cpp 5843, 5925-5937 covers one object without
-  supports).
+- Several objects' brims are still printed before the skirt's tool change on
+  a first layer with a prime tower (the deferral of GCode.cpp 5843,
+  5925-5937 covers one object, R1034, with supports too, R1035).
 - A prime tower without tool changes on two extruders (a cube, synthetic
-  two-extruder settings with the smooth time-lapse): the tower blocks and
-  their order are `slicer_cli`'s, the rest is 22,817 of 26,380 lines in
-  order, not looked into.
+  two-extruder settings with the smooth time-lapse): the port's
+  `PrintConfig` defaults `wipe_tower_x` / `wipe_tower_y` to 0 where the pin
+  has 15 / 220 (PrintConfig.cpp 7054-7062). With the two keys in the
+  settings the job is 26,486 of 26,487 lines in order (one wipe point 1 um
+  off).
 - The multi-diameter mode: a `filament_diameter_map` given as a list
   (`0.4;0.6`) is resolved by `slicer_cli` before its refusal and skipped by
   the port's; a nil `retraction_length` is not scaled to the nozzle's
