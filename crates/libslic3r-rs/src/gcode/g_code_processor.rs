@@ -2347,11 +2347,17 @@ pub struct GCodeProcessorResult {
     pub filament_used_g: f64,
     /// Total filament volume used (mm^3).
     pub filament_used_mm3: f64,
+    /// GCodeProcessor.hpp:187 `GCodeCheckResult gcode_check_result;`
+    pub gcode_check_result: GCodeCheckResult,
+    /// GCodeProcessor.hpp:303 `std::vector<int> limit_filament_maps;`
+    pub limit_filament_maps: Vec<i32>,
 }
 
 impl Default for GCodeProcessorResult {
     fn default() -> Self {
         let mut r = GCodeProcessorResult {
+            gcode_check_result: GCodeCheckResult::default(),
+            limit_filament_maps: Vec::new(),
             filename: String::new(),
             id: 0,
             moves: Vec::new(),
@@ -3674,6 +3680,217 @@ impl GCodeProcessor {
         for line in &lines {
             self.process_gcode_line(line, false);
         }
+    }
+
+    /// GCodeProcessor.cpp:1785-1963 `bool GCodeProcessor::check_multi_extruder_gcode_valid(...)`: the extruded
+    /// positions of every object, layer and filament against the plate's printable area and height and, on a machine
+    /// of several extruders, against each extruder's unprintable areas and printable height; fills
+    /// `gcode_check_result` and `limit_filament_maps` (bit `i` of a filament: extruder `i` cannot print it). Runs
+    /// before `finalize` (GCode.cpp 2129-2139), while `layer_duration` still holds the layer id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_multi_extruder_gcode_valid(
+        &mut self,
+        extruder_size: i32,
+        plate_printable_area: &[(f64, f64)],
+        plate_printable_height: f64,
+        _wrapping_exclude_area: &[(f64, f64)],
+        unprintable_areas: &[Vec<crate::geometry::Polygon>],
+        printable_heights: &[f64],
+        nozzle_group_result: &crate::multi_nozzle_utils::LayeredNozzleGroupResult,
+        unprintable_filament_types: &[std::collections::BTreeSet<i32>],
+    ) -> bool {
+        // BoundingBoxBase<Point> (BoundingBox.hpp 33-60, BoundingBox.cpp 213-218) on scaled integer points.
+        #[derive(Clone, Copy)]
+        struct Bb {
+            min: (i64, i64),
+            max: (i64, i64),
+            defined: bool,
+        }
+        impl Bb {
+            fn of(points: &[(i64, i64)]) -> Bb {
+                let mut bb = Bb { min: (0, 0), max: (0, 0), defined: false };
+                for (i, p) in points.iter().enumerate() {
+                    if i == 0 {
+                        bb.min = *p;
+                        bb.max = *p;
+                    } else {
+                        bb.min = (bb.min.0.min(p.0), bb.min.1.min(p.1));
+                        bb.max = (bb.max.0.max(p.0), bb.max.1.max(p.1));
+                    }
+                    bb.defined = true;
+                }
+                bb
+            }
+            fn contains_point(&self, p: (i64, i64)) -> bool {
+                p.0 >= self.min.0 && p.0 <= self.max.0 && p.1 >= self.min.1 && p.1 <= self.max.1
+            }
+            fn contains(&self, o: &Bb) -> bool {
+                self.contains_point(o.min) && self.contains_point(o.max)
+            }
+            fn overlap(&self, o: &Bb) -> bool {
+                !(self.max.0 < o.min.0 || self.min.0 > o.max.0 || self.max.1 < o.min.1 || self.min.1 > o.max.1)
+            }
+        }
+        // Point(double, double): lrint of each coordinate (Point.hpp 179); scale_(v) = v / SCALING_FACTOR.
+        let lrint = |v: f64| v.round_ties_even() as i64;
+        let scale = |v: f64| v / crate::libslic3r::SCALING_FACTOR;
+        let to_2d = |p: &[f32; 3]| (lrint(scale(p[0] as f64)), lrint(scale(p[1] as f64)));
+
+        self.m_result.limit_filament_maps.clear();
+        self.m_result.gcode_check_result.reset();
+        // Polygon::new_scale (Polygon.hpp): each point Point::new_scale(x, y).
+        let plate_printable_poly: Vec<(i64, i64)> = plate_printable_area.iter().map(|&(x, y)| (lrint(scale(x)), lrint(scale(y)))).collect();
+
+        let mut filament_count = self.m_result.filaments_count;
+        if filament_count == 0 {
+            let used_filaments = nozzle_group_result.get_used_filaments();
+            if let Some(&max) = used_filaments.iter().max() {
+                filament_count = max as usize + 1;
+            }
+        }
+        self.m_result.limit_filament_maps.resize(filament_count, 0);
+        let get_extruder_id_for_filament = |filament_id: i32, layer_id: i32| -> i32 {
+            match nozzle_group_result.get_nozzle_for_filament(filament_id, layer_id) {
+                Some(nozzle) => nozzle.extruder_id,
+                None => 0,
+            }
+        };
+
+        #[derive(Default)]
+        struct GCodePosInfo {
+            pos: Vec<(i64, i64)>,
+            pos_custom: Vec<(i64, i64)>,
+            max_print_z: f32,
+            max_print_z_custom: f32,
+        }
+        // object_id, layer_id, filament_id (std::map: ordered keys).
+        let mut gcode_path_pos: BTreeMap<i32, BTreeMap<i32, BTreeMap<i32, GCodePosInfo>>> = BTreeMap::new();
+        for mv in &self.m_result.moves {
+            if mv.move_type == EMoveType::Extrude && mv.extrusion_role != ExtrusionRole::Flush {
+                let layer_id = mv.layer_duration as i32 - 1;
+                let info = gcode_path_pos.entry(mv.object_label_id).or_default().entry(layer_id).or_default().entry(mv.extruder_id as i32).or_default();
+                let custom = mv.extrusion_role == ExtrusionRole::Custom;
+                let target = if custom { &mut info.pos_custom } else { &mut info.pos };
+                if mv.is_arc_move_with_interpolation_points() {
+                    for p in &mv.interpolation_points {
+                        target.push(to_2d(p));
+                    }
+                } else {
+                    target.push(to_2d(&mv.position));
+                }
+                if custom {
+                    info.max_print_z_custom = info.max_print_z_custom.max(mv.print_z);
+                } else {
+                    info.max_print_z = info.max_print_z.max(mv.print_z);
+                }
+            }
+        }
+
+        let mut valid = true;
+        let mut print_area_dedupe: BTreeMap<i32, std::collections::BTreeSet<(i32, i32)>> = BTreeMap::new();
+        let mut print_height_dedupe: BTreeMap<i32, std::collections::BTreeSet<(i32, i32)>> = BTreeMap::new();
+        fn add_unique_error(
+            target: &mut BTreeMap<i32, Vec<(i32, i32)>>,
+            dedupe: &mut BTreeMap<i32, std::collections::BTreeSet<(i32, i32)>>,
+            extruder_id: i32,
+            filament_id: i32,
+            object_label_id: i32,
+        ) {
+            let item = (filament_id, object_label_id);
+            if dedupe.entry(extruder_id).or_default().insert(item) {
+                target.entry(extruder_id).or_default().push(item);
+            }
+        }
+        let plate_offset = (lrint(scale(self.m_x_offset)), lrint(scale(self.m_y_offset)));
+        let plate_printable_translated: Vec<(i64, i64)> =
+            plate_printable_poly.iter().map(|p| (p.0 + plate_offset.0, p.1 + plate_offset.1)).collect();
+        let mut plate_printable_bbox = Bb::of(&plate_printable_translated);
+        if plate_printable_translated.len() >= 3 {
+            // BoundingBoxBase::offset(scale_(2.0)): PointClass v(delta, delta), lrint.
+            let d = lrint(scale(2.0));
+            plate_printable_bbox.min = (plate_printable_bbox.min.0 - d, plate_printable_bbox.min.1 - d);
+            plate_printable_bbox.max = (plate_printable_bbox.max.0 + d, plate_printable_bbox.max.1 + d);
+        } else {
+            plate_printable_bbox.defined = false;
+        }
+
+        let unprintable_bbs: Vec<Vec<Bb>> = unprintable_areas
+            .iter()
+            .map(|polys| {
+                polys
+                    .iter()
+                    .map(|poly| Bb::of(&poly.points.iter().map(|p| (p.x as i64 + plate_offset.0, p.y as i64 + plate_offset.1)).collect::<Vec<_>>()))
+                    .collect()
+            })
+            .collect();
+        for (&object_label_id, layer_pos) in &gcode_path_pos {
+            for (&layer_id, path_pos) in layer_pos {
+                for (&filament_id, info) in path_pos {
+                    let extruder_id = get_extruder_id_for_filament(filament_id, layer_id);
+                    if extruder_id < 0 || extruder_id >= extruder_size {
+                        continue;
+                    }
+                    if info.pos.is_empty() {
+                        continue;
+                    }
+                    let bbox = Bb::of(&info.pos);
+                    if plate_printable_bbox.defined && !plate_printable_bbox.contains(&bbox) {
+                        self.m_result.gcode_check_result.error_code |= 1 << 2;
+                        add_unique_error(&mut self.m_result.gcode_check_result.print_area_error_infos, &mut print_area_dedupe, extruder_id, filament_id, object_label_id);
+                        valid = false;
+                    }
+                    if info.max_print_z as f64 > plate_printable_height {
+                        self.m_result.gcode_check_result.error_code |= 1 << 3;
+                        add_unique_error(&mut self.m_result.gcode_check_result.print_height_error_infos, &mut print_height_dedupe, extruder_id, filament_id, object_label_id);
+                        valid = false;
+                    }
+                    if extruder_size > 1 {
+                        if (extruder_id as usize) < unprintable_bbs.len() {
+                            for poly_bb in &unprintable_bbs[extruder_id as usize] {
+                                if poly_bb.overlap(&bbox) {
+                                    self.m_result.gcode_check_result.error_code |= 1;
+                                    add_unique_error(&mut self.m_result.gcode_check_result.print_area_error_infos, &mut print_area_dedupe, extruder_id, filament_id, object_label_id);
+                                    valid = false;
+                                }
+                            }
+                        }
+                        if (extruder_id as usize) < printable_heights.len() && info.max_print_z as f64 > printable_heights[extruder_id as usize] {
+                            self.m_result.gcode_check_result.error_code |= 1 << 1;
+                            add_unique_error(&mut self.m_result.gcode_check_result.print_height_error_infos, &mut print_height_dedupe, extruder_id, filament_id, object_label_id);
+                            if filament_id >= 0 && (filament_id as usize) < self.m_result.limit_filament_maps.len() {
+                                self.m_result.limit_filament_maps[filament_id as usize] |= 1 << extruder_id;
+                            }
+                            valid = false;
+                        }
+                        for (i, polys) in unprintable_bbs.iter().enumerate() {
+                            for poly_bb in polys {
+                                if !poly_bb.overlap(&bbox) {
+                                    continue;
+                                }
+                                if filament_id >= 0 && (filament_id as usize) < self.m_result.limit_filament_maps.len() {
+                                    self.m_result.limit_filament_maps[filament_id as usize] |= 1 << i;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // apply unprintable filament type result (inside the object loop, as the pin has it).
+            for (extruder_id, filament_ids) in unprintable_filament_types.iter().enumerate() {
+                for &filament_id in filament_ids {
+                    if filament_id >= 0 && (filament_id as usize) < self.m_result.limit_filament_maps.len() {
+                        self.m_result.limit_filament_maps[filament_id as usize] |= 1 << extruder_id;
+                    }
+                }
+            }
+        }
+        valid
+    }
+
+    /// `process_buffer` without the `finalize` of [`process_gcode`]: the export runs
+    /// `check_multi_extruder_gcode_valid` between the two (GCode.cpp 2129-2141).
+    pub fn process_gcode_unfinalized(&mut self, gcode: &str) {
+        self.process_buffer(gcode);
     }
 
     /// Thin convenience wrapper used by the caller (mirrors `process_buffer`).

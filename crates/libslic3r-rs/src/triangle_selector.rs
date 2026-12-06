@@ -665,7 +665,12 @@ impl Cursor {
             radius_sqr = sqr_f32(radius_world); // TriangleSelector.cpp:2053
             // trafo_normal = trafo.linear().inverse().transpose();  // TriangleSelector.cpp:2054
             let lin = linear_f32(&trafo);
-            let inv = lin.try_inverse().unwrap_or_else(Matrix3f::zeros);
+            // R1037 EIGEN_MIN_INVERSE_PIN: `Matrix3f::inverse()` of the fixed-size linear block (InverseImpl.h)
+            let inv = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+                crate::geometry::geometry::eigen::mat3f_inverse(&lin)
+            } else {
+                lin.try_inverse().unwrap_or_else(Matrix3f::zeros)
+            };
             let tn = inv.transpose();
             trafo_normal.fixed_view_mut::<3, 3>(0, 0).copy_from(&tn);
         }
@@ -740,7 +745,12 @@ impl Cursor {
         base.radius_sqr = sqr_f32(height_); // TriangleSelector.cpp:1136
         // trafo_normal = trafo.linear().inverse().transpose();  // TriangleSelector.cpp:1137
         let lin = linear_f32(&base.trafo);
-        let inv = lin.try_inverse().unwrap_or_else(Matrix3f::zeros);
+        // R1037 EIGEN_MIN_INVERSE_PIN: `Matrix3f::inverse()` of the fixed-size linear block (InverseImpl.h)
+        let inv = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+            crate::geometry::geometry::eigen::mat3f_inverse(&lin)
+        } else {
+            lin.try_inverse().unwrap_or_else(Matrix3f::zeros)
+        };
         let tn = inv.transpose();
         base.trafo_normal = Transform3f::zeros();
         base.trafo_normal.fixed_view_mut::<3, 3>(0, 0).copy_from(&tn);
@@ -1654,7 +1664,12 @@ impl TriangleSelector {
                 // Matrix3f normal_matrix = trafo_no_translate.matrix().block(0,0,3,3).inverse().transpose().cast<float>();
                 // TriangleSelector.cpp:312
                 let block = trafo_no_translate.fixed_view::<3, 3>(0, 0).into_owned();
-                let inv = block.try_inverse().unwrap_or_else(nalgebra::Matrix3::<f64>::zeros);
+                // R1037 EIGEN_MIN_INVERSE_PIN: the inverse of a dynamic-size block is PartialPivLU's (InverseImpl.h general case)
+                let inv = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+                    crate::geometry::geometry::eigen::block3_inverse_partial_piv_lu(&block)
+                } else {
+                    block.try_inverse().unwrap_or_else(nalgebra::Matrix3::<f64>::zeros)
+                };
                 let normal_matrix: Matrix3f = inv.transpose().cast::<f32>();
                 let world_normal_z = (normal_matrix * facet_normal).normalize().z; // TriangleSelector.cpp:313
                 if !visited[facet as usize] && (highlight_by_angle_deg == 0.0 || world_normal_z < highlight_angle_limit) {
@@ -1725,7 +1740,12 @@ impl TriangleSelector {
             let facet_normal = self.m_face_normals[self.m_triangles[current_facet as usize].source_triangle as usize]; // TriangleSelector.cpp:361
             // TriangleSelector.cpp:362
             let block = trafo_no_translate.fixed_view::<3, 3>(0, 0).into_owned();
-            let inv = block.try_inverse().unwrap_or_else(nalgebra::Matrix3::<f64>::zeros);
+            // R1037 EIGEN_MIN_INVERSE_PIN: the inverse of a dynamic-size block is PartialPivLU's (InverseImpl.h general case)
+            let inv = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+                crate::geometry::geometry::eigen::block3_inverse_partial_piv_lu(&block)
+            } else {
+                block.try_inverse().unwrap_or_else(nalgebra::Matrix3::<f64>::zeros)
+            };
             let normal_matrix: Matrix3f = inv.transpose().cast::<f32>();
             let world_normal_z = (normal_matrix * facet_normal).normalize().z; // TriangleSelector.cpp:363
             if !visited[current_facet as usize] && (highlight_by_angle_deg == 0.0 || world_normal_z < highlight_angle_limit) {

@@ -1,0 +1,73 @@
+"""Record or check the result events slicer_cli prints after the export (main.cpp 313-380
+`emit_gcode_result_diagnostics`) that the port prints too.
+
+timelapse_warning (main.cpp 364-369): GCodeProcessorResult::timelapse_warning_code, set by GCode::_do_export from the
+print's configuration (GCode.cpp 2089-2099): +1 an i3 printer in spiral vase mode, +2 an i3 printer printing by
+object, +4 a smooth timelapse without a prime tower (the tower as Print::apply left it: a one-filament job has none).
+Jobs: the 25.6 mm cube with the calibration project's settings (X1C, CoreXY): smooth timelapse with the tower off
+(fires, 4), smooth timelapse with the tower on in the settings of this one-filament job (fires, 4: the tower is
+normalized off), the traditional timelapse (does not fire). Compared: the exit status and the timelapse_warning event
+lines.
+
+filament_unprintable (main.cpp 345-357): GCodeProcessorResult::filament_printable_reuslt, set by GCode::_do_export
+(GCode.cpp 2117-2127): the first layer's filaments whose first-layer bed temperature on curr_bed_type is 0. Print::validate
+refuses a filament whose other-layers temperature is 0 (Print.cpp 1806-1825), so the event needs a first-layer
+temperature of 0 under a non-zero one. Job: the cube on the Cool Plate with cool_plate_temp_initial_layer 0 and
+cool_plate_temp 35 (fires, filament 0, "cool_plate"); the jobs above do not fire it.
+
+validation_error (main.cpp 470-490, 12045-12048): a plate Print::validate refuses (Print.cpp 1806-1829: the Cool Plate
+with cool_plate_temp 0) exits 1 with the event printed once. Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI.
+"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
+MODEL = ROOT / "tests/rust-engine/fixtures/Cube_25.6.stl"
+VECTORS = Path(__file__).with_name("data") / "result_events.json"
+KINDS = ('"event":"timelapse_warning"', '"event":"filament_unprintable"', '"event":"validation_error"')
+CASES = {
+    "smooth-no-tower": {"timelapse_type": "1", "enable_prime_tower": "0"},
+    "smooth-tower-one-filament": {"timelapse_type": "1", "enable_prime_tower": "1"},
+    "traditional": {"timelapse_type": "0"},
+    "first-layer-bed-zero": {"curr_bed_type": "Cool Plate", "cool_plate_temp_initial_layer": ["0"], "cool_plate_temp": ["35"]},
+    "refused-plate-bed-zero": {"curr_bed_type": "Cool Plate", "cool_plate_temp_initial_layer": ["0"], "cool_plate_temp": ["0"]},
+}
+
+
+def slice_case(binary, directory, changes):
+    directory.mkdir()
+    with ZipFile(PROJECT) as project:
+        settings = json.loads(project.read("Metadata/project_settings.config"))
+    settings.update(changes)
+    profile, output, model = directory / "settings.json", directory / "out.gcode", directory / MODEL.name
+    profile.write_text(json.dumps(settings))
+    shutil.copyfile(MODEL, model)
+    run = subprocess.run([str(binary), "--config", str(profile), "-o", str(output), str(model)], cwd=directory,
+                         capture_output=True, text=True)
+    events = [line for line in run.stdout.splitlines() if any(kind in line for kind in KINDS)]
+    return {"status": run.returncode, "events": events}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--record", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        actual = {name: slice_case(args.binary.resolve(), Path(tmp) / name, change) for name, change in CASES.items()}
+    if args.record:
+        VECTORS.write_text(json.dumps(actual, indent=2) + "\n")
+    else:
+        expected = json.loads(VECTORS.read_text())
+        for name, result in actual.items():
+            assert result == expected[name], (name, result, expected[name])
+
+
+if __name__ == "__main__":
+    main()

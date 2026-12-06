@@ -32,6 +32,7 @@ from collections import OrderedDict, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import file_map as fm  # noqa: E402
+import third_party as tp  # noqa: E402
 
 OUT_MD = os.path.join(fm.REPO, "docs", "parity", "PORT_CHECKLIST.md")
 VERIFIED_JSON = os.path.join(HERE, "port_checklist_verified.json")
@@ -140,31 +141,42 @@ def rows_of_extra(name, files, rust, verified):
     that name, verified when the evidence list names it."""
     src_root = os.path.dirname(fm.CPP_ROOT)
     rs_path = os.path.join(fm.RS_ROOT, rust)
-    have = {}
-    if os.path.exists(rs_path):
-        for f in fm.rust_functions(rs_path):
+    # Every Rust function of a name (an overload under the C++ name through a trait counts as one more).
+    have = defaultdict(list)
+    rs_files = []
+    if os.path.isfile(rs_path):
+        rs_files = [rs_path]
+    elif os.path.isdir(rs_path):
+        for d, _, fs in os.walk(rs_path):
+            rs_files += [os.path.join(d, f) for f in sorted(fs) if f.endswith(".rs")]
+    for path in rs_files:
+        for f in fm.rust_functions(path):
             if not f["test"]:
-                have.setdefault(fm.letters(f["name"]), (f["line"], bool(f.get("deviation"))))
-    rows, special, credited = [], {}, set()
+                have[fm.letters(f["name"])].append((f["line"], bool(f.get("deviation"))))
+    rows, special, credited = [], {}, defaultdict(int)
     for rel in files:
         for c in fm.cpp_functions(os.path.join(src_root, rel)):
             if c["kind"] != "fn":
                 special[c["kind"]] = special.get(c["kind"], 0) + 1
                 continue
             q = qual(c["cls"], c["name"])
-            line, deviates = have.get(fm.letters(c["name"]), (None, False))
-            if line is None:
+            fns = have.get(fm.letters(c["name"]), [])
+            if not fns:
                 rows.append((q, c["line"], c["tokens"], rust, None, "not started", ""))
-            elif q in credited:
-                # The Rust file has one function of this name: it stands for the first overload.
+                continue
+            k = credited[q]
+            if k >= len(fns):
+                # Fewer Rust functions of this name than C++ overloads: the first ones stand for them.
                 rows.append((q, c["line"], c["tokens"], rust, None, "partial",
                              "another overload of the name is ported"))
-            elif deviates:
+                continue
+            credited[q] += 1
+            line, deviates = fns[k]
+            if deviates:
                 # The Rust body carries a deviation marker (FIDELITY-NOTE and the like).
-                credited.add(q)
                 rows.append((q, c["line"], c["tokens"], rust, line, "partial",
                              "the Rust body is marked as deviating from the C++"))
-            elif credited.add(q) is None and (name, q) in verified:
+            elif (name, q) in verified:
                 rows.append((q, c["line"], c["tokens"], rust, line, "verified", "R%s: %s" % verified[(name, q)]))
             else:
                 rows.append((q, c["line"], c["tokens"], rust, line, "ported", ""))
@@ -216,8 +228,11 @@ def build():
                       "rust": rust if os.path.exists(os.path.join(fm.RS_ROOT, rust)) else "",
                       "name_match": "words", "special": special, "rows": rows})
     files.sort(key=lambda f: f["cpp"].lower())
+    libs = tp.build(verified)
+    for lib in libs:
+        used.update(("third-party/" + lib["name"], r[0]) for r in lib["rows"] if r[4] == "verified")
     stale = sorted(k for k in verified if k not in used)
-    return files, stale, shim_calls()
+    return files, stale, shim_calls(), libs
 
 
 def tally(rows):
@@ -247,7 +262,7 @@ def file_status(f):
     return "partial"
 
 
-def render(files, stale, shims):
+def render(files, stale, shims, libs=()):
     all_rows = [r for f in files for r in f["rows"]]
     n, t = tally(all_rows)
     total, ttotal = sum(n.values()), sum(t.values())
@@ -270,6 +285,13 @@ def render(files, stale, shims):
     w("## Overall\n")
     w("**%s of the named C++ functions are ported or verified (%d of %d); %s by size of body.**\n" % (
         pct(done, total), done, total, pct(tdone, ttotal)))
+    if libs:
+        trows = [r for lib in libs for r in lib["rows"]]
+        tdone_n = sum(1 for r in trows if r[4] in ("ported", "verified"))
+        w("Third-party code, counted apart (section *Third-party code* below): %s of the symbols libslic3r uses from"
+          " the libraries it includes are ported or verified (%d of %d); %d engine call sites of crates.io"
+          " stand-ins.\n" % (pct(tdone_n, len(trows)), tdone_n, len(trows),
+                             sum(len(lib["stand_ins"]) for lib in libs)))
     w("| Status | Functions | Share | By body tokens |")
     w("|-|-|-|-|")
     for s in ORDER:
@@ -350,6 +372,8 @@ def render(files, stale, shims):
                 w("- %s `%s` (line %d)%s%s" % (MARK[st], short, line, where, (" — " + note) if note else ""))
             w("")
 
+    if libs:
+        w(tp.render(libs, MARK, pct, ORDER))
     w("## C++ behind the FFI shims\n")
     w("Functions of the shim crates called from `crates/libslic3r-rs/src`, with the number of call sites. What each")
     w("stands for is in [`../rust-engine/parity/not-ported.md`](../rust-engine/parity/not-ported.md).\n")
@@ -368,8 +392,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="fail if the committed checklist differs from a fresh one")
     args = ap.parse_args()
-    files, stale, shims = build()
-    md = render(files, stale, shims)
+    files, stale, shims, libs = build()
+    md = render(files, stale, shims, libs)
     if args.check:
         ok = os.path.exists(OUT_MD) and open(OUT_MD).read() == md
         print("port checklist is up to date" if ok else "port checklist is stale: run scripts/parity/port_checklist.py")

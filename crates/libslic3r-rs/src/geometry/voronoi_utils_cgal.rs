@@ -17,14 +17,10 @@
 //! and only falls back to the exact `MP_Float` kernel when the `double` result
 //! is not provably correct.
 //!
-//! CGAL is a native, non-wasm-safe C++ library and is intentionally NOT added to
-//! this crate (matching the established policy in `triangulation.rs`,
-//! `mesh_boolean.rs`, etc.). The *mathematical content* of the parabola-tangent
-//! predicates is fully expressible in `double` arithmetic — the exact/interval
-//! kernels exist purely as a robustness wrapper. We therefore port the predicate
-//! geometry and control flow faithfully on `f64` (== `impl::K`), and the
-//! `CGAL::sign(...)` calls become exact sign tests on the computed `f64`.
-//! See `divergences` in the port report.
+//! R1037: the two parabola predicates run as `Filtered_predicate` does, on cgal-min's
+//! `Interval_nt` and then its exact `Mpzf` (the crate `cgal-min`, a port of the CGAL 5.4 that
+//! libslic3r calls). `CGAL::orientation` of `impl::K` points (`Simple_cartesian<double>`, not a
+//! filtered kernel) stays a plain double evaluation, as in C++.
 //!
 //! BLOCKED SYMBOL (native, non-wasm dependency):
 //!   `is_voronoi_diagram_planar_intersection` is built on
@@ -49,7 +45,7 @@ use crate::geometry::{Line, Point};
 // https://en.wikipedia.org/wiki/Parabola#Proof_of_the_reflective_property
 // https://math.stackexchange.com/q/2439647/2439663#comment5039739_2439663
 // VoronoiUtilsCgal.cpp:31 `namespace impl`
-mod impl_ {
+pub mod impl_ {
     // VoronoiUtilsCgal.cpp:32 `using K = CGAL::Simple_cartesian<double>;`
     // CGAL kernel `K::Point_2` / `K::Vector_2` are modeled as `[f64; 2]`.
     pub type CgalPoint = [f64; 2];
@@ -89,70 +85,105 @@ mod impl_ {
         }
     }
 
-    // CGAL::orientation(p, q, r): sign of the cross product (q-p) x (r-p).
+    // CGAL::orientation(p, q, r) of `K::Point_2` with `K = CGAL::Simple_cartesian<double>`
+    // (VoronoiUtilsCgal.cpp:32, 131): unfiltered, kernel_ftC2.h:403-408 in double,
+    // `compare(a00*a11, a10*a01)`, whose answer is the sign of the difference of the two products.
     #[inline]
     pub fn orientation(p: CgalPoint, q: CgalPoint, r: CgalPoint) -> Orientation {
         let v = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
         sign(v)
     }
 
-    // CGAL::scalar_product(a, b)
-    #[inline]
-    fn scalar_product(a: CgalVector, b: CgalVector) -> f64 {
-        a[0] * b[0] + a[1] * b[1]
+    // The two predicates below are templates over the kernel (VoronoiUtilsCgal.cpp:39-123) that C++
+    // only ever runs through `CGAL::Filtered_predicate<Pred<EK>, Pred<FK>, C2E, C2F>`
+    // (VoronoiUtilsCgal.cpp:125-126): first in `FK = Simple_cartesian<Interval_nt_advanced>`, then,
+    // when the interval sign is uncertain, in `EK = Simple_cartesian<MP_Float>` (exact). Here they are
+    // generic over cgal-min's number trait and run the same way: `Interval_nt`, then `Mpzf` (exact,
+    // like MP_Float, so the sign is the same).
+    use cgal_min::interval_nt::Interval_nt;
+    use cgal_min::kernel_ft_c2::Nt;
+    use cgal_min::mpzf::Mpzf;
+    use cgal_min::r#enum::Sign;
+
+    type NtVector<FT> = [FT; 2];
+
+    fn nt_point<FT: Nt>(p: CgalPoint) -> NtVector<FT> {
+        [FT::from_f64(p[0]), FT::from_f64(p[1])]
     }
 
-    // Vector_2::perpendicular(orientation):
-    //   COUNTERCLOCKWISE/LEFT_TURN -> (-y,  x)
-    //   CLOCKWISE/RIGHT_TURN       -> ( y, -x)
-    #[inline]
-    fn perpendicular(v: CgalVector, o: Orientation) -> CgalVector {
+    fn nt_sub<FT: Nt>(a: &NtVector<FT>, b: &NtVector<FT>) -> NtVector<FT> {
+        [a[0].sub(&b[0]), a[1].sub(&b[1])]
+    }
+
+    // CGAL::scalar_product(a, b) (Cartesian/function_objects.h `Compute_scalar_product_2`:
+    // `a.x() * b.x() + a.y() * b.y()`)
+    fn nt_scalar_product<FT: Nt>(a: &NtVector<FT>, b: &NtVector<FT>) -> FT {
+        a[0].mul(&b[0]).add(&a[1].mul(&b[1]))
+    }
+
+    // Vector_2::perpendicular(o) (Cartesian/function_objects.h `Construct_perpendicular_vector_2`):
+    // COUNTERCLOCKWISE -> (-y, x), otherwise (y, -x); COLLINEAR is a precondition failure.
+    fn nt_perpendicular<FT: Nt>(v: &NtVector<FT>, o: Orientation) -> NtVector<FT> {
+        let zero = FT::from_f64(0.0);
         match o {
-            Orientation::LeftTurn => [-v[1], v[0]],
-            Orientation::RightTurn => [v[1], -v[0]],
-            // perpendicular(COLLINEAR) is undefined in CGAL; never used here
-            // because callers assert LEFT_TURN || RIGHT_TURN.
-            Orientation::Collinear => [-v[1], v[0]],
+            Orientation::LeftTurn => [zero.sub(&v[1]), v[0].clone()],
+            _ => [v[1].clone(), zero.sub(&v[0])],
+        }
+    }
+
+    fn from_sign(s: Sign) -> Orientation {
+        match s {
+            Sign::POSITIVE => Orientation::LeftTurn,
+            Sign::NEGATIVE => Orientation::RightTurn,
+            Sign::ZERO => Orientation::Collinear,
         }
     }
 
     // VoronoiUtilsCgal.cpp:39-59
     // template<typename K>
     // inline typename K::Vector_2 calculate_parabolic_tangent_vector(...)
-    #[inline]
-    pub fn calculate_parabolic_tangent_vector(
+    fn calculate_parabolic_tangent_vector<FT: Nt>(
         // Test point on the parabola, where the tangent will be calculated.
-        p: CgalPoint,
+        p: &NtVector<FT>,
         // Focus point of the parabola.
-        f: CgalPoint,
+        f: &NtVector<FT>,
         // Points of a directrix of the parabola.
-        u: CgalPoint,
-        v: CgalPoint,
+        u: &NtVector<FT>,
+        v: &NtVector<FT>,
         // On which side of the parabolic segment endpoints the focus point is, which determines the orientation of the tangent.
         tangent_orientation: Orientation,
-    ) -> CgalVector {
+    ) -> NtVector<FT> {
         // VoronoiUtilsCgal.cpp:54 const Vector_2 directrix_vec = v - u;
-        let directrix_vec: CgalVector = [v[0] - u[0], v[1] - u[1]];
+        let directrix_vec = nt_sub(v, u);
         // VoronoiUtilsCgal.cpp:55 const RT directrix_vec_sqr_length = CGAL::scalar_product(directrix_vec, directrix_vec);
-        let directrix_vec_sqr_length = scalar_product(directrix_vec, directrix_vec);
+        let directrix_vec_sqr_length = nt_scalar_product(&directrix_vec, &directrix_vec);
         // VoronoiUtilsCgal.cpp:56
         // Vector_2 focus_vec = (f - u) * directrix_vec_sqr_length - directrix_vec * CGAL::scalar_product(directrix_vec, p - u);
-        let f_minus_u: CgalVector = [f[0] - u[0], f[1] - u[1]];
-        let p_minus_u: CgalVector = [p[0] - u[0], p[1] - u[1]];
-        let proj = scalar_product(directrix_vec, p_minus_u);
-        let focus_vec: CgalVector = [
-            f_minus_u[0] * directrix_vec_sqr_length - directrix_vec[0] * proj,
-            f_minus_u[1] * directrix_vec_sqr_length - directrix_vec[1] * proj,
+        let f_minus_u = nt_sub(f, u);
+        let proj = nt_scalar_product(&directrix_vec, &nt_sub(p, u));
+        let focus_vec = [
+            f_minus_u[0].mul(&directrix_vec_sqr_length).sub(&directrix_vec[0].mul(&proj)),
+            f_minus_u[1].mul(&directrix_vec_sqr_length).sub(&directrix_vec[1].mul(&proj)),
         ];
         // VoronoiUtilsCgal.cpp:57 Vector_2 tangent_vec = focus_vec.perpendicular(tangent_orientation);
-        let tangent_vec = perpendicular(focus_vec, tangent_orientation);
         // VoronoiUtilsCgal.cpp:58 return tangent_vec;
-        tangent_vec
+        nt_perpendicular(&focus_vec, tangent_orientation)
     }
 
-    // VoronoiUtilsCgal.cpp:61-88
-    // template<typename K> struct ParabolicTangentToSegmentOrientationPredicate
-    // result_type operator()(...)
+    // VoronoiUtilsCgal.cpp:61-88, `ParabolicTangentToSegmentOrientationPredicate<K>::operator()` in
+    // the number type FT; `None` is an uncertain interval sign.
+    fn parabolic_tangent_to_segment_orientation_nt<FT: Nt>(p: CgalPoint, q: CgalPoint, f: CgalPoint, u: CgalPoint, v: CgalPoint, tangent_orientation: Orientation) -> Option<Orientation> {
+        let p = nt_point::<FT>(p);
+        // VoronoiUtilsCgal.cpp:83 Vector_2 tangent_vec = calculate_parabolic_tangent_vector<K>(p, f, u, v, tangent_orientation);
+        let tangent_vec = calculate_parabolic_tangent_vector(&p, &nt_point(f), &nt_point(u), &nt_point(v), tangent_orientation);
+        // VoronoiUtilsCgal.cpp:84 Vector_2 linear_vec = q - p;
+        let linear_vec = nt_sub(&nt_point(q), &p);
+        // VoronoiUtilsCgal.cpp:86 return CGAL::sign(tangent_vec.x() * linear_vec.y() - tangent_vec.y() * linear_vec.x());
+        tangent_vec[0].mul(&linear_vec[1]).sub(&tangent_vec[1].mul(&linear_vec[0])).sign().map(from_sign)
+    }
+
+    // VoronoiUtilsCgal.cpp:125 `ParabolicTangentToSegmentOrientationPredicateFiltered()(p, q, f, u, v, o)`:
+    // Filtered_predicate.h, the interval stage, then the exact one.
     #[allow(clippy::too_many_arguments)]
     pub fn parabolic_tangent_to_segment_orientation(
         // Test point on the parabola, where the tangent will be calculated.
@@ -168,23 +199,38 @@ mod impl_ {
         tangent_orientation: Orientation,
     ) -> Orientation {
         // VoronoiUtilsCgal.cpp:81
-        debug_assert!(
-            tangent_orientation == Orientation::LeftTurn
-                || tangent_orientation == Orientation::RightTurn
-        );
-
-        // VoronoiUtilsCgal.cpp:83 Vector_2 tangent_vec = calculate_parabolic_tangent_vector<K>(p, f, u, v, tangent_orientation);
-        let tangent_vec = calculate_parabolic_tangent_vector(p, f, u, v, tangent_orientation);
-        // VoronoiUtilsCgal.cpp:84 Vector_2 linear_vec = q - p;
-        let linear_vec: CgalVector = [q[0] - p[0], q[1] - p[1]];
-
-        // VoronoiUtilsCgal.cpp:86 return CGAL::sign(tangent_vec.x() * linear_vec.y() - tangent_vec.y() * linear_vec.x());
-        sign(tangent_vec[0] * linear_vec[1] - tangent_vec[1] * linear_vec[0])
+        debug_assert!(tangent_orientation == Orientation::LeftTurn || tangent_orientation == Orientation::RightTurn);
+        if let Some(o) = parabolic_tangent_to_segment_orientation_nt::<Interval_nt>(p, q, f, u, v, tangent_orientation) {
+            return o;
+        }
+        parabolic_tangent_to_segment_orientation_nt::<Mpzf>(p, q, f, u, v, tangent_orientation).expect("the exact stage answers")
     }
 
-    // VoronoiUtilsCgal.cpp:90-123
-    // template<typename K> struct ParabolicTangentToParabolicTangentOrientationPredicate
-    // result_type operator()(...)
+    // VoronoiUtilsCgal.cpp:90-123, `ParabolicTangentToParabolicTangentOrientationPredicate<K>::operator()`
+    // in the number type FT.
+    #[allow(clippy::too_many_arguments)]
+    fn parabolic_tangent_to_parabolic_tangent_orientation_nt<FT: Nt>(
+        p: CgalPoint,
+        f_0: CgalPoint,
+        u_0: CgalPoint,
+        v_0: CgalPoint,
+        tangent_orientation_0: Orientation,
+        f_1: CgalPoint,
+        u_1: CgalPoint,
+        v_1: CgalPoint,
+        tangent_orientation_1: Orientation,
+    ) -> Option<Orientation> {
+        let p = nt_point::<FT>(p);
+        // VoronoiUtilsCgal.cpp:118 Vector_2 tangent_vec_0 = calculate_parabolic_tangent_vector<K>(p, f_0, u_0, v_0, tangent_orientation_0);
+        let tangent_vec_0 = calculate_parabolic_tangent_vector(&p, &nt_point(f_0), &nt_point(u_0), &nt_point(v_0), tangent_orientation_0);
+        // VoronoiUtilsCgal.cpp:119 Vector_2 tangent_vec_1 = calculate_parabolic_tangent_vector<K>(p, f_1, u_1, v_1, tangent_orientation_1);
+        let tangent_vec_1 = calculate_parabolic_tangent_vector(&p, &nt_point(f_1), &nt_point(u_1), &nt_point(v_1), tangent_orientation_1);
+        // VoronoiUtilsCgal.cpp:121 return CGAL::sign(tangent_vec_0.x() * tangent_vec_1.y() - tangent_vec_0.y() * tangent_vec_1.x());
+        tangent_vec_0[0].mul(&tangent_vec_1[1]).sub(&tangent_vec_0[1].mul(&tangent_vec_1[0])).sign().map(from_sign)
+    }
+
+    // VoronoiUtilsCgal.cpp:126 `ParabolicTangentToParabolicTangentOrientationPredicateFiltered()(...)`:
+    // Filtered_predicate.h, the interval stage, then the exact one.
     #[allow(clippy::too_many_arguments)]
     pub fn parabolic_tangent_to_parabolic_tangent_orientation(
         // Common point on both parabolas, where the tangent will be calculated.
@@ -205,24 +251,13 @@ mod impl_ {
         tangent_orientation_1: Orientation,
     ) -> Orientation {
         // VoronoiUtilsCgal.cpp:115-116
-        debug_assert!(
-            tangent_orientation_0 == Orientation::LeftTurn
-                || tangent_orientation_0 == Orientation::RightTurn
-        );
-        debug_assert!(
-            tangent_orientation_1 == Orientation::LeftTurn
-                || tangent_orientation_1 == Orientation::RightTurn
-        );
-
-        // VoronoiUtilsCgal.cpp:118 Vector_2 tangent_vec_0 = calculate_parabolic_tangent_vector<K>(p, f_0, u_0, v_0, tangent_orientation_0);
-        let tangent_vec_0 =
-            calculate_parabolic_tangent_vector(p, f_0, u_0, v_0, tangent_orientation_0);
-        // VoronoiUtilsCgal.cpp:119 Vector_2 tangent_vec_1 = calculate_parabolic_tangent_vector<K>(p, f_1, u_1, v_1, tangent_orientation_1);
-        let tangent_vec_1 =
-            calculate_parabolic_tangent_vector(p, f_1, u_1, v_1, tangent_orientation_1);
-
-        // VoronoiUtilsCgal.cpp:121 return CGAL::sign(tangent_vec_0.x() * tangent_vec_1.y() - tangent_vec_0.y() * tangent_vec_1.x());
-        sign(tangent_vec_0[0] * tangent_vec_1[1] - tangent_vec_0[1] * tangent_vec_1[0])
+        debug_assert!(tangent_orientation_0 == Orientation::LeftTurn || tangent_orientation_0 == Orientation::RightTurn);
+        debug_assert!(tangent_orientation_1 == Orientation::LeftTurn || tangent_orientation_1 == Orientation::RightTurn);
+        if let Some(o) = parabolic_tangent_to_parabolic_tangent_orientation_nt::<Interval_nt>(p, f_0, u_0, v_0, tangent_orientation_0, f_1, u_1, v_1, tangent_orientation_1) {
+            return o;
+        }
+        parabolic_tangent_to_parabolic_tangent_orientation_nt::<Mpzf>(p, f_0, u_0, v_0, tangent_orientation_0, f_1, u_1, v_1, tangent_orientation_1)
+            .expect("the exact stage answers")
     }
 } // namespace impl
 
@@ -231,8 +266,8 @@ use impl_::Orientation;
 // VoronoiUtilsCgal.cpp:129-130
 // using ParabolicTangentToSegmentOrientation = impl::ParabolicTangentToSegmentOrientationPredicateFiltered;
 // using ParabolicTangentToParabolicTangentOrientation = impl::ParabolicTangentToParabolicTangentOrientationPredicateFiltered;
-// (The "Filtered" exact/interval kernel wrapper is replaced by the direct `f64`
-//  predicate above; see module notes.)
+// (`impl_::parabolic_tangent_to_segment_orientation` and
+//  `impl_::parabolic_tangent_to_parabolic_tangent_orientation` are the filtered predicates.)
 
 // VoronoiUtilsCgal.cpp:131 using CGAL_Point = impl::K::Point_2;
 type CgalPoint = impl_::CgalPoint;

@@ -53,9 +53,12 @@ fn painted_cube_slices_end_to_end() {
     // two painted faces force per-layer tool alternation. The start-gcode
     // template carries a couple of its own T lines, so require clearly more
     // than that — one change per painted layer band at minimum.
+    // R1037 SET_EXTRUDER_MULTI_PIN: without a tower the change is GCode::set_extruder (GCode.cpp 8617-8988), whose
+    // T line is the template's `T[next_extruder]` (or a bare `T1` the function adds, 8921-8926), not the
+    // `T1 ; tool change` of the earlier fallback; both are counted.
     let toolchanges = gcode
         .lines()
-        .filter(|l| l.starts_with("T1") && l.contains("tool change"))
+        .filter(|l| l.trim_end() == "T1" || (l.starts_with("T1") && l.contains("tool change")))
         .count();
     assert!(
         toolchanges >= 10,

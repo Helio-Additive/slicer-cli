@@ -1,0 +1,148 @@
+[
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::inverse",
+  "rust": "crates/eigen-min/src/lu/inverse_impl.rs:compute_inverse_size3",
+  "note": "fixed-size 3x3 (InverseImpl.h closed form, lu/inverse_impl.rs) and dynamic sizes up to 16 (InverseImpl.h general case: PartialPivLU, lu/partial_piv_lu.rs)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::determinant",
+  "rust": "crates/eigen-min/src/lu/determinant.rs:determinant3",
+  "note": "fixed-size 3x3 (Determinant.h)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::householderQr",
+  "rust": "crates/eigen-min/src/qr/householder_qr.rs:HouseholderQrF32",
+  "note": "MatrixXf"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::fullPivHouseholderQr",
+  "rust": "crates/eigen-min/src/qr/full_piv_householder_qr.rs:FullPivHouseholderQrF32",
+  "note": "MatrixXf"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::dot",
+  "rust": "crates/eigen-min/src/core/inner_product.rs:dot",
+  "note": "dynamic float vectors (InnerProduct.h)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Transform",
+  "rust": "crates/eigen-min/src/geometry/transform.rs:transform3d_affine_inverse",
+  "note": "the affine inverse and the float affine products libslic3r calls"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::PartialPivLU",
+  "rust": "crates/eigen-min/src/lu/partial_piv_lu.rs:PartialPivLu",
+  "cpp": "TriangleSelector.cpp:349 (MatrixBase::inverse of a dynamic-size block)",
+  "note": "unblocked_lu (size <= 16) and inverse() through trsmKernelL; the blocked path is not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::orientation",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:orientation_2",
+  "note": "Epick 2D (Triangulation via the CDT) and 3D (CutSurface.cpp 1352, 2547: orientation_3); VoronoiUtilsCgal's calls are Simple_cartesian<double> (plain double, libslic3r's voronoi_utils_cgal.rs)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_inexact_constructions_kernel",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_2"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Epick",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_3"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Spatial_sort_traits_adapter_2",
+  "rust": "crates/cgal-min/src/spatial_sort.rs:spatial_sort",
+  "note": "the adapter is the point-extraction closure of spatial_sort"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::First_of_pair_property_map",
+  "rust": "crates/cgal-min/src/spatial_sort.rs:spatial_sort",
+  "note": "the closure |p| p.0"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Interval_nt_advanced",
+  "rust": "crates/cgal-min/src/interval_nt.rs:Interval_nt"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::MP_Float",
+  "rust": "crates/cgal-min/src/mpzf.rs:Mpzf",
+  "note": "any exact ring type gives the predicates' sign; Mpzf's model (integer * 2^e) on 32-bit limbs"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Filtered_predicate",
+  "rust": "crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:parabolic_tangent_to_segment_orientation",
+  "note": "interval stage then exact stage; Epick's own filter chain is exact_predicates_inexact_constructions_kernel.rs"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation",
+  "rust": "crates/cgal-min/src/enum.rs:Orientation"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::opposite",
+  "rust": "crates/cgal-min/src/enum.rs:opposite"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::sign",
+  "rust": "crates/cgal-min/src/enum.rs:Sign"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Surface_mesh",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:Surface_mesh"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Vertex_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Vertex_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Halfedge_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Halfedge_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Edge_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Edge_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Face_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Face_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::IO::write_OFF",
+  "rust": "",
+  "note": "debug output only (CutSurface.cpp DEBUG_OUTPUT_DIR / debug helpers), not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::IO::read_OFF",
+  "rust": "",
+  "note": "debug helper only (CutSurface.cpp 4086), not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Color",
+  "rust": "",
+  "note": "debug output colours only, not ported"
+ }
+]

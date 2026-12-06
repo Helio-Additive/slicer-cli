@@ -1607,6 +1607,7 @@ pub fn slice_mode_files_for_cli(
     let slice_started = std::time::Instant::now();
     let (print, _, objects) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
     print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
+    cli_emit_filament_map_limited(&print);
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(1, None, 100, "Slicing finished");
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
@@ -1713,6 +1714,7 @@ fn slice_files_to_gcode_for_cli(
     print
         .export_gcode(output)
         .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
         eprintln!(
@@ -1957,6 +1959,133 @@ fn cli_bed_size_text(config: &DynamicPrintConfig) -> String {
         text += &format!(" x {}", cli_mm_text(height));
     }
     text + " mm"
+}
+
+/// R1037 (faithful TIMELAPSE_WARNING_EVENT): main.cpp 364-369, the `TimelapseWarning` event of
+/// GCodeProcessorResult::timelapse_warning_code, which GCode::_do_export sets from the print's configuration
+/// (GCode.cpp 2089-2099): an i3 printer in spiral vase mode (+1), an i3 printer printing by object (+2), a smooth
+/// timelapse without a prime tower (+4). The print's own configuration is the one Print::apply normalized (a
+/// one-filament job's tower is off, CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL), as GCode's m_config is.
+fn cli_emit_timelapse_warning(print: &Print) {
+    let config = print.config();
+    let i3 = print.raw_settings.as_ref().and_then(|s| s.get("printer_structure")).and_then(|v| v.as_str()) == Some("i3");
+    let mut code = 0i32;
+    // GCode.cpp 2090-2092: m_spiral_vase exists when spiral_mode is on.
+    if i3 && config.spiral_vase {
+        code += 1;
+    }
+    if i3 && config.print_sequence == crate::print_config::PrintSequence::ByObject {
+        code += 1 << 1;
+    }
+    // TimelapseType::tlSmooth = 1 (PrintConfig.hpp 245-248).
+    if config.timelapse_type == 1 && !config.enable_prime_tower {
+        code += 1 << 2;
+    }
+    if code == 0 {
+        return;
+    }
+    let mut m = serde_json::Map::new();
+    m.insert("code".into(), code.into());
+    m.insert("event".into(), "timelapse_warning".into());
+    m.insert("message".into(), "Timelapse configuration produced a warning".into());
+    m.insert("tag".into(), "TimelapseWarning".into());
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+    let _ = out.flush();
+}
+
+/// R1037 (gate FILAMENT_MAP_LIMITED_PIN): main.cpp 270-310 `emit_gcode_check_result`: the GCodeCheckResult of the
+/// export's check, when its error_code is not 0, with the flag names of its bits (GCodeProcessor.hpp 141-143) and the
+/// filament / object pairs per extruder (std::map keys, printed as strings).
+fn cli_emit_gcode_check(check: &crate::gcode::g_code_processor::GCodeCheckResult) {
+    use std::collections::BTreeMap;
+    let code = check.error_code;
+    if code == 0 {
+        return;
+    }
+    const BITS: [(i32, &str); 7] = [
+        (1 << 0, "multi_extruder_printable_area"),
+        (1 << 1, "multi_extruder_printable_height"),
+        (1 << 2, "plate_printable_area"),
+        (1 << 3, "plate_printable_height"),
+        (1 << 4, "wrapping_detection_area"),
+        (1 << 10, "filament_map"),
+        (1 << 11, "printing_mass_over_limit"),
+    ];
+    let flags: Vec<serde_json::Value> = BITS.iter().filter(|(bit, _)| code & bit != 0).map(|(_, name)| (*name).into()).collect();
+    let infos = |m: &BTreeMap<i32, Vec<(i32, i32)>>| -> serde_json::Map<String, serde_json::Value> {
+        // json object keys sort as strings (nlohmann's std::map<std::string, ...>).
+        let mut by_key: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        for (extruder, entries) in m {
+            let list = entries
+                .iter()
+                .map(|&(filament_id, object_label_id)| serde_json::json!({"filament_id": filament_id, "object_label_id": object_label_id}))
+                .collect();
+            by_key.insert(extruder.to_string(), serde_json::Value::Array(list));
+        }
+        by_key.into_iter().collect()
+    };
+    let mut m = serde_json::Map::new();
+    m.insert("error_code".into(), code.into());
+    m.insert("event".into(), "gcode_check".into());
+    m.insert("flags".into(), serde_json::Value::Array(flags));
+    m.insert("message".into(), format!("Post-slice G-code check reported error_code {code}").into());
+    let areas = infos(&check.print_area_error_infos);
+    if !areas.is_empty() {
+        m.insert("print_area_errors".into(), serde_json::Value::Object(areas));
+    }
+    let heights = infos(&check.print_height_error_infos);
+    if !heights.is_empty() {
+        m.insert("print_height_errors".into(), serde_json::Value::Object(heights));
+    }
+    m.insert("tag".into(), "GCodeCheckResult".into());
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+    let _ = out.flush();
+}
+
+/// R1037 (gate FILAMENT_MAP_LIMITED_PIN, in print.rs): main.cpp 371-379, the `LimitFilamentMaps` event slicer_cli
+/// prints when the export's GCodeProcessorResult carries `limit_filament_maps` (GCode.cpp 2135-2139 runs the check
+/// whenever the print has a nozzle grouping), right after the export (before the slice mode's "Slicing finished").
+fn cli_emit_filament_map_limited(print: &Print) {
+    // main.cpp 270-310 `emit_gcode_check_result`, which main.cpp 340 runs before the filament_map_limited event.
+    if let Some(check) = print.export_gcode_check() {
+        cli_emit_gcode_check(&check);
+    }
+    // main.cpp 345-357, after the G-code check.
+    if let Some((conflict, plate_name)) = print.export_filament_printable() {
+        if !conflict.is_empty() {
+            let mut m = serde_json::Map::new();
+            m.insert("conflict_filament".into(), serde_json::Value::Array(conflict.into_iter().map(serde_json::Value::from).collect()));
+            m.insert("event".into(), "filament_unprintable".into());
+            m.insert("message".into(), "One or more filaments cannot be printed on their assigned extruder".into());
+            m.insert("plate_name".into(), plate_name.into());
+            m.insert("tag".into(), "FilamentPrintableResult".into());
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+            let _ = out.flush();
+        }
+    }
+    // main.cpp 364-369, after the G-code check (main.cpp 313-380 `emit_gcode_result_diagnostics`).
+    if crate::faithful_gate("TIMELAPSE_WARNING_EVENT") {
+        cli_emit_timelapse_warning(print);
+    }
+    let Some(maps) = print.export_limit_filament_maps() else { return };
+    if maps.is_empty() {
+        return;
+    }
+    let mut m = serde_json::Map::new();
+    m.insert("event".into(), "filament_map_limited".into());
+    m.insert("limit_filament_maps".into(), serde_json::Value::Array(maps.into_iter().map(serde_json::Value::from).collect()));
+    m.insert("message".into(), "The engine constrained the filament-to-extruder map".into());
+    m.insert("tag".into(), "LimitFilamentMaps".into());
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+    let _ = out.flush();
 }
 
 /// main.cpp 4764-4776 (and main.cpp 191-209 `emit_event`): the `ObjectsArranged` event, one JSON object with
@@ -4116,6 +4245,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     print
         .export_gcode(output)
         .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
         eprintln!(
@@ -5793,29 +5923,34 @@ fn apply_filament_overrides_in_json(json: &mut serde_json::Value) {
         // R1036 MULTI_NOZZLE_RETRACTION_LENGTH (faithful): PrintConfig.cpp 10552-10571 / 10626-10628, in
         // multi_nozzle_diameter_mode a nil filament row of retraction_length takes the machine value scaled to the
         // diameter filament_diameter_map selects for its filament (multi_nozzle_retraction_length, 163-166); an empty
-        // or listed (';') diameter keeps it. The pin throws a ConfigurationError for a filament_self_index that does
-        // not match the rows; the port keeps the values then.
+        // or listed (';') diameter keeps it. R1037: the rows go through print_config.rs's verified
+        // apply_multi_nozzle_retraction_length (R911). The pin throws a ConfigurationError there for a
+        // filament_self_index that does not match the rows or names a filament past the map; slicer_cli's front end
+        // repairs filament_self_index before Print::apply (main.cpp 1137-1160, 1772-1790: a short list grows to 1..N,
+        // an id past the table becomes 1), so no command-line job reaches the throw (a short list and an id of 9 on the
+        // H2D settings: exit 0, the repaired list in the config block); the port keeps the values for such rows.
         if key == "retraction_length" && crate::faithful_gate("MULTI_NOZZLE_RETRACTION_LENGTH") {
             let mode = matches!(obj.get("multi_nozzle_diameter_mode"), Some(serde_json::Value::String(s)) if s == "1" || s == "true")
                 || matches!(obj.get("multi_nozzle_diameter_mode"), Some(serde_json::Value::Bool(true)));
             let selected = strings(obj, "filament_diameter_map").unwrap_or_default();
             if let (true, Some(self_index)) = (mode, self_index.as_ref()) {
-                if self_index.len() == rows {
-                    for row in 0..rows {
-                        if filament[row] != "nil" {
-                            continue;
+                let reachable = self_index.len() == rows
+                    && (0..rows).all(|row| filament[row] != "nil" || (self_index[row] >= 1 && self_index[row] as usize <= selected.len()));
+                if reachable {
+                    use crate::config::{ConfigOptionFloatsNullable, ConfigOptionInts, ConfigOptionStrings};
+                    let parse = |s: &str| if s.trim() == "nil" { ConfigOptionFloatsNullable::nil_value() } else { s.trim().parse::<f64>().unwrap_or(0.0) };
+                    let mut config = DynamicPrintConfig::new();
+                    config.base.set_key_value("filament_self_index", Box::new(ConfigOptionInts::from_values(self_index.clone())));
+                    config.base.set_key_value("filament_diameter_map", Box::new(ConfigOptionStrings::from_values(selected.clone())));
+                    let filament_rows = ConfigOptionFloatsNullable::from_values(filament.iter().map(|s| parse(s)).collect());
+                    let mut retraction = ConfigOptionFloatsNullable::from_values(values.iter().map(|s| parse(s)).collect());
+                    let before = retraction.values.clone();
+                    if crate::print_config::config_def::apply_multi_nozzle_retraction_length(&config, &filament_rows, &mut retraction).is_ok() {
+                        for row in 0..rows {
+                            if retraction.values[row].to_bits() != before[row].to_bits() {
+                                values[row] = format!("{}", retraction.values[row]);
+                            }
                         }
-                        let filament_id = self_index[row];
-                        if filament_id < 1 || filament_id as usize > selected.len() {
-                            break;
-                        }
-                        let diameter_str = &selected[filament_id as usize - 1];
-                        if diameter_str.is_empty() || diameter_str.contains(';') {
-                            continue;
-                        }
-                        let diameter = crate::locales_utils::string_to_double_decimal_point(diameter_str).0;
-                        let preset = values[row].trim().parse::<f64>().unwrap_or(0.0);
-                        values[row] = format!("{}", crate::print_config::config_def::multi_nozzle_retraction_length(diameter, preset));
                     }
                 }
             }

@@ -44,6 +44,14 @@ CASES = {
     # "don't care" supports go to the layer's first filament that is not (GCode.cpp 5367-5375).
     "dontcare-support-filament": dict(DONTCARE, filament_is_support=["0", "1"]),
     "dontcare-soluble": dict(DONTCARE, filament_soluble=["0", "1"]),
+    # R1037 SET_INITIAL_EXTRUDER_PIN: filament 1 (the support base's) a support filament: the start G-code loads the
+    # first filament that is not one (filament 2, GCode.cpp 2840-2863, 3216), and GCode::set_extruder changes to the
+    # first layer's filament 1 right after the preamble (GCode.cpp 3276-3282, 8617-8988).
+    "set-first-filament-support": dict(TWO, support_type="normal(auto)", filament_is_support=["1", "0"]),
+    # R1037 SET_EXTRUDER_MULTI_PIN: the "don't care" job without the prime tower: every tool change is
+    # GCode::set_extruder (GCode.cpp 8617-8988: change_filament_gcode with the flush in place, the M104 of a shared
+    # extruder without a tower, 8928-8933) and the processor's M73 E countdown (GCodeProcessor.cpp 601, 1119).
+    "no-tower-dontcare": dict(DONTCARE, enable_prime_tower="0"),
 }
 # None (R1035): every file is slicer_cli's.
 OPEN = {}

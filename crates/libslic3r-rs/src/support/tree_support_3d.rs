@@ -10815,6 +10815,13 @@ pub fn generate_live_tree_support(
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
     let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
     faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    // R1037 TREE_VARIABLE_LAYER_HEIGHTS_PIN (faithful): Print::validate sets the flag before the slice (Print.cpp
+    // 1519-1532), and SupportParameters then resolves a default tree style to Hybrid instead of Organic
+    // (SupportParameters.hpp 199-211), which lays a raft without the organic pipeline's base loop. `=0`: the flag
+    // stays false.
+    if crate::faithful_gate("TREE_VARIABLE_LAYER_HEIGHTS_PIN") {
+        set_live_has_variable_layer_heights(print, k);
+    }
     let mut po = print.m_objects.remove(k);
     // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
     let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
@@ -10832,6 +10839,38 @@ pub fn generate_live_tree_support(
     let out = res.map(|()| live_support_layers_from_faithful(po.support_layers()));
     print.m_objects.insert(k, po);
     Some(out)
+}
+
+/// Print.cpp 1519-1532 (`Print::validate`, "Custom layering is not allowed for tree supports as of now"), for the
+/// object `k` of the faithful Print the live tree support runs on: `has_variable_layer_heights` is set when the
+/// object has support material (supports or a raft), a tree support type and custom layering (height ranges or a
+/// layer height profile) whose profile (PrintObject::update_layer_height_profile, the cache of Print.cpp 1505-1516)
+/// is not the fixed layering (`check_object_layers_fixed`). The organic-style refusal that follows (1531) is
+/// validate's error, which the command line has reported before the slice.
+fn set_live_has_variable_layer_heights(print: &mut pf::Print, k: usize) {
+    use crate::config::ConfigEnum;
+    use crate::print_config::config_def::is_tree;
+    use crate::print_config::enums::SupportType;
+    print.m_objects[k].has_variable_layer_heights = false;
+    let print_object = &print.m_objects[k];
+    let support_type = crate::gcode::wipe_tower::cfg_enum(print_object.config(), "support_type");
+    if !(print_object.has_support_material()
+        && is_tree(SupportType::from_int(support_type))
+        && print_object.model_object(print).has_custom_layering())
+    {
+        return;
+    }
+    let mut profile: Vec<f64> = Vec::new();
+    let mut nozzle_range_reset = false;
+    pf::PrintObject::update_layer_height_profile(
+        print_object.model_object(print),
+        print_object.slicing_parameters(),
+        &mut profile,
+        &mut nozzle_range_reset,
+    );
+    if !profile.is_empty() && !crate::slicing::check_object_layers_fixed(print_object.slicing_parameters(), &profile) {
+        print.m_objects[k].has_variable_layer_heights = true;
+    }
 }
 
 /// The live caller of the supports that are not trees (gate `NORMAL_SUPPORT_PIN`, print.rs / print_object.rs):

@@ -261,9 +261,74 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1034 | The adaptive octree on the live path (support cubic and adaptive cubic byte-identical); the tower primed before the skirt and its rib offset; the skirt around several objects; `--slice` taken by default with the slice mode's outputs; NFC names from the pin's ICU; the irregular bed with boost's overflow; ten jobs joined the identical list. | PrintObject, Model, FillAdaptive, Fill, GCode, WipeTower, GCodeEditor, Print, main.cpp, cli_model_load, utils, Arrange, boost geometry, AABBTreeIndirect, Geometry, Polyline, EdgeGrid, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1035 | Supports in the tool loop (two support filaments, "don't care" filaments flushed into, the interface filament alone, the brim after the supports); the ids of `--slice` jobs from the `ObjectBase` counter; the engine's progress lines and `config_substituted` events; the circle centre's fused multiply-add; MTL texture options; native tests of SVG, SLA bicubic, Point, Polygon, clipper, Circle, ConvexHull, ExtrusionLine, sloped extrusion loops and the binary OBJ writer; five jobs joined the identical list. | GCode, ToolOrdering, Print, PrintObject, main.cpp, cli_model_load, Model, Format/objparser, SVG, SLA/bicubic, Point, Polygon, ExPolygon, clipper, Geometry/Circle, Geometry/ConvexHull, Arachne/utils/ExtrusionLine, ExtrusionEntity | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1036 | The configuration structs from the pin's defaults; a settings file's lists split; a nil retraction length scaled per nozzle; the single-diameter filament map emptied as Print::apply does (an H2D job no longer refused); the first layer's tower wipe in the bed frame; a raft under an object's own height ranges; "don't care" supports with soluble or support filaments; the open-path clipping through ClipperLib; the Taubin fit and the polynomial fit bit for bit; four jobs joined the identical list. | PrintConfig, Config, main.cpp, PrintApply, GCode, GCodeWriter, PrintObject, Slicing, ToolOrdering, ClipperUtils, Geometry/Circle, Geometry/Curves, Polygon, Surface, SurfaceCollection, Model, ShortestPath, ExtrusionEntityCollection, Fill/FillBase, Flow | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1037 | Third-party code as minimal crates: `crates/eigen-min` (inverse, determinant, HouseholderQR, FullPivHouseholderQR, PartialPivLU) under the engine's inverses and `crates/cgal-min` (exact predicates, spatial_sort, Surface_mesh, polygon-soup repairs); the checklist's third-party section; the multi-diameter tower on the C++ driver with its blocks' width; the tree raft under a height range; set_extruder for tool changes without a tower; four of slicer_cli's result events; five jobs joined the identical list. | Eigen, CGAL, Geometry/VoronoiUtilsCgal, TriangleSelector, PrintApply, Measure, WipeTower, Print, PrintConfig, SupportParameters, GCode, GCodeWriter, GCode/GCodeProcessor, TriangleMesh, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1037. The fixtures keep R1036's bytes with the round's nine new faithful
+  gates on and =0; the three-gate arm stays byte-identical to the one-worker
+  `slicer_cli`; the forty-seven identical jobs stay byte-identical and five
+  join them (the calibration project on a raft under a 0.12 mm height range,
+  the pillar with the first filament a support filament, the pillar with
+  sparse infill on the second filament and no tower, and an H2D job in the
+  multi-diameter mode with one nozzle diameter, from an STL and from the
+  calibration project), fifty-two in all.
+  - The owner's decision of R1036: every third-party function libslic3r
+    calls is ported faithfully in a minimal crate named after the library,
+    with no crates.io stand-in where its numbers or order can differ. The
+    checklist has a section 'Third-party code' (`scripts/parity/third_party.py`,
+    names mapped by hand in `scripts/parity/third_party_map.json`): 22
+    libraries, 127 of 779 symbols ported or verified, 167 stand-in call
+    sites listed one by one.
+  - `crates/eigen-min` (no dependencies, files named after Eigen's headers;
+    `crates/eigen-transform` now re-exports it): the fixed-size 3x3 inverse
+    and determinant in float and double, the affine `Transform3d` inverse,
+    HouseholderQR and FullPivHouseholderQR (moved from curves.rs) and
+    PartialPivLU's unblocked path, each bit for bit with Eigen on 1,500
+    matrices. `EIGEN_MIN_INVERSE_PIN`: the engine's nalgebra inverses at
+    TriangleSelector.cpp 349, 399, 1446, 2400, PrintApply.cpp 566 and
+    Measure.cpp 61, 306 go through it.
+  - `crates/cgal-min` (no dependencies, files named after CGAL 5.4's
+    headers): `orientation_2`, `orientation_3` and
+    `side_of_oriented_circle_2` with CGAL's static filter, interval stage and
+    exact stage (11,424, 3,500 and 5,000 cases with thousands of degenerate
+    ones, equal to CGAL); `spatial_sort` with boost's rand48 shuffle (200
+    point sets, index order equal); `Compact_container`; the `Surface_mesh`
+    port and its helpers moved from texture_to_color; `orient_polygon_soup`,
+    `polygon_soup_to_polygon_mesh` and `duplicate_non_manifold_vertices`.
+    VoronoiUtilsCgal's parabola predicates now run CGAL's filtered path (the
+    plain double version disagreed on 1,876 cases); nothing on the slicing
+    path calls them.
+  - `TOWER_CPP_DRIVER_MULTI_DIAMETER_MODE` (Print.cpp 4225, WipeTower.cpp
+    2054-2062) and `TOWER_OUT_WALL_WIDTH_TAG` (the out-wall-only block's
+    `; LINE_WIDTH:` from its writer's capped width, WipeTower.cpp 708-722,
+    8215-8228): the H2D job with the mode on and one nozzle diameter 68.79%
+    to byte-identical (99.57% with the second gate =0).
+  - `TREE_VARIABLE_LAYER_HEIGHTS_PIN` (Print.cpp 1519-1532,
+    SupportParameters.hpp 199-211): a raft under a 0.12 mm range 14,328 of
+    14,784 to byte-identical. `SET_INITIAL_EXTRUDER_PIN` and
+    `SET_EXTRUDER_MULTI_PIN`: the multi-extruder arm of GCode::set_extruder
+    (GCode.cpp 8617-8988) for the first filament after the preamble
+    (3276-3282) and for tool changes without a prime tower; the pillar with
+    the first filament a support filament 12,582 of 12,668 to
+    byte-identical, sparse infill on the second filament without a tower
+    6,087 of 6,525 to byte-identical.
+  - `FILAMENT_MAP_LIMITED_PIN` (`GCodeProcessor::check_multi_extruder_gcode_valid`,
+    GCodeProcessor.cpp 1785-1963, run between processing and finalizing,
+    GCode.cpp 2129-2139), `TIMELAPSE_WARNING_EVENT`,
+    `FILAMENT_UNPRINTABLE_EVENT`: the events equal to `slicer_cli`'s on the
+    recorded jobs; `toolpath_outside_bed` cannot fire from `slicer_cli`
+    (only the GUI's viewer sets it). The settings file's retraction overrides
+    call the verified `apply_multi_nozzle_retraction_length`.
+  - The TriangleMesh class moved from model.rs to triangle_mesh.rs, re-exported.
+  - Findings left open: CGAL's constrained Delaunay triangulation (about
+    2,000 lines; Triangulation.cpp's callers write no G-code); Epeck and the
+    corefinement; `surface_mesh.rs` was written from CGAL 6.1.1 and is to be
+    re-read against 5.4; a second `Surface_mesh` port in cut_surface.rs;
+    the crates.io `boostvoronoi` diagram is the engine's `VoronoiDiagram`
+    type, so moving to the faithful crate changes every walker; Measure.cpp
+    813's ColPivHouseholderQR; `slice_warning` and `toolpath_conflict`;
+    several objects with supports and brims (#55 too).
 - R1036. The fixtures keep R1035's bytes with the round's twelve gates on and
   =0 (eleven new faithful gates, and `TAUBIN_NEWTON_FMA_PIN` made faithful);
   the three-gate arm stays byte-identical to the one-worker `slicer_cli`; the

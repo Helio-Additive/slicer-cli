@@ -683,7 +683,12 @@ fn get_center_and_radius(
 
     // Measure.cpp:61
     let center3 = tran_pt(
-        &trafo.try_inverse().unwrap_or_else(Transform3d::identity),
+        // R1037 EIGEN_MIN_INVERSE_PIN: `Transform3d::inverse()`, affine (Transform.h 1171-1192)
+        &if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+            crate::geometry::geometry::eigen::transform_inverse(&trafo)
+        } else {
+            trafo.try_inverse().unwrap_or_else(Transform3d::identity)
+        },
         &Vec3d::new(circle.center.x(), circle.center.y(), z),
     );
     (center3, circle.radius, error)
@@ -960,7 +965,12 @@ impl MeasuringImpl {
         // Measure.cpp:302-306
         let q = quat_from_two_vectors(&normal, &Vec3d::z());
         let trafo = rotation_transform_from_quat(&q);
-        let trafo_inv = trafo.try_inverse().unwrap_or_else(Transform3d::identity);
+        // R1037 EIGEN_MIN_INVERSE_PIN: `Transform3d::inverse()`, affine (Transform.h 1171-1192)
+        let trafo_inv = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+            crate::geometry::geometry::eigen::transform_inverse(&trafo)
+        } else {
+            trafo.try_inverse().unwrap_or_else(Transform3d::identity)
+        };
 
         let mut angles: Vec<f64> = Vec::new();
         let mut lengths: Vec<f64> = Vec::new();

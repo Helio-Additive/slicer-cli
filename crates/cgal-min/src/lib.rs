@@ -1,0 +1,152 @@
+//! `cgal-min`: a faithful Rust port of exactly the CGAL that the Bambu Studio engine (`libslic3r`)
+//! calls, at the pin's CGAL: version 5.4 with `references/BambuStudio/deps/CGAL/0001-clang19.patch`
+//! (deps/CGAL/CGAL.cmake). Files are named after the CGAL headers in snake_case; every function
+//! cites the header and line it ports. No unsafe code. What is not ported is not written: it is
+//! listed under "Open" below.
+//!
+//! # Inventory: what libslic3r uses of CGAL
+//!
+//! Seven libslic3r files include CGAL (paths under `references/BambuStudio/src/libslic3r/`; no file
+//! of the override layer `libslic3r/bambustudio/libslic3r/` replaces any of them). Headers are
+//! relative to `include/CGAL/` of CGAL 5.4. "Here" names the module of this crate that ports the
+//! entry; "open" means not ported yet.
+//!
+//! ## Triangulation.cpp (`Triangulation::triangulate`, 86-206)
+//! | Use | Line | Header | Here |
+//! |-|-|-|-|
+//! | `Exact_predicates_inexact_constructions_kernel` (`Epick`) | 102 | Exact_predicates_inexact_constructions_kernel.h:29-39 | [`exact_predicates_inexact_constructions_kernel`] (the 2D predicates) |
+//! | `Epick::Point_2` constructed from two doubles | 119 | Cartesian/Point_2.h | [`exact_predicates_inexact_constructions_kernel::Point_2`] |
+//! | `Triangulation_vertex_base_with_info_2<uint32_t, K>`, `info()` | 103, 127, 144, 197 | Triangulation_vertex_base_with_info_2.h:25-54 | open |
+//! | `Constrained_triangulation_face_base_2<K>`: `is_constrained(i)`, `set_constraint(i, b)` | 104, 143, 151, 162-164, 181-187 | Constrained_triangulation_face_base_2.h:25-110 | open |
+//! | `Triangulation_data_structure_2<Vb, Fb>` | 105 | Triangulation_data_structure_2.h:45 | open |
+//! | `Constrained_Delaunay_triangulation_2<K, Tds, Exact_predicates_tag>` | 106, 109 | Constrained_Delaunay_triangulation_2.h:93 | open |
+//! | `CDT::insert(const Point&, Face_handle)` | 126 | Constrained_Delaunay_triangulation_2.h (insert), Constrained_triangulation_2.h, Triangulation_2.h (locate, insert_in_face/edge, outside hull) | open |
+//! | `Vertex_handle::face()` | 129 | Triangulation_ds_vertex_base_2.h | open |
+//! | `CDT::insert_constraint(Vertex_handle, Vertex_handle)` | 134 | Constrained_Delaunay_triangulation_2.h:252, Constrained_triangulation_2.h:781 | open |
+//! | `finite_face_handles()` (iteration order of the face Compact_container) | 137 | Triangulation_2.h:469, 3179; Compact_container.h | open |
+//! | `Face_handle::vertex(i)`, `neighbor(i)`, `index(fh)` | 144, 161, 185 | Triangulation_ds_face_base_2.h | open |
+//! | `Spatial_sort_traits_adapter_2<K, First_of_pair_property_map<pair<Point,size_t>>>` | 113-114 | Spatial_sort_traits_adapter_2.h:26-62, property_map.h:269 | [`spatial_sort`] (generic key extraction) |
+//! | `CGAL::spatial_sort(begin, end, traits)` | 123 | spatial_sort.h:28-51, 152-160; Multiscale_sort.h; Hilbert_sort_2.h; Hilbert_sort_median_2.h; Hilbert_sort_base.h:26-40; algorithm.h:296-309 (`cpp98::random_shuffle`); boost/random rand48 + random_number_generator | [`spatial_sort`] |
+//!
+//! ## Geometry/VoronoiUtilsCgal.cpp
+//! | Use | Line | Header | Here |
+//! |-|-|-|-|
+//! | `Simple_cartesian<double>`, `Simple_cartesian<Interval_nt_advanced>`, `Simple_cartesian<MP_Float>` | 32-34 | Simple_cartesian.h, Interval_nt.h, MP_Float.h | [`interval_nt`] (the interval stage); the exact stage is [`mpzf`]; double is plain f64 |
+//! | `Cartesian_converter<K, EK>`, `Cartesian_converter<K, FK>` | 35-36 | Cartesian_converter.h | implicit in [`exact_predicates_inexact_constructions_kernel`] (a double is exact in both) |
+//! | `Filtered_kernel_adaptor<Type_equality_wrapper<...>, true>` (a local Epick) | 37 | Filtered_kernel.h | as Epick |
+//! | `CGAL::scalar_product(Vector_2, Vector_2)` | 55-56 | Kernel/global_functions_2.h | in libslic3r's `voronoi_utils_cgal.rs` over the number trait |
+//! | `CGAL::sign(FT)` | 86, 121 | number_utils.h | `enum.rs` `Sign` |
+//! | `CGAL::Orientation::{LEFT_TURN, RIGHT_TURN, COLLINEAR}`, `CGAL::opposite` | 81, 115-116, 205-286 | enum.h | `enum.rs` |
+//! | `CGAL::Filtered_predicate<EK-pred, FK-pred, C2E, C2F>` (two parabola-tangent predicates) | 125-126 | Filtered_predicate.h | libslic3r's `geometry/voronoi_utils_cgal.rs` runs them on [`interval_nt`] then [`mpzf`] (R1037) |
+//! | `CGAL::orientation(Point_2, Point_2, Point_2)` of `impl::K::Point_2` = `Simple_cartesian<double>` (cpp 131), NOT Epick | 205, 224 | Kernel/global_functions_2.h; predicates/kernel_ftC2.h:403-408 in double | plain double in libslic3r's `voronoi_utils_cgal.rs` (no filter, as in C++) |
+//! | `Exact_predicates_exact_constructions_kernel::Point_2` (`Epeck`, `Lazy_exact_nt<Gmpq>`) | 149, 151 | Exact_predicates_exact_constructions_kernel.h:41 | open |
+//! | `Arr_segment_traits_2<Epeck>::Curve_2` | 150, 156-172 | Arr_segment_traits_2.h | open |
+//! | `CGAL::compute_intersection_points(begin, end, out)` | 176 | Surface_sweep_2_algorithms.h | open |
+//!
+//! ## MeshBoolean.cpp
+//! | Use | Line | Header | Here |
+//! |-|-|-|-|
+//! | `Epeck`, `Epick`, `Surface_mesh<Epick::Point_3>`, `Surface_mesh<Epeck::Point_3>` | 112-115 | Surface_mesh/Surface_mesh.h | `Surface_mesh<Epick::Point_3>`: [`surface_mesh`]; Epeck open |
+//! | `PMP::orient_polygon_soup(points, indices)` | 148 | Polygon_mesh_processing/orient_polygon_soup.h | [`polygon_mesh_processing::orient_polygon_soup`] |
+//! | `PMP::polygon_soup_to_polygon_mesh(points, indices, out)` | 149 | Polygon_mesh_processing/polygon_soup_to_polygon_mesh.h | [`polygon_mesh_processing::polygon_soup_to_polygon_mesh`] |
+//! | `SM_Face_index(index)` | 153 | Surface_mesh/Surface_mesh.h | [`surface_mesh`] |
+//! | `CGAL::is_closed(mesh)` | 155, 471 | boost/graph/helpers.h | [`boost::graph::helpers`] |
+//! | `PMP::orient_to_bound_a_volume(out)` | 156 | Polygon_mesh_processing/orientation.h | open |
+//! | `Cartesian_converter<Epeck, Epick>` | 188 | Cartesian_converter.h | open |
+//! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | open |
+//! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h | open |
+//! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | open |
+//! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
+//! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | open |
+//! | `PMP::extract_boundary_cycles` | 336 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
+//! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | open |
+//! | `PMP::stitch_borders` | 389 | Polygon_mesh_processing/stitch_borders.h | open |
+//! | `PMP::does_bound_a_volume` | 471 | Polygon_mesh_processing/orientation.h | open |
+//!
+//! ## CutSurface.cpp
+//! | Use | Line | Header | Here |
+//! |-|-|-|-|
+//! | `Surface_mesh<Epick::Point_3>`, `SM_Vertex_index`, `SM_Halfedge_index`, `SM_Edge_index`, `SM_Face_index`, `Epick::Point_3` | 72-80 | Surface_mesh/Surface_mesh.h | [`surface_mesh`] |
+//! | `Surface_mesh::add_property_map<I, T>(name, default)` | 1416, 3690, 3716 | Surface_mesh/Properties.h | open ([`surface_mesh`] has the vertex point only) |
+//! | `PMP::Corefinement::Default_visitor<CutMesh>` (overridden callbacks) | 1105, 2565 | Polygon_mesh_processing/corefinement.h | open |
+//! | `CGAL::orientation(Point_3, Point_3, Point_3, Point_3)` (Epick) | 1352-1356, 2547 | Filtered_kernel/internal/Static_filters/Orientation_3.h:40-139 | [`exact_predicates_inexact_constructions_kernel::orientation_3`] |
+//! | `PMP::corefine(tm, shape, np.visitor().edge_is_constrained_map().throw_on_self_intersection(false), np.do_not_modify(true))` | 1418-1422 | Polygon_mesh_processing/corefinement.h | open |
+//! | `PMP::clip(tm, clipper, np.visitor().throw_on_self_intersection(false), np.throw_on_self_intersection(false))` | 2577-2589 | Polygon_mesh_processing/clip.h | open |
+//! | `AABB_face_graph_triangle_primitive<CutMesh>`, `AABB_traits<Epick, Primitive>`, `AABB_tree<Traits>`, `Epick::Ray_3`, `tree.nodes()` | 2766-2769, 1920 | AABB_tree.h, AABB_traits.h, AABB_face_graph_triangle_primitive.h | [`aabb_tree::Tree`] (closest_point only) |
+//! | `CGAL::IO::write_OFF`, `read_OFF`, `CGAL::Color` (debug output only) | 570, 3690-3728, 3836, 4059-4087 | IO/OFF.h, IO/Color.h | out of scope (debug) |
+//!
+//! ## TextureToColor/CgalUtils.hpp, ColorUtils.cpp, Repair.hpp
+//! | Use | Line | Header | Here |
+//! |-|-|-|-|
+//! | `Surface_mesh<Epick::Point_3>`: `add_vertex`, `add_face`, `vertices()`, `faces()`, `halfedge`, `next`, `opposite`, `source`, `target`, `edge`, `point`, `null_face`, `is_valid`, `is_removed` | CgalUtils.hpp 17-173; ColorUtils.cpp 167-331, 708-900, 1347-1600 | Surface_mesh/Surface_mesh.h; boost/graph/Euler_operations.h | [`surface_mesh`] |
+//! | `CGAL::squared_distance(Point_3, Point_3)` | ColorUtils 69 | Kernel/global_functions_3.h | [`kernel::function_objects`] |
+//! | `Aff_transformation_3<Epick>` | ColorUtils 76 | Aff_transformation_3.h | open (typedef only, unused in the ported bodies) |
+//! | `PMP::compute_face_normal(f, mesh)` | ColorUtils 220-221 | Polygon_mesh_processing/compute_normal.h | [`polygon_mesh_processing::compute_normal`] |
+//! | `PMP::does_self_intersect`, `PMP::experimental::remove_self_intersections` | ColorUtils 129-134, 786-787 | Polygon_mesh_processing/self_intersections.h, repair_self_intersections.h | open |
+//! | `AABB_tree(faces, mesh)`, `accelerate_distance_queries()`, `closest_point(p)` | ColorUtils 308-346 | AABB_tree.h | [`aabb_tree::Tree`] |
+//! | `CGAL::centroid(begin, end)`, `CGAL::ORIGIN`, Point - ORIGIN, Vector * double | ColorUtils 320-331 | centroid.h, Origin.h | [`centroid`] |
+//! | `PMP::isotropic_remeshing(faces, len, mesh, np.number_of_iterations().protect_constraints(true).edge_is_constrained_map().vertex_is_constrained_map().collapse_constraints(true))` | ColorUtils 777-782 | Polygon_mesh_processing/remesh.h | open |
+//! | `PMP::face_area(f, mesh)` | ColorUtils 1470 | Polygon_mesh_processing/measure.h | open |
+//! | `PMP::extract_boundary_cycles` | Repair 63, 93 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
+//! | `PMP::stitch_borders`, `PMP::duplicate_non_manifold_vertices`, `PMP::triangulate_hole`, `PMP::remove_degenerate_faces` | Repair 89-101, 178-198 | stitch_borders.h, manifoldness.h, triangulate_hole.h, repair_degeneracies.h | duplicate_non_manifold_vertices: [`polygon_mesh_processing::manifoldness`]; the others open |
+//! | `PMP::repair_polygon_soup`, `PMP::orient_polygon_soup`, `PMP::polygon_soup_to_polygon_mesh` | Repair 142-171 | repair_polygon_soup.h, orient_polygon_soup.h, polygon_soup_to_polygon_mesh.h | the last two ported; repair_polygon_soup open |
+//!
+//! # What this crate ports (R1037)
+//!
+//! * `enum.rs` (module `r#enum`): `Sign`, `Orientation`, `Oriented_side`, `Comparison_result`, `opposite` (enum.h).
+//! * [`interval_nt`]: the interval stage of `Filtered_predicate` (Interval_nt.h), with outward
+//!   rounding done by stepping one ulp out (Rust cannot set the FPU rounding mode without unsafe
+//!   code); an interval that is certain gives the exact sign, so the result is CGAL's.
+//! * [`mpzf`]: the exact stage, CGAL's `Mpzf` number model (Mpzf.h: an integer times a power of
+//!   two, exact under `+ - *`) on 32-bit limbs instead of GMP's `mpn`. Any exact evaluation gives
+//!   the same sign, so the answer is CGAL's for every finite double input.
+//! * [`kernel_ft_c2`], [`kernel_ft_c3`]: `orientationC2`, `side_of_oriented_circleC2`, `orientationC3`
+//!   generic over the number type (predicates/kernel_ftC2.h, kernel_ftC3.h).
+//! * [`static_filters`]: the semi-static filters of Epick (Static_filters/Orientation_2.h,
+//!   Orientation_3.h, Side_of_oriented_circle_2.h).
+//! * [`exact_predicates_inexact_constructions_kernel`]: `Point_2`, `Point_3`, `orientation_2`,
+//!   `orientation_3`, `side_of_oriented_circle_2`, `less_x_2`, `less_y_2`, `compare_x_2`,
+//!   `compare_y_2`, `compare_xy_2` with the filter chain static -> interval -> exact.
+//! * Moved from libslic3r's `texture_to_color/cgal_utils.rs` (written from CGAL 6.1.1's source; the
+//!   check against 5.4 is open): [`surface_mesh`], [`kernel::function_objects`] (the 3D constructions
+//!   and exact predicates the TextureToColor units and the AABB tree use), [`aabb_tree`],
+//!   [`centroid`], [`polygon_mesh_processing::compute_normal`], [`polygon_mesh_processing::border`],
+//!   [`boost::graph::helpers`] (`is_closed`).
+//! * [`polygon_mesh_processing::orient_polygon_soup`] and
+//!   [`polygon_mesh_processing::polygon_soup_to_polygon_mesh`] (MeshBoolean.cpp:148-149,
+//!   Repair.hpp:156, 171), [`polygon_mesh_processing::manifoldness`]
+//!   (`duplicate_non_manifold_vertices`, Repair.hpp:90, 101, 198), [`polygon_mesh_processing::measure`]
+//!   (`face_area`, moved from color_utils.rs).
+//! * [`compact_container`]: `Compact_container` (block sizes 14 + 16k, LIFO free list, block-order
+//!   iteration), the storage of the CDT's data structure, verified on its own.
+//! * [`spatial_sort`]: `CGAL::spatial_sort` for 2D points with the median Hilbert policy:
+//!   boost's `rand48` shuffle, `Multiscale_sort`, `Hilbert_sort_median_2` over libc++'s
+//!   `std::nth_element` ([`libcxx_nth_element`]).
+//!
+//! # Open (not written)
+//!
+//! `Constrained_Delaunay_triangulation_2` and what it stands on (`Triangulation_data_structure_2`
+//! over [`compact_container`], `Triangulation_2::locate`/`insert`,
+//! `Constrained_triangulation_2::insert_constraint` with `Exact_predicates_tag`, the Delaunay flips),
+//! Epeck and `Arr_segment_traits_2` / `compute_intersection_points`, and every
+//! `Polygon_mesh_processing` function marked open above.
+
+#![forbid(unsafe_code)]
+#![allow(non_camel_case_types, non_snake_case, clippy::too_many_arguments, clippy::many_single_char_names)]
+
+pub mod aabb_tree;
+pub mod boost;
+pub mod centroid;
+pub mod compact_container;
+pub mod r#enum;
+pub mod exact_predicates_inexact_constructions_kernel;
+pub mod interval_nt;
+pub mod kernel;
+pub mod kernel_ft_c2;
+pub mod kernel_ft_c3;
+pub mod libcxx_nth_element;
+pub mod mpzf;
+pub mod polygon_mesh_processing;
+pub mod spatial_sort;
+pub mod static_filters;
+pub mod surface_mesh;

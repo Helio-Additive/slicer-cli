@@ -41,7 +41,7 @@ fn full_piv_householder_qr_and_fit_match_the_pin() {
                 let rank: usize = t.next().unwrap().parse().unwrap();
                 let expected: Vec<f32> = (0..cols).map(|_| f(t.next().unwrap())).collect();
                 let m = DMatrix::<f32>::from_column_slice(rows, cols, &data);
-                let qr = FullPivHouseholderQrF32::new(&m);
+                let qr = FullPivHouseholderQrF32::new(m.nrows(), m.ncols(), m.as_slice());
                 let x = qr.solve(&b);
                 q_cases += 1;
                 if qr.rank() != rank {

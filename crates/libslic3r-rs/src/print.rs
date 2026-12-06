@@ -174,6 +174,9 @@ pub struct Print {
     /// R1034: the export's processor statistics (`GCodeProcessorResult::print_statistics`) and filament
     /// densities, what main.cpp `record_plate_statistics` (5097-5190) reads for the slice mode's result.json.
     export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
+    /// R1037 FILAMENT_MAP_LIMITED_PIN: the last export's `GCodeProcessorResult::limit_filament_maps` (GCode.cpp 2135-2139),
+    /// which slicer_cli reports as the filament_map_limited event (main.cpp 371-379).
+    export_limit_filament_maps: std::sync::Mutex<Option<(crate::gcode::g_code_processor::GCodeCheckResult, Vec<i32>, Option<(Vec<i32>, String)>)>>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -519,6 +522,23 @@ impl Print {
         self.export_statistics.lock().ok().and_then(|s| s.clone())
     }
 
+    /// R1037: the last export's `limit_filament_maps` (see `export_limit_filament_maps`); `None` when the check did not run.
+    pub fn export_limit_filament_maps(&self) -> Option<Vec<i32>> {
+        self.export_limit_filament_maps.lock().ok().and_then(|s| s.as_ref().map(|(_, maps, _)| maps.clone()))
+    }
+
+    /// R1037: the last export's `GCodeProcessorResult::gcode_check_result` (GCode.cpp 2135-2139); `None` when the
+    /// check did not run.
+    pub fn export_gcode_check(&self) -> Option<crate::gcode::g_code_processor::GCodeCheckResult> {
+        self.export_limit_filament_maps.lock().ok().and_then(|s| s.as_ref().map(|(check, _, _)| check.clone()))
+    }
+
+    /// R1037 FILAMENT_UNPRINTABLE_EVENT: the last export's `filament_printable_reuslt` (GCode.cpp 2117-2127): the
+    /// first layer's filaments that the plate type cannot take, and the plate type's G-code name.
+    pub fn export_filament_printable(&self) -> Option<(Vec<i32>, String)> {
+        self.export_limit_filament_maps.lock().ok().and_then(|s| s.as_ref().and_then(|(_, _, printable)| printable.clone()))
+    }
+
     pub(crate) fn print_object_instances_ordering(&self) -> Vec<usize> {
         if self.objects.len() <= 1 || !crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
             return (0..self.objects.len()).collect();
@@ -592,6 +612,7 @@ impl Print {
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
+            export_limit_filament_maps: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             min_skirt_length: 0.0,
@@ -1176,6 +1197,40 @@ impl Print {
             },
         );
 
+        // R1037 SET_INITIAL_EXTRUDER_PIN (faithful): GCode.cpp 3276-3282 `file.write(this->set_extruder(
+        // initial_extruder_id, 0.))` after the start G-code and the preamble: the writer was initialized with the first
+        // filament that is not a support filament (3216), so when the first filament is a support filament the print
+        // changes to it there, through GCode::set_extruder (g_code.rs `set_extruder_multiple_extruders`), before the
+        // spaghetti detector line (3363); the header writes it there. The port stayed on the non-support filament.
+        // `=0`: nothing.
+        crate::g_code::set_initial_set_extruder_gcode(None);
+        let mut initial_toolchanges: i64 = 0;
+        if !self.feature_tools.is_empty()
+            && crate::faithful_gate("SET_INITIAL_EXTRUDER_PIN")
+            && crate::faithful_gate("PLACEHOLDER_PARSER_LIVE")
+            && writer.has_multiple_extruders()
+        {
+            if let (Some(startup), Some(settings)) = (startup_filaments.as_ref(), raw_settings_with_bbox.as_ref()) {
+                if startup.initial != startup.non_support {
+                    let mark = writer.output_mark();
+                    let st = crate::g_code::SetExtruderState {
+                        settings,
+                        print_z: 0.0,
+                        layer_index: -1,
+                        max_layer_z: 0.0,
+                        toolchange_count: 0,
+                        has_layer: false,
+                        total_tool_changes: 0,
+                    };
+                    if writer.before_travel_accelerations(|w| crate::g_code::set_extruder_multiple_extruders(w, startup.initial, &st)) {
+                        initial_toolchanges = 1;
+                    }
+                    let text = writer.take_output_since(mark);
+                    crate::g_code::set_initial_set_extruder_gcode(Some(text));
+                }
+            }
+        }
+
         // GCode.cpp 8685–8706. Only a switch without a purge tower runs the
         // departing filament template. Share the settings key across switches.
         let switch_templates = if writer.has_multiple_extruders()
@@ -1381,7 +1436,8 @@ impl Print {
         let mut prev_last_tool: Option<usize> = None;
         // C++ `GCode::m_toolchange_count` — print-wide, consumed by the
         // change_filament_gcode template (`toolchange_count`).
-        let mut toolchange_count: i64 = 0;
+        // R1037 SET_INITIAL_EXTRUDER_PIN: the change after the start G-code counts (GCode.cpp 8670).
+        let mut toolchange_count: i64 = initial_toolchanges;
         // R603: print-wide TOTAL tool changes, needed UP FRONT for the `M73 E`
         // countdown (C++ `total_filament_change`, GCodeProcessor.cpp:601-1119).
         // C++ can count these in a post-process because it re-walks the finished
@@ -1392,7 +1448,12 @@ impl Print {
             .iter()
             .flat_map(|grp| grp.iter())
             .filter(|r| r.is_tool_change)
-            .count() as i64;
+            .count() as i64
+            // R1037 SET_INITIAL_EXTRUDER_PIN: the processor counts the change after the start G-code too
+            // (GCodeProcessor.cpp 601-1119 counts every tool change of the file).
+            + initial_toolchanges
+            // R1037 SET_EXTRUDER_MULTI_PIN: without a tower, the changes the layers' tool order makes.
+            + self.no_tower_tool_changes(startup_filaments.as_ref().map(|s| s.initial as usize));
         // FIRST_LAYER_Z_MOVE_CPP (on): GCode.cpp:3482-3490 — with a wipe tower,
         // `_do_export` moves to max(initial layer height + z_hop, 0.4) before
         // the first layer; `_travel_to_z` sets the travel acceleration first
@@ -1404,7 +1465,16 @@ impl Print {
         {
             let z = (self.config.first_layer_height + self.config.retract_lift).max(0.4);
             writer.set_travel_acceleration(0.0);
-            writer.travel_to_z(z, None);
+            // R1037 SET_INITIAL_EXTRUDER_PIN: GCode.cpp 3490 calls `m_writer.travel_to_z`, which cancels the lift
+            // (GCodeWriter.cpp 746-763) that the change to the first filament left (GCode.cpp 8893). `=0`: the move
+            // alone (no lift is left without that change).
+            // The move goes straight to the file (GCode.cpp 3490 `file.write`), outside the cooling buffer whose F
+            // tracking the writer's emitted-F register stands for.
+            if crate::faithful_gate("SET_INITIAL_EXTRUDER_PIN") {
+                writer.outside_cooling(|w| w.travel_to_z_cancel_lift(z));
+            } else {
+                writer.travel_to_z(z, None);
+            }
         }
         // TIMELAPSE_POS_PICKER_LIVE (faithful): `m_timelapse_pos_picker.init(&print, m_writer.get_xy_offset())`
         // (GCode.cpp:2483) and, per layer change, `pick_pos(ctx)` (GCode.cpp:4758): for smooth timelapse the
@@ -3191,7 +3261,71 @@ impl Print {
                 }
             }
             processor.apply_config(&self.config);
-            processor.process_gcode(&full_gcode);
+            // R1037 FILAMENT_MAP_LIMITED_PIN (faithful): GCode.cpp 2129-2141 checks the moves against the printable
+            // areas and heights between the processing and finalize when the print has a nozzle grouping; its
+            // limit_filament_maps is what slicer_cli reports (main.cpp 371-379). The extruder areas, heights and
+            // physical unprintable filaments come from print::faithful::Print over the live full config (Print.cpp
+            // 3504-3535 and the getters after it read nothing else). FIDELITY-NOTE: the used filaments are the
+            // live Print::extruders(false), where the pin passes get_slice_used_filaments(false); they only matter
+            // with two extruders or more.
+            if crate::faithful_gate("FILAMENT_MAP_LIMITED_PIN") {
+                processor.process_gcode_unfinalized(&full_gcode);
+                let full = self.full_print_config.clone().or_else(|| self.raw_settings.as_ref().map(full_print_config_from_settings));
+                // The pin's print always has a grouping (ToolOrdering; one extruder: every filament on extruder 0);
+                // the port's live single-extruder path keeps none, and an empty grouping answers extruder 0 too
+                // (MultiNozzleUtils.cpp 556-564: no nozzle for the filament -> extruder 0 in the check).
+                let default_group = crate::multi_nozzle_utils::LayeredNozzleGroupResult::default();
+                let group = self.nozzle_group_result.as_deref().unwrap_or(&default_group);
+                if let Some(full) = full {
+                    let extruder_size = crate::gcode::wipe_tower::cfg_floats(&full, "nozzle_diameter").len() as i32;
+                    // R1037 FILAMENT_UNPRINTABLE_EVENT (faithful): GCode.cpp 2117-2127, the first layer's filaments
+                    // whose first-layer bed temperature on curr_bed_type is 0 (ConfigOptionInts::get_at: the first
+                    // value past the end). m_initial_layer_extruders (GCode.cpp 6322-6327) are the first layer's
+                    // by_extruder filaments: object and support extrusions, without the skirt, the brims and the
+                    // tower, taken here from the processor's first-layer extrusions.
+                    let filament_printable = if crate::faithful_gate("FILAMENT_UNPRINTABLE_EVENT") {
+                        use crate::config::ConfigEnum;
+                        use crate::extrusion_entity::ExtrusionRole as Role;
+                        let mut initial: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+                        for mv in &processor.result().moves {
+                            if mv.move_type == crate::gcode::g_code_processor::EMoveType::Extrude
+                                && mv.layer_duration as i32 - 1 == 0
+                                && !matches!(mv.extrusion_role, Role::Skirt | Role::Brim | Role::WipeTower | Role::Custom | Role::Flush)
+                            {
+                                initial.insert(mv.extruder_id as i32);
+                            }
+                        }
+                        let bed = <crate::print_config::enums::BedType as ConfigEnum>::from_int(crate::gcode::wipe_tower::cfg_enum(&full, "curr_bed_type"));
+                        let temps = crate::gcode::wipe_tower::cfg_ints(&full, &crate::print_config::config_def::get_bed_temp_1st_layer_key(bed));
+                        let conflict: Vec<i32> = initial
+                            .into_iter()
+                            .filter(|&f| {
+                                let temp = if (f as usize) < temps.len() { temps[f as usize] } else { temps.first().copied().unwrap_or(0) };
+                                temp == 0
+                            })
+                            .collect();
+                        Some((conflict, crate::print_config::config_def::bed_type_to_gcode_string(bed)))
+                    } else {
+                        None
+                    };
+                    let mut faithful = crate::print::faithful::Print::new();
+                    faithful.m_config = full;
+                    let unprintable = faithful.get_extruder_unprintable_polygons();
+                    let heights = faithful.get_extruder_printable_height();
+                    let physical = faithful.get_physical_unprintable_filaments(&self.extruders(false));
+                    let (area, height, wrapping) = {
+                        let r = processor.result();
+                        (r.printable_area.clone(), r.printable_height as f64, r.wrapping_exclude_area.clone())
+                    };
+                    processor.check_multi_extruder_gcode_valid(extruder_size, &area, height, &wrapping, &unprintable, &heights, group, &physical);
+                    if let Ok(mut slot) = self.export_limit_filament_maps.lock() {
+                        *slot = Some((processor.result().gcode_check_result.clone(), processor.result().limit_filament_maps.clone(), filament_printable));
+                    }
+                }
+                processor.finalize(false);
+            } else {
+                processor.process_gcode(&full_gcode);
+            }
 
             let result = processor.result();
             // R1035 STATUS_LINES_PIN (faithful): the pin makes no status call here (Print.cpp 2845-2860, GCode.cpp
@@ -7159,7 +7293,33 @@ fn emit_layer_by_island(
                         tool_order,
                     );
                 }
-                let _ = crate::gcode::exporter::set_extruder_for_layer(tool, writer, layer.print_z, print_config, switch);
+                // R1037 SET_EXTRUDER_MULTI_PIN (faithful): without a tower a layer's tool change is GCode::set_extruder
+                // (GCode.cpp 5713-5719 -> 8617-8988): the arm of several extruders with the `change_filament_gcode`
+                // template and the flush in place (g_code.rs `set_extruder_multiple_extruders`), counted in
+                // `m_toolchange_count` (8670). The port wrote the old filament's end G-code and a bare T line. `=0`: that.
+                let faithful_change = match switch {
+                    Some((templates, layer_num))
+                        if crate::faithful_gate("SET_EXTRUDER_MULTI_PIN") && writer.has_multiple_extruders() =>
+                    {
+                        let st = crate::g_code::SetExtruderState {
+                            settings: templates.settings(),
+                            print_z: layer.print_z,
+                            layer_index: layer_num,
+                            max_layer_z: layer.print_z,
+                            toolchange_count: *toolchange_count,
+                            has_layer: true,
+                            total_tool_changes,
+                        };
+                        if crate::g_code::set_extruder_multiple_extruders(writer, tool as u32, &st) {
+                            *toolchange_count += 1;
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                if !faithful_change {
+                    let _ = crate::gcode::exporter::set_extruder_for_layer(tool, writer, layer.print_z, print_config, switch);
+                }
             }
         }
         if single_tool_tower {
@@ -8127,6 +8287,29 @@ impl Print {
     /// or support filament, every support layer at the print_z of an object layer, and more than one filament among
     /// the region's three and the set support filaments. The port printed the supports before the layer's tool loop
     /// with the current filament. `None` (or `=0`): that.
+    /// R1037 SET_EXTRUDER_MULTI_PIN: the tool changes the export makes without a tower when it prints the layers in
+    /// their planned tool order (`optimized_layer_tools`, the feature path) from the first filament: what the
+    /// processor counts for its `M73 E` countdown (GCodeProcessor.cpp 601, 1119). 0 with a tower (its results are
+    /// counted), off the feature path, or with the gate =0.
+    fn no_tower_tool_changes(&self, initial: Option<usize>) -> i64 {
+        if self.config.enable_prime_tower || self.feature_tools.is_empty() || !crate::faithful_gate("SET_EXTRUDER_MULTI_PIN") {
+            return 0;
+        }
+        let mut current = initial;
+        let mut changes = 0i64;
+        for (_, tools) in &self.optimized_layer_tools {
+            for &tool in tools {
+                if current != Some(tool) {
+                    if current.is_some() {
+                        changes += 1;
+                    }
+                    current = Some(tool);
+                }
+            }
+        }
+        changes
+    }
+
     fn support_filament_passes(&self) -> Option<(Option<usize>, Option<usize>)> {
         // R1036 SUPPORT_SOLUBLE_ARMS (faithful): supports whose two filaments are "don't care" are taken with a
         // soluble or support filament too: the export's choice skips such a filament as GCode.cpp 5367-5375 does
@@ -8623,7 +8806,14 @@ impl Print {
         // =0, the reduced driver builds that tower.
         let multi_extruder_ok =
             crate::faithful_gate("H2D_CPP_TOWER") && nozzle_diameter.len() > 1 && self.nozzle_group_result.is_some();
-        if (nozzle_diameter.len() != 1 && !multi_extruder_ok) || has_multiple_nozzle || multi_diameter_mode || sequential {
+        // R1037 TOWER_CPP_DRIVER_MULTI_DIAMETER_MODE (faithful): with one configured nozzle diameter the pin's
+        // uses_multiple_nozzle_diameters() is false for the one object this driver takes (Print.cpp 606-612, the
+        // single-diameter layering nozzle), so the mode only switches the tower to its per-diameter widths
+        // (set_per_nozzle_tower_params below, Print.cpp 4225; WipeTower.cpp 2054-2062), which this driver does.
+        let multi_diameter_refused = multi_diameter_mode
+            && !(crate::faithful_gate("TOWER_CPP_DRIVER_MULTI_DIAMETER_MODE")
+                && !crate::print_config::config_def::has_multiple_configured_nozzle_diameters(&config));
+        if (nozzle_diameter.len() != 1 && !multi_extruder_ok) || has_multiple_nozzle || multi_diameter_refused || sequential {
             return false;
         }
 

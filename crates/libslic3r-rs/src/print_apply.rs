@@ -332,7 +332,14 @@ pub fn trafos_differ_in_rotation_by_z_and_mirroring_by_xy_only(t1: &Transform3d,
     // Matrix3d m2 = t2.matrix().block<3, 3>(0, 0);
     let m2: Matrix3<f64> = t2.fixed_view::<3, 3>(0, 0).into();
     // Matrix3d m = m2.inverse() * m1;
-    let m: Matrix3<f64> = m2.try_inverse().unwrap_or_else(Matrix3::identity) * m1;
+    // R1037 EIGEN_MIN_INVERSE_PIN: InverseImpl.h's closed form, then Eigen's lazy 3x3 product (eigen-min)
+    let m: Matrix3<f64> = if crate::geometry::geometry::eigen::eigen_min_inverse_pin() {
+        use crate::geometry::geometry::eigen::{from_arr3, to_arr3};
+        let inv = eigen_min::lu::inverse_impl::compute_inverse_size3(&to_arr3(&m2));
+        from_arr3(&eigen_min::core::product_evaluators::mat3_mul(&inv, &to_arr3(&m1)))
+    } else {
+        m2.try_inverse().unwrap_or_else(Matrix3::identity) * m1
+    };
     // Vec3d    z = m.block<3, 1>(0, 2);
     let z: Vec3d = m.column(2).into();
     // if (std::abs(z.x()) > EPSILON || std::abs(z.y()) > EPSILON || std::abs(z.z() - 1.) > EPSILON)

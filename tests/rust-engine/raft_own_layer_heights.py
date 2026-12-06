@@ -10,7 +10,8 @@ a height range from 3 to 6 mm (as scoped_geometry.py writes it) on two raft laye
 sliced with the project's own settings and `raft_layers` 2.
 Case `walls-in-band`: the range changes the walls (the live 3MF path slices such an
 object before the print's process); case `height-in-band`: the range changes the
-layer height only. Compared: the exit status, the layers' Z_HEIGHT tags and the
+layer height only, so the tree support of the raft runs with variable layer heights
+(the Hybrid style). Compared: the exit status, the layers' Z_HEIGHT tags and the
 SHA-256 of the whole G-code. Pass the CLI executable and --record to regenerate the
 vectors from the pinned Bambu CLI (the recorded file was written by a build of it
 limited to one worker).
@@ -30,10 +31,10 @@ CASES = {
     "walls-in-band": {"layer_height": "0.2", "wall_loops": "5"},
     "height-in-band": {"layer_height": "0.12"},
 }
-# Keys not equal yet (R1036): with 0.12 mm layers in the range the pin counts one layer more
-# (`total_layer_count` 141 against 140 printed layers) and prints the raft's first layer with the
-# 0.42 mm line and without its loop; the layers' heights are equal.
-OPEN = {"height-in-band": ["gcode"]}
+# Keys not compared: none. (R1036 left `height-in-band`'s gcode open; R1037 gate
+# TREE_VARIABLE_LAYER_HEIGHTS_PIN sets PrintObject::has_variable_layer_heights as Print::validate
+# does, Print.cpp 1519-1532, so the default tree style is Hybrid and the raft is the hybrid one.)
+OPEN = {}
 
 
 def make_project(path, options):

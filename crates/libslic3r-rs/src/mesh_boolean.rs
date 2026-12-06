@@ -180,10 +180,24 @@ pub mod cgal {
     /// CGAL/mesh_segmentation.h, CGAL/boost/graph). An `Err` is the exception CGAL throws, with its
     /// text. FIDELITY-NOTE: implemented nowhere in the crate (see the top of the file).
     pub trait CgalMeshBooleanKernel {
-        /// `CGALProc::orient_polygon_soup(points, indices)`
-        fn orient_polygon_soup(&self, points: &mut Vec<Point_3>, polygons: &mut Vec<[usize; 3]>) -> bool;
-        /// `CGALProc::polygon_soup_to_polygon_mesh(points, indices, out)`
-        fn polygon_soup_to_polygon_mesh(&self, points: &[Point_3], polygons: &[[usize; 3]], out: &mut EpicMesh);
+        /// `CGALProc::orient_polygon_soup(points, indices)` over `std::array<size_t, 3>` polygons
+        /// (MeshBoolean.cpp:134, 148). Default: cgal-min's port (R1037, verified against CGAL 5.4;
+        /// the orienter only reverses and renumbers polygons, so it runs on vectors of the same
+        /// three indices).
+        fn orient_polygon_soup(&self, points: &mut Vec<Point_3>, polygons: &mut Vec<[usize; 3]>) -> bool {
+            let mut polys: Vec<Vec<usize>> = polygons.iter().map(|p| p.to_vec()).collect();
+            let r = cgal_min::polygon_mesh_processing::orient_polygon_soup::orient_polygon_soup(points, &mut polys);
+            for (dst, src) in polygons.iter_mut().zip(polys) {
+                dst.copy_from_slice(&src);
+            }
+            r
+        }
+        /// `CGALProc::polygon_soup_to_polygon_mesh(points, indices, out)` (MeshBoolean.cpp:149).
+        /// Default: cgal-min's port (R1037, verified against CGAL 5.4).
+        fn polygon_soup_to_polygon_mesh(&self, points: &[Point_3], polygons: &[[usize; 3]], out: &mut EpicMesh) {
+            let polys: Vec<Vec<usize>> = polygons.iter().map(|p| p.to_vec()).collect();
+            cgal_min::polygon_mesh_processing::polygon_soup_to_polygon_mesh::polygon_soup_to_polygon_mesh(points, &polys, out)
+        }
         /// `CGALProc::orient_to_bound_a_volume(out)`
         fn orient_to_bound_a_volume(&self, mesh: &mut EpicMesh);
         /// `CGALProc::corefine_and_compute_difference(A, B, R, p, p)` with

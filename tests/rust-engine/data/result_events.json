@@ -1,0 +1,30 @@
+{
+  "smooth-no-tower": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"code\":4,\"event\":\"timelapse_warning\",\"message\":\"Timelapse configuration produced a warning\",\"tag\":\"TimelapseWarning\"}"
+    ]
+  },
+  "smooth-tower-one-filament": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"code\":4,\"event\":\"timelapse_warning\",\"message\":\"Timelapse configuration produced a warning\",\"tag\":\"TimelapseWarning\"}"
+    ]
+  },
+  "traditional": {
+    "status": 0,
+    "events": []
+  },
+  "first-layer-bed-zero": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"conflict_filament\":[0],\"event\":\"filament_unprintable\",\"message\":\"One or more filaments cannot be printed on their assigned extruder\",\"plate_name\":\"cool_plate\",\"tag\":\"FilamentPrintableResult\"}"
+    ]
+  },
+  "refused-plate-bed-zero": {
+    "status": 1,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"validation_error\",\"message\":\"Plate 1: Cool Plate does not support filament 1\\n\",\"params\":[\"1\",\"Cool Plate\",\"1\"],\"tag\":\"STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE\"}"
+    ]
+  }
+}

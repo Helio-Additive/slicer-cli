@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1036) |
+| Fixture | As brought over (R808) | Now (R1037) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1036:
+missing most often. Lines of the oracle's body the port has verbatim, at R1037:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1036 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1037 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -540,6 +540,23 @@ port's approximation matched 29 of 600 cases), the Taubin circle fit
 follows clang's vectorized moment loop, and the polynomial fit solves with
 a port of Eigen's float HouseholderQR. Four jobs joined the byte-identical
 list, forty-seven in all. The fixtures keep their bytes.
+
+R1037 began porting the third-party libraries libslic3r calls as minimal
+crates named after them, in place of crates.io stand-ins whose numbers or
+order can differ: `crates/eigen-min` (Eigen's fixed-size inverse and
+determinant, HouseholderQR, FullPivHouseholderQR and PartialPivLU, bit for
+bit with Eigen, now under the engine's inverses) and `crates/cgal-min`
+(CGAL 5.4's filtered exact predicates, `spatial_sort`, and the
+`Surface_mesh` port with the polygon-soup repairs). The checklist counts
+these libraries in a section of their own. A tower printed while the
+nozzles share one diameter in the multi-diameter mode takes the C++ driver
+and its blocks' line width (an H2D job 68.6% in order to byte-identical);
+a raft under a 0.12 mm height range lays the tree's hybrid support as the
+pin does; tool changes without a prime tower and a support filament first
+go through the ported `set_extruder`. The command line prints the
+`gcode_check`, `filament_map_limited`, `timelapse_warning` and
+`filament_unprintable` events. Five jobs joined the byte-identical list,
+fifty-two in all. The fixtures keep their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
@@ -777,7 +794,10 @@ file's lists split as `load_json_config` splits them (main.cpp 795-826), a
 nil `retraction_length` scaled to the nozzle's diameter (PrintConfig.cpp
 10552-10571), and the filament diameter map emptied when the nozzles share
 one diameter (`normalize_fdm_1`, PrintConfig.cpp 8802-8808, PrintApply.cpp
-1323-1325; R1036). Open:
+1323-1325; R1036), and the `gcode_check` and `filament_map_limited` events
+(GCodeProcessor.cpp 1785-1963, GCode.cpp 2129-2139), `timelapse_warning`
+(main.cpp 364-369, GCode.cpp 2089-2099) and `filament_unprintable` (main.cpp
+345-357, GCode.cpp 2117-2127; R1037). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -802,17 +822,14 @@ one diameter (`normalize_fdm_1`, PrintConfig.cpp 8802-8808, PrintApply.cpp
   together are `slicer_cli`'s G-code byte for byte, each file its own object
   (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033), and the slice
   mode's outputs are `slicer_cli`'s (R1034), the ids and progress lines too
-  (R1035). Open there: `filament_map_limited` is not printed; `--slice`
-  takes STL files only.
-- Supports: a raft under an object with its own layer height (a 0.12 mm
-  range) is 14,328 of 14,784 lines in order: the pin lays one more layer and
-  prints the raft's first layer without a loop (R1036). The supports go in
-  the tool loop (R1035) for one object whose support filaments are set or
-  "don't care", also with a soluble or support filament among the "don't
-  care" ones (R1036); a soluble or support filament when a support filament
-  is set (ToolOrdering.cpp 1150-1178), several objects or regions with
-  supports, and `nozzle_can_print_layer` (a printer of several nozzle
-  diameters) still print them before the loop.
+  (R1035). Open there: `--slice` takes STL files only.
+- Supports: the supports go in the tool loop (R1035) for one object whose
+  support filaments are set or "don't care", also with a soluble or support
+  filament among them (R1036, R1037). Several objects or regions with
+  supports, set support filaments without a prime tower (the support layers
+  keep their own heights: 9,062 of 9,159 lines in order), and
+  `nozzle_can_print_layer` (a printer of several nozzle diameters) still
+  print them before the loop.
 - Infill patterns: every sparse pattern measured on the pillar without
   supports is `slicer_cli`'s byte for byte (R1034: support cubic and
   adaptive cubic). `adaptive_fill_line_spacing` does not take
@@ -820,17 +837,18 @@ one diameter (`normalize_fdm_1`, PrintConfig.cpp 8802-8808, PrintApply.cpp
 - Several objects' brims are still printed before the skirt's tool change on
   a first layer with a prime tower (the deferral of GCode.cpp 5843,
   5925-5937 covers one object, R1034, with supports too, R1035).
-- The multi-diameter mode on a printer whose nozzles share one diameter (an
-  H2D job with `multi_nozzle_diameter_mode` on) slices since R1036 but is
-  68.6% in order: the mode's other effects are not localized. The settings
-  file's retraction overrides scale a nil `retraction_length` in their own
-  copy of `apply_multi_nozzle_retraction_length`, which skips a row where the
-  pin throws.
 - Layer heights per object on a model of several objects (#55): the live path
   merges the objects into one mesh. A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
+- Third-party code (R1037; the checklist's own section): 16.3% of the
+  symbols libslic3r uses from the libraries it includes are ported or
+  verified (127 of 779), and 167 engine call sites still use a crates.io
+  stand-in (rayon 54, zip 41, quick-xml 34, nalgebra 22, boostvoronoi 8,
+  flate2 6, earcutr 2). CGAL's constrained Delaunay triangulation is not
+  ported, so `Triangulation::triangulate` returns no triangles (its callers,
+  the prime tower's rib mesh and Emboss, write no G-code).
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.

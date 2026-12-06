@@ -190,6 +190,8 @@ expect_exit default-config-keys 0 -- python3 "$ROOT/tests/rust-engine/default_co
 expect_exit filament-overrides 0 -- python3 "$ROOT/tests/rust-engine/filament_overrides.py" "$BIN"
 expect_exit plate-nozzle-diameter 0 -- python3 "$ROOT/tests/rust-engine/plate_nozzle_diameter.py" "$BIN"
 expect_exit single-diameter-map 0 -- python3 "$ROOT/tests/rust-engine/single_diameter_map.py" "$BIN"
+expect_exit filament-map-limited 0 -- python3 "$ROOT/tests/rust-engine/filament_map_limited.py" "$BIN"
+expect_exit result-events 0 -- python3 "$ROOT/tests/rust-engine/result_events.py" "$BIN"
 # R1024: the first layer's wall order after an outer_only brim (OBJECT_CONFIG_BRIM_PIN), a cube painted with two
 # of eight filaments (FLUSH_ORDER_FILAMENT_LISTS_PIN) and a tree support's toolpaths and lifts
 # (TREE_SUPPORT_ORGANIC_PIN, SIMPLIFY_SUPPORT_PATH_PIN, REGISTER_SUPPORTS_FOR_LIFT_PIN, TREE_SUPPORT_WIPE_PATH_PIN,

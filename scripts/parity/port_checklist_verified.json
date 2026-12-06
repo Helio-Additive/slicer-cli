@@ -7104,5 +7104,112 @@
    "Flow::spacing",
    "Flow::nozzle_diameter"
   ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1037,
+  "evidence": "tests/eigen_min_lu_native_parity.rs (eigen_min_lu_matches_eigen) against tests/data/eigen_min_lu/gen.cpp, Eigen 5.0.1 compiled with the engine's flags: 1,500 matrices (well-conditioned, rotations times scalings with mirrors, near-singular, integer-valued, singular): Matrix3d::inverse() and Matrix3f::inverse() (crates/eigen-min lu/inverse_impl.rs compute_inverse_size3), Matrix3d::determinant() and Matrix3f::determinant() (lu/determinant.rs determinant3), Transform3d::inverse() of an affine transform (geometry/transform.rs transform3d_affine_inverse) and m.inverse() * m1 (core/product_evaluators.rs mat3_mul), every value bit for bit: 1,500 of 1,500 each. Fixed-size 3x3 only; the dynamic-size inverse (PartialPivLU) is not ported. tests/curves_fits_native_parity.rs and tests/curves_fullpiv_qr_native_parity.rs run HouseholderQrF32 / FullPivHouseholderQrF32, now in crates/eigen-min qr/*.rs: 400 of 400 fits and every FullPivHouseholderQR case equal.",
+  "functions": [
+   "MatrixBase::inverse",
+   "MatrixBase::determinant",
+   "MatrixBase::householderQr",
+   "MatrixBase::fullPivHouseholderQr"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1037,
+  "evidence": "tests/eigen_min_partial_piv_lu_native_parity.rs (eigen_min_partial_piv_lu_matches_eigen) against tests/data/eigen_min_partial_piv_lu/gen.cpp, Eigen 5.0.1 compiled with the engine's flags: the inverse of the dynamic-size 3x3 block of 1,500 Transform3d (rotations times scalings with mirrors, general, near-singular, integer-valued, singular, pivoting on every column), as TriangleSelector.cpp 349 and 399 compute it (`trafo.matrix().block(0, 0, 3, 3).inverse()`, InverseImpl.h's general case `partialPivLu().inverse()`), and the float normal matrix those lines make of it (`.transpose().cast<float>()`): crates/eigen-min lu/partial_piv_lu.rs PartialPivLu::new (unblocked_lu, size <= 16) and PartialPivLu::inverse (P * Identity, then trsmKernelL unit-lower and upper), 1,500 of 1,500 bit for bit, both. The blocked path (size > 16) is not ported.",
+  "functions": [
+   "Eigen::PartialPivLU"
+  ]
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1037,
+  "evidence": "tests/rust-engine/filament_map_limited.py, recorded from the one-worker slicer_cli: the filament_map_limited event (main.cpp 371-379, the GCodeProcessorResult's limit_filament_maps after GCode.cpp 2129-2139) of three jobs equal to the port's, whose export runs GCodeProcessor::check_multi_extruder_gcode_valid (gcode/g_code_processor.rs) between processing and finalize: the 25.6 mm cube on the calibration project's settings (X1C, one extruder: [0]); the tee on the H2D settings (two extruders, eight filaments: eight zeros); calib_base.3mf on the H2D settings with its cube moved to x 12.8 mm, into the strip the second extruder cannot reach (extruder_printable_area 25..350): [2,0,0,0,0,0,0,0]; calib_base.3mf on the H2D settings with the first extruder's printable height lowered to 20 mm: the gcode_check event (main.cpp 270-310, error_code 2, print_height_errors {\"0\":[filament 0, object -1]}) and [1,0,0,0,0,0,0,0]. With FILAMENT_MAP_LIMITED_PIN=0 both events are missing.",
+  "functions": [
+   "GCodeProcessor::check_multi_extruder_gcode_valid"
+  ],
+  "notes": "End-to-end comparison through the events. Covered: the plate area and height checks (no error), the per-extruder unprintable-area overlap that sets a filament's bit, the per-extruder printable height (error and bit), the empty grouping of a one-extruder print. Not exercised by a job: an object outside the plate or over the plate's height, and physically unprintable filament types."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/kernel_native_parity.rs (epick_predicates_native_parity; vectors from crates/cgal-min/tests/data/kernel/gen.cpp, built with CGAL 5.4's headers and the engine's link line, calling CGAL::orientation of Epick Point_2 and Point_3 and Epick::Side_of_oriented_circle_2 on fixed-seed LCG inputs: random, exactly collinear / cocircular / coplanar integer constructions, one- and two-ulp perturbations, coincident points, subnormal coordinates, the near-collinear ulp sweep around (0.5, 0.5)): orientation_2 11,424 cases (1,869 zero), side_of_oriented_circle_2 5,000 (1,500 zero), orientation_3 3,500 (769 zero), every sign equal; 1 passed.",
+  "functions": [
+   "CGAL::orientation",
+   "CGAL::Exact_predicates_inexact_constructions_kernel"
+  ],
+  "notes": "Rust: cgal-min exact_predicates_inexact_constructions_kernel.rs orientation_2 / orientation_3 / side_of_oriented_circle_2 (static filter, Interval_nt, exact Mpzf stage). Side_of_oriented_circle_2 is used by libslic3r only inside the CDT (not ported yet), so it is not listed."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/kernel_native_parity.rs (spatial_sort_native_parity; vectors from crates/cgal-min/tests/data/kernel/gen.cpp: CGAL::spatial_sort over std::pair<Point_2, size_t> with Spatial_sort_traits_adapter_2<Epick, First_of_pair_property_map>, exactly as Triangulation.cpp:110-123 calls it, on 200 point sets of 0 to 2,000 points with integer, small-grid (many equal coordinates) and quarter-unit coordinates): the index order after the sort equal in all 200 cases; 1 passed.",
+  "functions": [
+   "CGAL::spatial_sort",
+   "CGAL::Spatial_sort_traits_adapter_2",
+   "CGAL::First_of_pair_property_map"
+  ],
+  "notes": "Rust: cgal-min spatial_sort.rs (boost rand48 + random_number_generator, cpp98::random_shuffle, Multiscale_sort, Hilbert_sort_median_2, libc++ nth_element)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/libslic3r-rs/tests/texture_to_color_cgal_utils_native_parity.rs (kernel_constructions_match_cgal, closest_point_matches_cgal, surface_mesh_matches_cgal; vectors from tests/data/texture_to_color_cgal_utils/, printed by CGAL 5.4 through the pin's CgalUtils.hpp / ColorUtils.cpp): squared_distance 400 cases bit-equal, centroid 100 bit-equal, compute_face_normal on every face of 28 meshes bit-equal, is_closed on 32 meshes equal, extract_boundary_cycles through ComputeBoundaryEdgeStats on 32 meshes equal; 3 passed. Since R1037 the bodies are in crates/cgal-min (kernel/function_objects.rs, centroid.rs, polygon_mesh_processing/compute_normal.rs, boost/graph/helpers.rs, polygon_mesh_processing/border.rs), re-exported by cgal_utils.rs, which the test calls.",
+  "functions": [
+   "CGAL::squared_distance",
+   "CGAL::centroid",
+   "CGAL::Polygon_mesh_processing::compute_face_normal",
+   "CGAL::is_closed",
+   "CGAL::Polygon_mesh_processing::extract_boundary_cycles"
+  ],
+  "notes": "AABB_tree::closest_point (672 cases equal) and Surface_mesh (connectivity of 32 meshes equal) are not listed: the tree carries a named deviation and Surface_mesh has no removal / garbage collection yet."
+ },
+ {
+  "unit": "Geometry/VoronoiUtilsCgal",
+  "round": 1037,
+  "evidence": "crates/libslic3r-rs/tests/voronoi_utils_cgal_native_parity.rs (parabola_predicates_native_parity; vectors from tests/data/voronoi_utils_cgal/gen.cpp, which includes the pin's Geometry/VoronoiUtilsCgal.cpp and calls impl::ParabolicTangentToSegmentOrientationPredicateFiltered and impl::ParabolicTangentToParabolicTangentOrientationPredicateFiltered on fixed-seed LCG inputs: random small-integer, scaled-integer and mm coordinates, q exactly on the tangent line and one ulp off it, q = p, the second parabola equal to the first with the same and the opposite orientation and with the focus one ulp off): 9,000 + 12,000 cases, 10,000 of them collinear, every orientation equal; 1 passed. The R1036 plain-f64 arm gives a different orientation in 101 + 1,775 of these cases.",
+  "functions": [
+   "calculate_parabolic_tangent_vector"
+  ],
+  "notes": "Rust: geometry/voronoi_utils_cgal.rs impl_::calculate_parabolic_tangent_vector<FT> run in cgal-min's Interval_nt and Mpzf (Filtered_predicate). Not live: nothing outside the file calls the predicates."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/orient_polygon_soup_native_parity.rs (vectors from crates/cgal-min/tests/data/orient_polygon_soup/gen.cpp, CGAL 5.4's PMP::orient_polygon_soup with the default visitor, as MeshBoolean.cpp:148 and Repair.hpp:156 call it, on 200 soups: grids, cubes, open and closed cones, one or two meshes, polygons reversed at random and shuffled, a third and fourth polygon on an edge, meshes glued at a vertex, a duplicated polygon, a bowtie, an isolated point): the returned flag, the points with the duplicated ones appended and every polygon equal in all 200 (120 duplicate vertices); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::orient_polygon_soup"
+  ],
+  "notes": "Rust: cgal-min polygon_mesh_processing/orient_polygon_soup.rs (Polygon_soup_orienter: fill_edge_map, orient, duplicate_singular_vertices). The default visitor's callbacks are empty and not ported."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/polygon_soup_to_polygon_mesh_native_parity.rs (vectors from crates/cgal-min/tests/data/polygon_soup_to_polygon_mesh/gen.cpp, CGAL 5.4's PMP::polygon_soup_to_polygon_mesh into a Surface_mesh<Epick::Point_3>, as MeshBoolean.cpp:149 and Repair.hpp:171 call it, on 120 polygon-mesh soups (grids of quads and triangles, cubes, octahedra, open and closed fans, an isolated point) with shuffled points and polygons and rotated polygons): every vertex's halfedge, every halfedge's target / face / next / prev, every face's halfedge and every point equal in all 120; 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::polygon_soup_to_polygon_mesh"
+  ],
+  "notes": "Rust: cgal-min polygon_mesh_processing/polygon_soup_to_polygon_mesh.rs over Surface_mesh::add_face_range (CGAL::Euler::add_face)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/manifoldness_native_parity.rs (vectors from crates/cgal-min/tests/data/manifoldness/gen.cpp: CGAL 5.4's PMP::duplicate_non_manifold_vertices with default parameters, as TextureToColor/Repair.hpp:90, 101, 198 call it, on 150 Surface_mesh<Epick::Point_3> that PMP::polygon_soup_to_polygon_mesh built from shuffled soups: checkerboard grids, bowties around one centre, two or three open cones glued at the apex, manifold grids): the returned count, every vertex's halfedge and point, every halfedge's target / face / next / prev and every face's halfedge equal in all 150 (331 vertices created); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::duplicate_non_manifold_vertices"
+  ],
+  "notes": "Rust: cgal-min polygon_mesh_processing/manifoldness.rs (non_manifold_vertices, Vertex_collector, make_umbrella_manifold, create_new_vertex_for_sector)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1037,
+  "evidence": "crates/cgal-min/tests/polygon_soup_to_polygon_mesh_native_parity.rs (vectors from crates/cgal-min/tests/data/polygon_soup_to_polygon_mesh/gen.cpp: CGAL 5.4's PMP::face_area of every triangle of the 120 meshes built there, with non-integer coordinates): 1,232 areas bit-equal (the cross product's coordinates contracted into fused multiply-adds as the pin's object code does); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::face_area"
+  ],
+  "notes": "Rust: cgal-min polygon_mesh_processing/measure.rs face_area / squared_area (moved from texture_to_color/color_utils.rs, which calls it at ColorUtils.cpp:1470's place)."
  }
 ]

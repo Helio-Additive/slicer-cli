@@ -37,11 +37,13 @@ members = [
     "crates/clipper-z-sys",
     "crates/clipper2-z-sys",
     "crates/eigen-transform",
+    "crates/eigen-min",
     "crates/eigen-transform-sys",
     "crates/nanosvg",
     "crates/boost-polygon-voronoi",
     "crates/boost-voronoi-sys",
     "crates/libcxx-sort",
+    "crates/cgal-min",
 ]
 default-members = ["."]
 
@@ -60,7 +62,14 @@ opt-level = 3
 [profile.dev.package.eigen-transform]
 opt-level = 3
 
+# The Eigen kernels the engine calls (R1037), at the engine's optimization level.
+[profile.dev.package.eigen-min]
+opt-level = 3
+
 [profile.test.package.eigen-transform]
+opt-level = 3
+
+[profile.test.package.eigen-min]
 opt-level = 3
 
 # Keep the geometry and sorting kernels in the same profiles as the engine.

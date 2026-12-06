@@ -6567,6 +6567,348 @@ pub(crate) fn set_extruder_for_layer(
     Ok(())
 }
 
+/// What the C++ GCode holds when `GCode::set_extruder` runs, for [`set_extruder_multiple_extruders`].
+pub(crate) struct SetExtruderState<'a> {
+    /// The job's settings (the export's placeholder parser is the one of these settings).
+    pub settings: &'a serde_json::Value,
+    /// `print_z` (GCode.cpp 8617).
+    pub print_z: f64,
+    /// `m_layer_index` (-1 before the first layer).
+    pub layer_index: i32,
+    /// `m_max_layer_z`.
+    pub max_layer_z: f64,
+    /// `m_toolchange_count` before this change (the function counts it up, GCode.cpp 8670).
+    pub toolchange_count: i64,
+    /// `m_layer != nullptr` (GCode.cpp 4846-4847: no layer, no first-layer phase).
+    pub has_layer: bool,
+    /// The processor's total of tool changes for the `M73 E` countdown it puts after each T command
+    /// (GCodeProcessor.cpp 601, 1119); 0: none written.
+    pub total_tool_changes: i64,
+}
+
+/// GCode.cpp 8617-8988 `std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool by_object)`,
+/// the arm of a writer with several extruders (8667-8988; `by_object` false): the tool change retraction, the old
+/// filament's end G-code, the `change_filament_gcode` template with its override (the flush of the old filament into
+/// the new from `flush_volumes_matrix`, 8730-8783; the keys of 8789-8888), the lift put in front of it (8890-8893),
+/// the writer's state after the template (8902-8912), the `T` command unless the template changes the tool
+/// (8916-8926), the placeholders of the new filament (8935-8948) and its start G-code (8960-8974). Returns false
+/// (nothing written) when no tool change is needed.
+///
+/// FIDELITY-NOTE: the ooze prevention (8713-8714, 8981-8982) is not ported (not enabled on the printers the port
+/// slices); the nozzle-status arm of the flush (`switch_to_nozzle`, 8756-8771: another extruder or nozzle) is taken
+/// as the same nozzle's (one extruder); `m_filament_change_sequence` / `m_nozzle_change_sequence` (8671-8672) are not
+/// kept; the pressure advance of a printer that is not a Bambu one (8984-8985) is not written; the M624 / M625 of
+/// `m_filament_instances_code` (8690-8694, 8976-8979) is empty here.
+pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_filament_id: u32, st: &SetExtruderState<'_>) -> bool {
+    use crate::config::{
+        ConfigOption, ConfigOptionBool, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
+        ConfigOptionResolver, ConfigOptionString,
+    };
+    // GCode.cpp 8621
+    if !writer.need_toolchange(new_filament_id as usize) {
+        return false;
+    }
+    let old_filament = writer.extruder() as u32;
+    let rendered = EXPORT_PLACEHOLDERS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let current = export_placeholder_slot(&mut slot, st.settings, 0.0, false);
+        // `m_print->get_layered_nozzle_group_result()` (GCode.cpp 8620).
+        let group = current.inputs.group_result.clone();
+        let gp = &mut current.gp;
+        let cfg = gp.m_config.clone();
+        let filament_text = |key: &str, id: u32| -> String { pp_get_at(&pp_strings(&cfg, key), id as usize) };
+        let nozzle_tables = |gp: &GCodePlaceholders, config: &mut crate::config::DynamicConfig| {
+            for key in ["nozzle_diameter_at_nozzle_id", "nozzle_volume_types"] {
+                if let Some(o) = gp.m_placeholder_parser.config().option(key) {
+                    config.set_key_value(key, ConfigOption::clone(o));
+                }
+            }
+        };
+        // GCode.cpp 8670 `m_toolchange_count++;`
+        let toolchange_count = st.toolchange_count + 1;
+        // GCode.cpp 8675-8678 `retract(true, false)` (SpiralLift, lazy) and `m_wipe.reset_path()`.
+        let mark = writer.output_mark();
+        writer.retract_for_toolchange_with_lift(1, false);
+        writer.reset_e_after_retract();
+        writer.reset_wipe_path();
+        let mut gcode = writer.take_output_since(mark);
+        // GCode.cpp 8686-8706: the old filament's end G-code. `m_writer.get_curr_extruder_id()` is the writer's
+        // physical extruder (GCodeWriter.cpp 1081-1090 sets it from nozzle 0 for the first filament); the nozzle is
+        // the group's for the layer (8700). The parser's current filament is the old one (the previous change set
+        // it, 8935-8939; as FilamentEndTemplates::render sets it).
+        let old_extruder_id = writer.current_physical_extruder().unwrap_or(gp.get_extruder_id(old_filament) as i32);
+        let nozzle_of = |filament: u32, fallback: i32| -> i32 {
+            group.as_ref().map_or(fallback, |g| g.get_nozzle_id(filament as i32, st.layer_index))
+        };
+        let hotend_of = |nozzle: i32| -> i32 { group.as_ref().map_or(-1, |g| nozzle_id_for_gcode(g, nozzle)) };
+        let old_nozzle_id = nozzle_of(old_filament, old_extruder_id);
+        gp.set_current_filament(old_filament, hotend_of(old_nozzle_id), old_nozzle_id);
+        let filament_end_gcode = filament_text("filament_end_gcode", old_filament);
+        if !filament_end_gcode.is_empty() {
+            let mut config = crate::config::DynamicConfig::new();
+            config.set_key_value("current_filament_id", Box::new(ConfigOptionInt::with_value(old_filament as i32)));
+            config.set_key_value("current_extruder_id", Box::new(ConfigOptionInt::with_value(old_extruder_id)));
+            config.set_key_value("current_nozzle_id", Box::new(ConfigOptionInt::with_value(old_nozzle_id)));
+            nozzle_tables(gp, &mut config);
+            config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(st.layer_index)));
+            gcode += &gp.placeholder_parser_process("filament_end_gcode", &filament_end_gcode, old_filament, Some(&config));
+            check_add_eol(&mut gcode);
+        }
+        // GCode.cpp 8716-8724
+        let new_extruder_id = gp.get_extruder_id(new_filament_id) as i32;
+        let new_nozzle_id = nozzle_of(new_filament_id, new_extruder_id);
+        let new_cfg_idx = gp.get_filament_config_index(new_filament_id as i32);
+        let retraction_length = pp_floats(&cfg, "retraction_length");
+        let retract_length_toolchange = pp_floats(&cfg, "retract_length_toolchange");
+        let temp_initial = pp_ints(&cfg, "nozzle_temperature_initial_layer");
+        let temp_other = pp_ints(&cfg, "nozzle_temperature");
+        let new_retract_length = pp_get_at(&retraction_length, new_cfg_idx) as f32;
+        let new_retract_length_toolchange = pp_get_at(&retract_length_toolchange, new_filament_id as usize) as f32;
+        // GCodeWriter.cpp 957-969: the share slot with single_extruder_multi_material (as append_tcr's
+        // TOOLCHANGE_SHARE_RETRACTED reads it), else the new filament's own (never retracted here).
+        let semm = pp_bool(&cfg, "single_extruder_multi_material").unwrap_or(false);
+        let new_extruder_retracted_length = if semm {
+            let old_slot = gp.get_extruder_id(old_filament);
+            if old_slot >= writer.m_share_retracted.len() {
+                writer.m_share_retracted.resize(old_slot + 1, 0.0);
+            }
+            let length = pp_get_at(&retract_length_toolchange, old_filament as usize);
+            let retracted = writer.retracted_length_now();
+            writer.m_share_retracted[old_slot] = retracted.max(length);
+            let new_slot = gp.get_extruder_id(new_filament_id);
+            writer.m_share_pending_slot = Some(new_slot);
+            writer.m_share_retracted.get(new_slot).copied().unwrap_or(0.0) as f32
+        } else {
+            0.0
+        };
+        // GCode.cpp 4844-4870: without a layer the first-layer phase is false.
+        let in_first_layer_phase = |_id: u32| -> bool { st.has_layer && st.layer_index == 0 };
+        let mut new_filament_temp = if in_first_layer_phase(new_filament_id) {
+            pp_get_at(&temp_initial, new_cfg_idx)
+        } else {
+            pp_get_at(&temp_other, new_cfg_idx)
+        };
+        // GCode.cpp 8722-8723
+        if st.print_z.abs() < crate::libslic3r::EPSILON {
+            new_filament_temp = pp_get_at(&temp_initial, new_cfg_idx);
+        }
+        let nozzle_pos = (writer.position().x, writer.position().y, writer.z());
+        let filament_diameter = pp_floats(&cfg, "filament_diameter");
+        // `float((M_PI / 4.f) * pow(d, 2))`
+        let area = |id: u32| -> f32 { ((std::f32::consts::PI / 4.0) as f64 * pp_get_at(&filament_diameter, id as usize).powi(2)) as f32 };
+        let new_filament_area = area(new_filament_id);
+        let max_vol = pp_floats(&cfg, "filament_max_volumetric_speed");
+        // GCode.cpp 8733-8783 (the export's writer holds a filament).
+        let old_cfg_idx = gp.get_filament_config_index(old_filament as i32);
+        let old_retract_length = pp_get_at(&retraction_length, old_cfg_idx) as f32;
+        let old_retract_length_toolchange = pp_get_at(&retract_length_toolchange, old_filament as usize) as f32;
+        let old_filament_retract_length_nc = pp_get_at(&pp_floats(&cfg, "filament_retract_length_nc"), old_cfg_idx) as f32;
+        let old_filament_temp =
+            if in_first_layer_phase(old_filament) { pp_get_at(&temp_initial, old_cfg_idx) } else { pp_get_at(&temp_other, old_cfg_idx) };
+        let nozzle_count = pp_floats(&cfg, "nozzle_diameter").len();
+        let flush_matrix: Vec<f32> = {
+            let fv = pp_floats(&cfg, "flush_volumes_matrix");
+            // PrintConfig.hpp 2176-2184 get_flush_volumes_matrix
+            let sel = if new_extruder_id >= 0 && nozzle_count != 1 {
+                let from = ((fv.len() / nozzle_count * new_extruder_id as usize) as f64 + crate::libslic3r::EPSILON) as usize;
+                let to = ((fv.len() / nozzle_count * (new_extruder_id as usize + 1)) as f64 + crate::libslic3r::EPSILON) as usize;
+                fv[from.min(fv.len())..to.min(fv.len())].to_vec()
+            } else {
+                fv
+            };
+            sel.into_iter().map(|v| v as f32).collect()
+        };
+        let number_of_extruders = pp_strings(&cfg, "filament_colour").len();
+        let grab_purge_volume = pp_get_at(&pp_floats(&cfg, "grab_length"), new_extruder_id.max(0) as usize) as f32 * new_filament_area;
+        let flush_multiplier = pp_get_at(&pp_floats(&cfg, "flush_multiplier"), new_extruder_id.max(0) as usize) as f32;
+        let mut wipe_volume =
+            flush_matrix.get(old_filament as usize * number_of_extruders + new_filament_id as usize).copied().unwrap_or(0.0);
+        wipe_volume *= flush_multiplier;
+        let wipe_volume = (wipe_volume - grab_purge_volume).max(0.0);
+        let old_filament_area = area(old_filament);
+        let mut old_filament_e_feedrate = (60.0 * pp_get_at(&max_vol, old_cfg_idx) / old_filament_area as f64) as i32;
+        if old_filament_e_feedrate == 0 {
+            old_filament_e_feedrate = 100;
+        }
+        // GCode.cpp 8792-8794
+        let wipe_length = wipe_volume / new_filament_area;
+        let mut new_filament_e_feedrate = (60.0 * pp_get_at(&max_vol, new_cfg_idx) / new_filament_area as f64) as i32;
+        if new_filament_e_feedrate == 0 {
+            new_filament_e_feedrate = 100;
+        }
+        // GCode.cpp 8796-8798
+        let extruder_variants = pp_strings(&cfg, "printer_extruder_variant");
+        let variant = |id: i32| -> String {
+            if id >= 0 && (id as usize) < extruder_variants.len() { extruder_variants[id as usize].clone() } else { String::new() }
+        };
+        // GCode.cpp 8801
+        let outer_wall_volumetric_speed = get_outer_wall_volumetric_speed(&cfg, new_filament_id as i32, new_extruder_id, new_cfg_idx);
+        let wipe_avoid_pos_x: f32 = 110.0;
+        let mut dyn_config = crate::config::DynamicConfig::new();
+        {
+            let mut set = |key: &str, opt: Box<dyn ConfigOption>| dyn_config.set_key_value(key, opt);
+            let int = |v: i32| -> Box<dyn ConfigOption> { Box::new(ConfigOptionInt::with_value(v)) };
+            let float = |v: f64| -> Box<dyn ConfigOption> { Box::new(ConfigOptionFloat::with_value(v)) };
+            let boolean = |v: bool| -> Box<dyn ConfigOption> { Box::new(ConfigOptionBool::with_value(v)) };
+            // GCode.cpp 8803-8851
+            set("current_extruder_id", int(old_extruder_id));
+            set("next_extruder_id", int(new_extruder_id));
+            set("current_nozzle_id", int(old_nozzle_id));
+            set("next_nozzle_id", int(new_nozzle_id));
+            set("current_filament_id", int(old_filament as i32));
+            set("next_filament_id", int(new_filament_id as i32));
+            for key in ["nozzle_diameter_at_nozzle_id", "nozzle_volume_types"] {
+                if let Some(o) = gp.m_placeholder_parser.config().option(key) {
+                    set(key, ConfigOption::clone(o));
+                }
+            }
+            set("outer_wall_volumetric_speed", float(outer_wall_volumetric_speed as f64));
+            set("previous_extruder", int(old_filament as i32));
+            set("next_extruder", int(new_filament_id as i32));
+            set("next_hotend", int(hotend_of(new_nozzle_id)));
+            set("layer_num", int(st.layer_index));
+            set("layer_z", float(st.print_z));
+            set("max_layer_z", float(st.max_layer_z));
+            set("relative_e_axis", boolean(pp_bool(&cfg, "use_relative_e_distances").unwrap_or(false)));
+            set("toolchange_count", int(toolchange_count as i32));
+            set("fan_speed", int(0));
+            set("old_retract_length", float(old_retract_length as f64));
+            set("new_retract_length", float(new_retract_length as f64));
+            set("filament_retract_length_nc", float(old_filament_retract_length_nc as f64));
+            set("old_retract_length_toolchange", float(old_retract_length_toolchange as f64));
+            set("new_retract_length_toolchange", float(new_retract_length_toolchange as f64));
+            set("new_extruder_retracted_length", float(new_extruder_retracted_length as f64));
+            set("old_filament_temp", int(old_filament_temp));
+            set("new_filament_temp", int(new_filament_temp));
+            set("x_after_toolchange", float(nozzle_pos.0));
+            set("y_after_toolchange", float(nozzle_pos.1));
+            set("z_after_toolchange", float(nozzle_pos.2));
+            set("first_flush_volume", float((wipe_length / 2.0) as f64));
+            set("second_flush_volume", float((wipe_length / 2.0) as f64));
+            set("old_filament_e_feedrate", int(old_filament_e_feedrate));
+            set("new_filament_e_feedrate", int(new_filament_e_feedrate));
+            set("old_extruder_variant", Box::new(ConfigOptionString::with_value(variant(old_extruder_id))));
+            set("new_extruder_variant", Box::new(ConfigOptionString::with_value(variant(new_extruder_id))));
+            let travel_points =
+                if crate::faithful_gate("GCODE_TRAVEL_POINTS_PIN") { change_filament_travel_points(&cfg).filter(|p| p.len() == 3) } else { None };
+            for (i, k) in
+                ["travel_point_1_x", "travel_point_1_y", "travel_point_2_x", "travel_point_2_y", "travel_point_3_x", "travel_point_3_y"]
+                    .into_iter()
+                    .enumerate()
+            {
+                let v = match &travel_points {
+                    Some(p) => (if i % 2 == 0 { p[i / 2].x } else { p[i / 2].y }) as f32 as f64,
+                    None => 0.0,
+                };
+                set(k, float(v));
+            }
+            set("wipe_avoid_perimeter", boolean(false));
+            set("wipe_avoid_pos_x", float(wipe_avoid_pos_x as f64));
+            set("wipe_tower_center_pos_x", float(0.0));
+            set("wipe_tower_center_pos_y", float(0.0));
+            set("wipe_tower_center_pos_valid", boolean(false));
+            set("is_prime_tower_interface", boolean(false));
+            set("filament_tower_interface_purge_volume", float(0.0));
+            set("filament_tower_interface_print_temp", float(-1.0));
+            // GCode.cpp 8852-8872
+            let num_filaments = pp_strings(&cfg, "filament_type").len();
+            let use_fast_flush = pp_int(&cfg, "prime_volume_mode") == Some(1);
+            let flush_volumetric_speed = pp_floats(&cfg, "filament_flush_volumetric_speed");
+            let flush_temp = pp_ints(&cfg, if use_fast_flush { "filament_flush_temp_fast" } else { "filament_flush_temp" });
+            let nozzle_temperature_range_high = pp_ints(&cfg, "nozzle_temperature_range_high");
+            let mut flush_v_speed = vec![0.0; num_filaments];
+            let mut flush_temps = vec![0; num_filaments];
+            for idx in 0..num_filaments {
+                let fi = gp.get_filament_config_index(idx as i32);
+                flush_v_speed[idx] = pp_get_at(&flush_volumetric_speed, fi);
+                if flush_v_speed[idx] == 0.0 {
+                    flush_v_speed[idx] = pp_get_at(&max_vol, fi);
+                }
+                flush_temps[idx] = pp_get_at(&flush_temp, fi);
+                if flush_temps[idx] == 0 {
+                    flush_temps[idx] = pp_get_at(&nozzle_temperature_range_high, idx);
+                }
+            }
+            // GCode.cpp 8867: `std::fill(filament_cooling_before_tower ..., 0)`.
+            set("filament_cooling_before_tower", Box::new(ConfigOptionFloats::from_values(vec![0.0; num_filaments])));
+            set("flush_volumetric_speeds", Box::new(ConfigOptionFloats::from_values(flush_v_speed)));
+            set("flush_temperatures", Box::new(ConfigOptionInts::from_values(flush_temps)));
+            set("flush_length", float(wipe_length as f64));
+            // GCode.cpp 8875-8888
+            let mut flush_count = G_MAX_FLUSH_COUNT.min((wipe_volume / G_PURGE_VOLUME_ONE_TIME).round() as i32);
+            if flush_count == 0 && wipe_volume > 0.0 {
+                flush_count += 1;
+            }
+            let flush_unit = wipe_length / flush_count as f32;
+            for flush_idx in 0..G_MAX_FLUSH_COUNT {
+                let v = if flush_idx < flush_count { flush_unit } else { 0.0 };
+                set(&format!("flush_length_{}", flush_idx + 1), float(v as f64));
+            }
+        }
+        // GCode.cpp 8890-8893: `retract(false, false, LiftType::SpiralLift, true)` in front of the template.
+        let mark = writer.output_mark();
+        writer.retract_with_lift_type(1, true);
+        let lift = writer.take_output_since(mark);
+        let change_filament_gcode = lift + &pp_string(&cfg, "change_filament_gcode").unwrap_or_default();
+        let mut toolchange_gcode_parsed = String::new();
+        if !change_filament_gcode.is_empty() {
+            // GCode.cpp 8895-8913
+            toolchange_gcode_parsed =
+                gp.placeholder_parser_process("change_filament_gcode", &change_filament_gcode, new_filament_id, Some(&dyn_config));
+            check_add_eol(&mut toolchange_gcode_parsed);
+            gcode += &toolchange_gcode_parsed;
+            gcode += ";_FORCE_RESUME_FAN_SPEED\n";
+            writer.after_custom_gcode(crate::gcode::g_code_processor::get_last_z_from_gcode(&toolchange_gcode_parsed));
+        }
+        // GCode.cpp 8916-8926: the writer switches; the T command only when the template has none.
+        let prefix = "T";
+        writer.set_extruder(new_filament_id as usize);
+        if !custom_gcode_changes_tool(&toolchange_gcode_parsed, prefix, new_filament_id) {
+            gcode += &format!("{prefix}{new_filament_id}\n");
+        }
+        // GCodeProcessor.cpp 601, 1119: the processor writes `M73 E<remaining tool changes>` right after the T command
+        // (as append_tcr's M73_REMAIN_FILAMENT_CHANGES splice does for a tower's change).
+        if crate::faithful_gate("M73_REMAIN_FILAMENT_CHANGES") && st.total_tool_changes > 0 {
+            let t_line = format!("{prefix}{new_filament_id}");
+            let mut out = String::with_capacity(gcode.len() + 16);
+            let mut spliced = false;
+            for line in gcode.split_inclusive('\n') {
+                out.push_str(line);
+                if !spliced && line.trim_end() == t_line {
+                    out.push_str(&format!("M73 E{}\n", st.total_tool_changes - toolchange_count));
+                    spliced = true;
+                }
+            }
+            gcode = out;
+        }
+        // GCode.cpp 8928-8933: with single_extruder_multi_material and no tower, the new filament's temperature
+        // (GCodeWriter.cpp 136-180: `M104 S<t> ; set nozzle temperature`, no T with one shared extruder).
+        if semm && !pp_bool(&cfg, "enable_prime_tower").unwrap_or(false) {
+            let temp = if in_first_layer_phase(new_filament_id) {
+                pp_get_at(&temp_initial, new_cfg_idx)
+            } else {
+                pp_get_at(&temp_other, new_cfg_idx)
+            };
+            gcode += &format!("M104 S{temp} ; set nozzle temperature\n");
+        }
+        // GCode.cpp 8935-8948
+        // (8936: `current_hotend` is the nozzle id itself here.)
+        gp.set_current_filament(new_filament_id, new_nozzle_id, new_nozzle_id);
+        // GCode.cpp 8960-8974
+        let filament_start_gcode = filament_text("filament_start_gcode", new_filament_id);
+        if !filament_start_gcode.is_empty() {
+            let mut config = crate::config::DynamicConfig::new();
+            config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(st.layer_index.max(0))));
+            nozzle_tables(gp, &mut config);
+            gcode += &gp.placeholder_parser_process("filament_start_gcode", &filament_start_gcode, new_filament_id, Some(&config));
+            check_add_eol(&mut gcode);
+        }
+        gcode
+    });
+    writer.write_raw_content(&rendered);
+    true
+}
+
 // ---------------------------------------------------------------------------
 // Layer orchestration dispatch functions
 // Ports of GCode::change_layer(), extrude_perimeters(), extrude_infill(),
@@ -9194,6 +9536,10 @@ impl GCodeHeader {
             }
             s.push_str(&temperatures_after_start);
             s.push_str(&preamble);
+            // R1037 SET_INITIAL_EXTRUDER_PIN: GCode.cpp 3276-3282, the change to the first filament.
+            if let Some(gcode) = initial_set_extruder_gcode() {
+                s.push_str(&gcode);
+            }
             // GCode.cpp 3363.
             if !crate::faithful_gate("EXPORT_PRINTER_KIND") || self.printer_is_bbl() {
                 s.push_str("M981 S1 P20000 ;open spaghetti detector\n");
@@ -12112,6 +12458,22 @@ pub fn with_export_placeholders<R>(f: impl FnOnce(&mut GCodePlaceholders) -> R) 
     EXPORT_PLACEHOLDERS.with(|cell| cell.borrow_mut().as_mut().map(|s| f(&mut s.gp)))
 }
 
+thread_local! {
+    /// R1037 SET_INITIAL_EXTRUDER_PIN: what GCode.cpp 3276-3282 `file.write(this->set_extruder(initial_extruder_id,
+    /// 0.))` writes after the preamble, made by the export (print.rs) before its layers and written by the header
+    /// between the preamble and the spaghetti detector line (3363). `None`: nothing.
+    static INITIAL_SET_EXTRUDER_GCODE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets what the header writes after the preamble for GCode.cpp 3276-3282 (R1037 SET_INITIAL_EXTRUDER_PIN).
+pub(crate) fn set_initial_set_extruder_gcode(gcode: Option<String>) {
+    INITIAL_SET_EXTRUDER_GCODE.with(|cell| *cell.borrow_mut() = gcode);
+}
+
+fn initial_set_extruder_gcode() -> Option<String> {
+    INITIAL_SET_EXTRUDER_GCODE.with(|cell| cell.borrow().clone())
+}
+
 /// The value of a scalar of a tool change's template context as a double.
 thread_local! {
     /// What GCode.cpp:3266-3274 hands `get_path_of_change_filament(print)` at the export's start, when
@@ -12493,6 +12855,11 @@ fn writeln_to(out: &mut String, what: &str) {
 }
 
 impl<'a> FilamentEndTemplates<'a> {
+    /// The job's settings the templates are read from (R1037 SET_EXTRUDER_MULTI_PIN).
+    pub(crate) fn settings(&self) -> &'a serde_json::Value {
+        self.settings
+    }
+
     pub(crate) fn new(
         settings: &'a serde_json::Value,
         group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,

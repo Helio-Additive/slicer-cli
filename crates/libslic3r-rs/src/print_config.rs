@@ -19599,7 +19599,7 @@ pub mod config_def {
     /// machine variant, and one variant can carry nozzles of different diameters. Filament rows
     /// without their own filament_retraction_length take the length for the diameter of the
     /// nozzle the filament is assigned to.
-    fn apply_multi_nozzle_retraction_length(
+    pub(crate) fn apply_multi_nozzle_retraction_length(
         config: &DynamicPrintConfig,
         filament_retraction: &ConfigOptionFloatsNullable,
         retraction: &mut ConfigOptionFloatsNullable,

@@ -12117,6 +12117,13 @@ impl WipeTower {
         // timelapse (WipeTower.cpp:8072-8073) and GCode prints before anything
         // else of the layer (GCode.cpp:1508-1512).
         tcr.is_out_wall_only = true;
+        // TOWER_OUT_WALL_WIDTH_TAG (faithful_gate, R1037): the block's `; LINE_WIDTH:` tag is written by the
+        // WipeTowerWriter constructor from the writer's own line width (WipeTower.cpp 708-722), here `wall_width`
+        // (8227), not m_perimeter_width; g_code.rs prints the tag from `tcr.perimeter_width`, so it carries the
+        // writer's width.
+        if crate::faithful_gate("TOWER_OUT_WALL_WIDTH_TAG") {
+            tcr.perimeter_width = wall_width;
+        }
         tcr
     }
 

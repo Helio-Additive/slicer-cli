@@ -1,0 +1,154 @@
+//! CGAL/Exact_predicates_inexact_constructions_kernel.h (CGAL 5.4): `Epick`, the kernel
+//! `Filtered_kernel_adaptor<Type_equality_wrapper<Simple_cartesian<double>::Base<Epick>::Type, Epick>, true>`
+//! (Exact_predicates_inexact_constructions_kernel.h:29-39). Its predicates run the static filter
+//! (Filtered_kernel/internal/Static_filters/Static_filters.h:106-178), then `Filtered_predicate`
+//! (Filtered_predicate.h): the interval stage ([`crate::interval_nt`]) and the exact stage
+//! ([`crate::mpzf`]). Only what libslic3r reaches is here (see the crate's inventory).
+
+use crate::interval_nt::Interval_nt;
+use crate::kernel_ft_c2::{orientation_c2, side_of_oriented_circle_c2, Nt};
+use crate::kernel_ft_c3::orientation_c3;
+use crate::mpzf::Mpzf;
+use crate::r#enum::{compare_f64, Comparison_result, Orientation, Oriented_side, EQUAL};
+use crate::static_filters;
+
+/// `Epick::Point_2`: two doubles (Cartesian/Point_2.h over `Simple_cartesian<double>`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Point_2 {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Point_2 {
+    pub fn new(x: f64, y: f64) -> Self {
+        Point_2 { x, y }
+    }
+    pub fn x(&self) -> f64 {
+        self.x
+    }
+    pub fn y(&self) -> f64 {
+        self.y
+    }
+}
+
+/// `Epick::Point_3`: three doubles.
+pub type Point_3 = [f64; 3];
+
+/// Filtered_predicate.h, `Filtered_predicate::operator()`: the interval stage, and the exact stage
+/// when the interval answer is uncertain.
+fn filtered<F, E>(interval: F, exact: E) -> Orientation
+where
+    F: FnOnce() -> Option<Orientation>,
+    E: FnOnce() -> Option<Orientation>,
+{
+    if let Some(r) = interval() {
+        return r;
+    }
+    exact().expect("the exact stage always answers")
+}
+
+fn orientation_2_nt<T: Nt>(p: &Point_2, q: &Point_2, r: &Point_2) -> Option<Orientation> {
+    orientation_c2(&T::from_f64(p.x), &T::from_f64(p.y), &T::from_f64(q.x), &T::from_f64(q.y), &T::from_f64(r.x), &T::from_f64(r.y))
+}
+
+/// `Epick::Orientation_2()(p, q, r)`, `CGAL::orientation(p, q, r)` for points of Epick:
+/// Static_filters/Orientation_2.h:40-92, then Cartesian/function_objects.h `Orientation_2` =
+/// kernel_ftC2.h:403-408 in `Interval_nt` and exactly.
+pub fn orientation_2(p: &Point_2, q: &Point_2, r: &Point_2) -> Orientation {
+    if let Some(o) = static_filters::orientation_2(p.x, p.y, q.x, q.y, r.x, r.y) {
+        return o;
+    }
+    filtered(|| orientation_2_nt::<Interval_nt>(p, q, r), || orientation_2_nt::<Mpzf>(p, q, r))
+}
+
+fn side_of_oriented_circle_2_nt<T: Nt>(p: &Point_2, q: &Point_2, r: &Point_2, t: &Point_2) -> Option<Oriented_side> {
+    side_of_oriented_circle_c2(
+        &T::from_f64(p.x),
+        &T::from_f64(p.y),
+        &T::from_f64(q.x),
+        &T::from_f64(q.y),
+        &T::from_f64(r.x),
+        &T::from_f64(r.y),
+        &T::from_f64(t.x),
+        &T::from_f64(t.y),
+    )
+}
+
+/// `Epick::Side_of_oriented_circle_2()(p, q, r, t)`: Static_filters/Side_of_oriented_circle_2.h:30-103,
+/// then kernel_ftC2.h:479-501 in `Interval_nt` and exactly.
+pub fn side_of_oriented_circle_2(p: &Point_2, q: &Point_2, r: &Point_2, t: &Point_2) -> Oriented_side {
+    if let Some(o) = static_filters::side_of_oriented_circle_2(p.x, p.y, q.x, q.y, r.x, r.y, t.x, t.y) {
+        return o;
+    }
+    filtered(|| side_of_oriented_circle_2_nt::<Interval_nt>(p, q, r, t), || side_of_oriented_circle_2_nt::<Mpzf>(p, q, r, t))
+}
+
+fn orientation_3_nt<T: Nt>(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> Option<Orientation> {
+    let c = |a: &Point_3| [T::from_f64(a[0]), T::from_f64(a[1]), T::from_f64(a[2])];
+    let (p, q, r, s) = (c(p), c(q), c(r), c(s));
+    orientation_c3([&p[0], &p[1], &p[2]], [&q[0], &q[1], &q[2]], [&r[0], &r[1], &r[2]], [&s[0], &s[1], &s[2]])
+}
+
+/// `Epick::Orientation_3()(p, q, r, s)`, `CGAL::orientation(p, q, r, s)`:
+/// Static_filters/Orientation_3.h:40-139, then kernel_ftC3.h:113-124 in `Interval_nt` and exactly.
+pub fn orientation_3(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> Orientation {
+    if let Some(o) = static_filters::orientation_3(*p, *q, *r, *s) {
+        return o;
+    }
+    filtered(|| orientation_3_nt::<Interval_nt>(p, q, r, s), || orientation_3_nt::<Mpzf>(p, q, r, s))
+}
+
+/// `Epick::Less_x_2()(p, q)`: Cartesian/function_objects.h `Less_x_2`, `p.x() < q.x()`.
+pub fn less_x_2(p: &Point_2, q: &Point_2) -> bool {
+    p.x < q.x
+}
+
+/// `Epick::Less_y_2()(p, q)`: Cartesian/function_objects.h `Less_y_2`, `p.y() < q.y()`.
+pub fn less_y_2(p: &Point_2, q: &Point_2) -> bool {
+    p.y < q.y
+}
+
+/// `Epick::Compare_x_2()(p, q)`: `CGAL::compare(p.x(), q.x())`.
+pub fn compare_x_2(p: &Point_2, q: &Point_2) -> Comparison_result {
+    compare_f64(p.x, q.x)
+}
+
+/// `Epick::Compare_y_2()(p, q)`: `CGAL::compare(p.y(), q.y())`.
+pub fn compare_y_2(p: &Point_2, q: &Point_2) -> Comparison_result {
+    compare_f64(p.y, q.y)
+}
+
+/// `Epick::Compare_xy_2()(p, q)`: Cartesian/function_objects.h `Compare_xy_2` = kernel_ftC2.h
+/// `compare_lexicographically_xyC2`: x first, then y.
+pub fn compare_xy_2(p: &Point_2, q: &Point_2) -> Comparison_result {
+    let c = compare_f64(p.x, q.x);
+    if c != EQUAL {
+        return c;
+    }
+    compare_f64(p.y, q.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::r#enum::Sign;
+
+    #[test]
+    fn exact_stage_decides_near_degenerate_cases() {
+        // Three points on a line whose orientation the double formula gets wrong: the exact
+        // stage answers the true sign.
+        let p = Point_2::new(0.5, 0.5);
+        let q = Point_2::new(12.0, 12.0);
+        let r = Point_2::new(24.0, 24.0);
+        assert_eq!(orientation_2(&p, &q, &r), Sign::ZERO);
+        let r2 = Point_2::new(24.0, 24.0f64.next_up());
+        assert_eq!(orientation_2(&p, &q, &r2), Sign::POSITIVE);
+        let r3 = Point_2::new(24.0, 24.0f64.next_down());
+        assert_eq!(orientation_2(&p, &q, &r3), Sign::NEGATIVE);
+        // four cocircular points
+        let c = [Point_2::new(1.0, 0.0), Point_2::new(0.0, 1.0), Point_2::new(-1.0, 0.0), Point_2::new(0.0, -1.0)];
+        assert_eq!(side_of_oriented_circle_2(&c[0], &c[1], &c[2], &c[3]), Sign::ZERO);
+        assert_eq!(side_of_oriented_circle_2(&c[0], &c[1], &c[2], &Point_2::new(0.0, 0.0)), Sign::POSITIVE);
+        assert_eq!(orientation_3(&[0.0, 0.0, 0.0], &[1.0, 0.0, 0.0], &[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0]), Sign::POSITIVE);
+    }
+}

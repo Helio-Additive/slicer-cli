@@ -6,11 +6,14 @@ configured diameter equal: the H2D's 0.4 / 0.4) every filament_diameter_map entr
 selection and slicer_cli slices with the machine's retraction. The plate refusal of main.cpp 11941-11970 reads the
 front end's own config, which keeps the map. Job: data/single_diameter_map_tee.stl (a tee) with the H2D settings of the h2d-over-calib
 identical job (data/single_diameter_map_settings.json; sparse infill on filament 2), multi_nozzle_diameter_mode on
-and the map 0.4 / 0.8. Compared: the exit status, the config block's filament_diameter_map,
-multi_nozzle_diameter_mode and retraction_length lines, the slicing_error / config_refused events and whether a
-G-code file was written. Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI.
+and the map 0.4 / 0.8; the same with a short filament_self_index and with one naming filament 9 (the pin's
+throwing inputs, repaired by the front end). Compared: the exit status, the config block's filament_diameter_map, filament_self_index,
+multi_nozzle_diameter_mode and retraction_length lines, the slicing_error / config_refused events, whether a
+G-code file was written and its SHA-256 (R1037: the whole file, so the prime tower's out-wall-only blocks carry the
+writer's capped width in their LINE_WIDTH tag, WipeTower.cpp 708-722, 8215-8228; gate TOWER_OUT_WALL_WIDTH_TAG). Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -21,10 +24,19 @@ ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = Path(__file__).with_name("data") / "single_diameter_map_settings.json"
 VECTORS = Path(__file__).with_name("data") / "single_diameter_map.json"
 TEE = Path(__file__).with_name("data") / "single_diameter_map_tee.stl"
-KEYS = ("; filament_diameter_map =", "; multi_nozzle_diameter_mode =", "; retraction_length =")
+KEYS = ("; filament_diameter_map =", "; filament_self_index =", "; multi_nozzle_diameter_mode =", "; retraction_length =")
 CASES = {
     "two-diameters-one-nozzle": {"multi_nozzle_diameter_mode": "1", "sparse_infill_filament": "2",
                                  "filament_diameter_map": ["0.4", "0.8", "0.4", "0.4", "0.4", "0.4", "0.4", "0.4"]},
+    # R1037: the inputs on which the pin's apply_multi_nozzle_retraction_length throws a ConfigurationError
+    # (PrintConfig.cpp 10559-10566): slicer_cli's front end repairs filament_self_index first (main.cpp 1137-1160,
+    # 1772-1790), so both slice; the config block holds the repaired list.
+    "short-self-index": {"multi_nozzle_diameter_mode": "1", "sparse_infill_filament": "2",
+                         "filament_diameter_map": ["0.4", "0.8", "0.4", "0.4", "0.4", "0.4", "0.4", "0.4"],
+                         "filament_self_index": ["1", "2"]},
+    "self-index-past-map": {"multi_nozzle_diameter_mode": "1", "sparse_infill_filament": "2",
+                            "filament_diameter_map": ["0.4", "0.8", "0.4", "0.4", "0.4", "0.4", "0.4", "0.4"],
+                            "filament_self_index": ["1", "9", "3", "4", "5", "6", "7", "8"]},
 }
 
 
@@ -42,7 +54,8 @@ def slice_case(binary, directory, changes):
     lines = []
     if output.exists():
         lines = [line for line in output.read_text(errors="replace").splitlines() if line.startswith(KEYS)]
-    return {"status": run.returncode, "events": events, "config": lines, "gcode": output.exists()}
+    digest = hashlib.sha256(output.read_bytes()).hexdigest() if output.exists() else None
+    return {"status": run.returncode, "events": events, "config": lines, "gcode": output.exists(), "sha256": digest}
 
 
 def main():

@@ -783,6 +783,29 @@ impl GCodeWriter {
         self.position_known = false;
     }
 
+    /// R1037 SET_INITIAL_EXTRUDER_PIN: `f` as GCode.cpp 3282 runs `set_extruder(initial_extruder_id)`: before the
+    /// writer has its travel accelerations (GCode.cpp 3291-3300 set them after; `set_travel_acceleration` returns
+    /// nothing while they are empty, GCodeWriter.cpp 268-270) and straight to the file, outside the cooling buffer
+    /// whose F tracking the emitted-F register stands for (so that register is given back as it was).
+    pub(crate) fn before_travel_accelerations<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_f = self.last_emitted_f;
+        let saved_travel = self.config.travel_acceleration;
+        self.config.travel_acceleration = 0.0;
+        let r = f(self);
+        self.config.travel_acceleration = saved_travel;
+        self.last_emitted_f = saved_f;
+        r
+    }
+
+    /// R1037 SET_INITIAL_EXTRUDER_PIN: `f` written straight to the file, outside the cooling buffer whose F tracking
+    /// the emitted-F register stands for: the register is given back as it was.
+    pub(crate) fn outside_cooling<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_f = self.last_emitted_f;
+        let r = f(self);
+        self.last_emitted_f = saved_f;
+        r
+    }
+
     /// Where the output stands, for `take_output_since`.
     pub(crate) fn output_mark(&self) -> usize {
         self.gcode.len()
@@ -2140,6 +2163,21 @@ impl GCodeWriter {
         self.last_emitted_f = travel_f;
         self.m_lifted = target_lift;
         self.m_to_lift = 0.0;
+    }
+
+    /// GCodeWriter.cpp 746-763 `GCodeWriter::travel_to_z`: a target between the nominal and the lifted Z only
+    /// lowers the lift; any other target moves (`_travel_to_z`, [`Self::travel_to_z`]) and cancels the lift.
+    pub fn travel_to_z_cancel_lift(&mut self, z: CoordF) {
+        if !self.will_move_z(z) {
+            let nominal_z = self.z - self.m_lifted;
+            self.m_lifted -= z - nominal_z;
+            if self.m_lifted.abs() < crate::libslic3r::EPSILON {
+                self.m_lifted = 0.0;
+            }
+            return;
+        }
+        self.m_lifted = 0.0;
+        self.travel_to_z(z, None);
     }
 
     /// GCodeWriter::will_move_z (GCodeWriter.cpp:683-697).

@@ -2435,35 +2435,49 @@ pub mod eigen {
     /// bruteforce_det3_helper(m,1,0,2) + bruteforce_det3_helper(m,2,0,1)`, each helper
     /// `m(0,a) * (m(1,b) * m(2,c) - m(1,c) * m(2,b))` with the difference fused.
     pub fn determinant3(m: &Matrix3d) -> f64 {
-        let helper = |a: usize, b: usize, c: usize| m[(0, a)] * m[(1, b)].mul_add(m[(2, c)], -(m[(1, c)] * m[(2, b)]));
-        helper(0, 1, 2) - helper(1, 0, 2) + helper(2, 0, 1)
+        // R1037: crates/eigen-min lu/determinant.rs (the same kernel, verified in eigen_min_lu_native_parity).
+        eigen_min::lu::determinant::determinant3(&to_arr3(m))
+    }
+
+    /// A nalgebra 3x3 as eigen-min's `[[S; 3]; 3]` (row, column).
+    #[inline]
+    pub fn to_arr3<S: nalgebra::Scalar + Copy>(m: &Matrix3<S>) -> [[S; 3]; 3] {
+        [[m[(0, 0)], m[(0, 1)], m[(0, 2)]], [m[(1, 0)], m[(1, 1)], m[(1, 2)]], [m[(2, 0)], m[(2, 1)], m[(2, 2)]]]
+    }
+
+    /// eigen-min's `[[S; 3]; 3]` as a nalgebra 3x3.
+    #[inline]
+    pub fn from_arr3<S: nalgebra::Scalar + Copy>(a: &[[S; 3]; 3]) -> Matrix3<S> {
+        Matrix3::new(a[0][0], a[0][1], a[0][2], a[1][0], a[1][1], a[1][2], a[2][0], a[2][1], a[2][2])
+    }
+
+    /// R1037 faithful gate EIGEN_MIN_INVERSE_PIN: the engine's nalgebra `try_inverse()` calls that stand for
+    /// Eigen's `inverse()` go through crates/eigen-min (InverseImpl.h, Transform.h) instead; =0 keeps nalgebra
+    /// with each caller's fallback.
+    pub fn eigen_min_inverse_pin() -> bool {
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| crate::faithful_gate("EIGEN_MIN_INVERSE_PIN"))
+    }
+
+    /// `inverse()` of a DYNAMIC-size 3x3 block (`trafo.matrix().block(0, 0, 3, 3).inverse()`): InverseImpl.h's
+    /// general case, `partialPivLu().inverse()` (eigen-min lu/partial_piv_lu.rs).
+    pub fn block3_inverse_partial_piv_lu(m: &Matrix3d) -> Matrix3d {
+        // nalgebra stores column-major, as MatrixXd.
+        let inv = eigen_min::lu::partial_piv_lu::PartialPivLu::new(3, m.as_slice()).inverse();
+        Matrix3d::from_column_slice(&inv)
+    }
+
+    /// `Matrix3f::inverse()` (InverseImpl.h, eigen-min).
+    pub fn mat3f_inverse(m: &Matrix3<f32>) -> Matrix3<f32> {
+        from_arr3(&eigen_min::lu::inverse_impl::compute_inverse_size3(&to_arr3(m)))
     }
 
     /// Eigen/src/LU/InverseImpl.h `compute_inverse<MatrixType, ResultType, 3>`: cofactors
     /// (`cofactor_3x3`, the difference fused), `det = cofactors_col0.cwiseProduct(col(0)).sum()`
     /// (a packet of two products, then the third added), `invdet = 1 / det`.
     pub fn mat3_inverse(m: &Matrix3d) -> Matrix3d {
-        let cofactor = |i: usize, j: usize| {
-            let (i1, i2, j1, j2) = ((i + 1) % 3, (i + 2) % 3, (j + 1) % 3, (j + 2) % 3);
-            m[(i1, j1)].mul_add(m[(i2, j2)], -(m[(i1, j2)] * m[(i2, j1)]))
-        };
-        let c0 = [cofactor(0, 0), cofactor(1, 0), cofactor(2, 0)];
-        let det = (c0[0] * m[(0, 0)] + c0[1] * m[(1, 0)]) + c0[2] * m[(2, 0)];
-        let invdet = 1.0 / det;
-        let mut inv = Matrix3d::zeros();
-        let c01 = cofactor(0, 1) * invdet;
-        let c11 = cofactor(1, 1) * invdet;
-        let c02 = cofactor(0, 2) * invdet;
-        inv[(1, 2)] = cofactor(2, 1) * invdet;
-        inv[(2, 1)] = cofactor(1, 2) * invdet;
-        inv[(2, 2)] = cofactor(2, 2) * invdet;
-        inv[(1, 0)] = c01;
-        inv[(1, 1)] = c11;
-        inv[(2, 0)] = c02;
-        inv[(0, 0)] = c0[0] * invdet;
-        inv[(0, 1)] = c0[1] * invdet;
-        inv[(0, 2)] = c0[2] * invdet;
-        inv
+        // R1037: crates/eigen-min lu/inverse_impl.rs (the same kernel, verified in eigen_min_lu_native_parity).
+        from_arr3(&eigen_min::lu::inverse_impl::compute_inverse_size3(&to_arr3(m)))
     }
 
     /// The linear part of an affine transform.
@@ -2538,14 +2552,19 @@ pub mod eigen {
     /// linear part inverted ([`mat3_inverse`]), the translation `-linear_inv * translation()`, the
     /// negated block times the translation (the signs of zero products follow the negated block).
     pub fn transform_inverse(t: &Transform3d) -> Transform3d {
-        let inv = mat3_inverse(&linear(t));
-        let mut r = transform_from_linear(&inv);
-        let tr = translation(t);
-        let n = -inv;
-        for row in 0..2 {
-            r[(row, 3)] = packet_dot3(n[(row, 0)], n[(row, 1)], n[(row, 2)], tr.x, tr.y, tr.z);
+        // R1037: crates/eigen-min geometry/transform.rs (the same kernel, verified in eigen_min_lu_native_parity).
+        let a = [
+            [t[(0, 0)], t[(0, 1)], t[(0, 2)], t[(0, 3)]],
+            [t[(1, 0)], t[(1, 1)], t[(1, 2)], t[(1, 3)]],
+            [t[(2, 0)], t[(2, 1)], t[(2, 2)], t[(2, 3)]],
+        ];
+        let inv = eigen_min::geometry::transform::transform3d_affine_inverse(&a);
+        let mut r = Transform3d::identity();
+        for row in 0..3 {
+            for c in 0..4 {
+                r[(row, c)] = inv[row][c];
+            }
         }
-        r[(2, 3)] = coeff_dot3(n[(2, 0)], n[(2, 1)], n[(2, 2)], tr.x, tr.y, tr.z);
         r
     }
 
