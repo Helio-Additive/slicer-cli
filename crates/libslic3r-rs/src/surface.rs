@@ -704,7 +704,10 @@ pub fn surface_type_to_color_name(surface_type: SurfaceType) -> &'static str {
         // case stFloatingVerticalShell:
         // case stInternalSolid:   return "rgb(255,0,255)"; // magenta    Surface.cpp:41-42
         SurfaceType::FloatingVerticalShell | SurfaceType::InternalSolid => "rgb(255,0,255)", // magenta
-        // case stInternalBridge:  return "rgb(0,255,255)";               Surface.cpp:43
+        // case stSubTop:          return "rgb(255,128,0)"; // orange     Surface.cpp:43
+        // R1036: the arm was missing (sub-top fell to the default grey); SVG debug output only.
+        SurfaceType::SubTop if crate::faithful_gate("SURFACE_TYPE_COLOR_SUB_TOP") => "rgb(255,128,0)", // orange
+        // case stInternalBridge:  return "rgb(0,255,255)";               Surface.cpp:44
         SurfaceType::InternalBridge => "rgb(0,255,255)",
         // case stInternalVoid:    return "rgb(128,128,128)";             Surface.cpp:44
         SurfaceType::InternalVoid => "rgb(128,128,128)",

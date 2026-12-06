@@ -1057,204 +1057,204 @@ impl SVG {
 
 /// The argument tuple of one `SVG::draw` overload.
 pub trait SvgDraw {
-    fn draw_into(self, svg: &mut SVG);
+    fn draw(self, svg: &mut SVG);
 }
 
 /// The argument tuple of one `SVG::draw_outline` overload.
 pub trait SvgDrawOutline {
-    fn draw_outline_into(self, svg: &mut SVG);
+    fn draw_outline(self, svg: &mut SVG);
 }
 
 impl SVG {
     /// SVG.hpp:45-75 `draw`, every overload (see [`SvgDraw`]).
     pub fn draw<A: SvgDraw>(&mut self, a: A) {
-        a.draw_into(self)
+        SvgDraw::draw(a, self)
     }
 
     /// SVG.hpp:50-64 `draw_outline`, every overload (see [`SvgDrawOutline`]).
     pub fn draw_outline<A: SvgDrawOutline>(&mut self, a: A) {
-        a.draw_outline_into(self)
+        SvgDrawOutline::draw_outline(a, self)
     }
 }
 
 /// SVG.hpp:45 `draw(const Line&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:52-60)
 impl<'a, 'b, 'c> SvgDraw for (&'a Line, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_line(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:46 `draw(const ThickLine&, const std::string &fill, const std::string &stroke, coordf_t stroke_width = 0)` (SVG.cpp:62-81)
 impl<'a, 'b, 'c> SvgDraw for (&'a ThickLine, &'b str, &'c str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_thick_line(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:47 `draw(const Lines&, ...)` (SVG.cpp:83-87)
 impl<'a, 'b, 'c> SvgDraw for (&'a Lines, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_lines(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:49 `draw(const ExPolygon&, std::string fill = "grey", const float fill_opacity = 1.f)` (SVG.cpp:89-96)
 impl<'a, 'b, 'c> SvgDraw for (&'a ExPolygon, &'b str, f32) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_expolygon(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:51 `draw(const ExPolygons&, ...)` (SVG.cpp:106-110)
 impl<'a, 'b, 'c> SvgDraw for (&'a [ExPolygon], &'b str, f32) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_expolygons(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:54 `draw(const Surface&, ...)` (SVG.cpp:118-121)
 impl<'a, 'b, 'c> SvgDraw for (&'a Surface, &'b str, f32) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_surface(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:56 `draw(const Surfaces&, ...)` (SVG.cpp:128-132)
 impl<'a, 'b, 'c> SvgDraw for (&'a Surfaces, &'b str, f32) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_surfaces(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:58 `draw(const SurfacesPtr&, ...)` (SVG.cpp:140-144)
 impl<'a, 'b, 'c> SvgDraw for (&'a SurfacesPtr<'c>, &'b str, f32) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_surfaces_ptr(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:61 `draw(const Polygon&, std::string fill = "grey")` (SVG.cpp:152-156)
 impl<'a, 'b, 'c> SvgDraw for (&'a Polygon, &'b str) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_polygon(self.0, self.1)
     }
 }
 
 /// SVG.hpp:63 `draw(const Polygons&, ...)` (SVG.cpp:158-167)
 impl<'a, 'b, 'c> SvgDraw for (&'a Polygons, &'b str) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_polygons(self.0, self.1)
     }
 }
 
 /// SVG.hpp:65 `draw(const Polyline&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:169-173)
 impl<'a, 'b, 'c> SvgDraw for (&'a Polyline, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_polyline(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:66 `draw(const Polylines&, ...)` (SVG.cpp:175-179)
 impl<'a, 'b, 'c> SvgDraw for (&'a Polylines, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_polylines(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:67 `draw(const ThickLines&, const std::string &fill = "lime", const std::string &stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:181-185)
 impl<'a, 'b, 'c> SvgDraw for (&'a ThickLines, &'b str, &'c str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_thick_lines(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:68 `draw(const ThickPolylines&, const std::string &stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:187-191)
 impl<'a, 'b, 'c> SvgDraw for (&'a ThickPolylines, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_thick_polylines_stroke(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:69 `draw(const ThickPolylines&, const std::string &fill, const std::string &stroke, coordf_t stroke_width)` (SVG.cpp:193-197)
 impl<'a, 'b, 'c> SvgDraw for (&'a ThickPolylines, &'b str, &'c str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_thick_polylines(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:70 `draw(const Point&, std::string fill = "black", coord_t radius = 0)` (SVG.cpp:199-208)
 impl<'a, 'b, 'c> SvgDraw for (&'a Point, &'b str, Coord) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_point(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:71 `draw(const Points&, ...)` (SVG.cpp:210-214)
 impl<'a, 'b, 'c> SvgDraw for (&'a [Point], &'b str, Coord) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_points(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:74 `draw(const ClipperLib::Path&, double scale, std::string fill = "grey", coordf_t stroke_width = 0)` (SVG.cpp:216-220)
 impl<'a, 'b, 'c> SvgDraw for (&'a [Point], f64, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_clipper_path(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:75 `draw(const ClipperLib::Paths&, double scale, ...)` (SVG.cpp:222-226)
 impl<'a, 'b, 'c> SvgDraw for (&'a [Vec<Point>], f64, &'b str, CoordF) {
-    fn draw_into(self, svg: &mut SVG) {
+    fn draw(self, svg: &mut SVG) {
         svg.draw_clipper_paths(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:50 `draw_outline(const ExPolygon&, std::string stroke_outer = "black", std::string stroke_holes = "blue", coordf_t stroke_width = 0)` (SVG.cpp:98-104)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a ExPolygon, &'b str, &'c str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_expolygon(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:52 `draw_outline(const ExPolygons&, ...)` (SVG.cpp:112-116)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a [ExPolygon], &'b str, &'c str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_expolygons(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:55 `draw_outline(const Surface&, ...)` (SVG.cpp:123-126)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a Surface, &'b str, &'c str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_surface(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:57 `draw_outline(const Surfaces&, ...)` (SVG.cpp:134-138)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a Surfaces, &'b str, &'c str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_surfaces(self.0, self.1, self.2, self.3)
     }
 }
 
 /// SVG.hpp:62 `draw_outline(const Polygon&, std::string stroke = "black", coordf_t stroke_width = 0)` (SVG.cpp:228-232)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a Polygon, &'b str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_polygon(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:64 `draw_outline(const Polygons&, ...)` (SVG.cpp:234-238)
 impl<'a, 'b, 'c> SvgDrawOutline for (&'a Polygons, &'b str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_polygons(self.0, self.1, self.2)
     }
 }
 
 /// SVG.hpp:59 `draw_outline(const SurfacesPtr&, ...)` (SVG.cpp:146-150)
 impl<'a, 'b, 'c, 'd> SvgDrawOutline for (&'a SurfacesPtr<'d>, &'b str, &'c str, CoordF) {
-    fn draw_outline_into(self, svg: &mut SVG) {
+    fn draw_outline(self, svg: &mut SVG) {
         svg.draw_outline_surfaces_ptr(self.0, self.1, self.2, self.3)
     }
 }

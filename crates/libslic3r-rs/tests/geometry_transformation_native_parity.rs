@@ -23,6 +23,8 @@ use slicer::geometry::geometry::{
     mat_around_a_point_rotate, rotation_diff_z, rotation_from_two_vectors, rotation_transform, rotation_xyz_diff,
     scale_transform, scale_transform_uniform, translation_transform, Axis, Transformation, TransformationSVD,
 };
+// the overloads under their C++ names (R1036), checked equal to the suffixed functions the pin's values check
+use slicer::geometry::geometry::{AssembleTransformInPlace, ExtractEulerAngles, ScaleTransformArg, ScaleTransformInPlace};
 use std::collections::BTreeMap;
 use std::io::Read;
 
@@ -396,6 +398,8 @@ fn line_a(t: &Transform3d) -> Out {
     p.b(tr.is_scaling_uniform());
     p.v3(&extract_euler_angles(t));
     p.v3(&extract_euler_angles_from_matrix(&rr));
+    assert_eq!(ExtractEulerAngles::extract_euler_angles(t), extract_euler_angles(t));
+    assert_eq!(ExtractEulerAngles::extract_euler_angles(&rr), extract_euler_angles_from_matrix(&rr));
     let ts = TransformationSVD::from_transform(t);
     p.m3(&ts.u);
     p.m3(&ts.s);
@@ -457,6 +461,18 @@ fn line_b(t: &Transform3d, r: &mut Rng) -> Out {
     p.m4(&translation_transform(&tv));
     p.m4(&scale_transform(&sc));
     p.m4(&scale_transform_uniform(su));
+    {
+        let mut a = Matrix4::<f64>::zeros();
+        AssembleTransformInPlace::assemble_transform(&mut a, &tv, &rot, &sc, &m3);
+        assert_eq!(a, assemble_transform(&tv, &rot, &sc, &m3));
+        let mut b = Matrix4::<f64>::zeros();
+        ScaleTransformInPlace::scale_transform(&mut b, &sc);
+        assert_eq!(b, scale_transform(&sc));
+        ScaleTransformInPlace::scale_transform(&mut b, su);
+        assert_eq!(b, scale_transform_uniform(su));
+        assert_eq!(ScaleTransformArg::scale_transform(&sc), scale_transform(&sc));
+        assert_eq!(ScaleTransformArg::scale_transform(&su), scale_transform_uniform(su));
+    }
     p
 }
 

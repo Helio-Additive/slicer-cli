@@ -2,8 +2,8 @@
 //! circle_center of 1,500 triangles (collinear ones included), CircleSq / Circle from two and three points (invalid,
 //! valid, contains, contains with epsilon, inflated, make_invalid), and over 1,500 noisy point sets on circles
 //! circle_center_taubin_newton and circle_taubin_newton of Vec2ds, smallest_enclosing_circle2_welzl and
-//! smallest_enclosing_circle_welzl of Points, doubles bit for bit (a NaN compared as NaN). The taubin-newton fits
-//! are counted, not asserted (see TAUBIN_NEWTON_FMA_PIN in geometry/circle.rs).
+//! smallest_enclosing_circle_welzl of Points and circle_center_taubin_newton of Points (R1036), doubles bit for bit
+//! (a NaN compared as NaN). The taubin-newton fits are also counted apart (TAUBIN_NEWTON_FMA_PIN in geometry/circle.rs).
 use slicer::geometry::{circle_center, circle_center_taubin_newton, circle_taubin_newton, smallest_enclosing_circle2_welzl, smallest_enclosing_circle_welzl, Circle, CircleSq};
 use slicer::geometry::{Point, PointF as Vec2d};
 use std::io::Read;
@@ -77,19 +77,21 @@ fn geometry_circle_matches_the_pin() {
             let w = smallest_enclosing_circle_welzl(&pts);
             pv(&mut got, &w.center);
             got.push_str(&format!(" {}", b(w.radius)));
+            // the Points overload (Circle.cpp:11-18 through the hpp container overload), R1036
+            let pc: Point = circle_center_taubin_newton(&pts, cycles);
+            got.push_str(&format!(" {} {}", pc.x, pc.y));
         }
-        // the taubin-newton fits (the first 5 values of an F row) are counted, not asserted: equal on 89% with the
-        // opt-in gate TAUBIN_NEWTON_FMA_PIN, not yet on the rest
-        let (got, want) = if row.starts_with('F') {
-            let g: Vec<String> = got.split_ascii_whitespace().map(|s| s.to_string()).collect();
-            let w: Vec<String> = norm(rhs.trim()).split_ascii_whitespace().map(|s| s.to_string()).collect();
+        // the taubin-newton fits (the first 5 values of an F row) are counted apart, then asserted with the rest
+        // (faithful gate TAUBIN_NEWTON_FMA_PIN, R1036)
+        if row.starts_with('F') {
+            let g: Vec<&str> = got.split_ascii_whitespace().collect();
+            let w = norm(rhs.trim());
+            let w: Vec<&str> = w.split_ascii_whitespace().collect();
             if g[..5] != w[..5] {
                 taubin_differing += 1;
             }
-            (g[5..].join(" "), w[5..].join(" "))
-        } else {
-            (got.trim().to_string(), norm(rhs.trim()))
-        };
+        }
+        let (got, want) = (got.trim().to_string(), norm(rhs.trim()));
         if got != want {
             bad += 1;
             if first.len() < 4 {
@@ -97,7 +99,7 @@ fn geometry_circle_matches_the_pin() {
             }
         }
     }
-    eprintln!("Geometry/Circle: {rows} rows, {bad} differing (taubin-newton fits differing, not asserted: {taubin_differing} of 1500)");
+    eprintln!("Geometry/Circle: {rows} rows, {bad} differing (taubin-newton fits differing: {taubin_differing} of 1500)");
     assert_eq!(rows, 3000);
     assert!(first.is_empty(), "{bad} differing:\n{}", first.join("\n"));
 }

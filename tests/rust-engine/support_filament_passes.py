@@ -40,6 +40,10 @@ CASES = {
     "tree-auto": dict(TWO),
     "dontcare-skirt": dict(DONTCARE),
     "dontcare-skirt-brim": dict(DONTCARE, brim_type="outer_only", brim_width="3"),
+    # R1036 SUPPORT_SOLUBLE_ARMS: filament 2 a support filament, or soluble: on a layer that starts with it the
+    # "don't care" supports go to the layer's first filament that is not (GCode.cpp 5367-5375).
+    "dontcare-support-filament": dict(DONTCARE, filament_is_support=["0", "1"]),
+    "dontcare-soluble": dict(DONTCARE, filament_soluble=["0", "1"]),
 }
 # None (R1035): every file is slicer_cli's.
 OPEN = {}

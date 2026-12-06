@@ -283,8 +283,23 @@ impl Polygon {
         self.split_at_first_point().equally_spaced_points(distance)
     }
 
-    /// Polygon.cpp:49 — `static double Polygon::area(const Points &points)`
+    /// Polygon.cpp:49 — `static double Polygon::area(const Points &points)`, under its C++ name
+    /// `<Polygon as PolygonAreaOfPoints>::area` (an inherent method of that name is `area(&self)`).
+    #[inline]
     pub fn area_of(points: &[Point]) -> CoordF {
+        <Polygon as PolygonAreaOfPoints>::area(points)
+    }
+}
+
+/// Polygon.hpp:55 `static double area(const Points &pts)`: Rust has `Polygon::area(&self)` already, so the
+/// static overload is this trait's associated function, `<Polygon as PolygonAreaOfPoints>::area(points)`.
+pub trait PolygonAreaOfPoints {
+    fn area(points: &[Point]) -> CoordF;
+}
+
+impl PolygonAreaOfPoints for Polygon {
+    /// Polygon.cpp:49 — `static double Polygon::area(const Points &points)`
+    fn area(points: &[Point]) -> CoordF {
         // Polygon.cpp:51
         let mut a = 0.0_f64;
         // Polygon.cpp:52
@@ -304,7 +319,9 @@ impl Polygon {
         // Polygon.cpp:60
         0.5 * a
     }
+}
 
+impl Polygon {
     /// Polygon.cpp:63 — `double Polygon::area() const`
     #[inline]
     pub fn area(&self) -> CoordF {
@@ -2324,6 +2341,14 @@ impl super::point::HasDuplicatePoints for Polygon {
     }
 }
 
+/// `has_duplicate_points(const Polygons &polys)` (Polygon.cpp:471-494) under its C++ name, by argument type.
+impl super::point::HasDuplicatePoints for [Polygon] {
+    #[inline]
+    fn has_duplicate_points(&self) -> bool {
+        has_duplicate_points(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2413,111 +2438,111 @@ mod tests {
 
 /// Polygon.cpp:411-425 `BoundingBox get_extents(const Polygon &)`, `(const Polygons &)`.
 pub trait PolygonGetExtents {
-    fn polygon_get_extents(&self) -> BoundingBox;
+    fn get_extents(&self) -> BoundingBox;
 }
 impl PolygonGetExtents for Polygon {
-    fn polygon_get_extents(&self) -> BoundingBox {
+    fn get_extents(&self) -> BoundingBox {
         get_extents_polygon(self)
     }
 }
 impl PolygonGetExtents for [Polygon] {
-    fn polygon_get_extents(&self) -> BoundingBox {
+    fn get_extents(&self) -> BoundingBox {
         get_extents_polygons(self)
     }
 }
 impl PolygonGetExtents for Vec<Polygon> {
-    fn polygon_get_extents(&self) -> BoundingBox {
+    fn get_extents(&self) -> BoundingBox {
         get_extents_polygons(self)
     }
 }
 /// Polygon.cpp:411-425 `get_extents`: the overload of the argument's type.
 pub fn get_extents<T: PolygonGetExtents + ?Sized>(src: &T) -> BoundingBox {
-    src.polygon_get_extents()
+    PolygonGetExtents::get_extents(src)
 }
 
 /// Polygon.cpp:427-441 `BoundingBox get_extents_rotated(const Polygon &, double)`, `(const Polygons &, double)`.
 pub trait PolygonGetExtentsRotated {
-    fn polygon_get_extents_rotated(&self, angle: CoordF) -> BoundingBox;
+    fn get_extents_rotated(&self, angle: CoordF) -> BoundingBox;
 }
 impl PolygonGetExtentsRotated for Polygon {
-    fn polygon_get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
+    fn get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
         get_extents_rotated_polygon(self, angle)
     }
 }
 impl PolygonGetExtentsRotated for [Polygon] {
-    fn polygon_get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
+    fn get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
         get_extents_rotated_polygons(self, angle)
     }
 }
 impl PolygonGetExtentsRotated for Vec<Polygon> {
-    fn polygon_get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
+    fn get_extents_rotated(&self, angle: CoordF) -> BoundingBox {
         get_extents_rotated_polygons(self, angle)
     }
 }
 /// Polygon.cpp:427-441 `get_extents_rotated`: the overload of the argument's type.
 pub fn get_extents_rotated<T: PolygonGetExtentsRotated + ?Sized>(src: &T, angle: CoordF) -> BoundingBox {
-    src.polygon_get_extents_rotated(angle)
+    PolygonGetExtentsRotated::get_extents_rotated(src, angle)
 }
 
 /// Polygon.cpp:453-469 `bool polygon_is_convex(const Points &)` and Polygon.hpp:112 `(const Polygon &)`.
 pub trait PolygonIsConvexArg {
-    fn polygon_is_convex_arg(&self) -> bool;
+    fn polygon_is_convex(&self) -> bool;
 }
 impl PolygonIsConvexArg for [Point] {
-    fn polygon_is_convex_arg(&self) -> bool {
+    fn polygon_is_convex(&self) -> bool {
         polygon_is_convex_points(self)
     }
 }
 impl PolygonIsConvexArg for Vec<Point> {
-    fn polygon_is_convex_arg(&self) -> bool {
+    fn polygon_is_convex(&self) -> bool {
         polygon_is_convex_points(self)
     }
 }
 impl PolygonIsConvexArg for Polygon {
-    fn polygon_is_convex_arg(&self) -> bool {
+    fn polygon_is_convex(&self) -> bool {
         polygon_is_convex_points(&self.points)
     }
 }
 /// Polygon.cpp:453-469 / Polygon.hpp:112 `polygon_is_convex`: the overload of the argument's type.
 pub fn polygon_is_convex<T: PolygonIsConvexArg + ?Sized>(poly: &T) -> bool {
-    poly.polygon_is_convex_arg()
+    PolygonIsConvexArg::polygon_is_convex(poly)
 }
 
 /// Polygon.cpp:540-588 `bool remove_sticks(Polygon &)`, `(Polygons &)`.
 pub trait PolygonRemoveSticks {
-    fn polygon_remove_sticks(&mut self) -> bool;
+    fn remove_sticks(&mut self) -> bool;
 }
 impl PolygonRemoveSticks for Polygon {
-    fn polygon_remove_sticks(&mut self) -> bool {
+    fn remove_sticks(&mut self) -> bool {
         remove_sticks_polygon(self)
     }
 }
 impl PolygonRemoveSticks for Vec<Polygon> {
-    fn polygon_remove_sticks(&mut self) -> bool {
+    fn remove_sticks(&mut self) -> bool {
         remove_sticks_polygons(self)
     }
 }
 /// Polygon.cpp:540-588 `remove_sticks`: the overload of the argument's type.
 pub fn remove_sticks<T: PolygonRemoveSticks + ?Sized>(src: &mut T) -> bool {
-    src.polygon_remove_sticks()
+    PolygonRemoveSticks::remove_sticks(src)
 }
 
 /// Polygon.cpp:617-657 `void remove_collinear(Polygon &)`, `(Polygons &)`.
 pub trait PolygonRemoveCollinear {
-    fn polygon_remove_collinear(&mut self);
+    fn remove_collinear(&mut self);
 }
 impl PolygonRemoveCollinear for Polygon {
-    fn polygon_remove_collinear(&mut self) {
+    fn remove_collinear(&mut self) {
         remove_collinear_polygon(self)
     }
 }
 impl PolygonRemoveCollinear for Vec<Polygon> {
-    fn polygon_remove_collinear(&mut self) {
+    fn remove_collinear(&mut self) {
         remove_collinear_polygons(self)
     }
 }
 impl PolygonRemoveCollinear for [Polygon] {
-    fn polygon_remove_collinear(&mut self) {
+    fn remove_collinear(&mut self) {
         for poly in self.iter_mut() {
             remove_collinear_polygon(poly);
         }
@@ -2525,31 +2550,31 @@ impl PolygonRemoveCollinear for [Polygon] {
 }
 /// Polygon.cpp:617-657 `remove_collinear`: the overload of the argument's type.
 pub fn remove_collinear<T: PolygonRemoveCollinear + ?Sized>(src: &mut T) {
-    src.polygon_remove_collinear()
+    PolygonRemoveCollinear::remove_collinear(src)
 }
 
 /// Polygon.hpp:179-197 `Points to_points(const Polygon &)`, `(const Polygons &)`.
 pub trait PolygonToPoints {
-    fn polygon_to_points(&self) -> Vec<Point>;
+    fn to_points(&self) -> Vec<Point>;
 }
 impl PolygonToPoints for Polygon {
-    fn polygon_to_points(&self) -> Vec<Point> {
+    fn to_points(&self) -> Vec<Point> {
         self.points.clone()
     }
 }
 impl PolygonToPoints for [Polygon] {
-    fn polygon_to_points(&self) -> Vec<Point> {
+    fn to_points(&self) -> Vec<Point> {
         to_points_polygons(self)
     }
 }
 impl PolygonToPoints for Vec<Polygon> {
-    fn polygon_to_points(&self) -> Vec<Point> {
+    fn to_points(&self) -> Vec<Point> {
         to_points_polygons(self)
     }
 }
 /// Polygon.hpp:179-197 `to_points`: the overload of the argument's type.
 pub fn to_points<T: PolygonToPoints + ?Sized>(src: &T) -> Vec<Point> {
-    src.polygon_to_points()
+    PolygonToPoints::to_points(src)
 }
 
 // ---------------------------------------------------------------------------------------------------------------

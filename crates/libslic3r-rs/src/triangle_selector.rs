@@ -779,26 +779,24 @@ impl Cursor {
     }
 
     // Is pointer in a triangle? (Triangle overload)  // TriangleSelector.cpp:1055-1060
-    fn is_pointer_in_triangle_tr(&self, tr: &Triangle, vertices: &[Vertex]) -> bool {
+    fn is_pointer_in_triangle(&self, tr: &Triangle, vertices: &[Vertex]) -> bool {
         let p1 = &vertices[tr.verts_idxs[0] as usize].v;
         let p2 = &vertices[tr.verts_idxs[1] as usize].v;
         let p3 = &vertices[tr.verts_idxs[2] as usize].v;
-        self.is_pointer_in_triangle(p1, p2, p3)
+        self.is_pointer_in_triangle_points(p1, p2, p3)
     }
 
-    // virtual bool is_pointer_in_triangle(p1, p2, p3) const  — dispatch
-    fn is_pointer_in_triangle(&self, p1: &Vec3f, p2: &Vec3f, p3: &Vec3f) -> bool {
+    // virtual bool is_pointer_in_triangle(p1, p2, p3) const = 0 (TriangleSelector.hpp:54) — the dispatch to the
+    // overrides (the name of the Triangle overload above is taken in Rust)
+    fn is_pointer_in_triangle_points(&self, p1: &Vec3f, p2: &Vec3f, p3: &Vec3f) -> bool {
         match &self.shape {
             // SinglePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2185-2188
-            CursorShape::Sphere { center } | CursorShape::Circle { center } => {
-                is_circle_pointer_inside_triangle(p1, p2, p3, center, &self.base.dir, self.base.uniform_scaling, &self.base.trafo)
-            }
+            CursorShape::Sphere { center } | CursorShape::Circle { center } => SinglePointCursor::is_pointer_in_triangle(self, center, p1, p2, p3),
             // HeightRange::is_pointer_in_triangle  // TriangleSelector.cpp:1141-1144 — return false
-            CursorShape::HeightRange { .. } => false,
+            CursorShape::HeightRange { .. } => HeightRange::is_pointer_in_triangle(self, p1, p2, p3),
             // DoublePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2191-2195
             CursorShape::Capsule3D { first_center, second_center } | CursorShape::Capsule2D { first_center, second_center } => {
-                is_circle_pointer_inside_triangle(p1, p2, p3, first_center, &self.base.dir, self.base.uniform_scaling, &self.base.trafo)
-                    || is_circle_pointer_inside_triangle(p1, p2, p3, second_center, &self.base.dir, self.base.uniform_scaling, &self.base.trafo)
+                DoublePointCursor::is_pointer_in_triangle(self, first_center, second_center, p1, p2, p3)
             }
         }
     }
@@ -820,80 +818,15 @@ impl Cursor {
     fn is_mesh_point_inside(&self, point: &Vec3f) -> bool {
         match &self.shape {
             // Sphere::is_mesh_point_inside  // TriangleSelector.cpp:2090-2097
-            CursorShape::Sphere { center } => {
-                let transformed_point = if self.base.uniform_scaling { *point } else { transform_point_f32(&self.base.trafo, point) };
-                if (center - transformed_point).norm_squared() < self.base.radius_sqr {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                false
-            }
+            CursorShape::Sphere { center } => Sphere::is_mesh_point_inside(self, center, point),
             // Circle::is_mesh_point_inside  // TriangleSelector.cpp:2100-2109
-            CursorShape::Circle { center } => {
-                let transformed_point = if self.base.uniform_scaling { *point } else { transform_point_f32(&self.base.trafo, point) };
-                let diff = center - transformed_point;
-                if (diff - dotf(&diff, &self.base.dir) * self.base.dir).norm_squared() < self.base.radius_sqr {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                false
-            }
+            CursorShape::Circle { center } => Circle::is_mesh_point_inside(self, center, point),
             // HeightRange::is_mesh_point_inside  // TriangleSelector.cpp:1146-1155
-            CursorShape::HeightRange { m_z_world, m_height, .. } => {
-                // just use 40% edge limit as tolerance
-                let tolerance: f32 = 0.02; // TriangleSelector.cpp:1149
-                let transformed_point = transform_point_f32(&self.base.trafo, point); // TriangleSelector.cpp:1150
-                let top_z = m_z_world + m_height + tolerance; // TriangleSelector.cpp:1151
-                let bot_z = m_z_world - tolerance; // TriangleSelector.cpp:1152
-                transformed_point.z > bot_z && transformed_point.z < top_z // TriangleSelector.cpp:1154
-            }
+            CursorShape::HeightRange { m_z_world, m_height, .. } => HeightRange::is_mesh_point_inside(self, m_z_world, m_height, point),
             // Capsule3D::is_mesh_point_inside  // TriangleSelector.cpp:2112-2127
-            CursorShape::Capsule3D { first_center, second_center } => {
-                let transformed_point = if self.base.uniform_scaling { *point } else { transform_point_f32(&self.base.trafo, point) };
-                let first_center_diff = first_center - transformed_point;
-                let second_center_diff = second_center - transformed_point;
-                if first_center_diff.norm_squared() < self.base.radius_sqr || second_center_diff.norm_squared() < self.base.radius_sqr {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                // First, check if the point pt is laying between planes defined by first_center and second_center.
-                // Then check if it is inside the cylinder between first_center and second_center.
-                let centers_diff = second_center - first_center;
-                if dotf(&first_center_diff, &centers_diff) <= 0.0
-                    && dotf(&second_center_diff, &centers_diff) >= 0.0
-                    && (crossf(&first_center_diff, &centers_diff).norm() / centers_diff.norm()) <= self.base.radius
-                {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                false
-            }
+            CursorShape::Capsule3D { first_center, second_center } => Capsule3D::is_mesh_point_inside(self, first_center, second_center, point),
             // Capsule2D::is_mesh_point_inside  // TriangleSelector.cpp:2130-2160
-            CursorShape::Capsule2D { first_center, second_center } => {
-                let transformed_point = if self.base.uniform_scaling { *point } else { transform_point_f32(&self.base.trafo, point) };
-                let first_center_diff = first_center - transformed_point;
-                let first_center_diff_projected = first_center_diff - dotf(&first_center_diff, &self.base.dir) * self.base.dir;
-                if first_center_diff_projected.norm_squared() < self.base.radius_sqr {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                let second_center_diff = second_center - transformed_point;
-                let second_center_diff_projected = second_center_diff - dotf(&second_center_diff, &self.base.dir) * self.base.dir;
-                if second_center_diff_projected.norm_squared() < self.base.radius_sqr {
-                    return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                }
-                let centers_diff = second_center - first_center;
-                let centers_diff_projected = centers_diff - dotf(&centers_diff, &self.base.dir) * self.base.dir;
-                // First, check if the point is laying between first_center and second_center.
-                if dotf(&first_center_diff_projected, &centers_diff_projected) <= 0.0 && dotf(&second_center_diff_projected, &centers_diff_projected) >= 0.0 {
-                    // Vector in the direction of line |AD| of the rectangle that intersects the circle with the center in first_center.
-                    let rectangle_da_dir = crossf(&centers_diff, &self.base.dir);
-                    // Vector pointing from first_center to the point 'A' of the rectangle.
-                    let first_center_rectangle_a_diff = rectangle_da_dir.normalize() * self.base.radius;
-                    let rectangle_a = first_center - first_center_rectangle_a_diff;
-                    let rectangle_d = first_center + first_center_rectangle_a_diff;
-                    // Now check if the point is laying inside the rectangle between circles with centers in first_center and second_center.
-                    if dotf(&(rectangle_a - transformed_point), &rectangle_da_dir) <= 0.0 && dotf(&(rectangle_d - transformed_point), &rectangle_da_dir) >= 0.0 {
-                        return is_mesh_point_not_clipped(point, &self.base.clipping_plane);
-                    }
-                }
-                false
-            }
+            CursorShape::Capsule2D { first_center, second_center } => Capsule2D::is_mesh_point_inside(self, first_center, second_center, point),
         }
     }
 
@@ -901,152 +834,34 @@ impl Cursor {
     fn is_edge_inside_cursor(&self, tr: &Triangle, vertices: &[Vertex]) -> bool {
         match &self.shape {
             // Sphere::is_edge_inside_cursor  // TriangleSelector.cpp:1084-1100
-            CursorShape::Sphere { center } => {
-                let mut pts = [Vec3f::zeros(); 3];
-                for i in 0..3usize {
-                    pts[i] = vertices[tr.verts_idxs[i] as usize].v;
-                    if !self.base.uniform_scaling {
-                        pts[i] = transform_point_f32(&self.base.trafo, &pts[i]);
-                    }
-                }
-                for side in 0..3usize {
-                    let edge_a = pts[side];
-                    let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
-                    if test_line_inside_sphere(&edge_a, &edge_b, center, self.base.radius) {
-                        return true;
-                    }
-                }
-                false
-            }
+            CursorShape::Sphere { center } => Sphere::is_edge_inside_cursor(self, center, tr, vertices),
             // Circle::is_edge_inside_cursor  // TriangleSelector.cpp:1103-1127
-            CursorShape::Circle { center } => {
-                let mut pts = [Vec3f::zeros(); 3];
-                for i in 0..3usize {
-                    pts[i] = vertices[tr.verts_idxs[i] as usize].v;
-                    if !self.base.uniform_scaling {
-                        pts[i] = transform_point_f32(&self.base.trafo, &pts[i]);
-                    }
-                }
-                let p = center;
-                for side in 0..3usize {
-                    let a = pts[side];
-                    let b = pts[if side < 2 { side + 1 } else { 0 }];
-                    let s = (b - a).normalize();
-                    let t = dotf(&(p - a), &s);
-                    let vector = a + t * s - p;
-                    // vector is 3D vector from center to the intersection. What we want to
-                    // measure is length of its projection onto plane perpendicular to dir.
-                    let dist_sqr = vector.norm_squared() - dotf(&vector, &self.base.dir).powf(2.0);
-                    if dist_sqr < self.base.radius_sqr && t >= 0.0 && t <= (b - a).norm() {
-                        return true;
-                    }
-                }
-                false
-            }
+            CursorShape::Circle { center } => Circle::is_edge_inside_cursor(self, center, tr, vertices),
             // HeightRange::is_edge_inside_cursor  // TriangleSelector.cpp:1157-1169
-            CursorShape::HeightRange { m_z_world, m_height, .. } => {
-                let top_z = m_z_world + m_height + EPSILON as f32; // TriangleSelector.cpp:1159
-                let bot_z = m_z_world - EPSILON as f32; // TriangleSelector.cpp:1160
-                let mut pts = [Vec3f::zeros(); 3];
-                for i in 0..3usize {
-                    pts[i] = vertices[tr.verts_idxs[i] as usize].v;
-                    pts[i] = transform_point_f32(&self.base.trafo, &pts[i]);
-                }
-                // TriangleSelector.cpp:1167-1168
-                !((pts[0].z < bot_z && pts[1].z < bot_z && pts[2].z < bot_z) || (pts[0].z > top_z && pts[1].z > top_z && pts[2].z > top_z))
-            }
+            CursorShape::HeightRange { m_z_world, m_height, .. } => HeightRange::is_edge_inside_cursor(self, m_z_world, m_height, tr, vertices),
             // Capsule3D::is_edge_inside_cursor  // TriangleSelector.cpp:2214-2231
-            CursorShape::Capsule3D { first_center, second_center } => {
-                let mut pts = [Vec3f::zeros(); 3];
-                for i in 0..3usize {
-                    pts[i] = vertices[tr.verts_idxs[i] as usize].v;
-                    if !self.base.uniform_scaling {
-                        pts[i] = transform_point_f32(&self.base.trafo, &pts[i]);
-                    }
-                }
-                for side in 0..3usize {
-                    let edge_a = pts[side];
-                    let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
-                    if test_line_inside_capsule(&edge_a, &edge_b, first_center, second_center, self.base.radius) {
-                        return true;
-                    }
-                }
-                false
-            }
+            CursorShape::Capsule3D { first_center, second_center } => Capsule3D::is_edge_inside_cursor(self, first_center, second_center, tr, vertices),
             // Capsule2D::is_edge_inside_cursor  // TriangleSelector.cpp:2234-2286
-            CursorShape::Capsule2D { first_center, second_center } => {
-                let mut pts = [Vec3f::zeros(); 3];
-                for i in 0..3usize {
-                    pts[i] = vertices[tr.verts_idxs[i] as usize].v;
-                    if !self.base.uniform_scaling {
-                        pts[i] = transform_point_f32(&self.base.trafo, &pts[i]);
-                    }
-                }
-                let centers_diff = second_center - first_center;
-                // Vector in the direction of line |AD| of the rectangle that intersects the circle with the center in first_center.
-                let rectangle_da_dir = crossf(&centers_diff, &self.base.dir);
-                // Vector pointing from first_center to the point 'A' of the rectangle.
-                let first_center_rectangle_a_diff = rectangle_da_dir.normalize() * self.base.radius;
-                let rectangle_a = first_center - first_center_rectangle_a_diff;
-                let rectangle_d = first_center + first_center_rectangle_a_diff;
-
-                let edge_inside_rectangle = |edge_a: &Vec3f, edge_b: &Vec3f, plane_origin: &Vec3f, plane_normal: &Vec3f| -> bool {
-                    let mut intersection = Vec3f::new(-1.0, -1.0, -1.0); // TriangleSelector.cpp:2252
-                    if line_plane_intersection(edge_a, edge_b, plane_origin, plane_normal, &mut intersection) {
-                        // Now check if the intersection point is inside the rectangle. That means it is between 'first_center' and 'second_center', resp. between 'A' and 'B'.
-                        if dotf(first_center, &centers_diff) <= dotf(&intersection, &centers_diff) && dotf(&intersection, &centers_diff) <= dotf(second_center, &centers_diff) {
-                            return true;
-                        }
-                    }
-                    false
-                };
-
-                for side in 0..3usize {
-                    let edge_a = pts[side];
-                    let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
-                    let edge_dir = edge_b - edge_a;
-                    let edge_dir_n = edge_dir.normalize();
-
-                    let t1 = dotf(&(first_center - edge_a), &edge_dir_n);
-                    let t2 = dotf(&(second_center - edge_a), &edge_dir_n);
-                    let vector1 = edge_a + t1 * edge_dir_n - first_center;
-                    let vector2 = edge_a + t2 * edge_dir_n - second_center;
-
-                    // Vectors vector1 and vector2 are 3D vector from centers to the intersections.
-                    let dist = vector1.norm_squared() - dotf(&vector1, &self.base.dir).powf(2.0);
-                    if dist < self.base.radius_sqr && t1 >= 0.0 && t1 <= edge_dir.norm() {
-                        return true;
-                    }
-
-                    let dist = vector2.norm_squared() - dotf(&vector2, &self.base.dir).powf(2.0);
-                    if dist < self.base.radius_sqr && t2 >= 0.0 && t2 <= edge_dir.norm() {
-                        return true;
-                    }
-
-                    // Check if the edge is passing through the rectangle between first_center and second_center.
-                    if edge_inside_rectangle(&edge_a, &edge_b, &rectangle_a, &(rectangle_d - rectangle_a)) || edge_inside_rectangle(&edge_a, &edge_b, &rectangle_d, &(rectangle_a - rectangle_d)) {
-                        return true;
-                    }
-                }
-                false
-            }
+            CursorShape::Capsule2D { first_center, second_center } => Capsule2D::is_edge_inside_cursor(self, first_center, second_center, tr, vertices),
         }
     }
 
     // virtual bool is_facet_visible(int facet_idx, const std::vector<Vec3f> &face_normals) const — dispatch
-    fn is_facet_visible(&self, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
+    // (the C++ name is the static overload's below in Rust)
+    fn is_facet_visible_dispatch(&self, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
         match &self.shape {
-            // Sphere / HeightRange / Capsule3D: return true (TriangleSelector.hpp:139,170,190)
-            CursorShape::Sphere { .. } | CursorShape::HeightRange { .. } | CursorShape::Capsule3D { .. } => true,
-            // Circle / Capsule2D: TriangleSelector::Cursor::is_facet_visible(*this, facet_idx, face_normals)
-            CursorShape::Circle { .. } | CursorShape::Capsule2D { .. } => Self::is_facet_visible_static(self, facet_idx, face_normals),
+            CursorShape::Sphere { .. } => Sphere::is_facet_visible(self, facet_idx, face_normals),
+            CursorShape::HeightRange { .. } => HeightRange::is_facet_visible(self, facet_idx, face_normals),
+            CursorShape::Capsule3D { .. } => Capsule3D::is_facet_visible(self, facet_idx, face_normals),
+            CursorShape::Circle { .. } => Circle::is_facet_visible(self, facet_idx, face_normals),
+            CursorShape::Capsule2D { .. } => Capsule2D::is_facet_visible(self, facet_idx, face_normals),
         }
     }
 
     // Determine whether this facet is potentially visible (still can be obscured).
     // static bool is_facet_visible(const Cursor &cursor, int facet_idx, const std::vector<Vec3f> &face_normals)
     // TriangleSelector.cpp:1063-1070
-    fn is_facet_visible_static(cursor: &Cursor, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
+    fn is_facet_visible(cursor: &Cursor, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
         debug_assert!(facet_idx < face_normals.len() as i32); // TriangleSelector.cpp:1065
         let mut n = face_normals[facet_idx as usize]; // TriangleSelector.cpp:1066
         if !cursor.base.uniform_scaling {
@@ -1057,11 +872,290 @@ impl Cursor {
     }
 }
 
+
+// The overrides of the cursor classes (TriangleSelector.hpp:131-205), each under its class: `Cursor`'s
+// dispatch functions match on `CursorShape` and call these with the variant's fields.
+
+/// TriangleSelector.hpp:131-138 `class Sphere : public SinglePointCursor`: its overrides of `Cursor`'s virtual functions.
+pub struct Sphere;
+
+impl Sphere {
+    // Sphere::is_facet_visible  // TriangleSelector.hpp:140
+    fn is_facet_visible(_cursor: &Cursor, _facet_idx: i32, _face_normals: &[Vec3f]) -> bool {
+        true
+    }
+
+    // Sphere::is_mesh_point_inside  // TriangleSelector.cpp:2090-2097
+    fn is_mesh_point_inside(cursor: &Cursor, center: &Vec3f, point: &Vec3f) -> bool {
+        let transformed_point = if cursor.base.uniform_scaling { *point } else { transform_point_f32(&cursor.base.trafo, point) };
+        if (center - transformed_point).norm_squared() < cursor.base.radius_sqr {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        false
+    }
+
+    // Sphere::is_edge_inside_cursor  // TriangleSelector.cpp:1084-1100
+    fn is_edge_inside_cursor(cursor: &Cursor, center: &Vec3f, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let mut pts = [Vec3f::zeros(); 3];
+        for i in 0..3usize {
+            pts[i] = vertices[tr.verts_idxs[i] as usize].v;
+            if !cursor.base.uniform_scaling {
+                pts[i] = transform_point_f32(&cursor.base.trafo, &pts[i]);
+            }
+        }
+        for side in 0..3usize {
+            let edge_a = pts[side];
+            let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
+            if test_line_inside_sphere(&edge_a, &edge_b, center, cursor.base.radius) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// TriangleSelector.hpp:140-157 `class Circle : public SinglePointCursor`: its overrides of `Cursor`'s virtual functions.
+pub struct Circle;
+
+impl Circle {
+    // Circle::is_facet_visible  // TriangleSelector.hpp:153-156
+    fn is_facet_visible(cursor: &Cursor, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
+        Cursor::is_facet_visible(cursor, facet_idx, face_normals)
+    }
+
+    // Circle::is_mesh_point_inside  // TriangleSelector.cpp:2100-2109
+    fn is_mesh_point_inside(cursor: &Cursor, center: &Vec3f, point: &Vec3f) -> bool {
+        let transformed_point = if cursor.base.uniform_scaling { *point } else { transform_point_f32(&cursor.base.trafo, point) };
+        let diff = center - transformed_point;
+        if (diff - dotf(&diff, &cursor.base.dir) * cursor.base.dir).norm_squared() < cursor.base.radius_sqr {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        false
+    }
+
+    // Circle::is_edge_inside_cursor  // TriangleSelector.cpp:1103-1127
+    fn is_edge_inside_cursor(cursor: &Cursor, center: &Vec3f, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let mut pts = [Vec3f::zeros(); 3];
+        for i in 0..3usize {
+            pts[i] = vertices[tr.verts_idxs[i] as usize].v;
+            if !cursor.base.uniform_scaling {
+                pts[i] = transform_point_f32(&cursor.base.trafo, &pts[i]);
+            }
+        }
+        let p = center;
+        for side in 0..3usize {
+            let a = pts[side];
+            let b = pts[if side < 2 { side + 1 } else { 0 }];
+            let s = (b - a).normalize();
+            let t = dotf(&(p - a), &s);
+            let vector = a + t * s - p;
+    // vector is 3D vector from center to the intersection. What we want to
+            // measure is length of its projection onto plane perpendicular to dir.
+            let dist_sqr = vector.norm_squared() - dotf(&vector, &cursor.base.dir).powf(2.0);
+            if dist_sqr < cursor.base.radius_sqr && t >= 0.0 && t <= (b - a).norm() {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// TriangleSelector.hpp:159-177 `class HeightRange : public SinglePointCursor` (BBS): its overrides of `Cursor`'s virtual functions.
+pub struct HeightRange;
+
+impl HeightRange {
+    // HeightRange::is_facet_visible  // TriangleSelector.hpp:171-174
+    fn is_facet_visible(_cursor: &Cursor, _facet_idx: i32, _face_normals: &[Vec3f]) -> bool {
+        true
+    }
+
+    // HeightRange::is_pointer_in_triangle  // TriangleSelector.cpp:1141-1144
+    fn is_pointer_in_triangle(_cursor: &Cursor, _p1: &Vec3f, _p2: &Vec3f, _p3: &Vec3f) -> bool {
+        false
+    }
+
+    // HeightRange::is_mesh_point_inside  // TriangleSelector.cpp:1146-1155
+    fn is_mesh_point_inside(cursor: &Cursor, m_z_world: &f32, m_height: &f32, point: &Vec3f) -> bool {
+        // just use 40% edge limit as tolerance
+        let tolerance: f32 = 0.02; // TriangleSelector.cpp:1149
+        let transformed_point = transform_point_f32(&cursor.base.trafo, point); // TriangleSelector.cpp:1150
+        let top_z = m_z_world + m_height + tolerance; // TriangleSelector.cpp:1151
+        let bot_z = m_z_world - tolerance; // TriangleSelector.cpp:1152
+        transformed_point.z > bot_z && transformed_point.z < top_z // TriangleSelector.cpp:1154
+    }
+
+    // HeightRange::is_edge_inside_cursor  // TriangleSelector.cpp:1157-1169
+    fn is_edge_inside_cursor(cursor: &Cursor, m_z_world: &f32, m_height: &f32, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let top_z = m_z_world + m_height + EPSILON as f32; // TriangleSelector.cpp:1159
+        let bot_z = m_z_world - EPSILON as f32; // TriangleSelector.cpp:1160
+        let mut pts = [Vec3f::zeros(); 3];
+        for i in 0..3usize {
+            pts[i] = vertices[tr.verts_idxs[i] as usize].v;
+            pts[i] = transform_point_f32(&cursor.base.trafo, &pts[i]);
+        }
+        // TriangleSelector.cpp:1167-1168
+        !((pts[0].z < bot_z && pts[1].z < bot_z && pts[2].z < bot_z) || (pts[0].z > top_z && pts[1].z > top_z && pts[2].z > top_z))
+    }
+}
+
+/// TriangleSelector.hpp:179-186 `class Capsule3D : public DoublePointCursor`: its overrides of `Cursor`'s virtual functions.
+pub struct Capsule3D;
+
+impl Capsule3D {
+    // Capsule3D::is_facet_visible  // TriangleSelector.hpp:191
+    fn is_facet_visible(_cursor: &Cursor, _facet_idx: i32, _face_normals: &[Vec3f]) -> bool {
+        true
+    }
+
+    // Capsule3D::is_mesh_point_inside  // TriangleSelector.cpp:2112-2127
+    fn is_mesh_point_inside(cursor: &Cursor, first_center: &Vec3f, second_center: &Vec3f, point: &Vec3f) -> bool {
+        let transformed_point = if cursor.base.uniform_scaling { *point } else { transform_point_f32(&cursor.base.trafo, point) };
+        let first_center_diff = first_center - transformed_point;
+        let second_center_diff = second_center - transformed_point;
+        if first_center_diff.norm_squared() < cursor.base.radius_sqr || second_center_diff.norm_squared() < cursor.base.radius_sqr {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        // First, check if the point pt is laying between planes defined by first_center and second_center.
+        // Then check if it is inside the cylinder between first_center and second_center.
+        let centers_diff = second_center - first_center;
+        if dotf(&first_center_diff, &centers_diff) <= 0.0
+            && dotf(&second_center_diff, &centers_diff) >= 0.0
+            && (crossf(&first_center_diff, &centers_diff).norm() / centers_diff.norm()) <= cursor.base.radius
+        {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        false
+    }
+
+    // Capsule3D::is_edge_inside_cursor  // TriangleSelector.cpp:2214-2231
+    fn is_edge_inside_cursor(cursor: &Cursor, first_center: &Vec3f, second_center: &Vec3f, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let mut pts = [Vec3f::zeros(); 3];
+        for i in 0..3usize {
+            pts[i] = vertices[tr.verts_idxs[i] as usize].v;
+            if !cursor.base.uniform_scaling {
+                pts[i] = transform_point_f32(&cursor.base.trafo, &pts[i]);
+            }
+        }
+        for side in 0..3usize {
+            let edge_a = pts[side];
+            let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
+            if test_line_inside_capsule(&edge_a, &edge_b, first_center, second_center, cursor.base.radius) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// TriangleSelector.hpp:188-205 `class Capsule2D : public DoublePointCursor`: its overrides of `Cursor`'s virtual functions.
+pub struct Capsule2D;
+
+impl Capsule2D {
+    // Capsule2D::is_facet_visible  // TriangleSelector.hpp:205-208
+    fn is_facet_visible(cursor: &Cursor, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
+        Cursor::is_facet_visible(cursor, facet_idx, face_normals)
+    }
+
+    // Capsule2D::is_mesh_point_inside  // TriangleSelector.cpp:2130-2160
+    fn is_mesh_point_inside(cursor: &Cursor, first_center: &Vec3f, second_center: &Vec3f, point: &Vec3f) -> bool {
+        let transformed_point = if cursor.base.uniform_scaling { *point } else { transform_point_f32(&cursor.base.trafo, point) };
+        let first_center_diff = first_center - transformed_point;
+        let first_center_diff_projected = first_center_diff - dotf(&first_center_diff, &cursor.base.dir) * cursor.base.dir;
+        if first_center_diff_projected.norm_squared() < cursor.base.radius_sqr {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        let second_center_diff = second_center - transformed_point;
+        let second_center_diff_projected = second_center_diff - dotf(&second_center_diff, &cursor.base.dir) * cursor.base.dir;
+        if second_center_diff_projected.norm_squared() < cursor.base.radius_sqr {
+            return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+        }
+        let centers_diff = second_center - first_center;
+        let centers_diff_projected = centers_diff - dotf(&centers_diff, &cursor.base.dir) * cursor.base.dir;
+        // First, check if the point is laying between first_center and second_center.
+        if dotf(&first_center_diff_projected, &centers_diff_projected) <= 0.0 && dotf(&second_center_diff_projected, &centers_diff_projected) >= 0.0 {
+            // Vector in the direction of line |AD| of the rectangle that intersects the circle with the center in first_center.
+            let rectangle_da_dir = crossf(&centers_diff, &cursor.base.dir);
+            // Vector pointing from first_center to the point 'A' of the rectangle.
+            let first_center_rectangle_a_diff = rectangle_da_dir.normalize() * cursor.base.radius;
+            let rectangle_a = first_center - first_center_rectangle_a_diff;
+            let rectangle_d = first_center + first_center_rectangle_a_diff;
+            // Now check if the point is laying inside the rectangle between circles with centers in first_center and second_center.
+            if dotf(&(rectangle_a - transformed_point), &rectangle_da_dir) <= 0.0 && dotf(&(rectangle_d - transformed_point), &rectangle_da_dir) >= 0.0 {
+                return is_mesh_point_not_clipped(point, &cursor.base.clipping_plane);
+            }
+        }
+        false
+    }
+
+    // Capsule2D::is_edge_inside_cursor  // TriangleSelector.cpp:2234-2286
+    fn is_edge_inside_cursor(cursor: &Cursor, first_center: &Vec3f, second_center: &Vec3f, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let mut pts = [Vec3f::zeros(); 3];
+        for i in 0..3usize {
+            pts[i] = vertices[tr.verts_idxs[i] as usize].v;
+            if !cursor.base.uniform_scaling {
+                pts[i] = transform_point_f32(&cursor.base.trafo, &pts[i]);
+            }
+        }
+        let centers_diff = second_center - first_center;
+        // Vector in the direction of line |AD| of the rectangle that intersects the circle with the center in first_center.
+        let rectangle_da_dir = crossf(&centers_diff, &cursor.base.dir);
+        // Vector pointing from first_center to the point 'A' of the rectangle.
+        let first_center_rectangle_a_diff = rectangle_da_dir.normalize() * cursor.base.radius;
+        let rectangle_a = first_center - first_center_rectangle_a_diff;
+        let rectangle_d = first_center + first_center_rectangle_a_diff;
+
+        let edge_inside_rectangle = |edge_a: &Vec3f, edge_b: &Vec3f, plane_origin: &Vec3f, plane_normal: &Vec3f| -> bool {
+            let mut intersection = Vec3f::new(-1.0, -1.0, -1.0); // TriangleSelector.cpp:2252
+            if line_plane_intersection(edge_a, edge_b, plane_origin, plane_normal, &mut intersection) {
+                // Now check if the intersection point is inside the rectangle. That means it is between 'first_center' and 'second_center', resp. between 'A' and 'B'.
+                if dotf(first_center, &centers_diff) <= dotf(&intersection, &centers_diff) && dotf(&intersection, &centers_diff) <= dotf(second_center, &centers_diff) {
+                    return true;
+                }
+            }
+            false
+        };
+
+        for side in 0..3usize {
+            let edge_a = pts[side];
+            let edge_b = pts[if side < 2 { side + 1 } else { 0 }];
+            let edge_dir = edge_b - edge_a;
+            let edge_dir_n = edge_dir.normalize();
+
+            let t1 = dotf(&(first_center - edge_a), &edge_dir_n);
+            let t2 = dotf(&(second_center - edge_a), &edge_dir_n);
+            let vector1 = edge_a + t1 * edge_dir_n - first_center;
+            let vector2 = edge_a + t2 * edge_dir_n - second_center;
+
+            // Vectors vector1 and vector2 are 3D vector from centers to the intersections.
+            let dist = vector1.norm_squared() - dotf(&vector1, &cursor.base.dir).powf(2.0);
+            if dist < cursor.base.radius_sqr && t1 >= 0.0 && t1 <= edge_dir.norm() {
+                return true;
+            }
+
+            let dist = vector2.norm_squared() - dotf(&vector2, &cursor.base.dir).powf(2.0);
+            if dist < cursor.base.radius_sqr && t2 >= 0.0 && t2 <= edge_dir.norm() {
+                return true;
+            }
+
+            // Check if the edge is passing through the rectangle between first_center and second_center.
+            if edge_inside_rectangle(&edge_a, &edge_b, &rectangle_a, &(rectangle_d - rectangle_a)) || edge_inside_rectangle(&edge_a, &edge_b, &rectangle_d, &(rectangle_a - rectangle_d)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// `class TriangleSelector::SinglePointCursor` (TriangleSelector.hpp:78-104). Its data and virtual
 /// methods are those of [`Cursor`] (see [`CursorShape`]); this type carries its static factories.
 pub struct SinglePointCursor;
 
 impl SinglePointCursor {
+    // SinglePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2185-2188
+    fn is_pointer_in_triangle(cursor: &Cursor, center: &Vec3f, p1: &Vec3f, p2: &Vec3f, p3: &Vec3f) -> bool {
+        is_circle_pointer_inside_triangle(p1, p2, p3, center, &cursor.base.dir, cursor.base.uniform_scaling, &cursor.base.trafo)
+    }
+
     /// TriangleSelector.hpp:86-93 `static std::unique_ptr<Cursor> cursor_factory(const Vec3f &center, const Vec3f &camera_pos, const float cursor_radius, const CursorType cursor_type, const Transform3d &trafo_matrix, const ClippingPlane &clipping_plane)`
     pub fn cursor_factory(center: &Vec3f, camera_pos: &Vec3f, cursor_radius: f32, cursor_type: CursorType, trafo_matrix: &Transform3d, clipping_plane: &ClippingPlane) -> Cursor {
         debug_assert!(cursor_type == CursorType::Circle || cursor_type == CursorType::Sphere); // TriangleSelector.hpp:88
@@ -1084,6 +1178,12 @@ impl SinglePointCursor {
 pub struct DoublePointCursor;
 
 impl DoublePointCursor {
+    // DoublePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2191-2195
+    fn is_pointer_in_triangle(cursor: &Cursor, first_center: &Vec3f, second_center: &Vec3f, p1: &Vec3f, p2: &Vec3f, p3: &Vec3f) -> bool {
+        is_circle_pointer_inside_triangle(p1, p2, p3, first_center, &cursor.base.dir, cursor.base.uniform_scaling, &cursor.base.trafo)
+            || is_circle_pointer_inside_triangle(p1, p2, p3, second_center, &cursor.base.dir, cursor.base.uniform_scaling, &cursor.base.trafo)
+    }
+
     /// TriangleSelector.hpp:114-121 `static std::unique_ptr<Cursor> cursor_factory(const Vec3f &first_center, const Vec3f &second_center, const Vec3f &camera_pos, const float cursor_radius, const CursorType cursor_type, const Transform3d &trafo_matrix, const ClippingPlane &clipping_plane)`
     pub fn cursor_factory(first_center: &Vec3f, second_center: &Vec3f, camera_pos: &Vec3f, cursor_radius: f32, cursor_type: CursorType, trafo_matrix: &Transform3d, clipping_plane: &ClippingPlane) -> Cursor {
         debug_assert!(cursor_type == CursorType::Circle || cursor_type == CursorType::Sphere); // TriangleSelector.hpp:116
@@ -1564,7 +1664,7 @@ impl TriangleSelector {
                         // add neighboring facets to list to be processed later
                         for k in 0..3usize {
                             let neighbor_idx = self.m_neighbors[facet as usize][k]; // TriangleSelector.cpp:317
-                            if neighbor_idx >= 0 && self.m_cursor.as_ref().unwrap().is_facet_visible(neighbor_idx, &self.m_face_normals) {
+                            if neighbor_idx >= 0 && self.m_cursor.as_ref().unwrap().is_facet_visible_dispatch(neighbor_idx, &self.m_face_normals) {
                                 // TriangleSelector.cpp:318
                                 facets_to_check.push(neighbor_idx); // TriangleSelector.cpp:319
                             }
@@ -2364,7 +2464,7 @@ impl TriangleSelector {
 
         // TriangleSelector.cpp:947-949
         if num_of_inside_vertices == 0
-            && !cursor.is_pointer_in_triangle_tr(&self.m_triangles[facet_idx as usize], &self.m_vertices)
+            && !cursor.is_pointer_in_triangle(&self.m_triangles[facet_idx as usize], &self.m_vertices)
             && !cursor.is_edge_inside_cursor(&self.m_triangles[facet_idx as usize], &self.m_vertices)
         {
             return false; // TriangleSelector.cpp:950

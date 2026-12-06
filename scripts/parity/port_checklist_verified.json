@@ -6813,5 +6813,296 @@
    "ExtrusionLoop::check_seam_point_angle",
    "ExtrusionPath::_inflate_collection"
   ]
+ },
+ {
+  "unit": "ClipperUtils",
+  "round": 1036,
+  "evidence": "tests/clipper_utils_open_paths_native_parity.rs (clipper_utils_open_paths_native_parity) against tests/data/clipper_utils_open_paths/gen.cpp: 600 cases (polylines against one to three axis-aligned rectangles, star polygons, expolygons with rectangular holes, polylines snapped to the clip's vertex grid so they run along edges and through vertices, single-point and repeated-point polylines), every open-path overload of ClipperUtils.cpp 909-938 and ClipperUtils.hpp 496-546 called once per case under its C++ name (clipper_utils::cpp DiffPl x7, IntersectionPl x8, diff_ln, IntersectionLn x2), the same polylines in the same order with the same points, 600 of 600 each; the Polygons / Polygons overloads run _clipper_pl_closed and _clipper_pl_recombine, every overload _clipper_pl_open and PolyTreeToPolylines. The free functions the live path calls are checked against the overload they stand for: clipper_utils::diff_pl (was 29 of 600 with the per-segment approximation; 600 of 600 under the faithful gate CLIPPER_OPEN_PATHS_PIN), intersection_pl, intersection_pl_clib, diff_pl_clib, intersect_polylines_with_expolygons, 600 of 600.",
+  "functions": [
+   "_clipper_pl_open",
+   "_clipper_pl_recombine",
+   "_clipper_pl_closed",
+   "PolyTreeToPolylines"
+  ]
+ },
+ {
+  "unit": "Geometry/Curves",
+  "round": 1036,
+  "evidence": "tests/curves_fits_native_parity.rs (curves_fits_match_the_pin, no longer ignored) against tests/data/curves_fits/gen.cpp: 400 sets of 8 to 37 weighted 2D float observations; fit_polynomial of orders 1 to 3 (now solved with HouseholderQrF32, Eigen 5.0.1's float HouseholderQR as the pin's build runs it: householder_qr_inplace_unblocked, applyHouseholderOnTheLeft, HouseholderSequence::applyThisOnTheLeft with the fused InnerProduct, triangular_solve_vector), fit_linear_spline and fit_catmul_rom_spline with 2 to 6 segments and endpoints level of freedom 0 and 1, and the fitted values of PolynomialCurve::get_fitted_value and PiecewiseFittedCurve::get_fitted_value (linear and Catmull-Rom kernels) at 5 query points: every coefficient, start, segment size and value as float bits, 400 of 400 equal (was 0 of 400). fit_polynomial's inputs keep the pin's precondition (Curves.hpp 35, observations >= order + 1, order < 48): Eigen's blocked update for more than 48 columns or fewer rows than columns (BlockHouseholder.h) is not ported, see the FIDELITY-NOTE in HouseholderQrF32::compute_in_place.",
+  "functions": [
+   "fit_polynomial",
+   "fit_linear_spline",
+   "fit_catmul_rom_spline",
+   "PolynomialCurve::get_fitted_value",
+   "PiecewiseFittedCurve::get_fitted_value"
+  ]
+ },
+ {
+  "unit": "Geometry/Circle",
+  "round": 1036,
+  "evidence": "tests/geometry_circle_native_parity.rs (geometry_circle_matches_the_pin) against tests/data/geometry_circle/gen.cpp: 1,500 noisy point sets on circles, circle_center_taubin_newton and circle_taubin_newton of Vec2ds, centre and radius as double bits, now asserted: 1,500 of 1,500 equal under the faithful gate TAUBIN_NEWTON_FMA_PIN (142 differed in R1035), and circle_center_taubin_newton of Points (Circle.hpp's container overload into Circle.cpp:11-18: unscale, fit, new_scale; the vectors gained this field in R1036, the earlier fields unchanged), 1,500 of 1,500. Every overload is called under its C++ name through CircleCenterTaubinNewton in geometry/circle.rs. Localized from the disassembly of the pin's Geometry/Circle.cpp.o: clang vectorizes the moment loop two points at a time without contraction and runs the last point of an odd count in the scalar remainder loop with fused multiply-adds.",
+  "functions": [
+   "circle_center_taubin_newton",
+   "circle_taubin_newton"
+  ]
+ },
+ {
+  "unit": "Polygon",
+  "round": 1036,
+  "evidence": "tests/polygons_overloads_native_parity.rs (vectors of tests/data/polygons_overloads/gen.cpp: get_extents and get_extents_rotated of Polygons, remove_sticks and remove_collinear of Polygons, to_points of Polygons, polygon_is_convex of Points), tests/polygon_rest_native_parity.rs (has_duplicate_points of Polygons, now also through the overload by argument type, HasDuplicatePoints for [Polygon]) and tests/polygon_native_parity.rs (Polygon::area, which runs the static Polygon::area(const Points&) body, now <Polygon as PolygonAreaOfPoints>::area): all pass. R1036 gave the overload traits of geometry/polygon.rs the C++ names (their methods were polygon_get_extents and the like, so the checklist matched one overload of each name and listed the other as not in the paired file).",
+  "functions": [
+   "get_extents",
+   "get_extents_rotated",
+   "polygon_is_convex",
+   "remove_sticks",
+   "remove_collinear",
+   "to_points",
+   "has_duplicate_points",
+   "Polygon::area"
+  ]
+ },
+ {
+  "unit": "Surface",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/surface_collection_ops_native_parity.rs (surface_collection_queries_and_filters_match_the_pin) against tests/data/surface_collection_ops/gen.cpp linked from the engine build: 3,000 random collections of zero to six surfaces of every SurfaceType (thickness, thickness_layers and bridge_angle from small sets so that surfaces merge; expolygons with up to two holes): Surface::area (bit for bit) and the predicates of Surface.hpp 102-115, surfaces_could_merge of every pair (291-298): every value equal. surface_type_colors_match_the_pin against tests/data/surface_type_color/gen.cpp: surface_type_to_color_name of the ten types (Surface.cpp 34-48) and export_surface_type_legend_to_svg_box_size (50-53) equal; with SURFACE_TYPE_COLOR_SUB_TOP=0 the sub-top colour differs.",
+  "functions": [
+   "Surface::area",
+   "Surface::is_top",
+   "Surface::is_bottom",
+   "Surface::is_bridge",
+   "Surface::is_external",
+   "Surface::is_internal",
+   "Surface::is_floating_vertical_shell",
+   "Surface::is_sub_top",
+   "Surface::is_solid",
+   "Surface::is_solid_infill",
+   "surfaces_could_merge",
+   "surface_type_to_color_name",
+   "export_surface_type_legend_to_svg_box_size"
+  ],
+  "notes": "surface_type_to_color_name gained the stSubTop arm (Surface.cpp 43) under the faithful gate SURFACE_TYPE_COLOR_SUB_TOP. Surface::is_sub_top is SurfaceType::is_sub_top in the port (surface.rs), which the test calls."
+ },
+ {
+  "unit": "SurfaceCollection",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/surface_collection_ops_native_parity.rs against tests/data/surface_collection_ops/gen.cpp on the same 3,000 collections, two types, a type list and a point (a contour or hole vertex in a quarter of the cases): SurfaceCollection::group (the groups as indices), filter_by_type (both overloads; the polygon one appending to a non-empty vector), filter_by_types, has, empty, size, any_internal_contains, any_bottom_contains, keep_type (both overloads; the ExPolygons one appending), keep_types, remove_type, remove_types, set_type, change_to_new_type and clear (SurfaceCollection.hpp 21-55, SurfaceCollection.cpp 25-136): every token equal. surface_collection_simplify_matches_the_pin against tests/data/surface_collection_simplify/gen.cpp: SurfaceCollection::simplify (SurfaceCollection.cpp 9-22) on 600 collections of jittered rings (12 to 80 points, up to two holes) at tolerances 0 to 20,000: every resulting surface equal; 378 of 600 differ with SURFACE_COLLECTION_SIMPLIFY_PIN=0.",
+  "functions": [
+   "SurfaceCollection::simplify",
+   "SurfaceCollection::group",
+   "SurfaceCollection::filter_by_type",
+   "SurfaceCollection::filter_by_types",
+   "SurfaceCollection::any_internal_contains",
+   "SurfaceCollection::any_bottom_contains",
+   "SurfaceCollection::keep_type",
+   "SurfaceCollection::keep_types",
+   "SurfaceCollection::remove_type",
+   "SurfaceCollection::remove_types",
+   "SurfaceCollection::set_type",
+   "SurfaceCollection::change_to_new_type",
+   "SurfaceCollection::clear",
+   "SurfaceCollection::empty",
+   "SurfaceCollection::size",
+   "SurfaceCollection::has"
+  ],
+  "notes": "Two faithful gates: SURFACE_COLLECTION_CONTAINS_BORDER (the contains templates call ExPolygon::contains(point, true), ExPolygon.cpp 109-119; contains_point said outside for a contour vertex: 13 of 3,000 cases at =0) and SURFACE_COLLECTION_SIMPLIFY_PIN (simplify through MultiPoint::_douglas_peucker, ClipperLib::SimplifyPolygons and union_ex(pftNonZero) on the port's ClipperLib instead of the geo union). Neither function has a caller on the slicing path in the pin or the port. The other overloads ran too, under the port's names: filter_by_type(type, Polygons*) is filter_by_type_into, keep_type(type, ExPolygons&) is keep_type_collect_exps (surface_collection.rs)."
+ },
+ {
+  "unit": "Config",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/config_option_types_native_parity.rs against tests/data/config_option_types/gen.cpp linked from the engine build (102 lines): static_type of 25 option classes, type() of ConfigOptionPoint3 and ConfigOptionIntsGroups, scalar_type of nine vector classes, nil_value of the nullable Floats, Ints, FloatsOrPercents and Bools, ConfigOptionBoolsTempl::get_at with a nil entry and indices past the end, ConfigOptionEnum<T>::from_string for every key of InfillPattern, SeamPosition and SupportMaterialStyle and six strings that are not keys, ConfigOptionDef::set_default_value / get_default_value and ConfigDef::add / add_nullable (a key added twice): every line equal. dynamic_config_accessors_native_parity.rs against tests/data/dynamic_config_accessors/gen.cpp: DynamicConfig::opt_int, opt_enum<T> (an Enum and an EnumGeneric), opt_enum(key, idx), opt_enum_nullable, opt_bool, opt_bool(key, idx) of Bools and BoolsNullable, opt_bool_nullable, size, the cbegin order and erase (present, again, absent) on eleven options: every line equal.",
+  "functions": [
+   "ConfigOptionFloat::static_type",
+   "ConfigOptionFloatsTempl::static_type",
+   "ConfigOptionFloatsTempl::nil_value",
+   "ConfigOptionInt::static_type",
+   "ConfigOptionIntsTempl::static_type",
+   "ConfigOptionIntsTempl::nil_value",
+   "ConfigOptionString::static_type",
+   "ConfigOptionStrings::static_type",
+   "ConfigOptionPercent::static_type",
+   "ConfigOptionPercentsTempl::static_type",
+   "ConfigOptionFloatOrPercent::static_type",
+   "ConfigOptionFloatsOrPercentsTempl::static_type",
+   "ConfigOptionFloatsOrPercentsTempl::nil_value",
+   "ConfigOptionPoint::static_type",
+   "ConfigOptionPoints::static_type",
+   "ConfigOptionPoint3::static_type",
+   "ConfigOptionPoint3::type",
+   "ConfigOptionPointsGroups::static_type",
+   "ConfigOptionIntsGroups::static_type",
+   "ConfigOptionIntsGroups::type",
+   "ConfigOptionBool::static_type",
+   "ConfigOptionBoolsTempl::static_type",
+   "ConfigOptionBoolsTempl::nil_value",
+   "ConfigOptionBoolsTempl::get_at",
+   "ConfigOptionEnum::static_type",
+   "ConfigOptionEnum::from_string",
+   "ConfigOptionEnumGeneric::static_type",
+   "ConfigOptionEnumsGenericTempl::static_type",
+   "ConfigOptionVectorBase::scalar_type",
+   "ConfigOptionDef::set_default_value",
+   "ConfigOptionDef::get_default_value",
+   "ConfigDef::add",
+   "ConfigDef::add_nullable",
+   "DynamicConfig::opt_int",
+   "DynamicConfig::opt_enum",
+   "DynamicConfig::opt_enum_nullable",
+   "DynamicConfig::opt_bool",
+   "DynamicConfig::opt_bool_nullable",
+   "DynamicConfig::size",
+   "DynamicConfig::cbegin",
+   "DynamicConfig::erase"
+  ],
+  "notes": "DynamicConfig::opt is not claimed (only the const overload ran). The pin's opt_int of a ConfigOptionEnumGeneric and opt_int(key, idx) of a ConfigOptionEnumsGeneric (dynamic_casts to the base class) crash when called from the generator, so those two cases are not compared; the generator's header says so. opt_int(key, idx) const ran as DynamicConfig::opt_int_at and opt_bool(key, idx) as opt_bool_at (config.rs)."
+ },
+ {
+  "unit": "Model",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/model_native_parity.rs against tests/data/model/gen.cpp linked from the engine build: the new scenario_r1036 (19 lines; the 1,329 earlier lines regenerate byte for byte): ModelVolume::type_from_string of the five names and three strings that are not, type_to_string, type and the type predicates for every ModelVolumeType (Model.cpp 3665-3697, Model.hpp 1026-1034), set_text_info / clear_text_info / is_text (1161-1165), set_printable / printable (1197-1198), and is_left_handed of every instance and volume of the three-object model with mirrored instances (1152, 1524): every line equal.",
+  "functions": [
+   "ModelVolume::type_from_string",
+   "ModelVolume::type_to_string",
+   "ModelVolume::type",
+   "ModelVolume::is_model_part",
+   "ModelVolume::is_negative_volume",
+   "ModelVolume::is_modifier",
+   "ModelVolume::is_support_enforcer",
+   "ModelVolume::is_support_blocker",
+   "ModelVolume::is_support_modifier",
+   "ModelVolume::is_svg",
+   "ModelVolume::is_text",
+   "ModelVolume::set_text_info",
+   "ModelVolume::clear_text_info",
+   "ModelVolume::printable",
+   "ModelVolume::set_printable",
+   "ModelVolume::is_left_handed",
+   "ModelInstance::is_left_handed"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/model_native_parity.rs against tests/data/model/gen.cpp linked from the engine build, scenario_instance (lines svd_tmb, svd_tp, svd_asm, svd_asm2, svd_irot, svd_om, svd_osf, svd_bake) and scenario_build (svd_ch2d): ModelInstance::transform_mesh_bounding_box (Model.cpp 4029), transform_polygon (4076), is_assemble_initialized (Model.hpp 1546), set_assemble_offset (Model.cpp 4000), rotate(Matrix3d) (4023), convex_hull_2d (4458) of every instance of the three-object model, ModelObject::mirror (1964), scale_to_fit (3842) and bake_xy_rotation_into_meshes (2943): every line equal bit for bit with the default gates (TRANSFORMATION_EIGEN on). Run in R1036 on the regenerated vectors (the earlier lines unchanged).",
+  "functions": [
+   "ModelInstance::transform_mesh_bounding_box",
+   "ModelInstance::transform_polygon",
+   "ModelInstance::is_assemble_initialized",
+   "ModelInstance::set_assemble_offset",
+   "ModelInstance::rotate",
+   "ModelInstance::convex_hull_2d",
+   "ModelObject::mirror",
+   "ModelObject::scale_to_fit",
+   "ModelObject::bake_xy_rotation_into_meshes"
+  ],
+  "notes": "These lines are named svd_ because they go through Geometry::Transformation's decomposition; the test requires them equal (it fails on any differing line), so they count with the gates on. No code change."
+ },
+ {
+  "unit": "Model",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/model_native_parity.rs against tests/data/model/gen.cpp linked from the engine build, scenario_r1036's transformation lines (svd_vget, svd_vset, svd_vmir, svd_vmir2, svd_iasm, svd_iasm2, svd_ibav, svd_ibav2): ModelVolume::get_rotation, set_rotation, get_scaling_factor, get_mirror (Model.hpp 1140-1151) and mirror about X then Z (Model.cpp 3881) on a volume of the three-object model; ModelInstance::set_assemble_transformation (3988), set_assemble_from_transform (3994) and both transform_bounding_box_in_assembly_view overloads (4061, 4065): every line equal bit for bit with the default gates.",
+  "functions": [
+   "ModelVolume::get_rotation",
+   "ModelVolume::set_rotation",
+   "ModelVolume::get_scaling_factor",
+   "ModelVolume::get_mirror",
+   "ModelVolume::mirror",
+   "ModelInstance::set_assemble_transformation",
+   "ModelInstance::set_assemble_from_transform",
+   "ModelInstance::transform_bounding_box_in_assembly_view"
+  ],
+  "notes": "The volume overload of transform_bounding_box_in_assembly_view runs as transform_volume_bounding_box_in_assembly_view through the trait ModelInstanceAssemblyViewVolumeBox (model.rs). No code change."
+ },
+ {
+  "unit": "Model",
+  "round": 1036,
+  "evidence": "crates/libslic3r-rs/tests/model_native_parity.rs against tests/data/model/gen.cpp linked from the engine build: scenario_r1036's lines lhp (LayerHeightProfile::set, empty, assign with differing and with matching timestamps, get, clear on two objects' profiles, Model.hpp 205-215) and cut (ModelVolume::CutInfo::set_processed, invalidate, reset_from_upper, 974-976), and scenario_extra's svd_apos / scenario_instance's svd_bbav (Model::set_assembly_pos, Model.cpp 646, and Model::bounding_box_in_assembly_view, 828): every line equal.",
+  "functions": [
+   "LayerHeightProfile::assign",
+   "LayerHeightProfile::get",
+   "LayerHeightProfile::empty",
+   "LayerHeightProfile::set",
+   "LayerHeightProfile::clear",
+   "ModelVolume::CutInfo::set_processed",
+   "ModelVolume::CutInfo::invalidate",
+   "ModelVolume::CutInfo::reset_from_upper",
+   "Model::set_assembly_pos",
+   "Model::bounding_box_in_assembly_view"
+  ],
+  "notes": "The pin's two LayerHeightProfile::set overloads (const & and &&) are one set(&[f64]) in the port. No code change."
+ },
+ {
+  "unit": "Slicing",
+  "round": 1036,
+  "evidence": "Native test crates/libslic3r-rs/tests/slicing_native_parity.rs with vectors from tests/data/slicing/gen.cpp, which links the engine's libslic3r and calls the pin's Slicing.cpp / Slicing.hpp on 400 generated SlicingParameters (no raft, one or two raft layers; layer grid subdivision 1-3 and multiplier 1-2; first object layer bridging a quarter of the time) and layer height profiles of 2 to 8 points within the parameters' limits. Every double compared by its bits: object_print_z_height / to_base_layer_height / to_layer_height_limit 400 of 400, equal_layering 400 (a changed layer height half of the time, a changed gap outside the comparison a third of the time), smooth_height_profile 400 (radius 1-6, keep_min random), adjust_layer_height_profile 1,600 (each of the four actions per case, band 0.5-5 mm, z above half the band so the pin stays inside the profile, delta +-0.05), generate_object_layers 400, adjust_layer_series_to_align_object_height 400 (the generated layers against an object top moved by up to 0.15 mm), check_object_layers_fixed 400 (the fixed 4- and 8-value shapes and free profiles), custom_layer_heights_within_limits 400 (the profile, or 0-2 height ranges). Before the round's fixes in slicing.rs (clang's contractions of 0.3*(r-1)+0.8, height += weight*h, 0.5+0.5*cos, 0.25+0.25*cos, height += weight*delta and the (1-t)*a + .. blends): smooth_height_profile 168 of 400, adjust_layer_height_profile 851 of 1,600.",
+  "functions": [
+   "equal_layering",
+   "custom_layer_heights_within_limits",
+   "smooth_height_profile",
+   "adjust_layer_height_profile",
+   "adjust_layer_series_to_align_object_height",
+   "check_object_layers_fixed",
+   "SlicingParameters::object_print_z_height",
+   "SlicingParameters::to_base_layer_height",
+   "SlicingParameters::to_layer_height_limit"
+  ]
+ },
+ {
+  "unit": "ShortestPath",
+  "round": 1036,
+  "evidence": "Native test crates/libslic3r-rs/tests/shortest_path_native_parity.rs (vectors from tests/data/shortest_path/gen.cpp, the pin's ShortestPath.cpp included into the generator): its 1,440 g1/g2 cases call chain_segments_greedy_constrained_reversals / chain_segments_greedy_constrained_reversals2 with random reversal constraints (none, half, three quarters reversible, closed segments reversible half of the time), which run the template bodies chain_segments_greedy_constrained_reversals_ and chain_segments_greedy_constrained_reversals2_; with the diagnostics probe CHAIN_INTERNALS_PROBE=1 (shortest_path.rs, R1036) the run reached the last-resort chain_segments_closest_point 606 times and update_end_point_in_queue 81,398 times, and every chain equals the pin's (test passes). The 240 ep cases of chain_and_reorder_extrusion_paths run reorder_extrusion_paths and compare the reordered, reversed paths with the pin's.",
+  "functions": [
+   "chain_segments_closest_point",
+   "chain_segments_greedy_constrained_reversals_",
+   "chain_segments_greedy_constrained_reversals2_",
+   "update_end_point_in_queue",
+   "reorder_extrusion_paths"
+  ]
+ },
+ {
+  "unit": "ExtrusionEntityCollection",
+  "round": 1036,
+  "evidence": "Native test crates/libslic3r-rs/tests/extrusion_entity_native_parity.rs with vectors from tests/data/extrusion_entity/gen.cpp (R1036 adds two lines per case, drawn without the generator's random source so every earlier line of the 550 cases is unchanged): on the case's random nested collection (no_sort a sixth of the time; paths, multipaths, loops and sub-collections of five roles) filter_by_extrusion_role with the case's role (erMixed half of the time) 550 of 550 equal entity by entity, and role, can_sort, can_reverse, is_collection, empty and can_reverse after set_reverse 550 of 550 each; and (KRS lines) replace of the first entity by a copy of the last, remove of the middle one and swap with an empty collection 550 of 550 entity by entity (24,538 calls, 0 mismatches in all).",
+  "functions": [
+   "filter_by_extrusion_role",
+   "ExtrusionEntityCollection::role",
+   "ExtrusionEntityCollection::can_sort",
+   "ExtrusionEntityCollection::can_reverse",
+   "ExtrusionEntityCollection::set_reverse",
+   "ExtrusionEntityCollection::is_collection",
+   "ExtrusionEntityCollection::empty",
+   "ExtrusionEntityCollection::replace",
+   "ExtrusionEntityCollection::remove",
+   "ExtrusionEntityCollection::swap"
+  ]
+ },
+ {
+  "unit": "Fill/FillBase",
+  "round": 1036,
+  "evidence": "Native test crates/libslic3r-rs/tests/fill_base_native_parity.rs (vectors from tests/data/fill_base/gen.cpp, the pin's FillBase.cpp): its connect_infill (expolygon and polygons overloads) and connect_base_support cases compare every output polyline with the pin's; with the diagnostics probe FILL_BASE_INTERNALS_PROBE=1 (fill_base.rs, R1036) the passing run reached take_cw_full 2,647 times, take_cw_limited 1,044, take_ccw_full 5,156, take_ccw_limited 1,332, take_limited 2,239, clip_start_segment_and_point 3,972, clip_end_segment_and_point 3,972, create_boundary_infill_graph 304, mark_boundary_segments_overlapping_infill 96, base_support_extend_infill_lines 96, evaluate_support_arches 96 and evaluate_support_arch_cost 5,522. (inside_interval, interval_inside_interval and cyclic_interval_inside_interval were not reached and are not claimed.)",
+  "functions": [
+   "take_cw_full",
+   "take_cw_limited",
+   "take_ccw_full",
+   "take_ccw_limited",
+   "take_limited",
+   "clip_start_segment_and_point",
+   "clip_end_segment_and_point",
+   "create_boundary_infill_graph",
+   "mark_boundary_segments_overlapping_infill",
+   "base_support_extend_infill_lines",
+   "evaluate_support_arches",
+   "evaluate_support_arch_cost"
+  ]
+ },
+ {
+  "unit": "Flow",
+  "round": 1036,
+  "evidence": "Native test crates/libslic3r-rs/tests/flow_native_parity.rs (vectors from tests/data/flow/gen.cpp): every one of its 12,157 Flow results (constructors, with_width, with_height, with_spacing, with_cross_section, with_flow_ratio, bridging_flow) prints the pin's f.width(), f.height(), f.spacing() and f.nozzle_diameter() as float bits (gen.cpp line 50), and the test compares them with the port's Flow::width / height / spacing / nozzle_diameter (flow_fields); rerun in R1036: passes.",
+  "functions": [
+   "Flow::width",
+   "Flow::height",
+   "Flow::spacing",
+   "Flow::nozzle_diameter"
+  ]
  }
 ]

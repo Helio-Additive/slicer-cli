@@ -279,6 +279,8 @@ pub fn path_lengths_along_contour(
 // Add contour points from interval (idx_start, idx_end> to polyline.
 // FillBase.cpp:341-352
 fn take_cw_full(pl: &mut Polyline, contour: &[Point], idx_start: usize, idx_end: usize) {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS take_cw_full"); }
     debug_assert!(!pl.points.is_empty() && *pl.points.last().unwrap() == contour[idx_start]);
     let mut i = if idx_start == 0 {
         contour.len() - 1
@@ -305,6 +307,8 @@ fn take_cw_limited(
     idx_end: usize,
     length_to_take: f64,
 ) -> f64 {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS take_cw_limited"); }
     // Length of the contour.
     let length = *params.last().unwrap();
     // Parameter (length from contour.front()) for the first point.
@@ -345,6 +349,8 @@ fn take_cw_limited(
 // Add contour points from interval (idx_start, idx_end> to polyline.
 // FillBase.cpp:395-407
 fn take_ccw_full(pl: &mut Polyline, contour: &[Point], idx_start: usize, idx_end: usize) {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS take_ccw_full"); }
     debug_assert!(!pl.points.is_empty() && *pl.points.last().unwrap() == contour[idx_start]);
     let mut i = idx_start;
     i += 1;
@@ -372,6 +378,8 @@ fn take_ccw_limited(
     idx_end: usize,
     length_to_take: f64,
 ) -> f64 {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS take_ccw_limited"); }
     // Length of the contour.
     let length = *params.last().unwrap();
     // Parameter (length from contour.front()) for the first point.
@@ -485,6 +493,8 @@ fn take_limited(
     take_max_length: f64,
     line_half_width: f64,
 ) {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS take_limited"); }
     // FillBase.cpp:513-514
     if !(if clockwise {
         cps[cp_start].could_take_prev()
@@ -636,6 +646,8 @@ impl SegmentPoint {
 
 // FillBase.cpp:608-631
 fn clip_start_segment_and_point(polyline: &[Point], mut distance: f64) -> SegmentPoint {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS clip_start_segment_and_point"); }
     // Initialized to "invalid".
     let mut out = SegmentPoint::invalid();
     if polyline.len() >= 2 {
@@ -659,6 +671,8 @@ fn clip_start_segment_and_point(polyline: &[Point], mut distance: f64) -> Segmen
 
 // FillBase.cpp:633-658
 fn clip_end_segment_and_point(polyline: &[Point], mut distance: f64) -> SegmentPoint {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS clip_end_segment_and_point"); }
     // Initialized to "invalid".
     let mut out = SegmentPoint::invalid();
     if polyline.len() >= 2 {
@@ -1186,12 +1200,16 @@ impl BoundaryInfillGraph {
 /// (This and the three after it are compiled only into a debug build of the pin, for its assertions.)
 #[allow(dead_code)]
 fn inside_interval(low: f64, high: f64, p: f64) -> bool {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS inside_interval"); }
     p >= low && p <= high
 }
 
 /// FillBase.cpp:776-781 — `interval_inside_interval(double outer_low, double outer_high, double inner_low, double inner_high, double epsilon)`
 #[allow(dead_code)]
 fn interval_inside_interval(mut outer_low: f64, mut outer_high: f64, inner_low: f64, inner_high: f64, epsilon: f64) -> bool {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS interval_inside_interval"); }
     outer_low -= epsilon;
     outer_high += epsilon;
     inside_interval(outer_low, outer_high, inner_low) && inside_interval(outer_low, outer_high, inner_high)
@@ -1200,6 +1218,8 @@ fn interval_inside_interval(mut outer_low: f64, mut outer_high: f64, inner_low: 
 /// FillBase.cpp:783-794 — `cyclic_interval_inside_interval(double outer_low, double outer_high, double inner_low, double inner_high, double length)`
 #[allow(dead_code)]
 fn cyclic_interval_inside_interval(outer_low: f64, mut outer_high: f64, mut inner_low: f64, mut inner_high: f64, length: f64) -> bool {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS cyclic_interval_inside_interval"); }
     if outer_low > outer_high {
         outer_high += length;
     }
@@ -1235,6 +1255,8 @@ fn mark_boundary_segments_overlapping_infill(
     infill: &[Polyline],
     spacing: f64,
 ) {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS mark_boundary_segments_overlapping_infill"); }
     let n = graph.map_infill_end_point_to_boundary.len();
     for cp_idx in 0..n {
         let contour_idx = graph.map_infill_end_point_to_boundary[cp_idx].contour_idx;
@@ -1379,6 +1401,8 @@ pub fn create_boundary_infill_graph(
     bbox: &BoundingBox,
     spacing: f64,
 ) -> BoundaryInfillGraph {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS create_boundary_infill_graph"); }
     let mut out = BoundaryInfillGraph {
         boundary: vec![Vec::new(); boundary_src.len()],
         boundary_params: vec![Vec::new(); boundary_src.len()],
@@ -2038,6 +2062,8 @@ fn base_support_extend_infill_lines(
     spacing: f64,
     params: &FillParams,
 ) {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS base_support_extend_infill_lines"); }
     let line_spacing = scale_f(spacing) / params.density as f64;
     // Maximum deviation perpendicular to the infill line to allow merging as a continuation of the same infill line.
     let dist_max_x = (line_spacing * 0.33) as Coord;
@@ -2486,6 +2512,8 @@ struct SupportArcCost {
 
 // FillBase.cpp:2087-2103
 fn evaluate_support_arch_cost(pl: &Polyline) -> f64 {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS evaluate_support_arch_cost"); }
     let front = pl.points[0];
     let back = *pl.points.last().unwrap();
 
@@ -2511,6 +2539,8 @@ fn evaluate_support_arch_cost(pl: &Polyline) -> f64 {
 // Costs for prev / next arch of each infill line end point.
 // FillBase.cpp:2106-2147
 fn evaluate_support_arches(graph: &BoundaryInfillGraph) -> Vec<SupportArcCost> {
+    // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
+    if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS evaluate_support_arches"); }
     let mut arches: Vec<SupportArcCost> =
         vec![SupportArcCost::default(); graph.map_infill_end_point_to_boundary.len() * 2];
 

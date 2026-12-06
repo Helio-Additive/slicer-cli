@@ -410,6 +410,42 @@ fn extrusion_entity_matches_the_pin() {
                     let ch = coll.as_ref().unwrap().chained_path_from_self(&start, role);
                     check("collection.chained_path_from", collection_tokens(&ch) == rest(&t), case, format!("{start:?} {role:?}"));
                 }
+                "KFR" => {
+                    // R1036: filter_by_extrusion_role (ExtrusionEntityCollection.hpp 18-23, .cpp 9-20).
+                    let role = ROLES[t.i() as usize];
+                    let mut fr = ExtrusionEntityCollection::new();
+                    fr.entities = slicer::extrusion_entity_collection::filter_by_extrusion_role(&coll.as_ref().unwrap().entities, role);
+                    check("filter_by_extrusion_role", collection_tokens(&fr) == rest(&t), case, format!("{role:?}"));
+                }
+                "KQ" => {
+                    // R1036: role, can_sort, can_reverse, is_collection, empty, can_reverse after set_reverse
+                    // (ExtrusionEntityCollection.hpp 52-71).
+                    let c = coll.as_ref().unwrap();
+                    let role = ROLES[t.i() as usize];
+                    check("collection.role", c.role() == role, case, format!("{:?} vs {role:?}", c.role()));
+                    check("collection.can_sort", c.can_sort() == (t.i() != 0), case, String::new());
+                    check("collection.can_reverse", c.can_reverse() == (t.i() != 0), case, String::new());
+                    check("collection.is_collection", c.is_collection() == (t.i() != 0), case, String::new());
+                    check("collection.empty", c.empty() == (t.i() != 0), case, String::new());
+                    let mut sr = c.clone();
+                    sr.set_reverse();
+                    check("collection.set_reverse", sr.can_reverse() == (t.i() != 0), case, String::new());
+                }
+                "KRS" => {
+                    // R1036: replace, remove, swap (ExtrusionEntityCollection.cpp 39-43, 77-87), as gen.cpp does them.
+                    let c = coll.as_ref().unwrap();
+                    let mut r = c.clone();
+                    let mut s = ExtrusionEntityCollection::new();
+                    r.replace(0, c.entities.last().unwrap().clone());
+                    if r.entities.len() > 1 {
+                        let k = r.entities.len() / 2;
+                        r.remove(k);
+                    }
+                    r.swap(&mut s);
+                    let mut toks = collection_tokens(&s);
+                    toks.extend(collection_tokens(&r));
+                    check("collection.replace/remove/swap", toks == rest(&t), case, String::new());
+                }
                 "KREV" => {
                     let mut r = coll.as_ref().unwrap().clone();
                     r.reverse();

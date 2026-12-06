@@ -2085,6 +2085,10 @@ fn slice_stl_print_files(
         .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
     let mut settings_value: serde_json::Value = serde_json::from_str(&settings_str)
         .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?;
+    // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
+    if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
+        split_strings_lists_as_load_json_config(&mut settings_value);
+    }
     if crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
         apply_load_from_json_fan_fallbacks(&mut settings_value);
     }
@@ -2143,6 +2147,12 @@ fn slice_stl_print_files(
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
         publish_single_nozzle_map(&mut settings_value);
     }
+    // R1036 (faithful PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR): Print::apply's normalize_fdm_1 on its copy of the config.
+    let map_before_print_apply = if crate::faithful_gate("PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR") {
+        clear_single_diameter_map_as_print_apply(&mut settings_value)
+    } else {
+        None
+    };
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
     if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
@@ -2324,7 +2334,15 @@ fn slice_stl_print_files(
     }
 
     // R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): main.cpp 11941-11970, before the plate is validated.
-    check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?;
+    // The refusal reads slicer_cli's own config, which Print::apply's normalization does not change.
+    match &map_before_print_apply {
+        Some(map) => {
+            let mut front_end = settings_value.clone();
+            front_end["filament_diameter_map"] = map.clone();
+            check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &front_end)?;
+        }
+        None => check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?,
+    }
     // Create Print and add object.
     info!("Creating Print...");
     let mut print = Print::new();
@@ -3558,6 +3576,12 @@ pub fn slice_3mf_to_gcode_for_cli(
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
         publish_single_nozzle_map(&mut settings_value);
     }
+    // R1036 (faithful PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR): Print::apply's normalize_fdm_1 on its copy of the config.
+    let map_before_print_apply = if crate::faithful_gate("PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR") {
+        clear_single_diameter_map_as_print_apply(&mut settings_value)
+    } else {
+        None
+    };
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
     if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
@@ -4002,7 +4026,15 @@ pub fn slice_3mf_to_gcode_for_cli(
     print_object.set_negative_mesh(negative_mesh);
 
     // R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): main.cpp 11941-11970, before the plate is validated.
-    check_plate_single_nozzle_diameter(extruders_model.as_ref(), &settings_value)?;
+    // The refusal reads slicer_cli's own config, which Print::apply's normalization does not change.
+    match &map_before_print_apply {
+        Some(map) => {
+            let mut front_end = settings_value.clone();
+            front_end["filament_diameter_map"] = map.clone();
+            check_plate_single_nozzle_diameter(extruders_model.as_ref(), &front_end)?;
+        }
+        None => check_plate_single_nozzle_diameter(extruders_model.as_ref(), &settings_value)?,
+    }
     info!("Creating Print...");
     let mut print = Print::new();
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
@@ -5017,12 +5049,213 @@ pub fn parse_3mf_model_xml_with_negatives(
 /// Uses `set_deserialize()` methods on config structs to iterate ALL keys
 /// from the JSON, rather than cherry-picking specific keys. This ensures
 /// every setting from the project is applied.
-fn load_bambustudio_settings(
-    json: &serde_json::Value,
-) -> Result<(PrintConfig, PrintObjectConfig, PrintRegionConfig)> {
+/// R1036: main.cpp 795-826 (load_json_config, the `--config` file): a list of a strings option becomes
+/// `escape_strings_cstyle(parts)` (Config.cpp 95-130: an entry is quoted for a space, tab, backslash, quote or line
+/// break, NOT for ';') and `set_deserialize` reads it back with `unescape_strings_cstyle`, which splits at every
+/// unquoted ';': an entry "0.4;0.6" of `filament_diameter_map` becomes the two entries "0.4" and "0.6". The parts are
+/// the list's strings and numbers (`std::to_string(double)`); a list holding neither is left as it is.
+/// R1036 (gate PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR): `DynamicPrintConfig::normalize_fdm_1` (PrintConfig.cpp
+/// 8802-8808), which Print::apply runs on its own copy of the config (PrintApply.cpp 1323-1325): on a printer with
+/// one configured nozzle diameter (`has_multiple_configured_nozzle_diameters`, 273-292: the mode off, or every
+/// configured diameter equal) every `filament_diameter_map` entry is emptied, so the nozzle grouping, the filament
+/// overrides and the config block see no per-filament selection. Returns the map as it was when it cleared it:
+/// the front end's plate refusal (main.cpp 11941-11970) reads slicer_cli's own config, which Print::apply leaves as
+/// it was.
+fn clear_single_diameter_map_as_print_apply(settings: &mut serde_json::Value) -> Option<serde_json::Value> {
+    let count = match settings.get("filament_diameter_map").and_then(|v| v.as_array()) {
+        Some(entries) if !entries.is_empty() => entries.len(),
+        _ => return None,
+    };
+    let config = crate::print::full_print_config_from_settings(settings);
+    if crate::print_config::config_def::has_multiple_configured_nozzle_diameters(&config) {
+        return None;
+    }
+    let before = settings["filament_diameter_map"].clone();
+    settings["filament_diameter_map"] = serde_json::Value::Array(vec![serde_json::Value::String(String::new()); count]);
+    Some(before)
+}
+
+fn split_strings_lists_as_load_json_config(settings: &mut serde_json::Value) {
+    let Some(map) = settings.as_object_mut() else { return };
+    let def = crate::print_config::config_def::print_config_def();
+    for (key, value) in map.iter_mut() {
+        let serde_json::Value::Array(items) = value else { continue };
+        if def.get(key).map(|d| d.r#type) != Some(crate::config::ConfigOptionType::CoStrings) {
+            continue;
+        }
+        let parts: Vec<String> = items
+            .iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(format!("{:.6}", n.as_f64().unwrap_or(0.0))),
+                _ => None,
+            })
+            .collect();
+        // main.cpp 845: an empty value is not set.
+        let joined = crate::config::escape_strings_cstyle(&parts);
+        if joined.is_empty() || joined == "nil" {
+            continue;
+        }
+        let mut out = Vec::new();
+        if crate::config::unescape_strings_cstyle(&joined, &mut out) && out.len() != items.len() {
+            *items = out.into_iter().map(serde_json::Value::String).collect();
+        }
+    }
+}
+
+/// R1036: the string `load_bambustudio_settings` hands the config structs' `set_deserialize` for `key` when the
+/// settings file holds the def table's default (a settings file writes a scalar as its serialization and a vector
+/// as the list of its values: the loader joins the lists of the keys it reads whole, else takes the first value).
+fn def_default_for_struct_loader(defaults: &DynamicPrintConfig, key: &str) -> Option<String> {
+    use crate::config::{ConfigOptionResolver, ConfigOptionType};
+    let opt = defaults.option(key)?;
+    // An enum option's values by name, through its definition's keys map (the option itself carries none).
+    let values: Vec<String> = if matches!(opt.r#type(), ConfigOptionType::CoEnum | ConfigOptionType::CoEnums) {
+        let map = crate::print_config::config_def::print_config_def().get(key).and_then(|d| d.enum_keys_map)?;
+        let ints: Vec<i32> = if opt.is_scalar() {
+            vec![opt.get_int().ok()?]
+        } else {
+            let any = opt.as_any();
+            any.downcast_ref::<crate::config::ConfigOptionEnumsGeneric>()
+                .map(|o| o.values.clone())
+                .or_else(|| any.downcast_ref::<crate::config::ConfigOptionEnumsGenericNullable>().map(|o| o.values.clone()))?
+        };
+        ints.iter().map(|v| map.iter().find(|(_, x)| **x == *v).map(|(k, _)| k.to_string()).unwrap_or_default()).collect()
+    } else if opt.is_scalar() {
+        return opt.serialize().ok();
+    } else {
+        opt.as_vector_base()?.vserialize().ok()?
+    };
+    if opt.is_scalar() {
+        return values.into_iter().next();
+    }
+    let joined = crate::print_config::profile_machine_limit_rows_enabled(key)
+        || crate::print_config::processor_filament_material_rows_enabled(key)
+        || crate::print_config::processor_bed_area_enabled(key)
+        || (matches!(key, "physical_extruder_map" | "filament_map") && crate::faithful_gate("PROCESSOR_TEMPERATURE_TARGETS"))
+        || (matches!(key, "extruder_offset" | "filament_map") && crate::faithful_gate("PROCESSOR_FILAMENT_OFFSETS"));
+    if joined {
+        Some(values.join(","))
+    } else {
+        values.first().cloned()
+    }
+}
+
+/// R1036 (gate CONFIG_STRUCT_DEFAULTS_PIN): the config structs with every field at the def table's default
+/// (PrintConfig.cpp's `def->set_default_value`, `FullPrintConfig::defaults()`; the port's def table is checked against
+/// the pin's in tests/print_config_defaults_native_parity.rs), as a settings file holding every default would leave
+/// them; the struct `Default`s are the port's own and drift (`wipe_tower_x` / `wipe_tower_y` 0 where the pin's are
+/// 15 / 220, PrintConfig.cpp 7054-7062).
+pub(crate) fn config_structs_at_def_defaults() -> (PrintConfig, PrintObjectConfig, PrintRegionConfig) {
+    use crate::config::ConfigBase;
+    let defaults = DynamicPrintConfig::full_print_config();
     let mut print_config = PrintConfig::default();
     let mut object_config = PrintObjectConfig::default();
     let mut region_config = PrintRegionConfig::default();
+    for key in defaults.keys() {
+        if let Some(value) = def_default_for_struct_loader(&defaults, &key) {
+            print_config.set_deserialize(&key, &value);
+            object_config.set_deserialize(&key, &value);
+            region_config.set_deserialize(&key, &value);
+        }
+    }
+    (print_config, object_config, region_config)
+}
+
+#[cfg(test)]
+mod multi_nozzle_retraction_tests {
+    use super::*;
+
+    /// R1036: the retraction_length a filament override leaves in multi_nozzle_diameter_mode, against the pin's
+    /// compute_filament_override_value (PrintConfig.cpp 10601-10635 with apply_multi_nozzle_retraction_length
+    /// 10552-10571): tests/data/multi_nozzle_retraction/gen.cpp linked against the pinned engine printed the
+    /// overridden values for eight configurations (vectors.txt); the port's apply_filament_overrides_in_json on the
+    /// same keys gives the same numbers.
+    #[test]
+    fn retraction_length_rows_match_the_pin() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/multi_nozzle_retraction");
+        let want: std::collections::BTreeMap<String, Vec<f64>> = std::fs::read_to_string(dir.join("vectors.txt"))
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let (name, values) = l.split_once(' ').unwrap();
+                (name.to_owned(), values.split(',').map(|v| v.parse().unwrap()).collect())
+            })
+            .collect();
+        // (name, mode, machine, filament rows, self index, diameter map, filament map), as gen.cpp's run() calls.
+        let cases: [(&str, bool, &[&str], &[&str], &[&str], &[&str], &[&str]); 8] = [
+            ("off-nil", false, &["0.8"], &["nil", "nil"], &["1", "2"], &["0.4", "0.8"], &["1", "1"]),
+            ("d04-d08", true, &["0.8"], &["nil", "nil"], &["1", "2"], &["0.4", "0.8"], &["1", "1"]),
+            ("d02-d06", true, &["0.8"], &["nil", "nil"], &["1", "2"], &["0.2", "0.6"], &["1", "1"]),
+            ("d10", true, &["0.8"], &["nil"], &["1"], &["1.0"], &["1"]),
+            ("listed", true, &["0.8"], &["nil", "nil"], &["1", "2"], &["0.4;0.6", "0.6"], &["1", "1"]),
+            ("empty", true, &["0.8"], &["nil", "nil"], &["1", "2"], &["", "0.8"], &["1", "1"]),
+            ("set-row", true, &["0.8"], &["0.5", "nil"], &["1", "2"], &["0.8", "0.8"], &["1", "1"]),
+            ("two-machines", true, &["0.8", "1.2"], &["nil", "nil"], &["1", "2"], &["0.4", "0.6"], &["1", "2"]),
+        ];
+        for (name, mode, machine, filament, self_index, dia_map, filament_map) in cases {
+            let mut json = serde_json::json!({
+                "multi_nozzle_diameter_mode": if mode { "1" } else { "0" },
+                "retraction_length": machine,
+                "filament_retraction_length": filament,
+                "filament_self_index": self_index,
+                "filament_diameter_map": dia_map,
+                "filament_map": filament_map,
+            });
+            apply_filament_overrides_in_json(&mut json);
+            let got: Vec<f64> = json["retraction_length"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().parse().unwrap()).collect();
+            assert_eq!(&got, &want[name], "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod config_struct_defaults_tests {
+    use super::*;
+
+    /// The keys whose def-table default (as a settings file would hand it to the loader) changes the structs.
+    fn keys_changing(p0: &PrintConfig, o0: &PrintObjectConfig, r0: &PrintRegionConfig) -> Vec<String> {
+        use crate::config::ConfigBase;
+        let defaults = DynamicPrintConfig::full_print_config();
+        let mut diff = Vec::new();
+        for key in defaults.keys() {
+            let Some(value) = def_default_for_struct_loader(&defaults, &key) else { continue };
+            let (mut p, mut o, mut r) = (p0.clone(), o0.clone(), r0.clone());
+            let changed = (p.set_deserialize(&key, &value) && format!("{p:?}") != format!("{p0:?}"))
+                || (o.set_deserialize(&key, &value) && format!("{o:?}") != format!("{o0:?}"))
+                || (r.set_deserialize(&key, &value) && format!("{r:?}") != format!("{r0:?}"));
+            if changed {
+                diff.push(format!("{key}={value}"));
+            }
+        }
+        diff
+    }
+
+    /// R1036: every field default of the config structs against the def table's (checked against the pin's in
+    /// tests/print_config_defaults_native_parity.rs). The structs' own `Default`s differ on 102 keys (wipe_tower_x /
+    /// wipe_tower_y among them); the structs the live loader starts from (CONFIG_STRUCT_DEFAULTS_PIN) differ on none.
+    #[test]
+    fn config_structs_start_at_the_pins_defaults() {
+        let own = keys_changing(&PrintConfig::default(), &PrintObjectConfig::default(), &PrintRegionConfig::default());
+        assert!(own.iter().any(|k| k.starts_with("wipe_tower_x=")), "{own:?}");
+        let (p, o, r) = config_structs_at_def_defaults();
+        let left = keys_changing(&p, &o, &r);
+        assert!(left.is_empty(), "{} keys still differ: {}", left.len(), left.join(" | "));
+        assert_eq!(p.wipe_tower_x, 15.0);
+        assert_eq!(p.wipe_tower_y, 220.0);
+    }
+}
+
+fn load_bambustudio_settings(
+    json: &serde_json::Value,
+) -> Result<(PrintConfig, PrintObjectConfig, PrintRegionConfig)> {
+    // R1036 CONFIG_STRUCT_DEFAULTS_PIN (faithful): a key the settings file does not state keeps the def table's
+    // default (FullPrintConfig::defaults(), as the pin's DynamicPrintConfig holds it); `=0`, the structs' own.
+    let (mut print_config, mut object_config, mut region_config) = if crate::faithful_gate("CONFIG_STRUCT_DEFAULTS_PIN") {
+        config_structs_at_def_defaults()
+    } else {
+        (PrintConfig::default(), PrintObjectConfig::default(), PrintRegionConfig::default())
+    };
     // PrintConfig.cpp:4680-4687,6090-6100. An unset profile slot inherits
     // the model filament when Print::apply builds the effective region.
     if crate::faithful_gate("REGION_CONFIG_INFILL_FILAMENTS") {
@@ -5546,19 +5779,48 @@ fn apply_filament_overrides_in_json(json: &mut serde_json::Value) {
             }
         }
         // Config.hpp 788-813
-        let values: Vec<serde_json::Value> = (0..rows)
+        let mut values: Vec<String> = (0..rows)
             .map(|i| {
-                let v = if filament[i] != "nil" {
+                if filament[i] != "nil" {
                     filament[i].clone()
                 } else if indices[i] >= 0 && (indices[i] as usize) < machine.len() {
                     machine[indices[i] as usize].clone()
                 } else {
                     machine[0].clone()
-                };
-                serde_json::Value::String(v)
+                }
             })
             .collect();
-        obj.insert(key.to_owned(), serde_json::Value::Array(values));
+        // R1036 MULTI_NOZZLE_RETRACTION_LENGTH (faithful): PrintConfig.cpp 10552-10571 / 10626-10628, in
+        // multi_nozzle_diameter_mode a nil filament row of retraction_length takes the machine value scaled to the
+        // diameter filament_diameter_map selects for its filament (multi_nozzle_retraction_length, 163-166); an empty
+        // or listed (';') diameter keeps it. The pin throws a ConfigurationError for a filament_self_index that does
+        // not match the rows; the port keeps the values then.
+        if key == "retraction_length" && crate::faithful_gate("MULTI_NOZZLE_RETRACTION_LENGTH") {
+            let mode = matches!(obj.get("multi_nozzle_diameter_mode"), Some(serde_json::Value::String(s)) if s == "1" || s == "true")
+                || matches!(obj.get("multi_nozzle_diameter_mode"), Some(serde_json::Value::Bool(true)));
+            let selected = strings(obj, "filament_diameter_map").unwrap_or_default();
+            if let (true, Some(self_index)) = (mode, self_index.as_ref()) {
+                if self_index.len() == rows {
+                    for row in 0..rows {
+                        if filament[row] != "nil" {
+                            continue;
+                        }
+                        let filament_id = self_index[row];
+                        if filament_id < 1 || filament_id as usize > selected.len() {
+                            break;
+                        }
+                        let diameter_str = &selected[filament_id as usize - 1];
+                        if diameter_str.is_empty() || diameter_str.contains(';') {
+                            continue;
+                        }
+                        let diameter = crate::locales_utils::string_to_double_decimal_point(diameter_str).0;
+                        let preset = values[row].trim().parse::<f64>().unwrap_or(0.0);
+                        values[row] = format!("{}", crate::print_config::config_def::multi_nozzle_retraction_length(diameter, preset));
+                    }
+                }
+            }
+        }
+        obj.insert(key.to_owned(), serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect()));
     }
 }
 

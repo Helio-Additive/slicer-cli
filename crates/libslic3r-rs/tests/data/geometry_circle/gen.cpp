@@ -1,7 +1,7 @@
 // Native vectors for tests/geometry_circle_native_parity.rs: Geometry/Circle.hpp / Circle.cpp of the pin:
 // circle_center, CircleSq / Circle (invalid, valid, contains, contains with epsilon, inflated, make_invalid),
 // circle_center_taubin_newton and circle_taubin_newton of Vec2ds, circle_ransac, smallest_enclosing_circle2_welzl
-// and smallest_enclosing_circle_welzl of Points.
+// and smallest_enclosing_circle_welzl of Points, circle_center_taubin_newton of Points (R1036).
 // Build against the slicer_cli build tree's flags; run with no arguments, output on stdout.
 #include "libslic3r/Geometry/Circle.hpp"
 #include <boost/log/core.hpp>
@@ -61,7 +61,10 @@ int main() {
         auto w2 = smallest_enclosing_circle2_welzl<Vec2d>(pts, 10.);
         pv(w2.center); std::printf(" %016" PRIx64, bits(w2.radius2));
         auto w = smallest_enclosing_circle_welzl(pts);
-        pv(w.center); std::printf(" %016" PRIx64 "\n", bits(w.radius));
+        pv(w.center); std::printf(" %016" PRIx64, bits(w.radius));
+        // the Points overload (Circle.hpp `(const Points&, size_t)` -> Circle.cpp:11-18): unscale, fit, new_scale
+        Point pc = circle_center_taubin_newton(pts, cycles);
+        std::printf(" %lld %lld\n", (long long) pc.x(), (long long) pc.y());
     }
     return 0;
 }

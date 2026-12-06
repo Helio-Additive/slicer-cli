@@ -1929,7 +1929,7 @@
     "hpp": "Algorithm/LineSegmentation/LineSegmentation.hpp",
     "kind": "cpp",
     "area": "Algorithm",
-    "rust": "crates/libslic3r-rs/src/line_segmentation.rs",
+    "rust": "crates/libslic3r-rs/src/algorithm/line_segmentation/line_segmentation.rs",
     "rust_exists": true,
     "loc": 583,
     "status": "partial",

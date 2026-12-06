@@ -715,6 +715,8 @@ static void scenario_extra()
         v->mmu_segmentation_facets.set_triangle_from_string(5, "1C");
         v->mmu_segmentation_facets.set_triangle_from_string(14, "8");
         v->supported_facets.set_triangle_from_string(2, "4");
+        // R1036: this line is not stable in the pin build: some runs print "pe0 1 1 1 0" instead of
+        // "pe0 4 1 2 4 1 1 0" (the committed line, which the port gives). Keep the committed line when regenerating.
         std::vector<int> e = v->get_extruders(GlobalFeatureFilaments());
         std::string s = "pe0 " + hI(e.size());
         for (int x : e) s += " " + hI(x);
@@ -866,6 +868,93 @@ static void scenario_extra()
     }
 }
 
+// R1036: the volume type names and predicates (Model.cpp 3665-3697, Model.hpp 1026-1034), the text info
+// (1161-1165), printable (1197-1198) and is_left_handed of every instance and volume (1152, 1524).
+static void scenario_r1036()
+{
+    Model m = build_model_1();
+    for (const char *s : {"normal_part", "negative_part", "modifier_part", "support_enforcer", "support_blocker", "", "0", "Normal_part"})
+        out("vtfs " + hT(s) + " " + hI(int(ModelVolume::type_from_string(s))));
+    ModelVolume *v = m.objects[0]->volumes[0];
+    for (ModelVolumeType t : {ModelVolumeType::MODEL_PART, ModelVolumeType::NEGATIVE_VOLUME, ModelVolumeType::PARAMETER_MODIFIER,
+                              ModelVolumeType::SUPPORT_BLOCKER, ModelVolumeType::SUPPORT_ENFORCER, ModelVolumeType::INVALID}) {
+        v->set_type(t);
+        out("vtp " + hI(int(t)) + " " + hI(int(v->type())) + " " + (t == ModelVolumeType::INVALID ? std::string("-") : hT(ModelVolume::type_to_string(t))) + " " +
+            hB(v->is_model_part()) + " " + hB(v->is_negative_volume()) + " " + hB(v->is_modifier()) + " " + hB(v->is_support_enforcer()) + " " +
+            hB(v->is_support_blocker()) + " " + hB(v->is_support_modifier()) + " " + hB(v->is_svg()) + " " + hB(v->is_text()));
+    }
+    {
+        TextInfo ti;
+        ti.m_text = "abc";
+        v->set_text_info(ti);
+        bool t1 = v->is_text();
+        v->clear_text_info();
+        out("vtext " + hB(t1) + " " + hB(v->is_text()) + " " + hT(v->get_text_info().m_text));
+    }
+    v->set_printable(false);
+    bool p0 = v->printable();
+    v->set_printable(true);
+    out("vpr " + hB(p0) + " " + hB(v->printable()));
+    for (size_t i = 0; i < m.objects.size(); ++i) {
+        std::string s = "lh " + hI((long long)i);
+        for (const ModelInstance *mi : m.objects[i]->instances) s += " " + hB(mi->is_left_handed());
+        for (const ModelVolume *mv : m.objects[i]->volumes) s += " " + hB(mv->is_left_handed());
+        out(s);
+    }    // ModelVolume's rotation / scaling / mirror getters and setters (Model.hpp 1140-1152) and mirror (Model.cpp 3881)
+    {
+        ModelVolume *w = m.objects[1]->volumes[1];
+        out("svd_vget " + V3(w->get_rotation()) + " " + V3(w->get_scaling_factor()) + " " + V3(w->get_mirror()));
+        w->set_rotation(Vec3d(0.3, -0.1, 0.25));
+        out("svd_vset " + hM(w->get_matrix()) + " " + V3(w->get_rotation()));
+        w->mirror(Axis::X);
+        out("svd_vmir " + hM(w->get_matrix()) + " " + V3(w->get_mirror()) + " " + hB(w->is_left_handed()));
+        w->mirror(Axis::Z);
+        out("svd_vmir2 " + hM(w->get_matrix()) + " " + V3(w->get_mirror()) + " " + hB(w->is_left_handed()));
+    }
+    // ModelInstance's assemble transformation (Model.cpp 3988-3998) and its bounding box in the assembly view (4061-4074)
+    {
+        ModelInstance *mi = m.objects[1]->instances[0];
+        Geometry::Transformation t;
+        t.set_offset(Vec3d(3, -4, 5));
+        t.set_rotation(Vec3d(0, 0, 0.5));
+        mi->set_assemble_transformation(t);
+        out("svd_iasm " + hM(mi->get_assemble_transformation().get_matrix()) + " " + hB(mi->is_assemble_initialized()));
+        Geometry::Transformation t2;
+        t2.set_offset(Vec3d(1, 2, 3));
+        t2.set_rotation(Vec3d(0.3, 0, 0));
+        mi->set_assemble_from_transform(t2.get_matrix());
+        out("svd_iasm2 " + hM(mi->get_assemble_transformation().get_matrix()));
+        BoundingBoxf3 bb(Vec3d(-1, -2, -3), Vec3d(4, 5, 6));
+        out("svd_ibav " + BBX(mi->transform_bounding_box_in_assembly_view(bb, false)) + " " + BBX(mi->transform_bounding_box_in_assembly_view(bb, true)));
+    }    out("svd_ibav2 " + BBX(m.objects[1]->instances[0]->transform_bounding_box_in_assembly_view(*m.objects[1]->volumes[0])));    // LayerHeightProfile's assign / get / empty / set / clear (Model.hpp 205-215) and ModelVolume::CutInfo's setters (974-976)
+    {
+        LayerHeightProfile &a = m.objects[1]->layer_height_profile;
+        LayerHeightProfile &b = m.objects[2]->layer_height_profile;
+        a.set(std::vector<coordf_t>{0., 0.2, 1., 0.3});
+        bool e0 = b.empty();
+        b.assign(a);
+        std::string s = "lhp " + hB(e0) + " " + hB(b.empty()) + " " + hI((long long)b.get().size());
+        for (double x : b.get()) s += " " + hD(x);
+        b.clear();
+        s += " " + hB(b.empty());
+        b.assign(a);
+        s += " " + hI((long long)b.get().size());
+        out(s);
+    }
+    {
+        ModelVolume::CutInfo &ci = m.objects[0]->volumes[0]->cut_info;
+        std::string s = "cut " + hB(ci.is_connector) + hB(ci.is_processed) + hB(ci.is_from_upper);
+        ci.set_processed();
+        s += " " + hB(ci.is_processed);
+        ci.is_connector = true;
+        ci.invalidate();
+        s += " " + hB(ci.is_connector);
+        ci.reset_from_upper();
+        s += " " + hB(ci.is_from_upper);
+        out(s);
+    }
+}
+
 int main()
 {
     // The engine logs through Boost.Log (qhull's "Unable to create convex hull" of a flat mesh).
@@ -876,5 +965,6 @@ int main()
     scenario_ids();
     scenario_instance();
     scenario_extra();
+    scenario_r1036();
     return 0;
 }

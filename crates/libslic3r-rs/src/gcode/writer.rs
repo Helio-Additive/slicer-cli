@@ -495,6 +495,11 @@ pub struct GCodeWriter {
     /// Relative I/J are NOT offset by this.
     gcode_origin_x: f64,
     gcode_origin_y: f64,
+    /// R1036 TOWER_WIPE_ORIGIN_ZERO: whether the C++ GCode's `m_origin` is still the zero it is constructed
+    /// with (GCode.hpp 176), i.e. no object or instance origin was set yet in the export (GCode.cpp 5873,
+    /// 5896, 5944 `set_origin(unscale(offset))`). The export clears it once the first extruder pass of a
+    /// layer prints its objects.
+    pin_origin_at_zero: bool,
     /// R812 — GCode::m_farthest_point_timelapse for the layer being written:
     /// the farthest point in G-code millimetres, and the inline timelapse block
     /// to write once an extrusion ends within 0.5 mm of it (GCode.cpp 7946-7973).
@@ -605,6 +610,7 @@ impl GCodeWriter {
             last_width_tag: 0.0,
             gcode_origin_x: 0.0,
             gcode_origin_y: 0.0,
+            pin_origin_at_zero: true,
             farthest_timelapse: None,
             farthest_timelapse_inserted: false,
             gcode_label_objects_start: String::new(),
@@ -663,6 +669,16 @@ impl GCodeWriter {
     /// The export origin as stored here, which is `-m_origin` of the C++ GCode.
     pub fn gcode_origin(&self) -> (f64, f64) {
         (self.gcode_origin_x, self.gcode_origin_y)
+    }
+
+    /// R1036 TOWER_WIPE_ORIGIN_ZERO: see the field `pin_origin_at_zero`.
+    pub fn pin_origin_at_zero(&self) -> bool {
+        self.pin_origin_at_zero
+    }
+
+    /// R1036 TOWER_WIPE_ORIGIN_ZERO: the export has set an object's origin (GCode.cpp 5873, 5896, 5944).
+    pub fn set_pin_origin_at_zero(&mut self, at_zero: bool) {
+        self.pin_origin_at_zero = at_zero;
     }
 
     pub fn set_gcode_origin(&mut self, x: f64, y: f64) {
@@ -2896,7 +2912,7 @@ impl GCodeWriter {
                         if crate::probe_enabled("WIPE_IP_PROBE") {
                             let src: Vec<(i64, i64)> =
                                 pts.iter().map(|p| (crate::scale(p.0), crate::scale(p.1))).collect();
-                            eprintln!("[WIPEIP] src={} wd={:e} ip={:?} pts={:?}", self.wipe_path_src, wd, ip, src);
+                            eprintln!("[WIPEIP] src={} wd={:e} ip={:?} pts={:?} origin=({:?},{:?}) eoff=({:?},{:?})", self.wipe_path_src, wd, ip, src, self.gcode_origin_x, self.gcode_origin_y, self.config.extruder_offset_x, self.config.extruder_offset_y);
                         }
                         kept = ip.iter().map(|p| (p.0 as f64 * sf, p.1 as f64 * sf)).collect();
                         acc = len * sf;

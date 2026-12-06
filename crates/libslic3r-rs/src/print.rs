@@ -867,6 +867,24 @@ impl Print {
         }
 
         self.objects.push(object);
+        // R1036 RAFT_OWN_LAYER_HEIGHTS (faithful): the live 3MF path slices an object whose height ranges change its
+        // walls or density before `process` (slice_with_model_regions), so an object of its own layer heights on a
+        // raft is laid here, when it is added (the pin lays it in the slicing step, PrintObjectSlice.cpp 1099-1109,
+        // on the raft's slicing parameters). Other objects keep being laid in `process`. `=0`: not here.
+        if crate::faithful_gate("LIVE_RAFT_SLICE")
+            && crate::faithful_gate("RAFT_OWN_LAYER_HEIGHTS")
+            && self.objects.len() == 1
+            && self.objects[0].config.raft_layers > 0
+        {
+            let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+            let own_layering = model.is_some_and(|model| {
+                model.objects.len() == 1
+                    && (model.objects[0].has_custom_layering() || !model.objects[0].layer_config_ranges.is_empty())
+            });
+            if own_layering {
+                self.prepare_live_raft_slice();
+            }
+        }
     }
 
     /// Ensure at least one default region exists
@@ -2314,6 +2332,12 @@ impl Print {
                     .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
                     .map_or((-1, -1), |(_, o)| *o);
                 let layer_extruders: &[usize] = optimized_tools.unwrap_or_default();
+                // R1036 SUPPORT_SOLUBLE_ARMS: `filament_soluble.get_at(id)` / `filament_is_support.get_at(id)`
+                // (ConfigOptionVector::get_at: the first value past the end).
+                let soluble_arms = crate::faithful_gate("SUPPORT_SOLUBLE_ARMS");
+                let soluble_flags = self.filament_flags("filament_soluble");
+                let support_flags = self.filament_flags("filament_is_support");
+                let flag_at = |flags: &[bool], id: usize| soluble_arms && flags.get(id).or(flags.first()).copied().unwrap_or(false);
                 let mut support_pass = |writer: &mut crate::gcode::GCodeWriter, tool: usize, wipe_pass: bool| {
                     use crate::extrusion_entity::ExtrusionRole;
                     let Some((support_set, interface_set)) = support_passes_export else { return };
@@ -2332,16 +2356,33 @@ impl Print {
                     let first_extruder_id = layer_extruders.first().copied().unwrap_or(tool);
                     match (support_extruder, interface_extruder) {
                         (None, Some(interface)) => {
-                            // GCode.cpp 5333-5366: the layer's first filament that is not the interface's (none is
-                            // soluble here, Print::support_filament_passes).
+                            // GCode.cpp 5333-5366: the layer's first filament that is neither soluble nor the
+                            // interface's.
                             support_extruder = Some(
-                                layer_extruders.iter().copied().find(|&e| e != interface).unwrap_or(first_extruder_id),
+                                layer_extruders
+                                    .iter()
+                                    .copied()
+                                    .find(|&e| !flag_at(&soluble_flags, e) && e != interface)
+                                    .unwrap_or(first_extruder_id),
                             );
                         }
                         (s, i) if s.is_none() || i.is_none() => {
-                            // GCode.cpp 5367-5401: the layer's first filament (none is soluble or a support filament).
-                            support_extruder = Some(s.unwrap_or(first_extruder_id));
-                            interface_extruder = Some(i.unwrap_or(first_extruder_id));
+                            // GCode.cpp 5367-5401: the layer's first filament; when it is soluble, the layer's first
+                            // non-soluble one, then when that is a support filament, the layer's first that is not
+                            // (R1036 SUPPORT_SOLUBLE_ARMS; `nozzle_can_print_layer` is taken as true).
+                            let mut dontcare_extruder = first_extruder_id;
+                            if flag_at(&soluble_flags, dontcare_extruder) {
+                                if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&soluble_flags, e)) {
+                                    dontcare_extruder = e;
+                                }
+                            }
+                            if flag_at(&support_flags, dontcare_extruder) {
+                                if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&support_flags, e)) {
+                                    dontcare_extruder = e;
+                                }
+                            }
+                            support_extruder = Some(s.unwrap_or(dontcare_extruder));
+                            interface_extruder = Some(i.unwrap_or(dontcare_extruder));
                         }
                         _ => {}
                     }
@@ -7181,6 +7222,9 @@ fn emit_layer_by_island(
         // This tool prints on this layer (multi-tool reaches here only after the
         // has_work gate); remember it for the next layer's boundary continuity.
         last_emitted_tool = Some(tool);
+        // R1036 TOWER_WIPE_ORIGIN_ZERO: this pass prints its objects next, each after `set_origin(unscale(offset))`
+        // (GCode.cpp 5873, 5896, 5944): the C++ origin is an object's from here on.
+        writer.set_pin_origin_at_zero(false);
         // GCode.cpp:5826-5828 — the overridden extrusions print first (the
         // `print_wipe_extrusions` pass, GCode.cpp:9080-9086), then the rest.
         if wiping_overrides.is_some() {
@@ -8084,8 +8128,16 @@ impl Print {
     /// the region's three and the set support filaments. The port printed the supports before the layer's tool loop
     /// with the current filament. `None` (or `=0`): that.
     fn support_filament_passes(&self) -> Option<(Option<usize>, Option<usize>)> {
-        if self.objects.len() != 1 || self.print_regions.len() != 1 || self.config.filament_soluble
-            || self.config.filament_is_support
+        // R1036 SUPPORT_SOLUBLE_ARMS (faithful): supports whose two filaments are "don't care" are taken with a
+        // soluble or support filament too: the export's choice skips such a filament as GCode.cpp 5367-5375 does
+        // (`filament_soluble.get_at`, `filament_is_support.get_at`). Other combinations keep the refusal. `=0`: the
+        // refusal as before.
+        let flagged_dontcare = crate::faithful_gate("SUPPORT_SOLUBLE_ARMS")
+            && self.config.support_filament == 0
+            && self.config.support_interface_filament == 0;
+        if self.objects.len() != 1
+            || self.print_regions.len() != 1
+            || ((self.config.filament_soluble || self.config.filament_is_support) && !flagged_dontcare)
         {
             return None;
         }
@@ -8148,6 +8200,16 @@ impl Print {
             }
         }
         Some(((s != 0).then(|| s - 1), (i != 0).then(|| i - 1)))
+    }
+
+    /// R1036 SUPPORT_SOLUBLE_ARMS: the per-filament values of a bool vector of the full configuration
+    /// (`filament_soluble`, `filament_is_support`); empty when it is not there.
+    fn filament_flags(&self, key: &str) -> Vec<bool> {
+        self.full_print_config
+            .as_ref()
+            .filter(|c| crate::config::ConfigOptionResolver::has(*c, key))
+            .map(|c| crate::gcode::wipe_tower::cfg_bools(c, key))
+            .unwrap_or_default()
     }
 
     /// `object.config().support_interface_not_for_body` of the one object (PrintConfig.cpp, default true).
@@ -8304,15 +8366,37 @@ impl Print {
     /// Leaves the object as it is without a Model of one object, with an object that already has its layers
     /// laid, or with one that has its own layer heights (update_layer_height_profile's other branches).
     fn prepare_live_raft_slice(&mut self) {
-        let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else { return };
+        let probe = crate::probe_enabled("LIVE_RAFT_SLICE_PROBE");
+        let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else {
+            if probe { eprintln!("LIVE_RAFT_SLICE probe: no full config"); }
+            return;
+        };
         let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
-        let Some(model) = model else { return };
-        let [model_object] = model.objects.as_slice() else { return };
-        if model_object.has_custom_layering() || !model_object.layer_config_ranges.is_empty() {
+        let Some(model) = model else {
+            if probe { eprintln!("LIVE_RAFT_SLICE probe: no model"); }
+            return;
+        };
+        let [model_object] = model.objects.as_slice() else {
+            if probe { eprintln!("LIVE_RAFT_SLICE probe: {} model objects", model.objects.len()); }
+            return;
+        };
+        // R1036 RAFT_OWN_LAYER_HEIGHTS (faithful): an object with its own height ranges or variable layer height
+        // profile is laid on the raft's slicing parameters too, by PrintObject::update_layer_height_profile
+        // (PrintObject.cpp 3925-3968, called from PrintObjectSlice.cpp 1099-1109), which falls back to
+        // layer_height_profile_from_ranges for an object without either (the R1030 arm below). A range without a
+        // layer height (none fill_range_layer_heights could fill) stays out, as the live 3MF path leaves it
+        // (Slicing.cpp 250-251 would read a missing option). `=0`: such an object is sliced from the bed.
+        let own_layering = model_object.has_custom_layering() || !model_object.layer_config_ranges.is_empty();
+        let raft_own_layer_heights = crate::faithful_gate("RAFT_OWN_LAYER_HEIGHTS");
+        if own_layering && !raft_own_layer_heights {
+            return;
+        }
+        if own_layering && model_object.layer_config_ranges.values().any(|config| { use crate::config::ConfigBase; !config.has("layer_height") }) {
             return;
         }
         let obj = &self.objects[0];
         if obj.object_layers.is_some() || obj.is_step_done(crate::print_object::PrintObjectStep::Slice) {
+            if probe { eprintln!("LIVE_RAFT_SLICE probe: layers laid {} / sliced", obj.object_layers.is_some()); }
             return;
         }
         let Some(mesh) = obj.mesh() else { return };
@@ -8320,9 +8404,21 @@ impl Print {
         let object_height = bb.max.z as f64 - bb.min.z as f64;
         let params = crate::print_object::faithful::slicing_parameters_for_object_height(&cfg, model_object, Some(model), object_height, Vec::new());
         if !params.has_raft() {
+            if probe { eprintln!("LIVE_RAFT_SLICE probe: no raft in the slicing parameters"); }
             return;
         }
-        let profile = crate::slicing::layer_height_profile_from_ranges(&params, &model_object.layer_config_ranges);
+        let profile = if own_layering {
+            let mut profile = Vec::new();
+            let mut nozzle_range_reset = false;
+            crate::print::faithful::PrintObject::update_layer_height_profile(model_object, &params, &mut profile, &mut nozzle_range_reset);
+            if nozzle_range_reset {
+                // PrintObjectSlice.cpp:1102-1105 (a warning of the step).
+                log::warn!("The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.");
+            }
+            profile
+        } else {
+            crate::slicing::layer_height_profile_from_ranges(&params, &model_object.layer_config_ranges)
+        };
         let precise_z = { use crate::config::ConfigBase; cfg.opt_bool("precise_z_height") };
         let layers = crate::slicing::generate_object_layers(&params, &profile, precise_z);
         if layers.len() < 2 {

@@ -260,9 +260,71 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1033 | Lightning infill wired (three jobs byte-identical); the skirt clipped in print coordinates and around a prime tower; boost's R*-tree in the arrangement (17 to 60 items equal to the pin); several model files with `--slice` byte-identical (opt-in on the command line); a 3MF's transforms read with `boost::split` and `atof`; the seam placer's float radius search; FillAdaptive, EdgeGrid contours, clipper's Minkowski, `Line::rotate` compared with the pin. | PrintObject, FillLightning, Lightning/Generator, GCode, Print, Polyline, Arrange, boost rstar, main.cpp, ShortestPath, Geometry, SeamPlacer, AABBTreeIndirect, FillAdaptive, EdgeGrid, clipper, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1034 | The adaptive octree on the live path (support cubic and adaptive cubic byte-identical); the tower primed before the skirt and its rib offset; the skirt around several objects; `--slice` taken by default with the slice mode's outputs; NFC names from the pin's ICU; the irregular bed with boost's overflow; ten jobs joined the identical list. | PrintObject, Model, FillAdaptive, Fill, GCode, WipeTower, GCodeEditor, Print, main.cpp, cli_model_load, utils, Arrange, boost geometry, AABBTreeIndirect, Geometry, Polyline, EdgeGrid, Line | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1035 | Supports in the tool loop (two support filaments, "don't care" filaments flushed into, the interface filament alone, the brim after the supports); the ids of `--slice` jobs from the `ObjectBase` counter; the engine's progress lines and `config_substituted` events; the circle centre's fused multiply-add; MTL texture options; native tests of SVG, SLA bicubic, Point, Polygon, clipper, Circle, ConvexHull, ExtrusionLine, sloped extrusion loops and the binary OBJ writer; five jobs joined the identical list. | GCode, ToolOrdering, Print, PrintObject, main.cpp, cli_model_load, Model, Format/objparser, SVG, SLA/bicubic, Point, Polygon, ExPolygon, clipper, Geometry/Circle, Geometry/ConvexHull, Arachne/utils/ExtrusionLine, ExtrusionEntity | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1036 | The configuration structs from the pin's defaults; a settings file's lists split; a nil retraction length scaled per nozzle; the single-diameter filament map emptied as Print::apply does (an H2D job no longer refused); the first layer's tower wipe in the bed frame; a raft under an object's own height ranges; "don't care" supports with soluble or support filaments; the open-path clipping through ClipperLib; the Taubin fit and the polynomial fit bit for bit; four jobs joined the identical list. | PrintConfig, Config, main.cpp, PrintApply, GCode, GCodeWriter, PrintObject, Slicing, ToolOrdering, ClipperUtils, Geometry/Circle, Geometry/Curves, Polygon, Surface, SurfaceCollection, Model, ShortestPath, ExtrusionEntityCollection, Fill/FillBase, Flow | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1036. The fixtures keep R1035's bytes with the round's twelve gates on and
+  =0 (eleven new faithful gates, and `TAUBIN_NEWTON_FMA_PIN` made faithful);
+  the three-gate arm stays byte-identical to the one-worker `slicer_cli`; the
+  forty-three identical jobs stay byte-identical and four join them (the
+  cube with a prime tower and no tool change, the calibration project on a
+  raft with a height range of five walls, the pillar on "don't care" support
+  filaments with a support filament and with a soluble filament), forty-seven
+  in all.
+  - `CONFIG_STRUCT_DEFAULTS_PIN`: `load_bambustudio_settings` starts
+    PrintConfig, PrintObjectConfig and PrintRegionConfig from the def
+    table's defaults, which equal the pin's (102 keys differed, among them
+    `wipe_tower_x` / `wipe_tower_y`, 0 / 0 against 15 / 220, PrintConfig.cpp
+    7054-7062); `retract_when_changing_layer` is set into its own field.
+  - `CONFIG_STRINGS_LIST_SPLIT`: a settings file's strings lists go through
+    `escape_strings_cstyle` / `unescape` as `load_json_config` does (main.cpp
+    795-826): `filament_diameter_map` "0.4;0.6" is two entries and the plate
+    is refused as `slicer_cli` refuses it. `MULTI_NOZZLE_RETRACTION_LENGTH`:
+    a nil `retraction_length` scaled to the nozzle's diameter
+    (PrintConfig.cpp 10552-10571; 8 configurations equal to the pin's
+    `compute_filament_override_value`).
+  - `PRINT_APPLY_SINGLE_DIAMETER_MAP_CLEAR`: `normalize_fdm_1` (PrintConfig.cpp
+    8802-8808), which `Print::apply` runs on its copy of the configuration
+    (PrintApply.cpp 1323-1325), empties the filament diameter map when the
+    configured nozzle diameters are all equal: an H2D job with the mode on
+    and a map of 0.4 / 0.8 that the port refused with "Nozzle assignment
+    error" slices (68.6% in order; the mode's other effects are open). The
+    plate refusal still reads the front end's map (main.cpp 11941-11970).
+  - `TOWER_WIPE_ORIGIN_ZERO`: the writer's origin is still 0 at the first
+    layer's tower exits (GCode.hpp 176), so the wipe is clipped in the bed
+    frame (GCode.cpp 477-484, 526-529, 6446-6456): the cube with a tower and
+    no tool change 26,486 of 26,487 to byte-identical, on the defaults too
+    with `CONFIG_STRUCT_DEFAULTS_PIN`.
+  - `RAFT_OWN_LAYER_HEIGHTS`: an object with its own height ranges or layer
+    profile on a raft is laid with `update_layer_height_profile`
+    (PrintObject.cpp 3925-3968): a range with five walls 7,272 of 14,864 to
+    byte-identical; a 0.12 mm range 6,393 of 13,892 to 14,328 of 14,784.
+    `SUPPORT_SOLUBLE_ARMS`: "don't care" supports with a soluble or support
+    filament print in the tool loop, skipping those filaments (GCode.cpp
+    5334-5375): 31,482 of 35,898 and 31,456 of 35,934 to byte-identical.
+  - `CLIPPER_OPEN_PATHS_PIN`: `diff_pl` runs `_clipper_pl_open(ctDifference)`
+    on the port's ClipperLib (ClipperUtils.cpp 909-938), 29 to 600 of 600
+    cases equal; every open-path overload under its C++ name, 600 of 600.
+    `TAUBIN_NEWTON_FMA_PIN` (faithful now): clang vectorizes the moment loop
+    two points at a time unfused and fuses the scalar remainder; 1,500 of
+    1,500 fits equal (live through `circle_ransac`). `fit_polynomial` solves
+    with a port of Eigen's float HouseholderQR (unblocked; the blocked
+    update runs only past 48 columns): `curves_fits_native_parity` passes,
+    400 of 400.
+  - Surface and SurfaceCollection (`SURFACE_COLLECTION_CONTAINS_BORDER`,
+    `SURFACE_COLLECTION_SIMPLIFY_PIN`, `SURFACE_TYPE_COLOR_SUB_TOP`; nothing
+    on the slicing path calls them), Config's option types and accessors,
+    Model, Slicing's height profile (clang's fused operations in
+    `smooth_height_profile` and `adjust_layer_height_profile`), ShortestPath,
+    ExtrusionEntityCollection, FillBase, Flow: native tests against the pin.
+    Algorithm/LineSegmentation now lives in the file named after it; the
+    simplified copy without a caller is gone, with the twelve unit tests of
+    its stub segmentation; the faithful port's five tests moved with it.
+  - Findings left open: several objects with supports (the per-feature tool
+    path takes one object) and several objects' brims with a prime tower;
+    the raft's 0.12 mm range; `filament_map_limited`; a 3MF project of
+    several objects (#55); the TriangleMesh class still in model.rs.
 - R1035. The fixtures keep R1034's bytes with the round's eight new faithful
   gates on and off; the three-gate arm stays byte-identical to the one-worker
   `slicer_cli`; the thirty-eight identical jobs stay byte-identical and five

@@ -73,15 +73,15 @@ pub trait AppendSource<T> {
     /// libslic3r.h:131-137 / 140-149
     fn append_to(self, dest: &mut Vec<T>);
     /// libslic3r.h:163-169 / 173-184
-    fn append_reversed_to(self, dest: &mut Vec<T>);
+    fn append_reversed(self, dest: &mut Vec<T>);
 }
 
 impl<T: Clone> AppendSource<T> for &Vec<T> {
     fn append_to(self, dest: &mut Vec<T>) {
         self.as_slice().append_to(dest)
     }
-    fn append_reversed_to(self, dest: &mut Vec<T>) {
-        self.as_slice().append_reversed_to(dest)
+    fn append_reversed(self, dest: &mut Vec<T>) {
+        AppendSource::append_reversed(self.as_slice(), dest)
     }
 }
 
@@ -96,7 +96,7 @@ impl<T: Clone> AppendSource<T> for &[T] {
     }
     /// libslic3r.h:163-169: an empty `dest` takes `src` as it is (not reversed), else `src` is appended in
     /// reverse.
-    fn append_reversed_to(self, dest: &mut Vec<T>) {
+    fn append_reversed(self, dest: &mut Vec<T>) {
         if dest.is_empty() {
             *dest = self.to_vec();
         } else {
@@ -117,7 +117,7 @@ impl<T> AppendSource<T> for &mut Vec<T> {
         clear_and_shrink(self);
     }
     /// libslic3r.h:173-184: an empty `dest` takes `src` as it is (not reversed).
-    fn append_reversed_to(self, dest: &mut Vec<T>) {
+    fn append_reversed(self, dest: &mut Vec<T>) {
         if dest.is_empty() {
             *dest = std::mem::take(self);
         } else {
@@ -145,7 +145,7 @@ pub fn clear_and_shrink<T>(vec: &mut Vec<T>) {
 /// libslic3r.h:161-184 `append_reversed(dest, src)`, both overloads (see [`AppendSource`]).
 #[inline]
 pub fn append_reversed<T, S: AppendSource<T>>(dest: &mut Vec<T>, src: S) {
-    src.append_reversed_to(dest)
+    AppendSource::append_reversed(src, dest)
 }
 
 /// The C-style conversion `(T_TO)a` of libslic3r.h:186-194's `cast`, for the arithmetic types (`as`: a

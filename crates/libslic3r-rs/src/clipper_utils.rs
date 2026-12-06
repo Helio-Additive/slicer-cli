@@ -2938,6 +2938,12 @@ pub fn intersect_polylines_with_expolygons(
     polylines: &[Polyline],
     clip: &[ExPolygon],
 ) -> Vec<Polyline> {
+    // R1036 (faithful gate CLIPPER_OPEN_PATHS_PIN): this is ClipperUtils.cpp:935-936
+    // `intersection_pl(const Polylines &subject, const ExPolygons &clip)`, one ClipperLib
+    // Execute (`_clipper_pl_open(ctIntersection, ...)`).
+    if crate::faithful_gate("CLIPPER_OPEN_PATHS_PIN") {
+        return cpp::IntersectionPl::intersection_pl(polylines, clip);
+    }
     if polylines.is_empty() || clip.is_empty() {
         return vec![];
     }
@@ -3239,6 +3245,15 @@ pub fn clip_clipper_polygons_with_subject_bbox_polygons(
 // reconstruction instead of ClipperLib open-path clipping. The faithful
 // Clipper2 equivalent is `crate::clipper2_utils::diff_pl_2` (Clipper2Utils.cpp).
 pub fn diff_pl(polylines: &[Polyline], clip: &[ExPolygon]) -> Vec<Polyline> {
+    // R1036 (faithful gate CLIPPER_OPEN_PATHS_PIN): ClipperUtils.cpp:919-920
+    // `diff_pl(const Polylines &subject, const ExPolygons &clip)` is
+    // `_clipper_pl_open(ctDifference, PolylinesProvider(subject), ExPolygonsProvider(clip))`,
+    // one ClipperLib Execute with no early return; the per-segment approximation
+    // below differs from it on 571 of 600 cases of
+    // tests/clipper_utils_open_paths_native_parity.rs.
+    if crate::faithful_gate("CLIPPER_OPEN_PATHS_PIN") {
+        return cpp::DiffPl::diff_pl(polylines, clip);
+    }
     if polylines.is_empty() {
         return vec![];
     }

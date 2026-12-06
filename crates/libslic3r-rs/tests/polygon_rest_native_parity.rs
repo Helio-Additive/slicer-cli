@@ -175,7 +175,13 @@ fn polygon_rest_matches_the_pin() {
             let got: Vec<u32> = l.iter().map(|v| v.to_bits()).collect();
             check("densify (lengths)", got == want, format!("got {got:?} want {want:?}"));
         }
-        int_eq!("has_duplicate_points(Polygons)", has_duplicate_points(&[poly.clone(), other.clone()]) as i64);
+        {
+            // the free function and the overload by argument type (`HasDuplicatePoints for [Polygon]`, R1036)
+            let pair = [poly.clone(), other.clone()];
+            let via_overload = slicer::geometry::HasDuplicatePoints::has_duplicate_points(&pair[..]);
+            check("has_duplicate_points(Polygons) (by argument type)", via_overload == has_duplicate_points(&pair), String::new());
+            int_eq!("has_duplicate_points(Polygons)", via_overload as i64);
+        }
         {
             let mut r = poly.clone();
             let removed = remove_same_neighbor(&mut r);

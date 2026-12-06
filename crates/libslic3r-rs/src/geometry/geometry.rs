@@ -998,6 +998,72 @@ pub fn scale_transform(scale: &Vec3d) -> Transform3d {
     transform
 }
 
+// The overloads of Geometry.hpp:337-374 under their C++ names, by argument type (the free functions above
+// carry suffixes where Rust cannot overload).
+
+/// Geometry.hpp:337 `void assemble_transform(Transform3d& transform, ...)` as a method of the transform.
+pub trait AssembleTransformInPlace {
+    fn assemble_transform(&mut self, translation: &Vec3d, rotation: &Vec3d, scale: &Vec3d, mirror: &Vec3d);
+}
+impl AssembleTransformInPlace for Transform3d {
+    /// Geometry.cpp:308-314 (see [`assemble_transform_into`]).
+    fn assemble_transform(&mut self, translation: &Vec3d, rotation: &Vec3d, scale: &Vec3d, mirror: &Vec3d) {
+        assemble_transform_into(self, translation, rotation, scale, mirror)
+    }
+}
+
+/// Geometry.hpp:350 `extract_euler_angles(const Matrix3d&)` and 354 `(const Transform3d&)`.
+pub trait ExtractEulerAngles {
+    fn extract_euler_angles(&self) -> Vec3d;
+}
+impl ExtractEulerAngles for Matrix3<f64> {
+    /// Geometry.cpp:323-331 (see [`extract_euler_angles_from_matrix`]).
+    fn extract_euler_angles(&self) -> Vec3d {
+        extract_euler_angles_from_matrix(self)
+    }
+}
+impl ExtractEulerAngles for Transform3d {
+    /// Geometry.cpp:337-346 (see [`extract_euler_angles`]).
+    fn extract_euler_angles(&self) -> Vec3d {
+        extract_euler_angles(self)
+    }
+}
+
+/// Geometry.hpp:370-371 `void scale_transform(Transform3d &transform, double scale)` and
+/// `(Transform3d &transform, const Vec3d &scale)` as methods of the transform.
+pub trait ScaleTransformInPlace<S> {
+    fn scale_transform(&mut self, scale: S);
+}
+impl ScaleTransformInPlace<f64> for Transform3d {
+    /// Geometry.cpp:422-424 (see [`scale_transform_uniform_into`]).
+    fn scale_transform(&mut self, scale: f64) {
+        scale_transform_uniform_into(self, scale)
+    }
+}
+impl ScaleTransformInPlace<&Vec3d> for Transform3d {
+    /// Geometry.cpp:426-430 (see [`scale_transform_into`]).
+    fn scale_transform(&mut self, scale: &Vec3d) {
+        scale_transform_into(self, scale)
+    }
+}
+
+/// Geometry.hpp:373-374 `Transform3d scale_transform(double scale)` and `(const Vec3d &scale)`.
+pub trait ScaleTransformArg {
+    fn scale_transform(&self) -> Transform3d;
+}
+impl ScaleTransformArg for f64 {
+    /// Geometry.cpp:431-433 (see [`scale_transform_uniform`]).
+    fn scale_transform(&self) -> Transform3d {
+        scale_transform_uniform(*self)
+    }
+}
+impl ScaleTransformArg for Vec3d {
+    /// Geometry.cpp:435-440 (see [`scale_transform`]).
+    fn scale_transform(&self) -> Transform3d {
+        scale_transform(self)
+    }
+}
+
 // ===========================================================================
 // Transformation (Geometry.cpp:442-630, Geometry.hpp:376-461)
 // ===========================================================================
@@ -3647,18 +3713,22 @@ impl IsRotationNinetyDegrees for Vec3d {
 /// The normal argument of [`transform_normal`]: `const Vec3d &normal` (Geometry.hpp:382) or
 /// `const Vec3f &normal`, which Geometry.hpp:390-393 converts with `normal.cast<double>()`.
 pub trait TransformNormalArg {
-    fn to_vec3d(&self) -> Vec3d;
+    /// `transform_normal(transform, normal)` of the argument's type.
+    fn transform_normal(&self, transform: &Transform3d) -> Vec3d;
 }
 
 impl TransformNormalArg for Vec3d {
-    fn to_vec3d(&self) -> Vec3d {
-        *self
+    /// Geometry.hpp:382-387 `Vec3d transform_normal(const Transform3d &transform, const Vec3d &normal)`.
+    fn transform_normal(&self, transform: &Transform3d) -> Vec3d {
+        transform_normal_vec3d(transform, self)
     }
 }
 
 impl TransformNormalArg for Vector3<f32> {
-    fn to_vec3d(&self) -> Vec3d {
-        Vec3d::new(self.x as f64, self.y as f64, self.z as f64)
+    /// Geometry.hpp:390-393 `Vec3d transform_normal(const Transform3d &transform, const Vec3f &normal)`:
+    /// `transform_normal(transform, Vec3d(normal.cast<double>()))`.
+    fn transform_normal(&self, transform: &Transform3d) -> Vec3d {
+        transform_normal_vec3d(transform, &Vec3d::new(self.x as f64, self.y as f64, self.z as f64))
     }
 }
 
@@ -3671,7 +3741,12 @@ impl TransformNormalArg for Vector3<f32> {
 /// redux of a contiguous row, a packet of the first two products then the third added,
 /// `(e0 + e1) + e2`, nothing fused.
 pub fn transform_normal<N: TransformNormalArg>(transform: &Transform3d, normal: &N) -> Vec3d {
-    let normal = normal.to_vec3d();
+    TransformNormalArg::transform_normal(normal, transform)
+}
+
+/// The body of Geometry.hpp:382-387 (see [`transform_normal`]).
+fn transform_normal_vec3d(transform: &Transform3d, normal: &Vec3d) -> Vec3d {
+    let normal = *normal;
     let inv = eigen::mat3_inverse(&eigen::linear(transform));
     // Geometry.hpp:384: row i of the transpose is column i of the inverse.
     let row = |i: usize| (inv[(0, i)] * normal.x + inv[(1, i)] * normal.y) + inv[(2, i)] * normal.z;

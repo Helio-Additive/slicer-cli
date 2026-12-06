@@ -482,7 +482,8 @@ pub fn smooth_height_profile(
 
         // Reworked from static inline int getGaussianKernelSize(float sigma) taken from opencv-4.1.2\modules\features2d\src\kaze\AKAZEFeatures.cpp
         // Slicing.cpp:341
-        let sigma = 0.3 * (radius as f64 - 1.0) + 0.8;
+        // `0.3 * (double)(radius - 1) + 0.8`: clang contracts the product into the sum.
+        let sigma = 0.3f64.mul_add(radius as f64 - 1.0, 0.8);
         // Slicing.cpp:342
         let two_sq_sigma = 2.0 * sigma * sigma;
         // Slicing.cpp:343
@@ -573,8 +574,8 @@ pub fn smooth_height_profile(
                     let dh = (slicing_params.max_layer_height - profile[j as usize + 1]).abs();
                     // Slicing.cpp:398
                     let weight = kernel[kernel_id] * (dh * inv_delta_h).sqrt();
-                    // Slicing.cpp:399
-                    height += weight * profile[j as usize + 1];
+                    // Slicing.cpp:399 (`height += weight * profile[j + 1]`, contracted)
+                    height = weight.mul_add(profile[j as usize + 1], height);
                     // Slicing.cpp:400
                     weight_total += weight;
                 }
@@ -762,7 +763,8 @@ pub fn adjust_layer_height_profile(
         // Adjust height by layer_thickness_delta.
         // Slicing.cpp:531
         let weight = if (zz - z).abs() < 0.5 * band_width {
-            0.5 + 0.5 * (2.0 * std::f64::consts::PI * (zz - z) / band_width).cos()
+            // `0.5 + 0.5 * cos(..)`, contracted.
+            0.5f64.mul_add((2.0 * std::f64::consts::PI * (zz - z) / band_width).cos(), 0.5)
         } else {
             0.0
         };
@@ -770,7 +772,8 @@ pub fn adjust_layer_height_profile(
         match action {
             // Slicing.cpp:533-536
             LayerHeightEditActionType::Increase | LayerHeightEditActionType::Decrease => {
-                height += weight * layer_thickness_delta;
+                // `height += weight * layer_thickness_delta`, contracted.
+                height = weight.mul_add(layer_thickness_delta, height);
             }
             // Slicing.cpp:537-546
             LayerHeightEditActionType::Reduce => {
@@ -878,7 +881,8 @@ pub fn adjust_layer_height_profile(
                 let zz = profile_new[i];
                 // Slicing.cpp:604
                 let t = if (zz - z).abs() < 0.5 * band_width {
-                    0.25 + 0.25 * (2.0 * std::f64::consts::PI * (zz - z) / band_width).cos()
+                    // `0.25 + 0.25 * cos(..)`, contracted.
+                    0.25f64.mul_add((2.0 * std::f64::consts::PI * (zz - z) / band_width).cos(), 0.25)
                 } else {
                     0.0
                 };
@@ -886,16 +890,15 @@ pub fn adjust_layer_height_profile(
                 // Slicing.cpp:606
                 if i == 0 {
                     // Slicing.cpp:607
-                    layer_height_profile[i + 1] =
-                        (1.0 - t) * profile_new[i + 1] + t * profile_new[i + 3];
+                    // `(1. - t) * a + t * b`: the left product contracted into the sum.
+                    layer_height_profile[i + 1] = (1.0 - t).mul_add(profile_new[i + 1], t * profile_new[i + 3]);
                 } else if i + 1 == profile_new.len() {
                     // Slicing.cpp:609
-                    layer_height_profile[i + 1] =
-                        (1.0 - t) * profile_new[i + 1] + t * profile_new[i - 1];
+                    layer_height_profile[i + 1] = (1.0 - t).mul_add(profile_new[i + 1], t * profile_new[i - 1]);
                 } else {
                     // Slicing.cpp:611
-                    layer_height_profile[i + 1] = (1.0 - t) * profile_new[i + 1]
-                        + 0.5 * t * (profile_new[i - 1] + profile_new[i + 3]);
+                    layer_height_profile[i + 1] =
+                        (1.0 - t).mul_add(profile_new[i + 1], 0.5 * t * (profile_new[i - 1] + profile_new[i + 3]));
                 }
                 i += 2;
             }

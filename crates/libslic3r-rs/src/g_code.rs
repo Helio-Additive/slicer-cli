@@ -1538,6 +1538,21 @@ pub(crate) fn append_tcr(
         // wipe_tower_point_to_object_point (GCode.cpp:526-529): bed point minus
         // the export origin.
         let (gox, goy) = writer.gcode_origin();
+        // R1036 TOWER_WIPE_ORIGIN_ZERO (faithful): `wipe_tower_point_to_object_point` subtracts the GCode's
+        // CURRENT origin, which is still the zero it is constructed with (GCode.hpp 176) while no object's
+        // origin was set in the export (the first layer's tower visits before its objects, GCode.cpp 5753 /
+        // 5873). The wipe leaving the tower is then clipped in the bed frame (GCode.cpp 477-484,
+        // Polyline.cpp 52-72: the new end truncated toward zero, which is a floor here and a ceiling in the
+        // object frame's negative coordinates) and written with origin 0. The next `set_origin` moves the
+        // last position by `scale_(0 - origin)` (GCode.cpp 6446-6456). `=0`: the object frame.
+        let bed_frame = writer.pin_origin_at_zero() && crate::faithful_gate("TOWER_WIPE_ORIGIN_ZERO");
+        let object_origin = (gox, goy);
+        let (gox, goy) = if bed_frame {
+            writer.set_gcode_origin(0.0, 0.0);
+            (0.0, 0.0)
+        } else {
+            (gox, goy)
+        };
         writer.set_position_xy(tcr.end_pos.x as f64 + gox, tcr.end_pos.y as f64 + goy);
         writer.set_current_position_clear(true);
         writer.reset_wipe_path();
@@ -1562,6 +1577,20 @@ pub(crate) fn append_tcr(
         }
         let alt = writer.auto_lift_type();
         writer.retract_leaving_tower(alt, print_config.prime_tower_lift_speed);
+        if bed_frame {
+            // GCode.cpp 6446-6456 `set_origin(unscale(offset))` of the next object, from origin 0: the last
+            // position and the wipe path move by `Point(scale_(0 - origin))` (Point(double, double) rounds
+            // with lrint, Point.hpp 179); the writer keeps `-m_origin`.
+            let sf = crate::libslic3r::SCALING_FACTOR;
+            let tx = ((0.0 - (-object_origin.0)) / sf).round_ties_even() as i64;
+            let ty = ((0.0 - (-object_origin.1)) / sf).round_ties_even() as i64;
+            let pos = writer.position();
+            let x = (pos.x / sf).round_ties_even() as i64 + tx;
+            let y = (pos.y / sf).round_ties_even() as i64 + ty;
+            writer.set_position_xy(x as f64 * sf, y as f64 * sf);
+            writer.translate_wipe_path(tx as f64 * sf, ty as f64 * sf);
+            writer.set_gcode_origin(object_origin.0, object_origin.1);
+        }
     } else if crate::faithful_gate("TOWER_EXIT_WIPE_CPP") && tcr.is_tool_change {
         // C++ `append_tcr` (GCode.cpp:1081-1084) also reinstalls the TOWER's own wipe
         // path from `tcr.wipe_path` before its next retract -- the field R608 found is

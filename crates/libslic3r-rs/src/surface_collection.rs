@@ -179,9 +179,20 @@ impl SurfaceCollection {
             // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib —
             // `union_polygons_ex` unions via the `geo` crate at fixed scale 1000,
             // not ClipperLib at coord_t integer precision.
-            expp.extend(crate::clipper_utils::union_polygons_ex(
-                &it_s.expolygon.simplify_p(tolerance),
-            ));
+            if crate::faithful_gate("SURFACE_COLLECTION_SIMPLIFY_PIN") {
+                // R1036: ExPolygon::simplify_p (ExPolygon.cpp 231-251: MultiPoint::_douglas_peucker of every closed
+                // ring, then simplify_polygons(pp) = ClipperLib::SimplifyPolygons, ClipperUtils.cpp 1026-1040) and
+                // union_ex(Polygons, pftNonZero) (ClipperUtils.cpp 813-814), on the port's ClipperLib.
+                let pp = crate::clipper_utils::cpp::simplify_polygons(&it_s.expolygon.simplify_p_dp_rings_faithful(tolerance), false);
+                expp.extend(<[crate::geometry::Polygon] as crate::clipper_utils::cpp::UnionEx<crate::clipper::PolyFillType>>::union_ex(
+                    &pp,
+                    crate::clipper::PolyFillType::pftNonZero,
+                ));
+            } else {
+                expp.extend(crate::clipper_utils::union_polygons_ex(
+                    &it_s.expolygon.simplify_p(tolerance),
+                ));
+            }
             // for (ExPolygons::const_iterator it_e = expp.begin(); it_e != expp.end(); ++it_e) {  SurfaceCollection.cpp:15
             for it_e in &expp {
                 // Surface s = *it_s;                                    SurfaceCollection.cpp:16
@@ -603,7 +614,15 @@ pub trait ExPolygonContains {
 // bool ExPolygon::contains(const Point &point, bool border_result = true) const  ExPolygon.hpp:54
 impl ExPolygonContains for crate::geometry::Point {
     fn contained_in(&self, ex: &ExPolygon) -> bool {
-        ex.contains_point(self)
+        // R1036: the templates call ExPolygon::contains(point) with its default border_result = true
+        // (ExPolygon.cpp 109-119, ex_polygon.rs ExPolygon::contains): a point on the contour counts as inside, one on
+        // a hole's boundary as not in the hole. contains_point said "outside" for a contour vertex
+        // (tests/surface_collection_ops_native_parity.rs: 13 of 3,000 cases).
+        if crate::faithful_gate("SURFACE_COLLECTION_CONTAINS_BORDER") {
+            ex.contains(self, true)
+        } else {
+            ex.contains_point(self)
+        }
     }
 }
 

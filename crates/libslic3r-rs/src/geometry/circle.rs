@@ -257,9 +257,47 @@ pub fn circle_center_taubin_newton_points(input: &[Point], cycles: usize) -> Poi
         tmp.push(in_pt.to_f64());
     }
     // Circle.cpp:16
-    let center = circle_center_taubin_newton(&tmp, cycles);
+    let center = circle_center_taubin_newton_vec2ds(&tmp, cycles);
     // Circle.cpp:17
     Point::new_scale(center.x(), center.y())
+}
+
+/// The overloads of `circle_center_taubin_newton` under their C++ name, by argument type: Circle.cpp:11-18
+/// `(const Points::const_iterator&, const Points::const_iterator&, size_t)` and Circle.hpp
+/// `(const Points&, size_t)` give a `Point`; Circle.cpp:23-96 `(const Vec2ds::const_iterator&, ..., size_t)`
+/// and Circle.hpp `(const Vec2ds&, size_t)` give a `Vec2d`. A slice stands for an iterator pair.
+pub trait CircleCenterTaubinNewton {
+    type Output;
+    fn circle_center_taubin_newton(&self, cycles: usize) -> Self::Output;
+}
+impl CircleCenterTaubinNewton for [Point] {
+    type Output = Point;
+    fn circle_center_taubin_newton(&self, cycles: usize) -> Point {
+        circle_center_taubin_newton_points(self, cycles)
+    }
+}
+impl CircleCenterTaubinNewton for Vec<Point> {
+    type Output = Point;
+    fn circle_center_taubin_newton(&self, cycles: usize) -> Point {
+        circle_center_taubin_newton_points(self, cycles)
+    }
+}
+impl CircleCenterTaubinNewton for [Vec2d] {
+    type Output = Vec2d;
+    fn circle_center_taubin_newton(&self, cycles: usize) -> Vec2d {
+        circle_center_taubin_newton_vec2ds(self, cycles)
+    }
+}
+impl CircleCenterTaubinNewton for Vec<Vec2d> {
+    type Output = Vec2d;
+    fn circle_center_taubin_newton(&self, cycles: usize) -> Vec2d {
+        circle_center_taubin_newton_vec2ds(self, cycles)
+    }
+}
+
+/// `circle_center_taubin_newton`: the overload of the argument's type (see [`CircleCenterTaubinNewton`]).
+pub fn circle_center_taubin_newton<T: CircleCenterTaubinNewton + ?Sized>(input: &T, cycles: usize) -> T::Output {
+    CircleCenterTaubinNewton::circle_center_taubin_newton(input, cycles)
 }
 
 /// Adapted from work in "Circular and Linear Regression: Fitting circles and lines by least squares", pg 126
@@ -268,7 +306,7 @@ pub fn circle_center_taubin_newton_points(input: &[Point], cycles: usize) -> Poi
 /// Circle.cpp:23-96
 ///
 /// Vec2d circle_center_taubin_newton(const Vec2ds::const_iterator& input_begin, const Vec2ds::const_iterator& input_end, size_t cycles)
-pub fn circle_center_taubin_newton(input: &[Vec2d], cycles: usize) -> Vec2d {
+fn circle_center_taubin_newton_vec2ds(input: &[Vec2d], cycles: usize) -> Vec2d {
     // calculate the centroid of the data set
     // Circle.cpp:26
     let sum = input
@@ -896,27 +934,43 @@ fn circle_center_fma_pin() -> bool {
 
 fn taubin_newton_fma_pin() -> bool {
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *G.get_or_init(|| crate::opt_in_gate("TAUBIN_NEWTON_FMA_PIN"))
+    *G.get_or_init(|| crate::faithful_gate("TAUBIN_NEWTON_FMA_PIN"))
 }
 
-/// Circle.cpp:31-95 after the centroid, with the multiply-adds clang contracts (`-ffp-contract=on`; OPT-IN gate
-/// TAUBIN_NEWTON_FMA_PIN): `a*b + c*d` fuses the left product, `x - b*c` is fma(-b, c, x); the moment sums are not
-/// fused (the pin's loop does not fuse them). Equal to the pin's centre on 89% of the fits of
-/// tests/geometry_circle_native_parity.rs, off by ulps on the rest (not localized): opt-in until it is equal.
+/// Circle.cpp:31-95 after the centroid, with the multiply-adds clang contracts (`-ffp-contract=on`; faithful gate
+/// TAUBIN_NEWTON_FMA_PIN since R1036, =0 gives the unfused arm): `a*b + c*d` fuses the left product, `x - b*c` is
+/// fma(-b, c, x); the moment sums are fused only for the last point of an odd count (the vectorized loop, below).
+/// Equal to the pin's centre on all 1,500 fits of tests/geometry_circle_native_parity.rs.
 fn circle_center_taubin_newton_fma(input: &[Vec2d], cycles: usize, centroid: Vec2d, n_flt: f64) -> Vec2d {
     let (mut mxx, mut myy, mut mxy, mut mxz, mut myz, mut mzz) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    for it in input.iter() {
+    // Circle.cpp:34-44 as clang vectorizes it at the pin (arm64 -O3, the disassembly of Geometry/Circle.cpp.o):
+    // the loop runs two points per iteration with the moments in 2-lane registers, the products rounded and
+    // then added (`fmul.2d` + `fadd.2d`), and the last point of an odd count in the scalar remainder loop,
+    // where clang contracts each `M += a*b` into an fma (`fmla.2d`).
+    let n = input.len();
+    let vector_end = n - n % 2;
+    for (index, it) in input.iter().enumerate() {
         let xi = it.x() - centroid.x();
         let yi = it.y() - centroid.y();
         // Circle.cpp:37 `Zi {Xi*Xi + Yi*Yi}`
         let zi = xi.mul_add(xi, yi * yi);
-        // Circle.cpp:38-43 `M += (a*b)`: not fused in the pin's build (the vectors of the native test say so)
-        mxy += xi * yi;
-        mxx += xi * xi;
-        myy += yi * yi;
-        mxz += xi * zi;
-        myz += yi * zi;
-        mzz += zi * zi;
+        if index < vector_end {
+            // Circle.cpp:38-43 `M += (a*b)`: the vector loop, not fused
+            mxy += xi * yi;
+            mxx += xi * xi;
+            myy += yi * yi;
+            mxz += xi * zi;
+            myz += yi * zi;
+            mzz += zi * zi;
+        } else {
+            // the remainder loop: fused
+            mxy = yi.mul_add(xi, mxy);
+            mxx = xi.mul_add(xi, mxx);
+            myy = yi.mul_add(yi, myy);
+            mxz = xi.mul_add(zi, mxz);
+            myz = yi.mul_add(zi, myz);
+            mzz = zi.mul_add(zi, mzz);
+        }
     }
     mxx /= n_flt;
     myy /= n_flt;

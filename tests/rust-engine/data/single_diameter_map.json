@@ -1,0 +1,12 @@
+{
+  "two-diameters-one-nozzle": {
+    "status": 0,
+    "events": [],
+    "config": [
+      "; filament_diameter_map = ;;;;;;;",
+      "; multi_nozzle_diameter_mode = 1",
+      "; retraction_length = 0.8,0.8"
+    ],
+    "gcode": true
+  }
+}

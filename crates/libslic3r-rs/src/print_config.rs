@@ -2828,7 +2828,14 @@ impl PrintConfig {
                 true
             }
             "retract_when_changing_layer" => {
-                if let Some(v) = parse_f64(value) {
+                // R1036 CONFIG_STRUCT_DEFAULTS_PIN (faithful): the key is the per-extruder bool
+                // `retract_when_changing_layer` (PrintConfig.cpp, ConfigOptionBools), not the minimum travel;
+                // `=0` keeps the earlier mapping onto `retract_before_travel`.
+                if crate::faithful_gate("CONFIG_STRUCT_DEFAULTS_PIN") {
+                    if let Some(v) = parse_bool(value) {
+                        self.retract_when_changing_layer = v;
+                    }
+                } else if let Some(v) = parse_f64(value) {
                     self.retract_before_travel = v;
                 }
                 true

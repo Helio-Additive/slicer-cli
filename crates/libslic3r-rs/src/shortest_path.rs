@@ -79,6 +79,10 @@ fn chain_segments_closest_point<CouldReverseFunc>(
 where
     CouldReverseFunc: Fn(usize) -> bool,
 {
+    // CHAIN_INTERNALS_PROBE (diagnostics only, R1036): which internal chainers a run reaches.
+    if crate::probe_enabled("CHAIN_INTERNALS_PROBE") {
+        eprintln!("CHAIN_INTERNALS chain_segments_closest_point {}", end_points.len());
+    }
     // ShortestPath.cpp:23-24
     assert_eq!(end_points.len() & 1, 0);
     let num_segments = end_points.len() / 2;
@@ -813,6 +817,9 @@ fn update_end_point_in_queue<L, S>(
     L: Fn(&usize, &usize) -> bool,
     S: FnMut(&usize, usize),
 {
+    if crate::probe_enabled("CHAIN_INTERNALS_PROBE") {
+        eprintln!("CHAIN_INTERNALS update_end_point_in_queue {}", end_point_idx);
+    }
     // size_t this_idx = end_point.index(end_points);
     // ShortestPath.cpp:400
     let this_idx = end_point_idx;

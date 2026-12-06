@@ -46,7 +46,7 @@ pub mod voronoi_visual_utils;
 pub use bounding_box::{BoundingBox, BoundingBox3, BoundingBox3F, BoundingBoxF};
 pub use build_volume::BuildVolume;
 pub use circle::{
-    circle_center, circle_center_taubin_newton, circle_center_taubin_newton_points, circle_ransac,
+    circle_center, circle_center_taubin_newton, circle_center_taubin_newton_points, circle_ransac, CircleCenterTaubinNewton,
     circle_taubin_newton, ray_circle_intersections, ray_circle_intersections_r2_lv2_c,
     smallest_enclosing_circle2_welzl, smallest_enclosing_circle_welzl,
     smallest_enclosing_circle_welzl_eps, Circle, CircleSq,
@@ -76,7 +76,8 @@ pub use geometry::{
     rad2deg, rotation_diff_z, rotation_from_two_vectors, rotation_transform, rotation_xyz_diff,
     scale_transform, scale_transform_into, scale_transform_uniform, scale_transform_uniform_into,
     to_range_pi_pi, transform3d_from_string, translation_transform, Axis as TransformAxis,
-    Transformation, TransformationSVD,
+    Transformation, TransformationSVD, AssembleTransformInPlace, ExtractEulerAngles, ScaleTransformInPlace,
+    ScaleTransformArg,
 };
 pub use line::{get_extents as get_extents_lines, Line, LineF, Lines};
 pub use line::{line_alg, transform as line_transform, Line3, Line3float, Linef3};

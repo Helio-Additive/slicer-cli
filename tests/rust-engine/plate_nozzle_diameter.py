@@ -8,7 +8,7 @@ stdout, `Error: <sentence> <detail>` on stderr, exit 1, no G-code. The plate's
 filaments are main.cpp's arrange_plate_extruders, their diameters
 filament_diameter_map's (cli_nozzle_diameter.cpp: a semicolon list does not count).
 Jobs: the 25.6 mm cube with the calibration project's settings, mode on, the
-filament's diameter 0.6 (refused); mode off (not refused). Compared: the exit status, the config_refused event lines,
+filament's diameter 0.6 (refused); mode off (not refused); mode on with the listed entry "0.4;0.6" (refused, 0.4). Compared: the exit status, the config_refused event lines,
 the `Error:` lines on stderr and whether a G-code file was written. Pass the CLI
 executable and --record to regenerate the vectors from the pinned Bambu CLI.
 """
@@ -26,6 +26,9 @@ VECTORS = Path(__file__).with_name("data") / "plate_nozzle_diameter.json"
 CASES = {
     "one-diameter": {"multi_nozzle_diameter_mode": "1", "filament_diameter_map": ["0.6"]},
     "mode-off": {"multi_nozzle_diameter_mode": "0", "filament_diameter_map": ["0.6"]},
+    # R1036: a listed entry ("0.4;0.6") is split by the settings file's load (main.cpp 795-826: escape_strings_cstyle
+    # leaves ';' unquoted, set_deserialize splits there), so filament 1 has 0.4 and the plate is refused.
+    "listed-diameters": {"multi_nozzle_diameter_mode": "1", "filament_diameter_map": ["0.4;0.6"]},
 }
 
 

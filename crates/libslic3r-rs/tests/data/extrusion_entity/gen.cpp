@@ -303,6 +303,30 @@ int main(int argc, char **argv)
                 ExtrusionRole role = below(2) ? erMixed : kRoles[below(5)];
                 ExtrusionEntityCollection ch = coll.chained_path_from(start, role);
                 std::printf("KCH %lld %lld %d", (long long)start.x(), (long long)start.y(), (int)role); pent(&ch); std::printf("\n");
+                // R1036: ExtrusionEntityCollection.hpp 18-23 / .cpp 9-20 filter_by_extrusion_role with the same role
+                // (no random draw, so the cases after it keep their inputs).
+                ExtrusionEntitiesPtr kept = filter_by_extrusion_role(coll.entities, role);
+                ExtrusionEntityCollection fr;
+                for (const ExtrusionEntity *ee : kept) fr.entities.push_back(ee->clone());
+                std::printf("KFR %d", (int)role); pent(&fr); std::printf("\n");
+            }
+            // R1036: ExtrusionEntityCollection.hpp 52-71: role, can_sort, can_reverse, is_collection, empty, and
+            // can_reverse after set_reverse (length() throws on a collection, ExtrusionEntityCollection.cpp 142-146).
+            {
+                ExtrusionEntityCollection sr = coll;
+                sr.set_reverse();
+                std::printf("KQ %d %d %d %d %d %d", (int)coll.role(), int(coll.can_sort()), int(coll.can_reverse()),
+                            int(coll.is_collection()), int(coll.empty()), int(sr.can_reverse()));
+                std::printf("\n");
+            }
+            {
+                // R1036: replace, remove and swap (ExtrusionEntityCollection.cpp 39-43, 77-87): the first entity
+                // replaced by a copy of the last, the middle one removed, then swapped with an empty collection.
+                ExtrusionEntityCollection r = coll, s;
+                r.replace(0, *coll.entities.back());
+                if (r.entities.size() > 1) r.remove(r.entities.size() / 2);
+                r.swap(s);
+                std::printf("KRS"); pent(&s); pent(&r); std::printf("\n");
             }
             { ExtrusionEntityCollection r = coll; r.reverse(); std::printf("KREV"); pent(&r); std::printf("\n"); }
             {

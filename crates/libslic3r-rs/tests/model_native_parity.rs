@@ -1176,6 +1176,125 @@ fn scenario_extra(o: &mut Out) {
     }
 }
 
+/// R1036: the volume type names and predicates (Model.cpp 3665-3697, Model.hpp 1026-1034), the text info
+/// (1161-1165), printable (1197-1198) and is_left_handed of every instance and volume (1152, 1524).
+fn scenario_r1036(o: &mut Out) {
+    let mut m = build_model_1(o);
+    for s in ["normal_part", "negative_part", "modifier_part", "support_enforcer", "support_blocker", "", "0", "Normal_part"] {
+        o.out(format!("vtfs {} {}", ht(s), ModelVolume::type_from_string(s) as i32));
+    }
+    {
+        let v = &mut m.objects[0].volumes[0];
+        for t in [
+            ModelVolumeType::ModelPart,
+            ModelVolumeType::NegativeVolume,
+            ModelVolumeType::ParameterModifier,
+            ModelVolumeType::SupportBlocker,
+            ModelVolumeType::SupportEnforcer,
+            ModelVolumeType::Invalid,
+        ] {
+            v.set_type(t);
+            let name = if t == ModelVolumeType::Invalid { "-".to_string() } else { ht(ModelVolume::type_to_string(t)) };
+            o.out(format!(
+                "vtp {} {} {} {} {} {} {} {} {} {} {}",
+                t as i32,
+                v.type_() as i32,
+                name,
+                hb(v.is_model_part()),
+                hb(v.is_negative_volume()),
+                hb(v.is_modifier()),
+                hb(v.is_support_enforcer()),
+                hb(v.is_support_blocker()),
+                hb(v.is_support_modifier()),
+                hb(v.is_svg()),
+                hb(v.is_text())
+            ));
+        }
+        let mut ti = TextInfo::default();
+        ti.m_text = "abc".to_string();
+        v.set_text_info(ti);
+        let t1 = v.is_text();
+        v.clear_text_info();
+        o.out(format!("vtext {} {} {}", hb(t1), hb(v.is_text()), ht(&v.get_text_info().m_text)));
+        v.set_printable(false);
+        let p0 = v.printable();
+        v.set_printable(true);
+        o.out(format!("vpr {} {}", hb(p0), hb(v.printable())));
+    }
+    for (i, ob) in m.objects.iter().enumerate() {
+        let mut s = format!("lh {i}");
+        for mi in &ob.instances {
+            s += &format!(" {}", hb(mi.is_left_handed()));
+        }
+        for mv in &ob.volumes {
+            s += &format!(" {}", hb(mv.is_left_handed()));
+        }
+        o.out(s);
+    }    {
+        let w = &mut m.objects[1].volumes[1];
+        o.out(format!("svd_vget {} {} {}", v3(&w.get_rotation()), v3(&w.get_scaling_factor()), v3(&w.get_mirror())));
+        w.set_rotation(&Vec3d::new(0.3, -0.1, 0.25));
+        o.out(format!("svd_vset {} {}", hm(&w.matrix()), v3(&w.get_rotation())));
+        w.mirror(Axis::X);
+        o.out(format!("svd_vmir {} {} {}", hm(&w.matrix()), v3(&w.get_mirror()), hb(w.is_left_handed())));
+        w.mirror(Axis::Z);
+        o.out(format!("svd_vmir2 {} {} {}", hm(&w.matrix()), v3(&w.get_mirror()), hb(w.is_left_handed())));
+    }
+    {
+        let mi = &mut m.objects[1].instances[0];
+        let mut t = Transformation::default();
+        t.set_offset(&Vec3d::new(3.0, -4.0, 5.0));
+        t.set_rotation(&Vec3d::new(0.0, 0.0, 0.5));
+        mi.set_assemble_transformation(&t);
+        o.out(format!("svd_iasm {} {}", hm(&mi.get_assemble_transformation().matrix()), hb(mi.is_assemble_initialized())));
+        let mut t2 = Transformation::default();
+        t2.set_offset(&Vec3d::new(1.0, 2.0, 3.0));
+        t2.set_rotation(&Vec3d::new(0.3, 0.0, 0.0));
+        mi.set_assemble_from_transform(&t2.matrix());
+        o.out(format!("svd_iasm2 {}", hm(&mi.get_assemble_transformation().matrix())));
+        let bb = BoundingBoxf3::new_from_points(slicer::geometry::Vec3d::new(-1.0, -2.0, -3.0), slicer::geometry::Vec3d::new(4.0, 5.0, 6.0));
+        o.out(format!(
+            "svd_ibav {} {}",
+            bbx(&mi.transform_bounding_box_in_assembly_view(&bb, false)),
+            bbx(&mi.transform_bounding_box_in_assembly_view(&bb, true))
+        ));
+    }    {
+        let ob = &m.objects[1];
+        o.out(format!(
+            "svd_ibav2 {}",
+            bbx(&<ModelInstance as ModelInstanceAssemblyViewVolumeBox>::transform_bounding_box_in_assembly_view(&ob.instances[0], &ob.volumes[0]))
+        ));
+    }    {
+        let (lo, hi) = m.objects.split_at_mut(2);
+        let a = &mut lo[1].layer_height_profile;
+        let b = &mut hi[0].layer_height_profile;
+        a.set(&[0.0, 0.2, 1.0, 0.3]);
+        let e0 = b.empty();
+        b.assign(a);
+        let mut s = format!("lhp {} {} {}", hb(e0), hb(b.empty()), b.get().len());
+        for x in b.get() {
+            s += &format!(" {}", hd(x));
+        }
+        b.clear();
+        s += &format!(" {}", hb(b.empty()));
+        b.assign(a);
+        s += &format!(" {}", b.get().len());
+        o.out(s);
+    }
+    {
+        let ci = &mut m.objects[0].volumes[0].cut_info;
+        let mut s = format!("cut {}{}{}", hb(ci.is_connector), hb(ci.is_processed), hb(ci.is_from_upper));
+        ci.set_processed();
+        s += &format!(" {}", hb(ci.is_processed));
+        ci.is_connector = true;
+        ci.invalidate();
+        s += &format!(" {}", hb(ci.is_connector));
+        ci.reset_from_upper();
+        s += &format!(" {}", hb(ci.is_from_upper));
+        o.out(s);
+    }
+}
+
 fn read_vectors() -> String {
     let path = format!("{}/tests/data/model/model.txt", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -1210,6 +1329,7 @@ fn model_matches_the_pin() {
     scenario_ids(&mut o);
     scenario_instance(&mut o);
     scenario_extra(&mut o);
+    scenario_r1036(&mut o);
 
     let expected = read_vectors();
     let expected: Vec<&str> = expected.lines().collect();
