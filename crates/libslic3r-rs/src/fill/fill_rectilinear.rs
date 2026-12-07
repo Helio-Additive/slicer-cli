@@ -1140,7 +1140,8 @@ fn distance_f(a: Point, b: Point) -> f64 {
 
 /// Append a segment of a closed polygon to an output points vector (forward direction).
 /// Appends points from polygon[seg1] up to (but not including) polygon[seg2].
-fn polygon_segment_append(out: &mut Vec<Point>, polygon: &Polygon, seg1: usize, seg2: usize) {
+/// FillRectilinear.cpp:84-97 `static inline void polygon_segment_append(Points &out, const Polygon &polygon, size_t seg1, size_t seg2)`
+pub fn polygon_segment_append(out: &mut Vec<Point>, polygon: &Polygon, seg1: usize, seg2: usize) {
     let pts = polygon.points();
     if seg1 == seg2 {
         // Nothing to append.
@@ -1154,7 +1155,8 @@ fn polygon_segment_append(out: &mut Vec<Point>, polygon: &Polygon, seg1: usize, 
 }
 
 /// Append a segment of a closed polygon in reverse direction.
-fn polygon_segment_append_reversed(
+/// FillRectilinear.cpp:103-117 `static inline void polygon_segment_append_reversed(Points &out, const Polygon &polygon, size_t seg1, size_t seg2)`
+pub fn polygon_segment_append_reversed(
     out: &mut Vec<Point>,
     polygon: &Polygon,
     seg1: usize,

@@ -2,6 +2,7 @@
 pub mod border;
 pub mod compute_normal;
 pub mod connected_components;
+pub mod corefinement;
 pub mod internal;
 pub mod manifoldness;
 pub mod measure;

@@ -1453,6 +1453,65 @@ fn scenario_r1036(o: &mut Out) {
         s += &format!(" {}", g(&GlobalFeatureFilaments::from_full_config(&c)));
         o.out(s);
     }
+    {
+        // R1043: the paint predicates of ModelVolume (Model.hpp 1176-1179), ModelObject (Model.cpp 1567-1585) and Model
+        // (1279-1292).
+        let mut pm = Model::new();
+        {
+            let po = pm.add_object_new();
+            po.add_volume_mesh(mesh(box_its(4.0, 4.0, 4.0, 0.0, 0.0, 0.0)), ModelVolumeType::ModelPart, true);
+            po.add_volume_mesh(mesh(box_its(2.0, 3.0, 1.0, 5.0, 0.0, 0.0)), ModelVolumeType::ModelPart, true);
+            po.add_instance();
+        }
+        let flags = |pm: &Model, s: &mut String| {
+            let po = &pm.objects[0];
+            for v in &po.volumes {
+                *s += &format!(" {}{}{}{}", v.is_fdm_support_painted() as i32, v.is_fuzzy_skin_facets_painted() as i32,
+                    v.is_seam_painted() as i32, v.is_mm_painted() as i32);
+            }
+            *s += &format!(" {}{}{}{}", po.is_fdm_support_painted() as i32, po.is_seam_painted() as i32, po.is_mm_painted() as i32,
+                po.is_fuzzy_skin_painted() as i32);
+            *s += &format!(" {}{}{}", pm.is_fdm_support_painted() as i32, pm.is_seam_painted() as i32, pm.is_mm_painted() as i32);
+        };
+        let mut s = String::from("pnt");
+        flags(&pm, &mut s);
+        pm.objects[0].volumes[1].supported_facets.set_triangle_from_string(0, "4");
+        flags(&pm, &mut s);
+        pm.objects[0].volumes[0].seam_facets.set_triangle_from_string(1, "8");
+        flags(&pm, &mut s);
+        pm.objects[0].volumes[1].mmu_segmentation_facets.set_triangle_from_string(2, "C");
+        flags(&pm, &mut s);
+        pm.objects[0].volumes[0].fuzzy_skin_facets.set_triangle_from_string(0, "4");
+        flags(&pm, &mut s);
+        o.out(s);
+    }
+    {
+        // R1043: ModelObject::merge_volumes (Model.cpp 2860-2936).
+        let mut mm = Model::new();
+        {
+            let mo = mm.add_object_new();
+            mo.add_volume_mesh(mesh(box_its(4.0, 4.0, 4.0, 0.0, 0.0, 0.0)), ModelVolumeType::ModelPart, true);
+            mo.add_volume_mesh(mesh(box_its(2.0, 3.0, 1.0, 5.0, 0.0, 0.0)), ModelVolumeType::ParameterModifier, true);
+            mo.add_volume_mesh(mesh(box_its(1.0, 1.0, 8.0, -1.0, -1.0, 0.0)), ModelVolumeType::ModelPart, true)
+                .set_offset(&Vec3d::new(3.0, 2.0, 1.0));
+            mo.volumes[0].seam_facets.set_triangle_from_string(1, "8");
+            mo.add_instance();
+        }
+        let res = mm.objects[0].merge_volumes(&[0, 2]);
+        let mut s = format!("mrg {}", res.len());
+        for r in &res {
+            s += &format!(" {}", r.volumes.len());
+            for v in &r.volumes {
+                s += &format!(" [{} {} {} {} {}]", ht(&v.name), v.type_() as i32, its_digest(&v.mesh().its), hm(&v.matrix()),
+                    facets_dump(v, &v.seam_facets));
+            }
+        }
+        s += " src";
+        for v in &mm.objects[0].volumes {
+            s += &format!(" {}", hb(v.mesh().empty()));
+        }
+        o.out(s);
+    }
 }
 
 fn read_vectors() -> String {

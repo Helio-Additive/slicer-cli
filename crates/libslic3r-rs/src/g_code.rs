@@ -14665,9 +14665,9 @@ pub fn get_speed_coor_x(coeff: f64, speed: f64) -> f64 {
     temp.sqrt()
 }
 
-/// GCode.cpp:5965-5971 — `static bool need_smooth_speed(other, this)`.
+/// GCode.cpp:7205-7211 — `static bool need_smooth_speed(other, this)`.
 #[inline]
-fn need_smooth_speed(other_path: &ExtrusionPath, this_path: &ExtrusionPath) -> bool {
+pub fn need_smooth_speed(other_path: &ExtrusionPath, this_path: &ExtrusionPath) -> bool {
     // GCode.cpp:5967
     this_path.smooth_speed - other_path.smooth_speed > SMOOTH_SPEED_STEP
 }

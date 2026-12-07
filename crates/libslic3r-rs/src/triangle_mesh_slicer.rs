@@ -373,10 +373,8 @@ fn slice_facet(
             } else {
                 // TriangleMeshSlicer.cpp:277-280
                 let point = &mut points[num_points];
-                point.point.x =
-                    (b.x as f64 + (a.x as f64 - b.x as f64) * t + 0.5).floor() as i64;
-                point.point.y =
-                    (b.y as f64 + (a.y as f64 - b.y as f64) * t + 0.5).floor() as i64;
+                point.point.x = slice_facet_intersection_coord(a.x, b.x, t).floor() as i64;
+                point.point.y = slice_facet_intersection_coord(a.y, b.y, t).floor() as i64;
                 point.edge_id = edge_id;
                 num_points += 1;
             }
@@ -1795,6 +1793,24 @@ fn slice_mesh_its(
     // TriangleMeshSlicer.cpp:1902
     let mut lines = lines;
     make_loops_layers(&mut lines, params, throw_on_cancel)
+}
+
+fn slice_facet_intersection_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("SLICE_FACET_INTERSECTION_FMA"))
+}
+
+/// TriangleMeshSlicer.cpp 277-278 before the floor: `double(b->x()) + (double(a->x()) - double(b->x())) * t + 0.5`.
+/// R1043: the engine compiles the product and the first sum fused (measured: `fmla.2d` then `fadd.2d` and
+/// `frintm.2d` in its slice_facet), fma(a - b, t, b) + 0.5. Faithful gate SLICE_FACET_INTERSECTION_FMA; =0 the
+/// earlier unfused sum. Tested by tests/slice_facet_intersection_native_parity.rs.
+#[inline]
+pub fn slice_facet_intersection_coord(a: f32, b: f32, t: f64) -> f64 {
+    if slice_facet_intersection_fma() {
+        (a as f64 - b as f64).mul_add(t, b as f64) + 0.5
+    } else {
+        b as f64 + (a as f64 - b as f64) * t + 0.5
+    }
 }
 
 // `scaled<float>(p)` == Tout(v / Tin(SCALING_FACTOR)) (Point.hpp:529): plain f32

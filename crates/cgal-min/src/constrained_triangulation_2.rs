@@ -19,7 +19,7 @@ use crate::distance_2::point_2_line_2::{line_from_points_c2, squared_distance};
 use crate::exact_predicates_inexact_constructions_kernel::Point_2;
 use crate::intersections_2::segment_2_segment_2::{self, Segment_2_Segment_2_result};
 use crate::r#enum::{COLLINEAR, LEFT_TURN, RIGHT_TURN};
-use crate::triangulation_2::{Locate_type, Triangulation_2};
+use crate::triangulation_2::{Epick_traits_2, Locate_type, Triangulation_2, Triangulation_traits_2};
 use crate::triangulation_data_structure_2::{ccw, cw, Edge, Face_handle, Vertex_handle, NULL_HANDLE};
 use crate::triangulation_line_face_circulator_2::Triangulation_line_face_circulator_2;
 
@@ -123,20 +123,20 @@ pub type List_faces = List<Face_handle>;
 pub type List_edges = List<Edge>;
 
 /// Constrained_triangulation_2.h:58-640, `class Constrained_triangulation_2<Gt, Tds, Itag>`
-#[derive(Debug, Clone, Default)]
-pub struct Constrained_triangulation_2 {
-    pub tr: Triangulation_2,
+#[derive(Debug, Clone)]
+pub struct Constrained_triangulation_2<Gt: Triangulation_traits_2 = Epick_traits_2> {
+    pub tr: Triangulation_2<Gt>,
 }
 
-impl Deref for Constrained_triangulation_2 {
-    type Target = Triangulation_2;
-    fn deref(&self) -> &Triangulation_2 {
+impl<Gt: Triangulation_traits_2> Deref for Constrained_triangulation_2<Gt> {
+    type Target = Triangulation_2<Gt>;
+    fn deref(&self) -> &Triangulation_2<Gt> {
         &self.tr
     }
 }
 
-impl DerefMut for Constrained_triangulation_2 {
-    fn deref_mut(&mut self) -> &mut Triangulation_2 {
+impl<Gt: Triangulation_traits_2> DerefMut for Constrained_triangulation_2<Gt> {
+    fn deref_mut(&mut self) -> &mut Triangulation_2<Gt> {
         &mut self.tr
     }
 }
@@ -144,23 +144,26 @@ impl DerefMut for Constrained_triangulation_2 {
 /// The virtual members of `Constrained_triangulation_2` (Constrained_triangulation_2.h:297-312),
 /// overridden by `Constrained_Delaunay_triangulation_2`.
 pub trait Constrained_triangulation_2_virtuals {
-    fn ct(&self) -> &Constrained_triangulation_2;
-    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2;
+    /// the triangulation's geometric traits
+    type Gt: Triangulation_traits_2;
+    fn ct(&self) -> &Constrained_triangulation_2<Self::Gt>;
+    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2<Self::Gt>;
     /// `virtual_insert(a, start)`
-    fn virtual_insert(&mut self, a: Point_2, start: Face_handle) -> Vertex_handle;
+    fn virtual_insert(&mut self, a: <Self::Gt as Triangulation_traits_2>::Point_2, start: Face_handle) -> Vertex_handle;
     /// `triangulate_hole(intersected_faces, conflict_boundary_ab, conflict_boundary_ba)`
     fn triangulate_hole(&mut self, intersected_faces: &mut List_faces, conflict_boundary_ab: &mut List_edges, conflict_boundary_ba: &mut List_edges);
 }
 
-impl Constrained_triangulation_2_virtuals for Constrained_triangulation_2 {
-    fn ct(&self) -> &Constrained_triangulation_2 {
+impl<Gt: Triangulation_traits_2> Constrained_triangulation_2_virtuals for Constrained_triangulation_2<Gt> {
+    type Gt = Gt;
+    fn ct(&self) -> &Constrained_triangulation_2<Gt> {
         self
     }
-    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2 {
+    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2<Gt> {
         self
     }
     /// Constrained_triangulation_2.h:642-650
-    fn virtual_insert(&mut self, a: Point_2, start: Face_handle) -> Vertex_handle {
+    fn virtual_insert(&mut self, a: Gt::Point_2, start: Face_handle) -> Vertex_handle {
         self.insert(a, start)
     }
     /// Constrained_triangulation_2.h:1270-1282
@@ -170,9 +173,22 @@ impl Constrained_triangulation_2_virtuals for Constrained_triangulation_2 {
     }
 }
 
+impl Default for Constrained_triangulation_2 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Constrained_triangulation_2 {
     pub fn new() -> Self {
         Constrained_triangulation_2 { tr: Triangulation_2::new() }
+    }
+}
+
+impl<Gt: Triangulation_traits_2> Constrained_triangulation_2<Gt> {
+    /// Constrained_triangulation_2.h:216-217, `Constrained_triangulation_2(const Gt& gt)`
+    pub fn with_traits(gt: Gt) -> Self {
+        Constrained_triangulation_2 { tr: Triangulation_2::with_traits(gt) }
     }
 
     /// Constrained_triangulation_2.h:1431-1437, `is_constrained(Edge e)`
@@ -181,13 +197,13 @@ impl Constrained_triangulation_2 {
     }
 
     /// Constrained_triangulation_2.h:666-679, `insert(a, start)`
-    pub fn insert(&mut self, a: Point_2, start: Face_handle) -> Vertex_handle {
+    pub fn insert(&mut self, a: Gt::Point_2, start: Face_handle) -> Vertex_handle {
         let (loc, lt, li) = self.locate(&a, start);
         self.insert_located(a, lt, loc, li)
     }
 
     /// Constrained_triangulation_2.h:681-736, `insert(a, lt, loc, li)`
-    pub fn insert_located(&mut self, a: Point_2, lt: Locate_type, loc: Face_handle, li: i32) -> Vertex_handle {
+    pub fn insert_located(&mut self, a: Gt::Point_2, lt: Locate_type, loc: Face_handle, li: i32) -> Vertex_handle {
         let mut v1 = NULL_HANDLE;
         let mut v2 = NULL_HANDLE;
         let mut insert_in_constrained_edge = false;
@@ -233,7 +249,7 @@ impl Constrained_triangulation_2 {
 
     /// Constrained_triangulation_2.h:778-879, `insert_constraint(vaa, vbb)`; `t` is the
     /// triangulation whose virtual members are called (`this`).
-    pub fn insert_constraint<T: Constrained_triangulation_2_virtuals + ?Sized>(t: &mut T, vaa: Vertex_handle, vbb: Vertex_handle) {
+    pub fn insert_constraint<T: Constrained_triangulation_2_virtuals<Gt = Gt> + ?Sized>(t: &mut T, vaa: Vertex_handle, vbb: Vertex_handle) {
         let mut stack: Vec<(Vertex_handle, Vertex_handle)> = vec![(vaa, vbb)];
         while let Some((vaa, vbb)) = stack.pop() {
             debug_assert!(vaa != vbb);
@@ -274,7 +290,7 @@ impl Constrained_triangulation_2 {
     /// Constrained_triangulation_2.h:1071-1135, `intersect(f, i, vaa, vbb, Exact_predicates_tag)`:
     /// the crossing point of the constrained edge (f, i) and [vaa, vbb] inserted (or, when it is not
     /// computed, the nearest of the four endpoints taken), the edge split and constrained again.
-    pub fn intersect<T: Constrained_triangulation_2_virtuals + ?Sized>(t: &mut T, f: Face_handle, i: i32, vaa: Vertex_handle, vbb: Vertex_handle) -> Vertex_handle {
+    pub fn intersect<T: Constrained_triangulation_2_virtuals<Gt = Gt> + ?Sized>(t: &mut T, f: Face_handle, i: i32, vaa: Vertex_handle, vbb: Vertex_handle) -> Vertex_handle {
         let vcc = t.ct().f(f).vertex(cw(i));
         let vdd = t.ct().f(f).vertex(ccw(i));
         let pa = t.ct().pt(vaa);
@@ -283,10 +299,10 @@ impl Constrained_triangulation_2 {
         let pd = t.ct().pt(vdd);
 
         let vi;
-        match intersection(&pa, &pb, &pc, &pd) {
+        match t.ct().gt.ct_intersection(&pa, &pb, &pc, &pd) {
             None => {
                 //intersection detected but not computed
-                let int_index = limit_intersection(&pa, &pb, &pc, &pd);
+                let int_index = t.ct().gt.ct_limit_intersection(&pa, &pb, &pc, &pd);
                 vi = match int_index {
                     0 => vaa,
                     1 => vbb,

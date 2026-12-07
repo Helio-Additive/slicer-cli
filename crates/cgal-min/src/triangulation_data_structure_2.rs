@@ -34,10 +34,11 @@ pub fn cw(i: i32) -> i32 {
 
 /// `Triangulation_vertex_base_with_info_2<uint32_t, Epick>` on `Triangulation_ds_vertex_base_2`
 #[derive(Debug, Clone)]
-pub struct Vertex {
+pub struct Vertex<P = Point_2> {
     /// Triangulation_vertex_base_2.h:47, `_p`. The infinite vertex's point is never read by a
-    /// predicate; it holds +infinity here (CGAL leaves it default-constructed).
-    pub point: Point_2,
+    /// predicate; it holds +infinity here for Epick (CGAL leaves it default-constructed) and the
+    /// traits' `default_point()` for other point types.
+    pub point: P,
     /// Triangulation_ds_vertex_base_2.h:36, `_f`
     pub face: Face_handle,
     /// Triangulation_vertex_base_with_info_2.h:42, `_info`
@@ -50,11 +51,11 @@ impl Default for Vertex {
     }
 }
 
-impl Vertex {
-    pub fn point(&self) -> &Point_2 {
+impl<P> Vertex<P> {
+    pub fn point(&self) -> &P {
         &self.point
     }
-    pub fn set_point(&mut self, p: Point_2) {
+    pub fn set_point(&mut self, p: P) {
         self.point = p;
     }
     pub fn face(&self) -> Face_handle {
@@ -65,6 +66,9 @@ impl Vertex {
     }
     pub fn info(&self) -> u32 {
         self.info
+    }
+    pub fn set_info(&mut self, i: u32) {
+        self.info = i;
     }
 }
 
@@ -158,13 +162,20 @@ impl Face {
 
 /// Triangulation_data_structure_2.h:56-370, `class Triangulation_data_structure_2<Vb, Fb>`
 #[derive(Debug, Clone)]
-pub struct Triangulation_data_structure_2 {
+pub struct Triangulation_data_structure_2<P: Clone = Point_2> {
     /// Triangulation_data_structure_2.h:105, `_dimension`
     dimension: i32,
     /// `_faces`
     pub faces: Compact_container<Face>,
     /// `_vertices`
-    pub vertices: Compact_container<Vertex>,
+    pub vertices: Compact_container<Vertex<P>>,
+    /// the point a new vertex holds before `set_point` (CGAL's default-constructed point)
+    default_point: P,
+    /// The rank of each face block's address among the blocks' (by allocation index), where a
+    /// face handle compares by address (`Time_stamper::less` without time stamps, Time_stamper.h
+    /// 92-94), as the edge iterator does; blocks past the list follow it in allocation order.
+    /// `None`: the blocks lie at increasing addresses.
+    pub face_block_address_ranks: Option<Vec<usize>>,
 }
 
 impl Default for Triangulation_data_structure_2 {
@@ -176,7 +187,28 @@ impl Default for Triangulation_data_structure_2 {
 impl Triangulation_data_structure_2 {
     /// Triangulation_data_structure_2.h:378-383, `Triangulation_data_structure_2()`: dimension -2.
     pub fn new() -> Self {
-        Triangulation_data_structure_2 { dimension: -2, faces: Compact_container::new(), vertices: Compact_container::new() }
+        Self::with_default_point(Point_2::new(f64::INFINITY, f64::INFINITY))
+    }
+}
+
+impl<P: Clone> Triangulation_data_structure_2<P> {
+    /// `Triangulation_data_structure_2()` for a point type whose default-constructed value is
+    /// `default_point`
+    pub fn with_default_point(default_point: P) -> Self {
+        Triangulation_data_structure_2 { dimension: -2, faces: Compact_container::new(), vertices: Compact_container::new(), default_point, face_block_address_ranks: None }
+    }
+
+    /// `Face_handle a < Face_handle b`: their addresses compared (Compact_container.h 1050-1056),
+    /// a block's slots at increasing addresses, the blocks ranked by `face_block_address_ranks`
+    pub fn face_handle_less(&self, a: Face_handle, b: Face_handle) -> bool {
+        match &self.face_block_address_ranks {
+            None => a < b,
+            Some(ranks) => {
+                let rank = |blk: usize| ranks.get(blk).copied().unwrap_or(blk.max(ranks.len()));
+                let (ra, rb) = (rank(self.faces.block_index(a)), rank(self.faces.block_index(b)));
+                ra < rb || (ra == rb && a < b)
+            }
+        }
     }
 
     pub fn dimension(&self) -> i32 {
@@ -196,10 +228,10 @@ impl Triangulation_data_structure_2 {
     pub fn fm(&mut self, f: Face_handle) -> &mut Face {
         self.faces.get_mut(f)
     }
-    pub fn v(&self, v: Vertex_handle) -> &Vertex {
+    pub fn v(&self, v: Vertex_handle) -> &Vertex<P> {
         self.vertices.get(v)
     }
-    pub fn vm(&mut self, v: Vertex_handle) -> &mut Vertex {
+    pub fn vm(&mut self, v: Vertex_handle) -> &mut Vertex<P> {
         self.vertices.get_mut(v)
     }
 
@@ -227,7 +259,7 @@ impl Triangulation_data_structure_2 {
 
     /// Triangulation_data_structure_2.h:1390-1396, `create_vertex()`: `vertices().emplace()`
     pub fn create_vertex(&mut self) -> Vertex_handle {
-        self.vertices.insert(Vertex::default())
+        self.vertices.insert(Vertex { point: self.default_point.clone(), face: NULL_HANDLE, info: 0 })
     }
 
     /// Triangulation_data_structure_2.h:1487-1494, `create_face(v1, v2, v3)`

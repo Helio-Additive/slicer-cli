@@ -6,5 +6,6 @@ pub mod intersection_impl;
 pub mod intersection_nodes;
 pub mod intersection_of_coplanar_triangles_3;
 pub mod intersection_type;
+pub mod face_graph_utils;
 pub mod predicates;
 pub mod visitor;

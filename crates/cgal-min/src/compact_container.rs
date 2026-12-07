@@ -129,4 +129,9 @@ impl<T> Compact_container<T> {
     pub fn blocks(&self) -> &[(usize, usize)] {
         &self.blocks
     }
+
+    /// The block (in allocation order) that slot `x` lies in
+    pub fn block_index(&self, x: usize) -> usize {
+        self.blocks.partition_point(|&(first, _)| first <= x) - 1
+    }
 }

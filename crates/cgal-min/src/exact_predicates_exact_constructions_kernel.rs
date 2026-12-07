@@ -274,6 +274,13 @@ pub mod lazy_3 {
     #[derive(Clone)]
     pub struct Point_3(Rc<Rep>);
 
+    impl std::fmt::Debug for Point_3 {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let a = self.approx();
+            write!(f, "Point_3({:?}, {:?}, {:?})", a[0], a[1], a[2])
+        }
+    }
+
     /// Interval_nt.h:318-330 `operator==(Interval_nt, Interval_nt)` as `Uncertain<bool>`: `None`
     /// is indeterminate (its conversion to `bool` throws `Uncertain_conversion_exception`)
     fn interval_eq(a: &Interval_nt, b: &Interval_nt) -> Option<bool> {

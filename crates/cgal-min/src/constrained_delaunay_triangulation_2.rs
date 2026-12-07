@@ -7,39 +7,40 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::exact_predicates_inexact_constructions_kernel::Point_2;
+use crate::triangulation_2::{Epick_traits_2, Locate_type, Triangulation_traits_2};
 use crate::r#enum::{Comparison_result, LARGER, ON_POSITIVE_SIDE, SMALLER};
 use crate::constrained_triangulation_2::{Constrained_triangulation_2, Constrained_triangulation_2_virtuals, List_edges, List_faces};
 use crate::triangulation_data_structure_2::{ccw, cw, Edge, Face_handle, Vertex_handle};
 
 /// Constrained_Delaunay_triangulation_2.h:88-230, `class Constrained_Delaunay_triangulation_2<Gt, Tds, Itag>`
-#[derive(Debug, Clone, Default)]
-pub struct Constrained_Delaunay_triangulation_2 {
-    pub ctr: Constrained_triangulation_2,
+#[derive(Debug, Clone)]
+pub struct Constrained_Delaunay_triangulation_2<Gt: Triangulation_traits_2 = Epick_traits_2> {
+    pub ctr: Constrained_triangulation_2<Gt>,
 }
 
-impl Deref for Constrained_Delaunay_triangulation_2 {
-    type Target = Constrained_triangulation_2;
-    fn deref(&self) -> &Constrained_triangulation_2 {
+impl<Gt: Triangulation_traits_2> Deref for Constrained_Delaunay_triangulation_2<Gt> {
+    type Target = Constrained_triangulation_2<Gt>;
+    fn deref(&self) -> &Constrained_triangulation_2<Gt> {
         &self.ctr
     }
 }
 
-impl DerefMut for Constrained_Delaunay_triangulation_2 {
-    fn deref_mut(&mut self) -> &mut Constrained_triangulation_2 {
+impl<Gt: Triangulation_traits_2> DerefMut for Constrained_Delaunay_triangulation_2<Gt> {
+    fn deref_mut(&mut self) -> &mut Constrained_triangulation_2<Gt> {
         &mut self.ctr
     }
 }
 
-impl Constrained_triangulation_2_virtuals for Constrained_Delaunay_triangulation_2 {
-    fn ct(&self) -> &Constrained_triangulation_2 {
+impl<Gt: Triangulation_traits_2> Constrained_triangulation_2_virtuals for Constrained_Delaunay_triangulation_2<Gt> {
+    type Gt = Gt;
+    fn ct(&self) -> &Constrained_triangulation_2<Gt> {
         &self.ctr
     }
-    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2 {
+    fn ct_mut(&mut self) -> &mut Constrained_triangulation_2<Gt> {
         &mut self.ctr
     }
     /// Constrained_Delaunay_triangulation_2.h:860-867, `virtual_insert(a, start)`
-    fn virtual_insert(&mut self, a: Point_2, start: Face_handle) -> Vertex_handle {
+    fn virtual_insert(&mut self, a: Gt::Point_2, start: Face_handle) -> Vertex_handle {
         self.insert(a, start)
     }
     /// Constrained_Delaunay_triangulation_2.h:922-937, `triangulate_hole(...)`
@@ -50,14 +51,35 @@ impl Constrained_triangulation_2_virtuals for Constrained_Delaunay_triangulation
     }
 }
 
+impl Default for Constrained_Delaunay_triangulation_2 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Constrained_Delaunay_triangulation_2 {
     pub fn new() -> Self {
         Constrained_Delaunay_triangulation_2 { ctr: Constrained_triangulation_2::new() }
     }
+}
+
+impl<Gt: Triangulation_traits_2> Constrained_Delaunay_triangulation_2<Gt> {
+    /// Constrained_Delaunay_triangulation_2.h:142-143, `Constrained_Delaunay_triangulation_2(const Gt& gt)`
+    pub fn with_traits(gt: Gt) -> Self {
+        Constrained_Delaunay_triangulation_2 { ctr: Constrained_triangulation_2::with_traits(gt) }
+    }
 
     /// Constrained_Delaunay_triangulation_2.h:886-897, `insert(a, start)`
-    pub fn insert(&mut self, a: Point_2, start: Face_handle) -> Vertex_handle {
+    pub fn insert(&mut self, a: Gt::Point_2, start: Face_handle) -> Vertex_handle {
         let va = self.ctr.insert(a, start);
+        self.flip_around(va);
+        va
+    }
+
+    /// Constrained_Delaunay_triangulation_2.h:899-909, `insert(a, lt, loc, li)`: the constrained
+    /// triangulation's insertion, then the flips around the new vertex
+    pub fn insert_located(&mut self, a: Gt::Point_2, lt: Locate_type, loc: Face_handle, li: i32) -> Vertex_handle {
+        let va = self.ctr.insert_located(a, lt, loc, li);
         self.flip_around(va);
         va
     }

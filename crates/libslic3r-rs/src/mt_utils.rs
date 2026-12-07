@@ -258,8 +258,10 @@ pub fn grid_f32(start: f32, stop: f32, stride: f32) -> Vec<f32> {
     let mut i: i32 = 0;
     // MTUtils.hpp:132-134 std::generate(..., [&i, start, stride] {
     //     return start + i++ * stride; });
+    // R1043: clang contracts `start + i++ * stride` into fma(float(i), stride, start) (-ffp-contract=on); the
+    // unfused sum gave other slicing heights to SLA's pad_blueprint. Only SLA code calls this.
     for v in vals.iter_mut() {
-        *v = start + (i as f32) * stride;
+        *v = (i as f32).mul_add(stride, start);
         i += 1;
     }
 

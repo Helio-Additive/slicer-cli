@@ -1,8 +1,7 @@
 //! sla/pad.rs pad_blueprint (both overloads, Pad.cpp 475-514) against the engine's compiled functions
 //! (tests/data/sla_pad_blueprint/gen.cpp): 60 transformed cubes, cylinders, spheres and pairs of them, the
-//! blueprint's ExPolygons: their number in all 60, point for point in at least 47; the other 13 differ by a
-//! unit at a point (one of them in a ring's size), from the identity slicer's loops: a finding, COMMON_DIFF
-//! R1042 worker A.
+//! blueprint's ExPolygons point for point in all 60 (R1043: the slicing heights come from MTUtils' grid, which
+//! clang computes as fma(i, stride, start); with the unfused grid 13 of 60 differed).
 use slicer::geometry::{ExPolygons, Point};
 use slicer::normal_utils::{indexed_triangle_set, Vec3crd, Vec3f};
 use slicer::sla::pad::pad_blueprint_with_height;
@@ -100,6 +99,5 @@ fn sla_pad_blueprint_matches_the_engine() {
     }
     eprintln!("pad_blueprint: {} of {cases} equal ({expolys} expolygons; ring sizes differ in {shape_bad}) {:?}", cases - bad, first);
     assert_eq!(cases, 60);
-    assert!(shape_bad <= 1);
-    assert!(cases - bad >= 47);
+    assert_eq!((shape_bad, bad), (0, 0));
 }

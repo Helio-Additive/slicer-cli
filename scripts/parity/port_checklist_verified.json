@@ -7710,5 +7710,201 @@
    "triangle_mesh_to_cgal"
   ],
   "notes": "Rust: crates/libslic3r-rs/src/mesh_boolean.rs: cgal::does_bound_a_volume (MeshBoolean.cpp 486-492), cgal::of_triangle_mesh::triangle_mesh_to_cgal (the TriangleMesh overload, 131-159; cgal::triangle_mesh_to_cgal_oriented forwards to it), CgalMeshBooleanKernel's default orient_to_bound_a_volume / does_bound_a_volume (cgal-min, R1042). triangle_mesh_to_cgal here is the overload at line 132 of the checklist's MeshBoolean section."
+ },
+ {
+  "unit": "SLA/Pad",
+  "round": 1043,
+  "evidence": "tests/sla_pad_blueprint_native_parity.rs (sla_pad_blueprint_matches_the_engine) against tests/data/sla_pad_blueprint/gen.cpp (the engine's compiled sla::pad_blueprint, both overloads, Pad.cpp 475-514, one TBB worker): sla/pad.rs pad_blueprint_with_height and pad_blueprint on 60 transformed cubes, cylinders, spheres and pairs of them give the blueprint point for point in 60 of 60 (67 ExPolygons). R1043 found the 13 that differed in R1042: the slicing heights, MTUtils' grid, which clang computes as fma(i, stride, start) (mt_utils.rs grid_f32 now does).",
+  "functions": [
+   "pad_blueprint"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1043,
+  "evidence": "tests/eigen_self_adjoint_native_parity.rs (eigen_self_adjoint_matches_eigen) against tests/data/eigen_self_adjoint/gen.cpp, Eigen 5.0.1's SelfAdjointEigenSolver<Matrix3d> compiled with the engine's flags (as Orient.cpp's add_principal_axes constructs it, with eigenvectors): crates/eigen-min eigenvalues/self_adjoint_eigen_solver.rs SelfAdjointEigenSolver3::compute (the scaling, eigenvalues/tridiagonalization.rs tridiagonalization_inplace3, make_givens, compute_from_tridiagonal_impl with tridiagonal_qr_step and the eigenvalue sort) on 6,000 symmetric matrices (covariances of point sets, random ones of mixed scales, diagonal ones, repeated eigenvalues, zero rows and the zero matrix): info, the three eigenvalues and the eigenvector matrix bit for bit in 6,000 of 6,000.",
+  "functions": [
+   "Eigen::SelfAdjointEigenSolver",
+   "Eigen::Success"
+  ]
+ },
+ {
+  "unit": "Orient",
+  "round": 1043,
+  "evidence": "tests/orient_principal_axes_native_parity.rs (orient_principal_axes_match_the_pin) against tests/data/orient_principal_axes/gen.cpp, which compiles the pin's Orient.cpp translation unit with the engine's flags and runs AutoOrienter::add_principal_axes on orienters of 120 transformed cubes, rods, cylinders, spheres and pairs: orient.rs AutoOrienter::add_principal_axes (the area-weighted moments, eigen-min's SelfAdjointEigenSolver3, the float normalization and the snap to a face normal within 1 degree), given the face normals the pin's preprocess() computed, appends the same six candidates bit for bit in 120 of 120 (377 of them snapped to a face normal). tests/orient_project_native_parity.rs (orient_project_vertices_match_the_pin) against tests/data/orient_project/gen.cpp (the same translation unit): orient.rs AutoOrienter::project_vertices, given the mesh and the convex hull the pin's preprocess() made, gives z_projected, z_max, z_median, z_mean and z_max_hull bit for bit for 240 of 240 orientations of 60 transformed cubes, cylinders and spheres. tests/orient_features_native_parity.rs (orient_get_features_match_the_pin) against tests/data/orient_features/gen.cpp (the same translation unit; the state preprocess() and project_vertices() left, and the mesh's bounding-box area, radius and volume, which the port takes from the caller): orient.rs AutoOrienter::get_features gives every cost and areas_cooling bit for bit for 200 of 200 orientations of 50 meshes, both min_volume arms, with and without a cooling fan (the face-normal projections as Eigen 5's scalar inner-product loop, fma(n2, o2, fma(n1, o1, n0 * o0)); the overhang's sum one coefficient at a time, the others eigen-min redux_sum).",
+  "functions": [
+   "AutoOrienter::add_principal_axes",
+   "AutoOrienter::project_vertices",
+   "AutoOrienter::get_features"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1043,
+  "functions": [
+   "ModelVolume::is_fdm_support_painted",
+   "ModelVolume::is_fuzzy_skin_facets_painted",
+   "ModelVolume::is_seam_painted",
+   "ModelVolume::is_mm_painted",
+   "ModelObject::is_fdm_support_painted",
+   "ModelObject::is_seam_painted",
+   "ModelObject::is_mm_painted",
+   "ModelObject::is_fuzzy_skin_painted",
+   "Model::is_fdm_support_painted",
+   "Model::is_seam_painted",
+   "Model::is_mm_painted",
+   "FacetsAnnotation::empty"
+  ],
+  "evidence": "tests/model_native_parity.rs against tests/data/model/model.txt (gen.cpp, linked against the pinned libslic3r), line pnt: an object of two volumes, the volume, object and model paint predicates printed before any paint and after support, seam, multi-material and fuzzy-skin facets are set on one volume or the other with FacetsAnnotation::set_triangle_from_string; the 5 states x 11 flags equal."
+ },
+ {
+  "unit": "Model",
+  "round": 1043,
+  "functions": [
+   "ModelObject::merge_volumes",
+   "ModelVolume::reset_mesh"
+  ],
+  "evidence": "tests/model_native_parity.rs against tests/data/model/model.txt (gen.cpp, linked against the pinned libslic3r), line mrg: an object of three volumes (a part with seam paint, a modifier, a moved part), merge_volumes({0, 2}): one clone with the merged part (name Merged Parts, type, mesh digest, matrix, the reprojected seam facets) and the kept modifier, and the source volumes' meshes reset; all equal."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1043,
+  "evidence": "crates/cgal-min/tests/corefine_native_parity.rs (vectors from crates/cgal-min/tests/data/corefine/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::corefine(tm1, tm2, np1, np2) on 156 pairs of Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh (cubes on a grid, octahedra, folded height fields, rotated UV spheres and subdivided boxes, boxes shifted by whole or half units along one axis: coplanar faces, edges through vertices and along edges; two crossing cubes in one soup: a self-intersecting mesh), with the named parameters libslic3r passes: the defaults as CutSurface.cpp 4089 calls it, with throw_on_self_intersection(true) where an input self-intersects (58 pairs, 9 of them throw Self_intersection_exception), CutSurface.cpp 1418-1422's visitor + edge_is_constrained_map + throw_on_self_intersection(false) on the first mesh and do_not_modify(true) on the second (49), and the mirror, do_not_modify on the first and the map on the second (49); the meshes' address order, the box vectors' order of each filter call and each triangulation's face block order recorded from the generator's allocations): every call the user visitor receives (intersection points, edge splits and their new vertices, retriangulation edges, subfaces), both meshes after the call (every halfedge's next, prev, target and face, every vertex's halfedge and point, every face's halfedge) and the edge map of every edge (2,221 constrained), and the throws, equal; 1 passed. The triangulation stage on its own: crates/cgal-min/tests/corefinement_triangulate_native_parity.rs (192 pairs through Surface_intersection_visitor_for_corefinement's whole finalize with a recording output builder: 3,627 faces triangulated into 14,473 new faces with 17,540 new edges, every builder and visitor call and both meshes after nodes.finalize equal).",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::corefine"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/corefinement.rs (corefine, mark_all_edges, corefine_same_mesh for corefinement.h 371-376, which two &mut of one mesh cannot reach); internal/corefinement/visitor.rs (the constant mesh and Ecm_bind marks, triangulate_intersected_faces, finalize_triangulate), internal/corefinement/face_graph_utils.rs (triangulate_a_face), intersection_nodes.rs (finalize), projection_traits_3.rs (Filtered_projection_traits_3<Epeck>: the lazy normal and bases, the filtered projected predicates), the constrained Delaunay triangulation generic over its traits (triangulation_2.rs, constrained_triangulation_2.rs, constrained_delaunay_triangulation_2.rs, triangulation_data_structure_2.rs). FIDELITY-NOTEs (allocator): the meshes' address order, the box vectors' order (R1042) and each triangulation's face block address order (face_graph_utils.rs: 323 of 323 two-block triangulations had the first block above the second in one generator process, 47 of 48 below in another) are inputs of the Rust call. OPEN: Projected_intersect_3 (Constrained_triangulation_2::intersect over Projection_traits_3), reached only when two constraints cross, i.e. a mesh self-intersects; no self-intersecting pair was run without the throw. The named parameters are Corefine_parameters with the C++-named builders (corefinement.rs mod parameters: edge_is_constrained_map, throw_on_self_intersection, do_not_modify, all_default); the visitor parameter is corefine's argument. No non-manifold feature map (libslic3r passes none)."
+ },
+ {
+  "unit": "Geometry/VoronoiUtilsCgal",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/voronoi_planar_intersection_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/voronoi_planar_intersection/gen.cpp, built with the engine's compile and link line: the pin's VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection and is_voronoi_diagram_planar_angle on 300 diagrams; the angle check walks every vertex's edges through orientation_of_two_edges' linear, curved and mixed branches and get_parabolic_segment, which call to_cgal_point on Voronoi vertices (line 133), Points (line 134: the parabolas' foci and directrices) and Vec2d (line 135: the parabolic segments' ends)): both answers equal in all 300; 1 passed (R1043 run after the change).",
+  "functions": [
+   "to_cgal_point"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs: the three overloads of VoronoiUtilsCgal.cpp 133-135 are one generic to_cgal_point over the trait To_cgal_point (implemented for &VoronoiVertex, &Point, Vec2d); before R1043 they were to_cgal_point_vertex / _point / _vec2d, which the checklist did not find. Same bodies; no behaviour change."
+ },
+ {
+  "unit": "ExtrusionEntity",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/extrusion_entity_accessors_native_parity.rs (vectors from tests/data/extrusion_entity_accessors/gen.cpp, built with the engine's compile and link line, the pin's ExtrusionEntity.hpp / .cpp): 400 paths (0 to 9 points, a third closed, random roles, mm3_per_mm, widths and heights): size, empty, is_closed, min_mm3_per_mm, collect_polylines, reverse, get_overhang_degree after set_overhang_degree(-3..13), get_curve_degree after set_curve_degree(-3..13), can_merge against a copy and eight copies each with one member changed, role, can_reverse and is_force_no_extrusion before and after set_reverse, set_force_no_extrusion(true) and set_extrusion_role, is_force_no_extrusion after set_force_no_extrusion(false); 200 multi-paths (0 to 5 chained paths): size, empty, role, collect_polylines, can_reverse before and after set_reverse; 200 loops of every loop role: role, loop_role, loop_role after set_loop_role(elrSkirt), collect_polylines, is_loop, can_reverse. Integers equal, doubles bit-equal.",
+  "functions": [
+   "ExtrusionPath::size",
+   "ExtrusionPath::empty",
+   "ExtrusionPath::is_closed",
+   "ExtrusionPath::min_mm3_per_mm",
+   "ExtrusionPath::collect_polylines",
+   "ExtrusionPath::reverse",
+   "ExtrusionPath::set_overhang_degree",
+   "ExtrusionPath::get_overhang_degree",
+   "ExtrusionPath::set_curve_degree",
+   "ExtrusionPath::get_curve_degree",
+   "ExtrusionPath::can_merge",
+   "ExtrusionMultiPath::size",
+   "ExtrusionMultiPath::empty",
+   "ExtrusionMultiPath::role",
+   "ExtrusionMultiPath::collect_polylines",
+   "ExtrusionMultiPath::can_reverse",
+   "ExtrusionMultiPath::set_reverse",
+   "ExtrusionLoop::role",
+   "ExtrusionLoop::loop_role",
+   "ExtrusionLoop::set_loop_role",
+   "ExtrusionLoop::collect_polylines",
+   "ExtrusionLoop::is_loop",
+   "ExtrusionLoop::can_reverse",
+   "ExtrusionPath::role",
+   "ExtrusionPath::can_reverse",
+   "ExtrusionPath::is_force_no_extrusion",
+   "ExtrusionPath::set_force_no_extrusion",
+   "ExtrusionPath::set_extrusion_role"
+  ]
+ },
+ {
+  "unit": "Slicing",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/slicing_layer_height_limits_native_parity.rs (vectors from tests/data/slicing_layer_height_limits/gen.cpp, which includes the pin's Slicing.cpp and is built with the engine's compile and link line): 1,000 configurations of one to three nozzles, min / max layer heights 0 (the defaults' arm) or 0.001 to 1.2 mm, nozzle diameters 0.001 to 1.0 mm, every nozzle index: the inline functions over a PrintConfig and the Slicing:: functions over a DynamicPrintConfig of nullable float vectors, bit-equal. Also crates/libslic3r-rs/tests/layer_height_texture_native_parity.rs (tests/data/layer_height_texture/gen.cpp, the pin's library): generate_layer_height_texture on 240 random slicing parameters and layer lists, textures of 4 to 24 rows and columns, 21 with the 2nd level of detail (only where its cells stay inside it, as Slicing.cpp 905-906 asserts): the cell count and every byte equal.",
+  "functions": [
+   "min_layer_height_from_nozzle",
+   "max_layer_height_from_nozzle",
+   "Slicing::min_layer_height_from_nozzle",
+   "Slicing::max_layer_height_from_nozzle",
+   "generate_layer_height_texture"
+  ]
+ },
+ {
+  "unit": "Layer",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/layer_continuity_native_parity.rs (vectors from tests/data/layer_continuity/gen.cpp, which includes the pin's Layer.cpp and is built with the engine's compile and link line): ContinuitiousDistancer::to_lines on 300 point lists of 0 to 11 points (every line's end points equal); get_node_continuity_rang_limit on 600 width lists of 1 to 8 widths (some negative) with indices from -2 to past the end (the int dist_scale_threshold), bit-equal. Also crates/libslic3r-rs/tests/layer_accessors_native_parity.rs (tests/data/layer_accessors/gen.cpp, layers made through a subclass of the pin's Layer): Layer::id, Layer::set_id, Layer::bottom_z of 750 layers and zs_from_layers of 300 lists of 0 to 5 layers, bit-equal.",
+  "functions": [
+   "ContinuitiousDistancer::to_lines",
+   "get_node_continuity_rang_limit",
+   "Layer::id",
+   "Layer::set_id",
+   "Layer::bottom_z",
+   "zs_from_layers"
+  ]
+ },
+ {
+  "unit": "ShortestPath",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/shortest_path_flip_native_parity.rs (vectors from tests/data/shortest_path_flip/gen.cpp, which includes the pin's ShortestPath.cpp and is built with the engine's compile and link line): FlipEdge::flip on 300 edges and ConnectionCost::flip on 300 cost pairs, each after zero to three calls: points, source index and costs bit-equal.",
+  "functions": [
+   "FlipEdge::flip",
+   "ConnectionCost::flip"
+  ]
+ },
+ {
+  "unit": "Fill/FillRectilinear",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/fill_rectilinear_segment_append_native_parity.rs (vectors from tests/data/fill_rectilinear_segment_append/gen.cpp, which includes the pin's FillRectilinear.cpp and is built with the engine's compile and link line): 1,000 calls of each on polygons of 3 to 11 points with every pair of segment indices drawn at random (equal, forward, wrapping) and an output already holding 0 to 2 points: the output points equal.",
+  "functions": [
+   "polygon_segment_append",
+   "polygon_segment_append_reversed"
+  ]
+ },
+ {
+  "unit": "PrintObject",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/zero_gap_contact_pieces_native_parity.rs (vectors from tests/data/zero_gap_contact_pieces/gen.cpp, which includes the pin's PrintObject.cpp and is built with the engine's compile and link line): 1,500 sets of 0 to 3 quadrilateral pieces of 0.02 to 12 mm (thin ones, some with a hole) and erode radii negative, zero or up to about 1.5 mm scaled: is_significant_contact_piece of every piece and the pieces filter_significant_contact_pieces keeps, equal. Also crates/libslic3r-rs/tests/zero_gap_threshold_native_parity.rs (tests/data/zero_gap_threshold/gen.cpp, PrintObject.cpp included): zero_gap_threshold_rad for every support_threshold_angle from -10 to 120, bit-equal.",
+  "functions": [
+   "is_significant_contact_piece",
+   "filter_significant_contact_pieces",
+   "zero_gap_threshold_rad"
+  ]
+ },
+ {
+  "unit": "Print",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/convex_outline_gap_native_parity.rs (vectors from tests/data/convex_outline_gap/gen.cpp, which includes the pin's Print.cpp and is built with the engine's compile and link line): 2,000 pairs of polygons of 1 to 7 points, near each other or apart: the gap bit-equal.",
+  "functions": [
+   "convex_outline_gap"
+  ]
+ },
+ {
+  "unit": "GCode",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/need_smooth_speed_native_parity.rs (vectors from tests/data/need_smooth_speed/gen.cpp, which includes the pin's GCode.cpp and is built with the engine's compile and link line): 2,000 pairs of smooth speeds, half within three ulps of the step of 10 either way: the answer equal (934 true).",
+  "functions": [
+   "need_smooth_speed"
+  ]
+ },
+ {
+  "unit": "Support/TreeSupport",
+  "round": 1043,
+  "evidence": "crates/libslic3r-rs/tests/tree_support_helpers_native_parity.rs (vectors from tests/data/tree_support_helpers/gen.cpp, which includes the pin's Support/TreeSupport.cpp and is built with the engine's compile and link line): dot_with_unscale, vsize2_with_unscale and normal on 1,000 random point pairs and scales; move_inside_expoly (the first ExPolygon), move_inside_expolys, find_closest_ex and is_inside_ex (the ExPolygons overload) on 1,500 sets of 1 to 3 quadrilateral ExPolygons (some with a hole), random points, distances of -1 to 5 mm and move limits up to 20 mm or none; on the same sets move_outside_expolys, move_out_expolys (the distance's absolute value, a limit of 30 mm where there is none) avoid_object_remove_extra_small_parts of the first ExPolygon against the others shifted onto it, and is_stable of the first ExPolygon at heights up to 5,155 mm (105 unstable); bounding_box_middle of 500 boxes with negative corners: integers equal, doubles bit-equal.",
+  "functions": [
+   "dot_with_unscale",
+   "vsize2_with_unscale",
+   "normal",
+   "move_inside_expoly",
+   "move_inside_expolys",
+   "find_closest_ex",
+   "is_inside_ex",
+   "bounding_box_middle",
+   "move_outside_expolys",
+   "move_out_expolys",
+   "is_stable",
+   "avoid_object_remove_extra_small_parts"
+  ]
  }
 ]

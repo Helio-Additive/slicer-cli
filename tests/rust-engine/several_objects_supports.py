@@ -51,7 +51,7 @@ CASES = {
     "dontcare-no-tower": dict(DONTCARE, enable_prime_tower="0"),
     "dontcare-normal-tower": dict(DONTCARE, support_type="normal(auto)"),
     # With a 3 mm outer brim: the skirt goes around both objects, their supports and the brims (Print.cpp 2893-2935;
-    # R1041 SKIRT_SEVERAL_OBJECTS_SUPPORTS).
+    # R1041 SKIRT_SEVERAL_OBJECTS_SUPPORTS), the supports' first-layer islands each by its object's shift (R1043).
     "dontcare-brim-tower": dict(DONTCARE, brim_type="outer_only", brim_width="3"),
     # Printed by object (no tower: Print::apply turns it off for a print by object of several objects): each object
     # through its own ToolOrdering with its supports (ByObjectPrintData.cpp 86-208), and a travel's lift asks the
@@ -66,10 +66,9 @@ CASES = {
 }
 # The tower's position (main.cpp 4621-4634, R1040 CLI_ARRANGE_TOWER_POSITION) and with it the bed-mesh area and the
 # tower's moves are slicer_cli's now.
-OPEN = {
-    # The bed-mesh area's Y minimum (G29 A ... Y91.7991 against the port's Y92.0509) and the skirt loops around it.
-    "dontcare-brim-tower": ["g29", "gcode", "gcode_without_tower"],
-}
+# The bed-mesh area of `dontcare-brim-tower` and the skirt around it take each object's first support layer's islands
+# moved by that object's shift (Print.cpp 3061-3080; R1043 SKIRT_SUPPORT_ISLANDS_OBJECT_SHIFT).
+OPEN = {}
 TOWER_MOVE = re.compile(r"^G1 .*Y(2\d\d\.\d*)")
 
 

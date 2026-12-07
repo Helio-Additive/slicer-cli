@@ -6,8 +6,9 @@ the same way when its meshes are in model parts (the production extension) and e
 THREEMF_SEVERAL_OBJECTS; before, it refused the project). The projects are slicer_cli's own `--slice 1 --export-3mf`
 of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r-rs/tests/data/threemf_build_items),
 sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
-one worker. The two cubes with an
-object setting of its own (`wall_loops` 4 on one object) keep the refusal: that is #55 step 3. The two cubes with a
+one worker. Objects with settings
+of their own slice with them (#55 step 3, R1043 THREEMF_OBJECT_OWN_SETTINGS); a part with settings of its own keeps
+the refusal. The two cubes with a
 settings file (`--config`) keep the project's keys the file does not state, as main.cpp loads it over the project.
 
 Usage: python3 threemf_several_objects.py <slicer_cli-rust>
@@ -58,22 +59,46 @@ def main():
         if run.returncode != 0 or got != ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718):
             print(f"FAIL cubes.3mf --config: exit {run.returncode}, sha256 / lines {got}")
             failures += 1
-    # An object with a setting of its own: not covered yet, so the port still refuses the project.
-    with tempfile.TemporaryDirectory() as tmp:
-        own = os.path.join(tmp, "own.3mf")
-        with zipfile.ZipFile(os.path.join(DATA, "cubes.3mf")) as src, zipfile.ZipFile(own, "w", zipfile.ZIP_DEFLATED) as dst:
+    # Objects with settings of their own (R1043 THREEMF_OBJECT_OWN_SETTINGS): the two cubes with wall_loops 4 on a.stl,
+    # and with wall_loops 1 and a 40% sparse infill on b.stl, each object sliced with its own region and object configs
+    # (PrintApply.cpp 2214-2291); a part with a setting of its own is not covered, so that project is still refused.
+    def edited(tmp, name, obj, extra, part=False):
+        path = os.path.join(tmp, name)
+        with zipfile.ZipFile(os.path.join(DATA, "cubes.3mf")) as src, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst:
             for info in src.infolist():
                 data = src.read(info.filename)
                 if info.filename == "Metadata/model_settings.config":
                     text = data.decode()
-                    key = '<metadata key="extruder" value="1"/>'
-                    data = text.replace(key, key + '\n    <metadata key="wall_loops" value="4"/>', 1).encode()
+                    if part:
+                        key = '<metadata key="name" value="' + obj + '"/>\n      <metadata key="matrix"'
+                        data = text.replace(key, '<metadata key="name" value="' + obj + '"/>\n      ' + extra + '\n      <metadata key="matrix"', 1).encode()
+                    else:
+                        key = '<metadata key="name" value="' + obj + '"/>\n    <metadata key="extruder" value="1"/>'
+                        data = text.replace(key, key + "\n    " + extra, 1).encode()
                 dst.writestr(info, data)
-        run = subprocess.run([binary, "-o", "out.gcode", "own.3mf"], cwd=tmp, capture_output=True, text=True)
+        return name
+    own_cases = [
+        ("own-a.3mf", "a.stl", '<metadata key="wall_loops" value="4"/>', ("ff0a27eb547603467f7ca01a8ed0825ce7ad3f7198f5c7dabcc04f432178dee4", 27159)),
+        ("own-b.3mf", "b.stl", '<metadata key="wall_loops" value="1"/>\n    <metadata key="sparse_infill_density" value="40%"/>',
+         ("7f71bc29d48b04fae2255b12250848bc4fe5fcadf7ea1012ec6b3009127c85d7", 31809)),
+    ]
+    for name, obj, extra, want in own_cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            edited(tmp, name, obj, extra)
+            run = subprocess.run([binary, "-o", "out.gcode", name], cwd=tmp, capture_output=True, text=True)
+            out = os.path.join(tmp, "out.gcode")
+            data = open(out, "rb").read() if os.path.exists(out) else b""
+            got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
+            if run.returncode != 0 or got != want:
+                print(f"FAIL {name}: exit {run.returncode}, sha256 / lines {got}, want {want}")
+                failures += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        edited(tmp, "part.3mf", "a.stl", '<metadata key="wall_loops" value="4"/>', part=True)
+        run = subprocess.run([binary, "-o", "out.gcode", "part.3mf"], cwd=tmp, capture_output=True, text=True)
         if run.returncode == 0 or os.path.exists(os.path.join(tmp, "out.gcode")):
-            print(f"FAIL own.3mf: an object with its own settings was sliced (exit {run.returncode})")
+            print(f"FAIL part.3mf: a part with its own settings was sliced (exit {run.returncode})")
             failures += 1
-    print(f"{len(CASES) + 2} projects, {failures} failures")
+    print(f"{len(CASES) + 4} projects, {failures} failures")
     return 1 if failures else 0
 
 

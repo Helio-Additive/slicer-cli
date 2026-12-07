@@ -438,14 +438,82 @@ pub fn duplicate_objects_arranged(
     arrange_objects(model, bed, params, vfn);
 }
 
+/// main.cpp 2893-2909 `engine_profiles_dir` and 2934-2938 `engine_resources_root` (Bambu build): the resources root the
+/// front end hands `set_resources_dir` (`configure_engine_resources`, 2950-2961): the parent of the first profiles
+/// directory that exists beside the executable (a checkout's references/BambuStudio/resources/profiles one or two
+/// levels up, a package's resources/profiles), canonical; `None` when there is none (slicer_cli then prints
+/// `Engine resources: <not found>`). The main.cpp list ends with one absolute path of its author's machine, left out
+/// here.
+pub fn engine_resources_root(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let candidates = [
+        exe_dir.join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
+        exe_dir.join("..").join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
+        exe_dir.join("..").join("resources").join("profiles"),
+        exe_dir.join("resources").join("profiles"),
+    ];
+    let profiles = candidates.into_iter().find(|p| p.is_dir())?;
+    std::fs::canonicalize(profiles.join("..")).ok()
+}
+
+/// Print.cpp 3116-3153 `Print::get_filament_temp_type` with its resources lookup: the three lists from
+/// `<resources>/info/filament_info.json` (`high_temp_filament`, `low_temp_filament`, `high_low_compatible_filament`)
+/// when the file parses, else Print.cpp's fallback lists (3140-3142), built once per process as the C++ static map
+/// is. `resources` is the root [`engine_resources_root`] gives for this executable (`None`: not found).
+pub fn filament_temp_type_lists(resources: Option<&std::path::Path>) -> [Vec<String>; 3] {
+    let parsed = resources.and_then(|root| {
+        let text = std::fs::read_to_string(root.join("info").join("filament_info.json")).ok()?;
+        let j: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let list = |key: &str| -> Option<Vec<String>> {
+            j.get(key)?.as_array()?.iter().map(|v| v.as_str().map(str::to_owned)).collect()
+        };
+        Some([list("high_temp_filament")?, list("low_temp_filament")?, list("high_low_compatible_filament")?])
+    });
+    parsed.unwrap_or_else(|| {
+        let v = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        [
+            v(&["ABS", "ASA", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-GF", "PPA-CF", "ABS-Aero", "ABS-GF"]),
+            v(&["PLA", "TPU", "PLA-CF", "PLA-AERO", "PVA", "BVOH"]),
+            v(&["HIPS", "PETG", "PCTG", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"]),
+        ]
+    })
+}
+
+/// Print.cpp 3146-3152: the type of `filament_type` in the three lists (high-low compatible first, then high, then
+/// low temperature; Undefine when in none).
+pub fn filament_temp_type_in(lists: &[Vec<String>; 3], filament_type: &str) -> crate::print::FilamentTempType {
+    use crate::print::FilamentTempType;
+    let has = |list: &Vec<String>| list.iter().any(|s| s == filament_type);
+    if has(&lists[2]) {
+        FilamentTempType::HighLowCompatible
+    } else if has(&lists[0]) {
+        FilamentTempType::HighTemp
+    } else if has(&lists[1]) {
+        FilamentTempType::LowTemp
+    } else {
+        FilamentTempType::Undefine
+    }
+}
+
+/// R1043 gate FILAMENT_TEMP_TYPE_RESOURCES (faithful): Print.cpp 3116-3153 `Print::get_filament_temp_type` for this
+/// executable, its lists read once (the C++ static map) from the resources root the front end's lookup finds beside it
+/// ([`engine_resources_root`]): filament_info.json with resources, the fallback lists without (what a slicer_cli build
+/// that finds none, like the one-worker reference build, uses). `=0`: print.rs's table (the fallback lists).
+pub fn get_filament_temp_type(filament_type: &str) -> crate::print::FilamentTempType {
+    static LISTS: std::sync::OnceLock<[Vec<String>; 3]> = std::sync::OnceLock::new();
+    let lists = LISTS.get_or_init(|| {
+        let root = std::env::current_exe().ok().and_then(|exe| exe.parent().and_then(engine_resources_root));
+        filament_temp_type_lists(root.as_deref())
+    });
+    filament_temp_type_in(lists, filament_type)
+}
+
 /// ModelArrange.cpp 117-182 `ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const DynamicPrintConfig&
 /// config)` (the ModelInstance's object passed beside it): `get_arrange_poly` (91-111: the instance's arrange polygon,
 /// `bed_idx` 0), the first extruder's bed and print temperatures (121-144), and (R1040, gate
 /// CLI_ARRANGE_SUPPORT_BRIM_WIDTH) the supports' brim width, the height and the name (158-181). Moved here from
 /// app_slice.rs in R1041. The filament temperature types (146-155, R1042 CLI_ARRANGE_FILAMENT_TEMP_TYPE) go through
-/// print.rs's `Print::get_filament_temp_type`, which holds Print.cpp's fallback lists (3140-3142): what slicer_cli reads
-/// when it finds no resources directory; with one it reads resources/info/filament_info.json, whose lists differ
-/// (PETG, PCTG low temperature there, ASA-CF, ASA-AERO, TPU-AMS, PETG-CF added).
+/// [`get_filament_temp_type`] (R1043 FILAMENT_TEMP_TYPE_RESOURCES): filament_info.json when the front end's resources
+/// lookup finds a resources root beside the executable, Print.cpp's fallback lists (3140-3142) when it does not.
 pub fn get_instance_arrange_poly(
     object: &crate::model::ModelObject,
     instance: &crate::model::ModelInstance,
@@ -497,7 +565,12 @@ pub fn get_instance_arrange_poly(
                 // ConfigOptionVector::get_at: the value at the index, the first one past the end
                 let idx = (id - 1).max(0) as usize;
                 let type_str = types.get(idx).or_else(|| types.first()).cloned().unwrap_or_default();
-                filament_temp_types.insert(crate::print::Print::get_filament_temp_type(&type_str) as i32);
+                let temp_type = if crate::faithful_gate("FILAMENT_TEMP_TYPE_RESOURCES") {
+                    get_filament_temp_type(&type_str)
+                } else {
+                    crate::print::Print::get_filament_temp_type(&type_str)
+                };
+                filament_temp_types.insert(temp_type as i32);
             }
             ap.filament_temp_type = crate::print::Print::get_compatible_filament_type(&filament_temp_types);
         }
@@ -697,5 +770,42 @@ mod tests {
         ]);
         let result = get_arrange_poly(vec![a]);
         assert!(!result.poly.contour.points.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod filament_temp_type_tests {
+    use super::*;
+
+    /// R1043 FILAMENT_TEMP_TYPE_RESOURCES: Print::get_filament_temp_type against the pin's
+    /// (tests/data/filament_temp_type: gen.cpp run with the pinned BambuStudio resources and without a resources
+    /// directory), 20 filament types each way; and the front end's lookup of the resources root from an executable
+    /// two levels below the repository (as `target/<dir>/slicer_cli-rust`) and from a directory with none.
+    #[test]
+    fn filament_temp_types_match_the_pin_with_and_without_resources() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo = manifest.join("../..");
+        let text = std::fs::read_to_string(manifest.join("tests/data/filament_temp_type/vectors.txt")).unwrap();
+        // An existing directory two levels below the repository, as target/<dir> is for a job-check binary.
+        let exe_dir = repo.join("crates").join("libslic3r-rs");
+        let found = engine_resources_root(&exe_dir).expect("a resources root two levels below the repository");
+        assert_eq!(found, std::fs::canonicalize(repo.join("references/BambuStudio/resources")).unwrap());
+        assert!(engine_resources_root(&std::env::temp_dir().join("no-such-dir").join("x")).is_none());
+        let with = filament_temp_type_lists(Some(&found));
+        let without = filament_temp_type_lists(None);
+        let mut lists = &with;
+        let mut checked = 0;
+        for line in text.lines() {
+            match line {
+                "with" => lists = &with,
+                "without" => lists = &without,
+                _ => {
+                    let (name, want) = line.split_once(' ').unwrap();
+                    assert_eq!(filament_temp_type_in(lists, name) as i32, want.parse::<i32>().unwrap(), "{line}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 40);
     }
 }

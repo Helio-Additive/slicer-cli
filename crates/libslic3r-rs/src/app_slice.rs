@@ -3532,7 +3532,8 @@ pub fn slice_3mf_to_gcode_for_cli(
     // (model parts, several build items) is sliced as the pin slices it, one PrintObject per build item
     // (bbs_3mf.cpp `_load_model_from_file`, one ModelObject each): the first item through the path below, the
     // others through `threemf_extra_print_object`.
-    let extra_items: Vec<Parsed3mfModel> = threemf_several_plain_items(input);
+    let (extra_items, own_settings) = threemf_several_plain_items(input);
+    let own_settings_any = own_settings.iter().any(|keys| !keys.is_empty());
     let several_objects = !extra_items.is_empty();
     let (loaded, scoped) = load_3mf_model_items(input, true, several_objects)
         .with_context(|| format!("Failed to load 3MF: {:?}", input))?;
@@ -3795,7 +3796,9 @@ pub fn slice_3mf_to_gcode_for_cli(
                 model_slots = None;
             }
         }
-        if scoped.region_geometry && crate::faithful_gate("MODEL_GEOMETRY_REGIONS") && mmu_facets.is_empty() {
+        // R1043: with several objects of their own settings each object's regions come from its own keys
+        // (threemf_object_configs), not from one plan over the merged model.
+        if scoped.region_geometry && crate::faithful_gate("MODEL_GEOMETRY_REGIONS") && mmu_facets.is_empty() && !own_settings_any {
             geometry_regions = crate::print_object_slice::ModelGeometryRegions::new(model, full, -mesh.bounding_box().min.z);
         }
     }
@@ -4179,6 +4182,14 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
 
     info!("Creating PrintObject...");
+    // R1043 THREEMF_OBJECT_OWN_SETTINGS: the print's region and object configs as the base of every object's own, and
+    // the first object's own keys over them (PrintApply.cpp 2214-2263).
+    let (base_region_config, base_object_config) = (region_config.clone(), object_config.clone());
+    let (region_config, object_config) = match own_settings.first() {
+        Some(keys) if !keys.is_empty() => threemf_object_configs(keys, &region_config, &object_config)
+            .context("an object's own settings")?,
+        _ => (region_config, object_config),
+    };
     let mut print_object = PrintObject::with_config(mesh, object_config);
     print_object.object_layers = object_layering.map(|(_, layers)| layers);
     // The first instance's identify_id drives the `; OBJECT_ID:` comments.
@@ -4335,7 +4346,16 @@ pub fn slice_3mf_to_gcode_for_cli(
     // instance (model_settings.config's identify_id, in the same order).
     for (k, item) in extra_items.into_iter().enumerate() {
         let label_id = item_ids.get(k + 1).copied().flatten().or_else(|| identify_ids.get(k + 1).copied());
-        print.add_object(threemf_extra_print_object(item, extra_object_config.clone(), job_filament_count, label_id, k + 1));
+        if own_settings_any {
+            // R1043 THREEMF_OBJECT_OWN_SETTINGS: this object's region and object configs, its own keys over the print's
+            // (an object without keys of its own takes the print's), its regions its own (Print::add_object_with_regions).
+            let keys = own_settings.get(k + 1).cloned().unwrap_or_default();
+            let (region, object) = threemf_object_configs(&keys, &base_region_config, &base_object_config)
+                .context("an object's own settings")?;
+            print.add_object_with_regions(threemf_extra_print_object(item, object, job_filament_count, label_id, k + 1), vec![region]);
+        } else {
+            print.add_object(threemf_extra_print_object(item, extra_object_config.clone(), job_filament_count, label_id, k + 1));
+        }
     }
 
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
@@ -4534,11 +4554,11 @@ pub struct Loaded3mf {
 /// R1041 THREEMF_SEVERAL_OBJECTS: the build items after the first of a project the merged load refuses (its meshes in
 /// model parts, several build items), when every item is a plain object (one model volume, no paint, no painted seam,
 /// no negative volume); empty otherwise (the project keeps today's path).
-fn threemf_several_plain_items(input: &Path) -> Vec<Parsed3mfModel> {
+fn threemf_several_plain_items(input: &Path) -> (Vec<Parsed3mfModel>, Vec<Vec<(String, String)>>) {
     if !crate::faithful_gate("THREEMF_SEVERAL_OBJECTS") || load_3mf_model(input, false).is_ok() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    let Ok(items) = load_3mf_build_items(input) else { return Vec::new() };
+    let Ok(items) = load_3mf_build_items(input) else { return (Vec::new(), Vec::new()) };
     let plain = |item: &Parsed3mfModel| {
         item.mmu_facets.is_empty()
             && item.seam_facets.is_empty()
@@ -4548,10 +4568,27 @@ fn threemf_several_plain_items(input: &Path) -> Vec<Parsed3mfModel> {
             && item.paint_segments[0].0 == 0
             && item.paint_raw_vertices.len() == item.mesh.vertices().len()
     };
-    if items.len() < 2 || !items.iter().all(plain) || !threemf_objects_have_no_own_settings(input) {
-        return Vec::new();
+    if items.len() < 2 || !items.iter().all(plain) {
+        return (Vec::new(), Vec::new());
     }
-    items.into_iter().skip(1).collect()
+    // R1043 THREEMF_OBJECT_OWN_SETTINGS (faithful): objects with settings of their own (object-level keys the live
+    // region or object config takes) slice with their own region and object configs; `=0`, and for anything else
+    // (a part's own settings, modifiers, another filament, a key neither config takes), the refusal stays.
+    let own = if crate::faithful_gate("THREEMF_OBJECT_OWN_SETTINGS") {
+        match threemf_object_own_settings(input) {
+            Some(own) if own.len() == items.len() => own,
+            _ => return (Vec::new(), Vec::new()),
+        }
+    } else if threemf_objects_have_no_own_settings(input) {
+        vec![Vec::new(); items.len()]
+    } else {
+        return (Vec::new(), Vec::new());
+    };
+    let (r0, o0) = (crate::region_config::PrintRegionConfig::default(), PrintObjectConfig::default());
+    if own.iter().any(|keys| threemf_object_configs(keys, &r0, &o0).is_none()) {
+        return (Vec::new(), Vec::new());
+    }
+    (items.into_iter().skip(1).collect(), own)
 }
 
 /// R1041 THREEMF_SEVERAL_OBJECTS: whether Metadata/model_settings.config gives no object or part a setting of its own
@@ -4624,6 +4661,113 @@ fn threemf_objects_have_no_own_settings(input: &Path) -> bool {
             _ => {}
         }
     }
+}
+
+/// R1043 THREEMF_OBJECT_OWN_SETTINGS: per build item (in the build's order), the settings model_settings.config gives
+/// its object of its own (object-level `metadata` keys other than `name` and an `extruder` of 0 or 1), as
+/// bbs_3mf.cpp `_load_model_from_file` puts them in `ModelObject::config`; `None` when a part has settings of its own,
+/// a part is not a `normal_part` (modifiers, negative volumes) or an object names another filament (not covered:
+/// the refusal stays).
+fn threemf_object_own_settings(input: &Path) -> Option<Vec<Vec<(String, String)>>> {
+    use quick_xml::{events::Event, Reader};
+    let file = fs::File::open(input).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let read = |archive: &mut zip::ZipArchive<fs::File>, name: &str| -> Option<String> {
+        let mut s = String::new();
+        archive.by_name(name).ok()?.read_to_string(&mut s).ok()?;
+        Some(s)
+    };
+    let model_xml = read(&mut archive, "3D/3dmodel.model")?;
+    let settings = read(&mut archive, "Metadata/model_settings.config").unwrap_or_default();
+    const PART_KEYS: [&str; 8] = [
+        "name", "matrix", "source_file", "source_object_id", "source_volume_id", "source_offset_x", "source_offset_y",
+        "source_offset_z",
+    ];
+    let mut own: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+    let mut reader = Reader::from_str(&settings);
+    let (mut object, mut in_part): (Option<String>, bool) = (None, false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => {
+                let attr = |name: &str| {
+                    tag.try_get_attribute(name).ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+                };
+                match tag.name().as_ref() {
+                    b"object" => {
+                        object = attr("id");
+                        if let Some(id) = &object {
+                            own.entry(id.clone()).or_default();
+                        }
+                    }
+                    b"part" => {
+                        in_part = true;
+                        if attr("subtype").is_some_and(|t| t != "normal_part") {
+                            return None;
+                        }
+                    }
+                    b"metadata" if in_part => {
+                        if attr("key").is_some_and(|key| !PART_KEYS.contains(&key.as_str())) {
+                            return None;
+                        }
+                    }
+                    b"metadata" => {
+                        if let (Some(id), Some(key)) = (object.as_ref(), attr("key")) {
+                            let value = attr("value").unwrap_or_default();
+                            match key.as_str() {
+                                "name" => {}
+                                "extruder" => {
+                                    if !matches!(value.trim().parse::<i32>().ok(), Some(0 | 1)) {
+                                        return None;
+                                    }
+                                }
+                                _ => own.entry(id.clone()).or_default().push((key, value)),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(tag)) => match tag.name().as_ref() {
+                b"object" => object = None,
+                b"part" => in_part = false,
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Err(_) => return None,
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut reader = Reader::from_str(&model_xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) if tag.name().as_ref() == b"item" => {
+                let id = tag.try_get_attribute("objectid").ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                out.push(id.and_then(|id| own.get(&id).cloned()).unwrap_or_default());
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+/// R1043 THREEMF_OBJECT_OWN_SETTINGS: an object's region and object configs with its own settings over the print's
+/// (PrintApply.cpp `object_config_from_model_object` and `generate_print_object_regions`, 1045-1091: the object's
+/// ModelConfig applied over the print's region and object configs); `None` when a key is neither a region nor an
+/// object key of the live structs (the refusal stays).
+fn threemf_object_configs(
+    own: &[(String, String)], region: &crate::region_config::PrintRegionConfig, object: &PrintObjectConfig,
+) -> Option<(crate::region_config::PrintRegionConfig, PrintObjectConfig)> {
+    let (mut region, mut object) = (region.clone(), object.clone());
+    for (key, value) in own {
+        let r = region.set_deserialize(key, value);
+        let o = object.set_deserialize(key, value);
+        if !r && !o {
+            return None;
+        }
+    }
+    Some((region, object))
 }
 
 /// R1041 THREEMF_SEVERAL_OBJECTS: the label id of each build item's instance, in the build's order:

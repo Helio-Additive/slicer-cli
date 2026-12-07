@@ -271,20 +271,37 @@ use impl_::Orientation;
 // VoronoiUtilsCgal.cpp:131 using CGAL_Point = impl::K::Point_2;
 type CgalPoint = impl_::CgalPoint;
 
+/// The three overloads of `to_cgal_point` (VoronoiUtilsCgal.cpp:133-135), one per argument type
+trait To_cgal_point {
+    fn to_cgal_point(self) -> CgalPoint;
+}
+
 // VoronoiUtilsCgal.cpp:133 inline CGAL_Point to_cgal_point(const VD::vertex_type *pt) { return {pt->x(), pt->y()}; }
-#[inline]
-fn to_cgal_point_vertex(pt: &bpv::VoronoiVertex) -> CgalPoint {
-    [pt.x(), pt.y()]
+impl To_cgal_point for &bpv::VoronoiVertex {
+    #[inline]
+    fn to_cgal_point(self) -> CgalPoint {
+        [self.x(), self.y()]
+    }
 }
 // VoronoiUtilsCgal.cpp:134 inline CGAL_Point to_cgal_point(const Point &pt) { return {pt.x(), pt.y()}; }
-#[inline]
-fn to_cgal_point_point(pt: &Point) -> CgalPoint {
-    [pt.x as f64, pt.y as f64]
+impl To_cgal_point for &Point {
+    #[inline]
+    fn to_cgal_point(self) -> CgalPoint {
+        [self.x as f64, self.y as f64]
+    }
 }
 // VoronoiUtilsCgal.cpp:135 inline CGAL_Point to_cgal_point(const Vec2d &pt) { return {pt.x(), pt.y()}; }
+impl To_cgal_point for crate::geometry::Vec2d {
+    #[inline]
+    fn to_cgal_point(self) -> CgalPoint {
+        [self.x, self.y]
+    }
+}
+
+/// VoronoiUtilsCgal.cpp:133-135 `to_cgal_point(pt)` for a Voronoi vertex, a `Point` or a `Vec2d`
 #[inline]
-fn to_cgal_point_vec2d(pt: crate::geometry::Vec2d) -> CgalPoint {
-    [pt.x, pt.y]
+fn to_cgal_point<T: To_cgal_point>(pt: T) -> CgalPoint {
+    pt.to_cgal_point()
 }
 
 // VoronoiUtilsCgal.cpp:137-142
@@ -432,9 +449,9 @@ fn get_parabolic_segment(diagram: &bpv::VoronoiDiagram, edge_id: usize, segments
     let v0 = &diagram.vertices()[v0];
     let v1 = &diagram.vertices()[v1];
     let focus_side = impl_::opposite(impl_::orientation(
-        to_cgal_point_vertex(v0),
-        to_cgal_point_vertex(v1),
-        to_cgal_point_point(&focus_pt),
+        to_cgal_point(v0),
+        to_cgal_point(v1),
+        to_cgal_point(&focus_pt),
     ));
 
     // VoronoiUtilsCgal.cpp:207
@@ -481,9 +498,9 @@ fn orientation_of_two_edges(
         let a1 = &diagram.vertices()[diagram.vertex1(edge_a_id).unwrap()];
         let b1 = &diagram.vertices()[diagram.vertex1(edge_b_id).unwrap()];
         orientation = impl_::orientation(
-            to_cgal_point_vertex(a0),
-            to_cgal_point_vertex(a1),
-            to_cgal_point_vertex(b1),
+            to_cgal_point(a0),
+            to_cgal_point(a1),
+            to_cgal_point(b1),
         );
     } else if edge_a.is_curved() && edge_b.is_curved() {
         // VoronoiUtilsCgal.cpp:225-237
@@ -493,14 +510,14 @@ fn orientation_of_two_edges(
         let parabolic_b = get_parabolic_segment(diagram, edge_b_id, segments);
         // orientation = ParabolicTangentToParabolicTangentOrientation{}(...);
         let orientation = impl_::parabolic_tangent_to_parabolic_tangent_orientation(
-            to_cgal_point_vec2d(parabolic_a.segment.a),
-            to_cgal_point_point(&parabolic_a.focus),
-            to_cgal_point_point(&parabolic_a.directrix.a),
-            to_cgal_point_point(&parabolic_a.directrix.b),
+            to_cgal_point(parabolic_a.segment.a),
+            to_cgal_point(&parabolic_a.focus),
+            to_cgal_point(&parabolic_a.directrix.a),
+            to_cgal_point(&parabolic_a.directrix.b),
             parabolic_a.is_focus_on_left,
-            to_cgal_point_point(&parabolic_b.focus),
-            to_cgal_point_point(&parabolic_b.directrix.a),
-            to_cgal_point_point(&parabolic_b.directrix.b),
+            to_cgal_point(&parabolic_b.focus),
+            to_cgal_point(&parabolic_b.directrix.a),
+            to_cgal_point(&parabolic_b.directrix.b),
             parabolic_b.is_focus_on_left,
         );
         // VoronoiUtilsCgal.cpp:237 return orientation;
@@ -520,11 +537,11 @@ fn orientation_of_two_edges(
         // orientation = ParabolicTangentToSegmentOrientation{}(to_cgal_point(parabolic.segment.a), to_cgal_point(linear_edge.vertex1()), ...);
         let linear_v1 = &diagram.vertices()[diagram.vertex1(linear_edge_id).unwrap()];
         orientation = impl_::parabolic_tangent_to_segment_orientation(
-            to_cgal_point_vec2d(parabolic.segment.a),
-            to_cgal_point_vertex(linear_v1),
-            to_cgal_point_point(&parabolic.focus),
-            to_cgal_point_point(&parabolic.directrix.a),
-            to_cgal_point_point(&parabolic.directrix.b),
+            to_cgal_point(parabolic.segment.a),
+            to_cgal_point(linear_v1),
+            to_cgal_point(&parabolic.focus),
+            to_cgal_point(&parabolic.directrix.a),
+            to_cgal_point(&parabolic.directrix.b),
             parabolic.is_focus_on_left,
         );
 

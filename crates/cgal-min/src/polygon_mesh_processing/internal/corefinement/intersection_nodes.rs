@@ -89,4 +89,20 @@ impl Intersection_nodes {
     pub fn call_put(&self, vd: crate::surface_mesh::SM_Vertex_index, i: usize, tm: &Surface_mesh) {
         tm.set_point(vd, self.get(i));
     }
+
+    /// intersection_nodes.h:289-313 `finalize(mesh_to_node_id_to_vertex)` without
+    /// autorefinement: every node's `exact_to_double` written to its vertex in the first mesh, then
+    /// in the second, where it has one
+    pub fn finalize(&self, tm1_vertices: &[crate::surface_mesh::SM_Vertex_index], tm2_vertices: &[crate::surface_mesh::SM_Vertex_index], tm1: &Surface_mesh, tm2: &Surface_mesh) {
+        debug_assert!(!self.doing_autorefinement);
+        for i in 0..self.enodes.len() {
+            let pt = self.get(i);
+            if tm1_vertices[i] != Surface_mesh::null_vertex() {
+                tm1.set_point(tm1_vertices[i], pt);
+            }
+            if tm2_vertices[i] != Surface_mesh::null_vertex() {
+                tm2.set_point(tm2_vertices[i], pt);
+            }
+        }
+    }
 }

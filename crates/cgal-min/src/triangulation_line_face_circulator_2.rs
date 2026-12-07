@@ -4,7 +4,7 @@
 
 use crate::exact_predicates_inexact_constructions_kernel::Point_2;
 use crate::r#enum::{COLLINEAR, LEFT_TURN, RIGHT_TURN};
-use crate::triangulation_2::Triangulation_2;
+use crate::triangulation_2::{Triangulation_2, Triangulation_traits_2};
 use crate::triangulation_data_structure_2::{ccw, cw, Face_handle, Vertex_handle, NULL_HANDLE};
 
 /// Triangulation_line_face_circulator_2.h:50-54, `enum State`
@@ -19,24 +19,24 @@ pub enum State {
 
 /// Triangulation_line_face_circulator_2.h:31-140, `class Triangulation_line_face_circulator_2`
 #[derive(Debug, Clone)]
-pub struct Triangulation_line_face_circulator_2 {
+pub struct Triangulation_line_face_circulator_2<P = Point_2> {
     pub pos: Face_handle,
     /// `_tr == nullptr` (the null circulator)
     pub is_null: bool,
     pub s: State,
     pub i: i32,
-    pub p: Point_2,
-    pub q: Point_2,
+    pub p: P,
+    pub q: P,
 }
 
-impl Triangulation_line_face_circulator_2 {
+impl<P: Clone> Triangulation_line_face_circulator_2<P> {
     /// Triangulation_line_face_circulator_2.h:146-232, `Triangulation_line_face_circulator_2(v, tr,
     /// dir)`: the face incident to v that the ray from v to dir enters. The face circulator around
     /// v starts at `v->face()`; `++` turns ccw, `--` cw (Triangulation_ds_circulators_2.h:247-283).
-    pub fn new(tr: &Triangulation_2, v: Vertex_handle, dir: &Point_2) -> Self {
-        let mut c = Triangulation_line_face_circulator_2 { pos: NULL_HANDLE, is_null: false, s: State::undefined, i: 0, p: tr.pt(v), q: *dir };
-        let p = c.p;
-        let q = c.q;
+    pub fn new<Gt: Triangulation_traits_2<Point_2 = P>>(tr: &Triangulation_2<Gt>, v: Vertex_handle, dir: &P) -> Self {
+        let mut c = Triangulation_line_face_circulator_2 { pos: NULL_HANDLE, is_null: false, s: State::undefined, i: 0, p: tr.pt(v), q: dir.clone() };
+        let p = c.p.clone();
+        let q = c.q.clone();
         let inc = |fc: Face_handle| -> Face_handle { tr.f(fc).neighbor(ccw(tr.f(fc).index(v))) };
         let dec = |fc: Face_handle| -> Face_handle { tr.f(fc).neighbor(cw(tr.f(fc).index(v))) };
 
@@ -100,7 +100,7 @@ impl Triangulation_line_face_circulator_2 {
     }
 
     /// Triangulation_line_face_circulator_2.h:415-465, `increment()`
-    pub fn increment(&mut self, tr: &Triangulation_2) {
+    pub fn increment<Gt: Triangulation_traits_2<Point_2 = P>>(&mut self, tr: &Triangulation_2<Gt>) {
         debug_assert!(self.pos != NULL_HANDLE);
         if self.s == State::vertex_vertex || self.s == State::edge_vertex {
             let mut o;

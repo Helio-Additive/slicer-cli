@@ -240,5 +240,17 @@
   "symbol": "CGAL::Exact_predicates_exact_constructions_kernel",
   "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_3",
   "note": "Epeck as MeshBoolean.cpp 112 and VoronoiUtilsCgal.cpp 149 use it: Point_2 and Line_2 on exact Gmpq values, and lazy_3::Point_3 (interval approximation, exact on demand) with the constructions and predicates the corefinement calls so far"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::SelfAdjointEigenSolver",
+  "rust": "crates/eigen-min/src/eigenvalues/self_adjoint_eigen_solver.rs:SelfAdjointEigenSolver3",
+  "note": "Matrix3d with eigenvectors (SelfAdjointEigenSolver.h compute, the 3x3 tridiagonalization, makeGivens, tridiagonal_qr_step), R1043"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Success",
+  "rust": "crates/eigen-min/src/eigenvalues/self_adjoint_eigen_solver.rs:ComputationInfo",
+  "note": "ComputationInfo of the solver, R1043"
  }
 ]

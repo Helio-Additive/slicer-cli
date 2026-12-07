@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod core;
+pub mod eigenvalues;
 pub mod geometry;
 pub mod jacobi;
 pub mod lu;

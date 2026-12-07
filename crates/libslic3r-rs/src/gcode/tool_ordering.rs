@@ -7970,6 +7970,94 @@ pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
     Ok((filament_sequences, filament_maps, maps_to_config))
 }
 
+/// ByObjectPrintData.cpp 117-145 (`ByObjectPrintData::build`, a printer with more than one extruder and one nozzle
+/// per extruder, without dynamic regrouping): the filaments every object's layers use, `all_filaments` (each object's
+/// `ToolOrdering(*obj, -1)` layer extruders in the objects' print order, `collect_filament_data` 61-83), are grouped
+/// onto the extruders once for the whole print (`get_recommended_filament_maps`, the print's filament map mode), and
+/// the result is the print's nozzle group result (`set_nozzle_group_result`); then, ByObjectPrintData.cpp 182-203,
+/// the maps go to the config: `update_filament_maps_to_config(update_used_filament_values(filament_map,
+/// get_extruder_map(false), get_used_filaments()), update_used_filament_values(filament_volume_map, get_volume_map(),
+/// get_used_filaments()), keep_user_nozzle_map ? filament_nozzle_map : get_nozzle_map())` when the result has no
+/// dynamic nozzle map. Returns the grouping and the maps handed to the config. `resolve_manual_nozzle_map` returns at
+/// once outside fmmNozzleManual (Print.cpp 3322-3345); mixed filaments are not expanded (no mixed slot here).
+pub fn by_object_grouping_with_maps(
+    config: &ToolOrderingPrintConfig,
+    all_filaments: &[Vec<u32>],
+) -> Result<(crate::multi_nozzle_utils::LayeredNozzleGroupResult, Option<FilamentMapsToConfig>), crate::filament_group::FilamentGroupError> {
+    use crate::print_config::enums::FilamentMapMode;
+    let print = LiveGroupingPrint::new(config.clone());
+    // ByObjectPrintData.cpp 115-125
+    let used_filaments = crate::filament_group::collect_sorted_used_filaments(all_filaments);
+    let physical_unprintables = print.get_physical_unprintable_filaments(&used_filaments);
+    let geometric_unprintables = print.get_geometric_unprintable_filaments();
+    let filament_unprintable_volumes = print.get_filament_unprintable_flow(&used_filaments);
+    // ByObjectPrintData.cpp 127-145
+    let grouping_result = ToolOrdering::get_recommended_filament_maps(
+        &print,
+        all_filaments,
+        FilamentMapMode::from_i32(cfg_int(config, "filament_map_mode")),
+        &physical_unprintables,
+        &geometric_unprintables,
+        &filament_unprintable_volumes,
+        &Default::default(),
+    )?;
+    print.set_nozzle_group_result(std::sync::Arc::new(grouping_result.clone()));
+    // ByObjectPrintData.cpp 192-203
+    if !grouping_result.is_support_dynamic_nozzle_map() {
+        let keep_user_nozzle_map = cfg_bool(config, "handle_hotend_as_extruder")
+            && cfg_int(config, "filament_map_mode") == FilamentMapMode::FmmNozzleManual as i32;
+        let grouped_used = grouping_result.get_used_filaments();
+        print.update_filament_maps_to_config(
+            crate::filament_group_utils::update_used_filament_values(
+                &cfg_ints(config, "filament_map"),
+                &grouping_result.get_extruder_map(false, -1),
+                &grouped_used,
+            ),
+            crate::filament_group_utils::update_used_filament_values(
+                &cfg_ints(config, "filament_volume_map"),
+                &grouping_result.get_volume_map(-1),
+                &grouped_used,
+            ),
+            if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
+        );
+    }
+    let maps_to_config = print.maps_to_config.borrow().clone();
+    Ok((grouping_result, maps_to_config))
+}
+
+/// ToolOrdering.cpp 3510-3635 `reorder_extruders_for_minimum_flush_volume(reorder_first_layer = false)` of one object
+/// of a print by object (ToolOrdering.cpp 476-484 `sort_and_build_data`) on a printer with more than one extruder and
+/// one nozzle per extruder, without dynamic regrouping: the grouping is the print's (3550-3553, made by
+/// [`by_object_grouping_with_maps`]), and `execute_filament_ordering` (2844-2873, support_multi_nozzle false) orders
+/// the object's layers on each extruder's flush matrix, the first layer kept as it is (prepare_ordering_context
+/// 2815-2842 with `!reorder_first_layer`).
+pub fn by_object_reorder_multi_extruder(
+    config: &ToolOrderingPrintConfig,
+    grouping_result: &crate::multi_nozzle_utils::LayeredNozzleGroupResult,
+    layer_filaments: &[Vec<u32>],
+) -> Vec<Vec<u32>> {
+    // Stage 1 (2176-2200)
+    let nozzle_flush_mtx = group_reorder::prepare_flush_matrices(config);
+    // prepare_ordering_context (2815-2842)
+    let filament_nums = cfg_strings(config, "filament_colour").len();
+    let filament_lists: Vec<u32> = (0..filament_nums as u32).collect();
+    let first_layer_filaments: Vec<u32> = layer_filaments.first().cloned().unwrap_or_default();
+    let get_custom_seq = group_reorder::create_custom_seq_function(config, true, &first_layer_filaments);
+    // execute_filament_ordering (2861-2869)
+    let filament_maps = grouping_result.get_extruder_map(true, -1);
+    let mut filament_sequences: Vec<Vec<u32>> = Vec::new();
+    crate::gcode::tool_order_utils::reorder_filaments_for_minimum_flush_volume(
+        &filament_lists,
+        &filament_maps,
+        layer_filaments,
+        &nozzle_flush_mtx,
+        Some(&*get_custom_seq),
+        Some(&mut filament_sequences),
+        &HashMap::new(),
+    );
+    filament_sequences
+}
+
 /// R1041 WIPING_SUPPORT_VOLUME_DOUBLE (faithful): ToolOrdering.cpp `mark_wiping_extrusions`, the support arm subtracts
 /// `ee->total_volume()` (a double) from the float `volume_to_wipe` without the `float(..)` cast the infill arm has: the
 /// difference is taken in double and rounded to float once. `=0`: the volume rounded to float first.

@@ -1072,6 +1072,60 @@ static void scenario_r1036()
         s += " " + g(GlobalFeatureFilaments::from_full_config(c));
         out(s);
     }
+    {
+        // R1043: the paint predicates of ModelVolume (Model.hpp 1176-1179), ModelObject (Model.cpp 1567-1585) and Model
+        // (1279-1292), as facets of each kind are painted on one of two volumes.
+        Model pm;
+        ModelObject *po = pm.add_object();
+        ModelVolume *v0 = po->add_volume(TriangleMesh(box_its(4, 4, 4, 0.f, 0.f, 0.f)));
+        ModelVolume *v1 = po->add_volume(TriangleMesh(box_its(2, 3, 1, 5.f, 0.f, 0.f)));
+        po->add_instance();
+        std::string s = "pnt";
+        auto flags = [&]() {
+            for (const ModelVolume *v : {v0, v1})
+                s += " " + std::to_string(int(v->is_fdm_support_painted())) + std::to_string(int(v->is_fuzzy_skin_facets_painted())) +
+                     std::to_string(int(v->is_seam_painted())) + std::to_string(int(v->is_mm_painted()));
+            s += " " + std::to_string(int(po->is_fdm_support_painted())) + std::to_string(int(po->is_seam_painted())) +
+                 std::to_string(int(po->is_mm_painted())) + std::to_string(int(po->is_fuzzy_skin_painted()));
+            s += " " + std::to_string(int(pm.is_fdm_support_painted())) + std::to_string(int(pm.is_seam_painted())) +
+                 std::to_string(int(pm.is_mm_painted()));
+        };
+        flags();
+        v1->supported_facets.set_triangle_from_string(0, "4");
+        flags();
+        v0->seam_facets.set_triangle_from_string(1, "8");
+        flags();
+        v1->mmu_segmentation_facets.set_triangle_from_string(2, "C");
+        flags();
+        v0->fuzzy_skin_facets.set_triangle_from_string(0, "4");
+        flags();
+        out(s);
+    }
+    {
+        // R1043: ModelObject::merge_volumes (Model.cpp 2860-2936): two of three volumes (one moved, one painted) merged
+        // into "Merged Parts", the painting reprojected, the third kept; the clone's volumes.
+        Model mm;
+        ModelObject *mo = mm.add_object();
+        ModelVolume *a = mo->add_volume(TriangleMesh(box_its(4, 4, 4, 0.f, 0.f, 0.f)));
+        mo->add_volume(TriangleMesh(box_its(2, 3, 1, 5.f, 0.f, 0.f)), ModelVolumeType::PARAMETER_MODIFIER);
+        ModelVolume *c = mo->add_volume(TriangleMesh(box_its(1, 1, 8, -1.f, -1.f, 0.f)));
+        c->set_offset(Vec3d(3, 2, 1));
+        a->seam_facets.set_triangle_from_string(1, "8");
+        mo->add_instance();
+        std::vector<int> idx{0, 2};
+        ModelObjectPtrs res = mo->merge_volumes(idx);
+        std::string s = "mrg " + hI(res.size());
+        for (ModelObject *r : res) {
+            s += " " + hI(r->volumes.size());
+            for (const ModelVolume *v : r->volumes)
+                s += " [" + hT(v->name) + " " + hI(int(v->type())) + " " + ITS(v->mesh().its) + " " + hM(v->get_matrix()) + " " +
+                     FACETS(*v, v->seam_facets) + "]";
+        }
+        s += " src";
+        for (const ModelVolume *v : mo->volumes) s += " " + hB(v->mesh().empty());
+        out(s);
+        // the clones stay alive (ModelObject has a private destructor; the generator exits right after)
+    }
 }
 
 int main()

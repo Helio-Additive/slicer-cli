@@ -740,6 +740,221 @@ impl AutoOrienter {
         self.orientations.extend(vecs);
     }
 
+    /// Orient.cpp 300-344 `void add_principal_axes()`: the principal axes of the surface (the eigenvectors of the
+    /// area-weighted second moment of the triangles about their centroid, eigen-min's SelfAdjointEigenSolver3),
+    /// each axis and its opposite snapped to the closest face normal within 1 degree, appended to the candidates.
+    /// The pin reads `mesh->its`; the port takes the mesh (the AutoOrienter here has no mesh member) and reads
+    /// `face_normals` as preprocess() left them. Every expression as the pin's build evaluates it: Vec3d cross
+    /// through eigen-min (fused differences), the norms and the Eigen expressions of the moments unfused, the float
+    /// normalization and dot through eigen-min (R1043).
+    pub fn add_principal_axes(&mut self, its: &crate::normal_utils::indexed_triangle_set) {
+        use eigen_min::core::dot::{dot3f, normalized3f};
+        use eigen_min::eigenvalues::self_adjoint_eigen_solver::{ComputationInfo, SelfAdjointEigenSolver3};
+        use eigen_min::geometry::ortho_methods::cross3;
+        let mut total_area = 0.0f64;
+        let mut first_moment = [0.0f64; 3];
+        let mut second_moment = [[0.0f64; 3]; 3];
+        for f in &its.indices {
+            let vtx = |k: usize| -> [f64; 3] {
+                let v = its.vertices[f[k] as usize];
+                [v.x as f64, v.y as f64, v.z as f64]
+            };
+            let (a, b, c) = (vtx(0), vtx(1), vtx(2));
+            let ba = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ca = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let cr = cross3(&ba, &ca);
+            // Vec3d::norm: sqrt of the unfused squaredNorm
+            let area = 0.5 * ((cr[0] * cr[0] + cr[1] * cr[1]) + cr[2] * cr[2]).sqrt();
+            if area <= 0. {
+                continue;
+            }
+            let s = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
+            total_area += area;
+            let w1 = area / 3.;
+            for i in 0..3 {
+                first_moment[i] += w1 * s[i];
+            }
+            let w2 = area / 12.;
+            for i in 0..3 {
+                for j in 0..3 {
+                    let m = ((a[i] * a[j] + b[i] * b[j]) + c[i] * c[j]) + s[i] * s[j];
+                    second_moment[i][j] += w2 * m;
+                }
+            }
+        }
+        if total_area < EPSILON {
+            return;
+        }
+        let centroid = [first_moment[0] / total_area, first_moment[1] / total_area, first_moment[2] / total_area];
+        let mut covariance = [[0.0f64; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                covariance[i][j] = second_moment[i][j] / total_area - centroid[i] * centroid[j];
+            }
+        }
+        let solver = SelfAdjointEigenSolver3::compute(&covariance);
+        if solver.info != ComputationInfo::Success {
+            return;
+        }
+        // Snap to a real face normal so that a planar cap lies exactly flat on the bed.
+        let snap_cos = (1. * std::f64::consts::PI / 180.).cos() as f32;
+        for k in 0..3 {
+            let col = [solver.eigenvectors[0][k] as f32, solver.eigenvectors[1][k] as f32, solver.eigenvectors[2][k] as f32];
+            let axis = normalized3f(&col);
+            for dir in [axis, [-axis[0], -axis[1], -axis[2]]] {
+                let mut best_dot = -1.0f32;
+                let mut best_idx = 0usize;
+                for (i, n) in self.face_normals.iter().enumerate() {
+                    let d = dot3f(&[n.x, n.y, n.z], &dir);
+                    if d > best_dot {
+                        best_dot = d;
+                        best_idx = i;
+                    }
+                }
+                let candidate = if best_dot > snap_cos { self.face_normals[best_idx] } else { Vec3f::new(dir[0], dir[1], dir[2]) };
+                self.orientations.push(candidate);
+            }
+        }
+    }
+
+    /// Orient.cpp 373-403 `void project_vertices(Vec3f orientation)`: each face's three vertices projected on the
+    /// orientation (Vec3f dot, eigen-min `dot3f`: the third product fused), their MAX3 / MEDIAN3 / mean, and the hull
+    /// faces' MAX3. The pin reads `mesh->its` and `mesh_convex_hull.its`; the port takes both meshes (its
+    /// AutoOrienter has no mesh members) (R1043).
+    pub fn project_vertices(
+        &mut self,
+        orientation: Vec3f,
+        its: &crate::normal_utils::indexed_triangle_set,
+        hull: &crate::normal_utils::indexed_triangle_set,
+    ) {
+        use eigen_min::core::dot::dot3f;
+        let o = [orientation.x, orientation.y, orientation.z];
+        let proj = |its: &crate::normal_utils::indexed_triangle_set, i: usize, k: usize| -> f32 {
+            let v = its.vertices[its.indices[i][k] as usize];
+            dot3f(&[v.x, v.y, v.z], &o)
+        };
+        let face_count = its.indices.len();
+        self.z_projected = DMatrix::zeros(face_count, 3);
+        self.z_max = DVector::zeros(face_count);
+        self.z_median = DVector::zeros(face_count);
+        self.z_mean = DVector::zeros(face_count);
+        for i in 0..face_count {
+            let (z0, z1, z2) = (proj(its, i, 0), proj(its, i, 1), proj(its, i, 2));
+            self.z_projected[(i, 0)] = z0;
+            self.z_projected[(i, 1)] = z1;
+            self.z_projected[(i, 2)] = z2;
+            self.z_max[i] = max3(z0, z1, z2);
+            self.z_median[i] = median3(z0, z1, z2);
+            self.z_mean[i] = (z0 + z1 + z2) / 3.0;
+        }
+        self.z_max_hull = DVector::zeros(hull.indices.len());
+        for i in 0..hull.indices.len() {
+            let (z0, z1, z2) = (proj(hull, i, 0), proj(hull, i, 1), proj(hull, i, 2));
+            self.z_max_hull[i] = max3(z0, z1, z2);
+        }
+    }
+
+    /// Orient.cpp 428-517 `CostItems get_features(Vec3f orientation, bool min_volume)` (previously calc_overhang),
+    /// after `project_vertices(orientation)`. The pin reads `mesh->bounding_box().area()`, `.radius()` and the
+    /// volume (`stats().volume`, else `its_volume`); the port takes those three from the caller (its AutoOrienter has
+    /// no mesh member). Eigen's evaluation (R1043): the sums eigen-min `redux_sum` (two 4-lane accumulators), except the
+    /// overhang's, whose select has no packet access (a scalar left-to-right sum); each coefficient's products unfused
+    /// (functor level); the face normal
+    /// projections are the dot of a strided row (Eigen 5's scalar inner-product loop, fma(n2, o2, fma(n1, o1, n0 * o0))); the thresholds
+    /// `total_min_z + FIRST_LAY_H - EPSILON` are computed in double and converted to the array's float.
+    pub fn get_features(&self, orientation: Vec3f, min_volume: bool, bbox_area: f64, bbox_radius: f64, volume: f32) -> CostItems {
+        use eigen_min::core::redux::redux_sum;
+        let p = &self.params;
+        let n = self.normals.nrows();
+        let mut costs = CostItems::default();
+        costs.area_total = bbox_area as f32;
+        costs.radius = bbox_radius as f32;
+        costs.volume = volume;
+
+        let mut total_min_z = f32::INFINITY;
+        for v in self.z_projected.iter() {
+            if *v < total_min_z {
+                total_min_z = *v;
+            }
+        }
+        let eps = crate::libslic3r::EPSILON;
+        let thr = ((total_min_z + p.first_lay_h) as f64 - eps) as f32;
+        let thr_2nd = ((total_min_z + p.first_lay_h / 2.0) as f64 - eps) as f32;
+        let bottom_condition = |i: usize| self.z_max[i] < thr;
+        let bottom_condition_hull = |i: usize| self.z_max_hull[i] < thr;
+        let bottom_condition_2nd = |i: usize| self.z_max[i] < thr_2nd;
+        // `DenseBase::sum`: a `select` on a comparison of arrays is vectorized (eigen-min `redux_sum`, two 4-lane
+        // accumulators); the overhang's select, whose condition is a product of two boolean arrays, has no packet
+        // access, so Redux.h's DefaultTraversal adds one coefficient at a time (measured: each order the other way
+        // differs).
+        let seq_sum_n = |len: usize, f: &dyn Fn(usize) -> f32| -> f32 {
+            if len == 0 {
+                return 0.0;
+            }
+            let mut r = f(0);
+            for i in 1..len {
+                r += f(i);
+            }
+            r
+        };
+        let s1 = redux_sum(n, |i| if bottom_condition(i) { self.areas[i] } else { 0.0 });
+        let s2 = redux_sum(n, |i| if bottom_condition_2nd(i) { self.areas[i] } else { 0.0 });
+        costs.bottom = (s1 as f64 * 0.5 + s2 as f64) as f32;
+
+        // filter overhang
+        let normal_projection: Vec<f32> = (0..n)
+            .map(|i| {
+                // InnerProduct.h 112-126, the scalar loop (a strided row): `a0 * b0`, then `pmadd(a_k, b_k, result)`,
+                // a fused multiply-add per step.
+                self.normals[(i, 2)].mul_add(orientation.z, self.normals[(i, 1)].mul_add(orientation.y, self.normals[(i, 0)] * orientation.x))
+            })
+            .collect();
+        let areas_appearance = |i: usize| self.areas[i] * (self.is_apperance[i] * p.apperance_face_supp + 1.0);
+        let overhang_area = |i: usize| -> f32 {
+            if (normal_projection[i] < p.ascent) && !bottom_condition_2nd(i) {
+                areas_appearance(i)
+            } else {
+                0.0
+            }
+        };
+        // inner = (normal_projection - ASCENT).cwiseMin(0).cwiseAbs()
+        let inner = |i: usize| -> f32 {
+            let d = normal_projection[i] - p.ascent;
+            (if 0.0 < d { 0.0 } else { d }).abs()
+        };
+        if min_volume {
+            costs.overhang = seq_sum_n(n, &|i| ((self.z_mean[i] - total_min_z) * overhang_area(i)) * inner(i));
+        } else {
+            costs.overhang = seq_sum_n(n, &|i| overhang_area(i).abs());
+        }
+        // contour perimeter: the simple way
+        costs.contour = 4.0 * costs.bottom.sqrt();
+        // bottom of convex hull
+        costs.bottom_hull = redux_sum(self.z_max_hull.len(), |i| if bottom_condition_hull(i) { self.areas_hull[i] } else { 0.0 });
+        // low angle faces
+        let laf_limit = total_min_z + p.first_lay_h;
+        costs.area_laf = redux_sum(n, |i| {
+            let a = normal_projection[i].abs();
+            if a < p.laf_max && a > p.laf_min && self.z_max[i] > laf_limit {
+                self.areas[i]
+            } else {
+                0.0
+            }
+        });
+        if self.has_cooling_fan {
+            let (angle_thres_high, angle_thres_low) = (-0.6427f32, -0.97f32);
+            costs.areas_cooling = DVector::from_iterator(
+                n,
+                (0..n).map(|i| {
+                    let np = normal_projection[i];
+                    let a = if np < angle_thres_high && np > angle_thres_low && !bottom_condition_2nd(i) { self.areas[i] } else { 0.0 };
+                    a * (1.0 - np)
+                }),
+            );
+        }
+        costs
+    }
+
     /// remove duplicate orientations
     ///
     /// `tol` tolerance. default 0.01 =sin(0.57\degree)

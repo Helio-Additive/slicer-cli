@@ -941,6 +941,33 @@ impl Print {
         }
     }
 
+    /// R1043 (worker B, agreed in COMMON_DIFF; called only under THREEMF_SEVERAL_OBJECTS): `add_object` for a further
+    /// object whose ModelObject carries settings of its own. PrintApply.cpp 2214-2291 builds every object's regions
+    /// from the print's region config with that object's ModelConfig over it (`generate_print_object_regions`); as
+    /// `add_object`'s PRINT_REGION_IDS_PER_OBJECT branch does for a further object, each region is numbered in the
+    /// object's own `all_regions` and after the previous objects' regions in `print_regions`, but with `configs` in place
+    /// of clones of the first object's region configs.
+    pub(crate) fn add_object_with_regions(&mut self, mut object: PrintObject, configs: Vec<crate::region_config::PrintRegionConfig>) {
+        object.set_canceled(self.canceled.clone());
+        object.set_print_config(Arc::new(self.config.clone()));
+        self.ensure_default_region();
+        let base = self.print_regions.len();
+        let mut regions: Vec<Arc<PrintRegion>> = Vec::with_capacity(configs.len());
+        for (i, config) in configs.into_iter().enumerate() {
+            let mut region = live_print_region(config, i as i32);
+            if crate::faithful_gate("PRINT_REGION_PRINT_ID_PIN") {
+                // PrintApply.cpp:2283-2286
+                region.set_print_region_id((base + i) as i32);
+            }
+            regions.push(Arc::new(region));
+        }
+        self.print_regions.extend(regions.iter().cloned());
+        if !regions.is_empty() {
+            object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
+        }
+        self.objects.push(object);
+    }
+
     /// Ensure at least one default region exists
     /// Print.cpp:440-450
     fn ensure_default_region(&mut self) {
@@ -1327,6 +1354,14 @@ impl Print {
             && (self.export_set_extruders_ids().len() <= 1 || !self.by_object_layer_tools.is_empty())
             && !self.config.z_direction_outwall_speed_continuous
             && crate::faithful_gate("BY_OBJECT_EXPORT");
+        if crate::probe_enabled("BY_OBJECT_PROBE") {
+            eprintln!(
+                "BYOBJ export={by_object_export} towers={} extruders={:?} tools={:?}",
+                self.wipe_tower_results.iter().filter(|grp| !grp.is_empty()).count(),
+                self.export_set_extruders_ids(),
+                self.by_object_layer_tools.iter().map(|o| o.iter().take(3).cloned().collect::<Vec<_>>()).collect::<Vec<_>>()
+            );
+        }
         // GCode.cpp 3369-3370: the previous object, and the raw-text offsets where the text written straight to the
         // file between two objects starts (outside the cooling buffer, GCode.cpp 3385-3425 and 3442-3474), with
         // the writer's position and extruder the cooling buffer is reset to after it (GCode.cpp 3427-3428).
@@ -3529,6 +3564,10 @@ impl Print {
                         let first_print_z = print_obj.layers.first().map(|l| l.print_z);
                         let support = print_obj.support_layers.first().filter(|sl| first_print_z.is_some_and(|z| (sl.print_z - z).abs() < crate::libslic3r::EPSILON));
                         for layer in print_obj.layers.first().into_iter().chain(support) {
+                            if crate::probe_enabled("FIRST_LAYER_HULL_PROBE") {
+                                let ly = layer.lslices.iter().flat_map(|e| e.contour.points().iter()).map(|p| crate::unscale(p.y) + hull_dy).fold(f64::MAX, f64::min);
+                                eprintln!("HULLPROBE object layer print_z={} support={} n={} min_y={}", layer.print_z, layer.support_fills.is_some(), layer.lslices.len(), ly);
+                            }
                             for expolygon in &layer.lslices {
                                 for pt in expolygon.contour.points() {
                                     let x = crate::unscale(pt.x) + hull_dx;
@@ -3540,6 +3579,10 @@ impl Print {
                                 }
                             }
                         }
+                    }
+                    if crate::probe_enabled("FIRST_LAYER_HULL_PROBE") {
+                        let ly = self.live_brim_islands_area.iter().flat_map(|p| p.points().iter()).map(|p| crate::unscale(p.y)).fold(f64::MAX, f64::min);
+                        eprintln!("HULLPROBE before brim islands min_y={} brim islands min_y={}", min_y, ly);
                     }
                     for polygon in &self.live_brim_islands_area {
                         for pt in polygon.points() {
@@ -6165,7 +6208,21 @@ impl Print {
 
         // R1042 BY_OBJECT_SEVERAL_FILAMENTS: Print.cpp 2638 `m_sequential_print_data = ByObjectPrintData::build(this)`,
         // each object's own ToolOrdering, which the sequential export prints (GCode.cpp 3372-3438).
-        self.by_object_layer_tools = self.by_object_layer_tools_build().unwrap_or_default();
+        match self.by_object_layer_tools_build_with_maps() {
+            Some((tools, maps)) => {
+                self.by_object_layer_tools = tools;
+                // R1043 BY_OBJECT_EXTRUDER_GROUPS: ByObjectPrintData.cpp 139-140 `print->set_nozzle_group_result(..)`
+                // and 192-203 `update_filament_maps_to_config(..)`, as the layer-by-layer grouping hands them over
+                // (H2D_FILAMENT_MAPS_TO_CONFIG, H2D_CPP_TOWER).
+                if let Some((cfg, maps)) = maps {
+                    self.update_filament_maps_to_config_live(&cfg, &maps);
+                    if let Some(group) = maps.nozzle_group_result.clone() {
+                        self.set_nozzle_group_result(group);
+                    }
+                }
+            }
+            None => self.by_object_layer_tools = Vec::new(),
+        }
 
         // Print.cpp:2100-2102
         // if (this->has_wipe_tower()) {
@@ -6601,10 +6658,23 @@ impl Print {
                 }
             }
             let (ox, oy) = ((origin.0 / sf).round() as i64, (origin.1 / sf).round() as i64);
+            // R1043 SKIRT_SUPPORT_ISLANDS_OBJECT_SHIFT (faithful): Print.cpp 3061-3080 `first_layer_islands()` moves
+            // each object's support islands by its own instance's shift, as the object's own points above
+            // (Print.cpp 2913-2918), so with several objects an object's islands come into the first object's frame
+            // by its origin minus the first object's. `=0`: every object's islands as they are (in the first
+            // object's frame), where the support fills of the second object then set the hull's edge, half an
+            // extrusion width inside its islands.
+            let shift_islands = several_objects && crate::faithful_gate("SKIRT_SUPPORT_ISLANDS_OBJECT_SHIFT");
             for object in &self.objects {
                 if let Some(support_layer) = object.support_layers.first() {
+                    let (dx, dy) = if shift_islands {
+                        let origin = object_origin_scaled(object);
+                        (origin.0 - first_origin.0, origin.1 - first_origin.1)
+                    } else {
+                        (0, 0)
+                    };
                     for expoly in &support_layer.lslices {
-                        points.extend(expoly.contour.points().iter().copied());
+                        points.extend(expoly.contour.points().iter().map(|pt| Point::new(pt.x + dx, pt.y + dy)));
                     }
                 }
             }
@@ -8596,7 +8666,7 @@ fn physical_feature_order(
 ) -> Vec<(f64, f64, Vec<usize>)> {
     use crate::gcode::tool_ordering::HandleDontcareExtruder;
     let (mut ordering, entries) =
-        physical_feature_layer_tools(objects, wipe_into_infill, full_config, support_passes, flush_into_support, support_own_layers);
+        physical_feature_layer_tools(objects, wipe_into_infill, full_config, support_passes, flush_into_support, support_own_layers, None);
     if use_first_layer_order {
         let one_based: Vec<u32> = first_layer_order.iter().map(|&tool| tool as u32 + 1).collect();
         ordering.handle_dontcare_extruder(one_based.as_slice());
@@ -8621,6 +8691,11 @@ fn physical_feature_layer_tools(
     support_passes: Option<(Option<usize>, Option<usize>)>,
     flush_into_support: bool,
     support_own_layers: bool,
+    // R1043 BY_OBJECT_OBJ_OVERRIDABLE: a ToolOrdering of one object of a print by object has no print config
+    // (ToolOrdering.cpp 501-503 sets only `m_print_object_ptr`), so collect_extruders asks
+    // `is_obj_overriddable_and_mark(fill, object)` (ToolOrdering.cpp 1002-1008, 2658-2667): the object's
+    // (flush_into_objects, flush_into_infill), no soluble test. `None`: `is_overriddable_and_mark` as before.
+    obj_overridable: Option<(bool, bool)>,
 ) -> (crate::gcode::tool_ordering::ToolOrdering, Vec<(f64, f64)>) {
     use crate::gcode::tool_ordering::{LayerTools, ToolOrdering, ToolOrderingConfig};
     let soluble = full_config.map(|cfg| crate::gcode::wipe_tower::cfg_bools(cfg, "filament_soluble")).unwrap_or_default();
@@ -8668,8 +8743,12 @@ fn physical_feature_layer_tools(
                 fill_slots.push(tool as u32 + 1);
                 let role = crate::gcode::exporter::get_entity_role(entity);
                 let is_soluble = soluble.get(tool).or_else(|| soluble.first()).copied().unwrap_or(false);
-                non_overridable |= !tools.wiping_extrusions_mut()
-                    .is_overriddable_and_mark(role, is_soluble, false, wipe_into_infill);
+                non_overridable |= match obj_overridable {
+                    Some((flush_into_objects, flush_into_infill)) => {
+                        !tools.wiping_extrusions_mut().is_obj_overriddable_and_mark(role, flush_into_objects, flush_into_infill)
+                    }
+                    None => !tools.wiping_extrusions_mut().is_overriddable_and_mark(role, is_soluble, false, wipe_into_infill),
+                };
             }
             tools.has_object |= !fill_slots.is_empty();
             if non_overridable {
@@ -9413,6 +9492,18 @@ impl Print {
     /// filaments are grouped onto several extruders (the grouping of ByObjectPrintData.cpp 117-130 is not ported), or
     /// `first_layer_print_sequence`.
     fn by_object_layer_tools_build(&self) -> Option<Vec<Vec<(f64, Vec<usize>)>>> {
+        self.by_object_layer_tools_build_with_maps().map(|(tools, _)| tools)
+    }
+
+    /// [`Self::by_object_layer_tools_build`] with the filament maps a printer of several extruders hands the config
+    /// (ByObjectPrintData.cpp 182-203), `None` on one extruder.
+    #[allow(clippy::type_complexity)]
+    fn by_object_layer_tools_build_with_maps(
+        &self,
+    ) -> Option<(
+        Vec<Vec<(f64, Vec<usize>)>>,
+        Option<(crate::print_config::config_def::DynamicPrintConfig, crate::gcode::tool_ordering::FilamentMapsToConfig)>,
+    )> {
         use crate::gcode::tool_ordering::HandleDontcareExtruder;
         let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
         if !sequential
@@ -9430,6 +9521,19 @@ impl Print {
             return None;
         }
         let cfg = self.full_print_config.clone().or_else(|| self.raw_settings.as_ref().map(full_print_config_from_settings))?;
+        // R1043 BY_OBJECT_EXTRUDER_GROUPS (faithful): a printer with more than one extruder and one nozzle per
+        // extruder, without dynamic regrouping (H2D): the filaments of every object are grouped onto the extruders
+        // once (ByObjectPrintData.cpp 113-145) and each object's layers are ordered on each extruder's flush matrix
+        // with that grouping (ToolOrdering.cpp 3549-3561). `=0`: such a print keeps the layer-by-layer export.
+        let several_extruders = {
+            use crate::gcode::wipe_tower::{cfg_floats, cfg_ints};
+            cfg_floats(&cfg, "nozzle_diameter").len() > 1
+                && !cfg_ints(&cfg, "extruder_max_nozzle_count").iter().any(|&n| n > 1)
+                && !cfg.opt_bool("enable_filament_dynamic_map")
+        };
+        if several_extruders && !crate::faithful_gate("BY_OBJECT_EXTRUDER_GROUPS") {
+            return None;
+        }
         if Self::uses_static_extruder_groups(&cfg) {
             return None;
         }
@@ -9446,9 +9550,8 @@ impl Print {
         let has_skirt = (self.raw_setting_at("skirt_height", 0).unwrap_or(1.0) > 0.0 && self.config.skirt_loops > 0) || draft_shield;
         let multi_diameter = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&cfg);
         let mut out: Vec<Vec<(f64, Vec<usize>)>> = Vec::with_capacity(self.objects.len());
-        // ByObjectPrintData.cpp 151 `int last_filament_id = -1;`
-        let mut last_filament_id: Option<u32> = None;
-        for object in &self.objects {
+        // ToolOrdering.cpp 501-553 `ToolOrdering(object, first_extruder)`: `None` is `first_extruder == -1`.
+        let object_ordering = |object: &PrintObject, last_filament_id: Option<u32>| {
             // ToolOrdering.cpp 507-516: the object's layers and its support layers; a support layer off the object's
             // print_z gets layer tools of its own (as SUPPORT_OWN_LAYERS_PASSES for one object).
             let own_support_layers = support_passes.is_some()
@@ -9462,10 +9565,12 @@ impl Print {
                 support_passes.filter(|_| !object.support_layers.is_empty()),
                 self.config.flush_into_support,
                 own_support_layers,
+                // FIDELITY-NOTE: the print's flush_into_objects / flush_into_infill stand for the object's (the live
+                // object config does not carry them; a CLI object has no settings of its own here).
+                crate::faithful_gate("BY_OBJECT_OBJ_OVERRIDABLE").then_some((self.config.flush_into_objects, self.config.flush_into_infill)),
             );
             if ordering.layer_tools().is_empty() {
-                out.push(Vec::new());
-                continue;
+                return (ordering, entries);
             }
             // ToolOrdering.cpp 525-528: a multi-diameter plate adds the skirt's filament to the first layer only when
             // that layer prints with it.
@@ -9495,16 +9600,49 @@ impl Print {
                     ordering.handle_dontcare_extruder(first);
                 }
             }
+            (ordering, entries)
+        };
+        // ByObjectPrintData.cpp 113-145, 182-203 (BY_OBJECT_EXTRUDER_GROUPS): every object's `ToolOrdering(*obj, -1)`
+        // layer filaments in the print's object order (collect_filament_data 61-83), grouped once.
+        let mut grouping: Option<crate::multi_nozzle_utils::LayeredNozzleGroupResult> = None;
+        let mut maps_to_config = None;
+        if several_extruders {
+            let mut all_filaments: Vec<Vec<u32>> = Vec::new();
+            for object in &self.objects {
+                let (ordering, _) = object_ordering(object, None);
+                all_filaments.extend(ordering.layer_tools().iter().map(|lt| lt.extruders.clone()));
+            }
+            let (group, maps) = crate::gcode::tool_ordering::by_object_grouping_with_maps(&cfg, &all_filaments).ok()?;
+            grouping = Some(group);
+            maps_to_config = maps.map(|m| (cfg.clone(), m));
+        }
+        // ByObjectPrintData.cpp 151 `int last_filament_id = -1;`
+        let mut last_filament_id: Option<u32> = None;
+        for object in &self.objects {
+            let (ordering, entries) = object_ordering(object, last_filament_id);
+            if ordering.layer_tools().is_empty() {
+                out.push(Vec::new());
+                continue;
+            }
             let mut seqs: Vec<Vec<usize>> = ordering.layer_tools().iter().map(|lt| lt.extruders.iter().map(|&t| t as usize).collect()).collect();
             // ToolOrdering.cpp 478-486 -> 3510-3608: the flush order of the later layers, the first one pinned.
-            self.flush_order_layers_first_pinned(&mut seqs);
+            if let Some(group) = grouping.as_ref() {
+                let layer_filaments: Vec<Vec<u32>> = ordering.layer_tools().iter().map(|lt| lt.extruders.clone()).collect();
+                let ordered = crate::gcode::tool_ordering::by_object_reorder_multi_extruder(&cfg, group, &layer_filaments);
+                if ordered.len() != seqs.len() {
+                    return None;
+                }
+                seqs = ordered.into_iter().map(|l| l.into_iter().map(|t| t as usize).collect()).collect();
+            } else {
+                self.flush_order_layers_first_pinned(&mut seqs);
+            }
             // ByObjectPrintData.cpp 174-177
             if let Some(&last) = seqs.iter().rev().find_map(|s| s.last()) {
                 last_filament_id = Some(last as u32);
             }
             out.push(entries.iter().zip(seqs).map(|(&(print_z, _), tools)| (print_z, tools)).collect());
         }
-        Some(out)
+        Some((out, maps_to_config))
     }
 
     /// ToolOrdering.cpp 3510-3608 `reorder_extruders_for_minimum_flush_volume(false)` on one extruder (the FLUSH_OPT

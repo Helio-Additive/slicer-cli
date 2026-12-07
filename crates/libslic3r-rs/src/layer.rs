@@ -6481,7 +6481,7 @@ impl ContinuitiousDistancer {
 
 /// Layer.cpp:458-467 `static double get_node_continuity_rang_limit(const std::vector<coord_t> &Prev_node_widths, int prev_pt_idx)`
 #[allow(non_snake_case)]
-fn get_node_continuity_rang_limit(Prev_node_widths: &[crate::Coord], prev_pt_idx: i32) -> f64 {
+pub fn get_node_continuity_rang_limit(Prev_node_widths: &[crate::Coord], prev_pt_idx: i32) -> f64 {
     let width: f64;
     let mut prev_width: f64 = Prev_node_widths[0] as f64;
     if prev_pt_idx != 0 && (prev_pt_idx as usize) < Prev_node_widths.len() {

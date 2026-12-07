@@ -267,9 +267,63 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1040 | Several model files with supports placed as the pin's arrangement places them, the clamped tower position and the front end's settings in the arrangement; ooze prevention's standby temperatures and the skirt on later layers; several objects with support layers of their own; the keys the live loader dropped; the seam placer's float dots and FillAdaptive's triangle-box test as clang compiles them; one Surface_mesh, stitch_borders, does_self_intersect, the lazy exact number and do_curves_intersect in cgal-min; the voronoi walkers' rest on the faithful diagram; six jobs joined the identical list. | ModelArrange, main.cpp, PrintConfig, GCode, GCodeWriter, Print, ToolOrdering, Fill/FillAdaptive, GCode/SeamPlacer, Geometry/VoronoiOffset, Geometry/VoronoiVisualUtils, Geometry/VoronoiUtilsCgal, Triangulation, MeshBoolean, CutSurface, TextureToColor/CgalUtils, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1041 | A 3MF project of several plain objects, one object per build item; printing by object for one filament; several objects with "don't care" supports; the arrangement's doubles; the fuzzy-skin region keys; CGAL's box intersection, Epeck's lazy 3D point and the corefinement's first stages; SLA's pad, triangulate_wall, the SLA step labels and configurations; the third-party checklist counts only mathematics (owner's decision); five jobs joined the identical list. | bbs_3mf, main.cpp, ModelArrange, PrintConfig, GCode, Print, ToolOrdering, SLAPrint, SLAPrintSteps, SLA/Pad, TriangulateWall, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1042 | Printing by object byte-identical: the bed's excluded region scaled with truncation, several filaments by object; "don't care" supports at heights of their own; a settings file over a 3MF project; the filament temperature types in the arrangement; the Voronoi offset on the faithful diagram; the auto-orienter's sort and target function; Clipper2's scaling; SLA's pad outline; CGAL's intersection of triangle meshes, the corefinement to its edge splits, orient_to_bound_a_volume and does_bound_a_volume; seventeen jobs joined the identical list. | main.cpp, ModelArrange, GCode, GCode/ByObjectPrintData, GCode/ToolOrdering, Print, PrintConfig, Geometry/VoronoiOffset, Orient, clipper2/clipper.core, SLA/Pad, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1043 | 3MF objects with settings of their own; the filament temperature types with and without resources; each object's support islands in its frame for the skirt; printing by object on an H2D and with flushing into infill; SLA's pad outline 60 of 60; the slicer's facet intersection fused; SelfAdjointEigenSolver in eigen-min; the corefinement through PMP::corefine; sixty functions of the export, layers, slicing, tree supports and extrusions verified; four jobs joined the identical list. | PrintApply, Print, Model, ModelArrange, GCode/ByObjectPrintData, GCode/ToolOrdering, GCode, Layer, Slicing, ShortestPath, Fill/FillRectilinear, PrintObject, Support/TreeSupport, ExtrusionEntity, SLA/Pad, MTUtils, TriangleMeshSlicer, Orient, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1043. The fixtures keep R1042's bytes with the round's six new faithful
+  gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the ninety-two identical jobs stay
+  byte-identical and four join them (two 3MF projects of two cubes with
+  settings of their own, two cubes by object flushing into infill, two tees
+  with "don't care" supports, a 3 mm brim and a tower), ninety-six in all.
+  - `THREEMF_OBJECT_OWN_SETTINGS` (PrintApply.cpp 2214-2291): each build
+    item's object settings over the print's region and object configs, the
+    first object in place of the defaults, the others through the new
+    `Print::add_object_with_regions`; refused to byte-identical.
+    `FILAMENT_TEMP_TYPE_RESOURCES` (Print.cpp 3116-3153, main.cpp's
+    resources lookup): 40 lines against the pin, with and without the
+    pinned resources. Fourteen Model functions verified (the paint
+    predicates, `merge_volumes`).
+  - `SKIRT_SUPPORT_ISLANDS_OBJECT_SHIFT` (Print.cpp 3061-3080): the skirt's
+    brim block took each object's first support islands without the
+    object's shift; two tees with "don't care" supports and a brim 99.91% to
+    byte-identical. `BY_OBJECT_EXTRUDER_GROUPS` (ByObjectPrintData.cpp
+    117-130, 182-203): an H2D print by object 33.80% to 77.78% (the
+    time-lapse of a printer of several extruders goes at the end of the
+    layer, GCode.cpp 5037-5040, 6373-6394, and the farthest-point time-lapse
+    with several filaments are open). `BY_OBJECT_OBJ_OVERRIDABLE`
+    (ToolOrdering.cpp 1002-1008): flushing into an object's infill by
+    object, byte-identical.
+  - Sixty functions verified with native tests that include the pin's
+    sources: ExtrusionEntity's path, multi-path and loop accessors (28),
+    Slicing's layer height limits and height texture, Layer's continuity
+    and accessors, ShortestPath's flips, FillRectilinear's segment appends,
+    PrintObject's zero-gap pieces, Print's `convex_outline_gap`, GCode's
+    `need_smooth_speed`, TreeSupport's helpers (12). The pin's
+    `ExtrusionEntityCollection::length` throws; the port sums.
+  - `SLICE_FACET_INTERSECTION_FMA` (TriangleMeshSlicer.cpp 277-278: one fused
+    vector operation in the pin's object code; 20,000 of 20,000 values).
+    SLA's `pad_blueprint` 60 of 60: MTUtils' `grid` is
+    `fma(float(i), stride, start)` under clang (R1042's note blaming the
+    identity slicer came from a multi-threaded C++ run). eigen-min's
+    `SelfAdjointEigenSolver<Matrix3d>` with its tridiagonalization (6,000
+    of 6,000 bit for bit); Orient's principal axes, projection and features
+    (Eigen 5 dots a strided row in its scalar loop, and sums a select over a
+    product of boolean arrays sequentially).
+  - cgal-min: the triangulations generic over their traits, Epeck's
+    `Projection_traits_3`, the corefinement's face triangulation (192 mesh
+    pairs, 14,473 new faces), `PMP::corefine` with the named parameters
+    libslic3r passes (156 pairs, CutSurface.cpp 1418-1422's parameters
+    too), `Patch_container` and the border-edge walks. A second
+    allocator-dependent order: CGAL compares face handles by address, so
+    the triangulation's face blocks decide which halfedge an edge gets; the
+    port takes their ranks as input.
+  - Findings left open: an H2D print by object's time-lapse; z-direction
+    wall smoothing by object; modifier parts and objects on another
+    filament in a 3MF project; the corefinement's output builder; CutSurface
+    still replays its corefinement from vectors; Thread's per-OS calls
+    would need unsafe code.
 - R1042. The fixtures keep R1041's bytes with the round's seven new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the seventy-five identical jobs stay

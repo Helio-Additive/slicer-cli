@@ -50,10 +50,28 @@ CASES = {
                                            filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
                                            brim_type="no_brim", skirt_loops="0", top_shell_layers="0",
                                            enable_prime_tower="0"),
+    # Flush into the objects' infill: a ToolOrdering of one object has no print config, so collect_extruders asks
+    # `is_obj_overriddable_and_mark` (ToolOrdering.cpp 1002-1008, 2658-2667) and the sparse infill's filament is not
+    # one of the layer's tools; process_layer prints it with the layer's last tool (R1043 BY_OBJECT_OBJ_OVERRIDABLE).
+    "two-cubes-sparse-2-flush-into-infill": dict(BY_OBJECT, sparse_infill_filament="2",
+                                                 filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
+                                                 brim_type="no_brim", skirt_loops="2", enable_prime_tower="0",
+                                                 flush_into_infill="1"),
+    # R1043 BY_OBJECT_EXTRUDER_GROUPS: the H2D (two extruders, one nozzle each) settings of single_diameter_map.py,
+    # the sparse infill on filament 2: the filaments of both objects are grouped onto the extruders once
+    # (ByObjectPrintData.cpp 113-145) and the maps go to the config (182-203); each object's layers are ordered with
+    # that grouping. Traditional timelapse without the farthest point and without the z-direction wall smoothing.
+    "h2d-two-cubes-sparse-2": dict(BY_OBJECT, base="single_diameter_map_settings.json", sparse_infill_filament="2",
+                                   timelapse_type="0", farthest_point_timelapse="0",
+                                   z_direction_outwall_speed_continuous="0"),
 }
 # None (R1042 CLI_ARRANGE_EXCLUDE_SCALED_TRUNC: the excluded region's corners scaled by truncation as main.cpp scales
-# them, which placed the second cube one scaled unit off): every file is slicer_cli's.
-OPEN = {}
+# them, which placed the second cube one scaled unit off): every file is slicer_cli's but the H2D one's.
+OPEN = {
+    # The traditional timelapse of a printer of several extruders without a tower goes at the end of the layer
+    # (GCode.cpp 5037-5040, 6373-6394); the port writes it at the layer change.
+    "h2d-two-cubes-sparse-2": ["between", "gcode", "lines"],
+}
 
 
 def between_objects(lines):
@@ -75,9 +93,13 @@ def between_objects(lines):
 
 
 def slice_job(binary, directory, changes):
-    with ZipFile(ROOT / "tests/fixtures/calib_base.3mf") as project:
-        settings = json.loads(project.read("Metadata/project_settings.config"))
     changes = dict(changes)
+    base = changes.pop("base", None)
+    if base:
+        settings = json.loads((Path(__file__).with_name("data") / base).read_text())
+    else:
+        with ZipFile(ROOT / "tests/fixtures/calib_base.3mf") as project:
+            settings = json.loads(project.read("Metadata/project_settings.config"))
     names = ["a.stl", "b.stl", "c.stl"][:changes.pop("objects", 2)]
     settings.update(changes)
     (directory / "settings.json").write_text(json.dumps(settings))
