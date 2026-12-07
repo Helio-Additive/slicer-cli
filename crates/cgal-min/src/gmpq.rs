@@ -52,11 +52,18 @@ impl Gmpq {
 
     /// Gmpq.h, `operator+` (mpq_add).
     pub fn add(&self, b: &Gmpq) -> Gmpq {
+        if self.den == b.den {
+            // the same denominator: the same value without growing it (mpq keeps lowest terms)
+            return Gmpq { num: self.num.add(&b.num), den: self.den.clone() };
+        }
         Gmpq { num: self.num.mul(&b.den).add(&b.num.mul(&self.den)), den: self.den.mul(&b.den) }
     }
 
     /// Gmpq.h, `operator-` (mpq_sub).
     pub fn sub(&self, b: &Gmpq) -> Gmpq {
+        if self.den == b.den {
+            return Gmpq { num: self.num.sub(&b.num), den: self.den.clone() };
+        }
         Gmpq { num: self.num.mul(&b.den).sub(&b.num.mul(&self.den)), den: self.den.mul(&b.den) }
     }
 
@@ -95,6 +102,10 @@ impl Gmpq {
 
     /// Gmpq.h, `compare` (mpq_cmp).
     pub fn compare(a: &Gmpq, b: &Gmpq) -> Comparison_result {
+        if a.den == b.den {
+            // positive denominators
+            return a.num.sub(&b.num).sign();
+        }
         a.num.mul(&b.den).sub(&b.num.mul(&a.den)).sign()
     }
 

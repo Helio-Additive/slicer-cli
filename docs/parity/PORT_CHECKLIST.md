@@ -11,24 +11,24 @@ body follows are those of [`../rust-engine/FILE_MAP.md`](../rust-engine/FILE_MAP
 
 ## Overall
 
-**82.3% of the named C++ functions are ported or verified (7876 of 9574); 79.8% by size of body.**
+**82.5% of the named C++ functions are ported or verified (7894 of 9574); 79.8% by size of body.**
 
-Third-party code, counted apart (section *Third-party code* below): 19.6% of the symbols libslic3r uses from the libraries it includes are ported or verified (153 of 779); 165 engine call sites of crates.io stand-ins.
+Third-party code, counted apart (section *Third-party code* below): 37.2% of the symbols libslic3r uses from the mathematical libraries it includes are ported or verified (152 of 409); 28 engine call sites of crates.io stand-ins. Libraries that are not mathematics for slicing (threads, JSON, archives, XML, ...) are done the standard Rust way and not counted.
 
 | Status | Functions | Share | By body tokens |
 |-|-|-|-|
-| not started `[ ]` | 344 | 3.6% | 5.7% |
-| partial `[~]` | 1354 | 14.1% | 14.5% |
-| ported `[x]` | 3205 | 33.5% | 19.8% |
-| verified `[v]` | 4671 | 48.8% | 60.0% |
+| not started `[ ]` | 329 | 3.4% | 5.6% |
+| partial `[~]` | 1351 | 14.1% | 14.6% |
+| ported `[x]` | 3175 | 33.2% | 19.6% |
+| verified `[v]` | 4719 | 49.3% | 60.2% |
 
 | Files (C++ units) | Count |
 |-|-|
 | all | 317 |
 | no Rust file of that name | 3 |
-| partial | 233 |
+| partial | 232 |
 | every named function ported | 62 |
-| every named function verified | 19 |
+| every named function verified | 20 |
 
 C++ still run through the FFI shim crates: 0 functions called from the engine (`clipper-z-sys` 0, `clipper2-z-sys` 0, `eigen-transform-sys` 0, `boost-voronoi-sys` 0). They are listed at
 the end; the goal is none.
@@ -254,7 +254,7 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `MarchingSquares` | 3 | `marching_squares.rs` | partial | 29 | 1 | 3 | 25 | 0 |
 | `Measure` | 3 | `measure.rs` | partial | 41 | 0 | 9 | 32 | 0 |
 | `MeasureUtils` | 3 | `measure_utils.rs` | partial | 8 | 0 | 1 | 7 | 0 |
-| `MeshBoolean` | 3 | `mesh_boolean.rs` | partial | 54 | 0 | 23 | 28 | 3 |
+| `MeshBoolean` | 3 | `mesh_boolean.rs` | partial | 54 | 0 | 22 | 24 | 8 |
 | `MeshBooleanOpenMeshCraft` | 3 | none | not started | 6 | 4 | 2 | 0 | 0 |
 | `MeshDiagnostics` | 3 | `mesh_diagnostics.rs` | verified | 11 | 0 | 0 | 0 | 11 |
 | `MeshRaycast` | 3 | `mesh_raycast.rs` | verified | 1 | 0 | 0 | 0 | 1 |
@@ -262,8 +262,8 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `MinAreaBoundingBox` | 1 | `min_area_bounding_box.rs` | partial | 7 | 0 | 1 | 6 | 0 |
 | `MinimumSpanningTree` | 3 | `minimum_spanning_tree.rs` | ported | 6 | 0 | 0 | 6 | 0 |
 | `miniz_extension` | 1 | `miniz_extension.rs` | partial | 9 | 3 | 4 | 2 | 0 |
-| `Model` | 1 | `model.rs` | partial | 374 | 0 | 34 | 81 | 259 |
-| `ModelArrange` | 1 | `model_arrange.rs` | partial | 14 | 7 | 5 | 2 | 0 |
+| `Model` | 1 | `model.rs` | partial | 374 | 0 | 34 | 79 | 261 |
+| `ModelArrange` | 1 | `model_arrange.rs` | partial | 14 | 0 | 7 | 2 | 5 |
 | `MTUtils` | 1 | `mt_utils.rs` | partial | 8 | 0 | 1 | 7 | 0 |
 | `MultiMaterialSegmentation` | 1 | `multi_material_segmentation.rs` | partial | 74 | 0 | 9 | 46 | 19 |
 | `MultiNozzleUtils` | 1 | `multi_nozzle_utils.rs` | partial | 59 | 0 | 6 | 0 | 53 |
@@ -296,7 +296,7 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `Preset` | 1 | `preset.rs` | partial | 108 | 0 | 2 | 20 | 86 |
 | `PresetBundle` | 1 | `preset_bundle.rs` | partial | 141 | 0 | 4 | 14 | 123 |
 | `PrincipalComponents2D` | 1 | `principal_components2_d.rs` | ported | 2 | 0 | 0 | 2 | 0 |
-| `Print` | 1 | `print.rs` | partial | 236 | 1 | 30 | 137 | 68 |
+| `Print` | 1 | `print.rs` | partial | 236 | 1 | 31 | 136 | 68 |
 | `PrintApply` | 1 | `print_apply.rs` | partial | 44 | 0 | 8 | 20 | 16 |
 | `PrintBase` | 1 | `print_base.rs` | partial | 77 | 0 | 4 | 11 | 62 |
 | `PrintConfig` | 1 | `print_config.rs` | partial | 137 | 2 | 11 | 11 | 113 |
@@ -319,7 +319,7 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `SLA/Hollowing` | 4 | `sla/hollowing.rs` | partial | 17 | 0 | 6 | 11 | 0 |
 | `SLA/IndexedMesh` | 4 | `sla/indexed_mesh.rs` | partial | 25 | 2 | 3 | 20 | 0 |
 | `SLA/JobController` | 4 | `sla/job_controller.rs` | ported | 0 | 0 | 0 | 0 | 0 |
-| `SLA/Pad` | 4 | `sla/pad.rs` | partial | 29 | 0 | 6 | 23 | 0 |
+| `SLA/Pad` | 4 | `sla/pad.rs` | partial | 29 | 0 | 6 | 12 | 11 |
 | `SLA/RasterBase` | 4 | `sla/raster_base.rs` | ported | 8 | 0 | 0 | 8 | 0 |
 | `SLA/RasterToPolygons` | 4 | `sla/raster_to_polygons.rs` | partial | 5 | 0 | 1 | 4 | 0 |
 | `SLA/ReprojectPointsOnMesh` | 4 | `sla/reproject_points_on_mesh.rs` | partial | 4 | 1 | 2 | 1 | 0 |
@@ -331,8 +331,8 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `SLA/SupportTreeBuilder` | 4 | `sla/support_tree_builder.rs` | partial | 24 | 0 | 3 | 21 | 0 |
 | `SLA/SupportTreeBuildsteps` | 4 | `sla/support_tree_buildsteps.rs` | partial | 42 | 0 | 10 | 32 | 0 |
 | `SLA/SupportTreeMesher` | 4 | `sla/support_tree_mesher.rs` | partial | 11 | 0 | 6 | 5 | 0 |
-| `SLAPrint` | 4 | `sla_print.rs` | partial | 61 | 23 | 36 | 2 | 0 |
-| `SLAPrintSteps` | 4 | `sla_print_steps.rs` | partial | 30 | 19 | 10 | 1 | 0 |
+| `SLAPrint` | 4 | `sla_print.rs` | partial | 61 | 19 | 35 | 2 | 5 |
+| `SLAPrintSteps` | 4 | `sla_print_steps.rs` | partial | 30 | 15 | 7 | 1 | 7 |
 | `SlicesToTriangleMesh` | 3 | `slices_to_triangle_mesh.rs` | partial | 7 | 0 | 4 | 3 | 0 |
 | `Slicing` | 1 | `slicing.rs` | partial | 22 | 0 | 1 | 5 | 16 |
 | `SlicingAdaptive` | 2 | `slicing_adaptive.rs` | verified | 6 | 0 | 0 | 0 | 6 |
@@ -368,7 +368,7 @@ Entries of `port_checklist_verified.json` that match no function now: `_fill_sur
 | `TriangleMeshSlicer` | 1 | `triangle_mesh_slicer.rs` | partial | 45 | 1 | 0 | 21 | 23 |
 | `TriangleSelector` | 1 | `triangle_selector.rs` | partial | 103 | 0 | 4 | 26 | 73 |
 | `TriangleSetSampling` | 3 | `triangle_set_sampling.rs` | verified | 1 | 0 | 0 | 0 | 1 |
-| `TriangulateWall` | 3 | `triangulate_wall.rs` | partial | 13 | 0 | 1 | 12 | 0 |
+| `TriangulateWall` | 3 | `triangulate_wall.rs` | verified | 13 | 0 | 0 | 0 | 13 |
 | `Triangulation` | 1 | `triangulation.rs` | partial | 14 | 1 | 0 | 0 | 13 |
 | `TryCatchSignal` | 3 | `try_catch_signal.rs` | ported | 1 | 0 | 0 | 1 | 0 |
 | `TryCatchSignalSEH` | 3 | `try_catch_signal_seh.rs` | ported | 3 | 0 | 0 | 3 | 0 |
@@ -5944,179 +5944,179 @@ Rust file: `g_code.rs`. Status: **partial**. Not listed: 10 constructors, 1 dest
 
 **free functions**
 
-- [v] `infer_timelapse_final_plate_pos` (line 86) → `g_code.rs:15115` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `get_nozzle_diameters_by_nozzle_id` (line 120) → `g_code.rs:11247`
-- [x] `get_nozzle_volume_types_by_nozzle_id` (line 134) → `g_code.rs:11267`
-- [v] `get_path_of_change_filament` (line 175) → `g_code.rs:15154` — R1034: tests/rust-engine/skirt_first_layer.py case tower with tests/rust-engine/data/skirt_first_layer.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, two filament colours (sparse infill on the second), the prime tower and two skirt loops. With several extruders the export publishes the objects' first-instance bounding boxes (the job's live Model for a model file, gate GCODE_TRAVEL_POINTS_LIVE_MODEL) and get_path_of_change_filament turns them, start_end_points and bed_exclude_area into travel_point_1..3, which the tool change template writes on the second tool change (`M620.1 X54 Y0 ... P0/P1`, `M620.1 X54 Y245 ... P2`); the whole G-code file (18,671 body lines) is byte-identical to slicer_cli's (key gcode); with GCODE_TRAVEL_POINTS_LIVE_MODEL=0 the points are 0 and the case fails.
+- [v] `infer_timelapse_final_plate_pos` (line 86) → `g_code.rs:15204` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `get_nozzle_diameters_by_nozzle_id` (line 120) → `g_code.rs:11249`
+- [x] `get_nozzle_volume_types_by_nozzle_id` (line 134) → `g_code.rs:11269`
+- [v] `get_path_of_change_filament` (line 175) → `g_code.rs:15243` — R1034: tests/rust-engine/skirt_first_layer.py case tower with tests/rust-engine/data/skirt_first_layer.json, recorded from slicer_cli limited to one worker: the pillar under a slab of tree_support_paths.py on calib_base's X1C settings, two filament colours (sparse infill on the second), the prime tower and two skirt loops. With several extruders the export publishes the objects' first-instance bounding boxes (the job's live Model for a model file, gate GCODE_TRAVEL_POINTS_LIVE_MODEL) and get_path_of_change_filament turns them, start_end_points and bed_exclude_area into travel_point_1..3, which the tool change template writes on the second tool change (`M620.1 X54 Y0 ... P0/P1`, `M620.1 X54 Y245 ... P2`); the whole G-code file (18,671 body lines) is byte-identical to slicer_cli's (key gcode); with GCODE_TRAVEL_POINTS_LIVE_MODEL=0 the points are 0 and the case fails.
 - [v] `check_add_eol` (line 298) → `g_code.rs:51` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
 - [v] `custom_gcode_changes_tool` (line 306) → `g_code.rs:60` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
 - [v] `transform_gcode` (line 378) → `g_code.rs:135` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
 - [v] `get_wipe_avoid_pos_x` (line 428) → `g_code.rs:226` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `wipe_tower_point_to_object_point` (line 526) → `g_code.rs:15285`
-- [x] `get_outer_wall_volumetric_speed` (line 532) → `g_code.rs:11324`
-- [v] `custom_gcode_sets_temperature` (line 557) → `g_code.rs:15322` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `update_print_estimated_stats` (line 1853) → `g_code.rs:17627`
-- [v] `validate_custom_gcode` (line 1895) → `g_code.rs:17320` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as partial to the estimate)
+- [x] `wipe_tower_point_to_object_point` (line 526) → `g_code.rs:15374`
+- [x] `get_outer_wall_volumetric_speed` (line 532) → `g_code.rs:11326`
+- [v] `custom_gcode_sets_temperature` (line 557) → `g_code.rs:15411` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `update_print_estimated_stats` (line 1853) → `g_code.rs:17716`
+- [v] `validate_custom_gcode` (line 1895) → `g_code.rs:17409` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as partial to the estimate)
 - [ ] `init_gcode_processor` (line 2193) → `g_code.rs`
 - [ ] `autospeed_volumetric_limit` (line 2207) → `g_code.rs`
-- [v] `init_ooze_prevention` (line 2266) → `g_code.rs:6684` — R1040: tests/rust-engine/support_filament_passes.py case no-tower-dontcare-ooze-skirt (the tee with tree supports on "don't care" filaments, the sparse infill on filament 2, two skirt loops, no prime tower, single_extruder_multi_material off, ooze_prevention on, standby_temperature_delta -5): the whole G-code (SHA-256, 35,820 lines, 53 tool changes) is the pinned Bambu CLI's (a build limited to one worker). The live export runs init_ooze_prevention over the live skirt (moved into print coordinates) and takes every standby travel and standby / operating temperature line from its points (G1 X Y F30000 to the nearest standby point, M104 S<t-5> T<old>, M109 S<t> T<new>); with OOZE_PREVENTION_STANDBY=0 the file differs. The in-file test ooze_prevention_tests checks the 3 mm mitred offset and 10 mm spacing on a square skirt, the semm and empty-skirt arms and the frame shift.
+- [v] `init_ooze_prevention` (line 2266) → `g_code.rs:6686` — R1040: tests/rust-engine/support_filament_passes.py case no-tower-dontcare-ooze-skirt (the tee with tree supports on "don't care" filaments, the sparse infill on filament 2, two skirt loops, no prime tower, single_extruder_multi_material off, ooze_prevention on, standby_temperature_delta -5): the whole G-code (SHA-256, 35,820 lines, 53 tool changes) is the pinned Bambu CLI's (a build limited to one worker). The live export runs init_ooze_prevention over the live skirt (moved into print coordinates) and takes every standby travel and standby / operating temperature line from its points (G1 X Y F30000 to the nearest standby point, M104 S<t-5> T<old>, M109 S<t> T<new>); with OOZE_PREVENTION_STANDBY=0 the file differs. The in-file test ooze_prevention_tests checks the 3 mm mitred offset and 10 mm spacing on a square skirt, the semm and empty-skirt arms and the frame shift.
 - [ ] `export_thumbnails_to_file` (line 2301) → `g_code.rs`
-- [x] `update_print_stats_and_format_filament_stats` (line 2344) → `g_code.rs:17679`
-- [~] `sort_object_instances_by_max_z` (line 2406) → `g_code.rs:17722` — partial
-- [~] `sort_object_instances_by_model_order` (line 2421) → `g_code.rs:17741` — partial
+- [x] `update_print_stats_and_format_filament_stats` (line 2344) → `g_code.rs:17768`
+- [~] `sort_object_instances_by_max_z` (line 2406) → `g_code.rs:17811` — partial
+- [~] `sort_object_instances_by_model_order` (line 2421) → `g_code.rs:17830` — partial
 - [~] `to_bambu_bed_type` (line 2461) → `g_code.rs:1632` — divergent
-- [x] `emit_custom_gcode_per_print_z` (line 4340) → `g_code.rs:17557`
-- [x] `skirt_loops_per_extruder_all_printing` (line 4433) → `g_code.rs:17406`
-- [x] `make_skirt_loops_multi_diameter` (line 4455) → `g_code.rs:17432`
-- [x] `make_skirt_loops_per_extruder_1st_layer` (line 4507) → `g_code.rs:17495`
-- [x] `make_skirt_loops_per_extruder_other_layers` (line 4530) → `g_code.rs:17521`
-- [x] `get_instance_name` (line 4568) → `g_code.rs:15462` — read against the C++ in R915 (the estimate says partial)
+- [x] `emit_custom_gcode_per_print_z` (line 4340) → `g_code.rs:17646`
+- [x] `skirt_loops_per_extruder_all_printing` (line 4433) → `g_code.rs:17495`
+- [x] `make_skirt_loops_multi_diameter` (line 4455) → `g_code.rs:17521`
+- [x] `make_skirt_loops_per_extruder_1st_layer` (line 4507) → `g_code.rs:17584`
+- [x] `make_skirt_loops_per_extruder_other_layers` (line 4530) → `g_code.rs:17610`
+- [x] `get_instance_name` (line 4568) → `g_code.rs:15551` — read against the C++ in R915 (the estimate says partial)
 - [~] `get_instance_name` (line 4576) → `g_code.rs` — another overload of the name is ported
-- [~] `calculate_layer_edge_grid` (line 6543) → `g_code.rs:6745` — partial
-- [v] `has_overhang_path_on_slope` (line 6565) → `g_code.rs:17300` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `need_smooth_speed` (line 7205) → `g_code.rs:14558`
-- [v] `encodeBase64` (line 8091) → `g_code.rs:15416` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as partial to the estimate)
-- [x] `polygon_to_string` (line 8993) → `g_code.rs:17784`
+- [~] `calculate_layer_edge_grid` (line 6543) → `g_code.rs:6747` — partial
+- [v] `has_overhang_path_on_slope` (line 6565) → `g_code.rs:17389` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `need_smooth_speed` (line 7205) → `g_code.rs:14647`
+- [v] `encodeBase64` (line 8091) → `g_code.rs:15505` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as partial to the estimate)
+- [x] `polygon_to_string` (line 8993) → `g_code.rs:17873`
 
 **class `GCode`**
 
-- [x] `set_gcode_offset` (line 211) → `g_code.rs:16059`
-- [v] `set_origin` (line 216) → `g_code.rs:16903` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `layer` (line 223) → `g_code.rs:16129`
-- [x] `enable_cooling_markers` (line 231) → `g_code.rs:16149`
-- [x] `layer_count` (line 234) → `g_code.rs:16154`
-- [x] `set_layer_count` (line 235) → `g_code.rs:16159`
-- [x] `set_smooth_coff` (line 252) → `g_code.rs:16203`
-- [x] `set_last_pos` (line 420) → `g_code.rs:16208`
-- [x] `set_last_scarf_seam_flag` (line 421) → `g_code.rs:16214`
-- [x] `set_scarf_seam_start_flag` (line 422) → `g_code.rs:16219`
-- [x] `last_pos_defined` (line 423) → `g_code.rs:16224`
-- [x] `on_first_layer` (line 713) → `g_code.rs:16868`
-- [x] `path_touches_bed` (line 716) → `g_code.rs:16877`
-- [x] `path_starts_at_object_base` (line 719) → `g_code.rs:16885`
-- [x] `object_layer_over_raft` (line 725) → `g_code.rs:16896`
+- [x] `set_gcode_offset` (line 211) → `g_code.rs:16148`
+- [v] `set_origin` (line 216) → `g_code.rs:16992` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `layer` (line 223) → `g_code.rs:16218`
+- [x] `enable_cooling_markers` (line 231) → `g_code.rs:16238`
+- [x] `layer_count` (line 234) → `g_code.rs:16243`
+- [x] `set_layer_count` (line 235) → `g_code.rs:16248`
+- [x] `set_smooth_coff` (line 252) → `g_code.rs:16292`
+- [x] `set_last_pos` (line 420) → `g_code.rs:16297`
+- [x] `set_last_scarf_seam_flag` (line 421) → `g_code.rs:16303`
+- [x] `set_scarf_seam_start_flag` (line 422) → `g_code.rs:16308`
+- [x] `last_pos_defined` (line 423) → `g_code.rs:16313`
+- [x] `on_first_layer` (line 713) → `g_code.rs:16957`
+- [x] `path_touches_bed` (line 716) → `g_code.rs:16966`
+- [x] `path_starts_at_object_base` (line 719) → `g_code.rs:16974`
+- [x] `object_layer_over_raft` (line 725) → `g_code.rs:16985`
 - [ ] `collect_layers_to_print` (line 1576) → `g_code.rs`
 - [ ] `collect_layers_to_print` (line 1769) → `g_code.rs`
-- [x] `is_BBL_Printer` (line 1952) → `g_code.rs:16195`
-- [x] `unretract` (line 1959) → `g_code.rs:16189`
-- [v] `first_layer_projection` (line 1965) → `g_code.rs:17801` — R916: tests/g_code_native_parity.rs: first_layer_projection against the pin's GCode.cpp (the body reads as partial to the estimate)
+- [x] `is_BBL_Printer` (line 1952) → `g_code.rs:16284`
+- [x] `unretract` (line 1959) → `g_code.rs:16278`
+- [v] `first_layer_projection` (line 1965) → `g_code.rs:17890` — R916: tests/g_code_native_parity.rs: first_layer_projection against the pin's GCode.cpp (the body reads as partial to the estimate)
 - [ ] `do_export` (line 1986) → `g_code.rs`
 - [ ] `_do_export` (line 2478) → `g_code.rs`
 - [ ] `export_layer_filaments` (line 3670) → `g_code.rs`
-- [x] `check_placeholder_parser_failed` (line 3765) → `g_code.rs:12303`
-- [x] `get_extruder_id` (line 3793) → `g_code.rs:11800`
-- [x] `get_filament_config_index` (line 3802) → `g_code.rs:11813`
-- [x] `get_nozzle_config_index` (line 3810) → `g_code.rs:11819`
-- [x] `set_extrude_acceleration` (line 3818) → `g_code.rs:16276`
+- [x] `check_placeholder_parser_failed` (line 3765) → `g_code.rs:12305`
+- [x] `get_extruder_id` (line 3793) → `g_code.rs:11802`
+- [x] `get_filament_config_index` (line 3802) → `g_code.rs:11815`
+- [x] `get_nozzle_config_index` (line 3810) → `g_code.rs:11821`
+- [x] `set_extrude_acceleration` (line 3818) → `g_code.rs:16365`
 - [ ] `process_layers` (line 3830) → `g_code.rs`
 - [ ] `process_layers` (line 3973) → `g_code.rs`
-- [x] `placeholder_parser_process` (line 4110) → `g_code.rs:12270`
-- [v] `print_machine_envelope` (line 4132) → `g_code.rs:16290` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as divergent to the estimate)
-- [x] `get_bed_temperature` (line 4173) → `g_code.rs:11825`
-- [x] `get_highest_bed_temperature` (line 4180) → `g_code.rs:11833`
-- [x] `_print_first_layer_bed_temperature` (line 4195) → `g_code.rs:16353`
-- [x] `_print_first_layer_extruder_temperatures` (line 4228) → `g_code.rs:16394`
+- [x] `placeholder_parser_process` (line 4110) → `g_code.rs:12272`
+- [v] `print_machine_envelope` (line 4132) → `g_code.rs:16379` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as divergent to the estimate)
+- [x] `get_bed_temperature` (line 4173) → `g_code.rs:11827`
+- [x] `get_highest_bed_temperature` (line 4180) → `g_code.rs:11835`
+- [x] `_print_first_layer_bed_temperature` (line 4195) → `g_code.rs:16442`
+- [x] `_print_first_layer_extruder_temperatures` (line 4228) → `g_code.rs:16483`
 - [ ] `sort_print_object_instances` (line 4284) → `g_code.rs`
 - [ ] `compute_farthest_point` (line 4582) → `g_code.rs`
 - [ ] `generate_timelapse_gcode` (line 4735) → `g_code.rs`
-- [~] `filament_in_first_layer_phase` (line 4844) → `g_code.rs:6617` — divergent
+- [~] `filament_in_first_layer_phase` (line 4844) → `g_code.rs:6619` — divergent
 - [~] `process_layer` (line 4919) → `gcode/cooling.rs, gcode/spiral_vase.rs` — not in the paired file
-- [v] `apply_print_config` (line 6403) → `g_code.rs:17853` — R942: tests/g_code_native_parity.rs (tags apc, ctor, wipe): the pin's GCode::apply_print_config (GCode.cpp 6403-6408) on 3 configurations, the GCode() constructor's FullPrintConfig defaults before and after it (602 keys and 9 object, region and print options), and Wipe::wipe with retraction during the wipe (retract_before_wipe 0/30/0/70 %, 4 cases with an E per segment) from tests/data/g_code/gen.cpp: every line equal.
-- [v] `append_full_config` (line 6410) → `g_code.rs:16166` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `set_extruders` (line 6433) → `g_code.rs:16230`
-- [v] `set_origin` (line 6446) → `g_code.rs:16070` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `preamble` (line 6458) → `g_code.rs:16245`
-- [~] `change_layer` (line 6473) → `g_code.rs:7382` — partial
-- [v] `mass_load_limited_machine_acceleration` (line 6513) → `g_code.rs:16440` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `is_enable_overhang_speed` (line 6601) → `g_code.rs:16472` — read against the C++ in R915 (the estimate says partial)
-- [x] `get_path_speed` (line 6615) → `g_code.rs:16489` — read against the C++ in R915 (the estimate says partial)
+- [v] `apply_print_config` (line 6403) → `g_code.rs:17942` — R942: tests/g_code_native_parity.rs (tags apc, ctor, wipe): the pin's GCode::apply_print_config (GCode.cpp 6403-6408) on 3 configurations, the GCode() constructor's FullPrintConfig defaults before and after it (602 keys and 9 object, region and print options), and Wipe::wipe with retraction during the wipe (retract_before_wipe 0/30/0/70 %, 4 cases with an E per segment) from tests/data/g_code/gen.cpp: every line equal.
+- [v] `append_full_config` (line 6410) → `g_code.rs:16255` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `set_extruders` (line 6433) → `g_code.rs:16319`
+- [v] `set_origin` (line 6446) → `g_code.rs:16159` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `preamble` (line 6458) → `g_code.rs:16334`
+- [~] `change_layer` (line 6473) → `g_code.rs:7384` — partial
+- [v] `mass_load_limited_machine_acceleration` (line 6513) → `g_code.rs:16529` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `is_enable_overhang_speed` (line 6601) → `g_code.rs:16561` — read against the C++ in R915 (the estimate says partial)
+- [x] `get_path_speed` (line 6615) → `g_code.rs:16578` — read against the C++ in R915 (the estimate says partial)
 - [~] `extrude_loop` (line 6664) → `g_code.rs:2237` — divergent
 - [ ] `extrude_multi_path` (line 6884) → `g_code.rs`
 - [~] `extrude_entity` (line 6914) → `g_code.rs:4531` — partial
 - [v] `extrude_path` (line 6927) → `g_code.rs:3921` — R1024: tests/rust-engine/tree_support_paths.py with its record from slicer_cli limited to one worker (the multi-threaded slicer_cli gives the same record): the wipe moves inside the support features equal slicer_cli's on all 60 layers (4,990 lines, per layer by count and SHA-256); with TREE_SUPPORT_WIPE_PATH_PIN=0 (the reversed path as the wipe path, where GCode.cpp:6932-6947 keeps a tree support path forward from the point nearest its end) 49 layers differ. (the body reads as divergent to the estimate)
 - [~] `extrude_perimeters` (line 6959) → `g_code.rs:4883` — divergent
 - [x] `extrude_infill` (line 6983) → `g_code.rs:4947`
-- [v] `extrude_support` (line 7011) → `g_code.rs:5600` — R1026: tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker: a pillar under a slab, calib_base's X1C settings, no brim, in five cases (tree(auto), normal(auto), normal(auto) snug, tree_slim, tree_strong). Per layer the support features, the extruding moves, wipe moves and feedrate lines inside them, and (new) the number of G-code lines between the last comment and the layer's first support feature (the travel to the first support path, the lowering, the unretraction). slicer_cli-rust gives slicer_cli's values on every layer of the first three cases and on every layer but the first of the slim and strong styles (the first layer's moves, for slim its wipes too, are listed as open); with SUPPORT_NESTED_FIRST_TRAVEL_PIN=0 (extrude_support travels itself to a nested collection's stored first point and the nested call travels again, where the pin's extrude_support makes no travel, recurses for a collection and leaves the travel to _extrude, GCode.cpp 7039-7042, 7068-7069, 7611, 6679-6684) the test fails in all five cases (the line count before the first support feature on the first layer; for slim and strong also the moves and wipes of layers 75, 78, 80, 82 and the feedrates of six layers). With the gate the whole G-code of the tee with tree(auto), tree_organic, normal(auto) and normal(auto) snug, of the 3DBenchy with tree(auto) supports and of the brim job outer-only-support (tests/rust-engine/live_brim.py, now in the registered job list) is byte-identical to slicer_cli limited to one worker. (the body reads as partial to the estimate)
-- [v] `mapping_speed` (line 7158) → `g_code.rs:14540` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
-- [v] `get_speed_coor_x` (line 7165) → `g_code.rs:14550` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
-- [x] `get_overhang_degree_corr_speed` (line 7171) → `g_code.rs:16541`
-- [v] `split_and_mapping_speed` (line 7213) → `g_code.rs:14577` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
-- [v] `merge_same_speed_paths` (line 7363) → `g_code.rs:14831` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed). (the body reads as partial to the estimate)
-- [v] `set_speed_transition` (line 7403) → `g_code.rs:14881` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
-- [v] `smooth_speed_discontinuity_area` (line 7499) → `g_code.rs:15044` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
-- [x] `slowDownByHeight` (line 7513) → `g_code.rs:16616`
-- [v] `calc_max_volumetric_speed` (line 7565) → `g_code.rs:16689` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [v] `extrude_support` (line 7011) → `g_code.rs:5602` — R1026: tests/rust-engine/tree_support_paths.py with tests/rust-engine/data/tree_support_paths.json, recorded from slicer_cli limited to one worker: a pillar under a slab, calib_base's X1C settings, no brim, in five cases (tree(auto), normal(auto), normal(auto) snug, tree_slim, tree_strong). Per layer the support features, the extruding moves, wipe moves and feedrate lines inside them, and (new) the number of G-code lines between the last comment and the layer's first support feature (the travel to the first support path, the lowering, the unretraction). slicer_cli-rust gives slicer_cli's values on every layer of the first three cases and on every layer but the first of the slim and strong styles (the first layer's moves, for slim its wipes too, are listed as open); with SUPPORT_NESTED_FIRST_TRAVEL_PIN=0 (extrude_support travels itself to a nested collection's stored first point and the nested call travels again, where the pin's extrude_support makes no travel, recurses for a collection and leaves the travel to _extrude, GCode.cpp 7039-7042, 7068-7069, 7611, 6679-6684) the test fails in all five cases (the line count before the first support feature on the first layer; for slim and strong also the moves and wipes of layers 75, 78, 80, 82 and the feedrates of six layers). With the gate the whole G-code of the tee with tree(auto), tree_organic, normal(auto) and normal(auto) snug, of the 3DBenchy with tree(auto) supports and of the brim job outer-only-support (tests/rust-engine/live_brim.py, now in the registered job list) is byte-identical to slicer_cli limited to one worker. (the body reads as partial to the estimate)
+- [v] `mapping_speed` (line 7158) → `g_code.rs:14629` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
+- [v] `get_speed_coor_x` (line 7165) → `g_code.rs:14639` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
+- [x] `get_overhang_degree_corr_speed` (line 7171) → `g_code.rs:16630`
+- [v] `split_and_mapping_speed` (line 7213) → `g_code.rs:14666` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
+- [v] `merge_same_speed_paths` (line 7363) → `g_code.rs:14920` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed). (the body reads as partial to the estimate)
+- [v] `set_speed_transition` (line 7403) → `g_code.rs:14970` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
+- [v] `smooth_speed_discontinuity_area` (line 7499) → `g_code.rs:15133` — R952: Native test tests/g_code_smooth_native_parity.rs (vectors tests/data/g_code_smooth/g_code_smooth.txt.gz from gen.cpp beside it, which includes the pin's GCode.cpp with the private members reachable): bit-equal results of the pin and the port for 200 mapping_speed / get_speed_coor_x pairs (m_smooth_coefficient float 4, 80, 150, 2.7f, 0.35f; distances incl. 0 and negative), 1500 set_speed_transition calls (2-7 groups of LCG wall paths with overhang groups, short and long segments: every output path's role, smooth_speed bits and points), 1500 direct split_and_mapping_speed calls (both directions; max length the paths' total, half, random or 0: the interpolated paths and the remaining paths), and 1000 merge_same_speed_paths + smooth_speed_discontinuity_area calls with the pin's get_path_speed over set wall / overhang speeds, overhang degrees 0-5 and three mm3_per_mm values (the port's path_speed_fn is handed the pin's get_path_speed value of each path). 0 mismatches (cargo test -p slicer --test g_code_smooth_native_parity: 1 passed).
+- [x] `slowDownByHeight` (line 7513) → `g_code.rs:16705`
+- [v] `calc_max_volumetric_speed` (line 7565) → `g_code.rs:16778` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
 - [~] `_extrude` (line 7587) → `extruder.rs, gcode/extruder.rs, gcode/wipe_tower.rs` — not in the paired file
-- [v] `_encode_label_ids_to_base64` (line 8104) → `g_code.rs:16720` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `_is_object_skip_early_end_enabled` (line 8125) → `g_code.rs:16740`
-- [v] `_init_remaining_objects_bitmap` (line 8130) → `g_code.rs:16745` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [v] `_remaining_objects_gcode` (line 8141) → `g_code.rs:16754` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `_precompute_object_last_layers` (line 8159) → `g_code.rs:16773`
-- [v] `_clear_remaining_object` (line 8179) → `g_code.rs:16803` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
-- [x] `_mark_objects_finished` (line 8186) → `g_code.rs:16811`
-- [~] `travel_to` (line 8198) → `g_code.rs:5991` — divergent
-- [x] `reset_last_acceleration` (line 8342) → `g_code.rs:16823`
-- [x] `to_lift_type` (line 8348) → `g_code.rs:7347`
-- [v] `needs_retraction` (line 8363) → `g_code.rs:5577` — R1026: g_code.rs now holds needs_retraction (GCode.cpp 8363-8496) and the travels of the collection printer, of extrude_support and between the paths of a loop ask it. tests/rust-engine/tree_support_paths.py with its record from slicer_cli limited to one worker runs it on every travel of five supported jobs: the number of spiral lifts of every layer, inside the support features and in the whole layer, the wipe moves and the retraction-dependent line count before each layer's first support feature equal slicer_cli's on every layer (slim and strong: outside the listed open layers); the test fails with LIFT_TRAVEL_BBOX_DEFINED=0 and with LIFT_OVERHANGS_AT_LAYER_START=0 (the lift type of a travel, GCode.cpp 8371-8426) and with GCODE_SUPPORT_ISLANDS_PIN=0 (a support travel inside a support island is not retracted, GCode.cpp 8453-8464). Four of the cases' whole G-code and tests/rust-engine/live_brim.py's outer-only-support are byte-identical to slicer_cli limited to one worker. (the body reads as divergent to the estimate)
-- [x] `retract` (line 8498) → `g_code.rs:16829`
-- [x] `update_layer_related_config` (line 8531) → `g_code.rs:17866`
-- [~] `update_placeholder_parser_with_variant_params` (line 8551) → `g_code.rs:12176` — partial
-- [~] `set_extruder` (line 8617) → `g_code.rs:6396` — divergent
-- [x] `set_object_info` (line 9007) → `g_code.rs:17897`
-- [x] `point_to_gcode` (line 9029) → `g_code.rs:16100`
-- [x] `gcode_to_point` (line 9036) → `g_code.rs:16110`
+- [v] `_encode_label_ids_to_base64` (line 8104) → `g_code.rs:16809` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `_is_object_skip_early_end_enabled` (line 8125) → `g_code.rs:16829`
+- [v] `_init_remaining_objects_bitmap` (line 8130) → `g_code.rs:16834` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [v] `_remaining_objects_gcode` (line 8141) → `g_code.rs:16843` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `_precompute_object_last_layers` (line 8159) → `g_code.rs:16862`
+- [v] `_clear_remaining_object` (line 8179) → `g_code.rs:16892` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers)
+- [x] `_mark_objects_finished` (line 8186) → `g_code.rs:16900`
+- [~] `travel_to` (line 8198) → `g_code.rs:5993` — divergent
+- [x] `reset_last_acceleration` (line 8342) → `g_code.rs:16912`
+- [x] `to_lift_type` (line 8348) → `g_code.rs:7349`
+- [v] `needs_retraction` (line 8363) → `g_code.rs:5579` — R1026: g_code.rs now holds needs_retraction (GCode.cpp 8363-8496) and the travels of the collection printer, of extrude_support and between the paths of a loop ask it. tests/rust-engine/tree_support_paths.py with its record from slicer_cli limited to one worker runs it on every travel of five supported jobs: the number of spiral lifts of every layer, inside the support features and in the whole layer, the wipe moves and the retraction-dependent line count before each layer's first support feature equal slicer_cli's on every layer (slim and strong: outside the listed open layers); the test fails with LIFT_TRAVEL_BBOX_DEFINED=0 and with LIFT_OVERHANGS_AT_LAYER_START=0 (the lift type of a travel, GCode.cpp 8371-8426) and with GCODE_SUPPORT_ISLANDS_PIN=0 (a support travel inside a support island is not retracted, GCode.cpp 8453-8464). Four of the cases' whole G-code and tests/rust-engine/live_brim.py's outer-only-support are byte-identical to slicer_cli limited to one worker. (the body reads as divergent to the estimate)
+- [x] `retract` (line 8498) → `g_code.rs:16918`
+- [x] `update_layer_related_config` (line 8531) → `g_code.rs:17955`
+- [~] `update_placeholder_parser_with_variant_params` (line 8551) → `g_code.rs:12178` — partial
+- [~] `set_extruder` (line 8617) → `g_code.rs:6398` — divergent
+- [x] `set_object_info` (line 9007) → `g_code.rs:17986`
+- [x] `point_to_gcode` (line 9029) → `g_code.rs:16189`
+- [x] `gcode_to_point` (line 9036) → `g_code.rs:16199`
 
 **class `GCode::GCodeOutputStream`**
 
-- [x] `is_open` (line 300) → `g_code.rs:15807`
-- [x] `write` (line 311) → `g_code.rs:15846`
-- [x] `is_error` (line 7082) → `g_code.rs:15812`
-- [x] `get_last_error` (line 7087) → `g_code.rs:15817`
-- [x] `flush` (line 7092) → `g_code.rs:15826`
-- [x] `close` (line 7098) → `g_code.rs:15839`
+- [x] `is_open` (line 300) → `g_code.rs:15896`
+- [x] `write` (line 311) → `g_code.rs:15935`
+- [x] `is_error` (line 7082) → `g_code.rs:15901`
+- [x] `get_last_error` (line 7087) → `g_code.rs:15906`
+- [x] `flush` (line 7092) → `g_code.rs:15915`
+- [x] `close` (line 7098) → `g_code.rs:15928`
 - [~] `write` (line 7106) → `log.rs, nozzle_inventory.rs, zipper.rs` — not in the paired file
-- [x] `writeln` (line 7119) → `g_code.rs:15869`
-- [v] `write_format` (line 7125) → `g_code.rs:15882` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as divergent to the estimate)
+- [x] `writeln` (line 7119) → `g_code.rs:15958`
+- [v] `write_format` (line 7125) → `g_code.rs:15971` — R915: tests/g_code_native_parity.rs: 318 lines against the pin's GCode.cpp (custom G-code temperature and tool detection, base64, timelapse plate position, transform_gcode, remaining-objects bitmaps, origin, full config, machine envelope, volumetric speed, skirt helpers) (the body reads as divergent to the estimate)
 
 **class `GCode::LayerToPrint`**
 
-- [x] `layer` (line 261) → `g_code.rs:15718`
-- [x] `object` (line 272) → `g_code.rs:15732`
-- [x] `print_z` (line 276) → `g_code.rs:15737`
+- [x] `layer` (line 261) → `g_code.rs:15807`
+- [x] `object` (line 272) → `g_code.rs:15821`
+- [x] `print_z` (line 276) → `g_code.rs:15826`
 
 **class `GCode::ObjectByExtruder::Island::Region`**
 
-- [x] `append` (line 9106) → `g_code.rs:17137`
+- [x] `append` (line 9106) → `g_code.rs:17226`
 
 **class `OozePrevention`**
 
-- [x] `pre_toolchange` (line 332) → `g_code.rs:15488`
-- [x] `post_toolchange` (line 362) → `g_code.rs:15522`
-- [x] `_get_temp` (line 369) → `g_code.rs:15533`
+- [x] `pre_toolchange` (line 332) → `g_code.rs:15577`
+- [x] `post_toolchange` (line 362) → `g_code.rs:15611`
+- [x] `_get_temp` (line 369) → `g_code.rs:15622`
 
 **class `Wipe`**
 
-- [x] `has_path` (line 63) → `g_code.rs:15564`
-- [x] `reset_path` (line 64) → `g_code.rs:15569`
-- [v] `wipe` (line 440) → `g_code.rs:15576` — R941: tests/g_code_native_parity.rs (tag wipe): the pin's Wipe::wipe (GCode.cpp 440-525) on 5 cases from tests/data/g_code/gen.cpp (role-based wipe speed, the travel_speed x wipe_speed fallback when the current speed is 0, path clipping, last position, has_path): output equal. retract_before_wipe 100 % leaves dE untested.
+- [x] `has_path` (line 63) → `g_code.rs:15653`
+- [x] `reset_path` (line 64) → `g_code.rs:15658`
+- [v] `wipe` (line 440) → `g_code.rs:15665` — R941: tests/g_code_native_parity.rs (tag wipe): the pin's Wipe::wipe (GCode.cpp 440-525) on 5 cases from tests/data/g_code/gen.cpp (role-based wipe speed, the travel_speed x wipe_speed fallback when the current speed is 0, path clipping, last position, has_path): output equal. retract_before_wipe 100 % leaves dE untested.
 
 **class `WipeTowerIntegration`**
 
-- [x] `next_layer` (line 106) → `g_code.rs:17008`
-- [x] `is_first_print` (line 112) → `g_code.rs:17067`
-- [x] `set_is_first_print` (line 113) → `g_code.rs:17072`
-- [x] `enable_timelapse_print` (line 115) → `g_code.rs:17077`
-- [x] `set_wipe_tower_depth` (line 116) → `g_code.rs:17082`
-- [x] `set_wipe_tower_bbx` (line 117) → `g_code.rs:17087`
-- [x] `set_rib_offset` (line 118) → `g_code.rs:17092`
+- [x] `next_layer` (line 106) → `g_code.rs:17097`
+- [x] `is_first_print` (line 112) → `g_code.rs:17156`
+- [x] `set_is_first_print` (line 113) → `g_code.rs:17161`
+- [x] `enable_timelapse_print` (line 115) → `g_code.rs:17166`
+- [x] `set_wipe_tower_depth` (line 116) → `g_code.rs:17171`
+- [x] `set_wipe_tower_bbx` (line 117) → `g_code.rs:17176`
+- [x] `set_rib_offset` (line 118) → `g_code.rs:17181`
 - [x] `generate_path_to_wipe_tower` (line 623) → `g_code.rs:260`
 - [~] `append_tcr` (line 741) → `g_code.rs:670` — divergent
 - [~] `post_process_wipe_tower_moves` (line 1383) → `g_code.rs:505` — divergent
-- [x] `compacted_tower_base_z` (line 1467) → `g_code.rs:17055`
-- [x] `prime` (line 1477) → `g_code.rs:17003` — read against the C++ in R915 (the estimate says divergent)
+- [x] `compacted_tower_base_z` (line 1467) → `g_code.rs:17144`
+- [x] `prime` (line 1477) → `g_code.rs:17092` — read against the C++ in R915 (the estimate says divergent)
 - [~] `tool_change` (line 1489) → `g_code_writer.rs, gcode/tool_ordering.rs, gcode/wipe_tower.rs` — not in the paired file
-- [x] `is_empty_wipe_tower_gcode` (line 1524) → `g_code.rs:17015`
-- [~] `finalize` (line 1554) → `g_code.rs:17049` — stub
+- [x] `is_empty_wipe_tower_gcode` (line 1524) → `g_code.rs:17104`
+- [~] `finalize` (line 1554) → `g_code.rs:17138` — stub
 
 ### `GCode/AvoidCrossingPerimeters` (.cpp+.hpp)
 
@@ -8496,10 +8496,10 @@ Rust file: `mesh_boolean.rs`. Status: **partial**. Not listed: 1 constructors, 2
 
 **free functions**
 
-- [x] `eigen_to_triangle_mesh` (line 38) → `mesh_boolean.rs:80`
+- [v] `eigen_to_triangle_mesh` (line 38) → `mesh_boolean.rs:80` — R1041: tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit.
 - [~] `triangle_mesh_to_cgal` (line 49) → `mesh_boolean.rs` — another overload of the name is ported
 - [~] `triangle_mesh_to_cgal` (line 53) → `mesh_boolean.rs` — another overload of the name is ported
-- [~] `triangle_mesh_to_eigen` (line 55) → `mesh_boolean.rs:100` — partial
+- [v] `triangle_mesh_to_eigen` (line 55) → `mesh_boolean.rs:100` — R1041: tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit. (the body reads as partial to the estimate)
 - [~] `minus` (line 68) → `mesh_boolean.rs` — another overload of the name is ported
 - [x] `minus` (line 81) → `mesh_boolean.rs:120`
 - [~] `self_union` (line 88) → `mesh_boolean.rs` — another overload of the name is ported
@@ -8541,10 +8541,10 @@ Rust file: `mesh_boolean.rs`. Status: **partial**. Not listed: 1 constructors, 2
 - [x] `is_enabled` (line 488) → `mesh_boolean.rs:665`
 - [~] `make_boolean` (line 498) → `mesh_boolean.rs:671` — divergent
 - [x] `empty` (line 528) → `mesh_boolean.rs:792`
-- [x] `triangle_mesh_to_mcut` (line 529) → `mesh_boolean.rs:798`
+- [v] `triangle_mesh_to_mcut` (line 529) → `mesh_boolean.rs:798` — R1041: tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit.
 - [~] `triangle_mesh_to_mcut` (line 555) → `mesh_boolean.rs` — another overload of the name is ported
-- [x] `mcut_to_triangle_mesh` (line 563) → `mesh_boolean.rs:839`
-- [x] `merge_mcut_meshes` (line 595) → `mesh_boolean.rs:876`
+- [v] `mcut_to_triangle_mesh` (line 563) → `mesh_boolean.rs:839` — R1041: tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit.
+- [v] `merge_mcut_meshes` (line 595) → `mesh_boolean.rs:876` — R1041: tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit.
 - [x] `mcDebugOutput` (line 604) → `mesh_boolean.rs:887`
 - [x] `do_boolean_single` (line 652) → `mesh_boolean.rs:929`
 - [x] `do_boolean` (line 853) → `mesh_boolean.rs:1133`
@@ -8734,8 +8734,8 @@ Rust file: `model.rs`. Status: **partial**. Not listed: 33 constructors, 2 destr
 
 **class `GlobalFeatureFilaments`**
 
-- [x] `from_config` (line 3399) → `model.rs:1299`
-- [x] `from_full_config` (line 3409) → `model.rs:1317`
+- [v] `from_config` (line 3399) → `model.rs:1299` — R1041: tests/model_native_parity.rs against tests/data/model/model.txt (gen.cpp, linked against the pinned libslic3r), line gff: an empty config, wall / sparse / solid infill filaments 2 / 3 / 5 for filament counts 0, 2, 3 and 5, then from_full_config with one and three filament_diameter entries and a negative wall filament; the 8 triples equal.
+- [v] `from_full_config` (line 3409) → `model.rs:1317` — R1041: tests/model_native_parity.rs against tests/data/model/model.txt (gen.cpp, linked against the pinned libslic3r), line gff: an empty config, wall / sparse / solid infill filaments 2 / 3 / 5 for filament counts 0, 2, 3 and 5, then from_full_config with one and three filament_diameter entries and a negative wall filament; the 8 triples equal.
 
 **class `LayerHeightProfile`**
 
@@ -9110,18 +9110,18 @@ Rust file: `model_arrange.rs`. Status: **partial**. Not listed: 1 constructors.
 
 **free functions**
 
-- [ ] `get_arrange_polys` (line 10) → `model_arrange.rs`
+- [v] `get_arrange_polys` (line 10) → `model_arrange.rs:320` — R1041: tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit.
 - [x] `throw_if_out_of_bed` (line 20) → `model_arrange.rs:304`
-- [~] `apply_arrange_polys` (line 29) → `model_arrange.rs:336` — partial
-- [ ] `arrange_objects` (line 33) → `model_arrange.rs`
-- [x] `get_arrange_poly` (line 43) → `model_arrange.rs:376`
-- [ ] `duplicate` (line 46) → `model_arrange.rs`
-- [ ] `duplicate_objects` (line 58) → `model_arrange.rs`
-- [ ] `duplicate` (line 61) → `model_arrange.rs`
-- [ ] `duplicate_objects` (line 79) → `model_arrange.rs`
+- [v] `apply_arrange_polys` (line 29) → `model_arrange.rs:345` — R1041: tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit.
+- [v] `arrange_objects` (line 33) → `model_arrange.rs:416` — R1041: tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit.
+- [x] `get_arrange_poly` (line 43) → `model_arrange.rs:526`
+- [~] `duplicate` (line 46) → `model_arrange.rs` — another overload of the name is ported
+- [~] `duplicate_objects` (line 58) → `model_arrange.rs` — another overload of the name is ported
+- [v] `duplicate` (line 61) → `model_arrange.rs:375` — R1041: tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit.
+- [v] `duplicate_objects` (line 79) → `model_arrange.rs:401` — R1041: tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit.
 - [~] `get_arrange_poly` (line 92) → `model_arrange.rs` — another overload of the name is ported
 - [~] `get_arrange_poly` (line 114) → `model_arrange.rs` — another overload of the name is ported
-- [ ] `get_instance_arrange_poly` (line 119) → `model_arrange.rs`
+- [~] `get_instance_arrange_poly` (line 119) → `model_arrange.rs:448` — partial
 
 **class `PtrWrapper`**
 
@@ -10782,50 +10782,50 @@ Rust file: `print.rs`. Status: **partial**. Not listed: 12 constructors, 1 destr
 
 **free functions**
 
-- [v] `layered_print_cleareance_valid` (line 1124) → `print.rs:15154` — R946: tests/print_clearance_native_parity.rs (clearance_checks_match_the_pin): the pin's Print::sequential_print_clearance_valid (Print.cpp 777-1122) and layered_print_cleareance_valid (1123-1241) from tests/data/print_clearance/gen.cpp after the pin's Print::apply on 8 scenarios (by object with skirt, exclusion area, rotated instance and tall objects; by layer with the prime tower near objects, rotated, in a clumping area and inside the exclusion area): all 72 lines equal (messages, objects, collision and height polygons, warnings, arrange_order). (the body reads as partial to the estimate)
-- [x] `compacted_tower_half_clearance` (line 1369) → `print.rs:15422`
-- [x] `compacted_tower_body_tier` (line 1422) → `print.rs:15440`
-- [x] `multi_diameter_brim_flow_on_nozzle` (line 1946) → `print.rs:14465`
-- [x] `getObjectExtruderMap` (line 2150) → `print.rs:14498`
-- [x] `convex_outline_gap` (line 3749) → `print.rs:14526`
-- [x] `compacted_tower_footprint_padding` (line 3763) → `print.rs:14542`
-- [x] `compacted_wipe_tower_rings` (line 3782) → `print.rs:14575`
-- [x] `compacted_wipe_tower_zone` (line 3790) → `print.rs:14595`
-- [x] `compacted_wipe_tower_clearance` (line 3839) → `print.rs:14645`
-- [x] `compacted_wipe_tower_offender_outline` (line 3883) → `print.rs:14683`
-- [x] `should_show_height_limit_lines` (line 3893) → `print.rs:15306`
-- [x] `compacted_wipe_tower_clearance_error` (line 3905) → `print.rs:15320`
-- [x] `print_instance_hull` (line 3912) → `print.rs:15326`
-- [x] `estimated_wipe_tower_footprint` (line 3930) → `print.rs:15353`
-- [x] `seed_emitted_tower_foundation` (line 4148) → `print.rs:8169`
-- [v] `to_json` (line 4596) → `print.rs:15976` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as divergent to the estimate)
-- [v] `to_json` (line 4604) → `print.rs:15999` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4611) → `print.rs:16024` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4630) → `print.rs:16065` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4639) → `print.rs:16099` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4660) → `print.rs:16144` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4679) → `print.rs:16196` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `convert_extrusion_to_json` (line 4690) → `print.rs:16230` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `adaptive_merge_patch_to_json` (line 4753) → `print.rs:16285` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `to_json` (line 4778) → `print.rs:16335` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
-- [v] `to_json` (line 4882) → `print.rs:16371` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4901) → `print.rs:15986` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4912) → `print.rs:16012` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4922) → `print.rs:16040` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `adaptive_merge_patch_from_json` (line 4936) → `print.rs:16396` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4964) → `print.rs:16080` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4975) → `print.rs:16125` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 4994) → `print.rs:16165` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `from_json` (line 5015) → `print.rs:16211` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `convert_extrusion_from_json` (line 5026) → `print.rs:16419` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `convert_layer_region_from_json` (line 5097) → `print.rs:16480` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
-- [v] `extract_layer` (line 5214) → `print.rs:16535` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
-- [v] `extract_support_layer` (line 5262) → `print.rs:16570` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
-- [v] `from_json` (line 5293) → `print.rs:16382` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `layered_print_cleareance_valid` (line 1124) → `print.rs:15439` — R946: tests/print_clearance_native_parity.rs (clearance_checks_match_the_pin): the pin's Print::sequential_print_clearance_valid (Print.cpp 777-1122) and layered_print_cleareance_valid (1123-1241) from tests/data/print_clearance/gen.cpp after the pin's Print::apply on 8 scenarios (by object with skirt, exclusion area, rotated instance and tall objects; by layer with the prime tower near objects, rotated, in a clumping area and inside the exclusion area): all 72 lines equal (messages, objects, collision and height polygons, warnings, arrange_order). (the body reads as partial to the estimate)
+- [x] `compacted_tower_half_clearance` (line 1369) → `print.rs:15707`
+- [x] `compacted_tower_body_tier` (line 1422) → `print.rs:15725`
+- [x] `multi_diameter_brim_flow_on_nozzle` (line 1946) → `print.rs:14750`
+- [x] `getObjectExtruderMap` (line 2150) → `print.rs:14783`
+- [x] `convex_outline_gap` (line 3749) → `print.rs:14811`
+- [x] `compacted_tower_footprint_padding` (line 3763) → `print.rs:14827`
+- [x] `compacted_wipe_tower_rings` (line 3782) → `print.rs:14860`
+- [x] `compacted_wipe_tower_zone` (line 3790) → `print.rs:14880`
+- [x] `compacted_wipe_tower_clearance` (line 3839) → `print.rs:14930`
+- [x] `compacted_wipe_tower_offender_outline` (line 3883) → `print.rs:14968`
+- [x] `should_show_height_limit_lines` (line 3893) → `print.rs:15591`
+- [x] `compacted_wipe_tower_clearance_error` (line 3905) → `print.rs:15605`
+- [x] `print_instance_hull` (line 3912) → `print.rs:15611`
+- [x] `estimated_wipe_tower_footprint` (line 3930) → `print.rs:15638`
+- [x] `seed_emitted_tower_foundation` (line 4148) → `print.rs:8413`
+- [v] `to_json` (line 4596) → `print.rs:16261` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as divergent to the estimate)
+- [v] `to_json` (line 4604) → `print.rs:16284` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4611) → `print.rs:16309` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4630) → `print.rs:16350` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4639) → `print.rs:16384` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4660) → `print.rs:16429` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4679) → `print.rs:16481` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `convert_extrusion_to_json` (line 4690) → `print.rs:16515` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `adaptive_merge_patch_to_json` (line 4753) → `print.rs:16570` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `to_json` (line 4778) → `print.rs:16620` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
+- [v] `to_json` (line 4882) → `print.rs:16656` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4901) → `print.rs:16271` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4912) → `print.rs:16297` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4922) → `print.rs:16325` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `adaptive_merge_patch_from_json` (line 4936) → `print.rs:16681` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4964) → `print.rs:16365` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4975) → `print.rs:16410` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 4994) → `print.rs:16450` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `from_json` (line 5015) → `print.rs:16496` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `convert_extrusion_from_json` (line 5026) → `print.rs:16704` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `convert_layer_region_from_json` (line 5097) → `print.rs:16765` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
+- [v] `extract_layer` (line 5214) → `print.rs:16820` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
+- [v] `extract_support_layer` (line 5262) → `print.rs:16855` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20). (the body reads as partial to the estimate)
+- [v] `from_json` (line 5293) → `print.rs:16667` — R953: tests/print_json_native_parity.rs (print_json_round_trips_match_the_pin; vectors from tests/data/print_json/gen.cpp, which includes the pin's Print.cpp and calls its static to_json / from_json overloads, convert_extrusion_to_json / convert_extrusion_from_json, adaptive_merge_patch_to_json / adaptive_merge_patch_from_json, extract_layer and extract_support_layer on structures from a fixed-seed LCG: bounding boxes, surfaces with all their fields, polylines with arc fittings, extrusion paths with float widths, paths / multipaths / loops / nested collections, adaptive merge patches with and without a suppressed area, first-layer groups, layers with 1-3 regions written as export_cached_data lays them out (slices, raw slices, thin fills, fill expolygons and surfaces, no-overlap expolygons, unsupported bridge edges, perimeters, fills, merge patches), support layers with islands and fills). For each case the pin's to_json text goes through the port's from_json (or extract_layer / extract_support_layer) and to_json, and nlohmann's dump of the result is byte-equal to the pin's dump of its own from_json + to_json: 1 passed, 660 of 660 cases (bbox 60, surface 100, polyline 100, path 100, entity 150, patch 60, group 40, layer 30, support 20).
 
 **class `CompactedTowerZone`**
 
-- [x] `empty` (line 1387) → `print.rs:14569`
+- [x] `empty` (line 1387) → `print.rs:14854`
 
 **class `ConstVectorOfPtrsAdaptor`**
 
@@ -10833,233 +10833,233 @@ Rust file: `print.rs`. Status: **partial**. Not listed: 12 constructors, 1 destr
 - [~] `end` (line 208) → `arachne/utils/extrusion_line.rs, clipper_utils.rs, edge_grid.rs` — not in the paired file
 - [~] `front` (line 209) → `arachne/utils/extrusion_line.rs, arachne/utils/half_edge_graph.rs, edge_grid.rs` — not in the paired file
 - [~] `back` (line 211) → `arachne/utils/extrusion_line.rs, arachne/utils/half_edge_graph.rs, edge_grid.rs` — not in the paired file
-- [x] `size` (line 212) → `print.rs:10725`
+- [x] `size` (line 212) → `print.rs:11010`
 - [~] `empty` (line 213) → `aabb_tree_indirect.rs, aabb_tree_lines.rs, boost_rtree_rstar.rs` — not in the paired file
-- [x] `at` (line 215) → `print.rs:15832`
+- [x] `at` (line 215) → `print.rs:16117`
 - [~] `vector` (line 216) → `geometry/line.rs` — not in the paired file
 
 **class `FakeWipeTower`**
 
-- [x] `set_fake_extrusion_data` (line 733) → `print.rs:11059`
-- [x] `set_pos` (line 744) → `print.rs:11070`
-- [x] `getFakeExtrusionPathsFromWipeTower` (line 746) → `print.rs:11076`
-- [x] `getTrueExtrusionLayersFromWipeTower` (line 5854) → `print.rs:11114`
+- [x] `set_fake_extrusion_data` (line 733) → `print.rs:11344`
+- [x] `set_pos` (line 744) → `print.rs:11355`
+- [x] `getFakeExtrusionPathsFromWipeTower` (line 746) → `print.rs:11361`
+- [x] `getTrueExtrusionLayersFromWipeTower` (line 5854) → `print.rs:11399`
 
 **class `Print`**
 
-- [x] `clear` (line 60) → `print.rs:11851`
-- [x] `has_tpu_filament` (line 74) → `print.rs:11868`
-- [x] `invalidate_state_by_config_options` (line 87) → `print.rs:11881` — read against the C++ in R915 (the estimate says partial)
-- [x] `set_calib_params` (line 449) → `print.rs:12026`
-- [x] `set_nozzle_loaded_filament_info` (line 454) → `print.rs:12031`
-- [x] `invalidate_step` (line 459) → `print.rs:12036`
-- [x] `is_step_done` (line 470) → `print.rs:11033` — read against the C++ in R915 (the estimate says partial)
-- [v] `object_extruders` (line 482) → `print.rs:12068` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `support_material_extruders` (line 523) → `print.rs:12102` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `extruders` (line 558) → `print.rs:12138` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `printed_filaments` (line 578) → `print.rs:13495` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `uses_multiple_nozzle_diameters` (line 606) → `print.rs:12159` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `resolve_single_diameter_layering_nozzle` (line 646) → `print.rs:13527` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `num_object_instances` (line 713) → `print.rs:12203` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `max_allowed_layer_height` (line 721) → `print.rs:12212` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `print_object_ids` (line 732) → `print.rs:12222`
-- [v] `has_infinite_skirt` (line 742) → `print.rs:12231` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `has_skirt` (line 747) → `print.rs:12237` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `has_brim` (line 752) → `print.rs:12243` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `layers_sorted_for_object` (line 758) → `print.rs:13612`
-- [v] `sequential_print_clearance_valid` (line 777) → `print.rs:14028` — R946: tests/print_clearance_native_parity.rs (clearance_checks_match_the_pin): the pin's Print::sequential_print_clearance_valid (Print.cpp 777-1122) and layered_print_cleareance_valid (1123-1241) from tests/data/print_clearance/gen.cpp after the pin's Print::apply on 8 scenarios (by object with skirt, exclusion area, rotated instance and tall objects; by layer with the prime tower near objects, rotated, in a clumping area and inside the exclusion area): all 72 lines equal (messages, objects, collision and height polygons, warnings, arrange_order). (the body reads as partial to the estimate)
-- [x] `technology` (line 910) → `print.rs:12248`
-- [v] `empty` (line 918) → `print.rs:12253` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `is_step_done` (line 933) → `print.rs:12046`
-- [x] `finished` (line 937) → `print.rs:12258`
-- [v] `has_auto_brim` (line 943) → `print.rs:12263` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `single_diameter_layering_nozzle` (line 984) → `print.rs:12268`
-- [x] `objects` (line 994) → `print.rs:12285`
-- [x] `get_object` (line 995) → `print.rs:12289`
+- [x] `clear` (line 60) → `print.rs:12136`
+- [x] `has_tpu_filament` (line 74) → `print.rs:12153`
+- [x] `invalidate_state_by_config_options` (line 87) → `print.rs:12166` — read against the C++ in R915 (the estimate says partial)
+- [x] `set_calib_params` (line 449) → `print.rs:12311`
+- [x] `set_nozzle_loaded_filament_info` (line 454) → `print.rs:12316`
+- [x] `invalidate_step` (line 459) → `print.rs:12321`
+- [x] `is_step_done` (line 470) → `print.rs:11318` — read against the C++ in R915 (the estimate says partial)
+- [v] `object_extruders` (line 482) → `print.rs:12353` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `support_material_extruders` (line 523) → `print.rs:12387` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `extruders` (line 558) → `print.rs:12423` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `printed_filaments` (line 578) → `print.rs:13780` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `uses_multiple_nozzle_diameters` (line 606) → `print.rs:12444` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `resolve_single_diameter_layering_nozzle` (line 646) → `print.rs:13812` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `num_object_instances` (line 713) → `print.rs:12488` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `max_allowed_layer_height` (line 721) → `print.rs:12497` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `print_object_ids` (line 732) → `print.rs:12507`
+- [v] `has_infinite_skirt` (line 742) → `print.rs:12516` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `has_skirt` (line 747) → `print.rs:12522` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `has_brim` (line 752) → `print.rs:12528` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `layers_sorted_for_object` (line 758) → `print.rs:13897`
+- [v] `sequential_print_clearance_valid` (line 777) → `print.rs:14313` — R946: tests/print_clearance_native_parity.rs (clearance_checks_match_the_pin): the pin's Print::sequential_print_clearance_valid (Print.cpp 777-1122) and layered_print_cleareance_valid (1123-1241) from tests/data/print_clearance/gen.cpp after the pin's Print::apply on 8 scenarios (by object with skirt, exclusion area, rotated instance and tall objects; by layer with the prime tower near objects, rotated, in a clumping area and inside the exclusion area): all 72 lines equal (messages, objects, collision and height polygons, warnings, arrange_order). (the body reads as partial to the estimate)
+- [x] `technology` (line 910) → `print.rs:12533`
+- [v] `empty` (line 918) → `print.rs:12538` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `is_step_done` (line 933) → `print.rs:12331`
+- [x] `finished` (line 937) → `print.rs:12543`
+- [v] `has_auto_brim` (line 943) → `print.rs:12548` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `single_diameter_layering_nozzle` (line 984) → `print.rs:12553`
+- [x] `objects` (line 994) → `print.rs:12570`
+- [x] `get_object` (line 995) → `print.rs:12574`
 - [~] `get_object` (line 996) → `brim.rs, model.rs, texture_painting.rs` — not in the paired file
 - [~] `get_object` (line 999) → `brim.rs, model.rs, texture_painting.rs` — not in the paired file
-- [x] `statistics_by_extruder` (line 1027) → `print.rs:12294`
-- [v] `is_sequential_print` (line 1038) → `print.rs:12304` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `set_extruder_filament_info` (line 1072) → `print.rs:12313`
-- [x] `set_geometric_unprintable_filaments` (line 1077) → `print.rs:12317`
-- [x] `get_geometric_unprintable_filaments` (line 1078) → `print.rs:12321`
-- [x] `set_filament_print_time` (line 1080) → `print.rs:12325`
-- [x] `get_filament_print_time` (line 1081) → `print.rs:12329`
-- [x] `set_nozzle_group_result` (line 1083) → `print.rs:12333`
-- [x] `get_nozzle_group_result` (line 1084) → `print.rs:12337`
-- [x] `get_layered_nozzle_group_result` (line 1085) → `print.rs:12341`
-- [x] `set_slice_used_filaments` (line 1090) → `print.rs:12345`
-- [x] `get_slice_used_filaments` (line 1094) → `print.rs:12350`
-- [x] `set_slice_used_mixed_filaments` (line 1097) → `print.rs:12358`
-- [x] `set_slice_directly_used_filaments` (line 1103) → `print.rs:12366`
-- [v] `num_print_regions` (line 1130) → `print.rs:12375` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `set_plate_origin` (line 1135) → `print.rs:12383`
-- [x] `get_plate_origin` (line 1136) → `print.rs:12387`
-- [x] `get_modified_count` (line 1142) → `print.rs:12391`
-- [x] `is_support_used` (line 1144) → `print.rs:12395`
-- [x] `is_BBL_Printer` (line 1145) → `print.rs:12399`
-- [x] `set_BBL_Printer` (line 1146) → `print.rs:12403`
-- [x] `get_conflict_string` (line 1147) → `print.rs:12407`
-- [x] `get_wipe_tower_depth` (line 1171) → `print.rs:12415`
-- [x] `get_wipe_tower_bbx` (line 1172) → `print.rs:12419`
-- [x] `get_rib_offset` (line 1173) → `print.rs:12423`
-- [~] `is_all_objects_are_short` (line 1192) → `print.rs:12432` — partial
-- [x] `check_multi_filaments_compatibility` (line 1243) → `print.rs:6891`
-- [x] `is_filaments_compatible` (line 1268) → `print.rs:6923`
-- [x] `get_compatible_filament_type` (line 1285) → `print.rs:6947`
-- [v] `is_dynamic_group_reorder` (line 1306) → `print.rs:12438` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `get_filament_config_indx` (line 1319) → `print.rs:12456`
-- [x] `update_filament_self_index_cache` (line 1324) → `print.rs:12466`
-- [x] `get_nozzle_config_index` (line 1355) → `print.rs:12497`
+- [x] `statistics_by_extruder` (line 1027) → `print.rs:12579`
+- [v] `is_sequential_print` (line 1038) → `print.rs:12589` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `set_extruder_filament_info` (line 1072) → `print.rs:12598`
+- [x] `set_geometric_unprintable_filaments` (line 1077) → `print.rs:12602`
+- [x] `get_geometric_unprintable_filaments` (line 1078) → `print.rs:12606`
+- [x] `set_filament_print_time` (line 1080) → `print.rs:12610`
+- [x] `get_filament_print_time` (line 1081) → `print.rs:12614`
+- [x] `set_nozzle_group_result` (line 1083) → `print.rs:12618`
+- [x] `get_nozzle_group_result` (line 1084) → `print.rs:12622`
+- [x] `get_layered_nozzle_group_result` (line 1085) → `print.rs:12626`
+- [x] `set_slice_used_filaments` (line 1090) → `print.rs:12630`
+- [x] `get_slice_used_filaments` (line 1094) → `print.rs:12635`
+- [x] `set_slice_used_mixed_filaments` (line 1097) → `print.rs:12643`
+- [x] `set_slice_directly_used_filaments` (line 1103) → `print.rs:12651`
+- [v] `num_print_regions` (line 1130) → `print.rs:12660` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `set_plate_origin` (line 1135) → `print.rs:12668`
+- [x] `get_plate_origin` (line 1136) → `print.rs:12672`
+- [x] `get_modified_count` (line 1142) → `print.rs:12676`
+- [x] `is_support_used` (line 1144) → `print.rs:12680`
+- [x] `is_BBL_Printer` (line 1145) → `print.rs:12684`
+- [x] `set_BBL_Printer` (line 1146) → `print.rs:12688`
+- [x] `get_conflict_string` (line 1147) → `print.rs:12692`
+- [x] `get_wipe_tower_depth` (line 1171) → `print.rs:12700`
+- [x] `get_wipe_tower_bbx` (line 1172) → `print.rs:12704`
+- [x] `get_rib_offset` (line 1173) → `print.rs:12708`
+- [~] `is_all_objects_are_short` (line 1192) → `print.rs:12717` — partial
+- [x] `check_multi_filaments_compatibility` (line 1243) → `print.rs:7126`
+- [x] `is_filaments_compatible` (line 1268) → `print.rs:7158`
+- [x] `get_compatible_filament_type` (line 1285) → `print.rs:7182`
+- [v] `is_dynamic_group_reorder` (line 1306) → `print.rs:12723` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `get_filament_config_indx` (line 1319) → `print.rs:12741`
+- [x] `update_filament_self_index_cache` (line 1324) → `print.rs:12751`
+- [x] `get_nozzle_config_index` (line 1355) → `print.rs:12782`
 - [~] `get_config_index` (line 1360) → `print.rs` — another overload of the name is ported
-- [x] `get_config_index` (line 1385) → `print.rs:12509`
-- [v] `validate` (line 1413) → `print.rs:14727` — R947: tests/print_clearance_native_parity.rs (validate_matches_the_pin): the pin's Print::validate (Print.cpp 1413-1844) from tests/data/print_clearance/gen.cpp (validate mode) after the pin's Print::apply on 20 cases (the clearance scenarios plus smooth timelapse and clumping by object, layer heights over the nozzle, spiral vase on two objects, a plate that does not support the filament, the precise outer wall warning, line widths too large and too small, the prime tower's relative-E, ooze prevention and precise Z checks): 60 lines equal (messages, warnings, polygons).
-- [x] `bounding_box` (line 1849) → `print.rs:13642`
-- [x] `total_bounding_box` (line 1864) → `print.rs:13658`
-- [v] `skirt_first_layer_height` (line 1903) → `print.rs:12548` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `brim_flow` (line 1918) → `print.rs:13701` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `multi_diameter_brim_flow` (line 1967) → `print.rs:13736` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `multi_diameter_support_brim_flow` (line 1978) → `print.rs:13752` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `skirt_flow` (line 2001) → `print.rs:13786` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [x] `get_config_index` (line 1385) → `print.rs:12794`
+- [v] `validate` (line 1413) → `print.rs:15012` — R947: tests/print_clearance_native_parity.rs (validate_matches_the_pin): the pin's Print::validate (Print.cpp 1413-1844) from tests/data/print_clearance/gen.cpp (validate mode) after the pin's Print::apply on 20 cases (the clearance scenarios plus smooth timelapse and clumping by object, layer heights over the nozzle, spiral vase on two objects, a plate that does not support the filament, the precise outer wall warning, line widths too large and too small, the prime tower's relative-E, ooze prevention and precise Z checks): 60 lines equal (messages, warnings, polygons).
+- [x] `bounding_box` (line 1849) → `print.rs:13927`
+- [x] `total_bounding_box` (line 1864) → `print.rs:13943`
+- [v] `skirt_first_layer_height` (line 1903) → `print.rs:12833` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `brim_flow` (line 1918) → `print.rs:13986` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `multi_diameter_brim_flow` (line 1967) → `print.rs:14021` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `multi_diameter_support_brim_flow` (line 1978) → `print.rs:14037` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `skirt_flow` (line 2001) → `print.rs:14071` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
 - [~] `skirt_flow` (line 2017) → `print.rs` — another overload of the name is ported
 - [~] `skirt_flow` (line 2022) → `print.rs` — another overload of the name is ported
-- [v] `multi_diameter_skirt_flow_on_brim_layer` (line 2037) → `print.rs:13828` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
-- [v] `has_support_material` (line 2048) → `print.rs:12564` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `auto_assign_extruders` (line 2058) → `print.rs:12576`
-- [~] `process` (line 2178) → `print.rs:4471` — divergent
-- [~] `export_gcode` (line 2839) → `print.rs:1105` — partial
-- [~] `_make_skirt` (line 2869) → `print.rs:6006` — divergent
-- [x] `first_layer_islands` (line 3061) → `print.rs:13841`
-- [x] `first_layer_wipe_tower_corners` (line 3082) → `print.rs:13244`
-- [x] `translate_to_print_space` (line 3107) → `print.rs:12591`
+- [v] `multi_diameter_skirt_flow_on_brim_layer` (line 2037) → `print.rs:14113` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [v] `has_support_material` (line 2048) → `print.rs:12849` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `auto_assign_extruders` (line 2058) → `print.rs:12861`
+- [~] `process` (line 2178) → `print.rs:4641` — divergent
+- [~] `export_gcode` (line 2839) → `print.rs:1112` — partial
+- [~] `_make_skirt` (line 2869) → `print.rs:6177` — divergent
+- [x] `first_layer_islands` (line 3061) → `print.rs:14126`
+- [x] `first_layer_wipe_tower_corners` (line 3082) → `print.rs:13529`
+- [x] `translate_to_print_space` (line 3107) → `print.rs:12876`
 - [~] `translate_to_print_space` (line 3112) → `print.rs` — another overload of the name is ported
-- [~] `get_filament_temp_type` (line 3116) → `print.rs:6859` — divergent
-- [~] `get_hrc_by_nozzle_type` (line 3155) → `print.rs:12607` — divergent
-- [~] `get_incompatible_filaments_by_nozzle` (line 3188) → `print.rs:13868` — partial
-- [x] `finalize_first_layer_convex_hull` (line 3229) → `print.rs:13923`
-- [v] `update_filament_maps_to_config` (line 3241) → `print.rs:12627` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
-- [v] `resolve_manual_nozzle_map` (line 3322) → `print.rs:12769` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
-- [v] `update_to_config_by_nozzle_group_result` (line 3347) → `print.rs:12817` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
-- [x] `apply_config_for_render` (line 3402) → `print.rs:12913`
-- [v] `get_filament_maps` (line 3407) → `print.rs:12920` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `get_filament_nozzle_maps` (line 3412) → `print.rs:12924`
-- [v] `get_filament_volume_maps` (line 3417) → `print.rs:12928` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `get_filament_map_mode` (line 3422) → `print.rs:12932` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `get_available_filament_map_modes` (line 3427) → `print.rs:12937` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `get_full_filament_extruder_variants` (line 3452) → `print.rs:12963`
-- [v] `get_filament_usage_type` (line 3474) → `print.rs:12986` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `get_physical_unprintable_filaments` (line 3504) → `print.rs:13040` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `get_filament_unprintable_flow` (line 3537) → `print.rs:13078`
-- [x] `get_extruder_printable_height` (line 3568) → `print.rs:13115`
-- [~] `get_extruder_printable_polygons` (line 3573) → `print.rs:13129` — partial
-- [x] `get_extruder_unprintable_polygons` (line 3584) → `print.rs:13139`
-- [x] `get_extruder_shared_printable_polygon` (line 3597) → `print.rs:9425`
-- [v] `get_extruder_id` (line 3609) → `print.rs:13151` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `get_filament_config_idx` (line 3618) → `print.rs:13160`
-- [x] `get_process_config_idx` (line 3623) → `print.rs:13166`
-- [v] `support_material_on_wipe_tower` (line 3628) → `print.rs:13185` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [v] `has_wipe_tower` (line 3655) → `print.rs:13215` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines) (the body reads as partial to the estimate)
-- [v] `enable_timelapse_print` (line 3742) → `print.rs:13237` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `compacted_wipe_tower_clearance_valid` (line 3984) → `print.rs:14269`
-- [x] `validate_compacted_wipe_tower_clearance` (line 4052) → `print.rs:14344`
-- [x] `_make_wipe_tower` (line 4157) → `print.rs:9466`
-- [x] `output_filename` (line 4402) → `print.rs:13275`
-- [~] `set_gcode_file_ready` (line 4414) → `print.rs:13286` — partial
-- [x] `set_gcode_file_invalidated` (line 4421) → `print.rs:13292`
+- [~] `get_filament_temp_type` (line 3116) → `print.rs:7094` — divergent
+- [~] `get_hrc_by_nozzle_type` (line 3155) → `print.rs:12892` — divergent
+- [~] `get_incompatible_filaments_by_nozzle` (line 3188) → `print.rs:14153` — partial
+- [x] `finalize_first_layer_convex_hull` (line 3229) → `print.rs:14208`
+- [v] `update_filament_maps_to_config` (line 3241) → `print.rs:12912` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
+- [v] `resolve_manual_nozzle_map` (line 3322) → `print.rs:13054` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
+- [v] `update_to_config_by_nozzle_group_result` (line 3347) → `print.rs:13102` — R945: tests/print_filament_maps_native_parity.rs (update_filament_maps_to_config_matches_the_pin): the pin's Print::update_filament_maps_to_config (Print.cpp 3241-3320), Print::update_to_config_by_nozzle_group_result (3347-3400) and Print::resolve_manual_nozzle_map (3322-3345, its early return, write-back and throw) from tests/data/print_filament_maps/gen.cpp, run after the pin's Print::apply on the H2D job's project settings in three configurations (the job; two variants per filament with retraction and z-hop overrides; manual nozzle mapping with two nozzles on one extruder): 14 scenarios, every option of m_config, m_ori_full_print_config, m_full_print_config and the placeholder parser equal, and the thrown text; tests/tool_ordering_h2d_order.rs (h2d_majora_filament_maps_to_config_equal_pin_block): the live H2D path's maps equal slicer_cli's config block for the same job.
+- [x] `apply_config_for_render` (line 3402) → `print.rs:13198`
+- [v] `get_filament_maps` (line 3407) → `print.rs:13205` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `get_filament_nozzle_maps` (line 3412) → `print.rs:13209`
+- [v] `get_filament_volume_maps` (line 3417) → `print.rs:13213` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `get_filament_map_mode` (line 3422) → `print.rs:13217` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `get_available_filament_map_modes` (line 3427) → `print.rs:13222` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `get_full_filament_extruder_variants` (line 3452) → `print.rs:13248`
+- [v] `get_filament_usage_type` (line 3474) → `print.rs:13271` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `get_physical_unprintable_filaments` (line 3504) → `print.rs:13325` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `get_filament_unprintable_flow` (line 3537) → `print.rs:13363`
+- [x] `get_extruder_printable_height` (line 3568) → `print.rs:13400`
+- [~] `get_extruder_printable_polygons` (line 3573) → `print.rs:13414` — partial
+- [x] `get_extruder_unprintable_polygons` (line 3584) → `print.rs:13424`
+- [x] `get_extruder_shared_printable_polygon` (line 3597) → `print.rs:9671`
+- [v] `get_extruder_id` (line 3609) → `print.rs:13436` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `get_filament_config_idx` (line 3618) → `print.rs:13445`
+- [x] `get_process_config_idx` (line 3623) → `print.rs:13451`
+- [v] `support_material_on_wipe_tower` (line 3628) → `print.rs:13470` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [v] `has_wipe_tower` (line 3655) → `print.rs:13500` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines) (the body reads as partial to the estimate)
+- [v] `enable_timelapse_print` (line 3742) → `print.rs:13522` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `compacted_wipe_tower_clearance_valid` (line 3984) → `print.rs:14554`
+- [x] `validate_compacted_wipe_tower_clearance` (line 4052) → `print.rs:14629`
+- [~] `_make_wipe_tower` (line 4157) → `print.rs:9712` — partial
+- [x] `output_filename` (line 4402) → `print.rs:13560`
+- [~] `set_gcode_file_ready` (line 4414) → `print.rs:13571` — partial
+- [x] `set_gcode_file_invalidated` (line 4421) → `print.rs:13577`
 - [ ] `export_gcode_from_previous_file` (line 4428) → `print.rs`
 - [~] `export_cached_data` (line 5316) → `print_base.rs` — not in the paired file
 - [~] `load_cached_data` (line 5597) → `print_base.rs` — not in the paired file
 
 **class `PrintInstance`**
 
-- [x] `get_bounding_box` (line 5836) → `print.rs:10437`
+- [x] `get_bounding_box` (line 5836) → `print.rs:10722`
 - [~] `get_convex_hull_2d` (line 5840) → `model.rs` — not in the paired file
-- [x] `shift_without_plate_offset` (line 5847) → `print.rs:10430`
+- [x] `shift_without_plate_offset` (line 5847) → `print.rs:10715`
 
 **class `PrintObject`**
 
-- [x] `configBrimWidth` (line 416) → `print.rs:10733`
-- [x] `layers` (line 417) → `print.rs:10737`
-- [x] `support_layers` (line 418) → `print.rs:10741`
-- [~] `trafo_centered` (line 421) → `print.rs:10796` — partial
-- [x] `bounding_box` (line 442) → `print.rs:10810`
-- [x] `height` (line 445) → `print.rs:10817`
-- [x] `max_z` (line 446) → `print.rs:10821`
-- [v] `has_brim` (line 457) → `print.rs:10829` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `total_layer_count` (line 472) → `print.rs:10837`
-- [x] `layer_count` (line 473) → `print.rs:10841`
+- [x] `configBrimWidth` (line 416) → `print.rs:11018`
+- [x] `layers` (line 417) → `print.rs:11022`
+- [x] `support_layers` (line 418) → `print.rs:11026`
+- [~] `trafo_centered` (line 421) → `print.rs:11081` — partial
+- [x] `bounding_box` (line 442) → `print.rs:11095`
+- [x] `height` (line 445) → `print.rs:11102`
+- [x] `max_z` (line 446) → `print.rs:11106`
+- [v] `has_brim` (line 457) → `print.rs:11114` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `total_layer_count` (line 472) → `print.rs:11122`
+- [x] `layer_count` (line 473) → `print.rs:11126`
 - [~] `get_layer` (line 475) → `gcode/multi_material.rs` — not in the paired file
-- [x] `get_layer` (line 476) → `print.rs:10845`
-- [x] `clear_tree_support_preview_cache` (line 497) → `print.rs:10884`
-- [x] `support_layer_count` (line 499) → `print.rs:10849`
-- [x] `get_support_layer` (line 501) → `print.rs:11021`
-- [x] `num_printing_regions` (line 518) → `print.rs:10853`
-- [x] `shared_regions` (line 522) → `print.rs:10868`
-- [x] `has_support` (line 524) → `print.rs:10872`
-- [x] `has_raft` (line 525) → `print.rs:10876`
-- [v] `has_support_material` (line 526) → `print.rs:10880` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
-- [x] `is_mm_painted` (line 530) → `print.rs:10907`
+- [x] `get_layer` (line 476) → `print.rs:11130`
+- [x] `clear_tree_support_preview_cache` (line 497) → `print.rs:11169`
+- [x] `support_layer_count` (line 499) → `print.rs:11134`
+- [x] `get_support_layer` (line 501) → `print.rs:11306`
+- [x] `num_printing_regions` (line 518) → `print.rs:11138`
+- [x] `shared_regions` (line 522) → `print.rs:11153`
+- [x] `has_support` (line 524) → `print.rs:11157`
+- [x] `has_raft` (line 525) → `print.rs:11161`
+- [v] `has_support_material` (line 526) → `print.rs:11165` — R915: tests/print_native_parity.rs: four scenarios (instances incl. rotated, part and object filaments, modifiers, negative volume, layer ranges, support, prime tower, timelapse, by-object) built with the pin's Print::apply; extruder queries, skirt/brim/support/tower flags, filament maps, regions and config diffs equal (274 lines)
+- [x] `is_mm_painted` (line 530) → `print.rs:11192`
 - [~] `is_fuzzy_skin_painted` (line 532) → `model.rs` — not in the paired file
-- [v] `slice_support_blockers` (line 544) → `print.rs:10890` — R948: tests/print_object_slice_native_parity.rs (print_object_slice_native_parity): for every scenario of the vectors (tests/data/print_object_slice/gen.cpp, models with SupportEnforcer and SupportBlocker volumes), PrintObject::slice_support_enforcers and slice_support_blockers (Print.hpp:544-545, which return slice_support_volumes(SUPPORT_ENFORCER / SUPPORT_BLOCKER)) are asserted equal to slice_support_volumes, whose per-layer polygons the pin's lines check; 1 passed.
-- [v] `slice_support_enforcers` (line 545) → `print.rs:10895` — R948: tests/print_object_slice_native_parity.rs (print_object_slice_native_parity): for every scenario of the vectors (tests/data/print_object_slice/gen.cpp, models with SupportEnforcer and SupportBlocker volumes), PrintObject::slice_support_enforcers and slice_support_blockers (Print.hpp:544-545, which return slice_support_volumes(SUPPORT_ENFORCER / SUPPORT_BLOCKER)) are asserted equal to slice_support_volumes, whose per-layer polygons the pin's lines check; 1 passed.
-- [x] `get_shared_object` (line 560) → `print.rs:10911`
-- [x] `get_klipper_object_id` (line 578) → `print.rs:10915`
-- [x] `set_klipper_object_id` (line 579) → `print.rs:10919`
-- [x] `set_auto_circle_compenstaion_params` (line 581) → `print.rs:10923`
-- [x] `get_auto_circle_compenstaion_params` (line 582) → `print.rs:10927`
-- [x] `config_apply` (line 591) → `print.rs:10931`
-- [x] `config_apply_only` (line 592) → `print.rs:10937`
-- [x] `set_shared_object` (line 2073) → `print.rs:10941`
-- [~] `clear_shared_object` (line 2079) → `print.rs:10945` — partial
-- [x] `copy_layers_from_shared_object` (line 2092) → `print.rs:10958`
-- [x] `copy_layers_overhang_from_shared_object` (line 2110) → `print.rs:10975`
-- [x] `get_first_layer_bbox` (line 2125) → `print.rs:10988`
+- [v] `slice_support_blockers` (line 544) → `print.rs:11175` — R948: tests/print_object_slice_native_parity.rs (print_object_slice_native_parity): for every scenario of the vectors (tests/data/print_object_slice/gen.cpp, models with SupportEnforcer and SupportBlocker volumes), PrintObject::slice_support_enforcers and slice_support_blockers (Print.hpp:544-545, which return slice_support_volumes(SUPPORT_ENFORCER / SUPPORT_BLOCKER)) are asserted equal to slice_support_volumes, whose per-layer polygons the pin's lines check; 1 passed.
+- [v] `slice_support_enforcers` (line 545) → `print.rs:11180` — R948: tests/print_object_slice_native_parity.rs (print_object_slice_native_parity): for every scenario of the vectors (tests/data/print_object_slice/gen.cpp, models with SupportEnforcer and SupportBlocker volumes), PrintObject::slice_support_enforcers and slice_support_blockers (Print.hpp:544-545, which return slice_support_volumes(SUPPORT_ENFORCER / SUPPORT_BLOCKER)) are asserted equal to slice_support_volumes, whose per-layer polygons the pin's lines check; 1 passed.
+- [x] `get_shared_object` (line 560) → `print.rs:11196`
+- [x] `get_klipper_object_id` (line 578) → `print.rs:11200`
+- [x] `set_klipper_object_id` (line 579) → `print.rs:11204`
+- [x] `set_auto_circle_compenstaion_params` (line 581) → `print.rs:11208`
+- [x] `get_auto_circle_compenstaion_params` (line 582) → `print.rs:11212`
+- [x] `config_apply` (line 591) → `print.rs:11216`
+- [x] `config_apply_only` (line 592) → `print.rs:11222`
+- [x] `set_shared_object` (line 2073) → `print.rs:11226`
+- [~] `clear_shared_object` (line 2079) → `print.rs:11230` — partial
+- [x] `copy_layers_from_shared_object` (line 2092) → `print.rs:11243`
+- [x] `copy_layers_overhang_from_shared_object` (line 2110) → `print.rs:11260`
+- [x] `get_first_layer_bbox` (line 2125) → `print.rs:11273`
 
 **class `PrintObjectRegions`**
 
-- [x] `ref_cnt_inc` (line 353) → `print.rs:10596`
-- [x] `ref_cnt_dec` (line 354) → `print.rs:10601`
-- [x] `clear` (line 355) → `print.rs:10606`
+- [x] `ref_cnt_inc` (line 353) → `print.rs:10881`
+- [x] `ref_cnt_dec` (line 354) → `print.rs:10886`
+- [x] `clear` (line 355) → `print.rs:10891`
 
 **class `PrintObjectRegions::FuzzySkinPaintedRegion`**
 
-- [x] `parent_print_object_region` (line 5914) → `print.rs:10543`
-- [x] `parent_print_object_region_id` (line 5926) → `print.rs:10552`
+- [x] `parent_print_object_region` (line 5914) → `print.rs:10828`
+- [x] `parent_print_object_region_id` (line 5926) → `print.rs:10837`
 
 **class `PrintObjectRegions::LayerRangeRegions`**
 
-- [x] `has_volume` (line 335) → `print.rs:10573`
+- [x] `has_volume` (line 335) → `print.rs:10858`
 
 **class `PrintRegion`**
 
-- [x] `config_hash` (line 157) → `print.rs:10294`
-- [x] `print_region_id` (line 159) → `print.rs:10298`
-- [x] `print_object_region_id` (line 160) → `print.rs:10302`
-- [x] `gradient_volume_id` (line 164) → `print.rs:10306`
+- [x] `config_hash` (line 157) → `print.rs:10579`
+- [x] `print_region_id` (line 159) → `print.rs:10583`
+- [x] `print_object_region_id` (line 160) → `print.rs:10587`
+- [x] `gradient_volume_id` (line 164) → `print.rs:10591`
 - [~] `set_config` (line 179) → `print_region.rs` — not in the paired file
-- [x] `set_config` (line 180) → `print.rs:10354`
-- [x] `config_apply_only` (line 181) → `print.rs:10360`
+- [x] `set_config` (line 180) → `print.rs:10639`
+- [x] `config_apply_only` (line 181) → `print.rs:10645`
 
 **class `PrintStatistics`**
 
-- [x] `clear` (line 842) → `print.rs:11343`
-- [x] `config` (line 4454) → `print.rs:11301`
-- [x] `placeholders` (line 4473) → `print.rs:11321`
+- [x] `clear` (line 842) → `print.rs:11628`
+- [x] `config` (line 4454) → `print.rs:11586`
+- [x] `placeholders` (line 4473) → `print.rs:11606`
 - [~] `finalize_output_path` (line 4484) → `sla_print.rs` — not in the paired file
 
 **class `StatisticsByExtruderCount`**
 
-- [x] `clear` (line 877) → `print.rs:11370`
+- [x] `clear` (line 877) → `print.rs:11655`
 
 **class `SupportStageTimes`**
 
-- [x] `reset` (line 79) → `print.rs:10245`
-- [x] `total` (line 80) → `print.rs:10249`
+- [x] `reset` (line 79) → `print.rs:10530`
+- [x] `total` (line 80) → `print.rs:10534`
 
 **class `WipeTowerData`**
 
-- [x] `clear` (line 799) → `print.rs:11198`
-- [v] `construct_mesh` (line 5888) → `print.rs:11211` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
+- [x] `clear` (line 799) → `print.rs:11483`
+- [v] `construct_mesh` (line 5888) → `print.rs:11496` — R916: tests/print_native_parity.rs: brim and skirt flows (single and multi diameter), printed filaments, single-diameter layering nozzle, the wipe tower mesh against the pin's Print.cpp
 
 ### `PrintApply` (.cpp)
 
@@ -12002,8 +12002,8 @@ Rust file: `sla/pad.rs`. Status: **partial**. Not listed: 4 constructors.
 
 **free functions**
 
-- [x] `walls` (line 31) → `sla/pad.rs:96`
-- [x] `straight_walls` (line 45) → `sla/pad.rs:126`
+- [v] `walls` (line 31) → `sla/pad.rs:96` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `straight_walls` (line 45) → `sla/pad.rs:126` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
 - [x] `breakstick_holes` (line 57) → `sla/pad.rs:140`
 - [~] `breakstick_holes` (line 127) → `sla/pad.rs` — another overload of the name is ported
 - [x] `get_waffle_offset` (line 138) → `sla/pad.rs:275`
@@ -12011,13 +12011,13 @@ Rust file: `sla/pad.rs`. Status: **partial**. Not listed: 4 constructors.
 - [~] `divide_blueprint` (line 171) → `sla/pad.rs:337` — partial
 - [x] `offset_contour_only` (line 341) → `sla/pad.rs:721`
 - [x] `add_cavity` (line 357) → `sla/pad.rs:757`
-- [x] `create_outer_pad_geometry` (line 386) → `sla/pad.rs:820`
-- [x] `create_inner_pad_geometry` (line 416) → `sla/pad.rs:887`
-- [x] `create_pad_geometry` (line 437) → `sla/pad.rs:930`
+- [v] `create_outer_pad_geometry` (line 386) → `sla/pad.rs:820` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `create_inner_pad_geometry` (line 416) → `sla/pad.rs:887` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `create_pad_geometry` (line 437) → `sla/pad.rs:930` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
 - [~] `create_pad_geometry` (line 455) → `sla/pad.rs` — another overload of the name is ported
 - [x] `pad_blueprint` (line 475) → `sla/pad.rs:991`
 - [~] `pad_blueprint` (line 503) → `sla/pad.rs` — another overload of the name is ported
-- [x] `create_pad` (line 515) → `sla/pad.rs:1069`
+- [v] `create_pad` (line 515) → `sla/pad.rs:1069` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
 
 **class `DummyIntersector`**
 
@@ -12031,11 +12031,11 @@ Rust file: `sla/pad.rs`. Status: **partial**. Not listed: 4 constructors.
 
 **class `PadConfig`**
 
-- [x] `bottom_offset` (line 64) → `sla/pad.rs:1185`
-- [x] `wing_distance` (line 69) → `sla/pad.rs:1192`
-- [x] `full_height` (line 74) → `sla/pad.rs:1199`
-- [x] `required_elevation` (line 80) → `sla/pad.rs:1207`
-- [x] `validate` (line 525) → `sla/pad.rs:1213`
+- [v] `bottom_offset` (line 64) → `sla/pad.rs:1185` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `wing_distance` (line 69) → `sla/pad.rs:1192` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `full_height` (line 74) → `sla/pad.rs:1199` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `required_elevation` (line 80) → `sla/pad.rs:1207` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
+- [v] `validate` (line 525) → `sla/pad.rs:1213` — R1041: tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).
 
 **class `PadConfig3D`**
 
@@ -12358,11 +12358,11 @@ Rust file: `sla_print.rs`. Status: **partial**. Not listed: 7 constructors, 2 de
 
 **free functions**
 
-- [ ] `is_zero_elevation` (line 31) → `sla_print.rs`
-- [~] `make_support_cfg` (line 37) → `sla_print.rs:206` — stub
-- [ ] `builtin_pad_cfg` (line 75) → `sla_print.rs`
-- [ ] `make_pad_cfg` (line 93) → `sla_print.rs`
-- [ ] `validate_pad` (line 110) → `sla_print.rs`
+- [v] `is_zero_elevation` (line 31) → `sla_print.rs:253` — R1041: tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults("SLAPrintObjectConfig") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation).
+- [v] `make_support_cfg` (line 37) → `sla_print.rs:259` — R1041: tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults("SLAPrintObjectConfig") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation). (the body reads as partial to the estimate)
+- [v] `builtin_pad_cfg` (line 75) → `sla_print.rs:296` — R1041: tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults("SLAPrintObjectConfig") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation). (the body reads as partial to the estimate)
+- [v] `make_pad_cfg` (line 93) → `sla_print.rs:313` — R1041: tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults("SLAPrintObjectConfig") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation).
+- [v] `validate_pad` (line 110) → `sla_print.rs:331` — R1041: tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults("SLAPrintObjectConfig") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation).
 - [ ] `sla_instances` (line 159) → `sla_print.rs`
 
 **class `SLAArchive`**
@@ -12414,13 +12414,13 @@ Rust file: `sla_print.rs`. Status: **partial**. Not listed: 7 constructors, 2 de
 - [~] `set_instances` (line 276) → `print_object.rs` — not in the paired file
 - [~] `invalidate_state_by_config_options` (line 911) → `print.rs, print_object.rs` — not in the paired file
 - [~] `invalidate_step` (line 981) → `print.rs, print_base.rs, print_object.rs` — not in the paired file
-- [x] `invalidate_all_steps` (line 1008) → `sla_print.rs:218`
+- [x] `invalidate_all_steps` (line 1008) → `sla_print.rs:213`
 - [ ] `get_elevation` (line 1013) → `sla_print.rs`
 - [ ] `get_current_elevation` (line 1032) → `sla_print.rs`
 - [ ] `has_mesh` (line 1101) → `sla_print.rs`
 - [~] `get_mesh` (line 1115) → `csg_mesh/csg_mesh.rs, csg_mesh/triangle_mesh_adapter.rs, sla/hollowing.rs` — not in the paired file
 - [ ] `transformed_support_points` (line 1169) → `sla_print.rs`
-- [~] `transformed_drainhole_points` (line 1181) → `sla_print.rs:212` — stub
+- [~] `transformed_drainhole_points` (line 1181) → `sla_print.rs:207` — stub
 
 **class `SLAPrintObject::SliceRecord`**
 
@@ -12442,7 +12442,7 @@ Rust file: `sla_print.rs`. Status: **partial**. Not listed: 7 constructors, 2 de
 - [~] `clear` (line 378) → `aabb_tree_indirect.rs, aabb_tree_lines.rs, arachne/utils/extrusion_line.rs` — not in the paired file
 - [~] `config` (line 1207) → `extruder.rs, g_code.rs, g_code_writer.rs` — not in the paired file
 - [~] `placeholders` (line 1219) → `print.rs` — not in the paired file
-- [~] `finalize_output_path` (line 1230) → `sla_print.rs:224` — stub
+- [~] `finalize_output_path` (line 1230) → `sla_print.rs:219` — stub
 
 ### `SLAPrintSteps` (.cpp+.hpp)
 
@@ -12450,18 +12450,18 @@ Rust file: `sla_print_steps.rs`. Status: **partial**. Not listed: 2 constructors
 
 **free functions**
 
-- [ ] `OBJ_STEP_LABELS` (line 41) → `sla_print_steps.rs`
-- [ ] `PRINT_STEP_LABELS` (line 62) → `sla_print_steps.rs`
+- [v] `OBJ_STEP_LABELS` (line 41) → `sla_print_steps.rs:75` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal. (the body reads as divergent to the estimate)
+- [v] `PRINT_STEP_LABELS` (line 62) → `sla_print_steps.rs:96` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal. (the body reads as partial to the estimate)
 - [ ] `create_exclude_mask` (line 222) → `sla_print_steps.rs`
-- [ ] `remove_unconnected_vertices` (line 304) → `sla_print_steps.rs`
+- [v] `remove_unconnected_vertices` (line 304) → `sla_print_steps.rs:198` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.
 - [ ] `get_all_polygons` (line 767) → `sla_print_steps.rs`
 
 **class `FaceHash`**
 
-- [~] `to_chars` (line 155) → `app_slice.rs` — not in the paired file
-- [~] `hash` (line 174) → `arachne/utils/polygons_point_index.rs, bridge_detector.rs, config.rs` — not in the paired file
-- [ ] `facekey` (line 185) → `sla_print_steps.rs`
-- [~] `find` (line 210) → `desensitize.rs, format/bbs_3mf.rs, geometry/point.rs` — not in the paired file
+- [v] `to_chars` (line 155) → `sla_print_steps.rs:124` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.
+- [v] `hash` (line 174) → `sla_print_steps.rs:144` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.
+- [v] `facekey` (line 185) → `sla_print_steps.rs:158` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.
+- [v] `find` (line 210) → `sla_print_steps.rs:188` — R1041: tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.
 
 **class `SLAPrint::Steps`**
 
@@ -13858,29 +13858,29 @@ Rust file: `triangle_set_sampling.rs`. Status: **verified**.
 
 ### `TriangulateWall` (.cpp+.hpp)
 
-Rust file: `triangulate_wall.rs`. Status: **partial**. Not listed: 2 constructors.
+Rust file: `triangulate_wall.rs`. Status: **verified**. Not listed: 2 constructors.
 
 **free functions**
 
-- [~] `sq_dst` (line 39) → `triangulate_wall.rs:158` — partial
-- [x] `trscore` (line 46) → `triangulate_wall.rs:180`
-- [x] `triangulate_wall` (line 117) → `triangulate_wall.rs:422`
+- [v] `sq_dst` (line 39) → `triangulate_wall.rs:158` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0). (the body reads as partial to the estimate)
+- [v] `trscore` (line 46) → `triangulate_wall.rs:191` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `triangulate_wall` (line 117) → `triangulate_wall.rs:433` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
 
 **class `Ring`**
 
-- [x] `size` (line 16) → `triangulate_wall.rs:79`
-- [x] `pos` (line 17) → `triangulate_wall.rs:87`
-- [x] `is_lower` (line 18) → `triangulate_wall.rs:95`
-- [x] `inc` (line 20) → `triangulate_wall.rs:109`
-- [x] `init` (line 28) → `triangulate_wall.rs:131`
-- [x] `is_finished` (line 35) → `triangulate_wall.rs:141`
+- [v] `size` (line 16) → `triangulate_wall.rs:79` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `pos` (line 17) → `triangulate_wall.rs:87` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `is_lower` (line 18) → `triangulate_wall.rs:95` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `inc` (line 20) → `triangulate_wall.rs:109` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `init` (line 28) → `triangulate_wall.rs:131` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `is_finished` (line 35) → `triangulate_wall.rs:141` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
 
 **class `Triangulator`**
 
-- [x] `calc_score` (line 60) → `triangulate_wall.rs:275`
-- [x] `synchronize_rings` (line 65) → `triangulate_wall.rs:302`
-- [x] `emplace_indices` (line 82) → `triangulate_wall.rs:331`
-- [x] `run` (line 91) → `triangulate_wall.rs:363`
+- [v] `calc_score` (line 60) → `triangulate_wall.rs:286` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `synchronize_rings` (line 65) → `triangulate_wall.rs:313` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `emplace_indices` (line 82) → `triangulate_wall.rs:342` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
+- [v] `run` (line 91) → `triangulate_wall.rs:374` — R1041: tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).
 
 ### `Triangulation` (.cpp+.hpp)
 
@@ -14109,17 +14109,20 @@ The libraries the pin's libslic3r includes, the functions and types it uses from
 them (`scripts/parity/third_party.py`; how a symbol is found and matched is in its header). These numbers are
 kept apart from libslic3r's above. A crates.io crate standing in for a library is listed per engine call
 site; the goal is none (the owner's decision of R1036: faithful ports in minimal crates named after the
-library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
+library). Libraries that are not mathematics for slicing are done the standard Rust way and not counted
+(the owner's decision of R1041; the last column says what does their work). Names mapped by hand are in
+`scripts/parity/third_party_map.json`.
 
-**19.6% of the third-party symbols libslic3r uses are ported or verified (153 of 779); 165 call sites of crates.io stand-ins, 18 of them in the =0 arm of a gate whose faithful arm does not use the stand-in.**
+**37.2% of the third-party symbols libslic3r uses from the mathematical libraries are ported or verified (152 of 409); 28 call sites of crates.io stand-ins, 18 of them in the =0 arm of a gate whose faithful arm does not use the stand-in.**
 
 | Library | Rust | Symbols | not started | partial | ported | verified | Share | Stand-in call sites |
 |-|-|-|-|-|-|-|-|-|
-| CGAL | `crates/cgal-min/src` | 83 | 41 | 0 | 14 | 28 | 50.6% | earcutr 1 |
+| CGAL | `crates/cgal-min/src` | 83 | 34 | 0 | 18 | 31 | 59.0% | earcutr 1 |
 | Eigen | `crates/eigen-transform/src`, `crates/eigen-min/src` | 81 | 59 | 0 | 4 | 18 | 27.2% | nalgebra 19 |
 | boost::geometry | `crates/libslic3r-rs/src/boost_rtree_rstar.rs` | 21 | 19 | 0 | 2 | 0 | 9.5% | 0 |
 | boost::polygon | `crates/boost-polygon-voronoi/src` | 23 | 20 | 0 | 3 | 0 | 13.0% | boostvoronoi 7 |
-| boost (other) | none | 260 | 260 | 0 | 0 | 0 | 0.0% | 0 |
+| boost (maths) | none | 6 | 6 | 0 | 0 | 0 | 0.0% | 0 |
+| boost (other) | not ported on purpose | 254 | | | | | not counted | strings, files, logs, I/O, threads and other utilities: Rust's std and crates |
 | libnest2d | `crates/libslic3r-rs/src/arrange.rs` | 7 | 2 | 0 | 5 | 0 | 71.4% | 0 |
 | NLopt | `crates/libslic3r-rs/src/nlopt` | 16 | 3 | 0 | 13 | 0 | 81.2% | 0 |
 | qhull | none | 4 | 4 | 0 | 0 | 0 | 0.0% | 0 |
@@ -14129,14 +14132,14 @@ library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
 | admesh | `crates/libslic3r-rs/src/stl.rs`, `crates/libslic3r-rs/src/stl_repair.rs` | 23 | 11 | 0 | 12 | 0 | 52.2% | 0 |
 | clipper | `crates/libslic3r-rs/src/clipper.rs` | 64 | 39 | 0 | 25 | 0 | 39.1% | 0 |
 | clipper2 | `crates/libslic3r-rs/src/clipper2` | 17 | 3 | 0 | 14 | 0 | 82.4% | 0 |
-| miniz | none | 41 | 41 | 0 | 0 | 0 | 0.0% | flate2 6, zip 42 |
-| expat | none | 20 | 20 | 0 | 0 | 0 | 0.0% | quick-xml 35 |
-| fast_float | none | 1 | 1 | 0 | 0 | 0 | 0.0% | 0 |
-| nlohmann | none | 8 | 8 | 0 | 0 | 0 | 0.0% | 0 |
-| cereal | none | 12 | 12 | 0 | 0 | 0 | 0.0% | 0 |
-| semver | `crates/libslic3r-rs/src/semver.rs` | 9 | 1 | 0 | 8 | 0 | 88.9% | 0 |
-| ankerl | none | 2 | 2 | 0 | 0 | 0 | 0.0% | 0 |
-| TBB | none | 23 | 23 | 0 | 0 | 0 | 0.0% | rayon 54 |
+| miniz | not ported on purpose | 41 | | | | | not counted | archives: the zip and flate2 crates |
+| expat | not ported on purpose | 20 | | | | | not counted | XML: the quick-xml crate |
+| fast_float | not ported on purpose | 1 | | | | | not counted | number parsing: Rust's correctly rounded str::parse |
+| nlohmann | not ported on purpose | 8 | | | | | not counted | JSON: serde_json |
+| cereal | not ported on purpose | 12 | | | | | not counted | serialization: serde |
+| semver | not ported on purpose | 9 | | | | | not counted | version strings |
+| ankerl | not ported on purpose | 2 | | | | | not counted | hash maps: Rust's collections (where the iteration order matters, the caller keeps the pin's) |
+| TBB | not ported on purpose | 23 | | | | | not counted | threads: rayon, where a result cannot depend on how the work is split |
 
 ### Third-party: CGAL
 
@@ -14145,16 +14148,16 @@ library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
 - [ ] `CGAL::AABB_tree` (CutSurface.cpp:2769, 2 uses)
 - [ ] `CGAL::Aff_transformation_3` (TextureToColor/ColorUtils.cpp:76, 1 use)
 - [x] `CGAL::Arr_segment_traits_2` (Geometry/VoronoiUtilsCgal.cpp:150, 1 use) → `crates/cgal-min/src/arr_segment_traits_2.rs:141`
-- [ ] `CGAL::Cartesian_converter` (MeshBoolean.cpp:189, 3 uses)
+- [v] `CGAL::Cartesian_converter` (MeshBoolean.cpp:189, 3 uses) → `crates/cgal-min/src/cartesian_converter.rs:14` — R1041: crates/cgal-min/tests/intersection_nodes_native_parity.rs (vectors from crates/cgal-min/tests/data/intersection_nodes/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's Corefinement::Intersection_nodes<Surface_mesh<Epick::Point_3>, VPM, VPM, true, false>, the specialisation MeshBoolean's corefinement instantiates, with Epeck's lazy Point_3, on 400 pairs of meshes: every edge of tm_a against every face of tm_b through add_new_node(h_a, f_b, ...) (Epeck's Construct_plane_line_intersection_point_3, its approximation or, where an interval comparison throws, the exact point at once; the exact point computed when a coordinate is not within To_double's relative precision), random, small-integer, large-offset, nearly parallel (the exception path), unit-normal (den exactly 1) and coplanar families, then Epeck's Orientation_3 and the corefinement's predicates on the nodes (which refine some approximations), then nodes[i], which is Cartesian_converter<Epeck, Epick>): the 3,277 nodes' approximation bounds after creation and at the end and the converted doubles bit-equal, 3,156 orientations and 10,025 predicate answers equal (2,253 nodes made exact); 1 passed.
 - [ ] `CGAL::Color` (CutSurface.cpp:3691, 10 uses) — not ported on purpose: debug output colours only, not ported
 - [v] `CGAL::Constrained_Delaunay_triangulation_2` (Triangulation.cpp:106, 1 use) → `crates/cgal-min/src/constrained_delaunay_triangulation_2.rs:17` — R1038: crates/cgal-min/tests/constrained_delaunay_triangulation_2_native_parity.rs (vectors from crates/cgal-min/tests/data/constrained_delaunay_triangulation_2/gen.cpp mode cdt, built with CGAL 5.4's headers and the engine's link line: Constrained_Delaunay_triangulation_2<Epick, Triangulation_data_structure_2<Triangulation_vertex_base_with_info_2<uint32_t, Epick>, Constrained_triangulation_face_base_2<Epick>>, Exact_predicates_tag> built as Triangulation.cpp 108-134 builds it (spatial_sort, insert with the previous face as hint, info, insert_constraint), on fixed-seed star polygons, polygons with holes, rectangles with collinear points on their sides, grids with constraints through grid vertices, large random clouds with a star of constraints, big grids, points on vertical lines, collinear sets (dimension 1), one to three points, repeated points, one-unit coordinates: every face of finite_face_handles() in iteration order with its three vertex infos and three constraint flags, 226 cases, 33,839 faces equal; and 40 sets of random crossing constraints (CGAL's intersect with Exact_predicates_tag: crossing points computed, snapped, constrained edges split; faces compared by the bits of their vertices' points, since CGAL leaves the inserted vertices' info uninitialised, and the number of vertices): 38 cases with crossings, 5,845 faces equal; 1 passed.
 - [v] `CGAL::Constrained_triangulation_face_base_2` (Triangulation.cpp:104, 1 use) → `crates/cgal-min/src/triangulation_data_structure_2.rs:73` — R1038: crates/cgal-min/tests/constrained_delaunay_triangulation_2_native_parity.rs (vectors from crates/cgal-min/tests/data/constrained_delaunay_triangulation_2/gen.cpp mode cdt, built with CGAL 5.4's headers and the engine's link line: Constrained_Delaunay_triangulation_2<Epick, Triangulation_data_structure_2<Triangulation_vertex_base_with_info_2<uint32_t, Epick>, Constrained_triangulation_face_base_2<Epick>>, Exact_predicates_tag> built as Triangulation.cpp 108-134 builds it (spatial_sort, insert with the previous face as hint, info, insert_constraint), on fixed-seed star polygons, polygons with holes, rectangles with collinear points on their sides, grids with constraints through grid vertices, large random clouds with a star of constraints, big grids, points on vertical lines, collinear sets (dimension 1), one to three points, repeated points, one-unit coordinates: every face of finite_face_handles() in iteration order with its three vertex infos and three constraint flags, 226 cases, 33,839 faces equal; and 40 sets of random crossing constraints (CGAL's intersect with Exact_predicates_tag: crossing points computed, snapped, constrained edges split; faces compared by the bits of their vertices' points, since CGAL leaves the inserted vertices' info uninitialised, and the number of vertices): 38 cases with crossings, 5,845 faces equal; 1 passed.
-- [x] `CGAL::Epick::Point_3` (CutSurface.cpp:80, 1 use) → `crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:35`
-- [ ] `CGAL::Exact_predicates_exact_constructions_kernel` (MeshBoolean.cpp:112, 2 uses)
+- [x] `CGAL::Epick::Point_3` (CutSurface.cpp:80, 1 use) → `crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:275`
+- [x] `CGAL::Exact_predicates_exact_constructions_kernel` (MeshBoolean.cpp:112, 2 uses) → `crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:275`
 - [x] `CGAL::Exact_predicates_exact_constructions_kernel::Point_2` (Geometry/VoronoiUtilsCgal.cpp:149, 1 use) → `crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:23`
 - [v] `CGAL::Exact_predicates_inexact_constructions_kernel` (CutSurface.cpp:72, 4 uses) → `crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:17` — R1037: crates/cgal-min/tests/kernel_native_parity.rs (epick_predicates_native_parity; vectors from crates/cgal-min/tests/data/kernel/gen.cpp, built with CGAL 5.4's headers and the engine's link line, calling CGAL::orientation of Epick Point_2 and Point_3 and Epick::Side_of_oriented_circle_2 on fixed-seed LCG inputs: random, exactly collinear / cocircular / coplanar integer constructions, one- and two-ulp perturbations, coincident points, subnormal coordinates, the near-collinear ulp sweep around (0.5, 0.5)): orientation_2 11,424 cases (1,869 zero), side_of_oriented_circle_2 5,000 (1,500 zero), orientation_3 3,500 (769 zero), every sign equal; 1 passed.
 - [v] `CGAL::Exact_predicates_tag` (Triangulation.cpp:106, 1 use) → `crates/cgal-min/src/constrained_triangulation_2.rs:26` — R1038: crates/cgal-min/tests/constrained_delaunay_triangulation_2_native_parity.rs (vectors from crates/cgal-min/tests/data/constrained_delaunay_triangulation_2/gen.cpp mode cdt, built with CGAL 5.4's headers and the engine's link line: Constrained_Delaunay_triangulation_2<Epick, Triangulation_data_structure_2<Triangulation_vertex_base_with_info_2<uint32_t, Epick>, Constrained_triangulation_face_base_2<Epick>>, Exact_predicates_tag> built as Triangulation.cpp 108-134 builds it (spatial_sort, insert with the previous face as hint, info, insert_constraint), on fixed-seed star polygons, polygons with holes, rectangles with collinear points on their sides, grids with constraints through grid vertices, large random clouds with a star of constraints, big grids, points on vertical lines, collinear sets (dimension 1), one to three points, repeated points, one-unit coordinates: every face of finite_face_handles() in iteration order with its three vertex infos and three constraint flags, 226 cases, 33,839 faces equal; and 40 sets of random crossing constraints (CGAL's intersect with Exact_predicates_tag: crossing points computed, snapped, constrained edges split; faces compared by the bits of their vertices' points, since CGAL leaves the inserted vertices' info uninitialised, and the number of vertices): 38 cases with crossings, 5,845 faces equal; 1 passed.
-- [ ] `CGAL::Face_filtered_graph` (MeshBoolean.cpp:312, 1 use)
+- [v] `CGAL::Face_filtered_graph` (MeshBoolean.cpp:312, 1 use) → `crates/cgal-min/src/boost/graph/face_filtered_graph.rs:9` — R1041: crates/cgal-min/tests/face_filtered_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/face_filtered_graph/gen.cpp, built with CGAL 5.4's headers and the engine's link line: MeshBoolean.cpp 305-334's segment copy, a CGAL::Face_filtered_graph<Surface_mesh<Epick::Point_3>> of the whole mesh, set_selected_faces(id, segment_property_map) for every patch id, then CGAL::copy_face_graph(segment_mesh, out) into an empty mesh, on 200 meshes built by PMP::polygon_soup_to_polygon_mesh from grids with holes and separate components, half of them stitched (removed elements), with patch ids random per face or in blocks (selections touching at single vertices, so the view's next / prev / halfedge(v) rotations and the copy's non-manifold fix-up run): the 488 copies' whole state (per vertex its halfedge and point, per halfedge target, face, next and prev, per face its halfedge) and the vertex, halfedge and face maps equal (3,492 faces copied); 1 passed.
 - [ ] `CGAL::Filtered_kernel_adaptor` (Geometry/VoronoiUtilsCgal.cpp:37, 1 use)
 - [x] `CGAL::Filtered_predicate` (Geometry/VoronoiUtilsCgal.cpp:125, 2 uses) → `crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:187`
 - [v] `CGAL::First_of_pair_property_map` (Triangulation.cpp:114, 1 use) → `crates/cgal-min/src/spatial_sort.rs:175` — R1037: crates/cgal-min/tests/kernel_native_parity.rs (spatial_sort_native_parity; vectors from crates/cgal-min/tests/data/kernel/gen.cpp: CGAL::spatial_sort over std::pair<Point_2, size_t> with Spatial_sort_traits_adapter_2<Epick, First_of_pair_property_map>, exactly as Triangulation.cpp:110-123 calls it, on 200 point sets of 0 to 2,000 points with integer, small-grid (many equal coordinates) and quarter-unit coordinates): the index order after the sort equal in all 200 cases; 1 passed.
@@ -14164,9 +14167,9 @@ library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
 - [x] `CGAL::MP_Float` (Geometry/VoronoiUtilsCgal.cpp:34, 1 use) → `crates/cgal-min/src/mpzf.rs:16`
 - [x] `CGAL::ORIGIN` (TextureToColor/ColorUtils.cpp:321, 6 uses) → `crates/cgal-min/src/origin.rs:12`
 - [x] `CGAL::Orientation` (Geometry/VoronoiUtilsCgal.cpp:187, 9 uses) → `crates/cgal-min/src/enum.rs:15`
-- [ ] `CGAL::Orientation::COLLINEAR` (Geometry/VoronoiUtilsCgal.cpp:271, 1 use) — mapped to crates/cgal-min/src/enum.rs:COLLINEAR, not found there
-- [ ] `CGAL::Orientation::LEFT_TURN` (Geometry/VoronoiUtilsCgal.cpp:81, 7 uses) — mapped to crates/cgal-min/src/enum.rs:LEFT_TURN, not found there
-- [ ] `CGAL::Orientation::RIGHT_TURN` (Geometry/VoronoiUtilsCgal.cpp:81, 8 uses) — mapped to crates/cgal-min/src/enum.rs:RIGHT_TURN, not found there
+- [x] `CGAL::Orientation::COLLINEAR` (Geometry/VoronoiUtilsCgal.cpp:271, 1 use) → `crates/cgal-min/src/enum.rs:30`
+- [x] `CGAL::Orientation::LEFT_TURN` (Geometry/VoronoiUtilsCgal.cpp:81, 7 uses) → `crates/cgal-min/src/enum.rs:24`
+- [x] `CGAL::Orientation::RIGHT_TURN` (Geometry/VoronoiUtilsCgal.cpp:81, 8 uses) → `crates/cgal-min/src/enum.rs:22`
 - [x] `CGAL::POSITIVE` (CutSurface.cpp:1359, 2 uses) → `crates/cgal-min/src/enum.rs:3`
 - [ ] `CGAL::Polygon_mesh_processing` (MeshBoolean.cpp:109, 3 uses)
 - [ ] `CGAL::Polygon_mesh_processing::Corefinement::Default_visitor` (CutSurface.cpp:1105, 2 uses)
@@ -14177,7 +14180,7 @@ library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
 - [ ] `CGAL::Polygon_mesh_processing::corefine_and_compute_intersection` (MeshBoolean.cpp:278, 1 use)
 - [ ] `CGAL::Polygon_mesh_processing::corefine_and_compute_union` (MeshBoolean.cpp:270, 1 use)
 - [ ] `CGAL::Polygon_mesh_processing::does_bound_a_volume` (MeshBoolean.cpp:490, 1 use)
-- [v] `CGAL::Polygon_mesh_processing::does_self_intersect` (MeshBoolean.cpp:303, 4 uses) → `crates/cgal-min/src/polygon_mesh_processing/self_intersections.rs:152` — R1040: crates/cgal-min/tests/self_intersections_native_parity.rs (vectors from crates/cgal-min/tests/data/self_intersections/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_self_intersect(tmesh), as MeshBoolean.cpp 303 and 464 and TextureToColor/ColorUtils.cpp 129 and 786 call it, on 400 Surface_mesh<Epick::Point_3> that PMP::polygon_soup_to_polygon_mesh built from shuffled soups: flat, bumpy and random height-field grids, grids with one inner vertex moved (folds onto a neighbour across a shared edge or around a shared vertex), octahedra and cubes closed, pushed through or dented, two grids crossing, touching or apart, fans with a wing folded flat, lifted or through the centre, separate random triangles on a small integer lattice, pairs of triangles touching in a point, along an edge, coplanar overlapping or one ulp apart, grids with a collinear face): the answer equal in all 400 (96 self-intersecting); 1 passed.
+- [v] `CGAL::Polygon_mesh_processing::does_self_intersect` (MeshBoolean.cpp:303, 4 uses) → `crates/cgal-min/src/polygon_mesh_processing/self_intersections.rs:173` — R1041: crates/cgal-min/tests/self_intersections_native_parity.rs (vectors from crates/cgal-min/tests/data/self_intersections/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_self_intersect(tmesh), as MeshBoolean.cpp 303 and 464 and TextureToColor/ColorUtils.cpp 129 and 786 call it, and PMP::self_intersections(tmesh, out) on 416 Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh: R1040's 400 soups plus 16 crumpled grids of 2,000 to 4,400 faces (above Box_intersection_d's cutoff of 2000, so the segment tree splits) with crossing grids and folded vertices): the answer equal in all 416 (108 self-intersecting) and self_intersections' 1,680 face pairs equal in CGAL's order; the box pairs now come from the ported box_self_intersection_d (crates/cgal-min/tests/box_intersection_d_native_parity.rs: 195 cases, 46,440 boxes, 157,018 pairs in CGAL's order and the order of the ranges after the call, D 1 to 3, both topologies and settings, cutoffs 1 to 2000); 1 passed each.
 - [v] `CGAL::Polygon_mesh_processing::duplicate_non_manifold_vertices` (TextureToColor/Repair.hpp:92, 3 uses) → `crates/cgal-min/src/polygon_mesh_processing/manifoldness.rs:181` — R1037: crates/cgal-min/tests/manifoldness_native_parity.rs (vectors from crates/cgal-min/tests/data/manifoldness/gen.cpp: CGAL 5.4's PMP::duplicate_non_manifold_vertices with default parameters, as TextureToColor/Repair.hpp:90, 101, 198 call it, on 150 Surface_mesh<Epick::Point_3> that PMP::polygon_soup_to_polygon_mesh built from shuffled soups: checkerboard grids, bowties around one centre, two or three open cones glued at the apex, manifold grids): the returned count, every vertex's halfedge and point, every halfedge's target / face / next / prev and every face's halfedge equal in all 150 (331 vertices created); 1 passed.
 - [ ] `CGAL::Polygon_mesh_processing::experimental::remove_self_intersections` (TextureToColor/ColorUtils.cpp:134, 2 uses)
 - [v] `CGAL::Polygon_mesh_processing::extract_boundary_cycles` (MeshBoolean.cpp:341, 3 uses) → `crates/cgal-min/src/polygon_mesh_processing/border.rs:11` — R1037: crates/libslic3r-rs/tests/texture_to_color_cgal_utils_native_parity.rs (kernel_constructions_match_cgal, closest_point_matches_cgal, surface_mesh_matches_cgal; vectors from tests/data/texture_to_color_cgal_utils/, printed by CGAL 5.4 through the pin's CgalUtils.hpp / ColorUtils.cpp): squared_distance 400 cases bit-equal, centroid 100 bit-equal, compute_face_normal on every face of 28 meshes bit-equal, is_closed on 32 meshes equal, extract_boundary_cycles through ComputeBoundaryEdgeStats on 32 meshes equal; 3 passed. Since R1037 the bodies are in crates/cgal-min (kernel/function_objects.rs, centroid.rs, polygon_mesh_processing/compute_normal.rs, boost/graph/helpers.rs, polygon_mesh_processing/border.rs), re-exported by cgal_utils.rs, which the test calls.
@@ -14206,7 +14209,7 @@ library). Names mapped by hand are in `scripts/parity/third_party_map.json`.
 - [ ] `CGAL::Type_equality_wrapper` (Geometry/VoronoiUtilsCgal.cpp:37, 1 use)
 - [v] `CGAL::centroid` (TextureToColor/ColorUtils.cpp:321, 2 uses) → `crates/cgal-min/src/centroid.rs:9` — R1037: crates/libslic3r-rs/tests/texture_to_color_cgal_utils_native_parity.rs (kernel_constructions_match_cgal, closest_point_matches_cgal, surface_mesh_matches_cgal; vectors from tests/data/texture_to_color_cgal_utils/, printed by CGAL 5.4 through the pin's CgalUtils.hpp / ColorUtils.cpp): squared_distance 400 cases bit-equal, centroid 100 bit-equal, compute_face_normal on every face of 28 meshes bit-equal, is_closed on 32 meshes equal, extract_boundary_cycles through ComputeBoundaryEdgeStats on 32 meshes equal; 3 passed. Since R1037 the bodies are in crates/cgal-min (kernel/function_objects.rs, centroid.rs, polygon_mesh_processing/compute_normal.rs, boost/graph/helpers.rs, polygon_mesh_processing/border.rs), re-exported by cgal_utils.rs, which the test calls.
 - [v] `CGAL::compute_intersection_points` (Geometry/VoronoiUtilsCgal.cpp:176, 1 use) → `crates/cgal-min/src/surface_sweep_2_algorithms.rs:14` — R1039: crates/cgal-min/tests/surface_sweep_2_native_parity.rs (vectors from crates/cgal-min/tests/data/surface_sweep_2/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL::compute_intersection_points over Arr_segment_traits_2<Exact_predicates_exact_constructions_kernel>::Curve_2 as VoronoiUtilsCgal.cpp 148-176 calls it, report_endpoints false (the call's default) and true, on fixed-seed segment sets: 120 sets on small integer grids (shared endpoints, endpoints on interiors, crossings at grid points, collinear overlaps and duplicates, up to 41 segments), 40 sets of random double segments (up to 61), 40 collinear runs (horizontal, vertical, diagonal) with crossing lines, 30 stars around one point and fans with shared endpoints only, 30 sets with coordinates one ulp apart; every output point in output order with its exact coordinates (CGAL::exact, compared as rationals): 260 cases, 4,299 intersection points (212 cases with some) equal, and the report_endpoints lists equal; 2 passed.
-- [ ] `CGAL::copy_face_graph` (MeshBoolean.cpp:334, 1 use)
+- [v] `CGAL::copy_face_graph` (MeshBoolean.cpp:334, 1 use) → `crates/cgal-min/src/boost/graph/copy_face_graph.rs:301` — R1041: crates/cgal-min/tests/copy_face_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/copy_face_graph/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's CGAL::copy_face_graph(sm, tm, np1) with the vertex, halfedge and face output iterators, from a Surface_mesh<Epick::Point_3> into another as MeshBoolean.cpp 334 copies a segment into an empty mesh, on 200 sources built by PMP::polygon_soup_to_polygon_mesh from grids with holes and separate components, half of them stitched by PMP::stitch_borders first (46 removed edges and their vertices skipped by the copy), into an empty target or one already holding a triangle): the target's whole state after the copy (per vertex its halfedge and point, per halfedge target, face, next and prev, per face its halfedge) and the 3 maps in the order the output iterators receive them equal in all 200 (3,766 faces copied); 1 passed. And crates/cgal-min/tests/face_filtered_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/face_filtered_graph/gen.cpp, same build): MeshBoolean.cpp 305-334's own instantiation, copy_face_graph(Face_filtered_graph<Surface_mesh<Epick::Point_3>>, out) after set_selected_faces(id, patch_map) for every patch of 200 meshes (half stitched, patch ids random per face or in blocks, so patches touch at single vertices and the copy's non-manifold fix-up runs): the 488 copies' whole state and maps equal (3,492 faces); 1 passed.
 - [v] `CGAL::is_closed` (MeshBoolean.cpp:156, 3 uses) → `crates/cgal-min/src/boost/graph/helpers.rs:8` — R1037: crates/libslic3r-rs/tests/texture_to_color_cgal_utils_native_parity.rs (kernel_constructions_match_cgal, closest_point_matches_cgal, surface_mesh_matches_cgal; vectors from tests/data/texture_to_color_cgal_utils/, printed by CGAL 5.4 through the pin's CgalUtils.hpp / ColorUtils.cpp): squared_distance 400 cases bit-equal, centroid 100 bit-equal, compute_face_normal on every face of 28 meshes bit-equal, is_closed on 32 meshes equal, extract_boundary_cycles through ComputeBoundaryEdgeStats on 32 meshes equal; 3 passed. Since R1037 the bodies are in crates/cgal-min (kernel/function_objects.rs, centroid.rs, polygon_mesh_processing/compute_normal.rs, boost/graph/helpers.rs, polygon_mesh_processing/border.rs), re-exported by cgal_utils.rs, which the test calls.
 - [x] `CGAL::opposite` (Geometry/VoronoiUtilsCgal.cpp:205, 2 uses) → `crates/cgal-min/src/enum.rs:53`
 - [v] `CGAL::orientation` (CutSurface.cpp:1352, 5 uses) → `crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:57` — R1037: crates/cgal-min/tests/kernel_native_parity.rs (epick_predicates_native_parity; vectors from crates/cgal-min/tests/data/kernel/gen.cpp, built with CGAL 5.4's headers and the engine's link line, calling CGAL::orientation of Epick Point_2 and Point_3 and Epick::Side_of_oriented_circle_2 on fixed-seed LCG inputs: random, exactly collinear / cocircular / coplanar integer constructions, one- and two-ulp perturbations, coincident points, subnormal coordinates, the near-collinear ulp sweep around (0.5, 0.5)): orientation_2 11,424 cases (1,869 zero), side_of_oriented_circle_2 5,000 (1,500 zero), orientation_3 3,500 (769 zero), every sign equal; 1 passed.
@@ -14394,7 +14397,18 @@ Crates.io stand-ins, per call site:
 - `boostvoronoi` at `crates/libslic3r-rs/src/geometry/voronoi_utils.rs:347`: `use boostvoronoi::prelude as bv;`
 - `boostvoronoi` at `crates/libslic3r-rs/src/geometry/voronoi_visual_utils.rs:36`: `use boostvoronoi::prelude as bv;`
 
+### Third-party: boost (maths)
+
+- [ ] `boost::graph_traits` (MeshBoolean.cpp:308, 9 uses)
+- [ ] `boost::multiprecision::abs` (Geometry/ConvexHull.cpp:170, 1 use)
+- [ ] `boost::multiprecision::int128_t` (Arrange.cpp:28, 3 uses)
+- [ ] `boost::multiprecision::int256_t` (Geometry/ConvexHull.cpp:149, 1 use)
+- [ ] `boost::multiprecision::uint128_t` (GCode/ToolOrderUtils.cpp:1020, 2 uses)
+- [ ] `boost::rational` (Arrange.cpp:35, 7 uses)
+
 ### Third-party: boost (other)
+
+Not ported on purpose, not counted (the owner's decision of R1041): strings, files, logs, I/O, threads and other utilities: Rust's std and crates.
 
 - [ ] `boost::adaptors::reverse` (GCode/AvoidCrossingPerimeters.cpp:249, 1 use)
 - [ ] `boost::adaptors::transformed` (PresetBundle.cpp:2252, 8 uses)
@@ -14484,7 +14498,6 @@ Crates.io stand-ins, per call site:
 - [ ] `boost::geometry` (Fill/FillAdaptive.cpp:655, 1 use)
 - [ ] `boost::get` (AnyPtr.hpp:35, 11 uses)
 - [ ] `boost::get_system_time` (Format/bbs_3mf.cpp:9814, 6 uses)
-- [ ] `boost::graph_traits` (MeshBoolean.cpp:308, 9 uses)
 - [ ] `boost::hash` (MultiMaterialSegmentation.cpp:585, 6 uses)
 - [ ] `boost::hash_combine` (Config.hpp:61, 8 uses)
 - [ ] `boost::iends_with` (Preset.cpp:3602, 15 uses)
@@ -14528,10 +14541,6 @@ Crates.io stand-ins, per call site:
 - [ ] `boost::make_shared` (Log.cpp:143, 2 uses)
 - [ ] `boost::mpl::int_` (SLA/BoostAdapter.hpp:29, 3 uses)
 - [ ] `boost::multi_array` (ExtrusionSimulator.cpp:62, 4 uses)
-- [ ] `boost::multiprecision::abs` (Geometry/ConvexHull.cpp:170, 1 use)
-- [ ] `boost::multiprecision::int128_t` (Arrange.cpp:28, 3 uses)
-- [ ] `boost::multiprecision::int256_t` (Geometry/ConvexHull.cpp:149, 1 use)
-- [ ] `boost::multiprecision::uint128_t` (GCode/ToolOrderUtils.cpp:1020, 2 uses)
 - [ ] `boost::mutex` (GCodeSender.cpp:205, 28 uses)
 - [ ] `boost::noncopyable` (GCodeSender.hpp:16, 1 use)
 - [ ] `boost::none` (AppConfig.cpp:810, 7 uses)
@@ -14572,7 +14581,6 @@ Crates.io stand-ins, per call site:
 - [ ] `boost::property_tree::read_json` (ProjectTask.cpp:137, 1 use)
 - [ ] `boost::property_tree::read_xml` (Format/3mf.cpp:1120, 4 uses)
 - [ ] `boost::property_tree::write_xml` (Format/3mf.cpp:2951, 4 uses)
-- [ ] `boost::rational` (Arrange.cpp:35, 7 uses)
 - [ ] `boost::ref` (Format/bbs_3mf.cpp:9823, 1 use)
 - [ ] `boost::replace_all` (Config.cpp:264, 27 uses)
 - [ ] `boost::replace_first` (Format/OBJ.cpp:57, 1 use)
@@ -14885,6 +14893,8 @@ Crates.io stand-ins, per call site:
 
 ### Third-party: miniz
 
+Not ported on purpose, not counted (the owner's decision of R1041): archives: the zip and flate2 crates.
+
 - [ ] `mz_bool` (PresetBundle.cpp:1064, 28 uses)
 - [ ] `mz_crc32` (Format/bbs_3mf.cpp:80, 2 uses)
 - [ ] `mz_err` (miniz_extension.cpp:84, 3 uses)
@@ -14927,58 +14937,9 @@ Crates.io stand-ins, per call site:
 - [ ] `tdefl_write_image_to_png_file_in_memory` (SLA/RasterBase.cpp:20, 1 use)
 - [ ] `tdefl_write_image_to_png_file_in_memory_ex` (GCode.cpp:2314, 4 uses)
 
-Crates.io stand-ins, per call site:
-
-- `flate2` at `crates/libslic3r-rs/src/png_read_write.rs:22`: `use flate2::read::ZlibDecoder;`
-- `flate2` at `crates/libslic3r-rs/src/png_read_write.rs:23`: `use flate2::write::ZlibEncoder;`
-- `flate2` at `crates/libslic3r-rs/src/png_read_write.rs:24`: `use flate2::Compression;`
-- `flate2` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:604`: `let mut crc = flate2::Crc::new();`
-- `flate2` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1530`: `let mut crc = flate2::Crc::new();`
-- `flate2` at `crates/libslic3r-rs/src/sla/raster_base.rs:308`: `let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));`
-- `zip` at `crates/libslic3r-rs/src/app_slice.rs:277`: `use zip::ZipArchive;`
-- `zip` at `crates/libslic3r-rs/src/app_slice.rs:320`: `.and_then(|f| zip::ZipArchive::new(f).ok())`
-- `zip` at `crates/libslic3r-rs/src/app_slice.rs:4367`: `fn splice_3mf_production_parts<R: std::io::Read + std::io::Seek>(model_xml: &str, archive: &mut zip::ZipArchive<R>) -> Option<String> {`
-- `zip` at `crates/libslic3r-rs/src/app_slice.rs:4535`: `use zip::ZipArchive;`
-- `zip` at `crates/libslic3r-rs/src/preset_bundle.rs:1708`: `let mut archive = match zip::ZipArchive::new(zip_file) {`
-- `zip` at `crates/libslic3r-rs/src/zipper.rs:28`: `use zip::write::{FileOptions, ZipWriter};`
-- `zip` at `crates/libslic3r-rs/src/zipper.rs:29`: `use zip::CompressionMethod;`
-- `zip` at `crates/libslic3r-rs/src/format/amf.rs:1445`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/amf.rs:1531`: `let mut archive = match zip::ZipArchive::new(file) {`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1636`: `archive: zip::ZipArchive<Box<dyn ReadSeek>>,`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1644`: `let mut archive = zip::ZipArchive::new(reader).ok()?;`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1780`: `let mut zip = zip::ZipWriter::new(file);`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1782`: `let method = if e.stored { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1783`: `let options = zip::write::FileOptions::default()`
-- `zip` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1790`: `zip.write_all(&e.extra).map_err(zip::result::ZipError::Io)?;`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:554`: `let mut archive = match zip::ZipArchive::new(file) {`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:807`: `fn locate_file(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<usize> {`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:847`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:852`: `zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:1329`: `let mut archive = match zip::ZipArchive::new(file) {`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:1625`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:1758`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:1794`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:1879`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:2017`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:2139`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:2256`: `archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:2350`: `_archive: &mut zip::ZipArchive<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:3656`: `let mut archive = zip::ZipWriter::new(file);`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:3771`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:3799`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:3832`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:3870`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4019`: `let options = zip::write::FileOptions::default()`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4020`: `.compression_method(zip::CompressionMethod::Deflated)`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4306`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4344`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4384`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4426`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4470`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4502`: `archive: &mut zip::ZipWriter<std::fs::File>,`
-- `zip` at `crates/libslic3r-rs/src/format/three_mf.rs:4673`: `_archive: &mut zip::ZipWriter<std::fs::File>,`
-
 ### Third-party: expat
+
+Not ported on purpose, not counted (the owner's decision of R1041): XML: the quick-xml crate.
 
 - [ ] `XML_Char` (Format/3mf.cpp:280, 19 uses)
 - [ ] `XML_EndElementHandler` (Format/bbs_3mf.cpp:1556, 4 uses)
@@ -15001,49 +14962,15 @@ Crates.io stand-ins, per call site:
 - [ ] `XML_StartElementHandler` (Format/bbs_3mf.cpp:1556, 4 uses)
 - [ ] `XML_StopParser` (Format/3mf.cpp:723, 4 uses)
 
-Crates.io stand-ins, per call site:
-
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:276`: `use quick_xml::{events::Event, Reader};`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4510`: `use quick_xml::{events::Event, Reader};`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4562`: `let decoded = quick_xml::escape::unescape(xml);`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4576`: `let may_set_geometry = |xml: &str| quick_xml::escape::unescape(xml).map_or(true, |text|`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4584`: `quick_xml::escape::unescape(&model_settings).map_or(true, |text| text.contains("\"layer_height\""))`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4660`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4661`: `use quick_xml::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4707`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4708`: `use quick_xml::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4829`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/app_slice.rs:4830`: `use quick_xml::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/amf.rs:1264`: `fn collect_attributes(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/amf.rs:1290`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/amf.rs:1291`: `use quick_xml::reader::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1843`: `fn expat_attributes(e: &quick_xml::events::BytesStart, entities: &HashMap<String, String>) -> Result<Vec<(String, String)>, &'static str> {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1859`: `let value = quick_xml::escape::unescape_with(&raw_str, |name| entities.get(name).map(|v| v.as_str()))`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1908`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1914`: `let mut reader = quick_xml::Reader::from_reader(data);`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1975`: `let text = match quick_xml::escape::unescape_with(&raw, |name| entities.get(name).map(|v| v.as_str())) {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:1997`: `let value = quick_xml::escape::unescape_with(&literal, |n| entities.get(n).map(|v| v.as_str()))`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2012`: `Err(quick_xml::Error::EndEventMismatch { .. }) => {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2112`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2113`: `let mut reader = quick_xml::Reader::from_reader(text);`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2118`: `let push_element = |stack: &mut Vec<(String, PTree)>, e: &quick_xml::events::BytesStart| -> Option<()> {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2126`: `let value = quick_xml::escape::unescape(&raw).ok()?.into_owned();`
-- `quick-xml` at `crates/libslic3r-rs/src/format/bbs_3mf.rs:2153`: `let v = quick_xml::escape::unescape(&raw).ok()?.into_owned();`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:651`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:652`: `use quick_xml::reader::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:820`: `fn collect_attributes(e: &quick_xml::events::BytesStart) -> Vec<(String, String)> {`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:1628`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:1629`: `use quick_xml::reader::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:1883`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:1884`: `use quick_xml::reader::Reader;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:2259`: `use quick_xml::events::Event;`
-- `quick-xml` at `crates/libslic3r-rs/src/format/three_mf.rs:2260`: `use quick_xml::reader::Reader;`
-
 ### Third-party: fast_float
+
+Not ported on purpose, not counted (the owner's decision of R1041): number parsing: Rust's correctly rounded str::parse.
 
 - [ ] `fast_float::from_chars` (GCodeReader.cpp:70, 8 uses)
 
 ### Third-party: nlohmann
+
+Not ported on purpose, not counted (the owner's decision of R1041): JSON: serde_json.
 
 - [ ] `nlohmann::detail::parse_error` (AppConfig.cpp:652, 9 uses)
 - [ ] `nlohmann::json` (ColorDecomposeRecipe.cpp:155, 164 uses)
@@ -15055,6 +14982,8 @@ Crates.io stand-ins, per call site:
 - [ ] `nlohmann::json::parse_error` (SVG.cpp:669, 1 use)
 
 ### Third-party: cereal
+
+Not ported on purpose, not counted (the owner's decision of R1041): serialization: serde.
 
 - [ ] `cereal::access` (Config.hpp:41, 38 uses)
 - [ ] `cereal::base_class` (Config.hpp:858, 24 uses)
@@ -15071,6 +15000,8 @@ Crates.io stand-ins, per call site:
 
 ### Third-party: semver
 
+Not ported on purpose, not counted (the owner's decision of R1041): version strings.
+
 - [x] `semver_compare` (Semver.hpp:119, 6 uses) → `crates/libslic3r-rs/src/semver.rs:407`
 - [x] `semver_copy` (Semver.hpp:83, 2 uses) → `crates/libslic3r-rs/src/semver.rs:620`
 - [x] `semver_free` (Semver.hpp:87, 3 uses) → `crates/libslic3r-rs/src/semver.rs:507`
@@ -15083,10 +15014,14 @@ Crates.io stand-ins, per call site:
 
 ### Third-party: ankerl
 
+Not ported on purpose, not counted (the owner's decision of R1041): hash maps: Rust's collections (where the iteration order matters, the caller keeps the pin's).
+
 - [ ] `ankerl::unordered_dense::map` (Arachne/SkeletalTrapezoidation.hpp:87, 2 uses)
 - [ ] `ankerl::unordered_dense::set` (Arachne/SkeletalTrapezoidation.hpp:85, 2 uses)
 
 ### Third-party: TBB
+
+Not ported on purpose, not counted (the owner's decision of R1041): threads: rayon, where a result cannot depend on how the work is split.
 
 - [ ] `tbb::blocked_range` (Brim.cpp:1202, 344 uses)
 - [ ] `tbb::blocked_range2d` (Fill/Lightning/Layer.cpp:159, 2 uses)
@@ -15111,63 +15046,6 @@ Crates.io stand-ins, per call site:
 - [ ] `tbb::task_group` (Support/SupportMaterial.cpp:2599, 3 uses)
 - [ ] `tbb::task_scheduler_init` (utils.cpp:91, 2 uses)
 - [ ] `tbb::this_task_arena::max_concurrency` (Thread.cpp:222, 4 uses)
-
-Crates.io stand-ins, per call site:
-
-- `rayon` at `crates/libslic3r-rs/src/multi_material_segmentation.rs:5222`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/multi_material_segmentation.rs:5225`: `.par_drain(..)`
-- `rayon` at `crates/libslic3r-rs/src/multi_material_segmentation.rs:5226`: `.zip(segmented_regions.par_iter_mut())`
-- `rayon` at `crates/libslic3r-rs/src/multi_material_segmentation.rs:5227`: `.zip(edge_grids.par_iter())`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:2153`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:2279`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3156`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3158`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3497`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3499`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3981`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:3999`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:4441`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:4443`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:4716`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:4720`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:5092`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:5188`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:5363`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:5382`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:5615`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:7023`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:7025`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:7979`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/print_object.rs:7980`: `self.layers.par_iter_mut().enumerate().try_for_each(|(li, layer)| {`
-- `rayon` at `crates/libslic3r-rs/src/triangle_mesh_slicer.rs:1267`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/triangle_mesh_slicer.rs:1269`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/triangle_mesh_slicer.rs:2143`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/triangle_mesh_slicer.rs:2145`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:115`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:117`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:184`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:189`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:190`: `.zip(result.normals.par_iter_mut())`
-- `rayon` at `crates/libslic3r-rs/src/triangle_set_sampling.rs:191`: `.zip(result.triangle_indices.par_iter_mut())`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:22`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:77`: `(from..to).into_par_iter().for_each(|i| f(i));`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:86`: `items.par_iter().for_each(|item| f(item));`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:95`: `items.par_iter_mut().for_each(|item| f(item));`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:130`: `.into_par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:142`: `.par_iter()`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:157`: `rayon::current_num_threads()`
-- `rayon` at `crates/libslic3r-rs/src/execution/execution_tbb.rs:166`: `items.par_sort_by(compare);`
-- `rayon` at `crates/libslic3r-rs/src/sla/reproject_points_on_mesh.rs:25`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/sla/reproject_points_on_mesh.rs:59`: `pts.par_iter_mut().for_each(|pt| {`
-- `rayon` at `crates/libslic3r-rs/src/sla/support_point_generator.rs:42`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/sla/support_point_generator.rs:569`: `points.par_iter_mut().enumerate().with_min_len(GRANSIZE).for_each(|(idx, point)| {`
-- `rayon` at `crates/libslic3r-rs/src/sla/support_point_generator.rs:926`: `layers.par_iter_mut().with_min_len(32).for_each(|layer| {`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:685`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:687`: `.par_iter_mut()`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:2998`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:2999`: `layers.par_iter_mut().for_each(|layer| {`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:3048`: `use rayon::prelude::*;`
-- `rayon` at `crates/libslic3r-rs/src/gcode/seam_placer.rs:3050`: `.par_chunks_mut(SEAM_OVERHANG_CHUNK)`
 
 ## C++ behind the FFI shims
 

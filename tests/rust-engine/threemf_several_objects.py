@@ -1,0 +1,67 @@
+"""Check a 3MF project of several objects against the pinned Bambu CLI (#55 step 2).
+
+bbs_3mf.cpp `_load_model_from_file` makes one ModelObject per build item, so slicer_cli slices a project of several
+objects as several PrintObjects (labelled, ordered and sliced each in its own frame). The port slices such a project
+the same way when its meshes are in model parts (the production extension) and every object is a plain one (R1041
+THREEMF_SEVERAL_OBJECTS; before, it refused the project). The projects are slicer_cli's own `--slice 1 --export-3mf`
+of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r-rs/tests/data/threemf_build_items),
+sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
+one worker. The two cubes with an
+object setting of its own (`wall_loops` 4 on one object) keep the refusal: that is #55 step 3.
+
+Usage: python3 threemf_several_objects.py <slicer_cli-rust>
+"""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+CASES = {
+    "cubes.3mf": ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718),
+    "cube_tee.3mf": ("3357ad53c433c6f646e8b439305fcab3a69d2078cdcd3f8ae1668b328a328bd8", 20507),
+}
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    failures = 0
+    for name, (sha, lines) in CASES.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copyfile(os.path.join(DATA, name), os.path.join(tmp, name))
+            run = subprocess.run([binary, "-o", "out.gcode", name], cwd=tmp, capture_output=True, text=True)
+            out = os.path.join(tmp, "out.gcode")
+            if run.returncode != 0 or not os.path.exists(out):
+                print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")
+                failures += 1
+                continue
+            data = open(out, "rb").read()
+            got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
+            if got != (sha, lines):
+                print(f"FAIL {name}: sha256 / lines {got}, want {(sha, lines)}")
+                failures += 1
+    # An object with a setting of its own: not covered yet, so the port still refuses the project.
+    with tempfile.TemporaryDirectory() as tmp:
+        own = os.path.join(tmp, "own.3mf")
+        with zipfile.ZipFile(os.path.join(DATA, "cubes.3mf")) as src, zipfile.ZipFile(own, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename == "Metadata/model_settings.config":
+                    text = data.decode()
+                    key = '<metadata key="extruder" value="1"/>'
+                    data = text.replace(key, key + '\n    <metadata key="wall_loops" value="4"/>', 1).encode()
+                dst.writestr(info, data)
+        run = subprocess.run([binary, "-o", "out.gcode", "own.3mf"], cwd=tmp, capture_output=True, text=True)
+        if run.returncode == 0 or os.path.exists(os.path.join(tmp, "out.gcode")):
+            print(f"FAIL own.3mf: an object with its own settings was sliced (exit {run.returncode})")
+            failures += 1
+    print(f"{len(CASES) + 1} projects, {failures} failures")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

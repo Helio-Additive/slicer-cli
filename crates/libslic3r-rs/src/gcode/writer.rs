@@ -378,6 +378,9 @@ pub struct GCodeWriter {
     /// R208: native GCode::m_nominal_z — the current layer's print z; travel
     /// destinations use this (GCode.cpp:6905 dest3d z).
     pub nominal_z: CoordF,
+    /// R1041 BY_OBJECT_EXPORT: `GCode::m_last_pos_defined` once the export moved to the next object of a sequential
+    /// print (GCode.cpp 8344), consulted where the writer's position is unclear.
+    pub(crate) last_pos_defined_by_object: bool,
     /// GCode::m_need_change_layer_lift_z (GCode.cpp:6497-6498): set by
     /// change_layer so the layer's first `_extrude` travels even when it is
     /// already at the path's first point (:7611-7618).
@@ -593,6 +596,7 @@ impl GCodeWriter {
             m_to_lift: 0.0,
             m_to_lift_type: 0,
             nominal_z: 0.0,
+            last_pos_defined_by_object: false,
             m_need_change_layer_lift_z: false,
             stats: GCodeStats::default(),
             layer_extrusion_time: 0.0,
@@ -813,6 +817,18 @@ impl GCodeWriter {
         self.config.travel_acceleration = saved_travel;
         self.last_emitted_f = saved_f;
         r
+    }
+
+    /// R1041 BY_OBJECT_EXPORT: a move written straight to the file carries its feed rate (GCodeG1Formatter::emit_f,
+    /// no cooling buffer drops it): the emitted-F register forgets the last one.
+    pub(crate) fn forget_emitted_feedrate(&mut self) {
+        self.last_emitted_f = -1.0;
+    }
+
+    /// R1041 BY_OBJECT_EXPORT: the cooling buffer's F register after `GCodeEditor::reset` (GCodeEditor.cpp 42, the
+    /// travel speed as configured) stands in the emitted-F register.
+    pub(crate) fn set_emitted_feedrate(&mut self, f: CoordF) {
+        self.last_emitted_f = f;
     }
 
     /// R1037 SET_INITIAL_EXTRUDER_PIN: `f` written straight to the file, outside the cooling buffer whose F tracking

@@ -4,7 +4,9 @@
 // height-field grids (flat, bumpy, folded back over themselves by one moved vertex), closed boxes,
 // two grids crossing, fans with a wing folded through its neighbour (the shared-edge and
 // shared-vertex tests), small soups of separate random triangles, triangles touching in one point
-// or along an edge, coordinates one ulp apart, and degenerate (collinear) faces.
+// or along an edge, coordinates one ulp apart, and degenerate (collinear) faces; then 16 larger
+// crumpled grids (above Box_intersection_d's cutoff of 2000) with crossing grids and folds. Each line
+// also holds PMP::self_intersections(tmesh, out)'s pairs in the order CGAL writes them.
 //
 // Build with the engine's compile and link line (slicer_cli's flags from
 // build-bambu/CMakeFiles/slicer_cli.dir/flags.make, its link line in place of main.cpp.o; CGAL 5.4
@@ -45,6 +47,20 @@ static void grid(std::vector<P3> &pts, std::vector<Poly> &polys, int nx, int ny,
         if (lcg() & 1) { polys.push_back({a, a + 1, a + nx + 2}); polys.push_back({a, a + nx + 2, a + nx + 1}); }
         else { polys.push_back({a, a + 1, a + nx + 1}); polys.push_back({a + 1, a + nx + 2, a + nx + 1}); }
     }
+}
+
+// one line: the soup, does_self_intersect, and PMP::self_intersections' pairs (face indices) in order
+static void print_case(const std::vector<P3> &p2, const std::vector<Poly> &polys, const Mesh &m) {
+    bool si = CGAL::Polygon_mesh_processing::does_self_intersect(m);
+    std::vector<std::pair<Mesh::Face_index, Mesh::Face_index>> pairs;
+    CGAL::Polygon_mesh_processing::self_intersections(m, std::back_inserter(pairs));
+    std::printf("soup %zu", p2.size());
+    for (const P3 &p : p2) std::printf(" %llx %llx %llx", bits(p.x()), bits(p.y()), bits(p.z()));
+    std::printf(" %zu", polys.size());
+    for (const auto &poly : polys) { std::printf(" %zu", poly.size()); for (auto j : poly) std::printf(" %zu", j); }
+    std::printf(" si %d pairs %zu", int(si), pairs.size());
+    for (auto &pr : pairs) std::printf(" %u %u", (unsigned) pr.first.idx(), (unsigned) pr.second.idx());
+    std::printf("\n");
 }
 
 int main() {
@@ -123,13 +139,29 @@ int main() {
         if (!CGAL::Polygon_mesh_processing::is_polygon_soup_a_polygon_mesh(polys)) continue;
         Mesh m;
         CGAL::Polygon_mesh_processing::polygon_soup_to_polygon_mesh(p2, polys, m);
-        bool si = CGAL::Polygon_mesh_processing::does_self_intersect(m);
-        std::printf("soup %zu", p2.size());
-        for (const P3 &p : p2) std::printf(" %llx %llx %llx", bits(p.x()), bits(p.y()), bits(p.z()));
-        std::printf(" %zu", polys.size());
-        for (const auto &poly : polys) { std::printf(" %zu", poly.size()); for (auto j : poly) std::printf(" %zu", j); }
-        std::printf(" si %d\n", int(si));
+        print_case(p2, polys, m);
         ++emitted;
+    }
+    // larger meshes (above the cutoff of 2000 boxes: the segment tree splits): crumpled grids with
+    // a crossing grid through them and folded vertices
+    for (int t = 0; t < 16; ++t) {
+        std::vector<P3> pts;
+        std::vector<Poly> polys;
+        int nx = 30 + lcg() % 20, ny = 30 + lcg() % 15;
+        grid(pts, polys, nx, ny, 0, 0, 0, 1 + lcg() % 2, false);
+        int crossings = t % 4;
+        for (int c = 0; c < crossings; ++c) {
+            int n = 3 + lcg() % 8;
+            grid(pts, polys, n, n, double(lcg() % nx), double(lcg() % ny), -0.5 * n, 0, true);
+        }
+        int folds = lcg() % 6;
+        for (int f = 0; f < folds; ++f) {
+            std::size_t v = (1 + lcg() % (ny - 1)) * (nx + 1) + 1 + lcg() % (nx - 1);
+            pts[v] = P3(pts[v].x() + (int(lcg() % 5) - 2) * 0.75, pts[v].y() + (int(lcg() % 5) - 2) * 0.75, pts[v].z() + (int(lcg() % 3) - 1) * 0.5);
+        }
+        Mesh m;
+        CGAL::Polygon_mesh_processing::polygon_soup_to_polygon_mesh(pts, polys, m);
+        print_case(pts, polys, m);
     }
     return 0;
 }

@@ -1,0 +1,55 @@
+{
+ "two-cubes": {
+  "status": 0,
+  "lines": 30437,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "dc3bb4fc9f40ec7c97e08938e1392c457ab5cd7345925b373986db56165e7844",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "6e1180ffebc446a091c1f9771255793111367ec14cbedde367af43cfcd175002"
+ },
+ "three-cubes": {
+  "status": 0,
+  "lines": 44926,
+  "layer_count": [
+   "; total layer number: 384"
+  ],
+  "layer_nums": "e584ab470f1e760d70858533861347343fae0fe78a12e5ccf15227dd791f02ea",
+  "object_order": [
+   78,
+   79,
+   80
+  ],
+  "fans": "b66ba559c1683d6266a8ae0dd5d0b9fdff13aff048aab4a7786f9154f76c3a20",
+  "between": [
+   "; stop printing object, unique label id: 78\nM625\n; remaining object ids: 79,80\nM639 BgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X112.817 Y65.119 E-.26977\nG1 X112.817 Y65.652 E-.20264\nG1 X113.352 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-1 J-.693 P1  F30000\nG1 X37.199 Y175 Z26.4 F30000\nM104 S220 ; set nozzle temperature",
+   "; stop printing object, unique label id: 79\nM625\n; remaining object ids: 80\nM639 BAAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X24.816 Y163.12 E-.26976\nG1 X24.816 Y163.653 E-.20264\nG1 X25.352 Y163.118 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I.495 J1.112 P1  F30000\nG1 X218.801 Y77 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "632d6d34d2b3b7a5c2909a88d8e8f78c72cb9fc09725f64b8f4e09b3b7083edc"
+ },
+ "two-cubes-skirt-no-brim": {
+  "status": 0,
+  "lines": 29667,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "dc3bb4fc9f40ec7c97e08938e1392c457ab5cd7345925b373986db56165e7844",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "e839ed392d90395fef97dc6f07d37a94173f3a3b63fabde6d5d65b554e143516"
+ }
+}

@@ -313,55 +313,205 @@ pub fn throw_if_out_of_bed(_ap: &mut ArrangePolygon) -> crate::Result<()> {
 // ModelArrange.cpp
 // ============================================================================
 
-/// ModelArrange.cpp:29
-/// C++: bool apply_arrange_polys(ArrangePolygons &input, ModelInstancePtrs &instances, VirtualBedFn vfn)
-///
-/// Faithful port of the control flow operating on the `ArrangePolygon`
-/// abstraction. The C++ side calls
-/// `instances[i]->apply_arrange_result(translation, rotation)`; here the
-/// per-item application is delegated through the `ArrangePolygon::setter`
-/// closure (Arrange.hpp:82), which is exactly how BambuStudio threads the
-/// `ModelInstance::apply_arrange_result` call (see `get_arrange_poly<T>`
-/// below, ModelArrange.cpp:99-108).
-///
-/// FIDELITY: the `instances` parameter (ModelInstancePtrs) is omitted because
-/// the C++ `Model`/`ModelInstance` hierarchy is not ported (see blocked-symbol
-/// note at the bottom of this file); the per-item `apply_arrange_result` is
-/// reached through the `setter` instead. The setter is invoked directly here
-/// (NOT through `ArrangePolygon::apply()`), to mirror the C++ call at :36-37
-/// which is an *unguarded* `instances[i]->apply_arrange_result(...)` with no
-/// `is_applied` short-circuit (the `!is_applied` guard belongs to the unrelated
-/// `ArrangePolygon::apply()`, Arrange.hpp:85, which `apply_arrange_polys` does
-/// not use).
-pub fn apply_arrange_polys(input: &mut ArrangePolygons, mut vfn: VirtualBedFn) -> bool {
-    // ModelArrange.cpp:31
-    let mut ret = true;
+/// ModelArrange.cpp 10-27 `ArrangePolygons get_arrange_polys(const Model &model, ModelInstancePtrs &instances)`: every
+/// instance's arrange polygon (`ModelInstance::get_arrange_polygon(&ap)` with the default, empty config), in object and
+/// instance order, the one `ap` reused from item to item as the C++ reuses it; `instances` gets (object, instance)
+/// indices in place of the pointers.
+pub fn get_arrange_polys(model: &crate::model::Model, instances: &mut Vec<(usize, usize)>) -> ArrangePolygons {
+    // ModelArrange.cpp 12-13
+    let count: usize = model.objects.iter().map(|obj| obj.instances.len()).sum();
+    // ModelArrange.cpp 15-17
+    let mut input = ArrangePolygons::with_capacity(count);
+    instances.clear();
+    instances.reserve(count);
+    let mut ap = ArrangePolygon::default();
+    let config = crate::print_config::config_def::DynamicPrintConfig::default();
+    let extruder_params = crate::model::extruder_params_map_default();
+    // ModelArrange.cpp 19-24
+    for (oi, mo) in model.objects.iter().enumerate() {
+        for (ii, minst) in mo.instances.iter().enumerate() {
+            minst.get_arrange_polygon(mo, &mut ap, &config, &extruder_params);
+            input.push(ap.clone());
+            instances.push((oi, ii));
+        }
+    }
+    // ModelArrange.cpp 26
+    input
+}
 
-    // ModelArrange.cpp:33
+/// ModelArrange.cpp 29-41 `bool apply_arrange_polys(ArrangePolygons &input, ModelInstancePtrs &instances, VirtualBedFn
+/// vfn)`: `instances` the (object, instance) indices [`get_arrange_polys`] gave; each placed item's translation and
+/// rotation go to its instance (`ModelInstance::apply_arrange_result`), `vfn` sees each item off the first bed.
+pub fn apply_arrange_polys(
+    input: &mut ArrangePolygons,
+    model: &mut crate::model::Model,
+    instances: &[(usize, usize)],
+    mut vfn: VirtualBedFn,
+) -> bool {
+    // ModelArrange.cpp 31
+    let mut ret = true;
+    // ModelArrange.cpp 33
     for i in 0..input.len() {
-        // ModelArrange.cpp:34
+        // ModelArrange.cpp 34
         if input[i].bed_idx != 0 {
             ret = false;
             if let Some(f) = vfn.as_deref_mut() {
                 f(&mut input[i]);
             }
         }
-        // ModelArrange.cpp:35
+        // ModelArrange.cpp 35-37
         if input[i].bed_idx >= 0 {
-            // ModelArrange.cpp:36-37
-            // C++: instances[i]->apply_arrange_result(translation.cast<double>(), rotation);
-            // Reached via the setter stand-in (see fn doc). Invoked directly,
-            // unconditionally, to match the unguarded C++ call — no `is_applied`
-            // gate. Clone the Rc so we don't hold a borrow of `input[i].setter`
-            // while passing `&input[i]` (the same ArrangePolygon).
-            if let Some(setter) = input[i].setter.clone() {
-                setter(&input[i]);
+            let (oi, ii) = instances[i];
+            let t = nalgebra::Vector2::new(input[i].translation.x as f64, input[i].translation.y as f64);
+            crate::model::ModelInstance::apply_arrange_result(&mut model.objects[oi], ii, &t, input[i].rotation);
+        }
+    }
+    // ModelArrange.cpp 40
+    ret
+}
+
+/// ModelArrange.cpp 61-77 `void duplicate(Model &model, ArrangePolygons &copies, VirtualBedFn vfn)`: every instance
+/// replaced by one copy per item of `copies`, moved by the item's translation; `vfn` sees each item off the first bed.
+pub fn duplicate(model: &mut crate::model::Model, copies: &mut ArrangePolygons, mut vfn: VirtualBedFn) {
+    for o in model.objects.iter_mut() {
+        // ModelArrange.cpp 64-66: a copy of the instances, then the object's list cleared
+        let instances = std::mem::take(&mut o.instances);
+        for i in &instances {
+            for ap in copies.iter_mut() {
+                // ModelArrange.cpp 68
+                if ap.bed_idx != 0 {
+                    if let Some(f) = vfn.as_deref_mut() {
+                        f(ap);
+                    }
+                }
+                // ModelArrange.cpp 69-71
+                let pos = crate::geometry::Vec2d::new(crate::unscale(ap.translation.x), crate::unscale(ap.translation.y));
+                let instance = o.add_instance_copy(i);
+                let offset = instance.get_offset() + nalgebra::Vector3::new(pos.x, pos.y, 0.0);
+                instance.set_offset(&offset);
+            }
+        }
+        // ModelArrange.cpp 74
+        o.invalidate_bounding_box();
+    }
+}
+
+/// ModelArrange.cpp 79-88 `void duplicate_objects(Model &model, size_t copies_num)`: copies 2..=`copies_num` of every
+/// instance appended to its object.
+pub fn duplicate_objects(model: &mut crate::model::Model, copies_num: usize) {
+    for o in model.objects.iter_mut() {
+        // ModelArrange.cpp 82-83: a copy of the instances
+        let instances = o.instances.clone();
+        for i in &instances {
+            for _k in 2..=copies_num {
+                o.add_instance_copy(i);
             }
         }
     }
+}
 
-    // ModelArrange.cpp:40
-    ret
+/// ModelArrange.hpp 32-43 `template<class TBed> bool arrange_objects(Model &model, const TBed &bed, const ArrangeParams
+/// &params, VirtualBedFn vfn = throw_if_out_of_bed)` with the bed given as its points (`arrangement::arrange(input, bed,
+/// params)`, Arrange.cpp's Points overload with no excluded items).
+pub fn arrange_objects(
+    model: &mut crate::model::Model,
+    bed: &crate::geometry::Points,
+    params: &crate::arrange::ArrangeParams,
+    vfn: VirtualBedFn,
+) -> bool {
+    let mut instances = Vec::new();
+    let mut input = get_arrange_polys(model, &mut instances);
+    crate::arrange::arrange(&mut input, &ArrangePolygons::new(), bed, params);
+    apply_arrange_polys(&mut input, model, &instances, vfn)
+}
+
+/// ModelArrange.hpp 57-66 `template<class TBed> void duplicate_objects(Model &model, size_t copies_num, const TBed &bed,
+/// const ArrangeParams &params, VirtualBedFn vfn)`.
+pub fn duplicate_objects_arranged(
+    model: &mut crate::model::Model,
+    copies_num: usize,
+    bed: &crate::geometry::Points,
+    params: &crate::arrange::ArrangeParams,
+    vfn: VirtualBedFn,
+) {
+    duplicate_objects(model, copies_num);
+    arrange_objects(model, bed, params, vfn);
+}
+
+/// ModelArrange.cpp 117-182 `ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const DynamicPrintConfig&
+/// config)` (the ModelInstance's object passed beside it): `get_arrange_poly` (91-111: the instance's arrange polygon,
+/// `bed_idx` 0), the first extruder's bed and print temperatures (121-144), and (R1040, gate
+/// CLI_ARRANGE_SUPPORT_BRIM_WIDTH) the supports' brim width, the height and the name (158-181). Moved here from
+/// app_slice.rs in R1041. FIDELITY-NOTE: the filament temperature types (146-155) are not set: the pin's
+/// `Print::get_filament_temp_type` reads resources/info/filament_info.json, whose lists differ from the port's
+/// fallback table (print.rs; PETG, PCTG, ASA-CF, TPU-AMS, ...); they matter only for plates mixing temperature types.
+pub fn get_instance_arrange_poly(
+    object: &crate::model::ModelObject,
+    instance: &crate::model::ModelInstance,
+    config: &crate::print_config::config_def::DynamicPrintConfig,
+) -> ArrangePolygon {
+    use crate::config::ConfigOptionResolver;
+    let mut ap = crate::arrange::ArrangePolygon::default();
+    instance.get_arrange_polygon(object, &mut ap, config, &std::collections::BTreeMap::new());
+    ap.bed_idx = 0;
+    let first_extruder_id = ap.extrude_id_filament_types.keys().next().copied().unwrap_or(1) - 1;
+    let int_at = |key: &str, idx: i32| -> Option<i32> {
+        let opt = config.option(key)?;
+        let v = opt.as_vector_base()?.vserialize().ok()?;
+        let s = v.get(idx.max(0) as usize).or_else(|| v.first())?;
+        s.parse::<i32>().ok()
+    };
+    if config.option("curr_bed_type").is_some() {
+        ap.bed_temp = 0;
+        ap.first_bed_temp = 0;
+        let bed = crate::print_config::enums::BedType::from_i32(
+            config.option("curr_bed_type").and_then(|o| o.get_int().ok()).unwrap_or(0),
+        );
+        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_key(bed), first_extruder_id) {
+            ap.bed_temp = v;
+        }
+        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_1st_layer_key(bed), first_extruder_id) {
+            ap.first_bed_temp = v;
+        }
+    }
+    if let Some(v) = int_at("nozzle_temperature", first_extruder_id) {
+        ap.print_temp = v;
+    }
+    if let Some(v) = int_at("nozzle_temperature_initial_layer", first_extruder_id) {
+        ap.first_print_temp = v;
+    }
+    if let Some(v) = int_at("temperature_vitrification", first_extruder_id) {
+        ap.vitrify_temp = v;
+    }
+    // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
+    // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and
+    // `has_tree_support` for the tree types, 0 without supports; each read through
+    // `ModelObject::get_config_value`, the object's own option before the global one), and the item carries the
+    // instance's convex-hull height and the object's name. `=0`: all three stay at their defaults (0, false,
+    // 0, empty). The filament temperature types (146-155) are not set (FIDELITY-NOTE: Print::
+    // get_filament_temp_type reads resources/info/filament_info.json, which the port does not ship).
+    if crate::faithful_gate("CLI_ARRANGE_SUPPORT_BRIM_WIDTH") {
+        use crate::print_config::enums::SupportType;
+        ap.brim_width = 0.0;
+        let enable_support = object.get_config_value(config, "enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let support_type = object.get_config_value(config, "support_type").and_then(|o| o.get_int().ok()).unwrap_or(SupportType::StNormalAuto as i32);
+        let raft_expansion = object
+            .get_config_value(config, "raft_first_layer_expansion")
+            .and_then(|o| o.get_float().ok())
+            .map(|v| v as f32)
+            .unwrap_or(0.0);
+        if enable_support && (support_type == SupportType::StNormalAuto as i32 || support_type == SupportType::StNormal as i32) {
+            ap.brim_width = 6.0;
+        } else if enable_support {
+            // std::max(24.0f, raft_expansion): float, then widened to the double member
+            ap.brim_width = f64::from(24.0f32.max(raft_expansion));
+            ap.has_tree_support = true;
+        }
+        let bb = object.instance_convex_hull_bounding_box_of(instance, false);
+        ap.height = bb.max.z - bb.min.z;
+        ap.name = object.name.clone();
+    }
+    ap
 }
 
 /// ModelArrange.cpp:43
@@ -507,7 +657,11 @@ mod tests {
             },
         ];
         // bed_idx != 0 on the second poly => ret should be false.
-        let ret = apply_arrange_polys(&mut polys, None);
+        let mut model = crate::model::Model::new();
+        let object = model.add_object_new();
+        object.add_instance();
+        object.add_instance();
+        let ret = apply_arrange_polys(&mut polys, &mut model, &[(0, 0), (0, 1)], None);
         assert!(!ret);
     }
 

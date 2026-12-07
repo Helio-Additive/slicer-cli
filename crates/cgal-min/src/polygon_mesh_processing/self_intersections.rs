@@ -1,18 +1,18 @@
 //! CGAL/Polygon_mesh_processing/self_intersections.h (CGAL 5.4): `PMP::does_self_intersect(tmesh)`,
-//! as MeshBoolean.cpp (303, 464) and TextureToColor/ColorUtils.cpp (129, 786) call it: a
+//! as MeshBoolean.cpp (303, 464) and TextureToColor/ColorUtils.cpp (129, 786) call it, and
+//! `PMP::self_intersections(tmesh, out)`, which lists the pairs: a
 //! triangle mesh self-intersects when one of its faces is degenerate (its three points collinear)
 //! or when two faces whose bounding boxes meet intersect other than in an edge or a vertex they
 //! share (`do_faces_intersect`).
 //!
-//! FIDELITY-NOTE: CGAL enumerates the pairs of faces whose closed bounding boxes meet with
-//! `box_self_intersection_d<Sequential_tag>` (Box_intersection_d, cutoff 2000) and throws at the
-//! first pair that intersects. The answer is the disjunction over those pairs; each pair's test is
-//! exact and symmetric in its two faces (the shared edge's coplanar test, the segment tests of a
-//! shared vertex and the triangle test all answer the same with the faces swapped), so the order in
-//! which the pairs come does not change it. Here the pairs come from a one-way scan of the boxes
-//! sorted by their low x (Box_intersection_d/segment_tree.h `one_way_scan`, closed boxes), which
-//! reports every pair whose boxes meet once.
+//! The pairs of faces whose closed bounding boxes meet come from `box_self_intersection_d`
+//! (crate::box_intersection_d, the segment tree with cutoff 2000), in CGAL's order: that order is
+//! the order of `self_intersections`' output.
 
+use std::ops::ControlFlow;
+
+use crate::box_intersection_d::box_d::{bbox_3_plus, point_3_bbox, Box_with_info_d};
+use crate::box_intersection_d::{box_self_intersection_d, Boxes_by_index, Topology};
 use crate::exact_predicates_inexact_constructions_kernel::{collinear_3, coplanar, coplanar_orientation_3_4};
 use crate::intersections_3::{segment_3_triangle_3_do_intersect, triangle_3_triangle_3_do_intersect};
 use crate::r#enum::Sign::POSITIVE;
@@ -82,19 +82,39 @@ pub fn do_faces_intersect(mut h: SM_Halfedge_index, g: SM_Halfedge_index, tmesh:
     false
 }
 
-/// `Box_with_info_d<double, 3, face_descriptor>` built from `p.bbox() + q.bbox() + r.bbox()`
-/// (self_intersections.h:300): the low and high corner and the face
-struct Box {
-    lo: [f64; 3],
-    hi: [f64; 3],
-    info: SM_Face_index,
+/// self_intersections.h:192-223, `Strict_intersect_faces::operator()(b, c)`: the pair of faces of
+/// two boxes when they intersect other than in a subface they share; `ControlFlow::Break` where the
+/// throwing output iterator of `does_self_intersect` throws (self_intersections.h:315-317)
+fn strict_intersect_faces(
+    b: &Box_with_info_d<SM_Face_index, 3>,
+    c: &Box_with_info_d<SM_Face_index, 3>,
+    tmesh: &Surface_mesh,
+    out: &mut Vec<(SM_Face_index, SM_Face_index)>,
+    throw_on_si: bool,
+) -> ControlFlow<()> {
+    let h = tmesh.halfedge(b.info());
+    let g = tmesh.halfedge(c.info());
+
+    if do_faces_intersect(h, g, tmesh) {
+        if throw_on_si {
+            return ControlFlow::Break(());
+        }
+        out.push((b.info(), c.info()));
+    }
+    ControlFlow::Continue(())
 }
 
-/// self_intersections.h:236-...-420 `self_intersections_impl(face_range, tmesh, out, throw_on_SI =
-/// true, np)` as `does_self_intersect` runs it: true at the first degenerate face or intersecting
-/// pair (where C++ throws `Throw_at_output_exception`)
-fn self_intersections_impl_throw(face_range: &[SM_Face_index], tmesh: &Surface_mesh) -> bool {
-    let mut boxes: Vec<Box> = Vec::with_capacity(face_range.len());
+/// self_intersections.h:225-410 `self_intersections_impl<Sequential_tag>(face_range, tmesh, out,
+/// throw_on_SI, np)` with the default named parameters (no `maximum_number`): the degenerate faces
+/// as pairs `(f, f)` first, then the pairs of faces whose closed bounding boxes meet
+/// (`box_self_intersection_d`, cutoff 2000) and that intersect, in the order the boxes report them.
+/// Returns `ControlFlow::Break` where C++ throws `Throw_at_output_exception` (`throw_on_SI`).
+fn self_intersections_impl(face_range: &[SM_Face_index], tmesh: &Surface_mesh, out: &mut Vec<(SM_Face_index, SM_Face_index)>, throw_on_si: bool) -> ControlFlow<()> {
+    // ID_FROM_BOX_ADDRESS: the boxes live in one vector, so their addresses order as their indices
+    let cutoff: isize = 2000;
+
+    // make one box per face
+    let mut boxes: Vec<Box_with_info_d<SM_Face_index, 3>> = Vec::with_capacity(face_range.len());
 
     for &f in face_range {
         let h = tmesh.halfedge(f);
@@ -102,49 +122,50 @@ fn self_intersections_impl_throw(face_range: &[SM_Face_index], tmesh: &Surface_m
         let q = tmesh.point(tmesh.target(tmesh.next(h)));
         let r = tmesh.point(tmesh.target(tmesh.prev(h)));
 
+        // tiny fixme: if f is degenerate, we might still have a real intersection between f
+        // and another face f', but right now we are not creating a box for f and thus not returning those
         if collinear_3(&p, &q, &r) {
-            // throw_on_SI
-            return true;
-        } else {
-            let mut lo = p;
-            let mut hi = p;
-            for x in [q, r] {
-                for d in 0..3 {
-                    lo[d] = lo[d].min(x[d]);
-                    hi[d] = hi[d].max(x[d]);
-                }
+            if throw_on_si {
+                return ControlFlow::Break(());
+            } else {
+                out.push((f, f));
             }
-            boxes.push(Box { lo, hi, info: f });
+        } else {
+            let bbox = bbox_3_plus(&bbox_3_plus(&point_3_bbox(&p), &point_3_bbox(&q)), &point_3_bbox(&r));
+            let id = boxes.len();
+            boxes.push(Box_with_info_d::new(bbox, f, id));
         }
     }
 
-    // box_self_intersection_d<Sequential_tag>(boxes, throwing_filter, cutoff): see the FIDELITY-NOTE
-    // of the file
-    let mut order: Vec<usize> = (0..boxes.len()).collect();
-    order.sort_by(|&a, &b| boxes[a].lo[0].partial_cmp(&boxes[b].lo[0]).unwrap().then(a.cmp(&b)));
-    for (k, &i) in order.iter().enumerate() {
-        let bi = &boxes[i];
-        for &j in &order[k + 1..] {
-            let bj = &boxes[j];
-            if bj.lo[0] > bi.hi[0] {
-                break;
-            }
-            if bj.lo[1] <= bi.hi[1] && bi.lo[1] <= bj.hi[1] && bj.lo[2] <= bi.hi[2] && bi.lo[2] <= bj.hi[2] {
-                // Strict_intersect_faces::operator() (self_intersections.h:221-231)
-                let h = tmesh.halfedge(bi.info);
-                let g = tmesh.halfedge(bj.info);
-                if do_faces_intersect(h, g, tmesh) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    // generate box pointers
+    let mut box_ptr: Vec<usize> = (0..boxes.len()).collect();
+
+    // Sequential version of the code
+    // Compute self-intersections filtered out by boxes
+    let traits = Boxes_by_index { boxes: &boxes };
+    let mut callback = |b: usize, c: usize| strict_intersect_faces(&boxes[b], &boxes[c], tmesh, out, throw_on_si);
+    box_self_intersection_d(&mut box_ptr, &mut callback, &traits, cutoff, Topology::CLOSED)
+}
+
+/// self_intersections.h:460-472 `self_intersections(face_range, tmesh, out, np)` with the default
+/// named parameters: the pairs of `self_intersections_impl` without throwing
+pub fn self_intersections_range(face_range: &[SM_Face_index], tmesh: &Surface_mesh) -> Vec<(SM_Face_index, SM_Face_index)> {
+    let mut out = Vec::new();
+    let _ = self_intersections_impl(face_range, tmesh, &mut out, false);
+    out
+}
+
+/// self_intersections.h:539-557 `self_intersections(tmesh, out)`: `self_intersections(faces(tmesh),
+/// tmesh, out, all_default())`
+pub fn self_intersections(tmesh: &Surface_mesh) -> Vec<(SM_Face_index, SM_Face_index)> {
+    let faces: Vec<SM_Face_index> = tmesh.faces().collect();
+    self_intersections_range(&faces, tmesh)
 }
 
 /// self_intersections.h:597-626 `does_self_intersect(face_range, tmesh, np)`
 pub fn does_self_intersect_range(face_range: &[SM_Face_index], tmesh: &Surface_mesh) -> bool {
-    self_intersections_impl_throw(face_range, tmesh)
+    let mut unused_out = Vec::new();
+    self_intersections_impl(face_range, tmesh, &mut unused_out, true).is_break()
 }
 
 /// self_intersections.h:671-675 `does_self_intersect(tmesh)`: `does_self_intersect(faces(tmesh),

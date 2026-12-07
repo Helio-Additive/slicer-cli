@@ -46,18 +46,18 @@
 //! ## MeshBoolean.cpp
 //! | Use | Line | Header | Here |
 //! |-|-|-|-|
-//! | `Epeck`, `Epick`, `Surface_mesh<Epick::Point_3>`, `Surface_mesh<Epeck::Point_3>` | 112-115 | Surface_mesh/Surface_mesh.h | `Surface_mesh<Epick::Point_3>`: [`surface_mesh`]; Epeck open |
+//! | `Epeck`, `Epick`, `Surface_mesh<Epick::Point_3>`, `Surface_mesh<Epeck::Point_3>` | 112-115 | Surface_mesh/Surface_mesh.h | `Surface_mesh<Epick::Point_3>`: [`surface_mesh`]; Epeck's lazy `Point_3`: [`exact_predicates_exact_constructions_kernel::lazy_3`] (R1041) |
 //! | `PMP::orient_polygon_soup(points, indices)` | 148 | Polygon_mesh_processing/orient_polygon_soup.h | [`polygon_mesh_processing::orient_polygon_soup`] |
 //! | `PMP::polygon_soup_to_polygon_mesh(points, indices, out)` | 149 | Polygon_mesh_processing/polygon_soup_to_polygon_mesh.h | [`polygon_mesh_processing::polygon_soup_to_polygon_mesh`] |
 //! | `SM_Face_index(index)` | 153 | Surface_mesh/Surface_mesh.h | [`surface_mesh`] |
 //! | `CGAL::is_closed(mesh)` | 155, 471 | boost/graph/helpers.h | [`boost::graph::helpers`] |
 //! | `PMP::orient_to_bound_a_volume(out)` | 156 | Polygon_mesh_processing/orientation.h | open |
-//! | `Cartesian_converter<Epeck, Epick>` | 188 | Cartesian_converter.h | open |
-//! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | open |
+//! | `Cartesian_converter<Epeck, Epick>` | 188 | Cartesian_converter.h | [`cartesian_converter`] (R1041) |
+//! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | open; first pieces in [`polygon_mesh_processing::internal::corefinement`] (R1041: `Intersection_nodes`, the predicates, `intersection_type`, the coplanar faces, the box filter `filter_intersections`) and [`box_intersection_d`] |
 //! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h; Intersections_3/internal/Triangle_3_Triangle_3_do_intersect.h, Segment_3_Triangle_3_do_intersect.h | [`polygon_mesh_processing::self_intersections`], [`intersections_3`] (the box enumeration is a one-way scan, see the module) |
-//! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | open |
+//! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | [`boost::graph::face_filtered_graph`] (R1041; what MeshBoolean reaches) |
 //! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
-//! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | open |
+//! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | [`boost::graph::copy_face_graph`] (R1041; a `Surface_mesh` source) |
 //! | `PMP::extract_boundary_cycles` | 336 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
 //! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | open |
 //! | `PMP::stitch_borders` | 389 | Polygon_mesh_processing/stitch_borders.h; Union_find.h | [`polygon_mesh_processing::stitch_borders`], [`union_find`] |
@@ -134,13 +134,16 @@
 //!
 //! # Open (not written)
 //!
-//! Epeck in 3D (MeshBoolean.cpp's corefinement kernel: `Point_3` with the lazy constructions the
-//! corefinement calls, on [`lazy_exact_nt`], which has the number, its interval stage and
-//! `to_double` since R1040), `Box_intersection_d`, and every `Polygon_mesh_processing` function
-//! marked open above (the corefinement, `remove_degenerate_faces`, `orient_to_bound_a_volume`,
-//! `triangulate_hole`, `remove_self_intersections`, `isotropic_remeshing`, ...). Done since R1040:
-//! one `Surface_mesh` ([`surface_mesh`]), `stitch_borders`, `does_self_intersect`,
-//! [`lazy_exact_nt`], `do_curves_intersect` ([`surface_sweep_2_algorithms`]).
+//! The corefinement past its first pieces (`Intersection_of_triangle_meshes` after
+//! `filter_intersections`, the splitting and `Face_graph_output_builder`), and every `Polygon_mesh_processing` function marked open above
+//! (`remove_degenerate_faces`, `orient_to_bound_a_volume` and `does_bound_a_volume` (Side_of_triangle_mesh
+//! with the ray traversal and `CGAL::Random`), `triangulate_hole`, `remove_self_intersections`,
+//! `isotropic_remeshing`, ...). Done since R1040: one `Surface_mesh` ([`surface_mesh`]),
+//! `stitch_borders`, `does_self_intersect`, [`lazy_exact_nt`], `do_curves_intersect`
+//! ([`surface_sweep_2_algorithms`]); in R1041 [`box_intersection_d`] (with
+//! `self_intersections` on it), Epeck's lazy `Point_3` and its predicates
+//! ([`exact_predicates_exact_constructions_kernel::lazy_3`]), [`cartesian_converter`],
+//! [`boost::graph::copy_face_graph`], [`polygon_mesh_processing::internal::corefinement`].
 
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_snake_case, clippy::too_many_arguments, clippy::many_single_char_names)]
@@ -148,6 +151,8 @@
 pub mod aabb_tree;
 pub mod arr_segment_traits_2;
 pub mod bbox_2;
+pub mod box_intersection_d;
+pub mod cartesian_converter;
 pub mod boost;
 pub mod centroid;
 pub mod compact_container;
@@ -166,6 +171,7 @@ pub mod kernel_ft_c2;
 pub mod kernel_ft_c3;
 pub mod lazy_exact_nt;
 pub mod libcxx_nth_element;
+pub mod libcxx_partition;
 pub mod libcxx_unordered_map;
 pub mod mpzf;
 pub mod multiset;

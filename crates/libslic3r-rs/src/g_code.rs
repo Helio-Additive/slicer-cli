@@ -5432,7 +5432,9 @@ pub fn extrude_support_pin_gate() -> bool {
 /// (`gcode_origin`), so a position still at (0, 0) is taken as that start.
 fn support_m_last_pos(writer: &GCodeWriter) -> Point {
     let p = writer.position();
-    if p.x == 0.0 && p.y == 0.0 {
+    // R1041 BY_OBJECT_EXPORT: after the move to the next object of a sequential print `m_last_pos` is defined and is
+    // the object's origin (GCode.cpp 3409 `travel_to(Point(0, 0), ..)`, 8344), the writer's (0, 0) a real position.
+    if p.x == 0.0 && p.y == 0.0 && !writer.last_pos_defined_by_object {
         let (gox, goy) = writer.gcode_origin();
         return Point::new(scale(gox), scale(goy));
     }
@@ -13223,6 +13225,93 @@ fn config_string_value(name: &str, templ: &str) -> String {
 
 /// `GCode::GCodeOutputStream::writeln` (GCode.cpp:7119-7123): the text and a newline when it does
 /// not end with one; nothing for an empty text.
+/// R1041 BY_OBJECT_EXPORT: GCode.cpp 3413-3423, after the move to the next object of a sequential print:
+/// `printing_by_object_gcode` processed with `current_object_idx` (the objects finished so far) and the object's
+/// first extruder, the first layer's bed temperature (`_print_first_layer_bed_temperature(.., false)`, GCode.cpp
+/// 4195-4220) and nozzle temperatures (`_print_first_layer_extruder_temperatures(.., false)`, 4228-4259) unless the
+/// template sets them, then the template (`file.writeln`). The writer's bed temperature after the first object is
+/// the other layers' (`m_bed_temp_transition_done` on the second layer, GCode.cpp 5171-5185), so
+/// GCodeWriter::set_bed_temperature (GCodeWriter.cpp 109-129) writes the first layer's only when the two differ.
+/// The nozzle temperatures are written with a writer of the print's flavour, as the start's are
+/// (`first_layer_temperatures`): `print_extruders` is `print.extruders()`.
+pub(crate) fn by_object_first_layer_gcode(
+    settings: &serde_json::Value,
+    gcode_flavor: crate::print_config::GCodeFlavor,
+    print_extruders: &[u32],
+    initial: u32,
+    current_object_idx: i32,
+) -> String {
+    use crate::g_code_writer::TemperatureCommandType;
+    let text = |key: &str, idx: usize| -> Option<String> {
+        settings.get(key).and_then(|v| match v {
+            serde_json::Value::Array(a) => a.get(idx).or(a.first()).and_then(|x| x.as_str()).map(str::to_owned),
+            serde_json::Value::String(t) => Some(t.clone()),
+            _ => None,
+        })
+    };
+    let int = |key: &str, idx: usize| -> i32 { text(key, idx).and_then(|t| t.trim().parse::<f64>().ok()).map_or(0, |f| f as i32) };
+    // GCode.cpp 3413-3415: `m_placeholder_parser.set("current_object_idx", ..)`, then the template.
+    let templ = text("printing_by_object_gcode", 0).unwrap_or_default();
+    let printing_by_object_gcode = if templ.is_empty() {
+        String::new()
+    } else {
+        let templ = config_string_value("printing_by_object_gcode", &templ);
+        with_export_placeholders(|gp| {
+            gp.m_placeholder_parser.set("current_object_idx", current_object_idx);
+            gp.placeholder_parser_process("printing_by_object_gcode", &templ, initial, None)
+        })
+        .unwrap_or_default()
+    };
+    let mut out = String::new();
+    // _print_first_layer_bed_temperature (GCode.cpp 4195-4220), wait = false.
+    let bed_type = text("curr_bed_type", 0)
+        .and_then(|name| crate::print_config::enums::s_keys_map_BedType.get(name.as_str()).copied())
+        .map_or(crate::print_config::enums::BedType::BtPC, crate::print_config::enums::BedType::from_i32);
+    let first_key = crate::print_config::config_def::get_bed_temp_1st_layer_key(bed_type);
+    let other_key = crate::print_config::config_def::get_bed_temp_key(bed_type);
+    let highest = text("bed_temperature_formula", 0).as_deref() == Some("by_highest_temp");
+    let bed_of = |key: &str| -> i32 {
+        if highest {
+            print_extruders.iter().map(|&f| int(key, f as usize)).max().unwrap_or(0)
+        } else {
+            int(key, initial as usize)
+        }
+    };
+    let bed_temp = bed_of(&first_key);
+    let mut temp_by_gcode = -1;
+    let bed_set_by_gcode = gcode_class::custom_gcode_sets_temperature(&printing_by_object_gcode, 140, 190, false, &mut temp_by_gcode);
+    if bed_temp != bed_of(&other_key) && !bed_set_by_gcode {
+        out.push_str(&format!("M140 S{bed_temp} ; set bed temperature\n"));
+    }
+    // _print_first_layer_extruder_temperatures (GCode.cpp 4228-4259), wait = false.
+    let mut writer = crate::g_code_writer::GCodeWriter::new();
+    writer.update_config(|config| {
+        config.gcode_flavor = gcode_flavor;
+    });
+    let include_g10 = gcode_flavor == crate::print_config::GCodeFlavor::RepRapFirmware;
+    let mut temp_by_gcode = -1;
+    if !gcode_class::custom_gcode_sets_temperature(&printing_by_object_gcode, 104, 109, include_g10, &mut temp_by_gcode) {
+        if text("single_extruder_multi_material", 0).as_deref() == Some("1") {
+            let temp = int("nozzle_temperature_initial_layer", initial as usize);
+            if temp > 0 {
+                out.push_str(&writer.set_temperature(temp as u32, false, initial as i32, TemperatureCommandType::Default));
+            }
+        } else {
+            for &tool_id in print_extruders {
+                let mut temp = int("nozzle_temperature_initial_layer", tool_id as usize);
+                if text("ooze_prevention", 0).as_deref() == Some("1") {
+                    temp += int("standby_temperature_delta", 0);
+                }
+                if temp > 0 {
+                    out.push_str(&writer.set_temperature(temp as u32, false, tool_id as i32, TemperatureCommandType::Default));
+                }
+            }
+        }
+    }
+    writeln_to(&mut out, &printing_by_object_gcode);
+    out
+}
+
 fn writeln_to(out: &mut String, what: &str) {
     if !what.is_empty() {
         out.push_str(what);

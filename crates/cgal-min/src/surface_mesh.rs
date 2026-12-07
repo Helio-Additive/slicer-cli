@@ -707,7 +707,7 @@ impl Surface_mesh {
     // ---- Adding Vertices, Edges, and Faces ----
 
     /// Surface_mesh.h:931-945 `add_vertex()`
-    fn add_vertex_empty(&mut self) -> SM_Vertex_index {
+    pub fn add_vertex_empty(&mut self) -> SM_Vertex_index {
         let inf = SM_NULL;
         if self.recycle_ && self.vertices_freelist_ != inf {
             let idx = self.vertices_freelist_;
@@ -730,7 +730,7 @@ impl Surface_mesh {
     }
 
     /// Surface_mesh.h:962-982 `add_edge()`
-    fn add_edge_empty(&mut self) -> SM_Halfedge_index {
+    pub fn add_edge_empty(&mut self) -> SM_Halfedge_index {
         let inf = SM_NULL;
         if self.recycle_ && self.edges_freelist_ != inf {
             let idx = self.edges_freelist_;
@@ -760,7 +760,7 @@ impl Surface_mesh {
     }
 
     /// Surface_mesh.h:1002-1016 `add_face()`
-    fn add_face_empty(&mut self) -> SM_Face_index {
+    pub fn add_face_empty(&mut self) -> SM_Face_index {
         let inf = SM_NULL;
         if self.recycle_ && self.faces_freelist_ != inf {
             let idx = self.faces_freelist_;

@@ -11,7 +11,10 @@ start G-code's bed-mesh area holds both objects' first-layer islands, each moved
 where it crosses either object's overhangs (GCode.cpp 8384-8436; R1040 OVERHANGS_PRINT_FRAME). Cases: `tower` (the
 prime tower on, the supports at the objects' layers) and `own-support-layers` (no prime tower: the support layers
 keep their own heights and those between the object layers get layer tools of their own, for both objects; R1040
-SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS). Compared per case: the exit status, the number of G-code lines, the number of
+SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS), and `dontcare-tower`, `dontcare-no-tower`, `dontcare-normal-tower` (both support
+filaments "don't care", the sparse infill on filament 2: a tool change flushes into the objects' supports in their order
+and the wipe pass goes over every instance before `; PURGING FINISHED`; R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS,
+WIPING_SUPPORT_VOLUME_DOUBLE). Compared per case: the exit status, the number of G-code lines, the number of
 T commands, of `; OBJECT_ID` lines and of spiral lifts (`G17`), the start G-code's `G29 A` line, the config block's
 `; wipe_tower_y` line (the tower position the arrangement clamps, main.cpp 4621-4634) and the SHA-256 of the
 file without that line and without the tower's own moves (lines whose Y lies past 200 mm), and of the whole file.
@@ -33,15 +36,29 @@ from tree_support_paths import CHANGES, PROJECT, TEE, boxes_stl
 VECTORS = Path(__file__).with_name("data") / "several_objects_supports.json"
 TWO = {"enable_prime_tower": "1", "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
        "support_filament": "1", "support_interface_filament": "2", "support_type": "normal(auto)"}
+# The supports on "don't care" filaments (both 0), the sparse infill on filament 2, two skirt loops and the tower: a
+# tool change flushes into the objects' supports in their order (WipingExtrusions::mark_wiping_extrusions per object,
+# ToolOrdering.cpp 4045-4090, the volume taken in double), and each extruder's instances are walked twice, the wipe
+# pass over all of them, then `; PURGING FINISHED`, then the rest (GCode.cpp 5822-5830). R1041
+# SEVERAL_OBJECTS_DONTCARE_SUPPORTS, WIPING_SUPPORT_VOLUME_DOUBLE.
+DONTCARE = {"enable_prime_tower": "1", "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+            "sparse_infill_filament": "2", "skirt_loops": "2"}
 CASES = {
     "tower": dict(TWO),
     "own-support-layers": dict(TWO, enable_prime_tower="0"),
+    "dontcare-tower": dict(DONTCARE),
+    # Without the tower: every change through GCode::set_extruder, the supports at their own heights.
+    "dontcare-no-tower": dict(DONTCARE, enable_prime_tower="0"),
+    "dontcare-normal-tower": dict(DONTCARE, support_type="normal(auto)"),
+    # With a 3 mm outer brim: the skirt goes around both objects, their supports and the brims (Print.cpp 2893-2935;
+    # R1041 SKIRT_SEVERAL_OBJECTS_SUPPORTS).
+    "dontcare-brim-tower": dict(DONTCARE, brim_type="outer_only", brim_width="3"),
 }
-# The tower's position comes from the arrangement (app_slice.rs, main.cpp 4621-4634), not from this test's units; the
-# bed-mesh area holds the tower's corners (Print.cpp 3082-3104), so `g29` of the tower case follows it.
+# The tower's position (main.cpp 4621-4634, R1040 CLI_ARRANGE_TOWER_POSITION) and with it the bed-mesh area and the
+# tower's moves are slicer_cli's now.
 OPEN = {
-    "tower": ["g29", "gcode", "gcode_without_tower", "wipe_tower_y"],
-    "own-support-layers": ["gcode", "wipe_tower_y"],
+    # The bed-mesh area's Y minimum (G29 A ... Y91.7991 against the port's Y92.0509) and the skirt loops around it.
+    "dontcare-brim-tower": ["g29", "gcode", "gcode_without_tower"],
 }
 TOWER_MOVE = re.compile(r"^G1 .*Y(2\d\d\.\d*)")
 

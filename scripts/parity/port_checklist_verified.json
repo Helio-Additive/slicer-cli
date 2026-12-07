@@ -7502,5 +7502,138 @@
   "functions": [
    "init_ooze_prevention"
   ]
+ },
+ {
+  "unit": "SLAPrintSteps",
+  "round": 1041,
+  "evidence": "tests/sla_print_steps_native_parity.rs (sla_print_steps_match_the_pin) against tests/data/sla_print_steps/gen.cpp, which compiles the pin's SLAPrintSteps.cpp translation unit with the engine's flags (its helpers are static or in an anonymous namespace) and calls them: sla_print_steps.rs obj_step_labels for the 7 object steps and print_step_labels for the 2 print steps equal (SLAPrintSteps.cpp 41-71); FaceHash::hash (to_chars) of 2,000 random int64 triples (zeros and negatives included) equal; FaceHash::facekey of 6,184 faces of 200 random meshes (degenerate and repeated faces included) equal; FaceHash (constructor) and find over a second mesh sharing about half of the triangles, 6,184 of 6,184 answers equal (3,068 found); remove_unconnected_vertices of the 200 meshes, vertices bit for bit and faces equal.",
+  "functions": [
+   "OBJ_STEP_LABELS",
+   "PRINT_STEP_LABELS",
+   "FaceHash::to_chars",
+   "FaceHash::hash",
+   "FaceHash::facekey",
+   "FaceHash::find",
+   "remove_unconnected_vertices"
+  ]
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1041,
+  "evidence": "tests/mesh_boolean_conversions_native_parity.rs (mesh_boolean_conversions_match_the_engine) against tests/data/mesh_boolean_conversions/gen.cpp, which calls the engine's own compiled MeshBoolean functions: mesh_boolean.rs triangle_mesh_to_eigen of 150 random meshes (vertex matrix bit for bit, face matrix equal), eigen_to_triangle_mesh of 150 random EigenMesh pairs, mcut::triangle_mesh_to_mcut with a random affine transform (rotation, translation, every third with a scale) and its indexed_triangle_set overload, 300 meshes, mcut::mcut_to_triangle_mesh of 150 and mcut::merge_mcut_meshes of 150 pairs: every array bit for bit.",
+  "functions": [
+   "eigen_to_triangle_mesh",
+   "triangle_mesh_to_eigen",
+   "triangle_mesh_to_mcut",
+   "mcut_to_triangle_mesh",
+   "merge_mcut_meshes"
+  ]
+ },
+ {
+  "unit": "SLAPrint",
+  "round": 1041,
+  "evidence": "tests/sla_print_cfg_native_parity.rs (sla_print_cfg_matches_the_engine) against tests/data/sla_print_cfg/gen.cpp, which calls the engine's own compiled functions of SLAPrint.cpp 31-115 on SLAPrintObjectConfig defaults with random values (about three of four members of each case set, zeros included; the Rust side starts from static_print_config_defaults(\"SLAPrintObjectConfig\") and sets the same values through set_deserialize): sla_print.rs is_zero_elevation, make_support_cfg (every SupportTreeConfig member, the three pillar connection modes and the support_base_safety_distance < EPSILON fallback), builtin_pad_cfg and make_pad_cfg (every PadConfig and EmbedObject member) and validate_pad (an empty and a one-triangle pad) equal bit for bit in 400 of 400 configurations (83 with zero elevation).",
+  "functions": [
+   "is_zero_elevation",
+   "make_support_cfg",
+   "builtin_pad_cfg",
+   "make_pad_cfg",
+   "validate_pad"
+  ]
+ },
+ {
+  "unit": "TriangulateWall",
+  "round": 1041,
+  "evidence": "tests/triangulate_wall_native_parity.rs (triangulate_wall_matches_the_pin) against tests/data/triangulate_wall/gen.cpp, which instantiates TriangulateWall.hpp 116-140 triangulate_wall<float, int> (the instantiation the engine uses) with the engine's flags: triangulate_wall.rs triangulate_wall on 300 polygon pairs (the same polygon twice as SLA/Pad.cpp's straight walls, a polygon and a scaled, shifted copy, two unrelated star polygons of 3 to 42 points, and every seventeenth upper ring cut to two points), the points bit for bit and 12,268 triangles index for index in 300 of 300 cases; the Ring and Triangulator members and trscore run inside it; sq_dst (TriangulateWall.hpp 38-43, `fmadd s` in the engine's instantiation) is fused under TRIANGULATE_WALL_SQ_DST_FMA, which tests/sla_pad_native_parity.rs's create_pad meshes need (7 of 20 pads differ at 0).",
+  "functions": [
+   "triangulate_wall",
+   "trscore",
+   "Ring::size",
+   "Ring::pos",
+   "Ring::is_lower",
+   "Ring::inc",
+   "Ring::init",
+   "Ring::is_finished",
+   "Triangulator::calc_score",
+   "Triangulator::synchronize_rings",
+   "Triangulator::emplace_indices",
+   "Triangulator::run",
+   "sq_dst"
+  ]
+ },
+ {
+  "unit": "SLA/Pad",
+  "round": 1041,
+  "evidence": "tests/sla_pad_native_parity.rs (sla_pad_matches_the_engine) against tests/data/sla_pad/gen.cpp (the engine's compiled SLA/Pad.cpp and Pad.hpp): sla/pad.rs PadConfig::bottom_offset, wing_distance, full_height and required_elevation bit for bit and PadConfig::validate's message equal on 500 of 500 random configurations (197 of them refused); create_pad on 20 support / model blueprint pairs (rectangles and circles, 0 to 34 support discs, 6 with the embedded pad) gives the mesh of the pin bit for bit, vertices and faces, in 20 of 20 (56,706 triangles) through create_pad_geometry, create_outer_pad_geometry / create_inner_pad_geometry and walls / straight_walls (with triangulate_wall.rs's sq_dst fused as the engine compiles it, TRIANGULATE_WALL_SQ_DST_FMA; 13 of 20 at 0).",
+  "functions": [
+   "PadConfig::bottom_offset",
+   "PadConfig::wing_distance",
+   "PadConfig::full_height",
+   "PadConfig::required_elevation",
+   "PadConfig::validate",
+   "create_pad",
+   "create_pad_geometry",
+   "create_outer_pad_geometry",
+   "create_inner_pad_geometry",
+   "walls",
+   "straight_walls"
+  ]
+ },
+ {
+  "unit": "ModelArrange",
+  "round": 1041,
+  "functions": [
+   "get_arrange_polys",
+   "apply_arrange_polys",
+   "duplicate",
+   "duplicate_objects",
+   "arrange_objects"
+  ],
+  "evidence": "tests/model_arrange_native_parity.rs against tests/data/model_arrange/vectors.txt (gen.cpp, linked against the pinned libslic3r): one Model (a 20 mm cube with two instances, the second turned 0.3 rad, and a 10 x 30 x 15 box), get_arrange_polys' three polygons (contour points, translation, rotation), apply_arrange_polys with an item off the bed and one unarranged (return value, VirtualBedFn calls, every instance's offset and Z rotation), arrange_objects on a 256 mm bed's points, duplicate_objects with three copies, duplicate with two copies (one off the bed), and the arranged duplicate_objects: 37 lines equal bit for bit."
+ },
+ {
+  "unit": "Model",
+  "round": 1041,
+  "functions": [
+   "GlobalFeatureFilaments::from_config",
+   "GlobalFeatureFilaments::from_full_config"
+  ],
+  "evidence": "tests/model_native_parity.rs against tests/data/model/model.txt (gen.cpp, linked against the pinned libslic3r), line gff: an empty config, wall / sparse / solid infill filaments 2 / 3 / 5 for filament counts 0, 2, 3 and 5, then from_full_config with one and three filament_diameter entries and a negative wall filament; the 8 triples equal."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1041,
+  "evidence": "crates/cgal-min/tests/self_intersections_native_parity.rs (vectors from crates/cgal-min/tests/data/self_intersections/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_self_intersect(tmesh), as MeshBoolean.cpp 303 and 464 and TextureToColor/ColorUtils.cpp 129 and 786 call it, and PMP::self_intersections(tmesh, out) on 416 Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh: R1040's 400 soups plus 16 crumpled grids of 2,000 to 4,400 faces (above Box_intersection_d's cutoff of 2000, so the segment tree splits) with crossing grids and folded vertices): the answer equal in all 416 (108 self-intersecting) and self_intersections' 1,680 face pairs equal in CGAL's order; the box pairs now come from the ported box_self_intersection_d (crates/cgal-min/tests/box_intersection_d_native_parity.rs: 195 cases, 46,440 boxes, 157,018 pairs in CGAL's order and the order of the ranges after the call, D 1 to 3, both topologies and settings, cutoffs 1 to 2000); 1 passed each.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::does_self_intersect"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/self_intersections.rs (self_intersections_impl, Strict_intersect_faces, does_self_intersect, self_intersections) on crates/cgal-min/src/box_intersection_d.rs and box_intersection_d/{segment_tree,box_traits_d,box_d,box_limits}.rs (box_self_intersection_d, box_intersection_d, segment_tree, one_way_scan, modified_two_way_scan, split_points, Iterative_radon, median_of_three, all_pairs) and libcxx_partition.rs (libc++'s std::partition). The checklist has no row for Box_intersection_d or PMP::self_intersections (libslic3r does not call them by name)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1041,
+  "evidence": "crates/cgal-min/tests/copy_face_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/copy_face_graph/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's CGAL::copy_face_graph(sm, tm, np1) with the vertex, halfedge and face output iterators, from a Surface_mesh<Epick::Point_3> into another as MeshBoolean.cpp 334 copies a segment into an empty mesh, on 200 sources built by PMP::polygon_soup_to_polygon_mesh from grids with holes and separate components, half of them stitched by PMP::stitch_borders first (46 removed edges and their vertices skipped by the copy), into an empty target or one already holding a triangle): the target's whole state after the copy (per vertex its halfedge and point, per halfedge target, face, next and prev, per face its halfedge) and the 3 maps in the order the output iterators receive them equal in all 200 (3,766 faces copied); 1 passed. And crates/cgal-min/tests/face_filtered_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/face_filtered_graph/gen.cpp, same build): MeshBoolean.cpp 305-334's own instantiation, copy_face_graph(Face_filtered_graph<Surface_mesh<Epick::Point_3>>, out) after set_selected_faces(id, patch_map) for every patch of 200 meshes (half stitched, patch ids random per face or in blocks, so patches touch at single vertices and the copy's non-manifold fix-up runs): the 488 copies' whole state and maps equal (3,492 faces); 1 passed.",
+  "functions": [
+   "CGAL::copy_face_graph"
+  ],
+  "notes": "Rust: crates/cgal-min/src/boost/graph/copy_face_graph.rs (copy_face_graph and internal::copy_face_graph_impl, generic over a Source_graph trait implemented for Surface_mesh and Face_filtered_graph; the non-manifold umbrella fix-up)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1041,
+  "evidence": "crates/cgal-min/tests/intersection_nodes_native_parity.rs (vectors from crates/cgal-min/tests/data/intersection_nodes/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's Corefinement::Intersection_nodes<Surface_mesh<Epick::Point_3>, VPM, VPM, true, false>, the specialisation MeshBoolean's corefinement instantiates, with Epeck's lazy Point_3, on 400 pairs of meshes: every edge of tm_a against every face of tm_b through add_new_node(h_a, f_b, ...) (Epeck's Construct_plane_line_intersection_point_3, its approximation or, where an interval comparison throws, the exact point at once; the exact point computed when a coordinate is not within To_double's relative precision), random, small-integer, large-offset, nearly parallel (the exception path), unit-normal (den exactly 1) and coplanar families, then Epeck's Orientation_3 and the corefinement's predicates on the nodes (which refine some approximations), then nodes[i], which is Cartesian_converter<Epeck, Epick>): the 3,277 nodes' approximation bounds after creation and at the end and the converted doubles bit-equal, 3,156 orientations and 10,025 predicate answers equal (2,253 nodes made exact); 1 passed.",
+  "functions": [
+   "CGAL::Cartesian_converter"
+  ],
+  "notes": "Rust: crates/cgal-min/src/cartesian_converter.rs (Cartesian_converter::epeck_to_epick_point_3, the MeshBoolean.cpp 188 / intersection_nodes.h 160 instantiation; the test runs it through Intersection_nodes::get). The struct also holds the two VoronoiUtilsCgal.cpp 35-36 conversions of a double (C2F to the point interval, C2E to the exact number), which copy the double exactly and which this test does not run."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1041,
+  "evidence": "crates/cgal-min/tests/face_filtered_graph_native_parity.rs (vectors from crates/cgal-min/tests/data/face_filtered_graph/gen.cpp, built with CGAL 5.4's headers and the engine's link line: MeshBoolean.cpp 305-334's segment copy, a CGAL::Face_filtered_graph<Surface_mesh<Epick::Point_3>> of the whole mesh, set_selected_faces(id, segment_property_map) for every patch id, then CGAL::copy_face_graph(segment_mesh, out) into an empty mesh, on 200 meshes built by PMP::polygon_soup_to_polygon_mesh from grids with holes and separate components, half of them stitched (removed elements), with patch ids random per face or in blocks (selections touching at single vertices, so the view's next / prev / halfedge(v) rotations and the copy's non-manifold fix-up run): the 488 copies' whole state (per vertex its halfedge and point, per halfedge target, face, next and prev, per face its halfedge) and the vertex, halfedge and face maps equal (3,492 faces copied); 1 passed.",
+  "functions": [
+   "CGAL::Face_filtered_graph"
+  ],
+  "notes": "Rust: crates/cgal-min/src/boost/graph/face_filtered_graph.rs: the constructor without a selection, set_selected_faces(patch id, patch map), is_in_cc, the filtered vertices / edges / halfedges / faces, halfedge(v) / halfedge(e) / halfedge(f), opposite, source, target, next, prev, face, is_border and the vertex points: what MeshBoolean.cpp 305-334 reaches. Not ported (no libslic3r caller): the other set_selected_faces overloads (a range of patch ids, a range of faces), the view's own index maps, is_selection_valid, degree, out_edges / in_edges, halfedge(u, v)."
  }
 ]

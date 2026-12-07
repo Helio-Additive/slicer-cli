@@ -772,7 +772,7 @@ impl WipingExtrusions {
                                 if *role == crate::extrusion_entity::ExtrusionRole::SupportMaterial
                                     || *role == crate::extrusion_entity::ExtrusionRole::SupportTransition
                                 {
-                                    volume_to_wipe -= *volume as f32;
+                                    volume_to_wipe = support_volume_subtract(volume_to_wipe, *volume);
                                 }
                                 if volume_to_wipe <= 0.0 {
                                     return 0.0;
@@ -784,7 +784,7 @@ impl WipingExtrusions {
                             self.set_support_interface_extruder_override(object.id, new_extruder as i32);
                             for (role, volume) in entities {
                                 if *role == crate::extrusion_entity::ExtrusionRole::SupportMaterialInterface {
-                                    volume_to_wipe -= *volume as f32;
+                                    volume_to_wipe = support_volume_subtract(volume_to_wipe, *volume);
                                 }
                                 if volume_to_wipe <= 0.0 {
                                     return 0.0;
@@ -7968,4 +7968,15 @@ pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
         )?;
     }
     Ok((filament_sequences, filament_maps, maps_to_config))
+}
+
+/// R1041 WIPING_SUPPORT_VOLUME_DOUBLE (faithful): ToolOrdering.cpp `mark_wiping_extrusions`, the support arm subtracts
+/// `ee->total_volume()` (a double) from the float `volume_to_wipe` without the `float(..)` cast the infill arm has: the
+/// difference is taken in double and rounded to float once. `=0`: the volume rounded to float first.
+fn support_volume_subtract(volume_to_wipe: f32, volume: f64) -> f32 {
+    if crate::faithful_gate("WIPING_SUPPORT_VOLUME_DOUBLE") {
+        (volume_to_wipe as f64 - volume) as f32
+    } else {
+        volume_to_wipe - volume as f32
+    }
 }

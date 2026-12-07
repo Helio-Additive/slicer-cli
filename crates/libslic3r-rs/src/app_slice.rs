@@ -3528,7 +3528,13 @@ pub fn slice_3mf_to_gcode_for_cli(
 
     // Load the merged mesh + embedded settings + per-instance identify_ids.
     info!("Loading 3MF...");
-    let (loaded, scoped) = load_3mf_model(input, true)
+    // R1041 THREEMF_SEVERAL_OBJECTS (faithful): a project of several plain objects that the merged load refuses
+    // (model parts, several build items) is sliced as the pin slices it, one PrintObject per build item
+    // (bbs_3mf.cpp `_load_model_from_file`, one ModelObject each): the first item through the path below, the
+    // others through `threemf_extra_print_object`.
+    let extra_items: Vec<Parsed3mfModel> = threemf_several_plain_items(input);
+    let several_objects = !extra_items.is_empty();
+    let (loaded, scoped) = load_3mf_model_items(input, true, several_objects)
         .with_context(|| format!("Failed to load 3MF: {:?}", input))?;
     let Loaded3mf {
         mut mesh,
@@ -3725,7 +3731,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
-        imported.as_ref().filter(|project| project.model.objects.len() == 1).map(|project| project.model.clone())
+        imported.as_ref().filter(|project| project.model.objects.len() == 1 || several_objects).map(|project| project.model.clone())
     } else {
         None
     };
@@ -3735,7 +3741,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
-        imported.as_ref().filter(|project| project.model.objects.len() == 1).map(|project| project.model.clone())
+        imported.as_ref().filter(|project| project.model.objects.len() == 1 || several_objects).map(|project| project.model.clone())
     } else {
         None
     };
@@ -4304,7 +4310,18 @@ pub fn slice_3mf_to_gcode_for_cli(
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });
+    let extra_object_config = print_object.config.clone();
+    let item_ids = if extra_items.is_empty() { Vec::new() } else { threemf_build_item_identify_ids(input) };
+    if let Some(Some(id)) = item_ids.first() {
+        print_object.label_id = *id;
+    }
     print.add_object(print_object);
+    // R1041 THREEMF_SEVERAL_OBJECTS: the project's further objects, in the build's order, each with the label id of its
+    // instance (model_settings.config's identify_id, in the same order).
+    for (k, item) in extra_items.into_iter().enumerate() {
+        let label_id = item_ids.get(k + 1).copied().flatten().or_else(|| identify_ids.get(k + 1).copied());
+        print.add_object(threemf_extra_print_object(item, extra_object_config.clone(), job_filament_count, label_id, k + 1));
+    }
 
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
@@ -4365,6 +4382,14 @@ pub fn slice_3mf_to_gcode_for_cli(
 /// also used by another file: the 3MF production extension scopes ids per part, which one merged resource list cannot
 /// hold.
 fn splice_3mf_production_parts<R: std::io::Read + std::io::Seek>(model_xml: &str, archive: &mut zip::ZipArchive<R>) -> Option<String> {
+    splice_3mf_production_parts_items(model_xml, archive, false)
+}
+
+/// [`splice_3mf_production_parts`], with `several_items` the parts of a build of more than one item too (the per-item
+/// load, [`load_3mf_build_items`], which never merges the items).
+fn splice_3mf_production_parts_items<R: std::io::Read + std::io::Seek>(
+    model_xml: &str, archive: &mut zip::ZipArchive<R>, several_items: bool,
+) -> Option<String> {
     use std::io::Read;
     let object_ids = |xml: &str| -> Vec<String> {
         let mut ids = Vec::new();
@@ -4396,7 +4421,7 @@ fn splice_3mf_production_parts<R: std::io::Read + std::io::Seek>(model_xml: &str
     }
     // One build item only: the live 3MF path slices a project as one merged PrintObject (#55), which is the
     // project only when it has one object; with several the refusal stays until each becomes its own PrintObject.
-    if model_xml.matches("<item ").count() != 1 {
+    if !several_items && model_xml.matches("<item ").count() != 1 {
         return None;
     }
     let mut seen: Vec<String> = object_ids(model_xml);
@@ -4491,8 +4516,374 @@ pub struct Loaded3mf {
 /// (`type="other"` — BambuStudio negative/modifier volumes) are skipped:
 /// merging them as positive solids is wrong, and true boolean subtraction
 /// is Tier-2 (needs ModelVolume).
+/// R1041 THREEMF_SEVERAL_OBJECTS: the build items after the first of a project the merged load refuses (its meshes in
+/// model parts, several build items), when every item is a plain object (one model volume, no paint, no painted seam,
+/// no negative volume); empty otherwise (the project keeps today's path).
+fn threemf_several_plain_items(input: &Path) -> Vec<Parsed3mfModel> {
+    if !crate::faithful_gate("THREEMF_SEVERAL_OBJECTS") || load_3mf_model(input, false).is_ok() {
+        return Vec::new();
+    }
+    let Ok(items) = load_3mf_build_items(input) else { return Vec::new() };
+    let plain = |item: &Parsed3mfModel| {
+        item.mmu_facets.is_empty()
+            && item.seam_facets.is_empty()
+            && item.negative_segments.is_empty()
+            && item.negative_mesh.vertex_count() == 0
+            && item.paint_segments.len() == 1
+            && item.paint_segments[0].0 == 0
+            && item.paint_raw_vertices.len() == item.mesh.vertices().len()
+    };
+    if items.len() < 2 || !items.iter().all(plain) || !threemf_objects_have_no_own_settings(input) {
+        return Vec::new();
+    }
+    items.into_iter().skip(1).collect()
+}
+
+/// R1041 THREEMF_SEVERAL_OBJECTS: whether Metadata/model_settings.config gives no object or part a setting of its own
+/// (an object's metadata only `name` and `extruder` 0 or 1, a part's only its name, matrix and source, every part a
+/// `normal_part`): such objects all slice with the plate's settings, which `threemf_extra_print_object` gives them.
+/// An object with settings, modifiers or another filament keeps the refusal (#55 step 3).
+fn threemf_objects_have_no_own_settings(input: &Path) -> bool {
+    use quick_xml::{events::Event, Reader};
+    let Ok(file) = fs::File::open(input) else { return false };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return false };
+    let mut xml = String::new();
+    match archive.by_name("Metadata/model_settings.config") {
+        Ok(mut entry) => {
+            if entry.read_to_string(&mut xml).is_err() {
+                return false;
+            }
+        }
+        Err(_) => return true,
+    }
+    const PART_KEYS: [&str; 8] = [
+        "name", "matrix", "source_file", "source_object_id", "source_volume_id", "source_offset_x", "source_offset_y",
+        "source_offset_z",
+    ];
+    let mut reader = Reader::from_str(&xml);
+    let (mut in_object, mut in_part) = (false, false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => {
+                let attr = |name: &str| {
+                    tag.try_get_attribute(name).ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+                };
+                match tag.name().as_ref() {
+                    b"object" => in_object = true,
+                    b"part" => {
+                        in_part = true;
+                        if attr("subtype").is_some_and(|t| t != "normal_part") {
+                            return false;
+                        }
+                    }
+                    b"metadata" if in_part => {
+                        if let Some(key) = attr("key") {
+                            if !PART_KEYS.contains(&key.as_str()) {
+                                return false;
+                            }
+                        }
+                    }
+                    b"metadata" if in_object => {
+                        if let Some(key) = attr("key") {
+                            match key.as_str() {
+                                "name" => {}
+                                "extruder" => {
+                                    if !matches!(attr("value").and_then(|v| v.trim().parse::<i32>().ok()), Some(0 | 1)) {
+                                        return false;
+                                    }
+                                }
+                                _ => return false,
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(tag)) => match tag.name().as_ref() {
+                b"object" => in_object = false,
+                b"part" => in_part = false,
+                _ => {}
+            },
+            Ok(Event::Eof) => return true,
+            Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
+/// R1041 THREEMF_SEVERAL_OBJECTS: the label id of each build item's instance, in the build's order:
+/// model_settings.config's `identify_id` of the `model_instance` whose `object_id` is the item's `objectid`
+/// (bbs_3mf.cpp reads them per object and instance; the plate lists them in its own order).
+fn threemf_build_item_identify_ids(input: &Path) -> Vec<Option<usize>> {
+    use quick_xml::{events::Event, Reader};
+    let Ok(file) = fs::File::open(input) else { return Vec::new() };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return Vec::new() };
+    let read = |archive: &mut zip::ZipArchive<fs::File>, name: &str| -> String {
+        let mut s = String::new();
+        if let Ok(mut entry) = archive.by_name(name) {
+            entry.read_to_string(&mut s).ok();
+        }
+        s
+    };
+    let model_xml = read(&mut archive, "3D/3dmodel.model");
+    let settings = read(&mut archive, "Metadata/model_settings.config");
+    // object_id -> identify_id of its first instance
+    let mut ids: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut reader = Reader::from_str(&settings);
+    let (mut in_instance, mut object_id, mut identify): (bool, Option<String>, Option<usize>) = (false, None, None);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) if tag.name().as_ref() == b"model_instance" => {
+                in_instance = true;
+                object_id = None;
+                identify = None;
+            }
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) if in_instance && tag.name().as_ref() == b"metadata" => {
+                let attr = |name: &str| {
+                    tag.try_get_attribute(name).ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+                };
+                match attr("key").as_deref() {
+                    Some("object_id") => object_id = attr("value"),
+                    Some("identify_id") => identify = attr("value").and_then(|v| v.trim().parse().ok()),
+                    _ => {}
+                }
+            }
+            Ok(Event::End(tag)) if tag.name().as_ref() == b"model_instance" => {
+                in_instance = false;
+                if let (Some(o), Some(i)) = (object_id.take(), identify.take()) {
+                    ids.entry(o).or_insert(i);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut reader = Reader::from_str(&model_xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) if tag.name().as_ref() == b"item" => {
+                let object = tag
+                    .try_get_attribute("objectid")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                out.push(object.and_then(|o| ids.get(&o).copied()));
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// R1041 THREEMF_SEVERAL_OBJECTS: the PrintObject of one further plain build item, as `slice_3mf_to_gcode_for_cli` makes
+/// the first one on the unpainted path: set on the bed, the object's frame (R1025 THREEMF_OBJECT_FRAME: the volume
+/// centred in float, bbs_3mf.cpp 5752-5753 and 2637-2657), the frame pair of MMS_PAINT_FRAME (the centre offset and
+/// the instance shift, PrintApply.cpp 148-152, PrintObject.cpp 88-114), the raw volume-local mesh and the occlusion
+/// volume of the seam placer (SeamPlacer.cpp 577-606).
+fn threemf_extra_print_object(
+    item: Parsed3mfModel, object_config: PrintObjectConfig, num_filaments: usize, label_id: Option<usize>, model_object_id: usize,
+) -> PrintObject {
+    let Parsed3mfModel { mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, .. } = item;
+    {
+        let bbox = mesh.bounding_box();
+        mesh.translate(Point3F { x: 0.0, y: 0.0, z: -bbox.min.z });
+    }
+    let object_frame = crate::faithful_gate("THREEMF_OBJECT_FRAME");
+    let (paint_raw_vertices, paint_segments, paint_instance_matrix) = if object_frame {
+        let mut vertices = paint_raw_vertices;
+        let mut segments = paint_segments;
+        let mut instance = paint_instance_matrix;
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for v in &vertices {
+            for (k, c) in [v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64].into_iter().enumerate() {
+                lo[k] = lo[k].min(c);
+                hi[k] = hi[k].max(c);
+            }
+        }
+        let shift = [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2., (lo[2] + hi[2]) / 2.];
+        if shift != [0., 0., 0.] {
+            let d = [-(shift[0] as f32), -(shift[1] as f32), -(shift[2] as f32)];
+            for v in vertices.iter_mut() {
+                v.x = (v.x as f32 + d[0]) as f64;
+                v.y = (v.y as f32 + d[1]) as f64;
+                v.z = (v.z as f32 + d[2]) as f64;
+            }
+            for k in 0..3 {
+                segments[0].2[9 + k] += shift[k];
+            }
+        }
+        let vol = segments[0].2;
+        let world = [
+            instance[0] * vol[9] + instance[1] * vol[10] + instance[2] * vol[11] + instance[9],
+            instance[3] * vol[9] + instance[4] * vol[10] + instance[5] * vol[11] + instance[10],
+            instance[6] * vol[9] + instance[7] * vol[10] + instance[8] * vol[11] + instance[11],
+        ];
+        let inst = [instance[9], instance[10], instance[11]];
+        let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let diff = [world[0] - inst[0], world[1] - inst[1], world[2] - inst[2]];
+        if norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
+            instance[9] = world[0];
+            instance[10] = world[1];
+            instance[11] = world[2];
+            segments[0].2[9] = 0.;
+            segments[0].2[10] = 0.;
+            segments[0].2[11] = 0.;
+        }
+        (vertices, segments, instance)
+    } else {
+        (paint_raw_vertices, paint_segments, paint_instance_matrix)
+    };
+    let tris: Vec<crate::triangle_mesh::Triangle> = (0..mesh.triangle_count())
+        .map(|i| {
+            let idx = mesh.triangle_indices(i);
+            crate::triangle_mesh::Triangle::new(idx[0], idx[1], idx[2])
+        })
+        .collect();
+    let mut print_object = PrintObject::with_config(mesh, object_config);
+    // The object's index in the project's Model (the brim and support steps find it by it).
+    print_object.model_object_id = model_object_id;
+    if let Some(id) = label_id {
+        print_object.label_id = id;
+    }
+    print_object.num_total_filaments = num_filaments;
+    if !(crate::faithful_gate("MMS_PAINT_FRAME") && object_frame) {
+        return print_object;
+    }
+    let b = &paint_instance_matrix;
+    let mut b0 = *b;
+    b0[9] = 0.0;
+    b0[10] = 0.0;
+    let mut bnt = b0;
+    bnt[11] = 0.0;
+    let (mut bxl, mut byl, mut bxh, mut byh) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    let mut placed_minz = f64::MAX;
+    for &(off, n, ref cvol) in &paint_segments {
+        let m = compose12_rows(cvol, &bnt);
+        let pm = compose12_rows(cvol, b);
+        for v in &paint_raw_vertices[off..off + n] {
+            let (x, y, z) = (v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64);
+            let tx = m[0] * x + m[1] * y + m[2] * z + m[9];
+            let ty = m[3] * x + m[4] * y + m[5] * z + m[10];
+            bxl = bxl.min(tx);
+            bxh = bxh.max(tx);
+            byl = byl.min(ty);
+            byh = byh.max(ty);
+            let pz = pm[6] * x + pm[7] * y + pm[8] * z + pm[11];
+            placed_minz = placed_minz.min(pz);
+        }
+    }
+    let dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
+    let (cx, cy) = ((bxl + bxh) * 0.5, (byl + byh) * 0.5);
+    let ox = (cx / crate::libslic3r::SCALING_FACTOR) as i64;
+    let oy = (cy / crate::libslic3r::SCALING_FACTOR) as i64;
+    print_object.paint_frame_offset = Some((ox, oy));
+    print_object.instance_shift = Some((
+        (b[9] / crate::libslic3r::SCALING_FACTOR) as i64 + ox,
+        (b[10] / crate::libslic3r::SCALING_FACTOR) as i64 + oy,
+    ));
+    let c = &paint_segments[0].2;
+    let mut tc = b0;
+    tc[9] -= ox as f64 * crate::libslic3r::SCALING_FACTOR;
+    tc[10] -= oy as f64 * crate::libslic3r::SCALING_FACTOR;
+    let paint_trafo_z = tc[11];
+    tc[11] += dz;
+    let vt = compose12_rows(c, &tc);
+    print_object.paint_tb_trafo = Some([
+        vt[0], vt[1], vt[2], vt[9],
+        vt[3], vt[4], vt[5], vt[10],
+        vt[6], vt[7], vt[8], vt[11],
+        0.0, 0.0, 0.0, 1.0,
+    ]);
+    let raw32: Vec<Point3F> = paint_raw_vertices
+        .iter()
+        .map(|v| Point3F { x: v.x as f32 as f64, y: v.y as f32 as f64, z: v.z as f32 as f64 })
+        .collect();
+    let local = TriangleMesh::from_parts(raw32, tris);
+    let mut tc_occlusion = tc;
+    tc_occlusion[11] = paint_trafo_z;
+    print_object.occlusion_volumes = Some((vec![(local.clone(), paint_segments[0].2, false)], tc_occlusion));
+    print_object.raw_local_mesh = Some(local);
+    print_object
+}
+
 pub fn load_3mf(path: &Path) -> Result<Loaded3mf> {
     Ok(load_3mf_model(path, false)?.0)
+}
+
+/// R1041 (#55 step 2, not wired yet): the model XML once per `<item>` of its `<build>`, each copy keeping only that
+/// item, in the build's order. bbs_3mf.cpp `_load_model_from_file` makes one ModelObject per build item
+/// (`_create_object_instance`, one instance each), where the Tier-1 parser merges every printable item into one
+/// mesh; parsing these copies gives each item's own mesh, paint and negative volumes.
+pub(crate) fn split_3mf_build_items(model_xml: &str) -> Vec<String> {
+    let Some(build_start) = model_xml.find("<build") else { return Vec::new() };
+    let Some(build_end) = model_xml[build_start..].find("</build>").map(|i| build_start + i) else { return Vec::new() };
+    let build = &model_xml[build_start..build_end];
+    // Each `<item .../>` (or `<item ...>...</item>`) with its byte range inside the build.
+    let mut items: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(i) = build[at..].find("<item").map(|i| at + i) {
+        let after = build[i + 5..].chars().next();
+        if !matches!(after, Some(' ' | '\t' | '\n' | '\r' | '/' | '>')) {
+            at = i + 5;
+            continue;
+        }
+        let Some(tag_end) = build[i..].find('>').map(|j| i + j) else { break };
+        let end = if build[..tag_end].ends_with('/') {
+            tag_end + 1
+        } else {
+            match build[tag_end..].find("</item>") {
+                Some(j) => tag_end + j + "</item>".len(),
+                None => break,
+            }
+        };
+        items.push((i, end));
+        at = end;
+    }
+    items
+        .iter()
+        .map(|&(keep_start, keep_end)| {
+            let mut out = String::with_capacity(model_xml.len());
+            out.push_str(&model_xml[..build_start]);
+            let mut cursor = 0;
+            for &(s, e) in &items {
+                if (s, e) == (keep_start, keep_end) {
+                    continue;
+                }
+                out.push_str(&build[cursor..s]);
+                cursor = e;
+            }
+            out.push_str(&build[cursor..]);
+            out.push_str(&model_xml[build_end..]);
+            out
+        })
+        .collect()
+}
+
+/// R1041 (#55 step 2, not wired yet): one [`Parsed3mfModel`] per build item of the project, in the build's order, the
+/// production extension's model parts read for every item (bbs_3mf.cpp `_load_model_from_file`, one ModelObject per
+/// item). The live 3MF path still slices the merged model ([`load_3mf_model`]).
+pub(crate) fn load_3mf_build_items(path: &Path) -> Result<Vec<Parsed3mfModel>> {
+    use zip::ZipArchive;
+    let file = fs::File::open(path).with_context(|| format!("Failed to open 3MF file: {:?}", path))?;
+    let mut archive = ZipArchive::new(file).with_context(|| format!("Failed to read 3MF ZIP: {:?}", path))?;
+    let mut model_settings = String::new();
+    if let Ok(mut entry) = archive.by_name("Metadata/model_settings.config") {
+        entry.read_to_string(&mut model_settings).ok();
+    }
+    let negative_ids = parse_negative_part_ids_from_model_settings(&model_settings);
+    let model_xml = {
+        let mut entry = archive.by_name("3D/3dmodel.model").with_context(|| "3MF file missing 3D/3dmodel.model")?;
+        let mut buf = String::new();
+        entry.read_to_string(&mut buf).with_context(|| "Failed to read 3D/3dmodel.model")?;
+        buf
+    };
+    let model_xml = splice_3mf_production_parts_items(&model_xml, &mut archive, true).unwrap_or(model_xml);
+    split_3mf_build_items(&model_xml)
+        .iter()
+        .map(|xml| parse_3mf_model_xml_with_negatives(xml, &negative_ids))
+        .collect()
 }
 
 struct ScopedModelSettings {
@@ -4532,6 +4923,12 @@ fn has_scoped_filament_setting(xml: &str) -> bool {
 }
 
 fn load_3mf_model(path: &Path, inspect_settings: bool) -> Result<(Loaded3mf, ScopedModelSettings)> {
+    load_3mf_model_items(path, inspect_settings, false)
+}
+
+/// [`load_3mf_model`]; with `first_item_only` (R1041 THREEMF_SEVERAL_OBJECTS) the project's first build item alone, its
+/// model parts read although the build has several items (the others become PrintObjects of their own).
+fn load_3mf_model_items(path: &Path, inspect_settings: bool, first_item_only: bool) -> Result<(Loaded3mf, ScopedModelSettings)> {
     use zip::ZipArchive;
 
     let file =
@@ -4622,7 +5019,10 @@ fn load_3mf_model(path: &Path, inspect_settings: bool) -> Result<(Loaded3mf, Sco
     // (`<component p:path="/3D/Objects/object_N.model" objectid=...>`, the 3MF production extension Bambu Studio
     // writes, bbs_3mf.cpp _load_model_from_file / _extract_model_from_archive) has those parts' objects read too:
     // they go into the main model's resources, where the component's objectid finds them.
-    let model_xml = if crate::faithful_gate("THREEMF_PRODUCTION_PARTS") {
+    let model_xml = if first_item_only {
+        let spliced = splice_3mf_production_parts_items(&model_xml, &mut archive, true).unwrap_or(model_xml);
+        split_3mf_build_items(&spliced).into_iter().next().unwrap_or(spliced)
+    } else if crate::faithful_gate("THREEMF_PRODUCTION_PARTS") {
         splice_3mf_production_parts(&model_xml, &mut archive).unwrap_or(model_xml)
     } else {
         model_xml
@@ -5439,6 +5839,72 @@ fn def_default_for_struct_loader(defaults: &DynamicPrintConfig, key: &str) -> Op
 /// the pin's in tests/print_config_defaults_native_parity.rs), as a settings file holding every default would leave
 /// them; the struct `Default`s are the port's own and drift (`wipe_tower_x` / `wipe_tower_y` 0 where the pin's are
 /// 15 / 220, PrintConfig.cpp 7054-7062).
+/// R1041 gate REGION_SET_DESERIALIZE_ALL_KEYS (faithful): the region options PrintRegionConfig::set_deserialize has no
+/// arm for though the struct holds them (PrintConfig.hpp 1055-1060, the fuzzy skin's noise), set as load_from_json +
+/// PrintRegionConfig::apply set them (Config.cpp 885-1243): ConfigOptionBool / Int / Float::deserialize, the enums
+/// through the def table's enum_keys_map. `fuzzy_skin_mode` is the field `fuzzy_skin_displacement_mode`. Returns
+/// whether the key is one of them; `=0` none is.
+pub(crate) fn region_set_deserialize_dropped(region: &mut PrintRegionConfig, key: &str, value: &str) -> bool {
+    use crate::config::{ConfigOption, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt};
+    use crate::region_config::{FuzzySkinDisplacementMode, NoiseType};
+    if !crate::faithful_gate("REGION_SET_DESERIALIZE_ALL_KEYS") {
+        return false;
+    }
+    let enum_value = |key: &str| -> Option<i32> {
+        crate::print_config::config_def::print_config_def().get(key)?.enum_keys_map?.get(value.trim()).copied()
+    };
+    let float = || {
+        let mut o = ConfigOptionFloat::new();
+        matches!(o.deserialize(value, false), Ok(true)).then_some(o.value)
+    };
+    match key {
+        "fuzzy_skin_first_layer" => {
+            let mut o = ConfigOptionBool::with_value(region.fuzzy_skin_first_layer);
+            if matches!(o.deserialize(value, false), Ok(true)) {
+                region.fuzzy_skin_first_layer = o.value;
+            }
+        }
+        "fuzzy_skin_octaves" => {
+            let mut o = ConfigOptionInt::new();
+            if matches!(o.deserialize(value, false), Ok(true)) {
+                region.fuzzy_skin_octaves = o.value;
+            }
+        }
+        "fuzzy_skin_persistence" => {
+            if let Some(v) = float() {
+                region.fuzzy_skin_persistence = v;
+            }
+        }
+        "fuzzy_skin_scale" => {
+            if let Some(v) = float() {
+                region.fuzzy_skin_scale = v;
+            }
+        }
+        "fuzzy_skin_noise_type" => {
+            // PrintConfig.hpp 54-60
+            region.fuzzy_skin_noise_type = match enum_value(key) {
+                Some(0) => NoiseType::Classic,
+                Some(1) => NoiseType::Perlin,
+                Some(2) => NoiseType::Billow,
+                Some(3) => NoiseType::RidgedMulti,
+                Some(4) => NoiseType::Voronoi,
+                _ => region.fuzzy_skin_noise_type,
+            };
+        }
+        "fuzzy_skin_mode" => {
+            // PrintConfig.hpp 62-66
+            region.fuzzy_skin_displacement_mode = match enum_value(key) {
+                Some(0) => FuzzySkinDisplacementMode::Displacement,
+                Some(1) => FuzzySkinDisplacementMode::Extrusion,
+                Some(2) => FuzzySkinDisplacementMode::Combined,
+                _ => region.fuzzy_skin_displacement_mode,
+            };
+        }
+        _ => return false,
+    }
+    true
+}
+
 pub(crate) fn config_structs_at_def_defaults() -> (PrintConfig, PrintObjectConfig, PrintRegionConfig) {
     use crate::config::ConfigBase;
     let defaults = DynamicPrintConfig::full_print_config();
@@ -5450,6 +5916,7 @@ pub(crate) fn config_structs_at_def_defaults() -> (PrintConfig, PrintObjectConfi
             print_config.set_deserialize(&key, &value);
             object_config.set_deserialize(&key, &value);
             region_config.set_deserialize(&key, &value);
+            region_set_deserialize_dropped(&mut region_config, &key, &value);
         }
     }
     (print_config, object_config, region_config)
@@ -5588,6 +6055,9 @@ fn load_bambustudio_settings(
                 found = true;
             }
             if region_config.set_deserialize(key, &str_val) {
+                found = true;
+            }
+            if region_set_deserialize_dropped(&mut region_config, key, &str_val) {
                 found = true;
             }
 
@@ -6905,77 +7375,14 @@ mod cli_temperature_tests {
     }
 }
 
-/// R1031 (several model files, #35), stage 2, not called on the live path: ModelArrange.cpp 117-150
-/// `get_instance_arrange_poly` (`get_arrange_poly`, 91-111: the instance's arrange polygon, `bed_idx` 0;
-/// then the first extruder's bed and print temperatures). FIDELITY-NOTE: the filament temperature types
-/// (150-160) are not set; they matter only for jobs mixing temperature types.
+/// ModelArrange.cpp 117-182 `get_instance_arrange_poly` (R1041: the port lives in model_arrange.rs under its C++ name;
+/// this name stays for the command line's callers).
 fn cli_instance_arrange_poly(
     object: &crate::model::ModelObject,
     instance: &crate::model::ModelInstance,
     config: &DynamicPrintConfig,
 ) -> crate::arrange::ArrangePolygon {
-    use crate::config::ConfigOptionResolver;
-    let mut ap = crate::arrange::ArrangePolygon::default();
-    instance.get_arrange_polygon(object, &mut ap, config, &std::collections::BTreeMap::new());
-    ap.bed_idx = 0;
-    let first_extruder_id = ap.extrude_id_filament_types.keys().next().copied().unwrap_or(1) - 1;
-    let int_at = |key: &str, idx: i32| -> Option<i32> {
-        let opt = config.option(key)?;
-        let v = opt.as_vector_base()?.vserialize().ok()?;
-        let s = v.get(idx.max(0) as usize).or_else(|| v.first())?;
-        s.parse::<i32>().ok()
-    };
-    if config.option("curr_bed_type").is_some() {
-        ap.bed_temp = 0;
-        ap.first_bed_temp = 0;
-        let bed = crate::print_config::enums::BedType::from_i32(
-            config.option("curr_bed_type").and_then(|o| o.get_int().ok()).unwrap_or(0),
-        );
-        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_key(bed), first_extruder_id) {
-            ap.bed_temp = v;
-        }
-        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_1st_layer_key(bed), first_extruder_id) {
-            ap.first_bed_temp = v;
-        }
-    }
-    if let Some(v) = int_at("nozzle_temperature", first_extruder_id) {
-        ap.print_temp = v;
-    }
-    if let Some(v) = int_at("nozzle_temperature_initial_layer", first_extruder_id) {
-        ap.first_print_temp = v;
-    }
-    if let Some(v) = int_at("temperature_vitrification", first_extruder_id) {
-        ap.vitrify_temp = v;
-    }
-    // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
-    // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and
-    // `has_tree_support` for the tree types, 0 without supports; each read through
-    // `ModelObject::get_config_value`, the object's own option before the global one), and the item carries the
-    // instance's convex-hull height and the object's name. `=0`: all three stay at their defaults (0, false,
-    // 0, empty). The filament temperature types (146-155) are not set (FIDELITY-NOTE: Print::
-    // get_filament_temp_type reads resources/info/filament_info.json, which the port does not ship).
-    if crate::faithful_gate("CLI_ARRANGE_SUPPORT_BRIM_WIDTH") {
-        use crate::print_config::enums::SupportType;
-        ap.brim_width = 0.0;
-        let enable_support = object.get_config_value(config, "enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
-        let support_type = object.get_config_value(config, "support_type").and_then(|o| o.get_int().ok()).unwrap_or(SupportType::StNormalAuto as i32);
-        let raft_expansion = object
-            .get_config_value(config, "raft_first_layer_expansion")
-            .and_then(|o| o.get_float().ok())
-            .map(|v| v as f32)
-            .unwrap_or(0.0);
-        if enable_support && (support_type == SupportType::StNormalAuto as i32 || support_type == SupportType::StNormal as i32) {
-            ap.brim_width = 6.0;
-        } else if enable_support {
-            // std::max(24.0f, raft_expansion): float, then widened to the double member
-            ap.brim_width = f64::from(24.0f32.max(raft_expansion));
-            ap.has_tree_support = true;
-        }
-        let bb = object.instance_convex_hull_bounding_box_of(instance, false);
-        ap.height = bb.max.z - bb.min.z;
-        ap.name = object.name.clone();
-    }
-    ap
+    crate::model_arrange::get_instance_arrange_poly(object, instance, config)
 }
 
 /// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` (one bed): the
@@ -7049,7 +7456,21 @@ fn cli_arrange_opt<'a>(config: &'a DynamicPrintConfig, key: &str) -> Option<&'a 
 
 /// The values of a `ConfigOptionFloats` (`dynamic_cast<const ConfigOptionFloats*>(...)->values`), empty when the
 /// option is absent.
+///
+/// R1041 gate CLI_ARRANGE_FLOATS_EXACT (faithful): main.cpp reads the doubles themselves (`->values`, `get_at`: 4556-4557
+/// and 4208-4209 the tower position, 4563 and 4223 the prime volumes, 4092-4095 the defaults' change lengths and
+/// diameters);
+/// `=0` reads them back through their text, which keeps six significant digits (217.69670104980469 came back as
+/// 217.697).
 fn cli_arrange_floats(opt: Option<&dyn crate::config::ConfigOption>) -> Vec<f64> {
+    if crate::faithful_gate("CLI_ARRANGE_FLOATS_EXACT") {
+        if let Some(o) = opt.and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>()) {
+            return o.values.clone();
+        }
+        if let Some(o) = opt.and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloatsNullable>()) {
+            return o.values.clone();
+        }
+    }
     opt.and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()).map(|v| v.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect()).unwrap_or_default()
 }
 
@@ -7734,6 +8155,81 @@ mod set_deserialize_all_keys_tests {
         out
     }
 
+    /// R1041 REGION_SET_DESERIALIZE_ALL_KEYS: the region options PrintRegionConfig::set_deserialize had no arm for and
+    /// the struct holds (the fuzzy skin's noise) reach it from the live loader with the pin's values (vectors.txt);
+    /// fails with REGION_SET_DESERIALIZE_ALL_KEYS=0. The other dropped region keys either reach the print or object
+    /// struct (the port's flattened fields) or have no field in any struct (`dropped_region_keys`).
+    #[test]
+    fn dropped_region_keys_reach_the_struct_as_the_pin_loads_them() {
+        use crate::region_config::{FuzzySkinDisplacementMode, NoiseType};
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(data_dir().join("settings.json")).unwrap()).unwrap();
+        let (_p, _o, r) = load_bambustudio_settings(&json).unwrap();
+        let pin = pin_values();
+        assert_eq!(r.fuzzy_skin_first_layer, pin["fuzzy_skin_first_layer"] == "1");
+        assert_eq!(r.fuzzy_skin_octaves, pin["fuzzy_skin_octaves"].parse::<i32>().unwrap());
+        assert_eq!(r.fuzzy_skin_persistence, pin["fuzzy_skin_persistence"].parse::<f64>().unwrap());
+        assert_eq!(r.fuzzy_skin_scale, pin["fuzzy_skin_scale"].parse::<f64>().unwrap());
+        let noise = match pin["fuzzy_skin_noise_type"].as_str() {
+            "classic" => NoiseType::Classic,
+            "perlin" => NoiseType::Perlin,
+            "billow" => NoiseType::Billow,
+            "ridgedmulti" => NoiseType::RidgedMulti,
+            "voronoi" => NoiseType::Voronoi,
+            other => panic!("{other}"),
+        };
+        assert_eq!(r.fuzzy_skin_noise_type, noise);
+        let mode = match pin["fuzzy_skin_mode"].as_str() {
+            "displacement" => FuzzySkinDisplacementMode::Displacement,
+            "extrusion" => FuzzySkinDisplacementMode::Extrusion,
+            "combined" => FuzzySkinDisplacementMode::Combined,
+            other => panic!("{other}"),
+        };
+        assert_eq!(r.fuzzy_skin_displacement_mode, mode);
+        // Every dropped region key the struct holds is one of these six.
+        let left: Vec<String> = dropped_region_keys().into_iter().filter(|(_, _, field)| field.is_some()).map(|(k, _, _)| k).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// R1041: the region keys of the pin's PrintRegionConfig (vectors.txt) that `PrintRegionConfig::set_deserialize`
+    /// and `region_set_deserialize_dropped` leave out of the struct, with the struct's field of that name when it has
+    /// one.
+    pub(super) fn dropped_region_keys() -> Vec<(String, String, Option<serde_json::Value>)> {
+        let (_p0, _o0, r0) = config_structs_at_def_defaults();
+        let r0j = serde_json::to_value(&r0).unwrap();
+        let pin = pin_values();
+        let values: std::collections::BTreeMap<String, String> = loader_values().into_iter().collect();
+        let mut out = Vec::new();
+        for line in std::fs::read_to_string(data_dir().join("vectors.txt")).unwrap().lines() {
+            let mut it = line.splitn(3, '\t');
+            let (key, which) = (it.next().unwrap(), it.next().unwrap());
+            if which != "region" {
+                continue;
+            }
+            let Some(value) = values.get(key) else { continue };
+            let mut r = r0.clone();
+            r.set_deserialize(key, value);
+            region_set_deserialize_dropped(&mut r, key, value);
+            if format!("{r:?}") == format!("{r0:?}") {
+                out.push((key.to_owned(), pin.get(key).cloned().unwrap_or_default(), r0j.get(key).cloned()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    #[ignore]
+    fn print_dropped_region_keys() {
+        let (p0, o0, _) = config_structs_at_def_defaults();
+        let values: std::collections::BTreeMap<String, String> = loader_values().into_iter().collect();
+        for (key, pin, field) in dropped_region_keys() {
+            let (mut p, mut o) = (p0.clone(), o0.clone());
+            p.set_deserialize(&key, &values[&key]);
+            o.set_deserialize(&key, &values[&key]);
+            let elsewhere = format!("{p:?}") != format!("{p0:?}") || format!("{o:?}") != format!("{o0:?}");
+            println!("REGION {key} pin={pin} field={field:?} elsewhere={elsewhere}");
+        }
+    }
+
     /// The keys the structs' set_deserialize drops (run with SET_DESERIALIZE_ALL_KEYS=0 to list the ones the gate
     /// routes: the lists in print_config.rs).
     #[test]
@@ -7855,5 +8351,92 @@ mod set_deserialize_all_keys_tests {
                 assert!(changed, "{which}.{key} does not reach the struct");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod threemf_build_items_tests {
+    use super::*;
+
+    /// R1041 (#55 step 2): each build item of slicer_cli's own two-object projects parsed on its own
+    /// ([`load_3mf_build_items`]) is the ModelObject the pin's load makes of it (tests/data/threemf_build_items:
+    /// gen.cpp's Model::read_from_file, one object per item): the vertex and facet counts and the bounding box of the
+    /// first instance's model parts in the world frame, bit for bit.
+    #[test]
+    fn build_items_are_the_pins_objects() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/threemf_build_items");
+        let vectors = std::fs::read_to_string(dir.join("vectors.txt")).unwrap();
+        let mut lines = vectors.lines().peekable();
+        let mut files = 0;
+        while let Some(line) = lines.next() {
+            let mut f = line.split(' ');
+            assert_eq!(f.next(), Some("file"));
+            let name = f.next().unwrap();
+            let count: usize = f.next().unwrap().parse().unwrap();
+            let items = load_3mf_build_items(&dir.join(name)).unwrap();
+            assert_eq!(items.len(), count, "{name}: build items");
+            for (k, item) in items.iter().enumerate() {
+                let want: Vec<&str> = lines.next().unwrap().split(' ').collect();
+                assert_eq!(want[0], "obj");
+                let parse_hex = |s: &str| -> f32 { hexf32(s) };
+                let mut mn = [f32::INFINITY; 3];
+                let mut mx = [f32::NEG_INFINITY; 3];
+                for v in item.mesh.vertices() {
+                    for (i, c) in [v.x as f32, v.y as f32, v.z as f32].into_iter().enumerate() {
+                        mn[i] = mn[i].min(c);
+                        mx[i] = mx[i].max(c);
+                    }
+                }
+                let got = (item.mesh.vertex_count(), item.mesh.triangle_count());
+                let want_counts: (usize, usize) = (want[2].parse().unwrap(), want[3].parse().unwrap());
+                assert_eq!(got, want_counts, "{name} item {k}: vertices, facets");
+                let want_box: Vec<f32> = want[4..10].iter().map(|s| parse_hex(s)).collect();
+                // The bottom: the pin's `instance * volume` Transform3d product leaves the cubes' lowest vertices at
+                // 9.265136e-9 where the Tier-1 parser's composed transform gives 0 (the live path sets the object on
+                // the bed afterwards); every other coordinate is the pin's bit for bit.
+                assert!((mn[2] - want_box[2]).abs() < 1e-7, "{name} item {k}: bottom {} against {}", mn[2], want_box[2]);
+                assert_eq!([mn[0], mn[1], mx[0], mx[1], mx[2]].to_vec(), [want_box[0], want_box[1], want_box[3], want_box[4], want_box[5]].to_vec(),
+                    "{name} item {k}: bounding box");
+            }
+            files += 1;
+        }
+        assert_eq!(files, 2);
+    }
+
+    /// `%a` of a float as printf writes it (`0x1.ccccccp+6`, `0x0p+0`).
+    fn hexf32(s: &str) -> f32 {
+        let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
+        let s = s.strip_prefix("0x").unwrap();
+        let (mant, exp) = s.split_once('p').unwrap();
+        let exp: i32 = exp.parse().unwrap();
+        let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+        let mut v = u64::from_str_radix(int, 16).unwrap() as f64;
+        let mut scale = 1.0 / 16.0;
+        for c in frac.chars() {
+            v += c.to_digit(16).unwrap() as f64 * scale;
+            scale /= 16.0;
+        }
+        let v = (v * 2f64.powi(exp)) as f32;
+        if neg { -v } else { v }
+    }
+}
+
+#[cfg(test)]
+mod cli_arrange_floats_tests {
+    use super::*;
+
+    /// R1041 CLI_ARRANGE_FLOATS_EXACT: the arrangement reads a ConfigOptionFloats' doubles as main.cpp does
+    /// (`->values`), not their six-digit text: the tower position the arrangement clamped (217.69670104980469, a
+    /// float widened) and a settings file's longer value come back whole. Fails with CLI_ARRANGE_FLOATS_EXACT=0.
+    #[test]
+    fn arrangement_reads_the_doubles() {
+        use crate::config::ConfigOptionResolver;
+        let mut config = DynamicPrintConfig::full_print_config();
+        cli_arrange_set_floats_at(&mut config, "wipe_tower_y", 0, 217.6967f32);
+        assert_eq!(cli_arrange_floats(config.option("wipe_tower_y")), vec![217.6967f32 as f64]);
+        let settings = serde_json::json!({"wipe_tower_x": ["165.1234567"], "filament_prime_volume": ["30.0000001", "45"]});
+        let config = crate::g_code::full_print_config_from_settings(&settings);
+        assert_eq!(cli_arrange_floats(config.option("wipe_tower_x")), vec![165.1234567]);
+        assert_eq!(cli_arrange_floats(config.option("filament_prime_volume")), vec![30.0000001, 45.0]);
     }
 }

@@ -15,8 +15,15 @@ ignored: `Surface_mesh` = `SurfaceMesh`) exists under the library's Rust roots, 
 `third_party_map.json` maps it to a Rust file that has the named function or type; *verified* when
 `port_checklist_verified.json` has an entry with unit `third-party/<library>` naming the symbol as printed.
 
-Stand-ins (automatic): every engine call site of a crates.io crate that stands in for the library (nalgebra's
-inverses and decompositions for Eigen, earcutr, boostvoronoi, rayon, flate2, zip, quick-xml); the goal is none.
+Stand-ins (automatic): every engine call site of a crates.io crate that stands in for a library whose numbers or
+order decide the slicing result (nalgebra's inverses and decompositions for Eigen, earcutr, boostvoronoi); the
+goal is none.
+
+Not ported on purpose (the owner's decision of R1041): libraries that are not mathematics for slicing (threads,
+JSON, serialization, archives, XML, number parsing, versions, hash maps, boost's strings, files, logs, I/O) are
+done with Rust's standard ways (rayon, serde, zip, quick-xml, std). They are listed for reference and not counted.
+Where such a library's behaviour decides the G-code (the order a parallel reduction adds in, a hash map's
+iteration order, the text of a number), the calling code reproduces that behaviour; the library is not ported.
 """
 import json
 import os
@@ -56,7 +63,8 @@ LIBRARIES = [
      ["crates/libslic3r-rs/src/boost_rtree_rstar.rs"], []),
     ("boost::polygon", [r"\bboost::polygon::" + Q], ["crates/boost-polygon-voronoi/src"], [
         ("boostvoronoi", r"\bboostvoronoi::")]),
-    ("boost (other)", [r"\bboost::(?!geometry::|polygon::)" + Q], [], []),
+    ("boost (maths)", [r"\bboost::(?:multiprecision|rational|graph_traits)\b(?:::" + Q + r")?"], [], []),
+    ("boost (other)", [r"\bboost::(?!geometry::|polygon::|multiprecision\b|rational\b|graph_traits\b)" + Q], [], []),
     ("libnest2d", [r"\blibnest2d::" + Q], ["crates/libslic3r-rs/src/arrange.rs"], []),
     ("NLopt", [r"\bnlopt_\w+", r"\bnlopt::" + Q], ["crates/libslic3r-rs/src/nlopt"], []),
     ("qhull", [r"\borgQhull::" + Q, r"\bqh_\w+"], [], []),
@@ -68,18 +76,28 @@ LIBRARIES = [
     ("clipper", [r"\bClipperLib::" + Q, r"\bClipperLib_Z::" + Q],
      ["crates/libslic3r-rs/src/clipper.rs", "crates/libslic3r-rs/src/clipper"], []),
     ("clipper2", [r"\bClipper2Lib::" + Q], ["crates/libslic3r-rs/src/clipper2"], []),
-    ("miniz", [r"\bmz_\w+", r"\btdefl_\w+", r"\btinfl_\w+"], [], [
-        ("flate2", r"\bflate2::"), ("zip", r"\bzip::")]),
-    ("expat", [r"\bXML_[A-Z]\w*"], [], [("quick-xml", r"\bquick_xml::")]),
+    ("miniz", [r"\bmz_\w+", r"\btdefl_\w+", r"\btinfl_\w+"], [], []),
+    ("expat", [r"\bXML_[A-Z]\w*"], [], []),
     ("fast_float", [r"\bfast_float::" + Q], [], []),
     ("nlohmann", [r"\bnlohmann::" + Q], [], []),
     ("cereal", [r"\bcereal::" + Q], [], []),
     ("semver", [r"\bsemver_\w+"], ["crates/libslic3r-rs/src/semver.rs"], []),
     ("ankerl", [r"\bankerl::" + Q], [], []),
-    ("TBB", [r"\btbb::" + Q], [], [
-        ("rayon", r"\brayon::|\.(?:par_iter|par_iter_mut|into_par_iter|par_sort|par_sort_by|par_sort_unstable|"
-                  r"par_sort_unstable_by|par_chunks|par_chunks_mut|par_extend|par_drain)\(")]),
+    ("TBB", [r"\btbb::" + Q], [], []),
 ]
+
+# The owner's decision of R1041: not mathematics for slicing, so done the standard Rust way and not counted.
+NOT_PORTED_ON_PURPOSE = OrderedDict([
+    ("boost (other)", "strings, files, logs, I/O, threads and other utilities: Rust's std and crates"),
+    ("miniz", "archives: the zip and flate2 crates"),
+    ("expat", "XML: the quick-xml crate"),
+    ("fast_float", "number parsing: Rust's correctly rounded str::parse"),
+    ("nlohmann", "JSON: serde_json"),
+    ("cereal", "serialization: serde"),
+    ("semver", "version strings"),
+    ("ankerl", "hash maps: Rust's collections (where the iteration order matters, the caller keeps the pin's)"),
+    ("TBB", "threads: rayon, where a result cannot depend on how the work is split"),
+])
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])'", re.S)
 _ALIAS = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)\s*=\s*(" + Q + r")\s*;")
@@ -198,7 +216,9 @@ def _mapped(entry):
     for found, pos in _rs_types(src):
         if found == name:
             return "%s:%d" % (path, src.count("\n", 0, pos) + 1)
-    return None
+    # A hand-mapped constant (CGAL's `LEFT_TURN`, an enumerator written as a `pub const`).
+    m = re.search(r"\b(?:const|static)\s+" + re.escape(name) + r"\s*:", src)
+    return "%s:%d" % (path, src.count("\n", 0, m.start()) + 1) if m else None
 
 
 def stand_in_sites(stand_ins):
@@ -291,30 +311,34 @@ def build(verified):
                 note = "R%s: %s" % verified[key]
             rows.append((sym, entry.get("cpp", ""), 0, where or "", status, note))
         libs.append({"name": name, "roots": [r for r in roots if os.path.exists(os.path.join(fm.REPO, r))],
-                     "rows": rows, "stand_ins": stand_in_sites(stand)})
+                     "rows": rows, "stand_ins": stand_in_sites(stand),
+                     "on_purpose": NOT_PORTED_ON_PURPOSE.get(name)})
     return libs
 
 
 def render(libs, mark, pct, order):
     o = []
     w = o.append
-    rows = [r for lib in libs for r in lib["rows"]]
+    counted = [lib for lib in libs if not lib["on_purpose"]]
+    rows = [r for lib in counted for r in lib["rows"]]
     n = {s: 0 for s in order}
     for r in rows:
         n[r[4]] += 1
     total = sum(n.values())
     done = n["ported"] + n["verified"]
-    sites = sum(len(lib["stand_ins"]) for lib in libs)
-    gated = sum(1 for lib in libs for s in lib["stand_ins"] if s[2].endswith("[the =0 arm of a gate]"))
+    sites = sum(len(lib["stand_ins"]) for lib in counted)
+    gated = sum(1 for lib in counted for s in lib["stand_ins"] if s[2].endswith("[the =0 arm of a gate]"))
     w("## Third-party code\n")
     w("The libraries the pin's libslic3r includes, the functions and types it uses from each, and the Rust that ports")
     w("them (`scripts/parity/third_party.py`; how a symbol is found and matched is in its header). These numbers are")
     w("kept apart from libslic3r's above. A crates.io crate standing in for a library is listed per engine call")
     w("site; the goal is none (the owner's decision of R1036: faithful ports in minimal crates named after the")
-    w("library). Names mapped by hand are in `scripts/parity/third_party_map.json`.\n")
-    w("**%s of the third-party symbols libslic3r uses are ported or verified (%d of %d); %d call sites of crates.io"
-      " stand-ins, %d of them in the =0 arm of a gate whose faithful arm does not use the stand-in.**\n" % (
-          pct(done, total), done, total, sites, gated))
+    w("library). Libraries that are not mathematics for slicing are done the standard Rust way and not counted")
+    w("(the owner's decision of R1041; the last column says what does their work). Names mapped by hand are in")
+    w("`scripts/parity/third_party_map.json`.\n")
+    w("**%s of the third-party symbols libslic3r uses from the mathematical libraries are ported or verified (%d of"
+      " %d); %d call sites of crates.io stand-ins, %d of them in the =0 arm of a gate whose faithful arm does not use"
+      " the stand-in.**\n" % (pct(done, total), done, total, sites, gated))
     w("| Library | Rust | Symbols | not started | partial | ported | verified | Share | Stand-in call sites |")
     w("|-|-|-|-|-|-|-|-|-|")
     for lib in libs:
@@ -325,6 +349,9 @@ def render(libs, mark, pct, order):
         st = defaultdict(int)
         for crate, _where, _text in lib["stand_ins"]:
             st[crate] += 1
+        if lib["on_purpose"]:
+            w("| %s | not ported on purpose | %d | | | | | not counted | %s |" % (lib["name"], t, lib["on_purpose"]))
+            continue
         w("| %s | %s | %d | %d | %d | %d | %d | %s | %s |" % (
             lib["name"], ", ".join("`%s`" % r for r in lib["roots"]) or "none", t, c["not started"], c["partial"],
             c["ported"], c["verified"], pct(c["ported"] + c["verified"], t),
@@ -332,6 +359,8 @@ def render(libs, mark, pct, order):
     w("")
     for lib in libs:
         w("### Third-party: %s\n" % lib["name"])
+        if lib["on_purpose"]:
+            w("Not ported on purpose, not counted (the owner's decision of R1041): %s.\n" % lib["on_purpose"])
         if not lib["rows"]:
             w("No symbol of it written in libslic3r.\n")
         for sym, first, n_uses, rust, st, note in lib["rows"]:

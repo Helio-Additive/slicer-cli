@@ -159,7 +159,18 @@ fn sq_dst(v1: &Vec3f, v2: &Vec3f) -> f32 {
     let dx = v1.x - v2.x;
     let dy = v1.y - v2.y;
     // Note: Z is intentionally ignored (see C++ comment `/*+ v.z() * v.z()*/`).
+    // R1041: clang contracts `v.x() * v.x() + v.y() * v.y()` into one fused multiply-add (measured: the engine's
+    // instantiation compiles it to `fmadd s, s, s, s`), fma(x, x, y * y). Faithful gate TRIANGULATE_WALL_SQ_DST_FMA;
+    // =0 the earlier unfused sum.
+    if triangulate_wall_sq_dst_fma() {
+        return dx.mul_add(dx, dy * dy);
+    }
     dx * dx + dy * dy
+}
+
+fn triangulate_wall_sq_dst_fma() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("TRIANGULATE_WALL_SQ_DST_FMA"))
 }
 
 /// Compute triangulation score for current ring positions

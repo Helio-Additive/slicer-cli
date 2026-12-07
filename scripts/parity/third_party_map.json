@@ -234,5 +234,11 @@
   "symbol": "CGAL::Polygon_mesh_processing::triangulate_hole",
   "rust": "crates/cgal-min/src/polygon_mesh_processing/triangulate_hole.rs:triangulate_hole",
   "note": "PMP's hole filling (MeshBoolean.cpp 356) is not ported; the name matched Constrained_triangulation_2's own triangulate_hole, a different function"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_exact_constructions_kernel",
+  "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_3",
+  "note": "Epeck as MeshBoolean.cpp 112 and VoronoiUtilsCgal.cpp 149 use it: Point_2 and Line_2 on exact Gmpq values, and lazy_3::Point_3 (interval approximation, exact on demand) with the constructions and predicates the corefinement calls so far"
  }
 ]

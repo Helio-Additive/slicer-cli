@@ -190,6 +190,9 @@ pub struct Print {
     /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention.standby_points` of the export when `enable`
     /// (init_ooze_prevention, GCode.cpp 2266-2298, over the skirt SKIRT_PIN made), in print coordinates; None: off.
     live_ooze_standby_points: Option<Vec<crate::geometry::Point>>,
+    /// R1041 BY_OBJECT_EXPORT: each object's own skirt (PrintObject::m_skirt, Print.cpp 3017-3058) of a sequential
+    /// print with `skirt_per_object`, in the object's frame, by object index. Empty otherwise.
+    live_object_skirts: Vec<ExtrusionEntityCollection>,
     /// R1040 SKIRT_OTHER_LAYERS: `Print::has_infinite_skirt()` (Print.cpp 742-745) where SKIRT_PIN made the skirt.
     live_has_infinite_skirt: bool,
     /// R1040 SKIRT_OTHER_LAYERS: `skirt_height` (the settings' value) where SKIRT_PIN made the skirt, else 0.
@@ -258,6 +261,8 @@ pub struct Print {
     /// filaments `WipingExtrusions::get_support_extruder_overrides` / `get_support_interface_extruder_overrides`
     /// give (-1: none; ToolOrdering.cpp 4133-4150), after `Print::_make_wipe_tower`.
     pub wiping_support_overrides: Vec<(f64, (i32, i32))>,
+    /// R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: the same per object (by object index) for several objects.
+    pub wiping_support_overrides_several: Vec<(f64, Vec<(i32, i32)>)>,
 
     /// `m_wipe_tower_data` (Print.hpp:774-808) besides the tool changes and the
     /// box: what `Print::_make_wipe_tower` keeps of the tower (Print.cpp:4359-4389).
@@ -634,6 +639,7 @@ impl Print {
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             live_ooze_standby_points: None,
+            live_object_skirts: Vec::new(),
             live_has_infinite_skirt: false,
             live_skirt_height: 0,
             live_skirt_flows: Vec::new(),
@@ -652,6 +658,7 @@ impl Print {
             region_filaments_resolved: true,
             wiping_layer_overrides: Vec::new(),
             wiping_support_overrides: Vec::new(),
+            wiping_support_overrides_several: Vec::new(),
             wipe_tower_depth: 0.0,
             wipe_tower_brim_width: 0.0,
             wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f::zero(),
@@ -1296,6 +1303,40 @@ impl Print {
         // R1035 SUPPORT_FILAMENT_PASSES: the supports printed in the tool loop when process() planned the layers'
         // tools with them (physical_region_tools / physical_feature_order).
         let support_passes_export = self.support_filament_passes().filter(|_| !self.feature_tools.is_empty());
+        // R1041 BY_OBJECT_EXPORT (faithful): GCode.cpp 3366-3477, `print.is_sequential_print() && !has_wipe_tower`
+        // (Print.hpp 1038-1040: print_sequence by object and more than one object): every object's layers are
+        // printed through their own `process_layers` one object after the other, with the end of one object and
+        // the move to the next between them (by_object_finish_object / by_object_start_object below). The objects
+        // go in `sort_object_instances_by_model_order` (GCode.cpp 2421-2450): `arrange_order` is set by
+        // `sequential_print_clearance_valid` in object-index order (Print.cpp 1011-1018, the `#else` branch: "do
+        // not sort anymore, use the order in object list"), i.e. the live objects' order. `=0`: the objects are
+        // printed together, layer by layer.
+        // FIDELITY-NOTE: taken only for one printing filament (the tool change before the next object, GCode.cpp
+        // 3393-3405, is not ported) and without the z-direction wall smoothing (each object's own SmoothCalculator,
+        // GCode.cpp 3996-4100, is not ported); other by-object prints keep the layer-by-layer export.
+        let by_object_export = self.config.print_sequence == crate::print_config::PrintSequence::ByObject
+            && self.objects.len() > 1
+            && self.wipe_tower_results.iter().all(|grp| grp.is_empty())
+            && self.export_set_extruders_ids().len() <= 1
+            && !self.config.z_direction_outwall_speed_continuous
+            && crate::faithful_gate("BY_OBJECT_EXPORT");
+        // GCode.cpp 3369-3370: the previous object, and the raw-text offsets where the text written straight to the
+        // file between two objects starts (outside the cooling buffer, GCode.cpp 3385-3425 and 3442-3474), with
+        // the writer's position and extruder the cooling buffer is reset to after it (GCode.cpp 3427-3428).
+        let mut by_object_prev: Option<usize> = None;
+        let mut by_object_breaks: Vec<(usize, [f32; 3], u32)> = Vec::new();
+        // R1041 BY_OBJECT_EXPORT: GCode.cpp 4519-4528 / 4541-4544, a sequential print with `skirt_per_object` (on by
+        // default, PrintConfig.cpp 6034) prints no skirt around all objects: each object prints its own skirt
+        // (GCode.cpp 5795-5821), which an object with a brim skips (5800-5806).
+        let skirt_per_object = self
+            .raw_settings
+            .as_ref()
+            .and_then(|s| s.get("skirt_per_object"))
+            .and_then(|v| v.as_str())
+            .map_or(true, |t| t.trim() == "1");
+        if by_object_export && skirt_per_object {
+            skirt_done = true;
+        }
 
         let default_config = crate::print_config::PrintObjectConfig::default();
         let first_object_config = self
@@ -1350,7 +1391,27 @@ impl Print {
         }
         // GCode.cpp:2522-2540 `m_layer_count` (objects printed together): the object and support layers' print_z,
         // sorted, unique, and values closer than EPSILON counted once. Only with the gate and a pin support.
-        let pin_layer_count: Option<usize> = if self.objects.iter().any(|o| object_has_pin_support(o)) {
+        // R1041 BY_OBJECT_EXPORT: GCode.cpp 2503-2521, for a sequential print each object's layers are counted
+        // apart (object and support layers' print_z, sorted, unique, values closer than EPSILON once) times its
+        // instances (one per live object), and summed.
+        let pin_layer_count: Option<usize> = if by_object_export {
+            let mut total = 0usize;
+            for object in &self.objects {
+                let mut zs: Vec<f64> = Vec::with_capacity(object.layers.len() + object.support_layers.len());
+                zs.extend(object.layers.iter().map(|l| l.print_z));
+                zs.extend(object.support_layers.iter().map(|l| l.print_z));
+                zs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                zs.dedup();
+                let mut count = zs.len();
+                for w in zs.windows(2) {
+                    if (w[0] - w[1]).abs() < crate::libslic3r::EPSILON {
+                        count -= 1;
+                    }
+                }
+                total += count;
+            }
+            Some(total)
+        } else if self.objects.iter().any(|o| object_has_pin_support(o)) {
             let mut zs: Vec<f64> = Vec::new();
             for object in &self.objects {
                 zs.extend(object.layers.iter().map(|l| l.print_z));
@@ -1382,7 +1443,12 @@ impl Print {
         // R1033 (several objects, gate CLI_SEVERAL_MODEL_FILES): GCode.cpp:5545-5563, by layer the objects
         // printed on it in the reverse of `chain_print_object_instances(print_objects, &wt_pos)`, `wt_pos` the
         // plate's wipe_tower_x / wipe_tower_y taken as a Point of millimetres (Point(double, double) rounds).
-        if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
+        // R1041 BY_OBJECT_EXPORT: GCode.cpp 3372-3438, one object after the other in the print's instance order,
+        // each with its own layers (`collect_layers_to_print(*object)`) in print_z order (a stable sort keeps that).
+        if by_object_export {
+            all_layers.sort_by_key(|l| l.object_idx);
+        }
+        if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && !by_object_export {
             let wt_pos = crate::geometry::Point::new(self.config.wipe_tower_x.round_ties_even() as i64, self.config.wipe_tower_y.round_ties_even() as i64);
             let mut g = 0;
             while g < all_layers.len() {
@@ -1623,16 +1689,40 @@ impl Print {
         // process_layer is handed for the timelapse block (GCode.cpp:3865, 4008).
         let most_used_extruder = self.export_most_used_extruder();
         let mut cooling_flush_flags: Vec<bool> = Vec::new();
+        // R1041 BY_OBJECT_EXPORT: per "; CHANGE_LAYER" written, the layer's own id, which process_layer hands the
+        // cooling buffer (GCode.cpp 4960 `result { {}, layer.id(), .. }`, 4034): for a sequential print the object's
+        // layer index, not the export's running count.
+        let mut cooling_layer_ids: Vec<usize> = Vec::new();
         while i < all_layers.len() {
             let print_z = all_layers[i].layer.print_z;
             let mut j = i + 1;
             while j < all_layers.len() && (all_layers[j].layer.print_z - print_z).abs() < 1e-6 {
                 j += 1;
             }
+            // R1041 BY_OBJECT_EXPORT: GCode.cpp 3372-3474, between the last layer of one object and the first of the
+            // next: the end of the finished object, then the move to the next one, both written straight to the file.
+            if by_object_export {
+                let object_idx = all_layers[i].object_idx;
+                if let Some(prev) = by_object_prev.filter(|&prev| prev != object_idx) {
+                    let break_at = writer.gcode().content().len();
+                    by_object_finish_object(
+                        &mut writer,
+                        label_objects.as_mut(),
+                        print_label_id(self, prev),
+                        &mut second_layer_things_done,
+                        is_bbl_printer,
+                    );
+                    let finished_objects = by_object_breaks.len() as i32 + 1;
+                    let (position, extruder) = self.by_object_start_object(&mut writer, object_idx, finished_objects, max_layer_z);
+                    by_object_breaks.push((break_at, position, extruder));
+                }
+                by_object_prev = Some(object_idx);
+            }
             // GCode.cpp:3866-3870: after a layer, the objects that finished on it are cleared (serially,
-            // before the next layer is generated).
+            // before the next layer is generated). R1041 BY_OBJECT_EXPORT: not in the sequential `process_layers`
+            // (GCode.cpp 3975-4100), whose objects are cleared after each object (by_object_finish_object).
             if let Some(lo) = label_objects.as_mut() {
-                if layer_group_idx > 0 {
+                if layer_group_idx > 0 && !by_object_export {
                     lo.mark_objects_finished(layer_group_idx - 1);
                 }
             }
@@ -1656,6 +1746,7 @@ impl Print {
             // (GCode.cpp:4941-4949); the raft's count is the live slice's `raft_lift` (LIVE_RAFT_SLICE). `=0`: a
             // raft layer was cooled together with the next object layer.
             let raft_flush = crate::faithful_gate("COOLING_FLUSH_AT_RAFT_LAYER");
+            cooling_layer_ids.push(all_layers[i].layer.id());
             cooling_flush_flags.push(all_layers[i..j].iter().any(|l| {
                 l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer))
                     || (raft_flush
@@ -2271,6 +2362,20 @@ impl Print {
             };
             for &pass_tool in &several_passes {
             let mut pass_tower_pending = true;
+            // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS (faithful): GCode.cpp 5822-5830, with overridden extrusions on
+            // the layer an extruder's instances are walked twice, the wipe pass over all of them (`; OBJECT_ID`, the
+            // label, the origin, the extrusions the tool change flushed into), then `; PURGING FINISHED` once, then
+            // the rest. Taken for several objects in the tool loop; one object keeps the one walk with both parts.
+            // `=0`: each instance's wipe part, `; PURGING FINISHED` and the rest in turn.
+            let two_pass_wipe = pass_tool.is_some()
+                && j - i > 1
+                && self.wiping_layer_overrides.iter().any(|(z, _)| (z - print_z).abs() < 1e-4)
+                && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS");
+            let wipe_phases: &[u8] = if two_pass_wipe { &[1, 2] } else { &[0] };
+            for &wipe_phase in wipe_phases {
+            if wipe_phase == 2 {
+                writer.write_raw("; PURGING FINISHED");
+            }
             // -- Per-object iteration -- GCode.cpp:4570-4768 --
             for ltp in &all_layers[i..j] {
                 if let Some(tool) = pass_tool {
@@ -2349,6 +2454,33 @@ impl Print {
                             grp.first().is_some_and(|r| (r.print_z as f64 - ltp.layer.print_z).abs() < 1e-4)
                         })
                 });
+                // R1041 BY_OBJECT_EXPORT: GCode.cpp 5794-5821, on the first layer of a sequential print with
+                // `skirt_per_object` each object prints its own skirt before its `; OBJECT_ID` line, at its origin
+                // (`set_origin(unscaled(offset))`), every loop with `extrude_loop(loop, "skirt", support_speed)`;
+                // an object with an object brim or a support brim skips it (5800-5806).
+                if by_object_export && is_first_layer && pass_tool.is_none() {
+                    if let Some(object_skirt) = self.live_object_skirts.get(ltp.object_idx).filter(|s| !s.entities.is_empty()) {
+                        let has_brim = self.live_object_brims.get(ltp.object_idx).is_some_and(|b| !b.entities.is_empty())
+                            || (!self.live_support_brim.entities.is_empty() && !object.support_layers.is_empty());
+                        if !has_brim {
+                            if let Some(origin) = self.several_objects_origin(ltp.object_idx) {
+                                gcode_set_origin(&mut writer, origin);
+                            }
+                            // BY_OBJECT_PROBE (diagnostics only): the position the object's skirt is split at.
+                            if crate::probe_enabled("BY_OBJECT_PROBE") {
+                                eprintln!(
+                                    "BY_OBJECT skirt obj {} pos {:?} known {} path_end {:?} origin {:?}",
+                                    ltp.object_idx,
+                                    writer.position(),
+                                    writer.is_position_known(),
+                                    writer.last_path_end,
+                                    writer.gcode_origin()
+                                );
+                            }
+                            let _ = exporter::extrude_collection(object_skirt, &mut writer, &object.config, true);
+                        }
+                    }
+                }
                 if !object_id_per_pass {
                     writer.write_raw(&format!("; OBJECT_ID: {}", label_id));
                 }
@@ -2586,6 +2718,16 @@ impl Print {
                     .iter()
                     .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
                     .map_or((-1, -1), |(_, o)| *o);
+                // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: the instance's own (GCode.cpp 5900-5902).
+                let support_overrides_here = if self.wiping_support_overrides_several.is_empty() {
+                    support_overrides_here
+                } else {
+                    self.wiping_support_overrides_several
+                        .iter()
+                        .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
+                        .and_then(|(_, o)| o.get(ltp.object_idx).copied())
+                        .unwrap_or((-1, -1))
+                };
                 let layer_extruders: &[usize] = optimized_tools.unwrap_or_default();
                 // R1036 SUPPORT_SOLUBLE_ARMS: `filament_soluble.get_at(id)` / `filament_is_support.get_at(id)`
                 // (ConfigOptionVector::get_at: the first value past the end).
@@ -2751,6 +2893,7 @@ impl Print {
                     // R1038 SEVERAL_OBJECTS_TOOL_LOOP: the object's brim before its first island of the first pass
                     // that prints it (GCode.cpp 5925-5937, `m_objsWithBrim`).
                     let pass_brim = pass_tool.is_some()
+                        && wipe_phase != 1
                         && live_brim_pin
                         && first_layer
                         && !several_brims_printed[ltp.object_idx]
@@ -2803,6 +2946,7 @@ impl Print {
                         if object_id_per_pass { Some(label_id) } else { None },
                         self.wipe_tower_cpp_results,
                         pass_tool.map(|tool| (tool, pass_tower_pending, pass_origin, pass_start_str.take())),
+                        wipe_phase,
                     );
                 });
                 pass_tower_pending = false;
@@ -2846,6 +2990,7 @@ impl Print {
                 }
             }
             }
+            }
 
             // GCode.cpp:4806-4828 -- end of layer retraction
             // R810 END_SEQUENCE_CPP: after the last layer the retraction is the
@@ -2860,6 +3005,13 @@ impl Print {
             }
 
             i = j;
+        }
+        // R1041 BY_OBJECT_EXPORT: GCode.cpp 3440-3474, the end of the last object (nothing follows it to reset the
+        // cooling buffer for).
+        if let Some(prev) = by_object_prev.filter(|_| by_object_export) {
+            let break_at = writer.gcode().content().len();
+            by_object_finish_object(&mut writer, label_objects.as_mut(), print_label_id(self, prev), &mut second_layer_things_done, is_bbl_printer);
+            by_object_breaks.push((break_at, [0.0; 3], u32::MAX));
         }
 
         // GCODE_LAST_WIPE_PIN (faithful): GCode::_do_export writes the end sequence
@@ -3010,6 +3162,11 @@ impl Print {
                         merged.push(start);
                     }
                 }
+                // R1041 BY_OBJECT_EXPORT: a merged cooling layer is flushed with the id of its last layer.
+                if cooling_layer_ids.len() == cooling_flush_flags.len() {
+                    let n = cooling_flush_flags.len();
+                    cooling_layer_ids = (0..n).filter(|&k| cooling_flush_flags[k] || k + 1 == n).map(|k| cooling_layer_ids[k]).collect();
+                }
                 layer_starts = merged;
             }
             layer_starts.push(match end_sequence_offset {
@@ -3123,10 +3280,16 @@ impl Print {
                         processed.push_str(&raw[last_end..start]);
                     }
 
-                    let layer_gcode_str = &raw[start..end];
+                    // R1041 BY_OBJECT_EXPORT: the text between two objects goes to the file as it is (GCode.cpp
+                    // 3385-3425, 3442-3474 `file.write`), after the cooled last layer of the finished object, and the
+                    // cooling buffer starts the next object from the writer's position, the travel feed rate and the
+                    // object's first extruder (GCode.cpp 3427-3428, GCodeEditor.cpp 35-46).
+                    let object_break = by_object_breaks.iter().find(|b| b.0 > start && b.0 <= end).copied();
+                    let layer_gcode_str = &raw[start..object_break.map_or(end, |b| b.0)];
+                    let cooling_layer_id = if by_object_export { cooling_layer_ids.get(layer_idx).copied().unwrap_or(layer_idx) } else { layer_idx };
                     let cooled = editor_state.process_layer(
                         layer_gcode_str,
-                        layer_idx,
+                        cooling_layer_id,
                         &extruder_configs,
                         self.config.cooling_logic_proportional,
                         self.config.auxiliary_fan,
@@ -3137,6 +3300,13 @@ impl Print {
                         self.config.spiral_vase,
                     );
                     processed.push_str(&cooled);
+                    if let Some((at, position, extruder)) = object_break {
+                        processed.push_str(&raw[at..end]);
+                        if extruder != u32::MAX {
+                            editor_state.reset(position, self.config.travel_speed as f32);
+                            editor_state.m_current_extruder = extruder;
+                        }
+                    }
                     last_end = end;
                 }
             }
@@ -4866,6 +5036,7 @@ impl Print {
             self.optimized_layer_tools.clear();
             self.wiping_layer_overrides.clear();
         }
+        self.wiping_support_overrides_several.clear();
         self.feature_tools = self.physical_region_tools();
         let by_feature = !self.feature_tools.is_empty();
         let is_multicolour = self
@@ -6205,9 +6376,13 @@ impl Print {
         // R1038 SKIRT_SEVERAL_OBJECTS_BRIM (faithful): also with a brim of the pin's making (its islands' area, the
         // `m_first_layer_convex_hull` of Print.cpp 2752-2760, goes in below as for one object) when no object has
         // supports (their islands would need each object's shift). `=0`: several objects with a brim fall back.
+        // R1041 SKIRT_SEVERAL_OBJECTS_SUPPORTS (faithful): objects with supports too: their support points move with
+        // their object's points by its origin below (Print.cpp 2905-2918 adds the instance's shift to all of them)
+        // and the brim's islands' area (support brims included) is in print coordinates. `=0`: objects with
+        // supports fall back.
         let several_with_brim = has_brim
             && !self.live_brim_islands_area.is_empty()
-            && self.objects.iter().all(|o| o.support_layers.is_empty())
+            && (self.objects.iter().all(|o| o.support_layers.is_empty()) || crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_SUPPORTS"))
             && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_BRIM");
         let several_objects = self.objects.len() > 1
             && (!has_brim || several_with_brim)
@@ -6292,6 +6467,8 @@ impl Print {
         };
         let first_origin = self.objects.first().map_or((0, 0), |o| object_origin_scaled(o));
         let mut points: Vec<Point> = Vec::new();
+        // R1041 BY_OBJECT_EXPORT: Print.cpp 2911 `object_convex_hulls`, each object's hull in its own frame.
+        let mut object_hulls: Vec<GeomPolygon> = Vec::with_capacity(self.objects.len());
         for object in &self.objects {
             let first_point = points.len();
             for layer in &object.layers {
@@ -6311,6 +6488,7 @@ impl Print {
                     fills.collect_points(&mut points);
                 }
             }
+            object_hulls.push(convex_hull_points(points[first_point..].to_vec()));
             if several_objects {
                 let origin = object_origin_scaled(object);
                 let (dx, dy) = (origin.0 - first_origin.0, origin.1 - first_origin.1);
@@ -6467,6 +6645,63 @@ impl Print {
                 self.live_skirt_flows.resize(idx + 1, None);
             }
             self.live_skirt_flows[idx] = fp.skirt_flow_for_filament(filament_id + 1).ok();
+        }
+        // R1041 BY_OBJECT_EXPORT: Print.cpp 3017-3058, a sequential print with `skirt_per_object` gives every object
+        // max(1, skirt_loops) loops of its own around its hull, from `skirt_distance - spacing / 2` out by the
+        // spacing of `multi_diameter_skirt_flow_on_brim_layer(object, filament)`, the filament the object's first
+        // extruder + 1 (its support filament without one). The pin walks `std::map<PrintObject*, Polygon>` (by
+        // address, the objects' order of creation). The other arm (one loop at 1 mm) only the sequential export reads.
+        self.live_object_skirts.clear();
+        let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
+        let skirt_per_object = cfg.option("skirt_per_object").and_then(|o| o.get_bool().ok()).unwrap_or(true);
+        if sequential && skirt_per_object && fp.m_objects.len() == self.objects.len() && crate::faithful_gate("BY_OBJECT_EXPORT") {
+            let n_object_skirts = (self.config.skirt_loops as usize).max(1);
+            for (k, hull) in object_hulls.iter().enumerate() {
+                let mut object_skirt = ExtrusionEntityCollection::new();
+                let fobject = &fp.m_objects[k];
+                let object_extruders = fobject.object_extruders(&fp);
+                let filament_id = match object_extruders.first() {
+                    Some(&e) => e + 1,
+                    None => cfg.opt_int("support_filament").max(0) as u32,
+                };
+                let Ok(object_flow) = fp.multi_diameter_skirt_flow_on_brim_layer(fobject, filament_id) else {
+                    self.live_object_skirts.push(object_skirt);
+                    continue;
+                };
+                let object_spacing = object_flow.spacing() as f32;
+                let object_mm3_per_mm = object_flow.mm3_per_mm().unwrap_or(0.0);
+                let mut obj_distance = ((self.config.skirt_distance - (object_spacing / 2.0) as f64) / sf) as f32;
+                for _ in 0..n_object_skirts {
+                    obj_distance += ((object_spacing as f64) / sf) as f32;
+                    let loops = crate::clipper_utils::offset_polygons_clib_ml(
+                        std::slice::from_ref(hull),
+                        obj_distance as f64,
+                        crate::clipper_utils::OffsetJoinType::Round,
+                        ((0.1 / sf) as f32) as f64,
+                    );
+                    let loops = {
+                        let mut pp: Vec<GeomPolygon> = Vec::with_capacity(loops.len());
+                        for polygon in &loops {
+                            let mut p = polygon.clone();
+                            p.points.push(p.points[0]);
+                            p.points = crate::multi_point::douglas_peucker(&p.points, 0.05 / sf);
+                            p.points.pop();
+                            pp.push(p);
+                        }
+                        crate::clipper_utils::cpp::simplify_polygons(&pp, false)
+                    };
+                    let Some(skirt_loop) = loops.first() else {
+                        break;
+                    };
+                    let mut path = ExtrusionPath::new(ExtrusionRole::Skirt);
+                    path.polyline = skirt_loop.split_at_first_point();
+                    path.mm3_per_mm = object_mm3_per_mm;
+                    path.width = object_flow.width();
+                    path.height = initial_layer_print_height;
+                    object_skirt.entities.push(ExtrusionEntityType::Loop(ExtrusionLoop::from_path(path, ExtrusionLoopRole::SKIRT)));
+                }
+                self.live_object_skirts.push(object_skirt);
+            }
         }
         // R1040 OOZE_PREVENTION_STANDBY: GCode.cpp 3260 `DoExport::init_ooze_prevention(print, m_ooze_prevention)`
         // (2266-2298) over this skirt, brought into print coordinates by the frame the export clips it in
@@ -7178,6 +7413,10 @@ fn emit_layer_by_island(
     // (GCode.cpp 5873 `set_origin(unscale(offset))`).
     // The fourth is the instance's start label (GCode.cpp 5845-5856 `set_object_start_str`), set there too.
     mut pass_filter: Option<(usize, bool, Option<(f64, f64)>, Option<String>)>,
+    // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: GCode.cpp 5822-5830 walks an extruder's instances twice when the layer
+    // has overridden extrusions, the wipe pass over every instance, then `; PURGING FINISHED` once, then the rest:
+    // 1 prints only this instance's part of the wipe pass, 2 only its part of the rest; 0 both, as one instance.
+    wipe_phase: u8,
 ) {
     // R1034 WIPE_TOWER_RIB_OFFSET_PIN (faithful): WipeTowerIntegration::append_tcr moves the tower's G-code by
     // `m_wipe_tower_pos + m_rib_offset` (GCode.cpp 759-779; a priming result has no position, none is printed
@@ -7842,7 +8081,7 @@ fn emit_layer_by_island(
         }
         // GCode.cpp:5826-5828 — the overridden extrusions print first (the
         // `print_wipe_extrusions` pass, GCode.cpp:9080-9086), then the rest.
-        if wiping_overrides.is_some() {
+        if wiping_overrides.is_some() && wipe_phase != 2 {
             if let Some(id) = object_id_per_pass {
                 writer.write_raw(&format!("; OBJECT_ID: {}", id));
             }
@@ -7865,7 +8104,12 @@ fn emit_layer_by_island(
                     }
                 }
             }
-            writer.write_raw("; PURGING FINISHED");
+            if wipe_phase == 0 {
+                writer.write_raw("; PURGING FINISHED");
+            }
+        }
+        if wipe_phase == 1 {
+            return;
         }
         if let Some(id) = object_id_per_pass {
             writer.write_raw(&format!("; OBJECT_ID: {}", id));
@@ -8910,9 +9154,11 @@ impl Print {
         // filaments' passes (GCode.cpp 5262-5300 `by_extruder` of the instance, 5876-5912). Taken when every
         // object's support layers lie at its own layers' print_z (no support layer of its own). `=0`: one object.
         let (s, i) = (self.config.support_filament as usize, self.config.support_interface_filament as usize);
+        // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS (faithful): also both support filaments "don't care": the layer's
+        // pick prints each instance's supports (GCode.cpp 5367-5401) and a tool change flushes into the objects'
+        // supports in their order (ToolOrdering.cpp 4045-4090, WipingExtrusions per object). `=0`: both set only.
         let several = self.objects.len() > 1
-            && s != 0
-            && i != 0
+            && ((s != 0 && i != 0) || (s == 0 && i == 0 && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS")))
             && crate::faithful_gate("SEVERAL_OBJECTS_SUPPORTS")
             && !self.print_regions.is_empty()
             && self.print_regions.iter().all(|r| {
@@ -9497,6 +9743,12 @@ impl Print {
         let wipe_gate = wipe_gate || wipe_support_passes.is_some();
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path (their layers at the same print_z).
         let several = self.objects.len() > 1 && !self.feature_tools.is_empty() && self.several_objects_tool_loop();
+        // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: several objects whose "don't care" supports take the flush. FIDELITY-NOTE:
+        // not with flush_into_infill (the export's fill overrides are kept per layer, not per object).
+        let several_dontcare_wiping = several
+            && wipe_support_passes.is_some()
+            && !self.config.flush_into_infill
+            && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS");
         // R1039 SEVERAL_OBJECTS_SUPPORTS: any object's supports (one object: its own, as before).
         if (self.objects.len() != 1 && !several)
             || (self.objects.iter().any(|o| !o.support_layers.is_empty()) && !support_passes)
@@ -9694,6 +9946,7 @@ impl Print {
         let mut used_filament_ids: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
         let mut wiping_layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)> = Vec::new();
         let mut wiping_support_overrides: Vec<(f64, (i32, i32))> = Vec::new();
+        let mut wiping_support_overrides_several: Vec<(f64, Vec<(i32, i32)>)> = Vec::new();
         // :4241-4342
         {
             let nozzle_nums = nozzle_diameter.len();
@@ -9752,7 +10005,22 @@ impl Print {
                 used_filament_ids.extend(layer_tools_cur.extruders.iter().map(|&e| e as i32));
 
                 // layer_tools.wiping_extrusions() (Print.cpp:4308, 4329).
-                let wiping_objects = if wipe_gate {
+                // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: every object of the layer, each its own WipingObject (its
+                // index as the id, the order mark_wiping_extrusions walks them in, ToolOrdering.cpp 4045-4090).
+                let wiping_objects = if wipe_gate && several_dontcare_wiping {
+                    self.objects
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(k, o)| {
+                            let mut objects = wiping_objects_for_layer(o, print_z, self.config.flush_into_objects,
+                                self.config.flush_into_infill, wipe_support_passes, !self.feature_tools.is_empty());
+                            for w in &mut objects {
+                                w.id = k as u64;
+                            }
+                            objects
+                        })
+                        .collect()
+                } else if wipe_gate {
                     wiping_objects_for_layer(object, print_z, self.config.flush_into_objects, self.config.flush_into_infill,
                         wipe_support_passes, !self.feature_tools.is_empty())
                 } else {
@@ -9871,7 +10139,23 @@ impl Print {
                         wiping_extrusions.get_support_extruder_overrides(0),
                         wiping_extrusions.get_support_interface_extruder_overrides(0),
                     );
-                    let support_overridden = wipe_support_passes.is_some() && support_overrides != (-1, -1);
+                    let mut support_overridden = wipe_support_passes.is_some() && support_overrides != (-1, -1);
+                    // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: each object's overrides (GCode.cpp 5900-5902
+                    // `is_support_overridden(layer_to_print.original_object)`).
+                    if several_dontcare_wiping {
+                        let per_object: Vec<(i32, i32)> = (0..self.objects.len() as u64)
+                            .map(|k| {
+                                (
+                                    wiping_extrusions.get_support_extruder_overrides(k),
+                                    wiping_extrusions.get_support_interface_extruder_overrides(k),
+                                )
+                            })
+                            .collect();
+                        support_overridden = per_object.iter().any(|o| *o != (-1, -1));
+                        if support_overridden {
+                            wiping_support_overrides_several.push((layer_seqs[li].0 as f64, per_object));
+                        }
+                    }
                     if !map.is_empty() || support_overridden {
                         wiping_layer_overrides.push((layer_seqs[li].0 as f64, map));
                     }
@@ -10007,6 +10291,7 @@ impl Print {
         self.wipe_tower_cpp_results = true;
         self.wiping_layer_overrides = wiping_layer_overrides;
         self.wiping_support_overrides = wiping_support_overrides;
+        self.wiping_support_overrides_several = wiping_support_overrides_several;
         true
     }
 }
@@ -16675,6 +16960,13 @@ impl LabelObjects {
         format!("; remaining object ids: {}\nM639 {}\n", ids.join(","), crate::g_code::gcode_class::encode_base64(self.remaining))
     }
 
+    /// GCode.cpp 8179-8184 `_clear_remaining_object` (R1041 BY_OBJECT_EXPORT): the label id's bit off.
+    fn clear_remaining_object(&mut self, label_id: usize) {
+        if let Ok(pos) = self.ids.binary_search(&label_id) {
+            self.remaining &= !(1u64 << pos);
+        }
+    }
+
     /// GCode.cpp:8179-8195 `_clear_remaining_object` / `_mark_objects_finished`.
     fn mark_objects_finished(&mut self, layer_idx: usize) {
         let Some(ids) = self.finished_at_layer.get(&layer_idx).cloned() else {
@@ -16704,6 +16996,114 @@ impl LabelObjects {
         let start = format!("; object ids of layer {} start: {}\nM624 {}\n", layer_index, list, self.encode_label_ids_to_base64(&ids));
         let end = format!("; object ids of this layer{} end: {}\nM625\n", layer_index, list);
         Some((start, end))
+    }
+}
+
+/// R1041 BY_OBJECT_EXPORT: GCode.cpp 3440-3474, what `_do_export` writes straight to the file after an object of a
+/// sequential print: the pending object labels, the object cleared from the remaining ones and their list
+/// (`_is_object_skip_early_end_enabled()` is `m_enable_label_object`, 8125-8128), the power-loss recovery closed
+/// after the second layer on a Bambu Lab printer, and the second-layer state reset for the next object's first
+/// layer (3470-3473; `m_bed_temp_transition_done` has no live counterpart).
+fn by_object_finish_object(
+    writer: &mut crate::gcode::GCodeWriter,
+    label_objects: Option<&mut LabelObjects>,
+    label_id: usize,
+    second_layer_things_done: &mut bool,
+    is_bbl_printer: bool,
+) {
+    if let Some(lo) = label_objects {
+        writer.add_object_change_labels();
+        lo.clear_remaining_object(label_id);
+        writer.write_raw_content(&lo.remaining_objects_gcode());
+    }
+    if *second_layer_things_done && is_bbl_printer {
+        writer.write_raw("; close powerlost recovery");
+        writer.write_raw("M1003 S0");
+    }
+    *second_layer_things_done = false;
+}
+
+impl Print {
+    /// The origin the export sets for object `idx` of several (GCode.cpp 5864-5869 `set_origin(unscale(offset))`
+    /// with the instance's shift): the object's instance shift, else its slice centre, as the export's per-object
+    /// walk takes it (CLI_SEVERAL_MODEL_FILES, SLICE_CENTER, GCODE_ORIGIN_INSTANCE_SHIFT).
+    fn several_objects_origin(&self, idx: usize) -> Option<(f64, f64)> {
+        if !(crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER")) {
+            return None;
+        }
+        let object = &self.objects[idx];
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let (cx, cy) = object.slice_center_offset;
+        let mut origin = (cx != 0.0 || cy != 0.0).then_some((cx, cy));
+        if let Some((sx, sy)) = object.instance_shift {
+            if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                origin = Some((sx as f64 * sf, sy as f64 * sf));
+            }
+        }
+        origin
+    }
+
+    /// R1041 BY_OBJECT_EXPORT: GCode.cpp 3383-3425, before an object of a sequential print that another one
+    /// preceded: `set_origin` to its instance, the retraction (`this->retract()`: a lazy spiral lift, GCode.hpp 246),
+    /// `travel_to_z(m_max_layer_z + z_hop)` of the object's first extruder, `travel_to(Point(0, 0), erNone, ..)`,
+    /// then `printing_by_object_gcode` with `current_object_idx` and the first layer's bed and nozzle temperatures
+    /// without waiting. All of it goes straight to the file, outside the cooling buffer, so every move carries
+    /// its feed rate. Returns the writer's position in G-code coordinates and the extruder the cooling buffer is
+    /// reset to (3427-3428). FIDELITY-NOTE: the tool change before the move (3393-3405) is not ported (the export
+    /// takes this path for one printing filament only).
+    fn by_object_start_object(
+        &self,
+        writer: &mut crate::gcode::GCodeWriter,
+        object_idx: usize,
+        finished_objects: i32,
+        max_layer_z: f64,
+    ) -> ([f32; 3], u32) {
+        if let Some(origin) = self.several_objects_origin(object_idx) {
+            gcode_set_origin(writer, origin);
+        }
+        let extruder = writer.extruder();
+        // GCode.cpp 3389 `m_enable_cooling_markers = false`: the wipe writes its speed without the `;_WIPE` marker
+        // (GCode.cpp 498), the one thing the last-retraction flag changes in the wipe.
+        writer.retract_with_lift_type_is_last(1, false, true);
+        let z_hop = self.raw_setting_at("z_hop", extruder).unwrap_or(self.config.retract_lift);
+        writer.forget_emitted_feedrate();
+        writer.travel_to_z_cancel_lift(max_layer_z + z_hop);
+        // GCode.cpp 8198-8346 `travel_to`: the retraction decision for the straight travel (already retracted:
+        // nothing), the travel acceleration, and one move to the destination at the nominal Z, which takes the
+        // pending lift with it.
+        let pos = writer.position();
+        let from = crate::Point::new(crate::scale(pos.x), crate::scale(pos.y));
+        let to = crate::Point::new(0, 0);
+        let travel_len = (pos.x * pos.x + pos.y * pos.y).sqrt();
+        let did_retract = crate::g_code::needs_retraction(writer, from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len);
+        if did_retract {
+            writer.retract_for_export();
+        }
+        writer.set_travel_acceleration_for(crate::extrusion_entity::ExtrusionRole::None, travel_len);
+        writer.forget_emitted_feedrate();
+        let zdest = if writer.nominal_z > 0.0 { writer.nominal_z } else { writer.z() };
+        writer.travel_to_xyz(0.0, 0.0, zdest);
+        // GCode.cpp 8344 `set_last_pos(travel.points.back())`: the last position is the object's origin (the end of
+        // the previous object's last path no longer stands for it), and `m_last_pos_defined` from here on, also after
+        // a block that leaves the writer's position unclear (the split point of the object's skirt or brim loop).
+        writer.last_path_end = None;
+        writer.last_pos_defined_by_object = true;
+        if let Some(settings) = self.raw_settings.as_ref() {
+            let extruders: Vec<u32> = self.export_set_extruders_ids();
+            let text = crate::g_code::by_object_first_layer_gcode(
+                settings,
+                self.config.gcode_flavor,
+                &extruders,
+                extruder as u32,
+                finished_objects,
+            );
+            writer.write_raw_content(&text);
+        }
+        // GCodeEditor::reset: the travel feed rate (GCodeEditor.cpp 42) stands in the cooling buffer's F register.
+        writer.set_emitted_feedrate(self.config.travel_speed);
+        let (gox, goy) = writer.gcode_origin();
+        let pos = writer.position();
+        ([(pos.x - gox) as f32, (pos.y - goy) as f32, writer.z() as f32], extruder as u32)
     }
 }
 
@@ -16779,12 +17179,19 @@ fn extrude_live_brim_at_origin0(
     let to_abs = crate::geometry::Point::new((-gox / sf).round() as i64, (-goy / sf).round() as i64);
     let brim_abs = crate::brim::live::translated(brim, to_abs);
     let known = writer.is_position_known();
+    // R1041 BY_OBJECT_EXPORT: GCode::set_origin moves `m_last_pos` whenever it is defined (GCode.cpp 6446-6456):
+    // after the move to the next object of a sequential print it is, though the timelapse block left the writer's
+    // position unclear; the brim's first travel still goes in XY and then in Z (GCodeWriter.cpp 724-733).
+    let defined_by_object = !known && writer.last_pos_defined_by_object && crate::faithful_gate("BY_OBJECT_EXPORT");
     let live_pos = writer.position();
     writer.set_gcode_origin(0.0, 0.0);
-    if known {
+    if known || defined_by_object {
         let x = (live_pos.x / sf).round() as i64 + to_abs.x;
         let y = (live_pos.y / sf).round() as i64 + to_abs.y;
         writer.set_position_xy(x as f64 * sf, y as f64 * sf);
+        if defined_by_object {
+            writer.forget_current_position();
+        }
     } else {
         writer.set_position_xy(0.0, 0.0);
         // R1029 (gate LIVE_BRIM_UNKNOWN_POSITION): the origin change does not make an unknown

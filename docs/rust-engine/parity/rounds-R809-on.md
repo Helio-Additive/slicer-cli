@@ -265,9 +265,64 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1038 | Several objects one filament at a time across all objects (tower, brim, skirt, no tower); support layers off the object layers without a tower; CGAL's constrained Delaunay triangulation in cgal-min and Triangulation on it; ColPivHouseholderQR, JacobiSVD, quaternions and Euler angles in eigen-min; production-extension 3MF parts; print_sequence kept; per-filament soluble and support flags; slice_warning; expat's duplicate attributes and internal entities; eight jobs joined the identical list. | GCode, ToolOrdering, Print, GCodeWriter, Triangulation, CGAL, Eigen, Measure, PrintConfig, bbs_3mf, expat, GCode/GCodeProcessor, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1039 | Objects of different heights one filament at a time; several objects with set support filaments in the tool loop; a filament's own retraction without single_extruder_multi_material; the flush from the nozzle's status on an H2D; Vec3d dot / cross and cross2 as clang compiles Eigen's; the adaptive octree's rotation on eigen-min; Epeck's 2D point, Arr_segment_traits_2, the surface sweep and repair_polygon_soup in cgal-min; VoronoiVisualUtils and signed_vertex_distances on the faithful diagram; SlicingAdaptive; 27 Model functions; four jobs joined the identical list. | Print, GCode, ToolOrdering, GCodeWriter, Extruder, Point, Fill/FillAdaptive, SlicingAdaptive, Slicing, Model, Triangulation, Geometry/VoronoiVisualUtils, Geometry/VoronoiOffset, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1040 | Several model files with supports placed as the pin's arrangement places them, the clamped tower position and the front end's settings in the arrangement; ooze prevention's standby temperatures and the skirt on later layers; several objects with support layers of their own; the keys the live loader dropped; the seam placer's float dots and FillAdaptive's triangle-box test as clang compiles them; one Surface_mesh, stitch_borders, does_self_intersect, the lazy exact number and do_curves_intersect in cgal-min; the voronoi walkers' rest on the faithful diagram; six jobs joined the identical list. | ModelArrange, main.cpp, PrintConfig, GCode, GCodeWriter, Print, ToolOrdering, Fill/FillAdaptive, GCode/SeamPlacer, Geometry/VoronoiOffset, Geometry/VoronoiVisualUtils, Geometry/VoronoiUtilsCgal, Triangulation, MeshBoolean, CutSurface, TextureToColor/CgalUtils, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1041 | A 3MF project of several plain objects, one object per build item; printing by object for one filament; several objects with "don't care" supports; the arrangement's doubles; the fuzzy-skin region keys; CGAL's box intersection, Epeck's lazy 3D point and the corefinement's first stages; SLA's pad, triangulate_wall, the SLA step labels and configurations; the third-party checklist counts only mathematics (owner's decision); five jobs joined the identical list. | bbs_3mf, main.cpp, ModelArrange, PrintConfig, GCode, Print, ToolOrdering, SLAPrint, SLAPrintSteps, SLA/Pad, TriangulateWall, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1041. The fixtures keep R1040's bytes with the round's eight new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the seventy identical jobs stay byte-identical
+  and five join them (two 3MF projects of two objects from `slicer_cli`'s
+  export, and two tees with "don't care" supports with a tower, without a
+  tower and with normal supports), seventy-five in all.
+  - The owner's decision: only third-party code that is mathematics for
+    slicing is ported. `scripts/parity/third_party.py` lists TBB, nlohmann,
+    cereal, miniz, expat, fast_float, semver, ankerl and boost's utilities
+    as not ported on purpose (rayon, serde, zip, quick-xml and std do their
+    work) and leaves them out of the count; boost's multiprecision,
+    rational and graph traits are counted apart as boost (maths). The
+    script also sees types a `macro_rules!` declares and hand-mapped
+    constants, and PMP's `triangulate_hole` is mapped as not ported.
+  - `THREEMF_SEVERAL_OBJECTS`: a project the merged load refuses (meshes in
+    model parts, several build items) whose objects are plain is sliced one
+    PrintObject per build item (frame, paint frame, raw local mesh,
+    occlusion volume, object and label ids); two cubes and a cube with a
+    tee refused to byte-identical. `CLI_ARRANGE_FLOATS_EXACT` (main.cpp
+    4092-4095, 4208-4223, 4556-4563). `REGION_SET_DESERIALIZE_ALL_KEYS`: six
+    fuzzy-skin options. `get_instance_arrange_poly` and five more
+    ModelArrange functions in model_arrange.rs, verified.
+  - `BY_OBJECT_EXPORT` (GCode.cpp 3366-3477, 2421-2450, 2503-2521; Print.cpp
+    3017-3058): several objects of one filament without a tower printed one
+    after the other, with the between-objects block, the summed layer count,
+    the cooling buffer per object and a skirt per object. Two cubes 51.52%
+    to 99.98%, three 36.11% to 99.97%, a cube with a box 70.33% to 99.98%;
+    the rest is the arrangement's second object 10 scaled units off.
+  - `SEVERAL_OBJECTS_DONTCARE_SUPPORTS` (GCode.cpp 5822-5830; the wipe into
+    each object's supports with per-instance results),
+    `WIPING_SUPPORT_VOLUME_DOUBLE` (ToolOrdering's `mark_wiping_extrusions`
+    in double), `SKIRT_SEVERAL_OBJECTS_SUPPORTS`: two tees with "don't care"
+    supports 74.28% (tower), 79.60% (no tower) and 80.04% (normal) to
+    byte-identical; with a 3 mm brim 97.80% to 99.91%.
+  - `TRIANGULATE_WALL_SQ_DST_FMA` (TriangulateWall.hpp 38-43: one fused
+    operation in the pin's object code); SLA/Pad's `create_pad` 20 of 20
+    meshes, SLAPrint's configurations 400 of 400, SLAPrintSteps' labels and
+    face hashes, MeshBoolean's mesh conversions; the engine's build has no
+    SLA/Hollowing.cpp (OpenVDB), so hollowing cannot be compared.
+  - cgal-min: `box_self_intersection_d` and `box_intersection_d` (195 cases,
+    157,018 pairs in CGAL's order), `does_self_intersect` and
+    `self_intersections` on them (416 meshes); Epeck's lazy `Point_3` with
+    the plane-line and line-line constructions and four predicates; the
+    corefinement's intersection nodes (3,277 bit-equal), edge-face
+    intersection types (12,354 pairs), coplanar triangles (1,567 points),
+    the box filter (300 mesh pairs), `copy_face_graph` and
+    `Face_filtered_graph` (488 copies). Gmpq adds over a shared denominator
+    without growing it (a test from 237 s to 1.2 s).
+  - Findings left open: the arrangement's second object in a by-object
+    print; the bed-mesh area of tees with a brim and supports (0.25 mm);
+    several filaments by object; 3MF objects with settings of their own;
+    print.rs's filament temperature table, which is not slicer_cli's
+    `filament_info.json`; `sla::pad_blueprint` (1 of 60 meshes); the
+    corefinement's later stages.
 - R1040. The fixtures keep R1039's bytes with the round's eleven new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the sixty-four identical jobs stay

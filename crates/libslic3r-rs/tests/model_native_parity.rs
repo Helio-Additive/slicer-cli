@@ -1428,6 +1428,31 @@ fn scenario_r1036(o: &mut Out) {
         s += &format!(" {}", hm(&w.get_assemble_transformation().matrix()));
         o.out(s);
     }
+    {
+        // R1041: GlobalFeatureFilaments::from_config / from_full_config (Model.cpp 3399-3413).
+        use slicer::config::{ConfigOptionFloats, ConfigOptionInt};
+        let g = |f: &GlobalFeatureFilaments| format!("{},{},{}", f.wall_filament, f.sparse_infill_filament, f.solid_infill_filament);
+        let mut c = slicer::print_config::config_def::DynamicPrintConfig::default();
+        let mut s = format!("gff {}", g(&GlobalFeatureFilaments::from_full_config(&c)));
+        c.set_key_value("wall_filament", Box::new(ConfigOptionInt::with_value(2)));
+        c.set_key_value("sparse_infill_filament", Box::new(ConfigOptionInt::with_value(3)));
+        c.set_key_value("solid_infill_filament", Box::new(ConfigOptionInt::with_value(5)));
+        for n in [0usize, 2, 3, 5] {
+            s += &format!(" {}", g(&GlobalFeatureFilaments::from_config(&c, n)));
+        }
+        let floats = |v: Vec<f64>| {
+            let mut o = ConfigOptionFloats::new();
+            o.values = v;
+            Box::new(o)
+        };
+        c.set_key_value("filament_diameter", floats(vec![1.75]));
+        s += &format!(" {}", g(&GlobalFeatureFilaments::from_full_config(&c)));
+        c.set_key_value("filament_diameter", floats(vec![1.75, 1.75, 1.75]));
+        s += &format!(" {}", g(&GlobalFeatureFilaments::from_full_config(&c)));
+        c.set_key_value("wall_filament", Box::new(ConfigOptionInt::with_value(-1)));
+        s += &format!(" {}", g(&GlobalFeatureFilaments::from_full_config(&c)));
+        o.out(s);
+    }
 }
 
 fn read_vectors() -> String {

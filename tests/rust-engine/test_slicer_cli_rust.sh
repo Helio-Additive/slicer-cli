@@ -237,10 +237,16 @@ expect_exit set-extruder-branches 0 -- python3 "$ROOT/tests/rust-engine/set_extr
 # Two tees with supports on two filaments, with and without the tower: each instance's supports in the support and
 # interface passes, support layers of their own for both objects (ToolOrdering.cpp 305-347, GCode.cpp 5262-5300).
 expect_exit several-objects-supports 0 -- python3 "$ROOT/tests/rust-engine/several_objects_supports.py" "$BIN"
+# Two and three cubes printed by object: one object after the other, the move between them written straight to the
+# file and the cooling buffer reset (GCode.cpp 3366-3477, 2503-2521).
+expect_exit by-object-export 0 -- python3 "$ROOT/tests/rust-engine/by_object_export.py" "$BIN"
 
 # Two model files with supports: the arrangement widens each item by its supports (ModelArrange.cpp 158-181) and the
 # slice takes the tower position the arrangement clamped (main.cpp 4621-4636).
 expect_exit arrange-support-brim-width 0 -- python3 "$ROOT/tests/rust-engine/arrange_support_brim_width.py" "$BIN"
+
+# A 3MF project of several objects (model parts): one PrintObject per build item, slicer_cli's G-code byte for byte (#55).
+expect_exit threemf-several-objects 0 -- python3 "$ROOT/tests/rust-engine/threemf_several_objects.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

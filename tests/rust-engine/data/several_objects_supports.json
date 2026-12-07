@@ -28,5 +28,65 @@
   ],
   "gcode_without_tower": "8111b87bb29965214207c6254a6b6f891c787f09c10155f9188cc37a6fd9bb7f",
   "gcode": "44c5d576335e6b14100bb4afc4a714236727a7bd701ceccdd132c94edd010595"
+ },
+ "dontcare-tower": {
+  "status": 0,
+  "lines": 61427,
+  "tool_changes": 62,
+  "object_ids": 408,
+  "spiral_lifts": 1757,
+  "g29": [
+   "G29 A X113.787 Y92.0509 I78.3481 J155.134"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "ecfc27fe733287f6aa3a862272386fe74683359f64fbf92cae761ea1d3a8e32f",
+  "gcode": "11d53ffca96c982db6ba371d80b1baef8329fef40985a9cf4dc039cfd6588a33"
+ },
+ "dontcare-no-tower": {
+  "status": 0,
+  "lines": 53721,
+  "tool_changes": 62,
+  "object_ids": 224,
+  "spiral_lifts": 1679,
+  "g29": [
+   "G29 A X113.787 Y92.0509 I27.9251 J73.2188"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "b0782a6ec0dfbfe872860f1e99adc55e5556750fe9ab1d67b3c35f3d20d61d5c",
+  "gcode": "cd0b13491a29a3259e79f77f79c879fb6633456756f675e7d2f6554e0021ab32"
+ },
+ "dontcare-normal-tower": {
+  "status": 0,
+  "lines": 32637,
+  "tool_changes": 62,
+  "object_ids": 408,
+  "spiral_lifts": 490,
+  "g29": [
+   "G29 A X111.639 Y95.6391 I80.4961 J151.546"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "14635c8f02c8a635229be624e1c252f0945f5d845a8cbb3cb015630cd851fdac",
+  "gcode": "0a4753fa1b69c028b3ed14d5e51c61ccbadb6c26ec38cedc639ded5cf260ecdb"
+ },
+ "dontcare-brim-tower": {
+  "status": 0,
+  "lines": 61570,
+  "tool_changes": 62,
+  "object_ids": 408,
+  "spiral_lifts": 1757,
+  "g29": [
+   "G29 A X113.537 Y91.7991 I78.5981 J155.386"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "8cd6fd81b828850aac7c18cfb55af6bceb1debfc848f76bf350b730734d3dff8",
+  "gcode": "a207dfa62e54e4d471069d29c4d00b7b541a51a49962a199d2f5f5392a94f5f3"
  }
 }

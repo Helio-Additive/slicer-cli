@@ -286,12 +286,13 @@ def render(files, stale, shims, libs=()):
     w("**%s of the named C++ functions are ported or verified (%d of %d); %s by size of body.**\n" % (
         pct(done, total), done, total, pct(tdone, ttotal)))
     if libs:
-        trows = [r for lib in libs for r in lib["rows"]]
+        trows = [r for lib in libs if not lib.get("on_purpose") for r in lib["rows"]]
         tdone_n = sum(1 for r in trows if r[4] in ("ported", "verified"))
         w("Third-party code, counted apart (section *Third-party code* below): %s of the symbols libslic3r uses from"
-          " the libraries it includes are ported or verified (%d of %d); %d engine call sites of crates.io"
-          " stand-ins.\n" % (pct(tdone_n, len(trows)), tdone_n, len(trows),
-                             sum(len(lib["stand_ins"]) for lib in libs)))
+          " the mathematical libraries it includes are ported or verified (%d of %d); %d engine call sites of"
+          " crates.io stand-ins. Libraries that are not mathematics for slicing (threads, JSON, archives, XML, ...)"
+          " are done the standard Rust way and not counted.\n" % (pct(tdone_n, len(trows)), tdone_n, len(trows),
+                             sum(len(lib["stand_ins"]) for lib in libs if not lib.get("on_purpose"))))
     w("| Status | Functions | Share | By body tokens |")
     w("|-|-|-|-|")
     for s in ORDER:

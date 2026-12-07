@@ -1051,6 +1051,27 @@ static void scenario_r1036()
         s += " " + hM(w->get_assemble_transformation().get_matrix());
         out(s);
     }
+    {
+        // R1041: GlobalFeatureFilaments::from_config / from_full_config (Model.cpp 3399-3413): ids above the filament
+        // count (filament_diameter's size for the full config) are Default (0).
+        auto g = [](const GlobalFeatureFilaments &f) {
+            return std::to_string(f.wall_filament) + "," + std::to_string(f.sparse_infill_filament) + "," + std::to_string(f.solid_infill_filament);
+        };
+        DynamicPrintConfig c;
+        std::string s = "gff " + g(GlobalFeatureFilaments::from_full_config(c));
+        c.set_key_value("wall_filament", new ConfigOptionInt(2));
+        c.set_key_value("sparse_infill_filament", new ConfigOptionInt(3));
+        c.set_key_value("solid_infill_filament", new ConfigOptionInt(5));
+        for (size_t n : {0, 2, 3, 5})
+            s += " " + g(GlobalFeatureFilaments::from_config(c, n));
+        c.set_key_value("filament_diameter", new ConfigOptionFloats({1.75}));
+        s += " " + g(GlobalFeatureFilaments::from_full_config(c));
+        c.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75}));
+        s += " " + g(GlobalFeatureFilaments::from_full_config(c));
+        c.set_key_value("wall_filament", new ConfigOptionInt(-1));
+        s += " " + g(GlobalFeatureFilaments::from_full_config(c));
+        out(s);
+    }
 }
 
 int main()

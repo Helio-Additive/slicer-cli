@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1040) |
+| Fixture | As brought over (R808) | Now (R1041) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1040:
+missing most often. Lines of the oracle's body the port has verbatim, at R1041:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1040 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1041 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -618,6 +618,27 @@ FillAdaptive's own vector type). `crates/cgal-min` now holds the one
 `do_curves_intersect`. Six jobs joined the byte-identical list,
 seventy in all. The fixtures keep their bytes.
 
+R1041 read a 3MF project of several plain objects as one object per build
+item (two cubes, and a cube with a tee of another height, from
+`slicer_cli`'s own export: byte-identical, where the port refused them),
+printed several objects one after the other when the settings ask for it
+(GCode.cpp 3366-3477: two and three cubes by object 99.98% and 99.97% in
+order, the rest from the arrangement placing the second object 0.0001 mm
+off), and printed several objects with "don't care" supports, with and
+without a tower, byte-identical. The arrangement reads its settings as
+doubles, not as six-digit text, and six fuzzy-skin region settings load as
+the pin loads them. `crates/cgal-min` gained CGAL's box intersection (its
+segment tree, random median and libc++ partition decide the order of the
+pairs), Epeck's lazy 3D point and the first stages of the corefinement
+(the exact intersection nodes, the edge-face intersection type, coplanar
+triangles, the box filter, `copy_face_graph` and `Face_filtered_graph`).
+SLA's pad, `triangulate_wall` and the step labels equal the pin's. The
+owner decided that third-party code is ported only where it is mathematics
+for slicing: threads, JSON, archives, XML and the like are done with Rust's
+own tools (rayon, serde, zip, quick-xml), and the checklist no longer
+counts them. Five jobs joined the byte-identical list, seventy-five in all.
+The fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -860,7 +881,9 @@ one diameter (`normalize_fdm_1`, PrintConfig.cpp 8802-8808, PrintApply.cpp
 345-357, GCode.cpp 2117-2127; R1037), and the `slice_warning` events
 (GCodeProcessor.cpp 2885, GCode.cpp 2089-2106, main.cpp 314-323), a 3MF's
 objects in production-extension parts, and `print_sequence` from the
-settings file (R1038). Open:
+settings file (R1038), and a 3MF project of several plain objects as one
+object per build item, and the arrangement's settings read as doubles
+(main.cpp 4092-4095, 4208-4223, 4556-4563; R1041). Open:
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
@@ -892,11 +915,11 @@ settings file (R1038). Open:
   several objects whose support filaments are set (R1039, placed as
   `slicer_cli` places them since R1040), and for several objects whose
   support layers lie at their own heights, the same for every object
-  (R1040). "Don't care" supports on several objects (two tees 33,712 of
-  45,387 lines in order with a tower: `mark_wiping_extrusions` over every
-  object's supports and the per-instance overrides are open), several
-  objects whose support layers lie at different heights, and regions with
-  supports still print them before the loop. `nozzle_can_print_layer` is
+  (R1040), and for several objects with "don't care" supports (R1041; with
+  a 3 mm brim 99.91% in order: the bed-mesh area is 0.25 mm off). Several
+  objects whose support layers lie at different heights, "don't care"
+  supports with `flush_into_infill`, and regions with supports still print
+  them before the loop. `nozzle_can_print_layer` is
   ported (R1038) but no job reaches it while a plate of several nozzle
   diameters is refused.
 - Infill patterns: every sparse pattern measured on the pillar without
@@ -907,27 +930,31 @@ settings file (R1038). Open:
   region configuration and layer height and have no paint or raft, of
   different heights too (R1039), with supports as above; the others still
   go object by object. Printing by object (`print_sequence`, GCode.cpp
-  3860-3990) is not ported: two cubes by object are 51.52% in order.
-- Layer heights per object on a project of several objects (#55): the live
-  3MF path merges the objects into one mesh, so such a project is refused
-  (a project of one object is read from production-extension parts too,
-  R1038). A height range's other settings take effect (a range with
-  `wall_loops` is 11,166 of 11,171 lines in order).
+  3366-3477) is ported for one filament without a tower (R1041): two and
+  three cubes 99.98% and 99.97% in order, the rest from the arrangement,
+  which places the second object 10 scaled units off `slicer_cli`'s.
+  Several filaments by object (a tool ordering per object and the tool
+  change before the next object) still print layer by layer.
+- A 3MF project of several objects (#55): plain objects slice one object
+  per build item (R1041); objects with settings of their own or modifiers
+  are still refused, and `--config` over such a project loses the project's
+  `extruder_nozzle_stats_new` line. A height range's other settings take
+  effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
-- Third-party code (R1037; the checklist's own section): 19.6% of the
-  symbols libslic3r uses from the libraries it includes are ported or
-  verified (153 of 779), and 165 engine call sites still use a crates.io
-  stand-in. nalgebra's live calls left are float norms in the seam placer
-  and one in the G-code processor, measured equal to Eigen's (R1040);
-  elsewhere it and boostvoronoi remain in the off arms of faithful gates
-  and in debug output (removing boostvoronoi needs the =0 arms of
-  ARACHNE_VORONOI_PORT, MMSEG_VORONOI_PORT and MEDIALAXIS_NATIVE retired);
-  rayon stays where its result cannot depend on how the work is split (no
-  live loop depends on it, R1037); zip, flate2 and quick-xml stand in for
-  miniz and expat in the 3MF reader and writer. Still open in CGAL: Epeck
-  in 3D and the corefinement, `remove_degenerate_faces`,
-  `orient_to_bound_a_volume` and PMP's `triangulate_hole`.
+- Third-party code (the checklist's own section): the owner's decision of
+  R1041 is that only mathematics for slicing is ported. 37.2% of the
+  symbols libslic3r uses from those libraries are ported or verified (152
+  of 409), and 28 engine call sites still use a crates.io stand-in
+  (nalgebra, earcutr and boostvoronoi, most of them in the off arms of
+  faithful gates). Threads, JSON, serialization, archives, XML, number
+  parsing and boost's utilities are done with Rust's own tools (rayon,
+  serde, zip, quick-xml, std) and not counted; where such a library's
+  behaviour decides the G-code (a parallel sum's order, a hash map's
+  iteration order, the text of a number), the calling code reproduces it.
+  Still open in CGAL: the corefinement's later stages,
+  `remove_degenerate_faces`, `orient_to_bound_a_volume` and PMP's
+  `triangulate_hole`.
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.

@@ -228,6 +228,20 @@ impl Interval_nt {
         }
     }
 
+    /// Interval_nt.h:1155-1176 `square(d)`, the branch without SSE2: by the signs of the bounds,
+    /// each square rounded up, the lower bound negated; `[0, max(-inf, sup)^2]` around zero
+    pub fn square(&self) -> Interval_nt {
+        let d = self;
+        if d.inf >= 0.0 {
+            return Interval_nt { inf: -up_mul(-d.inf, d.inf), sup: up_mul(d.sup, d.sup) };
+        }
+        if d.sup <= 0.0 {
+            return Interval_nt { inf: -up_mul(d.sup, -d.sup), sup: up_mul(-d.inf, -d.inf) };
+        }
+        let m = std_max(-d.inf, d.sup);
+        Interval_nt { inf: 0.0, sup: up_mul(m, m) }
+    }
+
     /// Interval_nt.h `is_point()`: `inf == sup`
     pub fn is_point(&self) -> bool {
         self.inf == self.sup
