@@ -1293,6 +1293,141 @@ fn scenario_r1036(o: &mut Out) {
         s += &format!(" {}", hb(ci.is_from_upper));
         o.out(s);
     }
+    {
+        let ob = &m.objects[1];
+        o.out(format!("svd_ohull {}", poly(&ob.convex_hull_2d(&ob.instances[0].matrix()))));
+    }
+    {
+        let pp = [Vec3d::new(0.0, 0.0, 1.0), Vec3d::new(10.0, 0.0, 2.0), Vec3d::new(10.0, 10.0, 3.0), Vec3d::new(0.0, 10.0, 2.0)];
+        o.out(format!("svd_cutinv {}", hm(&m.objects[0].calculate_cut_plane_inverse_matrix(&pp))));
+    }
+    {
+        let (o0, o1) = (m.objects[0].clone(), m.objects[1].clone());
+        m.set_object_backup_id(&o0, 7);
+        let b1 = m.get_object_backup_id(&o1);
+        let b0 = m.get_object_backup_id(&o0);
+        let c1 = <Model as ModelGetObjectBackupIdConst>::get_object_backup_id(&m, &o1);
+        o.out(format!("bkid {b0} {b1} {c1}"));
+    }
+    {
+        let w = &mut m.objects[2].volumes[0];
+        w.cut_info = ModelVolumeCutInfo {
+            is_connector: true,
+            is_processed: true,
+            connector_type: CutConnectorType::Plug,
+            radius: 5.0,
+            height: 3.0,
+            radius_tolerance: 0.1,
+            height_tolerance: 0.2,
+            ..Default::default()
+        };
+        w.set_rotation(&Vec3d::new(0.2, 0.1, 0.3));
+        let s = format!("cutv {}{}", hb(w.is_from_upper()), hb(w.is_cut_connector()));
+        w.apply_tolerance();
+        o.out(format!("svd_tol {}", hm(&w.matrix())));
+        w.reset_from_upper();
+        w.invalidate_cut_info();
+        o.out(format!("{s} {}{}", hb(w.is_from_upper()), hb(w.is_cut_connector())));
+    }
+    {
+        let w = &mut m.objects[2].volumes[0];
+        w.set_part_guid("pg-1");
+        w.set_assembly_src_guid("asg-2");
+        w.set_origin_mesh_render_type(false);
+        let r0 = w.get_origin_mesh_or_vertice_render();
+        w.set_origin_mesh_render_type(true);
+        o.out(format!(
+            "vguid {} {} {} {}",
+            ht(&w.part_guid()),
+            ht(w.assembly_src_guid()),
+            hb(r0),
+            hb(w.get_origin_mesh_or_vertice_render())
+        ));
+        let nb0 = m.is_need_backup();
+        m.set_need_backup();
+        m.add_material("mat-A");
+        o.out(format!(
+            "nbk {} {} {} {}",
+            hb(nb0),
+            hb(m.is_need_backup()),
+            hb(m.get_material("mat-A").is_some()),
+            hb(m.get_material("none").is_some())
+        ));
+    }
+    {
+        let w = &mut m.objects[2].volumes[0];
+        let cases = [(1.5f32, 0.3f32), (3.0, -0.7), (-2.0, 0.9)];
+        let mut s = String::from("tcfg");
+        for k in 0..4 {
+            let mut tc = slicer::text_configuration::TextConfiguration::default();
+            if k < 3 {
+                tc.style.prop.boldness = Some(cases[k].0);
+                tc.style.prop.skew = Some(cases[k].1);
+            }
+            w.set_text_configuration(tc);
+            w.check_boldness_skew_min_max(-1.0, 2.0, -0.5, 0.5);
+            let p = &w.get_text_configuration().style.prop;
+            s += &format!(
+                " {}:{}:{}:{}",
+                hb(p.boldness.is_some()),
+                hf(p.boldness.unwrap_or(-9.0)),
+                hb(p.skew.is_some()),
+                hf(p.skew.unwrap_or(-9.0))
+            );
+        }
+        o.out(s);
+    }
+    {
+        m.set_designer("des-1", "uid-2");
+        m.set_assembly_tree_json_str("{\"t\":1}".to_string());
+        m.set_assembly_steps_json_str("{\"s\":2}".to_string());
+        m.set_assembly_model_json_str("{\"m\":3}".to_string());
+        let di = m.design_info.as_ref().unwrap();
+        o.out(format!(
+            "desg {} {} {} {} {}",
+            ht(&di.designer),
+            ht(&di.designer_user_id),
+            ht(m.get_assembly_tree_json_str()),
+            ht(m.get_assembly_steps_json_str()),
+            ht(m.get_assembly_model_json_str())
+        ));
+        let mut s = format!("cgc {}", m.get_curr_plate_custom_gcodes().gcodes.len());
+        let mut info = slicer::custom_g_code::Info::default();
+        info.mode = slicer::custom_g_code::Mode::SingleExtruder;
+        info.gcodes.push(slicer::custom_g_code::Item::new(1.2, slicer::custom_g_code::Type::ColorChange, 1, "#FF0000".to_string()));
+        m.plates_custom_gcodes.insert(1, info);
+        m.curr_plate_index = 1;
+        let got = m.get_curr_plate_custom_gcodes();
+        s += &format!(
+            " {} {} {} {} {} {}",
+            got.gcodes.len(),
+            hd(got.gcodes[0].print_z),
+            got.gcodes[0].gcode_type as i32,
+            got.gcodes[0].extruder,
+            ht(&got.gcodes[0].color),
+            got.mode as i32
+        );
+        m.curr_plate_index = 2;
+        s += &format!(" {}", m.get_curr_plate_custom_gcodes().gcodes.len());
+        o.out(s);
+    }
+    {
+        let w = &mut m.objects[1].volumes[0];
+        let i0 = w.is_assemble_initialized();
+        let mut t = Transformation::default();
+        t.set_offset(&Vec3d::new(1.0, -2.0, 3.0));
+        t.set_rotation(&Vec3d::new(0.1, 0.0, 0.2));
+        w.set_assemble_transformation(&t);
+        let mut s = format!("svd_vasm {} {} {}", hb(i0), hm(&w.get_assemble_transformation().matrix()), hb(w.is_assemble_initialized()));
+        let mut t2 = Transformation::default();
+        t2.set_offset(&Vec3d::new(4.0, 5.0, 6.0));
+        t2.set_rotation(&Vec3d::new(0.0, 0.3, 0.0));
+        w.set_assemble_from_transform(&t2.matrix());
+        s += &format!(" {}", hm(&w.get_assemble_transformation().matrix()));
+        w.set_assemble_offset(&Vec3d::new(7.0, 8.0, 9.0));
+        s += &format!(" {}", hm(&w.get_assemble_transformation().matrix()));
+        o.out(s);
+    }
 }
 
 fn read_vectors() -> String {

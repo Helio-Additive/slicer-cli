@@ -264,8 +264,11 @@ pub trait PolygonMeshProcessing {
         vertex_is_constrained_map: &[bool],
         collapse_constraints: bool,
     );
-    /// `PMP::repair_polygon_soup(points, polygons)`
-    fn repair_polygon_soup(&self, points: &mut Vec<Point_3>, polygons: &mut Vec<Vec<usize>>);
+    /// `PMP::repair_polygon_soup(points, polygons)`. Default: cgal-min's port (R1039,
+    /// polygon_mesh_processing/repair_polygon_soup.rs, verified against CGAL 5.4).
+    fn repair_polygon_soup(&self, points: &mut Vec<Point_3>, polygons: &mut Vec<Vec<usize>>) {
+        cgal_min::polygon_mesh_processing::repair_polygon_soup::repair_polygon_soup(points, polygons)
+    }
     /// `PMP::orient_polygon_soup(points, polygons)`. Default: cgal-min's port (R1037,
     /// polygon_mesh_processing/orient_polygon_soup.rs, verified against CGAL 5.4).
     fn orient_polygon_soup(&self, points: &mut Vec<Point_3>, polygons: &mut Vec<Vec<usize>>) -> bool {

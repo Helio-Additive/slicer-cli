@@ -489,6 +489,13 @@ pub struct GCodeWriter {
     /// `new_extruder_retracted_length` block in g_code.rs records it), taken by
     /// `after_custom_gcode` once the change G-code is written (TOOLCHANGE_SLOT_RETRACTED).
     pub m_share_pending_slot: Option<usize>,
+    /// R1039 FILAMENT_OWN_RETRACTION: `Extruder::m_retracted` of each filament the writer has left (0-based
+    /// filament id), for filaments that do not share an extruder (single_extruder_multi_material off).
+    m_filament_retracted: std::collections::BTreeMap<usize, f64>,
+    /// R1039 NOZZLE_STATUS_FLUSH: the filament the G-code processor's NozzleStatusRecorder holds in each nozzle
+    /// (MultiNozzleUtils.hpp 221-245; GCodeProcessor.cpp 6085-6129 records it at every T command), as the export's
+    /// GCode::set_extruder changes leave it.
+    m_nozzle_filaments: std::collections::BTreeMap<i32, u32>,
     /// GCode.cpp m_last_width — persistent LINE_WIDTH tag dedup state.
     last_width_tag: f32,
 
@@ -611,6 +618,8 @@ impl GCodeWriter {
             m_retracted_length: 0.0,
             m_share_retracted: vec![0.0, 0.0],
             m_share_pending_slot: None,
+            m_filament_retracted: std::collections::BTreeMap::new(),
+            m_nozzle_filaments: std::collections::BTreeMap::new(),
             last_width_tag: 0.0,
             gcode_origin_x: 0.0,
             gcode_origin_y: 0.0,
@@ -3877,6 +3886,33 @@ impl GCodeWriter {
     ///
     /// C++ reference: GCodeWriter::set_extruder()
     /// GCodeWriter.cpp:160-165
+    /// R1039 FILAMENT_OWN_RETRACTION (faithful): GCodeWriter::set_extruders builds each filament's Extruder with
+    /// `share_extruder = single_extruder_multi_material` (GCodeWriter.cpp 78); without it a filament keeps its own
+    /// `m_retracted` (Extruder.cpp 100-148, the arms of `retract` / `unretract` for an unshared extruder), so after a
+    /// tool change the writer's retraction is the new filament's: what it held when it was last left (0 before its
+    /// first use), and the old filament keeps what its tool-change retract left. The caller switches with
+    /// `set_extruder` right after (GCodeWriter::toolchange, GCodeWriter.cpp 419-425). The port kept one state for
+    /// all filaments (right for a shared extruder).
+    pub(crate) fn switch_unshared_filament_retraction(&mut self, old: usize, new: usize) {
+        self.m_filament_retracted.insert(old, self.m_retracted_length);
+        let retracted = self.m_filament_retracted.get(&new).copied().unwrap_or(0.0);
+        self.m_retracted_length = retracted;
+        self.retracted = retracted > 0.0;
+    }
+
+    /// R1039 NOZZLE_STATUS_FLUSH: `NozzleStatusRecorder::get_filament_in_nozzle` (None: `is_nozzle_empty`).
+    pub(crate) fn nozzle_filament(&self, nozzle: i32) -> Option<u32> {
+        self.m_nozzle_filaments.get(&nozzle).copied()
+    }
+
+    /// R1039 NOZZLE_STATUS_FLUSH: `NozzleStatusRecorder::set_nozzle_status(nozzle, filament)` at a T command; `seed`
+    /// only when nothing is recorded yet (the start G-code's load of the first filament).
+    pub(crate) fn set_nozzle_filament(&mut self, nozzle: i32, filament: u32, seed: bool) {
+        if !seed || self.m_nozzle_filaments.is_empty() {
+            self.m_nozzle_filaments.insert(nozzle, filament);
+        }
+    }
+
     pub fn set_extruder(&mut self, extruder: usize) {
         self.extruder_index = extruder;
         // GCodeWriter.cpp 419–426, Extruder.cpp 22–29.

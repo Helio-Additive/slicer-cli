@@ -429,6 +429,50 @@ pub fn transform_to_world() -> UnitQuaternion<f64> {
         * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), OCTREE_ROT[0])
 }
 
+// R1039 faithful gate EIGEN_MIN_FILL_ADAPTIVE_PIN: the octree's rotation as the pin's Eigen evaluates it (eigen-min
+// geometry/quaternion.rs: AngleAxisd -> Quaterniond, the arm64 quaternion product, toRotationMatrix, and
+// `_transformVector`; core/product_evaluators.rs: the lazy 3x3 product); =0 keeps nalgebra's UnitQuaternion.
+fn eigen_min_fill_adaptive_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("EIGEN_MIN_FILL_ADAPTIVE_PIN"))
+}
+
+/// FillAdaptive.cpp:407-410 `transform_to_world()`: `AngleAxisd(r2, Z) * AngleAxisd(r1, Y) * AngleAxisd(r0, X)`,
+/// i.e. the quaternion product `(qz * qy) * qx` (eigen-min `zyx_quaternion`).
+pub fn transform_to_world_eigen() -> eigen_min::geometry::quaternion::Quaterniond {
+    eigen_min::geometry::quaternion::zyx_quaternion(&[OCTREE_ROT[0], OCTREE_ROT[1], OCTREE_ROT[2]])
+}
+
+/// FillAdaptive.cpp:412-415 `transform_to_octree()`: `AngleAxisd(-r0, X) * AngleAxisd(-r1, Y) * AngleAxisd(-r2, Z)`,
+/// i.e. `(qx * qy) * qz`.
+pub fn transform_to_octree_eigen() -> eigen_min::geometry::quaternion::Quaterniond {
+    use eigen_min::geometry::quaternion::Quaterniond as Q;
+    Q::from_angle_axis(-OCTREE_ROT[0], &[1.0, 0.0, 0.0])
+        .mul(&Q::from_angle_axis(-OCTREE_ROT[1], &[0.0, 1.0, 0.0]))
+        .mul(&Q::from_angle_axis(-OCTREE_ROT[2], &[0.0, 0.0, 1.0]))
+}
+
+/// Quaternion.h `_transformVector(v)`: `uv = vec.cross(v); uv += uv; return v + w * uv + vec.cross(uv);` (the
+/// crosses fused per coordinate, the sum coefficient-wise and unfused).
+pub fn quaternion_transform_vector(q: &eigen_min::geometry::quaternion::Quaterniond, v: [f64; 3]) -> [f64; 3] {
+    use eigen_min::geometry::ortho_methods::cross3;
+    let qv = [q.x, q.y, q.z];
+    let mut uv = cross3(&qv, &v);
+    for c in uv.iter_mut() {
+        *c = *c + *c;
+    }
+    let c2 = cross3(&qv, &uv);
+    [v[0] + q.w * uv[0] + c2[0], v[1] + q.w * uv[1] + c2[1], v[2] + q.w * uv[2] + c2[2]]
+}
+
+/// `rot * v` for a `Matrix3d` and a `Vec3d` (eigen-min `mat3_mul_vec`: rows 0 and 1 in a packet, fused; row 2
+/// alone).
+pub fn mat3_mul_vec_eigen(rot: &nalgebra::Matrix3<f64>, v: Vec3d) -> Vec3d {
+    let m = [[rot[(0, 0)], rot[(0, 1)], rot[(0, 2)]], [rot[(1, 0)], rot[(1, 1)], rot[(1, 2)]], [rot[(2, 0)], rot[(2, 1)], rot[(2, 2)]]];
+    let r = eigen_min::core::product_evaluators::mat3_mul_vec(&m, &[v.x, v.y, v.z]);
+    Vec3d::new(r[0], r[1], r[2])
+}
+
 // FillAdaptive.cpp:407
 pub fn transform_to_octree() -> UnitQuaternion<f64> {
     // FillAdaptive.cpp:409
@@ -1877,8 +1921,12 @@ fn transform_center(pool: &mut [Cube], current_cube: usize, rot: &nalgebra::Matr
     // FillAdaptive.cpp:1461
     pool[current_cube].center_octree = pool[current_cube].center;
     // FillAdaptive.cpp:1463
-    let c = ev(pool[current_cube].center);
-    pool[current_cube].center = cv(rot * c);
+    if eigen_min_fill_adaptive_pin() {
+        pool[current_cube].center = mat3_mul_vec_eigen(rot, pool[current_cube].center);
+    } else {
+        let c = ev(pool[current_cube].center);
+        pool[current_cube].center = cv(rot * c);
+    }
     // FillAdaptive.cpp:1464
     let children = pool[current_cube].children;
     for &child in &children {
@@ -2095,7 +2143,12 @@ pub fn build_octree(
 
         // FillAdaptive.cpp:1498
         let up_vector = if support_overhangs_only {
-            cv(transform_to_octree() * ev(Vec3d::new(0.0, 0.0, 1.0)))
+            if eigen_min_fill_adaptive_pin() {
+                let r = quaternion_transform_vector(&transform_to_octree_eigen(), [0.0, 0.0, 1.0]);
+                Vec3d::new(r[0], r[1], r[2])
+            } else {
+                cv(transform_to_octree() * ev(Vec3d::new(0.0, 0.0, 1.0)))
+            }
         } else {
             Vec3d::zero()
         };
@@ -2138,11 +2191,16 @@ pub fn build_octree(
         {
             // Transform the octree to world coordinates to reduce computation when extracting infill lines.
             // FillAdaptive.cpp:1510
-            let rot = transform_to_world().to_rotation_matrix().into_inner();
+            let rot = if eigen_min_fill_adaptive_pin() {
+                let m = transform_to_world_eigen().to_rotation_matrix();
+                nalgebra::Matrix3::new(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2])
+            } else {
+                transform_to_world().to_rotation_matrix().into_inner()
+            };
             let root = octree.root_cube;
             transform_center(&mut octree.pool, root, &rot);
             // FillAdaptive.cpp:1512
-            octree.origin = cv(rot * ev(octree.origin));
+            octree.origin = if eigen_min_fill_adaptive_pin() { mat3_mul_vec_eigen(&rot, octree.origin) } else { cv(rot * ev(octree.origin)) };
         }
     }
 

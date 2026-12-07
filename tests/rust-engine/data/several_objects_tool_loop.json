@@ -1,4 +1,18 @@
 {
+ "heights-no-tower": {
+  "gcode": "5d6b8b6b85cc010055eacdf67761351fa37d101a77487460e7e907c0ae872ee3",
+  "lines": 37756,
+  "object_ids": 342,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "heights-tower-brim": {
+  "gcode": "beec2fcda62b2e97a1f37adcd63a195f5ce3554663d068046b1daa9b122b8b5f",
+  "lines": 53990,
+  "object_ids": 342,
+  "status": 0,
+  "tool_changes": 124
+ },
  "no-tower": {
   "gcode": "dc15de428b32c6a23b6c1b52ded5d250c4aa87f306e2d3ff637308846e0cc143",
   "lines": 43724,

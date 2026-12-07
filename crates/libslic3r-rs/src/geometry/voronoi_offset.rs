@@ -1768,4 +1768,49 @@ pub mod boost_polygon {
             }
         }
     }
+    /// VoronoiOffset.cpp:969-1010 `signed_vertex_distances(const VD &vd, const Lines &lines)` on the faithful diagram
+    /// (R1039): 0 on the contour; otherwise the distance to the first point cell around the vertex (rot_next from
+    /// its incident edge), or, with none, to the line of the cell of the edge the walk stopped at; negative inside.
+    /// `vd` shall be annotated ([`annotate_inside_outside`]).
+    pub fn signed_vertex_distances(vd: &VD, lines: &[Line]) -> Vec<f64> {
+        let mut out = vec![0.0f64; vd.num_vertices()];
+        for v in 0..vd.num_vertices() {
+            let vc = vertex_category(vd, v);
+            let dist;
+            if vc == VertexCategory::OnContour {
+                dist = 0.0;
+            } else {
+                let first_edge = vd.vertices()[v].incident_edge().expect("incident edge");
+                let mut edge = first_edge;
+                let mut point_cell: Option<usize> = None;
+                loop {
+                    let cell = vd.edges()[edge].cell().expect("cell");
+                    if vd.cells()[cell].contains_point() {
+                        point_cell = Some(cell);
+                        break;
+                    }
+                    edge = vd.rot_next(edge).expect("rot_next");
+                    if edge == first_edge {
+                        break;
+                    }
+                }
+                let vp = crate::geometry::Vec2d::new(vd.vertices()[v].x(), vd.vertices()[v].y());
+                let d = match point_cell {
+                    None => {
+                        // Project vertex onto a contour segment.
+                        let line = &lines[vd.cells()[vd.edges()[edge].cell().expect("cell")].source_index()];
+                        super::ray_point_distance(super::cast_double(line.a), super::cast_double(line.b - line.a), vp)
+                    }
+                    Some(cell) => {
+                        // Distance to a contour point.
+                        super::norm(super::cast_double(contour_point_lines(&vd.cells()[cell], lines)) - vp)
+                    }
+                };
+                dist = if vc == VertexCategory::Inside { -d } else { d };
+            }
+            out[v] = dist;
+        }
+        out
+    }
+
 }

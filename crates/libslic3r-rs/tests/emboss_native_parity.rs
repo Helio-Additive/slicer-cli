@@ -524,9 +524,9 @@ fn run_case(tag: &str, t: &mut Tok, want: &str, font: &[u8]) -> Result<String, S
             let scale = t.d();
             let shape = t.expolygons();
             let pr = ProjectScale::new(Box::new(ProjectZ::new(depth)), scale);
-            // Triangulation.cpp's asserts on its input are `assert!` in the crate's triangulation.rs
-            // and compiled out of the engine's release build: a shape that trips one is counted
-            // apart.
+            // Triangulation.cpp 89-100's asserts on its input are compiled out of the pin's build
+            // (NDEBUG); the test runs triangulation.rs the same way (TRIANGULATION_NDEBUG=1, set in
+            // emboss_matches_the_pin), so no case should stop on one.
             let its = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| polygons2model(&shape, &pr))) {
                 Ok(its) => its,
                 Err(_) => return Ok("assert".into()),
@@ -570,6 +570,9 @@ impl<'a> Tok<'a> {
 
 #[test]
 fn emboss_matches_the_pin() {
+    // The pin's vectors come from its NDEBUG build: Triangulation.cpp's input asserts do not run
+    // there, so they do not run here either (triangulation.rs `input_asserts`).
+    std::env::set_var("TRIANGULATION_NDEBUG", "1");
     let text = read_vectors();
     let font = font_bytes();
     let mut counts: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
@@ -626,6 +629,9 @@ fn emboss_matches_the_pin() {
     }
     println!("{summary}MODEL cases equal in every triangle: {model_whole}; stopped by an assert of triangulation.rs: {model_assert}");
     assert!(bad == 0, "{summary}first: {first_bad:#?}");
+    // R1039: with the pin's NDEBUG behaviour every MODEL case has the pin's whole triangle list.
+    assert_eq!(model_assert, 0, "a MODEL case stopped on an assert of triangulation.rs");
+    assert_eq!(Some(model_whole), counts.get("MODEL").map(|c| c.0), "MODEL cases with only the side quads equal");
     for tag in ["HEAL", "PRIV", "ALIGNX", "LINES", "FONT", "GLYPH", "GLYPH1", "RANGE", "TEXT", "PROJ", "UP", "ANGLE", "MODEL"] {
         assert!(counts.contains_key(tag), "no {tag} case in the vectors");
     }

@@ -263,9 +263,78 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1036 | The configuration structs from the pin's defaults; a settings file's lists split; a nil retraction length scaled per nozzle; the single-diameter filament map emptied as Print::apply does (an H2D job no longer refused); the first layer's tower wipe in the bed frame; a raft under an object's own height ranges; "don't care" supports with soluble or support filaments; the open-path clipping through ClipperLib; the Taubin fit and the polynomial fit bit for bit; four jobs joined the identical list. | PrintConfig, Config, main.cpp, PrintApply, GCode, GCodeWriter, PrintObject, Slicing, ToolOrdering, ClipperUtils, Geometry/Circle, Geometry/Curves, Polygon, Surface, SurfaceCollection, Model, ShortestPath, ExtrusionEntityCollection, Fill/FillBase, Flow | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1037 | Third-party code as minimal crates: `crates/eigen-min` (inverse, determinant, HouseholderQR, FullPivHouseholderQR, PartialPivLU) under the engine's inverses and `crates/cgal-min` (exact predicates, spatial_sort, Surface_mesh, polygon-soup repairs); the checklist's third-party section; the multi-diameter tower on the C++ driver with its blocks' width; the tree raft under a height range; set_extruder for tool changes without a tower; four of slicer_cli's result events; five jobs joined the identical list. | Eigen, CGAL, Geometry/VoronoiUtilsCgal, TriangleSelector, PrintApply, Measure, WipeTower, Print, PrintConfig, SupportParameters, GCode, GCodeWriter, GCode/GCodeProcessor, TriangleMesh, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1038 | Several objects one filament at a time across all objects (tower, brim, skirt, no tower); support layers off the object layers without a tower; CGAL's constrained Delaunay triangulation in cgal-min and Triangulation on it; ColPivHouseholderQR, JacobiSVD, quaternions and Euler angles in eigen-min; production-extension 3MF parts; print_sequence kept; per-filament soluble and support flags; slice_warning; expat's duplicate attributes and internal entities; eight jobs joined the identical list. | GCode, ToolOrdering, Print, GCodeWriter, Triangulation, CGAL, Eigen, Measure, PrintConfig, bbs_3mf, expat, GCode/GCodeProcessor, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1039 | Objects of different heights one filament at a time; several objects with set support filaments in the tool loop; a filament's own retraction without single_extruder_multi_material; the flush from the nozzle's status on an H2D; Vec3d dot / cross and cross2 as clang compiles Eigen's; the adaptive octree's rotation on eigen-min; Epeck's 2D point, Arr_segment_traits_2, the surface sweep and repair_polygon_soup in cgal-min; VoronoiVisualUtils and signed_vertex_distances on the faithful diagram; SlicingAdaptive; 27 Model functions; four jobs joined the identical list. | Print, GCode, ToolOrdering, GCodeWriter, Extruder, Point, Fill/FillAdaptive, SlicingAdaptive, Slicing, Model, Triangulation, Geometry/VoronoiVisualUtils, Geometry/VoronoiOffset, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1039. The fixtures keep R1038's bytes with the round's seven new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the sixty identical jobs stay byte-identical and
+  four join them (two cubes of 25.6 and 10.2 mm with a prime tower and a
+  brim, and without a tower; a tee on two filaments without a tower with
+  `single_extruder_multi_material` off and a skirt, and with ooze
+  prevention), sixty-four in all.
+  - `SEVERAL_OBJECTS_HEIGHTS` (ToolOrdering.cpp 557-575, 814-827; GCode.cpp
+    1730-1790): objects of different heights on the same layering share the
+    tool loop, the object of the most layers leading; the two cube jobs
+    17,771 of 19,824 and 14,418 of 19,391 to byte-identical.
+    `SEVERAL_OBJECTS_SUPPORTS` (ToolOrdering.cpp 557-603, 1112-1194; GCode.cpp
+    5262-5300, 5876-5912): several objects with both support filaments set
+    take the tool loop; two tees with supports and a tower 7,118 of 16,363
+    to 8,939 of 19,986 (placement: below).
+  - `FILAMENT_OWN_RETRACTION` (Extruder.cpp 100-148, GCodeWriter.cpp 78):
+    without `single_extruder_multi_material` each filament keeps its own
+    retraction state; the tee with a skirt 11,838 of 11,841 to
+    byte-identical, with ooze prevention and no skirt byte-identical.
+    `NOZZLE_STATUS_FLUSH` (GCode.cpp 8754-8776): a change to the other
+    extruder or to a filament of another nozzle flushes from what the
+    processor's nozzle status holds there (nothing for an empty nozzle); an
+    H2D tee without a tower has the pin's filament totals and tool changes
+    (tests/rust-engine/set_extruder_branches.py), 5,752 of 8,456 to 5,789 of
+    8,441 in order.
+  - `EIGEN_VEC3_ARITH_PIN`: `Point3F::dot` (Eigen 5's packet of two
+    products, `predux`, then the fused third), `Point3F::cross` (each
+    difference fused) and `PointF::cross` (Point.hpp `cross2`, the left
+    product fused) through eigen-min; 5,000 of 5,000 pairs equal to Eigen
+    5.0.1 for each (=0: 4,671, 2,965 and 3,664). `EIGEN_MIN_FILL_ADAPTIVE_PIN`
+    (FillAdaptive.cpp 404-415, 1463, 1504, 1510-1512): the octree's rotation
+    through eigen-min's quaternion product, `toRotationMatrix`,
+    `_transformVector` and lazy 3x3 product; 2,000 of 2,000 rotated centres
+    equal (nalgebra: 599). A coverage run over twelve identical jobs found
+    nalgebra still live in the seam placer's float norms and dots (5.6
+    million calls at SeamPlacer.cpp 1072) and one norm of the G-code
+    processor; R1038's records said none was.
+  - `CUT_PLANE_INVERSE_QUATERNION` (Model.cpp 2238-2266): the cut plane's
+    inverse matrix from Eigen's quaternion product (the three AngleAxis
+    matrices multiplied one by one were 1-2 ulps off); 27 more Model
+    functions verified, 1,369 lines equal.
+  - cgal-min: `Exact_predicates_exact_constructions_kernel::Point_2` on exact
+    rationals, `Arr_segment_traits_2`, `Surface_sweep_2` with CGAL's
+    `Multiset` (its red-black tree: stale status-line entries make
+    `find_lower` depend on the tree's shape) and events in a
+    `Compact_container` (a freed event's slot is reused, so a stale
+    left-event pointer can equal the next event):
+    `compute_intersection_points` 260 cases, 4,299 points equal to CGAL 5.4
+    in order. VoronoiUtilsCgal's `is_voronoi_diagram_planar_intersection`
+    runs on it (the pin calls it only in an assert).
+    `repair_polygon_soup`, 300 of 300 soups. Triangulation's input checks
+    run in debug builds; Emboss's 80 cases now all whole.
+  - VoronoiVisualUtils' `color_exterior`, `retrieve_point` and
+    `clip_infinite_edge` (300 diagrams, 4,556 edges) and VoronoiOffset's
+    `signed_vertex_distances` (300 diagrams) on the faithful diagram, bit
+    for bit; `sample_curved_edge` is untested (boost's `discretize` did not
+    return on one generated diagram). SlicingAdaptive's `prepare` (Eigen's
+    fused cross, the zero guard of `normalized`, libc++'s sort, the fused
+    `lerp`), `next_layer_height` and `horizontal_facet_distance`, and
+    `layer_height_profile_adaptive`: 240 objects equal to the pin's (no
+    caller outside the GUI, no gate).
+  - Findings left open: the arrangement's brim width for supports
+    (ModelArrange.cpp 158-176; several model files with supports are
+    placed 5 mm closer per side); ooze prevention with a skirt (the infinite
+    skirt and `OozePrevention`); printing by object and #55 step 2 (plans
+    in the round's notes, no code); 62 keys `set_deserialize` drops, of
+    which `reduce_crossing_wall` and `travel_speed_z` differ downstream
+    (travel paths, the time estimate); nalgebra in the seam placer.
 - R1038. The fixtures keep R1037's bytes with the round's fourteen new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the fifty-two identical jobs stay byte-identical

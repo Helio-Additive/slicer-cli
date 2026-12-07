@@ -123,6 +123,12 @@ impl SlicingAdaptive {
         self.m_faces.clear();
     }
 
+    /// The faces `prepare` collected, in their sorted order (SlicingAdaptive.hpp:37 `m_faces`, protected in the C++;
+    /// read by tests/slicing_adaptive_native_parity.rs through a subclass in its generator).
+    pub fn faces(&self) -> &[FaceZ] {
+        &self.m_faces
+    }
+
     /// SlicingAdaptive.hpp:18
     /// `void set_slicing_parameters(SlicingParameters params) { m_slicing_params = params; }`
     pub fn set_slicing_parameters(&mut self, params: SlicingParams) {
@@ -138,35 +144,23 @@ impl SlicingAdaptive {
         // TriangleMesh       mesh           = object.raw_mesh();
         // const ModelInstance &first_instance = *object.instances.front();
         // mesh.transform(first_instance.get_matrix(), first_instance.is_left_handed());
-        //
-        // DIVERGENCE (model-level, blocked on a cross-module refactor — see model.rs:15-19):
-        // the Rust `ModelObject` stores a single merged `mesh` rather than C++'s
-        // `ModelVolumePtrs volumes`. `ModelObject::raw_mesh()` (Model.cpp:1491) iterates the
-        // model-part volumes, transforms each by its own `v->get_matrix()`, and merges them;
-        // the single-mesh representation cannot reproduce per-volume matrices, so for a
-        // multi-volume object the collected face set differs. For the common single-volume
-        // object the merged `mesh` IS the raw mesh and this is exact.
-        //
-        // The `is_left_handed()` argument to `mesh.transform(matrix, fix_left_handed)` only
-        // flips triangle WINDING (so STL normals stay outward-facing). `prepare` derives
-        // FaceZ purely from `std::abs(n.z())` (n_cos) and `sqrt(n.x()^2 + n.y()^2)` (n_sin)
-        // plus the vertex Z span — all winding/sign independent — so the missing winding flip
-        // has ZERO effect on this function's output and is not a parity concern here.
-        let mut mesh = object.mesh.clone();
+        // R1039: the object's model-part volumes, each by its own matrix (Model.cpp raw_mesh), in float
+        // (`its_transform`), then the first instance's matrix; the merged `ModelObject::mesh` was used before.
+        let mut mesh = object.raw_mesh();
         let first_instance = object.instances.first().expect("object.instances.front()");
-        mesh.transform(&first_instance.transform());
+        mesh.transform(&first_instance.get_matrix(false, false, false, false), first_instance.is_left_handed());
 
         // 1) Collect faces from mesh.
         // SlicingAdaptive.cpp:84
-        self.m_faces.reserve(mesh.indices().len());
+        self.m_faces.reserve(mesh.its.indices.len());
         // SlicingAdaptive.cpp:85
-        let vertices = mesh.vertices();
-        for face in mesh.indices() {
+        let vertices = &mesh.its.vertices;
+        for face in &mesh.its.indices {
             // SlicingAdaptive.cpp:86
             // stl_vertex vertex[3] = { mesh.its.vertices[face[0]], mesh.its.vertices[face[1]], mesh.its.vertices[face[2]] };
-            let v0 = &vertices[face.indices[0] as usize];
-            let v1 = &vertices[face.indices[1] as usize];
-            let v2 = &vertices[face.indices[2] as usize];
+            let v0 = &vertices[face[0] as usize];
+            let v1 = &vertices[face[1] as usize];
+            let v2 = &vertices[face[2] as usize];
             // SlicingAdaptive.cpp:87
             // stl_vertex n = face_normal_normalized(vertex);
             //
@@ -174,58 +168,56 @@ impl SlicingAdaptive {
             //   face_normal(vertex)            = (vertex[1] - vertex[0]).cross(vertex[2] - vertex[1]).normalized();
             //   face_normal_normalized(vertex) = face_normal(vertex).normalized();
             // i.e. the cross product is normalized TWICE, and all arithmetic is in `float`
-            // (`stl_vertex`/`Vec3f`). Eigen's `.normalized()` divides each component by
-            // `norm() = sqrt(x*x + y*y + z*z)` with NO zero-guard (a degenerate face yields a
-            // NaN/inf normal, exactly as in C++). Mirror that here: f32 throughout, no guard,
-            // applied twice.
-            let e1x = (v1.x - v0.x) as f32;
-            let e1y = (v1.y - v0.y) as f32;
-            let e1z = (v1.z - v0.z) as f32;
-            let e2x = (v2.x - v1.x) as f32;
-            let e2y = (v2.y - v1.y) as f32;
-            let e2z = (v2.z - v1.z) as f32;
+            // (`stl_vertex`/`Vec3f`). R1039: Eigen's cross product (OrthoMethods.h cross_impl,
+            // `lhs(1) * rhs(2) - lhs(2) * rhs(1)` per component, one expression) is contracted by clang
+            // at -ffp-contract=on into `fma(lhs(1), rhs(2), -(lhs(2) * rhs(1)))`; `.normalized()`
+            // (Dot.h) takes `z = squaredNorm()` (the redux `(x*x + y*y) + z*z`, unfused: separate
+            // functors) and returns the vector unchanged when `z <= 0` (a degenerate face keeps its
+            // zero normal), else divides each component by `sqrt(z)`. f32 throughout, applied twice.
+            let e1x = v1.x - v0.x;
+            let e1y = v1.y - v0.y;
+            let e1z = v1.z - v0.z;
+            let e2x = v2.x - v1.x;
+            let e2y = v2.y - v1.y;
+            let e2z = v2.z - v1.z;
             // cross product e1 x e2  (== (v1 - v0).cross(v2 - v1))
-            let mut nx = e1y * e2z - e1z * e2y;
-            let mut ny = e1z * e2x - e1x * e2z;
-            let mut nz = e1x * e2y - e1y * e2x;
-            // face_normal: first .normalized()
-            let len1 = (nx * nx + ny * ny + nz * nz).sqrt();
-            nx /= len1;
-            ny /= len1;
-            nz /= len1;
-            // face_normal_normalized: second .normalized()
-            let len2 = (nx * nx + ny * ny + nz * nz).sqrt();
-            nx /= len2;
-            ny /= len2;
-            nz /= len2;
+            let mut nx = e1y.mul_add(e2z, -(e1z * e2y));
+            let mut ny = e1z.mul_add(e2x, -(e1x * e2z));
+            let mut nz = e1x.mul_add(e2y, -(e1y * e2x));
+            // face_normal: first .normalized(); face_normal_normalized: the second.
+            for _ in 0..2 {
+                let z = nx * nx + ny * ny + nz * nz;
+                if z > 0.0 {
+                    let len = z.sqrt();
+                    nx /= len;
+                    ny /= len;
+                    nz /= len;
+                }
+            }
             // SlicingAdaptive.cpp:88-91
             // std::pair<float, float> face_z_span {
             //     std::min(std::min(vertex[0].z(), vertex[1].z()), vertex[2].z()),
             //     std::max(std::max(vertex[0].z(), vertex[1].z()), vertex[2].z())
             // };
-            let z0 = v0.z as f32;
-            let z1 = v1.z as f32;
-            let z2 = v2.z as f32;
+            let (z0, z1, z2) = (v0.z, v1.z, v2.z);
             let face_z_span = (z0.min(z1).min(z2), z0.max(z1).max(z2));
             // SlicingAdaptive.cpp:92
             // m_faces.emplace_back(FaceZ({ face_z_span, std::abs(n.z()), std::sqrt(n.x() * n.x() + n.y() * n.y()) }));
+            // `std::sqrt(n.x() * n.x() + n.y() * n.y())` is one expression: `fma(n.x(), n.x(), n.y() * n.y())`.
             self.m_faces.push(FaceZ {
                 z_span: face_z_span,
                 n_cos: nz.abs(),
-                n_sin: (nx * nx + ny * ny).sqrt(),
+                n_sin: nx.mul_add(nx, ny * ny).sqrt(),
             });
         }
 
         // 2) Sort faces lexicographically by their Z span.
         // SlicingAdaptive.cpp:96
         // std::sort(m_faces.begin(), m_faces.end(), [](const FaceZ &f1, const FaceZ &f2) { return f1.z_span < f2.z_span; });
-        self.m_faces.sort_by(|f1, f2| {
-            // std::pair operator< : compares .first, then .second
-            f1.z_span
-                .0
-                .partial_cmp(&f2.z_span.0)
-                .unwrap()
-                .then(f1.z_span.1.partial_cmp(&f2.z_span.1).unwrap())
+        // R1039: libc++'s std::sort (introsort, not stable: faces of equal spans end in its order), with
+        // std::pair's operator< (first, then second).
+        crate::clipper::libcxx_sort(&mut self.m_faces, |f1, f2| {
+            f1.z_span.0 < f2.z_span.0 || (!(f2.z_span.0 < f1.z_span.0) && f1.z_span.1 < f2.z_span.1)
         });
     }
 
@@ -401,21 +393,27 @@ impl SlicingAdaptive {
 #[inline]
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     debug_assert!(t >= -(EPSILON) && t <= 1.0 + EPSILON);
-    (1.0 - t) * a + t * b
+    // One expression: clang contracts it into `fma(1 - t, a, t * b)`.
+    (1.0 - t).mul_add(a, t * b)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::triangle_mesh::TriangleMesh;
 
-    fn make_slicer(mesh: TriangleMesh) -> SlicingAdaptive {
-        let mut object = ModelObject::new("test", mesh);
+    // R1039: prepare reads the object's model-part volumes (raw_mesh), as the C++ does.
+    fn make_slicer(its: crate::triangle_mesh::indexed_triangle_set) -> SlicingAdaptive {
+        let mut object = ModelObject::new_for_model();
+        object.add_volume_mesh(
+            crate::triangle_mesh::ModelMesh::from_its(its),
+            crate::model::ModelVolumeType::ModelPart,
+            false,
+        );
+        object.add_instance();
         let mut sa = SlicingAdaptive::default();
         let mut params = SlicingParams::default();
         params.object_print_z_max = 10.0;
         sa.set_slicing_parameters(params);
-        object.instances = vec![crate::model::Instance::default()];
         sa.prepare(&object);
         sa
     }
@@ -458,8 +456,7 @@ mod tests {
 
     #[test]
     fn test_prepare_cube() {
-        let mesh = TriangleMesh::cube(10.0);
-        let sa = make_slicer(mesh);
+        let sa = make_slicer(crate::triangle_mesh::its_make_cube(10.0, 10.0, 10.0));
         assert!(!sa.m_faces.is_empty());
         // Faces sorted lexicographically by z_span.
         for i in 1..sa.m_faces.len() {
@@ -471,8 +468,7 @@ mod tests {
 
     #[test]
     fn test_next_layer_height_bounds() {
-        let mesh = TriangleMesh::cube(10.0);
-        let sa = make_slicer(mesh);
+        let sa = make_slicer(crate::triangle_mesh::its_make_cube(10.0, 10.0, 10.0));
         let mut current_facet = 0usize;
         let h = sa.next_layer_height(0.0, 0.5, &mut current_facet);
         assert!(h >= sa.m_slicing_params.min_layer_height as f32 - 1e-6);
@@ -481,8 +477,7 @@ mod tests {
 
     #[test]
     fn test_horizontal_facet_distance_max() {
-        let mesh = TriangleMesh::cube(10.0);
-        let sa = make_slicer(mesh);
+        let sa = make_slicer(crate::triangle_mesh::its_make_cube(10.0, 10.0, 10.0));
         let d = sa.horizontal_facet_distance(0.0);
         assert!(d > 0.0);
     }

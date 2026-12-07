@@ -953,6 +953,104 @@ static void scenario_r1036()
         s += " " + hB(ci.is_from_upper);
         out(s);
     }
+    // R1039: ModelObject::convex_hull_2d (Model.cpp 1820-1850), ModelObject::calculate_cut_plane_inverse_matrix
+    // (2238-2266), Model::set_object_backup_id / get_object_backup_id, both overloads (751-769)
+    out("svd_ohull " + POLY(m.objects[1]->convex_hull_2d(m.objects[1]->instances[0]->get_matrix())));
+    {
+        std::array<Vec3d, 4> pp{Vec3d(0, 0, 1), Vec3d(10, 0, 2), Vec3d(10, 10, 3), Vec3d(0, 10, 2)};
+        out("svd_cutinv " + hM(m.objects[0]->calculate_cut_plane_inverse_matrix(pp)));
+    }
+    {
+        m.set_object_backup_id(*m.objects[0], 7);
+        int b1 = m.get_object_backup_id(*m.objects[1]);
+        int b0 = m.get_object_backup_id(*m.objects[0]);
+        const Model &cm = m;
+        out("bkid " + hI(b0) + " " + hI(b1) + " " + hI(cm.get_object_backup_id(*m.objects[1])));
+    }
+    // R1039: a cut connector volume: ModelVolume::is_from_upper / is_cut_connector / reset_from_upper /
+    // invalidate_cut_info (Model.hpp 981-985) and apply_tolerance (Model.cpp 3360-3397)
+    {
+        ModelVolume *w = m.objects[2]->volumes[0];
+        w->cut_info = ModelVolume::CutInfo(CutConnectorType::Plug, 5.f, 3.f, 0.1f, 0.2f, true);
+        w->set_rotation(Vec3d(0.2, 0.1, 0.3));
+        std::string s = "cutv " + hB(w->is_from_upper()) + hB(w->is_cut_connector());
+        w->apply_tolerance();
+        out("svd_tol " + hM(w->get_matrix()));
+        w->reset_from_upper();
+        w->invalidate_cut_info();
+        out(s + " " + hB(w->is_from_upper()) + hB(w->is_cut_connector()));
+    }
+    // R1039: ModelVolume::set_part_guid / set_assembly_src_guid / set_origin_mesh_render_type /
+    // get_origin_mesh_or_vertice_render (Model.hpp 1181-1193), Model::set_need_backup / is_need_backup (Model.cpp
+    // 1269-1272, 1917-1920), Model::add_material / get_material (Model.hpp 1868-1875)
+    {
+        ModelVolume *w = m.objects[2]->volumes[0];
+        w->set_part_guid("pg-1");
+        w->set_assembly_src_guid("asg-2");
+        w->set_origin_mesh_render_type(false);
+        bool r0 = w->get_origin_mesh_or_vertice_render();
+        w->set_origin_mesh_render_type(true);
+        out("vguid " + hT(w->part_guid()) + " " + hT(w->assembly_src_guid()) + " " + hB(r0) + " " + hB(w->get_origin_mesh_or_vertice_render()));
+        bool nb0 = m.is_need_backup();
+        m.set_need_backup();
+        m.add_material("mat-A");
+        out("nbk " + hB(nb0) + " " + hB(m.is_need_backup()) + " " + hB(m.get_material("mat-A") != nullptr) + " " + hB(m.get_material("none") != nullptr));
+    }
+    // R1039: ModelVolume::set_text_configuration (Model.cpp 3945-3947) and check_boldness_skew_min_max (3949-3965)
+    {
+        ModelVolume *w = m.objects[2]->volumes[0];
+        const float cases[4][2] = {{1.5f, 0.3f}, {3.f, -0.7f}, {-2.f, 0.9f}, {0.f, 0.f}};
+        std::string s = "tcfg";
+        for (int k = 0; k < 4; ++k) {
+            TextConfiguration tc;
+            if (k < 3) { tc.style.prop.boldness = cases[k][0]; tc.style.prop.skew = cases[k][1]; }
+            w->set_text_configuration(tc);
+            w->check_boldness_skew_min_max(-1.f, 2.f, -0.5f, 0.5f);
+            const FontProp &p = w->get_text_configuration().style.prop;
+            s += " " + hB(p.boldness.has_value()) + ":" + hF(p.boldness.value_or(-9.f)) + ":" + hB(p.skew.has_value()) + ":" + hF(p.skew.value_or(-9.f));
+        }
+        out(s);
+    }
+    // R1039: Model::SetDesigner (Model.hpp 1745-1752), the assembly JSON strings (1758-1776),
+    // get_curr_plate_custom_gcodes (1792-1797)
+    {
+        m.SetDesigner("des-1", "uid-2");
+        m.set_assembly_tree_json_str("{\"t\":1}");
+        m.set_assembly_steps_json_str("{\"s\":2}");
+        m.set_assembly_model_json_str("{\"m\":3}");
+        const Model &cm = m;
+        out("desg " + hT(m.design_info->Designer) + " " + hT(m.design_info->DesignerUserId) + " " + hT(cm.get_assembly_tree_json_str()) + " " +
+            hT(cm.get_assembly_steps_json_str()) + " " + hT(cm.get_assembly_model_json_str()));
+        std::string s = "cgc " + hI((long long) m.get_curr_plate_custom_gcodes().gcodes.size());
+        CustomGCode::Info info;
+        info.mode = CustomGCode::SingleExtruder;
+        info.gcodes.push_back(CustomGCode::Item{1.2, CustomGCode::ColorChange, 1, "#FF0000", ""});
+        m.plates_custom_gcodes[1] = info;
+        m.curr_plate_index = 1;
+        CustomGCode::Info got = m.get_curr_plate_custom_gcodes();
+        s += " " + hI((long long) got.gcodes.size()) + " " + hD(got.gcodes[0].print_z) + " " + hI(int(got.gcodes[0].type)) + " " + hI(got.gcodes[0].extruder) + " " + hT(got.gcodes[0].color) + " " + hI(int(got.mode));
+        m.curr_plate_index = 2;
+        s += " " + hI((long long) m.get_curr_plate_custom_gcodes().gcodes.size());
+        out(s);
+    }
+    // R1039: the volume's assemble transformation (Model.hpp 1127-1131, Model.cpp 3634-3650)
+    {
+        ModelVolume *w = m.objects[1]->volumes[0];
+        bool i0 = w->is_assemble_initialized();
+        Geometry::Transformation t;
+        t.set_offset(Vec3d(1, -2, 3));
+        t.set_rotation(Vec3d(0.1, 0, 0.2));
+        w->set_assemble_transformation(t);
+        std::string s = "svd_vasm " + hB(i0) + " " + hM(w->get_assemble_transformation().get_matrix()) + " " + hB(w->is_assemble_initialized());
+        Geometry::Transformation t2;
+        t2.set_offset(Vec3d(4, 5, 6));
+        t2.set_rotation(Vec3d(0, 0.3, 0));
+        w->set_assemble_from_transform(t2.get_matrix());
+        s += " " + hM(w->get_assemble_transformation().get_matrix());
+        w->set_assemble_offset(Vec3d(7, 8, 9));
+        s += " " + hM(w->get_assemble_transformation().get_matrix());
+        out(s);
+    }
 }
 
 int main()

@@ -967,11 +967,14 @@ impl PointF {
         self.x * other.x + self.y * other.y
     }
 
-    /// Cross product (2D pseudo-cross product).
-    ///
-    /// Point.hpp:86-89
+    /// Cross product (2D pseudo-cross product): Point.hpp:88-92 `cross2` of `Vec2d`, one expression, so clang
+    /// fuses the left product (`fma(x1, y2, -(y1 * x2))`), under the faithful gate EIGEN_VEC3_ARITH_PIN (R1039);
+    /// =0 the earlier unfused difference.
     #[inline]
     pub fn cross(&self, other: &PointF) -> CoordF {
+        if eigen_vec3_arith_pin() {
+            return self.x.mul_add(other.y, -(self.y * other.x));
+        }
         self.x * other.y - self.y * other.x
     }
 
@@ -1384,15 +1387,25 @@ impl Point3F {
         }
     }
 
-    /// Dot product.
+    /// Dot product: `Vec3d::dot` (Eigen 5 InnerProduct.h: a packet of the first two products, `predux`, then
+    /// the third through the fused `pmadd`) under the faithful gate EIGEN_VEC3_ARITH_PIN (R1039, eigen-min
+    /// core/dot.rs `dot3`); =0 the earlier unfused sum.
     #[inline]
     pub fn dot(&self, other: &Point3F) -> CoordF {
+        if eigen_vec3_arith_pin() {
+            return eigen_min::core::dot::dot3(&[self.x, self.y, self.z], &[other.x, other.y, other.z]);
+        }
         self.x * other.x + self.y * other.y + self.z * other.z
     }
 
-    /// Cross product.
+    /// Cross product: `Vec3d::cross` (OrthoMethods.h, each difference fused by clang) under the faithful gate
+    /// EIGEN_VEC3_ARITH_PIN (R1039, eigen-min geometry/ortho_methods.rs `cross3`); =0 the earlier unfused one.
     #[inline]
     pub fn cross(&self, other: &Point3F) -> Point3F {
+        if eigen_vec3_arith_pin() {
+            let c = eigen_min::geometry::ortho_methods::cross3(&[self.x, self.y, self.z], &[other.x, other.y, other.z]);
+            return Point3F { x: c[0], y: c[1], z: c[2] };
+        }
         Point3F {
             x: self.y * other.z - self.z * other.y,
             y: self.z * other.x - self.x * other.z,
@@ -3025,4 +3038,12 @@ impl<T: crate::multi_point::MultiPoint> PointProjectionOntoMultiPoint<T> for Poi
         // Point.cpp:143 `poly.first_point()`, 146 `poly.lines()`
         self.projection_onto_multi_point_overload(poly.points()[0], &poly.lines())
     }
+}
+
+/// R1039 faithful gate EIGEN_VEC3_ARITH_PIN: `Point3F::dot` / `Point3F::cross` / `PointF::cross` (the ports of
+/// `Vec3d::dot`, `Vec3d::cross` and `cross2(Vec2d, Vec2d)`) evaluate as the pin's Eigen build does; =0 keeps the
+/// earlier unfused arithmetic.
+pub fn eigen_vec3_arith_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("EIGEN_VEC3_ARITH_PIN"))
 }

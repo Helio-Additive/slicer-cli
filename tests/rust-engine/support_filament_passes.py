@@ -56,6 +56,10 @@ CASES = {
     # tower: the support layers keep their own heights, each one off the object's print_z gets layer tools of its
     # own (ToolOrdering.cpp 305-347, 1112-1194), and an object layer after it changes back (GCode.cpp 5713-5719).
     "no-tower-normal-auto": dict(TWO, support_type="normal(auto)", enable_prime_tower="0"),
+    # R1039 FILAMENT_OWN_RETRACTION: the "don't care" job without the tower and without
+    # single_extruder_multi_material: each filament's Extruder keeps its own retraction (GCodeWriter.cpp 78,
+    # Extruder.cpp 100-148), so after GCode::set_extruder the new filament retracts for its first travel.
+    "no-tower-dontcare-semm-off": dict(DONTCARE, enable_prime_tower="0", single_extruder_multi_material="0"),
 }
 # None (R1035): every file is slicer_cli's.
 OPEN = {}

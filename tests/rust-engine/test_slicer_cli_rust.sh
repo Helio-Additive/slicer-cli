@@ -232,6 +232,8 @@ expect_exit several-model-files 0 -- python3 "$ROOT/tests/rust-engine/several_mo
 expect_exit several-objects-tool-loop 0 -- python3 "$ROOT/tests/rust-engine/several_objects_tool_loop.py" "$BIN"
 # Supports with the base on filament 1 and the interface on filament 2 (ToolOrdering.cpp 1112-1194, GCode.cpp 5895-5912).
 expect_exit support-filament-passes 0 -- python3 "$ROOT/tests/rust-engine/support_filament_passes.py" "$BIN"
+# An H2D tee without a prime tower: a change to the other nozzle flushes from what that nozzle holds (GCode.cpp 8754-8776).
+expect_exit set-extruder-branches 0 -- python3 "$ROOT/tests/rust-engine/set_extruder_branches.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -184,6 +184,14 @@ fn has_self_intersection(points: &Points, constrained_half_edges: &HalfEdges) ->
 // class Triangulation  (Triangulation.cpp:86-329)
 // ============================================================================
 
+/// Whether Triangulation.cpp 89-100's input `assert`s run. The pin's build defines NDEBUG, so
+/// they never run there and a release build of this crate never runs them either; a build with
+/// debug assertions runs them unless `TRIANGULATION_NDEBUG=1` (set by tests that compare with the
+/// pin's output on inputs outside those preconditions, e.g. tests/emboss_native_parity.rs).
+pub fn input_asserts() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("TRIANGULATION_NDEBUG").map_or(true, |v| v != "1")
+}
+
 /// Connect points by triangulation to create filled surface by triangles.
 /// Input points have to be unique.
 ///
@@ -191,28 +199,31 @@ fn has_self_intersection(points: &Points, constrained_half_edges: &HalfEdges) ->
 ///
 /// The triangulation runs on crates/cgal-min's `Constrained_Delaunay_triangulation_2` (a port
 /// of CGAL 5.4's), behind the faithful gate TRIANGULATION_CGAL_CDT. The C++ `assert`s are
-/// compiled out in the pin's build (NDEBUG), so they are `debug_assert!`s here.
+/// compiled out in the pin's build (NDEBUG); here they run only in a build with debug assertions
+/// (see [`input_asserts`]).
 pub fn triangulate(points: &Points, constrained_half_edges: &HalfEdges) -> Result<Indices> {
-    // Triangulation.cpp:89
-    debug_assert!(!points.is_empty());
-    // Triangulation.cpp:90
-    debug_assert!(!constrained_half_edges.is_empty());
-    // constrained must be sorted
-    // Triangulation.cpp:92-93
-    debug_assert!(constrained_half_edges.windows(2).all(|w| w[0] <= w[1]));
-    // check that there is no duplicit constrained edge
-    // Triangulation.cpp:95
-    debug_assert!(constrained_half_edges
-        .windows(2)
-        .all(|w| w[0] != w[1]));
-    // edges can NOT contain bidirectional constrained
-    // Triangulation.cpp:97
-    debug_assert!(!has_bidirectional_constrained(constrained_half_edges));
-    // check that there is only unique poistion of points
-    // Triangulation.cpp:99
-    debug_assert!(is_unique(points));
-    // Triangulation.cpp:100
-    debug_assert!(!has_self_intersection(points, constrained_half_edges));
+    if input_asserts() {
+        // Triangulation.cpp:89
+        debug_assert!(!points.is_empty());
+        // Triangulation.cpp:90
+        debug_assert!(!constrained_half_edges.is_empty());
+        // constrained must be sorted
+        // Triangulation.cpp:92-93
+        debug_assert!(constrained_half_edges.windows(2).all(|w| w[0] <= w[1]));
+        // check that there is no duplicit constrained edge
+        // Triangulation.cpp:95
+        debug_assert!(constrained_half_edges
+            .windows(2)
+            .all(|w| w[0] != w[1]));
+        // edges can NOT contain bidirectional constrained
+        // Triangulation.cpp:97
+        debug_assert!(!has_bidirectional_constrained(constrained_half_edges));
+        // check that there is only unique poistion of points
+        // Triangulation.cpp:99
+        debug_assert!(is_unique(points));
+        // Triangulation.cpp:100
+        debug_assert!(!has_self_intersection(points, constrained_half_edges));
+    }
 
     // TRIANGULATION_CGAL_CDT=0 keeps the earlier arm: no triangles (the CGAL triangulation was
     // not ported then).

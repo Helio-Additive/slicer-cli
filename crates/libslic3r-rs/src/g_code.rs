@@ -6805,9 +6805,37 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         let number_of_extruders = pp_strings(&cfg, "filament_colour").len();
         let grab_purge_volume = pp_get_at(&pp_floats(&cfg, "grab_length"), new_extruder_id.max(0) as usize) as f32 * new_filament_area;
         let flush_multiplier = pp_get_at(&pp_floats(&cfg, "flush_multiplier"), new_extruder_id.max(0) as usize) as f32;
-        let mut wipe_volume =
-            flush_matrix.get(old_filament as usize * number_of_extruders + new_filament_id as usize).copied().unwrap_or(0.0);
-        wipe_volume *= flush_multiplier;
+        // R1039 NOZZLE_STATUS_FLUSH (faithful): GCode.cpp 8754-8776, a change to another extruder or to a filament of
+        // another nozzle (`are_filaments_same_nozzle`) flushes from what the processor's nozzle status holds in the
+        // new nozzle (`switch_to_nozzle`: nothing for an empty nozzle, else flush_matrix[filament in nozzle][new]);
+        // otherwise from the old filament. The status starts with the start G-code's load of the first filament
+        // (its T line, GCodeProcessor.cpp 6085-6129) and follows every change made here. FIDELITY-NOTE: the changes
+        // a prime tower makes are not recorded (a print with a tower changes here only before its first layer).
+        // `=0`: always from the old filament.
+        let nozzle_status = crate::faithful_gate("NOZZLE_STATUS_FLUSH") && group.is_some();
+        if nozzle_status {
+            writer.set_nozzle_filament(old_nozzle_id, old_filament, true);
+        }
+        let other_nozzle = nozzle_status
+            && (old_extruder_id != new_extruder_id
+                || !group.as_ref().is_some_and(|g| {
+                    g.are_filaments_same_nozzle(old_filament as i32, new_filament_id as i32, st.layer_index)
+                }));
+        let wipe_volume = if other_nozzle {
+            match writer.nozzle_filament(new_nozzle_id) {
+                None => 0.0,
+                Some(in_nozzle) => {
+                    flush_matrix.get(in_nozzle as usize * number_of_extruders + new_filament_id as usize).copied().unwrap_or(0.0)
+                        * flush_multiplier
+                }
+            }
+        } else {
+            flush_matrix.get(old_filament as usize * number_of_extruders + new_filament_id as usize).copied().unwrap_or(0.0)
+                * flush_multiplier
+        };
+        if nozzle_status {
+            writer.set_nozzle_filament(new_nozzle_id, new_filament_id, false);
+        }
         let wipe_volume = (wipe_volume - grab_purge_volume).max(0.0);
         let old_filament_area = area(old_filament);
         let mut old_filament_e_feedrate = (60.0 * pp_get_at(&max_vol, old_cfg_idx) / old_filament_area as f64) as i32;
@@ -6946,6 +6974,11 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         }
         // GCode.cpp 8916-8926: the writer switches; the T command only when the template has none.
         let prefix = "T";
+        // R1039 FILAMENT_OWN_RETRACTION (faithful): without single_extruder_multi_material the new filament's own
+        // retraction (Extruder.cpp 100-148, GCodeWriter.cpp 78). `=0`: the old filament's state carries over.
+        if !pp_bool(&cfg, "single_extruder_multi_material").unwrap_or(true) && crate::faithful_gate("FILAMENT_OWN_RETRACTION") {
+            writer.switch_unshared_filament_retraction(old_filament as usize, new_filament_id as usize);
+        }
         writer.set_extruder(new_filament_id as usize);
         if !custom_gcode_changes_tool(&toolchange_gcode_parsed, prefix, new_filament_id) {
             gcode += &format!("{prefix}{new_filament_id}\n");

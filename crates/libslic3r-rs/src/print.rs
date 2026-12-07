@@ -2150,7 +2150,9 @@ impl Print {
                 .optimized_layer_tools
                 .iter()
                 .find(|(z, _)| (z - print_z).abs() < 1e-4)
-                .filter(|_| several_tool_loop && j - i > 1)
+                // R1039 SEVERAL_OBJECTS_HEIGHTS: also a layer above the shorter objects, where one instance is left
+                // (the pin's loop is the same; the tool change writes that instance's labels around it).
+                .filter(|_| several_tool_loop && (j - i > 1 || crate::faithful_gate("SEVERAL_OBJECTS_HEIGHTS")))
             {
                 Some((_, tools)) if !tools.is_empty() => tools.iter().map(|&t| Some(t)).collect(),
                 _ => vec![None],
@@ -2160,7 +2162,19 @@ impl Print {
             // -- Per-object iteration -- GCode.cpp:4570-4768 --
             for ltp in &all_layers[i..j] {
                 if let Some(tool) = pass_tool {
-                    if !layer_feature_tools(ltp.layer).contains(&tool) {
+                    // R1039 SEVERAL_OBJECTS_SUPPORTS: an instance with supports is in its support and interface
+                    // filaments' passes too (GCode.cpp 5262-5300 `by_extruder[extruder].support`, 5550-5552).
+                    let support_tool = support_passes_export.is_some_and(|(support_set, interface_set)| {
+                        ltp.support_layer.and_then(|sl| sl.support_fills.as_ref()).is_some_and(|fills| {
+                            use crate::extrusion_entity::ExtrusionRole;
+                            fills.entities.iter().any(|ee| match crate::gcode::exporter::get_entity_role(ee) {
+                                ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition => support_set == Some(tool),
+                                ExtrusionRole::SupportMaterialInterface => interface_set == Some(tool),
+                                _ => false,
+                            })
+                        })
+                    });
+                    if !layer_feature_tools(ltp.layer).contains(&tool) && !support_tool {
                         continue;
                     }
                 }
@@ -4852,8 +4866,13 @@ impl Print {
             let support_own_layers = by_feature && self.support_own_layers_passes();
             let mut planned_features = if by_feature {
                 // R1038 SEVERAL_OBJECTS_TOOL_LOOP: every object (one object otherwise).
+                // R1039 SEVERAL_OBJECTS_HEIGHTS: the object of the most layers leads (physical_feature_order walks
+                // its layers; the others' layers are its first ones).
                 let feature_objects: Vec<&PrintObject> = if self.objects.len() > 1 && self.several_objects_tool_loop() {
-                    self.objects.iter().collect()
+                    let lead = self.several_objects_layers_object();
+                    std::iter::once(&self.objects[lead])
+                        .chain(self.objects.iter().enumerate().filter(|&(idx, _)| idx != lead).map(|(_, o)| o))
+                        .collect()
                 } else {
                     vec![object]
                 };
@@ -4869,7 +4888,13 @@ impl Print {
                     layer_print_z.push(print_z);
                 }
             }
-            for layer in object.layers() {
+            // R1039 SEVERAL_OBJECTS_HEIGHTS: the layers of the object of the most layers (the planned features' list).
+            let layers_object = if by_feature && self.objects.len() > 1 && self.several_objects_tool_loop() {
+                &self.objects[self.several_objects_layers_object()]
+            } else {
+                object
+            };
+            for layer in layers_object.layers() {
                 if support_own_layers {
                     break;
                 }
@@ -8095,7 +8120,19 @@ fn physical_feature_order(
         if let Some((support_tool, interface_tool)) = support_passes {
             let extruder_support = support_tool.map_or(0, |t| t as u32 + 1);
             let extruder_interface = interface_tool.map_or(0, |t| t as u32 + 1);
-            if let Some(fills) = support_layer.and_then(|sl| sl.support_fills.as_ref()) {
+            // R1039 SEVERAL_OBJECTS_SUPPORTS: every object's support layer at this print_z (collect_extruders runs
+            // per object, ToolOrdering.cpp 557-603); one object: the entry's.
+            let support_layers_here: Vec<&crate::layer::Layer> = if objects.len() == 1 {
+                support_layer.into_iter().collect()
+            } else {
+                objects
+                    .iter()
+                    .filter_map(|o| {
+                        o.support_layers.iter().find(|sl| (sl.print_z - print_z).abs() < crate::libslic3r::EPSILON)
+                    })
+                    .collect()
+            };
+            for fills in support_layers_here.into_iter().filter_map(|sl| sl.support_fills.as_ref()) {
                 use crate::extrusion_entity::ExtrusionRole;
                 let (mut has_support, mut has_interface) = (false, false);
                 for ee in &fills.entities {
@@ -8530,21 +8567,49 @@ impl Print {
         if self.objects.len() < 2 || !crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP") {
             return false;
         }
-        let first = &self.objects[0];
+        // R1039 SEVERAL_OBJECTS_HEIGHTS: the layers of the object with the most layers; every other object's layers
+        // lie at the print_z of its first ones (objects of other heights on the same layering).
+        let first = &self.objects[self.several_objects_layers_object()];
         let zs: Vec<f64> = first.layers().iter().map(|l| l.print_z).collect();
+        let heights = crate::faithful_gate("SEVERAL_OBJECTS_HEIGHTS");
         let slots = |r: &PrintRegion| {
             let c = r.config();
             (c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament)
         };
+        // R1039 SEVERAL_OBJECTS_SUPPORTS: objects with supports when Print::support_filament_passes takes them.
+        let supports_in_loop = self.objects.iter().any(|o| !o.support_layers.is_empty())
+            && crate::faithful_gate("SEVERAL_OBJECTS_SUPPORTS")
+            && self.support_filament_passes().is_some();
         !self.print_regions.is_empty()
             && self.print_regions.iter().all(|r| slots(r) == slots(&self.print_regions[0]))
             && self.objects.iter().all(|o| {
-                o.support_layers.is_empty()
+                (o.support_layers.is_empty() || supports_in_loop)
                     && o.painted_submeshes.is_empty()
                     && o.raft_lift.is_none()
-                    && o.layers().len() == zs.len()
+                    && (o.layers().len() == zs.len() || (heights && !o.layers().is_empty() && o.layers().len() < zs.len()))
                     && o.layers().iter().zip(&zs).all(|(l, z)| (l.print_z - z).abs() < crate::libslic3r::EPSILON)
             })
+    }
+
+    /// R1039 SEVERAL_OBJECTS_HEIGHTS (faithful): ToolOrdering's constructor for a print takes the print_z of every
+    /// object's layers (ToolOrdering.cpp 557-575, initialize_layers 814-827: sorted, close values merged), and
+    /// GCode's collect_layers_to_print merges the objects' layers by print_z (GCode.cpp 1730-1790), so objects of
+    /// other heights on the same layering share the tool loop: the layer tools of a print_z above the shorter
+    /// objects hold the taller ones' extruders only. Here: the index of the object with the most layers (the first
+    /// of them), whose print_z are the merged list when every other object's layers are its first ones
+    /// (Print::several_objects_tool_loop checks that). `=0`: the first object, and several objects of other layer
+    /// counts keep the object-by-object export.
+    fn several_objects_layers_object(&self) -> usize {
+        if !crate::faithful_gate("SEVERAL_OBJECTS_HEIGHTS") {
+            return 0;
+        }
+        let mut best = 0;
+        for (idx, object) in self.objects.iter().enumerate() {
+            if object.layers().len() > self.objects[best].layers().len() {
+                best = idx;
+            }
+        }
+        best
     }
 
     fn physical_region_tools(&mut self) -> Vec<usize> {
@@ -8557,7 +8622,7 @@ impl Print {
             || self.config.flush_into_objects
             || (self.objects.len() != 1 && !several)
             || (self.print_regions.len() != 1 && !several)
-            || (!self.objects[0].support_layers.is_empty() && support_passes.is_none())
+            || (self.objects.iter().any(|o| !o.support_layers.is_empty()) && support_passes.is_none())
             || !self.objects[0].painted_submeshes.is_empty()
         {
             return Vec::new();
@@ -8625,18 +8690,34 @@ impl Print {
         let flagged_dontcare = crate::faithful_gate("SUPPORT_SOLUBLE_ARMS")
             && self.config.support_filament == 0
             && self.config.support_interface_filament == 0;
-        if self.objects.len() != 1
-            || self.print_regions.len() != 1
+        // R1039 SEVERAL_OBJECTS_SUPPORTS (faithful): several objects of one region configuration (the slots of
+        // Print::several_objects_tool_loop) with both support filaments set: ToolOrdering's constructor for a print
+        // runs collect_extruders for every object, its support layers included (ToolOrdering.cpp 557-603,
+        // 1112-1194), and GCode::process_layer gives each instance's supports to the support and interface
+        // filaments' passes (GCode.cpp 5262-5300 `by_extruder` of the instance, 5876-5912). Taken when every
+        // object's support layers lie at its own layers' print_z (no support layer of its own). `=0`: one object.
+        let (s, i) = (self.config.support_filament as usize, self.config.support_interface_filament as usize);
+        let several = self.objects.len() > 1
+            && s != 0
+            && i != 0
+            && crate::faithful_gate("SEVERAL_OBJECTS_SUPPORTS")
+            && !self.print_regions.is_empty()
+            && self.print_regions.iter().all(|r| {
+                let (a, b) = (r.config(), self.print_regions[0].config());
+                (a.wall_filament, a.sparse_infill_filament, a.solid_infill_filament)
+                    == (b.wall_filament, b.sparse_infill_filament, b.solid_infill_filament)
+            });
+        if (self.objects.len() != 1 && !several)
+            || (self.print_regions.len() != 1 && !several)
             || ((self.config.filament_soluble || self.config.filament_is_support) && !flagged_dontcare)
         {
             return None;
         }
-        let object = &self.objects[0];
-        if object.support_layers.is_empty() {
+        let supported: Vec<&PrintObject> = self.objects.iter().filter(|o| !o.support_layers.is_empty()).collect();
+        let Some(&object) = supported.first() else {
             return None;
-        }
+        };
         let count = self.config.num_filaments();
-        let (s, i) = (self.config.support_filament as usize, self.config.support_interface_filament as usize);
         let dontcare = s == 0 && i == 0;
         // R1035 SUPPORT_DONTCARE_PASSES also for one of the two "don't care" and the other set.
         let mixed = (s == 0) != (i == 0);
@@ -8654,8 +8735,10 @@ impl Print {
         if slots.iter().all(|&slot| slot == slots[0]) {
             return None;
         }
-        let at_object_layer = object.support_layers.iter().all(|sl| {
-            object.layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
+        let at_object_layer = supported.iter().all(|object| {
+            object.support_layers.iter().all(|sl| {
+                object.layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
+            })
         });
         // R1038 SUPPORT_OWN_LAYERS_PASSES (faithful): without a prime tower the support layers keep their own
         // heights (no synchronisation with the object's, PrintObjectSlice / SupportMaterial), and ToolOrdering gives
@@ -8664,6 +8747,7 @@ impl Print {
         // layer); GCode::process_layer prints such a layer as one more layer with its own tool passes. Taken for
         // both support filaments set. `=0`: supports off the object's layers keep the refusal.
         let own_layers = !at_object_layer
+            && self.objects.len() == 1
             && s != 0
             && i != 0
             && !self.config.enable_prime_tower
@@ -9172,7 +9256,9 @@ impl Print {
         let wipe_gate = wipe_gate || wipe_support_passes.is_some();
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path (their layers at the same print_z).
         let several = self.objects.len() > 1 && !self.feature_tools.is_empty() && self.several_objects_tool_loop();
-        if (self.objects.len() != 1 && !several) || (!self.objects[0].support_layers.is_empty() && !support_passes)
+        // R1039 SEVERAL_OBJECTS_SUPPORTS: any object's supports (one object: its own, as before).
+        if (self.objects.len() != 1 && !several)
+            || (self.objects.iter().any(|o| !o.support_layers.is_empty()) && !support_passes)
             || layer_seqs.len() != layer_print_z.len()
         {
             return false;
@@ -9223,8 +9309,9 @@ impl Print {
                 print_z,
                 has_object: true,
                 // R1035 SUPPORT_FILAMENT_PASSES: ToolOrdering.cpp 1191-1193, a layer whose support layer prints.
+                // R1039 SEVERAL_OBJECTS_SUPPORTS: a support layer of any object (collect_extruders per object).
                 has_support: support_passes
-                    && self.objects[0].support_layers.iter().any(|sl| {
+                    && self.objects.iter().flat_map(|o| o.support_layers.iter()).any(|sl| {
                         (sl.print_z - print_z).abs() < crate::libslic3r::EPSILON
                             && sl.support_fills.as_ref().is_some_and(|f| !f.entities.is_empty())
                     }),

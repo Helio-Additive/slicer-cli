@@ -32,6 +32,7 @@
 //!    are all present. `dump_voronoi_to_svg` is a debug-only dumper that
 //!    produces no G-code, but it is ported here faithfully for parity.
 
+use boost_polygon_voronoi as bpv;
 use boostvoronoi::prelude as bv;
 
 use crate::geometry::bounding_box::BoundingBox;
@@ -309,7 +310,7 @@ pub const EXTERNAL_COLOR: usize = 1;
 /// VoronoiVisualUtils.hpp:216-231
 ///
 /// ```cpp
-/// inline void color_exterior(const VD::edge_type* edge) {
+/// inline void color_exterior_bv(const VD::edge_type* edge) {
 ///     if (edge->color() == EXTERNAL_COLOR) return;
 ///     edge->color(EXTERNAL_COLOR);
 ///     edge->twin()->color(EXTERNAL_COLOR);
@@ -317,7 +318,7 @@ pub const EXTERNAL_COLOR: usize = 1;
 ///     if (v == NULL || !edge->is_primary()) return;
 ///     v->color(EXTERNAL_COLOR);
 ///     const VD::edge_type* e = v->incident_edge();
-///     do { color_exterior(e); e = e->rot_next(); } while (e != v->incident_edge());
+///     do { color_exterior_bv(e); e = e->rot_next(); } while (e != v->incident_edge());
 /// }
 /// ```
 ///
@@ -325,7 +326,7 @@ pub const EXTERNAL_COLOR: usize = 1;
 /// const-mutation of `edge->color(...)` maps to `&mut Diagram` here.
 /// Pointer-identity comparisons (`e != v->incident_edge()`) map to comparing
 /// `EdgeIndex` values.
-pub fn color_exterior(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
+fn color_exterior_bv(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
     crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_visual_utils::color_exterior");
     // VoronoiVisualUtils.hpp:218-219
     //   if (edge->color() == EXTERNAL_COLOR) return;
@@ -358,10 +359,10 @@ pub fn color_exterior(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
         None => return,
     };
     // VoronoiVisualUtils.hpp:227-230
-    //   do { color_exterior(e); e = e->rot_next(); } while (e != v->incident_edge());
+    //   do { color_exterior_bv(e); e = e->rot_next(); } while (e != v->incident_edge());
     let mut e = incident;
     loop {
-        color_exterior(diagram, e);
+        color_exterior_bv(diagram, e);
         e = match diagram.edge_rot_next(e) {
             Some(next) => next,
             None => break,
@@ -377,7 +378,7 @@ pub fn color_exterior(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
 /// VoronoiVisualUtils.hpp:233-241
 ///
 /// ```cpp
-/// inline point_type retrieve_point(const Points &points, const std::vector<segment_type> &segments, const cell_type& cell) {
+/// inline point_type retrieve_point_bv(const Points &points, const std::vector<segment_type> &segments, const cell_type& cell) {
 ///     assert(cell.source_category() == SOURCE_CATEGORY_SEGMENT_START_POINT || ...);
 ///     return cell.source_category() == SOURCE_CATEGORY_SINGLE_POINT ?
 ///         point_type(double(points[cell.source_index()].x()), double(points[cell.source_index()].y())) :
@@ -385,7 +386,7 @@ pub fn color_exterior(diagram: &mut bv::Diagram, edge: bv::EdgeIndex) {
 ///             low(segments[cell.source_index()]) : high(segments[cell.source_index()]);
 /// }
 /// ```
-pub fn retrieve_point(points: &[IPoint], segments: &[Segment], cell: &bv::Cell) -> Point {
+fn retrieve_point_bv(points: &[IPoint], segments: &[Segment], cell: &bv::Cell) -> Point {
     // VoronoiVisualUtils.hpp:235-236   assert(cell.source_category() == ... );
     debug_assert!(
         cell.source_category() == bv::SourceCategory::SegmentStart
@@ -409,7 +410,7 @@ pub fn retrieve_point(points: &[IPoint], segments: &[Segment], cell: &bv::Cell) 
 /// `clip_infinite_edge` — clip an infinite Voronoi edge to a finite segment.
 ///
 /// VoronoiVisualUtils.hpp:243-279
-pub fn clip_infinite_edge(
+fn clip_infinite_edge_bv(
     diagram: &bv::Diagram,
     points: &[IPoint],
     segments: &[Segment],
@@ -448,10 +449,10 @@ pub fn clip_infinite_edge(
     if cell1.contains_point() && cell2.contains_point() {
         // assert(! edge.is_secondary());
         debug_assert!(!diagram.edge(edge).map(|e| e.is_secondary()).unwrap_or(true));
-        // point_type p1 = retrieve_point(points, segments, cell1);
-        // point_type p2 = retrieve_point(points, segments, cell2);
-        let mut p1 = retrieve_point(points, segments, &cell1);
-        let mut p2 = retrieve_point(points, segments, &cell2);
+        // point_type p1 = retrieve_point_bv(points, segments, cell1);
+        // point_type p2 = retrieve_point_bv(points, segments, cell2);
+        let mut p1 = retrieve_point_bv(points, segments, &cell1);
+        let mut p2 = retrieve_point_bv(points, segments, &cell2);
         // if (edge.vertex0() == nullptr) std::swap(p1, p2);
         if v0.is_none() {
             std::mem::swap(&mut p1, &mut p2);
@@ -506,15 +507,15 @@ pub fn clip_infinite_edge(
 /// VoronoiVisualUtils.hpp:281-290
 ///
 /// ```cpp
-/// inline void sample_curved_edge(const Points &points, const std::vector<segment_type> &segments, const edge_type& edge, std::vector<point_type> &sampled_edge, coordinate_type max_dist) {
+/// inline void sample_curved_edge_bv(const Points &points, const std::vector<segment_type> &segments, const edge_type& edge, std::vector<point_type> &sampled_edge, coordinate_type max_dist) {
 ///     point_type point = edge.cell()->contains_point() ?
-///         retrieve_point(points, segments, *edge.cell()) : retrieve_point(points, segments, *edge.twin()->cell());
+///         retrieve_point_bv(points, segments, *edge.cell()) : retrieve_point_bv(points, segments, *edge.twin()->cell());
 ///     segment_type segment = edge.cell()->contains_point() ?
 ///         segments[edge.twin()->cell()->source_index()] : segments[edge.cell()->source_index()];
 ///     ::boost::polygon::voronoi_visual_utils<coordinate_type>::discretize(point, segment, max_dist, &sampled_edge);
 /// }
 /// ```
-pub fn sample_curved_edge(
+fn sample_curved_edge_bv(
     diagram: &bv::Diagram,
     points: &[IPoint],
     segments: &[Segment],
@@ -529,9 +530,9 @@ pub fn sample_curved_edge(
     let twin_cell_id = diagram.edge_get_cell(twin).unwrap();
     let twin_cell = *diagram.cell(twin_cell_id).unwrap();
     let point = if cell.contains_point() {
-        retrieve_point(points, segments, &cell)
+        retrieve_point_bv(points, segments, &cell)
     } else {
-        retrieve_point(points, segments, &twin_cell)
+        retrieve_point_bv(points, segments, &twin_cell)
     };
     // VoronoiVisualUtils.hpp:286-288
     let segment = if cell.contains_point() {
@@ -541,6 +542,139 @@ pub fn sample_curved_edge(
     };
     // VoronoiVisualUtils.hpp:289
     //   ::boost::polygon::voronoi_visual_utils<coordinate_type>::discretize(point, segment, max_dist, &sampled_edge);
+    VoronoiVisualUtils::discretize(&point, &segment, max_dist, sampled_edge);
+}
+
+// =============================================================================
+// R1039: VoronoiVisualUtils.hpp:216-290 on the faithful diagram (`boost-polygon-voronoi`, Boost.Polygon's
+// voronoi_diagram<double>), as the pin's functions take it. The `_bv` versions above stay only for
+// `dump_voronoi_to_svg` below, which still walks the crates.io diagram (with voronoi_annotation).
+// =============================================================================
+
+/// `color_exterior(const VD::edge_type* edge)` (VoronoiVisualUtils.hpp:216-231) on the faithful diagram: the edge
+/// and its twin colored EXTERNAL_COLOR, then, through a primary edge's `vertex1`, every edge around that vertex.
+pub fn color_exterior(vd: &mut bpv::VoronoiDiagram, edge: usize) {
+    // if (edge->color() == EXTERNAL_COLOR) return;
+    if vd.edges()[edge].color() == EXTERNAL_COLOR {
+        return;
+    }
+    // edge->color(EXTERNAL_COLOR); edge->twin()->color(EXTERNAL_COLOR);
+    vd.set_edge_color(edge, EXTERNAL_COLOR);
+    if let Some(twin) = vd.edges()[edge].twin() {
+        vd.set_edge_color(twin, EXTERNAL_COLOR);
+    }
+    // const VD::vertex_type* v = edge->vertex1(); if (v == NULL || !edge->is_primary()) return;
+    let v = match vd.vertex1(edge) {
+        Some(v) if vd.edges()[edge].is_primary() => v,
+        _ => return,
+    };
+    // v->color(EXTERNAL_COLOR);
+    vd.set_vertex_color(v, EXTERNAL_COLOR);
+    // const VD::edge_type* e = v->incident_edge(); do { color_exterior(e); e = e->rot_next(); } while (e != v->incident_edge());
+    let incident = match vd.vertices()[v].incident_edge() {
+        Some(e) => e,
+        None => return,
+    };
+    let mut e = incident;
+    loop {
+        color_exterior(vd, e);
+        e = match vd.rot_next(e) {
+            Some(next) => next,
+            None => break,
+        };
+        if e == incident {
+            break;
+        }
+    }
+}
+
+/// `retrieve_point(points, segments, cell)` (VoronoiVisualUtils.hpp:233-241) on the faithful diagram's cell.
+pub fn retrieve_point(points: &[IPoint], segments: &[Segment], cell: &bpv::VoronoiCell) -> Point {
+    let category = cell.source_category();
+    debug_assert!(
+        category == bpv::SOURCE_CATEGORY_SEGMENT_START_POINT
+            || category == bpv::SOURCE_CATEGORY_SEGMENT_END_POINT
+            || category == bpv::SOURCE_CATEGORY_SINGLE_POINT
+    );
+    let source_index = cell.source_index();
+    if category == bpv::SOURCE_CATEGORY_SINGLE_POINT {
+        Point::new(points[source_index].x() as f64, points[source_index].y() as f64)
+    } else if category == bpv::SOURCE_CATEGORY_SEGMENT_START_POINT {
+        low(&segments[source_index])
+    } else {
+        high(&segments[source_index])
+    }
+}
+
+/// `clip_infinite_edge(points, segments, edge, bbox_max_size, clipped_edge)` (VoronoiVisualUtils.hpp:243-279) on
+/// the faithful diagram.
+pub fn clip_infinite_edge(
+    vd: &bpv::VoronoiDiagram,
+    points: &[IPoint],
+    segments: &[Segment],
+    edge: usize,
+    bbox_max_size: f64,
+    clipped_edge: &mut Vec<Point>,
+) {
+    debug_assert!(vd.is_infinite(edge));
+    let v0 = vd.edges()[edge].vertex0();
+    let v1 = vd.vertex1(edge);
+    debug_assert!(v0.is_none() != v1.is_none());
+    // const cell_type& cell1 = *edge.cell(); const cell_type& cell2 = *edge.twin()->cell();
+    let twin = vd.edges()[edge].twin().expect("twin");
+    let cell1 = vd.cells()[vd.edges()[edge].cell().expect("cell")];
+    let cell2 = vd.cells()[vd.edges()[twin].cell().expect("cell")];
+    debug_assert!(cell1.contains_point() || cell2.contains_point());
+    if !cell1.contains_point() && !cell2.contains_point() {
+        eprintln!("Error! clip_infinite_edge - infinite edge separates two segment cells");
+        return;
+    }
+    let mut direction = Point::default();
+    if cell1.contains_point() && cell2.contains_point() {
+        debug_assert!(!vd.edges()[edge].is_secondary());
+        let mut p1 = retrieve_point(points, segments, &cell1);
+        let mut p2 = retrieve_point(points, segments, &cell2);
+        if v0.is_none() {
+            std::mem::swap(&mut p1, &mut p2);
+        }
+        direction.x = p1.y() - p2.y();
+        direction.y = p2.x() - p1.x();
+    } else {
+        debug_assert!(vd.edges()[edge].is_secondary());
+        let segment = if cell1.contains_segment() { segments[cell1.source_index()] } else { segments[cell2.source_index()] };
+        direction.x = high(&segment).y() - low(&segment).y();
+        direction.y = low(&segment).x() - high(&segment).x();
+    }
+    // coordinate_type koef = bbox_max_size / (std::max)(fabs(direction.x()), fabs(direction.y()));
+    let (ax, ay) = (direction.x().abs(), direction.y().abs());
+    let koef: f64 = bbox_max_size / if ax < ay { ay } else { ax };
+    // `vertex->x() + direction.x() * koef`: one expression, fused by clang.
+    if let Some(v1) = v0.is_none().then_some(v1).flatten() {
+        let (vx, vy) = (vd.vertices()[v1].x(), vd.vertices()[v1].y());
+        clipped_edge.push(Point::new(direction.x().mul_add(koef, vx), direction.y().mul_add(koef, vy)));
+        clipped_edge.push(Point::new(vx, vy));
+    } else if let Some(v0) = v0 {
+        let (vx, vy) = (vd.vertices()[v0].x(), vd.vertices()[v0].y());
+        clipped_edge.push(Point::new(vx, vy));
+        clipped_edge.push(Point::new(direction.x().mul_add(koef, vx), direction.y().mul_add(koef, vy)));
+    }
+}
+
+/// `sample_curved_edge(points, segments, edge, sampled_edge, max_dist)` (VoronoiVisualUtils.hpp:281-290) on the
+/// faithful diagram.
+pub fn sample_curved_edge(
+    vd: &bpv::VoronoiDiagram,
+    points: &[IPoint],
+    segments: &[Segment],
+    edge: usize,
+    sampled_edge: &mut Vec<Point>,
+    max_dist: f64,
+) {
+    let twin = vd.edges()[edge].twin().expect("twin");
+    let cell = vd.cells()[vd.edges()[edge].cell().expect("cell")];
+    let twin_cell = vd.cells()[vd.edges()[twin].cell().expect("cell")];
+    let point = if cell.contains_point() { retrieve_point(points, segments, &cell) } else { retrieve_point(points, segments, &twin_cell) };
+    let segment = if cell.contains_point() { segments[twin_cell.source_index()] } else { segments[cell.source_index()] };
     VoronoiVisualUtils::discretize(&point, &segment, max_dist, sampled_edge);
 }
 
@@ -668,7 +802,7 @@ pub fn dump_voronoi_to_svg(
     // VoronoiVisualUtils.hpp:363-368
     // Color exterior edges.
     if internal_edges_only {
-        // for (... const_edge_iterator it ...) if (!it->is_finite()) color_exterior(&(*it));
+        // for (... const_edge_iterator it ...) if (!it->is_finite()) color_exterior_bv(&(*it));
         // (debug-only; `internalEdgesOnly` is hard-coded false so this branch is dead.)
     }
 
@@ -742,7 +876,7 @@ pub fn dump_voronoi_to_svg(
         // VoronoiVisualUtils.hpp:403   if (!it->is_finite()) {
         if !diagram.edge_is_finite(edge_id).unwrap_or(false) {
             // VoronoiVisualUtils.hpp:404-406
-            clip_infinite_edge(diagram, points, &segments, edge_id, bbox_dim_max, &mut samples);
+            clip_infinite_edge_bv(diagram, points, &segments, edge_id, bbox_dim_max, &mut samples);
             if !edge.is_primary() {
                 color = voronoi_line_color_secondary;
             }
@@ -761,7 +895,7 @@ pub fn dump_voronoi_to_svg(
                 diagram.vertices()[v1.usize()].y(),
             ));
             if edge.is_curved() {
-                sample_curved_edge(
+                sample_curved_edge_bv(
                     diagram,
                     points,
                     &segments,

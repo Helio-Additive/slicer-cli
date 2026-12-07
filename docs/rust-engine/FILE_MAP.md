@@ -46,8 +46,8 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | C++ functions (named, with a body) | 9052 |
 | matched to a Rust function in the paired file | 7803 (86%) |
 | estimate: faithful | 6760 (87% of matched) |
-| estimate: partial | 648 (8% of matched) |
-| estimate: divergent | 345 (4% of matched) |
+| estimate: partial | 649 (8% of matched) |
+| estimate: divergent | 344 (4% of matched) |
 | estimate: stub | 50 (1% of matched) |
 | missing in the paired Rust file | 1227 |
 | of those, a function of that name exists in another Rust file | 684 |
@@ -55,13 +55,13 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 77 |
 | of the rest, 25 tokens or more | 233 |
 | in a C++ unit with no Rust file | 22 |
-| Rust functions with no C++ function of that name in the pair | 9233 |
+| Rust functions with no C++ function of that name in the pair | 9248 |
 
 By tier:
 
 | Tier | C++ units | paired | C++ functions | matched | faithful | partial | divergent | stub | missing |
 |-|-|-|-|-|-|-|-|-|-|
-| 1 | 180 | 180 | 6851 | 6014 | 5193 | 512 | 271 | 38 | 837 |
+| 1 | 180 | 180 | 6851 | 6014 | 5193 | 513 | 270 | 38 | 837 |
 | 2 | 15 | 15 | 392 | 356 | 305 | 37 | 13 | 1 | 36 |
 | 3 | 92 | 89 | 1374 | 1137 | 994 | 80 | 57 | 6 | 237 |
 | 4 | 23 | 23 | 435 | 296 | 268 | 19 | 4 | 5 | 139 |
@@ -212,7 +212,7 @@ their function names come from, when there is one.
 | `gcode/ironing.rs` | no C++ file of this name | 34 |  |
 | `gcode/mod.rs` | module | 1 |  |
 | `gcode/multi_material.rs` | no C++ file of this name | 42 |  |
-| `gcode/writer.rs` | no C++ file of this name | 174 |  |
+| `gcode/writer.rs` | no C++ file of this name | 177 |  |
 | `geometry/aabb_tree.rs` | no C++ file of this name | 77 |  |
 | `geometry/mod.rs` | module | 19 | `Geometry` |
 | `geometry/simplify.rs` | no C++ file of this name | 19 |  |
@@ -3185,13 +3185,13 @@ Rust only:
 
 ### `Fill/FillAdaptive` (.cpp+.hpp) and `fill/fill_adaptive.rs`
 
-Tier 1. C++ functions 32 (plus 4 constructors, 1 destructors, 1 operators), Rust functions 47. Matched 22: faithful 19, partial 1, divergent 2, stub 0.
+Tier 1. C++ functions 32 (plus 4 constructors, 1 destructors, 1 operators), Rust functions 52. Matched 22: faithful 19, partial 1, divergent 2, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - divergent: `transform_to_world` :408 and `transform_to_world` :425 (20%, 1.02x)
-- divergent: `transform_to_octree` :413 and `transform_to_octree` :433 (20%, 1.02x)
-- partial: `create_offset_line` :647 and `create_offset_line` :759 (75%, 2.05x)
+- divergent: `transform_to_octree` :413 and `transform_to_octree` :477 (20%, 1.02x)
+- partial: `create_offset_line` :647 and `create_offset_line` :803 (75%, 2.05x)
 
 Missing in the Rust file:
 
@@ -3218,21 +3218,26 @@ Rust only:
 - `Octree::new` :327
 - `Octree::construct` :340 — C++ has it in `BoundingBox`, `Point`
 - `set_component` :408
-- `FillContext::new` :473
-- `cwise_abs_max_coeff_pt` :595
-- `point_new_scale` :601
-- `Intersection::new` :635
-- `Intersection::other_hook_intersects_pt` :686
-- `RTree::new` :804
-- `RTree::insert` :808 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arachne/utils/SparseLineGrid`, `Arachne/utils/SparsePointGrid`
-- `RTree::remove` :817 — C++ has it in `Arachne/utils/ExtrusionLine`, `ExtrusionEntityCollection`, `MutablePolygon`
-- `RTree::nearest` :827 — C++ has it in `SLA/SpatIndex`
-- `RTree::query_intersects` :843
-- `seg_point_dist2_f` :859
-- `sub_sqnorm` :1823
-- `scaled_` :1833 — C++ has it in `BoundingBox`, `Fill/FillPlanePath`, `Point`
-- `vert_d` :2154
-- `generate_infill_lines` :2166
+- `eigen_min_fill_adaptive_pin` :435
+- `transform_to_world_eigen` :442
+- `transform_to_octree_eigen` :448
+- `quaternion_transform_vector` :457
+- `mat3_mul_vec_eigen` :470
+- `FillContext::new` :517
+- `cwise_abs_max_coeff_pt` :639
+- `point_new_scale` :645
+- `Intersection::new` :679
+- `Intersection::other_hook_intersects_pt` :730
+- `RTree::new` :848
+- `RTree::insert` :852 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arachne/utils/SparseLineGrid`, `Arachne/utils/SparsePointGrid`
+- `RTree::remove` :861 — C++ has it in `Arachne/utils/ExtrusionLine`, `ExtrusionEntityCollection`, `MutablePolygon`
+- `RTree::nearest` :871 — C++ has it in `SLA/SpatIndex`
+- `RTree::query_intersects` :887
+- `seg_point_dist2_f` :903
+- `sub_sqnorm` :1867
+- `scaled_` :1877 — C++ has it in `BoundingBox`, `Fill/FillPlanePath`, `Point`
+- `vert_d` :2212
+- `generate_infill_lines` :2224
 
 ### `Fill/FillBase` (.cpp+.hpp) and `fill/fill_base.rs`
 
@@ -4151,30 +4156,30 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 
 - divergent: `WipeTowerIntegration::append_tcr` :741 and `append_tcr` :670 (19%, 0.85x)
 - divergent: `WipeTowerIntegration::post_process_wipe_tower_moves` :1383 and `post_process_wipe_tower_moves` :505 (11%, 0.02x)
-- divergent: `WipeTowerIntegration::prime` :1477 and `WipeTowerIntegration::prime` :16702 (0%, 0.14x)
-- stub: `WipeTowerIntegration::finalize` :1554 and `WipeTowerIntegration::finalize` :16748 (0%, 0.11x)
-- partial: `validate_custom_gcode` :1895 and `validate_custom_gcode` :17019 (40%, 1.04x)
-- partial: `GCode::first_layer_projection` :1965 and `GCode::first_layer_projection` :17500 (82%, 2.88x)
-- partial: `sort_object_instances_by_max_z` :2406 and `sort_object_instances_by_max_z` :17421 (62%, 0.93x)
-- partial: `sort_object_instances_by_model_order` :2421 and `sort_object_instances_by_model_order` :17440 (68%, 1.31x)
+- divergent: `WipeTowerIntegration::prime` :1477 and `WipeTowerIntegration::prime` :16735 (0%, 0.14x)
+- stub: `WipeTowerIntegration::finalize` :1554 and `WipeTowerIntegration::finalize` :16781 (0%, 0.11x)
+- partial: `validate_custom_gcode` :1895 and `validate_custom_gcode` :17052 (40%, 1.04x)
+- partial: `GCode::first_layer_projection` :1965 and `GCode::first_layer_projection` :17533 (82%, 2.88x)
+- partial: `sort_object_instances_by_max_z` :2406 and `sort_object_instances_by_max_z` :17454 (62%, 0.93x)
+- partial: `sort_object_instances_by_model_order` :2421 and `sort_object_instances_by_model_order` :17473 (68%, 1.31x)
 - divergent: `to_bambu_bed_type` :2461 and `to_bambu_bed_type` :1632 (8%, 1.33x)
-- divergent: `GCode::print_machine_envelope` :4132 and `GCode::print_machine_envelope` :15989 (26%, 1.13x)
-- partial: `get_instance_name` :4568 and `get_instance_name` :15161 (44%, 0.59x)
+- divergent: `GCode::print_machine_envelope` :4132 and `GCode::print_machine_envelope` :16022 (26%, 1.13x)
+- partial: `get_instance_name` :4568 and `get_instance_name` :15194 (44%, 0.59x)
 - divergent: `GCode::filament_in_first_layer_phase` :4844 and `filament_in_first_layer_phase` :6608 (8%, 0.15x)
-- partial: `GCode::change_layer` :6473 and `change_layer` :7098 (39%, 1.11x)
-- partial: `GCode::is_enable_overhang_speed` :6601 and `GCode::is_enable_overhang_speed` :16171 (55%, 1.77x)
-- partial: `GCode::get_path_speed` :6615 and `GCode::get_path_speed` :16188 (43%, 1.35x)
+- partial: `GCode::change_layer` :6473 and `change_layer` :7131 (39%, 1.11x)
+- partial: `GCode::is_enable_overhang_speed` :6601 and `GCode::is_enable_overhang_speed` :16204 (55%, 1.77x)
+- partial: `GCode::get_path_speed` :6615 and `GCode::get_path_speed` :16221 (43%, 1.35x)
 - divergent: `GCode::extrude_loop` :6664 and `extrude_loop` :2237 (19%, 2.63x)
 - partial: `GCode::extrude_entity` :6914 and `extrude_entity` :4528 (64%, 12.99x)
 - divergent: `GCode::extrude_path` :6927 and `extrude_path` :3918 (5%, 0.05x)
 - divergent: `GCode::extrude_perimeters` :6959 and `extrude_perimeters` :4880 (28%, 1.69x)
 - partial: `GCode::extrude_support` :7011 and `extrude_support` :5597 (45%, 3.1x)
-- divergent: `GCode::GCodeOutputStream::write_format` :7125 and `GCodeOutputStream::write_format` :15581 (24%, 0.17x)
-- partial: `GCode::merge_same_speed_paths` :7363 and `merge_same_speed_paths` :14530 (50%, 1.06x)
-- partial: `encodeBase64` :8091 and `encode_base64` :15115 (50%, 0.56x)
+- divergent: `GCode::GCodeOutputStream::write_format` :7125 and `GCodeOutputStream::write_format` :15614 (24%, 0.17x)
+- partial: `GCode::merge_same_speed_paths` :7363 and `merge_same_speed_paths` :14563 (50%, 1.06x)
+- partial: `encodeBase64` :8091 and `encode_base64` :15148 (50%, 0.56x)
 - divergent: `GCode::travel_to` :8198 and `travel_to` :5988 (11%, 0.21x)
 - divergent: `GCode::needs_retraction` :8363 and `needs_retraction` :5574 (1%, 0.03x)
-- partial: `GCode::update_placeholder_parser_with_variant_params` :8551 and `GCodePlaceholders::update_placeholder_parser_with_variant_params` :11892 (42%, 1.12x)
+- partial: `GCode::update_placeholder_parser_with_variant_params` :8551 and `GCodePlaceholders::update_placeholder_parser_with_variant_params` :11925 (42%, 1.12x)
 - divergent: `GCode::set_extruder` :8617 and `set_extruder` :6393 (2%, 0.0x)
 
 Missing in the Rust file:
@@ -4280,169 +4285,169 @@ Rust only:
 - `set_extruders` :6354 — C++ has it in `GCodeWriter`
 - `set_extruder_for_layer` :6412
 - `set_extruder_multiple_extruders` :6680
-- `GCodeLayerState::default` :7044
-- `lift_type_code` :7077
-- `emit_layer_preamble` :7148
-- `emit_layer_postamble` :7205
-- `encode_label_ids_to_base64` :7238
-- `emit_object_start_label` :7280
-- `emit_object_end_label` :7309
-- `emit_layer_object_labels` :7335
-- `set_loop_wipe_path` :8617
-- `first_extrusion_path` :8633
-- `height_tag_before_fan_marker` :8651
-- `width_tag_before_speed` :8672
-- `set_speed_before_path` :8695
-- `GCode::new` :8729
-- `GCode::from_content_and_stats` :8737
-- `GCode::from_string` :8742 — C++ has it in `Config`
-- `GCode::from_string_with_stats` :8750
-- `GCode::content` :8755
-- `GCode::as_bytes` :8760
-- `GCode::len` :8765
-- `GCode::is_empty` :8770 — C++ has it in `PresetBundle`
-- `GCode::split_off` :8776
-- `GCode::append_line` :8780
-- `GCode::append` :8786 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
-- `GCode::append_comment` :8791
-- `GCode::write_to_file` :8798
-- `GCode::read_from_file` :8809 — C++ has it in `Model`
-- `GCode::line_count` :8815
-- `GCode::lines` :8820 — C++ has it in `ExPolygon`, `ExPolygonCollection`, `Polygon`
-- `GCode::clear` :8825 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
-- `GCode::fmt` :8832
-- `GCode::fmt` :8843
-- `GCode::from` :8849 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `String::from` :8855 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `GCodeStats::new` :8901
-- `GCodeStats::calculate_filament_stats` :8917
-- `GCodeStats::print_time_formatted` :8930
-- `GCodeStats::filament_used_meters` :8939
-- `GCodeStats::fmt` :8945
-- `GCodeHeader::printer_is_bbl` :9022
-- `GCodeHeader::new` :9031
-- `GCodeHeader::with_raw_settings` :9035
-- `GCodeHeader::with_estimated_time` :9048
-- `GCodeHeader::with_estimated_times` :9086
-- `GCodeHeader::generate_header_block` :9103
-- `GCodeHeader::generate_config_block` :9228
-- `GCodeHeader::generate_minimal_config_block` :9325
-- `GCodeHeader::generate_executable_block_start` :9384
-- `GCodeHeader::generate_executable_block_content` :9391
-- `GCodeHeader::executable_block_content` :9395
-- `GCodeHeader::first_layer_temperatures` :9720
-- `GCodeHeader::generate_complete_header` :9803
-- `GCodeHeader::complete_header_with_progress` :9807
-- `is_config_key_skipped` :9969
-- `format_config_value` :10029
-- `front_end_set_default_temps` :10247
-- `front_end_nozzle_diameter_count` :10264
-- `front_end_clamp_master_extruder_id` :10280
-- `front_end_is_per_filament_config_key` :10300
-- `front_end_is_filament_setting_key` :10317
-- `front_end_pad_vectors_to_extruder_count` :10344
-- `print_apply_update_values_to_printer_extruders` :10423
-- `print_apply_update_filament_values_to_printer_extruders` :10482
-- `print_filament_map_2` :10512
-- `front_end_project_filament_count` :10564
-- `front_end_align_per_filament_maps` :10578
-- `front_end_align_per_filament_config_vectors` :10629
-- `front_end_reshape_flush_volumes_matrix` :10697
-- `GCode::config_block_pin` :10805
-- `GCode::config_block_pin_with_nozzle_map` :10811
-- `GCode::config_block_with_cli_settings` :10815
-- `nozzle_id_for_gcode` :10953
-- `nozzle_diameter_for_filament` :11020 — C++ has it in `PrintConfig`
-- `pp_get_at` :11085
-- `pp_floats` :11094
-- `pp_ints` :11111
-- `pp_strings` :11128
-- `pp_float` :11138
-- `pp_int` :11144
-- `pp_bool` :11150
-- `pp_string` :11156
-- `parse_str_arr` :11167
-- `full_print_config_from_settings` :11237
-- `ExportPlaceholderInputs::new` :11391
-- `GCodePlaceholders::new` :11451
-- `GCodePlaceholders::update_object_placeholders` :11490 — C++ has it in `PrintBase`
-- `GCodePlaceholders::curr_bed_type` :11559
-- `GCodePlaceholders::init_export_placeholders` :11565
-- `GCodePlaceholders::set_current_filament` :11964
-- `hash_json_value` :12108
-- `reset_export_placeholders` :12153
-- `injected_number` :12162
-- `ExportStartupFilaments::nozzle` :12184
-- `ExportStartupFilaments::initial_hotend` :12188
-- `ExportPlaceholderInputs::from_settings` :12205
-- `ExportPlaceholderInputs::from_settings_for_startup` :12209
-- `export_placeholders_key` :12374
-- `new_export_placeholder_slot` :12392
-- `export_placeholder_slot` :12412
-- `export_placeholder_slot_for_key` :12426
-- `export_placeholder_parser_process` :12443
-- `export_placeholder_parser_process_at` :12454
-- `export_template_override` :12480
-- `template_name_and_filament` :12525
-- `install_export_placeholders` :12545
-- `with_export_placeholders` :12551
-- `set_initial_set_extruder_gcode` :12563
-- `initial_set_extruder_gcode` :12567
-- `set_change_filament_object_bounding_boxes` :12584
-- `change_filament_travel_points` :12591
-- `context_number` :12635
-- `change_filament_override` :12683
-- `filament_template_override` :12906
-- `config_string_value` :12928
-- `writeln_to` :12942
-- `FilamentEndTemplates::settings` :12953
-- `FilamentEndTemplates::new` :12957
-- `FilamentEndTemplates::with_first_layer_contacts` :12965
-- `FilamentEndTemplates::first_layer_contacts` :12971
-- `FilamentEndTemplates::render` :12975
-- `process_end_templates` :13020
-- `process_gcode_template` :13105
-- `eval_condition` :13664
-- `eval_expr` :13851
-- `resolve_all_vars_in_expr` :13989
-- `eval_math` :14039
-- `scale_` :14213 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
-- `unscale_` :14218 — C++ has it in `Point`, `libslic3r`
-- `point_mul_f64` :14224
-- `path_from` :14231
-- `poly_len` :14264
-- `scale_` :14776 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
-- `unscale` :14782 — C++ has it in `Point`, `libslic3r`
-- `point_from_f64` :14789
-- `pp_points` :14799
-- `strtol10` :14994
-- `base64_encode` :15126
-- `OozePrevention::new` :15182
-- `Wipe::new` :15258
-- `ColorPrintColors::get` :15390 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `LayerToPrint::new` :15412
-- `LayerResult::new` :15473
-- `GCodeOutputStream::new` :15501
-- `GCode::default` :15684
-- `GCode::new` :15691
-- `GCode::origin` :15764
-- `GCode::last_pos` :15778
-- `GCode::last_scarf_seam_flag` :15783
-- `GCode::scarf_seam_start_flag` :15788
-- `GCode::current_extruder_id` :15793
-- `GCode::config` :15818 — C++ has it in `Print`, `PrintApply`, `SLAPrint`
-- `GCode::print_config` :15823 — C++ has it in `SLA/Rotfinder`
-- `GCode::layer_id` :15833
-- `GCode::writer` :15838
-- `GCode::writer_mut` :15843
-- `GCode::filament_config_index` :15959
-- `GCode::nozzle_config_index` :15965
-- `GCode::current_filament_id` :15970
-- `GCode::bed_temperature` :16042
-- `WipeTowerIntegration::new` :16648
-- `Island::by_region_per_copy` :16881
-- `object_by_extruder` :16966
-- `object_islands_by_extruder` :16983
+- `GCodeLayerState::default` :7077
+- `lift_type_code` :7110
+- `emit_layer_preamble` :7181
+- `emit_layer_postamble` :7238
+- `encode_label_ids_to_base64` :7271
+- `emit_object_start_label` :7313
+- `emit_object_end_label` :7342
+- `emit_layer_object_labels` :7368
+- `set_loop_wipe_path` :8650
+- `first_extrusion_path` :8666
+- `height_tag_before_fan_marker` :8684
+- `width_tag_before_speed` :8705
+- `set_speed_before_path` :8728
+- `GCode::new` :8762
+- `GCode::from_content_and_stats` :8770
+- `GCode::from_string` :8775 — C++ has it in `Config`
+- `GCode::from_string_with_stats` :8783
+- `GCode::content` :8788
+- `GCode::as_bytes` :8793
+- `GCode::len` :8798
+- `GCode::is_empty` :8803 — C++ has it in `PresetBundle`
+- `GCode::split_off` :8809
+- `GCode::append_line` :8813
+- `GCode::append` :8819 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
+- `GCode::append_comment` :8824
+- `GCode::write_to_file` :8831
+- `GCode::read_from_file` :8842 — C++ has it in `Model`
+- `GCode::line_count` :8848
+- `GCode::lines` :8853 — C++ has it in `ExPolygon`, `ExPolygonCollection`, `Polygon`
+- `GCode::clear` :8858 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
+- `GCode::fmt` :8865
+- `GCode::fmt` :8876
+- `GCode::from` :8882 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `String::from` :8888 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `GCodeStats::new` :8934
+- `GCodeStats::calculate_filament_stats` :8950
+- `GCodeStats::print_time_formatted` :8963
+- `GCodeStats::filament_used_meters` :8972
+- `GCodeStats::fmt` :8978
+- `GCodeHeader::printer_is_bbl` :9055
+- `GCodeHeader::new` :9064
+- `GCodeHeader::with_raw_settings` :9068
+- `GCodeHeader::with_estimated_time` :9081
+- `GCodeHeader::with_estimated_times` :9119
+- `GCodeHeader::generate_header_block` :9136
+- `GCodeHeader::generate_config_block` :9261
+- `GCodeHeader::generate_minimal_config_block` :9358
+- `GCodeHeader::generate_executable_block_start` :9417
+- `GCodeHeader::generate_executable_block_content` :9424
+- `GCodeHeader::executable_block_content` :9428
+- `GCodeHeader::first_layer_temperatures` :9753
+- `GCodeHeader::generate_complete_header` :9836
+- `GCodeHeader::complete_header_with_progress` :9840
+- `is_config_key_skipped` :10002
+- `format_config_value` :10062
+- `front_end_set_default_temps` :10280
+- `front_end_nozzle_diameter_count` :10297
+- `front_end_clamp_master_extruder_id` :10313
+- `front_end_is_per_filament_config_key` :10333
+- `front_end_is_filament_setting_key` :10350
+- `front_end_pad_vectors_to_extruder_count` :10377
+- `print_apply_update_values_to_printer_extruders` :10456
+- `print_apply_update_filament_values_to_printer_extruders` :10515
+- `print_filament_map_2` :10545
+- `front_end_project_filament_count` :10597
+- `front_end_align_per_filament_maps` :10611
+- `front_end_align_per_filament_config_vectors` :10662
+- `front_end_reshape_flush_volumes_matrix` :10730
+- `GCode::config_block_pin` :10838
+- `GCode::config_block_pin_with_nozzle_map` :10844
+- `GCode::config_block_with_cli_settings` :10848
+- `nozzle_id_for_gcode` :10986
+- `nozzle_diameter_for_filament` :11053 — C++ has it in `PrintConfig`
+- `pp_get_at` :11118
+- `pp_floats` :11127
+- `pp_ints` :11144
+- `pp_strings` :11161
+- `pp_float` :11171
+- `pp_int` :11177
+- `pp_bool` :11183
+- `pp_string` :11189
+- `parse_str_arr` :11200
+- `full_print_config_from_settings` :11270
+- `ExportPlaceholderInputs::new` :11424
+- `GCodePlaceholders::new` :11484
+- `GCodePlaceholders::update_object_placeholders` :11523 — C++ has it in `PrintBase`
+- `GCodePlaceholders::curr_bed_type` :11592
+- `GCodePlaceholders::init_export_placeholders` :11598
+- `GCodePlaceholders::set_current_filament` :11997
+- `hash_json_value` :12141
+- `reset_export_placeholders` :12186
+- `injected_number` :12195
+- `ExportStartupFilaments::nozzle` :12217
+- `ExportStartupFilaments::initial_hotend` :12221
+- `ExportPlaceholderInputs::from_settings` :12238
+- `ExportPlaceholderInputs::from_settings_for_startup` :12242
+- `export_placeholders_key` :12407
+- `new_export_placeholder_slot` :12425
+- `export_placeholder_slot` :12445
+- `export_placeholder_slot_for_key` :12459
+- `export_placeholder_parser_process` :12476
+- `export_placeholder_parser_process_at` :12487
+- `export_template_override` :12513
+- `template_name_and_filament` :12558
+- `install_export_placeholders` :12578
+- `with_export_placeholders` :12584
+- `set_initial_set_extruder_gcode` :12596
+- `initial_set_extruder_gcode` :12600
+- `set_change_filament_object_bounding_boxes` :12617
+- `change_filament_travel_points` :12624
+- `context_number` :12668
+- `change_filament_override` :12716
+- `filament_template_override` :12939
+- `config_string_value` :12961
+- `writeln_to` :12975
+- `FilamentEndTemplates::settings` :12986
+- `FilamentEndTemplates::new` :12990
+- `FilamentEndTemplates::with_first_layer_contacts` :12998
+- `FilamentEndTemplates::first_layer_contacts` :13004
+- `FilamentEndTemplates::render` :13008
+- `process_end_templates` :13053
+- `process_gcode_template` :13138
+- `eval_condition` :13697
+- `eval_expr` :13884
+- `resolve_all_vars_in_expr` :14022
+- `eval_math` :14072
+- `scale_` :14246 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
+- `unscale_` :14251 — C++ has it in `Point`, `libslic3r`
+- `point_mul_f64` :14257
+- `path_from` :14264
+- `poly_len` :14297
+- `scale_` :14809 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
+- `unscale` :14815 — C++ has it in `Point`, `libslic3r`
+- `point_from_f64` :14822
+- `pp_points` :14832
+- `strtol10` :15027
+- `base64_encode` :15159
+- `OozePrevention::new` :15215
+- `Wipe::new` :15291
+- `ColorPrintColors::get` :15423 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `LayerToPrint::new` :15445
+- `LayerResult::new` :15506
+- `GCodeOutputStream::new` :15534
+- `GCode::default` :15717
+- `GCode::new` :15724
+- `GCode::origin` :15797
+- `GCode::last_pos` :15811
+- `GCode::last_scarf_seam_flag` :15816
+- `GCode::scarf_seam_start_flag` :15821
+- `GCode::current_extruder_id` :15826
+- `GCode::config` :15851 — C++ has it in `Print`, `PrintApply`, `SLAPrint`
+- `GCode::print_config` :15856 — C++ has it in `SLA/Rotfinder`
+- `GCode::layer_id` :15866
+- `GCode::writer` :15871
+- `GCode::writer_mut` :15876
+- `GCode::filament_config_index` :15992
+- `GCode::nozzle_config_index` :15998
+- `GCode::current_filament_id` :16003
+- `GCode::bed_temperature` :16075
+- `WipeTowerIntegration::new` :16681
+- `Island::by_region_per_copy` :16914
+- `object_by_extruder` :16999
+- `object_islands_by_extruder` :17016
 
 ### `GCode/AvoidCrossingPerimeters` (.cpp+.hpp) and `gcode/avoid_crossing_perimeters.rs`
 
@@ -5910,7 +5915,7 @@ Rust only:
 
 ### `Geometry/VoronoiOffset` (.cpp+.hpp) and `geometry/voronoi_offset.rs`
 
-Tier 1. C++ functions 39, Rust functions 47. Matched 25: faithful 23, partial 2, divergent 0, stub 0.
+Tier 1. C++ functions 39, Rust functions 48. Matched 25: faithful 23, partial 2, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
@@ -5951,6 +5956,7 @@ Rust only:
 - `ulp_eq` :403
 - `on_site` :447
 - `reset_inside_outside_annotations` :674
+- `signed_vertex_distances` :703
 - `CellIndex::pipe_source_index` :785
 - `offset_with_distances` :1130
 - `contour_point` :1422
@@ -6037,12 +6043,12 @@ Rust only:
 
 ### `Geometry/VoronoiUtilsCgal` (.cpp+.hpp) and `geometry/voronoi_utils_cgal.rs`
 
-Tier 1. C++ functions 11 (plus 0 constructors, 0 destructors, 2 operators), Rust functions 25. Matched 8: faithful 6, partial 1, divergent 1, stub 0.
+Tier 1. C++ functions 11 (plus 0 constructors, 0 destructors, 2 operators), Rust functions 25. Matched 8: faithful 6, partial 2, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `make_linef` :137 and `make_linef` :299 (50%, 2.11x)
-- divergent: `VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection` :147 and `VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection` :631 (5%, 0.05x)
+- partial: `make_linef` :137 and `make_linef` :296 (50%, 2.11x)
+- partial: `VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection` :147 and `VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection` :626 (50%, 1.35x)
 
 Missing in the Rust file:
 
@@ -6052,45 +6058,49 @@ Missing in the Rust file:
 
 Rust only:
 
-- `opposite` :68 — C++ has it in `Color`, `SurfaceMesh`
-- `sign` :78 — C++ has it in `Int128`
-- `orientation` :92 — C++ has it in `Line`
-- `nt_point` :110
-- `nt_sub` :114
-- `nt_scalar_product` :120
-- `nt_perpendicular` :126
-- `from_sign` :134
-- `parabolic_tangent_to_segment_orientation_nt` :175
-- `parabolic_tangent_to_segment_orientation` :188
-- `parabolic_tangent_to_parabolic_tangent_orientation_nt` :212
-- `parabolic_tangent_to_parabolic_tangent_orientation` :235
-- `to_cgal_point_vertex` :277
-- `to_cgal_point_point` :282
-- `to_cgal_point_vec2d` :287
-- `get_source_segment` :337 — C++ has it in `Geometry/VoronoiUtils`
-- `get_source_point` :354 — C++ has it in `Geometry/VoronoiUtils`
+- `opposite` :65 — C++ has it in `Color`, `SurfaceMesh`
+- `sign` :75 — C++ has it in `Int128`
+- `orientation` :89 — C++ has it in `Line`
+- `nt_point` :107
+- `nt_sub` :111
+- `nt_scalar_product` :117
+- `nt_perpendicular` :123
+- `from_sign` :131
+- `parabolic_tangent_to_segment_orientation_nt` :172
+- `parabolic_tangent_to_segment_orientation` :185
+- `parabolic_tangent_to_parabolic_tangent_orientation_nt` :209
+- `parabolic_tangent_to_parabolic_tangent_orientation` :232
+- `to_cgal_point_vertex` :274
+- `to_cgal_point_point` :279
+- `to_cgal_point_vec2d` :284
+- `get_source_segment` :334 — C++ has it in `Geometry/VoronoiUtils`
+- `get_source_point` :351 — C++ has it in `Geometry/VoronoiUtils`
 
 ### `Geometry/VoronoiVisualUtils` (.hpp) and `geometry/voronoi_visual_utils.rs`
 
-Tier 1. C++ functions 9, Rust functions 20. Matched 9: faithful 8, partial 1, divergent 0, stub 0.
+Tier 1. C++ functions 9, Rust functions 24. Matched 9: faithful 8, partial 1, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `dump_voronoi_to_svg` :297 and `dump_voronoi_to_svg` :572 (83%, 1.15x)
+- partial: `dump_voronoi_to_svg` :297 and `dump_voronoi_to_svg` :706 (81%, 1.15x)
 
 Rust only:
 
-- `Point::new` :63
-- `Point::x` :68 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `Point::y` :73 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `Segment::new` :89
-- `Segment::low` :94
-- `Segment::high` :99
-- `x` :266 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `y` :270 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `low` :274
-- `high` :278
-- `get_extents_points` :556
+- `Point::new` :64
+- `Point::x` :69 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `Point::y` :74 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `Segment::new` :90
+- `Segment::low` :95
+- `Segment::high` :100
+- `x` :267 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `y` :271 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `low` :275
+- `high` :279
+- `color_exterior_bv` :329
+- `retrieve_point_bv` :389
+- `clip_infinite_edge_bv` :413
+- `sample_curved_edge_bv` :518
+- `get_extents_points` :690
 
 ### `I18N` (.hpp) and `i18n.rs`
 
@@ -6544,13 +6554,13 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - divergent: `Model::add_object` :605 and `Model::add_object` :5433 (0%, 0.12x)
 - stub: `Model::add_object` :623 and `Model::add_object` :5440 (11%, 0.05x)
 - partial: `Model::delete_object` :674 and `Model::delete_object` :4254 (50%, 0.28x)
-- partial: `Model::delete_object` :683 and `Model::delete_object` :8080 (50%, 0.83x)
+- partial: `Model::delete_object` :683 and `Model::delete_object` :8091 (50%, 0.83x)
 - stub: `Model::delete_object` :701 and `Model::delete_object` :5484 (17%, 0.11x)
 - partial: `Model::delete_material` :771 and `Model::delete_material` :4297 (50%, 0.25x)
 - partial: `Model::clear_materials` :780 and `Model::clear_materials` :4302 (50%, 0.4x)
 - divergent: `Model::add_material` :796 and `Model::add_material` :5495 (0%, 0.26x)
 - partial: `Model::update_print_volume_state` :840 and `Model::update_print_volume_state` :5318 (42%, 0.27x)
-- stub: `Model::get_backup_path` :1123 and `Model::get_backup_path` :8099 (0%, 0.02x)
+- stub: `Model::get_backup_path` :1123 and `Model::get_backup_path` :8110 (0%, 0.02x)
 - partial: `Model::get_backup_path` :1204 and `Model::get_backup_path` :4669 (45%, 3.91x)
 - divergent: `Model::set_backup_path` :1218 and `Model::set_backup_path` :4728 (25%, 0.35x)
 - divergent: `Model::propose_export_file_name_and_path` :1274 and `Model::propose_export_file_name_and_path` :5696 (20%, 0.32x)
@@ -6574,7 +6584,7 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `Model::get_material` :1870 and `Model::get_material` :4329 (67%, 0.29x)
 - divergent: `ModelObject::rotate` :1940 and `ModelObject::rotate` :5613 (28%, 0.33x)
 - partial: `ModelObject::clone_for_cut` :2204 and `ModelObject::clone_for_cut` :6712 (60%, 0.46x)
-- partial: `ModelObject::update_instances_print_volume_state` :3078 and `ModelObject::update_instances_print_volume_state` :7373 (74%, 1.05x)
+- partial: `ModelObject::update_instances_print_volume_state` :3078 and `ModelObject::update_instances_print_volume_state` :7384 (74%, 1.05x)
 - partial: `ModelVolume::set_material_id` :3252 and `ModelVolume::set_material_id` :1882 (40%, 1.04x)
 - partial: `ModelVolume::set_material` :3330 and `ModelVolume::set_material` :1977 (50%, 1.03x)
 - divergent: `ModelVolume::rotate` :3865 and `ModelVolume::rotate` :5624 (33%, 0.17x)
@@ -6836,11 +6846,11 @@ Rust only:
 - `ModelObject::instance_convex_hull_bounding_box_of` :6309
 - `ModelObject::translate_vec` :6389
 - `ModelObject::rotate_axis` :6423
-- `model_volume_list_changed_by` :7755
-- `model_volume_list_changed_types` :7803
-- `load_model` :8008
-- `_unused_legacy_bbox` :8068
-- `Model::move_construct` :8110
+- `model_volume_list_changed_by` :7766
+- `model_volume_list_changed_types` :7814
+- `load_model` :8019
+- `_unused_legacy_bbox` :8079
+- `Model::move_construct` :8121
 
 ### `ModelArrange` (.cpp+.hpp) and `model_arrange.rs`
 
@@ -7518,36 +7528,36 @@ Rust only:
 
 ### `Point` (.cpp+.hpp) and `geometry/point.rs`
 
-Tier 1. C++ functions 103 (plus 8 constructors, 0 destructors, 7 operators), Rust functions 215. Matched 78: faithful 52, partial 11, divergent 15, stub 0. Flags: other directory.
+Tier 1. C++ functions 103 (plus 8 constructors, 0 destructors, 7 operators), Rust functions 216. Matched 78: faithful 52, partial 11, divergent 15, stub 0. Flags: other directory.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- divergent: `transform` :29 and `transform` :1527 (28%, 0.42x)
-- partial: `cross2` :86 and `cross2` :2152 (100%, 0.37x)
-- partial: `cross2` :92 and `[i64; 2]::cross2` :2145 (33%, 0.59x)
-- divergent: `perp` :99 and `Point::perp` :2172 (0%, 0.75x)
+- divergent: `transform` :29 and `transform` :1540 (28%, 0.42x)
+- partial: `cross2` :86 and `cross2` :2165 (100%, 0.37x)
+- partial: `cross2` :92 and `[i64; 2]::cross2` :2158 (33%, 0.59x)
+- divergent: `perp` :99 and `Point::perp` :2185 (0%, 0.75x)
 - divergent: `perp` :103 and `PointF::perp` :955 (0%, 0.47x)
-- partial: `angle` :111 and `angle` :2181 (56%, 0.45x)
-- partial: `Point::ccw` :118 and `Point::ccw` :2497 (40%, 0.26x)
-- divergent: `to_2d` :120 and `Point3F::to_2d` :1338 (0%, 0.52x)
-- partial: `to_3d` :126 and `to_3d` :2191 (33%, 0.41x)
-- divergent: `unscale` :132 and `Point3F::unscale` :2265 (0%, 0.9x)
-- divergent: `unscale` :133 and `(Coord, Coord)::unscale` :2212 (0%, 0.93x)
-- divergent: `unscale` :134 and `Point::unscale` :2221 (0%, 0.93x)
-- divergent: `unscale` :135 and `(Coord, Coord, Coord)::unscale` :2239 (0%, 0.95x)
-- divergent: `unscale` :136 and `Point3::unscale` :2252 (0%, 0.95x)
-- divergent: `to_string` :139 and `to_string` :1634 (33%, 0.18x)
-- divergent: `Point::projection_onto` :141 and `Point::projection_onto` :3024 (22%, 0.17x)
+- partial: `angle` :111 and `angle` :2194 (56%, 0.45x)
+- partial: `Point::ccw` :118 and `Point::ccw` :2510 (40%, 0.26x)
+- divergent: `to_2d` :120 and `Point3F::to_2d` :1341 (0%, 0.52x)
+- partial: `to_3d` :126 and `to_3d` :2204 (33%, 0.41x)
+- divergent: `unscale` :132 and `Point3F::unscale` :2278 (0%, 0.9x)
+- divergent: `unscale` :133 and `(Coord, Coord)::unscale` :2225 (0%, 0.93x)
+- divergent: `unscale` :134 and `Point::unscale` :2234 (0%, 0.93x)
+- divergent: `unscale` :135 and `(Coord, Coord, Coord)::unscale` :2252 (0%, 0.95x)
+- divergent: `unscale` :136 and `Point3::unscale` :2265 (0%, 0.95x)
+- divergent: `to_string` :139 and `to_string` :1647 (33%, 0.18x)
+- divergent: `Point::projection_onto` :141 and `Point::projection_onto` :3037 (22%, 0.17x)
 - divergent: `Point::projection_onto` :157 and `Point::projection_onto` :514 (17%, 0.06x)
-- divergent: `Point::new_scale` :186 and `Point::new_scale` :2518 (25%, 1.17x)
-- divergent: `Point::new_scale` :187 and `Point::new_scale` :2529 (25%, 0.9x)
-- partial: `Point::any_comp` :216 and `Point::any_comp` :2558 (100%, 0.21x)
-- partial: `orient` :289 and `orient` :2756 (100%, 1.1x)
-- partial: `cross` :296 and `cross` :2774 (100%, 1.22x)
-- partial: `lerp` :298 and `lerp` :1757 (67%, 1.46x)
-- partial: `shorter_then` :349 and `shorter_then` :1770 (33%, 0.79x)
-- partial: `apply` :603 and `apply` :1881 (75%, 0.31x)
-- divergent: `apply` :608 and `Option::apply` :1870 (25%, 0.51x)
+- divergent: `Point::new_scale` :186 and `Point::new_scale` :2531 (25%, 1.17x)
+- divergent: `Point::new_scale` :187 and `Point::new_scale` :2542 (25%, 0.9x)
+- partial: `Point::any_comp` :216 and `Point::any_comp` :2571 (100%, 0.21x)
+- partial: `orient` :289 and `orient` :2769 (100%, 1.1x)
+- partial: `cross` :296 and `cross` :2787 (100%, 1.22x)
+- partial: `lerp` :298 and `lerp` :1770 (67%, 1.46x)
+- partial: `shorter_then` :349 and `shorter_then` :1783 (33%, 0.79x)
+- partial: `apply` :603 and `apply` :1894 (75%, 0.31x)
+- divergent: `apply` :608 and `Option::apply` :1883 (25%, 0.51x)
 
 Missing in the Rust file:
 
@@ -7639,83 +7649,84 @@ Rust only:
 - `PointF::rotate` :942 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
 - `PointF::dot` :966 — C++ has it in `ExtrusionSimulator`, `GCode/SpiralVase`, `Geometry/ConvexHull`
 - `PointF::cross` :974 — C++ has it in `ExtrusionSimulator`
-- `PointF::approx_eq` :982
-- `PointF::fmt` :991
-- `PointF::fmt` :1000
-- `PointF::add` :1012 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `PointF::sub` :1027 — C++ has it in `CutUtils`
-- `PointF::neg` :1042
-- `PointF::mul` :1057
-- `PointF::div` :1072
-- `PointF::from` :1085 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `PointF::from` :1095 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `Point3::new` :1115
-- `Point3::zero` :1135 — C++ has it in `Semver`
-- `Point3::to_f64` :1143
-- `Point3::to_2d` :1155
-- `Point3::distance_squared` :1166
-- `Point3::distance` :1177 — C++ has it in `AABBMesh`, `AStar`, `Frustum`
-- `Point3::length_squared` :1183
-- `Point3::length` :1191 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
-- `Point3::dot` :1197 — C++ has it in `ExtrusionSimulator`, `GCode/SpiralVase`, `Geometry/ConvexHull`
-- `Point3::cross` :1205 — C++ has it in `ExtrusionSimulator`
-- `Point3::fmt` :1218
-- `Point3::fmt` :1224
-- `Point3::add` :1239 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `Point3::sub` :1252 — C++ has it in `CutUtils`
-- `Point3::neg` :1265
-- `Point3::from` :1276 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `Point3F::new` :1292
-- `Point3F::x` :1300 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `Point3F::y` :1308 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
-- `Point3F::z` :1316 — C++ has it in `Color`, `GCodeReader`
-- `Point3F::zero` :1322 — C++ has it in `Semver`
-- `Point3F::to_scaled` :1332
-- `Point3F::distance_squared` :1347
-- `Point3F::distance` :1356 — C++ has it in `AABBMesh`, `AStar`, `Frustum`
-- `Point3F::length_squared` :1362
-- `Point3F::length` :1368 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
-- `Point3F::normalize` :1374 — C++ has it in `Preset`, `TextureToColor/ColorUtils`
-- `Point3F::dot` :1389 — C++ has it in `ExtrusionSimulator`, `GCode/SpiralVase`, `Geometry/ConvexHull`
-- `Point3F::cross` :1395 — C++ has it in `ExtrusionSimulator`
-- `Point3F::approx_eq` :1405
-- `Point3F::fmt` :1413
-- `Point3F::fmt` :1419
-- `Point3F::add` :1428 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `Point3F::sub` :1441 — C++ has it in `CutUtils`
-- `Point3F::neg` :1454
-- `Point3F::mul` :1467
-- `Point3F::div` :1480
-- `Point3F::from` :1491 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `Point3F::from` :1498 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `get_extents_points_slice` :1547
-- `[Point]::points_get_extents` :1563
-- `Vec::points_get_extents` :1569
-- `[Vec::points_get_extents` :1575
-- `Vec::points_get_extents` :1581
-- `[PointF]::points_get_extents` :1587
-- `Vec::points_get_extents` :1593
-- `Point::point_to_string` :1605
-- `PointF::point_to_string` :1612
-- `Point3::point_to_string` :1619
-- `Point3F::point_to_string` :1626
-- `get_extents_vec_of_points` :1646
-- `get_extents_vec2d` :1661
-- `align_to_grid_point` :1803
-- `align_to_grid_base` :1812
-- `align_to_grid_point_base` :1818
-- `apply_opt` :1886
-- `point_hash` :1899
-- `ClosestPointInRadiusLookup::new` :1937
-- `PointF::cross2` :2135
-- `PointF::perp` :2164
-- `unscale_double` :2203
-- `Coord::align_to_grid` :2286 — C++ has it in `BoundingBox`
-- `PointF::scaled` :2359 — C++ has it in `BoundingBox`, `Fill/FillPlanePath`
-- `Point::unscaled` :2391 — C++ has it in `Arrange`, `BoundingBox`
-- `Point::new_scale` :2537 — C++ has it in `Polygon`, `Polyline`
-- `Point::any_comp` :2550
-- `eigen_determinant4` :2617
+- `PointF::approx_eq` :985
+- `PointF::fmt` :994
+- `PointF::fmt` :1003
+- `PointF::add` :1015 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `PointF::sub` :1030 — C++ has it in `CutUtils`
+- `PointF::neg` :1045
+- `PointF::mul` :1060
+- `PointF::div` :1075
+- `PointF::from` :1088 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `PointF::from` :1098 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `Point3::new` :1118
+- `Point3::zero` :1138 — C++ has it in `Semver`
+- `Point3::to_f64` :1146
+- `Point3::to_2d` :1158
+- `Point3::distance_squared` :1169
+- `Point3::distance` :1180 — C++ has it in `AABBMesh`, `AStar`, `Frustum`
+- `Point3::length_squared` :1186
+- `Point3::length` :1194 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
+- `Point3::dot` :1200 — C++ has it in `ExtrusionSimulator`, `GCode/SpiralVase`, `Geometry/ConvexHull`
+- `Point3::cross` :1208 — C++ has it in `ExtrusionSimulator`
+- `Point3::fmt` :1221
+- `Point3::fmt` :1227
+- `Point3::add` :1242 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `Point3::sub` :1255 — C++ has it in `CutUtils`
+- `Point3::neg` :1268
+- `Point3::from` :1279 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `Point3F::new` :1295
+- `Point3F::x` :1303 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `Point3F::y` :1311 — C++ has it in `Color`, `GCode/WipeTower`, `GCodeReader`
+- `Point3F::z` :1319 — C++ has it in `Color`, `GCodeReader`
+- `Point3F::zero` :1325 — C++ has it in `Semver`
+- `Point3F::to_scaled` :1335
+- `Point3F::distance_squared` :1350
+- `Point3F::distance` :1359 — C++ has it in `AABBMesh`, `AStar`, `Frustum`
+- `Point3F::length_squared` :1365
+- `Point3F::length` :1371 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
+- `Point3F::normalize` :1377 — C++ has it in `Preset`, `TextureToColor/ColorUtils`
+- `Point3F::dot` :1394 — C++ has it in `ExtrusionSimulator`, `GCode/SpiralVase`, `Geometry/ConvexHull`
+- `Point3F::cross` :1404 — C++ has it in `ExtrusionSimulator`
+- `Point3F::approx_eq` :1418
+- `Point3F::fmt` :1426
+- `Point3F::fmt` :1432
+- `Point3F::add` :1441 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `Point3F::sub` :1454 — C++ has it in `CutUtils`
+- `Point3F::neg` :1467
+- `Point3F::mul` :1480
+- `Point3F::div` :1493
+- `Point3F::from` :1504 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `Point3F::from` :1511 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `get_extents_points_slice` :1560
+- `[Point]::points_get_extents` :1576
+- `Vec::points_get_extents` :1582
+- `[Vec::points_get_extents` :1588
+- `Vec::points_get_extents` :1594
+- `[PointF]::points_get_extents` :1600
+- `Vec::points_get_extents` :1606
+- `Point::point_to_string` :1618
+- `PointF::point_to_string` :1625
+- `Point3::point_to_string` :1632
+- `Point3F::point_to_string` :1639
+- `get_extents_vec_of_points` :1659
+- `get_extents_vec2d` :1674
+- `align_to_grid_point` :1816
+- `align_to_grid_base` :1825
+- `align_to_grid_point_base` :1831
+- `apply_opt` :1899
+- `point_hash` :1912
+- `ClosestPointInRadiusLookup::new` :1950
+- `PointF::cross2` :2148
+- `PointF::perp` :2177
+- `unscale_double` :2216
+- `Coord::align_to_grid` :2299 — C++ has it in `BoundingBox`
+- `PointF::scaled` :2372 — C++ has it in `BoundingBox`, `Fill/FillPlanePath`
+- `Point::unscaled` :2404 — C++ has it in `Arrange`, `BoundingBox`
+- `Point::new_scale` :2550 — C++ has it in `Polygon`, `Polyline`
+- `Point::any_comp` :2563
+- `eigen_determinant4` :2630
+- `eigen_vec3_arith_pin` :3046
 
 ### `Polygon` (.cpp+.hpp) and `geometry/polygon.rs`
 
@@ -8371,30 +8382,30 @@ Rust only:
 
 ### `Print` (.cpp+.hpp) and `print.rs`
 
-Tier 1. C++ functions 236 (plus 12 constructors, 1 destructors, 7 operators), Rust functions 441. Matched 216: faithful 196, partial 15, divergent 5, stub 0.
+Tier 1. C++ functions 236 (plus 12 constructors, 1 destructors, 7 operators), Rust functions 442. Matched 216: faithful 196, partial 15, divergent 5, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :11553 (81%, 0.29x)
-- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :10468 (33%, 1.46x)
-- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :10705 (33%, 0.36x)
-- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :13700 (56%, 0.61x)
-- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :14826 (70%, 1.2x)
-- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :12104 (50%, 0.83x)
-- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :10617 (43%, 1.0x)
-- divergent: `Print::process` :2178 and `Print::process` :4287 (14%, 1.63x)
-- partial: `Print::export_gcode` :2839 and `Print::export_gcode` :1091 (40%, 106.74x)
-- divergent: `Print::_make_skirt` :2869 and `Print::_make_skirt` :5811 (23%, 0.43x)
-- divergent: `Print::get_filament_temp_type` :3116 and `Print::get_filament_temp_type` :6622 (21%, 0.39x)
-- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :12279 (28%, 0.41x)
-- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :13540 (47%, 1.44x)
-- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :12801 (50%, 0.76x)
-- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :12887 (38%, 1.64x)
-- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :12958 (50%, 1.0x)
-- divergent: `to_json` :4596 and `PointsRef::to_json` :15648 (0%, 1.09x)
-- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :16007 (42%, 0.48x)
-- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :16152 (44%, 0.5x)
-- partial: `extract_support_layer` :5262 and `extract_support_layer` :16242 (52%, 0.79x)
+- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :11640 (81%, 0.29x)
+- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :10555 (33%, 1.46x)
+- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :10792 (33%, 0.36x)
+- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :13787 (56%, 0.61x)
+- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :14913 (70%, 1.2x)
+- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :12191 (50%, 0.83x)
+- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :10704 (43%, 1.0x)
+- divergent: `Print::process` :2178 and `Print::process` :4301 (14%, 1.65x)
+- partial: `Print::export_gcode` :2839 and `Print::export_gcode` :1091 (40%, 107.53x)
+- divergent: `Print::_make_skirt` :2869 and `Print::_make_skirt` :5836 (23%, 0.43x)
+- divergent: `Print::get_filament_temp_type` :3116 and `Print::get_filament_temp_type` :6647 (21%, 0.39x)
+- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :12366 (28%, 0.41x)
+- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :13627 (47%, 1.44x)
+- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :12888 (50%, 0.76x)
+- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :12974 (38%, 1.64x)
+- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :13045 (50%, 1.0x)
+- divergent: `to_json` :4596 and `PointsRef::to_json` :15735 (0%, 1.09x)
+- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :16094 (42%, 0.48x)
+- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :16239 (44%, 0.5x)
+- partial: `extract_support_layer` :5262 and `extract_support_layer` :16329 (52%, 0.79x)
 
 Missing in the Rust file:
 
@@ -8455,197 +8466,198 @@ Rust only:
 - `Print::config` :1042 — C++ has it in `PrintApply`, `SLAPrint`
 - `Print::config_mut` :1047
 - `Print::entity_points` :1061
-- `Print::clear` :3738 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
-- `Print::has_tpu_filament` :3758 — C++ has it in `GCode/WipeTower`
-- `Print::apply` :3790 — C++ has it in `Arrange`, `Config`, `Format/SL1`
-- `Print::validate` :3821 — C++ has it in `ExtrusionEntity`, `PrintBase`, `PrintConfig`
-- `Print::validate_with_warnings` :3828
-- `Print::validate_live_as_the_pin` :3973
-- `Print::live_object_frame_origin_scaled` :5960
-- `Print::_make_skirt_pin` :5979
-- `Print::make_brim_pin` :6272
-- `Print::make_brim` :6390 — C++ has it in `Brim`
-- `Print::all_extruders` :6526
-- `Print::is_canceled` :6562
-- `Print::cancel` :6568 — C++ has it in `PrintBase`
-- `Print::throw_if_canceled` :6574 — C++ has it in `PrintBase`, `SLAPrintSteps`
-- `Print::set_status_callback` :6583 — C++ has it in `PrintBase`
-- `Print::set_status` :6592 — C++ has it in `PrintBase`
-- `Print::invalidate_all_steps` :6600 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
-- `collect_entity_lines` :6745
-- `perimeter_island_first_point` :6787
-- `clamp_exturder_to_default_protect0` :6809 — C++ has it in `PrintObject`
-- `collect_layers_to_print_object` :6833
-- `stl_instance_object_id` :6882
-- `emit_layer_by_island` :6890
-- `wipe_tower_layer_tools` :7767
-- `get_flush_volumes_matrix` :7953
-- `build_default_nozzle_list` :7963 — C++ has it in `GCode/ToolOrdering`
-- `fill_collection_tool` :7985
-- `layer_feature_tools` :8001
-- `physical_feature_order` :8021
-- `wiping_objects_for_layer` :8152
-- `wiping_role_volume` :8228
-- `wiping_overrides_of` :8240
-- `tcr_gcode_for_append_tcr` :8269
-- `live_print_region` :8304
-- `full_print_config_from_settings` :8325
-- `Print::set_export_startup_filaments` :8424
-- `Print::several_objects_tool_loop` :8529
-- `Print::physical_region_tools` :8550
-- `Print::no_tower_tool_changes` :8601
-- `Print::support_filament_passes` :8620
-- `Print::support_own_layers_passes` :8708
-- `Print::first_layer_contacts` :8723
-- `Print::filament_flags` :8772
-- `Print::support_interface_not_for_body` :8781
-- `Print::export_set_extruders_ids` :8803
-- `Print::header_used_filament_lines` :8874
-- `Print::export_header_used_filaments` :8891
-- `Print::uses_static_extruder_groups` :8901
-- `Print::export_header_filament_nozzle_map` :8913
-- `Print::prepare_live_raft_slice` :8933
-- `Print::full_print_config_from_raw_settings` :9006
-- `Print::update_filament_maps_to_config_live` :9023
-- `Print::set_nozzle_group_result` :9068 — C++ has it in `GCode/WipeTower`
-- `Print::get_layered_nozzle_group_result` :9073
-- `Print::get_wipe_tower_depth` :9078
-- `Print::get_wipe_tower_bbx` :9083
-- `Print::get_rib_offset` :9088 — C++ has it in `GCode/WipeTower`
-- `Print::enable_timelapse_print` :9094 — C++ has it in `GCode`
-- `static_config_defaults` :9735
-- `boost_hash_combine` :9741
-- `static_config_hash` :9754
-- `static_config_equal` :9765
-- `cfg_bool` :9770
-- `cfg_int` :9775
-- `cfg_string` :9780
-- `cfg_points` :9789
-- `sort_remove_duplicates` :9798 — C++ has it in `libslic3r`
-- `nozzle_diameter_for_filament` :9806 — C++ has it in `PrintConfig`
-- `has_multiple_used_nozzle_diameters` :9822 — C++ has it in `AdaptiveLayerMerge`
-- `PrintStep::index` :9850
-- `PrintStep::from_index` :9853
-- `PrintObjectStep::index` :9882
-- `PrintObjectStep::from_index` :9885
-- `PrintRegion::new` :9943
-- `PrintRegion::with_hash` :9950
-- `PrintRegion::config` :9962 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintRegion::extruder` :9983 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
-- `PrintRegion::collect_object_printing_extruders_static` :9996
-- `PrintRegion::collect_object_printing_extruders` :10021 — C++ has it in `PrintRegion`
-- `PrintRegion::fmt` :10039
-- `PrintRegion::eq` :10051
-- `groupedVolumeSlices::default` :10081
-- `AlignedBox3f::default` :10132
-- `AlignedBox3f::new` :10139
-- `AlignedBox3f::extend` :10143 — C++ has it in `Line`
-- `AlignedBox3f::is_empty` :10150 — C++ has it in `PresetBundle`
-- `AlignedBox3f::intersects` :10154 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
-- `AlignedBox3f::contains` :10158 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
-- `PrintObject::with_model_object` :10357
-- `PrintObject::id` :10389 — C++ has it in `Extruder`, `Layer`, `ObjectID`
-- `PrintObject::model_object` :10393 — C++ has it in `Model`, `PrintBase`
-- `PrintObject::config` :10401 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintObject::lower_bound_by_predicate` :10417 — C++ has it in `libslic3r`
-- `PrintObject::get_support_layer_at_printz` :10433 — C++ has it in `PrintObject`
-- `PrintObject::get_layer_at_printz` :10444 — C++ has it in `PrintObject`
-- `PrintObject::get_first_layer_bellow_printz` :10454 — C++ has it in `PrintObject`
-- `PrintObject::trafo` :10464 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
-- `PrintObject::instances` :10478
-- `PrintObject::center_offset` :10497
-- `PrintObject::printing_region` :10529
-- `PrintObject::all_regions` :10533 — C++ has it in `PrintObject`
-- `PrintObject::slicing_parameters` :10571 — C++ has it in `PrintObject`
-- `PrintObject::support_stage_times` :10575
-- `PrintObject::firstLayerObjSlice` :10684
-- `PrintObject::firstLayerObjGroups` :10688
-- `PrintObject::is_step_done_unguarded` :10701 — C++ has it in `PrintBase`
-- `WipeTowerData::new` :10864
-- `PrintStatistics::new` :10966
-- `FilamentIndexKey::hash` :11059 — C++ has it in `Config`, `SLAPrintSteps`
-- `PrintIndexKey::hash` :11077 — C++ has it in `Config`, `SLAPrintSteps`
-- `nozzle_type_eumn_to_str` :11099
-- `FilamentIndexMap::config_index_lookup` :11128
-- `FilamentIndexMap::config_index_insert` :11134
-- `PrintIndexMap::config_index_lookup` :11141
-- `PrintIndexMap::config_index_insert` :11147
-- `Print::default` :11466
-- `Print::new` :11473
-- `Print::full_print_config` :11513 — C++ has it in `PrintConfig`
-- `Print::model` :11518 — C++ has it in `Model`
-- `Print::invalidate_all_steps` :11535 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
-- `Print::print_object_invalidate_step` :11656
-- `Print::invalidate_steps` :11693 — C++ has it in `PrintBase`
-- `Print::is_object_step_done` :11724
-- `Print::config` :11945 — C++ has it in `PrintApply`, `SLAPrint`
-- `Print::default_object_config` :11949
-- `Print::default_region_config` :11953
-- `Print::print_statistics` :11971
-- `Print::get_extruder_filament_info` :11981 — C++ has it in `PresetBundle`
-- `Print::get_slice_used_mixed_filaments` :12034
-- `Print::get_slice_directly_used_filaments` :12042
-- `Print::get_print_region` :12051
-- `Print::get_fake_wipe_tower` :12099
-- `Print::translate_point_to_print_space` :12268
-- `Print::print_object_object_extruders` :12695
-- `Print::extruder_printable_areas` :12792
-- `flow_new_from_config_width` :12977
-- `cfg_option_float` :12999
-- `bounding_box_offset` :13005
-- `custom_tool_changes_up_to` :13015 — C++ has it in `CustomGCode`
-- `LayeredNozzleGroupResult::get_nozzles_for_filament` :13030 — C++ has it in `MultiNozzleUtils`
-- `StaticNozzleGroupResult::get_nozzles_for_filament` :13036 — C++ has it in `MultiNozzleUtils`
-- `SupportLayerAreaGroup::new` :13101
-- `SupportLayer::new` :13109
-- `SupportLayer::area_group_area` :13130
-- `SupportLayer::area_group_area_mut` :13139
-- `SupportLayer::has_extrusions` :13148 — C++ has it in `Layer`
-- `SupportLayer::effective_print_height` :13156 — C++ has it in `Layer`
-- `SupportLayer::interface_id` :13160 — C++ has it in `Layer`
-- `Print::skirt_flow_for_filament` :13476
-- `Print::skirt_flow_for_object` :13481
-- `Print::wipe_tower_data` :13611
-- `offset_round` :14256
-- `clearance_point_lrint` :14367
-- `clearance_exclude_polys` :14373
-- `polygon_new_scale` :15117
-- `Print::default` :15128
-- `header_used_filament_lines` :15140
-- `jf` :15477
-- `obj` :15482
-- `push` :15490 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
-- `push_pair` :15499
-- `at_i` :15509
-- `size` :15515 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
-- `get_f64` :15526
-- `get_i64` :15543
-- `get_bool` :15559 — C++ has it in `AppConfig`, `Config`
-- `extrusion_role_from` :15564
-- `move_path_type_from` :15576
-- `move_path_type_value` :15585
-- `arc_direction_from` :15595
-- `arc_direction_value` :15603
-- `parse` :15625 — C++ has it in `PlaceholderParser`, `Semver`
-- `dump` :15630
-- `to_value` :15637
-- `expolygon_from` :15728
-- `surface_from` :15763
-- `polyline_from` :15859
-- `extrusion_path_from` :15895
-- `collection_to_json` :15979
-- `parse_error` :16129 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
-- `collection_from_json` :16133
-- `LabelObjects::new` :16284
-- `LabelObjects::header_lines` :16319
-- `LabelObjects::encode_label_ids_to_base64` :16328 — C++ has it in `GCode`
-- `LabelObjects::remaining_objects_gcode` :16339 — C++ has it in `GCode`
-- `LabelObjects::mark_objects_finished` :16351 — C++ has it in `GCode`
-- `LabelObjects::layer_labels` :16365
-- `print_label_id` :16384
-- `gcode_set_origin_last_pos` :16402
-- `gcode_set_origin` :16418
-- `extrude_live_brim_at_origin0` :16440
+- `Print::clear` :3752 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
+- `Print::has_tpu_filament` :3772 — C++ has it in `GCode/WipeTower`
+- `Print::apply` :3804 — C++ has it in `Arrange`, `Config`, `Format/SL1`
+- `Print::validate` :3835 — C++ has it in `ExtrusionEntity`, `PrintBase`, `PrintConfig`
+- `Print::validate_with_warnings` :3842
+- `Print::validate_live_as_the_pin` :3987
+- `Print::live_object_frame_origin_scaled` :5985
+- `Print::_make_skirt_pin` :6004
+- `Print::make_brim_pin` :6297
+- `Print::make_brim` :6415 — C++ has it in `Brim`
+- `Print::all_extruders` :6551
+- `Print::is_canceled` :6587
+- `Print::cancel` :6593 — C++ has it in `PrintBase`
+- `Print::throw_if_canceled` :6599 — C++ has it in `PrintBase`, `SLAPrintSteps`
+- `Print::set_status_callback` :6608 — C++ has it in `PrintBase`
+- `Print::set_status` :6617 — C++ has it in `PrintBase`
+- `Print::invalidate_all_steps` :6625 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
+- `collect_entity_lines` :6770
+- `perimeter_island_first_point` :6812
+- `clamp_exturder_to_default_protect0` :6834 — C++ has it in `PrintObject`
+- `collect_layers_to_print_object` :6858
+- `stl_instance_object_id` :6907
+- `emit_layer_by_island` :6915
+- `wipe_tower_layer_tools` :7792
+- `get_flush_volumes_matrix` :7978
+- `build_default_nozzle_list` :7988 — C++ has it in `GCode/ToolOrdering`
+- `fill_collection_tool` :8010
+- `layer_feature_tools` :8026
+- `physical_feature_order` :8046
+- `wiping_objects_for_layer` :8189
+- `wiping_role_volume` :8265
+- `wiping_overrides_of` :8277
+- `tcr_gcode_for_append_tcr` :8306
+- `live_print_region` :8341
+- `full_print_config_from_settings` :8362
+- `Print::set_export_startup_filaments` :8461
+- `Print::several_objects_tool_loop` :8566
+- `Print::several_objects_layers_object` :8602
+- `Print::physical_region_tools` :8615
+- `Print::no_tower_tool_changes` :8666
+- `Print::support_filament_passes` :8685
+- `Print::support_own_layers_passes` :8792
+- `Print::first_layer_contacts` :8807
+- `Print::filament_flags` :8856
+- `Print::support_interface_not_for_body` :8865
+- `Print::export_set_extruders_ids` :8887
+- `Print::header_used_filament_lines` :8958
+- `Print::export_header_used_filaments` :8975
+- `Print::uses_static_extruder_groups` :8985
+- `Print::export_header_filament_nozzle_map` :8997
+- `Print::prepare_live_raft_slice` :9017
+- `Print::full_print_config_from_raw_settings` :9090
+- `Print::update_filament_maps_to_config_live` :9107
+- `Print::set_nozzle_group_result` :9152 — C++ has it in `GCode/WipeTower`
+- `Print::get_layered_nozzle_group_result` :9157
+- `Print::get_wipe_tower_depth` :9162
+- `Print::get_wipe_tower_bbx` :9167
+- `Print::get_rib_offset` :9172 — C++ has it in `GCode/WipeTower`
+- `Print::enable_timelapse_print` :9178 — C++ has it in `GCode`
+- `static_config_defaults` :9822
+- `boost_hash_combine` :9828
+- `static_config_hash` :9841
+- `static_config_equal` :9852
+- `cfg_bool` :9857
+- `cfg_int` :9862
+- `cfg_string` :9867
+- `cfg_points` :9876
+- `sort_remove_duplicates` :9885 — C++ has it in `libslic3r`
+- `nozzle_diameter_for_filament` :9893 — C++ has it in `PrintConfig`
+- `has_multiple_used_nozzle_diameters` :9909 — C++ has it in `AdaptiveLayerMerge`
+- `PrintStep::index` :9937
+- `PrintStep::from_index` :9940
+- `PrintObjectStep::index` :9969
+- `PrintObjectStep::from_index` :9972
+- `PrintRegion::new` :10030
+- `PrintRegion::with_hash` :10037
+- `PrintRegion::config` :10049 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintRegion::extruder` :10070 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
+- `PrintRegion::collect_object_printing_extruders_static` :10083
+- `PrintRegion::collect_object_printing_extruders` :10108 — C++ has it in `PrintRegion`
+- `PrintRegion::fmt` :10126
+- `PrintRegion::eq` :10138
+- `groupedVolumeSlices::default` :10168
+- `AlignedBox3f::default` :10219
+- `AlignedBox3f::new` :10226
+- `AlignedBox3f::extend` :10230 — C++ has it in `Line`
+- `AlignedBox3f::is_empty` :10237 — C++ has it in `PresetBundle`
+- `AlignedBox3f::intersects` :10241 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
+- `AlignedBox3f::contains` :10245 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
+- `PrintObject::with_model_object` :10444
+- `PrintObject::id` :10476 — C++ has it in `Extruder`, `Layer`, `ObjectID`
+- `PrintObject::model_object` :10480 — C++ has it in `Model`, `PrintBase`
+- `PrintObject::config` :10488 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintObject::lower_bound_by_predicate` :10504 — C++ has it in `libslic3r`
+- `PrintObject::get_support_layer_at_printz` :10520 — C++ has it in `PrintObject`
+- `PrintObject::get_layer_at_printz` :10531 — C++ has it in `PrintObject`
+- `PrintObject::get_first_layer_bellow_printz` :10541 — C++ has it in `PrintObject`
+- `PrintObject::trafo` :10551 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
+- `PrintObject::instances` :10565
+- `PrintObject::center_offset` :10584
+- `PrintObject::printing_region` :10616
+- `PrintObject::all_regions` :10620 — C++ has it in `PrintObject`
+- `PrintObject::slicing_parameters` :10658 — C++ has it in `PrintObject`
+- `PrintObject::support_stage_times` :10662
+- `PrintObject::firstLayerObjSlice` :10771
+- `PrintObject::firstLayerObjGroups` :10775
+- `PrintObject::is_step_done_unguarded` :10788 — C++ has it in `PrintBase`
+- `WipeTowerData::new` :10951
+- `PrintStatistics::new` :11053
+- `FilamentIndexKey::hash` :11146 — C++ has it in `Config`, `SLAPrintSteps`
+- `PrintIndexKey::hash` :11164 — C++ has it in `Config`, `SLAPrintSteps`
+- `nozzle_type_eumn_to_str` :11186
+- `FilamentIndexMap::config_index_lookup` :11215
+- `FilamentIndexMap::config_index_insert` :11221
+- `PrintIndexMap::config_index_lookup` :11228
+- `PrintIndexMap::config_index_insert` :11234
+- `Print::default` :11553
+- `Print::new` :11560
+- `Print::full_print_config` :11600 — C++ has it in `PrintConfig`
+- `Print::model` :11605 — C++ has it in `Model`
+- `Print::invalidate_all_steps` :11622 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
+- `Print::print_object_invalidate_step` :11743
+- `Print::invalidate_steps` :11780 — C++ has it in `PrintBase`
+- `Print::is_object_step_done` :11811
+- `Print::config` :12032 — C++ has it in `PrintApply`, `SLAPrint`
+- `Print::default_object_config` :12036
+- `Print::default_region_config` :12040
+- `Print::print_statistics` :12058
+- `Print::get_extruder_filament_info` :12068 — C++ has it in `PresetBundle`
+- `Print::get_slice_used_mixed_filaments` :12121
+- `Print::get_slice_directly_used_filaments` :12129
+- `Print::get_print_region` :12138
+- `Print::get_fake_wipe_tower` :12186
+- `Print::translate_point_to_print_space` :12355
+- `Print::print_object_object_extruders` :12782
+- `Print::extruder_printable_areas` :12879
+- `flow_new_from_config_width` :13064
+- `cfg_option_float` :13086
+- `bounding_box_offset` :13092
+- `custom_tool_changes_up_to` :13102 — C++ has it in `CustomGCode`
+- `LayeredNozzleGroupResult::get_nozzles_for_filament` :13117 — C++ has it in `MultiNozzleUtils`
+- `StaticNozzleGroupResult::get_nozzles_for_filament` :13123 — C++ has it in `MultiNozzleUtils`
+- `SupportLayerAreaGroup::new` :13188
+- `SupportLayer::new` :13196
+- `SupportLayer::area_group_area` :13217
+- `SupportLayer::area_group_area_mut` :13226
+- `SupportLayer::has_extrusions` :13235 — C++ has it in `Layer`
+- `SupportLayer::effective_print_height` :13243 — C++ has it in `Layer`
+- `SupportLayer::interface_id` :13247 — C++ has it in `Layer`
+- `Print::skirt_flow_for_filament` :13563
+- `Print::skirt_flow_for_object` :13568
+- `Print::wipe_tower_data` :13698
+- `offset_round` :14343
+- `clearance_point_lrint` :14454
+- `clearance_exclude_polys` :14460
+- `polygon_new_scale` :15204
+- `Print::default` :15215
+- `header_used_filament_lines` :15227
+- `jf` :15564
+- `obj` :15569
+- `push` :15577 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
+- `push_pair` :15586
+- `at_i` :15596
+- `size` :15602 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
+- `get_f64` :15613
+- `get_i64` :15630
+- `get_bool` :15646 — C++ has it in `AppConfig`, `Config`
+- `extrusion_role_from` :15651
+- `move_path_type_from` :15663
+- `move_path_type_value` :15672
+- `arc_direction_from` :15682
+- `arc_direction_value` :15690
+- `parse` :15712 — C++ has it in `PlaceholderParser`, `Semver`
+- `dump` :15717
+- `to_value` :15724
+- `expolygon_from` :15815
+- `surface_from` :15850
+- `polyline_from` :15946
+- `extrusion_path_from` :15982
+- `collection_to_json` :16066
+- `parse_error` :16216 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
+- `collection_from_json` :16220
+- `LabelObjects::new` :16371
+- `LabelObjects::header_lines` :16406
+- `LabelObjects::encode_label_ids_to_base64` :16415 — C++ has it in `GCode`
+- `LabelObjects::remaining_objects_gcode` :16426 — C++ has it in `GCode`
+- `LabelObjects::mark_objects_finished` :16438 — C++ has it in `GCode`
+- `LabelObjects::layer_labels` :16452
+- `print_label_id` :16471
+- `gcode_set_origin_last_pos` :16489
+- `gcode_set_origin` :16505
+- `extrude_live_brim_at_origin0` :16527
 
 ### `PrintApply` (.cpp) and `print_apply.rs`
 
@@ -10144,12 +10156,12 @@ Rust only:
 
 ### `Triangulation` (.cpp+.hpp) and `triangulation.rs`
 
-Tier 1. C++ functions 14, Rust functions 20. Matched 13: faithful 11, partial 2, divergent 0, stub 0.
+Tier 1. C++ functions 14, Rust functions 21. Matched 13: faithful 11, partial 2, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - partial: `has_bidirectional_constrained` :38 and `has_bidirectional_constrained` :132 (50%, 0.81x)
-- partial: `Triangulation::triangulate` :86 and `triangulate` :195 (75%, 0.92x)
+- partial: `Triangulation::triangulate` :86 and `triangulate` :204 (75%, 0.93x)
 
 Missing in the Rust file:
 
@@ -10158,12 +10170,13 @@ Missing in the Rust file:
 Rust only:
 
 - `insert_edges_with_changes` :99
-- `triangulate_polygon` :348
-- `triangulate_polygons` :389
-- `triangulate_expolygon` :408
-- `triangulate_expolygons` :454
-- `triangulate_expolygons_with_points` :497
-- `triangulate_expolygons_with_changes` :552
+- `input_asserts` :191
+- `triangulate_polygon` :359
+- `triangulate_polygons` :400
+- `triangulate_expolygon` :419
+- `triangulate_expolygons` :465
+- `triangulate_expolygons_with_points` :508
+- `triangulate_expolygons_with_changes` :563
 
 ### `Utils` (.hpp) and `utils.rs`
 
@@ -10826,11 +10839,12 @@ Rust only:
 
 ### `SlicingAdaptive` (.cpp+.hpp) and `slicing_adaptive.rs`
 
-Tier 2. C++ functions 6, Rust functions 7. Matched 6: faithful 6, partial 0, divergent 0, stub 0.
+Tier 2. C++ functions 6, Rust functions 8. Matched 6: faithful 6, partial 0, divergent 0, stub 0.
 
 Rust only:
 
-- `lerp` :402 — C++ has it in `Color`, `FilamentMixerModel`, `Point`
+- `SlicingAdaptive::faces` :128
+- `lerp` :394 — C++ has it in `Color`, `FilamentMixerModel`, `Point`
 
 ### `Support/SupportCommon` (.cpp+.hpp) and `support/support_common.rs`
 
@@ -13953,7 +13967,7 @@ Rust only:
 
 ### `TextureToColor/CgalUtils` (.hpp) and `texture_to_color/cgal_utils.rs`
 
-Tier 3. C++ functions 5, Rust functions 8. Matched 4: faithful 3, partial 1, divergent 0, stub 0.
+Tier 3. C++ functions 5, Rust functions 9. Matched 4: faithful 3, partial 1, divergent 0, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
@@ -13966,9 +13980,10 @@ Missing in the Rust file:
 Rust only:
 
 - `convert_trimesh_to_cgal_with_uvs` :206
-- `PolygonMeshProcessing::orient_polygon_soup` :271
-- `PolygonMeshProcessing::polygon_soup_to_polygon_mesh` :276
-- `PolygonMeshProcessing::duplicate_non_manifold_vertices` :285
+- `PolygonMeshProcessing::repair_polygon_soup` :269
+- `PolygonMeshProcessing::orient_polygon_soup` :274
+- `PolygonMeshProcessing::polygon_soup_to_polygon_mesh` :279
+- `PolygonMeshProcessing::duplicate_non_manifold_vertices` :288
 
 ### `TextureToColor/ColorUtils` (.cpp+.hpp) and `texture_to_color/color_utils.rs`
 

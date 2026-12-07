@@ -27,6 +27,20 @@ pub const CGAL_INIT_COMPACT_CONTAINER_BLOCK_SIZE: usize = 14;
 /// Compact_container.h:88, `CGAL_INCREMENT_COMPACT_CONTAINER_BLOCK_SIZE`
 pub const CGAL_INCREMENT_COMPACT_CONTAINER_BLOCK_SIZE: usize = 16;
 
+/// Dereferencing a handle (`*h`).
+impl<T> std::ops::Index<usize> for Compact_container<T> {
+    type Output = T;
+    fn index(&self, x: usize) -> &T {
+        self.get(x)
+    }
+}
+
+impl<T> std::ops::IndexMut<usize> for Compact_container<T> {
+    fn index_mut(&mut self, x: usize) -> &mut T {
+        self.get_mut(x)
+    }
+}
+
 impl<T> Default for Compact_container<T> {
     fn default() -> Self {
         Self::new()

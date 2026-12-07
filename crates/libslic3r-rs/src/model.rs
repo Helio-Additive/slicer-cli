@@ -6747,6 +6747,17 @@ impl ModelObject {
         let angles = crate::geometry::geometry::extract_euler_angles_from_matrix(&matrix);
 
         movement = eigen_matrix3_mul_vec(&matrix, &movement);
+        // R1039 CUT_PLANE_INVERSE_QUATERNION (faithful): Model.cpp 2260-2264, `transfo.translate(movement)` and
+        // `transfo.rotate(AngleAxisd(z, UnitZ) * AngleAxisd(y, UnitY) * AngleAxisd(x, UnitX))`, where Eigen multiplies
+        // the three as quaternions and rotate() takes the product's toRotationMatrix() (geometry.rs eigen::zyx_quaternion,
+        // eigen::rotate; the matrices multiplied one by one differ in the last bits).
+        if crate::faithful_gate("CUT_PLANE_INVERSE_QUATERNION") {
+            use crate::geometry::geometry::eigen;
+            let mut transfo = eigen::identity();
+            eigen::translate(&mut transfo, &movement);
+            eigen::rotate(&mut transfo, &eigen::zyx_quaternion(&Vec3d::new(angles[0], angles[1], angles[2])).to_rotation_matrix());
+            return transfo;
+        }
         let mut transfo = Transform3d::identity();
         transfo[(0, 3)] += movement.x;
         transfo[(1, 3)] += movement.y;

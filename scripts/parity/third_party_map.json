@@ -222,5 +222,11 @@
   "symbol": "CGAL::Orientation::COLLINEAR",
   "rust": "crates/cgal-min/src/enum.rs:COLLINEAR",
   "note": "enum.h:37"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_exact_constructions_kernel::Point_2",
+  "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_2",
+  "note": "Epeck's 2D point with exact Gmpq coordinates (gmpq.rs), as VoronoiUtilsCgal.cpp 149 uses it; the lazy interval approximation is not ported"
  }
 ]

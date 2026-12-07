@@ -22,14 +22,11 @@
 //! libslic3r calls). `CGAL::orientation` of `impl::K` points (`Simple_cartesian<double>`, not a
 //! filtered kernel) stays a plain double evaluation, as in C++.
 //!
-//! BLOCKED SYMBOL (native, non-wasm dependency):
-//!   `is_voronoi_diagram_planar_intersection` is built on
-//!   `CGAL::compute_intersection_points` (the `Surface_sweep_2` segment
-//!   intersection enumeration over `Exact_predicates_exact_constructions_kernel`).
-//!   There is no pure-Rust drop-in for the CGAL exact sweep in this crate, so it
-//!   is left as a documented stub returning the planar-by-construction default,
-//!   mirroring the prior placeholder. The angle-based check below is the faithful
-//!   port and is the variant actually used by Arachne via `VoronoiDiagram`.
+//! R1039: `is_voronoi_diagram_planar_intersection` runs on crates/cgal-min's
+//! `Exact_predicates_exact_constructions_kernel`, `Arr_segment_traits_2` and
+//! `compute_intersection_points` (the `Surface_sweep_2` segment intersection enumeration,
+//! surface_sweep_2_algorithms.rs), verified against CGAL 5.4. The angle-based check below is the
+//! variant Arachne uses via `VoronoiDiagram`.
 
 use boostvoronoi::prelude as bv;
 
@@ -612,28 +609,73 @@ impl VoronoiUtilsCgal {
     // FIXME Lukas H.: Also includes parabolic segments.
     // bool VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(const VD &voronoi_diagram)
     //
-    // FIDELITY-NOTE(BLOCKED-DEP): native, non-wasm. The C++ body builds CGAL exact
-    // segments (`Exact_predicates_exact_constructions_kernel`) and calls
-    // `CGAL::compute_intersection_points` (the `Surface_sweep_2` segment-intersection
-    // enumeration). No pure-Rust exact segment-sweep equivalent is available in this
-    // crate, and CGAL is intentionally not a dependency (wasm policy). This is left as
-    // the planar-by-construction default (matching the prior placeholder). The
-    // angle-based variant below is the faithful, used-by-Arachne port.
+    // On crates/cgal-min: `Exact_predicates_exact_constructions_kernel` (exact rationals),
+    // `Arr_segment_traits_2::Curve_2` and `CGAL::compute_intersection_points`
+    // (Surface_sweep_2_algorithms.h), verified against CGAL 5.4 by
+    // crates/cgal-min/tests/surface_sweep_2_native_parity.rs. In the pin it is called only inside
+    // `assert(...)` (Arachne/SkeletalTrapezoidation.cpp:496), compiled out in the release build;
+    // nothing in the Rust engine calls it.
     //
-    // Note on call sites: in C++ this predicate is invoked only inside
-    // `assert(Geometry::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(...))`
-    // (Arachne/SkeletalTrapezoidation.cpp:496), i.e. a debug-only check that is
-    // compiled out in release/NDEBUG builds. Returning the planar default therefore
-    // matches the C++ release-build observable behavior exactly; only debug-mode
-    // diagnostics differ.
+    // FIDELITY-NOTE: the edge colours are mutable in the C++ (`edge.color(1)` on a const diagram)
+    // and reset to 0 at the end; the diagram is shared here, so the edges this call takes are
+    // marked in a local vector instead. With the precondition (every colour 0, 152-153) the
+    // segments are the same; the C++ would also clear a colour that was not 0, which the assert
+    // excludes.
     //
     // Geometry/VoronoiUtilsCgal.hpp: is_voronoi_diagram_planar_intersection
-    pub fn is_voronoi_diagram_planar_intersection(_voronoi_diagram: &VoronoiDiagram) -> bool {
+    pub fn is_voronoi_diagram_planar_intersection(voronoi_diagram: &VoronoiDiagram) -> bool {
+        use cgal_min::arr_segment_traits_2::Arr_segment_2 as CGAL_E_Segment;
+        use cgal_min::exact_predicates_exact_constructions_kernel::Point_2 as CGAL_E_Point;
         crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_utils_cgal::is_voronoi_diagram_planar_intersection");
-        // A valid Voronoi diagram is planar by construction; non-planarity only
-        // arises from numerical issues in boost::polygon. Without the CGAL exact
-        // sweep we cannot enumerate self-intersections here.
-        true
+        let diagram = voronoi_diagram.diagram();
+        // VoronoiUtilsCgal.cpp:150 auto to_cgal_point = [](const VD::vertex_type &pt) -> CGAL_E_Point { return {pt.x(), pt.y()}; };
+        let to_cgal_point = |v: &bv::Vertex| CGAL_E_Point::new(v.x(), v.y());
+
+        // VoronoiUtilsCgal.cpp:152-153 assert(all edges have color 0)
+        debug_assert!(diagram.edges().iter().all(|e| e.get_color() == 0));
+
+        // VoronoiUtilsCgal.cpp:155-156 std::vector<CGAL_E_Segment> segments; segments.reserve(voronoi_diagram.num_edges());
+        let mut segments: Vec<CGAL_E_Segment> = Vec::with_capacity(diagram.edges().len());
+        let mut colored = vec![false; diagram.edges().len()];
+
+        // VoronoiUtilsCgal.cpp:158-169
+        for (i, edge) in diagram.edges().iter().enumerate() {
+            // if (edge.color() != 0) continue;
+            if edge.get_color() != 0 || colored[i] {
+                continue;
+            }
+
+            // if (edge.is_finite() && edge.is_linear() && edge.vertex0() != nullptr && edge.vertex1() != nullptr &&
+            //     VoronoiUtils::is_finite(*edge.vertex0()) && VoronoiUtils::is_finite(*edge.vertex1())) {
+            let id = edge.id();
+            let is_finite = diagram.edge_is_finite(id).unwrap_or(false);
+            let v0 = diagram.edge_get_vertex0(id).ok().flatten();
+            let v1 = diagram.edge_get_vertex1(id).ok().flatten();
+            if let (true, true, Some(v0i), Some(v1i)) = (is_finite, edge.is_linear(), v0, v1) {
+                let v0v = &diagram.vertices()[v0i.usize()];
+                let v1v = &diagram.vertices()[v1i.usize()];
+                if crate::geometry::voronoi_utils::is_finite(v0v.x(), v0v.y()) && crate::geometry::voronoi_utils::is_finite(v1v.x(), v1v.y()) {
+                    // segments.emplace_back(to_cgal_point(*edge.vertex0()), to_cgal_point(*edge.vertex1()));
+                    segments.push(CGAL_E_Segment::new(to_cgal_point(v0v), to_cgal_point(v1v)));
+                    // edge.color(1); edge.twin()->color(1);
+                    colored[i] = true;
+                    if let Ok(twin) = edge.twin() {
+                        colored[twin.usize()] = true;
+                    }
+                }
+            }
+        }
+
+        // VoronoiUtilsCgal.cpp:171-172 for (const VD::edge_type &edge : voronoi_diagram.edges()) edge.color(0);
+        // (the local marks go out of scope; see the FIDELITY-NOTE)
+
+        // VoronoiUtilsCgal.cpp:174-176
+        // std::vector<CGAL_E_Point> intersections_pt;
+        // CGAL::compute_intersection_points(segments.begin(), segments.end(), std::back_inserter(intersections_pt));
+        // return intersections_pt.empty();
+        let mut intersections_pt: Vec<CGAL_E_Point> = Vec::new();
+        cgal_min::surface_sweep_2_algorithms::compute_intersection_points(&segments, false, &mut intersections_pt);
+        intersections_pt.is_empty()
     }
 
     // VoronoiUtilsCgal.cpp:290-324

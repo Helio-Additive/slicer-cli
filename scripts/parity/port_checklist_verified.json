@@ -7267,5 +7267,105 @@
    "Triangulation::create_changes"
   ],
   "notes": "triangulation.rs runs crates/cgal-min's Constrained_Delaunay_triangulation_2 behind the faithful gate TRIANGULATION_CGAL_CDT (=0: no triangles, the earlier arm). The C++ asserts are debug_assert! (NDEBUG in the pin's build). The vectors keep to Triangulation.cpp:89-100's preconditions because the Rust tests run with debug assertions; crossing constraints themselves are covered by the CGAL test."
+ },
+ {
+  "unit": "Geometry/VoronoiVisualUtils",
+  "round": 1039,
+  "evidence": "tests/voronoi_visual_utils_native_parity.rs (voronoi_visual_utils_matches_the_pin) against tests/data/voronoi_visual_utils/gen.cpp (Geometry/VoronoiVisualUtils.hpp of the pin on Geometry::VoronoiDiagram, construct_voronoi without repair): 300 diagrams of the edges of random polygons built with the faithful boost-polygon-voronoi; color_exterior of every infinite edge, then the colors of every vertex and edge, 300 of 300 diagrams equal; clip_infinite_edge (through retrieve_point) of every infinite edge, 4,556 of 4,556 clipped segments bit for bit. The functions now take the faithful diagram (R1039); sample_curved_edge is ported the same way but not compared (boost's discretize did not return on one generated diagram).",
+  "functions": [
+   "color_exterior",
+   "retrieve_point",
+   "clip_infinite_edge"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1039,
+  "evidence": "crates/libslic3r-rs/tests/model_native_parity.rs against tests/data/model/gen.cpp linked from the engine build: scenario_r1036's new lines (svd_ohull, svd_cutinv, bkid, svd_tol, cutv, vguid, nbk, tcfg, desg, cgc, svd_vasm; the earlier 1,358 lines regenerate equal): ModelObject::convex_hull_2d of an instance's matrix (Model.cpp 1820-1850), ModelObject::calculate_cut_plane_inverse_matrix of four plane points (2238-2266), Model::set_object_backup_id and both get_object_backup_id overloads (751-769), a cut connector volume (CutInfo Plug, radius 5, height 3, tolerances 0.1 / 0.2, processed) on a rotated volume: is_from_upper, is_cut_connector, apply_tolerance (3360-3397, its matrix), reset_from_upper, invalidate_cut_info (Model.hpp 981-985); the part and assembly GUID setters and getters and the origin render type (1181-1193); Model::set_need_backup / is_need_backup and add_material / get_material; set_text_configuration and check_boldness_skew_min_max (Model.cpp 3945-3965) on four boldness / skew pairs (inside, above, below the limits, unset); Model::SetDesigner, the three assembly JSON strings set and read back, get_curr_plate_custom_gcodes for a plate with no entry and for one with a colour change; a volume's assemble transformation set three ways (Model.cpp 3634-3650, is_assemble_initialized before and after); the volume hulls ModelObject::convex_hull_2d gathers through ModelVolume::get_convex_hull_2d / calculate_convex_hull_2d (3538-3560): every line equal bit for bit. calculate_cut_plane_inverse_matrix needed CUT_PLANE_INVERSE_QUATERNION (with it at 0 its line differs).",
+  "functions": [
+   "ModelObject::convex_hull_2d",
+   "ModelObject::calculate_cut_plane_inverse_matrix",
+   "Model::set_object_backup_id",
+   "Model::get_object_backup_id",
+   "ModelVolume::is_from_upper",
+   "ModelVolume::reset_from_upper",
+   "ModelVolume::invalidate_cut_info",
+   "ModelVolume::apply_tolerance",
+   "ModelVolume::set_part_guid",
+   "ModelVolume::set_assembly_src_guid",
+   "ModelVolume::set_origin_mesh_render_type",
+   "ModelVolume::get_origin_mesh_or_vertice_render",
+   "Model::set_need_backup",
+   "Model::is_need_backup",
+   "Model::get_material",
+   "ModelVolume::set_text_configuration",
+   "ModelVolume::check_boldness_skew_min_max",
+   "Model::SetDesigner",
+   "Model::set_assembly_tree_json_str",
+   "Model::set_assembly_steps_json_str",
+   "Model::set_assembly_model_json_str",
+   "Model::get_curr_plate_custom_gcodes",
+   "ModelVolume::calculate_convex_hull_2d",
+   "ModelVolume::set_assemble_transformation",
+   "ModelVolume::set_assemble_from_transform",
+   "ModelVolume::set_assemble_offset",
+   "ModelVolume::is_assemble_initialized"
+  ]
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1039,
+  "evidence": "crates/cgal-min/tests/surface_sweep_2_native_parity.rs (vectors from crates/cgal-min/tests/data/surface_sweep_2/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL::compute_intersection_points over Arr_segment_traits_2<Exact_predicates_exact_constructions_kernel>::Curve_2 as VoronoiUtilsCgal.cpp 148-176 calls it, report_endpoints false (the call's default) and true, on fixed-seed segment sets: 120 sets on small integer grids (shared endpoints, endpoints on interiors, crossings at grid points, collinear overlaps and duplicates, up to 41 segments), 40 sets of random double segments (up to 61), 40 collinear runs (horizontal, vertical, diagonal) with crossing lines, 30 stars around one point and fans with shared endpoints only, 30 sets with coordinates one ulp apart; every output point in output order with its exact coordinates (CGAL::exact, compared as rationals): 260 cases, 4,299 intersection points (212 cases with some) equal, and the report_endpoints lists equal; 2 passed.",
+  "functions": [
+   "CGAL::compute_intersection_points"
+  ],
+  "notes": "Rust: crates/cgal-min/src/surface_sweep_2_algorithms.rs (compute_intersection_points), surface_sweep_2/ (Surface_sweep_2_impl.h and No_intersection_surface_sweep_2_impl.h members: sweep, _init_curve, _init_curve_end, _push_event, _sweep, _handle_left_curves, _handle_event_without_left_curves, _sort_left_curves, _handle_right_curves, _handle_overlaps_in_right_curves, _clip_non_active_curve_at_current_event, _add_curve_to_right, _remove_curve_from_status_line, _intersect, _create_intersection_point, _create_overlapping_curve, _add_curve; Default_event_base / No_overlap_event_base; Default_subcurve with the overlap hierarchy; Intersection_points_visitor), arr_segment_traits_2.rs (Arr_segment_2 with its lazily computed line; Compare_xy_2, Construct_min/max_vertex_2, Is_vertical_2, Compare_y_at_x_2, Compare_y_at_x_left/right_2, Equal_2, Make_x_monotone_2, Split_2, Intersect_2 with do_intersect and seg_seg_do_intersect_crossing/contained), exact_predicates_exact_constructions_kernel.rs (Point_2, Line_2, compare_x/y/xy, equal, orientation, line_from_pointsC2, compare_slopesC2, Line_2_Line_2 intersection; exact Gmpq values, gmpq.rs), multiset.rs (CGAL::Multiset as the pin's red-black tree: insert_before, erase/_remove_at/_swap, rotations, _insert_fixup, _remove_fixup, find_lower/_bound). Two pin behaviours the test needed: the sweep frees each event after handling it (Compact_container<Event>) and the next event takes the freed slot, so a subcurve's stale left-event pointer can equal the new event (is_start_point true); and the stale status-line entries that follow make find_lower depend on the tree's shape. Not ported: the lazy kernel's interval approximation and to_double (nothing on this path reads them); the Arr_segment_traits_2 functors the sweep does not call (Are_mergeable_2, Merge_2, Trim_2, Construct_opposite_2, ...)."
+ },
+ {
+  "unit": "SlicingAdaptive",
+  "round": 1039,
+  "evidence": "Native test crates/libslic3r-rs/tests/slicing_adaptive_native_parity.rs with vectors from tests/data/slicing_adaptive/gen.cpp, which links the engine's libslic3r and runs the pin's SlicingAdaptive on 240 generated objects (one model-part volume added without centring, one identity instance): random triangle soups free and on 0.5 / 0.25 mm grids (many faces share a z span, so the order libc++'s std::sort leaves equal spans in is compared), soups with degenerate zero-area faces (Eigen's normalized() keeps a zero vector), and closed prisms / frustums of 3-42 sides; random slicing parameters and quality factor. Compared bit for bit: prepare()'s faces in their sorted order (z span, n_cos, n_sin) 240 of 240 objects; every next_layer_height() of the walk layer_height_profile_adaptive makes, with the current facet before and after, 15,370 of 15,370 calls; horizontal_facet_distance() at 1,920 generated z values. Before the round's fixes (the cross product and n_sin unfused, normalized() without its zero guard, Rust's stable sort, the merged ModelObject mesh in place of raw_mesh(), lerp unfused) no object's faces were equal.",
+  "functions": [
+   "layer_height_from_slope",
+   "SlicingAdaptive::set_slicing_parameters",
+   "SlicingAdaptive::clear",
+   "SlicingAdaptive::prepare",
+   "SlicingAdaptive::next_layer_height",
+   "SlicingAdaptive::horizontal_facet_distance"
+  ]
+ },
+ {
+  "unit": "Slicing",
+  "round": 1039,
+  "evidence": "Native test crates/libslic3r-rs/tests/slicing_adaptive_native_parity.rs (vectors from tests/data/slicing_adaptive/gen.cpp): layer_height_profile_adaptive(slicing_params, object, quality_factor) of the pin on the 240 generated objects and parameters (no raft, so the first object layer is fixed), every double of the profile compared by its bits: 240 of 240 profiles equal.",
+  "functions": [
+   "layer_height_profile_adaptive"
+  ]
+ },
+ {
+  "unit": "Geometry/VoronoiOffset",
+  "round": 1039,
+  "evidence": "crates/libslic3r-rs/tests/voronoi_signed_distances_native_parity.rs (voronoi_signed_distances_match_the_pin) against tests/data/voronoi_signed_distances/gen.cpp, which links the engine's libslic3r and runs the pin's Geometry::VoronoiDiagram::construct_voronoi (no repair), Voronoi::annotate_inside_outside and Voronoi::signed_vertex_distances (VoronoiOffset.cpp 650, 969-1010) on the lines of 300 random star polygons, every third with a clockwise square hole: the Rust boost_polygon::signed_vertex_distances on the faithful boost-polygon-voronoi diagram after its annotate_inside_outside gives one distance per vertex equal bit for bit in all 300 diagrams; 1 passed.",
+  "functions": [
+   "signed_vertex_distances"
+  ],
+  "notes": "The checked walker is geometry/voronoi_offset.rs boost_polygon::signed_vertex_distances (the faithful diagram); nothing on the slicing path calls it."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1039,
+  "evidence": "crates/cgal-min/tests/repair_polygon_soup_native_parity.rs (repair_polygon_soup_matches_cgal) against crates/cgal-min/tests/data/repair_polygon_soup/gen.cpp, CGAL 5.4's PMP::repair_polygon_soup with the default parameters on Epick::Point_3 soups as TextureToColor/Repair.hpp:144 calls it: 300 soups of points on 0.5 / 0.25 mm grids (duplicate points, polygons repeated as given, rotated or reversed, degenerate and short polygons): the repaired points bit for bit and every polygon in order equal in all 300; 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::repair_polygon_soup"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/repair_polygon_soup.rs; the duplicate collector keeps libc++'s unordered_map order (libcxx_unordered_map.rs)."
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1039,
+  "evidence": "crates/libslic3r-rs/tests/eigen_vec3_arith_native_parity.rs (eigen_vec3_arith_matches_eigen) against tests/data/eigen_vec3_arith/gen.cpp, Eigen 5.0.1 compiled with the engine's flags: Vec3d::dot on 5,000 pairs over twenty decades, near-parallel pairs and zeros, through Point3F::dot on eigen-min's dot3 (the packet of the first two products, predux, then the fused third), bit for bit in all 5,000 (=0, the earlier unfused sum, differs on 329); 1 passed.",
+  "functions": [
+   "MatrixBase::dot"
+  ]
  }
 ]

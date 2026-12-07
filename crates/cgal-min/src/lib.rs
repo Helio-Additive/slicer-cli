@@ -39,9 +39,9 @@
 //! | `CGAL::Orientation::{LEFT_TURN, RIGHT_TURN, COLLINEAR}`, `CGAL::opposite` | 81, 115-116, 205-286 | enum.h | `enum.rs` |
 //! | `CGAL::Filtered_predicate<EK-pred, FK-pred, C2E, C2F>` (two parabola-tangent predicates) | 125-126 | Filtered_predicate.h | libslic3r's `geometry/voronoi_utils_cgal.rs` runs them on [`interval_nt`] then [`mpzf`] (R1037) |
 //! | `CGAL::orientation(Point_2, Point_2, Point_2)` of `impl::K::Point_2` = `Simple_cartesian<double>` (cpp 131), NOT Epick | 205, 224 | Kernel/global_functions_2.h; predicates/kernel_ftC2.h:403-408 in double | plain double in libslic3r's `voronoi_utils_cgal.rs` (no filter, as in C++) |
-//! | `Exact_predicates_exact_constructions_kernel::Point_2` (`Epeck`, `Lazy_exact_nt<Gmpq>`) | 149, 151 | Exact_predicates_exact_constructions_kernel.h:41 | open |
-//! | `Arr_segment_traits_2<Epeck>::Curve_2` | 150, 156-172 | Arr_segment_traits_2.h | open |
-//! | `CGAL::compute_intersection_points(begin, end, out)` | 176 | Surface_sweep_2_algorithms.h | open |
+//! | `Exact_predicates_exact_constructions_kernel::Point_2` (`Epeck`, `Lazy_exact_nt<Gmpq>`) | 149, 151 | Exact_predicates_exact_constructions_kernel.h:41 | [`exact_predicates_exact_constructions_kernel`] (exact [`gmpq`] values; the interval approximation and `to_double` open) |
+//! | `Arr_segment_traits_2<Epeck>::Curve_2` | 150, 156-172 | Arr_segment_traits_2.h | [`arr_segment_traits_2`] (the functors the sweep calls) |
+//! | `CGAL::compute_intersection_points(begin, end, out)` | 176 | Surface_sweep_2_algorithms.h | [`surface_sweep_2_algorithms`] on [`surface_sweep_2`] and [`multiset`] (verified) |
 //!
 //! ## MeshBoolean.cpp
 //! | Use | Line | Header | Here |
@@ -134,16 +134,14 @@
 //!
 //! # Open (not written)
 //!
-//! `Constrained_Delaunay_triangulation_2` and what it stands on (`Triangulation_data_structure_2`
-//! over [`compact_container`], `Triangulation_2::locate`/`insert`,
-//! `Constrained_triangulation_2::insert_constraint` with `Exact_predicates_tag`, the Delaunay flips),
-//! Epeck and `Arr_segment_traits_2` / `compute_intersection_points`, and every
-//! `Polygon_mesh_processing` function marked open above.
+//! Epeck in 3D (MeshBoolean.cpp's corefinement kernel), the lazy kernel's interval approximation and
+//! `to_double`, `do_curves_intersect`, and every `Polygon_mesh_processing` function marked open above.
 
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_snake_case, clippy::too_many_arguments, clippy::many_single_char_names)]
 
 pub mod aabb_tree;
+pub mod arr_segment_traits_2;
 pub mod bbox_2;
 pub mod boost;
 pub mod centroid;
@@ -152,19 +150,25 @@ pub mod distance_2;
 pub mod constrained_delaunay_triangulation_2;
 pub mod constrained_triangulation_2;
 pub mod r#enum;
+pub mod exact_predicates_exact_constructions_kernel;
 pub mod exact_predicates_inexact_constructions_kernel;
+pub mod gmpq;
 pub mod interval_nt;
 pub mod intersections_2;
 pub mod kernel;
 pub mod kernel_ft_c2;
 pub mod kernel_ft_c3;
 pub mod libcxx_nth_element;
+pub mod libcxx_unordered_map;
 pub mod mpzf;
+pub mod multiset;
 pub mod origin;
 pub mod polygon_mesh_processing;
 pub mod spatial_sort;
 pub mod static_filters;
 pub mod surface_mesh;
+pub mod surface_sweep_2;
+pub mod surface_sweep_2_algorithms;
 pub mod triangulation_2;
 pub mod triangulation_data_structure_2;
 pub mod triangulation_line_face_circulator_2;
