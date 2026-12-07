@@ -16,7 +16,7 @@ pub enum Arr_curve_end {
     ARR_MAX_END,
 }
 
-impl<'a> Surface_sweep_2<'a> {
+impl<'a, V: super::Default_visitor_base> Surface_sweep_2<'a, V> {
     /// No_intersection_surface_sweep_2.h 269-281, `sweep(curves, action points)`.
     pub fn sweep(&mut self, curves: &[X_monotone_curve_2], action_points: &[Point_2]) {
         self.visitor.before_sweep();
@@ -67,7 +67,11 @@ impl<'a> Surface_sweep_2<'a> {
             // Inform the visitor about the event. The visitor also determines
             // whether it is possible to deallocate the event now, or will it be
             // deallocated later (at the end of the sweep).
-            if self.visitor.after_handle_event(&self.events[event], self.status_line_insert_hint, self.is_event_on_above) {
+            let deallocate = self.visitor.after_handle_event(&self.events[event], self.status_line_insert_hint, self.is_event_on_above);
+            if self.visitor.stop_sweep_requested() {
+                self.stop_sweep();
+            }
+            if deallocate {
                 // No_intersection_surface_sweep_2_impl.h 116-122, `deallocate_event(event)`.
                 self.events.erase(event);
             }
@@ -81,6 +85,24 @@ impl<'a> Surface_sweep_2<'a> {
             }
         }
         self.current_event = None;
+    }
+
+    /// No_intersection_surface_sweep_2_impl.h 88-112, `stop_sweep()`: every event but the current
+    /// one (the first in the queue) deallocated and dropped from the queue, the status line cleared
+    pub(crate) fn stop_sweep(&mut self) {
+        // Clear the event queue, deallocating all events but the current one
+        // (the first event in the queue).
+        let rest: Vec<EventId> = self.queue.iter().skip(1).copied().collect();
+        for e in rest {
+            self.events.erase(e);
+        }
+
+        // Clear the status line.
+        self.status_line.clear();
+        self.status_line_insert_hint = self.status_line.begin();
+
+        // Empty the event queue, and leave only the first event there.
+        self.queue.truncate(1);
     }
 
     /// No_intersection_surface_sweep_2_impl.h 188-198 / Surface_sweep_2_impl.h 31-36, `_init_structures()`.

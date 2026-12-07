@@ -199,39 +199,58 @@ pub fn is_mesh_halfedge_compatible(mesh: &TriMesh) -> bool {
 /// CgalUtils.hpp:139-142, `convert_trimesh_to_cgal(mesh, cgal_mesh)`
 pub fn convert_trimesh_to_cgal(mesh: &TriMesh, cgal_mesh: &mut CGALMesh) -> bool {
     *cgal_mesh = trimesh_to_cgal(mesh);
-    cgal_mesh.number_of_faces() > 0 || mesh.indices.is_empty()
+    cgal_mesh.number_of_faces() as usize > 0 || mesh.indices.is_empty()
 }
 
-/// CgalUtils.hpp:144-169, `convert_trimesh_to_cgal(mesh, vertex_uvs, cgal_mesh, cgal_vertex_uvs)`
+/// CgalUtils.hpp:143-167, `convert_trimesh_to_cgal(mesh, vertex_uvs, cgal_mesh, cgal_vertex_uvs)`: forwards to
+/// [`with_uvs::convert_trimesh_to_cgal`].
 pub fn convert_trimesh_to_cgal_with_uvs(
     mesh: &TriMesh,
     vertex_uvs: &[Vec2f],
     cgal_mesh: &mut CGALMesh,
     cgal_vertex_uvs: &mut Vec<Vec2f>,
 ) -> bool {
-    cgal_mesh.clear();
-    let mut vmap = vec![SM_Vertex_index::null(); mesh.vertices.len()];
-    cgal_vertex_uvs.clear();
-
-    for i in 0..mesh.vertices.len() {
-        vmap[i] = cgal_mesh.add_vertex([mesh.vertices[i].x as f64, mesh.vertices[i].y as f64, mesh.vertices[i].z as f64]);
-    }
-
-    cgal_vertex_uvs.resize(cgal_mesh.num_vertices(), Vec2f::new(0.0, 0.0));
-    for i in 0..mesh.vertices.len() {
-        if i < vertex_uvs.len() {
-            cgal_vertex_uvs[vmap[i].idx()] = vertex_uvs[i];
-        } else {
-            cgal_vertex_uvs[vmap[i].idx()] = Vec2f::new(0.0, 0.0);
-        }
-    }
-
-    for f in mesh.indices.iter() {
-        cgal_mesh.add_face(vmap[f[0] as usize], vmap[f[1] as usize], vmap[f[2] as usize]);
-    }
-
-    true
+    with_uvs::convert_trimesh_to_cgal(mesh, vertex_uvs, cgal_mesh, cgal_vertex_uvs)
 }
+
+/// The second overload of `convert_trimesh_to_cgal` (CgalUtils.hpp:143-167, with the UVs), in a
+/// module named after what it takes, as triangulation.rs does for its overloads, so the checklist
+/// finds the C++ name; `convert_trimesh_to_cgal_with_uvs` forwards to it.
+pub mod with_uvs {
+    use super::{CGALMesh, SM_Vertex_index, TriMesh, Vec2f};
+
+    /// CgalUtils.hpp:143-167 `convert_trimesh_to_cgal(mesh, vertex_uvs, cgal_mesh, cgal_vertex_uvs)`
+    pub fn convert_trimesh_to_cgal(
+        mesh: &TriMesh,
+        vertex_uvs: &[Vec2f],
+        cgal_mesh: &mut CGALMesh,
+        cgal_vertex_uvs: &mut Vec<Vec2f>,
+    ) -> bool {
+        cgal_mesh.clear();
+        let mut vmap = vec![SM_Vertex_index::null(); mesh.vertices.len()];
+        cgal_vertex_uvs.clear();
+
+        for i in 0..mesh.vertices.len() {
+            vmap[i] = cgal_mesh.add_vertex([mesh.vertices[i].x as f64, mesh.vertices[i].y as f64, mesh.vertices[i].z as f64]);
+        }
+
+        cgal_vertex_uvs.resize(cgal_mesh.num_vertices() as usize, Vec2f::new(0.0, 0.0));
+        for i in 0..mesh.vertices.len() {
+            if i < vertex_uvs.len() {
+                cgal_vertex_uvs[vmap[i].idx() as usize] = vertex_uvs[i];
+            } else {
+                cgal_vertex_uvs[vmap[i].idx() as usize] = Vec2f::new(0.0, 0.0);
+            }
+        }
+
+        for f in mesh.indices.iter() {
+            cgal_mesh.add_face(vmap[f[0] as usize], vmap[f[1] as usize], vmap[f[2] as usize]);
+        }
+
+        true
+    }
+}
+
 
 
 /// The algorithms of CGAL's Polygon Mesh Processing package that ColorUtils.cpp and Repair.hpp
@@ -241,12 +260,17 @@ pub fn convert_trimesh_to_cgal_with_uvs(
 /// the calls.
 ///
 /// FIDELITY-NOTE: the crate implements this trait nowhere, so those functions cannot be run by
-/// it yet; `orient_polygon_soup`, `polygon_soup_to_polygon_mesh` and
-/// `duplicate_non_manifold_vertices` have default bodies (cgal-min). An implementation has to leave the mesh as CGAL would after `collect_garbage()` in
-/// the order CGAL's iterators give: `CGALMesh` has no removed elements.
+/// it yet; `does_self_intersect`, `repair_polygon_soup`, `orient_polygon_soup`,
+/// `polygon_soup_to_polygon_mesh`, `duplicate_non_manifold_vertices` and `stitch_borders` have
+/// default bodies (cgal-min). An
+/// implementation has to leave the mesh as CGAL would, removed elements and free lists included
+/// (`CGALMesh` is cgal-min's port of CGAL 5.4's `Surface_mesh`, with its removal and garbage).
 pub trait PolygonMeshProcessing {
-    /// `PMP::does_self_intersect(mesh)`
-    fn does_self_intersect(&self, mesh: &CGALMesh) -> bool;
+    /// `PMP::does_self_intersect(mesh)`. Default: cgal-min's port (R1040,
+    /// polygon_mesh_processing/self_intersections.rs, verified against CGAL 5.4).
+    fn does_self_intersect(&self, mesh: &CGALMesh) -> bool {
+        cgal_min::polygon_mesh_processing::self_intersections::does_self_intersect(mesh)
+    }
     /// `PMP::experimental::remove_self_intersections(mesh)`
     fn remove_self_intersections(&self, mesh: &mut CGALMesh) -> bool;
     /// `PMP::isotropic_remeshing(mesh.faces(), target_edge_length, mesh,
@@ -281,8 +305,12 @@ pub trait PolygonMeshProcessing {
     }
     /// `PMP::remove_degenerate_faces(mesh)`
     fn remove_degenerate_faces(&self, mesh: &mut CGALMesh) -> bool;
-    /// `PMP::stitch_borders(mesh)`
-    fn stitch_borders(&self, mesh: &mut CGALMesh) -> usize;
+    /// `PMP::stitch_borders(mesh)`. Default: cgal-min's port (R1040,
+    /// polygon_mesh_processing/stitch_borders.rs, verified against CGAL 5.4; it leaves the removed
+    /// edges and vertices in the mesh as CGAL does).
+    fn stitch_borders(&self, mesh: &mut CGALMesh) -> usize {
+        cgal_min::polygon_mesh_processing::stitch_borders::stitch_borders(mesh)
+    }
     /// `PMP::duplicate_non_manifold_vertices(mesh)`. Default: cgal-min's port (R1037,
     /// polygon_mesh_processing/manifoldness.rs, verified against CGAL 5.4).
     fn duplicate_non_manifold_vertices(&self, mesh: &mut CGALMesh) -> usize {

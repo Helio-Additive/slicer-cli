@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1039) |
+| Fixture | As brought over (R808) | Now (R1040) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1039:
+missing most often. Lines of the oracle's body the port has verbatim, at R1040:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1039 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1040 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -598,6 +598,26 @@ SlicingAdaptive, which only the GUI calls, equals the pin's. Four jobs
 joined the byte-identical list, sixty-four in all. The fixtures keep their
 bytes.
 
+R1040 placed several model files with supports where the pin's arrangement
+places them (the brim width supports add, ModelArrange.cpp 158-181), took
+the tower position the arrangement clamps into the slice, and arranged on
+the settings as main.cpp holds them before it aligns the filament lists:
+two tees with normal or tree supports sliced together are byte-identical
+to a one-thread `slicer_cli`. Ooze prevention parks the idle nozzle at its
+standby temperature on the skirt (GCode.cpp 2266-2298, 332-376), and the
+skirt prints on later layers when `skirt_height` asks for it or the skirt
+is infinite (ooze prevention, a draft shield): each byte-identical.
+Several objects whose support layers lie at their own heights take the
+tool loop. The keys the live loader dropped (45 print and 57 object keys)
+reach the configuration structs as the pin loads them. The seam placer's
+float dot products and the adaptive cubic infill's triangle-box test
+evaluate as clang compiles the pin's (R1039's vector gate had not reached
+FillAdaptive's own vector type). `crates/cgal-min` now holds the one
+`Surface_mesh` (cut_surface.rs's port moved there), `stitch_borders`,
+`does_self_intersect`, the lazy exact number's interval stage and
+`do_curves_intersect`. Six jobs joined the byte-identical list,
+seventy in all. The fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -868,20 +888,17 @@ settings file (R1038). Open:
   (R1035). Open there: `--slice` takes STL files only.
 - Supports: the supports go in the tool loop (R1035) for one object whose
   support filaments are set or "don't care", also with a soluble or support
-  filament among them (R1036, R1037), without a prime tower (R1038), and
-  for several objects whose support filaments are set and whose support
-  layers lie at the object layers (R1039). Several model files with
-  supports are placed 5 mm closer on each side than `slicer_cli` places
-  them: the arrangement leaves out the brim width that supports add
-  (ModelArrange.cpp 158-176), so two tees with supports are 8,939 of 19,986
-  lines in order. "Don't care" supports on several objects, regions with
-  supports, and support layers off the object layers with one "don't care"
-  filament or with a tower, still print them before the loop.
-  `nozzle_can_print_layer` is ported (R1038) but no job reaches it while a
-  plate of several nozzle diameters is refused.
-- Ooze prevention with a skirt (8,372 of 11,839 lines in order): the
-  infinite skirt (`Print::has_infinite_skirt`) and the standby temperatures
-  of `OozePrevention` are not ported.
+  filament among them (R1036, R1037), without a prime tower (R1038), for
+  several objects whose support filaments are set (R1039, placed as
+  `slicer_cli` places them since R1040), and for several objects whose
+  support layers lie at their own heights, the same for every object
+  (R1040). "Don't care" supports on several objects (two tees 33,712 of
+  45,387 lines in order with a tower: `mark_wiping_extrusions` over every
+  object's supports and the per-instance overrides are open), several
+  objects whose support layers lie at different heights, and regions with
+  supports still print them before the loop. `nozzle_can_print_layer` is
+  ported (R1038) but no job reaches it while a plate of several nozzle
+  diameters is refused.
 - Infill patterns: every sparse pattern measured on the pillar without
   supports is `slicer_cli`'s byte for byte (R1034: support cubic and
   adaptive cubic). `adaptive_fill_line_spacing` does not take
@@ -898,17 +915,19 @@ settings file (R1038). Open:
   `wall_loops` is 11,166 of 11,171 lines in order).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
-- Third-party code (R1037; the checklist's own section): 19.5% of the
+- Third-party code (R1037; the checklist's own section): 19.6% of the
   symbols libslic3r uses from the libraries it includes are ported or
-  verified (152 of 779), and 166 engine call sites still use a crates.io
-  stand-in. nalgebra is live in the seam placer's float norms and dots and
-  in one norm of the G-code processor (R1039); elsewhere it and boostvoronoi
-  remain in the off arms of faithful gates and in walkers nothing calls;
+  verified (153 of 779), and 165 engine call sites still use a crates.io
+  stand-in. nalgebra's live calls left are float norms in the seam placer
+  and one in the G-code processor, measured equal to Eigen's (R1040);
+  elsewhere it and boostvoronoi remain in the off arms of faithful gates
+  and in debug output (removing boostvoronoi needs the =0 arms of
+  ARACHNE_VORONOI_PORT, MMSEG_VORONOI_PORT and MEDIALAXIS_NATIVE retired);
   rayon stays where its result cannot depend on how the work is split (no
   live loop depends on it, R1037); zip, flate2 and quick-xml stand in for
-  miniz and expat in the 3MF reader and writer. Still open in CGAL: Epeck in
-  3D and the corefinement, the lazy kernel's interval stage, the remaining
-  mesh repairs, and a second `Surface_mesh` port in cut_surface.rs.
+  miniz and expat in the 3MF reader and writer. Still open in CGAL: Epeck
+  in 3D and the corefinement, `remove_degenerate_faces`,
+  `orient_to_bound_a_volume` and PMP's `triangulate_hole`.
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.

@@ -14,6 +14,7 @@
 
 pub mod default_event_base;
 pub mod default_subcurve;
+pub mod do_interior_intersect_visitor;
 pub mod intersection_points_visitor;
 pub mod no_intersection_surface_sweep_2_impl;
 pub mod surface_sweep_2_impl;
@@ -33,8 +34,32 @@ pub type ScId = usize;
 /// `Status_line_iterator` (`None`: `end()`).
 pub type SlIter = Option<usize>;
 
-/// `Surface_sweep_2<Intersection_points_visitor<Arr_segment_traits_2<Epeck>, ...>>`.
-pub struct Surface_sweep_2<'a> {
+/// Surface_sweep_2/Default_visitor_base.h 82-140 (CGAL 5.4): the notifications a sweep sends its
+/// visitor, empty by default; `after_handle_event` (100-103) returns true (deallocate the event).
+/// `stop_sweep_requested` stands for a visitor calling `surface_sweep()->stop_sweep()` from
+/// `after_handle_event` (Default_visitor_base.h 177): the sweep asks it right after
+/// `after_handle_event` and stops itself (No_intersection_surface_sweep_2_impl.h 88-112).
+pub trait Default_visitor_base {
+    fn before_sweep(&mut self) {}
+    fn after_sweep(&mut self) {}
+    fn before_handle_event(&mut self, _event: EventId) {}
+    fn after_handle_event(&mut self, _event: &Default_event, _iter: SlIter, _flag: bool) -> bool {
+        true
+    }
+    fn add_subcurve(&mut self, _sc: ScId) {}
+    fn update_event_point(&mut self, _e: EventId, _is_new: bool) {}
+    fn update_event_curve_end(&mut self, _e: EventId, _is_new: bool) {}
+    fn update_event_intersection(&mut self, _e: EventId, _sc1: ScId, _sc2: ScId, _is_new: bool) {}
+    fn update_event_subcurve(&mut self, _e: EventId, _sc: ScId) {}
+    fn found_overlap(&mut self, _sc1: ScId, _sc2: ScId, _ov_sc: ScId) {}
+    fn stop_sweep_requested(&self) -> bool {
+        false
+    }
+}
+
+/// `Surface_sweep_2<Visitor>` over `Arr_segment_traits_2<Epeck>`, with `Intersection_points_visitor`
+/// (`compute_intersection_points`) or `Do_interior_intersect_visitor` (`do_curves_intersect`).
+pub struct Surface_sweep_2<'a, V: Default_visitor_base = Intersection_points_visitor> {
     /// m_traits
     pub(crate) traits: &'a Arr_segment_traits_2,
     /// m_allocated_events (`Compact_container<Event>`, No_intersection_surface_sweep_2.h 179): an
@@ -60,13 +85,13 @@ pub struct Surface_sweep_2<'a> {
     /// m_overlap_subCurves
     pub(crate) overlap_sub_curves: Vec<ScId>,
     /// m_visitor
-    pub(crate) visitor: Intersection_points_visitor,
+    pub(crate) visitor: V,
 }
 
-impl<'a> Surface_sweep_2<'a> {
+impl<'a, V: Default_visitor_base> Surface_sweep_2<'a, V> {
     /// No_intersection_surface_sweep_2_impl.h 51-72 / Surface_sweep_2.h: the constructor with the
     /// traits and the visitor.
-    pub fn new(traits: &'a Arr_segment_traits_2, visitor: Intersection_points_visitor) -> Surface_sweep_2<'a> {
+    pub fn new(traits: &'a Arr_segment_traits_2, visitor: V) -> Surface_sweep_2<'a, V> {
         Surface_sweep_2 {
             traits,
             events: Compact_container::new(),

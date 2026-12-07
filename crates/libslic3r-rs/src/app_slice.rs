@@ -2136,7 +2136,7 @@ fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintC
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
     inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
-) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>)> {
+) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
     let mut model = cli_model_files_model(inputs)?;
     // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which
     // reports its unknown keys.
@@ -2182,7 +2182,68 @@ fn cli_model_files_arranged_offsets(
             })
         })
         .collect();
-    Ok((offsets, objects, label_ids))
+    // main.cpp 4630-4636: the tower position the arrangement clamped is the plate's from here on (the slice reads
+    // it from the same config).
+    // The doubles themselves (cli_arrange_floats reads them back through their 6-digit text).
+    use crate::config::ConfigOptionResolver;
+    let floats_of = |key: &str| -> Vec<f64> {
+        config
+            .option(key)
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>())
+            .map(|o| o.values.clone())
+            .unwrap_or_default()
+    };
+    let tower = CliArrangedTower { x: floats_of("wipe_tower_x"), y: floats_of("wipe_tower_y") };
+    Ok((offsets, objects, label_ids, tower))
+}
+
+/// R1040: `wipe_tower_x` / `wipe_tower_y` (one value per plate) as `cli_arrange_model_files` leaves them in its
+/// config: clamped into the plate when the tower would reach past it (main.cpp 4621-4636).
+struct CliArrangedTower {
+    x: Vec<f64>,
+    y: Vec<f64>,
+}
+
+impl CliArrangedTower {
+    /// R1040 gate CLI_ARRANGE_TOWER_POSITION (faithful): main.cpp slices with the config the arrangement wrote the
+    /// clamped tower position into (4630-4636, then the plate's Print::apply), so the live PrintConfig, the
+    /// settings the export prints in its config block and the raw settings take it; `=0`, the settings file's
+    /// position. It needs CLI_ARRANGE_FRONT_END_CONFIG: with the widened settings the tower item clamps plates
+    /// slicer_cli counts as one filament (two cubes with sparse_infill_filament 2 and one filament_diameter).
+    fn apply(&self, print_config: &mut PrintConfig, raw_settings: &mut Option<serde_json::Value>, config_block: &mut Option<serde_json::Value>) {
+        if !crate::faithful_gate("CLI_ARRANGE_TOWER_POSITION") {
+            return;
+        }
+        use crate::config::ConfigOptionVectorBase;
+        if let Some(&x) = self.x.first() {
+            print_config.wipe_tower_x = x;
+        }
+        if let Some(&y) = self.y.first() {
+            print_config.wipe_tower_y = y;
+        }
+        // The raw settings stand for the config the slice reads (Print::full_print_config_from_raw_settings): the
+        // doubles in full; the config block prints them as ConfigOptionFloats::serialize does.
+        for (target, full) in [(raw_settings, true), (config_block, false)] {
+            let Some(serde_json::Value::Object(map)) = target.as_mut() else { continue };
+            for (key, values) in [("wipe_tower_x", &self.x), ("wipe_tower_y", &self.y)] {
+                if values.is_empty() || !map.contains_key(key) {
+                    continue;
+                }
+                let items: Vec<String> = if full {
+                    values.iter().map(|v| format!("{v}")).collect()
+                } else {
+                    let mut opt = crate::config::ConfigOptionFloats::new();
+                    opt.values = values.clone();
+                    opt.vserialize().unwrap_or_default()
+                };
+                let value = match map.get(key) {
+                    Some(serde_json::Value::String(_)) => serde_json::Value::String(items.join(",")),
+                    _ => serde_json::Value::Array(items.into_iter().map(serde_json::Value::String).collect()),
+                };
+                map.insert(key.to_owned(), value);
+            }
+        }
+    }
 }
 
 /// R1034: the ObjectBase id of model file `k`'s ModelObject (`ModelObject::id()`, result.json's object id).
@@ -2308,13 +2369,19 @@ fn slice_stl_print_files(
         None
     };
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
+    // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
+    // the front end's config before align_per_filament_config_vectors (11596) and Print::apply widen the
+    // per-filament vectors, so GlobalFeatureFilaments::from_full_config (Model.cpp 3399-3413) counts the
+    // filaments the settings file's filament_diameter lists; `=0` arranges with the widened settings.
+    let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
     engine_settings_as_the_pin_reads(&mut settings_value);
     if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
         apply_filament_overrides_in_json(&mut settings_value);
     } else {
         patch_filament_overrides_in_json(&mut settings_value);
     }
-    let raw_settings_json = Some(settings_value.clone());
+    let mut raw_settings_json = Some(settings_value.clone());
+    let mut config_block_settings_json = config_block_settings_json;
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
     // R1023 (gate LIVE_BRIM_PIN, wired with the desktop placement only): the pin keeps an
     // auto_brim's width (`apply_brim_logic` zeroes it for the live brim): the object has a brim
@@ -2338,7 +2405,9 @@ fn slice_stl_print_files(
     let mut label_ids: Vec<usize> = Vec::new();
     let desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
-            let (offsets, objects, labels) = cli_model_files_arranged_offsets(inputs, &settings_value, settings_json)?;
+            let (offsets, objects, labels, tower) =
+                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json)?;
+            tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
             for (k, other) in more_meshes.iter().enumerate() {
@@ -6878,6 +6947,34 @@ fn cli_instance_arrange_poly(
     if let Some(v) = int_at("temperature_vitrification", first_extruder_id) {
         ap.vitrify_temp = v;
     }
+    // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
+    // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and
+    // `has_tree_support` for the tree types, 0 without supports; each read through
+    // `ModelObject::get_config_value`, the object's own option before the global one), and the item carries the
+    // instance's convex-hull height and the object's name. `=0`: all three stay at their defaults (0, false,
+    // 0, empty). The filament temperature types (146-155) are not set (FIDELITY-NOTE: Print::
+    // get_filament_temp_type reads resources/info/filament_info.json, which the port does not ship).
+    if crate::faithful_gate("CLI_ARRANGE_SUPPORT_BRIM_WIDTH") {
+        use crate::print_config::enums::SupportType;
+        ap.brim_width = 0.0;
+        let enable_support = object.get_config_value(config, "enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let support_type = object.get_config_value(config, "support_type").and_then(|o| o.get_int().ok()).unwrap_or(SupportType::StNormalAuto as i32);
+        let raft_expansion = object
+            .get_config_value(config, "raft_first_layer_expansion")
+            .and_then(|o| o.get_float().ok())
+            .map(|v| v as f32)
+            .unwrap_or(0.0);
+        if enable_support && (support_type == SupportType::StNormalAuto as i32 || support_type == SupportType::StNormal as i32) {
+            ap.brim_width = 6.0;
+        } else if enable_support {
+            // std::max(24.0f, raft_expansion): float, then widened to the double member
+            ap.brim_width = f64::from(24.0f32.max(raft_expansion));
+            ap.has_tree_support = true;
+        }
+        let bb = object.instance_convex_hull_bounding_box_of(instance, false);
+        ap.height = bb.max.z - bb.min.z;
+        ap.name = object.name.clone();
+    }
     ap
 }
 
@@ -7584,6 +7681,179 @@ mod cli_arrange_model_files_tests {
             let placed = cli_arrange_model_files(&mut model, &mut run_config, true, "").expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes around the tower");
+        }
+    }
+}
+
+#[cfg(test)]
+mod set_deserialize_all_keys_tests {
+    use super::*;
+
+    fn data_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/set_deserialize_all_keys")
+    }
+
+    /// The settings file's values as the live loader hands them to the structs (load_bambustudio_settings).
+    fn loader_values() -> Vec<(String, String)> {
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(data_dir().join("settings.json")).unwrap()).unwrap();
+        let mut out = Vec::new();
+        for (key, value) in json.as_object().unwrap() {
+            let v = match value {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Array(a) => match a.first() {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            out.push((key.clone(), v));
+        }
+        out
+    }
+
+    /// The keys whose value `set_deserialize` leaves out of a struct while that struct's `apply_key_value` takes
+    /// it: (key, "print" | "object").
+    pub(super) fn dropped_keys() -> Vec<(String, &'static str)> {
+        let (p0, o0, r0) = config_structs_at_def_defaults();
+        let _ = r0;
+        let mut out = Vec::new();
+        for (key, value) in loader_values() {
+            let (mut p, mut p2) = (p0.clone(), p0.clone());
+            p.set_deserialize(&key, &value);
+            p2.apply_key_value(&key, &value);
+            if format!("{p:?}") == format!("{p0:?}") && format!("{p2:?}") != format!("{p0:?}") {
+                out.push((key.clone(), "print"));
+            }
+            let (mut o, mut o2) = (o0.clone(), o0.clone());
+            o.set_deserialize(&key, &value);
+            o2.apply_key_value(&key, &value);
+            if format!("{o:?}") == format!("{o0:?}") && format!("{o2:?}") != format!("{o0:?}") {
+                out.push((key.clone(), "object"));
+            }
+        }
+        out
+    }
+
+    /// The keys the structs' set_deserialize drops (run with SET_DESERIALIZE_ALL_KEYS=0 to list the ones the gate
+    /// routes: the lists in print_config.rs).
+    #[test]
+    #[ignore]
+    fn print_dropped_keys() {
+        for (key, which) in dropped_keys() {
+            println!("DROPPED {which} {key}");
+        }
+    }
+
+    /// The pin's value of every option after load_from_json + PrintConfig / PrintObjectConfig / PrintRegionConfig
+    /// ::apply (vectors.txt, gen.cpp beside it): key -> serialized value.
+    fn pin_values() -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for line in std::fs::read_to_string(data_dir().join("vectors.txt")).unwrap().lines() {
+            let mut it = line.splitn(3, '\t');
+            let (key, _which, value) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap_or(""));
+            out.insert(key.to_owned(), value.to_owned());
+        }
+        out
+    }
+
+    fn norm(s: &str) -> String {
+        s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+    }
+
+    /// Whether the struct field (serde's JSON of it) holds the pin's serialized value.
+    fn same(port: &serde_json::Value, pin: &str) -> bool {
+        let first = pin.split(',').next().unwrap_or("");
+        match port {
+            serde_json::Value::Bool(b) => first == if *b { "1" } else { "0" },
+            serde_json::Value::Number(n) => {
+                let want = first.trim_end_matches('%').parse::<f64>();
+                matches!((n.as_f64(), want), (Some(a), Ok(b)) if a == b)
+            }
+            serde_json::Value::String(s) => s == pin || s == first || norm(s) == norm(first),
+            serde_json::Value::Array(a) => {
+                let items: Vec<&str> = pin.split(',').collect();
+                a.len() == items.len() && a.iter().zip(items).all(|(v, p)| same(v, p))
+            }
+            serde_json::Value::Null => first.is_empty() || first == "nil",
+            serde_json::Value::Object(_) => false,
+        }
+    }
+
+    /// An enum field whose variant is named otherwise than the pin's key text: the file's text and the pin's
+    /// serialized text name the same value in the def table's enum_keys_map (checked against the pin's in
+    /// print_config_defaults_native_parity), and the field holds what the struct's parser gives for the pin's text.
+    fn same_enum(which: &str, key: &str, field: &serde_json::Value, pin: &str) -> bool {
+        let Some(map) = crate::print_config::config_def::print_config_def().get(key).and_then(|d| d.enum_keys_map) else { return false };
+        let file = loader_values().into_iter().find(|(k, _)| k == key).map(|(_, v)| v).unwrap_or_default();
+        if map.get(pin).is_none() || map.get(pin) != map.get(file.as_str()) {
+            return false;
+        }
+        let (p0, o0, _) = config_structs_at_def_defaults();
+        let parsed = if which == "print" {
+            let mut q = p0;
+            q.apply_key_value(key, pin);
+            serde_json::to_value(&q).unwrap().get(key).cloned()
+        } else {
+            let mut q = o0;
+            q.apply_key_value(key, pin);
+            serde_json::to_value(&q).unwrap().get(key).cloned()
+        };
+        parsed.as_ref() == Some(field)
+    }
+
+    /// R1040 SET_DESERIALIZE_ALL_KEYS: a settings file with a non-default value for every option of the pin's
+    /// print, object and region configs (settings.json), loaded by the live loader (load_bambustudio_settings):
+    /// every key the structs' set_deserialize used to drop now reaches the struct, and each such field whose name
+    /// is the key holds what the pin's load_from_json (Config.cpp 885-1243) + StaticPrintConfig::apply leave in it
+    /// (vectors.txt from gen.cpp, linked against the pinned libslic3r). Fails with SET_DESERIALIZE_ALL_KEYS=0.
+    #[test]
+    fn dropped_keys_reach_the_structs_as_the_pin_loads_them() {
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(data_dir().join("settings.json")).unwrap()).unwrap();
+        let (p, o, _r) = load_bambustudio_settings(&json).unwrap();
+        let (p0, o0, _r0) = config_structs_at_def_defaults();
+        let pin = pin_values();
+        let (pj, oj) = (serde_json::to_value(&p).unwrap(), serde_json::to_value(&o).unwrap());
+        let (pj0, oj0) = (serde_json::to_value(&p0).unwrap(), serde_json::to_value(&o0).unwrap());
+        let lists = [
+            (crate::print_config::SET_DESERIALIZE_ALL_KEYS_PRINT, &pj, &pj0, "print"),
+            (crate::print_config::SET_DESERIALIZE_ALL_KEYS_OBJECT, &oj, &oj0, "object"),
+        ];
+        let (mut compared, mut differ, mut unnamed) = (0, Vec::new(), Vec::new());
+        for (keys, got, base, which) in lists {
+            for &key in keys {
+                let want = pin.get(key).unwrap_or_else(|| panic!("{key} not in vectors.txt"));
+                match (got.get(key), base.get(key)) {
+                    (Some(field), Some(field0)) => {
+                        compared += 1;
+                        if field == field0 {
+                            // The parser writes another field of that name's meaning (a mirror); the struct's
+                            // change is checked below.
+                            unnamed.push(format!("{which}.{key}"));
+                        } else if !same(field, want) && !same_enum(which, key, field, want) {
+                            differ.push(format!("{which}.{key}: port {field}, pin {want}"));
+                        }
+                    }
+                    _ => unnamed.push(format!("{which}.{key}")),
+                }
+            }
+        }
+        eprintln!("compared {compared}; fields named otherwise or mirrored (checked by the change of the struct only): {}", unnamed.join(" "));
+        assert!(differ.is_empty(), "{} fields differ from the pin: {}", differ.len(), differ.join(" | "));
+        // A field named otherwise still has to change.
+        for (keys, which) in [(crate::print_config::SET_DESERIALIZE_ALL_KEYS_PRINT, "print"), (crate::print_config::SET_DESERIALIZE_ALL_KEYS_OBJECT, "object")] {
+            for &key in keys {
+                let value = loader_values().into_iter().find(|(k, _)| k == key).map(|(_, v)| v).unwrap();
+                let changed = if which == "print" {
+                    let mut q = p0.clone();
+                    q.set_deserialize(key, &value);
+                    format!("{q:?}") != format!("{p0:?}")
+                } else {
+                    let mut q = o0.clone();
+                    q.set_deserialize(key, &value);
+                    format!("{q:?}") != format!("{o0:?}")
+                };
+                assert!(changed, "{which}.{key} does not reach the struct");
+            }
         }
     }
 }

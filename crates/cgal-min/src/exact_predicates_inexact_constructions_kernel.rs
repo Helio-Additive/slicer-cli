@@ -128,6 +128,96 @@ pub fn compare_xy_2(p: &Point_2, q: &Point_2) -> Comparison_result {
     compare_f64(p.y, q.y)
 }
 
+fn orientation_c2_nt<T: Nt>(px: f64, py: f64, qx: f64, qy: f64, rx: f64, ry: f64) -> Option<Orientation> {
+    orientation_c2(&T::from_f64(px), &T::from_f64(py), &T::from_f64(qx), &T::from_f64(qy), &T::from_f64(rx), &T::from_f64(ry))
+}
+
+/// `orientationC2` of three projected points, filtered (interval, then exact)
+fn orientation_c2_filtered(px: f64, py: f64, qx: f64, qy: f64, rx: f64, ry: f64) -> Orientation {
+    filtered(|| orientation_c2_nt::<Interval_nt>(px, py, qx, qy, rx, ry), || orientation_c2_nt::<Mpzf>(px, py, qx, qy, rx, ry))
+}
+
+/// `Sign * Sign` (enum.h `operator*`)
+fn sign_mul(a: Orientation, b: Orientation) -> Orientation {
+    use crate::r#enum::Sign;
+    match (a, b) {
+        (Sign::ZERO, _) | (_, Sign::ZERO) => Sign::ZERO,
+        (Sign::POSITIVE, s) => s,
+        (Sign::NEGATIVE, Sign::POSITIVE) => Sign::NEGATIVE,
+        (Sign::NEGATIVE, Sign::NEGATIVE) => Sign::POSITIVE,
+    }
+}
+
+/// `Epick::Coplanar_orientation_3()(p, q, r)`: kernel_ftC3.h:197-211 `coplanar_orientationC3` of
+/// three points: the orientation of the projection on the xy plane, or when that is collinear on
+/// the yz plane, or then on the xz plane; each `orientationC2` filtered (an exact evaluation of
+/// each sign gives what CGAL's `Filtered_predicate` of the whole function gives)
+pub fn coplanar_orientation_3(p: &Point_3, q: &Point_3, r: &Point_3) -> Orientation {
+    let oxy_pqr = orientation_c2_filtered(p[0], p[1], q[0], q[1], r[0], r[1]);
+    if oxy_pqr != crate::r#enum::COLLINEAR {
+        return oxy_pqr;
+    }
+    let oyz_pqr = orientation_c2_filtered(p[1], p[2], q[1], q[2], r[1], r[2]);
+    if oyz_pqr != crate::r#enum::COLLINEAR {
+        return oyz_pqr;
+    }
+    orientation_c2_filtered(p[0], p[2], q[0], q[2], r[0], r[2])
+}
+
+/// `Epick::Coplanar_orientation_3()(p, q, r, s)`: kernel_ftC3.h:172-192 `coplanar_orientationC3`
+/// of four points: whether `r` and `s` are on the same side of the line `pq` (POSITIVE), on it
+/// (COLLINEAR) or on opposite sides (NEGATIVE), in the first projection where `p`, `q`, `r` are not
+/// collinear
+pub fn coplanar_orientation_3_4(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> Orientation {
+    let oxy_pqr = orientation_c2_filtered(p[0], p[1], q[0], q[1], r[0], r[1]);
+    if oxy_pqr != crate::r#enum::COLLINEAR {
+        return sign_mul(oxy_pqr, orientation_c2_filtered(p[0], p[1], q[0], q[1], s[0], s[1]));
+    }
+    let oyz_pqr = orientation_c2_filtered(p[1], p[2], q[1], q[2], r[1], r[2]);
+    if oyz_pqr != crate::r#enum::COLLINEAR {
+        return sign_mul(oyz_pqr, orientation_c2_filtered(p[1], p[2], q[1], q[2], s[1], s[2]));
+    }
+    let oxz_pqr = orientation_c2_filtered(p[0], p[2], q[0], q[2], r[0], r[2]);
+    sign_mul(oxz_pqr, orientation_c2_filtered(p[0], p[2], q[0], q[2], s[0], s[2]))
+}
+
+fn collinear_3_nt<T: Nt>(p: &Point_3, q: &Point_3, r: &Point_3) -> Option<bool> {
+    use crate::kernel_ft_c2::sign_of_determinant_2;
+    use crate::r#enum::Sign;
+    let c = |a: f64| T::from_f64(a);
+    let dpx = c(p[0]).sub(&c(r[0]));
+    let dqx = c(q[0]).sub(&c(r[0]));
+    let dpy = c(p[1]).sub(&c(r[1]));
+    let dqy = c(q[1]).sub(&c(r[1]));
+    if sign_of_determinant_2(&dpx, &dqx, &dpy, &dqy)? != Sign::ZERO {
+        return Some(false);
+    }
+    let dpz = c(p[2]).sub(&c(r[2]));
+    let dqz = c(q[2]).sub(&c(r[2]));
+    // CGAL_AND: certain once one side is certainly false
+    let a = sign_of_determinant_2(&dpx, &dqx, &dpz, &dqz).map(|s| s == Sign::ZERO);
+    let b = sign_of_determinant_2(&dpy, &dqy, &dpz, &dqz).map(|s| s == Sign::ZERO);
+    match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+/// `Epick::Collinear_3()(p, q, r)`, `CGAL::collinear(p, q, r)`: kernel_ftC3.h:95-110
+/// `collinearC3` in `Interval_nt` and exactly
+pub fn collinear_3(p: &Point_3, q: &Point_3, r: &Point_3) -> bool {
+    if let Some(b) = collinear_3_nt::<Interval_nt>(p, q, r) {
+        return b;
+    }
+    collinear_3_nt::<Mpzf>(p, q, r).expect("the exact stage always answers")
+}
+
+/// `CGAL::coplanar(p, q, r, s)` (Kernel/global_functions_3.h): `orientation(p, q, r, s) == COPLANAR`
+pub fn coplanar(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> bool {
+    orientation_3(p, q, r, s) == crate::r#enum::COPLANAR
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

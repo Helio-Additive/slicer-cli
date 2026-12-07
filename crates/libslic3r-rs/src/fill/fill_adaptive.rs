@@ -53,6 +53,55 @@ fn cv(v: EVec3d) -> Vec3d {
     Vec3d::new(v.x, v.y, v.z)
 }
 
+// R1040: FillAdaptive.cpp 61-63 and 88-157 as the engine compiles them (measured: the engine's
+// `triangle_AABB_intersects<Vec3d>` in libslic3r_core carries 28 fmadd): Vec3d::cross / dot are Eigen's
+// (eigen-min `cross3` / `dot3`), every `p * q - u * v` of the cross-axis tests is clang's fma(p, q, -(u * v)) and
+// every `p * q + u * v` fma(p, q, u * v) (-ffp-contract=on). Faithful gate FILL_ADAPTIVE_SAT_FMA_PIN; =0 the
+// earlier unfused arithmetic (aabb_tree::Vec3's own dot / cross).
+fn fill_adaptive_sat_fma_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("FILL_ADAPTIVE_SAT_FMA_PIN"))
+}
+
+/// FillAdaptive.cpp 88-157: `p * q - u * v` (one cross-axis projection, `d1` / `d2`).
+#[inline]
+pub fn sat_diff(p: f64, q: f64, u: f64, v: f64) -> f64 {
+    if fill_adaptive_sat_fma_pin() {
+        p.mul_add(q, -(u * v))
+    } else {
+        p * q - u * v
+    }
+}
+
+/// FillAdaptive.cpp 91-157: `p * q + u * v` (the box's projected radius `r`, before `std::abs`).
+#[inline]
+pub fn sat_sum(p: f64, q: f64, u: f64, v: f64) -> f64 {
+    if fill_adaptive_sat_fma_pin() {
+        p.mul_add(q, u * v)
+    } else {
+        p * q + u * v
+    }
+}
+
+/// `Vec3d::cross` (FillAdaptive.cpp 61, 1454).
+#[inline]
+pub fn sat_cross(a: &Vec3d, b: &Vec3d) -> Vec3d {
+    if fill_adaptive_sat_fma_pin() {
+        let c = eigen_min::geometry::ortho_methods::cross3(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
+        return Vec3d::new(c[0], c[1], c[2]);
+    }
+    a.cross(b)
+}
+
+/// `Vec3d::dot` (FillAdaptive.cpp 62-63, 1455).
+#[inline]
+pub fn sat_dot(a: &Vec3d, b: &Vec3d) -> f64 {
+    if fill_adaptive_sat_fma_pin() {
+        return eigen_min::core::dot::dot3(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
+    }
+    a.dot(b)
+}
+
 // FillAdaptive.cpp:42
 // Derived from https://github.com/juj/MathGeoLib/blob/master/src/Geometry/Triangle.cpp
 // The AABB-Triangle test implementation is based on the pseudo-code in
@@ -92,11 +141,11 @@ pub fn triangle_aabb_intersects(a: Vec3d, b: Vec3d, c: Vec3d, aabb: &BoundingBox
     let ac = a - center;
 
     // FillAdaptive.cpp:61
-    let n = t[0].cross(&t[1]);
+    let n = sat_cross(&t[0], &t[1]);
     // FillAdaptive.cpp:62
-    let s = n.dot(&ac);
+    let s = sat_dot(&n, &ac);
     // FillAdaptive.cpp:63
-    let mut r = (h.dot(&cwise_abs(n))).abs();
+    let mut r = (sat_dot(&h, &cwise_abs(n))).abs();
     // FillAdaptive.cpp:64
     if s.abs() >= r {
         return false;
@@ -125,82 +174,82 @@ pub fn triangle_aabb_intersects(a: Vec3d, b: Vec3d, c: Vec3d, aabb: &BoundingBox
     */
 
     // FillAdaptive.cpp:88 eX <cross> t[0]
-    let mut d1 = t[0].y() * ac.z() - t[0].z() * ac.y();
-    let mut d2 = t[0].y() * cc.z() - t[0].z() * cc.y();
+    let mut d1 = sat_diff(t[0].y(), ac.z(), t[0].z(), ac.y());
+    let mut d2 = sat_diff(t[0].y(), cc.z(), t[0].z(), cc.y());
     let mut tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[0].z() + h.z() * at[0].y()).abs();
+    r = sat_sum(h.y(), at[0].z(), h.z(), at[0].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:96 eX <cross> t[1]
-    d1 = t[1].y() * ac.z() - t[1].z() * ac.y();
-    d2 = t[1].y() * bc.z() - t[1].z() * bc.y();
+    d1 = sat_diff(t[1].y(), ac.z(), t[1].z(), ac.y());
+    d2 = sat_diff(t[1].y(), bc.z(), t[1].z(), bc.y());
     tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[1].z() + h.z() * at[1].y()).abs();
+    r = sat_sum(h.y(), at[1].z(), h.z(), at[1].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:104 eX <cross> t[2]
-    d1 = t[2].y() * ac.z() - t[2].z() * ac.y();
-    d2 = t[2].y() * bc.z() - t[2].z() * bc.y();
+    d1 = sat_diff(t[2].y(), ac.z(), t[2].z(), ac.y());
+    d2 = sat_diff(t[2].y(), bc.z(), t[2].z(), bc.y());
     tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[2].z() + h.z() * at[2].y()).abs();
+    r = sat_sum(h.y(), at[2].z(), h.z(), at[2].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:112 eY <cross> t[0]
-    d1 = t[0].z() * ac.x() - t[0].x() * ac.z();
-    d2 = t[0].z() * cc.x() - t[0].x() * cc.z();
+    d1 = sat_diff(t[0].z(), ac.x(), t[0].x(), ac.z());
+    d2 = sat_diff(t[0].z(), cc.x(), t[0].x(), cc.z());
     tc = (d1 + d2) * 0.5;
-    r = (h.x() * at[0].z() + h.z() * at[0].x()).abs();
+    r = sat_sum(h.x(), at[0].z(), h.z(), at[0].x()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:120 eY <cross> t[1]
-    d1 = t[1].z() * ac.x() - t[1].x() * ac.z();
-    d2 = t[1].z() * bc.x() - t[1].x() * bc.z();
+    d1 = sat_diff(t[1].z(), ac.x(), t[1].x(), ac.z());
+    d2 = sat_diff(t[1].z(), bc.x(), t[1].x(), bc.z());
     tc = (d1 + d2) * 0.5;
-    r = (h.x() * at[1].z() + h.z() * at[1].x()).abs();
+    r = sat_sum(h.x(), at[1].z(), h.z(), at[1].x()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:128 eY <cross> t[2]
-    d1 = t[2].z() * ac.x() - t[2].x() * ac.z();
-    d2 = t[2].z() * bc.x() - t[2].x() * bc.z();
+    d1 = sat_diff(t[2].z(), ac.x(), t[2].x(), ac.z());
+    d2 = sat_diff(t[2].z(), bc.x(), t[2].x(), bc.z());
     tc = (d1 + d2) * 0.5;
-    r = (h.x() * at[2].z() + h.z() * at[2].x()).abs();
+    r = sat_sum(h.x(), at[2].z(), h.z(), at[2].x()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:136 eZ <cross> t[0]
-    d1 = t[0].x() * ac.y() - t[0].y() * ac.x();
-    d2 = t[0].x() * cc.y() - t[0].y() * cc.x();
+    d1 = sat_diff(t[0].x(), ac.y(), t[0].y(), ac.x());
+    d2 = sat_diff(t[0].x(), cc.y(), t[0].y(), cc.x());
     tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[0].x() + h.x() * at[0].y()).abs();
+    r = sat_sum(h.y(), at[0].x(), h.x(), at[0].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:144 eZ <cross> t[1]
-    d1 = t[1].x() * ac.y() - t[1].y() * ac.x();
-    d2 = t[1].x() * bc.y() - t[1].y() * bc.x();
+    d1 = sat_diff(t[1].x(), ac.y(), t[1].y(), ac.x());
+    d2 = sat_diff(t[1].x(), bc.y(), t[1].y(), bc.x());
     tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[1].x() + h.x() * at[1].y()).abs();
+    r = sat_sum(h.y(), at[1].x(), h.x(), at[1].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
 
     // FillAdaptive.cpp:152 eZ <cross> t[2]
-    d1 = t[2].x() * ac.y() - t[2].y() * ac.x();
-    d2 = t[2].x() * bc.y() - t[2].y() * bc.x();
+    d1 = sat_diff(t[2].x(), ac.y(), t[2].y(), ac.x());
+    d2 = sat_diff(t[2].x(), bc.y(), t[2].y(), bc.x());
     tc = (d1 + d2) * 0.5;
-    r = (h.y() * at[2].x() + h.x() * at[2].y()).abs();
+    r = sat_sum(h.y(), at[2].x(), h.x(), at[2].y()).abs();
     if r + (tc - d1).abs() < tc.abs() {
         return false;
     }
@@ -1908,12 +1957,12 @@ fn make_cubes_properties(mut max_cube_edge_length: f64, line_spacing: f64) -> Ve
 }
 
 // FillAdaptive.cpp:1451
-fn is_overhang_triangle(a: Vec3d, b: Vec3d, c: Vec3d, up: Vec3d) -> bool {
+pub fn is_overhang_triangle(a: Vec3d, b: Vec3d, c: Vec3d, up: Vec3d) -> bool {
     // Calculate triangle normal.
     // FillAdaptive.cpp:1454
-    let n = (b - a).cross(&(c - b));
-    // FillAdaptive.cpp:1455
-    n.dot(&up) > 0.707 * n.norm()
+    let n = sat_cross(&(b - a), &(c - b));
+    // FillAdaptive.cpp:1455 (`n.norm()`: Eigen's squaredNorm, (x*x + y*y) + z*z with nothing fused)
+    sat_dot(&n, &up) > 0.707 * n.norm()
 }
 
 // FillAdaptive.cpp:1458

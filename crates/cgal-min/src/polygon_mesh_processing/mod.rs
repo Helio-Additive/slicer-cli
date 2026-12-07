@@ -6,3 +6,5 @@ pub mod measure;
 pub mod orient_polygon_soup;
 pub mod polygon_soup_to_polygon_mesh;
 pub mod repair_polygon_soup;
+pub mod stitch_borders;
+pub mod self_intersections;

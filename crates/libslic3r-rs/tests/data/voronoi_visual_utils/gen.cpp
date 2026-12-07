@@ -2,8 +2,10 @@
 // (Slic3r::Voronoi::Internal color_exterior, clip_infinite_edge and through it retrieve_point) on the boost
 // Voronoi diagram of the edges of random polygons (Geometry::VoronoiDiagram, construct_voronoi without repair).
 // Per case: the segments, then the vertex and edge colors after color_exterior of every infinite edge, then for
-// every infinite edge the clipped points (%016llx doubles). sample_curved_edge is left out: boost's discretize did not
-// return on one of these diagrams (a curved edge whose point site is an end of its segment).
+// every infinite edge the clipped points (I), for every finite curved edge the points of sample_curved_edge (Q) with
+// max_dist 400, or H when an end of the edge is a NaN vertex of the unrepaired diagram (or the point site lies on the
+// segment's line): there the pin's discretize never returns (every distance is NaN), so the case is listed, not run
+// (%016llx doubles).
 #include "libslic3r/Geometry/VoronoiVisualUtils.hpp"
 #include <boost/log/core.hpp>
 #include <cinttypes>
@@ -54,6 +56,28 @@ int main() {
             if (e.is_infinite()) {
                 clip_infinite_edge(no_points, segments, e, 2000000., &out);
                 kind = 'I';
+            } else if (e.is_curved()) {
+                // The point site and the segment of the parabola, as sample_curved_edge picks them.
+                const auto *cell = e.cell();
+                const auto *twin_cell = e.twin()->cell();
+                point_type pt = cell->contains_point() ? retrieve_point(no_points, segments, *cell) : retrieve_point(no_points, segments, *twin_cell);
+                segment_type sg = cell->contains_point() ? segments[twin_cell->source_index()] : segments[cell->source_index()];
+                double sx = sg.high().x() - sg.low().x(), sy = sg.high().y() - sg.low().y();
+                double px = pt.x() - sg.low().x(), py = pt.y() - sg.low().y();
+                double rot_y = sx * py - sy * px;
+                bool finite = std::isfinite(e.vertex0()->x()) && std::isfinite(e.vertex0()->y()) &&
+                              std::isfinite(e.vertex1()->x()) && std::isfinite(e.vertex1()->y());
+                if (rot_y == 0. || ! finite) {
+                    // A vertex the unrepaired diagram left at NaN (boost's degenerate output), or the point site on
+                    // the segment's line: every distance in discretize is NaN, `dist <= max_dist_transformed` never
+                    // holds and discretize never returns (the pin hangs). Listed, not run.
+                    std::printf("H %zu\n", ei);
+                    continue;
+                }
+                out.emplace_back(e.vertex0()->x(), e.vertex0()->y());
+                out.emplace_back(e.vertex1()->x(), e.vertex1()->y());
+                sample_curved_edge(no_points, segments, e, out, 400.);
+                kind = 'Q';
             } else
                 continue;
             std::printf("%c %zu %zu", kind, ei, out.size());

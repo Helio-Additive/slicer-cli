@@ -143,7 +143,10 @@ impl VoronoiVisualUtils {
         // coincide the positive direction of the x-axis.
         let segm_vec_x: f64 = Self::cast(x(high(segment))) - Self::cast(x(low(segment)));
         let segm_vec_y: f64 = Self::cast(y(high(segment))) - Self::cast(y(low(segment)));
-        let sqr_segment_length: f64 = segm_vec_x * segm_vec_x + segm_vec_y * segm_vec_y;
+        // R1040: every `a * b + c * d` / `a * b - c * d` of this header is one expression, which clang contracts at
+        // the pin (`fma(a, b, c * d)`), as below; the earlier unfused arithmetic differed on 2,584 of 3,638 sampled
+        // edges of tests/voronoi_visual_utils_native_parity.rs.
+        let sqr_segment_length: f64 = segm_vec_x.mul_add(segm_vec_x, segm_vec_y * segm_vec_y);
 
         // VoronoiVisualUtils.hpp:69-75
         // Compute x-coordinates of the endpoints of the edge
@@ -160,8 +163,8 @@ impl VoronoiVisualUtils {
         // f(x) = ((x-rot_x)^2 + rot_y^2) / (2.0*rot_y).
         let point_vec_x: f64 = Self::cast(x(*point)) - Self::cast(x(low(segment)));
         let point_vec_y: f64 = Self::cast(y(*point)) - Self::cast(y(low(segment)));
-        let rot_x: f64 = segm_vec_x * point_vec_x + segm_vec_y * point_vec_y;
-        let rot_y: f64 = segm_vec_x * point_vec_y - segm_vec_y * point_vec_x;
+        let rot_x: f64 = segm_vec_x.mul_add(point_vec_x, segm_vec_y * point_vec_y);
+        let rot_y: f64 = segm_vec_x.mul_add(point_vec_y, -(segm_vec_y * point_vec_x));
 
         // VoronoiVisualUtils.hpp:85-87
         // Save the last point.
@@ -187,7 +190,7 @@ impl VoronoiVisualUtils {
             // VoronoiVisualUtils.hpp:101-106
             // Compute coordinates of the point of the parabola that is
             // furthest from the current line segment.
-            let mid_x: f64 = (new_y - cur_y) / (new_x - cur_x) * rot_y + rot_x;
+            let mid_x: f64 = ((new_y - cur_y) / (new_x - cur_x)).mul_add(rot_y, rot_x);
             let mid_y: f64 = Self::parabola_y(mid_x, rot_x, rot_y);
             debug_assert!(mid_x != cur_x || mid_y != cur_y);
             debug_assert!(mid_x != new_x || mid_y != new_y);
@@ -195,18 +198,17 @@ impl VoronoiVisualUtils {
             // VoronoiVisualUtils.hpp:108-114
             // Compute maximum distance between the given parabolic arc
             // and line segment that discretize it.
-            let mut dist: f64 = (new_y - cur_y) * (mid_x - cur_x) - (new_x - cur_x) * (mid_y - cur_y);
-            let div: f64 =
-                (new_y - cur_y) * (new_y - cur_y) + (new_x - cur_x) * (new_x - cur_x);
+            let mut dist: f64 = (new_y - cur_y).mul_add(mid_x - cur_x, -((new_x - cur_x) * (mid_y - cur_y)));
+            let div: f64 = (new_y - cur_y).mul_add(new_y - cur_y, (new_x - cur_x) * (new_x - cur_x));
             debug_assert!(div != 0.0);
             dist = dist * dist / div;
             // VoronoiVisualUtils.hpp:115-127
             if dist <= max_dist_transformed {
                 // Distance between parabola and line segment is less than max_dist.
                 point_stack.pop();
-                let inter_x: f64 = (segm_vec_x * new_x - segm_vec_y * new_y) / sqr_segment_length
+                let inter_x: f64 = segm_vec_x.mul_add(new_x, -(segm_vec_y * new_y)) / sqr_segment_length
                     + Self::cast(x(low(segment)));
-                let inter_y: f64 = (segm_vec_x * new_y + segm_vec_y * new_x) / sqr_segment_length
+                let inter_y: f64 = segm_vec_x.mul_add(new_y, segm_vec_y * new_x) / sqr_segment_length
                     + Self::cast(y(low(segment)));
                 discretization.push(Point::new(inter_x, inter_y));
                 cur_x = new_x;
@@ -227,7 +229,7 @@ impl VoronoiVisualUtils {
     // Compute y(x) = ((x - a) * (x - a) + b * b) / (2 * b).
     #[inline]
     fn parabola_y(x: f64, a: f64, b: f64) -> f64 {
-        ((x - a) * (x - a) + b * b) / (b + b)
+        (x - a).mul_add(x - a, b * b) / (b + b)
     }
 
     // VoronoiVisualUtils.hpp:140-175
@@ -243,9 +245,8 @@ impl VoronoiVisualUtils {
         let segment_vec_y: f64 = Self::cast(y(high(segment))) - Self::cast(y(low(segment)));
         let point_vec_x: f64 = x(*point) - Self::cast(x(low(segment)));
         let point_vec_y: f64 = y(*point) - Self::cast(y(low(segment)));
-        let sqr_segment_length: f64 =
-            segment_vec_x * segment_vec_x + segment_vec_y * segment_vec_y;
-        let vec_dot: f64 = segment_vec_x * point_vec_x + segment_vec_y * point_vec_y;
+        let sqr_segment_length: f64 = segment_vec_x.mul_add(segment_vec_x, segment_vec_y * segment_vec_y);
+        let vec_dot: f64 = segment_vec_x.mul_add(point_vec_x, segment_vec_y * point_vec_y);
         vec_dot / sqr_segment_length
     }
 

@@ -25,7 +25,7 @@ fn trim(v: &mut Vec<u32>) {
     }
 }
 
-fn shl(v: &[u32], bits: u64) -> Vec<u32> {
+pub(crate) fn shl(v: &[u32], bits: u64) -> Vec<u32> {
     if v.is_empty() {
         return Vec::new();
     }
@@ -47,7 +47,7 @@ fn shl(v: &[u32], bits: u64) -> Vec<u32> {
     out
 }
 
-fn cmp_mag(a: &[u32], b: &[u32]) -> Ordering {
+pub(crate) fn cmp_mag(a: &[u32], b: &[u32]) -> Ordering {
     if a.len() != b.len() {
         return a.len().cmp(&b.len());
     }
@@ -75,7 +75,7 @@ fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
 }
 
 /// a - b with a >= b
-fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
+pub(crate) fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len());
     let mut borrow = 0i64;
     for i in 0..a.len() {
@@ -117,6 +117,12 @@ fn mul_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
 }
 
 impl Mpzf {
+    /// `(negative, magnitude, exp)` with the value `±magnitude * 2^exp` (magnitude little-endian
+    /// 32-bit limbs, empty for zero): what `Gmpq::to_interval` rounds
+    pub(crate) fn parts(&self) -> (bool, &[u32], i64) {
+        (self.neg, &self.mag, self.exp)
+    }
+
     pub fn zero() -> Self {
         Mpzf { neg: false, mag: Vec::new(), exp: 0 }
     }

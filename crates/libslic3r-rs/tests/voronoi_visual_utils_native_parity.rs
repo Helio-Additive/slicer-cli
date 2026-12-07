@@ -1,9 +1,12 @@
 //! geometry/voronoi_visual_utils.rs on the faithful diagram (`boost-polygon-voronoi`) against Geometry/
 //! VoronoiVisualUtils.hpp of the pin (tests/data/voronoi_visual_utils/gen.cpp): 300 diagrams of the edges of random
 //! polygons; `color_exterior` of every infinite edge (the colors of every vertex and edge afterwards) and
-//! `clip_infinite_edge` (with `retrieve_point`) of every infinite edge, coordinates bit for bit.
+//! `clip_infinite_edge` (with `retrieve_point`) of every infinite edge and `sample_curved_edge` (with boost's
+//! `discretize`) of every finite curved edge, coordinates bit for bit. The 8 curved edges with a NaN end (the
+//! unrepaired diagram's degenerate vertex) are where the pin's discretize never returns; the faithful diagram has the
+//! same NaN vertices there, and they are not sampled.
 use boost_polygon_voronoi as bpv;
-use slicer::geometry::voronoi_visual_utils::{clip_infinite_edge, color_exterior, Point, Segment};
+use slicer::geometry::voronoi_visual_utils::{clip_infinite_edge, color_exterior, sample_curved_edge, Point, Segment};
 use std::io::Read;
 
 fn hd(s: &str) -> f64 {
@@ -18,6 +21,7 @@ fn voronoi_visual_utils_matches_the_pin() {
     let mut vd = bpv::VoronoiDiagram::new();
     let mut segments: Vec<Segment> = Vec::new();
     let (mut cases, mut bad_colors, mut clips, mut bad_clips) = (0usize, 0usize, 0usize, 0usize);
+    let (mut samples, mut bad_samples, mut hangs, mut bad_hangs) = (0usize, 0usize, 0usize, 0usize);
     for line in text.lines() {
         let t: Vec<&str> = line.split_ascii_whitespace().collect();
         match t[0] {
@@ -60,10 +64,41 @@ fn voronoi_visual_utils_matches_the_pin() {
                     bad_clips += 1;
                 }
             }
+            "Q" => {
+                samples += 1;
+                let ei: usize = t[1].parse().unwrap();
+                let v0 = vd.edges()[ei].vertex0().unwrap();
+                let v1 = vd.vertex1(ei).unwrap();
+                let mut out = vec![
+                    Point::new(vd.vertices()[v0].x(), vd.vertices()[v0].y()),
+                    Point::new(vd.vertices()[v1].x(), vd.vertices()[v1].y()),
+                ];
+                sample_curved_edge(&vd, &[], &segments, ei, &mut out, 400.0);
+                let want: Vec<f64> = t[3..].iter().map(|s| hd(s)).collect();
+                let got: Vec<f64> = out.iter().flat_map(|p| [p.x(), p.y()]).collect();
+                if got.len() != want.len() || got.iter().zip(&want).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                    bad_samples += 1;
+                }
+            }
+            "H" => {
+                // The pin's discretize does not return here: an end of the edge is a NaN vertex of the unrepaired
+                // diagram (or the point lies on the segment's line). The faithful diagram has the same NaN vertex.
+                hangs += 1;
+                let ei: usize = t[1].parse().unwrap();
+                let v0 = vd.edges()[ei].vertex0().unwrap();
+                let v1 = vd.vertex1(ei).unwrap();
+                let finite = [vd.vertices()[v0].x(), vd.vertices()[v0].y(), vd.vertices()[v1].x(), vd.vertices()[v1].y()]
+                    .iter()
+                    .all(|c| c.is_finite());
+                if finite {
+                    bad_hangs += 1;
+                }
+            }
             _ => panic!("bad line"),
         }
     }
     eprintln!("color_exterior: {} of {cases} diagrams equal; clip_infinite_edge: {} of {clips} equal", cases - bad_colors, clips - bad_clips);
+    eprintln!("sample_curved_edge: {} of {samples} equal; {hangs} edges the pin cannot sample (NaN ends), {bad_hangs} of them finite here", samples - bad_samples);
     assert_eq!(cases, 300);
-    assert_eq!((bad_colors, bad_clips), (0, 0));
+    assert_eq!((bad_colors, bad_clips, bad_samples, bad_hangs), (0, 0, 0, 0));
 }

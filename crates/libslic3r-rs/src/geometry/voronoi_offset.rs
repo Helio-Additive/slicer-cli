@@ -543,7 +543,9 @@ mod detail {
                 // Equation of the parabola: y = b + a * x^2
                 let a = 0.25 / b;
                 dir_x = dir_x * x;
-                dir_y = dir_y * (b + a * x * x);
+                // VoronoiOffset.cpp:354 `b + a * x * x`: one expression, clang fuses it (`fma(a * x, x, b)`); R1040,
+                // tests/voronoi_signed_distances_native_parity.rs (skeleton_edges_rough).
+                dir_y = dir_y * (a * x).mul_add(x, b);
                 out.0 = if t1_valid {
                     ft - dir_x + dir_y
                 } else {
@@ -1809,6 +1811,68 @@ pub mod boost_polygon {
                 dist = if vc == VertexCategory::Inside { -d } else { d };
             }
             out[v] = dist;
+        }
+        out
+    }
+
+    /// VoronoiOffset.cpp:1535-1606 `skeleton_edges_rough(const VD &vd, const Lines &lines, double threshold_alpha)` on
+    /// the faithful diagram (R1040): per finite primary edge with an inside end, the points where the skeleton
+    /// function crosses the corner threshold (NaN where none). `vd` shall be annotated ([`annotate_inside_outside`]).
+    pub fn skeleton_edges_rough(vd: &VD, lines: &[Line], threshold_alpha: f64) -> Vec<crate::geometry::Vec2d> {
+        use crate::geometry::Vec2d;
+        let nan = f64::NAN;
+        let mut out: Vec<Vec2d> = vec![Vec2d::new(nan, nan); vd.num_edges()];
+        let threshold_cos_alpha = threshold_alpha.cos();
+        let threshold_tan_alpha_half = (0.5 * threshold_alpha).tan();
+        let vertex_point = |v: usize| Vec2d::new(vd.vertices()[v].x(), vd.vertices()[v].y());
+        for edge_idx in 0..vd.num_edges() {
+            let edge = &vd.edges()[edge_idx];
+            let twin = edge.twin().expect("twin");
+            if edge.is_secondary()
+                || vd.is_infinite(edge_idx)
+                || edge_idx > twin
+                || (edge_category(vd, edge_idx) != EdgeCategory::PointsInside && edge_category(vd, twin) != EdgeCategory::PointsInside)
+            {
+                continue;
+            }
+            let v0 = edge.vertex0().expect("vertex0");
+            let v1 = vd.vertex1(edge_idx).expect("vertex1");
+            let cell = vd.cells()[edge.cell().expect("cell")];
+            let cell2 = vd.cells()[vd.edges()[twin].cell().expect("cell")];
+            let line0 = lines[cell.source_index()];
+            let line1 = lines[cell2.source_index()];
+            let edge_idx2 = twin;
+            if cell.contains_segment() && cell2.contains_segment() {
+                // Bisector of two line segments, distance along the bisector is linear, dr/dl is constant.
+                let lv0 = super::cast_double(line0.b - line0.a);
+                let lv1 = super::cast_double(line1.b - line1.a);
+                let d = super::dot(lv0, lv1);
+                if d < 0. {
+                    let cos_alpha = -d / (super::norm(lv0) * super::norm(lv1));
+                    if cos_alpha > threshold_cos_alpha {
+                        // The whole bisector is a skeleton segment.
+                        out[edge_idx] = vertex_point(v0);
+                        out[edge_idx2] = vertex_point(v1);
+                    }
+                }
+            } else {
+                debug_assert!(cell.contains_point() || cell2.contains_point());
+                if cell.contains_point() != cell2.contains_point() {
+                    // Point - Segment
+                    let pt0 = if cell.contains_point() { contour_point(&cell, &line0) } else { contour_point(&cell2, &line1) };
+                    let line = if cell.contains_segment() { &line0 } else { &line1 };
+                    let (a, b) = super::detail::point_segment_dr_dl_thresholds(pt0, line, vertex_point(v0), vertex_point(v1), threshold_tan_alpha_half);
+                    out[edge_idx] = a;
+                    out[edge_idx2] = b;
+                } else {
+                    // Point - Point
+                    let pt0 = contour_point(&cell, &line0);
+                    let pt1 = contour_point(&cell2, &line1);
+                    let (a, b) = super::detail::point_point_dr_dl_thresholds(pt0, pt1, vertex_point(v0), vertex_point(v1), threshold_tan_alpha_half);
+                    out[edge_idx] = a;
+                    out[edge_idx2] = b;
+                }
+            }
         }
         out
     }

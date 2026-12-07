@@ -7367,5 +7367,140 @@
   "functions": [
    "MatrixBase::dot"
   ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1040,
+  "evidence": "tests/eigen_float_vec_native_parity.rs (eigen_float_vec_matches_eigen) against tests/data/eigen_float_vec/gen.cpp, Eigen 5.0.1 compiled with the engine's flags: the float reductions SeamPlacer.cpp and GCodeProcessor.cpp evaluate, Vector3f squaredNorm / norm / dot / normalized / (a - b).norm() and Vector2f squaredNorm / norm / dot / (a - b).norm(), through crates/eigen-min core/dot.rs (dot3f, squared_norm3f, norm3f, normalized3f, dot2f, squared_norm2f, norm2f), 5,000 of 5,000 pairs bit for bit for each; the same test shows nalgebra's Vector3f norms equal Eigen's and its Vector3f dot does not (4,603 of 5,000).",
+  "functions": [
+   "MatrixBase::dot",
+   "MatrixBase::squaredNorm",
+   "MatrixBase::norm",
+   "MatrixBase::normalized"
+  ]
+ },
+ {
+  "unit": "Geometry/VoronoiVisualUtils",
+  "round": 1040,
+  "evidence": "tests/voronoi_visual_utils_native_parity.rs (voronoi_visual_utils_matches_the_pin) against tests/data/voronoi_visual_utils/gen.cpp (Geometry/VoronoiVisualUtils.hpp of the pin on Geometry::VoronoiDiagram without repair, the faithful boost-polygon-voronoi diagram on the Rust side): sample_curved_edge with max_dist 400 on every finite curved edge of 300 diagrams, 3,638 of 3,638 sampled edges bit for bit (voronoi_visual_utils::discretize with parabola_y, get_point_projection and cast, after clang's contractions were applied in R1040; 1,054 before); the 8 curved edges with a NaN end, where the pin's discretize never returns, have the same NaN vertex in the faithful diagram and are listed, not sampled.",
+  "functions": [
+   "sample_curved_edge",
+   "voronoi_visual_utils::discretize",
+   "voronoi_visual_utils::parabola_y",
+   "voronoi_visual_utils::get_point_projection",
+   "voronoi_visual_utils::cast"
+  ]
+ },
+ {
+  "unit": "Geometry/VoronoiOffset",
+  "round": 1040,
+  "evidence": "tests/voronoi_signed_distances_native_parity.rs (voronoi_signed_distances_match_the_pin) against tests/data/voronoi_signed_distances/gen.cpp (VoronoiOffset.cpp 650 annotate_inside_outside and 969-1010 signed_vertex_distances of the pin on Geometry::VoronoiDiagram without repair): 300 diagrams of random star polygons, every third with a hole, built with the faithful boost-polygon-voronoi; geometry/voronoi_offset.rs boost_polygon::annotate_inside_outside then boost_polygon::signed_vertex_distances, one signed distance per vertex, 8,548 of 8,548 vertices bit for bit (the sign of every distance is the annotation's inside / outside category).",
+  "functions": [
+   "annotate_inside_outside",
+   "signed_vertex_distances"
+  ]
+ },
+ {
+  "unit": "Geometry/VoronoiOffset",
+  "round": 1040,
+  "evidence": "tests/voronoi_signed_distances_native_parity.rs (voronoi_signed_distances_match_the_pin) against tests/data/voronoi_signed_distances/gen.cpp (VoronoiOffset.cpp 1535-1606 skeleton_edges_rough of the pin on Geometry::VoronoiDiagram without repair, after annotate_inside_outside; threshold_alpha pi/3 for odd and 2pi/3 for even diagrams): geometry/voronoi_offset.rs boost_polygon::skeleton_edges_rough on the faithful boost-polygon-voronoi diagram, with detail::point_segment_dr_dl_thresholds and detail::point_point_dr_dl_thresholds (VoronoiOffset.cpp 257, 306), gives the same skeleton points in the same order in 300 of 300 diagrams, 7,071 points bit for bit (after R1040 applied clang's contraction of VoronoiOffset.cpp 354, b + a * x * x as fma(a * x, x, b); 266 of 300 before).",
+  "functions": [
+   "skeleton_edges_rough",
+   "point_point_dr_dl_thresholds",
+   "point_segment_dr_dl_thresholds"
+  ]
+ },
+ {
+  "unit": "Fill/FillAdaptive",
+  "round": 1040,
+  "evidence": "tests/fill_adaptive_sat_native_parity.rs (fill_adaptive_sat_matches_the_engine) against tests/data/fill_adaptive_sat/gen.cpp, which calls the engine's own compiled Slic3r::FillAdaptive::triangle_AABB_intersects<Vec3d> (FillAdaptive.cpp 41-160, exported by libslic3r_core; its code carries 28 fmadd) and FillAdaptive.cpp 1451-1456 is_overhang_triangle verbatim, compiled with the engine's flags: fill/fill_adaptive.rs triangle_aabb_intersects on 6,000 random triangles against random boxes (3,882 intersecting) and is_overhang_triangle with a random unit up vector (825 overhanging), 6,000 of 6,000 each; the two scalar forms of the cross-axis tests (88-157), sat_diff `p * q - u * v` and sat_sum `p * q + u * v`, 5,000 of 5,000 bit for bit with the faithful gate FILL_ADAPTIVE_SAT_FMA_PIN (1,793 of 5,000 with it at 0); the Vec3d cross / dot of 61-63 and 1454-1455 through eigen-min cross3 / dot3.",
+  "functions": [
+   "triangle_AABB_intersects",
+   "is_overhang_triangle"
+  ]
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1040,
+  "evidence": "crates/cgal-min/tests/stitch_borders_native_parity.rs (vectors from crates/cgal-min/tests/data/stitch_borders/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::stitch_borders(pmesh) with the default named parameters, as TextureToColor/Repair.hpp 89 and 197 and MeshBoolean.cpp 389 call it, on 208 Surface_mesh<Epick::Point_3> that PMP::polygon_soup_to_polygon_mesh built from shuffled soups whose patches carry their own copies of shared points: grids cut into patches with holes and stray patches, boxes with one patch per side, grids with a slit (zipping), fins of two to four patches on one edge (multiplicity above two, same-face pairs), patches flipped or moved by one ulp, cylinders with a seam and triangles touching at one vertex): the returned count and the whole state of the mesh afterwards, removed elements included (per vertex index its removed flag, halfedge and point; per halfedge index its target, face, next and prev; per edge its removed flag; per face index its removed flag and halfedge) equal in all 208 (1,283 halfedge pairs stitched); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::stitch_borders"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/stitch_borders.rs (stitch_borders, internal stitch_borders, stitch_boundary_cycles, stitch_boundary_cycle, zip_boundary_cycle, collect_duplicated_stitchable_boundary_edges, fill_pairs, Less_for_halfedge, Default_halfedges_keeper, filter_stitchable_pairs, run_stitch_borders, update_target_vertex, uf_get_handle, uf_join_vertices, stitch_halfedge_range with Dummy_cycle_rep_maintainer), crates/cgal-min/src/union_find.rs (CGAL::Union_find: make_set, find with path compression, unify_sets by size), on the merged crates/cgal-min/src/surface_mesh.rs (remove_edge, remove_vertex with their free lists). Not ported: the overloads on a range of cycles (Boundary_cycle_rep_maintainer, Halfedges_keeper_with_marked_edge_priority) and apply_per_connected_component; no libslic3r unit calls them."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1040,
+  "evidence": "crates/cgal-min/tests/self_intersections_native_parity.rs (vectors from crates/cgal-min/tests/data/self_intersections/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_self_intersect(tmesh), as MeshBoolean.cpp 303 and 464 and TextureToColor/ColorUtils.cpp 129 and 786 call it, on 400 Surface_mesh<Epick::Point_3> that PMP::polygon_soup_to_polygon_mesh built from shuffled soups: flat, bumpy and random height-field grids, grids with one inner vertex moved (folds onto a neighbour across a shared edge or around a shared vertex), octahedra and cubes closed, pushed through or dented, two grids crossing, touching or apart, fans with a wing folded flat, lifted or through the centre, separate random triangles on a small integer lattice, pairs of triangles touching in a point, along an edge, coplanar overlapping or one ulp apart, grids with a collinear face): the answer equal in all 400 (96 self-intersecting); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::does_self_intersect"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/self_intersections.rs (does_self_intersect, self_intersections_impl with throw_on_SI, do_faces_intersect: the shared-edge coplanar test, the shared-vertex segment tests, the triangle test, Strict_intersect_faces), crates/cgal-min/src/intersections_3/triangle_3_triangle_3_do_intersect.rs (do_intersect, do_intersect_coplanar, _intersection_test_vertex, _intersection_test_edge), intersections_3/segment_3_triangle_3_do_intersect.rs (do_intersect, both do_intersect_coplanar), exact_predicates_inexact_constructions_kernel.rs (collinear_3 = collinearC3, coplanar, coplanar_orientation_3 of three and of four points, filtered: interval then exact Mpzf). FIDELITY-NOTE: CGAL enumerates the pairs of faces whose closed boxes meet with box_self_intersection_d (segment tree, cutoff 2000); the port enumerates the same pairs with a one-way scan of the boxes sorted by low x. The answer is a disjunction over those pairs and each pair's test is exact and symmetric in its two faces, so the order of the pairs is not observable; the box-intersection package itself is not ported."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1040,
+  "evidence": "One port of CGAL 5.4's Surface_mesh since R1040 (the one CutSurface's port carried, with property containers, removal, free lists and garbage collection, moved into crates/cgal-min/src/surface_mesh.rs, with the members the TextureToColor port called kept by name on it). Compared with CGAL 5.4 by crates/cgal-min/tests/stitch_borders_native_parity.rs (208 meshes built by polygon_soup_to_polygon_mesh through add_vertex / add_face, then stitched through set_target, set_next, set_face, set_halfedge, remove_edge and remove_vertex: the whole state equal, removed elements and their free-list links included), manifoldness_native_parity (150), polygon_soup_to_polygon_mesh_native_parity (120), self_intersections_native_parity (400), and libslic3r's cut_surface_native_parity (2 passed), texture_to_color_cgal_utils_native_parity (3), texture_to_color_color_utils_native_parity (6), texture_to_color_repair_native_parity (5), texture_to_color_texture_to_color_native_parity (4), texture_painting_native_parity (3), all passing on the merged type.",
+  "functions": [
+   "CGAL::Surface_mesh",
+   "CGAL::SM_Vertex_index",
+   "CGAL::SM_Halfedge_index",
+   "CGAL::SM_Edge_index",
+   "CGAL::SM_Face_index"
+  ],
+  "notes": "Rust: crates/cgal-min/src/surface_mesh.rs (Surface_mesh, Property_container, Property_array, Property_map, the SM_* indices). Not ported: Surface_mesh::join and the I/O (no unit the crate serves calls them); the per-element is_valid keeps 6.1.1's has_valid_index pre-test (5.4 reads out of bounds there). The SM_*_index types (Surface_mesh.h 58-290 in 5.4: the null index, idx(), the edge index as its halfedge halved, the orderings) are what every compared index goes through."
+ },
+ {
+  "unit": "Triangulation",
+  "round": 1040,
+  "evidence": "crates/libslic3r-rs/tests/triangulation_helpers_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/triangulation_helpers/gen.cpp, which includes the pin's Triangulation.cpp and calls its namespace priv helpers, built with the engine's compile and link line): has_bidirectional_constrained on sorted, deduplicated half-edge lists with and without reversed pairs, is_unique on point sets on small and large grids with and without repeated points, has_self_intersection on random edge sets over those points (crossing, touching, collinear, disjoint): 400 cases, the three answers equal in all (203 bidirectional, 267 unique, 174 self-intersecting); 1 passed.",
+  "functions": [
+   "has_bidirectional_constrained",
+   "is_unique",
+   "has_self_intersection"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/triangulation.rs (the three helpers, now pub so the test can call them; has_self_intersection runs intersection_points.rs's get_intersections_lines)."
+ },
+ {
+  "unit": "Geometry/VoronoiUtilsCgal",
+  "round": 1040,
+  "evidence": "crates/libslic3r-rs/tests/voronoi_planar_intersection_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/voronoi_planar_intersection/gen.cpp, built with the engine's compile and link line: the pin's VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection and is_voronoi_diagram_planar_angle (the LinesIt instantiation) on Geometry::VoronoiDiagram built with construct_voronoi(lines, false) from 300 inputs: random star polygons, polygons with deep notches and nearly collinear extra vertices, fans of chords from near the origin with parallel strips; the Rust functions on boost_polygon_voronoi's diagram of the same segments): both answers equal in all 300 (96 not planar by intersection, 100 by angle; the angle check walks every vertex's edges through orientation_of_two_edges' linear, curved and mixed branches and the parabolic-tangent predicates); 1 passed.",
+  "functions": [
+   "VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection",
+   "VoronoiUtilsCgal::is_voronoi_diagram_planar_angle",
+   "check_if_three_edges_are_ccw",
+   "orientation_of_two_edges",
+   "get_parabolic_segment",
+   "make_linef",
+   "is_equal"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs, now on boost_polygon_voronoi::VoronoiDiagram (the faithful diagram) instead of the crates.io boostvoronoi wrapper (both public functions had no caller; the VORONOI_REACH_PROBE calls in them are gone with the crates.io diagram); edge colours of the intersection check as local marks (FIDELITY-NOTE in the code); is_equal runs in the debug asserts of the test build; the intersection check on crates/cgal-min's Epeck Arr_segment_2 and compute_intersection_points."
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1040,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_self_intersect_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/mesh_boolean_self_intersect/gen.cpp, built with the engine's compile and link line: the pin's MeshBoolean::cgal::does_self_intersect(const TriangleMesh&) (MeshBoolean.cpp 460-465: triangle_mesh_to_cgal(V, F, out) by add_vertex / add_face, 163-180, then CGALProc::does_self_intersect) on 240 indexed triangle sets with float vertices: height-field grids with a moved vertex, closed octahedra (some pushed through), two grids crossing or apart, fans with a folded wing, separate lattice triangles, grids with a collinear face; the Rust mesh_boolean::cgal::does_self_intersect on ModelMesh::from_its of the same sets, with the kernel trait's default does_self_intersect (cgal-min); and the CGALMesh overload (MeshBoolean.cpp 299, does_self_intersect_cgal) on triangle_mesh_to_cgal(M) (MeshBoolean.hpp 53-56, the V/F conversion returning a CGALMeshPtr) of the same mesh): both answers equal in all 240 (116 self-intersecting); 1 passed.",
+  "functions": [
+   "does_self_intersect",
+   "triangle_mesh_to_cgal"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/mesh_boolean.rs: cgal::does_self_intersect (the TriangleMesh overload, MeshBoolean.cpp 460-465), cgal::does_self_intersect_cgal (the CGALMesh overload, 299), cgal::triangle_mesh_to_cgal_into (the V/F conversion, 163-180), cgal::triangle_mesh_to_cgal / triangle_mesh_to_cgal_its / triangle_mesh_to_cgal_mesh (MeshBoolean.cpp 182-187 and MeshBoolean.hpp 49-56), the trait default of CGALProc::does_self_intersect. The soup conversion with orient_to_bound_a_volume (triangle_mesh_to_cgal_oriented, 132-160) did not run (orient_to_bound_a_volume is not ported)."
+ },
+ {
+  "unit": "TextureToColor/CgalUtils",
+  "round": 1040,
+  "evidence": "crates/libslic3r-rs/tests/texture_to_color_cgal_utils_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/texture_to_color_cgal_utils/gen.cpp, the pin's cgalutils::convert_trimesh_to_cgal(mesh, vertex_uvs, cgal_mesh, cgal_vertex_uvs) on generated meshes with fewer, as many and more UVs than vertices): the returned flag, the UVs per CGAL vertex index and the mesh's connectivity equal in all 32 cases; 3 passed (rerun in R1040 on the merged Surface_mesh after the overload moved to with_uvs::convert_trimesh_to_cgal).",
+  "functions": [
+   "convert_trimesh_to_cgal"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/texture_to_color/cgal_utils.rs: the UV overload (CgalUtils.hpp 143-167) is now with_uvs::convert_trimesh_to_cgal (an overload module, as triangulation.rs names its overloads) so the checklist finds it; convert_trimesh_to_cgal_with_uvs forwards to it (color_utils.rs unchanged). The other overload's row was already verified (R909)."
+ },
+ {
+  "unit": "GCode",
+  "round": 1040,
+  "evidence": "tests/rust-engine/support_filament_passes.py case no-tower-dontcare-ooze-skirt (the tee with tree supports on \"don't care\" filaments, the sparse infill on filament 2, two skirt loops, no prime tower, single_extruder_multi_material off, ooze_prevention on, standby_temperature_delta -5): the whole G-code (SHA-256, 35,820 lines, 53 tool changes) is the pinned Bambu CLI's (a build limited to one worker). The live export runs init_ooze_prevention over the live skirt (moved into print coordinates) and takes every standby travel and standby / operating temperature line from its points (G1 X Y F30000 to the nearest standby point, M104 S<t-5> T<old>, M109 S<t> T<new>); with OOZE_PREVENTION_STANDBY=0 the file differs. The in-file test ooze_prevention_tests checks the 3 mm mitred offset and 10 mm spacing on a square skirt, the semm and empty-skirt arms and the frame shift.",
+  "functions": [
+   "init_ooze_prevention"
+  ]
  }
 ]

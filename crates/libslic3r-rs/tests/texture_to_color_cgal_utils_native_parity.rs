@@ -116,7 +116,7 @@ fn run(text: &str) -> std::collections::BTreeMap<String, usize> {
             }
             "counts" => {
                 t.arrow();
-                let got = (cm.number_of_vertices(), cm.number_of_halfedges(), cm.number_of_edges(), cm.number_of_faces(), is_closed(&cm) as usize);
+                let got = (cm.number_of_vertices() as usize, cm.number_of_halfedges() as usize, cm.number_of_edges() as usize, cm.number_of_faces() as usize, is_closed(&cm) as usize);
                 assert_eq!(got, (t.u(), t.u(), t.u(), t.u(), t.u()), "{at}");
             }
             "cgal_to_trimesh" => {
@@ -157,7 +157,7 @@ fn run(text: &str) -> std::collections::BTreeMap<String, usize> {
                     }
                     let hs = cm.halfedges_around_target(cm.halfedge_v(v));
                     around.push(hs.len());
-                    around.extend(hs.iter().map(|h| h.idx()));
+                    around.extend(hs.iter().map(|h| h.idx() as usize));
                 }
                 let n = t.u();
                 let want: Vec<usize> = (0..n).map(|_| t.u()).collect();
@@ -195,9 +195,9 @@ fn run(text: &str) -> std::collections::BTreeMap<String, usize> {
             "compute_face_normal" => {
                 t.arrow();
                 cm = trimesh_to_cgal(&mesh);
-                assert_eq!(cm.number_of_faces(), t.u(), "{at}");
+                assert_eq!(cm.number_of_faces() as usize, t.u(), "{at}");
                 for f in cm.faces() {
-                    assert_eq!(bits3(&compute_face_normal(f, &cm)), bits3(&t.d3()), "{at}: face {}", f.idx());
+                    assert_eq!(bits3(&compute_face_normal(f, &cm)), bits3(&t.d3()), "{at}: face {}", f.idx() as usize);
                 }
             }
             "closest_point" => {

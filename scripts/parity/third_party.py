@@ -84,6 +84,23 @@ LIBRARIES = [
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])'", re.S)
 _ALIAS = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)\s*=\s*(" + Q + r")\s*;")
 _RS_TYPE = re.compile(r"\b(?:struct|enum|trait|type)\s+([A-Za-z_]\w*)")
+_RS_MACRO = re.compile(r"\bmacro_rules!\s*([A-Za-z_]\w*)\s*\{")
+
+
+def _rs_types(src):
+    """(name, offset) of every type the file defines: `struct` / `enum` / `trait` / `type` items, and the
+    types a local `macro_rules!` declares with `struct $name` when invoked as `macro!(Name)`."""
+    out = [(m.group(1), m.start()) for m in _RS_TYPE.finditer(src)]
+    for m in _RS_MACRO.finditer(src):
+        depth, i = 1, m.end()
+        while i < len(src) and depth:
+            depth += {"{": 1, "}": -1}.get(src[i], 0)
+            i += 1
+        if not re.search(r"\b(?:struct|enum)\s+\$[A-Za-z_]\w*", src[m.end():i]):
+            continue
+        for inv in re.finditer(r"\b" + re.escape(m.group(1)) + r"!\s*\(\s*([A-Za-z_]\w*)\s*\)", src[i:]):
+            out.append((inv.group(1), i + inv.start()))
+    return out
 
 
 def _strip(src):
@@ -151,8 +168,8 @@ def _rust_names(roots):
                 if not f["test"]:
                     names[fm.letters(f["name"])].append("%s:%d" % (rel, f["line"]))
             src = open(path, errors="replace").read()
-            for m in _RS_TYPE.finditer(src):
-                names[fm.letters(m.group(1))].append("%s:%d" % (rel, src.count("\n", 0, m.start()) + 1))
+            for name, pos in _rs_types(src):
+                names[fm.letters(name)].append("%s:%d" % (rel, src.count("\n", 0, pos) + 1))
     return names
 
 
@@ -178,8 +195,10 @@ def _mapped(entry):
         if not f["test"] and f["name"] == name:
             return "%s:%d" % (path, f["line"])
     src = open(full, errors="replace").read()
-    m = re.search(r"\b(?:struct|enum|trait|type)\s+" + re.escape(name) + r"\b", src)
-    return "%s:%d" % (path, src.count("\n", 0, m.start()) + 1) if m else None
+    for found, pos in _rs_types(src):
+        if found == name:
+            return "%s:%d" % (path, src.count("\n", 0, pos) + 1)
+    return None
 
 
 def stand_in_sites(stand_ins):

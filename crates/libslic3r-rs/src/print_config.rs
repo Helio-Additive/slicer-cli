@@ -2706,10 +2706,60 @@ pub fn parse_float_or_percent(s: &str) -> Option<crate::config::FloatOrPercent> 
     }
 }
 
+/// R1040 SET_DESERIALIZE_ALL_KEYS: the keys of the pin's PrintConfig / PrintObjectConfig / PrintRegionConfig
+/// (tests/data/set_deserialize_all_keys) that `PrintConfig::set_deserialize` left out of the struct while its
+/// `apply_key_value` parses them. FIDELITY-NOTE: not `filament_is_support` / `filament_soluble`. The pin's options
+/// are per-filament vectors read with `get_at(filament)`; here the lists reach the live path whole
+/// (`filament_is_support_values` / `filament_soluble_values`, FILAMENT_FLAGS_LIST_PIN), while the scalar fields
+/// apply_key_value would fill with filament 1's flag are still read as if they held every filament's
+/// (support/support_parameters.rs `filament_soluble` for both support filaments, SupportParameters.hpp 22-28;
+/// print.rs's flag readers with FILAMENT_FLAGS_LIST_PIN=0). Routing element 0 into them moved
+/// tee-support-first-filament-support (the support printed with filament 1 only).
+pub(crate) const SET_DESERIALIZE_ALL_KEYS_PRINT: &[&str] = &[
+    "accel_to_decel_enable", "accel_to_decel_factor", "bridge_speed", "brim_width", "chamber_temperatures",
+    "cool_plate_temp_initial_layer", "curr_bed_type", "default_jerk", "enable_long_retraction_when_cut",
+    "enable_pressure_advance", "enable_wrapping_detection", "eng_plate_temp", "eng_plate_temp_initial_layer",
+    "exclude_object", "filament_type", "gap_infill_speed",
+    "gcode_add_line_number", "hot_plate_temp", "hot_plate_temp_initial_layer", "infill_jerk", "initial_layer_jerk",
+    "inner_wall_jerk", "inner_wall_speed", "internal_solid_infill_speed", "machine_end_gcode", "machine_start_gcode",
+    "max_travel_detour_distance", "outer_wall_jerk", "pressure_advance", "reduce_crossing_wall",
+    "retraction_distances_when_cut", "single_extruder_multi_material", "small_perimeter_speed", "sparse_infill_speed",
+    "support_interface_speed", "support_speed", "textured_plate_temp", "textured_plate_temp_initial_layer",
+    "time_lapse_gcode", "top_surface_jerk", "top_surface_speed", "travel_jerk", "travel_speed_z",
+    "use_firmware_retraction", "wrapping_detection_gcode",
+];
+
+/// R1040 SET_DESERIALIZE_ALL_KEYS: the keys of the pin's PrintConfig / PrintObjectConfig / PrintRegionConfig
+/// (tests/data/set_deserialize_all_keys) that `PrintObjectConfig::set_deserialize` left out of the struct while its
+/// `apply_key_value` parses them.
+pub(crate) const SET_DESERIALIZE_ALL_KEYS_OBJECT: &[&str] = &[
+    "bottom_shell_thickness", "bottom_surface_pattern", "bridge_angle", "bridge_flow", "bridge_no_support",
+    "brim_object_gap", "embedding_wall_into_infill", "ensure_vertical_shell_thickness", "filter_out_gap_fill",
+    "infill_combination", "initial_layer_speed", "internal_bridge_support_thickness", "ironing_direction",
+    "ironing_spacing", "ironing_type", "is_infill_first", "max_bridge_length", "max_layer_height", "min_layer_height",
+    "precise_outer_wall", "raft_first_layer_density", "raft_first_layer_expansion", "retract_before_wipe",
+    "scarf_angle_threshold", "seam_gap", "seam_slope_entire_loop", "seam_slope_gap", "seam_slope_min_length",
+    "seam_slope_start_height", "seam_slope_steps", "seam_slope_type", "skirt_distance", "skirt_height", "skirt_loops",
+    "slicing_mode", "small_perimeter_speed", "small_perimeter_threshold", "sparse_infill_anchor",
+    "sparse_infill_anchor_max", "sparse_infill_pattern", "support_interface_loop_pattern",
+    "support_interface_speed", "support_remove_small_overhang", "support_speed",
+    "thick_bridges", "top_shell_thickness", "top_surface_pattern", "top_z_overrides_xy_distance",
+    "tree_support_branch_angle", "tree_support_branch_diameter", "tree_support_branch_diameter_angle",
+    "tree_support_branch_distance", "wall_distribution_count", "wall_transition_angle",
+    "wall_transition_filter_deviation", "xy_contour_compensation", "z_hop",
+];
+
 impl PrintConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        // R1040 SET_DESERIALIZE_ALL_KEYS (faithful): every key of the pin's print, object and region configs that
+        // this struct holds reaches it as load_from_json + PrintConfig::apply set it (Config.cpp 885-1243): the
+        // keys this function left out of the struct (no arm, or an arm that knew only some values) go to
+        // apply_key_value's parser.
+        if crate::faithful_gate("SET_DESERIALIZE_ALL_KEYS") && SET_DESERIALIZE_ALL_KEYS_PRINT.contains(&key) {
+            return self.apply_key_value(key, value);
+        }
         // PrintConfig.cpp 6872–6878 and Config.hpp 1866–1878. Both export
         // writers use the profile's single Boolean option.
         if key == "use_relative_e_distances" && crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
@@ -3705,6 +3755,10 @@ impl PrintObjectConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        // R1040 SET_DESERIALIZE_ALL_KEYS (faithful): as PrintConfig::set_deserialize, for this struct's keys.
+        if crate::faithful_gate("SET_DESERIALIZE_ALL_KEYS") && SET_DESERIALIZE_ALL_KEYS_OBJECT.contains(&key) {
+            return self.apply_key_value(key, value);
+        }
         match key {
             // PrintConfig.hpp PrintObjectConfig `brim_type` and `brim_width`: the object's own brim
             // options, which PerimeterGenerator.cpp:1273-1276 reads for the first layer's wall order

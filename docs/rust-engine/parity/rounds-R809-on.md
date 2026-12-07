@@ -264,9 +264,82 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1037 | Third-party code as minimal crates: `crates/eigen-min` (inverse, determinant, HouseholderQR, FullPivHouseholderQR, PartialPivLU) under the engine's inverses and `crates/cgal-min` (exact predicates, spatial_sort, Surface_mesh, polygon-soup repairs); the checklist's third-party section; the multi-diameter tower on the C++ driver with its blocks' width; the tree raft under a height range; set_extruder for tool changes without a tower; four of slicer_cli's result events; five jobs joined the identical list. | Eigen, CGAL, Geometry/VoronoiUtilsCgal, TriangleSelector, PrintApply, Measure, WipeTower, Print, PrintConfig, SupportParameters, GCode, GCodeWriter, GCode/GCodeProcessor, TriangleMesh, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1038 | Several objects one filament at a time across all objects (tower, brim, skirt, no tower); support layers off the object layers without a tower; CGAL's constrained Delaunay triangulation in cgal-min and Triangulation on it; ColPivHouseholderQR, JacobiSVD, quaternions and Euler angles in eigen-min; production-extension 3MF parts; print_sequence kept; per-filament soluble and support flags; slice_warning; expat's duplicate attributes and internal entities; eight jobs joined the identical list. | GCode, ToolOrdering, Print, GCodeWriter, Triangulation, CGAL, Eigen, Measure, PrintConfig, bbs_3mf, expat, GCode/GCodeProcessor, main.cpp | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1039 | Objects of different heights one filament at a time; several objects with set support filaments in the tool loop; a filament's own retraction without single_extruder_multi_material; the flush from the nozzle's status on an H2D; Vec3d dot / cross and cross2 as clang compiles Eigen's; the adaptive octree's rotation on eigen-min; Epeck's 2D point, Arr_segment_traits_2, the surface sweep and repair_polygon_soup in cgal-min; VoronoiVisualUtils and signed_vertex_distances on the faithful diagram; SlicingAdaptive; 27 Model functions; four jobs joined the identical list. | Print, GCode, ToolOrdering, GCodeWriter, Extruder, Point, Fill/FillAdaptive, SlicingAdaptive, Slicing, Model, Triangulation, Geometry/VoronoiVisualUtils, Geometry/VoronoiOffset, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1040 | Several model files with supports placed as the pin's arrangement places them, the clamped tower position and the front end's settings in the arrangement; ooze prevention's standby temperatures and the skirt on later layers; several objects with support layers of their own; the keys the live loader dropped; the seam placer's float dots and FillAdaptive's triangle-box test as clang compiles them; one Surface_mesh, stitch_borders, does_self_intersect, the lazy exact number and do_curves_intersect in cgal-min; the voronoi walkers' rest on the faithful diagram; six jobs joined the identical list. | ModelArrange, main.cpp, PrintConfig, GCode, GCodeWriter, Print, ToolOrdering, Fill/FillAdaptive, GCode/SeamPlacer, Geometry/VoronoiOffset, Geometry/VoronoiVisualUtils, Geometry/VoronoiUtilsCgal, Triangulation, MeshBoolean, CutSurface, TextureToColor/CgalUtils, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1040. The fixtures keep R1039's bytes with the round's eleven new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the sixty-four identical jobs stay
+  byte-identical and six join them (two tees with normal and with tree
+  supports sliced together; a tee with ooze prevention, a skirt and
+  supports; a tee with `skirt_height` 3; a tee with a draft shield; a tee
+  with ooze prevention and a skirt through `--slice`), seventy in all.
+  - `CLI_ARRANGE_SUPPORT_BRIM_WIDTH` (ModelArrange.cpp 158-181): the
+    arrangement item's brim width is 6 mm for normal supports and
+    `max(24, raft_first_layer_expansion)` with `has_tree_support` for tree
+    supports, with the item's height and name; two tees with supports
+    44.73% (normal) and 39.43% (tree) to byte-identical.
+    `CLI_ARRANGE_TOWER_POSITION` (main.cpp 4621-4636): the tower position
+    the arrangement clamps reaches the slice. `CLI_ARRANGE_FRONT_END_CONFIG`
+    (main.cpp 11341, 11596): the arrangement reads the settings before the
+    filament lists are aligned (with one `filament_diameter` entry the
+    aligned lists dropped the tower item of two cubes).
+  - `OOZE_PREVENTION_STANDBY` (GCode.cpp 2266-2298, 332-376, 8710-8713,
+    8983-8985; GCodeWriter.cpp 136-180): the standby points on the skirt,
+    the standby travel and temperature before a tool change and the M109
+    after it. `SKIRT_OTHER_LAYERS` (GCode.cpp 4530-4566, 5760-5786;
+    `Print::has_infinite_skirt`): the skirt on layers above the first while
+    `skirt_height` asks for it or the skirt is infinite. The tee with ooze
+    prevention and a skirt 8,372 of 11,839 to byte-identical; `skirt_height`
+    3 11,806 of 11,842 and the draft shield 8,398 of 11,839 (gates =0) to
+    byte-identical.
+  - `SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS` (ToolOrdering.cpp 305-347, 557-603,
+    1112-1194): several objects whose support layers lie at the same own
+    heights; `FIRST_LAYER_HULL_SEVERAL_OBJECTS` (Print.cpp 3061-3080: each
+    object's first-layer islands at its own origin for the G29 area);
+    `OVERHANGS_PRINT_FRAME` (GCode.cpp 8384-8436). tests/rust-engine/
+    several_objects_supports.py joins the shell suite.
+  - `SET_DESERIALIZE_ALL_KEYS`: 45 PrintConfig and 57 PrintObjectConfig keys
+    that `set_deserialize` dropped go through `apply_key_value`; a native
+    test sets every one of the pin's 601 options and compares 95 fields.
+    `filament_soluble` and `filament_is_support` stay out (FIDELITY note:
+    the port still reads their scalars as every filament's flag; routing
+    them broke an identical job), `support_interface_pattern` too
+    (`apply_key_value` does not parse the screen's values).
+  - `EIGEN_MIN_SEAM_DOT3F_PIN` (SeamPlacer.cpp 198, 846: `Vec3f::dot` through
+    eigen-min's `dot3f`; nalgebra's float dot matches Eigen's on 4,603 of
+    5,000 pairs); `FILL_ADAPTIVE_SAT_FMA_PIN` (FillAdaptive.cpp 61-63, 88-157,
+    1454-1455: FillAdaptive's own `Vec3d` dot and cross were unfused, so
+    R1039's `EIGEN_VEC3_ARITH_PIN` did not reach them; clang fuses 28
+    operations in the pin's `triangle_AABB_intersects`): 5,000 of 5,000 and
+    6,000 of 6,000 cases equal. The seam placer's and the G-code processor's
+    float norms are measured equal to Eigen's. `sample_curved_edge` (with
+    `discretize`, `parabola_y`, `get_point_projection` fused as clang
+    fuses them, 3,638 of 3,638 points) and `skeleton_edges_rough` (300
+    diagrams) on the faithful diagram; boost's `discretize` never returns
+    on a curved edge with a NaN end, on an unrepaired diagram.
+  - cgal-min: one `Surface_mesh` (cut_surface.rs's port written from CGAL
+    5.4 moved into cgal-min, cut_surface.rs re-exports it; indices are u32
+    as CGAL's); `stitch_borders` (208 meshes, 1,283 pairs stitched, the
+    whole mesh state equal), `does_self_intersect` (400 meshes; the box
+    pairs come from a one-way scan, not `box_self_intersection_d`: the
+    answer is an OR of exact symmetric tests); `Lazy_exact_nt`'s interval
+    stage and `to_double` (300 expression graphs, 1,353 `to_double` calls
+    bit-equal); `do_curves_intersect` (300 segment sets). VoronoiUtilsCgal's
+    planarity checks run on the faithful diagram (300 diagrams), and
+    MeshBoolean's `does_self_intersect` for both mesh types (240 meshes).
+  - The checklist's third-party section now sees types a `macro_rules!`
+    declares (the Surface_mesh indices), and PMP's `triangulate_hole` is
+    mapped as not ported (the name had matched the constrained
+    triangulation's own `triangulate_hole`).
+  - Findings left open: "don't care" supports on several objects; several
+    objects whose support layers lie at different heights; several objects
+    with other settings (needs #55 step 2); printing by object and #55 step
+    2 (plans in the round's notes, no code); `cli_arrange_floats` reads
+    configuration doubles back through six-digit text;
+    `remove_degenerate_faces`, `orient_to_bound_a_volume`, PMP's
+    `triangulate_hole` and the corefinement.
 - R1039. The fixtures keep R1038's bytes with the round's seven new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the sixty identical jobs stay byte-identical and

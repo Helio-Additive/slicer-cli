@@ -228,5 +228,11 @@
   "symbol": "CGAL::Exact_predicates_exact_constructions_kernel::Point_2",
   "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_2",
   "note": "Epeck's 2D point with exact Gmpq coordinates (gmpq.rs), as VoronoiUtilsCgal.cpp 149 uses it; the lazy interval approximation is not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing::triangulate_hole",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/triangulate_hole.rs:triangulate_hole",
+  "note": "PMP's hole filling (MeshBoolean.cpp 356) is not ported; the name matched Constrained_triangulation_2's own triangulate_hole, a different function"
  }
 ]

@@ -25,17 +25,19 @@
 //! R1039: `is_voronoi_diagram_planar_intersection` runs on crates/cgal-min's
 //! `Exact_predicates_exact_constructions_kernel`, `Arr_segment_traits_2` and
 //! `compute_intersection_points` (the `Surface_sweep_2` segment intersection enumeration,
-//! surface_sweep_2_algorithms.rs), verified against CGAL 5.4. The angle-based check below is the
-//! variant Arachne uses via `VoronoiDiagram`.
+//! surface_sweep_2_algorithms.rs), verified against CGAL 5.4.
+//!
+//! R1040: both checks (`is_voronoi_diagram_planar_intersection`, `is_voronoi_diagram_planar_angle`
+//! with its helpers) take the faithful diagram, `boost_polygon_voronoi::VoronoiDiagram` (the port
+//! of boost::polygon's voronoi the live paths build), instead of the crates.io `boostvoronoi`
+//! wrapper.
 
-use boostvoronoi::prelude as bv;
+use boost_polygon_voronoi as bpv;
 
-use crate::geometry::voronoi_diagram::VoronoiDiagram;
 use crate::geometry::{Line, Point};
 
-// VoronoiUtilsCgal.cpp:14 `using VD = Slic3r::Geometry::VoronoiDiagram;`
-// In Rust the boost::polygon-backed diagram is `voronoi_diagram::VoronoiDiagram`,
-// which exposes the underlying `boostvoronoi::Diagram` via `.diagram()`.
+// VoronoiUtilsCgal.cpp:14 `using VD = Slic3r::Geometry::VoronoiDiagram;`: here
+// `boost_polygon_voronoi::VoronoiDiagram` (edges, vertices and cells by index).
 
 // VoronoiUtilsCgal.cpp:28-30
 // The tangent vector of the parabola is computed based on the Proof of the reflective property.
@@ -271,7 +273,7 @@ type CgalPoint = impl_::CgalPoint;
 
 // VoronoiUtilsCgal.cpp:133 inline CGAL_Point to_cgal_point(const VD::vertex_type *pt) { return {pt->x(), pt->y()}; }
 #[inline]
-fn to_cgal_point_vertex(pt: &bv::Vertex) -> CgalPoint {
+fn to_cgal_point_vertex(pt: &bpv::VoronoiVertex) -> CgalPoint {
     [pt.x(), pt.y()]
 }
 // VoronoiUtilsCgal.cpp:134 inline CGAL_Point to_cgal_point(const Point &pt) { return {pt.x(), pt.y()}; }
@@ -293,11 +295,11 @@ fn to_cgal_point_vec2d(pt: crate::geometry::Vec2d) -> CgalPoint {
 //     return {Vec2d(v0->x(), v0->y()), Vec2d(v1->x(), v1->y())};
 // }
 #[inline]
-fn make_linef(diagram: &bv::Diagram, edge_id: bv::EdgeIndex) -> Linef {
-    let v0 = diagram.edge_get_vertex0(edge_id).ok().flatten().unwrap();
-    let v1 = diagram.edge_get_vertex1(edge_id).ok().flatten().unwrap();
-    let v0 = &diagram.vertices()[v0.usize()];
-    let v1 = &diagram.vertices()[v1.usize()];
+fn make_linef(diagram: &bpv::VoronoiDiagram, edge_id: usize) -> Linef {
+    let v0 = diagram.edges()[edge_id].vertex0().unwrap();
+    let v1 = diagram.vertex1(edge_id).unwrap();
+    let v0 = &diagram.vertices()[v0];
+    let v1 = &diagram.vertices()[v1];
     Linef {
         a: crate::geometry::Vec2d::new(v0.x(), v0.y()),
         b: crate::geometry::Vec2d::new(v1.x(), v1.y()),
@@ -316,7 +318,7 @@ struct Linef {
 //     { return vertex_first.x() == vertex_second.x() && vertex_first.y() == vertex_second.y(); }
 #[inline]
 #[allow(dead_code)]
-fn is_equal(vertex_first: &bv::Vertex, vertex_second: &bv::Vertex) -> bool {
+fn is_equal(vertex_first: &bpv::VoronoiVertex, vertex_second: &bpv::VoronoiVertex) -> bool {
     vertex_first.x() == vertex_second.x() && vertex_first.y() == vertex_second.y()
 }
 
@@ -331,14 +333,14 @@ fn is_equal(vertex_first: &bv::Vertex, vertex_second: &bv::Vertex) -> bool {
 // ---------------------------------------------------------------------------
 
 // VoronoiUtils.cpp:40-49 VoronoiUtils::get_source_segment
-fn get_source_segment(cell: &bv::Cell, segments: &[Line]) -> Line {
+fn get_source_segment(cell: &bpv::VoronoiCell, segments: &[Line]) -> Line {
     // VoronoiUtils.cpp:42 if (!cell.contains_segment()) throw ...
     assert!(
         cell.contains_segment(),
         "Voronoi cell doesn't contain a source segment!"
     );
     // VoronoiUtils.cpp:45 if (cell.source_index() >= ...) throw ...
-    let source_index = cell.source_index().usize();
+    let source_index = cell.source_index();
     assert!(
         source_index < segments.len(),
         "Voronoi cell source index is out of range!"
@@ -348,33 +350,29 @@ fn get_source_segment(cell: &bv::Cell, segments: &[Line]) -> Line {
 }
 
 // VoronoiUtils.cpp:56-76 VoronoiUtils::get_source_point
-fn get_source_point(cell: &bv::Cell, segments: &[Line]) -> Point {
+fn get_source_point(cell: &bpv::VoronoiCell, segments: &[Line]) -> Point {
     // VoronoiUtils.cpp:60 if (!cell.contains_point()) throw ...
     assert!(
         cell.contains_point(),
         "Voronoi cell doesn't contain a source point!"
     );
 
-    let source_index = cell.source_index().usize();
-    match cell.source_category() {
+    let source_index = cell.source_index();
+    let category = cell.source_category();
+    if category == bpv::SOURCE_CATEGORY_SEGMENT_START_POINT {
         // VoronoiUtils.cpp:63-66 SOURCE_CATEGORY_SEGMENT_START_POINT -> segment LOW (from)
-        bv::SourceCategory::SegmentStart => {
-            debug_assert!(source_index < segments.len());
-            segments[source_index].a
-        }
+        debug_assert!(source_index < segments.len());
+        segments[source_index].a
+    } else if category == bpv::SOURCE_CATEGORY_SEGMENT_END_POINT {
         // VoronoiUtils.cpp:67-70 SOURCE_CATEGORY_SEGMENT_END_POINT -> segment HIGH (to)
-        bv::SourceCategory::SegmentEnd => {
-            debug_assert!(source_index < segments.len());
-            segments[source_index].b
-        }
+        debug_assert!(source_index < segments.len());
+        segments[source_index].b
+    } else if category == bpv::SOURCE_CATEGORY_SINGLE_POINT {
         // VoronoiUtils.cpp:71-72 SOURCE_CATEGORY_SINGLE_POINT
-        bv::SourceCategory::SinglePoint => {
-            panic!("Voronoi diagram is always constructed using segments, so cell.source_category() shouldn't be SOURCE_CATEGORY_SINGLE_POINT!");
-        }
+        panic!("Voronoi diagram is always constructed using segments, so cell.source_category() shouldn't be SOURCE_CATEGORY_SINGLE_POINT!");
+    } else {
         // VoronoiUtils.cpp:73-74 default
-        bv::SourceCategory::Segment => {
-            panic!("Function get_source_point() should only be called on point cells!");
-        }
+        panic!("Function get_source_point() should only be called on point cells!");
     }
 }
 
@@ -393,19 +391,19 @@ struct ParabolicSegment {
 // VoronoiUtilsCgal.cpp:190-212
 // template<typename SegmentIterator> ... ParabolicSegment
 // get_parabolic_segment(const VD::edge_type &edge, const SegmentIterator segment_begin, const SegmentIterator segment_end)
-fn get_parabolic_segment(diagram: &bv::Diagram, edge_id: bv::EdgeIndex, segments: &[Line]) -> ParabolicSegment {
+fn get_parabolic_segment(diagram: &bpv::VoronoiDiagram, edge_id: usize, segments: &[Line]) -> ParabolicSegment {
     // VoronoiUtilsCgal.cpp:198 assert(edge.is_curved());
-    let edge = &diagram.edges()[edge_id.usize()];
+    let edge = &diagram.edges()[edge_id];
     debug_assert!(edge.is_curved());
 
     // VoronoiUtilsCgal.cpp:200 const VD::cell_type *left_cell = edge.cell();
     let left_cell_id = edge.cell().unwrap();
     // VoronoiUtilsCgal.cpp:201 const VD::cell_type *right_cell = edge.twin()->cell();
     let twin_id = edge.twin().unwrap();
-    let right_cell_id = diagram.edges()[twin_id.usize()].cell().unwrap();
+    let right_cell_id = diagram.edges()[twin_id].cell().unwrap();
 
-    let left_cell = diagram.cell(left_cell_id).unwrap();
-    let right_cell = diagram.cell(right_cell_id).unwrap();
+    let left_cell = &diagram.cells()[left_cell_id];
+    let right_cell = &diagram.cells()[right_cell_id];
 
     // VoronoiUtilsCgal.cpp:203
     // const Point focus_pt = VoronoiUtils::get_source_point(*(left_cell->contains_point() ? left_cell : right_cell), segment_begin, segment_end);
@@ -430,9 +428,9 @@ fn get_parabolic_segment(diagram: &bv::Diagram, edge_id: bv::EdgeIndex, segments
     // VoronoiUtilsCgal.cpp:205
     // CGAL::Orientation focus_side = CGAL::opposite(CGAL::orientation(to_cgal_point(edge.vertex0()), to_cgal_point(edge.vertex1()), to_cgal_point(focus_pt)));
     let v0 = edge.vertex0().unwrap();
-    let v1 = diagram.edge_get_vertex1(edge_id).ok().flatten().unwrap();
-    let v0 = &diagram.vertices()[v0.usize()];
-    let v1 = &diagram.vertices()[v1.usize()];
+    let v1 = diagram.vertex1(edge_id).unwrap();
+    let v0 = &diagram.vertices()[v0];
+    let v1 = &diagram.vertices()[v1];
     let focus_side = impl_::opposite(impl_::orientation(
         to_cgal_point_vertex(v0),
         to_cgal_point_vertex(v1),
@@ -459,18 +457,18 @@ fn get_parabolic_segment(diagram: &bv::Diagram, edge_id: bv::EdgeIndex, segments
 // template<typename SegmentIterator> ... CGAL::Orientation
 // orientation_of_two_edges(const VD::edge_type &edge_a, const VD::edge_type &edge_b, ...)
 fn orientation_of_two_edges(
-    diagram: &bv::Diagram,
-    edge_a_id: bv::EdgeIndex,
-    edge_b_id: bv::EdgeIndex,
+    diagram: &bpv::VoronoiDiagram,
+    edge_a_id: usize,
+    edge_b_id: usize,
     segments: &[Line],
 ) -> Orientation {
-    let edge_a = &diagram.edges()[edge_a_id.usize()];
-    let edge_b = &diagram.edges()[edge_b_id.usize()];
+    let edge_a = &diagram.edges()[edge_a_id];
+    let edge_b = &diagram.edges()[edge_b_id];
 
     // VoronoiUtilsCgal.cpp:221 assert(is_equal(*edge_a.vertex0(), *edge_b.vertex0()));
     debug_assert!({
-        let a0 = &diagram.vertices()[edge_a.vertex0().unwrap().usize()];
-        let b0 = &diagram.vertices()[edge_b.vertex0().unwrap().usize()];
+        let a0 = &diagram.vertices()[edge_a.vertex0().unwrap()];
+        let b0 = &diagram.vertices()[edge_b.vertex0().unwrap()];
         is_equal(a0, b0)
     });
     // VoronoiUtilsCgal.cpp:222 CGAL::Orientation orientation;
@@ -479,19 +477,9 @@ fn orientation_of_two_edges(
     if edge_a.is_linear() && edge_b.is_linear() {
         // VoronoiUtilsCgal.cpp:224
         // orientation = CGAL::orientation(to_cgal_point(edge_a.vertex0()), to_cgal_point(edge_a.vertex1()), to_cgal_point(edge_b.vertex1()));
-        let a0 = &diagram.vertices()[edge_a.vertex0().unwrap().usize()];
-        let a1 = &diagram.vertices()[diagram
-            .edge_get_vertex1(edge_a_id)
-            .ok()
-            .flatten()
-            .unwrap()
-            .usize()];
-        let b1 = &diagram.vertices()[diagram
-            .edge_get_vertex1(edge_b_id)
-            .ok()
-            .flatten()
-            .unwrap()
-            .usize()];
+        let a0 = &diagram.vertices()[edge_a.vertex0().unwrap()];
+        let a1 = &diagram.vertices()[diagram.vertex1(edge_a_id).unwrap()];
+        let b1 = &diagram.vertices()[diagram.vertex1(edge_b_id).unwrap()];
         orientation = impl_::orientation(
             to_cgal_point_vertex(a0),
             to_cgal_point_vertex(a1),
@@ -530,12 +518,7 @@ fn orientation_of_two_edges(
         let parabolic = get_parabolic_segment(diagram, parabolic_edge_id, segments);
         // VoronoiUtilsCgal.cpp:244-248
         // orientation = ParabolicTangentToSegmentOrientation{}(to_cgal_point(parabolic.segment.a), to_cgal_point(linear_edge.vertex1()), ...);
-        let linear_v1 = &diagram.vertices()[diagram
-            .edge_get_vertex1(linear_edge_id)
-            .ok()
-            .flatten()
-            .unwrap()
-            .usize()];
+        let linear_v1 = &diagram.vertices()[diagram.vertex1(linear_edge_id).unwrap()];
         orientation = impl_::parabolic_tangent_to_segment_orientation(
             to_cgal_point_vec2d(parabolic.segment.a),
             to_cgal_point_vertex(linear_v1),
@@ -560,17 +543,17 @@ fn orientation_of_two_edges(
 // template<typename SegmentIterator> ... bool
 // check_if_three_edges_are_ccw(const VD::edge_type &edge_first, const VD::edge_type &edge_second, const VD::edge_type &edge_third, ...)
 fn check_if_three_edges_are_ccw(
-    diagram: &bv::Diagram,
-    edge_first: bv::EdgeIndex,
-    edge_second: bv::EdgeIndex,
-    edge_third: bv::EdgeIndex,
+    diagram: &bpv::VoronoiDiagram,
+    edge_first: usize,
+    edge_second: usize,
+    edge_third: usize,
     segments: &[Line],
 ) -> bool {
     // VoronoiUtilsCgal.cpp:268 assert(is_equal(*edge_first.vertex0(), *edge_second.vertex0()) && is_equal(*edge_second.vertex0(), *edge_third.vertex0()));
     debug_assert!({
-        let f0 = &diagram.vertices()[diagram.edges()[edge_first.usize()].vertex0().unwrap().usize()];
-        let s0 = &diagram.vertices()[diagram.edges()[edge_second.usize()].vertex0().unwrap().usize()];
-        let t0 = &diagram.vertices()[diagram.edges()[edge_third.usize()].vertex0().unwrap().usize()];
+        let f0 = &diagram.vertices()[diagram.edges()[edge_first].vertex0().unwrap()];
+        let s0 = &diagram.vertices()[diagram.edges()[edge_second].vertex0().unwrap()];
+        let t0 = &diagram.vertices()[diagram.edges()[edge_third].vertex0().unwrap()];
         is_equal(f0, s0) && is_equal(s0, t0)
     });
 
@@ -623,44 +606,43 @@ impl VoronoiUtilsCgal {
     // excludes.
     //
     // Geometry/VoronoiUtilsCgal.hpp: is_voronoi_diagram_planar_intersection
-    pub fn is_voronoi_diagram_planar_intersection(voronoi_diagram: &VoronoiDiagram) -> bool {
+    //
+    // Since R1040 on the faithful diagram (`boost_polygon_voronoi::VoronoiDiagram`, the port of
+    // boost::polygon's voronoi that the live paths build; the crates.io `boostvoronoi` diagram it
+    // took before is not the pin's): edges in boost's order, the vertex coordinates boost computes.
+    pub fn is_voronoi_diagram_planar_intersection(voronoi_diagram: &bpv::VoronoiDiagram) -> bool {
         use cgal_min::arr_segment_traits_2::Arr_segment_2 as CGAL_E_Segment;
         use cgal_min::exact_predicates_exact_constructions_kernel::Point_2 as CGAL_E_Point;
-        crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_utils_cgal::is_voronoi_diagram_planar_intersection");
-        let diagram = voronoi_diagram.diagram();
+        let vd = voronoi_diagram;
         // VoronoiUtilsCgal.cpp:150 auto to_cgal_point = [](const VD::vertex_type &pt) -> CGAL_E_Point { return {pt.x(), pt.y()}; };
-        let to_cgal_point = |v: &bv::Vertex| CGAL_E_Point::new(v.x(), v.y());
+        let to_cgal_point = |v: usize| CGAL_E_Point::new(vd.vertices()[v].x(), vd.vertices()[v].y());
 
         // VoronoiUtilsCgal.cpp:152-153 assert(all edges have color 0)
-        debug_assert!(diagram.edges().iter().all(|e| e.get_color() == 0));
+        debug_assert!(vd.edges().iter().all(|e| e.color() == 0));
 
         // VoronoiUtilsCgal.cpp:155-156 std::vector<CGAL_E_Segment> segments; segments.reserve(voronoi_diagram.num_edges());
-        let mut segments: Vec<CGAL_E_Segment> = Vec::with_capacity(diagram.edges().len());
-        let mut colored = vec![false; diagram.edges().len()];
+        let mut segments: Vec<CGAL_E_Segment> = Vec::with_capacity(vd.edges().len());
+        let mut colored = vec![false; vd.edges().len()];
 
         // VoronoiUtilsCgal.cpp:158-169
-        for (i, edge) in diagram.edges().iter().enumerate() {
+        for (i, edge) in vd.edges().iter().enumerate() {
             // if (edge.color() != 0) continue;
-            if edge.get_color() != 0 || colored[i] {
+            if edge.color() != 0 || colored[i] {
                 continue;
             }
 
             // if (edge.is_finite() && edge.is_linear() && edge.vertex0() != nullptr && edge.vertex1() != nullptr &&
             //     VoronoiUtils::is_finite(*edge.vertex0()) && VoronoiUtils::is_finite(*edge.vertex1())) {
-            let id = edge.id();
-            let is_finite = diagram.edge_is_finite(id).unwrap_or(false);
-            let v0 = diagram.edge_get_vertex0(id).ok().flatten();
-            let v1 = diagram.edge_get_vertex1(id).ok().flatten();
-            if let (true, true, Some(v0i), Some(v1i)) = (is_finite, edge.is_linear(), v0, v1) {
-                let v0v = &diagram.vertices()[v0i.usize()];
-                let v1v = &diagram.vertices()[v1i.usize()];
-                if crate::geometry::voronoi_utils::is_finite(v0v.x(), v0v.y()) && crate::geometry::voronoi_utils::is_finite(v1v.x(), v1v.y()) {
+            if let (true, true, Some(v0), Some(v1)) = (vd.is_finite(i), edge.is_linear(), edge.vertex0(), vd.vertex1(i)) {
+                if crate::geometry::voronoi_utils::is_finite(vd.vertices()[v0].x(), vd.vertices()[v0].y())
+                    && crate::geometry::voronoi_utils::is_finite(vd.vertices()[v1].x(), vd.vertices()[v1].y())
+                {
                     // segments.emplace_back(to_cgal_point(*edge.vertex0()), to_cgal_point(*edge.vertex1()));
-                    segments.push(CGAL_E_Segment::new(to_cgal_point(v0v), to_cgal_point(v1v)));
-                    // edge.color(1); edge.twin()->color(1);
+                    segments.push(CGAL_E_Segment::new(to_cgal_point(v0), to_cgal_point(v1)));
+                    // edge.color(1); assert(edge.twin() != nullptr); edge.twin()->color(1);
                     colored[i] = true;
-                    if let Ok(twin) = edge.twin() {
-                        colored[twin.usize()] = true;
+                    if let Some(twin) = edge.twin() {
+                        colored[twin] = true;
                     }
                 }
             }
@@ -685,21 +667,20 @@ impl VoronoiUtilsCgal {
     // `segments` is the input segment range (== `[segment_begin, segment_end)`),
     // the primary `LinesIt` instantiation used by Arachne / `VoronoiDiagram`.
     pub fn is_voronoi_diagram_planar_angle(
-        voronoi_diagram: &VoronoiDiagram,
+        voronoi_diagram: &bpv::VoronoiDiagram,
         segments: &[Line],
     ) -> bool {
-        crate::geometry::voronoi_diagram::bv_reach_probe("voronoi_utils_cgal::is_voronoi_diagram_planar_angle");
-        let diagram = voronoi_diagram.diagram();
+        let diagram = voronoi_diagram;
 
         // VoronoiUtilsCgal.cpp:299 for (const VD::vertex_type &vertex : voronoi_diagram.vertices()) {
         for vertex_idx in 0..diagram.vertices().len() {
             let vertex = &diagram.vertices()[vertex_idx];
             // VoronoiUtilsCgal.cpp:300 std::vector<const VD::edge_type *> edges;
-            let mut edges: Vec<bv::EdgeIndex> = Vec::new();
+            let mut edges: Vec<usize> = Vec::new();
             // VoronoiUtilsCgal.cpp:301 const VD::edge_type *edge = vertex.incident_edge();
-            let incident_edge = match vertex.get_incident_edge() {
-                Ok(e) => e,
-                Err(_) => continue,
+            let incident_edge = match vertex.incident_edge() {
+                Some(e) => e,
+                None => continue,
             };
             let mut edge = incident_edge;
 
@@ -708,13 +689,13 @@ impl VoronoiUtilsCgal {
                 // VoronoiUtilsCgal.cpp:304-305
                 // if (edge->is_finite() && edge->vertex0() != nullptr && edge->vertex1() != nullptr && VoronoiUtils::is_finite(*edge->vertex0()) && VoronoiUtils::is_finite(*edge->vertex1()))
                 //     edges.emplace_back(edge);
-                let is_finite = diagram.edge_is_finite(edge).unwrap_or(false);
-                let v0 = diagram.edge_get_vertex0(edge).ok().flatten();
-                let v1 = diagram.edge_get_vertex1(edge).ok().flatten();
+                let is_finite = diagram.is_finite(edge);
+                let v0 = diagram.edges()[edge].vertex0();
+                let v1 = diagram.vertex1(edge);
                 if is_finite {
                     if let (Some(v0i), Some(v1i)) = (v0, v1) {
-                        let v0v = &diagram.vertices()[v0i.usize()];
-                        let v1v = &diagram.vertices()[v1i.usize()];
+                        let v0v = &diagram.vertices()[v0i];
+                        let v1v = &diagram.vertices()[v1i];
                         if crate::geometry::voronoi_utils::is_finite(v0v.x(), v0v.y())
                             && crate::geometry::voronoi_utils::is_finite(v1v.x(), v1v.y())
                         {
@@ -728,7 +709,7 @@ impl VoronoiUtilsCgal {
                 // do-while always closes the incident-edge cycle. boostvoronoi's
                 // `edge_rot_next` is `Option`; for a well-formed diagram it returns `Some`,
                 // matching C++. The `None` arm is a defensive guard with no C++ analogue.
-                edge = match diagram.edge_rot_next(edge) {
+                edge = match diagram.rot_next(edge) {
                     Some(e) => e,
                     None => break,
                 };

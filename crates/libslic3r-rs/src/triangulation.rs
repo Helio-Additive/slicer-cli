@@ -129,7 +129,7 @@ fn insert_edges(edges: &mut HalfEdges, offset: &mut u32, polygon: &Polygon) {
 
 /// Triangulation.cpp:38-48
 #[inline]
-fn has_bidirectional_constrained(constrained: &HalfEdges) -> bool {
+pub fn has_bidirectional_constrained(constrained: &HalfEdges) -> bool {
     // Triangulation.cpp:41
     for c in constrained {
         // Triangulation.cpp:42
@@ -147,7 +147,7 @@ fn has_bidirectional_constrained(constrained: &HalfEdges) -> bool {
 
 /// Triangulation.cpp:50-55
 #[inline]
-fn is_unique(points: &Points) -> bool {
+pub fn is_unique(points: &Points) -> bool {
     // Triangulation.cpp:51: Points pts = points; // copy
     let mut pts = points.clone();
     // Triangulation.cpp:52
@@ -164,7 +164,7 @@ fn is_unique(points: &Points) -> bool {
 
 /// Triangulation.cpp:57-66
 #[inline]
-fn has_self_intersection(points: &Points, constrained_half_edges: &HalfEdges) -> bool {
+pub fn has_self_intersection(points: &Points, constrained_half_edges: &HalfEdges) -> bool {
     // Triangulation.cpp:61
     let mut lines = crate::geometry::Lines::new();
     // Triangulation.cpp:62

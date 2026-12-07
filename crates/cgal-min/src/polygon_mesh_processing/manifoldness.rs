@@ -133,30 +133,30 @@ fn make_umbrella_manifold(h: SM_Halfedge_index, pm: &mut Surface_mesh, dmap: &mu
 /// non-manifold vertex, in the order of the halfedges.
 pub fn non_manifold_vertices(pm: &Surface_mesh) -> Vec<SM_Halfedge_index> {
     let mut out = Vec::new();
-    let nv = pm.num_vertices();
-    let nh = pm.num_halfedges();
+    let nv = pm.num_vertices() as usize;
+    let nh = pm.num_halfedges() as usize;
     let mut known_nm_vertices = vec![false; nv];
     let mut visited_vertices = vec![SM_Halfedge_index::null(); nv];
     let mut visited_halfedges = vec![false; nh];
     for h in pm.halfedges() {
-        if !visited_halfedges[h.idx()] {
-            visited_halfedges[h.idx()] = true;
+        if !visited_halfedges[h.idx() as usize] {
+            visited_halfedges[h.idx() as usize] = true;
             let mut is_non_manifold = false;
             let v = pm.target(h);
-            if visited_vertices[v.idx()] != SM_Halfedge_index::null() {
+            if visited_vertices[v.idx() as usize] != SM_Halfedge_index::null() {
                 // already seen this vertex, but not from this star
                 is_non_manifold = true;
-                if !known_nm_vertices[v.idx()] {
-                    out.push(visited_vertices[v.idx()]);
+                if !known_nm_vertices[v.idx() as usize] {
+                    out.push(visited_vertices[v.idx() as usize]);
                 }
             } else {
-                visited_vertices[v.idx()] = h;
+                visited_vertices[v.idx() as usize] = h;
             }
             let mut ih = h;
             let done = ih;
             let mut border_counter = 0;
             loop {
-                visited_halfedges[ih.idx()] = true;
+                visited_halfedges[ih.idx() as usize] = true;
                 if pm.is_border_h(ih) {
                     border_counter += 1;
                 }
@@ -170,7 +170,7 @@ pub fn non_manifold_vertices(pm: &Surface_mesh) -> Vec<SM_Halfedge_index> {
             }
             if is_non_manifold {
                 out.push(h);
-                known_nm_vertices[v.idx()] = true;
+                known_nm_vertices[v.idx() as usize] = true;
             }
         }
     }

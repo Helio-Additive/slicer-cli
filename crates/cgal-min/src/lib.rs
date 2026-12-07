@@ -54,20 +54,20 @@
 //! | `PMP::orient_to_bound_a_volume(out)` | 156 | Polygon_mesh_processing/orientation.h | open |
 //! | `Cartesian_converter<Epeck, Epick>` | 188 | Cartesian_converter.h | open |
 //! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | open |
-//! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h | open |
+//! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h; Intersections_3/internal/Triangle_3_Triangle_3_do_intersect.h, Segment_3_Triangle_3_do_intersect.h | [`polygon_mesh_processing::self_intersections`], [`intersections_3`] (the box enumeration is a one-way scan, see the module) |
 //! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | open |
 //! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
 //! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | open |
 //! | `PMP::extract_boundary_cycles` | 336 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
 //! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | open |
-//! | `PMP::stitch_borders` | 389 | Polygon_mesh_processing/stitch_borders.h | open |
+//! | `PMP::stitch_borders` | 389 | Polygon_mesh_processing/stitch_borders.h; Union_find.h | [`polygon_mesh_processing::stitch_borders`], [`union_find`] |
 //! | `PMP::does_bound_a_volume` | 471 | Polygon_mesh_processing/orientation.h | open |
 //!
 //! ## CutSurface.cpp
 //! | Use | Line | Header | Here |
 //! |-|-|-|-|
 //! | `Surface_mesh<Epick::Point_3>`, `SM_Vertex_index`, `SM_Halfedge_index`, `SM_Edge_index`, `SM_Face_index`, `Epick::Point_3` | 72-80 | Surface_mesh/Surface_mesh.h | [`surface_mesh`] |
-//! | `Surface_mesh::add_property_map<I, T>(name, default)` | 1416, 3690, 3716 | Surface_mesh/Properties.h | open ([`surface_mesh`] has the vertex point only) |
+//! | `Surface_mesh::add_property_map<I, T>(name, default)` | 1416, 3690, 3716 | Surface_mesh/Properties.h | [`surface_mesh`] (since R1040: the CutSurface port with its property containers moved here) |
 //! | `PMP::Corefinement::Default_visitor<CutMesh>` (overridden callbacks) | 1105, 2565 | Polygon_mesh_processing/corefinement.h | open |
 //! | `CGAL::orientation(Point_3, Point_3, Point_3, Point_3)` (Epick) | 1352-1356, 2547 | Filtered_kernel/internal/Static_filters/Orientation_3.h:40-139 | [`exact_predicates_inexact_constructions_kernel::orientation_3`] |
 //! | `PMP::corefine(tm, shape, np.visitor().edge_is_constrained_map().throw_on_self_intersection(false), np.do_not_modify(true))` | 1418-1422 | Polygon_mesh_processing/corefinement.h | open |
@@ -82,13 +82,13 @@
 //! | `CGAL::squared_distance(Point_3, Point_3)` | ColorUtils 69 | Kernel/global_functions_3.h | [`kernel::function_objects`] |
 //! | `Aff_transformation_3<Epick>` | ColorUtils 76 | Aff_transformation_3.h | open (typedef only, unused in the ported bodies) |
 //! | `PMP::compute_face_normal(f, mesh)` | ColorUtils 220-221 | Polygon_mesh_processing/compute_normal.h | [`polygon_mesh_processing::compute_normal`] |
-//! | `PMP::does_self_intersect`, `PMP::experimental::remove_self_intersections` | ColorUtils 129-134, 786-787 | Polygon_mesh_processing/self_intersections.h, repair_self_intersections.h | open |
+//! | `PMP::does_self_intersect`, `PMP::experimental::remove_self_intersections` | ColorUtils 129-134, 786-787 | Polygon_mesh_processing/self_intersections.h, repair_self_intersections.h | does_self_intersect: [`polygon_mesh_processing::self_intersections`]; remove_self_intersections open |
 //! | `AABB_tree(faces, mesh)`, `accelerate_distance_queries()`, `closest_point(p)` | ColorUtils 308-346 | AABB_tree.h | [`aabb_tree::Tree`] |
 //! | `CGAL::centroid(begin, end)`, `CGAL::ORIGIN`, Point - ORIGIN, Vector * double | ColorUtils 320-331 | centroid.h, Origin.h | [`centroid`] |
 //! | `PMP::isotropic_remeshing(faces, len, mesh, np.number_of_iterations().protect_constraints(true).edge_is_constrained_map().vertex_is_constrained_map().collapse_constraints(true))` | ColorUtils 777-782 | Polygon_mesh_processing/remesh.h | open |
 //! | `PMP::face_area(f, mesh)` | ColorUtils 1470 | Polygon_mesh_processing/measure.h | open |
 //! | `PMP::extract_boundary_cycles` | Repair 63, 93 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
-//! | `PMP::stitch_borders`, `PMP::duplicate_non_manifold_vertices`, `PMP::triangulate_hole`, `PMP::remove_degenerate_faces` | Repair 89-101, 178-198 | stitch_borders.h, manifoldness.h, triangulate_hole.h, repair_degeneracies.h | duplicate_non_manifold_vertices: [`polygon_mesh_processing::manifoldness`]; the others open |
+//! | `PMP::stitch_borders`, `PMP::duplicate_non_manifold_vertices`, `PMP::triangulate_hole`, `PMP::remove_degenerate_faces` | Repair 89-101, 178-198 | stitch_borders.h, manifoldness.h, triangulate_hole.h, repair_degeneracies.h | duplicate_non_manifold_vertices: [`polygon_mesh_processing::manifoldness`]; stitch_borders: [`polygon_mesh_processing::stitch_borders`]; triangulate_hole and remove_degenerate_faces open |
 //! | `PMP::repair_polygon_soup`, `PMP::orient_polygon_soup`, `PMP::polygon_soup_to_polygon_mesh` | Repair 142-171 | repair_polygon_soup.h, orient_polygon_soup.h, polygon_soup_to_polygon_mesh.h | the last two ported; repair_polygon_soup open |
 //!
 //! # What this crate ports (R1037)
@@ -134,8 +134,13 @@
 //!
 //! # Open (not written)
 //!
-//! Epeck in 3D (MeshBoolean.cpp's corefinement kernel), the lazy kernel's interval approximation and
-//! `to_double`, `do_curves_intersect`, and every `Polygon_mesh_processing` function marked open above.
+//! Epeck in 3D (MeshBoolean.cpp's corefinement kernel: `Point_3` with the lazy constructions the
+//! corefinement calls, on [`lazy_exact_nt`], which has the number, its interval stage and
+//! `to_double` since R1040), `Box_intersection_d`, and every `Polygon_mesh_processing` function
+//! marked open above (the corefinement, `remove_degenerate_faces`, `orient_to_bound_a_volume`,
+//! `triangulate_hole`, `remove_self_intersections`, `isotropic_remeshing`, ...). Done since R1040:
+//! one `Surface_mesh` ([`surface_mesh`]), `stitch_borders`, `does_self_intersect`,
+//! [`lazy_exact_nt`], `do_curves_intersect` ([`surface_sweep_2_algorithms`]).
 
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_snake_case, clippy::too_many_arguments, clippy::many_single_char_names)]
@@ -155,9 +160,11 @@ pub mod exact_predicates_inexact_constructions_kernel;
 pub mod gmpq;
 pub mod interval_nt;
 pub mod intersections_2;
+pub mod intersections_3;
 pub mod kernel;
 pub mod kernel_ft_c2;
 pub mod kernel_ft_c3;
+pub mod lazy_exact_nt;
 pub mod libcxx_nth_element;
 pub mod libcxx_unordered_map;
 pub mod mpzf;
@@ -172,3 +179,4 @@ pub mod surface_sweep_2_algorithms;
 pub mod triangulation_2;
 pub mod triangulation_data_structure_2;
 pub mod triangulation_line_face_circulator_2;
+pub mod union_find;

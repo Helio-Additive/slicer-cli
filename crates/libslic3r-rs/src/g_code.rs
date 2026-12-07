@@ -3013,6 +3013,9 @@ pub fn extrude_collection(
                 ExtrusionRole::SupportMaterialInterface if extrude_support_pin_gate() => {
                     config.support_interface_speed
                 }
+                // R1040 SKIRT_OTHER_LAYERS: GCode.cpp 5778 `extrude_loop(loop, "skirt", NOZZLE_CONFIG(support_speed))`
+                // (the support speed of the first object printed) on a skirt layer above the first.
+                ExtrusionRole::Skirt if crate::faithful_gate("SKIRT_OTHER_LAYERS") => config.support_speed,
                 _ => config.perimeter_speed,
             }
         };
@@ -6407,6 +6410,9 @@ pub(crate) struct FilamentEndTemplates<'a> {
     /// R1038 FIRST_LAYER_PHASE_PIN: per 0-based filament, the highest print_z of a path of it that reaches the bed
     /// (GCode::filament_in_first_layer_phase's `last_contact_z`, GCode.cpp 4862-4908); empty: not known.
     first_layer_contacts: Vec<f64>,
+    /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention.standby_points` when `enable` (init_ooze_prevention,
+    /// GCode.cpp 2266-2298), in print coordinates; None: off.
+    ooze_standby_points: Option<Vec<Point>>,
 }
 
 pub(crate) fn set_extruder_for_layer(
@@ -6599,6 +6605,9 @@ pub(crate) struct SetExtruderState<'a> {
     /// R1038 FIRST_LAYER_PHASE_PIN: the print's per-filament `last_contact_z` and `on_first_layer()` of the layer
     /// (GCode.hpp:713); None: the first-layer phase is taken as the first layer.
     pub first_layer_contacts: Option<(&'a [f64], bool)>,
+    /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention` (GCode.hpp:555) as init_ooze_prevention left it (GCode.cpp
+    /// 3260): Some(standby points, in print coordinates) when `enable`; None: off.
+    pub ooze_standby_points: Option<&'a [Point]>,
 }
 
 /// R1038 FIRST_LAYER_PHASE_PIN (faithful): GCode.cpp 4844-4911 `bool GCode::filament_in_first_layer_phase(unsigned
@@ -6635,6 +6644,7 @@ mod first_layer_phase_tests {
             has_layer: true,
             total_tool_changes: 0,
             first_layer_contacts: contacts,
+            ooze_standby_points: None,
         }
     }
 
@@ -6661,6 +6671,194 @@ mod first_layer_phase_tests {
         // No contacts known: the first layer.
         let st = state(&settings, None, 0.4, 1);
         assert!(!filament_in_first_layer_phase(&st, 0));
+    }
+}
+
+/// GCode.cpp 2266-2298 `static void init_ooze_prevention(const Print &print, OozePrevention &ooze_prevention)`
+/// (namespace DoExport): with `ooze_prevention` on and `single_extruder_multi_material` off, the standby points
+/// are picked every 10 mm on the outline of the skirt's convex hull grown by 3 mm, the hull taken over the skirt
+/// moved by each printing filament's extruder offset; without skirt points ooze prevention stays off.
+/// `skirt` is `print.skirt()`; its points are taken in print coordinates by adding `frame_shift` (scaled; the live
+/// skirt is in the first object's frame, the pin's has none: zero). `extruders` is `print.extruders()`,
+/// `filament_map` the 1-based `filament_map` values, `extruder_offset` the `extruder_offset` values.
+pub fn init_ooze_prevention(
+    ooze_prevention_on: bool,
+    single_extruder_multi_material: bool,
+    skirt: &crate::extrusion_entity_collection::ExtrusionEntityCollection,
+    frame_shift: Point,
+    extruders: &[u32],
+    filament_map: &[i32],
+    extruder_offset: &[crate::geometry::PointF],
+    ooze_prevention: &mut gcode_class::OozePrevention,
+) {
+    use crate::extrusion_entity::ExtrusionEntityType;
+    // Calculate wiping points if needed
+    // GCode.cpp 2269
+    if ooze_prevention_on && !single_extruder_multi_material {
+        // GCode.cpp 2270-2273: the skirt's entities are its loops (`dynamic_cast<const ExtrusionLoop*>`).
+        let mut skirt_points: Vec<Point> = Vec::new();
+        for ee in &skirt.entities {
+            if let ExtrusionEntityType::Loop(lp) = ee {
+                for path in &lp.paths {
+                    skirt_points.extend(path.polyline.points.iter().map(|p| Point::new(p.x + frame_shift.x, p.y + frame_shift.y)));
+                }
+            }
+        }
+        // GCode.cpp 2274
+        if !skirt_points.is_empty() {
+            // GCode.cpp 2275
+            let outer_skirt = crate::geometry::convex_hull_points(skirt_points);
+            let mut skirts: Vec<crate::geometry::Polygon> = Vec::new();
+            // GCode.cpp 2278-2283; ConfigOptionVector::get_at: the first value past the end.
+            for &filament_id in extruders {
+                let extruder = filament_map.get(filament_id as usize).copied().unwrap_or(1) - 1;
+                let offset = extruder_offset
+                    .get(extruder.max(0) as usize)
+                    .or(extruder_offset.first())
+                    .copied()
+                    .unwrap_or(crate::geometry::PointF::new(0.0, 0.0));
+                let mut s = outer_skirt.clone();
+                // Point.hpp:185 `Point::new_scale`: `coord_t(scale_(x))` truncates.
+                s.translate(Point::new(scale_(-offset.x) as crate::Coord, scale_(-offset.y) as crate::Coord));
+                skirts.push(s);
+            }
+            // GCode.cpp 2284-2285: `offset(convex_hull(skirts), float(scale_(3.))).front()` (ClipperUtils.cpp 410-411,
+            // DefaultJoinType jtMiter, DefaultMiterLimit 3), `equally_spaced_points(float(scale_(10.)))`.
+            ooze_prevention.enable = true;
+            let hull = crate::geometry::convex_hull_polygons(&skirts);
+            let grown = crate::clipper_utils::offset_polygons_clib_ml(
+                std::slice::from_ref(&hull),
+                (scale_(3.) as f32) as f64,
+                crate::clipper_utils::OffsetJoinType::Miter,
+                3.,
+            );
+            ooze_prevention.standby_points = grown
+                .first()
+                .map(|front| front.equally_spaced_points((scale_(10.) as f32) as f64))
+                .unwrap_or_default();
+        }
+    }
+}
+
+/// GCode.cpp 6543-6563 `static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& layer)`: the edge
+/// grid of the layer's slices (`lslices`) at a 1 mm resolution, with its signed distance field.
+pub fn calculate_layer_edge_grid(layer: &crate::layer::Layer) -> Box<crate::edge_grid::EdgeGrid> {
+    use crate::edge_grid::GridCreate;
+    let mut out = Box::new(crate::edge_grid::EdgeGrid::new());
+    // Create the distance field for a layer below.
+    // GCode.cpp 6548 `const coord_t distance_field_resolution = coord_t(scale_(1.) + 0.5);`
+    let distance_field_resolution = (scale_(1.) + 0.5) as crate::Coord;
+    out.create(layer.lslices.as_slice(), distance_field_resolution);
+    out.calculate_sdf();
+    out
+}
+
+/// GCodeWriter.cpp 136-180 `std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool,
+/// TemperatureCommandType command_type) const` with `command_type` Default, on the export's writer (its flavour,
+/// `multiple_extruders` and `single_extruder_multi_material`), for OozePrevention's pre / post tool change.
+fn writer_set_temperature(writer: &GCodeWriter, temperature: i32, wait: bool, tool: i32, semm: bool) -> String {
+    use crate::print_config::GCodeFlavor;
+    let flavor = writer.config_ref().gcode_flavor;
+    // GCodeWriter.cpp 139-140
+    if wait && matches!(flavor, GCodeFlavor::MakerWare | GCodeFlavor::Sailfish) {
+        return String::new();
+    }
+    // GCodeWriter.cpp 142-153
+    let (code, comment) = if wait && !matches!(flavor, GCodeFlavor::Teacup | GCodeFlavor::RepRapFirmware) {
+        ("M109", "set nozzle temperature and wait for it to be reached")
+    } else if flavor == GCodeFlavor::RepRapFirmware {
+        ("G10", "set nozzle temperature")
+    } else {
+        ("M104", "set nozzle temperature")
+    };
+    // GCodeWriter.cpp 155-165
+    let mut gcode = format!("{code} ");
+    gcode.push(if matches!(flavor, GCodeFlavor::Mach3 | GCodeFlavor::Machinekit) { 'P' } else { 'S' });
+    // `unsigned int temperature`
+    gcode += &(temperature as u32).to_string();
+    // GCodeWriter.cpp 166-173
+    let multiple_tools = writer.has_multiple_extruders() && !semm;
+    if tool != -1 && (multiple_tools || matches!(flavor, GCodeFlavor::MakerWare | GCodeFlavor::Sailfish)) {
+        if flavor == GCodeFlavor::RepRapFirmware {
+            gcode += &format!(" P{tool}");
+        } else {
+            gcode += &format!(" T{tool}");
+        }
+    }
+    // GCodeWriter.cpp 174-177
+    gcode += &format!(" ; {comment}\n");
+    if matches!(flavor, GCodeFlavor::Teacup | GCodeFlavor::RepRapFirmware) && wait {
+        gcode += "M116 ; wait for temperature to be reached\n";
+    }
+    gcode
+}
+
+/// GCode.cpp 2266-2298 / 332-376 on synthetic skirts: the standby points of a square skirt and the temperature
+/// lines of OozePrevention's pre / post tool change.
+#[cfg(test)]
+mod ooze_prevention_tests {
+    use super::*;
+
+    /// GCode.cpp 6543-6563: the layer's slices at a 1 mm (100,000 unit) resolution, the same grid and distance field
+    /// as EdgeGrid::create + calculate_sdf on those slices.
+    #[test]
+    fn layer_edge_grid_of_a_square() {
+        use crate::edge_grid::GridCreate;
+        let mut layer = crate::layer::Layer::new(0, 0, 0.2, 0.2, 0.1);
+        let h = scale_(10.) as i64;
+        layer.lslices = vec![crate::geometry::ExPolygon::new(crate::geometry::Polygon::from_points(vec![
+            Point::new(-h, -h),
+            Point::new(h, -h),
+            Point::new(h, h),
+            Point::new(-h, h),
+        ]))];
+        let grid = calculate_layer_edge_grid(&layer);
+        assert_eq!(grid.resolution(), 100_000);
+        let mut direct = crate::edge_grid::EdgeGrid::new();
+        direct.create(layer.lslices.as_slice(), 100_000);
+        direct.calculate_sdf();
+        assert_eq!(grid.signed_distance_field(), direct.signed_distance_field());
+        assert!(!grid.signed_distance_field().is_empty());
+    }
+
+    fn square_skirt(half: i64) -> crate::extrusion_entity_collection::ExtrusionEntityCollection {
+        use crate::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
+        let mut path = ExtrusionPath::new(ExtrusionRole::Skirt);
+        path.polyline = Polyline::from_points(vec![
+            Point::new(-half, -half),
+            Point::new(half, -half),
+            Point::new(half, half),
+            Point::new(-half, half),
+            Point::new(-half, -half),
+        ]);
+        let mut c = crate::extrusion_entity_collection::ExtrusionEntityCollection::new();
+        c.entities.push(ExtrusionEntityType::Loop(ExtrusionLoop::from_path(path, ExtrusionLoopRole::SKIRT)));
+        c
+    }
+
+    /// GCode.cpp 2269-2285: a 20 mm square skirt, grown by 3 mm with mitered corners (a 26 mm square), gives a
+    /// standby point every 10 mm of its outline from its first point; semm or an empty skirt leaves it off.
+    #[test]
+    fn standby_points_of_a_square_skirt() {
+        let skirt = square_skirt(scale_(10.) as i64);
+        let mut op = gcode_class::OozePrevention::new();
+        init_ooze_prevention(true, false, &skirt, Point::new(0, 0), &[0, 1], &[1, 1], &[], &mut op);
+        assert!(op.enable);
+        // 104 mm of outline: points at 0, 10, ..., 100 mm.
+        assert_eq!(op.standby_points.len(), 11);
+        let mut semm = gcode_class::OozePrevention::new();
+        init_ooze_prevention(true, true, &skirt, Point::new(0, 0), &[0, 1], &[1, 1], &[], &mut semm);
+        assert!(!semm.enable && semm.standby_points.is_empty());
+        let mut empty = gcode_class::OozePrevention::new();
+        let none = crate::extrusion_entity_collection::ExtrusionEntityCollection::new();
+        init_ooze_prevention(true, false, &none, Point::new(0, 0), &[0, 1], &[1, 1], &[], &mut empty);
+        assert!(!empty.enable);
+        // The frame shift moves every point.
+        let mut shifted = gcode_class::OozePrevention::new();
+        init_ooze_prevention(true, false, &skirt, Point::new(5, -7), &[0, 1], &[1, 1], &[], &mut shifted);
+        for (a, b) in op.standby_points.iter().zip(&shifted.standby_points) {
+            assert_eq!((a.x + 5, a.y - 7), (b.x, b.y));
+        }
     }
 }
 
@@ -6737,6 +6935,53 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
             config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(st.layer_index)));
             gcode += &gp.placeholder_parser_process("filament_end_gcode", &filament_end_gcode, old_filament, Some(&config));
             check_add_eol(&mut gcode);
+        }
+        // R1040 OOZE_PREVENTION_STANDBY (faithful): GCode.cpp 8710-8713 `if (m_ooze_prevention.enable &&
+        // m_writer.filament() != nullptr) gcode += m_ooze_prevention.pre_toolchange(*this);`, OozePrevention::
+        // pre_toolchange (GCode.cpp 332-360): the move to the standby point nearest the writer's position
+        // (`GCodeWriter::travel_to_xy`: no retraction, no origin) and the old filament's standby temperature
+        // (`_get_temp` + `standby_temperature_delta`, no wait). `=0`: nothing (the port's earlier output).
+        let ooze_points = st.ooze_standby_points.filter(|_| crate::faithful_gate("OOZE_PREVENTION_STANDBY"));
+        let ooze_semm = pp_bool(&cfg, "single_extruder_multi_material").unwrap_or(false);
+        let standby_temperature_delta = pp_int(&cfg, "standby_temperature_delta").unwrap_or(0) as i32;
+        // GCode.cpp 369-376 `OozePrevention::_get_temp`: the first layer's temperature while the layer is layer 0.
+        let ooze_get_temp = |gp: &GCodePlaceholders, filament: u32| -> i32 {
+            let config_idx = gp.get_filament_config_index(filament as i32);
+            let key = if st.has_layer && st.layer_index == 0 { "nozzle_temperature_initial_layer" } else { "nozzle_temperature" };
+            pp_get_at(&pp_ints(&cfg, key), config_idx) as i32
+        };
+        if let Some(standby_points) = ooze_points {
+            // GCode.cpp 336-351
+            if !standby_points.is_empty() {
+                // `m_writer.get_position()` is in G-code coordinates; the export's writer keeps the position in the
+                // object's frame and moves it there when it writes (`point_to_gcode`, GCode.cpp 9029-9033).
+                let here = writer.position();
+                let writer_pos = writer.point_to_gcode_mm(here.x, here.y);
+                // Point.hpp:185 `Point::new_scale`: `coord_t(scale_(x))` truncates.
+                let pos = Point::new(scale_(writer_pos.0) as crate::Coord, scale_(writer_pos.1) as crate::Coord);
+                let mut standby_point = Point::new(0, 0);
+                pos.nearest_point(standby_points, &mut standby_point);
+                // OOZE_PROBE (diagnostic only): the writer's position and the standby points.
+                if crate::probe_enabled("OOZE_PROBE") {
+                    eprintln!("OOZE pos {pos:?} chosen {standby_point:?} points {standby_points:?}");
+                }
+                // The standby point is written as it is (no origin, no extruder offset): the writer's frame takes it
+                // back through the origin and the offset its output removes.
+                let (gx, gy) = writer.gcode_origin();
+                let (ex, ey) = (writer.config_ref().extruder_offset_x, writer.config_ref().extruder_offset_y);
+                let mark = writer.output_mark();
+                writer.travel_to(
+                    standby_point.x as f64 * crate::libslic3r::SCALING_FACTOR + ex + gx,
+                    standby_point.y as f64 * crate::libslic3r::SCALING_FACTOR + ey + gy,
+                    None,
+                );
+                gcode += &writer.take_output_since(mark);
+            }
+            // GCode.cpp 353-357
+            if standby_temperature_delta != 0 {
+                let temp = ooze_get_temp(gp, old_filament) + standby_temperature_delta;
+                gcode += &writer_set_temperature(writer, temp, false, old_filament as i32, ooze_semm);
+            }
         }
         // GCode.cpp 8716-8724
         let new_extruder_id = gp.get_extruder_id(new_filament_id) as i32;
@@ -7019,6 +7264,12 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
             nozzle_tables(gp, &mut config);
             gcode += &gp.placeholder_parser_process("filament_start_gcode", &filament_start_gcode, new_filament_id, Some(&config));
             check_add_eol(&mut gcode);
+        }
+        // R1040 OOZE_PREVENTION_STANDBY: GCode.cpp 8983-8985 `if (m_ooze_prevention.enable) gcode +=
+        // m_ooze_prevention.post_toolchange(*this);` (GCode.cpp 362-367): the new filament's temperature, waited for.
+        if ooze_points.is_some() && standby_temperature_delta != 0 {
+            let temp = ooze_get_temp(gp, new_filament_id);
+            gcode += &writer_set_temperature(writer, temp, true, new_filament_id as i32, ooze_semm);
         }
         gcode
     });
@@ -12991,7 +13242,24 @@ impl<'a> FilamentEndTemplates<'a> {
         settings: &'a serde_json::Value,
         group: Option<&'a crate::multi_nozzle_utils::LayeredNozzleGroupResult>,
     ) -> Self {
-        Self { settings, settings_key: export_placeholders_key(settings, 0.0), group, first_layer_contacts: Vec::new() }
+        Self {
+            settings,
+            settings_key: export_placeholders_key(settings, 0.0),
+            group,
+            first_layer_contacts: Vec::new(),
+            ooze_standby_points: None,
+        }
+    }
+
+    /// R1040 OOZE_PREVENTION_STANDBY: the export's `m_ooze_prevention` (GCode.cpp 3260).
+    pub(crate) fn with_ooze_standby_points(mut self, points: Option<Vec<Point>>) -> Self {
+        self.ooze_standby_points = points;
+        self
+    }
+
+    /// R1040 OOZE_PREVENTION_STANDBY: the standby points when ooze prevention is on.
+    pub(crate) fn ooze_standby_points(&self) -> Option<&[Point]> {
+        self.ooze_standby_points.as_deref()
     }
 
     /// R1038 FIRST_LAYER_PHASE_PIN: the print's per-filament bed contacts (`last_contact_z`).

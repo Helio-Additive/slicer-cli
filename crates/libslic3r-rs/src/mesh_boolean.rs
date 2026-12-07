@@ -207,8 +207,11 @@ pub mod cgal {
         fn corefine_and_compute_union(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
         /// `CGALProc::corefine_and_compute_intersection(A, B, R, p, p)`
         fn corefine_and_compute_intersection(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
-        /// `CGALProc::does_self_intersect(mesh)`
-        fn does_self_intersect(&self, mesh: &EpicMesh) -> bool;
+        /// `CGALProc::does_self_intersect(mesh)` (MeshBoolean.cpp:299, 464). Default: cgal-min's
+        /// port (R1040, polygon_mesh_processing/self_intersections.rs, verified against CGAL 5.4).
+        fn does_self_intersect(&self, mesh: &EpicMesh) -> bool {
+            cgal_min::polygon_mesh_processing::self_intersections::does_self_intersect(mesh)
+        }
         /// `CGALProc::does_bound_a_volume(mesh)`
         fn does_bound_a_volume(&self, mesh: &EpicMesh) -> bool;
         /// `CGAL::sdf_values(mesh, sdf_property_map)`: the SDF value of every face, by face index.
@@ -230,8 +233,12 @@ pub mod cgal {
         fn triangulate_hole(&self, mesh: &mut EpicMesh, border_halfedge: SM_Halfedge_index, patch_faces: &mut Vec<SM_Face_index>);
         /// `Surface_mesh::join(other)`
         fn join(&self, mesh: &mut EpicMesh, other: &EpicMesh);
-        /// `CGALProc::stitch_borders(mesh)`
-        fn stitch_borders(&self, mesh: &mut EpicMesh);
+        /// `CGALProc::stitch_borders(mesh)` (MeshBoolean.cpp:389; the count it returns is not read).
+        /// Default: cgal-min's port (R1040, polygon_mesh_processing/stitch_borders.rs, verified
+        /// against CGAL 5.4).
+        fn stitch_borders(&self, mesh: &mut EpicMesh) {
+            cgal_min::polygon_mesh_processing::stitch_borders::stitch_borders(mesh);
+        }
     }
 
     /// MeshBoolean.cpp:123-127 `save_CGALMesh(fname, cgal_mesh)`: `os << cgal_mesh.m`, the OFF
@@ -243,7 +250,7 @@ pub mod cgal {
         let m = &cgal_mesh.m;
         let mut os = String::new();
         let _ = writeln!(os, "OFF");
-        let _ = writeln!(os, "{} {} 0", m.number_of_vertices(), m.number_of_faces());
+        let _ = writeln!(os, "{} {} 0", m.number_of_vertices() as usize, m.number_of_faces() as usize);
         for v in m.vertices() {
             let p = m.point(v);
             let _ = writeln!(os, "{} {} {}", crate::config::ostream_double(p[0]), crate::config::ostream_double(p[1]), crate::config::ostream_double(p[2]));
@@ -331,8 +338,8 @@ pub mod cgal {
     /// cgal_to_indexed_triangle_set(const _Mesh &cgalmesh)`
     pub fn cgal_to_indexed_triangle_set_epic(cgalmesh: &EpicMesh) -> indexed_triangle_set {
         let mut its = indexed_triangle_set::default();
-        its.vertices.reserve(cgalmesh.num_vertices());
-        its.indices.reserve(cgalmesh.num_faces());
+        its.vertices.reserve(cgalmesh.num_vertices() as usize);
+        its.indices.reserve(cgalmesh.num_faces() as usize);
 
         let vsize = cgalmesh.number_of_vertices() as i32;
 
@@ -484,7 +491,7 @@ pub mod cgal {
         let sdf_property_map = kernel.sdf_values(&mesh);
 
         // create a property-map for segment-ids
-        let mut segment_property_map: Vec<usize> = vec![0; mesh.num_faces()];
+        let mut segment_property_map: Vec<usize> = vec![0; mesh.num_faces() as usize];
         // segment the mesh using default parameters for number of levels, and smoothing lambda
         // Any other scalar values can be used instead of using SDF values computed using the CGAL function
         let number_of_segments =
@@ -541,7 +548,7 @@ pub mod cgal {
             kernel.join(&mut mesh_merged, src);
         }
         // `is_empty()`: no vertices
-        if mesh_merged.number_of_vertices() != 0 {
+        if mesh_merged.number_of_vertices() as usize != 0 {
             kernel.stitch_borders(&mut mesh_merged);
             *dst = mesh_merged;
         }
@@ -636,7 +643,7 @@ pub mod cgal {
     /// MeshBoolean.cpp:474-477 `bool empty(const CGALMesh &mesh)`: `Surface_mesh::is_empty()`, no
     /// vertices.
     pub fn empty(mesh: &CGALMesh) -> bool {
-        mesh.m.number_of_vertices() == 0
+        mesh.m.number_of_vertices() as usize == 0
     }
 
     /// MeshBoolean.cpp:479-482 `CGALMeshPtr clone(const CGALMesh &m)`

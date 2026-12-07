@@ -1,7 +1,8 @@
 // Native vectors for tests/voronoi_signed_distances_native_parity.rs: Geometry/VoronoiOffset.cpp of the pin,
-// annotate_inside_outside then signed_vertex_distances, on the boost Voronoi diagram (Geometry::VoronoiDiagram,
+// annotate_inside_outside then signed_vertex_distances and skeleton_edges_rough, on the boost Voronoi diagram (Geometry::VoronoiDiagram,
 // construct_voronoi without repair) of the lines of random star polygons, some with a rectangular hole.
-// Per case: S n (ax ay bx by)*n, then D m dist*m (%016llx doubles, one per diagram vertex).
+// Per case: S n (ax ay bx by)*n, then D m dist*m (%016llx doubles, one per diagram vertex), then K e (x y)*e,
+// skeleton_edges_rough with threshold_alpha pi/3 (odd cases) or 2 pi/3 (even), one point per edge (NaN for none).
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Geometry/VoronoiOffset.hpp"
 #include <boost/log/core.hpp>
@@ -43,6 +44,11 @@ int main() {
         for (const Line &l : lines) std::printf(" %d %d %d %d", int(l.a.x()), int(l.a.y()), int(l.b.x()), int(l.b.y()));
         std::printf("\nD %zu", d.size());
         for (double v : d) pd(v);
+        std::printf("\n");
+        double alpha = (c % 2) ? M_PI / 3. : 2. * M_PI / 3.;
+        std::vector<Vec2d> sk = Voronoi::skeleton_edges_rough(vd, lines, alpha);
+        std::printf("K %zu", sk.size());
+        for (const Vec2d &p : sk) { pd(p.x()); pd(p.y()); }
         std::printf("\n");
     }
     return 0;

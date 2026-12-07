@@ -761,7 +761,13 @@ pub fn raycast_visibility(
                             for hit_index in (0..hits.len()).rev() {
                                 let face_id = hits[hit_index].1;
                                 let face_normal = its_face_normal_f32(triangles, face_id);
-                                let s = sgn(face_normal.dot(&final_ray_dir));
+                                // SeamPlacer.cpp:198 `face_normal.dot(final_ray_dir)`: Eigen's Vec3f dot (R1040
+                                // EIGEN_MIN_SEAM_DOT3F_PIN, eigen-min `dot3f`; =0 nalgebra's).
+                                let s = sgn(if eigen_min_seam_dot3f_pin() {
+                                    eigen_min::core::dot::dot3f(&[face_normal.x, face_normal.y, face_normal.z], &[final_ray_dir.x, final_ray_dir.y, final_ray_dir.z])
+                                } else {
+                                    face_normal.dot(&final_ray_dir)
+                                });
                                 if face_id >= negative_volumes_start_index {
                                     // SeamPlacer.cpp:196 — negative volume hit.
                                     counter -= s;
@@ -1093,6 +1099,13 @@ impl GlobalModelInfo {
 #[inline]
 fn eigen_dot3f(a: &Vec3f, b: &Vec3f) -> f32 {
     a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+}
+
+/// EIGEN_MIN_SEAM_DOT3F_PIN (R1040, on unless =0): the remaining nalgebra `Vec3f::dot` calls of the live path
+/// (SeamPlacer.cpp 198 and 846) through eigen-min's `dot3f`; =0 keeps nalgebra's.
+fn eigen_min_seam_dot3f_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("EIGEN_MIN_SEAM_DOT3F_PIN"))
 }
 
 /// SEAM_VISIBILITY_EIGEN_DOT (R949, on unless =0): `calculate_point_visibility`'s distance to the
@@ -2352,9 +2365,13 @@ pub fn pick_random_seam_point(
 
     // SeamPlacer.cpp:845-847
     let pseudornd_seed = perimeter_points[viable_example_index].position;
-    let mut rand = (pseudornd_seed.dot(&Vec3f::new(12.9898, 78.233, 133.3333)).sin()
-        * 43758.5453)
-        .abs();
+    // SeamPlacer.cpp:846: Eigen's Vec3f dot (R1040 EIGEN_MIN_SEAM_DOT3F_PIN, eigen-min `dot3f`; =0 nalgebra's).
+    let seed_dot = if eigen_min_seam_dot3f_pin() {
+        eigen_min::core::dot::dot3f(&[pseudornd_seed.x, pseudornd_seed.y, pseudornd_seed.z], &[12.9898, 78.233, 133.3333])
+    } else {
+        pseudornd_seed.dot(&Vec3f::new(12.9898, 78.233, 133.3333))
+    };
+    let mut rand = (seed_dot.sin() * 43758.5453).abs();
     rand -= rand as i32 as f32;
 
     // SeamPlacer.cpp:849

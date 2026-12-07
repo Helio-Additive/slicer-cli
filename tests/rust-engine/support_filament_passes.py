@@ -60,6 +60,20 @@ CASES = {
     # single_extruder_multi_material: each filament's Extruder keeps its own retraction (GCodeWriter.cpp 78,
     # Extruder.cpp 100-148), so after GCode::set_extruder the new filament retracts for its first travel.
     "no-tower-dontcare-semm-off": dict(DONTCARE, enable_prime_tower="0", single_extruder_multi_material="0"),
+    # R1040 OOZE_PREVENTION_STANDBY and SKIRT_OTHER_LAYERS: the same with ooze prevention: with two filaments the
+    # skirt is infinite (Print::has_infinite_skirt, Print.cpp 742-745) and printed on every object layer by the
+    # layer's first extruder after its tool change (GCode.cpp 4530-4566, 5760-5786), and each tool change moves to the
+    # nearest standby point around the skirt and sets the standby temperature first, the new filament's temperature
+    # after (init_ooze_prevention, OozePrevention::pre_toolchange / post_toolchange, GCode.cpp 2266-2298, 332-376,
+    # 8710-8713, 8983-8985).
+    "no-tower-dontcare-ooze-skirt": dict(DONTCARE, enable_prime_tower="0", single_extruder_multi_material="0",
+                                         ooze_prevention="1"),
+    # R1040 SKIRT_OTHER_LAYERS without ooze prevention: a skirt three layers high (`skirt_height` 3, GCode.cpp
+    # 4546-4547), and an infinite one from the draft shield (Print.cpp 744 `draft_shield == dsEnabled`).
+    "no-tower-dontcare-skirt-height-3": dict(DONTCARE, enable_prime_tower="0", single_extruder_multi_material="0",
+                                             skirt_height="3"),
+    "no-tower-dontcare-draft-shield": dict(DONTCARE, enable_prime_tower="0", single_extruder_multi_material="0",
+                                           draft_shield="enabled"),
 }
 # None (R1035): every file is slicer_cli's.
 OPEN = {}

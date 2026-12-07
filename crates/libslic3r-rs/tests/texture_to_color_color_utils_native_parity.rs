@@ -278,7 +278,7 @@ fn run(text: &str) -> std::collections::BTreeMap<String, usize> {
             "get_connected_face_groups" => {
                 t.arrow();
                 let groups = get_connected_face_groups(&to_cgal(&mesh));
-                let got: Vec<Vec<usize>> = groups.iter().map(|g| g.iter().map(|f| f.idx()).collect()).collect();
+                let got: Vec<Vec<usize>> = groups.iter().map(|g| g.iter().map(|f| f.idx() as usize).collect()).collect();
                 let n = t.u();
                 let want: Vec<Vec<usize>> = (0..n).map(|_| t.labels()).collect();
                 assert_eq!(got, want, "{at}");

@@ -234,6 +234,13 @@ expect_exit several-objects-tool-loop 0 -- python3 "$ROOT/tests/rust-engine/seve
 expect_exit support-filament-passes 0 -- python3 "$ROOT/tests/rust-engine/support_filament_passes.py" "$BIN"
 # An H2D tee without a prime tower: a change to the other nozzle flushes from what that nozzle holds (GCode.cpp 8754-8776).
 expect_exit set-extruder-branches 0 -- python3 "$ROOT/tests/rust-engine/set_extruder_branches.py" "$BIN"
+# Two tees with supports on two filaments, with and without the tower: each instance's supports in the support and
+# interface passes, support layers of their own for both objects (ToolOrdering.cpp 305-347, GCode.cpp 5262-5300).
+expect_exit several-objects-supports 0 -- python3 "$ROOT/tests/rust-engine/several_objects_supports.py" "$BIN"
+
+# Two model files with supports: the arrangement widens each item by its supports (ModelArrange.cpp 158-181) and the
+# slice takes the tower position the arrangement clamped (main.cpp 4621-4636).
+expect_exit arrange-support-brim-width 0 -- python3 "$ROOT/tests/rust-engine/arrange_support_brim_width.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

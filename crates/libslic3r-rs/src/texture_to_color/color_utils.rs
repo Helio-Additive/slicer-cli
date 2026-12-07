@@ -444,7 +444,7 @@ pub fn get_angle_between_vectors(v1: &Vector_3, v2: &Vector_3) -> f64 {
 /// operation, the squared norm of `normalize()` is `x*x + y*y + z*z` without one, and a vector of
 /// squared norm 0 is left as it is.
 pub fn calc_face_normals(mesh: &CGALMesh, face_normals: &mut Vec<Vec3d>) {
-    let fcnt = mesh.number_of_faces();
+    let fcnt = mesh.number_of_faces() as usize;
     face_normals.resize(fcnt, Vec3d::new(0.0, 0.0, 0.0));
     for face in mesh.faces() {
         let mut points: Vec<Point_3> = Vec::new();
@@ -464,9 +464,9 @@ pub fn calc_face_normals(mesh: &CGALMesh, face_normals: &mut Vec<Vec3d>) {
         let z = xx + yy + zz;
         if z > 0.0 {
             let d = z.sqrt();
-            face_normals[face.idx()] = Vec3d::new(cx / d, cy / d, cz / d);
+            face_normals[face.idx() as usize] = Vec3d::new(cx / d, cy / d, cz / d);
         } else {
-            face_normals[face.idx()] = Vec3d::new(cx, cy, cz);
+            face_normals[face.idx() as usize] = Vec3d::new(cx, cy, cz);
         }
     }
 }
@@ -559,24 +559,24 @@ pub fn smooth_region_topo_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
             let mut same_label_count: usize = 0;
             let mut map_label_to_cnt: HashMap<usize, usize> = HashMap::new();
             let mut max_adj_cnt: usize = 0;
-            let mut max_adj_label: usize = face_labels[face.idx()];
+            let mut max_adj_label: usize = face_labels[face.idx() as usize];
             for adj_face in mesh.faces_around_face(mesh.halfedge_f(face)) {
                 if adj_face == CGALMesh::null_face() || !mesh.is_valid_f(adj_face) || mesh.is_removed_f(adj_face) {
                     continue;
                 }
-                if face_labels[adj_face.idx()] == face_labels[face.idx()] {
+                if face_labels[adj_face.idx() as usize] == face_labels[face.idx() as usize] {
                     same_label_count += 1;
                 } else {
-                    let cnt = map_label_to_cnt.entry(face_labels[adj_face.idx()]).or_insert(0);
+                    let cnt = map_label_to_cnt.entry(face_labels[adj_face.idx() as usize]).or_insert(0);
                     *cnt += 1;
                     if *cnt > max_adj_cnt {
                         max_adj_cnt = *cnt;
-                        max_adj_label = face_labels[adj_face.idx()];
+                        max_adj_label = face_labels[adj_face.idx() as usize];
                     }
                 }
             }
             if max_adj_cnt > same_label_count {
-                face_labels[face.idx()] = max_adj_label;
+                face_labels[face.idx() as usize] = max_adj_label;
                 flip_flag = true;
             }
         }
@@ -622,13 +622,13 @@ pub fn smooth_region_geom_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
             feature_vertices.insert(target);
         }
 
-        if face_labels[face_1.idx()] == face_labels[face_2.idx()] {
+        if face_labels[face_1.idx() as usize] == face_labels[face_2.idx() as usize] {
             continue;
         }
 
-        segment_boundary_edges.insert(edge.idx());
-        *map_vtx_to_degree.entry(source.idx()) += 1;
-        *map_vtx_to_degree.entry(target.idx()) += 1;
+        segment_boundary_edges.insert(edge.idx() as usize);
+        *map_vtx_to_degree.entry(source.idx() as usize) += 1;
+        *map_vtx_to_degree.entry(target.idx() as usize) += 1;
     }
 
     // 2. smooth each polyline
@@ -645,18 +645,18 @@ pub fn smooth_region_geom_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
     ) {
         while !polyline.is_empty() {
             let curr_vtx = *polyline.last().expect("not empty");
-            if *map_vtx_to_degree.entry(curr_vtx.idx()) != 2 {
+            if *map_vtx_to_degree.entry(curr_vtx.idx() as usize) != 2 {
                 return;
             }
             let mut extended = false;
             for halfedge in mesh.halfedges_around_target(mesh.halfedge_v(curr_vtx)) {
                 let edge = mesh.edge(halfedge);
-                if visited_edges.contains(&edge.idx()) || segment_boundary_edges.count(edge.idx()) == 0 {
+                if visited_edges.contains(&(edge.idx() as usize)) || segment_boundary_edges.count(edge.idx() as usize) == 0 {
                     continue;
                 }
-                visited_edges.insert(edge.idx());
+                visited_edges.insert(edge.idx() as usize);
                 let adj_vtx = mesh.source(halfedge);
-                if map_vtx_to_degree.count(adj_vtx.idx()) == 0 {
+                if map_vtx_to_degree.count(adj_vtx.idx() as usize) == 0 {
                     continue;
                 }
                 polyline.push(adj_vtx);
@@ -677,12 +677,12 @@ pub fn smooth_region_geom_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
         let src_vtx = SM_Vertex_index(src_vtx as u32);
         for src_halfedge in mesh.halfedges_around_target(mesh.halfedge_v(src_vtx)) {
             let src_edge = mesh.edge(src_halfedge);
-            if visited_edges.contains(&src_edge.idx()) || segment_boundary_edges.count(src_edge.idx()) == 0 {
+            if visited_edges.contains(&(src_edge.idx() as usize)) || segment_boundary_edges.count(src_edge.idx() as usize) == 0 {
                 continue;
             }
-            visited_edges.insert(src_edge.idx());
+            visited_edges.insert(src_edge.idx() as usize);
             let adj_vtx = mesh.source(src_halfedge);
-            if map_vtx_to_degree.count(adj_vtx.idx()) == 0 {
+            if map_vtx_to_degree.count(adj_vtx.idx() as usize) == 0 {
                 continue;
             }
             let mut polyline: Vec<SM_Vertex_index> = vec![src_vtx, adj_vtx];
@@ -738,13 +738,13 @@ pub fn smooth_region_geom_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
                 let pts = [mesh.point(polyline[1]), mesh.point(polyline[pt_cnt - 2])];
                 let smooth_pt = weighted(&centroid(&pts), &mesh.point(polyline[0]));
                 let moved = boundary_tree.closest_point(mesh, &smooth_pt);
-                *mesh.point_mut(polyline[0]) = moved;
+                mesh.set_point(polyline[0], moved);
             }
 
             let mut pt_idx = 1usize;
             while pt_idx + 1 < pt_cnt {
                 if !feature_vertices.contains(&polyline[pt_idx]) {
-                    *mesh.point_mut(polyline[pt_idx]) = points[pt_idx];
+                    mesh.set_point(polyline[pt_idx], points[pt_idx]);
                 }
                 pt_idx += 1;
             }
@@ -754,7 +754,7 @@ pub fn smooth_region_geom_boundary(mesh: &mut CGALMesh, face_labels: &mut Vec<us
     for polyline in polylines.iter() {
         for &vtx in polyline.iter() {
             let moved = boundary_tree.closest_point(mesh, &mesh.point(vtx));
-            *mesh.point_mut(vtx) = moved;
+            mesh.set_point(vtx, moved);
         }
     }
 
@@ -1199,8 +1199,8 @@ pub fn remesh_mesh(bbs_mesh: &mut TriMesh, face_labels: &mut Vec<usize>, target_
     let mut feature_edges: HashSet<SM_Edge_index> = HashSet::new();
     let mut feature_vertices: HashSet<SM_Vertex_index> = HashSet::new();
     // the property maps "constrained_edges" and "constrained_vertices", false by default
-    let mut constrained_edges: Vec<bool> = vec![false; cgal_mesh.num_edges()];
-    let mut constrained_vertices: Vec<bool> = vec![false; cgal_mesh.num_vertices()];
+    let mut constrained_edges: Vec<bool> = vec![false; cgal_mesh.num_edges() as usize];
+    let mut constrained_vertices: Vec<bool> = vec![false; cgal_mesh.num_vertices() as usize];
 
     // An edge is considered a geometric feature edge if its dihedral angle is less than 135 degrees (loose threshold)
     #[allow(dead_code)]
@@ -1214,7 +1214,7 @@ pub fn remesh_mesh(bbs_mesh: &mut TriMesh, face_labels: &mut Vec<usize>, target_
         let halfedge_2 = cgal_mesh.opposite(halfedge_1);
         let face_1 = cgal_mesh.face(halfedge_1);
         let face_2 = cgal_mesh.face(halfedge_2);
-        if face_labels_of_original_mesh[face_1.idx()] != face_labels_of_original_mesh[face_2.idx()] {
+        if face_labels_of_original_mesh[face_1.idx() as usize] != face_labels_of_original_mesh[face_2.idx() as usize] {
             // Boundary between different color regions; treated as a feature edge
             return true;
         }
@@ -1227,9 +1227,9 @@ pub fn remesh_mesh(bbs_mesh: &mut TriMesh, face_labels: &mut Vec<usize>, target_
             feature_edges.insert(edge);
             feature_vertices.insert(cgal_mesh.source(cgal_mesh.halfedge_e(edge)));
             feature_vertices.insert(cgal_mesh.target(cgal_mesh.halfedge_e(edge)));
-            constrained_edges[edge.idx()] = true;
-            constrained_vertices[cgal_mesh.source(cgal_mesh.halfedge_e(edge)).idx()] = true;
-            constrained_vertices[cgal_mesh.target(cgal_mesh.halfedge_e(edge)).idx()] = true;
+            constrained_edges[edge.idx() as usize] = true;
+            constrained_vertices[cgal_mesh.source(cgal_mesh.halfedge_e(edge)).idx() as usize] = true;
+            constrained_vertices[cgal_mesh.target(cgal_mesh.halfedge_e(edge)).idx() as usize] = true;
         }
     }
 
@@ -1247,7 +1247,7 @@ pub fn remesh_mesh(bbs_mesh: &mut TriMesh, face_labels: &mut Vec<usize>, target_
     let mut bbs_vertices: TriVertices = Vec::new();
     let mut bbs_faces: TriFaces = Vec::new();
     face_labels.clear();
-    face_labels.reserve(cgal_mesh.number_of_faces());
+    face_labels.reserve(cgal_mesh.number_of_faces() as usize);
 
     for cgal_vtx in cgal_mesh.vertices() {
         if !cgal_mesh.is_valid_v(cgal_vtx) || cgal_mesh.is_removed_v(cgal_vtx) || cgal_mesh.is_isolated(cgal_vtx) {
@@ -1314,7 +1314,7 @@ pub fn smooth_region_labels(tri_mesh: &mut TriMesh, face_labels: &mut Vec<usize>
     let mut mesh = CGALMesh::new();
     cgal_utils::convert_trimesh_to_cgal(tri_mesh, &mut mesh);
 
-    if mesh.number_of_faces() != face_labels.len() {
+    if mesh.number_of_faces() as usize != face_labels.len() {
         return false;
     }
 
@@ -1718,7 +1718,7 @@ pub fn get_components(
                     map_cgal_vtx_to_bbs_vtx.insert(cgal_vtx, bbs_vertices.len());
                     let cgal_point = cgal_mesh.point(cgal_vtx);
                     bbs_vertices.push(TriVertex::new(cgal_point[0] as f32, cgal_point[1] as f32, cgal_point[2] as f32));
-                    bbs_vertex_uvs.push(cgal_vertex_uvs[cgal_vtx.idx()]);
+                    bbs_vertex_uvs.push(cgal_vertex_uvs[cgal_vtx.idx() as usize]);
                 }
                 bbs_face[face_vid] = map_cgal_vtx_to_bbs_vtx[&cgal_vtx] as i32;
                 face_vid += 1;
@@ -1765,10 +1765,10 @@ pub fn mesh_cluster(
 
     let mut mesh = CGALMesh::new();
     cgal_utils::convert_trimesh_to_cgal(bbs_mesh, &mut mesh);
-    if mesh.number_of_faces() != bbs_mesh.indices.len() {
+    if mesh.number_of_faces() as usize != bbs_mesh.indices.len() {
         return false;
     }
-    if mesh.number_of_faces() != map_face_to_rgb.len() {
+    if mesh.number_of_faces() as usize != map_face_to_rgb.len() {
         return false;
     }
 
@@ -1779,8 +1779,8 @@ pub fn mesh_cluster(
         return true;
     }
 
-    let mut map_face_to_area: Vec<f64> = vec![0.0; mesh.number_of_faces()];
-    for fid in 0..mesh.number_of_faces() {
+    let mut map_face_to_area: Vec<f64> = vec![0.0; mesh.number_of_faces() as usize];
+    for fid in 0..mesh.number_of_faces() as usize {
         let face = SM_Face_index(fid as u32);
         // std::max(PMP::face_area(face, mesh), EPSILON)
         let area = face_area(face, &mesh);
@@ -1793,9 +1793,9 @@ pub fn mesh_cluster(
     // dE <= 3.0: noticeable by ordinary observers; general quality control
     const DIFFERENCE_EPSILON: f64 = 3.0;
     const INVALID_CLUSTER_ID: usize = usize::MAX;
-    map_face_to_cluster_id.resize(mesh.number_of_faces(), INVALID_CLUSTER_ID);
-    let mut map_face_to_dists: Vec<Vec<(f64, usize)>> = vec![vec![(0.0, 0); cluster_centers.len()]; mesh.number_of_faces()];
-    for fid in 0..mesh.number_of_faces() {
+    map_face_to_cluster_id.resize(mesh.number_of_faces() as usize, INVALID_CLUSTER_ID);
+    let mut map_face_to_dists: Vec<Vec<(f64, usize)>> = vec![vec![(0.0, 0); cluster_centers.len()]; mesh.number_of_faces() as usize];
+    for fid in 0..mesh.number_of_faces() as usize {
         let dist_and_cid_vec = &mut map_face_to_dists[fid];
         for cluster_id in 0..cluster_centers.len() {
             let dist = calc_rgb_color_difference_by_ciede2000(&map_face_to_rgb[fid], &cluster_centers[cluster_id]);
@@ -1809,7 +1809,7 @@ pub fn mesh_cluster(
     }
 
     let mut unclusted_fids: LibcxxUnorderedMap<()> = LibcxxUnorderedMap::new();
-    for fid in 0..mesh.number_of_faces() {
+    for fid in 0..mesh.number_of_faces() as usize {
         if map_face_to_cluster_id[fid] == INVALID_CLUSTER_ID {
             unclusted_fids.insert(fid);
         }
@@ -1841,7 +1841,7 @@ pub fn mesh_cluster(
                     continue;
                 }
                 count += 1;
-                *map_cluster_id_to_count.entry(map_face_to_cluster_id[adj_face.idx()]) += 1;
+                *map_cluster_id_to_count.entry(map_face_to_cluster_id[adj_face.idx() as usize]) += 1;
             }
             for (cluster_id, cnt) in map_cluster_id_to_count.items() {
                 if cluster_id != INVALID_CLUSTER_ID && cnt * 2 > count {
@@ -1862,10 +1862,10 @@ pub fn mesh_cluster(
                 if !mesh.is_valid_f(adj_face) || mesh.is_removed_f(adj_face) {
                     continue;
                 }
-                if map_face_to_cluster_id[adj_face.idx()] == INVALID_CLUSTER_ID {
+                if map_face_to_cluster_id[adj_face.idx() as usize] == INVALID_CLUSTER_ID {
                     continue;
                 }
-                adj_cluster_ids.insert(map_face_to_cluster_id[adj_face.idx()]);
+                adj_cluster_ids.insert(map_face_to_cluster_id[adj_face.idx() as usize]);
             }
             if adj_cluster_ids.contains(&map_face_to_dists[fid][0].1) {
                 map_face_to_cluster_id[fid] = map_face_to_dists[fid][0].1;
@@ -1905,12 +1905,12 @@ pub fn mesh_cluster(
                     // Invalid face
                     continue;
                 }
-                if map_face_to_cluster_id[adj_face.idx()] != INVALID_CLUSTER_ID {
-                    *map_cluster_id_to_adj_area.entry(map_face_to_cluster_id[adj_face.idx()]) += map_face_to_area[adj_face.idx()];
-                } else if connected_unclustered_faces.count(adj_face.idx()) == 0 {
+                if map_face_to_cluster_id[adj_face.idx() as usize] != INVALID_CLUSTER_ID {
+                    *map_cluster_id_to_adj_area.entry(map_face_to_cluster_id[adj_face.idx() as usize]) += map_face_to_area[adj_face.idx() as usize];
+                } else if connected_unclustered_faces.count(adj_face.idx() as usize) == 0 {
                     // Already clustered or already recorded
-                    que.push_back(adj_face.idx());
-                    connected_unclustered_faces.insert(adj_face.idx());
+                    que.push_back(adj_face.idx() as usize);
+                    connected_unclustered_faces.insert(adj_face.idx() as usize);
                 }
             }
         }
@@ -1943,7 +1943,7 @@ pub fn mesh_cluster(
     }
 
     // Convert cluster center IDs to colors
-    for fid in 0..mesh.number_of_faces() {
+    for fid in 0..mesh.number_of_faces() as usize {
         if map_face_to_cluster_id[fid] == INVALID_CLUSTER_ID {
             map_face_to_rgb[fid] = cluster_centers[0];
             map_face_to_cluster_id[fid] = 0; // Prevent out-of-bounds errors when using cluster_id later

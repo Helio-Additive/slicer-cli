@@ -187,6 +187,16 @@ pub struct Print {
     /// 3013-3015, the outer edge of the last skirt line), in the skirt's (live) frame, scaled; part of the
     /// first-layer hull. Empty where SKIRT_PIN did not make the skirt.
     live_skirt_convex_hull: Vec<crate::geometry::Point>,
+    /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention.standby_points` of the export when `enable`
+    /// (init_ooze_prevention, GCode.cpp 2266-2298, over the skirt SKIRT_PIN made), in print coordinates; None: off.
+    live_ooze_standby_points: Option<Vec<crate::geometry::Point>>,
+    /// R1040 SKIRT_OTHER_LAYERS: `Print::has_infinite_skirt()` (Print.cpp 742-745) where SKIRT_PIN made the skirt.
+    live_has_infinite_skirt: bool,
+    /// R1040 SKIRT_OTHER_LAYERS: `skirt_height` (the settings' value) where SKIRT_PIN made the skirt, else 0.
+    live_skirt_height: usize,
+    /// R1040 SKIRT_OTHER_LAYERS: `Print::skirt_flow(filament_id + 1)` (Print.cpp 2017-2020) of each 0-based filament,
+    /// where SKIRT_PIN made the skirt (GCode.cpp 5765-5772 adjusts it to each skirt layer's height).
+    live_skirt_flows: Vec<Option<crate::flow::Flow>>,
 
     /// Minimum skirt length requirement (static in C++)
     /// Print.cpp:55
@@ -623,6 +633,10 @@ impl Print {
             export_slice_warnings: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
+            live_ooze_standby_points: None,
+            live_has_infinite_skirt: false,
+            live_skirt_height: 0,
+            live_skirt_flows: Vec::new(),
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
@@ -1230,6 +1244,8 @@ impl Print {
                         has_layer: false,
                         total_tool_changes: 0,
                         first_layer_contacts: None,
+                        // R1040 OOZE_PREVENTION_STANDBY: init_ooze_prevention ran before (GCode.cpp 3260).
+                        ooze_standby_points: self.live_ooze_standby_points.as_deref(),
                     };
                     if writer.before_travel_accelerations(|w| crate::g_code::set_extruder_multiple_extruders(w, startup.initial, &st)) {
                         initial_toolchanges = 1;
@@ -1252,6 +1268,7 @@ impl Print {
                 // R1038 FIRST_LAYER_PHASE_PIN: the bed contacts GCode::filament_in_first_layer_phase reads.
                 crate::g_code::FilamentEndTemplates::new(settings, self.nozzle_group_result.as_deref())
                     .with_first_layer_contacts(self.first_layer_contacts())
+                    .with_ooze_standby_points(self.live_ooze_standby_points.clone())
             })
         } else {
             None
@@ -1273,6 +1290,9 @@ impl Print {
         let end_sequence_cpp = crate::faithful_gate("END_SEQUENCE_CPP");
         let change_layer_retract_cpp = crate::faithful_gate("CHANGE_LAYER_RETRACT_CPP");
         let mut skirt_done = false;
+        // R1040 SKIRT_OTHER_LAYERS: `m_skirt_done` (GCode.hpp), the print_z of every layer the skirt was printed on.
+        let mut skirt_done_z: Vec<f64> = Vec::new();
+        let skirt_other_layers = crate::faithful_gate("SKIRT_OTHER_LAYERS");
         // R1035 SUPPORT_FILAMENT_PASSES: the supports printed in the tool loop when process() planned the layers'
         // tools with them (physical_region_tools / physical_feature_order).
         let support_passes_export = self.support_filament_passes().filter(|_| !self.feature_tools.is_empty());
@@ -1651,11 +1671,51 @@ impl Print {
             // they are handed over at the layer's start; a layer of supports only moves the window's low end.
             // `=0`: at the object's extrusions, as before.
             writer.layer_overhangs_preset = false;
+            // R1040 OVERHANGS_PRINT_FRAME (faithful): GCode.cpp 8384-8436 `is_through_overhang` tests a travel against
+            // the overhangs of EVERY object in the window, each moved by its instance's shift, and moves the travel
+            // into the same (plate) coordinates by `m_origin`. The live objects of several model files are each in
+            // their own frame, so their overhangs go into print coordinates by their instance shifts and the writer
+            // moves the travel by its origin. `=0` (or an object without an instance shift): every object's overhangs
+            // in the frame of the object being printed.
+            let overhang_shifts: Option<Vec<Point>> = if self.objects.len() > 1
+                && crate::faithful_gate("OVERHANGS_PRINT_FRAME")
+                && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES")
+                && crate::faithful_gate("SLICE_CENTER")
+            {
+                // Each object's origin as make_brim_pin's `origin_of` takes it (the origin the export sets for it).
+                let sf = crate::libslic3r::SCALING_FACTOR;
+                Some(
+                    self.objects
+                        .iter()
+                        .map(|o| {
+                            let (cx, cy) = o.slice_center_offset;
+                            let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
+                            if let Some((sx, sy)) = o.instance_shift {
+                                if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                                    own = (sx as f64 * sf, sy as f64 * sf);
+                                }
+                            }
+                            Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
+                        })
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            writer.overhangs_print_frame = overhang_shifts.is_some() && crate::faithful_gate("LIFT_OVERHANGS_AT_LAYER_START");
             if crate::faithful_gate("LIFT_OVERHANGS_AT_LAYER_START") {
                 let mut any_object_layer = false;
                 for l in &all_layers[i..j] {
                     if l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer)) {
-                        writer.set_layer_overhangs(l.layer.print_z, &l.layer.loverhangs);
+                        match overhang_shifts.as_ref() {
+                            Some(shifts) => {
+                                let shift = shifts[l.object_idx];
+                                let moved: Vec<crate::geometry::ExPolygon> =
+                                    l.layer.loverhangs.iter().map(|e| e.translated(shift)).collect();
+                                writer.set_layer_overhangs(l.layer.print_z, &moved);
+                            }
+                            None => writer.set_layer_overhangs(l.layer.print_z, &l.layer.loverhangs),
+                        }
                         any_object_layer = true;
                     }
                 }
@@ -2139,6 +2199,58 @@ impl Print {
                     exporter::extrude_collection(&self.skirt, &mut writer, first_object_config, first_layer)
                 });
                 skirt_done = true;
+                skirt_done_z.push(print_z);
+            }
+
+            // R1040 SKIRT_OTHER_LAYERS (faithful): GCode.cpp 4530-4566 `make_skirt_loops_per_extruder_other_layers`: on
+            // a layer above the first that prints an object (`layer_tools.has_skirt`, ToolOrdering.cpp 3656-3680), while
+            // fewer than `skirt_height` skirt layers are printed or the skirt is infinite (`has_infinite_skirt()`, Print.cpp
+            // 742-745: ooze prevention with several filaments, or a draft shield), every loop goes to the layer's first
+            // extruder (4433-4447, `min_skirt_length` 0), which prints it after its tool change (5760-5786) with the flow
+            // `skirt_flow(extruder_id + 1).with_height(m_skirt_done.back() - m_skirt_done[size - 2])` and
+            // `support_speed` (the "skirt" description, g_code.rs extrude_collection). The port printed the skirt on
+            // the first layer only. `=0`: that.
+            // FIDELITY-NOTE: a layer without an object that ToolOrdering marks for the skirt because the gap to the
+            // last skirt layer passes the maximum layer height (3664-3678) gets none; several filaments' loops split by
+            // `min_skirt_length` (0 at the pin) are not.
+            let mut other_layer_skirt: Option<crate::extrusion_entity_collection::ExtrusionEntityCollection> = None;
+            let group_prints_object = all_layers[i..j]
+                .iter()
+                .any(|l| l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer)));
+            if skirt_other_layers
+                && !first_layer
+                && !self.skirt.entities.is_empty()
+                && group_prints_object
+                && (skirt_done_z.len() < self.live_skirt_height || self.live_has_infinite_skirt)
+                && skirt_done_z.last().is_some_and(|&z| z < print_z - crate::libslic3r::EPSILON)
+            {
+                let first_extruder = self
+                    .optimized_layer_tools
+                    .iter()
+                    .find(|(z, _)| (z - print_z).abs() < 1e-4)
+                    .and_then(|(_, t)| t.first().copied());
+                skirt_done_z.push(print_z);
+                let n = skirt_done_z.len();
+                // GCode.cpp 5764 `float skirt_height = float(m_skirt_done.back() - m_skirt_done[size - 2])`.
+                let skirt_height = (skirt_done_z[n - 1] - skirt_done_z[n - 2]) as f32;
+                let flow = first_extruder
+                    .and_then(|e| self.live_skirt_flows.get(e).cloned().flatten())
+                    .and_then(|f| f.with_height(skirt_height as f64).ok());
+                let mut layer_skirt = self.skirt.clone();
+                if let Some(flow) = flow {
+                    // GCode.cpp 5769-5777
+                    let mm3_per_mm = flow.mm3_per_mm().unwrap_or(0.0);
+                    for ee in &mut layer_skirt.entities {
+                        if let crate::extrusion_entity::ExtrusionEntityType::Loop(lp) = ee {
+                            for path in &mut lp.paths {
+                                path.height = flow.height();
+                                path.width = flow.width();
+                                path.mm3_per_mm = mm3_per_mm;
+                            }
+                        }
+                    }
+                }
+                other_layer_skirt = Some(layer_skirt);
             }
 
             let mut brim_done = false;
@@ -2607,11 +2719,30 @@ impl Print {
                 };
                 let mut skirt_deferred_printed = false;
                 let defer_here = defer_skirt_to_first_tool && !skirt_done;
+                // R1040 SKIRT_OTHER_LAYERS: the layer's skirt after its first tool change, in the first pass that has one.
+                let other_skirt_here = !defer_here && other_layer_skirt.is_some();
+                let mut other_skirt_printed = false;
+                let other_skirt_frame = if crate::faithful_gate("SKIRT_CLIP_PRINT_FRAME")
+                    && (self.objects.len() == 1
+                        || (!self.live_skirt_convex_hull.is_empty() && crate::faithful_gate("SKIRT_SEVERAL_OBJECTS_PIN")))
+                {
+                    self.live_object_frame_origin_scaled()
+                } else {
+                    (0, 0)
+                };
                 // GCode.cpp 5837, 6682. Scope the layer to this exporter.
                 exporter::with_layer_seam(&mut writer, seam_placers.get(ltp.object_idx), ltp.layer_idx, |writer| {
                     let mut after_first_tool = |writer: &mut crate::gcode::GCodeWriter| {
                         skirt_after_first_tool(writer);
                         skirt_deferred_printed = true;
+                    };
+                    let mut after_first_tool_other = |writer: &mut crate::gcode::GCodeWriter| {
+                        if let Some(layer_skirt) = other_layer_skirt.take() {
+                            let _ = crate::g_code::with_loop_clip_frame_shift(other_skirt_frame, || {
+                                exporter::extrude_collection(&layer_skirt, writer, first_object_config, false)
+                            });
+                            other_skirt_printed = true;
+                        }
                     };
                     let mut before_islands = |writer: &mut crate::gcode::GCodeWriter| {
                         brim_after_object_id(writer);
@@ -2631,7 +2762,13 @@ impl Print {
                         several_brims_printed[ltp.object_idx] = true;
                     }
                     emit_layer_by_island(
-                        if defer_here { Some(&mut after_first_tool) } else { None },
+                        if defer_here {
+                            Some(&mut after_first_tool)
+                        } else if other_skirt_here {
+                            Some(&mut after_first_tool_other)
+                        } else {
+                            None
+                        },
                         if brim_with_skirt {
                             Some(&mut before_islands)
                         } else if pass_brim {
@@ -2675,6 +2812,15 @@ impl Print {
                         skirt_after_first_tool(&mut writer);
                     }
                     skirt_done = true;
+                    skirt_done_z.push(print_z);
+                }
+                // R1040 SKIRT_OTHER_LAYERS: no tool step in the pass, the skirt after it.
+                if other_skirt_here && !other_skirt_printed {
+                    if let Some(layer_skirt) = other_layer_skirt.take() {
+                        let _ = crate::g_code::with_loop_clip_frame_shift(other_skirt_frame, || {
+                            exporter::extrude_collection(&layer_skirt, &mut writer, first_object_config, false)
+                        });
+                    }
                 }
                 if brim_with_skirt && !brim_deferred_printed {
                     brim_after_object_id(&mut writer);
@@ -3133,7 +3279,31 @@ impl Print {
                 // print has a brim, and the islands alone when neither skirt nor brim was made; around a
                 // skirt the islands lie inside it. In print coordinates.
                 if hull_absolute {
+                    // R1040 FIRST_LAYER_HULL_SEVERAL_OBJECTS (faithful): Print.cpp 3061-3080 `first_layer_islands()`
+                    // moves each object's islands by its own instances' shifts; the live objects of several model
+                    // files are each in their own frame (the origin the export sets for that object, GCode.cpp 5869),
+                    // so each object's islands go by that origin (as make_brim_pin's `origin_of`), not by the first
+                    // object's. `=0`: every object by the first object's origin.
+                    let several_hull = self.objects.len() > 1
+                        && crate::faithful_gate("FIRST_LAYER_HULL_SEVERAL_OBJECTS")
+                        && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES")
+                        && crate::faithful_gate("SLICE_CENTER");
+                    let object_hull_shift = |o: &PrintObject| -> (f64, f64) {
+                        if !several_hull {
+                            return (hull_dx, hull_dy);
+                        }
+                        let sf = crate::libslic3r::SCALING_FACTOR;
+                        let (cx, cy) = o.slice_center_offset;
+                        let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
+                        if let Some((sx, sy)) = o.instance_shift {
+                            if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                                own = (sx as f64 * sf, sy as f64 * sf);
+                            }
+                        }
+                        (crate::unscale((own.0 / sf).round() as i64), crate::unscale((own.1 / sf).round() as i64))
+                    };
                     for print_obj in &self.objects {
+                        let (hull_dx, hull_dy) = object_hull_shift(print_obj);
                         let first_print_z = print_obj.layers.first().map(|l| l.print_z);
                         let support = print_obj.support_layers.first().filter(|sl| first_print_z.is_some_and(|z| (sl.print_z - z).abs() < crate::libslic3r::EPSILON));
                         for layer in print_obj.layers.first().into_iter().chain(support) {
@@ -6285,6 +6455,48 @@ impl Print {
         .into_iter()
         .flat_map(|polygon| polygon.points)
         .collect();
+        // R1040 SKIRT_OTHER_LAYERS: what the export reads for the skirt above the first layer (GCode.cpp 4530-4566,
+        // 5760-5786): `has_infinite_skirt()` and `skirt_flow(extruder_id + 1)` of every printing filament.
+        self.live_has_infinite_skirt = has_infinite_skirt;
+        self.live_skirt_height = skirt_height;
+        let print_extruders = fp.extruders(false);
+        self.live_skirt_flows = Vec::new();
+        for &filament_id in &print_extruders {
+            let idx = filament_id as usize;
+            if self.live_skirt_flows.len() <= idx {
+                self.live_skirt_flows.resize(idx + 1, None);
+            }
+            self.live_skirt_flows[idx] = fp.skirt_flow_for_filament(filament_id + 1).ok();
+        }
+        // R1040 OOZE_PREVENTION_STANDBY: GCode.cpp 3260 `DoExport::init_ooze_prevention(print, m_ooze_prevention)`
+        // (2266-2298) over this skirt, brought into print coordinates by the frame the export clips it in
+        // (SKIRT_CLIP_PRINT_FRAME).
+        use crate::config::ConfigOptionResolver as _;
+        let ooze_on = cfg.option("ooze_prevention").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let semm = cfg.option("single_extruder_multi_material").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let filament_map: Vec<i32> = cfg
+            .option("filament_map")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionInts>())
+            .map(|o| o.values.clone())
+            .unwrap_or_default();
+        let extruder_offset: Vec<crate::geometry::PointF> = cfg
+            .option("extruder_offset")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPoints>())
+            .map(|o| o.values.clone())
+            .unwrap_or_default();
+        let (fx, fy) = self.live_object_frame_origin_scaled();
+        let mut ooze = crate::g_code::gcode_class::OozePrevention::new();
+        crate::g_code::init_ooze_prevention(
+            ooze_on,
+            semm,
+            &self.skirt,
+            Point::new(fx, fy),
+            &print_extruders,
+            &filament_map,
+            &extruder_offset,
+            &mut ooze,
+        );
+        self.live_ooze_standby_points = if ooze.enable { Some(ooze.standby_points) } else { None };
         Ok(true)
     }
 
@@ -7541,6 +7753,7 @@ fn emit_layer_by_island(
                             total_tool_changes,
                             // R1038 FIRST_LAYER_PHASE_PIN: GCode.hpp:713 on_first_layer() of this layer.
                             first_layer_contacts: Some((templates.first_layer_contacts(), is_first_layer)),
+                            ooze_standby_points: templates.ooze_standby_points(),
                         };
                         if crate::g_code::set_extruder_multiple_extruders(writer, tool as u32, &st) {
                             *toolchange_count += 1;
@@ -8747,7 +8960,7 @@ impl Print {
         // layer); GCode::process_layer prints such a layer as one more layer with its own tool passes. Taken for
         // both support filaments set. `=0`: supports off the object's layers keep the refusal.
         let own_layers = !at_object_layer
-            && self.objects.len() == 1
+            && (self.objects.len() == 1 || self.several_objects_same_layers())
             && s != 0
             && i != 0
             && !self.config.enable_prime_tower
@@ -8790,11 +9003,39 @@ impl Print {
     /// R1038 SUPPORT_OWN_LAYERS_PASSES: the supports print in the tool loop (support_filament_passes) and some of
     /// their layers lie between the object's layers: the tool ordering takes those layers too.
     fn support_own_layers_passes(&self) -> bool {
-        self.objects.len() == 1
+        (self.objects.len() == 1 || self.several_objects_same_layers())
             && self.support_filament_passes().is_some()
             && !self.objects[0].support_layers.iter().all(|sl| {
                 self.objects[0].layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
             })
+    }
+
+    /// R1040 SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS (faithful): several objects in the tool loop
+    /// (several_objects_tool_loop) whose object layers and support layers lie at the same print_z, one object's as
+    /// the other's: ToolOrdering's constructor for a print collects every object's layers and support layers into the
+    /// LayerTools of their print_z (ToolOrdering.cpp 305-347, 557-603, 1112-1194), so a support layer between two
+    /// object layers gets a LayerTools of its own for every object's supports at that print_z, and
+    /// GCode::process_layer prints each instance's supports in the support / interface filaments' passes there
+    /// (GCode.cpp 5262-5300, 5876-5912), as for one object (SUPPORT_OWN_LAYERS_PASSES). FIDELITY-NOTE: objects whose
+    /// support layers lie at different heights are not taken (their layer lists would interleave). `=0`: one object.
+    fn several_objects_same_layers(&self) -> bool {
+        let eps = crate::libslic3r::EPSILON;
+        let same = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < eps);
+        self.objects.len() > 1
+            && crate::faithful_gate("SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS")
+            && crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP")
+            // (not several_objects_tool_loop itself: it asks support_filament_passes, which asks this)
+            && self.objects.iter().all(|o| o.painted_submeshes.is_empty() && o.raft_lift.is_none())
+            && {
+                let lead = &self.objects[0];
+                let lead_layers: Vec<f64> = lead.layers().iter().map(|l| l.print_z).collect();
+                let lead_support: Vec<f64> = lead.support_layers.iter().map(|l| l.print_z).collect();
+                self.objects[1..].iter().all(|o| {
+                    let layers: Vec<f64> = o.layers().iter().map(|l| l.print_z).collect();
+                    let support: Vec<f64> = o.support_layers.iter().map(|l| l.print_z).collect();
+                    same(&layers, &lead_layers) && same(&support, &lead_support)
+                })
+            }
     }
 
     /// R1038 FIRST_LAYER_PHASE_PIN: GCode.cpp 4862-4908, the `last_contact_z` of GCode::filament_in_first_layer_phase

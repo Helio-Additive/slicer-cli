@@ -316,6 +316,10 @@ pub struct GCodeWriter {
     /// `G17` came back 338 against C++'s 2,029, because 192 of 299 layers have no
     /// overhang of their own yet sit within 0.4mm of one that does.
     layer_overhangs: std::collections::VecDeque<(CoordF, Vec<crate::geometry::ExPolygon>)>,
+    /// R1040 OVERHANGS_PRINT_FRAME: the overhangs above are in print coordinates (each object's moved by its
+    /// instance's shift, GCode.cpp 8398-8410), so a travel is moved there too, by `m_origin` (8436
+    /// `clipped_travel.translate(Point::new_scale(m_origin - xy_offset))`). False: they are in the writer's frame.
+    pub overhangs_print_frame: bool,
     /// R1025 (LIFT_OVERHANGS_AT_LAYER_START): the export handed this layer's overhangs over at the layer's
     /// start, before its supports; the per-object call does not hand them over again.
     pub layer_overhangs_preset: bool,
@@ -570,6 +574,7 @@ impl GCodeWriter {
             // print is a normal lift, not a spiral.
             m_is_current_pos_clear: false,
             layer_overhangs: std::collections::VecDeque::new(),
+            overhangs_print_frame: false,
             layer_overhangs_preset: false,
             lift_windows: Vec::new(),
             // GCode.cpp:6815 `LiftType lift_type = LiftType::SpiralLift;` — the
@@ -999,7 +1004,24 @@ impl GCodeWriter {
                 self.retract_lift
             );
         }
-        let subject = [travel.clone()];
+        // R1040 OVERHANGS_PRINT_FRAME: GCode.cpp 8436, the travel in print (plate) coordinates: `m_origin` is
+        // `-gcode_origin` here, `Point::new_scale` truncates (the plate's xy offset is 0 on the CLI's plate).
+        let subject = if self.overhangs_print_frame {
+            let shift = crate::geometry::Point::new(
+                (-self.gcode_origin_x / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
+                (-self.gcode_origin_y / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
+            );
+            let mut moved = travel.clone();
+            moved.translate(shift);
+            [moved]
+        } else {
+            [travel.clone()]
+        };
+        let travel_bbox = if self.overhangs_print_frame {
+            crate::geometry::BoundingBox::from_points(&subject[0].points)
+        } else {
+            travel_bbox
+        };
         for (_z, overhangs) in &self.layer_overhangs {
             for overhang in overhangs {
                 // GCode.cpp:7013-7017 — bbox reject before the clip.

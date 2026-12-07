@@ -121,3 +121,75 @@ mod tests {
         assert_eq!(b.abs().sub(&Gmpq::from_f64(0.3)).sign(), Sign::ZERO);
     }
 }
+
+fn bitlen(v: &[u32]) -> i64 {
+    match v.last() {
+        None => 0,
+        Some(&top) => (v.len() as i64 - 1) * 32 + (32 - top.leading_zeros()) as i64,
+    }
+}
+
+impl Gmpq {
+    /// Gmpq.h:104-126 `Real_embeddable_traits<Gmpq>::To_interval` (MPFR 3 or later): the value
+    /// rounded away from zero to a double (`mpfr_set_q` and `mpfr_subnormalize` with `MPFR_RNDA`,
+    /// `emin = -1073`, i.e. IEEE double rounding with subnormals); a point interval when that is
+    /// exact and finite, else that double and the next one toward zero (`nextafter(i, 0)`).
+    pub fn to_interval(&self) -> (f64, f64) {
+        use crate::mpzf::{cmp_mag, shl, sub_mag};
+        let (nneg, nm, ne) = self.num.parts();
+        let (dneg, dm, de) = self.den.parts();
+        if nm.is_empty() {
+            return (0.0, 0.0);
+        }
+        let neg = nneg != dneg;
+        // floor(log2(|num| / |den|))
+        let l = bitlen(nm) - bitlen(dm);
+        let a = shl(nm, (-l).max(0) as u64);
+        let b = shl(dm, l.max(0) as u64);
+        let fl = if cmp_mag(&a, &b) != std::cmp::Ordering::Less { l } else { l - 1 };
+        let e = fl + ne - de;
+        let (mag_bits, inexact): (u64, bool) = if e > 1023 {
+            (0x7ff0_0000_0000_0000, true) // overflow: infinity
+        } else {
+            // the unit in the last place of the result
+            let ulp_exp = if e >= -1022 { e - 52 } else { -1074 };
+            let shift = ne - de - ulp_exp;
+            let num_big = if shift >= 0 { shl(nm, shift as u64) } else { nm.to_vec() };
+            let den_big = if shift < 0 { shl(dm, (-shift) as u64) } else { dm.to_vec() };
+            // the quotient is below 2^53
+            let mut rem = num_big;
+            let mut q: u64 = 0;
+            for bit in (0..=54u64).rev() {
+                let d = shl(&den_big, bit);
+                if cmp_mag(&rem, &d) != std::cmp::Ordering::Less {
+                    rem = sub_mag(&rem, &d);
+                    q |= 1u64 << bit;
+                }
+            }
+            let inexact = !rem.is_empty();
+            let q = q + inexact as u64; // away from zero
+            let bits = if ulp_exp == -1074 {
+                q // subnormal (or the smallest normal when q == 2^52)
+            } else {
+                let (q, biased) = if q == 1u64 << 53 { (1u64 << 52, ulp_exp + 1076) } else { (q, ulp_exp + 1075) };
+                if biased >= 2047 {
+                    0x7ff0_0000_0000_0000
+                } else {
+                    ((biased as u64) << 52) | (q - (1u64 << 52))
+                }
+            };
+            (bits, inexact)
+        };
+        let i = f64::from_bits(mag_bits);
+        if !inexact && i.is_finite() {
+            let v = if neg { -i } else { i };
+            return (v, v);
+        }
+        let s = f64::from_bits(mag_bits - 1); // nextafter(i, 0)
+        if neg {
+            (-i, -s)
+        } else {
+            (s, i)
+        }
+    }
+}

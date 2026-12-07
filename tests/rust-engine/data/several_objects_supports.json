@@ -1,0 +1,32 @@
+{
+ "tower": {
+  "status": 0,
+  "lines": 21234,
+  "tool_changes": 12,
+  "object_ids": 124,
+  "spiral_lifts": 359,
+  "g29": [
+   "G29 A X114.303 Y98.3033 I74.9178 J142.968"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 217.697"
+  ],
+  "gcode_without_tower": "173346886ac32b17bc925ed5a4972e10dd1d69f5de3077ae5b1f67630659278f",
+  "gcode": "c45226ad0fa781c53601746603059345c0d073f57745eda64f53e7e72d660575"
+ },
+ "own-support-layers": {
+  "status": 0,
+  "lines": 17486,
+  "tool_changes": 14,
+  "object_ids": 190,
+  "spiral_lifts": 220,
+  "g29": [
+   "G29 A X114.303 Y98.3033 I27.3936 J59.3936"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 217.697"
+  ],
+  "gcode_without_tower": "8111b87bb29965214207c6254a6b6f891c787f09c10155f9188cc37a6fd9bb7f",
+  "gcode": "44c5d576335e6b14100bb4afc4a714236727a7bd701ceccdd132c94edd010595"
+ }
+}

@@ -9,7 +9,7 @@ use crate::exact_predicates_exact_constructions_kernel::Point_2;
 use crate::r#enum::LARGER;
 use std::collections::BTreeMap;
 
-impl<'a> Surface_sweep_2<'a> {
+impl<'a, V: super::Default_visitor_base> Surface_sweep_2<'a, V> {
     /// Surface_sweep_2_impl.h 41-60, `_complete_sweep()`: frees the subcurves (nothing to do here).
     pub(crate) fn _complete_sweep(&mut self) {
         self.overlap_sub_curves.clear();
