@@ -7,7 +7,8 @@ THREEMF_SEVERAL_OBJECTS; before, it refused the project). The projects are slice
 of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r-rs/tests/data/threemf_build_items),
 sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
 one worker. The two cubes with an
-object setting of its own (`wall_loops` 4 on one object) keep the refusal: that is #55 step 3.
+object setting of its own (`wall_loops` 4 on one object) keep the refusal: that is #55 step 3. The two cubes with a
+settings file (`--config`) keep the project's keys the file does not state, as main.cpp loads it over the project.
 
 Usage: python3 threemf_several_objects.py <slicer_cli-rust>
 """
@@ -44,6 +45,19 @@ def main():
             if got != (sha, lines):
                 print(f"FAIL {name}: sha256 / lines {got}, want {(sha, lines)}")
                 failures += 1
+    # The two cubes with a settings file (`--config`, which lacks the project's extruder_nozzle_stats_new): main.cpp
+    # loads it over the project's config, so the project's key stays (R1042 THREEMF_CONFIG_OVER_PROJECT).
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile(os.path.join(DATA, "cubes.3mf"), os.path.join(tmp, "cubes.3mf"))
+        shutil.copyfile(os.path.join(DATA, "cubes_settings.json"), os.path.join(tmp, "settings.json"))
+        run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", "cubes.3mf"], cwd=tmp,
+                             capture_output=True, text=True)
+        out = os.path.join(tmp, "out.gcode")
+        data = open(out, "rb").read() if os.path.exists(out) else b""
+        got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
+        if run.returncode != 0 or got != ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718):
+            print(f"FAIL cubes.3mf --config: exit {run.returncode}, sha256 / lines {got}")
+            failures += 1
     # An object with a setting of its own: not covered yet, so the port still refuses the project.
     with tempfile.TemporaryDirectory() as tmp:
         own = os.path.join(tmp, "own.3mf")
@@ -59,7 +73,7 @@ def main():
         if run.returncode == 0 or os.path.exists(os.path.join(tmp, "out.gcode")):
             print(f"FAIL own.3mf: an object with its own settings was sliced (exit {run.returncode})")
             failures += 1
-    print(f"{len(CASES) + 1} projects, {failures} failures")
+    print(f"{len(CASES) + 2} projects, {failures} failures")
     return 1 if failures else 0
 
 

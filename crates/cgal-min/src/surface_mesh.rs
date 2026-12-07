@@ -1661,6 +1661,23 @@ impl Surface_mesh {
         }
         out
     }
+    /// CGAL/boost/graph/iterator.h:186-266, 779-785 `halfedges_around_source(h, g)`: `h`, then
+    /// `next(opposite(h))` and so on until `h` comes back. A null `h` gives an empty range.
+    pub fn halfedges_around_source(&self, h: SM_Halfedge_index) -> Vec<SM_Halfedge_index> {
+        let mut out = Vec::new();
+        if !h.is_valid() {
+            return out;
+        }
+        let mut pos = h;
+        loop {
+            out.push(pos);
+            pos = self.next(self.opposite(pos));
+            if pos == h {
+                break;
+            }
+        }
+        out
+    }
     /// CGAL/boost/graph/iterator.h:366-440 `halfedges_around_face(h, g)`: `h`, then `next(h)`
     /// and so on until `h` comes back
     pub fn halfedges_around_face(&self, h: SM_Halfedge_index) -> Vec<SM_Halfedge_index> {

@@ -775,21 +775,15 @@ impl AutoOrienter {
         // Eigen::VectorXi ind = Eigen::VectorXi::LinSpaced(vec.size(), 0, vec.size() - 1);
         // Orient.cpp:358
         let mut ind: Vec<i32> = (0..vec.len() as i32).collect();
-        // Orient.cpp:360-370 — std::sort is unstable, so use sort_unstable_by.
+        // Orient.cpp:360-370: `std::sort(ind.data(), ind.data() + ind.size(), rule)`, libc++'s introsort
+        // (crates/libcxx-sort), so equal values keep libc++'s order (R1042; Rust's sort_unstable_by placed ties
+        // elsewhere). Nothing on a slicing path calls this.
         if order == "ascend" {
             // Orient.cpp:361-363 — rule = [vec](i,j){ return vec(i) < vec(j); };
-            ind.sort_unstable_by(|&i, &j| {
-                vec[i as usize]
-                    .partial_cmp(&vec[j as usize])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            libcxx_sort::libcxx_sort(&mut ind, |&i, &j| vec[i as usize] < vec[j as usize]);
         } else {
             // Orient.cpp:366-368 — rule = [vec](i,j){ return vec(i) > vec(j); };
-            ind.sort_unstable_by(|&i, &j| {
-                vec[j as usize]
-                    .partial_cmp(&vec[i as usize])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            libcxx_sort::libcxx_sort(&mut ind, |&i, &j| vec[i as usize] > vec[j as usize]);
         }
         // Orient.cpp:371
         ind
@@ -798,49 +792,33 @@ impl AutoOrienter {
     /// `float target_function(CostItems& costs, bool min_volume)`
     /// Orient.cpp:470-489
     pub fn target_function(&self, costs: &mut CostItems, min_volume: bool) -> f32 {
-        // Orient.cpp:472
+        // R1042: Orient.cpp 527 / 531 as clang contracts them (-ffp-contract=on): every `x + p * q` of the sums is
+        // fma(p, q, x), and in the min_volume arm `TAR_A * (overhang + TAR_B) + RELATIVE_F * num / den` is
+        // fma(TAR_A, overhang + TAR_B, RELATIVE_F * num / den). Nothing on a slicing path calls the orienter.
+        let p = &self.params;
         let mut cost: f32;
-        // float bottom = costs.bottom; //std::min(costs.bottom, params.BOTTOM_MAX);
-        // Orient.cpp:473
         let bottom = costs.bottom;
-        // float bottom_hull = costs.bottom_hull; // std::min(costs.bottom_hull, params.BOTTOM_HULL_MAX);
-        // Orient.cpp:474
         let bottom_hull = costs.bottom_hull;
-        // Orient.cpp:475-479
+        let low_angle = p.use_low_angle_face as i32 as f32;
         if min_volume {
-            // Orient.cpp:477
             let overhang = costs.overhang / 25.0;
-            // Orient.cpp:478
-            cost = self.params.tar_a * (overhang + self.params.tar_b)
-                + self.params.relative_f
-                    * (overhang * self.params.tar_c
-                        + self.params.tar_d
-                        + self.params.tar_laf
-                            * costs.area_laf
-                            * (self.params.use_low_angle_face as i32 as f32))
-                    / (self.params.tar_d
-                        + self.params.contour_f * costs.contour
-                        + self.params.bottom_f * bottom
-                        + self.params.bottom_hull_f * bottom_hull
-                        + self.params.tar_e * overhang
-                        + self.params.tar_proj_area * costs.area_projected);
+            let num = (p.tar_laf * costs.area_laf).mul_add(low_angle, overhang.mul_add(p.tar_c, p.tar_d));
+            let den = p.tar_proj_area.mul_add(
+                costs.area_projected,
+                p.tar_e.mul_add(
+                    overhang,
+                    p.bottom_hull_f.mul_add(bottom_hull, p.bottom_f.mul_add(bottom, p.contour_f.mul_add(costs.contour, p.tar_d))),
+                ),
+            );
+            cost = p.tar_a.mul_add(overhang + p.tar_b, p.relative_f * num / den);
         } else {
-            // Orient.cpp:481
-            let _overhang = costs.overhang;
-            // Orient.cpp:482
-            cost = self.params.relative_f
-                * (costs.overhang * self.params.tar_c
-                    + self.params.tar_d
-                    + self.params.tar_laf
-                        * costs.area_laf
-                        * (self.params.use_low_angle_face as i32 as f32))
-                / (self.params.tar_d
-                    + self.params.contour_f * costs.contour
-                    + self.params.bottom_f * bottom
-                    + self.params.bottom_hull_f * bottom_hull
-                    + self.params.tar_proj_area * costs.area_projected);
+            let num = (p.tar_laf * costs.area_laf).mul_add(low_angle, costs.overhang.mul_add(p.tar_c, p.tar_d));
+            let den = p.tar_proj_area.mul_add(
+                costs.area_projected,
+                p.bottom_hull_f.mul_add(bottom_hull, p.bottom_f.mul_add(bottom, p.contour_f.mul_add(costs.contour, p.tar_d))),
+            );
+            cost = p.relative_f * num / den;
         }
-        // Orient.cpp:484 — cost += (costs.bottom < params.BOTTOM_MIN) * 100;
         cost += ((costs.bottom < self.params.bottom_min) as i32 as f32) * 100.0;
 
         // Orient.cpp:486 — costs.unprintability = costs.unprintability = cost;

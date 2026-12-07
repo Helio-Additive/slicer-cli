@@ -1003,8 +1003,15 @@ pub fn pad_blueprint(
     // Pad.cpp:483  std::vector<ExPolygons> out = slice_mesh_ex(mesh, heights, thrfn);
     // (the 3-arg overload forwards MeshSlicingParamsEx{} defaults,
     //  TriangleMeshSlicer.hpp)
-    let out: Vec<ExPolygons> =
-        slice_mesh_ex_its(mesh, heights, &MeshSlicingParamsEx::default(), thrfn);
+    // R1041 finding / R1042: the default MeshSlicingParamsEx has the identity trafo, which is
+    // `slice_mesh_ex_its_identity` (TriangleMeshSlicer.cpp 1864-1938 with the identity); `slice_mesh_ex_its` is the
+    // print path's slicer in its own frame and gave the blueprint shifted. Faithful gate PAD_BLUEPRINT_IDENTITY_SLICE;
+    // =0 the earlier call.
+    let out: Vec<ExPolygons> = if crate::faithful_gate("PAD_BLUEPRINT_IDENTITY_SLICE") {
+        crate::triangle_mesh_slicer::slice_mesh_ex_its_identity(mesh, heights, &MeshSlicingParamsEx::default(), thrfn)
+    } else {
+        slice_mesh_ex_its(mesh, heights, &MeshSlicingParamsEx::default(), thrfn)
+    };
 
     // Pad.cpp:485-486
     let mut count: usize = 0;

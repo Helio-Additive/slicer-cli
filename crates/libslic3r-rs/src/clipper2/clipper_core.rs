@@ -1174,6 +1174,13 @@ pub fn scale_rect64_from_d(rect: &RectD, scale: f64) -> Rect64 {
     )
 }
 
+/// clipper.core.h:394-415 `ScaleRect` under its C++ name, the instantiation clipper.h uses
+/// (`ScaleRect<int64_t, double>`, RectClip of PathsD); the other three are `scale_rectd_from_64`,
+/// `scale_rect64_from_64` and `scale_rectd_from_d` (R1042).
+pub fn scale_rect(rect: &RectD, scale: f64) -> Rect64 {
+    scale_rect64_from_d(rect, scale)
+}
+
 /// clipper.core.h:394-415 with `T1 = double`, `T2 = int64_t`
 /// C++: inline Rect<T1> ScaleRect(const Rect<T2>& rect, double scale)
 /// The `else` arm: `static_cast<T1>(rect.left * scale)`.
@@ -1459,6 +1466,29 @@ pub fn transform_path64_from_d(path: &PathD) -> Path64 {
         result.push(point64_from_pointd(pt));
     }
     result
+}
+
+/// clipper.core.h:512-537 `ScalePath(path, scale_x, scale_y, error_code)` under its C++ name, the
+/// `ScalePath<int64_t, double>` instantiation (R1042); `scale_path64_from_d_uniform` is the overload with one
+/// scale (539-544), the other instantiations are the `scale_path*_from_*` functions above.
+pub fn scale_path(path: &PathD, scale_x: f64, scale_y: f64, error_code: &mut i32) -> Result<Path64, Clipper2Exception> {
+    scale_path64_from_d(path, scale_x, scale_y, error_code)
+}
+
+/// clipper.core.h:546-571 `ScalePaths(paths, scale_x, scale_y, error_code)` under its C++ name,
+/// `ScalePaths<int64_t, double>` (R1042; the range check of the integral target included).
+pub fn scale_paths(paths: &PathsD, scale_x: f64, scale_y: f64, error_code: &mut i32) -> Result<Paths64, Clipper2Exception> {
+    scale_paths64_from_d(paths, scale_x, scale_y, error_code)
+}
+
+/// clipper.core.h:580-588 `TransformPath` under its C++ name, `TransformPath<int64_t, double>` (R1042).
+pub fn transform_path(path: &PathD) -> Path64 {
+    transform_path64_from_d(path)
+}
+
+/// clipper.core.h:590-597 `TransformPaths` under its C++ name, `TransformPaths<int64_t, double>` (R1042).
+pub fn transform_paths(paths: &PathsD) -> Paths64 {
+    transform_paths64_from_d(paths)
 }
 
 /// clipper.core.h:580-588 with `T1 = double`, `T2 = int64_t`

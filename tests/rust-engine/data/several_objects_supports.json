@@ -88,5 +88,35 @@
   ],
   "gcode_without_tower": "8cd6fd81b828850aac7c18cfb55af6bceb1debfc848f76bf350b730734d3dff8",
   "gcode": "a207dfa62e54e4d471069d29c4d00b7b541a51a49962a199d2f5f5392a94f5f3"
+ },
+ "dontcare-by-object": {
+  "status": 0,
+  "lines": 62629,
+  "tool_changes": 114,
+  "object_ids": 224,
+  "spiral_lifts": 1706,
+  "g29": [
+   "G29 A X66.8506 Y62.1144 I121.796 J133.092"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "08489cc2c868c75a5e7c38d15c7c9c310154a244dd80d7eefb4afe8a6880a297",
+  "gcode": "64399f7b30d86f4d4ede5db983402134804bb1973b72caf5722c563e4ce67adb"
+ },
+ "dontcare-normal-by-object": {
+  "status": 0,
+  "lines": 34455,
+  "tool_changes": 114,
+  "object_ids": 292,
+  "spiral_lifts": 350,
+  "g29": [
+   "G29 A X64.7026 Y59.7026 I126.595 J136.595"
+  ],
+  "wipe_tower_y": [
+   "; wipe_tower_y = 220.697"
+  ],
+  "gcode_without_tower": "b01ec4bbcfc85927e99782393ee344bf1efcc7263fecc6fc5ae484975acfcd5a",
+  "gcode": "1e2c6c4db7de19517dd5c99fda2ba90815ab9d36adaafcd7ba47e945fa1521b7"
  }
 }

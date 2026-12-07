@@ -213,6 +213,35 @@ pub fn collinear_3(p: &Point_3, q: &Point_3, r: &Point_3) -> bool {
     collinear_3_nt::<Mpzf>(p, q, r).expect("the exact stage always answers")
 }
 
+fn compare_slope_3_nt<T: Nt>(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> Option<Comparison_result> {
+    use crate::r#enum::SMALLER;
+    let c = |a: f64| T::from_f64(a);
+    let sq = |a: &T| a.mul(a);
+    let sign_pq = T::compare(&c(q[2]), &c(p[2]))?;
+    let sign_rs = T::compare(&c(s[2]), &c(r[2]))?;
+
+    if sign_pq != sign_rs {
+        return Some(compare_f64(sign_pq.as_i32() as f64, sign_rs.as_i32() as f64));
+    }
+
+    if sign_pq == EQUAL && sign_rs == EQUAL {
+        return Some(EQUAL);
+    }
+
+    let lhs = sq(&c(p[2]).sub(&c(q[2]))).mul(&sq(&c(r[0]).sub(&c(s[0]))).add(&sq(&c(r[1]).sub(&c(s[1])))));
+    let rhs = sq(&c(r[2]).sub(&c(s[2]))).mul(&sq(&c(p[0]).sub(&c(q[0]))).add(&sq(&c(p[1]).sub(&c(q[1])))));
+    let res = T::compare(&lhs, &rhs)?;
+    Some(if sign_pq == SMALLER { res.opposite() } else { res })
+}
+
+/// `Epick::Compare_slope_3()(p, q, r, s)`: Kernel/function_objects.h (CommonKernelFunctors)
+/// `Compare_slope_3`, the slope of `pq` against the slope of `rs` (the signs of the z steps, then
+/// the squared slopes compared as products), through `Filtered_predicate`: `Interval_nt`, then
+/// exactly (the sign of the exact evaluation is unique)
+pub fn compare_slope_3(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> Comparison_result {
+    filtered(|| compare_slope_3_nt::<Interval_nt>(p, q, r, s), || compare_slope_3_nt::<Mpzf>(p, q, r, s))
+}
+
 /// `CGAL::coplanar(p, q, r, s)` (Kernel/global_functions_3.h): `orientation(p, q, r, s) == COPLANAR`
 pub fn coplanar(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> bool {
     orientation_3(p, q, r, s) == crate::r#enum::COPLANAR

@@ -429,6 +429,9 @@ pub struct GCodeWriter {
     /// (`GCode::retract(false, true, ..)`, GCode.cpp:3566), which `Wipe::wipe`
     /// reads as `is_last` (GCode.cpp:440, 498).
     m_is_last_retraction: bool,
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: every Z travel writes its feed rate (text written straight to the file,
+    /// outside the cooling buffer, GCode.cpp 3385-3425: `_travel_to_z` always emits F, GCodeWriter.cpp 762-779).
+    m_every_feedrate: bool,
     /// Wipe distance (mm) — how far to move while wiping
     wipe_distance: CoordF,
 
@@ -611,6 +614,7 @@ impl GCodeWriter {
             tc_retract_probe: false,
             m_toolchange_wipe: false,
             m_is_last_retraction: false,
+            m_every_feedrate: false,
             wipe_distance: 2.0, // Default wipe distance (mm); overridden from settings
             last_travel_accel: 0.0,
             deferred_travel_accel: None,
@@ -880,6 +884,35 @@ impl GCodeWriter {
         }
     }
 
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: `GCode::needs_retraction` (GCode.cpp 8363-8496) whatever the retraction
+    /// state, as `GCode::travel_to` asks it (8205-8240: a writer already retracted then only lifts).
+    pub(crate) fn needs_retraction_any_state(
+        &mut self,
+        from: crate::Point,
+        to: crate::Point,
+        dest_role: crate::extrusion_entity::ExtrusionRole,
+        travel_len_mm: CoordF,
+    ) -> bool {
+        self.needs_retraction_decision(from, to, dest_role, travel_len_mm)
+    }
+
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: runs `f` with every Z travel writing its feed rate (`m_every_feedrate`).
+    pub(crate) fn with_every_feedrate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = std::mem::replace(&mut self.m_every_feedrate, true);
+        let r = f(self);
+        self.m_every_feedrate = prev;
+        r
+    }
+
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: runs `f` with `m_enable_cooling_markers` off (GCode.cpp 3389): a wipe in it
+    /// writes its speed without the `;_WIPE` marker (GCode.cpp 497-498), as the last retraction's does.
+    pub(crate) fn without_cooling_markers<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = std::mem::replace(&mut self.m_is_last_retraction, true);
+        let r = f(self);
+        self.m_is_last_retraction = prev;
+        r
+    }
+
     /// `GCode::travel_to(point, erMixed, ..)` as `append_tcr` uses it for the
     /// travel to the wipe tower (GCode.cpp:1213-1231). The planner of
     /// `reduce_crossing_wall` is disabled for this travel (:1182), so: retract
@@ -954,6 +987,24 @@ impl GCodeWriter {
         // float(1.2) - 0.4f = 0.80000004 drops the layer at 0.8 that the double 1.2 - 0.4 keeps.
         // =0 keeps the double window.
         self.trim_layer_overhangs(print_z);
+    }
+
+    /// R1042 BY_OBJECT_OVERHANG_WINDOW: `is_through_overhang`'s window as the pin gathers it at every travel
+    /// (GCode.cpp 8376-8384 `layers_sorted_for_object` over every object of the print): the given layers replace
+    /// the window (the caller passes every object's layers between the window's low end and `m_layer->print_z`).
+    pub(crate) fn replace_layer_overhangs(&mut self, layers: Vec<(CoordF, Vec<crate::geometry::ExPolygon>)>) {
+        self.layer_overhangs.clear();
+        self.layer_overhangs.extend(layers);
+    }
+
+    /// The low end of `is_through_overhang`'s window for a layer at `print_z`: `max(0.f, float(print_z) - 0.4f)`
+    /// (GCode.cpp 8376-8380, OVERHANG_WINDOW_F32), else the double one.
+    pub(crate) fn layer_overhangs_window_start(print_z: CoordF) -> CoordF {
+        if crate::faithful_gate("OVERHANG_WINDOW_F32") {
+            (0.0f32).max(print_z as f32 - 0.4f32) as CoordF
+        } else {
+            print_z - 0.4
+        }
     }
 
     /// The low end of `is_through_overhang`'s window for a layer at `print_z` (GCode.cpp:8376-8380,
@@ -2461,7 +2512,7 @@ impl GCodeWriter {
             y: None,
             z: Some(z),
             e: None,
-            f: if (f - self.last_emitted_f).abs() > 0.01 {
+            f: if self.m_every_feedrate || (f - self.last_emitted_f).abs() > 0.01 {
                 Some(f)
             } else {
                 None

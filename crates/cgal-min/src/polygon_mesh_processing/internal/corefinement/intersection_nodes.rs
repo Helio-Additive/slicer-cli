@@ -84,4 +84,9 @@ impl Intersection_nodes {
 
     /// intersection_nodes.h:283-284 `all_nodes_created()`
     pub fn all_nodes_created(&mut self) {}
+
+    /// intersection_nodes.h:286-290 `call_put(vpm, vd, i, tm)`: `put(vpm, vd, exact_to_double(enodes[i]))`
+    pub fn call_put(&self, vd: crate::surface_mesh::SM_Vertex_index, i: usize, tm: &Surface_mesh) {
+        tm.set_point(vd, self.get(i));
+    }
 }

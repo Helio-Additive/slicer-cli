@@ -75,3 +75,11 @@ pub fn compare_f64(x: f64, y: f64) -> Comparison_result {
         EQUAL
     }
 }
+
+/// enum.h `enum Bounded_side { ON_UNBOUNDED_SIDE = -1, ON_BOUNDARY, ON_BOUNDED_SIDE }`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bounded_side {
+    ON_UNBOUNDED_SIDE = -1,
+    ON_BOUNDARY = 0,
+    ON_BOUNDED_SIDE = 1,
+}

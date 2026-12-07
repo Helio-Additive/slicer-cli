@@ -1,22 +1,26 @@
 //! CGAL/Polygon_mesh_processing/internal/Corefinement/intersection_callbacks.h (CGAL 5.4): the
 //! callbacks of the face-box / edge-box filter of the corefinement: which faces of one mesh the
-//! edges of the other may cross (`Edge_to_faces`, a `std::map<edge, std::set<face>>`), which faces
+//! edges of the other may cross (`Edge_to_faces`), which faces
 //! are coplanar (`Coplanar_face_set`, a `std::set<std::pair<face, face>>`), and the faces involved,
 //! for the self-intersection check of `throw_on_self_intersection(true)`.
 //!
-//! The outputs are ordered containers, so they do not depend on the order in which
-//! `box_intersection_d` reports the pairs.
+//! `Edge_to_faces` is Boost's unordered map of unordered sets (intersection_impl.h 196-197), whose
+//! order of iteration depends on the order of insertion and so on the order in which
+//! `box_intersection_d` reports the pairs; the corefinement numbers its nodes in that order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use crate::boost::unordered::{Boost_unordered_map, Boost_unordered_set};
 
 use crate::exact_predicates_inexact_constructions_kernel::orientation_3;
 use crate::polygon_mesh_processing::self_intersections::does_self_intersect_range;
 use crate::r#enum::Sign::ZERO;
-use crate::surface_mesh::{SM_Face_index, SM_Halfedge_index, Surface_mesh};
+use crate::surface_mesh::{SM_Edge_index, SM_Face_index, SM_Halfedge_index, Surface_mesh};
 
-/// `std::map<edge_descriptor, std::set<face_descriptor>>` keyed by the edge's index (the order of
-/// `SM_Edge_index::operator<`)
-pub type Edge_to_faces = BTreeMap<u32, BTreeSet<SM_Face_index>>;
+/// intersection_impl.h 196 `typedef boost::unordered_set<face_descriptor> Face_set`
+pub type Face_set = Boost_unordered_set<SM_Face_index>;
+/// intersection_impl.h 197 `typedef boost::unordered_map<edge_descriptor, Face_set> Edge_to_faces`
+pub type Edge_to_faces = Boost_unordered_map<SM_Edge_index, Face_set>;
 /// `std::set<std::pair<face_descriptor, face_descriptor>>`
 pub type Coplanar_face_set = BTreeSet<(SM_Face_index, SM_Face_index)>;
 
@@ -61,7 +65,7 @@ impl<'a> Collect_face_bbox_per_edge_bbox_with_coplanar_handling<'a> {
             // (see remark at the beginning of the file)
             return;
         }
-        self.edge_to_faces.entry(tm_edges.edge(eh).idx()).or_default().insert(tm_faces.face(fh));
+        self.edge_to_faces.entry_or_default(tm_edges.edge(eh)).insert(tm_faces.face(fh));
     }
 }
 

@@ -32,6 +32,10 @@ impl Rand48 {
         Rand48 { x: (1u64 << 16) | 0x330e }
     }
 
+    /// linear_congruential.hpp:390-391, `seed(x0)`: `lcf.seed(cnv(x0))`
+    pub fn seed(&mut self, x0: u32) {
+        self.x = ((x0 as u64) << 16) | 0x330e;
+    }
     /// linear_congruential.hpp:362-363, `max()`
     pub const MAX: u32 = 0x7FFF_FFFF;
 

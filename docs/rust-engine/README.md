@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1041) |
+| Fixture | As brought over (R808) | Now (R1042) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1041:
+missing most often. Lines of the oracle's body the port has verbatim, at R1042:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1041 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1042 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -639,6 +639,25 @@ own tools (rayon, serde, zip, quick-xml), and the checklist no longer
 counts them. Five jobs joined the byte-identical list, seventy-five in all.
 The fixtures keep their bytes.
 
+R1042 made printing by object byte-identical: the second object's offset
+was one corner of the bed's excluded region, which main.cpp scales with
+truncation (3739-3744), and several filaments by object now take a tool
+ordering per object and the tool change before the next object
+(ByObjectPrintData.cpp 86-208, ToolOrdering.cpp 478-553, GCode.cpp
+3393-3406). Two and three cubes, a cube with a box, walls, solid or sparse
+infill on a second filament, and two tees with supports, all by object,
+equal a one-thread `slicer_cli`. "Don't care" supports at heights of their
+own print in the tool loop. A settings file over a 3MF project keeps the
+project's keys the file does not state (main.cpp 9548-9582). The
+Voronoi offset runs on the faithful diagram, the auto-orienter's sort and
+target function and Clipper2's scaling equal the pin's, and SLA's pad
+outline is sliced as the pin slices it. `crates/cgal-min` gained CGAL's
+intersection of two triangle meshes and the corefinement up to its edge
+splits (its nodes are numbered in Boost's unordered-map order, which the
+port reproduces), `orient_to_bound_a_volume` and `does_bound_a_volume`.
+Seventeen jobs joined the byte-identical list, ninety-two in all. The
+fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -915,11 +934,14 @@ object per build item, and the arrangement's settings read as doubles
   several objects whose support filaments are set (R1039, placed as
   `slicer_cli` places them since R1040), and for several objects whose
   support layers lie at their own heights, the same for every object
-  (R1040), and for several objects with "don't care" supports (R1041; with
-  a 3 mm brim 99.91% in order: the bed-mesh area is 0.25 mm off). Several
-  objects whose support layers lie at different heights, "don't care"
-  supports with `flush_into_infill`, and regions with supports still print
-  them before the loop. `nozzle_can_print_layer` is
+  (R1040), for several objects with "don't care" supports (R1041), and for
+  "don't care" supports at heights of their own, by layer or by object
+  (R1042). With a 3 mm brim two tees are 99.91% in order: the live support
+  layers give their `lslices` to the bed-mesh hull where the pin takes
+  `support_islands` (Print.cpp 3061-3080). Several objects whose support
+  layers lie at different heights, "don't care" supports with
+  `flush_into_infill`, and regions with supports still print them before
+  the loop. `nozzle_can_print_layer` is
   ported (R1038) but no job reaches it while a plate of several nozzle
   diameters is refused.
 - Infill patterns: every sparse pattern measured on the pillar without
@@ -930,31 +952,38 @@ object per build item, and the arrangement's settings read as doubles
   region configuration and layer height and have no paint or raft, of
   different heights too (R1039), with supports as above; the others still
   go object by object. Printing by object (`print_sequence`, GCode.cpp
-  3366-3477) is ported for one filament without a tower (R1041): two and
-  three cubes 99.98% and 99.97% in order, the rest from the arrangement,
-  which places the second object 10 scaled units off `slicer_cli`'s.
-  Several filaments by object (a tool ordering per object and the tool
-  change before the next object) still print layer by layer.
+  3366-3477) is ported (R1041) and byte-identical for one filament or
+  several, with or without supports (R1042). Grouping the filaments of a
+  print by object onto several extruders (an H2D, ByObjectPrintData.cpp
+  117-130, 182-203), painted objects, rafts and
+  `first_layer_print_sequence` still print layer by layer.
 - A 3MF project of several objects (#55): plain objects slice one object
   per build item (R1041); objects with settings of their own or modifiers
-  are still refused, and `--config` over such a project loses the project's
-  `extruder_nozzle_stats_new` line. A height range's other settings take
+  are still refused (a settings file over such a project keeps the
+  project's other keys since R1042). A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).
+- The filament temperature types: a `slicer_cli` that finds its resources
+  reads them from `filament_info.json` (PETG and PCTG low temperature, four
+  more types); one that does not uses Print.cpp's fallback lists
+  (3140-3142), which the port has. The references come from a build that
+  does not find them; the port reads the fallback lists only.
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 37.2% of the
-  symbols libslic3r uses from those libraries are ported or verified (152
+  R1041 is that only mathematics for slicing is ported. 37.9% of the
+  symbols libslic3r uses from those libraries are ported or verified (155
   of 409), and 28 engine call sites still use a crates.io stand-in
   (nalgebra, earcutr and boostvoronoi, most of them in the off arms of
   faithful gates). Threads, JSON, serialization, archives, XML, number
   parsing and boost's utilities are done with Rust's own tools (rayon,
   serde, zip, quick-xml, std) and not counted; where such a library's
-  behaviour decides the G-code (a parallel sum's order, a hash map's
+  behaviour decides the result (a parallel sum's order, a hash map's
   iteration order, the text of a number), the calling code reproduces it.
-  Still open in CGAL: the corefinement's later stages,
-  `remove_degenerate_faces`, `orient_to_bound_a_volume` and PMP's
-  `triangulate_hole`.
+  Still open in CGAL: the corefinement after its edge splits (each
+  intersected face's triangulation in Epeck's projection and the output
+  builder), `remove_degenerate_faces` and PMP's `triangulate_hole`. CGAL's
+  corefinement orders two box lists by where the allocator placed them, so
+  the port must take one order as fixed.
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.

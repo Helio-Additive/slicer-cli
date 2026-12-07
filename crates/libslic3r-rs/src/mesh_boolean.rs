@@ -198,8 +198,11 @@ pub mod cgal {
             let polys: Vec<Vec<usize>> = polygons.iter().map(|p| p.to_vec()).collect();
             cgal_min::polygon_mesh_processing::polygon_soup_to_polygon_mesh::polygon_soup_to_polygon_mesh(points, &polys, out)
         }
-        /// `CGALProc::orient_to_bound_a_volume(out)`
-        fn orient_to_bound_a_volume(&self, mesh: &mut EpicMesh);
+        /// `CGALProc::orient_to_bound_a_volume(out)` (MeshBoolean.cpp:157). Default: cgal-min's port
+        /// (R1042, polygon_mesh_processing/orientation.rs, verified against CGAL 5.4).
+        fn orient_to_bound_a_volume(&self, mesh: &mut EpicMesh) {
+            cgal_min::polygon_mesh_processing::orientation::orient_to_bound_a_volume(mesh)
+        }
         /// `CGALProc::corefine_and_compute_difference(A, B, R, p, p)` with
         /// `p = throw_on_self_intersection(true)`
         fn corefine_and_compute_difference(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
@@ -212,8 +215,11 @@ pub mod cgal {
         fn does_self_intersect(&self, mesh: &EpicMesh) -> bool {
             cgal_min::polygon_mesh_processing::self_intersections::does_self_intersect(mesh)
         }
-        /// `CGALProc::does_bound_a_volume(mesh)`
-        fn does_bound_a_volume(&self, mesh: &EpicMesh) -> bool;
+        /// `CGALProc::does_bound_a_volume(mesh)` (MeshBoolean.cpp:490). Default: cgal-min's port
+        /// (R1042, polygon_mesh_processing/orientation.rs, verified against CGAL 5.4).
+        fn does_bound_a_volume(&self, mesh: &EpicMesh) -> bool {
+            cgal_min::polygon_mesh_processing::orientation::does_bound_a_volume(mesh)
+        }
         /// `CGAL::sdf_values(mesh, sdf_property_map)`: the SDF value of every face, by face index.
         fn sdf_values(&self, mesh: &EpicMesh) -> Vec<f64>;
         /// `CGAL::segmentation_from_sdf_values(mesh, sdf, segment_ids, number_of_clusters,
@@ -273,37 +279,55 @@ pub mod cgal {
     /// MeshBoolean.cpp:132-159 `template<class _Mesh> void triangle_mesh_to_cgal(const TriangleMesh&
     /// M, _Mesh& out)`: the soup oriented, made a mesh, oriented to bound a volume; an open mesh
     /// throws.
+    /// (the overload is `of_triangle_mesh::triangle_mesh_to_cgal`; this name forwards to it)
     pub fn triangle_mesh_to_cgal_oriented(
         kernel: &dyn CgalMeshBooleanKernel,
         m: &TriangleMesh,
         out: &mut EpicMesh,
     ) -> Result<(), MeshBooleanError> {
-        if m.empty() {
-            return Ok(());
-        }
+        of_triangle_mesh::triangle_mesh_to_cgal(kernel, m, out)
+    }
 
-        let mut points: Vec<Point_3> = Vec::with_capacity(m.its.vertices.len());
-        let mut indices: Vec<[usize; 3]> = Vec::with_capacity(m.its.indices.len());
-        for v in m.its.vertices.iter() {
-            points.push([v.x as f64, v.y as f64, v.z as f64]);
-        }
-        for f in m.its.indices.iter() {
-            // `_f.cast<size_t>()`
-            indices.push([f[0] as usize, f[1] as usize, f[2] as usize]);
-        }
+    /// The overload of `triangle_mesh_to_cgal` that takes a `TriangleMesh` and an output mesh
+    /// (MeshBoolean.cpp:131-159), named by what it takes
+    pub mod of_triangle_mesh {
+        use super::{cgal_utils, CgalMeshBooleanKernel, EpicMesh, MeshBooleanError, Point_3, TriangleMesh};
 
-        kernel.orient_polygon_soup(&mut points, &mut indices);
-        kernel.polygon_soup_to_polygon_mesh(&points, &indices, out);
+        /// MeshBoolean.cpp:132-159 `template<class _Mesh> void triangle_mesh_to_cgal(const TriangleMesh&
+        /// M, _Mesh& out)`: the soup oriented, made a mesh, oriented to bound a volume; an open mesh
+        /// throws.
+        pub fn triangle_mesh_to_cgal(
+            kernel: &dyn CgalMeshBooleanKernel,
+            m: &TriangleMesh,
+            out: &mut EpicMesh,
+        ) -> Result<(), MeshBooleanError> {
+            if m.empty() {
+                return Ok(());
+            }
 
-        // Number the faces because 'orient_to_bound_a_volume' needs a face <--> index map
-        // (`for (auto face : out.faces()) face = CGAL::SM_Face_index(index++);` assigns to a copy
-        // of each index: the faces of a Surface_mesh are numbered by their index already.)
+            let mut points: Vec<Point_3> = Vec::with_capacity(m.its.vertices.len());
+            let mut indices: Vec<[usize; 3]> = Vec::with_capacity(m.its.indices.len());
+            for v in m.its.vertices.iter() {
+                points.push([v.x as f64, v.y as f64, v.z as f64]);
+            }
+            for f in m.its.indices.iter() {
+                // `_f.cast<size_t>()`
+                indices.push([f[0] as usize, f[1] as usize, f[2] as usize]);
+            }
 
-        if cgal_utils::is_closed(out) {
-            kernel.orient_to_bound_a_volume(out);
-            Ok(())
-        } else {
-            Err(MeshBooleanError("Mesh not watertight".to_string()))
+            kernel.orient_polygon_soup(&mut points, &mut indices);
+            kernel.polygon_soup_to_polygon_mesh(&points, &indices, out);
+
+            // Number the faces because 'orient_to_bound_a_volume' needs a face <--> index map
+            // (`for (auto face : out.faces()) face = CGAL::SM_Face_index(index++);` assigns to a copy
+            // of each index: the faces of a Surface_mesh are numbered by their index already.)
+
+            if cgal_utils::is_closed(out) {
+                kernel.orient_to_bound_a_volume(out);
+                Ok(())
+            } else {
+                Err(MeshBooleanError("Mesh not watertight".to_string()))
+            }
         }
     }
 

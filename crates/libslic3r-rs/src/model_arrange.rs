@@ -442,9 +442,10 @@ pub fn duplicate_objects_arranged(
 /// config)` (the ModelInstance's object passed beside it): `get_arrange_poly` (91-111: the instance's arrange polygon,
 /// `bed_idx` 0), the first extruder's bed and print temperatures (121-144), and (R1040, gate
 /// CLI_ARRANGE_SUPPORT_BRIM_WIDTH) the supports' brim width, the height and the name (158-181). Moved here from
-/// app_slice.rs in R1041. FIDELITY-NOTE: the filament temperature types (146-155) are not set: the pin's
-/// `Print::get_filament_temp_type` reads resources/info/filament_info.json, whose lists differ from the port's
-/// fallback table (print.rs; PETG, PCTG, ASA-CF, TPU-AMS, ...); they matter only for plates mixing temperature types.
+/// app_slice.rs in R1041. The filament temperature types (146-155, R1042 CLI_ARRANGE_FILAMENT_TEMP_TYPE) go through
+/// print.rs's `Print::get_filament_temp_type`, which holds Print.cpp's fallback lists (3140-3142): what slicer_cli reads
+/// when it finds no resources directory; with one it reads resources/info/filament_info.json, whose lists differ
+/// (PETG, PCTG low temperature there, ASA-CF, ASA-AERO, TPU-AMS, PETG-CF added).
 pub fn get_instance_arrange_poly(
     object: &crate::model::ModelObject,
     instance: &crate::model::ModelInstance,
@@ -482,6 +483,24 @@ pub fn get_instance_arrange_poly(
     }
     if let Some(v) = int_at("temperature_vitrification", first_extruder_id) {
         ap.vitrify_temp = v;
+    }
+    // R1042 gate CLI_ARRANGE_FILAMENT_TEMP_TYPE (faithful): ModelArrange.cpp 146-155, the filament temperature type of
+    // the item from its filaments' types (Print::get_filament_temp_type, then get_compatible_filament_type).
+    if crate::faithful_gate("CLI_ARRANGE_FILAMENT_TEMP_TYPE") {
+        let types = config
+            .option("filament_type")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>())
+            .map(|o| o.values.clone());
+        if let Some(types) = types {
+            let mut filament_temp_types = std::collections::BTreeSet::new();
+            for &id in ap.extrude_id_filament_types.keys() {
+                // ConfigOptionVector::get_at: the value at the index, the first one past the end
+                let idx = (id - 1).max(0) as usize;
+                let type_str = types.get(idx).or_else(|| types.first()).cloned().unwrap_or_default();
+                filament_temp_types.insert(crate::print::Print::get_filament_temp_type(&type_str) as i32);
+            }
+            ap.filament_temp_type = crate::print::Print::get_compatible_filament_type(&filament_temp_types);
+        }
     }
     // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
     // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and

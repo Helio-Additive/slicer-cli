@@ -8,7 +8,8 @@ sort_object_instances_by_model_order 2421-2450, Print.cpp 1011-1018), the layer 
 objects, the power-loss recovery closed, the retraction with its wipe (no cooling marker), the move to
 `m_max_layer_z + z_hop`, the travel to the next object's origin, the first layer's temperatures without waiting and
 `printing_by_object_gcode`, and the cooling buffer starts again from there (GCodeEditor::reset); with
-`skirt_per_object` each object without a brim prints its own skirt. R1041 BY_OBJECT_EXPORT. Compared per case: the exit status, the number of G-code lines, the header's layer count, every
+`skirt_per_object` each object without a brim prints its own skirt. R1041 BY_OBJECT_EXPORT; with several
+filaments each object's own tool ordering, R1042 BY_OBJECT_SEVERAL_FILAMENTS. Compared per case: the exit status, the number of G-code lines, the header's layer count, every
 `; layer num/total_layer_count` line, the objects' order, the part-fan lines, the text between the objects and
 the whole file's SHA-256. Keys in OPEN are known to differ and are checked to keep differing, so a fix shows up.
 Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI (the recorded file was
@@ -32,16 +33,27 @@ CASES = {
     # No brim and two skirt loops: each object prints its own skirt (`skirt_per_object`, Print.cpp 3017-3058) on its
     # first layer before its `; OBJECT_ID` line, split where the move to it ended (GCode.cpp 5794-5821).
     "two-cubes-skirt-no-brim": dict(BY_OBJECT, brim_type="no_brim", skirt_loops="2"),
+    # R1042 BY_OBJECT_SEVERAL_FILAMENTS: the sparse infill on filament 2 (two filaments, one extruder): every object
+    # prints its layers in the tools of its own ToolOrdering (ByObjectPrintData.cpp 86-208, ToolOrdering.cpp 478-553),
+    # the next object starting with the filament the previous one ended with, the tool changes GCode::set_extruder's;
+    # with the prime tower enabled the same G-code, as Print::apply turns the tower off for a print by object of
+    # several objects (PrintConfig.cpp 8813-8846 normalize_fdm_2).
+    "two-cubes-sparse-2": dict(BY_OBJECT, sparse_infill_filament="2", filament_colour=["#00AE42", "#E28C00"],
+                               filament_map=["1", "1"], brim_type="no_brim", skirt_loops="2", enable_prime_tower="0"),
+    "two-cubes-sparse-2-tower": dict(BY_OBJECT, sparse_infill_filament="2", filament_colour=["#00AE42", "#E28C00"],
+                                     filament_map=["1", "1"], brim_type="no_brim", skirt_loops="2",
+                                     enable_prime_tower="1"),
+    # No top shell and no skirt: the first object ends on filament 2 and the second starts on filament 1, so the tool
+    # change comes before the move to the second object (GCode.cpp 3393-3406, `set_extruder(.., true)` with the first
+    # layer's height, written straight to the file).
+    "two-cubes-sparse-2-tool-change": dict(BY_OBJECT, sparse_infill_filament="2",
+                                           filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
+                                           brim_type="no_brim", skirt_loops="0", top_shell_layers="0",
+                                           enable_prime_tower="0"),
 }
-# The arrangement places the second cube 10 scaled units (0.0001 mm) off slicer_cli's x (83.9996 against
-# 83.99959000000001 mm in the `arranged` event, the by-object arrangement's internals), which moves a few of its
-# coordinates by 0.001 mm.
-OPEN = {
-    "two-cubes": ["gcode"],
-    "three-cubes": ["gcode"],
-    # Here the second cube's origin itself is one of those coordinates (X81.064 against X81.063 in the move to it).
-    "two-cubes-skirt-no-brim": ["between", "gcode"],
-}
+# None (R1042 CLI_ARRANGE_EXCLUDE_SCALED_TRUNC: the excluded region's corners scaled by truncation as main.cpp scales
+# them, which placed the second cube one scaled unit off): every file is slicer_cli's.
+OPEN = {}
 
 
 def between_objects(lines):

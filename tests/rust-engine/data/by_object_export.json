@@ -51,5 +51,56 @@
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
   "gcode": "e839ed392d90395fef97dc6f07d37a94173f3a3b63fabde6d5d65b554e143516"
+ },
+ "two-cubes-sparse-2": {
+  "status": 0,
+  "lines": 63994,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "a64d7ef4c7345e1c61bb0e9c80ea86e6df9521e072b0c72f951963aea2e63b0d",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "4cb4ac0fb466950c4e90bd0c9f8315ed2b7646388348a952e7f85bc43ce6f55b"
+ },
+ "two-cubes-sparse-2-tower": {
+  "status": 0,
+  "lines": 63994,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "a64d7ef4c7345e1c61bb0e9c80ea86e6df9521e072b0c72f951963aea2e63b0d",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "ef9b45df3f6ed83e579622fdb5e64936a17b07e25b0fb25eb6e8979bf292cd8b"
+ },
+ "two-cubes-sparse-2-tool-change": {
+  "status": 0,
+  "lines": 64169,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "9fd4c1904eaa53b162da98dc5736baa4319ec7be62959e8f453b79448dc92b51",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F5400\nG1 X160.743 Y65.229 E-1.5469\nG1 X160.48 Y65.492 E-.35311\n; WIPE_END\nG1 E-.09999 F1800\n; filament end gcode \n\nG17\nG3 Z26 I1.217 J0 P1  F30000\n;=X1 20251031=\nM620 S0A\nM204 S9000\nG1 Z28.6 F1200\n\nG1 X70 F21000\nG1 Y245\nG1 Y265 F3000\nM400\nM106 P1 S0\nM106 P2 S0\n\nM104 S220\n\n\nM620.11 S1 I1 E-18 F523.843\n\nM400\nG1 X90 F3000\nG1 Y255 F4000\nG1 X100 F5000\nG1 X120 F15000\nG1 X20 Y50 F21000\nG1 Y-3\n\nM620.1 E F523.843 T240\nT0\nM73 E125\nM620.1 E F523.843 T240\n\n\n\nM620.11 S1 I1 E18 F523.843\nM628 S1\nG92 E0\nM73 P50 R213\nG1 E18 F523.843\nM400\nM629 S1\n\nG92 E0\n\nM83\n; FLUSH_START\n; always use highest temperature to flush\nM400\n\nM109 S240\n\n\nG1 E23.7 F523.843 ; do not need pulsatile flushing for start part\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\n\n; FLUSH_END\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\nG91\nG1 X3 F12000; move aside to extrude\nG90\nM83\n\n; FLUSH_START\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\n; FLUSH_END\nM73 P50 R212\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\n\n; FLUSH_START\nM400\nM109 S220\nG1 E2 F523.843 ;Compensate for filament spillage during waiting temperature\n; FLUSH_END\nM400\nG92 E0\nG1 E-2 F1800\nM106 P1 S255\nM400 S3\n\nG1 X70 F5000\nG1 X90 F3000\nG1 Y255 F4000\nG1 X105 F5000\nG1 Y265 F5000\nG1 X70 F10000\nG1 X100 F5000\nG1 X70 F10000\nG1 X100 F5000\n\nG1 X70 F10000\nG1 X80 F15000\nG1 X60\nG1 X80\nG1 X60\nG1 X80 ; shake to put down garbage\nG1 X100 F5000\nG1 X165 F15000; wipe and shake\nG1 Y256 ; move Y to aside, prevent collision\nM400\nG1 Z28.6 F3000\n\nM204 S500\n\n\nM621 S0A\n;_FORCE_RESUME_FAN_SPEED\nM104 S220 ; set nozzle temperature\n; filament start gcode\nM106 P3 S150\n\nM142 P1 R35 S40\nG1 Z26 F30000\nG1 X84 Y175 F30000\nG1 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "ef52c67159f4003917f5ba2c2e3d958822920a4aa03bcf23bbeb432c232917a0"
  }
 }

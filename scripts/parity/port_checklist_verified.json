@@ -7635,5 +7635,80 @@
    "CGAL::Face_filtered_graph"
   ],
   "notes": "Rust: crates/cgal-min/src/boost/graph/face_filtered_graph.rs: the constructor without a selection, set_selected_faces(patch id, patch map), is_in_cc, the filtered vertices / edges / halfedges / faces, halfedge(v) / halfedge(e) / halfedge(f), opposite, source, target, next, prev, face, is_border and the vertex points: what MeshBoolean.cpp 305-334 reaches. Not ported (no libslic3r caller): the other set_selected_faces overloads (a range of patch ids, a range of faces), the view's own index maps, is_selection_valid, degree, out_edges / in_edges, halfedge(u, v)."
+ },
+ {
+  "unit": "Geometry/VoronoiOffset",
+  "round": 1042,
+  "evidence": "tests/voronoi_offset_native_parity.rs (voronoi_offset_matches_the_pin) against tests/data/voronoi_offset/gen.cpp (the pin's Voronoi::edge_offset_contour_intersections, VoronoiOffset.cpp 1012-1327, and both Voronoi::offset overloads, 1329-1511 and 1513-1522, on Geometry::VoronoiDiagram without repair): 149 random star polygons, every third with a hole, four offsets each (two inside, two outside, 50 to 1,550 thousand units, discretization error 2 to 22 thousand), built with the faithful boost-polygon-voronoi; geometry/voronoi_offset.rs boost_polygon::edge_offset_contour_intersections gives every half-edge's point and mark bit for bit and boost_polygon::offset_with_distances / boost_polygon::offset the same polygons point for point in 590 of 590 offsets (673 polygons), through detail::first_circle_segment_intersection_parameter, point_point_equal_distance_points and line_point_equal_distance_points (with clang's contractions applied in R1042) and edge_offset_has_intersection. 6 offsets on which the pin crashes (a null edge out of next_offset_edge) and one diagram boost leaves degenerate are skipped. The same test (and tests/voronoi_signed_distances_native_parity.rs) runs boost_polygon::annotate_inside_outside on every diagram, whose on-contour decisions go through boost_polygon::detail::on_site and detail::vertex_equal_to_point (VoronoiOffset.cpp 203-246, boost's ulp_comparison with 128 ULPs from the faithful crate); every category, signed distance and offset depends on them.",
+  "functions": [
+   "edge_offset_contour_intersections",
+   "offset",
+   "first_circle_segment_intersection_parameter",
+   "point_point_equal_distance_points",
+   "line_point_equal_distance_points",
+   "edge_offset_has_intersection",
+   "vertex_equal_to_point",
+   "on_site"
+  ]
+ },
+ {
+  "unit": "clipper2/clipper.core",
+  "round": 1042,
+  "evidence": "tests/clipper2_scale_native_parity.rs (clipper2_scale_matches_the_pin) against tests/data/clipper2_scale/gen.cpp (the pin's Clipper2 clipper.core.h templates compiled with the engine's flags): clipper2/clipper_core.rs scale_rect (ScaleRect<int64_t, double>) and the other three ScaleRect instantiations on 2,000 random rectangles and scales; scale_path (ScalePath<int64_t, double>, scale_x / scale_y) and ScalePath<double, int64_t> with one scale, transform_path (TransformPath<int64_t, double>) and TransformPath<double, int64_t> on 1,500 random paths; scale_paths (ScalePaths<int64_t, double>, with the range check of an integral target) and ScalePaths<double, int64_t> with one scale, transform_paths on 500 random path sets: results, error codes and the 486 throws (zero scales and scales out of range, where the engine's Clipper2 throws and the port returns the error) equal bit for bit.",
+  "functions": [
+   "ScaleRect",
+   "ScalePath",
+   "ScalePaths",
+   "TransformPath",
+   "TransformPaths"
+  ]
+ },
+ {
+  "unit": "Orient",
+  "round": 1042,
+  "evidence": "tests/orient_argsort_native_parity.rs (orient_argsort_matches_the_pin) against tests/data/orient_argsort/gen.cpp, which compiles the pin's Orient.cpp translation unit with the engine's flags (AutoOrienter is defined in the .cpp) and calls AutoOrienter::argsort: orient.rs AutoOrienter::argsort, now through crates/libcxx-sort (libc++ std::sort), gives the same index order as the pin for \"ascend\" and \"descend\" on 600 random float vectors of 0 to 300 entries, two in three with many equal values: 1,200 of 1,200 (Rust's sort_unstable_by, the earlier body, differed in 702). tests/orient_candidates_native_parity.rs (orient_candidates_match_the_pin) against tests/data/orient_candidates/gen.cpp (the same translation unit, an orienter of a cube whose candidate list is replaced): AutoOrienter::quantize_vec3f on 2,000 random vectors and AutoOrienter::add_supplements then AutoOrienter::remove_duplicates (Eigen isApprox with tolerances 1e-1 to 1e-7) on 400 candidate lists with near duplicates, near-zero vectors and the supplements' own directions, bit for bit (1,367 candidates removed). tests/orient_target_native_parity.rs (orient_target_function_matches_the_pin) against tests/data/orient_target/gen.cpp (the same translation unit): AutoOrienter::target_function on 3,000 random costs and parameters (one in four the defaults), both arms, the result and costs.unprintability bit for bit after R1042 applied clang's contractions to Orient.cpp 527 / 531 (the unfused body differed in 924).",
+  "functions": [
+   "AutoOrienter::argsort",
+   "AutoOrienter::quantize_vec3f",
+   "AutoOrienter::add_supplements",
+   "AutoOrienter::remove_duplicates",
+   "AutoOrienter::target_function"
+  ]
+ },
+ {
+  "unit": "ModelArrange",
+  "round": 1042,
+  "functions": [
+   "get_instance_arrange_poly"
+  ],
+  "evidence": "Every branch now ported (R1042 adds the filament temperature types, ModelArrange.cpp 146-155, through Print::get_filament_temp_type with Print.cpp's fallback lists, which a slicer_cli build limited to one worker reads as it runs without a resources directory). Compared with that slicer_cli's output through the command line's arrangement, which calls it for every instance: tests/rust-engine/arrange_support_brim_width.py (five cases: normal(auto), normal(manual), tree(auto), tree with raft_first_layer_expansion 30, no supports; the arranged event and the first layer's extent equal), tests/rust-engine/by_object_export.py's two-cubes, three-cubes and two-cubes-skirt-no-brim (whole files byte-identical, the arrangement in print by object) and the identical jobs tees-support-two-filaments-normal-slice-2 and tees-support-two-filaments-tree-slice-2."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1042,
+  "evidence": "crates/cgal-min/tests/orient_to_bound_a_volume_native_parity.rs (vectors from crates/cgal-min/tests/data/orient_to_bound_a_volume/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_bound_a_volume(tm), then PMP::orient_to_bound_a_volume(tm) with the default named parameters, as MeshBoolean.cpp 157 calls it, then does_bound_a_volume again, on 300 closed Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh: up to four boxes or rotated spheres nested around one centre, two nests side by side, separate cubes, octahedra and spheres, each component outward or inward at random; the vertical ray of Side_of_triangle_mesh meets the outer boxes' face diagonals, so the random-ray arm with CGAL::Random(1340818006) runs 408 times): the whole mesh after the orientation (every halfedge's next, prev, target and face, every vertex's halfedge) equal in all 300 (241 reoriented), and both answers equal; 1 passed. The parts are verified on their own too: crates/cgal-min/tests/orientation_native_parity.rs (connected_components, internal::is_outward_oriented at every component's top vertex, is_outward_oriented, reverse_face_orientations of a face range and of the mesh: 300 meshes, 660 components) and crates/cgal-min/tests/random_native_parity.rs (CGAL::Random's seeding, get_double, get_int over 6 seeds, 1,200 values; Random_points_on_sphere_3 at the ray-cast seed, 4,000 points, 8 of them one ulp off in x or y where the pin's build calls __sincos_stret).",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::orient_to_bound_a_volume"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/orientation.rs (orient_to_bound_a_volume, the arm of volume_connected_components it runs up to the i_used_for_volume_orientation return, internal::is_outward_oriented, reverse_face_orientations_range), polygon_mesh_processing/connected_components.rs, side_of_triangle_mesh.rs, polygon_mesh_processing/internal/side_of_triangle_mesh/{point_inside_vertical_ray_cast,ray_3_triangle_3_traversal_traits}.rs, intersections_3/ray_3_triangle_3_do_intersect.rs, random.rs, point_generators_3.rs, Epick compare_slope_3. FIDELITY-NOTE: Side_of_triangle_mesh walks the face range's triangles in order where C++ walks an AABB tree; the tree only skips triangles whose intersection call changes nothing, and the order can only decide which of a degenerate crossing or the point on a triangle stops a walk, which leaves the answer unchanged (module doc of point_inside_vertical_ray_cast.rs). The random directions use f64::sin / f64::cos by default; a caller can pass the pin's __sincos_stret (Random_points_on_sphere_3::new_with_sin_cos)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1042,
+  "evidence": "crates/cgal-min/tests/orient_to_bound_a_volume_native_parity.rs (vectors from crates/cgal-min/tests/data/orient_to_bound_a_volume/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::does_bound_a_volume(tm) with the default named parameters, as MeshBoolean.cpp 490 calls it, on 300 closed Surface_mesh<Epick::Point_3> (up to four boxes or rotated spheres nested around one centre, two nests side by side, separate cubes, octahedra and spheres, each component outward or inward at random; the nesting test's random-ray arm runs) before PMP::orient_to_bound_a_volume and again after it): the answer equal in all 600 calls (126 of 300 bound a volume before the orientation, 300 after); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::does_bound_a_volume"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/orientation.rs (does_bound_a_volume; volume_connected_components in its i_used_as_a_predicate arm: the nesting as for orient_to_bound_a_volume, then the level-0 consistency, the outer boundaries' orientation and the nested components' orientation against their parent, 0 at the first inconsistency; Volume_error_code), on the same Side_of_triangle_mesh as the orient_to_bound_a_volume entry (its FIDELITY-NOTE applies). No self-intersection tests: the pin's call passes none (do_self_intersection_tests defaults to false)."
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1042,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_bound_a_volume_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/mesh_boolean_bound_a_volume/gen.cpp, built with the engine's compile and link line with MeshBoolean.cpp included: the pin's MeshBoolean::cgal::triangle_mesh_to_cgal(const TriangleMesh&, _EpicMesh&) (MeshBoolean.cpp 131-159: CGALProc::orient_polygon_soup, polygon_soup_to_polygon_mesh, is_closed, CGALProc::orient_to_bound_a_volume, or the throw 'Mesh not watertight') and MeshBoolean::cgal::does_bound_a_volume(const CGALMesh&) (486-492) on 240 indexed triangle sets with float vertices: up to four boxes nested around one centre, separate boxes, octahedra beside a box, each component listed outward or inward at random, and open grids; the Rust of_triangle_mesh::triangle_mesh_to_cgal (through triangle_mesh_to_cgal_oriented) and does_bound_a_volume on ModelMesh::from_its of the same sets with the kernel trait's default bodies (cgal-min's orient_polygon_soup, polygon_soup_to_polygon_mesh, orient_to_bound_a_volume, does_bound_a_volume)): the 60 throws, and for the 180 closed meshes the whole Surface_mesh after the conversion (every halfedge's next, prev, target and face, every vertex's halfedge and point, every face's halfedge) and the answer (all bound a volume) equal; 1 passed.",
+  "functions": [
+   "does_bound_a_volume",
+   "triangle_mesh_to_cgal"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/mesh_boolean.rs: cgal::does_bound_a_volume (MeshBoolean.cpp 486-492), cgal::of_triangle_mesh::triangle_mesh_to_cgal (the TriangleMesh overload, 131-159; cgal::triangle_mesh_to_cgal_oriented forwards to it), CgalMeshBooleanKernel's default orient_to_bound_a_volume / does_bound_a_volume (cgal-min, R1042). triangle_mesh_to_cgal here is the overload at line 132 of the checklist's MeshBoolean section."
  }
 ]

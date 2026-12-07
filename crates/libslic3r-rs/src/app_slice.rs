@@ -3811,6 +3811,21 @@ pub fn slice_3mf_to_gcode_for_cli(
     } else {
         None
     };
+    // R1042 THREEMF_CONFIG_OVER_PROJECT (faithful): main.cpp loads `--config` with load_json_config into the config the
+    // project already filled (9548-9582: `load_profile(...)` over `config`), so a key the settings file does not state
+    // keeps the project's value (the project's `extruder_nozzle_stats_new`, say). Added after the steps that read what
+    // the file itself states (the nozzle map's provenance, the plate, the printer), as load_json_config learns those
+    // from the file while it loads it; `=0`, the settings file alone.
+    if settings_override.is_some() && crate::faithful_gate("THREEMF_CONFIG_OVER_PROJECT") {
+        if let (Some(serde_json::Value::Object(project)), Some(map)) = (
+            embedded_settings.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
+            settings_value.as_object_mut(),
+        ) {
+            for (key, value) in project {
+                map.entry(key).or_insert(value);
+            }
+        }
+    }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     engine_settings_as_the_pin_reads(&mut settings_value);
     if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
@@ -7436,8 +7451,19 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
             boxes.push(bb.unwrap());
         }
     }
+    // R1042 gate CLI_ARRANGE_EXCLUDE_SCALED_TRUNC (faithful): main.cpp 3739-3744 builds each box's corners with
+    // `scaled(...)`, i.e. `coord_t(v / SCALING_FACTOR)`, truncated (18 mm is 1,799,999); `=0` rounds (1,800,000).
+    // The by-object arrangement places the objects against the excluded region's inflated edge, so the unit moved
+    // the second object (83.9996 against 83.99959 mm).
+    let trunc = crate::faithful_gate("CLI_ARRANGE_EXCLUDE_SCALED_TRUNC");
     for (index, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
-        let s = crate::scale;
+        let s = |v: f64| -> crate::Coord {
+            if trunc {
+                (v / crate::libslic3r::SCALING_FACTOR) as crate::Coord
+            } else {
+                crate::scale(v)
+            }
+        };
         let contour = crate::geometry::Polygon::from_points(vec![
             crate::Point::new(s(x0), s(y0)),
             crate::Point::new(s(x1), s(y0)),

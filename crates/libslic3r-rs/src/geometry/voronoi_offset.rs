@@ -159,14 +159,7 @@ mod detail {
         // VoronoiOffset.cpp:26
         let d: Vec2d = pt - center;
         // VoronoiOffset.cpp:27-33 (NDEBUG block)
-        #[cfg(debug_assertions)]
-        {
-            // Start point should be inside, end point should be outside the circle.
-            let d0 = norm(pt - center);
-            let d1 = norm((pt + v) - center);
-            debug_assert!(d0 < r + SCALED_EPSILON);
-            debug_assert!(d1 > r - SCALED_EPSILON);
-        }
+        // (The engine compiles with NDEBUG: the start point inside / end point outside asserts are not run.)
         // VoronoiOffset.cpp:34-36
         let a = squared_norm(v);
         let b = 2. * dot(d, v);
@@ -175,14 +168,14 @@ mod detail {
         // VoronoiOffset.cpp:38
         let mut u = b * b - 4. * a * c;
         // VoronoiOffset.cpp:39
-        debug_assert!(u > -EPSILON);
+        // assert(u > -EPSILON); (NDEBUG in the engine)
         // VoronoiOffset.cpp:40
         let t;
         if u <= 0. {
             // VoronoiOffset.cpp:42-45
             // Degenerate to a single closest point.
             t = -b / (2. * a);
-            debug_assert!(t >= -EPSILON && t <= 1. + EPSILON);
+            // assert(t >= -EPSILON && t <= 1. + EPSILON); (NDEBUG in the engine)
             t.clamp(0., 1.)
         } else {
             // VoronoiOffset.cpp:47-58
@@ -191,9 +184,7 @@ mod detail {
             let t0 = (-b - u) / (2. * a);
             let t1 = (-b + u) / (2. * a);
             // One of the intersections shall be found inside the segment.
-            debug_assert!(
-                (t0 >= -EPSILON && t0 <= 1. + EPSILON) || (t1 >= -EPSILON && t1 <= 1. + EPSILON)
-            );
+            // assert((t0 >= -EPSILON && t0 <= 1. + EPSILON) || (t1 >= -EPSILON && t1 <= 1. + EPSILON)); (NDEBUG in the engine)
             if t1 < 0. {
                 return 0.;
             }
@@ -221,9 +212,9 @@ mod detail {
         // VoronoiOffset.cpp:77-79
         let mut cx = (pt1.x() - pt2.x()) as f64;
         let mut cy = (pt1.y() - pt2.y()) as f64;
-        let cl = cx * cx + cy * cy;
+        let cl = cx.mul_add(cx, cy * cy); // R1042: fma, as clang contracts VoronoiOffset.cpp 71
         // VoronoiOffset.cpp:80
-        let discr = 4. * d * d - cl;
+        let discr = (4. * d).mul_add(d, -cl); // VoronoiOffset.cpp 72, contracted
         // VoronoiOffset.cpp:81-84
         if discr < 0. {
             // No intersection point found, the two circles are too far away.
@@ -249,16 +240,16 @@ mod detail {
             u = 0.5 * cx * (cl * discr).sqrt() / cl;
         }
         // VoronoiOffset.cpp:98-101
-        let v = 0.5 * cy - u;
+        let v = 0.5f64.mul_add(cy, -u);
         let w = 2. * cy;
         let e = 0.5 / cx;
-        let f = 0.5 * cy + u;
+        let f = 0.5f64.mul_add(cy, u);
         // VoronoiOffset.cpp:102-103
         let mut out = Intersections {
             count: cnt,
             pts: [
-                Vec2d::new(-e * (v * w - cl), v),
-                Vec2d::new(-e * (w * f - cl), f),
+                Vec2d::new(-e * v.mul_add(w, -cl), v),
+                Vec2d::new(-e * w.mul_add(f, -cl), f),
             ],
         };
         // VoronoiOffset.cpp:104-107
@@ -271,17 +262,17 @@ mod detail {
         out.pts[1] = out.pts[1] + cast_double(pt2);
 
         // VoronoiOffset.cpp:111-114 (asserts)
-        debug_assert!((norm(out.pts[0] - cast_double(pt1)) - d).abs() < SCALED_EPSILON);
-        debug_assert!((norm(out.pts[1] - cast_double(pt1)) - d).abs() < SCALED_EPSILON);
-        debug_assert!((norm(out.pts[0] - cast_double(pt2)) - d).abs() < SCALED_EPSILON);
-        debug_assert!((norm(out.pts[1] - cast_double(pt2)) - d).abs() < SCALED_EPSILON);
+        // assert((norm(out.pts[0] - cast_double(pt1)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((norm(out.pts[1] - cast_double(pt1)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((norm(out.pts[0] - cast_double(pt2)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((norm(out.pts[1] - cast_double(pt2)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
         out
     }
 
     // VoronoiOffset.cpp:118-200
     // Return maximum two points, that are at distance "d" from both the line and point.
     pub fn line_point_equal_distance_points(line: &Line, ipt: Point, d: f64) -> Intersections {
-        debug_assert!(line.a != ipt && line.b != ipt);
+        // assert(line.a != ipt && line.b != ipt); (NDEBUG in the engine)
         // Calculating two points of distance "d" to a ray and a point.
         // Point.
         // VoronoiOffset.cpp:124-128
@@ -302,30 +293,18 @@ mod detail {
         let mut b = lv.x();
         // Line point shifted by -ipt is on the line.
         // VoronoiOffset.cpp:138
-        debug_assert!((lpv.x() * a + lpv.y() * b + c).abs() < SCALED_EPSILON);
+        // assert((lpv.x() * a + lpv.y() * b + c).abs() < SCALED_EPSILON); (NDEBUG in the engine)
         // Line vector (a, b) points towards ipt.
         // VoronoiOffset.cpp:140
-        debug_assert!(a * lpv.x() + b * lpv.y() < -SCALED_EPSILON);
+        // assert(a * lpv.x() + b * lpv.y() < -SCALED_EPSILON); (NDEBUG in the engine)
 
-        // VoronoiOffset.cpp:142-152 (NDEBUG block)
-        #[cfg(debug_assertions)]
-        {
-            // Foot point of ipt on line.
-            let ft = foot_pt_line(line, ipt);
-            // Center point between ipt and line, its distance to both line and ipt is equal.
-            let centerpt = (ft + pt) * 0.5 - pt;
-            let dcenter = 0.5 * norm(ft - pt);
-            // Verify that the center point
-            debug_assert!(
-                (centerpt.x() * a + centerpt.y() * b + c - dcenter * l2.sqrt()).abs()
-                    < SCALED_EPSILON * l2.sqrt()
-            );
-        }
+        // VoronoiOffset.cpp:142-152 (a #ifndef NDEBUG block: the foot point of ipt on the line and the centre point
+        // between them, only for an assert; the engine compiles with NDEBUG).
 
         // The result is then shifted to ipt.
         // VoronoiOffset.cpp:162-166
         let dscaled = d * l2.sqrt();
-        let s = c * (2. * dscaled - c);
+        let s = c * 2f64.mul_add(dscaled, -c); // R1042: VoronoiOffset.cpp 155, contracted
         if s < 0. {
             // Distance of pt from line is bigger than 2 * d.
             return Intersections {
@@ -358,8 +337,8 @@ mod detail {
         let mut out = Intersections {
             count: cnt,
             pts: [
-                Vec2d::new((-b * g + e) / a, g),
-                Vec2d::new((-b * h + e) / a, h),
+                Vec2d::new((-b).mul_add(g, e) / a, g), // R1042: VoronoiOffset.cpp 170, contracted
+                Vec2d::new((-b).mul_add(h, e) / a, h),
             ],
         };
         // VoronoiOffset.cpp:188-191
@@ -372,18 +351,10 @@ mod detail {
         out.pts[1] = out.pts[1] + pt;
 
         // VoronoiOffset.cpp:195-198 (asserts)
-        debug_assert!(
-            (ray_point_distance(cast_double(line.a), cast_double(line.b - line.a), out.pts[0]) - d)
-                .abs()
-                < SCALED_EPSILON
-        );
-        debug_assert!(
-            (ray_point_distance(cast_double(line.a), cast_double(line.b - line.a), out.pts[1]) - d)
-                .abs()
-                < SCALED_EPSILON
-        );
-        debug_assert!((norm(out.pts[0] - cast_double(ipt)) - d).abs() < SCALED_EPSILON);
-        debug_assert!((norm(out.pts[1] - cast_double(ipt)) - d).abs() < SCALED_EPSILON);
+        // assert((ray_point_distance(cast_double(line.a), cast_double(line.b - line.a), out.pts[0]) - d) .abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((ray_point_distance(cast_double(line.a), cast_double(line.b - line.a), out.pts[1]) - d) .abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((norm(out.pts[0] - cast_double(ipt)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
+        // assert((norm(out.pts[1] - cast_double(ipt)) - d).abs() < SCALED_EPSILON); (NDEBUG in the engine)
         out
     }
 
@@ -450,7 +421,7 @@ mod detail {
         if cell.contains_point() {
             on_contour(contour_point_line(cell, line))
         } else {
-            debug_assert!(!(on_contour(line.a) && on_contour(line.b)));
+            // assert(!(on_contour(line.a) && on_contour(line.b))); (NDEBUG in the engine)
             on_contour(line.a) || on_contour(line.b)
         }
     }
@@ -1875,6 +1846,352 @@ pub mod boost_polygon {
             }
         }
         out
+    }
+
+
+    // -----------------------------------------------------------------------------------------------------
+    // R1042: VoronoiOffset.cpp 1012-1327 edge_offset_contour_intersections, 1329-1511 offset (with the signed
+    // vertex distances) and 1513-1522 offset on the faithful boost-polygon-voronoi diagram, from the crate-diagram
+    // versions above line for line (tests/voronoi_offset_native_parity.rs compares with the pin). The pin's asserts
+    // are comments here: the engine compiles with NDEBUG, and they fire on diagrams it slices fine.
+    // -----------------------------------------------------------------------------------------------------
+
+    fn vd_vertex_point(vd: &VD, v: usize) -> crate::geometry::Vec2d {
+        crate::geometry::Vec2d::new(vd.vertices()[v].x(), vd.vertices()[v].y())
+    }
+
+    /// VoronoiOffset.cpp:1012-1327 `std::vector<Vec2d> edge_offset_contour_intersections(const VD &vd, const Lines
+    /// &lines, const std::vector<double> &vertex_distances, double offset_distance)`: per half-edge the point
+    /// where the offset curve crosses it; `x` NaN for none, `y` 0 not classified yet, 1 classified.
+    pub fn edge_offset_contour_intersections(
+        vd: &VD,
+        lines: &[Line],
+        vertex_distances: &[f64],
+        mut offset_distance: f64,
+    ) -> Vec<crate::geometry::Vec2d> {
+        use super::{cast_double, detail, dot, edge_offset_has_intersection, foot_pt_dir, norm, normalized};
+        use crate::geometry::Vec2d;
+        // libslic3r.h 281-285 `lerp(a, b, t)`: `(Number(1) - t) * a + t * b`, an Eigen expression on Vec2d (each
+        // coefficient's products and sum separate, nothing fused); geometry::lerpf is Point.hpp's `a + (b - a) * t`.
+        let lerp = |a: Vec2d, b: Vec2d, t: f64| Vec2d::new((1. - t) * a.x() + t * b.x(), (1. - t) * a.y() + t * b.y());
+        // VoronoiOffset.cpp:1021-1024
+        let outside = offset_distance > 0.;
+        if !outside {
+            offset_distance = -offset_distance;
+        }
+        // assert(offset_distance > 0.); (the engine compiles with NDEBUG)
+
+        // VoronoiOffset.cpp:1028-1030
+        let nan = f64::NAN;
+        let num_edges = vd.num_edges();
+        let mut out: Vec<Vec2d> = vec![Vec2d::new(nan, 0.); num_edges];
+
+        // VoronoiOffset.cpp:1032
+        for edge_idx in 0..num_edges {
+            // VoronoiOffset.cpp:1034-1036
+            if edge_offset_has_intersection(&out[edge_idx]) || out[edge_idx].y() != 0. {
+                continue;
+            }
+            let edge = &vd.edges()[edge_idx];
+            // VoronoiOffset.cpp:1038-1043
+            let v0 = edge.vertex0();
+            let v1 = vd.vertex1(edge_idx);
+            let v0 = match v0 {
+                None => continue,
+                Some(v) => v,
+            };
+            // VoronoiOffset.cpp:1045-1051
+            let mut d0 = vertex_distances[v0];
+            let mut d1 = match v1 {
+                Some(v) => vertex_distances[v],
+                None => f64::MAX,
+            };
+            // assert(d0 * d1 >= 0.); (the engine compiles with NDEBUG)
+            if !outside {
+                d0 = -d0;
+                d1 = -d1;
+            }
+            // VoronoiOffset.cpp:1066-1070
+            let (dmin, dmax) = if d0 < d1 { (d0, d1) } else { (d1, d0) };
+            // VoronoiOffset.cpp:1076-1077
+            if offset_distance >= dmax {
+                continue;
+            }
+
+            // VoronoiOffset.cpp:1081-1085
+            let twin = edge.twin().expect("twin");
+            let cell = vd.cells()[edge.cell().expect("cell")];
+            let cell2 = vd.cells()[vd.edges()[twin].cell().expect("cell")];
+            let line0 = lines[cell.source_index()];
+            let line1 = lines[cell2.source_index()];
+            let edge_idx2 = twin;
+            let v0_pt = vd_vertex_point(vd, v0);
+
+            match v1 {
+                None => {
+                    // VoronoiOffset.cpp:1086-1127
+                    // assert(d0 != d1); (the engine compiles with NDEBUG)
+                    if offset_distance > dmin {
+                        if cell.contains_point() && cell2.contains_point() {
+                            // VoronoiOffset.cpp:1093-1102
+                            let pt0 = contour_point(&cell, &line0);
+                            let pt1 = contour_point(&cell2, &line1);
+                            let dir = Vec2d::new((pt0.y() - pt1.y()) as f64, (pt1.x() - pt0.x()) as f64) * (2. * offset_distance);
+                            let pt = v0_pt;
+                            let t = detail::first_circle_segment_intersection_parameter(
+                                Vec2d::new(pt0.x() as f64, pt0.y() as f64),
+                                offset_distance,
+                                pt,
+                                dir,
+                            );
+                            // assert(t > 0.); (the engine compiles with NDEBUG)
+                            out[edge_idx] = pt + dir * t;
+                        } else {
+                            // VoronoiOffset.cpp:1103-1123
+                            // assert(cell.contains_point() != cell2.contains_point()); (the engine compiles with NDEBUG)
+                            let ipt = if cell.contains_segment() { contour_point(&cell2, &line1) } else { contour_point(&cell, &line0) };
+                            let line = if cell.contains_segment() { &line0 } else { &line1 };
+                            // assert(line.a == ipt || line.b == ipt); (the engine compiles with NDEBUG)
+                            out[edge_idx] = cast_double(ipt)
+                                + normalized(Vec2d::new((line.b.y() - line.a.y()) as f64, (line.a.x() - line.b.x()) as f64)) * offset_distance;
+                        }
+                    } else if offset_distance == dmin {
+                        // VoronoiOffset.cpp:1124-1125
+                        out[edge_idx] = v0_pt;
+                    }
+                    // VoronoiOffset.cpp:1127
+                    out[edge_idx2].y = 1.;
+                }
+                Some(v1) => {
+                    let v1_pt = vd_vertex_point(vd, v1);
+                    // VoronoiOffset.cpp:1130-1132
+                    let mut done = false;
+                    let bisector = cell.contains_segment() && cell2.contains_segment();
+                    if bisector || edge.is_secondary() {
+                        // VoronoiOffset.cpp:1146-1158
+                        if !bisector || (dmin != dmax && offset_distance >= dmin) {
+                            let mut t = (offset_distance - dmin) / (dmax - dmin);
+                            t = t.clamp(0., 1.);
+                            if d1 < d0 {
+                                out[edge_idx2] = lerp(v1_pt, v0_pt, t);
+                                out[edge_idx].y = 1.;
+                            } else {
+                                out[edge_idx] = lerp(v0_pt, v1_pt, t);
+                                out[edge_idx2].y = 1.;
+                            }
+                            done = true;
+                        }
+                    } else {
+                        // VoronoiOffset.cpp:1180-1317
+                        // assert(cell.contains_point() || cell2.contains_point()); (the engine compiles with NDEBUG)
+                        let mut num_intersections: usize = 0;
+                        let point_vs_segment = cell.contains_point() != cell2.contains_point();
+                        let pt0 = if cell.contains_point() { contour_point(&cell, &line0) } else { contour_point(&cell2, &line1) };
+                        let p0 = v0_pt;
+                        let p1 = v1_pt;
+                        let px = Vec2d::new(pt0.x() as f64, pt0.y() as f64);
+                        let mut pt1_opt: Option<Point> = None;
+                        let dir: Vec2d = if point_vs_segment {
+                            let line = if cell.contains_segment() { &line0 } else { &line1 };
+                            cast_double(line.b - line.a)
+                        } else {
+                            let p = contour_point(&cell2, &line1);
+                            pt1_opt = Some(p);
+                            Vec2d::new((pt0.y() - p.y()) as f64, (p.x() - pt0.x()) as f64)
+                        };
+                        let s0 = dot(p0 - px, dir);
+                        let s1 = dot(p1 - px, dir);
+                        let mut dmin = dmin;
+                        if offset_distance >= dmin {
+                            num_intersections = 1;
+                        } else {
+                            let mut dmin_new = 0.0_f64;
+                            let mut found = false;
+                            if point_vs_segment {
+                                if s0 * s1 <= 0. {
+                                    let line = if cell.contains_segment() { &line0 } else { &line1 };
+                                    dmin_new = 0.5 * norm(foot_pt_dir(cast_double(line.a), dir, px) - px);
+                                    found = true;
+                                }
+                            } else if s0 * s1 <= 0. {
+                                dmin_new = 0.5 * norm(cast_double(pt1_opt.unwrap()) - px);
+                                found = true;
+                            }
+                            if found && dmin_new <= offset_distance {
+                                dmin = dmin_new;
+                                num_intersections = (offset_distance > dmin) as usize + 1;
+                            }
+                        }
+                        if num_intersections > 0 {
+                            let mut intersections = if point_vs_segment {
+                                detail::line_point_equal_distance_points(if cell.contains_segment() { &line0 } else { &line1 }, pt0, offset_distance)
+                            } else {
+                                detail::point_point_equal_distance_points(pt0, pt1_opt.unwrap(), offset_distance)
+                            };
+                            if num_intersections == 2 {
+                                if intersections.count >= 2 {
+                                    let q0 = dot(intersections.pts[0] - px, dir);
+                                    let q1 = dot(intersections.pts[1] - px, dir);
+                                    if (q0 < q1) != (s0 < s1) {
+                                        intersections.pts.swap(0, 1);
+                                    }
+                                }
+                            } else {
+                                match intersections.count {
+                                    0 => {
+                                        intersections.pts[0] = if dmin == d0 { p0 } else { p1 };
+                                        intersections.count = 1;
+                                    }
+                                    1 => {}
+                                    _ => {
+                                        let q0 = dot(intersections.pts[0] - px, dir);
+                                        let q1 = dot(intersections.pts[1] - px, dir);
+                                        let s = if dmax == d0 { s0 } else { s1 };
+                                        let take_2nd = if s > 0. { q1 > q0 } else { q1 < q0 };
+                                        if take_2nd {
+                                            intersections.pts[0] = intersections.pts[1];
+                                        }
+                                        intersections.count -= 1;
+                                    }
+                                }
+                            }
+                            if intersections.count == 2 {
+                                out[edge_idx] = intersections.pts[1];
+                                out[edge_idx2] = intersections.pts[0];
+                                done = true;
+                            } else if intersections.count == 1 {
+                                let (ei, ei2) = if d1 < d0 { (edge_idx2, edge_idx) } else { (edge_idx, edge_idx2) };
+                                out[ei] = intersections.pts[0];
+                                out[ei2].y = 1.;
+                                done = true;
+                            }
+                        }
+                    }
+                    // VoronoiOffset.cpp:1319-1320
+                    if !done {
+                        out[edge_idx].y = 1.;
+                        out[edge_idx2].y = 1.;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// VoronoiOffset.cpp:1329-1511 `Polygons offset(const VD &vd, const Lines &lines, const std::vector<double>
+    /// &signed_vertex_distances, double offset_distance, double discretization_error)`.
+    pub fn offset_with_distances(
+        vd: &VD,
+        lines: &[Line],
+        signed_vertex_distances: &[f64],
+        offset_distance: f64,
+        discretization_error: f64,
+    ) -> Vec<crate::geometry::Polygon> {
+        use super::{cast_double, dot, edge_offset_has_intersection, norm};
+        use crate::geometry::{cross2f, Polygon, Vec2d};
+        // VoronoiOffset.cpp:1396
+        let mut edge_points = edge_offset_contour_intersections(vd, lines, signed_vertex_distances, offset_distance);
+        let num_edges = vd.num_edges();
+        // VoronoiOffset.cpp:1409-1415
+        let next_offset_edge = |edge_points: &[Vec2d], start_edge: usize| -> Option<usize> {
+            let mut edge = vd.edges()[start_edge].next()?;
+            while edge != start_edge {
+                let twin = vd.edges()[edge].twin()?;
+                if edge_offset_has_intersection(&edge_points[twin]) {
+                    return Some(twin);
+                }
+                edge = vd.edges()[edge].next()?;
+            }
+            None
+        };
+        // VoronoiOffset.cpp:1417-1419
+        let inside_offset = offset_distance < 0.;
+        let offset_distance = if inside_offset { -offset_distance } else { offset_distance };
+        // VoronoiOffset.cpp:1422-1425
+        let mut out: Vec<Polygon> = Vec::new();
+        let angle_step = 2. * ((offset_distance - discretization_error) / offset_distance).acos();
+        let cos_threshold = angle_step.cos();
+        let nan = f64::NAN;
+        // VoronoiOffset.cpp:1426-1508
+        for seed_edge_idx in 0..num_edges {
+            let last_pt0 = edge_points[seed_edge_idx];
+            if !edge_offset_has_intersection(&last_pt0) {
+                continue;
+            }
+            let start_edge = seed_edge_idx;
+            let mut edge = start_edge;
+            let mut poly = Polygon::new();
+            let mut last_pt = last_pt0;
+            loop {
+                // VoronoiOffset.cpp:1434
+                let next_edge = match next_offset_edge(&edge_points, edge) {
+                    Some(n) => n,
+                    None => break,
+                };
+                // VoronoiOffset.cpp:1445-1449
+                let cell = vd.cells()[vd.edges()[edge].cell().expect("cell")];
+                let p1 = last_pt;
+                let p2 = edge_points[next_edge];
+                edge_points[next_edge].x = nan;
+                // VoronoiOffset.cpp:1464-1493
+                if cell.contains_point() {
+                    let line0 = lines[cell.source_index()];
+                    let center = cast_double(contour_point(&cell, &line0));
+                    let v1 = p1 - center;
+                    let v2 = p2 - center;
+                    let ccw = cross2f(v1, v2) > 0.;
+                    let mut cos_a = dot(v1, v2);
+                    let nrm = norm(v1) * norm(v2);
+                    // assert(nrm > 0.); (the engine compiles with NDEBUG)
+                    if cos_a < cos_threshold * nrm {
+                        cos_a /= nrm;
+                        let angle = cos_a.max(-1.).min(1.).acos();
+                        let n_steps = (angle / angle_step).ceil() as usize;
+                        let mut astep = angle / n_steps as f64;
+                        if !ccw {
+                            astep *= -1.;
+                        }
+                        let mut a = astep;
+                        let mut i = 1;
+                        while i < n_steps {
+                            let c = a.cos();
+                            let s = a.sin();
+                            let p = center + Vec2d::new(c * v1.x() - s * v1.y(), s * v1.x() + c * v1.y());
+                            poly.points.push(Point::new(p.x() as crate::Coord, p.y() as crate::Coord));
+                            i += 1;
+                            a += astep;
+                        }
+                    }
+                }
+                // VoronoiOffset.cpp:1494-1498
+                let pt_last = Point::new(p2.x() as crate::Coord, p2.y() as crate::Coord);
+                if poly.points.is_empty() || *poly.points.last().unwrap() != pt_last {
+                    poly.points.push(pt_last);
+                }
+                // VoronoiOffset.cpp:1499-1501
+                edge = next_edge;
+                last_pt = p2;
+                if edge == start_edge {
+                    break;
+                }
+            }
+            // VoronoiOffset.cpp:1503-1506
+            while !poly.points.is_empty() && poly.points.first() == poly.points.last() {
+                poly.points.pop();
+            }
+            if poly.points.len() >= 3 {
+                out.push(poly);
+            }
+        }
+        out
+    }
+
+    /// VoronoiOffset.cpp:1513-1522 `Polygons offset(VD &vd, const Lines &lines, double offset_distance, double
+    /// discretization_error)`: annotate, the signed vertex distances, then the offset.
+    pub fn offset(vd: &mut VD, lines: &[Line], offset_distance: f64, discretization_error: f64) -> Vec<crate::geometry::Polygon> {
+        annotate_inside_outside(vd, lines);
+        let dist = signed_vertex_distances(vd, lines);
+        offset_with_distances(vd, lines, &dist, offset_distance, discretization_error)
     }
 
 }

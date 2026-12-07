@@ -247,6 +247,9 @@ pub struct Print {
     /// emitted ones stay in lock-step (R424). Empty = use the default
     /// first-appearance order.
     pub optimized_layer_tools: Vec<(f64, Vec<usize>)>,
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: per object of a sequential print, its own ToolOrdering's layers
+    /// (`ByObjectPrintData::object_tool_ordering_map`, Print::by_object_layer_tools_build); empty otherwise.
+    pub(crate) by_object_layer_tools: Vec<Vec<(f64, Vec<usize>)>>,
     // Physical tools for a single region with distinct feature assignments.
     // The first entry is the wall tool; fill collections carry their own slot.
     feature_tools: Vec<usize>,
@@ -654,6 +657,7 @@ impl Print {
             wipe_tower_layers_with_tower: Vec::new(),
             wipe_tower_bbx: None,
             optimized_layer_tools: Vec::new(),
+            by_object_layer_tools: Vec::new(),
             feature_tools: Vec::new(),
             region_filaments_resolved: true,
             wiping_layer_overrides: Vec::new(),
@@ -1253,6 +1257,8 @@ impl Print {
                         first_layer_contacts: None,
                         // R1040 OOZE_PREVENTION_STANDBY: init_ooze_prevention ran before (GCode.cpp 3260).
                         ooze_standby_points: self.live_ooze_standby_points.as_deref(),
+                        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: the normalized `enable_prime_tower` (Print::process).
+                        enable_prime_tower: Some(self.config.enable_prime_tower),
                     };
                     if writer.before_travel_accelerations(|w| crate::g_code::set_extruder_multiple_extruders(w, startup.initial, &st)) {
                         initial_toolchanges = 1;
@@ -1317,7 +1323,8 @@ impl Print {
         let by_object_export = self.config.print_sequence == crate::print_config::PrintSequence::ByObject
             && self.objects.len() > 1
             && self.wipe_tower_results.iter().all(|grp| grp.is_empty())
-            && self.export_set_extruders_ids().len() <= 1
+            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: several filaments with each object's own ToolOrdering.
+            && (self.export_set_extruders_ids().len() <= 1 || !self.by_object_layer_tools.is_empty())
             && !self.config.z_direction_outwall_speed_continuous
             && crate::faithful_gate("BY_OBJECT_EXPORT");
         // GCode.cpp 3369-3370: the previous object, and the raw-text offsets where the text written straight to the
@@ -1713,11 +1720,25 @@ impl Print {
                         is_bbl_printer,
                     );
                     let finished_objects = by_object_breaks.len() as i32 + 1;
-                    let (position, extruder) = self.by_object_start_object(&mut writer, object_idx, finished_objects, max_layer_z);
+                    let (position, extruder) = self.by_object_start_object(
+                        &mut writer,
+                        object_idx,
+                        finished_objects,
+                        max_layer_z,
+                        switch_templates.as_ref().map(|t| (t, layer_index)),
+                        &mut toolchange_count,
+                        total_tool_changes,
+                    );
                     by_object_breaks.push((break_at, position, extruder));
                 }
                 by_object_prev = Some(object_idx);
             }
+            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: in a sequential print each object's layers take the tools of its own
+            // ToolOrdering (GCode.cpp 3374, 4008 `tool_ordering.tools_for_layer(layer.print_z())`).
+            let by_object_tools_list: &Vec<(f64, Vec<usize>)> = match self.by_object_layer_tools.get(all_layers[i].object_idx) {
+                Some(list) if by_object_export => list,
+                _ => &self.optimized_layer_tools,
+            };
             // GCode.cpp:3866-3870: after a layer, the objects that finished on it are cleared (serially,
             // before the next layer is generated). R1041 BY_OBJECT_EXPORT: not in the sequential `process_layers`
             // (GCode.cpp 3975-4100), whose objects are cleared after each object (by_object_finish_object).
@@ -1813,6 +1834,23 @@ impl Print {
                 if !any_object_layer {
                     writer.trim_layer_overhangs(print_z);
                 }
+                // R1042 BY_OBJECT_OVERHANG_WINDOW (faithful): the pin's window holds the layers of EVERY object of
+                // the print between its low end and this layer's print_z (GCode.cpp 8376-8384,
+                // `layers_sorted_for_object`), printed or not; a print by object walks one object at a time, so the
+                // window is gathered from every object here (the other objects' layers at these heights, and none
+                // of the previous object's top). `=0`: the window of the layers printed so far.
+                if by_object_export && overhang_shifts.is_some() && crate::faithful_gate("BY_OBJECT_OVERHANG_WINDOW") {
+                    let shifts = overhang_shifts.as_ref().unwrap();
+                    let start = crate::gcode::GCodeWriter::layer_overhangs_window_start(print_z);
+                    let mut window: Vec<(f64, Vec<crate::geometry::ExPolygon>)> = Vec::new();
+                    for (object_idx, object) in self.objects.iter().enumerate() {
+                        for l in object.layers().iter().filter(|l| l.print_z >= start && l.print_z <= print_z + crate::libslic3r::EPSILON) {
+                            window.push((l.print_z, l.loverhangs.iter().map(|e| e.translated(shifts[object_idx])).collect()));
+                        }
+                    }
+                    window.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    writer.replace_layer_overhangs(window);
+                }
                 writer.layer_overhangs_preset = true;
             }
             // Z_HEIGHT_G6 (on): GCode.cpp:5002 `sprintf(buf, "; Z_HEIGHT: %g\n", print_z)`,
@@ -1855,6 +1893,10 @@ impl Print {
             }
             last_layer_z = print_z;
             max_layer_z = max_layer_z.max(print_z);
+            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: the tool changes read `m_max_layer_z`.
+            if let Some(templates) = switch_templates.as_ref() {
+                templates.set_max_layer_z(max_layer_z);
+            }
 
             // GCode.cpp:3969 -- change_layer increments layer_index
             layer_index += 1;
@@ -2315,8 +2357,7 @@ impl Print {
                 && (skirt_done_z.len() < self.live_skirt_height || self.live_has_infinite_skirt)
                 && skirt_done_z.last().is_some_and(|&z| z < print_z - crate::libslic3r::EPSILON)
             {
-                let first_extruder = self
-                    .optimized_layer_tools
+                let first_extruder = by_object_tools_list
                     .iter()
                     .find(|(z, _)| (z - print_z).abs() < 1e-4)
                     .and_then(|(_, t)| t.first().copied());
@@ -2349,8 +2390,7 @@ impl Print {
             // R1038 SEVERAL_OBJECTS_TOOL_LOOP: GCode.cpp 5698-6010, for every extruder of the layer's tools, every
             // instance with extrusions of it (`filament_to_print_instances[extruder_id]`); the tower's visit goes with
             // the pass's first instance. None: one object-by-object walk with every pass inside.
-            let several_passes: Vec<Option<usize>> = match self
-                .optimized_layer_tools
+            let several_passes: Vec<Option<usize>> = match by_object_tools_list
                 .iter()
                 .find(|(z, _)| (z - print_z).abs() < 1e-4)
                 // R1039 SEVERAL_OBJECTS_HEIGHTS: also a layer above the shorter objects, where one instance is left
@@ -2381,12 +2421,22 @@ impl Print {
                 if let Some(tool) = pass_tool {
                     // R1039 SEVERAL_OBJECTS_SUPPORTS: an instance with supports is in its support and interface
                     // filaments' passes too (GCode.cpp 5262-5300 `by_extruder[extruder].support`, 5550-5552).
+                    // R1042 BY_OBJECT_SEVERAL_FILAMENTS: in a print by object a "don't care" role of a support layer of
+                    // its own (no object layer at its print_z) goes with the layer's first tool, the one
+                    // ToolOrdering gave it (GCode.cpp 5367-5401 `dontcare_extruder = first_extruder_id`).
+                    let dontcare_tool = by_object_export
+                        && ltp.support_layer.is_some_and(|sl| std::ptr::eq(sl, ltp.layer))
+                        && several_passes.first().copied().flatten() == Some(tool);
                     let support_tool = support_passes_export.is_some_and(|(support_set, interface_set)| {
                         ltp.support_layer.and_then(|sl| sl.support_fills.as_ref()).is_some_and(|fills| {
                             use crate::extrusion_entity::ExtrusionRole;
                             fills.entities.iter().any(|ee| match crate::gcode::exporter::get_entity_role(ee) {
-                                ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition => support_set == Some(tool),
-                                ExtrusionRole::SupportMaterialInterface => interface_set == Some(tool),
+                                ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition => {
+                                    support_set == Some(tool) || (support_set.is_none() && dontcare_tool)
+                                }
+                                ExtrusionRole::SupportMaterialInterface => {
+                                    interface_set == Some(tool) || (interface_set.is_none() && dontcare_tool)
+                                }
                                 _ => false,
                             })
                         })
@@ -2458,7 +2508,10 @@ impl Print {
                 // `skirt_per_object` each object prints its own skirt before its `; OBJECT_ID` line, at its origin
                 // (`set_origin(unscaled(offset))`), every loop with `extrude_loop(loop, "skirt", support_speed)`;
                 // an object with an object brim or a support brim skips it (5800-5806).
-                if by_object_export && is_first_layer && pass_tool.is_none() {
+                // R1042 BY_OBJECT_SEVERAL_FILAMENTS: in the pass of the object's first extruder on the layer
+                // (`object_first_extruder`, GCode.cpp 5657-5666: the first of the layer's extruders that prints the
+                // object), after its tool change.
+                if by_object_export && is_first_layer && (pass_tool.is_none() || pass_tool == several_passes.first().copied().flatten()) {
                     if let Some(object_skirt) = self.live_object_skirts.get(ltp.object_idx).filter(|s| !s.entities.is_empty()) {
                         let has_brim = self.live_object_brims.get(ltp.object_idx).is_some_and(|b| !b.entities.is_empty())
                             || (!self.live_support_brim.entities.is_empty() && !object.support_layers.is_empty());
@@ -2671,8 +2724,7 @@ impl Print {
                     } else {
                         None
                     };
-                let optimized_tools: Option<&[usize]> = self
-                    .optimized_layer_tools
+                let optimized_tools: Option<&[usize]> = by_object_tools_list
                     .iter()
                     .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
                     .map(|(_, t)| t.as_slice());
@@ -4675,6 +4727,24 @@ impl Print {
         // objects read m_print->m_config directly and the config can only
         // have changed inside Print::apply, which invalidates posSlice.
         // INVARIANT: replace the Arc wholesale, never Arc::make_mut/get_mut.
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS (faithful): Print::apply normalizes the print's configuration with the
+        // objects' count (PrintApply.cpp 2053-2054 -> PrintConfig.cpp 8813-8846 `normalize_fdm_2`): a print by object
+        // of more than one object (or of one used filament) without a smooth timelapse or the wrapping detection has
+        // `enable_prime_tower` off, so its G-code has no tower and its tool changes are GCode::set_extruder's (the
+        // G-code's config block still shows the value set). The one-filament arm is left to the paths that already
+        // print no tower for it. `=0`: the setting as given.
+        if self.config.enable_prime_tower
+            && self.config.print_sequence == crate::print_config::PrintSequence::ByObject
+            && self.objects.len() > 1
+            && crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")
+        {
+            let raw = |key: &str| self.raw_settings.as_ref().and_then(|s| s.get(key)).and_then(|v| v.as_str()).map(|t| t.trim().to_string());
+            let smooth_timelapse = raw("timelapse_type").is_some_and(|t| t == "1" || t == "smooth");
+            let wrapping = raw("enable_wrapping_detection").is_some_and(|t| t == "1" || t == "true");
+            if !smooth_timelapse && !wrapping {
+                self.config.enable_prime_tower = false;
+            }
+        }
         let print_config = Arc::new(self.config.clone());
         for obj in &mut self.objects {
             obj.set_print_config(print_config.clone());
@@ -6092,6 +6162,10 @@ impl Print {
                 }
             }
         }
+
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: Print.cpp 2638 `m_sequential_print_data = ByObjectPrintData::build(this)`,
+        // each object's own ToolOrdering, which the sequential export prints (GCode.cpp 3372-3438).
+        self.by_object_layer_tools = self.by_object_layer_tools_build().unwrap_or_default();
 
         // Print.cpp:2100-2102
         // if (this->has_wipe_tower()) {
@@ -7986,13 +8060,16 @@ fn emit_layer_by_island(
                             settings: templates.settings(),
                             print_z: layer.print_z,
                             layer_index: layer_num,
-                            max_layer_z: layer.print_z,
+                            max_layer_z: templates.max_layer_z_at(layer.print_z),
                             toolchange_count: *toolchange_count,
                             has_layer: true,
                             total_tool_changes,
                             // R1038 FIRST_LAYER_PHASE_PIN: GCode.hpp:713 on_first_layer() of this layer.
                             first_layer_contacts: Some((templates.first_layer_contacts(), is_first_layer)),
                             ooze_standby_points: templates.ooze_standby_points(),
+                            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: the templates exist only without the tower
+                            // (`switch_templates`: the normalized enable_prime_tower is off).
+                            enable_prime_tower: Some(false),
                         };
                         if crate::g_code::set_extruder_multiple_extruders(writer, tool as u32, &st) {
                             *toolchange_count += 1;
@@ -8517,7 +8594,35 @@ fn physical_feature_order(
     // in print_z order with the object's layers (GCode.cpp 1626-1650 / ToolOrdering.cpp 305-347).
     support_own_layers: bool,
 ) -> Vec<(f64, f64, Vec<usize>)> {
-    use crate::gcode::tool_ordering::{HandleDontcareExtruder, LayerTools, ToolOrdering, ToolOrderingConfig};
+    use crate::gcode::tool_ordering::HandleDontcareExtruder;
+    let (mut ordering, entries) =
+        physical_feature_layer_tools(objects, wipe_into_infill, full_config, support_passes, flush_into_support, support_own_layers);
+    if use_first_layer_order {
+        let one_based: Vec<u32> = first_layer_order.iter().map(|&tool| tool as u32 + 1).collect();
+        ordering.handle_dontcare_extruder(one_based.as_slice());
+    } else {
+        ordering.handle_dontcare_extruder(u32::MAX);
+    }
+    ordering
+        .layer_tools()
+        .iter()
+        .zip(&entries)
+        .map(|(layer, &(print_z, height))| (print_z, height, layer.extruders.iter().map(|&t| t as usize).collect()))
+        .collect()
+}
+
+/// The layer tools `physical_feature_order` collects (ToolOrdering.cpp 305-347 / 830-1206 `collect_extruders`,
+/// 1-based with 0 for "don't care"), before `handle_dontcare_extruder`, with each entry's (print_z, height).
+/// R1042: split out of `physical_feature_order` for BY_OBJECT_SEVERAL_FILAMENTS (one object's ToolOrdering).
+fn physical_feature_layer_tools(
+    objects: &[&PrintObject],
+    wipe_into_infill: bool,
+    full_config: Option<&crate::print_config::config_def::DynamicPrintConfig>,
+    support_passes: Option<(Option<usize>, Option<usize>)>,
+    flush_into_support: bool,
+    support_own_layers: bool,
+) -> (crate::gcode::tool_ordering::ToolOrdering, Vec<(f64, f64)>) {
+    use crate::gcode::tool_ordering::{LayerTools, ToolOrdering, ToolOrderingConfig};
     let soluble = full_config.map(|cfg| crate::gcode::wipe_tower::cfg_bools(cfg, "filament_soluble")).unwrap_or_default();
     let mut ordering = ToolOrdering::new(ToolOrderingConfig::default());
     let object = objects[0];
@@ -8625,18 +8730,48 @@ fn physical_feature_order(
         }
         ordering.layer_tools_mut().push(tools);
     }
-    if use_first_layer_order {
-        let one_based: Vec<u32> = first_layer_order.iter().map(|&tool| tool as u32 + 1).collect();
-        ordering.handle_dontcare_extruder(one_based.as_slice());
-    } else {
-        ordering.handle_dontcare_extruder(u32::MAX);
-    }
-    ordering
-        .layer_tools()
+    let entries = entries.iter().map(|&(_, _, print_z, height)| (print_z, height)).collect();
+    (ordering, entries)
+}
+
+/// ToolOrdering.cpp 730-812 `generate_first_layer_tool_order(const PrintObject&)` (0-based): the first layer of the
+/// object with a region slice that survives `offset_ex(expoly, -0.2 * scale_(line_width))` (the object's
+/// `line_width`, Flow::extrusion_width_for_nozzle on one nozzle diameter: the value itself), then per wall filament
+/// the smallest contour area of that layer's surviving slices, the filaments by descending area (an entry goes
+/// before the first one of smaller area, std::map order otherwise). `first_layer_print_sequence` (796-810) is not
+/// taken (the caller refuses it).
+fn generate_first_layer_tool_order_object(object: &PrintObject) -> Vec<usize> {
+    use crate::clipper_utils::{offset_ex_polygons_clib, OffsetJoinType};
+    // offset_ex(expoly, float delta): the scaled double is narrowed to f32.
+    let shrink = (-0.2 * crate::scaled_f(object.config.line_width)) as f32 as f64;
+    let survives = |ex: &crate::geometry::ExPolygon| -> bool { !offset_ex_polygons_clib(&ex.to_polygons(), shrink, OffsetJoinType::Miter).is_empty() };
+    let Some(target) = object
+        .layers()
         .iter()
-        .zip(&entries)
-        .map(|(layer, &(_, _, print_z, height))| (print_z, height, layer.extruders.iter().map(|&t| t as usize).collect()))
-        .collect()
+        .find(|layer| layer.regions().iter().any(|r| r.raw_slices.surfaces.iter().any(|s| survives(&s.expolygon))))
+    else {
+        return Vec::new();
+    };
+    let mut min_areas: std::collections::BTreeMap<usize, f64> = Default::default();
+    for r in target.regions() {
+        let ext = r.region.as_ref().map(|pr| pr.config().wall_filament).unwrap_or(1).max(1) - 1;
+        for s in &r.raw_slices.surfaces {
+            if !survives(&s.expolygon) {
+                continue;
+            }
+            let a = s.expolygon.contour.area();
+            let e = min_areas.entry(ext).or_insert(a);
+            if a < *e {
+                *e = a;
+            }
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    for (&ext, &a) in &min_areas {
+        let pos = order.iter().position(|e| min_areas[e] < a).unwrap_or(order.len());
+        order.insert(pos, ext);
+    }
+    order
 }
 
 /// The view of one layer that `WipingExtrusions` reads (Print.cpp:4308, 4329;
@@ -9126,7 +9261,14 @@ impl Print {
         }
         let mut current = initial;
         let mut changes = 0i64;
-        for (_, tools) in &self.optimized_layer_tools {
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: a sequential print changes tools through every object's own layers in
+        // turn (GCode.cpp 3372-3438).
+        let layer_tools: Vec<&(f64, Vec<usize>)> = if self.by_object_layer_tools.is_empty() {
+            self.optimized_layer_tools.iter().collect()
+        } else {
+            self.by_object_layer_tools.iter().flatten().collect()
+        };
+        for (_, tools) in layer_tools {
             for &tool in tools {
                 if current != Some(tool) {
                     if current.is_some() {
@@ -9205,10 +9347,15 @@ impl Print {
         // initialize_layers over the object's and the support's print_z, 1112-1194 collect_extruders of the support
         // layer); GCode::process_layer prints such a layer as one more layer with its own tool passes. Taken for
         // both support filaments set. `=0`: supports off the object's layers keep the refusal.
+        // R1042 DONTCARE_OWN_LAYERS_PASSES (faithful): also both support filaments "don't care": the support layer's
+        // tools are 0 and take the layer's last filament (ToolOrdering.cpp 383-445 handle_dontcare_extruder), and a
+        // print by object takes each object's own layers (BY_OBJECT_SEVERAL_FILAMENTS). `=0`: both set only.
         let own_layers = !at_object_layer
-            && (self.objects.len() == 1 || self.several_objects_same_layers())
-            && s != 0
-            && i != 0
+            && (self.objects.len() == 1
+                || self.several_objects_same_layers()
+                || (self.config.print_sequence == crate::print_config::PrintSequence::ByObject
+                    && crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")))
+            && ((s != 0 && i != 0) || (s == 0 && i == 0 && crate::faithful_gate("DONTCARE_OWN_LAYERS_PASSES")))
             && !self.config.enable_prime_tower
             && crate::faithful_gate("SUPPORT_OWN_LAYERS_PASSES");
         if (!at_object_layer && !own_layers) || !crate::faithful_gate("SUPPORT_FILAMENT_PASSES") {
@@ -9254,6 +9401,165 @@ impl Print {
             && !self.objects[0].support_layers.iter().all(|sl| {
                 self.objects[0].layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
             })
+    }
+
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS (faithful): ByObjectPrintData::build (ByObjectPrintData.cpp 86-208) for a
+    /// sequential print (Print.hpp `is_sequential_print()`: by object and more than one object) on the feature path
+    /// with one extruder: one ToolOrdering per object in the print's object order (the live objects' order, as
+    /// BY_OBJECT_EXPORT takes it), each `ToolOrdering(*object, last_filament_id)` (ToolOrdering.cpp 501-553) and
+    /// `sort_and_build_data(*object, last_filament_id)` (478-497, `reorder_first_layer` false), `last_filament_id` the
+    /// previous ordering's last extruder (-1 before the first). Each list holds the object's layers' (print_z, tools)
+    /// as the export prints them. `None` where the port does not take it: supports outside the tool loop, a printer whose
+    /// filaments are grouped onto several extruders (the grouping of ByObjectPrintData.cpp 117-130 is not ported), or
+    /// `first_layer_print_sequence`.
+    fn by_object_layer_tools_build(&self) -> Option<Vec<Vec<(f64, Vec<usize>)>>> {
+        use crate::gcode::tool_ordering::HandleDontcareExtruder;
+        let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
+        if !sequential
+            || self.feature_tools.is_empty()
+            || !crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")
+            || !crate::faithful_gate("FIRST_LAYER_TOOL_ORDER")
+            || !crate::faithful_gate("FLUSH_OPT")
+            || self.objects.iter().any(|o| !o.painted_submeshes.is_empty() || o.raft_lift.is_some())
+        {
+            return None;
+        }
+        // The supports in the tool loop as the layer-by-layer export takes them (Print::support_filament_passes).
+        let support_passes = self.support_filament_passes();
+        if self.objects.iter().any(|o| !o.support_layers.is_empty()) && support_passes.is_none() {
+            return None;
+        }
+        let cfg = self.full_print_config.clone().or_else(|| self.raw_settings.as_ref().map(full_print_config_from_settings))?;
+        if Self::uses_static_extruder_groups(&cfg) {
+            return None;
+        }
+        if self.raw_settings.as_ref().and_then(|s| s.get("first_layer_print_sequence")).and_then(|v| v.as_array()).is_some_and(|a| a.len() > 1) {
+            return None;
+        }
+        // Print.cpp 747-750 `Print::has_skirt()`.
+        let draft_shield = self
+            .raw_settings
+            .as_ref()
+            .and_then(|s| s.get("draft_shield"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| t != "disabled");
+        let has_skirt = (self.raw_setting_at("skirt_height", 0).unwrap_or(1.0) > 0.0 && self.config.skirt_loops > 0) || draft_shield;
+        let multi_diameter = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&cfg);
+        let mut out: Vec<Vec<(f64, Vec<usize>)>> = Vec::with_capacity(self.objects.len());
+        // ByObjectPrintData.cpp 151 `int last_filament_id = -1;`
+        let mut last_filament_id: Option<u32> = None;
+        for object in &self.objects {
+            // ToolOrdering.cpp 507-516: the object's layers and its support layers; a support layer off the object's
+            // print_z gets layer tools of its own (as SUPPORT_OWN_LAYERS_PASSES for one object).
+            let own_support_layers = support_passes.is_some()
+                && !object.support_layers.iter().all(|sl| {
+                    object.layers().iter().any(|l| (l.print_z - sl.print_z).abs() < crate::libslic3r::EPSILON)
+                });
+            let (mut ordering, entries) = physical_feature_layer_tools(
+                &[object],
+                false,
+                Some(&cfg),
+                support_passes.filter(|_| !object.support_layers.is_empty()),
+                self.config.flush_into_support,
+                own_support_layers,
+            );
+            if ordering.layer_tools().is_empty() {
+                out.push(Vec::new());
+                continue;
+            }
+            // ToolOrdering.cpp 525-528: a multi-diameter plate adds the skirt's filament to the first layer only when
+            // that layer prints with it.
+            let can_add_skirt_filament = |ordering: &crate::gcode::tool_ordering::ToolOrdering, filament: u32| {
+                !multi_diameter || ordering.layer_tools()[0].has_extruder(filament)
+            };
+            match last_filament_id {
+                // ToolOrdering.cpp 529-537: the first object, `first_extruder == -1`.
+                None => {
+                    let order: Vec<u32> = generate_first_layer_tool_order_object(object).into_iter().map(|t| t as u32 + 1).collect();
+                    if has_skirt && !order.is_empty() && can_add_skirt_filament(&ordering, order[0]) {
+                        let front = &mut ordering.layer_tools_mut()[0].extruders;
+                        front.push(order[0]);
+                        front.sort_unstable();
+                        front.dedup();
+                    }
+                    ordering.handle_dontcare_extruder(order.as_slice());
+                }
+                // ToolOrdering.cpp 538-544 (1-based in the layer tools until handle_dontcare_extruder).
+                Some(first) => {
+                    if has_skirt && can_add_skirt_filament(&ordering, first + 1) {
+                        let front = &mut ordering.layer_tools_mut()[0].extruders;
+                        front.push(first + 1);
+                        front.sort_unstable();
+                        front.dedup();
+                    }
+                    ordering.handle_dontcare_extruder(first);
+                }
+            }
+            let mut seqs: Vec<Vec<usize>> = ordering.layer_tools().iter().map(|lt| lt.extruders.iter().map(|&t| t as usize).collect()).collect();
+            // ToolOrdering.cpp 478-486 -> 3510-3608: the flush order of the later layers, the first one pinned.
+            self.flush_order_layers_first_pinned(&mut seqs);
+            // ByObjectPrintData.cpp 174-177
+            if let Some(&last) = seqs.iter().rev().find_map(|s| s.last()) {
+                last_filament_id = Some(last as u32);
+            }
+            out.push(entries.iter().zip(seqs).map(|(&(print_z, _), tools)| (print_z, tools)).collect());
+        }
+        Some(out)
+    }
+
+    /// ToolOrdering.cpp 3510-3608 `reorder_extruders_for_minimum_flush_volume(false)` on one extruder (the FLUSH_OPT
+    /// block of `process`, for one object's layer tools): `reorder_filaments_for_minimum_flush_volume` with every
+    /// filament of the print, the first layer's order kept (`create_custom_seq_function`), adopted only when every
+    /// layer comes back a permutation of its own tools.
+    fn flush_order_layers_first_pinned(&self, seqs: &mut [Vec<usize>]) {
+        use crate::gcode::tool_order_utils as tou;
+        let n = self.config.num_filaments();
+        if n <= 1 || seqs.is_empty() {
+            return;
+        }
+        let flush = &self.config.flush_volumes_matrix;
+        let mut matrix: tou::FlushMatrix = vec![vec![0.0f32; n]; n];
+        for i in 0..n {
+            for j in 0..n {
+                matrix[i][j] = flush.get(i * n + j).copied().unwrap_or(0.0) as f32;
+            }
+        }
+        let layer_filaments: Vec<Vec<u32>> = seqs.iter().map(|t| t.iter().map(|&x| x as u32).collect()).collect();
+        let first_tool = seqs.first().and_then(|t| t.first().copied()).unwrap_or(0);
+        let mut nozzle_status: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+        nozzle_status.insert(0, first_tool as i32);
+        let layer0_seq: Vec<i32> = seqs.first().map(|t| t.iter().map(|&x| x as i32 + 1).collect()).unwrap_or_default();
+        let layer0_pin = move |layer: i32, out: &mut Vec<i32>| -> bool {
+            if layer == 0 && !layer0_seq.is_empty() {
+                *out = layer0_seq.clone();
+                true
+            } else {
+                false
+            }
+        };
+        let all_filaments: Vec<u32> = (0..n as u32).collect();
+        let mut opt_seqs: Vec<Vec<u32>> = Vec::new();
+        let _ = tou::reorder_filaments_for_minimum_flush_volume(
+            &all_filaments,
+            &vec![0i32; n],
+            &layer_filaments,
+            &[matrix],
+            Some(&layer0_pin),
+            Some(&mut opt_seqs),
+            &nozzle_status,
+        );
+        let ok = opt_seqs.len() == seqs.len()
+            && opt_seqs.iter().zip(&layer_filaments).all(|(o, c)| {
+                let (mut a, mut b): (Vec<u32>, Vec<u32>) = (o.clone(), c.clone());
+                a.sort_unstable();
+                b.sort_unstable();
+                a == b
+            });
+        if ok {
+            for (slot, seq) in seqs.iter_mut().zip(&opt_seqs) {
+                *slot = seq.iter().map(|&x| x as usize).collect();
+            }
+        }
     }
 
     /// R1040 SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS (faithful): several objects in the tool loop
@@ -9462,6 +9768,15 @@ impl Print {
     fn export_header_used_filaments(&self) -> Option<Vec<u32>> {
         let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
         if sequential {
+            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: Print.cpp 2645-2665, the union of the objects' orderings'
+            // `all_extruders()`, sorted and deduplicated (`set_slice_used_filaments`).
+            if !self.by_object_layer_tools.is_empty() {
+                let mut used: Vec<u32> =
+                    self.by_object_layer_tools.iter().flatten().flat_map(|(_, tools)| tools.iter().map(|&t| t as u32)).collect();
+                used.sort_unstable();
+                used.dedup();
+                return Some(used);
+            }
             return None;
         }
         Some(self.export_set_extruders_ids())
@@ -17051,20 +17366,61 @@ impl Print {
     /// its feed rate. Returns the writer's position in G-code coordinates and the extruder the cooling buffer is
     /// reset to (3427-3428). FIDELITY-NOTE: the tool change before the move (3393-3405) is not ported (the export
     /// takes this path for one printing filament only).
+    #[allow(clippy::too_many_arguments)]
     fn by_object_start_object(
         &self,
         writer: &mut crate::gcode::GCodeWriter,
         object_idx: usize,
         finished_objects: i32,
         max_layer_z: f64,
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: the tool change templates with the export's `m_layer_index`, the
+        // export's `m_toolchange_count` and the processor's total of tool changes.
+        switch: Option<(&crate::g_code::FilamentEndTemplates<'_>, i32)>,
+        toolchange_count: &mut i64,
+        total_tool_changes: i64,
     ) -> ([f32; 3], u32) {
         if let Some(origin) = self.several_objects_origin(object_idx) {
             gcode_set_origin(writer, origin);
         }
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: GCode.cpp 3377-3381 / 3393-3406, the object's first extruder
+        // (`tool_ordering.first_extruder()`); when the writer is on another filament, `set_extruder(initial_extruder_id,
+        // initial_layer_print_height, true)` before the move (`by_object`: the object labels were written at the end
+        // of the previous object, by_object_finish_object, so none is pending; FIDELITY-NOTE: the
+        // `support_object_skip_flush` instance code of 3400-3402 is not ported), else the retraction.
+        let initial = self
+            .by_object_layer_tools
+            .get(object_idx)
+            .and_then(|list| list.iter().find_map(|(_, tools)| tools.first().copied()));
+        let mut tool_changed = false;
+        if let (Some(initial), Some((templates, layer_num))) = (initial, switch) {
+            if writer.need_toolchange(initial) && writer.has_multiple_extruders() && crate::faithful_gate("SET_EXTRUDER_MULTI_PIN") {
+                let st = crate::g_code::SetExtruderState {
+                    settings: templates.settings(),
+                    // GCode.cpp 3398-3399: the first layer's print height (one nozzle diameter here).
+                    print_z: self.config.first_layer_height,
+                    layer_index: layer_num,
+                    max_layer_z,
+                    toolchange_count: *toolchange_count,
+                    has_layer: true,
+                    total_tool_changes,
+                    // `m_layer` is still the previous object's last layer: not its first.
+                    first_layer_contacts: Some((templates.first_layer_contacts(), false)),
+                    ooze_standby_points: templates.ooze_standby_points(),
+                    enable_prime_tower: Some(false),
+                };
+                // GCode.cpp 3389: `m_enable_cooling_markers = false` before the change.
+                if writer.without_cooling_markers(|w| crate::g_code::set_extruder_multiple_extruders(w, initial as u32, &st)) {
+                    *toolchange_count += 1;
+                }
+                tool_changed = true;
+            }
+        }
         let extruder = writer.extruder();
         // GCode.cpp 3389 `m_enable_cooling_markers = false`: the wipe writes its speed without the `;_WIPE` marker
         // (GCode.cpp 498), the one thing the last-retraction flag changes in the wipe.
-        writer.retract_with_lift_type_is_last(1, false, true);
+        if !tool_changed {
+            writer.retract_with_lift_type_is_last(1, false, true);
+        }
         let z_hop = self.raw_setting_at("z_hop", extruder).unwrap_or(self.config.retract_lift);
         writer.forget_emitted_feedrate();
         writer.travel_to_z_cancel_lift(max_layer_z + z_hop);
@@ -17075,14 +17431,26 @@ impl Print {
         let from = crate::Point::new(crate::scale(pos.x), crate::scale(pos.y));
         let to = crate::Point::new(0, 0);
         let travel_len = (pos.x * pos.x + pos.y * pos.y).sqrt();
-        let did_retract = crate::g_code::needs_retraction(writer, from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len);
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: after the tool change the writer is retracted and its lift spent before
+        // the template (GCode.cpp 8899-8901); `travel_to` still asks needs_retraction and its `retract()` lifts.
+        let did_retract = if tool_changed {
+            writer.needs_retraction_any_state(from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len)
+        } else {
+            crate::g_code::needs_retraction(writer, from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len)
+        };
         if did_retract {
             writer.retract_for_export();
         }
         writer.set_travel_acceleration_for(crate::extrusion_entity::ExtrusionRole::None, travel_len);
         writer.forget_emitted_feedrate();
         let zdest = if writer.nominal_z > 0.0 { writer.nominal_z } else { writer.z() };
-        writer.travel_to_xyz(0.0, 0.0, zdest);
+        if tool_changed {
+            // R1042 BY_OBJECT_SEVERAL_FILAMENTS: after the template the position is unclear, so the travel is an XY
+            // move then a Z move, each with its feed rate in the file (GCodeWriter.cpp 565-580).
+            writer.with_every_feedrate(|w| w.travel_to_xyz(0.0, 0.0, zdest));
+        } else {
+            writer.travel_to_xyz(0.0, 0.0, zdest);
+        }
         // GCode.cpp 8344 `set_last_pos(travel.points.back())`: the last position is the object's origin (the end of
         // the previous object's last path no longer stands for it), and `m_last_pos_defined` from here on, also after
         // a block that leaves the writer's position unclear (the split point of the object's skirt or brim loop).

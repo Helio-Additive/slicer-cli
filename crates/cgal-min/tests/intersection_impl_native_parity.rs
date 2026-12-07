@@ -50,12 +50,14 @@ fn filter_intersections_native_parity() {
             let lt = next() == "1";
             let (mut e2f, mut cop): (Edge_to_faces, Coplanar_face_set) = Default::default();
             let (mut ff, mut ef): (BTreeSet<SM_Face_index>, BTreeSet<SM_Face_index>) = Default::default();
-            let res = filter_intersections(&meshes[f], &meshes[e], true, &mut ff, &mut ef, true, &mut e2f, &mut cop, lt);
+            let res = filter_intersections(&meshes[f], &meshes[e], true, &mut ff, &mut ef, true, &mut e2f, &mut cop, lt, true);
+            // the generator prints the map in edge order with sorted sets (its contents do not depend on the order of the callbacks)
+            let sorted: std::collections::BTreeMap<u32, BTreeSet<u32>> = e2f.iter().map(|(k, s)| (k.idx(), s.in_order().iter().map(|f| f.idx()).collect())).collect();
             let mut got: Vec<String> = vec!["e2f".into(), e2f.len().to_string()];
-            for (k, v) in &e2f {
+            for (k, v) in &sorted {
                 got.push(k.to_string());
                 got.push(v.len().to_string());
-                got.extend(v.iter().map(|f| f.idx().to_string()));
+                got.extend(v.iter().map(|f| f.to_string()));
             }
             got.push("cop".into());
             got.push(cop.len().to_string());

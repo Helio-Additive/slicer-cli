@@ -53,6 +53,16 @@ CASES = {
     # With a 3 mm outer brim: the skirt goes around both objects, their supports and the brims (Print.cpp 2893-2935;
     # R1041 SKIRT_SEVERAL_OBJECTS_SUPPORTS).
     "dontcare-brim-tower": dict(DONTCARE, brim_type="outer_only", brim_width="3"),
+    # Printed by object (no tower: Print::apply turns it off for a print by object of several objects): each object
+    # through its own ToolOrdering with its supports (ByObjectPrintData.cpp 86-208), and a travel's lift asks the
+    # overhangs of every object's layers in the window, the other object's too (GCode.cpp 8376-8436). R1042
+    # BY_OBJECT_SEVERAL_FILAMENTS, BY_OBJECT_OVERHANG_WINDOW.
+    "dontcare-by-object": dict(DONTCARE, enable_prime_tower="0", print_sequence="by object"),
+    # The same with normal(auto) supports: their layers keep heights of their own, each with layer tools whose "don't
+    # care" tool is the layer's first (ToolOrdering.cpp 305-347, 383-445; GCode.cpp 5367-5401). R1042
+    # DONTCARE_OWN_LAYERS_PASSES.
+    "dontcare-normal-by-object": dict(DONTCARE, enable_prime_tower="0", print_sequence="by object",
+                                      support_type="normal(auto)"),
 }
 # The tower's position (main.cpp 4621-4634, R1040 CLI_ARRANGE_TOWER_POSITION) and with it the bed-mesh area and the
 # tower's moves are slicer_cli's now.

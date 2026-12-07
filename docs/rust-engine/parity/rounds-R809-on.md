@@ -266,9 +266,59 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1039 | Objects of different heights one filament at a time; several objects with set support filaments in the tool loop; a filament's own retraction without single_extruder_multi_material; the flush from the nozzle's status on an H2D; Vec3d dot / cross and cross2 as clang compiles Eigen's; the adaptive octree's rotation on eigen-min; Epeck's 2D point, Arr_segment_traits_2, the surface sweep and repair_polygon_soup in cgal-min; VoronoiVisualUtils and signed_vertex_distances on the faithful diagram; SlicingAdaptive; 27 Model functions; four jobs joined the identical list. | Print, GCode, ToolOrdering, GCodeWriter, Extruder, Point, Fill/FillAdaptive, SlicingAdaptive, Slicing, Model, Triangulation, Geometry/VoronoiVisualUtils, Geometry/VoronoiOffset, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1040 | Several model files with supports placed as the pin's arrangement places them, the clamped tower position and the front end's settings in the arrangement; ooze prevention's standby temperatures and the skirt on later layers; several objects with support layers of their own; the keys the live loader dropped; the seam placer's float dots and FillAdaptive's triangle-box test as clang compiles them; one Surface_mesh, stitch_borders, does_self_intersect, the lazy exact number and do_curves_intersect in cgal-min; the voronoi walkers' rest on the faithful diagram; six jobs joined the identical list. | ModelArrange, main.cpp, PrintConfig, GCode, GCodeWriter, Print, ToolOrdering, Fill/FillAdaptive, GCode/SeamPlacer, Geometry/VoronoiOffset, Geometry/VoronoiVisualUtils, Geometry/VoronoiUtilsCgal, Triangulation, MeshBoolean, CutSurface, TextureToColor/CgalUtils, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1041 | A 3MF project of several plain objects, one object per build item; printing by object for one filament; several objects with "don't care" supports; the arrangement's doubles; the fuzzy-skin region keys; CGAL's box intersection, Epeck's lazy 3D point and the corefinement's first stages; SLA's pad, triangulate_wall, the SLA step labels and configurations; the third-party checklist counts only mathematics (owner's decision); five jobs joined the identical list. | bbs_3mf, main.cpp, ModelArrange, PrintConfig, GCode, Print, ToolOrdering, SLAPrint, SLAPrintSteps, SLA/Pad, TriangulateWall, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1042 | Printing by object byte-identical: the bed's excluded region scaled with truncation, several filaments by object; "don't care" supports at heights of their own; a settings file over a 3MF project; the filament temperature types in the arrangement; the Voronoi offset on the faithful diagram; the auto-orienter's sort and target function; Clipper2's scaling; SLA's pad outline; CGAL's intersection of triangle meshes, the corefinement to its edge splits, orient_to_bound_a_volume and does_bound_a_volume; seventeen jobs joined the identical list. | main.cpp, ModelArrange, GCode, GCode/ByObjectPrintData, GCode/ToolOrdering, Print, PrintConfig, Geometry/VoronoiOffset, Orient, clipper2/clipper.core, SLA/Pad, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1042. The fixtures keep R1041's bytes with the round's seven new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the seventy-five identical jobs stay
+  byte-identical and seventeen join them (sixteen prints by object of two
+  and three cubes, a cube with a box and two tees with supports, one or
+  several filaments, with and without a tower, skirt or brim; and one tee
+  with "don't care" supports at heights of their own without a tower),
+  ninety-two in all.
+  - `CLI_ARRANGE_EXCLUDE_SCALED_TRUNC` (main.cpp 3739-3744): the bed's
+    excluded region's corners are scaled with `scaled()`, which truncates
+    (the X1 Carbon's 18 mm edge is 1,799,999 units); printing by object
+    places the second object against that edge, so the one unit was its x.
+    Localized by including main.cpp in a native harness.
+    `THREEMF_CONFIG_OVER_PROJECT` (main.cpp 9548-9582): `--config` is loaded
+    over the project's configuration. `CLI_ARRANGE_FILAMENT_TEMP_TYPE`
+    (ModelArrange.cpp 146-155).
+  - `BY_OBJECT_SEVERAL_FILAMENTS` (ByObjectPrintData.cpp 86-208;
+    ToolOrdering.cpp 478-553; PrintConfig.cpp 8813-8846: no prime tower by
+    object; GCode.cpp 3393-3406, 5367-5401): a tool ordering per object, the
+    next object starting on the previous one's last filament, the tool
+    change before the next object. `BY_OBJECT_OVERHANG_WINDOW` (GCode.cpp
+    8376-8384). `DONTCARE_OWN_LAYERS_PASSES`. Two cubes by object with the
+    sparse infill on filament 2 67.51% to byte-identical, three cubes
+    51.45%, walls on filament 2 52.46%, two tees with "don't care" tree
+    supports 42.15%, all to byte-identical.
+  - `PAD_BLUEPRINT_IDENTITY_SLICE` (Pad.cpp 483: the identity slicer): 1 to
+    47 of 60 outlines equal; the other 13 differ by one unit where the
+    identity slicer's loops start and which facet's copy of a shared point
+    they keep. VoronoiOffset's `offset` and `edge_offset_contour_intersections`
+    on the faithful diagram (590 offsets; the pin's `lerp` is
+    `(1-t)*a + t*b`; the pin's offset dereferences a null edge on 6 of 596).
+    Orient's `argsort` through libc++'s sort and `target_function` with
+    clang's contractions; Clipper2's `ScalePath` family.
+  - cgal-min: `Intersection_of_triangle_meshes` (480 mesh pairs, 10,363
+    nodes, every visitor call equal; the edge-to-faces map is Boost's
+    unordered container, whose iteration order numbers the nodes, ported
+    from Boost 1.90), the corefinement visitor up to its edge splits with
+    `Euler::split_edge` (336 pairs, 7,097 splits), `orient_to_bound_a_volume`
+    and `does_bound_a_volume` with `Side_of_triangle_mesh`, the components
+    and `CGAL::Random` (300 meshes); MeshBoolean's `does_bound_a_volume`
+    (240 meshes, 60 throws). `filter_intersections` orders the face and edge
+    boxes by where the allocator placed the two vectors: the port takes the
+    order as a parameter.
+  - Findings left open: the bed-mesh hull of tees with a brim and supports
+    (the live support layers have no `support_islands`); grouping several
+    extruders by object; the filament temperature types of a `slicer_cli`
+    that finds its resources; the identity slicer's loop starts; 3MF
+    objects with settings of their own; the corefinement's face
+    triangulation.
 - R1041. The fixtures keep R1040's bytes with the round's eight new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the seventy identical jobs stay byte-identical

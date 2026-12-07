@@ -6415,6 +6415,9 @@ pub(crate) struct FilamentEndTemplates<'a> {
     /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention.standby_points` when `enable` (init_ooze_prevention,
     /// GCode.cpp 2266-2298), in print coordinates; None: off.
     ooze_standby_points: Option<Vec<Point>>,
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: `m_max_layer_z` (GCode.hpp), the highest print_z printed so far, which a
+    /// sequential print keeps from one object to the next (GCode.cpp 5002-5010); 0 before the first layer.
+    max_layer_z: std::cell::Cell<f64>,
 }
 
 pub(crate) fn set_extruder_for_layer(
@@ -6610,6 +6613,9 @@ pub(crate) struct SetExtruderState<'a> {
     /// R1040 OOZE_PREVENTION_STANDBY: `m_ooze_prevention` (GCode.hpp:555) as init_ooze_prevention left it (GCode.cpp
     /// 3260): Some(standby points, in print coordinates) when `enable`; None: off.
     pub ooze_standby_points: Option<&'a [Point]>,
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: `m_config.enable_prime_tower` as Print::apply normalized it (PrintConfig.cpp
+    /// 8813-8846 `normalize_fdm_2`: off for a print by object of several objects); None: the settings' value.
+    pub enable_prime_tower: Option<bool>,
 }
 
 /// R1038 FIRST_LAYER_PHASE_PIN (faithful): GCode.cpp 4844-4911 `bool GCode::filament_in_first_layer_phase(unsigned
@@ -6647,6 +6653,7 @@ mod first_layer_phase_tests {
             total_tool_changes: 0,
             first_layer_contacts: contacts,
             ooze_standby_points: None,
+            enable_prime_tower: None,
         }
     }
 
@@ -7247,7 +7254,7 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         }
         // GCode.cpp 8928-8933: with single_extruder_multi_material and no tower, the new filament's temperature
         // (GCodeWriter.cpp 136-180: `M104 S<t> ; set nozzle temperature`, no T with one shared extruder).
-        if semm && !pp_bool(&cfg, "enable_prime_tower").unwrap_or(false) {
+        if semm && !st.enable_prime_tower.unwrap_or_else(|| pp_bool(&cfg, "enable_prime_tower").unwrap_or(false)) {
             let temp = if in_first_layer_phase(new_filament_id) {
                 pp_get_at(&temp_initial, new_cfg_idx)
             } else {
@@ -13337,6 +13344,22 @@ impl<'a> FilamentEndTemplates<'a> {
             group,
             first_layer_contacts: Vec::new(),
             ooze_standby_points: None,
+            max_layer_z: std::cell::Cell::new(0.0),
+        }
+    }
+
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: the export's `m_max_layer_z` after a layer's change (GCode.cpp 5002-5010).
+    pub(crate) fn set_max_layer_z(&self, max_layer_z: f64) {
+        self.max_layer_z.set(max_layer_z);
+    }
+
+    /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: `m_max_layer_z` for the tool change of a layer at `print_z`: the layer's own
+    /// print_z, or the higher one an earlier object of a sequential print reached.
+    pub(crate) fn max_layer_z_at(&self, print_z: f64) -> f64 {
+        if crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS") {
+            print_z.max(self.max_layer_z.get())
+        } else {
+            print_z
         }
     }
 
