@@ -6,12 +6,13 @@ plate before any G-code (main.cpp 12177-12187): the `plate_error` event (tag Gco
 Print::get_conflict_string (Print.hpp 1147-1155), the CLI_GCODE_PATH_CONFLICTS sentence and the conflict on stderr,
 exit status 155 (-101). Job: two Cube_25.6 on calib_base's X1C settings with two raft layers, `--slice 1`: arranged
 2 mm apart, their rafts meet. The engine's result is read through the CONFLICT_PROBE line (diagnostics only); with
-GCODE_PATH_CONFLICT_CHECK=0 it is empty and the check fails. Keys in OPEN are known to differ (the command line's
-refusal is not wired yet: the port writes the plate and exits 0) and are checked to keep differing, so a fix shows up.
+GCODE_PATH_CONFLICT_CHECK=0 it is empty and the check fails; the command line's refusal is R1047's
+CLI_GCODE_PATH_CONFLICT_REFUSAL (app_slice.rs, src/engine_cli.rs). Keys in OPEN are known to differ and are checked to
+keep differing, so a fix shows up (none now).
 Second job (`tower-tee`): the single-diameter tee with a prime tower placed on it (`-o`): the fake wipe tower's outer
 wall meets the tee (Print.cpp 2814-2818, 5855-5888; ConflictChecker.cpp 229-241, 274-281: "WipeTower" first), and
-slicer_cli writes the G-code, exits 0 and reports the `toolpath_conflict` event (main.cpp 324-338); the event is OPEN
-(the port does not report it yet). With WIPE_TOWER_CONFLICT_BUCKET=0 the engine finds nothing there.
+slicer_cli writes the G-code, exits 0 and reports the `toolpath_conflict` event (main.cpp 324-338; R1047
+CLI_TOOLPATH_CONFLICT_EVENT). With WIPE_TOWER_CONFLICT_BUCKET=0 the engine finds nothing there.
 The expected values were recorded from a slicer_cli build limited to one worker.
 
 Usage: python3 gcode_path_conflicts.py <slicer_cli-rust>
@@ -43,7 +44,21 @@ CASES = {
             "event": {"event": "plate_error", "message": CONFLICT, "tag": "GcodePathConflicts"},
             "plate_written": False,
         },
-        "open": ["event", "plate_written", "status", "stderr"],
+        "open": [],
+    },
+    # R1047 CLI_NO_CHECK_FLAG: the same rafts job with `--no-check` (main.cpp 11888-11894: Print::set_no_check_flag;
+    # Print.cpp 2810 skips the check): slicer_cli writes the plate, exits 0, and no conflict is found.
+    "rafts-no-check": {
+        "settings": {"raft_layers": "2"},
+        "args": ["--no-check"],
+        "expected": {
+            "engine": "result None",
+            "status": 0,
+            "stderr": None,
+            "event": None,
+            "plate_written": True,
+        },
+        "open": [],
     },
     "tower-tee": {
         "settings": dict(TWO_FILAMENTS, skirt_loops="0", brim_type="no_brim", wipe_tower_x=["118"], wipe_tower_y=["118"]),
@@ -56,7 +71,7 @@ CASES = {
                       "object_a": "WipeTower", "object_b": "tee.stl", "tag": "ToolpathConflict"},
             "plate_written": True,
         },
-        "open": ["event"],
+        "open": [],
     },
 }
 
@@ -68,10 +83,10 @@ def run_case(binary, name, case):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "settings.json").write_text(json.dumps(settings))
-        if name == "rafts":
+        if name.startswith("rafts"):
             for model in ("a.stl", "b.stl"):
                 shutil.copyfile(CUBE, tmp / model)
-            args = ["--config", "settings.json", "--slice", "1", "a.stl", "b.stl"]
+            args = ["--config", "settings.json", "--slice", "1"] + case.get("args", []) + ["a.stl", "b.stl"]
             output = tmp / "plate_1.gcode"
             kind = "plate_error"
         else:

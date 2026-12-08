@@ -121,3 +121,42 @@ pub fn sum_abs2_9(e: &[f64; 9]) -> f64 {
     let lane1 = (s(1) + s(3)) + (s(5) + s(7));
     (lane0 + lane1) + s(8)
 }
+
+/// `Vec2<T>::maxCoeff()` (T = double, float; Redux.h with `scalar_max_op<PropagateFast>`): one packet, `predux_max`,
+/// the FMAX of the two lanes.
+#[inline]
+pub fn max_coeff2<T: crate::core::arch::neon::packet_math::PacketLane>(a: &[T; 2]) -> T {
+    crate::core::arch::neon::packet_math::pmax_lane(a[0], a[1])
+}
+
+/// `Vec2<T>::minCoeff()`: the FMIN of the two lanes.
+#[inline]
+pub fn min_coeff2<T: crate::core::arch::neon::packet_math::PacketLane>(a: &[T; 2]) -> T {
+    crate::core::arch::neon::packet_math::pmin_lane(a[0], a[1])
+}
+
+/// `Vec3<T>::maxCoeff()`: `predux_max` of the packet of the first two coefficients, then `numext::maxi(that, a[2])`.
+#[inline]
+pub fn max_coeff3<T: crate::core::arch::neon::packet_math::PacketLane>(a: &[T; 3]) -> T {
+    use crate::core::arch::neon::packet_math::{maxi, pmax_lane};
+    maxi(pmax_lane(a[0], a[1]), a[2])
+}
+
+/// `Vec3<T>::minCoeff()`: `predux_min` of the packet of the first two coefficients, then `numext::mini(that, a[2])`.
+#[inline]
+pub fn min_coeff3<T: crate::core::arch::neon::packet_math::PacketLane>(a: &[T; 3]) -> T {
+    use crate::core::arch::neon::packet_math::{mini, pmin_lane};
+    mini(pmin_lane(a[0], a[1]), a[2])
+}
+
+/// `maxCoeff()` of a `coord_t` vector (Vec2crd, Vec3crd): exact.
+#[inline]
+pub fn max_coeff_i64<const N: usize>(a: &[i64; N]) -> i64 {
+    a[1..].iter().fold(a[0], |r, &x| crate::core::arch::neon::packet_math::maxi(r, x))
+}
+
+/// `minCoeff()` of a `coord_t` vector (Vec2crd, Vec3crd): exact.
+#[inline]
+pub fn min_coeff_i64<const N: usize>(a: &[i64; N]) -> i64 {
+    a[1..].iter().fold(a[0], |r, &x| crate::core::arch::neon::packet_math::mini(r, x))
+}

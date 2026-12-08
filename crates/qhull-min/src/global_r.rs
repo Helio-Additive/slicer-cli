@@ -92,3 +92,25 @@ pub fn qh_option(qh: &mut QhT, option: &str, i: Option<i32>, r: Option<RealT>) {
     let take = (remainder.max(0) as usize).min(buf.len());
     qh.qhull_options.push_str(&buf[..take]);
 }
+
+/// `qh_initqhull_buffers(qh)` (global_r.c): qh.TEMPsize, the sets qh.other_points, qh.del_vertices and
+/// qh.coplanarfacetset, qh.NEARzero, the thresholds and bounds, and the scratch rows (allocated where they are used
+/// here).
+pub fn qh_initqhull_buffers(qh: &mut QhT) {
+    use crate::libqhull_r::REAL_MAX;
+    qh.TEMPsize = (qh.qhmem.LASTsize - crate::qset_r::SIZEOF_SET_T) / crate::qset_r::SETELEMSIZE;
+    if qh.TEMPsize <= 0 || qh.TEMPsize > qh.qhmem.LASTsize {
+        qh.TEMPsize = 8; // e.g., if qh_NOmem
+    }
+    let t = qh.TEMPsize;
+    qh.other_points = Some(crate::qset_r::qh_setnew(&mut qh.qhmem, t));
+    qh.del_vertices = Some(crate::qset_r::qh_setnew(&mut qh.qhmem, t));
+    qh.coplanarfacetset = Some(crate::qset_r::qh_setnew(&mut qh.qhmem, t));
+    qh.NEARzero = vec![0.0; qh.hull_dim as usize];
+    let n = qh.input_dim as usize + 1;
+    qh.lower_threshold = vec![-REAL_MAX; n];
+    qh.upper_threshold = vec![REAL_MAX; n];
+    qh.lower_bound = vec![-REAL_MAX; n];
+    qh.upper_bound = vec![REAL_MAX; n];
+    // gm_matrix, gm_row: scratch rows, allocated by the functions that use them
+}

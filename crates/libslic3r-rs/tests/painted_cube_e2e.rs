@@ -22,6 +22,10 @@ use std::path::PathBuf;
 fn painted_cube_slices_end_to_end() {
     // The only test of this binary: set before the first gate is read.
     std::env::set_var("THREEMF_FOREIGN_VENDOR_DEFAULTS", "0");
+    // R1047: this arm prints without a prime tower; with PAINTED_NO_TOWER_FLUSH_ORDER the tool plan runs ToolOrdering's
+    // filament grouping as the pin does on every print (ToolOrdering.cpp 3536-3543), and the embedded settings carry no
+    // nozzle count for it ("No valid nozzle found", FilamentGroup.cpp 1029). The guard keeps the earlier arm.
+    std::env::set_var("PAINTED_NO_TOWER_FLUSH_ORDER", "0");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = manifest.join("tests/data/painted_cube.3mf");
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("painted_cube.gcode");

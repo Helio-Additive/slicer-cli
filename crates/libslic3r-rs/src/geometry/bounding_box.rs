@@ -548,7 +548,12 @@ impl BoundingBoxF {
 
     /// Merge a point into the bounding box.
     pub fn merge_point(&mut self, p: PointF) {
-        if self.defined {
+        if self.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:73-84: min = min.cwiseMin(point); max = max.cwiseMax(point) (Vec2d: one packet)
+            let (mn, mx) = (eigen_min::plugins::matrix_cwise_binary_ops::cwise_min2(&[self.min.x, self.min.y], &[p.x, p.y]), eigen_min::plugins::matrix_cwise_binary_ops::cwise_max2(&[self.max.x, self.max.y], &[p.x, p.y]));
+            self.min = PointF::new(mn[0], mn[1]);
+            self.max = PointF::new(mx[0], mx[1]);
+        } else if self.defined {
             self.min.x = self.min.x.min(p.x);
             self.min.y = self.min.y.min(p.y);
             self.max.x = self.max.x.max(p.x);
@@ -562,7 +567,17 @@ impl BoundingBoxF {
 
     /// Merge another bounding box into this one.
     pub fn merge(&mut self, other: &BoundingBoxF) {
-        if other.defined {
+        if other.defined && self.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:97-110: min = min.cwiseMin(bb.min); max = max.cwiseMax(bb.max)
+            let (mn, mx) = (eigen_min::plugins::matrix_cwise_binary_ops::cwise_min2(&[self.min.x, self.min.y], &[other.min.x, other.min.y]), eigen_min::plugins::matrix_cwise_binary_ops::cwise_max2(&[self.max.x, self.max.y], &[other.max.x, other.max.y]));
+            self.min = PointF::new(mn[0], mn[1]);
+            self.max = PointF::new(mx[0], mx[1]);
+        } else if other.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:105-108: an undefined box takes bb's corners
+            self.min = other.min;
+            self.max = other.max;
+            self.defined = true;
+        } else if other.defined {
             self.merge_point(other.min);
             self.merge_point(other.max);
         }
@@ -989,7 +1004,12 @@ impl BoundingBox3F {
 
     /// Merge a point into the bounding box.
     pub fn merge_point(&mut self, p: Point3F) {
-        if self.defined {
+        if self.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:137-148: min = min.cwiseMin(point); max = max.cwiseMax(point) (Vec3d: a packet, then the third)
+            let (mn, mx) = (eigen_min::plugins::matrix_cwise_binary_ops::cwise_min3(&[self.min.x, self.min.y, self.min.z], &[p.x, p.y, p.z]), eigen_min::plugins::matrix_cwise_binary_ops::cwise_max3(&[self.max.x, self.max.y, self.max.z], &[p.x, p.y, p.z]));
+            self.min = Point3F::new(mn[0], mn[1], mn[2]);
+            self.max = Point3F::new(mx[0], mx[1], mx[2]);
+        } else if self.defined {
             self.min.x = self.min.x.min(p.x);
             self.min.y = self.min.y.min(p.y);
             self.min.z = self.min.z.min(p.z);
@@ -1021,7 +1041,17 @@ impl BoundingBox3F {
 
     /// Merge another bounding box.
     pub fn merge(&mut self, other: &BoundingBox3F) {
-        if other.defined {
+        if other.defined && self.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:159-172: min = min.cwiseMin(bb.min); max = max.cwiseMax(bb.max)
+            let (mn, mx) = (eigen_min::plugins::matrix_cwise_binary_ops::cwise_min3(&[self.min.x, self.min.y, self.min.z], &[other.min.x, other.min.y, other.min.z]), eigen_min::plugins::matrix_cwise_binary_ops::cwise_max3(&[self.max.x, self.max.y, self.max.z], &[other.max.x, other.max.y, other.max.z]));
+            self.min = Point3F::new(mn[0], mn[1], mn[2]);
+            self.max = Point3F::new(mx[0], mx[1], mx[2]);
+        } else if other.defined && bounding_box_eigen_cwise() {
+            // BoundingBox.cpp:167-170: an undefined box takes bb's corners
+            self.min = other.min;
+            self.max = other.max;
+            self.defined = true;
+        } else if other.defined {
             self.merge_point(other.min);
             self.merge_point(other.max);
         }
@@ -1267,6 +1297,16 @@ impl From<BoundingBox3> for BoundingBox3F {
 pub(crate) fn bounding_box_from_points_pin() -> bool {
     static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *GATE.get_or_init(|| crate::faithful_gate("BOUNDING_BOX_FROM_POINTS_PIN"))
+}
+
+/// The gate `BOUNDING_BOX_EIGEN_CWISE` (R1047, a `faithful_gate`, on unless `BOUNDING_BOX_EIGEN_CWISE=0`):
+/// BoundingBoxF / BoundingBox3F merge a point or a box with Eigen's cwiseMin / cwiseMax as the pin's clang build
+/// evaluates them on AArch64 (eigen-min plugins/matrix_cwise_binary_ops.rs: packet FMIN / FMAX lanes for x and y,
+/// numext::mini / maxi for z), which differ from f64::min / max on signed zeros and NaNs; the off arm keeps
+/// f64::min / max (and a box merged as its two corners).
+pub(crate) fn bounding_box_eigen_cwise() -> bool {
+    static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GATE.get_or_init(|| crate::faithful_gate("BOUNDING_BOX_EIGEN_CWISE"))
 }
 
 /// The gate `BOUNDING_BOX_DEFINED_PIN` (R931, a `faithful_gate`, on unless `BOUNDING_BOX_DEFINED_PIN=0`):

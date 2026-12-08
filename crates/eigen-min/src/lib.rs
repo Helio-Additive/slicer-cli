@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod jacobi;
 pub mod lu;
 pub mod misc;
+pub mod plugins;
 pub mod qr;
 pub mod scalar;
 pub mod svd;

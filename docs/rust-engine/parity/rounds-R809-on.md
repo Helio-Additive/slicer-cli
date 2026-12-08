@@ -271,9 +271,68 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1044 | 3MF parts with settings of their own and an object's filament past the project's; an H2D's time-lapse and wall smoothing by object; the corefinement's output builder, corefine_and_compute_* and PMP::clip in cgal-min; MeshBoolean's CGAL booleans and CutSurface on cgal-min; Orient's cooling directions, SVG's overloads, CutUtils' progress, Time, Surface and SurfaceCollection verified; two jobs joined the identical list. | PrintApply, PrintObjectSlice, Format/bbs_3mf, GCode, GCode/TimelapsePosPicker, GCode/GCodeEditor, ExtrusionEntityCollection, MeshBoolean, CutSurface, Orient, SVG, CutUtils, Point, Time, Surface, SurfaceCollection, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1045 | An island's walls of every region before its infill; objects on other filaments in the tool loop; rafts, first-layer order and the H2D by object byte-identical; a negative part; unprintable 3MF items and a part's own filament; the engine resources line; remove_degenerate_faces and triangulate_hole's search in cgal-min; qhull-min begun; Orient's process, Point's transform, Eigen's scaling and rotation, Emboss, GCodeProcessor verified; 3MF store and load on the live Model; thirteen jobs joined the identical list. | GCode, GCode/GCodeEditor, GCode/ToolOrdering, Print, Fill/FillFloatingConcentric, Format/bbs_3mf, Format/3mf, GCode/GCodeProcessor, Orient, Point, Emboss, CutSurface, TextureToColor, CGAL, Eigen, qhull | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1046 | A 3MF object with a modifier part in the pin's frame; a prime tower turned by its rotation angle; the toolpath conflict check with the fake wipe tower; the 3MF layer height profile and height ranges; CGAL's 3D Delaunay triangulation and triangulate_hole's default call in cgal-min; qhull's initial simplex and facet planes; mcut-min begun; ConflictChecker, Eigen's homogeneous product, Polygon::transform and nineteen 3MF functions verified; eleven jobs joined the identical list. | Format/bbs_3mf, PrintObjectSlice, PrintObject, GCode, GCode/WipeTower, GCode/ConflictChecker, Print, Format/3mf, TriangleMesh, Polygon, Point, TriangleMeshSlicer, MeshBoolean, TextureToColor, CGAL, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1047 | The command line's conflict refusal and event, `--no-check`, the printable-area check with the G-code processor's arc interpolation; painted objects by object; a Print without objects; the seam before the first move; the sequential clearance check; qhull's hull to the premerge's facet merge; mcut-min to the kernel's inputs; Eigen's coefficient-wise operations, reductions, AlignedBox and Translation2d; twelve jobs joined the identical list. | GCode, GCode/GCodeProcessor, GCode/ConflictChecker, GCode/ToolOrdering, Print, Format/bbs_3mf, Config, PrintConfig, BoundingBox, Eigen, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1047. The fixtures keep R1046's bytes with the round's fifteen new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the one hundred and twenty-two identical jobs
+  stay byte-identical and twelve join them, one hundred and thirty-four in
+  all (one painted cube differs with the round's gates at 0; eleven tower,
+  conflict and raft jobs were already byte-identical and join as guards).
+  - The command line: `CLI_GCODE_PATH_CONFLICT_REFUSAL` (main.cpp
+    12177-12187: the `plate_error` event, the sentence and the conflict on
+    stderr, exit 155, no plate), `CLI_TOOLPATH_CONFLICT_EVENT` (main.cpp
+    324-338), `CLI_NO_CHECK_FLAG` (main.cpp 11888-11894, 12038-12045;
+    PrintObject.cpp 1335's status line), `CLI_POST_SLICE_CHECKS` (main.cpp
+    5337-5423: outside the printable area, the wrapping area, unprintable
+    areas and first-layer filaments) with `PROCESSOR_ARC_INTERPOLATION`
+    (GCodeProcessor.cpp 4945-4967: a turned tower's arcs leave the bed the
+    long way round). Two cubes with the tower turned 90 degrees: exit 0 to
+    exit 152 with slicer_cli's stderr and result.json.
+    `BBS_VEC3_SPLIT_COMPRESS` (bbs_3mf.cpp: the split keeps empty tokens).
+  - Painted objects: `BY_OBJECT_PAINTED`, `PAINTED_NO_TOWER_TOOL_CHANGES`,
+    `PAINTED_NO_TOWER_FLUSH_ORDER`, `PAINTED_SEVERAL_OBJECTS_TOOL_LOOP`,
+    `TIMELAPSE_Z_RESTORE_IN_LABELS`; one painted cube without a tower 99.94%
+    to byte-identical; two and three painted cubes by object, and two by
+    layer without a tower, byte-identical with the opt-in
+    `THREEMF_SEVERAL_PAINTED_OBJECTS` (the loader takes several painted
+    items; it was lower on two jobs before the print side landed, and on
+    the round's final tree each of the five measured painted jobs is equal
+    or better with it: by layer with a tower 57.26% to 57.31% in order, by
+    object 21.19% and 51.07% to byte-identical, the BambuStudio-format
+    projects refused to byte-identical by object and 88.75% by layer).
+  - `EMPTY_PRINT_PIN` (Print.cpp 752-755, 2753, 2928-2930): no brim or
+    skirt without objects, a panic to exit 0. `SEAM_UNDEFINED_LAST_POS`
+    (GCode.cpp 6446-6456): `set_origin` moves `m_last_pos`, so the first
+    seam is chosen from the bed's origin. `SEQUENTIAL_CLEARANCE_LIVE`: three
+    painted cubes too close by object are refused as slicer_cli refuses
+    them. `BOUNDING_BOX_EIGEN_CWISE` (BoundingBox.cpp 73-172): box merges
+    through Eigen's packet FMIN / FMAX.
+  - qhull-min: partitioning, `qh_findhorizon`, the new facets and their
+    matching, `qh_initialhull`, `qh_check_maxout`, the merge sets and
+    `qh_mergefacet`'s non-simplex branch, bit for bit on 1,500 point sets
+    per test. mcut-min: the halfedge mesh (31,024 operations), the BVH,
+    the preprocessing and kernel helpers, `incircle`, the constrained
+    Delaunay triangulation's vertex and edge insertion and
+    `triangulate_face`, libc++'s hash table order. cgal-min: the SDF
+    post-processing, outlier filter and disk samplers of mesh segmentation.
+  - Verified against the pin: Eigen's `cwiseMin`, `cwiseMax`, `cwiseAbs`,
+    `cwiseProduct`, `cwiseQuotient`, `maxCoeff`, `minCoeff`, `AlignedBox`,
+    `Translation2d`, `UnitZ`; mcut.h's definitions (35); Format/bbs_3mf's
+    string and attribute helpers (9), Config's option access (6),
+    PrintConfig's `get_shared_poly`, GCodeProcessor's arc predicates and
+    `volumetric_rate`, ConflictChecker's `getExtrusionPathsFromEntity` and
+    `LinesBucket::curRange`.
+  - Findings: Eigen on the engine's build takes a 3-vector as a packet of x
+    and y and a scalar z, so `cwiseMin` is FMIN, FMIN, `std::min`; qhull's
+    merge comparators never return 0, so ties follow the C library's qsort
+    (platform-dependent); `1 << d` with `d < 0` shifts by `d mod 32` on
+    arm64; clang folds `sin` and `cos` of one argument into `__sincos_stret`.
+    Left open: the flush into several painted objects' infill with a tower;
+    slicer_cli's re-arrangement of a painted 3MF and its `collision_hulls`
+    event; qhull's premerge and `qh_triangulate`; mcut's `dispatch`.
 - R1046. The fixtures keep R1045's bytes with the round's six new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the one hundred and eleven identical jobs stay

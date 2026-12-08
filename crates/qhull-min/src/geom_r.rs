@@ -156,6 +156,16 @@ pub fn fmax_(a: RealT, b: RealT) -> RealT {
     }
 }
 
+/// `fmin_(a, b)` (geom_r.h 43): `(a) > (b) ? (b) : (a)`.
+#[inline]
+pub fn fmin_(a: RealT, b: RealT) -> RealT {
+    if a > b {
+        b
+    } else {
+        a
+    }
+}
+
 /// `maximize_(maxval, val)` (geom_r.h 51).
 #[inline]
 pub fn maximize_(maxval: &mut RealT, val: RealT) {
@@ -511,4 +521,369 @@ pub fn qh_setfacetplane(qh: &mut QhT, coords: &[RealT], facet: crate::libqhull_r
         // qh_printfacet(qh, qh->ferr, facet);
     }
     Ok(())
+}
+
+/// `qh_USEfindbestnew` (user_r.h 903): `zzval_(Ztotmerge) > 50`.
+#[inline]
+pub fn qh_usefindbestnew(qh: &QhT) -> bool {
+    qh.ztotmerge > 50
+}
+
+/// `qh_DISToutside` (user_r.h 730): `(qh_USEfindbestnew ? 2 : 1) * fmax_((qh->MERGING ? 2 : 1) * qh->MINoutside,
+/// qh->max_outside)`.
+#[inline]
+pub fn qh_distoutside(qh: &QhT) -> RealT {
+    (if qh_usefindbestnew(qh) { 2.0 } else { 1.0 }) * fmax_((if qh.MERGING { 2.0 } else { 1.0 }) * qh.MINoutside, qh.max_outside)
+}
+
+/// `qh_SEARCHdist` (user_r.h 888): `(qh_USEfindbestnew ? 2 : 1) * (qh->max_outside + 2 * qh->DISTround +
+/// fmax_(qh->MINvisible, qh->MAXcoplanar))`, the `2 * DISTround` fused onto max_outside.
+#[inline]
+pub fn qh_searchdist(qh: &QhT) -> RealT {
+    (if qh_usefindbestnew(qh) { 2.0 } else { 1.0 }) * (2.0f64.mul_add(qh.DISTround, qh.max_outside) + fmax_(qh.MINvisible, qh.MAXcoplanar))
+}
+
+/// `qh_findbesthorizon(qh, ischeckmax, point, startfacet, noupper, bestdist, numpart)` (geom_r.c 281-410): searches
+/// the horizon of startfacet (and the coplanar facets reached, within qh_SEARCHdist) for the facet farthest below the
+/// point; with ischeckmax, raises f.maxoutside on the way.
+pub fn qh_findbesthorizon(qh: &mut QhT, ischeckmax: bool, coords: &[RealT], point: usize, startfacet: crate::libqhull_r::FacetId, noupper: bool, bestdist: &mut RealT, numpart: &mut i32) -> crate::libqhull_r::FacetId {
+    use crate::qset_r::{qh_setappend, qh_setdellast, qh_setsize, qh_settruncate};
+    let mut bestfacet = startfacet;
+    let mut nextfacet = 0;
+    let mut coplanarfacetset_size = 0;
+    qh.visit_id = qh.visit_id.wrapping_add(1);
+    let visitid = qh.visit_id;
+    if ischeckmax {
+        // #if qh_MAXoutside
+        if (!qh.ONLYgood || qh.facets[startfacet].good) && *bestdist > qh.facets[startfacet].maxoutside {
+            qh.facets[startfacet].maxoutside = *bestdist;
+        }
+    } // else zinc_(Zfindhorizon)
+    let searchdist = qh_searchdist(qh); // a multiple of qh.max_outside and precision constants
+    let mut minsearch = *bestdist - searchdist;
+    if ischeckmax {
+        // Always check coplanar facets.
+        minimize_(&mut minsearch, -searchdist);
+    }
+    qh.facets[startfacet].visitid = visitid;
+    let mut facet = startfacet;
+    loop {
+        let is_5x_minsearch = ischeckmax && qh.facets[facet].nummerge > 10 && qh_setsize(qh.facets[facet].neighbors.as_ref()) > 100;
+        for neighbor in qh.facets[facet].neighbors.clone().map(|s| s.elements()).unwrap_or_default() {
+            if qh.facets[neighbor].visitid == visitid {
+                continue;
+            }
+            qh.facets[neighbor].visitid = visitid;
+            if !qh.facets[neighbor].flipped {
+                // neighbors of flipped facets always searched via nextfacet
+                let dist = qh_distplane(qh, coords, point, neighbor);
+                *numpart += 1;
+                if dist > *bestdist {
+                    if !qh.facets[neighbor].upperdelaunay || ischeckmax || (!noupper && dist >= qh.MINoutside) {
+                        if !ischeckmax {
+                            minsearch = dist - searchdist;
+                            if dist > *bestdist + searchdist {
+                                // zinc_(Zfindjump); everything in qh.coplanarfacetset at least searchdist below
+                                coplanarfacetset_size = 0;
+                            }
+                        }
+                        bestfacet = neighbor;
+                        *bestdist = dist;
+                    }
+                } else if is_5x_minsearch {
+                    if dist < 5.0 * minsearch {
+                        continue; // skip this neighbor, do not set nextfacet.  dist is negative
+                    }
+                } else if dist < minsearch {
+                    continue; // skip this neighbor, do not set nextfacet.  If ischeckmax, dist can't be positive
+                }
+                // #if qh_MAXoutside
+                if ischeckmax && dist > qh.facets[neighbor].maxoutside {
+                    qh.facets[neighbor].maxoutside = dist;
+                }
+            }
+            if nextfacet != 0 {
+                let was = coplanarfacetset_size;
+                coplanarfacetset_size += 1;
+                if was == 0 {
+                    let set = qh.coplanarfacetset.as_mut().expect("coplanarfacetset");
+                    set.e[0] = nextfacet; // SETfirst_(qh->coplanarfacetset)= nextfacet
+                    qh_settruncate(set, 1); // SETtruncate_
+                } else {
+                    let mut set = qh.coplanarfacetset.take();
+                    qh_setappend(&mut qh.qhmem, &mut set, nextfacet);
+                    qh.coplanarfacetset = set;
+                }
+            }
+            nextfacet = neighbor;
+        }
+        facet = nextfacet;
+        if facet != 0 {
+            nextfacet = 0;
+        } else if coplanarfacetset_size == 0 {
+            break;
+        } else {
+            coplanarfacetset_size -= 1;
+            if coplanarfacetset_size == 0 {
+                let set = qh.coplanarfacetset.as_mut().expect("coplanarfacetset");
+                facet = set.e[0];
+                qh_settruncate(set, 0);
+            } else {
+                facet = qh_setdellast(qh.coplanarfacetset.as_mut());
+            }
+        }
+    }
+    // !ischeckmax: zadd_(Zfindhorizontot ...), zmax_, zinc_(Znewbesthorizon)
+    bestfacet
+}
+
+/// `qh_findbestnew(qh, point, startfacet, dist, bestoutside, isoutside, numpart)` (geom_r.c 412-519): the new facet
+/// (from startfacet to the end of the list, then qh.newfacet_list up to startfacet) farthest below the point, stopping
+/// at one qh_DISToutside above, then its horizon (qh_findbesthorizon); returns (facet, dist).
+pub fn qh_findbestnew(qh: &mut QhT, coords: &[RealT], point: usize, startfacet: crate::libqhull_r::FacetId, bestoutside: bool, isoutside: Option<&mut bool>, numpart: &mut i32) -> (crate::libqhull_r::FacetId, RealT) {
+    use crate::libqhull_r::REAL_MAX;
+    let mut bestdist = -REAL_MAX / 2.0;
+    let mut bestfacet = 0;
+    let oldtrace = qh.IStracing;
+    qh.visit_id = qh.visit_id.wrapping_add(1);
+    let visitid = qh.visit_id;
+    let mut distoutside = 0.0;
+    let testhorizon = true; // needed if precise, e.g., rbox c D6 | qhull Q0 Tv
+    if startfacet == 0 || qh.facets[startfacet].next == 0 {
+        if qh.MERGING {
+            panic!("qhull topology error (qh_findbestnew): merging has formed and deleted a cone of new facets.  Can not continue.");
+        } else {
+            panic!("qhull internal error (qh_findbestnew): no new facets for point p{}", qh.furthest_id);
+        }
+    }
+    // zinc_(Zfindnew);
+    let isdistoutside = if qh.BESToutside || bestoutside {
+        false
+    } else {
+        distoutside = qh_distoutside(qh); // multiple of qh.MINoutside & qh.max_outside, see user_r.h
+        true
+    };
+    let mut isoutside = isoutside;
+    if let Some(o) = isoutside.as_deref_mut() {
+        *o = true;
+    }
+    *numpart = 0;
+    if qh.IStracing >= 4 || (qh.TRACElevel != 0 && qh.TRACEpoint >= 0 && qh.TRACEpoint == point_id_of(qh, point)) {
+        if qh.TRACElevel > qh.IStracing {
+            qh.IStracing = qh.TRACElevel;
+        }
+        // qh_fprintf 8008-8010 (trace output)
+    }
+    let mut dist = 0.0;
+    // visit all new facets starting with startfacet, maybe qh->facet_list
+    let mut start = startfacet;
+    let mut done = false;
+    for i in 0..2 {
+        let mut facet = start;
+        while facet != 0 && qh.facets[facet].next != 0 {
+            if facet == startfacet && i != 0 {
+                break;
+            }
+            qh.facets[facet].visitid = visitid;
+            if !qh.facets[facet].flipped {
+                dist = qh_distplane(qh, coords, point, facet);
+                *numpart += 1;
+                if dist > bestdist && (!qh.facets[facet].upperdelaunay || dist >= qh.MINoutside) {
+                    bestfacet = facet;
+                    if isdistoutside && dist >= distoutside {
+                        done = true; // goto LABELreturn_bestnew
+                        break;
+                    }
+                    bestdist = dist;
+                }
+            }
+            facet = qh.facets[facet].next;
+        }
+        if done {
+            break;
+        }
+        start = qh.newfacet_list;
+    }
+    if !done {
+        if testhorizon || bestfacet == 0 {
+            // testhorizon is always True.  Keep the same code as qh_findbest
+            let s = if bestfacet != 0 { bestfacet } else { startfacet };
+            bestfacet = qh_findbesthorizon(qh, false, coords, point, s, false, &mut bestdist, numpart);
+        }
+        dist = bestdist;
+        if let Some(o) = isoutside.as_deref_mut() {
+            if dist < qh.MINoutside {
+                *o = false;
+            }
+        }
+    }
+    // LABELreturn_bestnew: zadd_(Zfindnewtot), zmax_(Zfindnewmax)
+    qh.IStracing = oldtrace;
+    (bestfacet, dist)
+}
+
+/// `qh_pointid(qh, point)` of a point given by its offset (the trace conditions of qh_findbest*).
+fn point_id_of(qh: &QhT, point: usize) -> i32 {
+    crate::poly2_r::qh_pointid(qh, Some(point))
+}
+
+/// `qh_findbest(qh, point, startfacet, bestoutside, isnewfacets, noupper, dist, isoutside, numpart)` (geom_r.c
+/// 140-279): a directed search from startfacet for the facet farthest below the point (stopping at one it is outside of
+/// unless bestoutside), then qh_findbestnew, qh_findbestlower or qh_findbesthorizon; returns (facet, dist).
+#[allow(clippy::too_many_arguments)]
+pub fn qh_findbest(
+    qh: &mut QhT,
+    coords: &[RealT],
+    point: usize,
+    startfacet: crate::libqhull_r::FacetId,
+    bestoutside: bool,
+    isnewfacets: bool,
+    noupper: bool,
+    isoutside: Option<&mut bool>,
+    numpart: &mut i32,
+) -> (crate::libqhull_r::FacetId, RealT) {
+    use crate::libqhull_r::REAL_MAX;
+    let mut bestdist = -REAL_MAX / 2.0; // avoid underflow
+    let mut bestfacet = 0;
+    let mut lastfacet = 0;
+    let oldtrace = qh.IStracing;
+    qh.visit_id = qh.visit_id.wrapping_add(1);
+    let visitid = qh.visit_id;
+    let mut numpartnew = 0;
+    let mut testhorizon = true;
+    let mut dist;
+    // zinc_(Zfindbest);
+    if qh.IStracing >= 4 || (qh.TRACElevel != 0 && qh.TRACEpoint >= 0 && qh.TRACEpoint == point_id_of(qh, point)) {
+        if qh.TRACElevel > qh.IStracing {
+            qh.IStracing = qh.TRACElevel;
+        }
+    }
+    let mut isoutside = isoutside;
+    if let Some(o) = isoutside.as_deref_mut() {
+        *o = true;
+    }
+    let finish = |qh: &mut QhT, numpart: &mut i32, numpartnew: i32| {
+        // LABELreturn_best: zadd_(Zfindbesttot), zmax_(Zfindbestmax)
+        *numpart += numpartnew;
+        qh.IStracing = oldtrace;
+    };
+    if !qh.facets[startfacet].flipped {
+        // test startfacet before testing its neighbors
+        *numpart = 1;
+        dist = qh_distplane(qh, coords, point, startfacet); // this code is duplicated below
+        if !bestoutside && dist >= qh.MINoutside && (!qh.facets[startfacet].upperdelaunay || !noupper) {
+            finish(qh, numpart, numpartnew);
+            return (startfacet, dist);
+        }
+        bestdist = dist;
+        if !qh.facets[startfacet].upperdelaunay {
+            bestfacet = startfacet;
+        }
+    } else {
+        *numpart = 0;
+    }
+    qh.facets[startfacet].visitid = visitid;
+    let mut facet = startfacet;
+    while facet != 0 {
+        lastfacet = facet;
+        let mut switch_to = 0;
+        for neighbor in qh.facets[facet].neighbors.clone().map(|s| s.elements()).unwrap_or_default() {
+            if !qh.facets[neighbor].newfacet && isnewfacets {
+                continue;
+            }
+            if qh.facets[neighbor].visitid == visitid {
+                continue;
+            }
+            qh.facets[neighbor].visitid = visitid;
+            if !qh.facets[neighbor].flipped {
+                // code duplicated above
+                *numpart += 1;
+                dist = qh_distplane(qh, coords, point, neighbor);
+                if dist > bestdist {
+                    if !bestoutside && dist >= qh.MINoutside && (!qh.facets[neighbor].upperdelaunay || !noupper) {
+                        finish(qh, numpart, numpartnew);
+                        return (neighbor, dist);
+                    }
+                    if !qh.facets[neighbor].upperdelaunay {
+                        bestfacet = neighbor;
+                        bestdist = dist;
+                        switch_to = neighbor;
+                        break; // switch to neighbor
+                    } else if bestfacet == 0 {
+                        bestdist = dist;
+                        switch_to = neighbor;
+                        break; // switch to neighbor
+                    }
+                }
+            }
+        }
+        facet = switch_to; // non-NULL only if *dist>bestdist
+    }
+    if isnewfacets {
+        if bestfacet == 0 {
+            // startfacet is upperdelaunay (or flipped) w/o !flipped newfacet neighbors
+            let nl = qh.newfacet_list;
+            let (f, d) = qh_findbestnew(qh, coords, point, nl, bestoutside, isoutside.as_deref_mut(), &mut numpartnew);
+            bestfacet = f;
+            bestdist = d;
+            testhorizon = false; // qh_findbestnew calls qh_findbesthorizon
+        } else if !qh.findbest_notsharp && bestdist < -qh.DISTround {
+            if crate::poly2_r::qh_sharpnewfacets(qh) {
+                // seldom used, qh_findbestnew will retest all facets; zinc_(Zfindnewsharp)
+                let (f, d) = qh_findbestnew(qh, coords, point, bestfacet, bestoutside, isoutside.as_deref_mut(), &mut numpartnew);
+                bestfacet = f;
+                bestdist = d;
+                testhorizon = false;
+                qh.findbestnew = true;
+            } else {
+                qh.findbest_notsharp = true;
+            }
+        }
+    }
+    if bestfacet == 0 {
+        let (f, d) = crate::poly2_r::qh_findbestlower(qh, coords, lastfacet, point, numpart); // lastfacet is non-NULL
+        bestfacet = f;
+        bestdist = d;
+    }
+    if testhorizon {
+        // qh_findbestnew not called
+        bestfacet = qh_findbesthorizon(qh, false, coords, point, bestfacet, noupper, &mut bestdist, &mut numpartnew);
+    }
+    dist = bestdist;
+    if let Some(o) = isoutside.as_deref_mut() {
+        if bestdist < qh.MINoutside {
+            *o = false;
+        }
+    }
+    finish(qh, numpart, numpartnew);
+    (bestfacet, dist)
+}
+
+/// `qh_getdistance(qh, facet, neighbor, mindist, maxdist)` (geom_r.c 728-766): the largest distance (in absolute
+/// value) of facet's vertices not in neighbor to neighbor's hyperplane; (distance, mindist, maxdist). Leaves v.seen of
+/// both facets' vertices as C.
+pub fn qh_getdistance(qh: &mut QhT, coords: &[RealT], facet: crate::libqhull_r::FacetId, neighbor: crate::libqhull_r::FacetId) -> (RealT, RealT, RealT) {
+    let fv = qh.facets[facet].vertices.clone().expect("vertices").elements();
+    for &v in &fv {
+        qh.vertices[v].seen = false;
+    }
+    for v in qh.facets[neighbor].vertices.clone().expect("vertices").elements() {
+        qh.vertices[v].seen = true;
+    }
+    let (mut mind, mut maxd): (RealT, RealT) = (0.0, 0.0);
+    for &v in &fv {
+        if !qh.vertices[v].seen {
+            // zzinc_(Zbestdist)
+            let point = qh.vertices[v].point.expect("point");
+            let dist = qh_distplane(qh, coords, point, neighbor);
+            if dist < mind {
+                mind = dist;
+            } else if dist > maxd {
+                maxd = dist;
+            }
+        }
+    }
+    let (mindist, maxdist) = (mind, maxd);
+    let mind = -mind;
+    (if maxd > mind { maxd } else { mind }, mindist, maxdist)
 }

@@ -1403,6 +1403,20 @@ impl Print {
                 self.by_object_layer_tools.iter().map(|o| o.iter().take(3).cloned().collect::<Vec<_>>()).collect::<Vec<_>>()
             );
         }
+        // R1047 BY_OBJECT_PAINTED: a sequential print of painted objects walks each layer's tools of the object's own
+        // ToolOrdering, one extruder's pass after the other (GCode.cpp 5698-6010: the instance's labels, its tool
+        // change and its `; OBJECT_ID` line per pass), as the feature path's tool loop does.
+        let painted_by_object_passes = by_object_export
+            && self.feature_tools.is_empty()
+            && !self.by_object_layer_tools.is_empty()
+            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && crate::faithful_gate("BY_OBJECT_PAINTED");
+        // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: several painted objects layer by layer, each layer's planned tools
+        // (`optimized_layer_tools`) one pass after the other over every instance (GCode.cpp 5698-6010).
+        let painted_by_layer_passes = !by_object_export
+            && self.feature_tools.is_empty()
+            && !self.optimized_layer_tools.is_empty()
+            && self.painted_several_objects_same_layers();
         // GCode.cpp 3369-3370: the previous object, and the raw-text offsets where the text written straight to the
         // file between two objects starts (outside the cooling buffer, GCode.cpp 3385-3425 and 3442-3474), with
         // the writer's position and extruder the cooling buffer is reset to after it (GCode.cpp 3427-3428).
@@ -2410,8 +2424,14 @@ impl Print {
                                 $w.forget_current_position();
                             }
                             $w.write_raw(""); // blank separator matching C++ output
-                            if let Some((_, end)) = &layer_labels {
-                                $w.write_raw_content(end);
+                            // R1047 TIMELAPSE_Z_RESTORE_IN_LABELS (faithful): GCode.cpp 4793-4802 appends the `G1 Z`
+                            // restore to the timelapse text before 4834-4837 wraps it in the layer's object labels, so
+                            // it goes before the end label. `=0`: after it.
+                            let z_restore_in_labels = crate::faithful_gate("TIMELAPSE_Z_RESTORE_IN_LABELS");
+                            if !z_restore_in_labels {
+                                if let Some((_, end)) = &layer_labels {
+                                    $w.write_raw_content(end);
+                                }
                             }
                             // TIMELAPSE_F_NOTED (on): the template's own feedrate is the
                             // current one after it, as the cooling buffer reads the text.
@@ -2434,6 +2454,11 @@ impl Print {
                                     } else {
                                         $w.set_position_z(tz);
                                     }
+                                }
+                            }
+                            if z_restore_in_labels {
+                                if let Some((_, end)) = &layer_labels {
+                                    $w.write_raw_content(end);
                                 }
                             }
                         } else if crate::faithful_gate("TIMELAPSE_POSITION_UNCLEAR_PIN") {
@@ -2615,7 +2640,11 @@ impl Print {
                 .find(|(z, _)| (z - print_z).abs() < 1e-4)
                 // R1039 SEVERAL_OBJECTS_HEIGHTS: also a layer above the shorter objects, where one instance is left
                 // (the pin's loop is the same; the tool change writes that instance's labels around it).
-                .filter(|_| several_tool_loop && (j - i > 1 || crate::faithful_gate("SEVERAL_OBJECTS_HEIGHTS")))
+                .filter(|_| {
+                    (several_tool_loop && (j - i > 1 || crate::faithful_gate("SEVERAL_OBJECTS_HEIGHTS")))
+                        || painted_by_object_passes
+                        || (painted_by_layer_passes && j - i > 1)
+                })
             {
                 Some((_, tools)) if !tools.is_empty() => tools.iter().map(|&t| Some(t)).collect(),
                 _ => vec![None],
@@ -4874,6 +4903,36 @@ impl Print {
                     "enable_wrapping_detection",
                 );
             }
+            // Print.cpp 1435-1440 `sequential_print_clearance_valid(*this, collison_polygons, height_polygons)`: the
+            // instances' hulls against each other, on the job's Model as the pin applies it (the faithful Print the
+            // brim and the skirt use; its check is verified in print_clearance_native_parity). R1047
+            // SEQUENTIAL_CLEARANCE_LIVE (faithful): three cubes of a 3MF printed by object 45 mm apart are refused
+            // ("<name> is too close to others, and collisions may be caused."), as slicer_cli refuses them. `=0`: not
+            // checked (the FIDELITY-NOTE above).
+            // A painted project hands no brim Model; the live job's own Model (`extruders_model`, paint included) is
+            // the one the pin's Print applies, as the skirt takes it (SKIRT_PIN_PAINTED_MODEL).
+            let clearance_model = self.live_brim_model.as_ref().or(self.extruders_model.as_ref());
+            if crate::probe_enabled("SEQ_CLEARANCE_PROBE") {
+                eprintln!("SEQ_CLEARANCE_PROBE model {} full {}", clearance_model.is_some(), full.is_some());
+            }
+            if crate::faithful_gate("SEQUENTIAL_CLEARANCE_LIVE") {
+                if let (Some(model), Some(full)) = (clearance_model, full) {
+                    let mut fp = crate::support::tree_support_3d::assemble_faithful_print(model, full);
+                    if crate::probe_enabled("SEQ_CLEARANCE_PROBE") {
+                        eprintln!("SEQ_CLEARANCE_PROBE faithful objects {}", fp.m_objects.len());
+                    }
+                    if fp.m_objects.len() > 1 {
+                        let mut ret = faithful::Print::sequential_print_clearance_valid(&mut fp, None, None);
+                        if crate::probe_enabled("SEQ_CLEARANCE_PROBE") {
+                            eprintln!("SEQ_CLEARANCE_PROBE result {:?}", ret.string);
+                        }
+                        if !ret.string.is_empty() {
+                            ret.r#type = StringExceptionType::StringExceptObjectCollisionInSeqPrint;
+                            return ret;
+                        }
+                    }
+                }
+            }
         }
 
         // Print.cpp:1459-1470
@@ -5394,11 +5453,13 @@ impl Print {
                         }
                     }
                 }
+                // R1047: PrintObject.cpp 1335 `!has_support() && !m_print->get_no_check_flag()` (PrintBase.hpp 526);
+                // `no_check` is set only by the command line's `--no-check` (CLI_NO_CHECK_FLAG).
+                let no_check = self.no_check;
                 for obj in &mut self.objects {
-                    // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines (no_check_flag
-                    // off on the command line).
+                    // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines.
                     if let Some(status) = status.as_ref() {
-                        if !obj.has_support() {
+                        if !obj.has_support() && !no_check {
                             status(50, "Checking support necessity");
                         }
                         if (obj.has_support() && obj.layers().len() > 1) || (obj.config.raft_layers > 0 && !obj.layers().is_empty()) {
@@ -5542,7 +5603,28 @@ impl Print {
             && self.objects.len() == 1
             && self.objects[0].support_layers.is_empty()
             && self.full_print_config_from_raw_settings().is_some_and(Self::uses_static_extruder_groups);
-        if single_filament_grouping || by_feature || (self.config.enable_prime_tower && num_filaments > 1 && is_multicolour) {
+        // R1047 PAINTED_NO_TOWER_FLUSH_ORDER (faithful): ToolOrdering orders every layer's filaments for the minimum
+        // flush whether the print has a tower or not (ToolOrdering.cpp 478-497 sort_and_build_data ->
+        // reorder_extruders_for_minimum_flush_volume, 3510-3608), so one painted object without a tower takes the
+        // planned order too (no tower is made below: `enable_prime_tower` is off). `=0`: such a print keeps the
+        // regions' first-appearance order on every layer.
+        // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP (faithful): several painted objects laid on the same layers, printed
+        // layer by layer without a tower: ToolOrdering's constructor for a print collects every object's extruders into
+        // the LayerTools of its print_z (ToolOrdering.cpp 305-347, 557-603, 939-1017) and orders them once per layer;
+        // GCode::process_layer prints one extruder's pass over every instance after the other (GCode.cpp 5698-6010).
+        // `=0`: each object's layer on its own, from the first object's regions only.
+        let painted_several = self.painted_several_objects_same_layers();
+        let painted_no_tower = !self.config.enable_prime_tower
+            && num_filaments > 1
+            && is_multicolour
+            && (self.objects.len() == 1 || painted_several)
+            && !self.objects[0].painted_submeshes.is_empty()
+            && crate::faithful_gate("PAINTED_NO_TOWER_FLUSH_ORDER");
+        if single_filament_grouping
+            || by_feature
+            || (self.config.enable_prime_tower && num_filaments > 1 && is_multicolour)
+            || painted_no_tower
+        {
             use crate::gcode::wipe_tower::{WipeTower, WipeTowerConfig};
             let object = &self.objects[0];
             // Per-layer (print_z, height, tool-sequence), rotated for cross-layer
@@ -5702,7 +5784,7 @@ impl Print {
             } else {
                 object
             };
-            for layer in layers_object.layers() {
+            for (layer_index, layer) in layers_object.layers().iter().enumerate() {
                 if support_own_layers {
                     break;
                 }
@@ -5711,7 +5793,12 @@ impl Print {
                     layer_print_z.push(layer.print_z);
                     continue;
                 }
-                let regions = layer.regions();
+                // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: every object's regions at this layer.
+                let regions: Vec<&crate::layer::LayerRegion> = if painted_several && !by_feature {
+                    self.objects.iter().filter_map(|o| o.layers().get(layer_index)).flat_map(|l| l.regions().iter()).collect()
+                } else {
+                    layer.regions().iter().collect()
+                };
                 let region_tools: Vec<usize> = regions
                     .iter()
                     .map(|r| {
@@ -6941,6 +7028,13 @@ impl Print {
             return Ok(false);
         }
         let fp = crate::support::tree_support_3d::assemble_faithful_print(model, &cfg);
+        // Print.cpp 2881-2930 on a Print without objects (THREEMF_UNPRINTABLE_ITEMS=0 keeps a live object the pin's
+        // Print does not have): no object points, no tower corners (3082-3104: a tower without tool changes) and no
+        // brim hull (2753: no brim), so fewer than three points and no skirt (2928-2930). R1047 EMPTY_PRINT_PIN
+        // (faithful): `=0` takes the live objects' points and fails on the skirt flow of a Print without filaments.
+        if fp.m_objects.is_empty() && crate::faithful_gate("EMPTY_PRINT_PIN") {
+            return Ok(true);
+        }
         // R1033 SKIRT_WIPE_TOWER_CORNERS (on unless =0): Print.cpp 2922-2923 `append(points,
         // this->first_layer_wipe_tower_corners())` (Print.cpp 3082-3104: nothing while the tower has no tool
         // changes; else the tower box `m_wipe_tower_data.bbx` + `rib_offset` rotated by
@@ -7308,6 +7402,17 @@ impl Print {
         let Some(model) = self.live_brim_model.as_ref() else {
             return Ok(());
         };
+        // Print.cpp 2753 `if (this->has_brim())`, 752-755 `any_of(m_objects, ..)`: a Print without objects has no brim.
+        // The pin's Print holds a PrintObject only for a ModelObject with a printable instance (PrintApply.cpp 147-148,
+        // `print_objects_from_model_object`), the one make_live_brim applies; the live Print can keep others
+        // (THREEMF_UNPRINTABLE_ITEMS=0), and make_brim (Brim.cpp 1776-1783 `print.brim_flow()`,
+        // `m_print_regions.front()`) is never reached on such a Print. Only the empty case is taken here: the per-object `has_brim()` stays the live `brim_width > 0` guard.
+        // R1047 EMPTY_PRINT_PIN (faithful): `=0` calls the brim on it (index out of bounds in `brim_flow`).
+        if crate::faithful_gate("EMPTY_PRINT_PIN")
+            && model.objects.iter().all(|mo| crate::print_apply::print_objects_from_model_object(mo).is_empty())
+        {
+            return Ok(());
+        }
         // The origin the export adds (export_gcode: gcode_origin, SLICE_CENTER /
         // GCODE_ORIGIN_INSTANCE_SHIFT, from the first object), scaled.
         let sf = crate::libslic3r::SCALING_FACTOR;
@@ -8332,10 +8437,15 @@ fn emit_layer_by_island(
     // R1038 SUPPORT_OWN_LAYERS_PASSES: GCode::process_layer calls set_extruder for the layer's tool whatever the
     // region's feature filaments are (GCode.cpp 5713-5719); a layer of one tool after a support layer of its own that
     // left another filament in the nozzle changes back. The port changed tools only on a layer of several.
+    // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: in one extruder's pass over painted objects the tool change and the
+    // tower's visit belong to the layer's tools (GCode.cpp 5698-5757), not to this instance's regions: an instance with
+    // the pass's filament only still changes to it, and the layer's finish goes with its last extruder's pass.
+    let painted_pass = pass_filter.is_some() && !by_feature && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_TOOL_LOOP");
     let multi_tool = region_tools.iter().any(|&t| t != region_tools[0])
         || (by_feature
             && optimized_tools.is_some_and(|tools| tools.len() == 1 && tools[0] != writer.extruder())
-            && crate::faithful_gate("SUPPORT_OWN_LAYERS_PASSES"));
+            && crate::faithful_gate("SUPPORT_OWN_LAYERS_PASSES"))
+        || (painted_pass && optimized_tools.is_some_and(|tools| tools.len() > 1));
     // Unique tools in first-appearance (region-id ascending) order.
     let mut tool_order: Vec<usize> = Vec::new();
     for &t in &region_tools {
@@ -8429,8 +8539,13 @@ fn emit_layer_by_island(
     // GCode.cpp:1508-1512 — the first tower visit of a layer under timelapse is
     // the wall on its own (`m_is_first_print`), before the first extruder's own
     // tool change and objects.
+    // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: the wall on its own goes with the layer's first tower visit only
+    // (GCode.cpp 1508-1512), the first extruder's pass, not with every pass.
     let mut out_wall_pending: Option<&crate::gcode::wipe_tower::ToolChangeResult> =
-        wipe_tower_layer.and_then(|wt| wt.iter().find(|r| r.is_out_wall_only));
+        wipe_tower_layer.and_then(|wt| wt.iter().find(|r| r.is_out_wall_only)).filter(|_| {
+            !painted_pass
+                || pass_filter.as_ref().map(|p| p.0) == optimized_tools.and_then(|tools| tools.first().copied())
+        });
     // GCode.cpp:5698-5726 — process_layer asks the tower for a result for every
     // extruder of the layer, with `finish_layer` on the last one
     // (`layer_tools.extruders.back()`), before that extruder's extrusions; and
@@ -8452,6 +8567,8 @@ fn emit_layer_by_island(
         && crate::faithful_gate("WIPE_TOWER_WITHOUT_TOOL_CHANGE");
     let finish_tool: Option<usize> = if wipe_tower_cpp_results && by_feature {
         tool_order.last().copied()
+    } else if wipe_tower_cpp_results && painted_pass && multi_tool {
+        optimized_tools.and_then(|tools| tools.last().copied())
     } else if wipe_tower_cpp_results && multi_tool {
         tool_order.iter().copied().filter(|&tool| tool_has_work(tool))
             .last()
@@ -9724,6 +9841,24 @@ impl Print {
     /// before its first island on the first layer, its islands). Taken for objects without supports, without
     /// painted parts, whose layers lie at the same print_z, all of one region configuration; otherwise (and `=0`)
     /// several objects keep the port's object-by-object export with each region's wall filament.
+    /// R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP (faithful): more than one object, at least one painted, off the feature
+    /// path, by layer, without supports or rafts, every object laid on the first object's print_z (ToolOrdering.cpp
+    /// 305-347 then gives one LayerTools per print_z for all of them).
+    fn painted_several_objects_same_layers(&self) -> bool {
+        let eps = crate::libslic3r::EPSILON;
+        self.objects.len() > 1
+            && self.config.print_sequence != crate::print_config::PrintSequence::ByObject
+            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && self.objects.iter().all(|o| o.support_layers.is_empty() && o.raft_lift.is_none())
+            && {
+                let lead: Vec<f64> = self.objects[0].layers().iter().map(|l| l.print_z).collect();
+                self.objects[1..].iter().all(|o| {
+                    o.layers().len() == lead.len() && o.layers().iter().zip(&lead).all(|(l, z)| (l.print_z - z).abs() < eps)
+                })
+            }
+            && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_TOOL_LOOP")
+    }
+
     fn several_objects_tool_loop(&self) -> bool {
         if self.objects.len() < 2 || !crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP") {
             return false;
@@ -9895,8 +10030,18 @@ impl Print {
     /// their planned tool order (`optimized_layer_tools`, the feature path) from the first filament: what the
     /// processor counts for its `M73 E` countdown (GCodeProcessor.cpp 601, 1119). 0 with a tower (its results are
     /// counted), off the feature path, or with the gate =0.
+    /// R1047 PAINTED_NO_TOWER_TOOL_CHANGES (faithful): painted objects without a tower too: their layers are printed
+    /// in the planned order (`optimized_layer_tools`, or each object's own ToolOrdering by object) and GCodeProcessor
+    /// counts every `M620 S` tool change the export writes (GCodeProcessor.cpp 601, 1119). `=0`: 0 off the feature
+    /// path, no `M73 E` countdown.
     fn no_tower_tool_changes(&self, initial: Option<usize>) -> i64 {
-        if self.config.enable_prime_tower || self.feature_tools.is_empty() || !crate::faithful_gate("SET_EXTRUDER_MULTI_PIN") {
+        let painted = self.feature_tools.is_empty()
+            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && crate::faithful_gate("PAINTED_NO_TOWER_TOOL_CHANGES");
+        if self.config.enable_prime_tower
+            || (self.feature_tools.is_empty() && !painted)
+            || !crate::faithful_gate("SET_EXTRUDER_MULTI_PIN")
+        {
             return 0;
         }
         let mut current = initial;
@@ -10067,13 +10212,16 @@ impl Print {
     )> {
         use crate::gcode::tool_ordering::HandleDontcareExtruder;
         let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
+        // R1047 BY_OBJECT_PAINTED: painted objects too (their layers' tools come from the painted regions' filaments,
+        // ToolOrdering.cpp 939-1017 over the object's own regions); the feature path is not theirs.
+        let painted = crate::faithful_gate("BY_OBJECT_PAINTED") && self.objects.iter().any(|o| !o.painted_submeshes.is_empty());
         if !sequential
-            || self.feature_tools.is_empty()
+            || (self.feature_tools.is_empty() && !painted)
             || !crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")
             || !crate::faithful_gate("FIRST_LAYER_TOOL_ORDER")
             || !crate::faithful_gate("FLUSH_OPT")
             || self.objects.iter().any(|o| {
-                !o.painted_submeshes.is_empty()
+                (!o.painted_submeshes.is_empty() && !painted)
                     // R1045 BY_OBJECT_RAFT_SEVERAL_FILAMENTS: objects on rafts too. `=0`: refused.
                     || (o.raft_lift.is_some() && !crate::faithful_gate("BY_OBJECT_RAFT_SEVERAL_FILAMENTS"))
             })
@@ -10808,7 +10956,11 @@ impl Print {
             });
         let wipe_gate = wipe_gate || wipe_support_passes.is_some();
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path (their layers at the same print_z).
-        let several = self.objects.len() > 1 && !self.feature_tools.is_empty() && self.several_objects_tool_loop();
+        // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: several painted objects on the same layers too (one LayerTools per
+        // print_z for all of them, ToolOrdering.cpp 305-347).
+        let several = self.objects.len() > 1
+            && ((!self.feature_tools.is_empty() && self.several_objects_tool_loop())
+                || (self.feature_tools.is_empty() && self.painted_several_objects_same_layers()));
         // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: several objects whose "don't care" supports take the flush. FIDELITY-NOTE:
         // not with flush_into_infill (the export's fill overrides are kept per layer, not per object).
         let several_dontcare_wiping = several

@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1046) |
+| Fixture | As brought over (R808) | Now (R1047) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1046:
+missing most often. Lines of the oracle's body the port has verbatim, at R1047:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1046 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1047 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -735,6 +735,25 @@ nineteen 3MF functions are verified against the pin. Eleven jobs joined the
 byte-identical list, one hundred and twenty-two in all. The fixtures keep
 their bytes.
 
+R1047 finished the command line around the conflict check: `slicer_cli-rust`
+refuses a plate whose toolpaths meet (exit 155, main.cpp 12177-12187),
+reports a conflict where the G-code is still written (main.cpp 324-338),
+takes `--no-check` as slicer_cli takes it, and checks the G-code against the
+printable area after the export (exit 152, main.cpp 5337-5423), with the
+G-code processor's arc interpolation it had lacked (GCodeProcessor.cpp
+4945-4967). Painted objects print by object, and several painted objects by
+layer without a tower, byte-identical to the pin once a 3MF of several
+painted objects loads as several objects, which stays opt-in. A Print
+without objects no longer panics, the seam before the first move is chosen
+from the bed's origin as the pin's `set_origin` leaves it, and the
+sequential clearance check runs. `crates/qhull-min` builds the hull up to
+the premerge's facet merge, `crates/mcut-min` has everything mcut's kernel
+builds on (its mesh, BVH, preprocessing and constrained Delaunay
+triangulation), and Eigen's coefficient-wise operations, reductions,
+`AlignedBox` and `Translation2d` are verified, bit for bit. Twelve jobs
+joined the byte-identical list, one hundred and thirty-four in all. The
+fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1033,11 +1052,13 @@ object per build item, and the arrangement's settings read as doubles
   object (ByObjectPrintData.cpp 117-130, 182-203; R1043), and the time-lapse
   and z-direction wall smoothing follow the pin by object (R1044):
   byte-identical since R1045, as are rafts and `first_layer_print_sequence`
-  by object. Painted objects still print layer by layer. Two cubes on rafts
-  printed layer by layer are refused by slicer_cli ("G-code conflicts
-  detected"): the engine finds the same conflict since R1046, but
-  `slicer_cli-rust` still writes the plate. Nor does it check the G-code
-  against the printable area (slicer_cli's exit 152).
+  by object. Painted objects print by object since R1047, byte-identical,
+  but a 3MF of several painted objects loads as several objects only with
+  `THREEMF_SEVERAL_PAINTED_OBJECTS=1` (by layer with a prime tower 57-89%
+  in order: the flush into several objects' infill is not ported).
+  The conflict check refuses a plate as slicer_cli does (R1046 in the
+  engine, R1047 on the command line, with `--no-check`), and the G-code is
+  checked against the printable area (exit 152).
 - A 3MF project of several objects (#55): plain objects slice one object
   per build item (R1041), objects with settings of their own too (R1043),
   and parts with settings of their own (R1044, byte-identical); a negative
@@ -1055,12 +1076,12 @@ object per build item, and the arrangement's settings read as doubles
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 43.8% of the
-  symbols libslic3r uses from those libraries are ported or verified (179
-  of 409), and 25 engine call sites still use a crates.io stand-in
-  (nalgebra, earcutr and boostvoronoi: twenty-two in the off arms of
-  faithful gates, and boostvoronoi's other three called only from such
-  arms). Threads, JSON, serialization, archives, XML, number
+  R1041 is that only mathematics for slicing is ported. 54.8% of the
+  symbols libslic3r uses from those libraries are ported or verified (224
+  of 409; 35 of them mcut.h's enumerators and typedefs), and 25
+  engine call sites still use a crates.io stand-in (nalgebra, earcutr and
+  boostvoronoi: twenty-two in the off arms of faithful gates, and
+  boostvoronoi's other three called only from such arms). Threads, JSON, serialization, archives, XML, number
   parsing and boost's utilities are done with Rust's own tools (rayon,
   serde, zip, quick-xml, std) and not counted; where such a library's
   behaviour decides the result (a parallel sum's order, a hash map's
@@ -1071,9 +1092,13 @@ object per build item, and the arrangement's settings read as doubles
   triangulation's cell blocks as an input. qhull's 3D hull (Orient's
   `preprocess` and `orient`) is under way in `crates/qhull-min`, from
   qhull 2020.2, the version the engine links (`references/` carries
-  2015's): the initial simplex and the facet planes are bit for bit, the
-  hull's construction is not ported yet. mcut is begun in
-  `crates/mcut-min` (Shewchuk's predicates and its vector maths). CGAL's corefinement takes three orders
+  2015's): the hull's construction is bit for bit up to the premerge's
+  facet merge (partitioning, the horizon, the new facets, the merge sets);
+  `qh_mergefacet`, the premerge loop and `qh_triangulate` are not ported
+  yet. In `crates/mcut-min` everything the kernel's `dispatch` builds on is
+  ported and verified (the halfedge mesh, the BVH, the preprocessing
+  helpers, the constrained Delaunay triangulation, mcut.h's definitions);
+  `dispatch` itself, one function of 9,138 lines, is not. CGAL's corefinement takes three orders
   from where the allocator placed memory (the two meshes, the face and
   edge box lists, the triangulation's face blocks): the port takes them as
   inputs, and MeshBoolean and CutSurface fix them (the pin's own layout

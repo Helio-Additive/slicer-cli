@@ -1,4 +1,6 @@
 //! Eigen/src/Core.
+pub mod arch;
+pub mod cwise_nullary_op;
 pub mod diagonal_matrix;
 pub mod dot;
 pub mod fuzzy;
@@ -10,3 +12,4 @@ pub mod products;
 pub mod redux;
 pub mod stable_norm;
 pub mod util;
+pub mod visitor;

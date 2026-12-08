@@ -100,7 +100,8 @@ fn poly_matches_qhull() {
         }
         let (lhs, rhs) = row.split_once(" =").expect("=");
         let a: Vec<&str> = lhs.split_ascii_whitespace().collect();
-        let by_id = |id: &str| -> usize { id.parse::<usize>().unwrap() + 1 }; // ids from 0, arena slot 0 is NULL
+        let by_id = |id: &str| -> usize { id.parse::<usize>().unwrap() + 3 }; // facet ids from 0; slots 0-2 are NULL and the two sentinels
+        let by_vid = |id: &str| -> usize { id.parse::<usize>().unwrap() + 1 }; // vertex ids from 0; slot 0 is NULL
         let mut res = String::new();
         match a[0] {
             "skip" => {}
@@ -159,11 +160,11 @@ fn poly_matches_qhull() {
                 res = format!(" {}", vid(&qh, v));
             }
             "removevertex" => {
-                qh_removevertex(&mut qh, by_id(a[1]));
+                qh_removevertex(&mut qh, by_vid(a[1]));
                 // then, in one of two cases, qh.newvertex_list is moved (printed after the "=")
                 if let Some(rest) = rhs.strip_prefix(" newvertexlist ") {
                     let id = rest.split_ascii_whitespace().next().unwrap();
-                    qh.newvertex_list = by_id(id);
+                    qh.newvertex_list = by_vid(id);
                     res = format!(" newvertexlist {id}");
                 }
             }

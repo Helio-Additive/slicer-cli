@@ -104,6 +104,18 @@ where
                 1,
             );
         }
+        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::GcodePathConflictRefusal>() {
+            // main.cpp 12183-12185: the plate_error event on stdout, the sentence and the conflict on stderr, -101.
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(refusal.event_record().as_bytes());
+            let _ = out.flush();
+            return (format!("Error: {}", refusal.error_string()), slicer::utils::CLI_GCODE_PATH_CONFLICTS);
+        }
+        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PostSliceRefusal>() {
+            // main.cpp 11080 / 11290: "Error: " and the outcome's string on stderr, the code's exit status.
+            return (format!("Error: {}", refusal.error_string()), refusal.code);
+        }
         if let Some(e) = err.downcast_ref::<slicer::app_slice::ExportSlicingError>() {
             // main.cpp 12304-12309: the slicing_error event of phase export_gcode on stdout, then the sentence and
             // the hint on stderr, exit 1.
@@ -311,6 +323,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         nozzle: nozzle.as_ref(),
         load_parent: (file_inherits || nozzle.is_some()).then_some(&load_parent),
         printer_plate: Some(&printer_plate),
+        no_check: request.no_check,
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
@@ -338,11 +351,17 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     // main.cpp 13414-13415: no result document is a failed run.
                     Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
                     Err(e) => {
+                        // main.cpp 13403-13409 writes the outcome's string: a toolpath conflict's carries the conflict
+                        // (12183).
+                        let conflict = e
+                            .downcast_ref::<slicer::app_slice::GcodePathConflictRefusal>()
+                            .map(|r| r.error_string())
+                            .or_else(|| e.downcast_ref::<slicer::app_slice::PostSliceRefusal>().map(|r| r.error_string()));
                         let (sentence, code) = failed(e);
                         // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
                         // FIDELITY-NOTE: the official sentence alone, without the engine's detail.
-                        let _ = slicer::app_slice::write_result_json(&outdir, code, 1,
-                            slicer::app_slice::cli_error_sentence(code), &[], 0, 0);
+                        let error_string = conflict.unwrap_or_else(|| slicer::app_slice::cli_error_sentence(code).to_owned());
+                        let _ = slicer::app_slice::write_result_json(&outdir, code, 1, &error_string, &[], 0, 0);
                         Err((sentence, code))
                     }
                 }
@@ -547,6 +566,7 @@ mod tests {
                 verbose: true,
                 normalize_legacy_gcode: true,
                 geometry: Default::default(),
+                no_check: None,
             }))
         );
     }

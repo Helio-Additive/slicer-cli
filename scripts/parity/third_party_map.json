@@ -270,5 +270,275 @@
   "symbol": "MatrixBase::homogeneous",
   "rust": "crates/eigen-min/src/geometry/homogeneous.rs:transform_mul_colwise_homogeneous",
   "note": "`t * m.colwise().homogeneous()` for an Affine Transform (Point.cpp 22 / 41, Polygon.cpp 402, Line.cpp 18, BoundingBox.cpp 279), float and double"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseMin",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min2",
+  "note": "Vec2d / Vec2f one packet (FMIN lanes, core/arch/neon/packet_math.rs pmin_lane), Vec3d / Vec3f a packet then numext::mini, coord_t exact (cwise_min3, cwise_min_i64); BoundingBox.cpp 77 / 103 / 141 / 165, BoundingBox.hpp 97 / 126"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseMax",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_max2",
+  "note": "as cwiseMin with FMAX lanes and numext::maxi (cwise_max3, cwise_max_i64); BoundingBox.cpp 78 / 104 / 142 / 166, BoundingBox.hpp 98 / 127"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseAbs",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_unary_ops.rs:cwise_abs_f64",
+  "note": "the sign bits cleared (cwise_abs_f32), coord_t wrapping (cwise_abs_i64); Point.hpp 268-294, Geometry.cpp 531 / 765"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseProduct",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_product",
+  "note": "Geometry.cpp 312 / 541 / 668"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseQuotient",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_quotient33",
+  "note": "Matrix3d (Geometry.cpp 384), vectors (cwise_quotient)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::maxCoeff",
+  "rust": "crates/eigen-min/src/core/redux.rs:max_coeff3",
+  "note": "Vec2 one packet (FMAX, max_coeff2), Vec3 the packet's predux_max then numext::maxi with the third (max_coeff3), coord_t exact (max_coeff_i64); with an index core/visitor.rs max_coeff_index (strictly greater, first wins); FillAdaptive.cpp 492 / 1305 / 1489, AABBTreeIndirect.hpp 140, MeshRaycast.cpp 33, MeshDiagnostics.cpp 118, Measure.cpp 72"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::minCoeff",
+  "rust": "crates/eigen-min/src/core/redux.rs:min_coeff3",
+  "note": "as maxCoeff with FMIN and numext::mini (min_coeff2, min_coeff_i64, core/visitor.rs min_coeff_index); the fixed-size vectors only (Orient.cpp 439's VectorXf is not ported)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AlignedBox",
+  "rust": "crates/eigen-min/src/geometry/aligned_box.rs:AlignedBox",
+  "note": "AlignedBox<float, 3> / <double, 3> of the mesh trees and <coord_t, 2> of BoundingBoxWrapper (AABBTreeIndirect.hpp 45 / 225): extend, diagonal, contains, intersects, squaredExteriorDistance"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Translation2d",
+  "rust": "crates/eigen-min/src/geometry/translation.rs:Translation2d",
+  "note": "`Translation2d(x, y) * Rotation2Dd(a)` into a Transform2d and `trafo * p` (PrintExtents.cpp 144-158): Translation2::mul_rotation, Transform2::mul_vec"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3d::UnitZ",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:unit_z",
+  "note": "Model.cpp 4594 `Eigen::AngleAxisd(rotation, Eigen::Vector3d::UnitZ()).toRotationMatrix()`"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_TYPE_FRAGMENT",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_TYPE_FRAGMENT",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_HIGH",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_HIGH",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_LOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_LOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_MEDIUM",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_MEDIUM",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_NOTIFICATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_NOTIFICATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_ALL",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_ALL",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_API",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_API",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_KERNEL",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_KERNEL",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_ERROR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_ERROR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_OTHER",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_OTHER",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_ENFORCE_GENERAL_POSITION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_ENFORCE_GENERAL_POSITION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_LOCATION_ABOVE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_LOCATION_ABOVE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_LOCATION_BELOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_LOCATION_BELOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_SEALING_INSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_SEALING_INSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_SEALING_OUTSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_SEALING_OUTSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_VERTEX_ARRAY_DOUBLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_VERTEX_ARRAY_DOUBLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_FRAGMENT_LOCATION_BELOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_FRAGMENT_LOCATION_BELOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_NO_ERROR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_NO_ERROR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_NULL_HANDLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_NULL_HANDLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_PATCH_LOCATION_OUTSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_PATCH_LOCATION_OUTSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McConnectedComponent",
+  "rust": "crates/mcut-min/src/mcut.rs:McConnectedComponent",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McContext",
+  "rust": "crates/mcut-min/src/mcut.rs:McContext",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugSeverity",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugSeverity",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugSource",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugSource",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugType",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugType",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McFlags",
+  "rust": "crates/mcut-min/src/mcut.rs:McFlags",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McFragmentLocation",
+  "rust": "crates/mcut-min/src/mcut.rs:McFragmentLocation",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McPatchLocation",
+  "rust": "crates/mcut-min/src/mcut.rs:McPatchLocation",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McResult",
+  "rust": "crates/mcut-min/src/mcut.rs:McResult",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McSize",
+  "rust": "crates/mcut-min/src/mcut.rs:McSize",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
  }
 ]

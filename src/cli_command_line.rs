@@ -28,6 +28,8 @@ pub struct SliceRequest {
     pub verbose: bool,
     pub normalize_legacy_gcode: bool,
     pub geometry: GeometryOptions,
+    /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given.
+    pub no_check: Option<bool>,
 }
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
@@ -61,6 +63,11 @@ pub(crate) fn temperature_options_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_TEMPERATURE_OPTIONS")
 }
 
+/// R1047 CLI_NO_CHECK_FLAG: `--no-check` taken (main.cpp 11888-11894).
+pub(crate) fn no_check_flag_enabled() -> bool {
+    native_tokens() && slicer::faithful_gate("CLI_NO_CHECK_FLAG")
+}
+
 pub fn refusal(flag: &str) -> String {
     let flags = if native_tokens() {
         "--config, -o/--output, -v/--verbose, --input and --single-instance"
@@ -74,6 +81,7 @@ pub fn refusal(flag: &str) -> String {
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
     let timing = if slicer::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
     let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
+    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use slicer_cli (the Bambu Studio engine) for {flag}."
@@ -96,6 +104,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut help = false;
     let mut slice_plate: Option<i32> = None;
     let mut outputdir: Option<PathBuf> = None;
+    let mut no_check: Option<bool> = None;
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -231,6 +240,22 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     geometry.overrides.insert(key.into(), value()?.to_string_lossy().into_owned());
                 }
                 "single-instance" if native => {}
+                // R1047 CLI_NO_CHECK_FLAG (faithful): the official `no_check` option, spelled `--no-check`
+                // (ConfigOptionDef::cli_args, Config.cpp 252-270; PrintConfig.cpp 11057-11060, coBool): bare or `=` it
+                // is true, `=1` / `=0` as ConfigOptionBool reads them (cli_command_line.cpp 253-258), anything else
+                // refused with bad_value_sentence (202-222).
+                "no-check" if no_check_flag_enabled() => {
+                    no_check = Some(match inline {
+                        None | Some("") | Some("1") => true,
+                        Some("0") => false,
+                        Some(other) => {
+                            return Err((
+                                format!("Error: --{flag}: '{other}' is not a value BambuStudio takes for this flag; it takes 1 or 0"),
+                                1,
+                            ))
+                        }
+                    });
+                }
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
                 // main.cpp 11181).
                 // R1034: `--outputdir DIR` (cli_options.hpp), read by the slice mode.
@@ -290,6 +315,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         verbose,
         normalize_legacy_gcode,
         geometry,
+        no_check,
     }))
 }
 

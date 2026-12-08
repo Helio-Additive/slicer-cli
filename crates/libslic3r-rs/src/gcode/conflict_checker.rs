@@ -331,18 +331,35 @@ impl LinesBucket {
         // ConflictChecker.hpp:70 `auto begin = std::lower_bound(... [](l, r) { return l.bottom_z < r.bottom_z; });`
         // ConflictChecker.hpp:71 `auto end = std::upper_bound(... [](l, r) { return l.bottom_z < r.bottom_z; });`
         // Both bounds are taken against the pile at `_curPileIdx`, over the
-        // bottom_z-sorted `_piles`. lower_bound = first index whose bottom_z is
-        // not less than the key; upper_bound = first index whose bottom_z is
-        // greater than the key.
+        // bottom_z-sorted `_piles` (R1047: the libc++ bisections, not a linear scan).
         let key = self.piles.layers[self.cur_pile_idx as usize].bottom_z;
-        let mut begin = 0usize;
-        while begin < self.piles.layers.len() && self.piles.layers[begin].bottom_z < key {
-            begin += 1;
+        let layers = &self.piles.layers;
+        // libc++ `std::lower_bound` / `std::upper_bound` (<__algorithm/lower_bound.h>, <__algorithm/upper_bound.h>):
+        // the same halving, `len / 2` and the step past the middle, with `l.bottom_z < r.bottom_z` as the comparator.
+        let (mut first, mut len) = (0usize, layers.len());
+        while len != 0 {
+            let half = len / 2;
+            let m = first + half;
+            if layers[m].bottom_z < key {
+                first = m + 1;
+                len -= half + 1;
+            } else {
+                len = half;
+            }
         }
-        let mut end = 0usize;
-        while end < self.piles.layers.len() && !(key < self.piles.layers[end].bottom_z) {
-            end += 1;
+        let begin = first;
+        let (mut first, mut len) = (0usize, layers.len());
+        while len != 0 {
+            let half = len / 2;
+            let m = first + half;
+            if key < layers[m].bottom_z {
+                len = half;
+            } else {
+                first = m + 1;
+                len -= half + 1;
+            }
         }
+        let end = first;
         // ConflictChecker.hpp:72 `return std::make_pair<int, int>(std::distance(_piles.begin(), begin), std::distance(_piles.begin(), end));`
         (begin as i32, end as i32)
     }

@@ -1244,7 +1244,7 @@ pub fn join_int_list_comma(values: &[i32]) -> String {
     stream
 }
 
-/// bbs_3mf.cpp:548-564
+/// bbs_3mf.cpp:591-607
 /// C++: `Slic3r::Vec3f get_vec3_from_string(const std::string &pos_str)`
 pub fn get_vec3_from_string(pos_str: &str) -> Vec3f {
     // bbs_3mf.cpp:550-552
@@ -1253,8 +1253,17 @@ pub fn get_vec3_from_string(pos_str: &str) -> Vec3f {
         return pos;
     }
 
-    // bbs_3mf.cpp:554-555  boost::split(values, pos_str, boost::is_any_of(" "), boost::token_compress_on);
-    let values: Vec<&str> = pos_str.split(' ').filter(|s| !s.is_empty()).collect();
+    // bbs_3mf.cpp:597-598  boost::split(values, pos_str, boost::is_any_of(" "), boost::token_compress_on);
+    // R1047 BBS_VEC3_SPLIT_COMPRESS (faithful): token_compress_on merges a run of separators into one but keeps the
+    // empty token before a leading run and after a trailing one, so " 0.1 0.2 0.3 " gives five tokens and the zero
+    // vector; `=0`, the empty tokens dropped.
+    let values: Vec<&str> = if crate::faithful_gate("BBS_VEC3_SPLIT_COMPRESS") {
+        let tokens: Vec<&str> = pos_str.split(' ').collect();
+        let last = tokens.len() - 1;
+        tokens.iter().enumerate().filter(|&(i, t)| i == 0 || i == last || !t.is_empty()).map(|(_, t)| *t).collect()
+    } else {
+        pos_str.split(' ').filter(|s| !s.is_empty()).collect()
+    };
 
     // bbs_3mf.cpp:557-558
     if values.len() != 3 {

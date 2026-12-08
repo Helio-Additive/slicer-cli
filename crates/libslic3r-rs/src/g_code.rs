@@ -2339,6 +2339,17 @@ pub fn extrude_loop(
     // (SeamPlacer.cpp:1463). Otherwise fall back to the legacy per-loop
     // angle/nearest heuristic (`find_best_seam_index`).
     let polygon = loop_copy.as_polygon();
+    // Probe SEAM_LAST_POS_PROBE (diagnostics only): the position the seam placer is handed.
+    if crate::probe_enabled("SEAM_LAST_POS_PROBE") {
+        eprintln!(
+            "SEAM_LAST_POS last_pos {:?} pos {:?} known {} origin {:?} pre_travel {:?}",
+            last_pos,
+            last_pos_f,
+            writer.is_position_known(),
+            writer.gcode_origin(),
+            pre_travel
+        );
+    }
     let split_at_last_pos = loop_is_split_at_last_pos(&loop_copy);
     let seam_point = if split_at_last_pos {
         last_pos
@@ -3244,7 +3255,7 @@ pub fn extrude_collection(
         let skirt_loop = entity_role == ExtrusionRole::Skirt
             && matches!(entity, ExtrusionEntityType::Loop(_))
             && crate::faithful_gate("SKIRT_PIN");
-        let seam_from = bucket_from.unwrap_or_else(|| if skirt_loop { support_m_last_pos(writer) } else { writer_last_pos(writer) });
+        let seam_from = bucket_from.unwrap_or_else(|| if skirt_loop { support_m_last_pos(writer) } else { seam_m_last_pos(writer) });
         if crate::faithful_gate("ZSMOOTH_FAITHFUL") && loop_seam_pre_travel_gate() {
             let pre = if matches!(entity, ExtrusionEntityType::Loop(_)) {
                 Some(seam_from)
@@ -5163,9 +5174,9 @@ pub fn extrude_perimeters_entities(
     // needs_retraction (GCode.cpp:6964) — the unconditional retract here was
     // the outer-wall->gap wipe excess (R167). Legacy path keeps the
     // unconditional behavior (byte-locked).
-    let bucket_from = writer_last_pos(writer);
+    let bucket_from = seam_m_last_pos(writer);
     let first_pt_opt = if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
-        travel_target_for_entity(writer, &entities[first_idx], writer_last_pos(writer))
+        travel_target_for_entity(writer, &entities[first_idx], bucket_from)
     } else {
         get_entity_first_point(&entities[first_idx])
     };
@@ -5489,6 +5500,20 @@ fn support_m_last_pos(writer: &GCodeWriter) -> Point {
         return Point::new(scale(gox), scale(goy));
     }
     writer_last_pos(writer)
+}
+
+/// The position a loop's seam and its travel are chosen from (`GCode::m_last_pos`, GCode.cpp 6667-6680
+/// `place_seam(.., this->last_pos(), ..)`). R1047 SEAM_UNDEFINED_LAST_POS (faithful): before the export's first XY
+/// move it is the bed's (0, 0) seen from the object, as for the support ([`support_m_last_pos`]): `m_last_pos` starts
+/// at (0, 0) and `GCode::set_origin` moves it by every change of the origin whether it was set or not (GCode.cpp
+/// 6446-6456 `m_last_pos += translate`). The seam placer's nearest pick reads it (SeamPlacer.cpp 700-703, the distance
+/// penalty falls off slowly). `=0`: the object frame's (0, 0) the writer holds.
+fn seam_m_last_pos(writer: &GCodeWriter) -> Point {
+    if crate::faithful_gate("SEAM_UNDEFINED_LAST_POS") {
+        support_m_last_pos(writer)
+    } else {
+        writer_last_pos(writer)
+    }
 }
 
 thread_local! {

@@ -56,7 +56,7 @@
 //! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | done (R1044): [`polygon_mesh_processing::corefinement`] `corefine_and_compute_*` on `Face_graph_output_builder` ([`polygon_mesh_processing::internal::corefinement`]: R1041-R1043 the intersection, the visitor, the splits and the triangulation; R1044 the output builder, the out-of-place operations and the exact-kernel side test) |
 //! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h; Intersections_3/internal/Triangle_3_Triangle_3_do_intersect.h, Segment_3_Triangle_3_do_intersect.h | [`polygon_mesh_processing::self_intersections`], [`intersections_3`] (the face pairs from [`box_intersection_d`] since R1041) |
 //! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | [`boost::graph::face_filtered_graph`] (R1041; what MeshBoolean reaches) |
-//! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
+//! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open; ported so far: `sdf_values_postprocessing` (the postprocess `sdf_values` ends with: missing values, `Bilateral_filtering`, normalisation), Disk_samplers.h (Vogel and polar exact; concentric not: `__sincos_stret`), Filters.h and SDF_calculation.h's `remove_outliers_and_calculate_sdf_value` ([`mesh_segmentation`], [`surface_mesh_segmentation`]) |
 //! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | [`boost::graph::copy_face_graph`] (R1041; a `Surface_mesh` source) |
 //! | `PMP::extract_boundary_cycles` | 336 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
 //! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | [`polygon_mesh_processing::triangulate_hole`] (R1046: the default call, `Triangulate_hole_polyline_DT` over [`delaunay_triangulation_3`] then the search over all triangles of R1045) |
@@ -186,6 +186,7 @@ pub mod lazy_exact_nt;
 pub mod libcxx_nth_element;
 pub mod libcxx_partition;
 pub mod libcxx_unordered_map;
+pub mod mesh_segmentation;
 pub mod mpzf;
 pub mod multiset;
 pub mod origin;
@@ -197,6 +198,7 @@ pub mod side_of_triangle_mesh;
 pub mod spatial_sort;
 pub mod static_filters;
 pub mod surface_mesh;
+pub mod surface_mesh_segmentation;
 pub mod surface_sweep_2;
 pub mod surface_sweep_2_algorithms;
 pub mod triangulation_2;

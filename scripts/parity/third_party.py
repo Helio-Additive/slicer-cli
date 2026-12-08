@@ -70,7 +70,7 @@ LIBRARIES = [
     ("NLopt", [r"\bnlopt_\w+", r"\bnlopt::" + Q], ["crates/libslic3r-rs/src/nlopt"], []),
     ("qhull", [r"\borgQhull::" + Q, r"\bqh_\w+"], ["crates/qhull-min/src"], []),
     ("libigl", [r"\bigl::" + Q], [], []),
-    ("mcut", [r"\bmc[A-Z]\w+", r"\bMc[A-Z]\w+", r"\bMC_[A-Z0-9_]+"], [], []),
+    ("mcut", [r"\bmc[A-Z]\w+", r"\bMc[A-Z]\w+", r"\bMC_[A-Z0-9_]+"], ["crates/mcut-min/src"], []),
     ("glu-libtess", [r"\bglu[A-Z]\w+", r"\bGLUtesselator\b", r"\bGLU_TESS_\w+"],
      ["crates/libslic3r-rs/src/glu_libtess"], [("earcutr", r"\bearcutr::")]),
     ("admesh", [r"\bstl_[a-z]\w*"], ["crates/libslic3r-rs/src/stl.rs", "crates/libslic3r-rs/src/stl_repair.rs"], []),

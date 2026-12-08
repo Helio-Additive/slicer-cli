@@ -666,3 +666,333 @@ pub fn orient3d(pa: &[f64; 3], pb: &[f64; 3], pc: &[f64; 3], pd: &[f64; 3]) -> f
 
     orient3dadapt(pa, pb, pc, pd, permanent)
 }
+
+/// shewchuk.c 427, `iccerrboundA`
+pub const ICCERRBOUND_A: f64 = 1.1102230246251577e-15;
+/// shewchuk.c 428, `iccerrboundB`
+pub const ICCERRBOUND_B: f64 = 4.4408920985006321e-16;
+/// shewchuk.c 429, `iccerrboundC`
+pub const ICCERRBOUND_C: f64 = 5.4234187233944640e-31;
+
+/// shewchuk.c `Two_One_Sum(a1, a0, b, x2, x1, x0)`
+fn two_one_sum(a1: f64, a0: f64, b: f64) -> (f64, f64, f64) {
+    let (i, x0) = two_sum(a0, b);
+    let (x2, x1) = two_sum(a1, i);
+    (x2, x1, x0)
+}
+
+/// shewchuk.c `Two_Two_Sum(a1, a0, b1, b0, x3, x2, x1, x0)`
+fn two_two_sum(a1: f64, a0: f64, b1: f64, b0: f64) -> (f64, f64, f64, f64) {
+    let (j, z0, x0) = two_one_sum(a1, a0, b0);
+    let (x3, x2, x1) = two_one_sum(j, z0, b1);
+    (x3, x2, x1, x0)
+}
+
+/// shewchuk.c `Square(a, x, y)` (the half products are exact, so fusing changes nothing)
+fn square(a: f64) -> (f64, f64) {
+    let x = a * a;
+    let (ahi, alo) = split(a);
+    let err1 = x - (ahi * ahi);
+    let err3 = err1 - ((ahi + ahi) * alo);
+    (x, (alo * alo) - err3)
+}
+
+/// `Two_Two_Diff` / `Two_Two_Sum` of two products into a 4-expansion (as the C writes `x[3] = x3`)
+fn four(t: (f64, f64, f64, f64)) -> [f64; 4] {
+    [t.3, t.2, t.1, t.0]
+}
+
+/// shewchuk.c:2727-3299, `incircleadapt(pa, pb, pc, pd, permanent)`
+pub fn incircleadapt(pa: &[f64; 2], pb: &[f64; 2], pc: &[f64; 2], pd: &[f64; 2], permanent: f64) -> f64 {
+    let adx = pa[0] - pd[0];
+    let bdx = pb[0] - pd[0];
+    let cdx = pc[0] - pd[0];
+    let ady = pa[1] - pd[1];
+    let bdy = pb[1] - pd[1];
+    let cdy = pc[1] - pd[1];
+
+    let (bdxcdy1, bdxcdy0) = two_product(bdx, cdy);
+    let (cdxbdy1, cdxbdy0) = two_product(cdx, bdy);
+    let bc = four(two_two_diff(bdxcdy1, bdxcdy0, cdxbdy1, cdxbdy0));
+    let (mut axbc, mut axxbc, mut aybc, mut ayybc, mut adet) = ([0.0; 8], [0.0; 16], [0.0; 8], [0.0; 16], [0.0; 32]);
+    let axbclen = scale_expansion_zeroelim(&bc, adx, &mut axbc);
+    let axxbclen = scale_expansion_zeroelim(&axbc[..axbclen], adx, &mut axxbc);
+    let aybclen = scale_expansion_zeroelim(&bc, ady, &mut aybc);
+    let ayybclen = scale_expansion_zeroelim(&aybc[..aybclen], ady, &mut ayybc);
+    let alen = fast_expansion_sum_zeroelim(&axxbc[..axxbclen], &ayybc[..ayybclen], &mut adet);
+
+    let (cdxady1, cdxady0) = two_product(cdx, ady);
+    let (adxcdy1, adxcdy0) = two_product(adx, cdy);
+    let ca = four(two_two_diff(cdxady1, cdxady0, adxcdy1, adxcdy0));
+    let (mut bxca, mut bxxca, mut byca, mut byyca, mut bdet) = ([0.0; 8], [0.0; 16], [0.0; 8], [0.0; 16], [0.0; 32]);
+    let bxcalen = scale_expansion_zeroelim(&ca, bdx, &mut bxca);
+    let bxxcalen = scale_expansion_zeroelim(&bxca[..bxcalen], bdx, &mut bxxca);
+    let bycalen = scale_expansion_zeroelim(&ca, bdy, &mut byca);
+    let byycalen = scale_expansion_zeroelim(&byca[..bycalen], bdy, &mut byyca);
+    let blen = fast_expansion_sum_zeroelim(&bxxca[..bxxcalen], &byyca[..byycalen], &mut bdet);
+
+    let (adxbdy1, adxbdy0) = two_product(adx, bdy);
+    let (bdxady1, bdxady0) = two_product(bdx, ady);
+    let ab = four(two_two_diff(adxbdy1, adxbdy0, bdxady1, bdxady0));
+    let (mut cxab, mut cxxab, mut cyab, mut cyyab, mut cdet) = ([0.0; 8], [0.0; 16], [0.0; 8], [0.0; 16], [0.0; 32]);
+    let cxablen = scale_expansion_zeroelim(&ab, cdx, &mut cxab);
+    let cxxablen = scale_expansion_zeroelim(&cxab[..cxablen], cdx, &mut cxxab);
+    let cyablen = scale_expansion_zeroelim(&ab, cdy, &mut cyab);
+    let cyyablen = scale_expansion_zeroelim(&cyab[..cyablen], cdy, &mut cyyab);
+    let clen = fast_expansion_sum_zeroelim(&cxxab[..cxxablen], &cyyab[..cyyablen], &mut cdet);
+
+    let mut abdet = [0.0; 64];
+    let ablen = fast_expansion_sum_zeroelim(&adet[..alen], &bdet[..blen], &mut abdet);
+    let mut fin: [Vec<f64>; 2] = [vec![0.0; 1152], vec![0.0; 1152]];
+    let mut finlength = fast_expansion_sum_zeroelim(&abdet[..ablen], &cdet[..clen], &mut fin[0]);
+    let mut now = 0usize;
+
+    let mut det = estimate(&fin[0][..finlength]);
+    let mut errbound = ICCERRBOUND_B * permanent;
+    if det >= errbound || -det >= errbound {
+        return det;
+    }
+
+    let adxtail = two_diff_tail(pa[0], pd[0], adx);
+    let adytail = two_diff_tail(pa[1], pd[1], ady);
+    let bdxtail = two_diff_tail(pb[0], pd[0], bdx);
+    let bdytail = two_diff_tail(pb[1], pd[1], bdy);
+    let cdxtail = two_diff_tail(pc[0], pd[0], cdx);
+    let cdytail = two_diff_tail(pc[1], pd[1], cdy);
+    if adxtail == 0.0 && bdxtail == 0.0 && cdxtail == 0.0 && adytail == 0.0 && bdytail == 0.0 && cdytail == 0.0 {
+        return det;
+    }
+
+    // iccerrboundC * permanent + resulterrbound * Absolute(det): the left product fused
+    errbound = ICCERRBOUND_C.mul_add(permanent, RESULTERRBOUND * absolute(det));
+    // each of the three terms `(x*x + y*y) * (S1 - S2) + 2.0 * (x*xt + y*yt) * (u*v - w*z)` fuses
+    // `x*x + y*y`, the sums in S1 / S2 and `u*v - w*z` on their left product, and the term's add on
+    // its left product; the three terms are then added plainly and added to det
+    let term = |x: f64, y: f64, xt: f64, yt: f64, s1: f64, s2: f64, d: f64| -> f64 {
+        let lift = x.mul_add(x, y * y);
+        let q = 2.0 * xt.mul_add(x, yt * y) * d;
+        lift.mul_add(s1 - s2, q)
+    };
+    let t_a = term(
+        adx,
+        ady,
+        adxtail,
+        adytail,
+        bdx.mul_add(cdytail, cdy * bdxtail),
+        bdy.mul_add(cdxtail, cdx * bdytail),
+        bdx.mul_add(cdy, -(bdy * cdx)),
+    );
+    let t_b = term(
+        bdx,
+        bdy,
+        bdxtail,
+        bdytail,
+        cdx.mul_add(adytail, ady * cdxtail),
+        cdy.mul_add(adxtail, adx * cdytail),
+        cdx.mul_add(ady, -(cdy * adx)),
+    );
+    let t_c = term(
+        cdx,
+        cdy,
+        cdxtail,
+        cdytail,
+        adx.mul_add(bdytail, bdy * adxtail),
+        ady.mul_add(bdxtail, bdx * adytail),
+        adx.mul_add(bdy, -(ady * bdx)),
+    );
+    det += (t_a + t_b) + t_c;
+    if det >= errbound || -det >= errbound {
+        return det;
+    }
+
+    let (mut aa, mut bb, mut cc) = ([0.0; 4], [0.0; 4], [0.0; 4]);
+    if bdxtail != 0.0 || bdytail != 0.0 || cdxtail != 0.0 || cdytail != 0.0 {
+        let (adxadx1, adxadx0) = square(adx);
+        let (adyady1, adyady0) = square(ady);
+        aa = four(two_two_sum(adxadx1, adxadx0, adyady1, adyady0));
+    }
+    if cdxtail != 0.0 || cdytail != 0.0 || adxtail != 0.0 || adytail != 0.0 {
+        let (bdxbdx1, bdxbdx0) = square(bdx);
+        let (bdybdy1, bdybdy0) = square(bdy);
+        bb = four(two_two_sum(bdxbdx1, bdxbdx0, bdybdy1, bdybdy0));
+    }
+    if adxtail != 0.0 || adytail != 0.0 || bdxtail != 0.0 || bdytail != 0.0 {
+        let (cdxcdx1, cdxcdx0) = square(cdx);
+        let (cdycdy1, cdycdy0) = square(cdy);
+        cc = four(two_two_sum(cdxcdx1, cdxcdx0, cdycdy1, cdycdy0));
+    }
+
+    let (mut temp8, mut temp16a, mut temp16b, mut temp16c) = ([0.0; 8], [0.0; 16], [0.0; 16], [0.0; 16]);
+    let (mut temp32a, mut temp32b, mut temp48, mut temp64) = ([0.0; 32], [0.0; 32], [0.0; 48], [0.0; 64]);
+    let (mut axtbc, mut aytbc, mut bxtca, mut bytca, mut cxtab, mut cytab) = ([0.0; 8], [0.0; 8], [0.0; 8], [0.0; 8], [0.0; 8], [0.0; 8]);
+    let (mut axtbclen, mut aytbclen, mut bxtcalen, mut bytcalen, mut cxtablen, mut cytablen) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut xt_tmp = [0.0; 8];
+
+    // one of the six first-order tail blocks (shewchuk.c 2882-2985): s * tail and the two others
+    macro_rules! first_order {
+        ($e:expr, $tail:expr, $two:expr, $len_out:ident, $out:ident, $p2:expr, $m2:expr, $p3:expr, $m3:expr) => {{
+            $len_out = scale_expansion_zeroelim(&$e, $tail, &mut $out);
+            let t16a = scale_expansion_zeroelim(&$out[..$len_out], 2.0 * $two, &mut temp16a);
+            let l2 = scale_expansion_zeroelim(&$p2, $tail, &mut xt_tmp);
+            let t16b = scale_expansion_zeroelim(&xt_tmp[..l2], $m2, &mut temp16b);
+            let l3 = scale_expansion_zeroelim(&$p3, $tail, &mut xt_tmp);
+            let t16c = scale_expansion_zeroelim(&xt_tmp[..l3], $m3, &mut temp16c);
+            let t32a = fast_expansion_sum_zeroelim(&temp16a[..t16a], &temp16b[..t16b], &mut temp32a);
+            let t48 = fast_expansion_sum_zeroelim(&temp16c[..t16c], &temp32a[..t32a], &mut temp48);
+            fin_add(&mut fin, &mut now, &mut finlength, &temp48[..t48]);
+        }};
+    }
+    if adxtail != 0.0 {
+        first_order!(bc, adxtail, adx, axtbclen, axtbc, cc, bdy, bb, -cdy);
+    }
+    if adytail != 0.0 {
+        first_order!(bc, adytail, ady, aytbclen, aytbc, bb, cdx, cc, -bdx);
+    }
+    if bdxtail != 0.0 {
+        first_order!(ca, bdxtail, bdx, bxtcalen, bxtca, aa, cdy, cc, -ady);
+    }
+    if bdytail != 0.0 {
+        first_order!(ca, bdytail, bdy, bytcalen, bytca, cc, adx, aa, -cdx);
+    }
+    if cdxtail != 0.0 {
+        first_order!(ab, cdxtail, cdx, cxtablen, cxtab, bb, ady, aa, -bdy);
+    }
+    if cdytail != 0.0 {
+        first_order!(ab, cdytail, cdy, cytablen, cytab, aa, bdx, bb, -adx);
+    }
+
+    // the second-order blocks (shewchuk.c 2987-3297), for a, b, c in turn
+    macro_rules! second_order {
+        ($xtail:expr, $ytail:expr, $o1xt:expr, $o1yt:expr, $o2xt:expr, $o2yt:expr,
+         $p_u1:expr, $p_u2:expr, $p_v1:expr, $p_v2:expr,
+         $q_xt:expr, $q_yt:expr,
+         $x:expr, $y:expr, $xtbc:ident, $xtbclen:ident, $ytbc:ident, $ytbclen:ident,
+         $xsq_y:expr, $xsq_m:expr, $xsq_ytail:expr, $xsq_mtail:expr) => {{
+            let (mut bct, bctlen, mut bctt, bcttlen) = ([0.0; 8], 0usize, [0.0; 4], 0usize);
+            let (bctlen, bcttlen) = (bctlen, bcttlen);
+            #[allow(unused_assignments)]
+            let (mut bctlen, mut bcttlen) = (bctlen, bcttlen);
+            if $o1xt != 0.0 || $o1yt != 0.0 || $o2xt != 0.0 || $o2yt != 0.0 {
+                let (ti1, ti0) = two_product($p_u1.0, $p_u1.1);
+                let (tj1, tj0) = two_product($p_u2.0, $p_u2.1);
+                let u = four(two_two_sum(ti1, ti0, tj1, tj0));
+                let (ti1, ti0) = two_product($p_v1.0, $p_v1.1);
+                let (tj1, tj0) = two_product($p_v2.0, $p_v2.1);
+                let v = four(two_two_sum(ti1, ti0, tj1, tj0));
+                bctlen = fast_expansion_sum_zeroelim(&u, &v, &mut bct);
+                let (ti1, ti0) = two_product($q_xt.0, $q_xt.1);
+                let (tj1, tj0) = two_product($q_yt.0, $q_yt.1);
+                bctt = four(two_two_diff(ti1, ti0, tj1, tj0));
+                bcttlen = 4;
+            } else {
+                bct[0] = 0.0;
+                bctlen = 1;
+                bctt[0] = 0.0;
+                bcttlen = 1;
+            }
+            let mut xtbct = [0.0; 16];
+            let mut xtbctt = [0.0; 8];
+            if $xtail != 0.0 {
+                let t16a = scale_expansion_zeroelim(&$xtbc[..$xtbclen], $xtail, &mut temp16a);
+                let xtbctlen = scale_expansion_zeroelim(&bct[..bctlen], $xtail, &mut xtbct);
+                let t32a = scale_expansion_zeroelim(&xtbct[..xtbctlen], 2.0 * $x, &mut temp32a);
+                let t48 = fast_expansion_sum_zeroelim(&temp16a[..t16a], &temp32a[..t32a], &mut temp48);
+                fin_add(&mut fin, &mut now, &mut finlength, &temp48[..t48]);
+                if $xsq_ytail != 0.0 {
+                    let t8 = scale_expansion_zeroelim(&$xsq_y, $xtail, &mut temp8);
+                    let t16a = scale_expansion_zeroelim(&temp8[..t8], $xsq_ytail, &mut temp16a);
+                    fin_add(&mut fin, &mut now, &mut finlength, &temp16a[..t16a]);
+                }
+                if $xsq_mtail != 0.0 {
+                    let t8 = scale_expansion_zeroelim(&$xsq_m, -$xtail, &mut temp8);
+                    let t16a = scale_expansion_zeroelim(&temp8[..t8], $xsq_mtail, &mut temp16a);
+                    fin_add(&mut fin, &mut now, &mut finlength, &temp16a[..t16a]);
+                }
+                let t32a = scale_expansion_zeroelim(&xtbct[..xtbctlen], $xtail, &mut temp32a);
+                let xtbcttlen = scale_expansion_zeroelim(&bctt[..bcttlen], $xtail, &mut xtbctt);
+                let t16a = scale_expansion_zeroelim(&xtbctt[..xtbcttlen], 2.0 * $x, &mut temp16a);
+                let t16b = scale_expansion_zeroelim(&xtbctt[..xtbcttlen], $xtail, &mut temp16b);
+                let t32b = fast_expansion_sum_zeroelim(&temp16a[..t16a], &temp16b[..t16b], &mut temp32b);
+                let t64 = fast_expansion_sum_zeroelim(&temp32a[..t32a], &temp32b[..t32b], &mut temp64);
+                fin_add(&mut fin, &mut now, &mut finlength, &temp64[..t64]);
+            }
+            if $ytail != 0.0 {
+                let t16a = scale_expansion_zeroelim(&$ytbc[..$ytbclen], $ytail, &mut temp16a);
+                let ytbctlen = scale_expansion_zeroelim(&bct[..bctlen], $ytail, &mut xtbct);
+                let t32a = scale_expansion_zeroelim(&xtbct[..ytbctlen], 2.0 * $y, &mut temp32a);
+                let t48 = fast_expansion_sum_zeroelim(&temp16a[..t16a], &temp32a[..t32a], &mut temp48);
+                fin_add(&mut fin, &mut now, &mut finlength, &temp48[..t48]);
+                let t32a = scale_expansion_zeroelim(&xtbct[..ytbctlen], $ytail, &mut temp32a);
+                let ytbcttlen = scale_expansion_zeroelim(&bctt[..bcttlen], $ytail, &mut xtbctt);
+                let t16a = scale_expansion_zeroelim(&xtbctt[..ytbcttlen], 2.0 * $y, &mut temp16a);
+                let t16b = scale_expansion_zeroelim(&xtbctt[..ytbcttlen], $ytail, &mut temp16b);
+                let t32b = fast_expansion_sum_zeroelim(&temp16a[..t16a], &temp16b[..t16b], &mut temp32b);
+                let t64 = fast_expansion_sum_zeroelim(&temp32a[..t32a], &temp32b[..t32b], &mut temp64);
+                fin_add(&mut fin, &mut now, &mut finlength, &temp64[..t64]);
+            }
+        }};
+    }
+    if adxtail != 0.0 || adytail != 0.0 {
+        second_order!(
+            adxtail, adytail, bdxtail, bdytail, cdxtail, cdytail,
+            (bdxtail, cdy), (bdx, cdytail), (cdxtail, -bdy), (cdx, -bdytail),
+            (bdxtail, cdytail), (cdxtail, bdytail),
+            adx, ady, axtbc, axtbclen, aytbc, aytbclen,
+            cc, bb, bdytail, cdytail
+        );
+    }
+    if bdxtail != 0.0 || bdytail != 0.0 {
+        second_order!(
+            bdxtail, bdytail, cdxtail, cdytail, adxtail, adytail,
+            (cdxtail, ady), (cdx, adytail), (adxtail, -cdy), (adx, -cdytail),
+            (cdxtail, adytail), (adxtail, cdytail),
+            bdx, bdy, bxtca, bxtcalen, bytca, bytcalen,
+            aa, cc, cdytail, adytail
+        );
+    }
+    if cdxtail != 0.0 || cdytail != 0.0 {
+        second_order!(
+            cdxtail, cdytail, adxtail, adytail, bdxtail, bdytail,
+            (adxtail, bdy), (adx, bdytail), (bdxtail, -ady), (bdx, -adytail),
+            (adxtail, bdytail), (bdxtail, adytail),
+            cdx, cdy, cxtab, cxtablen, cytab, cytablen,
+            bb, aa, adytail, bdytail
+        );
+    }
+
+    fin[now][finlength - 1]
+}
+
+/// shewchuk.c:3301-3346, `incircle(pa, pb, pc, pd)`: positive if pd lies inside the circle through
+/// pa, pb, pc (counterclockwise), negative outside, zero on it
+pub fn incircle(pa: &[f64; 2], pb: &[f64; 2], pc: &[f64; 2], pd: &[f64; 2]) -> f64 {
+    let adx = pa[0] - pd[0];
+    let bdx = pb[0] - pd[0];
+    let cdx = pc[0] - pd[0];
+    let ady = pa[1] - pd[1];
+    let bdy = pb[1] - pd[1];
+    let cdy = pc[1] - pd[1];
+
+    let bdxcdy = bdx * cdy;
+    let cdxbdy = cdx * bdy;
+    let alift = adx.mul_add(adx, ady * ady);
+
+    let cdxady = cdx * ady;
+    let adxcdy = adx * cdy;
+    let blift = bdx.mul_add(bdx, bdy * bdy);
+
+    let adxbdy = adx * bdy;
+    let bdxady = bdx * ady;
+    let clift = cdx.mul_add(cdx, cdy * cdy);
+
+    // alift * (..) + blift * (..) + clift * (..): the left product of the first sum and the
+    // product of the second fused
+    let det = clift.mul_add(adxbdy - bdxady, alift.mul_add(bdxcdy - cdxbdy, blift * (cdxady - adxcdy)));
+
+    let permanent = (absolute(adxbdy) + absolute(bdxady)).mul_add(clift, (absolute(bdxcdy) + absolute(cdxbdy)).mul_add(alift, (absolute(cdxady) + absolute(adxcdy)) * blift));
+    let errbound = ICCERRBOUND_A * permanent;
+    if det > errbound || -det > errbound {
+        return det;
+    }
+    incircleadapt(pa, pb, pc, pd, permanent)
+}

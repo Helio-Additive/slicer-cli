@@ -795,6 +795,9 @@ pub struct CliJobSettings<'a> {
     /// printer_settings_id; the root CLI reports it and returns the
     /// curr_bed_type value.
     pub printer_plate: Option<&'a dyn Fn(&str, &str, &str) -> Option<String>>,
+    /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given (main.cpp 11888-11894: `print.set_no_check_flag(value)` only
+    /// when the flag is given; cli_run_steps.cpp 334).
+    pub no_check: Option<bool>,
 }
 
 impl CliJobSettings<'_> {
@@ -1023,7 +1026,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -1606,8 +1609,23 @@ pub fn slice_mode_files_for_cli(
     let _ = fs::remove_file(&gcode_path);
     let slice_started = std::time::Instant::now();
     let (print, _, objects) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
+    // R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): main.cpp 12177-12187, a toolpath conflict stops the plate
+    // before any G-code is written (the engine's result: print.rs GCODE_PATH_CONFLICT_CHECK).
+    if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
+        let conflict = print.get_conflict_string();
+        if !conflict.is_empty() {
+            return Err(anyhow::Error::new(GcodePathConflictRefusal { conflict }));
+        }
+    }
     print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
     cli_emit_filament_map_limited(&print);
+    // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
+    // stays written; the plate is not reported as sliced).
+    if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
+        if let Some(refusal) = post_slice_checks(&print, &objects) {
+            return Err(anyhow::Error::new(refusal));
+        }
+    }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(1, None, 100, "Slicing finished");
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
@@ -2075,6 +2093,32 @@ fn cli_emit_filament_map_limited(print: &Print) {
             let _ = out.flush();
         }
     }
+    // R1047 CLI_TOOLPATH_CONFLICT_EVENT (faithful): main.cpp 324-338, the export's conflict result (GCode.cpp copies
+    // Print's into the GCodeProcessorResult) as a `toolpath_conflict` event, after the slice warnings.
+    if crate::faithful_gate("CLI_TOOLPATH_CONFLICT_EVENT") {
+        if let Some(c) = print.conflict_result.as_ref() {
+            let (a, b) = (c.obj_name1.clone(), c.obj_name2.clone());
+            let mut m = serde_json::Map::new();
+            m.insert("event".into(), "toolpath_conflict".into());
+            // nlohmann stores the float as a double.
+            m.insert("height".into(), serde_json::Value::from(c.height as f64));
+            // A null `_obj1` / `_obj2` is the prime tower (Print.cpp 2814-2818 names it "WipeTower").
+            m.insert("involves_wipe_tower".into(), (a == "WipeTower" || b == "WipeTower").into());
+            m.insert("layer".into(), c.layer.into());
+            // std::to_string(float): "%f" of the promoted double.
+            m.insert(
+                "message".into(),
+                format!("Toolpaths of '{}' and '{}' conflict at height {:.6}", a, b, c.height as f64).into(),
+            );
+            m.insert("object_a".into(), a.into());
+            m.insert("object_b".into(), b.into());
+            m.insert("tag".into(), "ToolpathConflict".into());
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
+            let _ = out.flush();
+        }
+    }
     // main.cpp 270-310 `emit_gcode_check_result`, which main.cpp 340 runs before the filament_map_limited event.
     if let Some(check) = print.export_gcode_check() {
         cli_emit_gcode_check(&check);
@@ -2270,7 +2314,7 @@ fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<(Print, f64, Vec<serde_json::Value>)> {
     let input: &Path = inputs.first().context("no model file")?;
-    let CliJobSettings { overrides, nozzle, .. } = job;
+    let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing (in-process): {:?}", input);
 
     // Load mesh — only STL is wired for the library entrypoint.
@@ -2625,9 +2669,14 @@ fn slice_stl_print_files(
     // Run Print::process() pipeline.
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
-    let validation = validate_and_emit_warnings(&print);
+    let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
         return Err(validation_refusal(validation));
+    }
+    // main.cpp 11893-11894: Print::set_no_check_flag when `--no-check` is given (Print.cpp 2810, PrintObject.cpp
+    // 1335 and 1367 read it).
+    if let Some(no_check) = no_check {
+        print.no_check = no_check;
     }
 
     info!("Running Print::process() pipeline...");
@@ -2766,6 +2815,29 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
 /// The error a hard validation error becomes. Gate FRONT_END_VALIDATE_REFUSAL_PIN (faithful, R947): a
 /// [`ValidationRefusal`] the front end prints and maps as `slicer_cli` does; off, the earlier plain
 /// `validation error: <message>` (a slicing error, -100).
+/// R1047 CLI_NO_CHECK_FLAG: main.cpp 12038-12045, with `--no-check` a layer height over the printer's limit
+/// (STRING_EXCEPT_LAYER_HEIGHT_EXCEEDS_LIMIT) is reported as a validation warning (the event and "Validation warning:"
+/// on stdout) and the print goes on.
+fn no_check_layer_height_warning(
+    validation: crate::print_base::StringObjectException, no_check: Option<bool>,
+) -> crate::print_base::StringObjectException {
+    use crate::print_base::StringExceptionType as T;
+    if no_check == Some(true)
+        && !validation.string.is_empty()
+        && validation.r#type == T::StringExceptLayerHeightExceedsLimit
+    {
+        use std::io::Write;
+        let text = validation.string.clone();
+        let record = ValidationRefusal { exception: validation }.event_record();
+        let mut out = std::io::stdout();
+        let _ = out.write_all(record.as_bytes());
+        let _ = writeln!(out, "Validation warning: {text}");
+        let _ = out.flush();
+        return crate::print_base::StringObjectException::default();
+    }
+    validation
+}
+
 fn validation_refusal(validation: crate::print_base::StringObjectException) -> anyhow::Error {
     if crate::faithful_gate("FRONT_END_VALIDATE_REFUSAL_PIN") {
         return ValidationRefusal { exception: validation }.into();
@@ -3511,7 +3583,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -3523,7 +3595,7 @@ pub fn slice_3mf_to_gcode_with_job_settings(
 pub fn slice_3mf_to_gcode_for_cli(
     input: &Path, settings_override: Option<&Path>, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let CliJobSettings { overrides, nozzle, .. } = job;
+    let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing 3MF (in-process): {:?}", input);
     // R1045 THREEMF_UNPRINTABLE_ITEMS: a build of unprintable items only gives the pin a Print without objects, whose
     // export fails (GCode.cpp 2812-2814, 2828-2830). FIDELITY-NOTE: reported here, before the settings are read; the pin reports
@@ -4344,7 +4416,11 @@ pub fn slice_3mf_to_gcode_for_cli(
     // and a volume carrying mmu_segmentation_facets, painting_extruders = 1..num_extruders), so no
     // layer misses the region of a colour MultiMaterialSegmentation asks about (its assert at
     // MultiMaterialSegmentation.cpp 1572); =0, the painted filaments only.
-    if !painting_extruders.is_empty()
+    // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS: a further object's paint asks for the painting regions too.
+    let extra_painted = crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS")
+        && job_filament_count > 1
+        && extra_items.iter().any(|item| !item.mmu_facets.is_empty());
+    if (!painting_extruders.is_empty() || extra_painted)
         && job_filament_count > 1
         && crate::faithful_gate("PAINTED_REGIONS_EVERY_FILAMENT")
     {
@@ -4419,9 +4495,14 @@ pub fn slice_3mf_to_gcode_for_cli(
 
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
-    let validation = validate_and_emit_warnings(&print);
+    let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
         return Err(validation_refusal(validation));
+    }
+    // main.cpp 11893-11894: Print::set_no_check_flag when `--no-check` is given (Print.cpp 2810, PrintObject.cpp
+    // 1335 and 1367 read it).
+    if let Some(no_check) = no_check {
+        print.no_check = no_check;
     }
 
     // This live CLI Print owns the object until export. Slice its regions
@@ -4620,14 +4701,28 @@ pub struct Loaded3mf {
 /// model parts, several build items), when every item is a plain object (one model volume, no paint, no painted seam,
 /// no negative volume); empty otherwise (the project keeps today's path).
 fn threemf_several_plain_items(input: &Path) -> (Vec<Parsed3mfModel>, Vec<Vec<(String, String)>>, Vec<bool>) {
-    if !crate::faithful_gate("THREEMF_SEVERAL_OBJECTS") || load_3mf_model(input, false).is_ok() {
+    if !crate::faithful_gate("THREEMF_SEVERAL_OBJECTS") {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS (OPT-IN until the print side prints several painted objects as the pin
+    // does: two painted cubes by layer, inline meshes 57.26 -> 38.89 % in order, by object without a tower 51.05 ->
+    // 43.79 %; the BambuStudio-format exports, refused before, 57.84 / 43.79 %): painted objects are taken too, each with its own paint (bbs_3mf.cpp
+    // `_create_object_instance` makes one ModelObject per build item, 4696-4735, and `_generate_volumes_new` gives each
+    // volume its own `mmu_segmentation_facets`, 5800-5823); a project whose items the merged load accepts (inline
+    // meshes) is split when it has several items and one of them is painted (the merged load gave one PrintObject).
+    let painted_gate = crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS");
+    let merged_ok = load_3mf_model(input, false).is_ok();
+    if merged_ok && !painted_gate {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let Ok(items) = load_3mf_build_items(input) else { return (Vec::new(), Vec::new(), Vec::new()) };
+    if merged_ok && !(items.len() >= 2 && items.iter().any(|item| !item.mmu_facets.is_empty())) {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
     // R1044 THREEMF_OBJECT_PARTS: negative parts are taken with the object's plan (checked below).
     let parts_gate = crate::faithful_gate("THREEMF_OBJECT_OWN_SETTINGS") && crate::faithful_gate("THREEMF_OBJECT_PARTS");
     let plain = |item: &Parsed3mfModel| {
-        item.mmu_facets.is_empty()
+        (painted_gate || item.mmu_facets.is_empty())
             && item.seam_facets.is_empty()
             && (parts_gate || (item.negative_segments.is_empty() && item.negative_mesh.vertex_count() == 0))
             && item.paint_segments.len() == 1
@@ -5001,7 +5096,7 @@ fn threemf_extra_print_object(
     item: Parsed3mfModel, object_config: PrintObjectConfig, num_filaments: usize, label_id: Option<usize>, model_object_id: usize,
     volume_count: Option<usize>,
 ) -> PrintObject {
-    let Parsed3mfModel { mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, .. } = item;
+    let Parsed3mfModel { mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, mmu_facets, .. } = item;
     {
         let bbox = mesh.bounding_box();
         mesh.translate(Point3F { x: 0.0, y: 0.0, z: -bbox.min.z });
@@ -5123,6 +5218,61 @@ fn threemf_extra_print_object(
     let mut tc_occlusion = tc;
     tc_occlusion[11] = paint_trafo_z;
     print_object.occlusion_volumes = Some((vec![(local.clone(), paint_segments[0].2, false)], tc_occlusion));
+    // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS: this object's own paint, as the first object's is taken
+    // (slice_3mf_to_gcode_for_cli, R787 / R768: the selector on the volume-local mesh, the facets then through the f32
+    // pair trafo() * volume matrix; the strict meshes local). A print of one filament does not read the paint
+    // (PrintApply.cpp 1017, 1649; MM_PAINT_NEEDS_TWO_FILAMENTS).
+    if crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS") && !mmu_facets.is_empty() && num_filaments > 1 {
+        let a16: [f64; 16] = [
+            b0[0], b0[1], b0[2], b0[9],
+            b0[3], b0[4], b0[5], b0[10],
+            b0[6], b0[7], b0[8], b0[11] + dz,
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        let b16: [f64; 16] = [
+            c[0], c[1], c[2], c[9],
+            c[3], c[4], c[5], c[10],
+            c[6], c[7], c[8], c[11],
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        let mut selector = crate::triangle_selector::TriangleSelector::new(local.clone(), 0.0);
+        selector.deserialize(
+            &mmu_facets.data,
+            false,
+            crate::triangle_selector::EnforcerBlockerType::EXTRUDER_MAX,
+            crate::triangle_selector::EnforcerBlockerType::NONE,
+            crate::triangle_selector::EnforcerBlockerType::NONE,
+        );
+        let mut painted = Vec::new();
+        for state in selector.used_states() {
+            let mut its = selector.get_facets(state);
+            if its.indices.is_empty() {
+                continue;
+            }
+            let mut flat: Vec<f32> = Vec::with_capacity(its.vertices.len() * 3);
+            for v in &its.vertices {
+                flat.push(v.x);
+                flat.push(v.y);
+                flat.push(v.z);
+            }
+            let out = crate::triangle_mesh_slicer::transform_verts_affine_f32_pair(&a16, &b16, &flat);
+            for (v, ch) in its.vertices.iter_mut().zip(out.chunks_exact(3)) {
+                v.x = ch[0];
+                v.y = ch[1];
+                v.z = ch[2];
+            }
+            painted.push((state.0 as u8, its));
+        }
+        let mut strict = Vec::new();
+        for state_i in 0..=(num_filaments.min(u8::MAX as usize) as u8) {
+            let its = selector.get_facets_strict(crate::triangle_selector::EnforcerBlockerType(state_i as i8));
+            if !its.indices.is_empty() {
+                strict.push((state_i, its));
+            }
+        }
+        print_object.painted_submeshes = painted;
+        print_object.painted_submeshes_strict = strict;
+    }
     print_object.raw_local_mesh = Some(local);
     print_object
 }
@@ -5342,6 +5492,144 @@ fn threemf_every_item_unprintable(input: &Path) -> bool {
     let Some((build_start, build_end, items)) = build_item_ranges(&model_xml) else { return false };
     let unprintable = threemf_unprintable_items(&model_xml[build_start..build_end], &items);
     !unprintable.is_empty() && unprintable.iter().all(|&u| u)
+}
+
+/// R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): the slice mode stops a plate whose toolpaths meet before any
+/// G-code (main.cpp 12177-12187): `print.get_conflict_string()` (Print.hpp 1147-1155) after Print::process, the
+/// `plate_error` event, the outcome CLI_GCODE_PATH_CONFLICTS with the conflict and a full stop, exit 155 (-101).
+#[derive(Debug)]
+pub struct GcodePathConflictRefusal {
+    pub conflict: String,
+}
+
+impl std::fmt::Display for GcodePathConflictRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.conflict)
+    }
+}
+
+impl std::error::Error for GcodePathConflictRefusal {}
+
+impl GcodePathConflictRefusal {
+    /// main.cpp 12184: the plate_error event, keys in nlohmann's (sorted) order (main.cpp 191-209 `emit_event`).
+    pub fn event_record(&self) -> String {
+        let event = serde_json::json!({"event": "plate_error", "message": self.conflict, "tag": "GcodePathConflicts"});
+        format!("\n[[SLICER_EVENT]] {event}\n")
+    }
+    /// main.cpp 12183 `set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".")`: the code's sentence, a
+    /// space, the conflict and a full stop (stderr after "Error: ", and result.json's error_string).
+    pub fn error_string(&self) -> String {
+        format!("{} {}.", cli_error_sentence(crate::utils::CLI_GCODE_PATH_CONFLICTS), self.conflict)
+    }
+}
+
+/// R1047 CLI_POST_SLICE_CHECKS (faithful): the slice mode's checks after the export (main.cpp 5361-5423
+/// `post_slice_checks`, run at 12232), a failed one ending the plate with its code: the sentence, then the detail.
+#[derive(Debug)]
+pub struct PostSliceRefusal {
+    pub code: i32,
+    pub detail: String,
+}
+
+impl std::fmt::Display for PostSliceRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.error_string())
+    }
+}
+
+impl std::error::Error for PostSliceRefusal {}
+
+impl PostSliceRefusal {
+    /// main.cpp 3189-3196 `set_outcome_failure`: the code's sentence, then " " and the detail when there is one.
+    pub fn error_string(&self) -> String {
+        let mut out = cli_error_sentence(self.code).to_owned();
+        if !self.detail.is_empty() {
+            out += " ";
+            out += &self.detail;
+        }
+        out
+    }
+}
+
+/// main.cpp 5337-5353 `label_names`: the objects a G-code check names, "the prime tower, skirt or brim" for a
+/// negative label, each name once, comma separated. `objects` are the slice mode's objects (`id` the instance's
+/// label id, `name` the object's name).
+fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collections::BTreeSet<i32>) -> String {
+    let mut out = String::new();
+    for &label in labels {
+        let name = if label < 0 {
+            "the prime tower, skirt or brim".to_owned()
+        } else {
+            let mut name = String::new();
+            for o in objects {
+                if o["id"].as_i64() == Some(label as i64) {
+                    name = format!("'{}'", o["name"].as_str().unwrap_or(""));
+                }
+            }
+            if name.is_empty() {
+                name = format!("object {}", label);
+            }
+            name
+        };
+        if out.contains(&name) {
+            continue;
+        }
+        if !out.is_empty() {
+            out += ", ";
+        }
+        out += &name;
+    }
+    out
+}
+
+/// main.cpp 5361-5423 `post_slice_checks`, after the conflict check the slice mode already made before the export
+/// (12177-12187) and the critical slicing warnings (no warning of the port carries the level "critical": main.cpp
+/// 255-262 tags only 0-2): the G-code check's bits (5385-5410) and the unprintable first-layer filaments (5411-5419).
+fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<PostSliceRefusal> {
+    if let Some(check) = print.export_gcode_check() {
+        let code = check.error_code;
+        if code != 0 && code != (1 << 11) {
+            let mut labels = std::collections::BTreeSet::new();
+            for entries in check.print_area_error_infos.values().chain(check.print_height_error_infos.values()) {
+                for &(_filament, label) in entries {
+                    labels.insert(label);
+                }
+            }
+            let where_ = post_slice_label_names(objects, &labels);
+            let refusal = if code & 0b1100 != 0 {
+                let mut detail = if where_.is_empty() {
+                    "The objects themselves are inside the bed, so the cause is the prime tower, a skirt, a brim or support.".to_owned()
+                } else {
+                    format!("It comes from {}.", where_)
+                };
+                if labels.iter().next().is_some_and(|&l| l < 0) {
+                    detail += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+                }
+                PostSliceRefusal { code: crate::utils::CLI_GCODE_PATH_OUTSIDE, detail }
+            } else if code & 0b10000 != 0 {
+                PostSliceRefusal {
+                    code: crate::utils::CLI_GCODE_IN_WRAPPING_DETECT_AREA,
+                    detail: if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
+                }
+            } else {
+                PostSliceRefusal {
+                    code: crate::utils::CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
+                    detail: if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
+                }
+            };
+            return Some(refusal);
+        }
+    }
+    if let Some((conflict, plate_name)) = print.export_filament_printable() {
+        if !conflict.is_empty() {
+            let slots: Vec<String> = conflict.iter().map(|f| (f + 1).to_string()).collect();
+            return Some(PostSliceRefusal {
+                code: crate::utils::CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER,
+                detail: format!("Filament slot(s) {} cannot print on the {} plate.", slots.join(", "), plate_name),
+            });
+        }
+    }
+    None
 }
 
 /// An exception the pin's G-code export throws, as main.cpp 12304-12309 reports it: the `slicing_error` event of phase

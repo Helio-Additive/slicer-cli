@@ -10,9 +10,9 @@ tower is printed unturned and every case fails.
 Jobs: calib_base's X1C settings with two filaments (the sparse infill, or the walls, on filament 2) and a prime tower;
 the single-diameter tee (`--config settings.json -o out.gcode`), two Cube_25.6 with `--slice 1`, one cube. Compared
 per case: the exit status, the number of G-code lines and the whole file's SHA-256. Keys in OPEN are known to differ
-and are checked to keep differing, so a fix shows up: at 90 degrees the two cubes' tower reaches past the bed and
-slicer_cli refuses the file after writing it (GCodeProcessor's `toolpath_outside`, CLI_GCODE_PATH_OUTSIDE, exit 152)
-with the same G-code; the port has no such check yet. Pass the CLI executable and --record to regenerate the vectors
+and are checked to keep differing, so a fix shows up (none now): at 90 degrees the two cubes' tower arcs go past the
+bed in GCodeProcessor's arc interpolation and slicer_cli refuses the plate after writing it (the G-code check,
+CLI_GCODE_PATH_OUTSIDE, exit 152) with the same G-code; R1047 PROCESSOR_ARC_INTERPOLATION and CLI_POST_SLICE_CHECKS. Pass the CLI executable and --record to regenerate the vectors
 from the pinned Bambu CLI (they were written by a build of it limited to one worker, run twice with the same bytes).
 
 Usage: python3 wipe_tower_rotation.py <slicer_cli-rust> [--record] [--case NAME]
@@ -45,7 +45,7 @@ CASES = {
     "cubes-brim-90": dict(CUBES_BRIM, wipe_tower_rotation_angle="90"),
     "cube-walls-2-60": dict(CUBE_WALLS_2, wipe_tower_rotation_angle="60"),
 }
-OPEN = {"cubes-brim-90": ["status"]}
+OPEN = {}
 
 
 def slice_job(binary, directory, changes):

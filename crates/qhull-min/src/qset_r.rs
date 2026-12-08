@@ -637,3 +637,16 @@ pub fn qh_setnew_delnthsorted(qhmem: &mut QhMemT, set: &SetT, size: i32, nth: i3
     newset.e[newp] = 0;
     newset
 }
+
+/// `qh_setcheck(qh, set, tname, id)` (qset_r.c 236-262): a set's actual size within its maximum and its NULL
+/// terminator; an error ends qhull (`qh_errexit`, here a panic).
+pub fn qh_setcheck(set: Option<&SetT>, tname: &str, id: u32) {
+    let Some(set) = set else { return };
+    let size = set.returnsize();
+    let maxsize = set.maxsize;
+    if size > maxsize || maxsize == 0 {
+        panic!("qhull internal error (qh_setcheck): actual size {size} of {tname}{id} is greater than max size {maxsize}");
+    } else if set.e[size as usize] != 0 {
+        panic!("qhull internal error (qh_setcheck): {tname}{id}(size {} max {maxsize}) is not null terminated.", size - 1);
+    }
+}

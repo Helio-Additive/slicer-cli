@@ -268,5 +268,26 @@ expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_
 # (Print.cpp 2803-2830, ConflictChecker.cpp 223-287); the slice mode's refusal (main.cpp 12177-12187) is kept OPEN.
 expect_exit gcode-path-conflicts 0 -- python3 "$ROOT/tests/rust-engine/gcode_path_conflicts.py" "$BIN"
 
+# A Print without objects (a build whose only item is unprintable, with THREEMF_UNPRINTABLE_ITEMS=0 keeping the live
+# object): no brim (Print.cpp 2753, has_brim() over no objects) and no skirt (Print.cpp 2928-2930).
+expect_exit empty-print 0 -- python3 "$ROOT/tests/rust-engine/empty_print.py" "$BIN"
+
+# A prime tower meeting an object at other layer heights: the conflict's height is the bottom Z of the first layer whose
+# lines meet (Print.cpp 5855-5888, ConflictChecker.cpp 111-131, 248-262), as the toolpath_conflict event reports it.
+expect_exit wipe-tower-conflict-heights 0 -- python3 "$ROOT/tests/rust-engine/wipe_tower_conflict_heights.py" "$BIN"
+
+# Two painted objects printed by object: each object's own ToolOrdering from its painted regions (ByObjectPrintData.cpp
+# 86-208, ToolOrdering.cpp 501-553), one extruder's pass after the other with the labels around each (GCode.cpp
+# 5698-6010), and the processor's M73 E countdown of the tool changes (GCodeProcessor.cpp 601, 1119).
+expect_exit by-object-painted 0 -- python3 "$ROOT/tests/rust-engine/by_object_painted.py" "$BIN"
+
+# A print by object whose objects stand too close: Print::validate's sequential_print_clearance_valid (Print.cpp
+# 1435-1440, 777-1122) refuses the plate as slicer_cli does.
+expect_exit sequential-clearance 0 -- python3 "$ROOT/tests/rust-engine/sequential_clearance.py" "$BIN"
+
+# `--no-check` as slicer_cli takes it: Print::set_no_check_flag skips the support necessity check and its status line
+# (main.cpp 11888-11894, PrintObject.cpp 1335); the refusal of a value it does not take.
+expect_exit no-check-flag 0 -- python3 "$ROOT/tests/rust-engine/no_check_flag.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

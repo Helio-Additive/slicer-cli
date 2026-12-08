@@ -3823,6 +3823,17 @@ impl GCodeProcessor {
                     .collect()
             })
             .collect();
+        if crate::probe_enabled("GCHECK_PROBE") {
+            eprintln!(
+                "GCHECK_PROBE plate_bbox {:?} {:?} defined {} area {:?} offset {:?}",
+                plate_printable_bbox.min, plate_printable_bbox.max, plate_printable_bbox.defined, plate_printable_area, plate_offset
+            );
+            for (&object_label_id, layer_pos) in &gcode_path_pos {
+                let pts: Vec<(i64, i64)> = layer_pos.values().flat_map(|m| m.values()).flat_map(|i| i.pos.iter().copied()).collect();
+                let bb = Bb::of(&pts);
+                eprintln!("GCHECK_PROBE object {} bbox {:?} {:?} points {}", object_label_id, bb.min, bb.max, pts.len());
+            }
+        }
         for (&object_label_id, layer_pos) in &gcode_path_pos {
             for (&layer_id, path_pos) in layer_pos {
                 for (&filament_id, info) in path_pos {
@@ -4372,6 +4383,35 @@ impl GCodeProcessor {
                 (line.p() as i32) as f32 * 2.0 * (PI as f32) * (start_point - center).norm()
             }
         };
+        // R1047 PROCESSOR_ARC_INTERPOLATION (faithful): GCodeProcessor.cpp 4945-4967 `arc_interpolation`, called at
+        // 5001 for every arc: points along the arc every `2 acos((r - DRAW_ARC_TOLERANCE) / r)` radians, the way
+        // `is_ccw` says (the whole arc of calc_arc_radian, so an arc whose centre puts the end behind it goes the long
+        // way round), which store_move_vertex moves by the plate's and extruder's offsets (6164-6173) and the G-code
+        // check reads (1829-1846). The float functions of <cmath> (`acos`, `cos`, `sin`, `floor` on float). `=0`, none.
+        if crate::faithful_gate("PROCESSOR_ARC_INTERPOLATION") {
+            self.m_interpolation_points.clear();
+            let radius = ArcSegment::calc_arc_radius(start_point, center);
+            // BBS: radius is too small to draw
+            if radius > DRAW_ARC_TOLERANCE {
+                let mut radian_step = 2.0 * ((radius - DRAW_ARC_TOLERANCE) / radius).acos();
+                let num = ArcSegment::calc_arc_radian(start_point, end_point, center, is_ccw) / radian_step;
+                let z_step = if num < 1.0 { end_point.z - start_point.z } else { (end_point.z - start_point.z) / num };
+                radian_step = if is_ccw { radian_step } else { -radian_step };
+                let interpolation_num = num.floor() as i32;
+                let delta = start_point - center;
+                for i in 0..interpolation_num.max(0) {
+                    let cos_val = ((i + 1) as f32 * radian_step).cos();
+                    let sin_val = ((i + 1) as f32 * radian_step).sin();
+                    // As the pin's build contracts each expression (clang -ffp-contract=on): `(c + a*b) - d*e` is
+                    // fma(-d, e, fma(a, b, c)), and so on.
+                    self.m_interpolation_points.push([
+                        (-delta.y).mul_add(sin_val, delta.x.mul_add(cos_val, center.x)),
+                        delta.y.mul_add(cos_val, delta.x.mul_add(sin_val, center.y)),
+                        ((i + 1) as f32).mul_add(z_step, start_point.z),
+                    ]);
+                }
+            }
+        }
         // tangential directions (cpp:4821-4822)
         let start_dir = Circle::calc_tangential_vector(start_point, center, is_ccw);
         let end_dir = Circle::calc_tangential_vector(end_point, center, is_ccw);

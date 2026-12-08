@@ -476,3 +476,174 @@ pub fn qh_orientoutside(qh: &mut QhT, facet: crate::libqhull_r::FacetId) -> bool
     }
     false
 }
+
+/// `qh_pointdist(point1, point2, dim)` (geom2_r.c): the distance between two points, squared for a negative dim (the
+/// squares summed unfused: `dist += diff * diff` is fused).
+pub fn qh_pointdist(point1: &[RealT], point2: &[RealT], dim: i32) -> RealT {
+    let mut dist: RealT = 0.0;
+    for k in 0..dim.unsigned_abs() as usize {
+        let diff = point1[k] - point2[k];
+        dist = diff.mul_add(diff, dist);
+    }
+    if dim > 0 {
+        return dist.sqrt();
+    }
+    dist
+}
+
+/// `qh_vertex_bestdist2(qh, vertices, vertexp, vertexp2)` (geom2_r.c 2174-2194): the smallest distance between two
+/// of the vertices, and the two vertices.
+pub fn qh_vertex_bestdist2(qh: &QhT, coords: &[RealT], vertices: &crate::qset_r::SetT) -> (RealT, crate::libqhull_r::VertexId, crate::libqhull_r::VertexId) {
+    let mut bestdist = crate::libqhull_r::REAL_MAX;
+    let (mut bestvertex, mut bestvertex2) = (0, 0);
+    let n = crate::qset_r::qh_setsize(Some(vertices)) as usize;
+    let dim = qh.hull_dim as usize;
+    for vertex_i in 0..n {
+        let vertex = vertices.e[vertex_i];
+        for k in (vertex_i + 1)..n {
+            let vertex_a = vertices.e[k];
+            let (p, q) = (qh.vertices[vertex].point.expect("point"), qh.vertices[vertex_a].point.expect("point"));
+            let dist = qh_pointdist(&coords[p..p + dim], &coords[q..q + dim], -(dim as i32));
+            if dist < bestdist {
+                bestdist = dist;
+                bestvertex = vertex;
+                bestvertex2 = vertex_a;
+            }
+        }
+    }
+    (bestdist.sqrt(), bestvertex, bestvertex2)
+}
+
+/// `qh_vertex_bestdist(qh, vertices)` (geom2_r.c 2168-2172).
+pub fn qh_vertex_bestdist(qh: &QhT, coords: &[RealT], vertices: &crate::qset_r::SetT) -> RealT {
+    qh_vertex_bestdist2(qh, coords, vertices).0
+}
+
+/// `qh_MAXoutside` (user_r.h 589): 1, f.maxoutside is kept.
+pub const QH_MAXOUTSIDE: bool = true;
+/// `qh_WIDEmaxoutside` (user_r.h 983): precision error if qh.max_outside grows more than this ratio in post-processing.
+pub const QH_WIDEMAXOUTSIDE: RealT = 100.0;
+/// `qh_WIDEmaxoutside2` (user_r.h 993): `10*qh_WIDEmaxoutside`.
+pub const QH_WIDEMAXOUTSIDE2: RealT = 10.0 * QH_WIDEMAXOUTSIDE;
+
+/// `qh_maxouter(qh)` (geom2_r.c 1193-1200): the maximum distance from a facet to its outer plane,
+/// `fmax_(qh.max_outside, qh.DISTround) + qh.DISTround`.
+pub fn qh_maxouter(qh: &QhT) -> RealT {
+    let mut dist = crate::geom_r::fmax_(qh.max_outside, qh.DISTround);
+    dist += qh.DISTround;
+    dist
+}
+
+/// `qh_outerinner(qh, facet, outerplane, innerplane)` (geom2_r.c 1440-1472): the offsets of a facet's outer and inner
+/// planes (facet 0: the hull's), with joggle added.
+pub fn qh_outerinner(qh: &mut QhT, coords: &[RealT], facet: crate::libqhull_r::FacetId, outerplane: Option<&mut RealT>, innerplane: Option<&mut RealT>) {
+    if let Some(outerplane) = outerplane {
+        if !QH_MAXOUTSIDE || facet == 0 || !qh.maxoutdone {
+            *outerplane = qh_maxouter(qh); // includes qh.DISTround
+        } else {
+            *outerplane = qh.facets[facet].maxoutside + qh.DISTround;
+        }
+        if qh.JOGGLEmax < crate::libqhull_r::REAL_MAX / 2.0 {
+            *outerplane = qh.JOGGLEmax.mul_add((qh.hull_dim as RealT).sqrt(), *outerplane); // contracted +=
+        }
+    }
+    if let Some(innerplane) = innerplane {
+        if facet != 0 {
+            let mut mindist = crate::libqhull_r::REAL_MAX;
+            for vertex in qh.facets[facet].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                let point = qh.vertices[vertex].point.expect("vertex point");
+                let dist = crate::geom_r::qh_distplane(qh, coords, point, facet);
+                crate::geom_r::minimize_(&mut mindist, dist);
+            }
+            *innerplane = mindist - qh.DISTround;
+        } else {
+            *innerplane = qh.min_vertex - qh.DISTround;
+        }
+        if qh.JOGGLEmax < crate::libqhull_r::REAL_MAX / 2.0 {
+            *innerplane = (-qh.JOGGLEmax).mul_add((qh.hull_dim as RealT).sqrt(), *innerplane); // contracted -=
+        }
+    }
+}
+
+/// `qh_findgooddist(qh, point, facetA, distp, facetlist)` (geom2_r.c 667-713): the good facet furthest above point,
+/// searching from facetA through neighbors above point (moved to the end of qh.facet_list, from *facetlist); 0 if none.
+pub fn qh_findgooddist(qh: &mut QhT, coords: &[RealT], point: usize, facet_a: crate::libqhull_r::FacetId, distp: &mut RealT, facetlist: &mut crate::libqhull_r::FacetId) -> crate::libqhull_r::FacetId {
+    let mut bestdist = -crate::libqhull_r::REAL_MAX;
+    let mut bestfacet = 0;
+    let mut goodseen = false;
+    if qh.facets[facet_a].good {
+        bestdist = crate::geom_r::qh_distplane(qh, coords, point, facet_a);
+        bestfacet = facet_a;
+        goodseen = true;
+    }
+    crate::poly_r::qh_removefacet(qh, facet_a);
+    crate::poly_r::qh_appendfacet(qh, facet_a);
+    *facetlist = facet_a;
+    qh.visit_id += 1;
+    qh.facets[facet_a].visitid = qh.visit_id;
+    let mut facet = *facetlist;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        for neighbor in qh.facets[facet].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default() {
+            if qh.facets[neighbor].visitid == qh.visit_id {
+                continue;
+            }
+            qh.facets[neighbor].visitid = qh.visit_id;
+            if goodseen && !qh.facets[neighbor].good {
+                continue;
+            }
+            let dist = crate::geom_r::qh_distplane(qh, coords, point, neighbor);
+            if dist > 0.0 {
+                crate::poly_r::qh_removefacet(qh, neighbor);
+                crate::poly_r::qh_appendfacet(qh, neighbor);
+                if qh.facets[neighbor].good {
+                    goodseen = true;
+                    if dist > bestdist {
+                        bestdist = dist;
+                        bestfacet = neighbor;
+                    }
+                }
+            }
+        }
+        facet = qh.facets[facet].next;
+    }
+    if bestfacet != 0 {
+        *distp = bestdist;
+        return bestfacet;
+    }
+    0
+}
+
+/// `qh_furthestvertex(qh, facetA, facetB, maxdist, mindist)` (geom2_r.c 764-798): the vertex of facetA not in facetB
+/// furthest above facetB (0 if none, distances 0.0), with the max and min distances; bumps qh.vertex_visit.
+pub fn qh_furthestvertex(qh: &mut QhT, coords: &[RealT], facet_a: crate::libqhull_r::FacetId, facet_b: crate::libqhull_r::FacetId, maxdistp: &mut RealT, mindistp: &mut RealT) -> crate::libqhull_r::VertexId {
+    let mut maxvertex = 0;
+    let (mut maxdist, mut mindist) = (-crate::libqhull_r::REAL_MAX, crate::libqhull_r::REAL_MAX);
+    qh.vertex_visit += 1;
+    for vertex in qh.facets[facet_b].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+        qh.vertices[vertex].visitid = qh.vertex_visit;
+    }
+    for vertex in qh.facets[facet_a].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+        if qh.vertices[vertex].visitid != qh.vertex_visit {
+            qh.vertices[vertex].visitid = qh.vertex_visit;
+            let point = qh.vertices[vertex].point.expect("vertex point");
+            let dist = crate::geom_r::qh_distplane(qh, coords, point, facet_b);
+            if maxvertex == 0 {
+                maxdist = dist;
+                mindist = dist;
+                maxvertex = vertex;
+            } else if dist > maxdist {
+                maxdist = dist;
+                maxvertex = vertex;
+            } else if dist < mindist {
+                mindist = dist;
+            }
+        }
+    }
+    if maxvertex == 0 {
+        maxdist = 0.0;
+        mindist = 0.0;
+    }
+    *maxdistp = maxdist;
+    *mindistp = mindist;
+    maxvertex
+}

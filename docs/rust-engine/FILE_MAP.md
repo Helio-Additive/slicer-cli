@@ -55,7 +55,7 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 67 |
 | of the rest, 25 tokens or more | 206 |
 | in a C++ unit with no Rust file | 22 |
-| Rust functions with no C++ function of that name in the pair | 9188 |
+| Rust functions with no C++ function of that name in the pair | 9190 |
 
 By tier:
 
@@ -171,7 +171,7 @@ their function names come from, when there is one.
 |-|-|-|-|
 | `algorithm/line_segmentation/mod.rs` | module | 0 |  |
 | `algorithm/mod.rs` | module | 0 |  |
-| `app_slice.rs` | no C++ file of this name | 185 |  |
+| `app_slice.rs` | no C++ file of this name | 193 |  |
 | `app_slice/plate_filament_map.rs` | no C++ file of this name | 7 |  |
 | `arachne/beading_strategy/mod.rs` | module | 0 |  |
 | `arachne/mod.rs` | module | 0 |  |
@@ -280,7 +280,7 @@ port, the other has to be merged into it or renamed after what it really ports.
 
 | Rust file | Functions | Of them named like the C++ unit's | C++ unit | Paired with |
 |-|-|-|-|-|
-| `geometry/bounding_box.rs` | 125 | 36% | `BoundingBox` | `bounding_box.rs` |
+| `geometry/bounding_box.rs` | 126 | 36% | `BoundingBox` | `bounding_box.rs` |
 | `geometry/build_volume.rs` | 5 | 60% | `BuildVolume` | `build_volume.rs` |
 | `geometry/expolygon.rs` | 94 | 28% | `ExPolygon` | `ex_polygon.rs` |
 | `gcode/extruder.rs` | 28 | 86% | `Extruder` | `extruder.rs` |
@@ -3981,31 +3981,31 @@ Tier 1. C++ functions 205 (plus 16 constructors, 3 destructors, 4 operators), Ru
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `local_tag_name` :204 and `local_tag_name` :2463 (33%, 1.12x)
+- partial: `local_tag_name` :204 and `local_tag_name` :2472 (33%, 1.12x)
 - partial: `bbs_get_attribute_value_charptr` :490 and `bbs_get_attribute_value_charptr` :1028 (50%, 0.52x)
 - partial: `bbs_has_attribute_value_int` :517 and `bbs_has_attribute_value_int` :1077 (60%, 0.43x)
 - partial: `parse_int_list` :557 and `parse_int_list` :1204 (55%, 0.8x)
-- partial: `bbs_encoded_has_dotdot_component` :714 and `bbs_encoded_has_dotdot_component` :1427 (33%, 1.13x)
-- partial: `_BBS_3MF_Importer::ObjectImporter::_stop_object_xml_parser` :1318 and `ObjectImporter::_stop_object_xml_parser` :3133 (50%, 0.46x)
-- partial: `_BBS_3MF_Importer::ObjectImporter::object_parse_error_message` :1329 and `ObjectImporter::object_parse_error_message` :3144 (33%, 1.39x)
-- partial: `_BBS_3MF_Importer::parse_error_message` :1542 and `_BBS_3MF_Importer::parse_error_message` :4200 (33%, 1.39x)
-- partial: `_BBS_3MF_Importer::get_thumbnail` :1823 and `_BBS_3MF_Importer::get_thumbnail` :3943 (54%, 0.93x)
-- partial: `mz_zip_read_istream` :1862 and `mz_zip_read_istream` :8049 (33%, 1.75x)
-- partial: `_BBS_3MF_Importer::_stop_xml_parser` :2059 and `_BBS_3MF_Importer::_stop_xml_parser` :4189 (50%, 0.46x)
-- partial: `_BBS_3MF_Importer::_load_model_from_file` :2070 and `_BBS_3MF_Importer::_load_model_from_file` :4216 (82%, 0.99x)
-- partial: `_BBS_3MF_Importer::_extract_xml_from_archive` :2905 and `_BBS_3MF_Importer::_extract_xml_from_archive` :5001 (39%, 1.41x)
-- partial: `_BBS_3MF_Importer::_extract_model_from_archive` :2950 and `_BBS_3MF_Importer::_extract_model_from_archive` :5056 (42%, 0.63x)
-- divergent: `_BBS_3MF_Importer::_extract_embossed_svg_shape_file` :3693 and `_BBS_3MF_Importer::_extract_embossed_svg_shape_file` :5666 (30%, 0.33x)
-- partial: `_BBS_3MF_Importer::_handle_start_config_metadata` :4913 and `_BBS_3MF_Importer::_handle_start_config_metadata` :6847 (82%, 1.12x)
-- partial: `_BBS_3MF_Importer::_handle_start_text_info_item` :5434 and `_BBS_3MF_Importer::_handle_start_text_info_item` :7325 (87%, 0.94x)
-- partial: `_BBS_3MF_Importer::_generate_volumes_new` :5619 and `_BBS_3MF_Importer::_generate_volumes_new` :7512 (85%, 1.01x)
-- partial: `_BBS_3MF_Importer::_generate_volumes` :5876 and `_BBS_3MF_Importer::_generate_volumes` :7774 (87%, 0.97x)
-- partial: `_BBS_3MF_Importer::ObjectImporter::_extract_object_from_archive` :6508 and `ObjectImporter::_extract_object_from_archive` :3594 (41%, 0.57x)
-- partial: `_BBS_3MF_Exporter::_add_file_to_archive` :7316 and `_BBS_3MF_Exporter::_add_file_to_archive` :9000 (46%, 0.53x)
-- partial: `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :7338 and `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :9018 (43%, 0.96x)
-- partial: `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :7446 and `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :9139 (53%, 0.86x)
-- divergent: `reset_stream` :7537 and `reset_stream` :8293 (25%, 0.28x)
-- divergent: `_BBS_3MF_Exporter::_add_model_file_to_archive` :7553 and `_BBS_3MF_Exporter::_add_model_file_to_archive` :9250 (15%, 0.12x)
+- partial: `bbs_encoded_has_dotdot_component` :714 and `bbs_encoded_has_dotdot_component` :1436 (33%, 1.13x)
+- partial: `_BBS_3MF_Importer::ObjectImporter::_stop_object_xml_parser` :1318 and `ObjectImporter::_stop_object_xml_parser` :3142 (50%, 0.46x)
+- partial: `_BBS_3MF_Importer::ObjectImporter::object_parse_error_message` :1329 and `ObjectImporter::object_parse_error_message` :3153 (33%, 1.39x)
+- partial: `_BBS_3MF_Importer::parse_error_message` :1542 and `_BBS_3MF_Importer::parse_error_message` :4209 (33%, 1.39x)
+- partial: `_BBS_3MF_Importer::get_thumbnail` :1823 and `_BBS_3MF_Importer::get_thumbnail` :3952 (54%, 0.93x)
+- partial: `mz_zip_read_istream` :1862 and `mz_zip_read_istream` :8058 (33%, 1.75x)
+- partial: `_BBS_3MF_Importer::_stop_xml_parser` :2059 and `_BBS_3MF_Importer::_stop_xml_parser` :4198 (50%, 0.46x)
+- partial: `_BBS_3MF_Importer::_load_model_from_file` :2070 and `_BBS_3MF_Importer::_load_model_from_file` :4225 (82%, 0.99x)
+- partial: `_BBS_3MF_Importer::_extract_xml_from_archive` :2905 and `_BBS_3MF_Importer::_extract_xml_from_archive` :5010 (39%, 1.41x)
+- partial: `_BBS_3MF_Importer::_extract_model_from_archive` :2950 and `_BBS_3MF_Importer::_extract_model_from_archive` :5065 (42%, 0.63x)
+- divergent: `_BBS_3MF_Importer::_extract_embossed_svg_shape_file` :3693 and `_BBS_3MF_Importer::_extract_embossed_svg_shape_file` :5675 (30%, 0.33x)
+- partial: `_BBS_3MF_Importer::_handle_start_config_metadata` :4913 and `_BBS_3MF_Importer::_handle_start_config_metadata` :6856 (82%, 1.12x)
+- partial: `_BBS_3MF_Importer::_handle_start_text_info_item` :5434 and `_BBS_3MF_Importer::_handle_start_text_info_item` :7334 (87%, 0.94x)
+- partial: `_BBS_3MF_Importer::_generate_volumes_new` :5619 and `_BBS_3MF_Importer::_generate_volumes_new` :7521 (85%, 1.01x)
+- partial: `_BBS_3MF_Importer::_generate_volumes` :5876 and `_BBS_3MF_Importer::_generate_volumes` :7783 (87%, 0.97x)
+- partial: `_BBS_3MF_Importer::ObjectImporter::_extract_object_from_archive` :6508 and `ObjectImporter::_extract_object_from_archive` :3603 (41%, 0.57x)
+- partial: `_BBS_3MF_Exporter::_add_file_to_archive` :7316 and `_BBS_3MF_Exporter::_add_file_to_archive` :9009 (46%, 0.53x)
+- partial: `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :7338 and `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :9027 (43%, 0.96x)
+- partial: `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :7446 and `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :9148 (53%, 0.86x)
+- divergent: `reset_stream` :7537 and `reset_stream` :8302 (25%, 0.28x)
+- divergent: `_BBS_3MF_Exporter::_add_model_file_to_archive` :7553 and `_BBS_3MF_Exporter::_add_model_file_to_archive` :9259 (15%, 0.12x)
 
 Missing in the Rust file:
 
@@ -4032,162 +4032,162 @@ Rust only:
 - `VersionError::fmt` :1011
 - `atof` :1138
 - `atoi` :1144
-- `lexically_normal` :1379
-- `Bbs3mfBase::new` :1566
-- `Bbs3mfBase::errors` :1581
-- `MzZipArchive::from_reader` :1643
-- `MzZipArchive::m_total_files` :1663
-- `open_zip_reader` :1669 — C++ has it in `miniz_extension`
-- `close_zip_reader` :1675 — C++ has it in `miniz_extension`
-- `mz_zip_reader_get_num_files` :1680
-- `mz_zip_reader_file_stat` :1685
-- `mz_zip_reader_locate_file` :1690
-- `mz_zip_reader_get_extra` :1700
-- `mz_zip_reader_extract_to_mem` :1705
-- `mz_zip_reader_extract_file_to_mem` :1713
-- `mz_zip_reader_extract_to_file` :1722
-- `open_zip_writer` :1747 — C++ has it in `miniz_extension`
-- `mz_zip_writer_init_heap` :1754
-- `mz_zip_writer_add_mem` :1759
-- `mz_zip_writer_add_from_heap` :1765
-- `mz_zip_writer_finalize_archive` :1772
-- `normalize_raw_attribute` :1813
-- `normalize_line_ends` :1834
-- `expat_attributes` :1843
-- `expat_internal_entity_decls` :1885
-- `expat_parse` :1907
-- `PTree::empty` :2033 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `BoundingBox`
-- `PTree::get_child` :2038
-- `PTree::find` :2047 — C++ has it in `MeasureUtils`, `Point`, `SLAPrintSteps`
-- `PTree::get_string` :2052
-- `PTree::get_value` :2058 — C++ has it in `FuzzySkin`, `Measure`
-- `PTree::get_or` :2066
-- `PTree::add` :2072 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `PTree::put` :2091
-- `ptree_read_xml` :2111
-- `ptree_encode_char_entities` :2179
-- `ptree_write_xml_element` :2203
-- `ptree_write_xml` :2263
-- `ptree_double` :2271
-- `ptree_float` :2276
-- `stream_double` :2281
-- `stream_float` :2286
-- `stream_fixed` :2291
-- `stream_boolalpha` :2296
-- `stream_bool` :2305
-- `istream_boolalpha` :2315
-- `get_vector_from_string` :2327
-- `iequals` :2358
-- `istarts_with` :2363
-- `iends_with` :2368
-- `transform_is_approx` :2373
-- `vec3d_is_approx` :2379
-- `istream_hex_int` :2385
-- `fast_float_from_chars_f32` :2404
-- `Bbs3mfException::fmt` :2482
-- `Bbs3mfException::from` :2490 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `MaterialColorResources::default` :2658
-- `i32::from_f64` :2809
-- `f32::from_f64` :2814
-- `Component::new` :2835
-- `CurrentObject::new` :2905
-- `Metadata::new` :2968
-- `VolumeMetadata::with_triangles` :2989
-- `VolumeMetadata::with_subobject` :3003
-- `ObjectImporter::new` :3104
-- `_BBS_3MF_Importer::default` :3725
-- `_BBS_3MF_Importer::new` :3732
-- `_BBS_3MF_Importer::add_error` :3802 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Importer::log_errors` :3807 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Importer::errors` :3812
-- `_BBS_3MF_Importer::extract_context` :3816
-- `_BBS_3MF_Importer::curr_plater_mut` :3820
-- `_BBS_3MF_Importer::get_color_group_map` :3836
-- `_BBS_3MF_Importer::get_volume_color_data` :3852
-- `_BBS_3MF_Importer::_extract_xml_from_archive_path` :4984
-- `MzZipIstream::new` :8074
-- `MzZipIstream::read` :8083 — C++ has it in `PNGReadWrite`
-- `MzZipIstream::seek` :8091
-- `iter_json` :8125
-- `custom_gcode_type_from_int` :8135
-- `gradient_curve_is_empty` :8152
-- `sanitize_mixed_gradient_curve_array` :8182 — C++ has it in `FilamentMixer`
-- `read_emboss_shape` :8196
-- `cut_connector_type_from_int` :8239
-- `std_stoi` :8252
-- `ObjectData::new` :8325
-- `_BBS_3MF_Exporter::default` :8374
-- `_BBS_3MF_Exporter::new` :8380
-- `_BBS_3MF_Exporter::add_error` :8402 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::log_errors` :8407 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::errors` :8412
-- `_BBS_3MF_Exporter::write_image_to_png_in_memory` :9042
-- `_BBS_3MF_Exporter::_add_object_to_model_stream` :9581 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_object_components_to_stream` :9603
-- `_BBS_3MF_Exporter::_add_mesh_to_object_stream` :9662 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::add_transformation` :9811
-- `_BBS_3MF_Exporter::_add_build_to_model_stream` :9823 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_layer_height_profile_file_to_archive` :9856 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :9889 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_brim_ear_points_file_to_archive` :9944
-- `_BBS_3MF_Exporter::_add_print_config_file_to_archive` :9985 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_project_config_file_to_archive` :10006
-- `_BBS_3MF_Exporter::_add_project_embedded_presets_to_archive` :10018
-- `_BBS_3MF_Exporter::_add_model_config_file_to_archive` :10054 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_cut_information_file_to_archive` :10563
-- `_BBS_3MF_Exporter::_add_slice_info_config_file_to_archive` :10620
-- `_BBS_3MF_Exporter::_add_gcode_file_to_archive` :11008
-- `_BBS_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive` :11056 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_auxiliary_dir_to_archive` :11124
-- `_BBS_3MF_Exporter::_add_filament_sequence_file_to_archive` :11180
-- `_BBS_3MF_Exporter::_add_assembly_tree_file_to_archive` :11213
-- `_BBS_3MF_Exporter::_add_assembly_stpes_json_file_to_archive` :11230
-- `_BBS_3MF_Exporter::_add_assembly_model_file_to_archive` :11245
-- `std_clamp` :11263
-- `_add_text_info_to_archive` :11274
-- `get_dealed_platform_path` :11343
-- `handle_legacy_project_loaded` :11358 — C++ has it in `Format/3mf`
-- `load_bbs_3mf` :11385
-- `bbs_3mf_get_thumbnail` :11451
-- `is_bbs_project_3mf` :11463
-- `load_gcode_3mf_from_stream` :11477
-- `store_bbs_3mf` :11491
-- `release_plate_data_list` :11509
+- `lexically_normal` :1388
+- `Bbs3mfBase::new` :1575
+- `Bbs3mfBase::errors` :1590
+- `MzZipArchive::from_reader` :1652
+- `MzZipArchive::m_total_files` :1672
+- `open_zip_reader` :1678 — C++ has it in `miniz_extension`
+- `close_zip_reader` :1684 — C++ has it in `miniz_extension`
+- `mz_zip_reader_get_num_files` :1689
+- `mz_zip_reader_file_stat` :1694
+- `mz_zip_reader_locate_file` :1699
+- `mz_zip_reader_get_extra` :1709
+- `mz_zip_reader_extract_to_mem` :1714
+- `mz_zip_reader_extract_file_to_mem` :1722
+- `mz_zip_reader_extract_to_file` :1731
+- `open_zip_writer` :1756 — C++ has it in `miniz_extension`
+- `mz_zip_writer_init_heap` :1763
+- `mz_zip_writer_add_mem` :1768
+- `mz_zip_writer_add_from_heap` :1774
+- `mz_zip_writer_finalize_archive` :1781
+- `normalize_raw_attribute` :1822
+- `normalize_line_ends` :1843
+- `expat_attributes` :1852
+- `expat_internal_entity_decls` :1894
+- `expat_parse` :1916
+- `PTree::empty` :2042 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `BoundingBox`
+- `PTree::get_child` :2047
+- `PTree::find` :2056 — C++ has it in `MeasureUtils`, `Point`, `SLAPrintSteps`
+- `PTree::get_string` :2061
+- `PTree::get_value` :2067 — C++ has it in `FuzzySkin`, `Measure`
+- `PTree::get_or` :2075
+- `PTree::add` :2081 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `PTree::put` :2100
+- `ptree_read_xml` :2120
+- `ptree_encode_char_entities` :2188
+- `ptree_write_xml_element` :2212
+- `ptree_write_xml` :2272
+- `ptree_double` :2280
+- `ptree_float` :2285
+- `stream_double` :2290
+- `stream_float` :2295
+- `stream_fixed` :2300
+- `stream_boolalpha` :2305
+- `stream_bool` :2314
+- `istream_boolalpha` :2324
+- `get_vector_from_string` :2336
+- `iequals` :2367
+- `istarts_with` :2372
+- `iends_with` :2377
+- `transform_is_approx` :2382
+- `vec3d_is_approx` :2388
+- `istream_hex_int` :2394
+- `fast_float_from_chars_f32` :2413
+- `Bbs3mfException::fmt` :2491
+- `Bbs3mfException::from` :2499 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `MaterialColorResources::default` :2667
+- `i32::from_f64` :2818
+- `f32::from_f64` :2823
+- `Component::new` :2844
+- `CurrentObject::new` :2914
+- `Metadata::new` :2977
+- `VolumeMetadata::with_triangles` :2998
+- `VolumeMetadata::with_subobject` :3012
+- `ObjectImporter::new` :3113
+- `_BBS_3MF_Importer::default` :3734
+- `_BBS_3MF_Importer::new` :3741
+- `_BBS_3MF_Importer::add_error` :3811 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Importer::log_errors` :3816 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Importer::errors` :3821
+- `_BBS_3MF_Importer::extract_context` :3825
+- `_BBS_3MF_Importer::curr_plater_mut` :3829
+- `_BBS_3MF_Importer::get_color_group_map` :3845
+- `_BBS_3MF_Importer::get_volume_color_data` :3861
+- `_BBS_3MF_Importer::_extract_xml_from_archive_path` :4993
+- `MzZipIstream::new` :8083
+- `MzZipIstream::read` :8092 — C++ has it in `PNGReadWrite`
+- `MzZipIstream::seek` :8100
+- `iter_json` :8134
+- `custom_gcode_type_from_int` :8144
+- `gradient_curve_is_empty` :8161
+- `sanitize_mixed_gradient_curve_array` :8191 — C++ has it in `FilamentMixer`
+- `read_emboss_shape` :8205
+- `cut_connector_type_from_int` :8248
+- `std_stoi` :8261
+- `ObjectData::new` :8334
+- `_BBS_3MF_Exporter::default` :8383
+- `_BBS_3MF_Exporter::new` :8389
+- `_BBS_3MF_Exporter::add_error` :8411 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::log_errors` :8416 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::errors` :8421
+- `_BBS_3MF_Exporter::write_image_to_png_in_memory` :9051
+- `_BBS_3MF_Exporter::_add_object_to_model_stream` :9590 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_object_components_to_stream` :9612
+- `_BBS_3MF_Exporter::_add_mesh_to_object_stream` :9671 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::add_transformation` :9820
+- `_BBS_3MF_Exporter::_add_build_to_model_stream` :9832 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_layer_height_profile_file_to_archive` :9865 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :9898 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_brim_ear_points_file_to_archive` :9953
+- `_BBS_3MF_Exporter::_add_print_config_file_to_archive` :9994 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_project_config_file_to_archive` :10015
+- `_BBS_3MF_Exporter::_add_project_embedded_presets_to_archive` :10027
+- `_BBS_3MF_Exporter::_add_model_config_file_to_archive` :10063 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_cut_information_file_to_archive` :10572
+- `_BBS_3MF_Exporter::_add_slice_info_config_file_to_archive` :10629
+- `_BBS_3MF_Exporter::_add_gcode_file_to_archive` :11017
+- `_BBS_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive` :11065 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_auxiliary_dir_to_archive` :11133
+- `_BBS_3MF_Exporter::_add_filament_sequence_file_to_archive` :11189
+- `_BBS_3MF_Exporter::_add_assembly_tree_file_to_archive` :11222
+- `_BBS_3MF_Exporter::_add_assembly_stpes_json_file_to_archive` :11239
+- `_BBS_3MF_Exporter::_add_assembly_model_file_to_archive` :11254
+- `std_clamp` :11272
+- `_add_text_info_to_archive` :11283
+- `get_dealed_platform_path` :11352
+- `handle_legacy_project_loaded` :11367 — C++ has it in `Format/3mf`
+- `load_bbs_3mf` :11394
+- `bbs_3mf_get_thumbnail` :11460
+- `is_bbs_project_3mf` :11472
+- `load_gcode_3mf_from_stream` :11486
+- `store_bbs_3mf` :11500
+- `release_plate_data_list` :11518
 
 ### `GCode` (.cpp+.hpp) and `g_code.rs`
 
-Tier 1. C++ functions 152 (plus 10 constructors, 1 destructors, 0 operators), Rust functions 380. Matched 133: faithful 105, partial 14, divergent 13, stub 1.
+Tier 1. C++ functions 152 (plus 10 constructors, 1 destructors, 0 operators), Rust functions 381. Matched 133: faithful 105, partial 14, divergent 13, stub 1.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - divergent: `WipeTowerIntegration::append_tcr` :741 and `append_tcr` :678 (19%, 0.89x)
 - divergent: `WipeTowerIntegration::post_process_wipe_tower_moves` :1383 and `post_process_wipe_tower_moves` :505 (11%, 0.02x)
-- divergent: `WipeTowerIntegration::prime` :1477 and `WipeTowerIntegration::prime` :17175 (0%, 0.14x)
-- stub: `WipeTowerIntegration::finalize` :1554 and `WipeTowerIntegration::finalize` :17221 (0%, 0.11x)
-- partial: `validate_custom_gcode` :1895 and `validate_custom_gcode` :17492 (40%, 1.04x)
-- partial: `GCode::first_layer_projection` :1965 and `GCode::first_layer_projection` :17973 (82%, 2.88x)
-- partial: `sort_object_instances_by_max_z` :2406 and `sort_object_instances_by_max_z` :17894 (62%, 0.93x)
-- partial: `sort_object_instances_by_model_order` :2421 and `sort_object_instances_by_model_order` :17913 (68%, 1.31x)
+- divergent: `WipeTowerIntegration::prime` :1477 and `WipeTowerIntegration::prime` :17200 (0%, 0.14x)
+- stub: `WipeTowerIntegration::finalize` :1554 and `WipeTowerIntegration::finalize` :17246 (0%, 0.11x)
+- partial: `validate_custom_gcode` :1895 and `validate_custom_gcode` :17517 (40%, 1.04x)
+- partial: `GCode::first_layer_projection` :1965 and `GCode::first_layer_projection` :17998 (82%, 2.88x)
+- partial: `sort_object_instances_by_max_z` :2406 and `sort_object_instances_by_max_z` :17919 (62%, 0.93x)
+- partial: `sort_object_instances_by_model_order` :2421 and `sort_object_instances_by_model_order` :17938 (68%, 1.31x)
 - divergent: `to_bambu_bed_type` :2461 and `to_bambu_bed_type` :1667 (8%, 1.33x)
-- divergent: `GCode::print_machine_envelope` :4132 and `GCode::print_machine_envelope` :16462 (26%, 1.13x)
-- partial: `get_instance_name` :4568 and `get_instance_name` :15634 (44%, 0.59x)
-- divergent: `GCode::filament_in_first_layer_phase` :4844 and `filament_in_first_layer_phase` :6675 (8%, 0.15x)
-- partial: `GCode::change_layer` :6473 and `change_layer` :7451 (39%, 1.11x)
-- partial: `calculate_layer_edge_grid` :6543 and `calculate_layer_edge_grid` :6804 (42%, 0.45x)
-- partial: `GCode::is_enable_overhang_speed` :6601 and `GCode::is_enable_overhang_speed` :16644 (55%, 1.77x)
-- partial: `GCode::get_path_speed` :6615 and `GCode::get_path_speed` :16661 (43%, 1.35x)
-- divergent: `GCode::extrude_loop` :6664 and `extrude_loop` :2287 (19%, 2.63x)
-- partial: `GCode::extrude_entity` :6914 and `extrude_entity` :4581 (64%, 12.99x)
-- divergent: `GCode::extrude_path` :6927 and `extrude_path` :3971 (5%, 0.05x)
-- divergent: `GCode::extrude_perimeters` :6959 and `extrude_perimeters` :4933 (28%, 1.69x)
-- partial: `GCode::extrude_support` :7011 and `extrude_support` :5652 (45%, 3.1x)
-- divergent: `GCode::GCodeOutputStream::write_format` :7125 and `GCodeOutputStream::write_format` :16054 (24%, 0.17x)
-- partial: `GCode::merge_same_speed_paths` :7363 and `merge_same_speed_paths` :15003 (50%, 1.06x)
-- partial: `encodeBase64` :8091 and `encode_base64` :15588 (50%, 0.56x)
-- divergent: `GCode::travel_to` :8198 and `travel_to` :6043 (11%, 0.21x)
-- divergent: `GCode::needs_retraction` :8363 and `needs_retraction` :5629 (1%, 0.03x)
-- partial: `GCode::update_placeholder_parser_with_variant_params` :8551 and `GCodePlaceholders::update_placeholder_parser_with_variant_params` :12245 (42%, 1.12x)
-- divergent: `GCode::set_extruder` :8617 and `set_extruder` :6448 (2%, 0.0x)
+- divergent: `GCode::print_machine_envelope` :4132 and `GCode::print_machine_envelope` :16487 (26%, 1.13x)
+- partial: `get_instance_name` :4568 and `get_instance_name` :15659 (44%, 0.59x)
+- divergent: `GCode::filament_in_first_layer_phase` :4844 and `filament_in_first_layer_phase` :6700 (8%, 0.15x)
+- partial: `GCode::change_layer` :6473 and `change_layer` :7476 (39%, 1.11x)
+- partial: `calculate_layer_edge_grid` :6543 and `calculate_layer_edge_grid` :6829 (42%, 0.45x)
+- partial: `GCode::is_enable_overhang_speed` :6601 and `GCode::is_enable_overhang_speed` :16669 (55%, 1.77x)
+- partial: `GCode::get_path_speed` :6615 and `GCode::get_path_speed` :16686 (43%, 1.35x)
+- divergent: `GCode::extrude_loop` :6664 and `extrude_loop` :2287 (19%, 2.67x)
+- partial: `GCode::extrude_entity` :6914 and `extrude_entity` :4592 (64%, 12.99x)
+- divergent: `GCode::extrude_path` :6927 and `extrude_path` :3982 (5%, 0.05x)
+- divergent: `GCode::extrude_perimeters` :6959 and `extrude_perimeters` :4944 (28%, 1.69x)
+- partial: `GCode::extrude_support` :7011 and `extrude_support` :5677 (45%, 3.1x)
+- divergent: `GCode::GCodeOutputStream::write_format` :7125 and `GCodeOutputStream::write_format` :16079 (24%, 0.17x)
+- partial: `GCode::merge_same_speed_paths` :7363 and `merge_same_speed_paths` :15028 (50%, 1.06x)
+- partial: `encodeBase64` :8091 and `encode_base64` :15613 (50%, 0.56x)
+- divergent: `GCode::travel_to` :8198 and `travel_to` :6068 (11%, 0.21x)
+- divergent: `GCode::needs_retraction` :8363 and `needs_retraction` :5654 (1%, 0.03x)
+- partial: `GCode::update_placeholder_parser_with_variant_params` :8551 and `GCodePlaceholders::update_placeholder_parser_with_variant_params` :12270 (42%, 1.12x)
+- divergent: `GCode::set_extruder` :8617 and `set_extruder` :6473 (2%, 0.0x)
 
 Missing in the Rust file:
 
@@ -4245,221 +4245,222 @@ Rust only:
 - `loop_smooth_speed_by_path_role_gate` :2231
 - `perimeter_base_speed` :2238
 - `loop_path_acceleration` :2257
-- `ExpProfGuard::drop` :2914
-- `expprof_report` :2921
-- `split_loop_at_last_pos` :2946
-- `with_loop_clip_frame_shift` :2968
-- `extrude_collection` :2975
-- `travel_target_for_entity` :3619
-- `travel_target_ccw_split_gate` :3682
-- `loop_prints_nothing` :3692
-- `writer_last_pos` :3714
-- `loop_first_role_as_extruded` :3727
-- `loop_role_pin_gate` :3758
-- `loop_seam_pre_travel_gate` :3762
-- `bucket_seam_once_gate` :3777
-- `chained_path_from` :3790 — C++ has it in `ExtrusionEntityCollection`
-- `chained_path_from_pos` :3799
-- `volumetric_capped_speed` :3818
-- `get_entity_mm3_per_mm` :3833
-- `get_entity_first_point` :3847
-- `ironing_markers_gate` :3877
-- `ironing_speed_gate` :3884
-- `is_ironing_marker_role` :3888
-- `write_ironing_start_marker` :3893
-- `write_ironing_end_marker` :3900
-- `get_entity_role` :3906
-- `fmt_g6` :3956
-- `extrude_path_ex` :3987
-- `travel_probe_path_desc` :4013
-- `extrude_last_pos` :4054
-- `extrude_path_with_arc_fitting` :4069
-- `extrude_perimeters_entities` :5113
-- `extrude_infill_entities` :5264
-- `extrude_support_pin_gate` :5471
-- `support_m_last_pos` :5483
-- `extrude_support_layer` :5509
-- `extrude_support_layer_role` :5542
-- `support_chained_path_from_gate` :5576
-- `support_travel_skips_retraction` :5586
-- `travel_needed_to_first_point` :5941
-- `loop_path_travel_first` :5976
-- `retract` :6129 — C++ has it in `Extruder`, `GCodeWriter`
-- `unretract` :6187 — C++ has it in `Extruder`, `GCodeWriter`
-- `wipe` :6238
-- `set_wipe_speed_config` :6397
-- `set_extruders` :6409 — C++ has it in `GCodeWriter`
-- `set_extruder_for_layer` :6473
-- `writer_set_temperature` :6818
-- `set_extruder_multiple_extruders` :6937
-- `GCodeLayerState::default` :7397
-- `lift_type_code` :7430
-- `emit_layer_preamble` :7501
-- `emit_layer_postamble` :7558
-- `encode_label_ids_to_base64` :7591
-- `emit_object_start_label` :7633
-- `emit_object_end_label` :7662
-- `emit_layer_object_labels` :7688
-- `set_loop_wipe_path` :8970
-- `first_extrusion_path` :8986
-- `height_tag_before_fan_marker` :9004
-- `width_tag_before_speed` :9025
-- `set_speed_before_path` :9048
-- `GCode::new` :9082
-- `GCode::from_content_and_stats` :9090
-- `GCode::from_string` :9095 — C++ has it in `Config`
-- `GCode::from_string_with_stats` :9103
-- `GCode::content` :9108
-- `GCode::as_bytes` :9113
-- `GCode::len` :9118
-- `GCode::is_empty` :9123 — C++ has it in `PresetBundle`
-- `GCode::split_off` :9129
-- `GCode::append_line` :9133
-- `GCode::append` :9139 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
-- `GCode::append_comment` :9144
-- `GCode::write_to_file` :9151
-- `GCode::read_from_file` :9162 — C++ has it in `Model`
-- `GCode::line_count` :9168
-- `GCode::lines` :9173 — C++ has it in `ExPolygon`, `ExPolygonCollection`, `Polygon`
-- `GCode::clear` :9178 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
-- `GCode::fmt` :9185
-- `GCode::fmt` :9196
-- `GCode::from` :9202 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `String::from` :9208 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
-- `GCodeStats::new` :9254
-- `GCodeStats::calculate_filament_stats` :9270
-- `GCodeStats::print_time_formatted` :9283
-- `GCodeStats::filament_used_meters` :9292
-- `GCodeStats::fmt` :9298
-- `GCodeHeader::printer_is_bbl` :9375
-- `GCodeHeader::new` :9384
-- `GCodeHeader::with_raw_settings` :9388
-- `GCodeHeader::with_estimated_time` :9401
-- `GCodeHeader::with_estimated_times` :9439
-- `GCodeHeader::generate_header_block` :9456
-- `GCodeHeader::generate_config_block` :9581
-- `GCodeHeader::generate_minimal_config_block` :9678
-- `GCodeHeader::generate_executable_block_start` :9737
-- `GCodeHeader::generate_executable_block_content` :9744
-- `GCodeHeader::executable_block_content` :9748
-- `GCodeHeader::first_layer_temperatures` :10073
-- `GCodeHeader::generate_complete_header` :10156
-- `GCodeHeader::complete_header_with_progress` :10160
-- `is_config_key_skipped` :10322
-- `format_config_value` :10382
-- `front_end_set_default_temps` :10600
-- `front_end_nozzle_diameter_count` :10617
-- `front_end_clamp_master_extruder_id` :10633
-- `front_end_is_per_filament_config_key` :10653
-- `front_end_is_filament_setting_key` :10670
-- `front_end_pad_vectors_to_extruder_count` :10697
-- `print_apply_update_values_to_printer_extruders` :10776
-- `print_apply_update_filament_values_to_printer_extruders` :10835
-- `print_filament_map_2` :10865
-- `front_end_project_filament_count` :10917
-- `front_end_align_per_filament_maps` :10931
-- `front_end_align_per_filament_config_vectors` :10982
-- `front_end_reshape_flush_volumes_matrix` :11050
-- `GCode::config_block_pin` :11158
-- `GCode::config_block_pin_with_nozzle_map` :11164
-- `GCode::config_block_with_cli_settings` :11168
-- `nozzle_id_for_gcode` :11306
-- `nozzle_diameter_for_filament` :11373 — C++ has it in `PrintConfig`
-- `pp_get_at` :11438
-- `pp_floats` :11447
-- `pp_ints` :11464
-- `pp_strings` :11481
-- `pp_float` :11491
-- `pp_int` :11497
-- `pp_bool` :11503
-- `pp_string` :11509
-- `parse_str_arr` :11520
-- `full_print_config_from_settings` :11590
-- `ExportPlaceholderInputs::new` :11744
-- `GCodePlaceholders::new` :11804
-- `GCodePlaceholders::update_object_placeholders` :11843 — C++ has it in `PrintBase`
-- `GCodePlaceholders::curr_bed_type` :11912
-- `GCodePlaceholders::init_export_placeholders` :11918
-- `GCodePlaceholders::set_current_filament` :12317
-- `hash_json_value` :12461
-- `reset_export_placeholders` :12506
-- `injected_number` :12515
-- `ExportStartupFilaments::nozzle` :12537
-- `ExportStartupFilaments::initial_hotend` :12541
-- `ExportPlaceholderInputs::from_settings` :12558
-- `ExportPlaceholderInputs::from_settings_for_startup` :12562
-- `export_placeholders_key` :12727
-- `new_export_placeholder_slot` :12745
-- `export_placeholder_slot` :12765
-- `export_placeholder_slot_for_key` :12779
-- `export_placeholder_parser_process` :12796
-- `export_placeholder_parser_process_at` :12807
-- `export_template_override` :12833
-- `template_name_and_filament` :12878
-- `install_export_placeholders` :12898
-- `with_export_placeholders` :12904
-- `set_initial_set_extruder_gcode` :12916
-- `initial_set_extruder_gcode` :12920
-- `set_change_filament_object_bounding_boxes` :12937
-- `change_filament_travel_points` :12944
-- `context_number` :12988
-- `change_filament_override` :13036
-- `filament_template_override` :13259
-- `config_string_value` :13281
-- `by_object_first_layer_gcode` :13304
-- `writeln_to` :13382
-- `FilamentEndTemplates::settings` :13393
-- `FilamentEndTemplates::new` :13397
-- `FilamentEndTemplates::set_max_layer_z` :13412
-- `FilamentEndTemplates::max_layer_z_at` :13418
-- `FilamentEndTemplates::with_ooze_standby_points` :13427
-- `FilamentEndTemplates::ooze_standby_points` :13433
-- `FilamentEndTemplates::with_first_layer_contacts` :13438
-- `FilamentEndTemplates::first_layer_contacts` :13444
-- `FilamentEndTemplates::render` :13448
-- `process_end_templates` :13493
-- `process_gcode_template` :13578
-- `eval_condition` :14137
-- `eval_expr` :14324
-- `resolve_all_vars_in_expr` :14462
-- `eval_math` :14512
-- `scale_` :14686 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
-- `unscale_` :14691 — C++ has it in `Point`, `libslic3r`
-- `point_mul_f64` :14697
-- `path_from` :14704
-- `poly_len` :14737
-- `scale_` :15249 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
-- `unscale` :15255 — C++ has it in `Point`, `libslic3r`
-- `point_from_f64` :15262
-- `pp_points` :15272
-- `strtol10` :15467
-- `base64_encode` :15599
-- `OozePrevention::new` :15655
-- `Wipe::new` :15731
-- `ColorPrintColors::get` :15863 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `LayerToPrint::new` :15885
-- `LayerResult::new` :15946
-- `GCodeOutputStream::new` :15974
-- `GCode::default` :16157
-- `GCode::new` :16164
-- `GCode::origin` :16237
-- `GCode::last_pos` :16251
-- `GCode::last_scarf_seam_flag` :16256
-- `GCode::scarf_seam_start_flag` :16261
-- `GCode::current_extruder_id` :16266
-- `GCode::config` :16291 — C++ has it in `Print`, `PrintApply`, `SLAPrint`
-- `GCode::print_config` :16296 — C++ has it in `SLA/Rotfinder`
-- `GCode::layer_id` :16306
-- `GCode::writer` :16311
-- `GCode::writer_mut` :16316
-- `GCode::filament_config_index` :16432
-- `GCode::nozzle_config_index` :16438
-- `GCode::current_filament_id` :16443
-- `GCode::bed_temperature` :16515
-- `WipeTowerIntegration::new` :17121
-- `Island::by_region_per_copy` :17354
-- `object_by_extruder` :17439
-- `object_islands_by_extruder` :17456
+- `ExpProfGuard::drop` :2925
+- `expprof_report` :2932
+- `split_loop_at_last_pos` :2957
+- `with_loop_clip_frame_shift` :2979
+- `extrude_collection` :2986
+- `travel_target_for_entity` :3630
+- `travel_target_ccw_split_gate` :3693
+- `loop_prints_nothing` :3703
+- `writer_last_pos` :3725
+- `loop_first_role_as_extruded` :3738
+- `loop_role_pin_gate` :3769
+- `loop_seam_pre_travel_gate` :3773
+- `bucket_seam_once_gate` :3788
+- `chained_path_from` :3801 — C++ has it in `ExtrusionEntityCollection`
+- `chained_path_from_pos` :3810
+- `volumetric_capped_speed` :3829
+- `get_entity_mm3_per_mm` :3844
+- `get_entity_first_point` :3858
+- `ironing_markers_gate` :3888
+- `ironing_speed_gate` :3895
+- `is_ironing_marker_role` :3899
+- `write_ironing_start_marker` :3904
+- `write_ironing_end_marker` :3911
+- `get_entity_role` :3917
+- `fmt_g6` :3967
+- `extrude_path_ex` :3998
+- `travel_probe_path_desc` :4024
+- `extrude_last_pos` :4065
+- `extrude_path_with_arc_fitting` :4080
+- `extrude_perimeters_entities` :5124
+- `extrude_infill_entities` :5275
+- `extrude_support_pin_gate` :5482
+- `support_m_last_pos` :5494
+- `seam_m_last_pos` :5511
+- `extrude_support_layer` :5534
+- `extrude_support_layer_role` :5567
+- `support_chained_path_from_gate` :5601
+- `support_travel_skips_retraction` :5611
+- `travel_needed_to_first_point` :5966
+- `loop_path_travel_first` :6001
+- `retract` :6154 — C++ has it in `Extruder`, `GCodeWriter`
+- `unretract` :6212 — C++ has it in `Extruder`, `GCodeWriter`
+- `wipe` :6263
+- `set_wipe_speed_config` :6422
+- `set_extruders` :6434 — C++ has it in `GCodeWriter`
+- `set_extruder_for_layer` :6498
+- `writer_set_temperature` :6843
+- `set_extruder_multiple_extruders` :6962
+- `GCodeLayerState::default` :7422
+- `lift_type_code` :7455
+- `emit_layer_preamble` :7526
+- `emit_layer_postamble` :7583
+- `encode_label_ids_to_base64` :7616
+- `emit_object_start_label` :7658
+- `emit_object_end_label` :7687
+- `emit_layer_object_labels` :7713
+- `set_loop_wipe_path` :8995
+- `first_extrusion_path` :9011
+- `height_tag_before_fan_marker` :9029
+- `width_tag_before_speed` :9050
+- `set_speed_before_path` :9073
+- `GCode::new` :9107
+- `GCode::from_content_and_stats` :9115
+- `GCode::from_string` :9120 — C++ has it in `Config`
+- `GCode::from_string_with_stats` :9128
+- `GCode::content` :9133
+- `GCode::as_bytes` :9138
+- `GCode::len` :9143
+- `GCode::is_empty` :9148 — C++ has it in `PresetBundle`
+- `GCode::split_off` :9154
+- `GCode::append_line` :9158
+- `GCode::append` :9164 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
+- `GCode::append_comment` :9169
+- `GCode::write_to_file` :9176
+- `GCode::read_from_file` :9187 — C++ has it in `Model`
+- `GCode::line_count` :9193
+- `GCode::lines` :9198 — C++ has it in `ExPolygon`, `ExPolygonCollection`, `Polygon`
+- `GCode::clear` :9203 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
+- `GCode::fmt` :9210
+- `GCode::fmt` :9221
+- `GCode::from` :9227 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `String::from` :9233 — C++ has it in `Arachne/utils/PolygonsSegmentIndex`
+- `GCodeStats::new` :9279
+- `GCodeStats::calculate_filament_stats` :9295
+- `GCodeStats::print_time_formatted` :9308
+- `GCodeStats::filament_used_meters` :9317
+- `GCodeStats::fmt` :9323
+- `GCodeHeader::printer_is_bbl` :9400
+- `GCodeHeader::new` :9409
+- `GCodeHeader::with_raw_settings` :9413
+- `GCodeHeader::with_estimated_time` :9426
+- `GCodeHeader::with_estimated_times` :9464
+- `GCodeHeader::generate_header_block` :9481
+- `GCodeHeader::generate_config_block` :9606
+- `GCodeHeader::generate_minimal_config_block` :9703
+- `GCodeHeader::generate_executable_block_start` :9762
+- `GCodeHeader::generate_executable_block_content` :9769
+- `GCodeHeader::executable_block_content` :9773
+- `GCodeHeader::first_layer_temperatures` :10098
+- `GCodeHeader::generate_complete_header` :10181
+- `GCodeHeader::complete_header_with_progress` :10185
+- `is_config_key_skipped` :10347
+- `format_config_value` :10407
+- `front_end_set_default_temps` :10625
+- `front_end_nozzle_diameter_count` :10642
+- `front_end_clamp_master_extruder_id` :10658
+- `front_end_is_per_filament_config_key` :10678
+- `front_end_is_filament_setting_key` :10695
+- `front_end_pad_vectors_to_extruder_count` :10722
+- `print_apply_update_values_to_printer_extruders` :10801
+- `print_apply_update_filament_values_to_printer_extruders` :10860
+- `print_filament_map_2` :10890
+- `front_end_project_filament_count` :10942
+- `front_end_align_per_filament_maps` :10956
+- `front_end_align_per_filament_config_vectors` :11007
+- `front_end_reshape_flush_volumes_matrix` :11075
+- `GCode::config_block_pin` :11183
+- `GCode::config_block_pin_with_nozzle_map` :11189
+- `GCode::config_block_with_cli_settings` :11193
+- `nozzle_id_for_gcode` :11331
+- `nozzle_diameter_for_filament` :11398 — C++ has it in `PrintConfig`
+- `pp_get_at` :11463
+- `pp_floats` :11472
+- `pp_ints` :11489
+- `pp_strings` :11506
+- `pp_float` :11516
+- `pp_int` :11522
+- `pp_bool` :11528
+- `pp_string` :11534
+- `parse_str_arr` :11545
+- `full_print_config_from_settings` :11615
+- `ExportPlaceholderInputs::new` :11769
+- `GCodePlaceholders::new` :11829
+- `GCodePlaceholders::update_object_placeholders` :11868 — C++ has it in `PrintBase`
+- `GCodePlaceholders::curr_bed_type` :11937
+- `GCodePlaceholders::init_export_placeholders` :11943
+- `GCodePlaceholders::set_current_filament` :12342
+- `hash_json_value` :12486
+- `reset_export_placeholders` :12531
+- `injected_number` :12540
+- `ExportStartupFilaments::nozzle` :12562
+- `ExportStartupFilaments::initial_hotend` :12566
+- `ExportPlaceholderInputs::from_settings` :12583
+- `ExportPlaceholderInputs::from_settings_for_startup` :12587
+- `export_placeholders_key` :12752
+- `new_export_placeholder_slot` :12770
+- `export_placeholder_slot` :12790
+- `export_placeholder_slot_for_key` :12804
+- `export_placeholder_parser_process` :12821
+- `export_placeholder_parser_process_at` :12832
+- `export_template_override` :12858
+- `template_name_and_filament` :12903
+- `install_export_placeholders` :12923
+- `with_export_placeholders` :12929
+- `set_initial_set_extruder_gcode` :12941
+- `initial_set_extruder_gcode` :12945
+- `set_change_filament_object_bounding_boxes` :12962
+- `change_filament_travel_points` :12969
+- `context_number` :13013
+- `change_filament_override` :13061
+- `filament_template_override` :13284
+- `config_string_value` :13306
+- `by_object_first_layer_gcode` :13329
+- `writeln_to` :13407
+- `FilamentEndTemplates::settings` :13418
+- `FilamentEndTemplates::new` :13422
+- `FilamentEndTemplates::set_max_layer_z` :13437
+- `FilamentEndTemplates::max_layer_z_at` :13443
+- `FilamentEndTemplates::with_ooze_standby_points` :13452
+- `FilamentEndTemplates::ooze_standby_points` :13458
+- `FilamentEndTemplates::with_first_layer_contacts` :13463
+- `FilamentEndTemplates::first_layer_contacts` :13469
+- `FilamentEndTemplates::render` :13473
+- `process_end_templates` :13518
+- `process_gcode_template` :13603
+- `eval_condition` :14162
+- `eval_expr` :14349
+- `resolve_all_vars_in_expr` :14487
+- `eval_math` :14537
+- `scale_` :14711 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
+- `unscale_` :14716 — C++ has it in `Point`, `libslic3r`
+- `point_mul_f64` :14722
+- `path_from` :14729
+- `poly_len` :14762
+- `scale_` :15274 — C++ has it in `BoundingBox`, `ExPolygon`, `ExPolygonCollection`
+- `unscale` :15280 — C++ has it in `Point`, `libslic3r`
+- `point_from_f64` :15287
+- `pp_points` :15297
+- `strtol10` :15492
+- `base64_encode` :15624
+- `OozePrevention::new` :15680
+- `Wipe::new` :15756
+- `ColorPrintColors::get` :15888 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `LayerToPrint::new` :15910
+- `LayerResult::new` :15971
+- `GCodeOutputStream::new` :15999
+- `GCode::default` :16182
+- `GCode::new` :16189
+- `GCode::origin` :16262
+- `GCode::last_pos` :16276
+- `GCode::last_scarf_seam_flag` :16281
+- `GCode::scarf_seam_start_flag` :16286
+- `GCode::current_extruder_id` :16291
+- `GCode::config` :16316 — C++ has it in `Print`, `PrintApply`, `SLAPrint`
+- `GCode::print_config` :16321 — C++ has it in `SLA/Rotfinder`
+- `GCode::layer_id` :16331
+- `GCode::writer` :16336
+- `GCode::writer_mut` :16341
+- `GCode::filament_config_index` :16457
+- `GCode::nozzle_config_index` :16463
+- `GCode::current_filament_id` :16468
+- `GCode::bed_temperature` :16540
+- `WipeTowerIntegration::new` :17146
+- `Island::by_region_per_copy` :17379
+- `object_by_extruder` :17464
+- `object_islands_by_extruder` :17481
 
 ### `GCode/AvoidCrossingPerimeters` (.cpp+.hpp) and `gcode/avoid_crossing_perimeters.rs`
 
@@ -4548,9 +4549,9 @@ Tier 1. C++ functions 19 (plus 4 constructors, 0 destructors, 4 operators), Rust
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `LinesBucket::curRange` :68 and `LinesBucket::cur_range` :330 (33%, 0.76x)
-- partial: `LinesBucketQueue::emplace_back_bucket` :93 and `LinesBucketQueue::emplace_back_bucket` :455 (45%, 0.43x)
-- partial: `ConflictChecker::find_inter_of_lines_in_diff_objs` :224 and `ConflictChecker::find_inter_of_lines_in_diff_objs` :791 (61%, 0.58x)
+- partial: `LinesBucket::curRange` :68 and `LinesBucket::cur_range` :330 (33%, 1.35x)
+- partial: `LinesBucketQueue::emplace_back_bucket` :93 and `LinesBucketQueue::emplace_back_bucket` :472 (45%, 0.43x)
+- partial: `ConflictChecker::find_inter_of_lines_in_diff_objs` :224 and `ConflictChecker::find_inter_of_lines_in_diff_objs` :808 (61%, 0.58x)
 
 Rust only:
 
@@ -4561,13 +4562,13 @@ Rust only:
 - `ExtrusionLayers::new` :268
 - `ObjectExtrusions::default` :288
 - `LinesBucket::new` :319
-- `LinesBucketQueue::new` :426
-- `LinesBucketQueue::top_index` :439
-- `LinesBucketQueue::pop_index` :515
-- `true_extrusion_layers_from_wipe_tower` :672
-- `ConflictComputeResult::new` :721
-- `ConflictChecker::find_inter_of_lines_in_diff_objs_shifted` :886
-- `_unscale_marker` :1017
+- `LinesBucketQueue::new` :443
+- `LinesBucketQueue::top_index` :456
+- `LinesBucketQueue::pop_index` :532
+- `true_extrusion_layers_from_wipe_tower` :689
+- `ConflictComputeResult::new` :738
+- `ConflictChecker::find_inter_of_lines_in_diff_objs_shifted` :903
+- `_unscale_marker` :1034
 
 ### `GCode/CoolingBuffer` (.cpp+.hpp) and `gcode/cooling_buffer.rs`
 
@@ -4639,22 +4640,22 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `GCodeProcessor::UsedFilaments::process_support_cache` :1476 and `UsedFilaments::process_support_cache` :1570 (43%, 0.71x)
 - divergent: `GCodeProcessor::register_commands` :1699 and `GCodeProcessor::register_commands` :3111 (8%, 0.04x)
 - partial: `GCodeProcessor::apply_config` :1964 and `GCodeProcessor::apply_config` :3225 (44%, 1.07x)
-- partial: `GCodeProcessor::process_file` :2671 and `GCodeProcessor::process_file` :9331 (49%, 1.02x)
-- partial: `GCodeProcessor::initialize` :2763 and `GCodeProcessor::initialize` :9620 (50%, 1.17x)
-- partial: `GCodeProcessor::finalize` :2793 and `GCodeProcessor::finalize` :7156 (44%, 0.81x)
-- partial: `GCodeProcessor::process_gcode_line` :3075 and `GCodeProcessor::process_gcode_line` :3903 (74%, 1.39x)
-- divergent: `parse_number` :3137 and `parse_number` :7633 (9%, 0.16x)
-- partial: `GCodeProcessor::process_cura_tags` :3665 and `GCodeProcessor::process_cura_tags` :9741 (35%, 0.9x)
-- partial: `GCodeProcessor::process_simplify3d_tags` :3739 and `GCodeProcessor::process_simplify3d_tags` :9800 (44%, 0.93x)
-- partial: `GCodeProcessor::process_craftware_tags` :3881 and `GCodeProcessor::process_craftware_tags` :9937 (41%, 0.93x)
-- partial: `GCodeProcessor::process_ideamaker_tags` :3931 and `GCodeProcessor::process_ideamaker_tags` :9978 (44%, 0.87x)
-- partial: `GCodeProcessor::process_kissslicer_tags` :3992 and `GCodeProcessor::process_kissslicer_tags` :10032 (40%, 0.83x)
-- partial: `GCodeProcessor::process_G1` :4118 and `GCodeProcessor::process_g1` :5898 (74%, 0.98x)
-- partial: `GCodeProcessor::process_VG1` :4521 and `GCodeProcessor::process_vg1` :6409 (86%, 1.23x)
-- partial: `GCodeProcessor::process_G2_G3` :4905 and `GCodeProcessor::process_g2_g3` :4253 (66%, 1.0x)
-- partial: `GCodeProcessor::process_M1020` :5919 and `GCodeProcessor::process_m1020` :5534 (46%, 0.72x)
-- partial: `GCodeProcessor::process_custom_gcode_time` :6380 and `GCodeProcessor::process_custom_gcode_time` :10166 (53%, 0.74x)
-- divergent: `GCodeProcessor::simulate_st_synchronize` :6416 and `GCodeProcessor::simulate_st_synchronize` :5841 (23%, 0.27x)
+- partial: `GCodeProcessor::process_file` :2671 and `GCodeProcessor::process_file` :9371 (49%, 1.02x)
+- partial: `GCodeProcessor::initialize` :2763 and `GCodeProcessor::initialize` :9660 (50%, 1.17x)
+- partial: `GCodeProcessor::finalize` :2793 and `GCodeProcessor::finalize` :7196 (44%, 0.81x)
+- partial: `GCodeProcessor::process_gcode_line` :3075 and `GCodeProcessor::process_gcode_line` :3914 (74%, 1.39x)
+- divergent: `parse_number` :3137 and `parse_number` :7673 (9%, 0.16x)
+- partial: `GCodeProcessor::process_cura_tags` :3665 and `GCodeProcessor::process_cura_tags` :9781 (35%, 0.9x)
+- partial: `GCodeProcessor::process_simplify3d_tags` :3739 and `GCodeProcessor::process_simplify3d_tags` :9840 (44%, 0.93x)
+- partial: `GCodeProcessor::process_craftware_tags` :3881 and `GCodeProcessor::process_craftware_tags` :9977 (41%, 0.93x)
+- partial: `GCodeProcessor::process_ideamaker_tags` :3931 and `GCodeProcessor::process_ideamaker_tags` :10018 (44%, 0.87x)
+- partial: `GCodeProcessor::process_kissslicer_tags` :3992 and `GCodeProcessor::process_kissslicer_tags` :10072 (40%, 0.83x)
+- partial: `GCodeProcessor::process_G1` :4118 and `GCodeProcessor::process_g1` :5938 (74%, 0.98x)
+- partial: `GCodeProcessor::process_VG1` :4521 and `GCodeProcessor::process_vg1` :6449 (86%, 1.23x)
+- partial: `GCodeProcessor::process_G2_G3` :4905 and `GCodeProcessor::process_g2_g3` :4264 (72%, 1.08x)
+- partial: `GCodeProcessor::process_M1020` :5919 and `GCodeProcessor::process_m1020` :5574 (46%, 0.72x)
+- partial: `GCodeProcessor::process_custom_gcode_time` :6380 and `GCodeProcessor::process_custom_gcode_time` :10206 (53%, 0.74x)
+- divergent: `GCodeProcessor::simulate_st_synchronize` :6416 and `GCodeProcessor::simulate_st_synchronize` :5881 (23%, 0.27x)
 
 Missing in the Rust file:
 
@@ -4726,43 +4727,43 @@ Rust only:
 - `GCodeProcessor::get_machine_limit_travel_acceleration` :3443
 - `GCodeProcessor::result` :3461
 - `GCodeProcessor::result_mut` :3465
-- `GCodeProcessor::process_gcode_unfinalized` :3892
-- `GCodeProcessor::process_gcode` :3897
-- `GCodeProcessor::move_filament_diameter` :4197
-- `GCodeProcessor::set_is_bbl_printer` :4737 — C++ has it in `GCodeWriter`
-- `GCodeProcessor::time_processor` :4742
-- `GCodeProcessor::process_t_command` :5575
-- `GCodeProcessor::process_filaments_tool_change` :5810
-- `GCodeProcessor::run_calculate_time` :5853
-- `GCodeProcessor::process_g1_seams_and_spiral_layers` :6966
-- `GCodeProcessor::process_used_filaments_caches` :7266
-- `GCodeProcessor::update_mode` :7313
-- `GCodeProcessor::print_time` :7370
-- `GCodeProcessor::default` :7376
-- `emove_type_from_index` :7385
-- `extrusion_role_from_index` :7402
-- `normalize3` :7433
-- `normalized3` :7443
-- `klipper_regex_value` :7454
-- `parse_klipper_kv` :7488
-- `f32::parse_number_impl` :7599
-- `i32::parse_number_impl` :7608
-- `ExtruderUsageBlcok::default` :7663
-- `FilamentUsageBlock::new` :7754
-- `TimeProcessContext::from_config` :7810 — C++ has it in `Model`
-- `PreCoolingInjector::new` :7910
-- `PreCoolingInjector::sort_free_blocks` :8044
-- `istream_int` :8636
-- `istream_nozzle_after` :8660
-- `nozzle_change_fields` :8670
-- `toolchange_wipe_fields` :8713
-- `TimeProcessor::post_process_with_context` :8741
-- `DataChecker::new` :9091
-- `helio_regex_search` :9216
-- `GCodeProcessor::set_quiet` :9324
-- `GCodeProcessor::apply_file_config` :9418
-- `GCodeProcessor::initialize_from_shared_context` :9636
-- `GCodeProcessor::time_process_inputs` :9643
+- `GCodeProcessor::process_gcode_unfinalized` :3903
+- `GCodeProcessor::process_gcode` :3908
+- `GCodeProcessor::move_filament_diameter` :4208
+- `GCodeProcessor::set_is_bbl_printer` :4777 — C++ has it in `GCodeWriter`
+- `GCodeProcessor::time_processor` :4782
+- `GCodeProcessor::process_t_command` :5615
+- `GCodeProcessor::process_filaments_tool_change` :5850
+- `GCodeProcessor::run_calculate_time` :5893
+- `GCodeProcessor::process_g1_seams_and_spiral_layers` :7006
+- `GCodeProcessor::process_used_filaments_caches` :7306
+- `GCodeProcessor::update_mode` :7353
+- `GCodeProcessor::print_time` :7410
+- `GCodeProcessor::default` :7416
+- `emove_type_from_index` :7425
+- `extrusion_role_from_index` :7442
+- `normalize3` :7473
+- `normalized3` :7483
+- `klipper_regex_value` :7494
+- `parse_klipper_kv` :7528
+- `f32::parse_number_impl` :7639
+- `i32::parse_number_impl` :7648
+- `ExtruderUsageBlcok::default` :7703
+- `FilamentUsageBlock::new` :7794
+- `TimeProcessContext::from_config` :7850 — C++ has it in `Model`
+- `PreCoolingInjector::new` :7950
+- `PreCoolingInjector::sort_free_blocks` :8084
+- `istream_int` :8676
+- `istream_nozzle_after` :8700
+- `nozzle_change_fields` :8710
+- `toolchange_wipe_fields` :8753
+- `TimeProcessor::post_process_with_context` :8781
+- `DataChecker::new` :9131
+- `helio_regex_search` :9256
+- `GCodeProcessor::set_quiet` :9364
+- `GCodeProcessor::apply_file_config` :9458
+- `GCodeProcessor::initialize_from_shared_context` :9676
+- `GCodeProcessor::time_process_inputs` :9683
 
 ### `GCode/PostProcessor` (.cpp+.hpp) and `gcode/post_processor.rs`
 
@@ -8410,31 +8411,31 @@ Rust only:
 
 ### `Print` (.cpp+.hpp) and `print.rs`
 
-Tier 1. C++ functions 236 (plus 12 constructors, 1 destructors, 7 operators), Rust functions 458. Matched 216: faithful 195, partial 16, divergent 5, stub 0.
+Tier 1. C++ functions 236 (plus 12 constructors, 1 destructors, 7 operators), Rust functions 459. Matched 216: faithful 195, partial 16, divergent 5, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :13252 (81%, 0.29x)
-- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :12167 (33%, 1.46x)
-- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :12404 (33%, 0.36x)
-- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :15399 (56%, 0.61x)
-- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :16525 (70%, 1.2x)
-- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :13803 (50%, 0.83x)
-- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :12316 (43%, 1.0x)
-- divergent: `Print::process` :2178 and `Print::process` :5087 (15%, 1.84x)
-- partial: `Print::export_gcode` :2839 and `Print::export_gcode` :1182 (40%, 143.11x)
-- divergent: `Print::_make_skirt` :2869 and `Print::_make_skirt` :6724 (23%, 0.43x)
-- divergent: `Print::get_filament_temp_type` :3116 and `Print::get_filament_temp_type` :7654 (21%, 0.39x)
-- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :13978 (28%, 0.41x)
-- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :15239 (47%, 1.44x)
-- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :14500 (50%, 0.76x)
-- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :14586 (38%, 1.64x)
-- partial: `Print::_make_wipe_tower` :4157 and `Print::_make_wipe_tower` :10778 (61%, 2.25x)
-- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :14657 (50%, 1.0x)
-- divergent: `to_json` :4596 and `PointsRef::to_json` :17347 (0%, 1.09x)
-- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :17706 (42%, 0.48x)
-- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :17851 (44%, 0.5x)
-- partial: `extract_support_layer` :5262 and `extract_support_layer` :17941 (52%, 0.79x)
+- partial: `Print::invalidate_state_by_config_options` :87 and `Print::invalidate_state_by_config_options` :13404 (81%, 0.29x)
+- partial: `PrintObject::trafo_centered` :421 and `PrintObject::trafo_centered` :12319 (33%, 1.46x)
+- partial: `Print::is_step_done` :470 and `PrintObject::is_step_done` :12556 (33%, 0.36x)
+- partial: `Print::sequential_print_clearance_valid` :777 and `Print::sequential_print_clearance_valid` :15551 (56%, 0.61x)
+- partial: `layered_print_cleareance_valid` :1124 and `layered_print_cleareance_valid` :16677 (70%, 1.2x)
+- partial: `Print::is_all_objects_are_short` :1192 and `Print::is_all_objects_are_short` :13955 (50%, 0.83x)
+- partial: `PrintObject::clear_shared_object` :2079 and `PrintObject::clear_shared_object` :12468 (43%, 1.0x)
+- divergent: `Print::process` :2178 and `Print::process` :5146 (15%, 1.87x)
+- partial: `Print::export_gcode` :2839 and `Print::export_gcode` :1182 (40%, 144.03x)
+- divergent: `Print::_make_skirt` :2869 and `Print::_make_skirt` :6811 (23%, 0.43x)
+- divergent: `Print::get_filament_temp_type` :3116 and `Print::get_filament_temp_type` :7759 (21%, 0.39x)
+- divergent: `Print::get_hrc_by_nozzle_type` :3155 and `Print::get_hrc_by_nozzle_type` :14130 (28%, 0.41x)
+- partial: `Print::get_incompatible_filaments_by_nozzle` :3188 and `Print::get_incompatible_filaments_by_nozzle` :15391 (47%, 1.44x)
+- partial: `Print::get_extruder_printable_polygons` :3573 and `Print::get_extruder_printable_polygons` :14652 (50%, 0.76x)
+- partial: `Print::has_wipe_tower` :3655 and `Print::has_wipe_tower` :14738 (38%, 1.64x)
+- partial: `Print::_make_wipe_tower` :4157 and `Print::_make_wipe_tower` :10926 (61%, 2.26x)
+- partial: `Print::set_gcode_file_ready` :4414 and `Print::set_gcode_file_ready` :14809 (50%, 1.0x)
+- divergent: `to_json` :4596 and `PointsRef::to_json` :17499 (0%, 1.09x)
+- partial: `to_json` :4778 and `LayerRegionWithHash::to_json` :17858 (42%, 0.48x)
+- partial: `convert_layer_region_from_json` :5097 and `convert_layer_region_from_json` :18003 (44%, 0.5x)
+- partial: `extract_support_layer` :5262 and `extract_support_layer` :18093 (52%, 0.79x)
 
 Missing in the Rust file:
 
@@ -8496,213 +8497,214 @@ Rust only:
 - `Print::config` :1133 — C++ has it in `PrintApply`, `SLAPrint`
 - `Print::config_mut` :1138
 - `Print::entity_points` :1152
-- `Print::clear` :4538 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
-- `Print::has_tpu_filament` :4558 — C++ has it in `GCode/WipeTower`
-- `Print::apply` :4590 — C++ has it in `Arrange`, `Config`, `Format/SL1`
-- `Print::validate` :4621 — C++ has it in `ExtrusionEntity`, `PrintBase`, `PrintConfig`
-- `Print::validate_with_warnings` :4628
-- `Print::validate_live_as_the_pin` :4773
-- `Print::get_conflict_string` :6713
-- `Print::live_object_frame_origin_scaled` :6873
-- `Print::_make_skirt_pin` :6892
-- `Print::make_brim_pin` :7304
-- `Print::make_brim` :7422 — C++ has it in `Brim`
-- `Print::all_extruders` :7558
-- `Print::is_canceled` :7594
-- `Print::cancel` :7600 — C++ has it in `PrintBase`
-- `Print::throw_if_canceled` :7606 — C++ has it in `PrintBase`, `SLAPrintSteps`
-- `Print::set_status_callback` :7615 — C++ has it in `PrintBase`
-- `Print::set_status` :7624 — C++ has it in `PrintBase`
-- `Print::invalidate_all_steps` :7632 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
-- `collect_entity_lines` :7777
-- `perimeter_island_first_point` :7819
-- `clamp_exturder_to_default_protect0` :7841 — C++ has it in `PrintObject`
-- `collect_layers_to_print_object` :7865
-- `stl_instance_object_id` :7914
-- `emit_layer_by_island` :7922
-- `wipe_tower_layer_tools` :8865
-- `get_flush_volumes_matrix` :9051
-- `build_default_nozzle_list` :9061 — C++ has it in `GCode/ToolOrdering`
-- `fill_collection_tool` :9083
-- `layer_feature_tools` :9099
-- `physical_feature_order` :9119
-- `physical_feature_layer_tools` :9156
-- `generate_first_layer_tool_order_object` :9291
-- `generate_first_layer_tool_order_object_sequence` :9329
-- `wiping_objects_for_layer` :9350
-- `wiping_role_volume` :9426
-- `wiping_overrides_of` :9438
-- `tcr_gcode_for_append_tcr` :9467
-- `live_print_region` :9502
-- `full_print_config_from_settings` :9523
-- `Print::set_export_startup_filaments` :9622
-- `Print::several_objects_tool_loop` :9727
-- `Print::several_objects_region_filaments` :9768
-- `Print::object_region_tools` :9785
-- `Print::several_objects_layers_object` :9807
-- `Print::physical_region_tools` :9820
-- `Print::no_tower_tool_changes` :9898
-- `Print::support_filament_passes` :9924
-- `Print::support_own_layers_passes` :10038
-- `Print::by_object_layer_tools_build` :10055
-- `Print::by_object_layer_tools_build_with_maps` :10062
-- `Print::flush_order_layers_first_pinned` :10238
-- `Print::several_objects_same_layers` :10297
-- `Print::first_layer_contacts` :10324
-- `Print::filament_flags` :10373
-- `Print::support_interface_not_for_body` :10382
-- `Print::export_set_extruders_ids` :10404
-- `Print::header_used_filament_lines` :10475
-- `Print::export_header_used_filaments` :10492
-- `Print::uses_static_extruder_groups` :10511
-- `Print::export_header_filament_nozzle_map` :10523
-- `Print::prepare_live_raft_slice` :10543
-- `Print::prepare_live_raft_slice_object` :10566
-- `Print::full_print_config_from_raw_settings` :10643
-- `Print::update_filament_maps_to_config_live` :10660
-- `Print::set_nozzle_group_result` :10705 — C++ has it in `GCode/WipeTower`
-- `Print::get_layered_nozzle_group_result` :10710
-- `Print::get_wipe_tower_depth` :10715
-- `Print::get_wipe_tower_bbx` :10720
-- `Print::get_rib_offset` :10725 — C++ has it in `GCode/WipeTower`
-- `Print::enable_timelapse_print` :10731 — C++ has it in `GCode`
-- `static_config_defaults` :11434
-- `boost_hash_combine` :11440
-- `static_config_hash` :11453
-- `static_config_equal` :11464
-- `cfg_bool` :11469
-- `cfg_int` :11474
-- `cfg_string` :11479
-- `cfg_points` :11488
-- `sort_remove_duplicates` :11497 — C++ has it in `libslic3r`
-- `nozzle_diameter_for_filament` :11505 — C++ has it in `PrintConfig`
-- `has_multiple_used_nozzle_diameters` :11521 — C++ has it in `AdaptiveLayerMerge`
-- `PrintStep::index` :11549
-- `PrintStep::from_index` :11552
-- `PrintObjectStep::index` :11581
-- `PrintObjectStep::from_index` :11584
-- `PrintRegion::new` :11642
-- `PrintRegion::with_hash` :11649
-- `PrintRegion::config` :11661 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintRegion::extruder` :11682 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
-- `PrintRegion::collect_object_printing_extruders_static` :11695
-- `PrintRegion::collect_object_printing_extruders` :11720 — C++ has it in `PrintRegion`
-- `PrintRegion::fmt` :11738
-- `PrintRegion::eq` :11750
-- `groupedVolumeSlices::default` :11780
-- `AlignedBox3f::default` :11831
-- `AlignedBox3f::new` :11838
-- `AlignedBox3f::extend` :11842 — C++ has it in `Line`
-- `AlignedBox3f::is_empty` :11849 — C++ has it in `PresetBundle`
-- `AlignedBox3f::intersects` :11853 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
-- `AlignedBox3f::contains` :11857 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
-- `PrintObject::with_model_object` :12056
-- `PrintObject::id` :12088 — C++ has it in `Extruder`, `Layer`, `ObjectID`
-- `PrintObject::model_object` :12092 — C++ has it in `Model`, `PrintBase`
-- `PrintObject::config` :12100 — C++ has it in `PrintApply`, `SLAPrint`
-- `PrintObject::lower_bound_by_predicate` :12116 — C++ has it in `libslic3r`
-- `PrintObject::get_support_layer_at_printz` :12132 — C++ has it in `PrintObject`
-- `PrintObject::get_layer_at_printz` :12143 — C++ has it in `PrintObject`
-- `PrintObject::get_first_layer_bellow_printz` :12153 — C++ has it in `PrintObject`
-- `PrintObject::trafo` :12163 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
-- `PrintObject::instances` :12177
-- `PrintObject::center_offset` :12196
-- `PrintObject::printing_region` :12228
-- `PrintObject::all_regions` :12232 — C++ has it in `PrintObject`
-- `PrintObject::slicing_parameters` :12270 — C++ has it in `PrintObject`
-- `PrintObject::support_stage_times` :12274
-- `PrintObject::firstLayerObjSlice` :12383
-- `PrintObject::firstLayerObjGroups` :12387
-- `PrintObject::is_step_done_unguarded` :12400 — C++ has it in `PrintBase`
-- `WipeTowerData::new` :12563
-- `PrintStatistics::new` :12665
-- `FilamentIndexKey::hash` :12758 — C++ has it in `Config`, `SLAPrintSteps`
-- `PrintIndexKey::hash` :12776 — C++ has it in `Config`, `SLAPrintSteps`
-- `nozzle_type_eumn_to_str` :12798
-- `FilamentIndexMap::config_index_lookup` :12827
-- `FilamentIndexMap::config_index_insert` :12833
-- `PrintIndexMap::config_index_lookup` :12840
-- `PrintIndexMap::config_index_insert` :12846
-- `Print::default` :13165
-- `Print::new` :13172
-- `Print::full_print_config` :13212 — C++ has it in `PrintConfig`
-- `Print::model` :13217 — C++ has it in `Model`
-- `Print::invalidate_all_steps` :13234 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
-- `Print::print_object_invalidate_step` :13355
-- `Print::invalidate_steps` :13392 — C++ has it in `PrintBase`
-- `Print::is_object_step_done` :13423
-- `Print::config` :13644 — C++ has it in `PrintApply`, `SLAPrint`
-- `Print::default_object_config` :13648
-- `Print::default_region_config` :13652
-- `Print::print_statistics` :13670
-- `Print::get_extruder_filament_info` :13680 — C++ has it in `PresetBundle`
-- `Print::get_slice_used_mixed_filaments` :13733
-- `Print::get_slice_directly_used_filaments` :13741
-- `Print::get_print_region` :13750
-- `Print::get_fake_wipe_tower` :13798
-- `Print::translate_point_to_print_space` :13967
-- `Print::print_object_object_extruders` :14394
-- `Print::extruder_printable_areas` :14491
-- `flow_new_from_config_width` :14676
-- `cfg_option_float` :14698
-- `bounding_box_offset` :14704
-- `custom_tool_changes_up_to` :14714 — C++ has it in `CustomGCode`
-- `LayeredNozzleGroupResult::get_nozzles_for_filament` :14729 — C++ has it in `MultiNozzleUtils`
-- `StaticNozzleGroupResult::get_nozzles_for_filament` :14735 — C++ has it in `MultiNozzleUtils`
-- `SupportLayerAreaGroup::new` :14800
-- `SupportLayer::new` :14808
-- `SupportLayer::area_group_area` :14829
-- `SupportLayer::area_group_area_mut` :14838
-- `SupportLayer::has_extrusions` :14847 — C++ has it in `Layer`
-- `SupportLayer::effective_print_height` :14855 — C++ has it in `Layer`
-- `SupportLayer::interface_id` :14859 — C++ has it in `Layer`
-- `Print::skirt_flow_for_filament` :15175
-- `Print::skirt_flow_for_object` :15180
-- `Print::wipe_tower_data` :15310
-- `offset_round` :15955
-- `clearance_point_lrint` :16066
-- `clearance_exclude_polys` :16072
-- `polygon_new_scale` :16816
-- `Print::default` :16827
-- `header_used_filament_lines` :16839
-- `jf` :17176
-- `obj` :17181
-- `push` :17189 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
-- `push_pair` :17198
-- `at_i` :17208
-- `size` :17214 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
-- `get_f64` :17225
-- `get_i64` :17242
-- `get_bool` :17258 — C++ has it in `AppConfig`, `Config`
-- `extrusion_role_from` :17263
-- `move_path_type_from` :17275
-- `move_path_type_value` :17284
-- `arc_direction_from` :17294
-- `arc_direction_value` :17302
-- `parse` :17324 — C++ has it in `PlaceholderParser`, `Semver`
-- `dump` :17329
-- `to_value` :17336
-- `expolygon_from` :17427
-- `surface_from` :17462
-- `polyline_from` :17558
-- `extrusion_path_from` :17594
-- `collection_to_json` :17678
-- `parse_error` :17828 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
-- `collection_from_json` :17832
-- `LabelObjects::new` :17983
-- `LabelObjects::header_lines` :18018
-- `LabelObjects::encode_label_ids_to_base64` :18027 — C++ has it in `GCode`
-- `LabelObjects::remaining_objects_gcode` :18038 — C++ has it in `GCode`
-- `LabelObjects::clear_remaining_object` :18050 — C++ has it in `GCode`
-- `LabelObjects::mark_objects_finished` :18057 — C++ has it in `GCode`
-- `LabelObjects::layer_labels` :18071
-- `by_object_finish_object` :18093
-- `Print::several_objects_origin` :18116
-- `Print::by_object_start_object` :18141
-- `print_label_id` :18265
-- `gcode_set_origin_last_pos` :18283
-- `gcode_set_origin` :18299
-- `extrude_live_brim_at_origin0` :18321
+- `Print::clear` :4567 — C++ has it in `AABBTreeIndirect`, `Arachne/utils/ExtrusionLine`, `ByObjectPrintData`
+- `Print::has_tpu_filament` :4587 — C++ has it in `GCode/WipeTower`
+- `Print::apply` :4619 — C++ has it in `Arrange`, `Config`, `Format/SL1`
+- `Print::validate` :4650 — C++ has it in `ExtrusionEntity`, `PrintBase`, `PrintConfig`
+- `Print::validate_with_warnings` :4657
+- `Print::validate_live_as_the_pin` :4802
+- `Print::get_conflict_string` :6800
+- `Print::live_object_frame_origin_scaled` :6960
+- `Print::_make_skirt_pin` :6979
+- `Print::make_brim_pin` :7398
+- `Print::make_brim` :7527 — C++ has it in `Brim`
+- `Print::all_extruders` :7663
+- `Print::is_canceled` :7699
+- `Print::cancel` :7705 — C++ has it in `PrintBase`
+- `Print::throw_if_canceled` :7711 — C++ has it in `PrintBase`, `SLAPrintSteps`
+- `Print::set_status_callback` :7720 — C++ has it in `PrintBase`
+- `Print::set_status` :7729 — C++ has it in `PrintBase`
+- `Print::invalidate_all_steps` :7737 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
+- `collect_entity_lines` :7882
+- `perimeter_island_first_point` :7924
+- `clamp_exturder_to_default_protect0` :7946 — C++ has it in `PrintObject`
+- `collect_layers_to_print_object` :7970
+- `stl_instance_object_id` :8019
+- `emit_layer_by_island` :8027
+- `wipe_tower_layer_tools` :8982
+- `get_flush_volumes_matrix` :9168
+- `build_default_nozzle_list` :9178 — C++ has it in `GCode/ToolOrdering`
+- `fill_collection_tool` :9200
+- `layer_feature_tools` :9216
+- `physical_feature_order` :9236
+- `physical_feature_layer_tools` :9273
+- `generate_first_layer_tool_order_object` :9408
+- `generate_first_layer_tool_order_object_sequence` :9446
+- `wiping_objects_for_layer` :9467
+- `wiping_role_volume` :9543
+- `wiping_overrides_of` :9555
+- `tcr_gcode_for_append_tcr` :9584
+- `live_print_region` :9619
+- `full_print_config_from_settings` :9640
+- `Print::set_export_startup_filaments` :9739
+- `Print::painted_several_objects_same_layers` :9847
+- `Print::several_objects_tool_loop` :9862
+- `Print::several_objects_region_filaments` :9903
+- `Print::object_region_tools` :9920
+- `Print::several_objects_layers_object` :9942
+- `Print::physical_region_tools` :9955
+- `Print::no_tower_tool_changes` :10037
+- `Print::support_filament_passes` :10069
+- `Print::support_own_layers_passes` :10183
+- `Print::by_object_layer_tools_build` :10200
+- `Print::by_object_layer_tools_build_with_maps` :10207
+- `Print::flush_order_layers_first_pinned` :10386
+- `Print::several_objects_same_layers` :10445
+- `Print::first_layer_contacts` :10472
+- `Print::filament_flags` :10521
+- `Print::support_interface_not_for_body` :10530
+- `Print::export_set_extruders_ids` :10552
+- `Print::header_used_filament_lines` :10623
+- `Print::export_header_used_filaments` :10640
+- `Print::uses_static_extruder_groups` :10659
+- `Print::export_header_filament_nozzle_map` :10671
+- `Print::prepare_live_raft_slice` :10691
+- `Print::prepare_live_raft_slice_object` :10714
+- `Print::full_print_config_from_raw_settings` :10791
+- `Print::update_filament_maps_to_config_live` :10808
+- `Print::set_nozzle_group_result` :10853 — C++ has it in `GCode/WipeTower`
+- `Print::get_layered_nozzle_group_result` :10858
+- `Print::get_wipe_tower_depth` :10863
+- `Print::get_wipe_tower_bbx` :10868
+- `Print::get_rib_offset` :10873 — C++ has it in `GCode/WipeTower`
+- `Print::enable_timelapse_print` :10879 — C++ has it in `GCode`
+- `static_config_defaults` :11586
+- `boost_hash_combine` :11592
+- `static_config_hash` :11605
+- `static_config_equal` :11616
+- `cfg_bool` :11621
+- `cfg_int` :11626
+- `cfg_string` :11631
+- `cfg_points` :11640
+- `sort_remove_duplicates` :11649 — C++ has it in `libslic3r`
+- `nozzle_diameter_for_filament` :11657 — C++ has it in `PrintConfig`
+- `has_multiple_used_nozzle_diameters` :11673 — C++ has it in `AdaptiveLayerMerge`
+- `PrintStep::index` :11701
+- `PrintStep::from_index` :11704
+- `PrintObjectStep::index` :11733
+- `PrintObjectStep::from_index` :11736
+- `PrintRegion::new` :11794
+- `PrintRegion::with_hash` :11801
+- `PrintRegion::config` :11813 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintRegion::extruder` :11834 — C++ has it in `Extruder`, `GCode/ToolOrdering`, `PrintRegion`
+- `PrintRegion::collect_object_printing_extruders_static` :11847
+- `PrintRegion::collect_object_printing_extruders` :11872 — C++ has it in `PrintRegion`
+- `PrintRegion::fmt` :11890
+- `PrintRegion::eq` :11902
+- `groupedVolumeSlices::default` :11932
+- `AlignedBox3f::default` :11983
+- `AlignedBox3f::new` :11990
+- `AlignedBox3f::extend` :11994 — C++ has it in `Line`
+- `AlignedBox3f::is_empty` :12001 — C++ has it in `PresetBundle`
+- `AlignedBox3f::intersects` :12005 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
+- `AlignedBox3f::contains` :12009 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
+- `PrintObject::with_model_object` :12208
+- `PrintObject::id` :12240 — C++ has it in `Extruder`, `Layer`, `ObjectID`
+- `PrintObject::model_object` :12244 — C++ has it in `Model`, `PrintBase`
+- `PrintObject::config` :12252 — C++ has it in `PrintApply`, `SLAPrint`
+- `PrintObject::lower_bound_by_predicate` :12268 — C++ has it in `libslic3r`
+- `PrintObject::get_support_layer_at_printz` :12284 — C++ has it in `PrintObject`
+- `PrintObject::get_layer_at_printz` :12295 — C++ has it in `PrintObject`
+- `PrintObject::get_first_layer_bellow_printz` :12305 — C++ has it in `PrintObject`
+- `PrintObject::trafo` :12315 — C++ has it in `PaintReproject`, `SLA/AGGRaster`, `SLA/RasterBase`
+- `PrintObject::instances` :12329
+- `PrintObject::center_offset` :12348
+- `PrintObject::printing_region` :12380
+- `PrintObject::all_regions` :12384 — C++ has it in `PrintObject`
+- `PrintObject::slicing_parameters` :12422 — C++ has it in `PrintObject`
+- `PrintObject::support_stage_times` :12426
+- `PrintObject::firstLayerObjSlice` :12535
+- `PrintObject::firstLayerObjGroups` :12539
+- `PrintObject::is_step_done_unguarded` :12552 — C++ has it in `PrintBase`
+- `WipeTowerData::new` :12715
+- `PrintStatistics::new` :12817
+- `FilamentIndexKey::hash` :12910 — C++ has it in `Config`, `SLAPrintSteps`
+- `PrintIndexKey::hash` :12928 — C++ has it in `Config`, `SLAPrintSteps`
+- `nozzle_type_eumn_to_str` :12950
+- `FilamentIndexMap::config_index_lookup` :12979
+- `FilamentIndexMap::config_index_insert` :12985
+- `PrintIndexMap::config_index_lookup` :12992
+- `PrintIndexMap::config_index_insert` :12998
+- `Print::default` :13317
+- `Print::new` :13324
+- `Print::full_print_config` :13364 — C++ has it in `PrintConfig`
+- `Print::model` :13369 — C++ has it in `Model`
+- `Print::invalidate_all_steps` :13386 — C++ has it in `PrintBase`, `PrintObject`, `SLAPrint`
+- `Print::print_object_invalidate_step` :13507
+- `Print::invalidate_steps` :13544 — C++ has it in `PrintBase`
+- `Print::is_object_step_done` :13575
+- `Print::config` :13796 — C++ has it in `PrintApply`, `SLAPrint`
+- `Print::default_object_config` :13800
+- `Print::default_region_config` :13804
+- `Print::print_statistics` :13822
+- `Print::get_extruder_filament_info` :13832 — C++ has it in `PresetBundle`
+- `Print::get_slice_used_mixed_filaments` :13885
+- `Print::get_slice_directly_used_filaments` :13893
+- `Print::get_print_region` :13902
+- `Print::get_fake_wipe_tower` :13950
+- `Print::translate_point_to_print_space` :14119
+- `Print::print_object_object_extruders` :14546
+- `Print::extruder_printable_areas` :14643
+- `flow_new_from_config_width` :14828
+- `cfg_option_float` :14850
+- `bounding_box_offset` :14856
+- `custom_tool_changes_up_to` :14866 — C++ has it in `CustomGCode`
+- `LayeredNozzleGroupResult::get_nozzles_for_filament` :14881 — C++ has it in `MultiNozzleUtils`
+- `StaticNozzleGroupResult::get_nozzles_for_filament` :14887 — C++ has it in `MultiNozzleUtils`
+- `SupportLayerAreaGroup::new` :14952
+- `SupportLayer::new` :14960
+- `SupportLayer::area_group_area` :14981
+- `SupportLayer::area_group_area_mut` :14990
+- `SupportLayer::has_extrusions` :14999 — C++ has it in `Layer`
+- `SupportLayer::effective_print_height` :15007 — C++ has it in `Layer`
+- `SupportLayer::interface_id` :15011 — C++ has it in `Layer`
+- `Print::skirt_flow_for_filament` :15327
+- `Print::skirt_flow_for_object` :15332
+- `Print::wipe_tower_data` :15462
+- `offset_round` :16107
+- `clearance_point_lrint` :16218
+- `clearance_exclude_polys` :16224
+- `polygon_new_scale` :16968
+- `Print::default` :16979
+- `header_used_filament_lines` :16991
+- `jf` :17328
+- `obj` :17333
+- `push` :17341 — C++ has it in `Channel`, `MeshSplitImpl`, `MutablePriorityQueue`
+- `push_pair` :17350
+- `at_i` :17360
+- `size` :17366 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
+- `get_f64` :17377
+- `get_i64` :17394
+- `get_bool` :17410 — C++ has it in `AppConfig`, `Config`
+- `extrusion_role_from` :17415
+- `move_path_type_from` :17427
+- `move_path_type_value` :17436
+- `arc_direction_from` :17446
+- `arc_direction_value` :17454
+- `parse` :17476 — C++ has it in `PlaceholderParser`, `Semver`
+- `dump` :17481
+- `to_value` :17488
+- `expolygon_from` :17579
+- `surface_from` :17614
+- `polyline_from` :17710
+- `extrusion_path_from` :17746
+- `collection_to_json` :17830
+- `parse_error` :17980 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
+- `collection_from_json` :17984
+- `LabelObjects::new` :18135
+- `LabelObjects::header_lines` :18170
+- `LabelObjects::encode_label_ids_to_base64` :18179 — C++ has it in `GCode`
+- `LabelObjects::remaining_objects_gcode` :18190 — C++ has it in `GCode`
+- `LabelObjects::clear_remaining_object` :18202 — C++ has it in `GCode`
+- `LabelObjects::mark_objects_finished` :18209 — C++ has it in `GCode`
+- `LabelObjects::layer_labels` :18223
+- `by_object_finish_object` :18245
+- `Print::several_objects_origin` :18268
+- `Print::by_object_start_object` :18293
+- `print_label_id` :18417
+- `gcode_set_origin_last_pos` :18435
+- `gcode_set_origin` :18451
+- `extrude_live_brim_at_origin0` :18473
 
 ### `PrintApply` (.cpp) and `print_apply.rs`
 
