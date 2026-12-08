@@ -1543,22 +1543,20 @@ pub type Points3F = Vec<Point3F>;
 /// NOTE: The C++ float overload `transform(const std::vector<Vec3f>&, const Transform3f&)` (Point.cpp:10-27) is not
 /// ported here: the crate's `Transform3D` and `Point3F` are f64.
 pub fn transform(points: &[Point3F], t: &crate::geometry::Transform3D) -> Vec<Point3F> {
-    use eigen_min::core::product_evaluators::{coeff_dot3, packet_dot3};
     // Point.cpp:31-32
     let vertices_count = points.len();
     if vertices_count == 0 {
         // Point.cpp:33
         return Vec::new();
     }
-    // Point.cpp:37-44: src/dst Eigen matrices, dst = t * src.colwise().homogeneous();
-    let m = |r: usize, c: usize| t.get(r, c);
-    let mut ret_points: Vec<Point3F> = Vec::with_capacity(vertices_count);
-    for p in points {
-        let x = packet_dot3(m(0, 0), m(0, 1), m(0, 2), p.x, p.y, p.z) + m(0, 3);
-        let y = packet_dot3(m(1, 0), m(1, 1), m(1, 2), p.x, p.y, p.z) + m(1, 3);
-        let z = coeff_dot3(m(2, 0), m(2, 1), m(2, 2), p.x, p.y, p.z) + m(2, 3);
-        ret_points.push(Point3F::new(x, y, z));
-    }
+    // Point.cpp:37-44: src/dst Eigen matrices, dst = t * src.colwise().homogeneous(); (eigen-min
+    // geometry/homogeneous.rs, R1046)
+    let affine: [[CoordF; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| t.get(r, c)));
+    let src: Vec<[CoordF; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let ret_points: Vec<Point3F> = eigen_min::geometry::homogeneous::transform_mul_colwise_homogeneous(&affine, &src)
+        .into_iter()
+        .map(|d| Point3F::new(d[0], d[1], d[2]))
+        .collect();
     // Point.cpp:45
     ret_points
 }

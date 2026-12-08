@@ -58,6 +58,14 @@ int main(int argc, char **argv) {
         i0->set_rotation(Vec3d(0., 0., 0.5));
         ModelInstance *i1 = ob->add_instance();
         i1->set_offset(Vec3d(-40., 10., 15.));
+        // R1046: a layer height profile and two layer config ranges (Slic3r_PE_layer_heights_profile.txt,
+        // Slic3r_PE_layer_config_ranges.txt).
+        ob->layer_height_profile.set(std::vector<double>{0., 0.2, 10., 0.3, 30., 0.2});
+        ModelConfig &r0 = ob->layer_config_ranges[{2.0, 5.5}];
+        r0.set_key_value("layer_height", new ConfigOptionFloat(0.1));
+        r0.set_key_value("wall_loops", new ConfigOptionInt(3));
+        ModelConfig &r1 = ob->layer_config_ranges[{10.25, 12.125}];
+        r1.set_key_value("sparse_infill_density", new ConfigOptionPercent(30));
     }
     {
         ModelObject *ob = model.add_object();
@@ -123,6 +131,22 @@ int main(int argc, char **argv) {
                    v->source.object_idx, v->source.volume_idx, v->source.mesh_offset.x(), v->source.mesh_offset.y(),
                    v->source.mesh_offset.z());
         }
+    }
+    // R1046: handle_legacy_project_loaded (3mf.cpp 3244-3253) on the config load_3mf is given: brim_object_gap from
+    // elefant_foot_compensation when absent, unchanged when present.
+    for (int with_gap = 0; with_gap < 2; ++with_gap) {
+        DynamicPrintConfig legacy;
+        legacy.set_key_value("elefant_foot_compensation", new ConfigOptionFloat(0.15));
+        if (with_gap)
+            legacy.set_key_value("brim_object_gap", new ConfigOptionFloat(0.3));
+        Model again;
+        ConfigSubstitutionContext subs(ForwardCompatibilitySubstitutionRule::Enable);
+        load_3mf(path.c_str(), legacy, subs, &again, false);
+        std::vector<std::string> keys = legacy.keys();
+        std::sort(keys.begin(), keys.end());
+        printf("legacy %d", with_gap);
+        for (const std::string &key : keys) printf(" %s=%s", key.c_str(), legacy.opt_serialize(key).c_str());
+        printf("\n");
     }
     return 0;
 }

@@ -416,6 +416,15 @@ pub struct ToolChangeResult {
     pub side_scrape_min_height_above_base: f32,
     /// Result of nozzle change if applicable
     pub nozzle_change_result: NozzleChangeResult,
+    /// R1046 WIPE_TOWER_ROTATION (port bookkeeping, no C++ member): the result's `start_pos` and
+    /// `tool_change_start_pos` in the tower's own frame, kept by the export's tower driver before it moves them onto
+    /// the bed, so `append_tcr` seeds `post_process_wipe_tower_moves` with the tower-local positions as
+    /// WipeTowerIntegration::append_tcr does (GCode.cpp 766-782, 1383-1462); `None` where the driver did not move them.
+    pub local_start_pos: Option<Vec2f>,
+    pub local_tool_change_start_pos: Option<Vec2f>,
+    /// R1046 WIPE_TOWER_ROTATION: the rotation (radians, float) the driver applied, `alpha` of GCode.cpp 760
+    /// (`m_wipe_tower_rotation / 180.f * float(M_PI)`), 0 for a priming result (780).
+    pub local_rotation: f32,
 }
 
 impl ToolChangeResult {

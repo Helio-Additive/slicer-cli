@@ -3995,8 +3995,11 @@ pub fn slice_3mf_to_gcode_for_cli(
         let inst = [instance[9], instance[10], instance[11]];
         let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         let diff = [world[0] - inst[0], world[1] - inst[1], world[2] - inst[2]];
-        // Only for an object of one volume: negative volumes count (`o->volumes.size() == 1`).
-        if negative_segments.is_empty() && norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
+        // Only for an object of one volume: negative volumes count (`o->volumes.size() == 1`), and so do modifiers
+        // (R1046 THREEMF_FRAME_ALL_VOLUMES).
+        let one_volume = !crate::faithful_gate("THREEMF_FRAME_ALL_VOLUMES")
+            || threemf_build_item_volume_counts(input).first().copied().flatten().map_or(true, |n| n == 1);
+        if negative_segments.is_empty() && one_volume && norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
             instance[9] = world[0];
             instance[10] = world[1];
             instance[11] = world[2];
@@ -4371,6 +4374,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let extra_object_config = print_object.config.clone();
     let mut extra_split: Vec<(usize, usize)> = Vec::new();
     let item_ids = if extra_items.is_empty() { Vec::new() } else { threemf_build_item_identify_ids(input) };
+    let item_volumes = if extra_items.is_empty() { Vec::new() } else { threemf_build_item_volume_counts(input) };
     if let Some(Some(id)) = item_ids.first() {
         print_object.label_id = *id;
     }
@@ -4394,12 +4398,22 @@ pub fn slice_3mf_to_gcode_for_cli(
                 None => vec![region],
             };
             let split = regions.len() > 1;
-            print.add_object_with_regions(threemf_extra_print_object(item, object, job_filament_count, label_id, k + 1), regions);
+            print.add_object_with_regions(
+                threemf_extra_print_object(item, object, job_filament_count, label_id, k + 1, item_volumes.get(k + 1).copied().flatten()),
+                regions,
+            );
             if split {
                 extra_split.push((print.objects().len() - 1, k));
             }
         } else {
-            print.add_object(threemf_extra_print_object(item, extra_object_config.clone(), job_filament_count, label_id, k + 1));
+            print.add_object(threemf_extra_print_object(
+                item,
+                extra_object_config.clone(),
+                job_filament_count,
+                label_id,
+                k + 1,
+                item_volumes.get(k + 1).copied().flatten(),
+            ));
         }
     }
 
@@ -4985,6 +4999,7 @@ fn threemf_build_item_identify_ids(input: &Path) -> Vec<Option<usize>> {
 /// volume of the seam placer (SeamPlacer.cpp 577-606).
 fn threemf_extra_print_object(
     item: Parsed3mfModel, object_config: PrintObjectConfig, num_filaments: usize, label_id: Option<usize>, model_object_id: usize,
+    volume_count: Option<usize>,
 ) -> PrintObject {
     let Parsed3mfModel { mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, .. } = item;
     {
@@ -5024,7 +5039,10 @@ fn threemf_extra_print_object(
         let inst = [instance[9], instance[10], instance[11]];
         let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         let diff = [world[0] - inst[0], world[1] - inst[1], world[2] - inst[2]];
-        if norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
+        // bbs_3mf.cpp 2642: only for an object of one volume (R1046 THREEMF_FRAME_ALL_VOLUMES: modifiers and negative
+        // volumes count).
+        let one_volume = !crate::faithful_gate("THREEMF_FRAME_ALL_VOLUMES") || volume_count.map_or(true, |n| n == 1);
+        if one_volume && norm(diff) > 1e-12 * norm(world).min(norm(inst)) {
             instance[9] = world[0];
             instance[10] = world[1];
             instance[11] = world[2];
@@ -5243,6 +5261,67 @@ fn threemf_unprintable_items(build: &str, items: &[(usize, usize)]) -> Vec<bool>
             }
         })
         .collect()
+}
+
+/// R1046 THREEMF_FRAME_ALL_VOLUMES: per build item (unprintable items left out, as THREEMF_UNPRINTABLE_ITEMS leaves
+/// them), how many volumes its object has: the object's `part` entries in model_settings.config, one per volume of
+/// every type (bbs_3mf.cpp `_add_model_config_file_to_archive`, 8646-8740). bbs_3mf.cpp 2639-2659 moves a volume's
+/// offset into the instances only when `o->volumes.size() == 1`, so a model part with a modifier keeps its offset and
+/// the PrintObject's centre (PrintObject.cpp 88, `raw_bounding_box()` of the model parts) is taken in the object's
+/// frame. `None` for an item whose object model_settings.config does not list (the earlier one-volume reading stays).
+fn threemf_build_item_volume_counts(input: &Path) -> Vec<Option<usize>> {
+    use quick_xml::{events::Event, Reader};
+    let Ok(file) = fs::File::open(input) else { return Vec::new() };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return Vec::new() };
+    let read = |archive: &mut zip::ZipArchive<fs::File>, name: &str| -> String {
+        let mut s = String::new();
+        if let Ok(mut entry) = archive.by_name(name) {
+            entry.read_to_string(&mut s).ok();
+        }
+        s
+    };
+    let (model_xml, _) = threemf_drop_unprintable_items(read(&mut archive, "3D/3dmodel.model"));
+    let settings = read(&mut archive, "Metadata/model_settings.config");
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut reader = Reader::from_str(&settings);
+    let mut object: Option<String> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => match tag.name().as_ref() {
+                b"object" => {
+                    object = tag.try_get_attribute("id").ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                    if let Some(id) = &object {
+                        counts.entry(id.clone()).or_default();
+                    }
+                }
+                b"part" => {
+                    if let Some(id) = &object {
+                        *counts.entry(id.clone()).or_default() += 1;
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(tag)) if tag.name().as_ref() == b"object" => object = None,
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut reader = Reader::from_str(&model_xml);
+    let mut in_build = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag)) if tag.name().as_ref() == b"build" => in_build = true,
+            Ok(Event::End(tag)) if tag.name().as_ref() == b"build" => in_build = false,
+            Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) if in_build && tag.name().as_ref() == b"item" => {
+                let id = tag.try_get_attribute("objectid").ok().flatten().and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                out.push(id.and_then(|id| counts.get(&id).copied()).filter(|&n| n > 0));
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    out
 }
 
 /// R1045 THREEMF_UNPRINTABLE_ITEMS: whether the project has build items and none of them is printable. The pin then

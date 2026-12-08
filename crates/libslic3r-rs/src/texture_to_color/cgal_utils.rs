@@ -320,6 +320,12 @@ pub trait PolygonMeshProcessing {
     fn duplicate_non_manifold_vertices(&self, mesh: &mut CGALMesh) -> usize {
         cgal_min::polygon_mesh_processing::manifoldness::duplicate_non_manifold_vertices(mesh)
     }
-    /// `PMP::triangulate_hole(mesh, border_halfedge, std::back_inserter(patch_faces))`
-    fn triangulate_hole(&self, mesh: &mut CGALMesh, border_halfedge: SM_Halfedge_index, patch_faces: &mut Vec<SM_Face_index>);
+    /// `PMP::triangulate_hole(mesh, border_halfedge, std::back_inserter(patch_faces))` (Repair.hpp
+    /// 97). Default: cgal-min's port of the default call (R1046,
+    /// polygon_mesh_processing/triangulate_hole.rs: the Delaunay search space, then the search over
+    /// all triangles; verified against CGAL 5.4). FIDELITY-NOTE: the Delaunay triangulation's cell
+    /// blocks are taken at increasing addresses.
+    fn triangulate_hole(&self, mesh: &mut CGALMesh, border_halfedge: SM_Halfedge_index, patch_faces: &mut Vec<SM_Face_index>) {
+        cgal_min::polygon_mesh_processing::triangulate_hole::triangulate_hole(mesh, border_halfedge, patch_faces)
+    }
 }

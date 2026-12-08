@@ -694,8 +694,21 @@ impl PrintObject {
 
         if let Some(plan) = model_regions {
             let center = if crate::faithful_gate("SLICE_CENTER") { self.slice_center_offset } else { (0., 0.) };
+            // R1046 PLAN_OBJECT_FRAME (faithful; worker B's hunk): on the 3MF object-frame path the plan's volumes are
+            // sliced through `trafo_centered()` (PrintObjectSlice.cpp 2130-2133, `slice_volumes_inner(.., this->
+            // trafo_centered(), model_object()->volumes, ..)`): the instance matrix with its XY translation dropped
+            // (PrintApply.cpp 151-152) and `- unscale(m_center_offset)` pretranslated (Print.hpp 421-422), the centre
+            // offset being `Point::new_scale` of the raw bounding box's centre (PrintObject.cpp 94), the frame the
+            // object's own part takes. `=0`: the world frame less the slice centre. The offset is the pin's only with
+            // THREEMF_FRAME_ALL_VOLUMES (app_slice.rs), so the frame is taken only with it (its `=0` keeps the earlier
+            // arm whole).
+            let sf = crate::libslic3r::SCALING_FACTOR;
+            let frame = self
+                .paint_frame_offset
+                .filter(|_| crate::faithful_gate("PLAN_OBJECT_FRAME") && crate::faithful_gate("THREEMF_FRAME_ALL_VOLUMES"))
+                .map(|(ox, oy)| (ox as f64 * sf, oy as f64 * sf));
             let canceled = &self.canceled;
-            plan.assign(&mut self.layers, center, &|| {
+            plan.assign(&mut self.layers, center, frame, &|| {
                 if canceled.load(Ordering::Relaxed) { Err(crate::print_base::CanceledException) } else { Ok(()) }
             }).map_err(|_| Error::Cancelled)?;
         }

@@ -207,3 +207,22 @@ pub fn compute_rotation_scaling(lin: &M3) -> (M3, M3) {
     let rotation = mat3_mul(&m, &vt);
     (rotation, scaling)
 }
+
+/// `Transform::prescale(const MatrixBase &other)` (Transform.h: `m_matrix.block<Dim, HDim>(0, 0) = other.asDiagonal() *
+/// m_matrix.block<Dim, HDim>(0, 0)`): row `r` of the affine part times `other(r)`, one product per coefficient, as
+/// TriangleMeshSlicer.cpp 1949 / 1974 `t.prescale(Vec3d(s, s, 1.))` call it.
+pub fn prescale(t: &mut M4, other: &V3) {
+    for (r, row) in t.iter_mut().enumerate().take(3) {
+        for x in row.iter_mut() {
+            *x = other[r] * *x;
+        }
+    }
+}
+
+/// `Transform::pretranslate(const MatrixBase &other)` for an Affine transform (Transform.h: `translation() +=
+/// other`), as Brim.cpp 830 and Print.hpp 422 call it.
+pub fn pretranslate(t: &mut M4, other: &V3) {
+    for (r, o) in other.iter().enumerate() {
+        t[r][3] += o;
+    }
+}

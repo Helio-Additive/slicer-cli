@@ -269,8 +269,14 @@ pub mod cgal {
         /// `CGAL::Face_filtered_graph(mesh).set_selected_faces(id, segment_ids)` then
         /// `CGAL::copy_face_graph(segment_mesh, out)`: the faces of one segment as a mesh.
         fn copy_selected_faces(&self, mesh: &EpicMesh, segment_ids: &[usize], id: usize, out: &mut EpicMesh);
-        /// `CGALProc::triangulate_hole(out, h, std::back_inserter(patch_facets))`
-        fn triangulate_hole(&self, mesh: &mut EpicMesh, border_halfedge: SM_Halfedge_index, patch_faces: &mut Vec<SM_Face_index>);
+        /// `CGALProc::triangulate_hole(out, h, std::back_inserter(patch_facets))` (MeshBoolean.cpp:347).
+        /// Default: cgal-min's port of the default call (R1046,
+        /// polygon_mesh_processing/triangulate_hole.rs: the Delaunay search space, then the search
+        /// over all triangles; verified against CGAL 5.4). FIDELITY-NOTE: the Delaunay
+        /// triangulation's cell blocks are taken at increasing addresses.
+        fn triangulate_hole(&self, mesh: &mut EpicMesh, border_halfedge: SM_Halfedge_index, patch_faces: &mut Vec<SM_Face_index>) {
+            cgal_min::polygon_mesh_processing::triangulate_hole::triangulate_hole(mesh, border_halfedge, patch_faces)
+        }
         /// `Surface_mesh::join(other)`
         fn join(&self, mesh: &mut EpicMesh, other: &EpicMesh);
         /// `CGALProc::stitch_borders(mesh)` (MeshBoolean.cpp:389; the count it returns is not read).

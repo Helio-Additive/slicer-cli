@@ -83,3 +83,13 @@ pub enum Bounded_side {
     ON_BOUNDARY = 0,
     ON_BOUNDED_SIDE = 1,
 }
+
+/// enum.h `enum_cast<Bounded_side>(Sign)`: NEGATIVE is ON_UNBOUNDED_SIDE, ZERO ON_BOUNDARY,
+/// POSITIVE ON_BOUNDED_SIDE (the same values)
+pub fn bounded_side_from_sign(s: Sign) -> Bounded_side {
+    match s {
+        Sign::NEGATIVE => Bounded_side::ON_UNBOUNDED_SIDE,
+        Sign::ZERO => Bounded_side::ON_BOUNDARY,
+        Sign::POSITIVE => Bounded_side::ON_BOUNDED_SIDE,
+    }
+}

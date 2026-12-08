@@ -196,3 +196,96 @@ pub fn spatial_sort_with<T: Copy, P: Fn(&T) -> Point_2>(v: &mut [T], point: P, m
     let end = v.len();
     Multiscale_sort::new(Hilbert_sort_median_2::new(threshold_hilbert), threshold_multiscale, ratio).run(v, 0, end, &point);
 }
+
+/// Hilbert_sort_median_3.h:30-75, `internal::Hilbert_cmp_3<K, x, up>`: `less_x_3` (x = 0),
+/// `less_y_3` (x = 1) or `less_z_3` (x = 2) of the points, with the arguments swapped when `up`
+/// (Cartesian `Less_x_3`: `p.x() < q.x()`).
+fn hilbert_cmp_3<T, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(point: &P, x: usize, up: bool, p: &T, q: &T) -> bool {
+    let (a, b) = if up { (point(q), point(p)) } else { (point(p), point(q)) };
+    a[x] < b[x]
+}
+
+/// Hilbert_sort_base.h:24-42, `internal::hilbert_split(begin, end, cmp)` with a `Hilbert_cmp_3`
+fn hilbert_split_3<T: Copy, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(v: &mut [T], begin: usize, end: usize, point: &P, x: usize, up: bool) -> usize {
+    if begin >= end {
+        return begin;
+    }
+    let middle = begin + (end - begin) / 2;
+    let mut cmp = |p: &T, q: &T| hilbert_cmp_3(point, x, up, p, q);
+    libcxx_nth_element(v, begin, middle, end, &mut cmp);
+    middle
+}
+
+/// Hilbert_sort_median_3.h:83-140, `class Hilbert_sort_median_3<K, Sequential_tag>`
+pub struct Hilbert_sort_median_3 {
+    /// `_limit`
+    limit: usize,
+}
+
+impl Hilbert_sort_median_3 {
+    /// Hilbert_sort_median_3.h:101-103, `Hilbert_sort_median_3(k, limit)`
+    pub fn new(limit: usize) -> Self {
+        Hilbert_sort_median_3 { limit }
+    }
+
+    /// Hilbert_sort_median_3.h:105-129, `recursive_sort<x, upx, upy, upz>(begin, end)`
+    #[allow(clippy::too_many_arguments)]
+    fn recursive_sort<T: Copy, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(&self, v: &mut [T], x: usize, upx: bool, upy: bool, upz: bool, begin: usize, end: usize, point: &P) {
+        let y = (x + 1) % 3;
+        let z = (x + 2) % 3;
+        if end - begin <= self.limit {
+            return;
+        }
+        let m0 = begin;
+        let m8 = end;
+        let m4 = hilbert_split_3(v, m0, m8, point, x, upx);
+        let m2 = hilbert_split_3(v, m0, m4, point, y, upy);
+        let m1 = hilbert_split_3(v, m0, m2, point, z, upz);
+        let m3 = hilbert_split_3(v, m2, m4, point, z, !upz);
+        let m6 = hilbert_split_3(v, m4, m8, point, y, !upy);
+        let m5 = hilbert_split_3(v, m4, m6, point, z, upz);
+        let m7 = hilbert_split_3(v, m6, m8, point, z, !upz);
+
+        self.recursive_sort(v, z, upz, upx, upy, m0, m1, point);
+        self.recursive_sort(v, y, upy, upz, upx, m1, m2, point);
+        self.recursive_sort(v, y, upy, upz, upx, m2, m3, point);
+        self.recursive_sort(v, x, upx, !upy, !upz, m3, m4, point);
+        self.recursive_sort(v, x, upx, !upy, !upz, m4, m5, point);
+        self.recursive_sort(v, y, !upy, upz, !upx, m5, m6, point);
+        self.recursive_sort(v, y, !upy, upz, !upx, m6, m7, point);
+        self.recursive_sort(v, z, !upz, !upx, upy, m7, m8, point);
+    }
+
+    /// Hilbert_sort_median_3.h:211-226, `sort<0, false, false, false>(begin, end, Sequential_tag)`
+    /// and `operator()(begin, end)`
+    pub fn sort<T: Copy, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(&self, v: &mut [T], begin: usize, end: usize, point: &P) {
+        self.recursive_sort(v, 0, false, false, false, begin, end, point);
+    }
+}
+
+/// Multiscale_sort.h:33-43, `Multiscale_sort<Hilbert_sort_median_3>::operator()(begin, end)`
+fn multiscale_sort_3<T: Copy, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(sort: &Hilbert_sort_median_3, threshold: usize, ratio: f64, v: &mut [T], begin: usize, end: usize, point: &P) {
+    let mut middle = begin;
+    if end - begin >= threshold {
+        // difference_type(double(end - begin) * _ratio): truncation towards zero
+        middle = begin + (((end - begin) as f64) * ratio) as usize;
+        multiscale_sort_3(sort, threshold, ratio, v, begin, middle, point);
+    }
+    sort.sort(v, middle, end, point);
+}
+
+/// spatial_sort.h:53-75 (`internal::spatial_sort` for `Point_3`), reached from spatial_sort.h:152-
+/// 160 `spatial_sort(begin, end, k)` with the default thresholds, the policy
+/// `Hilbert_sort_median_policy` and `Sequential_tag` (Delaunay_triangulation_3.h:429-430 sorts the
+/// indices of the points through `Spatial_sort_traits_adapter_3`, here the `point` closure): a
+/// `rand48` shuffle, then `Multiscale_sort<Hilbert_sort_3>` with thresholds 8 and 64 and ratio
+/// 0.125.
+pub fn spatial_sort_3<T: Copy, P: Fn(&T) -> crate::exact_predicates_inexact_constructions_kernel::Point_3>(v: &mut [T], point: P) {
+    let mut random = Rand48::new();
+    random_shuffle(v, &mut random);
+    let threshold_hilbert = 8;
+    let threshold_multiscale = 64;
+    let ratio = 0.125;
+    let end = v.len();
+    multiscale_sort_3(&Hilbert_sort_median_3::new(threshold_hilbert), threshold_multiscale, ratio, v, 0, end, &point);
+}

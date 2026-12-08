@@ -220,6 +220,7 @@ impl ModelGeometryRegions {
         &self,
         layers: &mut [Layer],
         center: (f64, f64),
+        frame: Option<(f64, f64)>,
         cancel: ThrowOnCancel,
     ) -> Result<(), CanceledException> {
         let zs: Vec<_> = layers.iter().map(|l| l.slice_z as f32).collect();
@@ -232,8 +233,20 @@ impl ModelGeometryRegions {
             let volumes = &self.model.objects[instance.object_index].volumes;
             let regions = instance.regions.borrow();
             let mut transform = instance.transform;
-            transform[(0, 3)] -= center.0;
-            transform[(1, 3)] -= center.1;
+            // R1046 PLAN_OBJECT_FRAME: `frame` is the object's centre offset (unscaled) on the 3MF object-frame path;
+            // the volumes are sliced through `trafo_centered()` (PrintObjectSlice.cpp 2130-2133), whose XY translation
+            // is `- unscale(m_center_offset)` (Print.hpp 421-422 over `trafo()`, whose XY translation PrintApply.cpp
+            // 151-152 zeroes). `None`: the world frame less the slice centre.
+            match frame {
+                Some((fx, fy)) => {
+                    transform[(0, 3)] = -fx;
+                    transform[(1, 3)] = -fy;
+                }
+                None => {
+                    transform[(0, 3)] -= center.0;
+                    transform[(1, 3)] -= center.1;
+                }
+            }
             let sliced = slice_volumes_inner(
                 &self.full,
                 &instance.object_config,

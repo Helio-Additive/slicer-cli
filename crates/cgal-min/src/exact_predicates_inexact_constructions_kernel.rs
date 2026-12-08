@@ -247,6 +247,53 @@ pub fn coplanar(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3) -> bool {
     orientation_3(p, q, r, s) == crate::r#enum::COPLANAR
 }
 
+fn side_of_oriented_sphere_3_nt<T: Nt>(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3, t: &Point_3) -> Option<Oriented_side> {
+    let c = |a: &Point_3| [T::from_f64(a[0]), T::from_f64(a[1]), T::from_f64(a[2])];
+    let (p, q, r, s, t) = (c(p), c(q), c(r), c(s), c(t));
+    crate::kernel_ft_c3::side_of_oriented_sphere_c3([&p[0], &p[1], &p[2]], [&q[0], &q[1], &q[2]], [&r[0], &r[1], &r[2]], [&s[0], &s[1], &s[2]], [&t[0], &t[1], &t[2]])
+}
+
+/// `Epick::Side_of_oriented_sphere_3()(p, q, r, s, t)`: kernel_ftC3.h:333-363
+/// `side_of_oriented_sphereC3` through `Filtered_predicate` (the static filter of
+/// Static_filters/Side_of_oriented_sphere_3.h answers the same sign when it answers: the sign of the
+/// exact evaluation is unique), here `Interval_nt`, then exactly
+pub fn side_of_oriented_sphere_3(p: &Point_3, q: &Point_3, r: &Point_3, s: &Point_3, t: &Point_3) -> Oriented_side {
+    filtered(|| side_of_oriented_sphere_3_nt::<Interval_nt>(p, q, r, s, t), || side_of_oriented_sphere_3_nt::<Mpzf>(p, q, r, s, t))
+}
+
+fn coplanar_side_of_bounded_circle_3_nt<T: Nt>(p: &Point_3, q: &Point_3, r: &Point_3, t: &Point_3) -> Option<crate::r#enum::Sign> {
+    let c = |a: &Point_3| [T::from_f64(a[0]), T::from_f64(a[1]), T::from_f64(a[2])];
+    let (p, q, r, t) = (c(p), c(q), c(r), c(t));
+    crate::kernel_ft_c3::coplanar_side_of_bounded_circle_c3([&p[0], &p[1], &p[2]], [&q[0], &q[1], &q[2]], [&r[0], &r[1], &r[2]], [&t[0], &t[1], &t[2]])
+}
+
+/// `Epick::Coplanar_side_of_bounded_circle_3()(p, q, r, t)`: kernel_ftC3.h:214-251
+/// `coplanar_side_of_bounded_circleC3` (`enum_cast<Bounded_side>` of a sign) through
+/// `Filtered_predicate`: `Interval_nt`, then exactly
+pub fn coplanar_side_of_bounded_circle_3(p: &Point_3, q: &Point_3, r: &Point_3, t: &Point_3) -> crate::r#enum::Bounded_side {
+    let s = filtered(|| coplanar_side_of_bounded_circle_3_nt::<Interval_nt>(p, q, r, t), || coplanar_side_of_bounded_circle_3_nt::<Mpzf>(p, q, r, t));
+    crate::r#enum::bounded_side_from_sign(s)
+}
+
+/// `Epick::Compare_xyz_3()(p, q)`: Cartesian/function_objects.h `Compare_xyz_3` = kernel_ftC3.h
+/// `compare_lexicographically_xyzC3`: x, then y, then z
+pub fn compare_xyz_3(p: &Point_3, q: &Point_3) -> Comparison_result {
+    let c = compare_f64(p[0], q[0]);
+    if c != EQUAL {
+        return c;
+    }
+    let c = compare_f64(p[1], q[1]);
+    if c != EQUAL {
+        return c;
+    }
+    compare_f64(p[2], q[2])
+}
+
+/// `Epick::Equal_3()(p, q)`: `p == q` coordinate by coordinate
+pub fn equal_3(p: &Point_3, q: &Point_3) -> bool {
+    p[0] == q[0] && p[1] == q[1] && p[2] == q[2]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

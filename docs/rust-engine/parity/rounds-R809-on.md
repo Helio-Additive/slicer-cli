@@ -270,9 +270,67 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1043 | 3MF objects with settings of their own; the filament temperature types with and without resources; each object's support islands in its frame for the skirt; printing by object on an H2D and with flushing into infill; SLA's pad outline 60 of 60; the slicer's facet intersection fused; SelfAdjointEigenSolver in eigen-min; the corefinement through PMP::corefine; sixty functions of the export, layers, slicing, tree supports and extrusions verified; four jobs joined the identical list. | PrintApply, Print, Model, ModelArrange, GCode/ByObjectPrintData, GCode/ToolOrdering, GCode, Layer, Slicing, ShortestPath, Fill/FillRectilinear, PrintObject, Support/TreeSupport, ExtrusionEntity, SLA/Pad, MTUtils, TriangleMeshSlicer, Orient, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1044 | 3MF parts with settings of their own and an object's filament past the project's; an H2D's time-lapse and wall smoothing by object; the corefinement's output builder, corefine_and_compute_* and PMP::clip in cgal-min; MeshBoolean's CGAL booleans and CutSurface on cgal-min; Orient's cooling directions, SVG's overloads, CutUtils' progress, Time, Surface and SurfaceCollection verified; two jobs joined the identical list. | PrintApply, PrintObjectSlice, Format/bbs_3mf, GCode, GCode/TimelapsePosPicker, GCode/GCodeEditor, ExtrusionEntityCollection, MeshBoolean, CutSurface, Orient, SVG, CutUtils, Point, Time, Surface, SurfaceCollection, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1045 | An island's walls of every region before its infill; objects on other filaments in the tool loop; rafts, first-layer order and the H2D by object byte-identical; a negative part; unprintable 3MF items and a part's own filament; the engine resources line; remove_degenerate_faces and triangulate_hole's search in cgal-min; qhull-min begun; Orient's process, Point's transform, Eigen's scaling and rotation, Emboss, GCodeProcessor verified; 3MF store and load on the live Model; thirteen jobs joined the identical list. | GCode, GCode/GCodeEditor, GCode/ToolOrdering, Print, Fill/FillFloatingConcentric, Format/bbs_3mf, Format/3mf, GCode/GCodeProcessor, Orient, Point, Emboss, CutSurface, TextureToColor, CGAL, Eigen, qhull | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1046 | A 3MF object with a modifier part in the pin's frame; a prime tower turned by its rotation angle; the toolpath conflict check with the fake wipe tower; the 3MF layer height profile and height ranges; CGAL's 3D Delaunay triangulation and triangulate_hole's default call in cgal-min; qhull's initial simplex and facet planes; mcut-min begun; ConflictChecker, Eigen's homogeneous product, Polygon::transform and nineteen 3MF functions verified; eleven jobs joined the identical list. | Format/bbs_3mf, PrintObjectSlice, PrintObject, GCode, GCode/WipeTower, GCode/ConflictChecker, Print, Format/3mf, TriangleMesh, Polygon, Point, TriangleMeshSlicer, MeshBoolean, TextureToColor, CGAL, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1046. The fixtures keep R1045's bytes with the round's six new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the one hundred and eleven identical jobs stay
+  byte-identical and eleven join them, one hundred and twenty-two in all
+  (ten differ with the round's gates at 0; a tee with the prime tower placed
+  on it was already byte-identical and joins as a guard).
+  - `THREEMF_FRAME_ALL_VOLUMES` (bbs_3mf.cpp 2642): the loader folds an
+    object's volume offset into its instance only for an object of one
+    volume, modifiers and negative volumes counted. `PLAN_OBJECT_FRAME`
+    (PrintObjectSlice.cpp 2130-2133, Print.hpp 421-422, PrintApply.cpp
+    151-152, PrintObject.cpp 94), tied to it: the region plan slices in the
+    object's frame. A cube with a modifier part 99.33% to byte-identical, at
+    Y 29 too, and beside another cube 84.37% to byte-identical.
+  - `WIPE_TOWER_ROTATION` (GCode.cpp 401-437, 766-782, 997-998, 1206-1215,
+    1383-1462): the driver keeps each tool change's tower-local start and
+    angle, and the tower's G-code, the template's `wipe_tower_box` and the
+    detour's avoid box turn as Eigen's `Rotation2Df * v` (fused rows). A tee
+    with a tower and skirt at 17, 30, 45, 90 and 135 degrees, two cubes with
+    a tower and brim at 30, a cube with walls on filament 2 at 60: 77-83% to
+    byte-identical. `ROTATE2D_EIGEN` (TriangleMesh.cpp 1038, 1042,
+    1327-1329): `rotate2d` through eigen-min; every call there turns a vector
+    with x 0, where both forms agree.
+  - `GCODE_PATH_CONFLICT_CHECK` (Print.cpp 2803-2830, ConflictChecker.cpp
+    223-287, Print.hpp 1147-1155) and `WIPE_TOWER_CONFLICT_BUCKET` (Print.cpp
+    4396, 5855-5888; ConflictChecker.cpp 229-241, 274-281): `Print::process`
+    ends with the conflict check over each object's first instance and the
+    fake wipe tower. Two cubes on rafts and a tee under its tower give
+    slicer_cli's conflict; the command line's refusal (exit 155) and the
+    `toolpath_conflict` event are not wired (kept open in
+    `gcode_path_conflicts.py`). No identical job has a conflict.
+  - Format/3mf (not live: Prusa-format projects): the layer height profile
+    and the layer config ranges stored (3mf.cpp 2873-2963) and loaded
+    (868-875, 1104-1159), the legacy print config and
+    `handle_legacy_project_loaded` (1023-1044, 3244-3253); fourteen
+    exporter and five importer functions verified against the pin's
+    `store_3mf` and `load_3mf`.
+  - cgal-min: `Triangulation_3`, `Delaunay_triangulation_3` (700 point sets:
+    every cell, neighbour, finite edge and facet in order) and
+    `triangulate_hole`'s default call (400 meshes, 778 holes, the cell
+    blocks' address order taken as an input); MeshBoolean's and
+    TextureToColor's `triangulate_hole` default to it. qhull-min: qhull's
+    poly lists, `qh_createsimplex`, `qh_maxsimplex`, `qh_initialvertices`,
+    the hyperplanes, `qh_distplane`, `qh_getangle`, the centrum and
+    `qh_setfacetplane`, bit for bit. New crate mcut-min: Shewchuk's
+    `orient2d` and `orient3d` (12,000 cases) and mcut's math.cpp (4,000),
+    bit for bit.
+  - Verified against the pin: ConflictChecker (twelve functions), Eigen's
+    `homogeneous`, `prescale` and `pretranslate`, `Polygon::transform` (it
+    summed unfused and truncated; no caller), nineteen Format/3mf functions,
+    CGAL's `triangulate_hole`.
+  - Findings: clang on arm64 folds the negation of `-(a*b + c)` into one
+    FNMADD, `fma(-a, b, -c)`, one level deep, so an exact zero comes out +0
+    where `-(fma(a, b, c))` gives -0 (qhull's hyperplanes, mcut's math).
+    Left open: the command line's conflict refusal and event; the printable
+    area check (slicer_cli exits 152 for two cubes with the tower turned 90
+    degrees, with the same G-code); painted objects by object; qhull's hull
+    construction; mcut's kernel.
 - R1045. The fixtures keep R1044's bytes with the round's twelve new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the ninety-eight identical jobs stay

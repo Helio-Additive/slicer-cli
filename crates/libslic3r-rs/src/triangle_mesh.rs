@@ -1112,13 +1112,49 @@ pub fn its_make_cylinder(r: f64, h: f64, fa: f64) -> indexed_triangle_set {
     mesh
 }
 
-/// Eigen `Rotation2Df(angle) * v` for a 2D float vector.
-/// Eigen rotates by `[cos -sin; sin cos] * v`.
+/// Eigen `Rotation2Df(angle) * v` for a 2D float vector (TriangleMesh.cpp 1038, 1042, 1327-1329).
+/// Eigen rotates by `[cos -sin; sin cos] * v`; R1046 ROTATE2D_EIGEN (faithful): as the pin's build evaluates it,
+/// `fma(m(r, 1), v(1), m(r, 0) * v(0))` per row (eigen-min `Rotation2Df::mul_vec`); `=0`, the unfused products. Every
+/// call in this file rotates a vector whose x is zero, where the two agree.
 #[inline]
 fn rotate2d(angle: f32, v: Vec2f) -> Vec2f {
+    if crate::faithful_gate("ROTATE2D_EIGEN") {
+        let p = eigen_min::geometry::rotation_2d::Rotation2Df::new(angle).mul_vec(&[v[0], v[1]]);
+        return Vec2f::new(p[0], p[1]);
+    }
     let c = angle.cos();
     let s = angle.sin();
     Vec2f::new(c * v[0] - s * v[1], s * v[0] + c * v[1])
+}
+
+#[cfg(test)]
+mod rotate2d_tests {
+    use super::{rotate2d, Vec2f};
+    use std::io::Read;
+
+    /// rotate2d against the pin's `Eigen::Rotation2Df(a) * v` (tests/data/eigen_rotation2d, the F rows: angle, vector,
+    /// then the product at columns 10-11).
+    #[test]
+    fn rotate2d_matches_eigen_rotation2df() {
+        let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/eigen_rotation2d/vectors.txt.gz")).expect("vectors");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
+        let hf = |s: &str| f32::from_bits(u32::from_str_radix(s, 16).expect("hex"));
+        let (mut n, mut bad) = (0usize, 0usize);
+        for row in text.lines() {
+            let t: Vec<&str> = row.split_ascii_whitespace().collect();
+            if t[0] != "F" {
+                continue;
+            }
+            let p = rotate2d(hf(t[1]), Vec2f::new(hf(t[2]), hf(t[3])));
+            n += 1;
+            if p[0].to_bits() != hf(t[10]).to_bits() || p[1].to_bits() != hf(t[11]).to_bits() {
+                bad += 1;
+            }
+        }
+        assert!(n > 0);
+        assert_eq!(bad, 0, "{bad} of {n} rotations differ from Eigen's");
+    }
 }
 
 /// CUSTOM GENERATOR: 3D THREAD

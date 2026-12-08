@@ -3415,11 +3415,15 @@ pub use eigen_transform::{
 /// part by the factors, in double, before the cast.
 pub fn make_trafo_for_slicing(trafo16: &[f64; 16], scaling_factor: f64) -> Transform3f {
     let s = 1.0 / scaling_factor;
+    // t.prescale(Vec3d(s, s, 1.)) (eigen-min geometry/transform.rs `prescale`: row r of the affine part times
+    // other(r), R1046), then t.cast<float>()
+    let mut m: [[f64; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| trafo16[r * 4 + c]));
+    eigen_min::geometry::transform::prescale(&mut m, &[s, s, 1.0]);
     let mut t = *trafo16;
-    for c in 0..4 {
-        t[c] *= s;
-        t[4 + c] *= s;
-        t[8 + c] *= 1.0;
+    for r in 0..3 {
+        for c in 0..4 {
+            t[r * 4 + c] = m[r][c];
+        }
     }
     transform3d_cast_float(&t)
 }

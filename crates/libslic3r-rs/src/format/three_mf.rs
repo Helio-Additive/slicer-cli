@@ -12,21 +12,19 @@
 //! - `tdefl_write_image_to_png_file_in_memory_ex` -> `png_read_write::encode_png`
 //!   (pure-Rust PNG encoder already in this crate).
 //!
-//! BLOCKED(model)/BLOCKED(config) notes: the crate's `Model`/`ModelObject` is a
-//! simplified port (single merged `TriangleMesh` per object, no `ModelVolume`,
-//! no `ModelInstance` full 3D transform, no `layer_height_profile` /
-//! `layer_config_ranges` / `sla_support_points` fields) and the reflective
-//! `DynamicPrintConfig` (`set_deserialize` / `keys()` / `opt_serialize`) is not
-//! ported. Every side effect that cannot be expressed is kept as a
-//! `BLOCKED(...)` comment at the exact C++ line, following the conventions
-//! established in `format::amf`.
+//! R1045-R1046: the importer and the exporter work on the live Model (ModelObject::volumes, ModelVolume::source,
+//! ModelConfig, the layer height profile and layer config ranges) and the reflective DynamicPrintConfig. What the
+//! live Model still lacks (the SLA support points and drain holes) is kept as a `BLOCKED(model)` comment at the exact
+//! C++ line, following the conventions established in `format::amf`.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write as IoWrite};
 
 use log::error;
 
-use crate::calib::DynamicPrintConfig;
+/// R1046: the importer takes the reflective config too (3mf.cpp 1023-1044 `load_from_gcode_string_legacy`, 3244-3253
+/// `handle_legacy_project_loaded`).
+use crate::print_config::config_def::DynamicPrintConfig;
 /// R1045: the exporter takes the reflective config (3mf.cpp 2334, 3051-3069: `config.keys()` / `opt_serialize`).
 use crate::print_config::config_def::DynamicPrintConfig as FullDynamicPrintConfig;
 use crate::format::bbs_3mf::ConfigSubstitutionContext;
@@ -879,11 +877,8 @@ pub struct SlaDrainHole {
     pub height: f32,
 }
 
-/// `t_layer_config_ranges` == `std::map<std::pair<coordf_t, coordf_t>, ModelConfig>`
-/// (Model.hpp). BLOCKED(config): `ModelConfig` / `DynamicPrintConfig::set_deserialize`
-/// are unported; the raw `(opt_key, serialized value)` pairs read from the
-/// archive are retained losslessly per (min_z, max_z) range key.
-type TLayerConfigRanges = Vec<((f64, f64), Vec<(String, String)>)>;
+/// `t_layer_config_ranges` == `std::map<std::pair<coordf_t, coordf_t>, ModelConfig>` (Slicing.hpp), the live Model's.
+type TLayerConfigRanges = crate::model::TLayerConfigRanges;
 
 // ---------------------------------------------------------------------------
 // _3MF_Base (3mf.cpp:374-389)
@@ -1505,18 +1500,17 @@ impl<'a> _3MF_Importer<'a> {
 
             // m_layer_heights_profiles are indexed by a 1 based model object index.
             // 3mf.cpp:868-870
-            let _obj_layer_heights_profile =
-                self.m_layer_heights_profiles.get(&(object_second + 1));
-            // BLOCKED(model): `model_object->layer_height_profile.set(...)` — the
-            // simplified ModelObject has no layer_height_profile; the map is only
-            // filled by `_extract_layer_heights_profile_config_from_archive`, whose
-            // call site is commented out in C++ (3mf.cpp:771-774), so it is empty.
+            // (the map is filled only by `_extract_layer_heights_profile_config_from_archive`, whose call site the
+            // pin comments out, 3mf.cpp 771-774.)
+            if let Some(profile) = self.m_layer_heights_profiles.remove(&(object_second + 1)) {
+                self.m_model.objects[model_object_idx].layer_height_profile.set(&profile);
+            }
 
             // m_layer_config_ranges are indexed by a 1 based model object index.
-            // 3mf.cpp:873-875
-            let _obj_layer_config_ranges = self.m_layer_config_ranges.get(&(object_second + 1));
-            // BLOCKED(model): `model_object->layer_config_ranges = ...` — same as above
-            // (call site commented out at 3mf.cpp:775-778).
+            // 3mf.cpp:873-875 (call site of the extraction commented out at 775-778)
+            if let Some(ranges) = self.m_layer_config_ranges.remove(&(object_second + 1)) {
+                self.m_model.objects[model_object_idx].layer_config_ranges = ranges;
+            }
 
             // m_sla_support_points are indexed by a 1 based model object index.
             // 3mf.cpp:878-882
@@ -1796,8 +1790,11 @@ impl<'a> _3MF_Importer<'a> {
         //FIXME Loading a "will be one day a legacy format" of configuration in a form of a G-code comment.
         // Each config line is prefixed with a semicolon (G-code comment), that is ugly.
         // ConfigBase::load_from_gcode_string_legacy(config, buffer.data(), config_substitutions);
-        // BLOCKED(config): `ConfigBase::load_from_gcode_string_legacy` requires
-        // the reflective DynamicPrintConfig layer, which is unported.
+        // FIDELITY-NOTE: through a substitution context of its own (the importer's is the placeholder type).
+        use crate::config::ConfigBase;
+        let mut substitutions =
+            crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
+        let _ = _config.load_from_gcode_string_legacy(Some(&buffer), &mut substitutions);
     }
 
     /// 3mf.cpp:1042-1102
@@ -1886,8 +1883,6 @@ impl<'a> _3MF_Importer<'a> {
     /// 3mf.cpp:1104-1159
     /// C++: `void _extract_layer_config_ranges_from_archive(...)`
     /// NOTE: the call site is commented out in BambuStudio (3mf.cpp:775-778).
-    /// BLOCKED(config): `config.set_deserialize(opt_key, value, config_substitutions)`
-    /// is unported; the raw `(opt_key, value)` pairs are retained losslessly.
     #[allow(dead_code)]
     fn _extract_layer_config_ranges_from_archive(
         &mut self,
@@ -1924,7 +1919,11 @@ impl<'a> _3MF_Importer<'a> {
         // 3mf.cpp:1118-1157 — for (const auto& object : objects_tree.get_child("objects"))
         let mut obj_idx: i32 = -1;
         let mut obj_valid = false;
-        let mut config_ranges: TLayerConfigRanges = Vec::new();
+        let mut config_ranges: TLayerConfigRanges = TLayerConfigRanges::new();
+        // FIDELITY-NOTE: the importer's substitution context is the placeholder type (format/bbs_3mf.rs); the ranges'
+        // configs read their keys through a context of their own, whose substitutions are not handed back.
+        let mut range_substitutions =
+            crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
         let mut in_range = false;
         let mut curr_range_key: (f64, f64) = (0.0, 0.0);
         let mut curr_range_options: Vec<(String, String)> = Vec::new();
@@ -1951,7 +1950,7 @@ impl<'a> _3MF_Importer<'a> {
                                 obj_valid = false;
                             } else {
                                 obj_valid = true;
-                                config_ranges = Vec::new();
+                                config_ranges = TLayerConfigRanges::new();
                             }
                         }
                         "range" if obj_valid => {
@@ -1990,19 +1989,25 @@ impl<'a> _3MF_Importer<'a> {
                     match name.as_str() {
                         "option" => {
                             if let Some(opt_key) = curr_opt_key.take() {
-                                // 3mf.cpp:1149 — config.set_deserialize(opt_key, value, ...)
-                                // BLOCKED(config): raw pair retained.
+                                // 3mf.cpp:1146-1149 (deserialized when the range closes)
                                 curr_range_options
                                     .push((opt_key, std::mem::take(&mut curr_opt_value)));
                             }
                         }
                         "range" => {
                             if in_range {
-                                // 3mf.cpp:1152 — config_ranges[{min_z, max_z}].assign_config(...)
-                                config_ranges.push((
-                                    curr_range_key,
-                                    std::mem::take(&mut curr_range_options),
-                                ));
+                                // 3mf.cpp:1142-1152 — DynamicPrintConfig config; config.set_deserialize(opt_key, value,
+                                // config_substitutions) for each option; config_ranges[{min_z, max_z}].assign_config(config)
+                                let mut config = DynamicPrintConfig::new();
+                                for (opt_key, value) in std::mem::take(&mut curr_range_options) {
+                                    use crate::config::ConfigBase;
+                                    let _ = config.set_deserialize(&opt_key, &value, &mut range_substitutions, false);
+                                }
+                                let key = (
+                                    ordered_float::OrderedFloat(curr_range_key.0),
+                                    ordered_float::OrderedFloat(curr_range_key.1),
+                                );
+                                config_ranges.entry(key).or_default().assign_config_data(&config);
                                 in_range = false;
                             }
                         }
@@ -3051,11 +3056,8 @@ impl<'a> _3MF_Importer<'a> {
             return;
         }
 
-        // 3mf.cpp:1926 — instance.set_transformation(t);
-        // BLOCKED(model): the simplified `model::Instance` stores only an
-        // offset, a Z rotation (degrees) and per-axis scale; the X/Y rotation
-        // and mirror components of the full Transformation are dropped
-        // (same convention as format::amf, AMF.cpp:874-878 port).
+        // 3mf.cpp:1926 — instance.set_transformation(t); (the full Transformation, below; the instance's earlier
+        // position / rotation_z / scale fields, which other code of the port still reads, are kept in step with it)
         let offset = t.get_offset();
         let rotation: Vec3d = t.get_rotation();
         instance.position = Point3F::new(offset.x, offset.y, offset.z);
@@ -3530,9 +3532,8 @@ impl Offsets {
     }
 }
 
-// 3mf.cpp:2280 — `typedef std::map<const ModelVolume*, Offsets> VolumeToOffsetsMap;`
-// BLOCKED(model): no ModelVolume; the simplified model exposes exactly one
-// merged volume per object, keyed by its index (always 0).
+// 3mf.cpp:2280 — `typedef std::map<const ModelVolume*, Offsets> VolumeToOffsetsMap;`, keyed here by the volume's
+// index in its object (the exporter looks volumes up in `object.volumes` order).
 type VolumeToOffsetsMap = BTreeMap<usize, Offsets>;
 
 /// 3mf.cpp:2282-2291
@@ -4306,20 +4307,26 @@ impl _3MF_Exporter {
         // 3mf.cpp:2875
         debug_assert!(is_decimal_separator_point());
         // 3mf.cpp:2876-2877
-        let out = String::new();
+        let mut out = String::new();
 
         // 3mf.cpp:2879-2895
         let mut count: u32 = 0;
-        for _object in &model.objects {
+        for object in &model.objects {
             count += 1;
-            // 3mf.cpp:2882-2894 —
-            //   const std::vector<double>& layer_height_profile = object->layer_height_profile.get();
-            //   if (size >= 4 && size % 2 == 0) { out += "object_id=%d|" + ";%f"-joined profile + "\n"; }
-            // BLOCKED(model): the simplified ModelObject has no
-            // layer_height_profile; the profile is always absent, so nothing is
-            // appended (matches a model without profiles in C++).
+            let layer_height_profile = object.layer_height_profile.get();
+            if layer_height_profile.len() >= 4 && layer_height_profile.len() % 2 == 0 {
+                // sprintf(buffer, "object_id=%d|", count);
+                out += &format!("object_id={}|", count);
+                // Store the layer height profile as a single semicolon separated list: "%f" / ";%f".
+                for (i, v) in layer_height_profile.iter().enumerate() {
+                    if i != 0 {
+                        out.push(';');
+                    }
+                    out += &format!("{:.6}", v);
+                }
+                out += "\n";
+            }
         }
-        let _ = count;
 
         // 3mf.cpp:2897-2902
         if !out.is_empty() {
@@ -4342,24 +4349,66 @@ impl _3MF_Exporter {
         model: &Model,
     ) -> bool {
         // 3mf.cpp:2909-2910
-        let out = String::new();
+        let mut out = String::new();
+        // The ptree (objects.object / range / option), written as boost::property_tree::write_xml writes it with
+        // default settings: the declaration line, then the elements without indentation, the attributes in insertion
+        // order and the characters `&`, `<`, `>`, `"`, `'` as entities (xml_parser_utils.hpp encode_char_entities);
+        // a double through the stream translator at max_digits10 (stream_translator.hpp customize_stream).
+        fn encode(text: &str) -> String {
+            let mut out = String::with_capacity(text.len());
+            for c in text.chars() {
+                match c {
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '&' => out.push_str("&amp;"),
+                    '"' => out.push_str("&quot;"),
+                    '\'' => out.push_str("&apos;"),
+                    c => out.push(c),
+                }
+            }
+            out
+        }
+        let mut tree = String::new();
 
         // 3mf.cpp:2912-2938
         let mut object_cnt: u32 = 0;
-        for _object in &model.objects {
+        for object in &model.objects {
             object_cnt += 1;
-            // 3mf.cpp:2915-2937 —
-            //   const t_layer_config_ranges& ranges = object->layer_config_ranges;
-            //   builds a ptree: objects.object(<xmlattr>.id) / range(min_z,max_z) /
-            //   option(<xmlattr>.opt_key, config.opt_serialize(opt_key))
-            // BLOCKED(model)+BLOCKED(config): the simplified ModelObject has no
-            // layer_config_ranges and ModelConfig::opt_serialize is unported;
-            // ranges are always absent, so the tree stays empty.
+            let ranges = &object.layer_config_ranges;
+            if !ranges.is_empty() {
+                // pt::ptree& obj_tree = tree.add("objects.object",""); obj_tree.put("<xmlattr>.id", object_cnt);
+                tree += &format!("<object id=\"{}\">", object_cnt);
+                // Store the layer config ranges.
+                for (range, config) in ranges {
+                    // store minX and maxZ
+                    tree += &format!(
+                        "<range min_z=\"{}\" max_z=\"{}\">",
+                        general_format(range.0.into_inner(), DOUBLE_MAX_DIGITS10),
+                        general_format(range.1.into_inner(), DOUBLE_MAX_DIGITS10)
+                    );
+                    // store range configuration
+                    for opt_key in config.keys() {
+                        let value = config.option(&opt_key).and_then(|o| o.serialize().ok()).unwrap_or_default();
+                        tree += &format!("<option opt_key=\"{}\">{}</option>", encode(&opt_key), encode(&value));
+                    }
+                    tree += "</range>";
+                }
+                tree += "</object>";
+            }
         }
-        let _ = object_cnt;
 
-        // 3mf.cpp:2940-2953 — pt::write_xml + "beautification" replace_all
-        // passes; the tree is always empty here, so `out` stays empty.
+        // 3mf.cpp:2940-2953
+        if !tree.is_empty() {
+            out = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<objects>{}</objects>", tree);
+            // Post processing("beautification") of the output string for a better preview
+            out = out.replace("><object", ">\n <object");
+            out = out.replace("><range", ">\n  <range");
+            out = out.replace("><option", ">\n   <option");
+            out = out.replace("></range>", ">\n  </range>");
+            out = out.replace("></object>", ">\n </object>");
+            // OR just
+            out = out.replace("><", ">\n<");
+        }
 
         // 3mf.cpp:2955-2960
         if !out.is_empty() {
@@ -4731,17 +4780,25 @@ pub const DRAIN_HOLES_FORMAT_VERSION: u32 = 1;
 //FIXME provide a version of PrusaSlicer that stored the project file (3MF).
 /// 3mf.cpp:3236-3247
 /// C++: `static void handle_legacy_project_loaded(unsigned int version_project_file, DynamicPrintConfig& config)`
-fn handle_legacy_project_loaded(_version_project_file: u32, _config: &mut DynamicPrintConfig) {
-    // 3mf.cpp:3240-3246 —
-    //   if (! config.has("brim_object_gap"))
-    //       if (auto *opt_elephant_foot = config.option<ConfigOptionFloat>("elefant_foot_compensation", false); opt_elephant_foot) {
-    //           // Conversion from older PrusaSlicer which applied brim separation equal to elephant foot compensation.
-    //           auto *opt_brim_separation = config.option<ConfigOptionFloat>("brim_object_gap", true);
-    //           opt_brim_separation->value = opt_elephant_foot->value;
-    //       }
-    // BLOCKED(config): `ConfigBase::has` / typed `option<ConfigOptionFloat>`
-    // require the reflective DynamicPrintConfig layer, which is unported (the
-    // placeholder carries no options, so there is nothing to convert).
+fn handle_legacy_project_loaded(_version_project_file: u32, config: &mut DynamicPrintConfig) {
+    use crate::config::{ConfigBase, ConfigOptionFloat, ConfigOptionResolver};
+    // 3mf.cpp:3246
+    if !config.has("brim_object_gap") {
+        // 3mf.cpp:3247 — config.option<ConfigOptionFloat>("elefant_foot_compensation", false)
+        let elephant_foot = config
+            .option("elefant_foot_compensation")
+            .and_then(|o| o.as_any().downcast_ref::<ConfigOptionFloat>())
+            .map(|o| o.value);
+        if let Some(value) = elephant_foot {
+            // Conversion from older PrusaSlicer which applied brim separation equal to elephant foot compensation.
+            // 3mf.cpp:3249-3250
+            if let Ok(Some(opt)) = config.option_mut("brim_object_gap", true) {
+                if let Some(brim_separation) = opt.as_any_mut().downcast_mut::<ConfigOptionFloat>() {
+                    brim_separation.value = value;
+                }
+            }
+        }
+    }
 }
 
 /// 3mf.cpp:3249-3261

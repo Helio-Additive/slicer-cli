@@ -8253,5 +8253,84 @@
    "CoolingLine::adjustable"
   ],
   "evidence": "tests/g_code_editor_cooling_line_native_parity.rs: 1,800 lines built by the pin's own CoolingLine (tests/data/g_code_editor_cooling_line/gen.cpp, GCodeEditor.hpp 71-103): random type flags (adjustable, external, first internal perimeter), times, lengths, feature sets; total_time, total_length, total_time_max (float bits) and the three adjustable overloads (gcode/g_code_editor.rs adjustable(), adjustable_legacy(bool), adjustable_with_features(AdjustableFeatureType); 257 / 341 / 236 true) all equal. Note: the checklist lists CoolingLine::adjustable three times; only the overload without arguments carries the C++ name in the Rust file."
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1046,
+  "evidence": "tests/eigen_homogeneous_native_parity.rs (eigen_homogeneous_matches_the_pin) against tests/data/eigen_homogeneous/gen.cpp, which links the pin's libslic3r compiled with the engine's flags: crates/eigen-min geometry/homogeneous.rs transform_mul_colwise_homogeneous (Transform.h transform_right_product_impl for an Affine transform and HDim rows, Homogeneous.h homogeneous_left_product_impl: rows 0 and 1 a packet, fma(m2, z, fma(m1, y, m0 * x)), row 2 read alone, m0 * x + (m1 * y + m2 * z), then the translation) equals Point.cpp's transform of Pointf3s (double) and of std::vector<Vec3f> with a Transform3f (float), Polygon::transform (Polygon.cpp 402), transform of a Linef3 (Line.cpp 18) and BoundingBoxf3::transformed (BoundingBox.cpp 279) on 1,500 random affine transforms with 2 to 13 points, bit for bit; geometry/transform.rs prescale (Transform::prescale, other.asDiagonal() times the affine rows) then cast<float> as TriangleMeshSlicer.cpp 1949 make_trafo_for_slicing does, and pretranslate (Transform::pretranslate, translation() += other, Brim.cpp 830 / Print.hpp 422) on the same 1,500 transforms, bit for bit. The engine's triangle_mesh_slicer.rs make_trafo_for_slicing, geometry/point.rs transform and geometry/polygon.rs Polygon::transform now call them.",
+  "functions": [
+   "MatrixBase::homogeneous",
+   "MatrixBase::prescale",
+   "MatrixBase::pretranslate"
+  ]
+ },
+ {
+  "unit": "Polygon",
+  "round": 1046,
+  "evidence": "tests/eigen_homogeneous_native_parity.rs (eigen_homogeneous_matches_the_pin) against tests/data/eigen_homogeneous/gen.cpp, which links the pin's libslic3r: geometry/polygon.rs Polygon::transform (src columns {x, y, 0}, dst = trafo * src.colwise().homogeneous() through eigen-min geometry/homogeneous.rs, then Point(double, double), coord_t(lrint(x))) gives the pin's points in 1,500 of 1,500 polygons of 2 to 13 points under random affine transforms (the earlier body summed unfused and truncated).",
+  "functions": [
+   "Polygon::transform"
+  ]
+ },
+ {
+  "unit": "Format/3mf",
+  "round": 1046,
+  "functions": [
+   "store_3mf",
+   "_3MF_Exporter::save_model_to_file",
+   "_3MF_Exporter::_save_model_to_file",
+   "_3MF_Exporter::_add_content_types_file_to_archive",
+   "_3MF_Exporter::_add_relationships_file_to_archive",
+   "_3MF_Exporter::_add_model_file_to_archive",
+   "_3MF_Exporter::_add_object_to_model_stream",
+   "_3MF_Exporter::_add_mesh_to_object_stream",
+   "_3MF_Exporter::_add_build_to_model_stream",
+   "_3MF_Exporter::_add_layer_height_profile_file_to_archive",
+   "_3MF_Exporter::_add_layer_config_ranges_file_to_archive",
+   "_3MF_Exporter::_add_print_config_file_to_archive",
+   "_3MF_Exporter::_add_model_config_file_to_archive",
+   "_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive"
+  ],
+  "evidence": "tests/three_mf_store_native_parity.rs store_3mf_writes_the_pins_entries against tests/data/three_mf_store (gen.cpp, the pin's Format/3mf.cpp store_3mf linked from the engine build): a Model of two objects (one of two instances, a rotated instance, a modifier volume with its own offset, object and volume settings, a layer height profile and two layer config ranges) and a three-key print config stored by the pin and by format/three_mf.rs; all 7 archive entries ([Content_Types].xml, _rels/.rels, 3D/3dmodel.model, the layer heights profile, the layer config ranges XML, Slic3r_PE.config, Slic3r_PE_model.config) equal byte for byte, apart from the model file's two date lines."
+ },
+ {
+  "unit": "Format/3mf",
+  "round": 1046,
+  "functions": [
+   "load_3mf",
+   "handle_legacy_project_loaded",
+   "_3MF_Importer::_generate_volumes",
+   "_3MF_Importer::_create_object_instance",
+   "_3MF_Importer::_apply_transform"
+  ],
+  "evidence": "tests/three_mf_store_native_parity.rs load_3mf_reads_the_pins_file_as_the_pin and load_3mf_converts_the_legacy_brim_gap_as_the_pin against tests/data/three_mf_store (the pin's load_3mf of the pin's own pin.3mf): the config, the three objects (the per-instance split), every instance matrix, every volume's name, type, facet and vertex counts, bounding box, config, matrix and source data equal to the pin's printout (%.17g); with a config holding elefant_foot_compensation, brim_object_gap is added from it when absent and kept when present, as the pin's."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1046,
+  "evidence": "crates/cgal-min/tests/triangulate_hole_default_native_parity.rs (vectors from crates/cgal-min/tests/data/triangulate_hole_default/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::triangulate_hole(pmesh, h, out) with its default named parameters, as MeshBoolean.cpp 347 and TextureToColor/Repair.hpp 97 call it, i.e. Triangulate_hole_polyline_DT over a Delaunay_triangulation_3 of the hole's points, then the search over all triangles when that finds no valid patch, on every border cycle PMP::extract_boundary_cycles finds, in that order, on Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh from shuffled soups: grids with holes (planar, folded, height fields), UV spheres and boxes with faces removed, planar and warped rings with collinear points, planar and warped star-shaped holes whose border edges the Delaunay triangulation misses; the address order of the triangulation's cell blocks, which decides its Finite_edges_iterator order, recorded from a log of operator new and given to the port): per hole the faces appended to the output iterator, and the whole mesh after all holes (every vertex index with its removed flag, halfedge and point bits, every halfedge with target, face, next and prev, every edge's removed flag, every face with its removed flag and halfedge), equal in all 400 meshes / 778 holes (64 with cell blocks out of address order; 777 filled with 6,711 faces, 1 left open); arms reached (measured with temporary counters, removed): all border edges in the triangulation in dimension 2 (410) and 3 (333), fill_by_extra_triangles's Edge_graph in dimension 2 (30) and 3 (5), the fall-back to the search over all triangles (7); 1 passed. The Delaunay triangulation itself: crates/cgal-min/tests/delaunay_triangulation_3_native_parity.rs (gen tests/data/delaunay_triangulation_3/gen.cpp: the range insertion of (point, index) pairs as Triangulate_hole_polyline_DT does it, on 700 point sets: regular polygons (cocircular), rectangle rings, warped rings, random integer points (cospherical), one to four points, zig-zags, points on a sphere, collinear and coplanar runs with repeated points, clouds of up to 120 points): the dimension (0: 16, 1: 36, 2: 212, 3: 436 cases), every vertex's info and cell, every cell's vertices and neighbors in the containers' order, 59,432 finite edges in iteration order and 261,114 facets of their facet circulators equal; 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::triangulate_hole"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/triangulate_hole.rs (triangulate_hole: the default call; triangulate_hole_with_cell_block_address_ranks takes the allocator's order of the cell blocks, triangulate_hole uses increasing addresses: FIDELITY-NOTE), internal/hole_filling/triangulate_hole_polygon_mesh.rs (triangulate_hole_polygon_mesh with use_delaunay_triangulation), internal/hole_filling/triangulate_hole_polyline.rs (Triangulate_hole_polyline_DT: operator(), triangulate_DT over the Dt_search_space trait, construct_3D_triangulation, fill_by_extra_triangles; Incident_facet_circulator<2> / <3> and Incident_facet_circulator_base; Edge_graph with boost::unordered_set<int>'s iteration order; triangulate_hole_polyline with the fall-back to Triangulate_hole_polyline), new delaunay_triangulation_3.rs (insert_with_info with spatial_sort_3, insert, the perturbed side_of_oriented_sphere / coplanar_side_of_bounded_circle, side_of_sphere, side_of_circle), triangulation_3.rs (locate with structural filtering: inexact_locate, exact_locate with its own default-seeded rand48; insert in dimension <= 1, insert_in_edge, insert_outside_convex_hull, insert_outside_affine_hull, find_conflicts, insert_in_conflict, finite_edges, incident_facets), triangulation_data_structure_3.rs (insert_increase_dimension, insert_in_edge, _insert_in_small_hole, _insert_in_hole with recursive and non-recursive create_star_3, create_star_2, reorient, the edge iterator with address-compared cells, the cell and facet circulators), spatial_sort.rs (Hilbert_sort_median_3, spatial_sort_3), kernel_ft_c3.rs (determinant 4x4, side_of_oriented_sphereC3, coplanar_side_of_bounded_circleC3), Epick side_of_oriented_sphere_3 / coplanar_side_of_bounded_circle_3 / compare_xyz_3 / equal_3, boost/unordered.rs (boost::hash<int>). Not reached: Triangulate_hole_polyline_DT's dimension < 2 return (a hole whose points are collinear) and create_star_3 (the conflict zones of these holes have at most 128 boundary facets, so _insert_in_small_hole runs)."
+ },
+ {
+  "unit": "GCode/ConflictChecker",
+  "round": 1046,
+  "functions": [
+   "point_map_grid_index",
+   "nearly_equal",
+   "line_rasterization",
+   "ConflictChecker::line_intersect",
+   "ConflictChecker::find_inter_of_lines",
+   "LinesBucket::valid",
+   "LinesBucket::raise",
+   "LinesBucket::curBottomZ",
+   "LinesBucket::curLines",
+   "LinesBucketQueue::getCurrBottomZ",
+   "LinesBucketQueue::valid",
+   "LinesBucketQueue::getCurLines"
+  ],
+  "evidence": "tests/conflict_checker_native_parity.rs against tests/data/conflict_checker/vectors.txt.gz, written by tests/data/conflict_checker/gen.cpp, which includes the pin's GCode/ConflictChecker.cpp: 1,500 line_rasterization calls on the default grid (int64_t(scale_(1)) = 99999) with point_map_grid_index on another grid and nearly_equal; 4,000 line_intersect calls (crossings, touching ends, collinear overlaps, same object, support roles; 520 conflicts); 600 find_inter_of_lines calls over 2-41 lines of up to three objects (163 conflicts); 300 LinesBucketQueue walks of one to five buckets (empty buckets, equal bottom_z, offsets) through emplace_back_bucket, getCurLines and getCurrBottomZ as find_inter_of_lines_in_diff_objs walks them (ConflictChecker.cpp 248-255): every grid, result, line count, bottom z (float bits), first and last line and id equal (gcode/conflict_checker.rs). LinesBucket::curRange and LinesBucketQueue::emplace_back_bucket run too but are partial rows (linear scans for lower_bound / upper_bound, an index queue for the pointer heap) and are not claimed."
  }
 ]

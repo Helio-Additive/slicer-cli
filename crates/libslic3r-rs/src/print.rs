@@ -161,6 +161,17 @@ pub struct Print {
     /// Print (brim.rs `live::make_live_brim`). Kept apart from `model`, which other live code reads.
     live_brim_model: Option<Model>,
 
+    /// R1046 GCODE_PATH_CONFLICT_CHECK: `m_conflict_result` (Print.hpp), the first toolpath conflict between two
+    /// objects that Print::process found (Print.cpp 2810-2830), read through [`Print::get_conflict_string`].
+    pub conflict_result: Option<crate::gcode::g_code_processor::ConflictResult>,
+    /// R1046 GCODE_PATH_CONFLICT_CHECK: `m_fake_wipe_tower.outer_wall` (Print.cpp 4396, `wipe_tower.get_outer_wall()`
+    /// at the end of `_make_wipe_tower`): the tower's outer wall and brim per Z, in the tower's frame. `None` when the
+    /// C++ tower driver did not run.
+    pub fake_wipe_tower_outer_wall: Option<Vec<(f32, Vec<crate::geometry::Polyline>)>>,
+    /// R1046: `m_no_check` (Print.hpp, `set_no_check_flag`; main.cpp 11892-11894 `--no_check`), which skips the
+    /// conflict check (Print.cpp 2810). False unless the caller sets it.
+    pub no_check: bool,
+
     /// R1027 (gate LIVE_PRINT_EXTRUDERS): the Model [`Print::extruders`] reads (the project's, its
     /// paint included); kept apart from `model` and `live_brim_model`, which other live code reads.
     extruders_model: Option<Model>,
@@ -658,6 +669,9 @@ impl Print {
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
             live_brim_model: None,
+            conflict_result: None,
+            fake_wipe_tower_outer_wall: None,
+            no_check: false,
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
@@ -6621,10 +6635,63 @@ impl Print {
             }
         });
 
-        // Print.cpp:2244-2269
-        // bool has_adaptive_layer_height = false;
-        // ... conflict checker ...
-        // TODO: Port conflict checker
+        // Print.cpp 2803-2830. R1046 GCODE_PATH_CONFLICT_CHECK (faithful): unless `m_no_check`, the toolpaths of every
+        // two objects are checked for a conflict (ConflictChecker::find_inter_of_lines_in_diff_objs, each object at its
+        // first instance's shift) and the first one found is kept in `m_conflict_result`, which the command line
+        // reads (main.cpp 12177-12187, the slice mode). FIDELITY-NOTE: the fake wipe tower's bucket (Print.cpp
+        // 2814-2817) is not given (conflict_checker.rs `find_inter_of_lines_in_diff_objs_shifted`). `=0`: no check.
+        self.conflict_result = None;
+        // Print.cpp 2814-2818: with a prime tower, the fake tower at the plate's tower position plus the rib offset
+        // (`set_pos`, Print.hpp 744) and its outer wall per Z (`getTrueExtrusionLayersFromWipeTower`, Print.cpp
+        // 5855-5888). R1046 WIPE_TOWER_CONFLICT_BUCKET (faithful): `=0` leaves the tower out.
+        let tower_layers = if crate::faithful_gate("WIPE_TOWER_CONFLICT_BUCKET") {
+            self.fake_wipe_tower_outer_wall.as_ref().map(|outer| {
+                let pos = (
+                    self.config.wipe_tower_x as f32 + self.wipe_tower_rib_offset.x,
+                    self.config.wipe_tower_y as f32 + self.wipe_tower_rib_offset.y,
+                );
+                crate::gcode::conflict_checker::true_extrusion_layers_from_wipe_tower(outer, pos)
+            })
+        } else {
+            None
+        };
+        if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !self.no_check && (self.objects.len() > 1 || tower_layers.is_some()) {
+            let sf = crate::libslic3r::SCALING_FACTOR;
+            let shift_of = |o: &PrintObject| -> crate::geometry::Point {
+                let (cx, cy) = o.slice_center_offset;
+                let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
+                if let Some((sx, sy)) = o.instance_shift {
+                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                        own = (sx as f64 * sf, sy as f64 * sf);
+                    }
+                }
+                crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
+            };
+            // `obj->model_object()->name`: the job's Model as the pin's print sees it (the live brim's), else the
+            // live Print's own.
+            let name_of = |o: &PrintObject| -> String {
+                self.live_brim_model
+                    .as_ref()
+                    .and_then(|m| m.objects.get(o.model_object_id))
+                    .map(|m| m.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| self.model.objects.get(o.model_object_id).map(|m| m.name.clone()))
+                    .unwrap_or_default()
+            };
+            let names: Vec<String> = self.objects.iter().map(|o| name_of(o)).collect();
+            let objs: Vec<(&PrintObject, crate::geometry::Point, &str)> =
+                self.objects.iter().zip(names.iter()).map(|(o, n)| (o, shift_of(o), n.as_str())).collect();
+            let found =
+                crate::gcode::conflict_checker::ConflictChecker::find_inter_of_lines_in_diff_objs_shifted(&objs, tower_layers);
+            if let Some(c) = &found {
+                log::error!("gcode path conflicts found between {} and {}", c.obj_name1, c.obj_name2);
+            }
+            self.conflict_result = found;
+        }
+        if crate::probe_enabled("CONFLICT_PROBE") {
+            eprintln!("CONFLICT_PROBE objects {} result {:?}", self.objects.len(),
+                self.conflict_result.as_ref().map(|c| (c.obj_name1.clone(), c.obj_name2.clone(), c.height)));
+        }
 
         // Print.cpp:2271
         // BOOST_LOG_TRIVIAL(info) << "Slicing process finished." << log_memory_info();
@@ -6640,6 +6707,15 @@ impl Print {
         }
 
         Ok(())
+    }
+
+    /// Print.hpp 1147-1155 `std::string get_conflict_string() const` (R1046 GCODE_PATH_CONFLICT_CHECK).
+    pub fn get_conflict_string(&self) -> String {
+        let mut result = String::new();
+        if let Some(c) = &self.conflict_result {
+            result = format!("Found gcode path conflicts between object {} and {}", c.obj_name1, c.obj_name2);
+        }
+        result
     }
 
     /// Generate skirt (first-layer outline for priming/bed adhesion)
@@ -11202,6 +11278,8 @@ impl Print {
             wipe_tower.set_layer(back.print_z as f32, layer_height as f32, 0, false, true);
         }
         self.wipe_tower_final_purge = Some(wipe_tower.tool_change(u32::MAX as usize, false, false));
+        // :4396 `m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall();` (R1046 GCODE_PATH_CONFLICT_CHECK).
+        self.fake_wipe_tower_outer_wall = Some(wipe_tower.get_outer_wall());
 
         // :4387-4388
         self.wipe_tower_used_filament = wipe_tower.get_used_filament().to_vec();
@@ -11221,14 +11299,32 @@ impl Print {
         // Rotation2D::toRotationMatrix (cos, -sin; sin, cos) times the point, a
         // row being `m(i,0) * x + m(i,1) * y`, contracted.
         let (sin_a, cos_a) = (alpha.sin(), alpha.cos());
+        // R1046 WIPE_TOWER_ROTATION (faithful): `Eigen::Rotation2Df(alpha) * pt` is `toRotationMatrix() * vec`, a 2x2
+        // lazy product whose rows are one packet, `fma(m(r, 1), vec(1), m(r, 0) * vec(0))` (crates/eigen-min
+        // Rotation2Df::mul_vec), evaluated before `out += m_wipe_tower_pos + m_rib_offset` (GCode.cpp 762-766);
+        // the driver keeps each result's tower-local start for append_tcr's G-code transform. `=0`: the rows
+        // `fma(m(r, 0), x, m(r, 1) * y)` and no local positions (append_tcr then transforms without the rotation).
+        let rotation_gate = crate::faithful_gate("WIPE_TOWER_ROTATION");
         let transform_wt_pt = |pt: Vec2f| -> Vec2f {
-            let out = Vec2f::new(cos_a.mul_add(pt.x, -sin_a * pt.y), sin_a.mul_add(pt.x, cos_a * pt.y));
+            let out = if rotation_gate {
+                let [x, y] = eigen_min::geometry::rotation_2d::Rotation2Df::new(alpha).mul_vec(&[pt.x, pt.y]);
+                Vec2f::new(x, y)
+            } else {
+                Vec2f::new(cos_a.mul_add(pt.x, -sin_a * pt.y), sin_a.mul_add(pt.x, cos_a * pt.y))
+            };
             out + offset
         };
         for layer in tool_changes.iter_mut() {
             for tcr in layer.iter_mut() {
                 if tcr.priming {
                     continue;
+                }
+                if rotation_gate {
+                    // GCode.cpp 768-771: `tool_change_start_pos` is the start for a result that is not a tool change.
+                    tcr.local_start_pos = Some(tcr.start_pos);
+                    tcr.local_tool_change_start_pos =
+                        Some(if tcr.is_tool_change { tcr.tool_change_start_pos } else { tcr.start_pos });
+                    tcr.local_rotation = alpha;
                 }
                 tcr.start_pos = transform_wt_pt(tcr.start_pos);
                 tcr.end_pos = transform_wt_pt(tcr.end_pos);

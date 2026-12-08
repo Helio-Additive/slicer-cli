@@ -79,6 +79,14 @@ fn build_model() -> (Model, DynamicPrintConfig) {
         i0.set_offset(&Vec3d::new(20.0, 30.0, 15.0));
         i0.set_rotation(&Vec3d::new(0.0, 0.0, 0.5));
         ob.add_instance().set_offset(&Vec3d::new(-40.0, 10.0, 15.0));
+        // R1046: a layer height profile and two layer config ranges.
+        ob.layer_height_profile.set(&[0.0, 0.2, 10.0, 0.3, 30.0, 0.2]);
+        let key = |a: f64, b: f64| (ordered_float::OrderedFloat(a), ordered_float::OrderedFloat(b));
+        let r0 = ob.layer_config_ranges.entry(key(2.0, 5.5)).or_default();
+        r0.set_deserialize("layer_height", "0.1", &mut subs, false).unwrap();
+        r0.set_deserialize("wall_loops", "3", &mut subs, false).unwrap();
+        let r1 = ob.layer_config_ranges.entry(key(10.25, 12.125)).or_default();
+        r1.set_deserialize("sparse_infill_density", "30%", &mut subs, false).unwrap();
     }
     {
         let ob = model.add_object_new();
@@ -140,7 +148,7 @@ fn store_3mf_writes_the_pins_entries() {
             (name.to_owned(), String::from_utf8(unhex(hex)).unwrap())
         })
         .collect();
-    assert_eq!(pin.len(), 5);
+    assert_eq!(pin.len(), 7);
     assert_eq!(ours.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), pin.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>());
     for ((name, text), (_, want)) in ours.iter().zip(&pin) {
         assert_eq!(without_dates(text), without_dates(want), "{name}");
@@ -151,9 +159,8 @@ fn store_3mf_writes_the_pins_entries() {
 fn load_3mf_reads_the_pins_file_as_the_pin() {
     let path = format!("{}/pin.3mf", data_dir());
     let mut model = Model::new();
-    // FIDELITY-NOTE: the importer takes the placeholder config (format/three_mf.rs; the pin's 3mf.cpp 791-794 has the
-    // print config read commented out, so nothing reaches it: "config 0").
-    let mut config = slicer::calib::DynamicPrintConfig::default();
+    // The pin's 3mf.cpp 791-794 has the print config read commented out, so nothing reaches the config: "config 0".
+    let mut config = DynamicPrintConfig::new();
     let mut subs = slicer::format::bbs_3mf::ConfigSubstitutionContext::new();
     let ok = load_3mf(&path, &mut config, &mut subs, &mut model, false).expect("load_3mf");
     let mut out = vec![format!("load {} objects {}", ok as i32, model.objects.len())];
@@ -194,6 +201,34 @@ fn load_3mf_reads_the_pins_file_as_the_pin() {
             ));
         }
     }
-    let pin: Vec<String> = pin_lines().into_iter().skip_while(|l| !l.starts_with("load ")).collect();
+    let pin: Vec<String> =
+        pin_lines().into_iter().skip_while(|l| !l.starts_with("load ")).take_while(|l| !l.starts_with("legacy ")).collect();
+    assert_eq!(out, pin);
+}
+
+/// 3mf.cpp 3244-3253 `handle_legacy_project_loaded`, run by load_3mf on the config it is given: brim_object_gap takes
+/// elefant_foot_compensation's value when the config has no brim_object_gap.
+#[test]
+fn load_3mf_converts_the_legacy_brim_gap_as_the_pin() {
+    let path = format!("{}/pin.3mf", data_dir());
+    let mut out = Vec::new();
+    for with_gap in 0..2 {
+        let mut legacy = DynamicPrintConfig::new();
+        legacy.set_deserialize_strict("elefant_foot_compensation", "0.15", false).unwrap();
+        if with_gap == 1 {
+            legacy.set_deserialize_strict("brim_object_gap", "0.3", false).unwrap();
+        }
+        let mut again = Model::new();
+        let mut subs = slicer::format::bbs_3mf::ConfigSubstitutionContext::new();
+        load_3mf(&path, &mut legacy, &mut subs, &mut again, false).expect("load_3mf");
+        let mut keys = legacy.keys();
+        keys.sort();
+        let mut line = format!("legacy {}", with_gap);
+        for key in &keys {
+            line.push_str(&format!(" {}={}", key, legacy.opt_serialize(key).unwrap()));
+        }
+        out.push(line);
+    }
+    let pin: Vec<String> = pin_lines().into_iter().filter(|l| l.starts_with("legacy ")).collect();
     assert_eq!(out, pin);
 }

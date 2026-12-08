@@ -1,13 +1,13 @@
 //! CGAL/Polygon_mesh_processing/internal/Hole_filling/Triangulate_hole_polygon_mesh.h (CGAL 5.4):
 //! `Tracer_polyhedron` (the patch of the lookup table added to the mesh) and
-//! `triangulate_hole_polygon_mesh` with `use_delaunay_triangulation == false` and `use_cdt ==
-//! false` (see triangulate_hole_polyline.rs for the open Delaunay arm).
+//! `triangulate_hole_polygon_mesh` with `use_cdt == false` (the default of every libslic3r call),
+//! with or without the Delaunay search space.
 
 use std::collections::BTreeMap;
 
 use crate::boost::graph::euler_operations as euler;
 use crate::polygon_mesh_processing::internal::hole_filling::triangulate_hole_polyline::{
-    triangulate_hole_polyline_all_space, Is_valid_existing_edges_and_degenerate_triangle, Lookup_table, Tracer, Weight_calculator, Weight_min_max_dihedral_and_area,
+    triangulate_hole_polyline, Is_valid_existing_edges_and_degenerate_triangle, Lookup_table, Tracer, Weight_calculator, Weight_min_max_dihedral_and_area,
 };
 use crate::surface_mesh::{Point_3, SM_Face_index, SM_Halfedge_index, SM_Vertex_index, Surface_mesh};
 
@@ -71,6 +71,22 @@ impl Tracer for Tracer_polyhedron<'_> {
 /// the patch (`NOT_VALID()` with no output when a boundary vertex repeats or no patch is valid);
 /// the new faces are appended to `out`.
 pub fn triangulate_hole_polygon_mesh_all_space(pmesh: &mut Surface_mesh, border_halfedge: SM_Halfedge_index, out: &mut Vec<SM_Face_index>) -> Weight_min_max_dihedral_and_area {
+    triangulate_hole_polygon_mesh(pmesh, border_halfedge, out, false, None)
+}
+
+/// Triangulate_hole_polygon_mesh.h:90-198 `triangulate_hole_polygon_mesh(pmesh, border_halfedge,
+/// out, vpmap, use_delaunay_triangulation, k, use_cdt, max_squared_distance)` with `use_cdt ==
+/// false`: as `triangulate_hole_polygon_mesh_all_space`, the patch searched by
+/// `triangulate_hole_polyline(P, Q, tracer, WC, use_delaunay_triangulation)` (the Delaunay search
+/// space first when asked, the whole space when it finds nothing). `cell_block_address_ranks`: the
+/// allocator's order of the Delaunay triangulation's cell blocks (`None`: increasing addresses).
+pub fn triangulate_hole_polygon_mesh(
+    pmesh: &mut Surface_mesh,
+    border_halfedge: SM_Halfedge_index,
+    out: &mut Vec<SM_Face_index>,
+    use_delaunay_triangulation: bool,
+    cell_block_address_ranks: Option<Vec<usize>>,
+) -> Weight_min_max_dihedral_and_area {
     let mut p: Vec<Point_3> = Vec::new();
     let mut q: Vec<Point_3> = Vec::new();
     let mut p_edges: Vec<SM_Halfedge_index> = Vec::new();
@@ -124,5 +140,5 @@ pub fn triangulate_hole_polygon_mesh_all_space(pmesh: &mut Surface_mesh, border_
     // fill hole using polyline function, with custom tracer for PolygonMesh
     let mut tracer = Tracer_polyhedron { out, pmesh, p: &p_edges };
 
-    triangulate_hole_polyline_all_space(&p, &q, &mut tracer, &wc)
+    triangulate_hole_polyline(&p, &q, &mut tracer, &wc, use_delaunay_triangulation, cell_block_address_ranks)
 }

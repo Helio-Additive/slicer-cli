@@ -664,6 +664,46 @@ pub fn get_all_layers_extrusion_paths_from_object(obj: &PrintObject) -> ObjectEx
     oe
 }
 
+/// R1046 GCODE_PATH_CONFLICT_CHECK: Print.cpp 5855-5888 `FakeWipeTower::getTrueExtrusionLayersFromWipeTower` on the
+/// live tower's outer wall (`outer_wall`, WipeTower::get_outer_wall: per Z the wall and brim polylines in the tower's
+/// frame) at `pos` (the fake tower's `pos`, `set_pos`: the plate's tower position plus the rib offset): one layer per
+/// Z, its paths moved by `{scale_(pos.x()), scale_(pos.y())}` (Point(double, double): lrint), `bottom_z` the Z less its
+/// height (the first Z itself, then the step from the previous one).
+pub fn true_extrusion_layers_from_wipe_tower(outer_wall: &[(f32, Vec<crate::geometry::Polyline>)], pos: (f32, f32)) -> ExtrusionLayers {
+    let mut wtels = ExtrusionLayers { layers: Vec::new(), type_: ExtrusionLayersType::WipeTower };
+    let mut layer_heights: Vec<f32> = Vec::with_capacity(outer_wall.len());
+    for (i, (z, _)) in outer_wall.iter().enumerate() {
+        if i == 0 {
+            layer_heights.push(*z);
+        } else {
+            layer_heights.push(*z - outer_wall[i - 1].0);
+        }
+    }
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    let trans = Point::new(
+        (pos.0 as f64 / sf).round_ties_even() as crate::Coord,
+        (pos.1 as f64 / sf).round_ties_even() as crate::Coord,
+    );
+    for (index, (z, polylines)) in outer_wall.iter().enumerate() {
+        let mut el = ExtrusionLayer::default();
+        for polyline in polylines {
+            let mut path = ExtrusionPath::new(ExtrusionRole::WipeTower);
+            path.mm3_per_mm = 0.0;
+            path.width = 0.0;
+            path.height = layer_heights[index] as f64;
+            path.polyline = polyline.clone();
+            for p in path.polyline.points.iter_mut() {
+                *p = Point::new(p.x + trans.x, p.y + trans.y);
+            }
+            el.paths.push(path);
+        }
+        el.bottom_z = *z - layer_heights[index];
+        el.layer = std::ptr::null();
+        wtels.layers.push(el);
+    }
+    wtels
+}
+
 // ConflictChecker.cpp:289 `ConflictComputeResult ConflictChecker::line_intersect(...)` and the
 // supporting types are declared in ConflictChecker.hpp.
 
@@ -834,6 +874,74 @@ impl ConflictChecker {
         }
         // ConflictChecker.cpp:286 `return {};`
         None
+    }
+
+    /// R1046 GCODE_PATH_CONFLICT_CHECK: ConflictChecker.cpp 223-287 `find_inter_of_lines_in_diff_objs` as the live
+    /// print runs it: each object with `obj->instances().front().shift` (its first instance's shift, scaled: the frame
+    /// the live layers are in) and `obj->model_object()->name`. The layer scan is the one-thread reading of the
+    /// `tbb::parallel_for` (the first conflicting layer from the bottom, as a slicer_cli limited to one worker finds
+    /// it). `tower`: the fake wipe tower's layers ([`true_extrusion_layers_from_wipe_tower`]), its bucket first at the
+    /// plate origin (0, 0 on the command line's plate; ConflictChecker.cpp 229-241) and a conflict with it reported as
+    /// "WipeTower" (274-281).
+    pub fn find_inter_of_lines_in_diff_objs_shifted(
+        objs: &[(&PrintObject, Point, &str)],
+        tower: Option<ExtrusionLayers>,
+    ) -> ConflictResultOpt {
+        // ConflictChecker.cpp:226
+        if objs.len() <= 1 && tower.is_none() {
+            return None;
+        }
+        let mut conflict_queue = LinesBucketQueue::new();
+        // The tower's identity: an address no object has (the C++ passes the FakeWipeTower's).
+        let tower_tag = 0u8;
+        let tower_ptr = &tower_tag as *const u8 as *const ();
+        let has_tower = tower.is_some();
+        if let Some(wtels) = tower {
+            conflict_queue.emplace_back_bucket(wtels, tower_ptr, Point::new(0, 0));
+        }
+        // ConflictChecker.cpp:242-246
+        for (obj, shift, _) in objs {
+            let layers = get_all_layers_extrusion_paths_from_object(obj);
+            let obj_ptr = *obj as *const PrintObject as *const ();
+            conflict_queue.emplace_back_bucket(layers.perimeters, obj_ptr, *shift);
+            conflict_queue.emplace_back_bucket(layers.support, obj_ptr, *shift);
+        }
+        // ConflictChecker.cpp:248-255
+        let mut layers_lines: Vec<LineWithIDs> = Vec::new();
+        let mut bottom_zs: Vec<f32> = Vec::new();
+        while conflict_queue.valid() {
+            let lines = conflict_queue.get_cur_lines();
+            let cur_bottom_z = conflict_queue.get_curr_bottom_z();
+            bottom_zs.push(cur_bottom_z);
+            layers_lines.push(lines);
+        }
+        // ConflictChecker.cpp:257-268, on one thread.
+        let mut conflict: Option<(ConflictComputeResult, f32)> = None;
+        for i in 0..layers_lines.len() {
+            if let Some(inter_res) = Self::find_inter_of_lines(&layers_lines[i]) {
+                conflict = Some((inter_res, bottom_zs[i]));
+                break;
+            }
+        }
+        // ConflictChecker.cpp:270-286
+        let (res, conflict_print_z) = conflict?;
+        // ConflictChecker.cpp:274-281
+        if has_tower && (std::ptr::eq(res.obj1, tower_ptr) || std::ptr::eq(res.obj2, tower_ptr)) {
+            let ptr2 = if std::ptr::eq(res.obj2, tower_ptr) { res.obj1 } else { res.obj2 };
+            let name2 = objs
+                .iter()
+                .find(|(obj, _, _)| std::ptr::eq(*obj as *const PrintObject as *const (), ptr2))
+                .map(|(_, _, name)| name.to_string())
+                .unwrap_or_default();
+            return Some(ConflictResult::new("WipeTower".to_string(), name2, conflict_print_z));
+        }
+        let name_of = |ptr: *const ()| -> String {
+            objs.iter()
+                .find(|(obj, _, _)| std::ptr::eq(*obj as *const PrintObject as *const (), ptr))
+                .map(|(_, _, name)| name.to_string())
+                .unwrap_or_default()
+        };
+        Some(ConflictResult::new(name_of(res.obj1), name_of(res.obj2), conflict_print_z))
     }
 
     // ConflictChecker.cpp:289 `ConflictComputeOpt ConflictChecker::line_intersect(const LineWithID &l1, const LineWithID &l2)`

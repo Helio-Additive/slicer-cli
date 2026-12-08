@@ -7,6 +7,10 @@
 
 pub mod geom2_r;
 pub mod geom_r;
+pub mod global_r;
 pub mod libqhull_r;
 pub mod mem_r;
+pub mod poly2_r;
+pub mod poly_r;
 pub mod qset_r;
+pub mod random_r;

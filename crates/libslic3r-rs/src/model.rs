@@ -4066,7 +4066,7 @@ impl Model {
             let mut prusa_file_parser = crate::format::three_mf::PrusaFileParser::new();
             if prusa_file_parser.check_3mf_from_prusa(input_file) {
                 // for Prusa 3mf
-                let mut prusa_config = crate::calib::DynamicPrintConfig::default();
+                let mut prusa_config = crate::print_config::config_def::DynamicPrintConfig::new();
                 let mut prusa_substitutions = crate::format::bbs_3mf::ConfigSubstitutionContext::new();
                 result = crate::format::three_mf::load_3mf(input_file, &mut prusa_config, &mut prusa_substitutions, &mut model, true)
                     .map_err(|e| Exception::new(e.to_string()))?;
@@ -8042,7 +8042,7 @@ pub fn load_model(path: &PathBuf) -> crate::Result<Model> {
         }
         Some("3mf") => {
             let mut model = Model::new();
-            let mut config = crate::calib::DynamicPrintConfig::default();
+            let mut config = crate::print_config::config_def::DynamicPrintConfig::new();
             let mut config_substitutions =
                 crate::format::bbs_3mf::ConfigSubstitutionContext::default();
             let input_file = path.to_string_lossy();

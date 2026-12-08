@@ -30,6 +30,13 @@ impl Boost_hash for usize {
         *self
     }
 }
+/// boost/container_hash/detail/hash_integral.hpp 69-75: an `int` (not wider than `std::size_t`)
+/// hashes to `static_cast<std::size_t>(v)`
+impl Boost_hash for i32 {
+    fn boost_hash(&self) -> usize {
+        (*self as i64) as usize
+    }
+}
 impl Boost_hash for u32 {
     fn boost_hash(&self) -> usize {
         *self as usize

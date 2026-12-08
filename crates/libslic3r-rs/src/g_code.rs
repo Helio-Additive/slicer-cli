@@ -520,6 +520,7 @@ pub fn post_process_wipe_tower_moves_tc(
     tool_change_start_local: Option<crate::gcode::wipe_tower::Vec2f>,
 ) -> String {
     let tc_start_gate = crate::faithful_gate("TOWER_XFORM_TC_START_POS");
+    let rotation_fma = crate::faithful_gate("WIPE_TOWER_ROTATION");
     let cos_a = angle.cos();
     let sin_a = angle.sin();
     // C++ seeds old_pos with a sentinel no real coordinate matches, so the first
@@ -595,8 +596,15 @@ pub fn post_process_wipe_tower_moves_tc(
             }
 
             // transformed_pos = Rotation2Df(angle) * pos + translation
-            let tx = pos.x * cos_a - pos.y * sin_a + translation.x;
-            let ty = pos.x * sin_a + pos.y * cos_a + translation.y;
+            // R1046 WIPE_TOWER_ROTATION (faithful): the rotation's product is evaluated into a vector first, each row
+            // `fma(m(r, 1), pos(1), m(r, 0) * pos(0))` (Rotation2D.h `toRotationMatrix() * vec`; crates/eigen-min
+            // Rotation2Df::mul_vec), then the translation is added. `=0`: the rows unfused, with the translation.
+            let (tx, ty) = if rotation_fma {
+                let [rx, ry] = eigen_min::geometry::rotation_2d::Rotation2Df::new(angle).mul_vec(&[pos.x, pos.y]);
+                (rx + translation.x, ry + translation.y)
+            } else {
+                (pos.x * cos_a - pos.y * sin_a + translation.x, pos.x * sin_a + pos.y * cos_a + translation.y)
+            };
 
             if tx != old_pos.x || ty != old_pos.y {
                 let mut oss = String::from(cur_gcode_start);
@@ -712,10 +720,13 @@ pub(crate) fn append_tcr(
     // `transform_gcode`'s `pos` seed is the tower-LOCAL start (same frame as the
     // gcode body); start_pos is stored already-absolute, so recover the local
     // seed by subtracting the offset (else axis-less G1 lines double-count it).
-    let local_seed = crate::gcode::wipe_tower::Vec2f::new(
-        tcr.start_pos.x - off.x,
-        tcr.start_pos.y - off.y,
-    );
+    // R1046 WIPE_TOWER_ROTATION (faithful): the driver kept the tower-local start (GCode.cpp 766-782: `tcr.start_pos`
+    // is local, `post_process_wipe_tower_moves(tcr, m_wipe_tower_pos + m_rib_offset, alpha)`), which the offset's
+    // subtraction cannot give back once the result is rotated.
+    let local_seed = match tcr.local_start_pos.filter(|_| crate::faithful_gate("WIPE_TOWER_ROTATION")) {
+        Some(p) => p,
+        None => crate::gcode::wipe_tower::Vec2f::new(tcr.start_pos.x - off.x, tcr.start_pos.y - off.y),
+    };
     // R808: GCode.cpp:1096-1140 post_process_wipe_tower_moves subtracts the
     // extruder offset (`extruder_offset = 0x2` on Majora's printer) from every
     // transformed tower coordinate; the entry travel (tcr.start_pos) does not.
@@ -730,15 +741,22 @@ pub(crate) fn append_tcr(
     };
     // GCode.cpp:1458: the tool change's start in the tower-local frame (the tcr keeps it in bed
     // coordinates, like start_pos).
+    let rotation_gate = crate::faithful_gate("WIPE_TOWER_ROTATION") && tcr.local_start_pos.is_some();
     let tc_start_local = if tcr.is_tool_change {
-        Some(crate::gcode::wipe_tower::Vec2f::new(
-            tcr.tool_change_start_pos.x - off.x,
-            tcr.tool_change_start_pos.y - off.y,
-        ))
+        if rotation_gate {
+            tcr.local_tool_change_start_pos
+        } else {
+            Some(crate::gcode::wipe_tower::Vec2f::new(
+                tcr.tool_change_start_pos.x - off.x,
+                tcr.tool_change_start_pos.y - off.y,
+            ))
+        }
     } else {
         None
     };
-    let g = post_process_wipe_tower_moves_tc(&tcr.gcode, local_seed, off_gcode, 0.0, tc_start_local);
+    // GCode.cpp 780 `float wipe_tower_rotation = tcr.priming ? 0.f : alpha;`
+    let rotation = if rotation_gate { tcr.local_rotation } else { 0.0 };
+    let g = post_process_wipe_tower_moves_tc(&tcr.gcode, local_seed, off_gcode, rotation, tc_start_local);
     // Substitute the tower's `[change_filament_gcode]` placeholder with the
     // evaluated custom tool-change template (append_tcr, GCode.cpp:936-1058).
     // Only real tool changes carry one; the finish_layer tcr has no placeholder,
@@ -827,7 +845,15 @@ pub(crate) fn append_tcr(
                     print_z: tcr.print_z,
                     tool_change_start_pos: (tcr.tool_change_start_pos.x, tcr.tool_change_start_pos.y),
                     nozzle_z,
-                    wipe_tower_box: ((tx0 as f32 + off.x, ty0 as f32 + off.y), (tx1 as f32 + off.x, ty1 as f32 + off.y)),
+                    // GCode.cpp 997-998 `transform_wt_pt(m_wipe_tower_bbx.min/max.cast<float>())`; R1046
+                    // WIPE_TOWER_ROTATION (faithful) rotates them by the result's angle. `=0`: translated only.
+                    wipe_tower_box: if rotation_gate {
+                        let a = transform_wt_pt_rotated(tcr.local_rotation, tx0 as f32, ty0 as f32, off);
+                        let b = transform_wt_pt_rotated(tcr.local_rotation, tx1 as f32, ty1 as f32, off);
+                        ((a.x, a.y), (b.x, b.y))
+                    } else {
+                        ((tx0 as f32 + off.x, ty0 as f32 + off.y), (tx1 as f32 + off.x, ty1 as f32 + off.y))
+                    },
                     wipe_tower_bbx_on_bed: ((tx0 + off.x as f64, ty0 + off.y as f64), (tx1 + off.x as f64, ty1 + off.y as f64)),
                     is_contact: false,
                     first_layer,
@@ -1264,8 +1290,17 @@ pub(crate) fn append_tcr(
             let (mut ax0, mut ay0, mut ax1, mut ay1) =
                 (crate::Coord::MAX, crate::Coord::MAX, crate::Coord::MIN, crate::Coord::MIN);
             for (cx, cy) in corners {
-                let px = cx as f32 + off.x;
-                let py = cy as f32 + off.y;
+                // R1046 WIPE_TOWER_ROTATION (faithful): GCode.cpp 1210-1215, the corners of `scaled(m_wipe_tower_bbx)`
+                // (Point.hpp 550: a truncating cast of `v / SCALING_FACTOR`), `unscale(p).cast<float>()` through
+                // `transform_wt_pt` with the result's rotation. `=0`: the box's corners translated only.
+                let (px, py) = if rotation_gate {
+                    let sx = (cx / sf) as crate::Coord;
+                    let sy = (cy / sf) as crate::Coord;
+                    let q = transform_wt_pt_rotated(tcr.local_rotation, (sx as f64 * sf) as f32, (sy as f64 * sf) as f32, off);
+                    (q.x, q.y)
+                } else {
+                    (cx as f32 + off.x, cy as f32 + off.y)
+                };
                 let p = to_object(px as f64, py as f64);
                 ax0 = ax0.min(p.x);
                 ay0 = ay0.min(p.y);
@@ -1700,8 +1735,23 @@ impl std::ops::Add<&Vec2f> for Vec2f {
 
 /// Eigen `Rotation2Df(angle) * v`: rotates by `[cos -sin; sin cos] * v`.
 /// (Mirrors the helper used in `triangle_mesh.rs`.)
+/// R1046 WIPE_TOWER_ROTATION (faithful): WipeTowerIntegration::append_tcr's `transform_wt_pt` (GCode.cpp 762-766),
+/// `Eigen::Rotation2Df(alpha) * pt` (crates/eigen-min `Rotation2Df::mul_vec`) plus `m_wipe_tower_pos + m_rib_offset`
+/// (`off`, summed first), on the tower-local point `(x, y)`.
+fn transform_wt_pt_rotated(alpha: f32, x: f32, y: f32, off: crate::gcode::wipe_tower::Vec2f) -> crate::gcode::wipe_tower::Vec2f {
+    let [rx, ry] = eigen_min::geometry::rotation_2d::Rotation2Df::new(alpha).mul_vec(&[x, y]);
+    crate::gcode::wipe_tower::Vec2f::new(rx + off.x, ry + off.y)
+}
+
+/// R1046 WIPE_TOWER_ROTATION (faithful): Eigen evaluates `toRotationMatrix() * vec` as a 2x2 lazy product whose rows are
+/// one packet, row `r` = `fma(m(r, 1), vec(1), m(r, 0) * vec(0))` (crates/eigen-min `Rotation2Df::mul_vec`; GCode.cpp
+/// 409, 1424). `=0`: the rows unfused.
 #[inline]
 fn rotate2d(angle: f32, v: Vec2f) -> Vec2f {
+    if crate::faithful_gate("WIPE_TOWER_ROTATION") {
+        let [x, y] = eigen_min::geometry::rotation_2d::Rotation2Df::new(angle).mul_vec(&[v.x, v.y]);
+        return Vec2f::new(x, y);
+    }
     let c = angle.cos();
     let s = angle.sin();
     Vec2f::new(c * v.x - s * v.y, s * v.x + c * v.y)

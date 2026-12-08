@@ -43,6 +43,10 @@ CASES = {
     # (THREEMF_UNPRINTABLE_ITEMS).
     "two_objects_first_unprintable.3mf": ("32ba21b75633f1500f85e996e350696f3e4ad3f7e4a6317761d2c6b42fbf9a21", 14906),
     "three_objects_middle_unprintable.3mf": ("0e80014c03be22d855f6fd009eb6a3ff204932609bcbb35b2babd0c04146e040", 26475),
+    # R1046: slicer_cli's export of a cube with a modifier part (one object of two volumes): bbs_3mf.cpp 2639-2659 keeps
+    # the part's offset in its volume, so the PrintObject's centre is taken in the object's frame
+    # (THREEMF_FRAME_ALL_VOLUMES).
+    "cube_modifier.3mf": ("23ca7b694a07cfd15d27dd6389a59e4beda33602339de7af7fee9cfdf5e74819", 23102),
 }
 
 

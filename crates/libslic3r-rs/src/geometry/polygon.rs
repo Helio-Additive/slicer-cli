@@ -843,16 +843,16 @@ impl Polygon {
             return dstpoly;
         }
 
-        // Polygon.cpp:395-407 — src column = {x, y, 0}; dst = trafo * src.homogeneous();
-        // For a 4x4 affine with z=0: dst(0)=m00*x+m01*y+m03, dst(1)=m10*x+m11*y+m13.
+        // Polygon.cpp:393-403 — src.col(i) = Vec3d{x, y, 0.}; dst = trafo * src.colwise().homogeneous(): eigen-min
+        // geometry/homogeneous.rs (rows 0 and 1 a packet, row 2 alone, then the translation; R1046)
+        let affine: [[CoordF; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| trafo.get(r, c)));
+        let src: Vec<[CoordF; 3]> = self.points.iter().map(|p| [p.x as CoordF, p.y as CoordF, 0.0]).collect();
+        let dst = eigen_min::geometry::homogeneous::transform_mul_colwise_homogeneous(&affine, &src);
         for i in 0..vertices_count {
-            let x = self.points[i].x as CoordF;
-            let y = self.points[i].y as CoordF;
-            let dx = trafo.get(0, 0) * x + trafo.get(0, 1) * y + trafo.get(0, 3);
-            let dy = trafo.get(1, 0) * x + trafo.get(1, 1) * y + trafo.get(1, 3);
-            // Polygon.cpp:406 — dstpoly.points[i] = { dst(0,i), dst(1,i) };
-            // Point{double,double} -> coord_t cast (truncation toward zero).
-            dstpoly.points[i] = Point::new(dx as Coord, dy as Coord);
+            // Polygon.cpp:405-406 — dstpoly.points[i] = { dst(0,i), dst(1,i) }: Point(double x, double y), which is
+            // Vec2crd(coord_t(lrint(x)), coord_t(lrint(y))) (Point.hpp 179; coord_t is int32_t)
+            let lrint = |v: CoordF| (v.round_ties_even() as i64) as i32 as Coord;
+            dstpoly.points[i] = Point::new(lrint(dst[i][0]), lrint(dst[i][1]));
         }
         // Polygon.cpp:408
         dstpoly

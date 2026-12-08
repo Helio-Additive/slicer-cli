@@ -45,6 +45,7 @@ members = [
     "crates/libcxx-sort",
     "crates/cgal-min",
     "crates/qhull-min",
+    "crates/mcut-min",
 ]
 default-members = ["."]
 

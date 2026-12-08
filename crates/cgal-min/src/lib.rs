@@ -59,7 +59,7 @@
 //! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
 //! | `CGAL::copy_face_graph` | 328 | boost/graph/copy_face_graph.h | [`boost::graph::copy_face_graph`] (R1041; a `Surface_mesh` source) |
 //! | `PMP::extract_boundary_cycles` | 336 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
-//! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | open: its default `Delaunay_triangulation_3` arm; the search over all triangles it falls back to is [`polygon_mesh_processing::triangulate_hole`] (R1045, `use_delaunay_triangulation(false)`) |
+//! | `PMP::triangulate_hole(mesh, h, out)` | 347 | Polygon_mesh_processing/triangulate_hole.h | [`polygon_mesh_processing::triangulate_hole`] (R1046: the default call, `Triangulate_hole_polyline_DT` over [`delaunay_triangulation_3`] then the search over all triangles of R1045) |
 //! | `PMP::stitch_borders` | 389 | Polygon_mesh_processing/stitch_borders.h; Union_find.h | [`polygon_mesh_processing::stitch_borders`], [`union_find`] |
 //! | `PMP::does_bound_a_volume` | 471 | Polygon_mesh_processing/orientation.h | [`polygon_mesh_processing::orientation`] (R1042, verified; the predicate arm of `volume_connected_components`) |
 //!
@@ -88,7 +88,7 @@
 //! | `PMP::isotropic_remeshing(faces, len, mesh, np.number_of_iterations().protect_constraints(true).edge_is_constrained_map().vertex_is_constrained_map().collapse_constraints(true))` | ColorUtils 777-782 | Polygon_mesh_processing/remesh.h | open |
 //! | `PMP::face_area(f, mesh)` | ColorUtils 1470 | Polygon_mesh_processing/measure.h | open |
 //! | `PMP::extract_boundary_cycles` | Repair 63, 93 | Polygon_mesh_processing/border.h | [`polygon_mesh_processing::border`] |
-//! | `PMP::stitch_borders`, `PMP::duplicate_non_manifold_vertices`, `PMP::triangulate_hole`, `PMP::remove_degenerate_faces` | Repair 89-101, 178-198 | stitch_borders.h, manifoldness.h, triangulate_hole.h, repair_degeneracies.h | duplicate_non_manifold_vertices: [`polygon_mesh_processing::manifoldness`]; stitch_borders: [`polygon_mesh_processing::stitch_borders`]; remove_degenerate_faces: [`polygon_mesh_processing::repair_degeneracies`] (R1045); triangulate_hole open (its `Delaunay_triangulation_3` arm; see above) |
+//! | `PMP::stitch_borders`, `PMP::duplicate_non_manifold_vertices`, `PMP::triangulate_hole`, `PMP::remove_degenerate_faces` | Repair 89-101, 178-198 | stitch_borders.h, manifoldness.h, triangulate_hole.h, repair_degeneracies.h | duplicate_non_manifold_vertices: [`polygon_mesh_processing::manifoldness`]; stitch_borders: [`polygon_mesh_processing::stitch_borders`]; remove_degenerate_faces: [`polygon_mesh_processing::repair_degeneracies`] (R1045); triangulate_hole: [`polygon_mesh_processing::triangulate_hole`] (R1046) |
 //! | `PMP::repair_polygon_soup`, `PMP::orient_polygon_soup`, `PMP::polygon_soup_to_polygon_mesh` | Repair 142-171 | repair_polygon_soup.h, orient_polygon_soup.h, polygon_soup_to_polygon_mesh.h | the last two ported; repair_polygon_soup open |
 //!
 //! # What this crate ports (R1037)
@@ -138,8 +138,10 @@
 //! in place), `PMP::clip` with `do_not_modify` or `clip_volume`,
 //! `Projected_intersect_3` (crossing constraints of the corefinement's CDT: a self-intersecting
 //! mesh), and every `Polygon_mesh_processing`
-//! function marked open above (`triangulate_hole`'s Delaunay arm,
-//! `remove_self_intersections`, `isotropic_remeshing`, ...). Done since R1040: one `Surface_mesh`
+//! function marked open above (`remove_self_intersections`, `isotropic_remeshing`, ...); in R1046
+//! `Triangulation_3` / `Delaunay_triangulation_3` as the hole filling uses them
+//! ([`triangulation_data_structure_3`], [`triangulation_3`], [`delaunay_triangulation_3`]) and
+//! `triangulate_hole`'s default call. Done since R1040: one `Surface_mesh`
 //! ([`surface_mesh`]), `stitch_borders`, `does_self_intersect`, [`lazy_exact_nt`],
 //! `do_curves_intersect` ([`surface_sweep_2_algorithms`]); in R1041 [`box_intersection_d`] (with
 //! `self_intersections` on it), Epeck's lazy `Point_3` and its predicates
@@ -198,6 +200,9 @@ pub mod surface_mesh;
 pub mod surface_sweep_2;
 pub mod surface_sweep_2_algorithms;
 pub mod triangulation_2;
+pub mod triangulation_3;
+pub mod delaunay_triangulation_3;
 pub mod triangulation_data_structure_2;
+pub mod triangulation_data_structure_3;
 pub mod triangulation_line_face_circulator_2;
 pub mod union_find;

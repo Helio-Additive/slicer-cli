@@ -256,5 +256,17 @@ expect_exit island-walls-before-infill 0 -- python3 "$ROOT/tests/rust-engine/isl
 # 939-1017, GCode.cpp 5479-5537); the project is taken with THREEMF_OBJECT_FILAMENT (faithful since R1045).
 expect_exit several-objects-region-filaments 0 -- python3 "$ROOT/tests/rust-engine/several_objects_region_filaments.py" "$BIN"
 
+# A prime tower turned by wipe_tower_rotation_angle: the results, the tower's G-code, the template's box and the travel
+# around the box are turned as WipeTowerIntegration::append_tcr turns them (GCode.cpp 759-782, 997-998, 1206-1229).
+expect_exit wipe-tower-rotation 0 -- python3 "$ROOT/tests/rust-engine/wipe_tower_rotation.py" "$BIN"
+
+# An object with a modifier part: every volume is sliced in the object's own frame, `trafo_centered()` (PrintApply.cpp
+# 151-152, PrintObject.cpp 88).
+expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_frame.py" "$BIN"
+
+# Two objects whose toolpaths meet (two cubes on rafts, 2 mm apart): Print::process finds the conflict as the pin does
+# (Print.cpp 2803-2830, ConflictChecker.cpp 223-287); the slice mode's refusal (main.cpp 12177-12187) is kept OPEN.
+expect_exit gcode-path-conflicts 0 -- python3 "$ROOT/tests/rust-engine/gcode_path_conflicts.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

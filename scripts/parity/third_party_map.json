@@ -264,5 +264,11 @@
   "symbol": "Eigen::ComputeFullV",
   "rust": "crates/eigen-min/src/core/util/constants.rs:COMPUTE_FULL_V",
   "note": "Geometry.cpp 753's options of JacobiSVD<Matrix3d>; svd/jacobi_svd.rs jacobi_svd3 computes the full U and V"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::homogeneous",
+  "rust": "crates/eigen-min/src/geometry/homogeneous.rs:transform_mul_colwise_homogeneous",
+  "note": "`t * m.colwise().homogeneous()` for an Affine Transform (Point.cpp 22 / 41, Polygon.cpp 402, Line.cpp 18, BoundingBox.cpp 279), float and double"
  }
 ]

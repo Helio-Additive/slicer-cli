@@ -62,7 +62,8 @@ LIBRARIES = [
     ("boost::geometry", [r"\bboost::geometry::" + Q, r"\bbg::" + Q, r"\bbgi::" + Q],
      ["crates/libslic3r-rs/src/boost_rtree_rstar.rs"], []),
     ("boost::polygon", [r"\bboost::polygon::" + Q], ["crates/boost-polygon-voronoi/src"], [
-        ("boostvoronoi", r"\bboostvoronoi::")]),
+        # the construction of a diagram (where the stand-in computes); the reads of a built diagram follow it
+        ("boostvoronoi", r"\b(?:bv|boostvoronoi::prelude|boostvoronoi::builder)::Builder\b")]),
     ("boost (maths)", [r"\bboost::(?:multiprecision|rational|graph_traits)\b(?:::" + Q + r")?"], [], []),
     ("boost (other)", [r"\bboost::(?!geometry::|polygon::|multiprecision\b|rational\b|graph_traits\b)" + Q], [], []),
     ("libnest2d", [r"\blibnest2d::" + Q], ["crates/libslic3r-rs/src/arrange.rs"], []),
@@ -237,6 +238,9 @@ def _in_zero_arm(lines, i):
     above = "\n".join(lines[max(0, i - 7):i - 1])
     if re.search(r"(_pin|_eigen|faithful_gate)\s*\(", above) and "else" in above:
         return "else-above"
+    # Inside the `else` block (at any depth) of an `if <gate>(...) {`.
+    if _in_else_block_of_gate(lines, i):
+        return "else-block"
     # `if <gate>() { ... return ...; }` earlier in the same function: this line is the gate's =0 arm.
     for k in range(i - 2, -1, -1):
         t = lines[k]
@@ -251,6 +255,53 @@ def _in_zero_arm(lines, i):
                 return "early-return"
             break
     return None
+
+
+def _open_brace_above(lines, k, col_end=None):
+    """(line, column) of the unmatched `{` that opens the block holding position (k, col_end) (0-based line k,
+    exclusive column; None for the whole line), walking up; None at a function's start or the file's."""
+    depth = 0
+    first = True
+    while k >= 0:
+        code = lines[k].split("//", 1)[0]
+        if not first and re.match(r"\s*(pub(\(\w+\))? )?fn ", code):
+            return None
+        part = code if (col_end is None or not first) else code[:col_end]
+        for j in range(len(part) - 1, -1, -1):
+            ch = part[j]
+            if ch == "}":
+                depth += 1
+            elif ch == "{":
+                if depth == 0:
+                    return k, j
+                depth -= 1
+        first = False
+        k -= 1
+    return None
+
+
+def _in_else_block_of_gate(lines, i):
+    """Line i (1-based) is inside the `else { ... }` of an `if` whose condition calls a gate."""
+    pos = (i - 2, None)
+    for _ in range(40):
+        found = _open_brace_above(lines, pos[0], pos[1])
+        if not found:
+            return False
+        k, j = found
+        code = lines[k].split("//", 1)[0]
+        head = code[:j]
+        if re.search(r"\belse\s*$", head):
+            # the `}` closing the `if` block before `else`: find the `{` it closes
+            close = head.rfind("}")
+            if close >= 0:
+                opened = _open_brace_above(lines, k, close)
+                if opened:
+                    ok, oj = opened
+                    cond = " ".join(l.split("//", 1)[0] for l in lines[max(0, ok - 3):ok + 1])
+                    if re.search(r"\bif\b", cond) and re.search(r"(_pin|_eigen|faithful_gate)\w*\s*\(", cond):
+                        return True
+        pos = (k, j)
+    return False
 
 
 def _gate_variable(lines, i, var):
@@ -311,7 +362,7 @@ def stand_in_sites(stand_ins):
                         if line.startswith("#[cfg(test)]"):
                             in_test = True
                         code = line.split("//", 1)[0]
-                        if not in_test and rx.search(code):
+                        if not in_test and rx.search(re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)):
                             gated = bool(_in_zero_arm(lines, i)) or _only_called_from_zero_arms(lines, i)
                             out.append((crate, "%s:%d" % (rel, i), code.strip() + (" [the =0 arm of a gate]" if gated else "")))
     return out

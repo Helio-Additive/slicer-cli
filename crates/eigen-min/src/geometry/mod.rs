@@ -1,6 +1,7 @@
 //! Eigen/src/Geometry.
 pub mod angle_axis;
 pub mod euler_angles;
+pub mod homogeneous;
 pub mod ortho_methods;
 pub mod quaternion;
 pub mod rotation_2d;
