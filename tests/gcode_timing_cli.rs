@@ -113,7 +113,10 @@ fn timing_conflicts_unreadable_files_and_unavailable_results() {
         .output()
         .unwrap();
     assert_eq!(off.status.code(), Some(254));
-    assert!(String::from_utf8(off.stderr)
-        .unwrap()
-        .starts_with("--gcode-timing is not a flag"));
+    // With the timing mode off, the run reads the command line as any other: the resources line
+    // (main.cpp 13579-13590), then the refusal.
+    let stderr = String::from_utf8(off.stderr).unwrap();
+    let mut lines = stderr.lines();
+    assert!(lines.next().is_some_and(|line| line.starts_with("  Engine resources: ")));
+    assert!(lines.next().is_some_and(|line| line.starts_with("--gcode-timing is not a flag")));
 }

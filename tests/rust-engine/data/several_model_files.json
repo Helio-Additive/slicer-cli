@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded from the pinned Bambu CLI (a build limited to one worker): slicer_cli --config settings.json --slice N --outputdir out <files>, settings.json the Metadata/project_settings.config of tests/fixtures/calib_base.3mf, every file a copy of tests/rust-engine/fixtures/Cube_25.6.stl. sha256 is of out/plate_1.gcode; event is the ObjectsArranged line; result is out/result.json (the times prepare_time, export_time and sliced_time depend on the machine and are not compared); stderr_line is the refusal's line on stderr. events are, in order, every SliceProgress, ModelFileLoaded, UnrecognizedConfigKeys, ForwardCompatibilitySubstitution, ObjectsArranged and PlateOutOfRange line; settings_changes are laid over the settings file for that case. result_text is result.json's text with those times as T (nlohmann's dump(4), its numbers by Grisu2).",
+  "comment": "Recorded from the pinned Bambu CLI (a build limited to one worker): slicer_cli --config settings.json --slice N --outputdir out <files>, settings.json the Metadata/project_settings.config of tests/fixtures/calib_base.3mf, every file a copy of tests/rust-engine/fixtures/Cube_25.6.stl. sha256 is of out/plate_1.gcode; event is the ObjectsArranged line; result is out/result.json (the times prepare_time, export_time and sliced_time depend on the machine and are not compared); stderr_line is the refusal's line on stderr. events are, in order, every SliceProgress, ModelFileLoaded, UnrecognizedConfigKeys, ForwardCompatibilitySubstitution, ObjectsArranged and PlateOutOfRange line; settings_changes are laid over the settings file for that case. result_text is result.json's text with those times as T (nlohmann's dump(4), its numbers by Grisu2). stderr_first_line_prefix starts the first line of stderr on every call (main.cpp 2951-2961 configure_engine_resources, before the command line is read; the root it names depends on where the binary sits, so only the prefix is compared).",
   "cases": [
     {
       "files": [
@@ -7511,6 +7511,114 @@
         ],
         "tag": "ObjectsArranged"
       }
+    },
+    {
+      "files": [
+        "a.stl",
+        "b.stl"
+      ],
+      "slice": 3,
+      "exit": 254,
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Invalid parameters to the slicer. --slice 3 but the file has only 1 plate(s).",
+        "export_time": 0,
+        "layer_height": 0.0,
+        "plate_index": 3,
+        "prepare_time": 0,
+        "return_code": -2,
+        "sliced_plates": [],
+        "sparse_infill_density": 0.0,
+        "unknown_settings": [],
+        "wall_loops": 0
+      },
+      "stderr_line": "Error: --slice 3 but the file has only 1 plate(s)",
+      "event": {
+        "event": "input_error",
+        "message": "--slice 3 but the file has only 1 plate(s)",
+        "plate_count": 1,
+        "requested_plate": 3,
+        "tag": "PlateOutOfRange"
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Invalid parameters to the slicer. --slice 3 but the file has only 1 plate(s).\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.0,",
+        "    \"plate_index\": 3,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": -2,",
+        "    \"sliced_plates\": [],",
+        "    \"sparse_infill_density\": 0.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 0",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "input_error",
+          "message": "--slice 3 but the file has only 1 plate(s)",
+          "plate_count": 1,
+          "requested_plate": 3,
+          "tag": "PlateOutOfRange"
+        }
+      ]
+    },
+    {
+      "files": [
+        "a.stl",
+        "b.stl",
+        "c.stl"
+      ],
+      "slice": 2,
+      "exit": 254,
+      "result": {
+        "engine": "bambustudio",
+        "error_string": "Invalid parameters to the slicer. --slice 2 but the file has only 1 plate(s).",
+        "export_time": 0,
+        "layer_height": 0.0,
+        "plate_index": 2,
+        "prepare_time": 0,
+        "return_code": -2,
+        "sliced_plates": [],
+        "sparse_infill_density": 0.0,
+        "unknown_settings": [],
+        "wall_loops": 0
+      },
+      "stderr_line": "Error: --slice 2 but the file has only 1 plate(s)",
+      "event": {
+        "event": "input_error",
+        "message": "--slice 2 but the file has only 1 plate(s)",
+        "plate_count": 1,
+        "requested_plate": 2,
+        "tag": "PlateOutOfRange"
+      },
+      "result_text": [
+        "{",
+        "    \"engine\": \"bambustudio\",",
+        "    \"error_string\": \"Invalid parameters to the slicer. --slice 2 but the file has only 1 plate(s).\",",
+        "    \"export_time\": T,",
+        "    \"layer_height\": 0.0,",
+        "    \"plate_index\": 2,",
+        "    \"prepare_time\": T,",
+        "    \"return_code\": -2,",
+        "    \"sliced_plates\": [],",
+        "    \"sparse_infill_density\": 0.0,",
+        "    \"unknown_settings\": [],",
+        "    \"wall_loops\": 0",
+        "}"
+      ],
+      "events": [
+        {
+          "event": "input_error",
+          "message": "--slice 2 but the file has only 1 plate(s)",
+          "plate_count": 1,
+          "requested_plate": 2,
+          "tag": "PlateOutOfRange"
+        }
+      ]
     }
-  ]
+  ],
+  "stderr_first_line_prefix": "  Engine resources: "
 }

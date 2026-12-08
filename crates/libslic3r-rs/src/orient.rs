@@ -40,7 +40,6 @@
 //!   * `tbb::parallel_for` — no native TBB backend (wasm-safe constraint).
 
 use nalgebra::{DMatrix, DVector, Matrix3, Vector3};
-use std::collections::HashMap;
 
 use crate::libslic3r::EPSILON;
 use crate::normal_utils::Vec3f;
@@ -502,36 +501,233 @@ impl CostItems {
     }
 }
 
-/// Hash-map key mirroring the C++ `std::unordered_map<stl_normal, _, VecHash>`.
-/// Orient.cpp:106-110
-///
-/// `struct VecHash { size_t operator()(const Vec3f& n1) const {`
-/// `    return std::hash<coord_t>()(int(n1(0)*100+100)) + std::hash<coord_t>()(int(n1(1)*100+100)) * 101 + std::hash<coord_t>()(int(n1(2)*100+100)) * 10221;`
-/// `}};`
-///
-/// CRITICAL FIDELITY POINT: the C++ map uses `VecHash` only to choose the bucket;
-/// key *equality* is `std::equal_to<stl_normal>`, i.e. Eigen `Matrix::operator==`,
-/// which is bit-exact float equality on the inserted vector. The quantization to
-/// `int(n*100+100)` in `VecHash` is hashing only and never merges distinct keys.
-/// Two entries are the same map entry ONLY when the inserted `Vec3f` is exactly
-/// equal componentwise. Therefore this key stores the bit pattern of each
-/// component (canonicalizing `-0.0` to `+0.0` so the IEEE `-0.0 == 0.0`
-/// behaviour of `operator==` is preserved) rather than the 1/100 bucket, which
-/// would wrongly merge normals that merely fall into the same hash bucket.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct VecKey(u32, u32, u32);
+/// `struct VecHash` (Orient.cpp:106-110):
+/// `std::hash<coord_t>()(int(n1(0)*100+100)) + std::hash<coord_t>()(int(n1(1)*100+100)) * 101 +
+/// std::hash<coord_t>()(int(n1(2)*100+100)) * 10221`. `n1(k)*100+100` is float arithmetic that clang contracts to
+/// `fmaf(n1(k), 100, 100)`; `int(...)` truncates; libc++'s `std::hash<int32_t>` is the value converted to `size_t`
+/// (sign extended); the sum wraps in `size_t`.
+fn vec_hash(n1: &Vec3f) -> u64 {
+    let h = |v: f32| -> u64 { (v.mul_add(100.0, 100.0) as i32) as i64 as u64 };
+    h(n1[0]).wrapping_add(h(n1[1]).wrapping_mul(101)).wrapping_add(h(n1[2]).wrapping_mul(10221))
+}
 
-impl VecKey {
-    /// Build a bit-exact key mirroring Eigen `stl_normal::operator==`.
-    /// Orient.cpp:107 (hash) / std::equal_to (equality)
+/// `std::equal_to<stl_normal>`: Eigen's `operator==`, coefficient-wise float `==` (so `-0 == +0`).
+#[inline]
+fn stl_normal_eq(a: &Vec3f, b: &Vec3f) -> bool {
+    a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+}
+
+/// The node before the first node of a bucket (libc++ `__bucket_list_[i]`): the table's before-begin node
+/// (`__p1_.first()`) or a node.
+#[derive(Clone, Copy, Debug)]
+enum LibcxxBefore {
+    First,
+    Node(usize),
+}
+
+/// One node of the table (`__hash_node`): the key, its cached hash, the next node of the single list.
+struct LibcxxNode<V> {
+    key: Vec3f,
+    hash: u64,
+    next: Option<usize>,
+    value: V,
+}
+
+/// libc++'s `std::unordered_map<stl_normal, V, VecHash>` (<__hash_table>, `__hash_table<..., _UniqueKeys>`) as far
+/// as Orient.cpp uses it: `insert` / `operator[]` (`__emplace_unique_key_args`) and the iteration order of
+/// `begin()..end()`, which decides the order `std::sort` sees and so which of equal areas comes first. One singly
+/// linked list holds every node; a bucket points at the node before its first node; a new key goes after its
+/// bucket's "before" node, or to the front of the list when the bucket is empty; `max_load_factor()` is 1, and a
+/// rehash (`__rehash_unique` -> `__do_rehash`) walks the list and moves each node that does not follow a node of
+/// its bucket to the front of its bucket's run.
+struct LibcxxUnorderedMap<V> {
+    nodes: Vec<LibcxxNode<V>>,
+    /// `__p1_.first().__next_`
+    first: Option<usize>,
+    /// `__bucket_list_`
+    buckets: Vec<Option<LibcxxBefore>>,
+}
+
+impl<V> LibcxxUnorderedMap<V> {
+    fn new() -> Self {
+        Self { nodes: Vec::new(), first: None, buckets: Vec::new() }
+    }
+
+    /// `__constrain_hash`
     #[inline]
-    fn from_vec3f(n1: &Vec3f) -> Self {
-        #[inline]
-        fn bits(v: f32) -> u32 {
-            // Canonicalize -0.0 to +0.0 so that, like IEEE `==`, -0.0 keys equal +0.0.
-            (if v == 0.0 { 0.0f32 } else { v }).to_bits()
+    fn constrain_hash(h: u64, bc: usize) -> usize {
+        let bc64 = bc as u64;
+        if bc & (bc - 1) == 0 {
+            (h & (bc64 - 1)) as usize
+        } else if h < bc64 {
+            h as usize
+        } else {
+            (h % bc64) as usize
         }
-        VecKey(bits(n1[0]), bits(n1[1]), bits(n1[2]))
+    }
+
+    /// `__is_hash_power2`
+    #[inline]
+    fn is_hash_power2(bc: usize) -> bool {
+        bc > 2 && bc & (bc - 1) == 0
+    }
+
+    /// `__next_prime`: the smallest prime not below `n`.
+    fn next_prime(n: usize) -> usize {
+        let is_prime = |m: usize| -> bool {
+            if m < 2 {
+                return false;
+            }
+            let mut d = 2usize;
+            while d * d <= m {
+                if m % d == 0 {
+                    return false;
+                }
+                d += 1;
+            }
+            true
+        };
+        let mut m = n;
+        while !is_prime(m) {
+            m += 1;
+        }
+        m
+    }
+
+    /// `__next_hash_pow2`
+    fn next_hash_pow2(n: usize) -> usize {
+        if n < 2 {
+            n
+        } else {
+            1usize << (usize::BITS - (n - 1).leading_zeros())
+        }
+    }
+
+    fn next_of(&self, before: LibcxxBefore) -> Option<usize> {
+        match before {
+            LibcxxBefore::First => self.first,
+            LibcxxBefore::Node(i) => self.nodes[i].next,
+        }
+    }
+
+    fn set_next(&mut self, before: LibcxxBefore, next: Option<usize>) {
+        match before {
+            LibcxxBefore::First => self.first = next,
+            LibcxxBefore::Node(i) => self.nodes[i].next = next,
+        }
+    }
+
+    /// `__rehash_unique(n)` (`__rehash<true>`).
+    fn rehash_unique(&mut self, n: usize) {
+        let mut n = n;
+        if n == 1 {
+            n = 2;
+        } else if n & (n - 1) != 0 {
+            n = Self::next_prime(n);
+        }
+        let bc = self.buckets.len();
+        if n > bc {
+            self.do_rehash(n);
+        } else if n < bc {
+            let need = (self.nodes.len() as f32 / 1.0f32).ceil() as usize;
+            n = n.max(if Self::is_hash_power2(bc) { Self::next_hash_pow2(need) } else { Self::next_prime(need) });
+            if n < bc {
+                self.do_rehash(n);
+            }
+        }
+    }
+
+    /// `__do_rehash<true>(nbc)`.
+    fn do_rehash(&mut self, nbc: usize) {
+        self.buckets = vec![None; nbc];
+        let mut pp = LibcxxBefore::First;
+        let Some(first) = self.first else { return };
+        let mut chash = Self::constrain_hash(self.nodes[first].hash, nbc);
+        self.buckets[chash] = Some(pp);
+        let mut phash = chash;
+        pp = LibcxxBefore::Node(first);
+        let mut cp = self.nodes[first].next;
+        while let Some(c) = cp {
+            chash = Self::constrain_hash(self.nodes[c].hash, nbc);
+            if chash == phash {
+                pp = LibcxxBefore::Node(c);
+            } else if self.buckets[chash].is_none() {
+                self.buckets[chash] = Some(pp);
+                pp = LibcxxBefore::Node(c);
+                phash = chash;
+            } else {
+                // unique keys: the run to move is the node alone
+                let np = c;
+                let after = self.nodes[np].next;
+                self.set_next(pp, after);
+                let b = self.buckets[chash].expect("bucket");
+                let bnext = self.next_of(b);
+                self.nodes[np].next = bnext;
+                self.set_next(b, Some(c));
+            }
+            cp = self.next_of(pp);
+        }
+    }
+
+    /// `__emplace_unique_key_args(key, ...)`: the node of `key`, made with `make()` when the key is new.
+    fn emplace_unique(&mut self, key: Vec3f, make: impl FnOnce() -> V) -> usize {
+        let hash = vec_hash(&key);
+        let mut bc = self.buckets.len();
+        let mut chash = 0usize;
+        if bc != 0 {
+            chash = Self::constrain_hash(hash, bc);
+            if let Some(before) = self.buckets[chash] {
+                let mut nd = self.next_of(before);
+                while let Some(i) = nd {
+                    let nh = self.nodes[i].hash;
+                    if !(nh == hash || Self::constrain_hash(nh, bc) == chash) {
+                        break;
+                    }
+                    if nh == hash && stl_normal_eq(&self.nodes[i].key, &key) {
+                        return i;
+                    }
+                    nd = self.nodes[i].next;
+                }
+            }
+        }
+        let idx = self.nodes.len();
+        self.nodes.push(LibcxxNode { key, hash, next: None, value: make() });
+        let size = idx; // size() before the insertion
+        if ((size + 1) as f32) > (bc as f32) * 1.0f32 || bc == 0 {
+            let grow = 2 * bc + usize::from(!Self::is_hash_power2(bc));
+            let need = (((size + 1) as f32) / 1.0f32).ceil() as usize;
+            self.rehash_unique(grow.max(need));
+            bc = self.buckets.len();
+            chash = Self::constrain_hash(hash, bc);
+        }
+        match self.buckets[chash] {
+            None => {
+                let pn = LibcxxBefore::First;
+                self.nodes[idx].next = self.next_of(pn);
+                self.set_next(pn, Some(idx));
+                self.buckets[chash] = Some(pn);
+                if let Some(nx) = self.nodes[idx].next {
+                    let nb = Self::constrain_hash(self.nodes[nx].hash, bc);
+                    self.buckets[nb] = Some(LibcxxBefore::Node(idx));
+                }
+            }
+            Some(pn) => {
+                self.nodes[idx].next = self.next_of(pn);
+                self.set_next(pn, Some(idx));
+            }
+        }
+        idx
+    }
+
+    /// The nodes in `begin()..end()` order.
+    fn iteration_order(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.nodes.len());
+        let mut nd = self.first;
+        while let Some(i) = nd {
+            out.push(i);
+            nd = self.nodes[i].next;
+        }
+        out
     }
 }
 
@@ -611,32 +807,29 @@ impl AutoOrienter {
         areas_: &DVector<f32>,
         num_directions: i32,
     ) {
-        // Orient.cpp:236
-        let mut alignments: HashMap<VecKey, (StlNormal, f32)> = HashMap::new();
+        // Orient.cpp:236 — std::unordered_map<stl_normal, float, VecHash> alignments (libc++'s table, whose
+        // iteration order the sort below starts from; R1045)
+        let mut alignments: LibcxxUnorderedMap<f32> = LibcxxUnorderedMap::new();
         // init to 0
-        // Orient.cpp:238-239
+        // Orient.cpp:238-239 — alignments.insert(std::pair(normals_.row(i), 0));
         for i in 0..areas_.len() {
             let row = StlNormal::new(normals_[(i, 0)], normals_[(i, 1)], normals_[(i, 2)]);
-            alignments.entry(VecKey::from_vec3f(&row)).or_insert((row, 0.0));
+            alignments.emplace_unique(row, || 0.0);
         }
         // cumulate areas
-        // Orient.cpp:241-244
+        // Orient.cpp:241-244 — alignments[normals_.row(i)] += areas_(i);
         for i in 0..areas_.len() {
             let row = StlNormal::new(normals_[(i, 0)], normals_[(i, 1)], normals_[(i, 2)]);
-            let e = alignments
-                .entry(VecKey::from_vec3f(&row))
-                .or_insert((row, 0.0));
-            e.1 += areas_[i];
+            let k = alignments.emplace_unique(row, || 0.0);
+            alignments.nodes[k].value += areas_[i];
         }
 
         // typedef std::pair<stl_normal, float> PAIR;
-        // Orient.cpp:246-248
-        let mut align_counts: Vec<(StlNormal, f32)> = alignments.into_values().collect();
-        // sort by area descending (std::sort is unstable)
-        // Orient.cpp:248
-        align_counts.sort_unstable_by(|p1, p2| {
-            p2.1.partial_cmp(&p1.1).unwrap_or(std::cmp::Ordering::Equal)
-        });
+        // Orient.cpp:246-248 — std::vector<PAIR> align_counts(alignments.begin(), alignments.end()); then libc++'s
+        // std::sort (crates/libcxx-sort) by area, descending
+        let mut align_counts: Vec<(StlNormal, f32)> =
+            alignments.iteration_order().into_iter().map(|k| (alignments.nodes[k].key, alignments.nodes[k].value)).collect();
+        libcxx_sort::libcxx_sort(&mut align_counts, |p1, p2| p1.1 > p2.1);
 
         // Orient.cpp:250
         let num_directions = std::cmp::min(num_directions as usize, align_counts.len());
@@ -657,35 +850,24 @@ impl AutoOrienter {
         num_directions: i32,
     ) {
         // std::unordered_map<stl_normal, std::pair<std::vector<float>, Vec3f>, VecHash> alignments_;
-        // Orient.cpp:261
-        let mut alignments_: HashMap<VecKey, (Vec<f32>, Vec3f)> = HashMap::new();
+        // Orient.cpp:261 (libc++'s table; the vector<float> of two is an array here)
+        let mut alignments_: LibcxxUnorderedMap<([f32; 2], Vec3f)> = LibcxxUnorderedMap::new();
         // Orient.cpp:262
         let n1 = Vec3f::new(0.0, 0.0, 0.0);
         // Orient.cpp:263
-        let current_areas: Vec<f32> = vec![0.0, 0.0];
+        let current_areas: [f32; 2] = [0.0, 0.0];
         // init to 0
-        // Orient.cpp:265-267
+        // Orient.cpp:265-267 — alignments_.insert(std::pair(quantize_normals_.row(i), std::pair(current_areas, n1)));
         for i in 0..areas_.len() {
-            let qrow = StlNormal::new(
-                quantize_normals_[(i, 0)],
-                quantize_normals_[(i, 1)],
-                quantize_normals_[(i, 2)],
-            );
-            alignments_
-                .entry(VecKey::from_vec3f(&qrow))
-                .or_insert((current_areas.clone(), n1));
+            let qrow = StlNormal::new(quantize_normals_[(i, 0)], quantize_normals_[(i, 1)], quantize_normals_[(i, 2)]);
+            alignments_.emplace_unique(qrow, || (current_areas, n1));
         }
         // cumulate areas
         // Orient.cpp:269-276
         for i in 0..areas_.len() {
-            let qrow = StlNormal::new(
-                quantize_normals_[(i, 0)],
-                quantize_normals_[(i, 1)],
-                quantize_normals_[(i, 2)],
-            );
-            let e = alignments_
-                .entry(VecKey::from_vec3f(&qrow))
-                .or_insert((current_areas.clone(), n1));
+            let qrow = StlNormal::new(quantize_normals_[(i, 0)], quantize_normals_[(i, 1)], quantize_normals_[(i, 2)]);
+            let k = alignments_.emplace_unique(qrow, || (current_areas, n1));
+            let e = &mut alignments_.nodes[k].value;
             // Orient.cpp:271
             e.0[1] += areas_[i];
             // Orient.cpp:272-275
@@ -696,13 +878,11 @@ impl AutoOrienter {
         }
 
         // typedef std::pair<stl_normal, std::pair<std::vector<float>, Vec3f>> PAIR;
-        // Orient.cpp:278-280
-        let mut align_counts: Vec<(Vec<f32>, Vec3f)> = alignments_.into_values().collect();
-        // sort by accumulated area (index [1]) descending (std::sort is unstable)
-        // Orient.cpp:280
-        align_counts.sort_unstable_by(|p1, p2| {
-            p2.0[1].partial_cmp(&p1.0[1]).unwrap_or(std::cmp::Ordering::Equal)
-        });
+        // Orient.cpp:278-280 — the pairs in the table's iteration order, libc++'s std::sort by the accumulated
+        // area (first[1]), descending
+        let mut align_counts: Vec<([f32; 2], Vec3f)> =
+            alignments_.iteration_order().into_iter().map(|k| alignments_.nodes[k].value).collect();
+        libcxx_sort::libcxx_sort(&mut align_counts, |p1, p2| p1.0[1] > p2.0[1]);
 
         // Orient.cpp:282
         let num_directions = std::cmp::min(num_directions as usize, align_counts.len());
@@ -1142,6 +1322,161 @@ impl AutoOrienter {
     // Orient.cpp:491-557 — Vec3d find_cooling_direction2(...)  (TriangleMesh(its),
     //                     rotate_x/y/z, center, translate, its_face_normals)
     // Orient.cpp:559-604 — Vec3d find_cooling_direction(...)  (same as above)
+}
+
+impl AutoOrienter {
+    /// Orient.cpp 189-231 `void preprocess()`: the faces' normals (`its_face_normals`), quantized normals and areas
+    /// (`its.facet_area`), whether each face is an exterior-appearance face, and the same for the convex hull. The pin
+    /// computes the hull itself (`mesh->convex_hull_3d()`, qhull's "Qt" hull: the crate has no port of qhull) and
+    /// reads `its.get_property(i).type`; the port takes the hull and the appearance flags (one per face, or empty
+    /// for a mesh without face properties, where `get_property` gives the default type) from the caller (R1045).
+    pub fn preprocess(
+        &mut self,
+        its: &crate::normal_utils::indexed_triangle_set,
+        exterior_appearance: &[bool],
+        hull: &crate::normal_utils::indexed_triangle_set,
+    ) {
+        use crate::triangle_set_sampling::{eigen_cross3f, eigen_normalized3f};
+        // TriangleMesh.hpp 338-341 its_face_normal: face_normal(vertex).normalized(), face_normal being
+        // (v1 - v0).cross(v2 - v1).normalized()
+        let face_normal = |its: &crate::normal_utils::indexed_triangle_set, f: usize| -> Vec3f {
+            let ix = its.indices[f];
+            let (v0, v1, v2) = (its.vertices[ix[0] as usize], its.vertices[ix[1] as usize], its.vertices[ix[2] as usize]);
+            eigen_normalized3f(&eigen_normalized3f(&eigen_cross3f(&(v1 - v0), &(v2 - v1))))
+        };
+        // stl.h 251-253 facet_area: std::abs((v0 - v1).cross(v0 - v2).norm()) / 2
+        let facet_area = |its: &crate::normal_utils::indexed_triangle_set, f: usize| -> f32 {
+            let ix = its.indices[f];
+            let (v0, v1, v2) = (its.vertices[ix[0] as usize], its.vertices[ix[1] as usize], its.vertices[ix[2] as usize]);
+            let c = eigen_cross3f(&(v0 - v1), &(v0 - v2));
+            eigen_min::core::dot::norm3f(&[c.x, c.y, c.z]).abs() / 2.0
+        };
+        // Orient.cpp:192-205
+        let face_count = its.indices.len();
+        self.face_normals = (0..face_count).map(|f| face_normal(its, f)).collect();
+        self.areas = DVector::zeros(face_count);
+        self.is_apperance = DVector::zeros(face_count);
+        self.normals = DMatrix::zeros(face_count, 3);
+        self.normals_quantize = DMatrix::zeros(face_count, 3);
+        for i in 0..face_count {
+            let area = facet_area(its, i);
+            let q = self.quantize_vec3f(self.face_normals[i]);
+            for c in 0..3 {
+                self.normals[(i, c)] = self.face_normals[i][c];
+                self.normals_quantize[(i, c)] = q[c];
+            }
+            self.areas[i] = area;
+            self.is_apperance[i] = if exterior_appearance.get(i).copied().unwrap_or(false) { 1.0 } else { 0.0 };
+        }
+        // Orient.cpp:211-230 — get convex hull statistics
+        let face_count = hull.indices.len();
+        self.face_count_hull = face_count as i32;
+        self.face_normals_hull = (0..face_count).map(|f| face_normal(hull, f)).collect();
+        self.areas_hull = DVector::zeros(face_count);
+        self.normals_hull = DMatrix::zeros(face_count, 3);
+        self.normals_hull_quantize = DMatrix::zeros(face_count, 3);
+        for i in 0..face_count {
+            let area = facet_area(hull, i);
+            // We cannot use quantized vector here, the accumulated error will result in bad orientations.
+            let q = self.quantize_vec3f(self.face_normals_hull[i]);
+            for c in 0..3 {
+                self.normals_hull[(i, c)] = self.face_normals_hull[i][c];
+                self.normals_hull_quantize[(i, c)] = q[c];
+            }
+            self.areas_hull[i] = area;
+        }
+    }
+}
+
+impl AutoOrienter {
+    /// Orient.cpp 116-187 `Vec3d process()`, after `preprocess()`. The pin reads `mesh->its`, `mesh_convex_hull.its`
+    /// and the mesh's bounding box and volume; the port takes them from the caller (its AutoOrienter has no mesh
+    /// members, as for `project_vertices` and `get_features`). `results` is libc++'s
+    /// `std::unordered_map<Vec3f, CostItems, VecHash>` ([`LibcxxUnorderedMap`]) and the sort libc++'s `std::sort`
+    /// (crates/libcxx-sort), so equal unprintabilities keep the pin's order (R1045). Nothing on a slicing path calls
+    /// the orienter.
+    pub fn process(
+        &mut self,
+        its: &crate::normal_utils::indexed_triangle_set,
+        hull: &crate::normal_utils::indexed_triangle_set,
+        bbox_area: f64,
+        bbox_radius: f64,
+        volume: f32,
+    ) -> crate::geometry::geometry::Vec3d {
+        // Orient.cpp:118 — orientations = { { 0,0,-1 } }; // original orientation
+        self.orientations = vec![Vec3f::new(0.0, 0.0, -1.0)];
+        // Orient.cpp:120-122
+        let face_normals = self.face_normals.clone();
+        let normals_quantize = self.normals_quantize.clone();
+        let areas = self.areas.clone();
+        self.area_cumulation_accurate(&face_normals, &normals_quantize, &areas, 10);
+        let face_normals_hull = self.face_normals_hull.clone();
+        let normals_hull_quantize = self.normals_hull_quantize.clone();
+        let areas_hull = self.areas_hull.clone();
+        self.area_cumulation_accurate(&face_normals_hull, &normals_hull_quantize, &areas_hull, 14);
+        // Orient.cpp:124
+        self.add_principal_axes(its);
+        // Orient.cpp:126
+        self.add_supplements();
+        // Orient.cpp:128-129 — if(progressind) progressind(20); (no indicator here)
+        // Orient.cpp:131 — remove_duplicates(); (the default tolerance)
+        self.remove_duplicates(0.0000001);
+        // Orient.cpp:136 — std::unordered_map<Vec3f, CostItems, VecHash> results;
+        let mut results: LibcxxUnorderedMap<Option<CostItems>> = LibcxxUnorderedMap::new();
+        // Orient.cpp:138-149
+        for i in 0..self.orientations.len() {
+            let orientation = -self.orientations[i];
+            self.project_vertices(orientation, its, hull);
+            let mut cost_items = self.get_features(orientation, self.params.min_volume, bbox_area, bbox_radius, volume);
+            let unprintability = self.target_function(&mut cost_items, self.params.min_volume);
+            if crate::probe_enabled("ORIENT_PROCESS_PROBE") {
+                eprintln!(
+                    "ORIENT_PROCESS_PROBE cand {i} {:08x} {:08x} {:08x} {:08x}",
+                    orientation.x.to_bits(),
+                    orientation.y.to_bits(),
+                    orientation.z.to_bits(),
+                    unprintability.to_bits()
+                );
+            }
+            // results[orientation] = cost_items;
+            let k = results.emplace_unique(orientation, || None);
+            results.nodes[k].value = Some(cost_items);
+        }
+        // Orient.cpp:153-155 — std::vector<PAIR> results_vector(results.begin(), results.end()); sorted by
+        // unprintability, ascending (libc++'s std::sort over the pairs; sorted here as node indices with the same
+        // comparator, which moves the same positions)
+        let mut results_vector: Vec<usize> = results.iteration_order();
+        let unprint = |k: &usize| results.nodes[*k].value.as_ref().expect("cost").unprintability;
+        libcxx_sort::libcxx_sort(&mut results_vector, |p1, p2| unprint(p1) < unprint(p2));
+        // Orient.cpp:161-164
+        let n1 = Vec3f::new(0.0, 0.0, 1.0);
+        let first = &results.nodes[results_vector[0]];
+        let mut best_orientation = first.key;
+        let first_cost = first.value.as_ref().expect("cost");
+        self.areas_cooling = first_cost.areas_cooling.clone();
+        // Orient.cpp:166-178 — `abs` of a float is the float overload; `x.dot(n1)` a Vec3f dot (the third product
+        // fused); EPSILON a double, so the comparisons are in double.
+        use eigen_min::core::dot::dot3f;
+        let dot_n1 = |v: &Vec3f| dot3f(&[v.x, v.y, v.z], &[n1.x, n1.y, n1.z]);
+        let first_unprint = first_cost.unprintability;
+        let first_key = first.key;
+        let mut i = 1usize;
+        while i < results_vector.len().wrapping_sub(1) {
+            let node = &results.nodes[results_vector[i]];
+            let unprint_i = node.value.as_ref().expect("cost").unprintability;
+            if (((unprint_i - first_unprint).abs()) as f64) < EPSILON && (((dot_n1(&first_key) - 1.0).abs()) as f64) > EPSILON {
+                if (((dot_n1(&node.key) - 1.0).abs()) as f64) < EPSILON * EPSILON {
+                    best_orientation = n1;
+                    break;
+                }
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        // Orient.cpp:182 — return best_orientation.cast<double>();
+        crate::geometry::geometry::Vec3d::new(best_orientation.x as f64, best_orientation.y as f64, best_orientation.z as f64)
+    }
 }
 
 /// `bool isApprox(const Vec3f&, tol)` equivalent for `Vec3f` orientations.

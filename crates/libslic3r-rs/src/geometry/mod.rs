@@ -95,6 +95,8 @@ pub use point::{
 // Point.hpp:331-344 and 598-619 under the C++ names (R1028).
 // Point.cpp 251-280 `get_extents` overloads, one implementation per argument type (R1044).
 pub use point::PointsGetExtents;
+// Point.cpp 29-46 `transform(const Pointf3s&, const Transform3d&)` (R1045).
+pub use point::transform;
 pub use point::{
     apply as point_apply, has_duplicate_successive_points, has_duplicate_successive_points_closed, MinMax, MinMaxApply,
 };

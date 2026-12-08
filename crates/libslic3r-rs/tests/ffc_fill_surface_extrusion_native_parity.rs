@@ -2,7 +2,8 @@
 //! libslic3r/bambustudio/libslic3r/Fill/FillFloatingConcentric.cpp:880-1000).
 //!
 //! The vectors (`tests/data/ffc_fill_surface_extrusion/vectors.txt.gz`) are 54 fill calls of the
-//! H2D Majora job, recorded by the port's FFCDUMP probe (surface, lower-layer unsupported areas,
+//! H2D Majora job and (R1045) the 6 calls of a cube with a negative part (a slicer_cli `--export-3mf`), whose
+//! straight bridge strips have a bounding box of no height (FFC_BBOX_OVERLAP_PIN), recorded by the port's FFCDUMP probe (surface, lower-layer unsupported areas,
 //! lower sparse polygons, flow, spacing, loop clipping) and run through the pin's own code by
 //! `tests/data/ffc_fill_surface_extrusion/gen.cpp` on one thread. Every path the port makes
 //! (points, width, mm3_per_mm, height, floating-vertical-shell flag) must be bit-equal.
@@ -146,6 +147,6 @@ fn ffc_fill_surface_extrusion_matches_pin() {
         cases += 1;
     }
     eprintln!("ffc_fill_surface_extrusion: {} cases, {} pin paths, {} cases differ", cases, paths_checked, bad);
-    assert_eq!(cases, 54);
+    assert_eq!(cases, 60);
     assert_eq!(bad, 0);
 }

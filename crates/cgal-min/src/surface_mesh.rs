@@ -1918,6 +1918,26 @@ impl Surface_mesh {
     pub fn is_border_e(&self, e: SM_Edge_index) -> bool {
         self.is_border_edge(e)
     }
+    /// Surface_mesh.h:2442-2460 `degree(Vertex_index v)`: the number of halfedges around `v`
+    /// (zero for an isolated vertex)
+    pub fn degree_v(&self, v: SM_Vertex_index) -> size_type {
+        let mut h = self.halfedge_v(v);
+
+        if h == Self::null_halfedge() {
+            return 0;
+        }
+        let mut count: size_type = 0;
+        let done = h;
+        loop {
+            count += 1;
+            h = self.opposite(self.next(h));
+            if h == done {
+                break;
+            }
+        }
+
+        count
+    }
 }
 
 impl std::fmt::Debug for Surface_mesh {

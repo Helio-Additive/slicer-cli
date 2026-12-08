@@ -98,9 +98,11 @@ fn slice_dash_prefixed_model_and_replay_old_refusal() {
     assert!(!a.is_empty() && a == b);
     let disabled = run(&words, "0");
     assert_eq!(disabled.status.code(), Some(254));
-    assert!(disabled
-        .stderr
-        .starts_with(b"--single-instance is not a flag"));
+    // main.cpp 13579-13590: the resources line comes first, then the refusal.
+    let stderr = String::from_utf8_lossy(&disabled.stderr);
+    let mut lines = stderr.lines();
+    assert!(lines.next().is_some_and(|line| line.starts_with("  Engine resources: ")));
+    assert!(lines.next().is_some_and(|line| line.starts_with("--single-instance is not a flag")));
 }
 
 #[test]

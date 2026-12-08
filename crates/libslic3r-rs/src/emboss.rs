@@ -583,15 +583,15 @@ fn load_font_info(data: &[u8], index: u32) -> FontinfoOpt<'_> {
 }
 
 // Emboss.cpp:287-292
-fn remove_bad(polygons: &mut Polygons) {
+pub fn remove_bad(polygons: &mut Polygons) {
     polygons.retain(|p| p.points().len() >= 3);
 }
 
-mod for_expolygons {
+pub mod for_expolygons {
     use super::*;
 
     // Emboss.cpp:294-302
-    pub(super) fn remove_bad(expolygons: &mut ExPolygons) {
+    pub fn remove_bad(expolygons: &mut ExPolygons) {
         // Emboss.cpp:295-298
         expolygons.retain(|p| p.contour.points().len() >= 3);
         // Emboss.cpp:300-301
@@ -835,7 +835,7 @@ fn get_unique_intersections(intersections: &IntersectionsLines) -> Points {
 }
 
 // Emboss.cpp:470-480
-fn get_holes_with_points(holes: &Polygons, points: &Points) -> Polygons {
+pub fn get_holes_with_points(holes: &Polygons, points: &Points) -> Polygons {
     let mut result: Polygons = Polygons::new();
     for hole in holes {
         for p in points {
@@ -852,7 +852,7 @@ fn get_holes_with_points(holes: &Polygons, points: &Points) -> Polygons {
 
 // Emboss.cpp:482-505
 // Fill holes which create duplicits or intersections
-fn fill_trouble_holes(holes: &Polygons, duplicates: &Points, intersections: &Points, shape: &mut ExPolygons) -> bool {
+pub fn fill_trouble_holes(holes: &Polygons, duplicates: &Points, intersections: &Points, shape: &mut ExPolygons) -> bool {
     // Emboss.cpp:493-496
     if holes.is_empty() {
         return false;
@@ -875,23 +875,25 @@ fn fill_trouble_holes(holes: &Polygons, duplicates: &Points, intersections: &Poi
 
 // Emboss.cpp:507-513
 // extend functionality from Points.cpp --> collect_duplicates with address of duplicated points
-struct Duplicate {
-    point: Point,
-    indices: Vec<u32>,
+pub struct Duplicate {
+    pub point: Point,
+    pub indices: Vec<u32>,
 }
-type Duplicates = Vec<Duplicate>;
+pub type Duplicates = Vec<Duplicate>;
 
 // Emboss.cpp:514-543
-fn collect_duplicit_indices(expoly: &ExPolygons) -> Duplicates {
+pub fn collect_duplicit_indices(expoly: &ExPolygons) -> Duplicates {
     // Emboss.cpp:516
     let pts = to_points(expoly);
 
     // Emboss.cpp:518-522  initialize original index locations
     let mut idx: Vec<u32> = (0..pts.len() as u32).collect();
-    idx.sort_by(|&i1, &i2| {
+    // std::sort (libc++'s, not stable: equal points keep libc++'s order of their indices),
+    // `pts[i1] < pts[i2]` (Point.hpp: x, then y)
+    crate::clipper::libcxx_sort(&mut idx, |&i1, &i2| {
         let a = pts[i1 as usize];
         let b = pts[i2 as usize];
-        (a.x, a.y).cmp(&(b.x, b.y))
+        (a.x, a.y) < (b.x, b.y)
     });
 
     // Emboss.cpp:524-541
@@ -920,7 +922,7 @@ fn collect_duplicit_indices(expoly: &ExPolygons) -> Duplicates {
 }
 
 // Emboss.cpp:545-556
-fn get_points(duplicate_indices: &Duplicates) -> Points {
+pub fn get_points(duplicate_indices: &Duplicates) -> Points {
     let mut result: Points = Points::new();
     if duplicate_indices.is_empty() {
         return result;
@@ -1853,14 +1855,14 @@ fn add_indice(its: &mut indexed_triangle_set, f0: i32, f1: i32, f2: i32, check_p
     }
 }
 
-fn add_quad(i1: u32, i2: u32, result: &mut indexed_triangle_set, count_point: u32) {
+pub fn add_quad(i1: u32, i2: u32, result: &mut indexed_triangle_set, count_point: u32) {
     let i1_ = i1.wrapping_add(count_point);
     let i2_ = i2.wrapping_add(count_point);
     add_indice(result, i2 as i32, i2_ as i32, i1 as i32, true);
     add_indice(result, i1_ as i32, i1 as i32, i2_ as i32, true);
 }
 
-fn polygons2model_unique(shape2d: &ExPolygons, projection: &dyn IProjection, points: &Points) -> indexed_triangle_set {
+pub fn polygons2model_unique(shape2d: &ExPolygons, projection: &dyn IProjection, points: &Points) -> indexed_triangle_set {
     let shape_triangles = crate::triangulation::triangulate_expolygons_with_points(shape2d, points)
         .expect("Triangulation::triangulate(shape2d, points)");
     let count_point = points.len() as u32;
@@ -1912,7 +1914,7 @@ fn polygons2model_unique(shape2d: &ExPolygons, projection: &dyn IProjection, poi
     result
 }
 
-fn polygons2model_duplicit(
+pub fn polygons2model_duplicit(
     shape2d: &ExPolygons,
     projection: &dyn IProjection,
     points: &Points,
@@ -2355,10 +2357,10 @@ pub fn create_transformation_onto_surface(position: Vec3d, normal: Vec3d, up_lim
 // ===========================================================================
 
 // Emboss.cpp:1981-1982  using Coord2 = double; using P2 = Eigen::Matrix<Coord2, 2, 1>;
-type Coord2 = f64;
+pub type Coord2 = f64;
 
 // Emboss.cpp:1984-2050
-fn point_in_distance(
+pub fn point_in_distance(
     distance_sq: Coord2,
     polygon_point: &mut PolygonPoint,
     i: usize,
@@ -2453,11 +2455,11 @@ fn point_in_distance(
     true
 }
 
-mod by_distance {
+pub mod by_distance {
     use super::*;
 
     // Emboss.cpp:2076-2086 (anonymous namespace)
-    pub(super) fn point_in_distance(distance: i32, p: &mut PolygonPoint, polygon: &Polygon) {
+    pub fn point_in_distance(distance: i32, p: &mut PolygonPoint, polygon: &Polygon) {
         let distance_sq = (distance as Coord2) * (distance as Coord2);
         let mut is_first = true;
         for i in 1..polygon.points().len() {
@@ -2471,7 +2473,7 @@ mod by_distance {
 }
 
 // Emboss.cpp:2088-2099 (anonymous namespace)
-fn point_in_reverse_distance(distance: i32, p: &mut PolygonPoint, polygon: &Polygon) {
+pub fn point_in_reverse_distance(distance: i32, p: &mut PolygonPoint, polygon: &Polygon) {
     let distance_sq = (distance as Coord2) * (distance as Coord2);
     let mut is_first = true;
     let is_reverse = true;

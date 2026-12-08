@@ -8,7 +8,10 @@ of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libsl
 sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
 one worker. Objects with settings
 of their own slice with them (#55 step 3, R1043 THREEMF_OBJECT_OWN_SETTINGS), and so does a part with settings of
-its own (R1044 THREEMF_OBJECT_PARTS). The two cubes with a
+its own (R1044 THREEMF_OBJECT_PARTS); a part's own filament is dropped on an object of one volume (R1045
+THREEMF_PART_EXTRUDER_LOAD; the project is cubes.3mf with that one metadata line added), and two objects may share
+one mesh. A build item that is not printable stays out of the print (R1045 THREEMF_UNPRINTABLE_ITEMS; projects
+edited from slicer_cli's exports by that one attribute). The two cubes with a
 settings file (`--config`) keep the project's keys the file does not state, as main.cpp loads it over the project.
 
 Usage: python3 threemf_several_objects.py <slicer_cli-rust>
@@ -29,6 +32,17 @@ CASES = {
     # R1044: slicer_cli's export of two cubes on filaments 1 and 2 with one filament_settings_id: the object's extruder 2
     # is past the project's filaments, so bbs_3mf.cpp 2676-2685 makes it filament 1 on load.
     "two_objects_extruder_past_filaments.3mf": ("cf5bc90ae19643e9cd978cbedcd2edd062eaab1e0a04bbe3583087b78216e6d8", 26457),
+    # R1045: cubes.3mf with `extruder` 2 on the first object's only part: bbs_3mf.cpp 2686-2688 erases a part's extruder
+    # when its object has one volume, so slicer_cli slices it as cubes.3mf (THREEMF_PART_EXTRUDER_LOAD).
+    "two_objects_part_extruder_one_volume.3mf": ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718),
+    # R1045: slicer_cli's export of one cube with `--clone-objects 2`: the second object's component names the first's
+    # mesh (bbs_3mf.cpp `_generate_volumes_new`, 5682-5697 and 5762-5765, a volume on a shared mesh).
+    "two_objects_shared_mesh.3mf": ("522b4a47840fcb5e6c356f1e3bc1da2b8e6cb7258c99c58e514927859c82a143", 26457),
+    # R1045: cubes.3mf with the first build item `printable="0"`, and slicer_cli's export of three cubes with the middle
+    # one so: bbs_3mf.cpp 4535-4537 gives the instance that flag, PrintApply.cpp 147-148 no PrintObject
+    # (THREEMF_UNPRINTABLE_ITEMS).
+    "two_objects_first_unprintable.3mf": ("32ba21b75633f1500f85e996e350696f3e4ad3f7e4a6317761d2c6b42fbf9a21", 14906),
+    "three_objects_middle_unprintable.3mf": ("0e80014c03be22d855f6fd009eb6a3ff204932609bcbb35b2babd0c04146e040", 26475),
 }
 
 
@@ -61,6 +75,21 @@ def main():
         got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
         if run.returncode != 0 or got != ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718):
             print(f"FAIL cubes.3mf --config: exit {run.returncode}, sha256 / lines {got}")
+            failures += 1
+    # R1045 THREEMF_UNPRINTABLE_ITEMS: slicer_cli's export of one cube with its only build item `printable="0"`: the pin
+    # applies a Print without objects and its export throws (GCode.cpp 2812-2814), reported as main.cpp 12304-12309
+    # reports it: the slicing_error event on stdout, the sentence and the hint on stderr, exit 1, no G-code.
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile(os.path.join(DATA, "one_object_unprintable.3mf"), os.path.join(tmp, "one.3mf"))
+        run = subprocess.run([binary, "-o", "out.gcode", "one.3mf"], cwd=tmp, capture_output=True, text=True)
+        events = [line for line in run.stdout.splitlines() if '"slicing_error"' in line]
+        want_event = ('[[SLICER_EVENT]] {"event":"slicing_error","kind":"N6Slic3r12SlicingErrorE",'
+                      '"message":"No object can be printed. Maybe too small","phase":"export_gcode"}')
+        want_err = ["", "\u274c G-code export failed (N6Slic3r12SlicingErrorE): No object can be printed. Maybe too small", "",
+                    "Slicing succeeded, but export needs additional configuration."]
+        err = [line for line in run.stderr.splitlines() if not line.startswith("  Engine resources: ")]
+        if run.returncode != 1 or events != [want_event] or err != want_err or os.path.exists(os.path.join(tmp, "out.gcode")):
+            print(f"FAIL one_object_unprintable.3mf: exit {run.returncode}, events {events}, stderr {err}")
             failures += 1
     # Objects with settings of their own (R1043 THREEMF_OBJECT_OWN_SETTINGS): the two cubes with wall_loops 4 on a.stl,
     # and with wall_loops 1 and a 40% sparse infill on b.stl, each object sliced with its own region and object configs

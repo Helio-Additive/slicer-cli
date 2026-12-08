@@ -296,11 +296,28 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
 /// cli_command_line.cpp 75–126,137–155,388–422. A value-taking option
 /// consumes the next word even when that word spells the timing flag.
 pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
+    option_requested(args, "gcode-timing")
+}
+
+/// main.cpp 13579-13590: whether the command line asks for `--layout-plan`, in any spelling the
+/// parser takes (`-layout-plan`, `--layout-plan`, an inline `=value`), which keeps the
+/// "Engine resources" line off stderr. FIDELITY-NOTE: main.cpp reads it from a dry
+/// `parse_command_line`, which stops at the first refused word; this scan reads the words as
+/// [`gcode_timing_requested`] does, past any word the parse would refuse. slicer_cli-rust refuses
+/// `--layout-plan` by name either way, so only the presence of that one stderr line can differ,
+/// on a command line that is refused before it.
+pub(crate) fn layout_plan_requested(args: &[String]) -> bool {
+    option_requested(args, "layout-plan")
+}
+
+/// cli_command_line.cpp 388–422, the scan `gcode_timing_requested` makes, for the option `flag`:
+/// options until a bare `--`, a value-taking option consuming the next word.
+fn option_requested(args: &[String], flag: &str) -> bool {
     fn split_option(word: &str) -> Option<(&str, bool)> {
         let option = word.strip_prefix("--").or_else(|| word.strip_prefix('-'))?;
         Some(option.split_once('=').map_or((option, false), |(name, _)| (name, true)))
     }
-    if !args.iter().any(|word| matches!(split_option(word), Some(("gcode-timing", _)))) {
+    if !args.iter().any(|word| matches!(split_option(word), Some((name, _)) if name == flag)) {
         return false;
     }
     let mut words = args.iter();
@@ -309,7 +326,7 @@ pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
             break;
         }
         let Some((name, inline)) = split_option(word) else { continue };
-        if name == "gcode-timing" {
+        if name == flag {
             return true;
         }
         if !inline && timing_option_takes_value(name) {

@@ -438,8 +438,8 @@ pub fn duplicate_objects_arranged(
     arrange_objects(model, bed, params, vfn);
 }
 
-/// main.cpp 2893-2909 `engine_profiles_dir` and 2934-2938 `engine_resources_root` (Bambu build): the resources root the
-/// front end hands `set_resources_dir` (`configure_engine_resources`, 2950-2961): the parent of the first profiles
+/// main.cpp 2258-2272 `engine_profiles_dir` and 2918-2940 `engine_resources_root` (Bambu build): the resources root the
+/// front end hands `set_resources_dir` (`configure_engine_resources`, 2951-2961): the parent of the first profiles
 /// directory that exists beside the executable (a checkout's references/BambuStudio/resources/profiles one or two
 /// levels up, a package's resources/profiles), canonical; `None` when there is none (slicer_cli then prints
 /// `Engine resources: <not found>`). The main.cpp list ends with one absolute path of its author's machine, left out

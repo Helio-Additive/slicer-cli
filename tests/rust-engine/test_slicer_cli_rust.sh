@@ -248,5 +248,13 @@ expect_exit arrange-support-brim-width 0 -- python3 "$ROOT/tests/rust-engine/arr
 # A 3MF project of several objects (model parts): one PrintObject per build item, slicer_cli's G-code byte for byte (#55).
 expect_exit threemf-several-objects 0 -- python3 "$ROOT/tests/rust-engine/threemf_several_objects.py" "$BIN"
 
+# An object of several regions (a modifier part): an island's walls of every region, then its infill of every region
+# (GCode.cpp 5973-6000).
+expect_exit island-walls-before-infill 0 -- python3 "$ROOT/tests/rust-engine/island_walls_before_infill.py" "$BIN"
+
+# Two objects whose regions print on other filaments share the tool loop and the prime tower (ToolOrdering.cpp
+# 939-1017, GCode.cpp 5479-5537); the project is taken with THREEMF_OBJECT_FILAMENT (faithful since R1045).
+expect_exit several-objects-region-filaments 0 -- python3 "$ROOT/tests/rust-engine/several_objects_region_filaments.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

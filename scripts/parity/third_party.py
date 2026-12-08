@@ -67,7 +67,7 @@ LIBRARIES = [
     ("boost (other)", [r"\bboost::(?!geometry::|polygon::|multiprecision\b|rational\b|graph_traits\b)" + Q], [], []),
     ("libnest2d", [r"\blibnest2d::" + Q], ["crates/libslic3r-rs/src/arrange.rs"], []),
     ("NLopt", [r"\bnlopt_\w+", r"\bnlopt::" + Q], ["crates/libslic3r-rs/src/nlopt"], []),
-    ("qhull", [r"\borgQhull::" + Q, r"\bqh_\w+"], [], []),
+    ("qhull", [r"\borgQhull::" + Q, r"\bqh_\w+"], ["crates/qhull-min/src"], []),
     ("libigl", [r"\bigl::" + Q], [], []),
     ("mcut", [r"\bmc[A-Z]\w+", r"\bMc[A-Z]\w+", r"\bMC_[A-Z0-9_]+"], [], []),
     ("glu-libtess", [r"\bglu[A-Z]\w+", r"\bGLUtesselator\b", r"\bGLU_TESS_\w+"],
@@ -221,6 +221,72 @@ def _mapped(entry):
     return "%s:%d" % (path, src.count("\n", 0, m.start()) + 1) if m else None
 
 
+def _in_zero_arm(lines, i):
+    """Whether line `i` (1-based) of `lines` is in the =0 arm of a gate: the `else` of an `if <gate>(...)` a few
+    lines up, or below an `if <gate>(...) { ... return ...; }` earlier in the same function (however far up)."""
+    code = lines[i - 1].split("//", 1)[0]
+    # A one-line `if <gate>() { a } else { b }` (or one on a variable set from a gate in the function) with the
+    # stand-in in `b`.
+    m = re.search(r"\bif\s+(?:[\w:]*(?:_pin|_eigen|faithful_gate)\w*\s*\(|(\w+)\s*\{)", code)
+    if m and "} else {" in code[m.end():]:
+        var = m.group(1)
+        if var is None or _gate_variable(lines, i, var):
+            return "else-of-line"
+    # The earlier arm of a gate: an `if <gate>() {` (or `faithful_gate(`) a few lines up whose `else` holds this
+    # line.
+    above = "\n".join(lines[max(0, i - 7):i - 1])
+    if re.search(r"(_pin|_eigen|faithful_gate)\s*\(", above) and "else" in above:
+        return "else-above"
+    # `if <gate>() { ... return ...; }` earlier in the same function: this line is the gate's =0 arm.
+    for k in range(i - 2, -1, -1):
+        t = lines[k]
+        if re.match(r"\s*(pub(\(\w+\))? )?fn ", t):
+            break
+        m = re.match(r"(\s*)if [\w:]*(_pin|transformation_eigen|faithful_gate)\w*\s*\(.*\)\s*\{\s*$", t)
+        if m:
+            ind = m.group(1)
+            body = lines[k + 1:i - 1]
+            close = next((j for j, b in enumerate(body) if b == ind + "}"), None)
+            if close is not None and any("return" in b for b in body[:close]):
+                return "early-return"
+            break
+    return None
+
+
+def _gate_variable(lines, i, var):
+    """`let <var> = <gate>(...)` earlier in the function of line `i`."""
+    for k in range(i - 2, -1, -1):
+        t = lines[k]
+        if re.match(r"\s*(pub(\(\w+\))? )?fn ", t):
+            return False
+        if re.match(r"\s*let\s+" + re.escape(var) + r"\s*=\s*[\w:]*(_pin|_eigen|faithful_gate)\w*\s*\(", t):
+            return True
+    return False
+
+
+def _only_called_from_zero_arms(lines, i):
+    """Line `i` is in a private function (not `pub`) every call of which, in the same file and outside its tests,
+    is itself in the =0 arm of a gate."""
+    name = None
+    for k in range(i - 2, -1, -1):
+        m = re.match(r"(\s*)(pub(\(\w+\))? )?fn (\w+)", lines[k])
+        if m:
+            if m.group(2):
+                return False
+            name = m.group(4)
+            break
+    if name is None:
+        return False
+    calls = []
+    for j, line in enumerate(lines, 1):
+        if line.startswith("#[cfg(test)]"):
+            break
+        code = line.split("//", 1)[0]
+        if re.search(r"\b" + re.escape(name) + r"\s*\(", code) and not re.match(r"\s*(pub(\(\w+\))? )?fn ", code):
+            calls.append(j)
+    return bool(calls) and all(_in_zero_arm(lines, j) for j in calls)
+
+
 def stand_in_sites(stand_ins):
     """[(crate, 'file:line', the line's text)] over the engine's Rust sources."""
     out = []
@@ -246,25 +312,7 @@ def stand_in_sites(stand_ins):
                             in_test = True
                         code = line.split("//", 1)[0]
                         if not in_test and rx.search(code):
-                            # The earlier arm of a gate: an `if <gate>() {` (or `faithful_gate(`) a few lines up
-                            # whose `else` holds this line.
-                            above = "\n".join(lines[max(0, i - 7):i - 1])
-                            gated = bool(re.search(r"(_pin|_eigen|faithful_gate)\s*\(", above)) and "else" in above
-                            if not gated:
-                                # `if <gate>() { ... return ...; }` earlier in the same function: this line is the
-                                # gate's =0 arm.
-                                for k in range(i - 2, max(0, i - 41), -1):
-                                    t = lines[k]
-                                    if re.match(r"\s*(pub )?fn ", t):
-                                        break
-                                    m = re.match(r"(\s*)if [\w:]*(_pin|transformation_eigen|faithful_gate)\w*\s*\(.*\)\s*\{\s*$", t)
-                                    if m:
-                                        ind = m.group(1)
-                                        body = lines[k + 1:i - 1]
-                                        close = next((j for j, b in enumerate(body) if b == ind + "}"), None)
-                                        if close is not None and any("return" in b for b in body[:close]):
-                                            gated = True
-                                        break
+                            gated = bool(_in_zero_arm(lines, i)) or _only_called_from_zero_arms(lines, i)
                             out.append((crate, "%s:%d" % (rel, i), code.strip() + (" [the =0 arm of a gate]" if gated else "")))
     return out
 

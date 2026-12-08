@@ -252,5 +252,17 @@
   "symbol": "Eigen::Success",
   "rust": "crates/eigen-min/src/eigenvalues/self_adjoint_eigen_solver.rs:ComputationInfo",
   "note": "ComputationInfo of the solver, R1043"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ComputeFullU",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:COMPUTE_FULL_U",
+  "note": "Geometry.cpp 753's options of JacobiSVD<Matrix3d>; svd/jacobi_svd.rs jacobi_svd3 computes the full U and V"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ComputeFullV",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:COMPUTE_FULL_V",
+  "note": "Geometry.cpp 753's options of JacobiSVD<Matrix3d>; svd/jacobi_svd.rs jacobi_svd3 computes the full U and V"
  }
 ]

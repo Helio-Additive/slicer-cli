@@ -177,7 +177,9 @@ fn nozzle_diameter_validation_precedes_model_loading_and_replays_the_old_refusal
         .contains("Params in command line error: nozzle_diameter: invalid value 0.4,0"));
     let disabled = run("0");
     assert_eq!(disabled.status.code(), Some(254));
-    assert!(disabled
-        .stderr
-        .starts_with(b"--nozzle-diameter is not a flag"));
+    // main.cpp 13579-13590: the resources line comes first, then the refusal.
+    let stderr = String::from_utf8_lossy(&disabled.stderr);
+    let mut lines = stderr.lines();
+    assert!(lines.next().is_some_and(|line| line.starts_with("  Engine resources: ")));
+    assert!(lines.next().is_some_and(|line| line.starts_with("--nozzle-diameter is not a flag")));
 }

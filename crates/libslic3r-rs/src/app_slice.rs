@@ -3525,6 +3525,15 @@ pub fn slice_3mf_to_gcode_for_cli(
 ) -> Result<()> {
     let CliJobSettings { overrides, nozzle, .. } = job;
     info!("Slicing 3MF (in-process): {:?}", input);
+    // R1045 THREEMF_UNPRINTABLE_ITEMS: a build of unprintable items only gives the pin a Print without objects, whose
+    // export fails (GCode.cpp 2812-2814, 2828-2830). FIDELITY-NOTE: reported here, before the settings are read; the pin reports
+    // it after them, so a project whose settings the pin refuses first is not told apart.
+    if crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS") && threemf_every_item_unprintable(input) {
+        return Err(anyhow::Error::new(ExportSlicingError {
+            kind: "N6Slic3r12SlicingErrorE",
+            message: "No object can be printed. Maybe too small".to_owned(),
+        }));
+    }
 
     // Load the merged mesh + embedded settings + per-instance identify_ids.
     info!("Loading 3MF...");
@@ -3736,7 +3745,8 @@ pub fn slice_3mf_to_gcode_for_cli(
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
-        imported.as_ref().filter(|project| project.model.objects.len() == 1 || several_objects).map(|project| project.model.clone())
+        imported.as_ref().map(|project| threemf_model_for_print(&project.model))
+            .filter(|model| model.objects.len() == 1 || several_objects)
     } else {
         None
     };
@@ -3746,7 +3756,8 @@ pub fn slice_3mf_to_gcode_for_cli(
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
-        imported.as_ref().filter(|project| project.model.objects.len() == 1 || several_objects).map(|project| project.model.clone())
+        imported.as_ref().map(|project| threemf_model_for_print(&project.model))
+            .filter(|model| model.objects.len() == 1 || several_objects)
     } else {
         None
     };
@@ -3757,7 +3768,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
-        imported.as_ref().map(|project| project.model.clone())
+        imported.as_ref().map(|project| threemf_model_for_print(&project.model))
     } else {
         None
     };
@@ -4727,7 +4738,7 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
         archive.by_name(name).ok()?.read_to_string(&mut s).ok()?;
         Some(s)
     };
-    let model_xml = read(&mut archive, "3D/3dmodel.model")?;
+    let (model_xml, _) = threemf_drop_unprintable_items(read(&mut archive, "3D/3dmodel.model")?);
     let settings = read(&mut archive, "Metadata/model_settings.config").unwrap_or_default();
     // bbs_3mf.cpp 2676-2685: an object's `extruder` of 0 or past the project's filaments (filament_settings_id's size)
     // is filament 1 on load.
@@ -4741,6 +4752,36 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
     ];
     let mut own: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
     let mut parts: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // R1045 THREEMF_PART_EXTRUDER_LOAD (faithful): bbs_3mf.cpp 2686-2700, a part's `extruder` on load: erased when its
+    // object has one volume, else erased at 0 and filament 1 past the project's filaments (filament_settings_id's
+    // size). The volumes of an object are counted here as its `part` entries in model_settings.config, one per
+    // volume in the projects BambuStudio writes (bbs_3mf.cpp `_add_model_config_file_to_archive`, 8646-8740: one `part` per volume);
+    // FIDELITY-NOTE: the pin counts the object's components in the model file.
+    let part_extruder_load = crate::faithful_gate("THREEMF_PART_EXTRUDER_LOAD");
+    let mut part_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    if part_extruder_load {
+        let mut reader = Reader::from_str(&settings);
+        let mut object: Option<String> = None;
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => match tag.name().as_ref() {
+                    b"object" => {
+                        object = tag.try_get_attribute("id").ok().flatten()
+                            .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                    }
+                    b"part" => {
+                        if let Some(id) = &object {
+                            *part_counts.entry(id.clone()).or_default() += 1;
+                        }
+                    }
+                    _ => {}
+                },
+                Ok(Event::End(tag)) if tag.name().as_ref() == b"object" => object = None,
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+        }
+    }
     let mut reader = Reader::from_str(&settings);
     let (mut object, mut in_part): (Option<String>, bool) = (None, false);
     loop {
@@ -4770,8 +4811,12 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
                     }
                     b"metadata" if in_part => {
                         if let Some(key) = attr("key") {
+                            let slot = attr("value").and_then(|v| v.trim().parse::<i32>().ok());
                             let default_slot = key == "extruder"
-                                && matches!(attr("value").and_then(|v| v.trim().parse::<i32>().ok()), Some(0 | 1));
+                                && (matches!(slot, Some(0 | 1))
+                                    || (part_extruder_load
+                                        && (object.as_ref().and_then(|id| part_counts.get(id)) == Some(&1)
+                                            || slot.is_some_and(|n| n > max_filament_id))));
                             if !PART_KEYS.contains(&key.as_str()) && !default_slot {
                                 if !allow_parts || key == "extruder" {
                                     return None;
@@ -4792,13 +4837,12 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
                                     // R1044 THREEMF_OBJECT_EXTRUDER_CLAMP (faithful): bbs_3mf.cpp 2676-2685, a slot past
                                     // the project's filaments is filament 1; `=0`, refused.
                                     Some(n) if n > max_filament_id && crate::faithful_gate("THREEMF_OBJECT_EXTRUDER_CLAMP") => {}
-                                    // R1044 THREEMF_OBJECT_FILAMENT (OPT-IN): an object on another filament of the
-                                    // project, its regions' filaments (PrintObject.cpp 3644-3653,
-                                    // threemf_object_configs). Opt-in: the live tool ordering prints several objects
-                                    // of different region filaments with the first one's (print.rs
-                                    // physical_region_tools / several_objects_tool_loop take one region configuration),
-                                    // 75.79% in order against slicer_cli's two-filament project; off, refused.
-                                    Some(n) if crate::opt_in_gate("THREEMF_OBJECT_FILAMENT") => {
+                                    // R1044 THREEMF_OBJECT_FILAMENT (faithful since R1045; opt-in in R1044): an object
+                                    // on another filament of the project, its regions' filaments (PrintObject.cpp
+                                    // 3644-3653, threemf_object_configs). With R1045's SEVERAL_OBJECTS_REGION_FILAMENTS
+                                    // the tool loop bins each object by its own regions' filaments, and slicer_cli's
+                                    // two-filament project is byte-identical; `=0`, refused.
+                                    Some(n) if crate::faithful_gate("THREEMF_OBJECT_FILAMENT") => {
                                         own.entry(id.clone()).or_default().push((key, n.to_string()))
                                     }
                                     _ => return None,
@@ -4882,7 +4926,7 @@ fn threemf_build_item_identify_ids(input: &Path) -> Vec<Option<usize>> {
         }
         s
     };
-    let model_xml = read(&mut archive, "3D/3dmodel.model");
+    let (model_xml, _) = threemf_drop_unprintable_items(read(&mut archive, "3D/3dmodel.model"));
     let settings = read(&mut archive, "Metadata/model_settings.config");
     // object_id -> identify_id of its first instance
     let mut ids: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -5074,30 +5118,8 @@ pub fn load_3mf(path: &Path) -> Result<Loaded3mf> {
 /// (`_create_object_instance`, one instance each), where the Tier-1 parser merges every printable item into one
 /// mesh; parsing these copies gives each item's own mesh, paint and negative volumes.
 pub(crate) fn split_3mf_build_items(model_xml: &str) -> Vec<String> {
-    let Some(build_start) = model_xml.find("<build") else { return Vec::new() };
-    let Some(build_end) = model_xml[build_start..].find("</build>").map(|i| build_start + i) else { return Vec::new() };
+    let Some((build_start, build_end, items)) = build_item_ranges(model_xml) else { return Vec::new() };
     let build = &model_xml[build_start..build_end];
-    // Each `<item .../>` (or `<item ...>...</item>`) with its byte range inside the build.
-    let mut items: Vec<(usize, usize)> = Vec::new();
-    let mut at = 0;
-    while let Some(i) = build[at..].find("<item").map(|i| at + i) {
-        let after = build[i + 5..].chars().next();
-        if !matches!(after, Some(' ' | '\t' | '\n' | '\r' | '/' | '>')) {
-            at = i + 5;
-            continue;
-        }
-        let Some(tag_end) = build[i..].find('>').map(|j| i + j) else { break };
-        let end = if build[..tag_end].ends_with('/') {
-            tag_end + 1
-        } else {
-            match build[tag_end..].find("</item>") {
-                Some(j) => tag_end + j + "</item>".len(),
-                None => break,
-            }
-        };
-        items.push((i, end));
-        at = end;
-    }
     items
         .iter()
         .map(|&(keep_start, keep_end)| {
@@ -5118,6 +5140,148 @@ pub(crate) fn split_3mf_build_items(model_xml: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `<build>` of a model XML (its start and the start of `</build>`) and each `<item .../>` (or
+/// `<item ...>...</item>`) with its byte range inside the build; `None` without a build.
+fn build_item_ranges(model_xml: &str) -> Option<(usize, usize, Vec<(usize, usize)>)> {
+    let build_start = model_xml.find("<build")?;
+    let build_end = model_xml[build_start..].find("</build>").map(|i| build_start + i)?;
+    let build = &model_xml[build_start..build_end];
+    let mut items: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(i) = build[at..].find("<item").map(|i| at + i) {
+        let after = build[i + 5..].chars().next();
+        if !matches!(after, Some(' ' | '\t' | '\n' | '\r' | '/' | '>')) {
+            at = i + 5;
+            continue;
+        }
+        let Some(tag_end) = build[i..].find('>').map(|j| i + j) else { break };
+        let end = if build[..tag_end].ends_with('/') {
+            tag_end + 1
+        } else {
+            match build[tag_end..].find("</item>") {
+                Some(j) => tag_end + j + "</item>".len(),
+                None => break,
+            }
+        };
+        items.push((i, end));
+        at = end;
+    }
+    Some((build_start, build_end, items))
+}
+
+/// R1045 THREEMF_UNPRINTABLE_ITEMS (faithful): the model XML without the build items whose `printable` attribute
+/// reads as false, and whether any was dropped. bbs_3mf.cpp 4535-4537 reads the attribute with
+/// `bbs_get_attribute_value_bool` (532-536: `(bool)::atoi(text)`, true when absent) into the instance's `printable`
+/// (`_create_object_instance`, 4732), and PrintApply.cpp 147-148 (`print_objects_from_model_object`) gives a
+/// PrintObject only the instances that are `is_printable()`: such an item never reaches the print. FIDELITY-NOTE:
+/// a build whose every item is unprintable is kept (the pin's export then fails with "No object can be printed.
+/// Maybe too small", which the port does not write).
+fn threemf_drop_unprintable_items(model_xml: String) -> (String, bool) {
+    if !crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS") {
+        return (model_xml, false);
+    }
+    let Some((build_start, build_end, items)) = build_item_ranges(&model_xml) else { return (model_xml, false) };
+    let build = &model_xml[build_start..build_end];
+    let unprintable = threemf_unprintable_items(build, &items);
+    if !unprintable.contains(&true) || !unprintable.contains(&false) {
+        return (model_xml, false);
+    }
+    let mut out = String::with_capacity(model_xml.len());
+    out.push_str(&model_xml[..build_start]);
+    let mut cursor = 0;
+    for (&(start, end), &drop) in items.iter().zip(&unprintable) {
+        if drop {
+            out.push_str(&build[cursor..start]);
+            cursor = end;
+        }
+    }
+    out.push_str(&build[cursor..]);
+    out.push_str(&model_xml[build_end..]);
+    (out, true)
+}
+
+/// R1045 THREEMF_UNPRINTABLE_ITEMS (faithful): the project's Model as the print sees it, for the steps that find the
+/// live PrintObjects' model objects in it (the brim, the support, `Print::extruders()`): the instances that are not
+/// printable left out, and the objects left with none (PrintApply.cpp 147-148, `print_objects_from_model_object`
+/// takes only `is_printable()` instances; an object with none gives no PrintObject). Unchanged when no instance is
+/// printable, as [`threemf_drop_unprintable_items`] keeps such a build.
+fn threemf_model_for_print(model: &crate::model::Model) -> crate::model::Model {
+    let mut model = model.clone();
+    if crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS")
+        && model.objects.iter().any(|object| object.instances.iter().any(|instance| instance.printable))
+    {
+        for object in model.objects.iter_mut() {
+            object.instances.retain(|instance| instance.printable);
+        }
+        model.objects.retain(|object| !object.instances.is_empty());
+    }
+    model
+}
+
+/// R1045 THREEMF_UNPRINTABLE_ITEMS: per build item (byte ranges inside `build`), whether its `printable` attribute
+/// reads as false: bbs_3mf.cpp 532-536 `(bool)::atoi(text)` (leading white space, a sign, then digits; non-zero is
+/// printable), true when the attribute is absent.
+fn threemf_unprintable_items(build: &str, items: &[(usize, usize)]) -> Vec<bool> {
+    let c_atoi_nonzero = |text: &str| {
+        let t = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+        let t = t.strip_prefix(['+', '-']).unwrap_or(t);
+        t.chars().take_while(char::is_ascii_digit).any(|c| c != '0')
+    };
+    items
+        .iter()
+        .map(|&(start, end)| {
+            use quick_xml::{events::Event, Reader};
+            let mut reader = Reader::from_str(&build[start..end]);
+            match reader.read_event() {
+                Ok(Event::Empty(tag) | Event::Start(tag)) => tag
+                    .try_get_attribute("printable")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| a.unescape_value().ok().map(|v| !c_atoi_nonzero(&v)))
+                    .unwrap_or(false),
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// R1045 THREEMF_UNPRINTABLE_ITEMS: whether the project has build items and none of them is printable. The pin then
+/// applies a Print without objects, and its export throws (GCode.cpp 2812-2814 and 2828-2830: "No object can be printed. Maybe too
+/// small"), which main.cpp 12304-12309 reports as a slicing_error of phase export_gcode, exit 1.
+fn threemf_every_item_unprintable(input: &Path) -> bool {
+    let Ok(file) = fs::File::open(input) else { return false };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return false };
+    let mut model_xml = String::new();
+    match archive.by_name("3D/3dmodel.model") {
+        Ok(mut entry) => {
+            if entry.read_to_string(&mut model_xml).is_err() {
+                return false;
+            }
+        }
+        Err(_) => return false,
+    }
+    let Some((build_start, build_end, items)) = build_item_ranges(&model_xml) else { return false };
+    let unprintable = threemf_unprintable_items(&model_xml[build_start..build_end], &items);
+    !unprintable.is_empty() && unprintable.iter().all(|&u| u)
+}
+
+/// An exception the pin's G-code export throws, as main.cpp 12304-12309 reports it: the `slicing_error` event of phase
+/// `export_gcode` with the exception's `typeid(e).name()` as its kind, and the sentence on stderr (src/engine_cli.rs).
+#[derive(Debug)]
+pub struct ExportSlicingError {
+    /// `typeid(e).name()` under the pin's compiler (Itanium mangling), e.g. `N6Slic3r12SlicingErrorE`.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for ExportSlicingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ExportSlicingError {}
+
 /// R1041 (#55 step 2, not wired yet): one [`Parsed3mfModel`] per build item of the project, in the build's order, the
 /// production extension's model parts read for every item (bbs_3mf.cpp `_load_model_from_file`, one ModelObject per
 /// item). The live 3MF path still slices the merged model ([`load_3mf_model`]).
@@ -5136,6 +5300,7 @@ pub(crate) fn load_3mf_build_items(path: &Path) -> Result<Vec<Parsed3mfModel>> {
         entry.read_to_string(&mut buf).with_context(|| "Failed to read 3D/3dmodel.model")?;
         buf
     };
+    let (model_xml, _) = threemf_drop_unprintable_items(model_xml);
     let model_xml = splice_3mf_production_parts_items(&model_xml, &mut archive, true).unwrap_or(model_xml);
     split_3mf_build_items(&model_xml)
         .iter()
@@ -5270,6 +5435,15 @@ fn load_3mf_model_items(path: &Path, inspect_settings: bool, first_item_only: bo
             .read_to_string(&mut buf)
             .with_context(|| "Failed to read 3D/3dmodel.model")?;
         buf
+    };
+    // R1045 THREEMF_UNPRINTABLE_ITEMS: the items that never reach the print are left out; the label ids then follow
+    // the items that are left (the plate's `model_instance` list names the dropped ones too). FIDELITY-NOTE: an
+    // item's label id is that of its object's first instance (threemf_build_item_identify_ids).
+    let (model_xml, dropped_items) = threemf_drop_unprintable_items(model_xml);
+    let identify_ids = if dropped_items {
+        threemf_build_item_identify_ids(path).into_iter().flatten().collect()
+    } else {
+        identify_ids
     };
 
     // R1038 THREEMF_PRODUCTION_PARTS (faithful): a project that keeps its meshes in model parts

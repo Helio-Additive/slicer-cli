@@ -1044,8 +1044,14 @@ pub fn detect_floating_line(
                 crate::clipper_utils::intersection_pl(std::slice::from_ref(&polyline), floating_areas).len()
             );
         }
+        // R1045 FFC_BBOX_OVERLAP_PIN (faithful): FillFloatingConcentric.cpp 410 asks `bbox_area.overlap(bbox_line)`
+        // (BoundingBox.hpp 57-60: the four comparisons, whether the boxes are `defined` or not). A straight line along
+        // an axis has a box of no height, which BoundingBoxBase's constructor leaves not `defined`; the port's
+        // `intersects` wants both defined, so such a line over a floating area was never detected (the negative
+        // part's bridge strip at Z4.4, printed without the floating vertical shell's slowdown). `=0`: `intersects`.
+        let boxes_meet = ffc_boxes_overlap(&bbox_area, &bbox_line);
         if force_no_detect
-            || !bbox_area.intersects(&bbox_line)
+            || !boxes_meet
             || crate::clipper_utils::intersection_pl(
                 std::slice::from_ref(&polyline),
                 floating_areas,
@@ -1105,6 +1111,17 @@ pub fn detect_floating_line(
         subject_idx_range,
         default_width as i32,
     )
+}
+
+/// R1045 FFC_BBOX_OVERLAP_PIN (faithful): `BoundingBoxBase::overlap` (BoundingBox.hpp 57-60), the four comparisons
+/// whether the boxes are `defined` or not, as the override file asks it (FillFloatingConcentric.cpp 410, 585, 604).
+/// `=0`: the port's `intersects`, which wants both boxes defined (a box of no width or height is not).
+fn ffc_boxes_overlap(a: &BoundingBox, b: &BoundingBox) -> bool {
+    if crate::faithful_gate("FFC_BBOX_OVERLAP_PIN") {
+        a.overlap(b)
+    } else {
+        a.intersects(b)
+    }
 }
 
 /// FillFloatingConcentric.cpp:495-502
@@ -1242,8 +1259,8 @@ pub fn get_best_loop_start(
     // FillFloatingConcentric.cpp:568
     let poly_bbox = BoundingBox::from_points(points);
 
-    // FillFloatingConcentric.cpp:570-571
-    if !poly_bbox.intersects(&floating_bbox) {
+    // FillFloatingConcentric.cpp:570-571 (override 585: `poly_bbox.overlap(floating_bbox)`; R1045 FFC_BBOX_OVERLAP_PIN)
+    if !ffc_boxes_overlap(&poly_bbox, &floating_bbox) {
         return 0;
     }
 
@@ -1283,8 +1300,8 @@ pub fn get_loop_start_candidates(
     // FillFloatingConcentric.cpp:587
     let mut candidate_list: Vec<i32> = Vec::new();
 
-    // FillFloatingConcentric.cpp:589-593
-    if !poly_bbox.intersects(&floating_bbox) {
+    // FillFloatingConcentric.cpp:589-593 (override 604: `poly_bbox.overlap(floating_bbox)`; R1045 FFC_BBOX_OVERLAP_PIN)
+    if !ffc_boxes_overlap(&poly_bbox, &floating_bbox) {
         candidate_list.resize(points.len(), 0);
         for (i, c) in candidate_list.iter_mut().enumerate() {
             *c = i as i32;
@@ -1753,6 +1770,17 @@ impl<'a> FillFloatingConcentric<'a> {
                 default_width as f64,
                 force_no_detect,
             );
+            if crate::probe_enabled("FFC_LINE_PROBE") {
+                eprintln!(
+                    "FFC_LINE_PROBE idx={} closed={} pts={:?} self_intersect={} force_no_detect={} floating={:?}",
+                    idx,
+                    all_extrusions[idx].is_closed,
+                    thick_polyline.points.iter().map(|p| (p.x(), p.y())).collect::<Vec<_>>(),
+                    is_self_intersect,
+                    force_no_detect,
+                    thick_line_with_floating.is_floating
+                );
+            }
             // FillFloatingConcentric.cpp:703
             let mut thick_line_with_floating = thick_line_with_floating;
             smooth_floating_line(

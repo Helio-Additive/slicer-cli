@@ -501,3 +501,22 @@ pub fn construct_projected_point_3(triangle: &[Point_3; 3], origin: &Point_3) ->
     // Else return the constructed point
     moved_point
 }
+
+/// CGAL/Kernel/function_objects.h:906-938 `Compute_approximate_dihedral_angle_3(a, b, c, d)`
+/// (`CGAL::approximate_dihedral_angle`): the angle in degrees, in [-180, 180], between the
+/// triangles `abc` and `abd` around `ab`; each scalar and cross product contracted as the
+/// Cartesian functors are
+pub fn approximate_dihedral_angle(a: &Point_3, b: &Point_3, c: &Point_3, d: &Point_3) -> f64 {
+    let ab = vector(a, b);
+    let ac = vector(a, c);
+    let ad = vector(a, d);
+
+    let abad = cross_product(&ab, &ad);
+    let x = scalar_product(&cross_product(&ab, &ac), &abad);
+    let l_ab = squared_distance(a, b).sqrt();
+    let y = l_ab * scalar_product(&ac, &abad);
+
+    // CGAL_PI (CGAL/number_type_basic.h)
+    const CGAL_PI: f64 = 3.14159265358979323846;
+    y.atan2(x) * 180.0 / CGAL_PI
+}

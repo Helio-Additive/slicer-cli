@@ -8037,5 +8037,221 @@
    "CGAL::Polygon_mesh_processing::clip"
   ],
   "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/clip.rs (clip.h 590-612's arm CutSurface reaches: corefine_and_compute_intersection(tm, clipper, tm, np_tm.use_bool_op_to_clip_surface(true), np_c) with the empty-mesh cases); internal/corefinement/face_graph_output_builder.rs (setup_for_clipping_a_surface, the non-manifold border vertices, the clipping bitsets, the in-place branch for tm1 with the clipping's shared-edge and border_nm_vertices code (Boost unordered order for border_nm_vertices and id_p_rm.begin()), compute_inplace_operation); face_graph_utils.rs (remove_patches, compute_border_edge_map, remove_unused_polylines, copy_edge_mark on a mesh). Not ported (the Rust parameters cannot ask for them): do_not_modify on the clipper (generic_clip_impl), clip_volume, the reversal of tm1 for an in-place TM2_MINUS_TM1, the in-place operations on tm2."
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1045,
+  "evidence": "tests/eigen_scaling_product_native_parity.rs (eigen_scaling_product_matches_eigen) against tests/data/eigen_scaling_product/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as Geometry.cpp's Transformation::volume_to_bed_transformation (645-674) and TransformationSVD (750, 756) write it: crates/eigen-min geometry/scaling.rs scaling (Eigen::Scaling of a vector, a DiagonalMatrix), core/diagonal_matrix.rs DiagonalMatrix (new, from_xyz, diagonal, mul_from_left = Matrix3d * DiagonalMatrix, mul = DiagonalMatrix * Matrix3d, to_dense) and as_diagonal (asDiagonal assigned to a Matrix3d), core/matrix.rs Matrix3d and MatrixXd (new, rows, cols, coeff, set, col, product3: the n x 3 by 3 x 3 product evaluated as CoeffBasedProductMode's evaluator evaluates it, into a temporary over a SliceVectorized traversal, packet rows fma(a2, x2, fma(a1, x1, a0 * x0)) and the rows read alone (e0 + e1) + e2; col_dot: InnerProduct.h's dot of two columns): (R * Scaling(v) * V).inverse().transpose(), pts * it with n = 1..13 rows and pts.col(i).dot(qs.col(i)) / pts.col(i).dot(pts.col(i)) bit for bit in 3,000 of 3,000; m0 * DiagonalMatrix(a, b, c), DiagonalMatrix(a, b, c) * m0 and v.asDiagonal() in 1,000 of 1,000. The engine's geometry.rs Eigen arm (volume_to_bed_transformation_eigen, TransformationSVD::from_transform_eigen) now calls them; tests/geometry_transformation_native_parity.rs passes unchanged. Eigen::ComputeFullU / ComputeFullV: core/util/constants.rs, the options of Geometry.cpp 753's JacobiSVD<Matrix3d>, whose full U and V eigen-min's svd/jacobi_svd.rs jacobi_svd3 computes (verified R1038 by the same geometry test).",
+  "functions": [
+   "Eigen::Scaling",
+   "Eigen::DiagonalMatrix",
+   "Eigen::MatrixXd",
+   "Eigen::Matrix3d",
+   "Eigen::ComputeFullU",
+   "Eigen::ComputeFullV"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1045,
+  "evidence": "tests/eigen_rotation2d_native_parity.rs (eigen_rotation2d_matches_eigen) against tests/data/eigen_rotation2d/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as GCode.cpp 409 / 763 / 1424, Print.cpp 3097 / 3964 / 4075, PrintExtents.cpp 146 and TriangleMesh.cpp 1038-1042 / 1327-1329 write it: crates/eigen-min geometry/rotation_2d.rs Rotation2D (new, angle, to_rotation_matrix: libm sin and cos, [cos -sin; sin cos]; mul_vec: toRotationMatrix() * vec, one packet, fma(m(r,1), v1, m(r,0) * v0)) as Rotation2Df and Rotation2Dd: on angles at multiples of 90 and 1 degrees and random ones, the matrix, R * v and R * v + t bit for bit in 4,000 of 4,000 float cases and the matrix and R * v in 4,000 of 4,000 double cases.",
+  "functions": [
+   "Eigen::Rotation2Df",
+   "Eigen::Rotation2Dd"
+  ]
+ },
+ {
+  "unit": "Orient",
+  "round": 1045,
+  "evidence": "tests/orient_area_cumulation_native_parity.rs (orient_area_cumulation_matches_the_pin) against tests/data/orient_area_cumulation/gen.cpp, which compiles the pin's Orient.cpp translation unit with the engine's flags (AutoOrienter is defined in the .cpp): orient.rs AutoOrienter::area_cumulation and AutoOrienter::area_cumulation_accurate on orient.rs's LibcxxUnorderedMap (libc++'s __hash_table: __emplace_unique_key_args, __rehash_unique / __do_rehash with __next_prime, the iteration order) keyed by VecHash (vec_hash: fmaf(n, 100, 100) truncated, size_t sums) with Eigen's == and libc++'s std::sort (crates/libcxx-sort): the orientations pushed bit for bit for 800 of 800 lists of each function (up to 119 normals drawn from small pools: repeated keys, keys in the same VecHash bucket, -0 and +0, the axes; areas with ties; 1 to 20 directions). tests/orient_process_native_parity.rs (orient_process_matches_the_pin) against tests/data/orient_process/gen.cpp (the same translation unit, 90 meshes: cubes, cylinders, spheres, cones, rotated and scaled copies, two-part meshes, each after the pin's preprocess()): AutoOrienter::process (area_cumulation_accurate over the faces and the hull, add_principal_axes, add_supplements, remove_duplicates, project_vertices / get_features / target_function per candidate in a LibcxxUnorderedMap<CostItems>, libc++'s std::sort by unprintability, the flip check), given the mesh, the pin's convex hull and the pin's preprocess members, returns the pin's direction and leaves the pin's orientations and areas_cooling bit for bit in 90 of 90.",
+  "functions": [
+   "AutoOrienter::area_cumulation",
+   "AutoOrienter::area_cumulation_accurate",
+   "AutoOrienter::process"
+  ]
+ },
+ {
+  "unit": "Point",
+  "round": 1045,
+  "evidence": "tests/point_transform_native_parity.rs (point_transform_matches_the_pin) against tests/data/point_transform/gen.cpp, which links the pin's libslic3r and calls Point.cpp's transform(const Pointf3s&, const Transform3d&) (29-46, the double overload; the float overload of line 10 is not ported, the crate's points being f64): geometry/point.rs transform gives every transformed coordinate bit for bit for 600 of 600 random affine transforms with 1 to 20 points each. Eigen's evaluation of dst = t * src.colwise().homogeneous(): the 3x3 linear block times src assigned to the top 3 x n block of a 4 x n result (Transform.h transform_right_product_impl, Homogeneous.h homogeneous_left_product_impl), rows 0 and 1 one packet, fma(m2, p2, fma(m1, p1, m0 * p0)), row 2 alone, m0 * p0 + (m1 * p1 + m2 * p2), then the translation column added. (R1044 had left this open: row 2 is the coefficient path in every column, the block's columns being four doubles apart.)",
+  "functions": [
+   "transform"
+  ]
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1045,
+  "functions": [
+   "GCodeProcessor::process_G4",
+   "GCodeProcessor::process_G10",
+   "GCodeProcessor::process_G11",
+   "GCodeProcessor::process_G20",
+   "GCodeProcessor::process_G21",
+   "GCodeProcessor::process_G22",
+   "GCodeProcessor::process_G23",
+   "GCodeProcessor::process_G28",
+   "GCodeProcessor::process_G29",
+   "GCodeProcessor::process_G90",
+   "GCodeProcessor::process_G91",
+   "GCodeProcessor::process_G92",
+   "GCodeProcessor::process_M1",
+   "GCodeProcessor::process_M82",
+   "GCodeProcessor::process_M83",
+   "GCodeProcessor::process_M204",
+   "GCodeProcessor::process_M221",
+   "GCodeProcessor::process_M401",
+   "GCodeProcessor::process_M402"
+  ],
+  "evidence": "tests/g_code_processor_native_parity.rs (programs, 10 tests pass) against tests/data/g_code_processor/g_code_processor.txt.gz (gen.cpp, the pin's GCodeProcessor linked from the engine build): the synthetic programs PROG_BASIC (G28, G90, M83, G4 P / G4 S), PROG_ACCEL (M204 S / P T / R, M221 S90 / S100, G92 E0, M82, G91, G90), PROG_UNITS (G21, G20, G10, G11, G22, G23, G29, M1) and PROG_REPETIER (M401, M402, M402 X F1200) under every flavor, with the G29-in-M622 block cases, run through gcode/g_code_processor.rs: every move, position, role and time equal to the pin's. Bodies read side by side with GCodeProcessor.cpp 5304-5855 (no unported branch; G4 and G29 sit behind the faithful PROCESS_G4_G29 gate, G28 behind G28_HAS_CHAR). Not claimed: process_M140 / process_M190 (their m_highest_bed_temp is not in the dump)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1045,
+  "evidence": "crates/cgal-min/tests/remove_degenerate_faces_native_parity.rs (vectors from crates/cgal-min/tests/data/remove_degenerate_faces/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::remove_degenerate_faces(tmesh) with the default named parameters, as TextureToColor/Repair.hpp 100 and 178 call it, on 900 Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh from shuffled soups: triangulated grids (planar and folded, some with holes) and closed boxes whose points are moved onto neighbours (edges of length zero), onto the line of an opposite edge (caps, needles) or whose rows are squashed onto a line (strips of collinear faces, with and without coincident points); strips and fans of degenerate faces only; tetrahedra, octahedra and small boxes, and grids with holes, with polygons removed, a point merged into one two edges away and points snapped together; a triangle starred at its centre with flaps whose border edge is made of length zero): the returned bool (71 false) and the whole mesh after the call (every vertex index with its removed flag, halfedge and point bits, every halfedge index with target, face, next and prev, every edge's removed flag, every face index with its removed flag and halfedge) equal in all 900 (526 meshes changed, 52 cleared, 1,753 faces fewer); 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::remove_degenerate_faces"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/repair_degeneracies.rs (remove_degenerate_faces / remove_degenerate_faces_range: the border degenerate faces, the faces with null edges set aside, the degree-3 cap vertices (a test CGAL 5.4 never passes: is_border(vd) returns a boost::optional compared with null_halfedge), the flips, the connected components of collinear faces with their two sides split to the same points; remove_degenerate_edges_in: the collapses that satisfy the link condition, the triangle holes, remove_a_border_edge, the marked region made a topological disk and starred; Edge_set keeps the first inserted descriptor as std::set does, since collapse_edge starts from the halfedge a SM_Edge_index keeps), shape_predicates.rs (is_degenerate_edge, is_degenerate_triangle_face, degenerate_edges, degenerate_faces), boost/graph/euler_operations.rs (join_face, join_vertex, split_face, remove_face, fill_hole, add_center_vertex, remove_center_vertex, collapse_edge, flip_edge, does_satisfy_link_condition), boost/graph/helpers.rs (is_border of a vertex, is_triangle, is_tetrahedron), boost/graph/selection.rs (is_selection_a_topological_disk), Surface_mesh::degree_v. Arms reached (measured with temporary counters, removed): collapses in both loops, triangle holes, both endpoints on the border, remove_a_border_edge (46 calls, 23 full removals), a whole component marked, several components explored, the star of a marked disk, border degenerate faces, flips and impossible flips, non-monotone sides, both sides split. Not reached: remove_a_border_edge's own link-condition collapse (its caller only calls it when the link condition fails), its hk2 == hp arm, a marked region whose exploration leaves a border cycle or is not a disk, a flip whose opposite face is null, a non-collapsable component of collinear faces. texture_to_color/cgal_utils.rs: PolygonMeshProcessing::remove_degenerate_faces has this as its default body."
+ },
+ {
+  "unit": "Emboss",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/emboss_helpers_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/emboss_helpers/gen.cpp, which compiles the pin's Emboss.cpp into itself and links the engine's libslic3r): 400 cases each of remove_bad on polygons and on expolygons with polygons of fewer than three points among them (results equal); collect_duplicit_indices on expolygons of random polygons on coarse grids (coinciding points, holes) with every duplicate's point and index list, get_points of them, get_holes_with_points and fill_trouble_holes (143 cases that union holes back into the shape) on random holes and points; add_quad on 1 to 4 random quads; polygons2model_unique (390 shapes without duplicate points) and polygons2model_duplicit (10 with) on unions of rectangles with Emboss::ProjectZ of a random depth (every vertex's float bits and every triangle); point_in_distance (the int32 overload, which runs the six-argument one) and point_in_reverse_distance from 1,200 starting points on the polygon (701 moved); each line rebuilt from its inputs and the Rust results and equal in all 2,000; 1 passed.",
+  "functions": [
+   "remove_bad",
+   "collect_duplicit_indices",
+   "get_points",
+   "get_holes_with_points",
+   "fill_trouble_holes",
+   "add_quad",
+   "polygons2model_unique",
+   "polygons2model_duplicit",
+   "point_in_distance",
+   "point_in_reverse_distance"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/emboss.rs: remove_bad (Emboss.cpp 287) and for_expolygons::remove_bad (294), collect_duplicit_indices (515), get_points (546), get_holes_with_points (470), fill_trouble_holes (492), add_quad (1722), polygons2model_unique (1734), polygons2model_duplicit (1791), point_in_distance (2008, six arguments) and by_distance::point_in_distance (2076), point_in_reverse_distance (2088); made pub for the test (additive). Fixed on the way: collect_duplicit_indices sorted the point indices with Rust's stable sort; the pin's std::sort (libc++, not stable) leaves equal points' indices in another order, now crate::clipper::libcxx_sort (Emboss is not on the slicing path; tests/emboss_native_parity.rs still passes). polygons2model_duplicit is compared only where create_changes' assertions hold (a non-empty duplicate list shorter than half the points), as polygons2model calls it. The remove_spikes of #ifdef REMOVE_SPIKES are not compiled at the pin (REMOVE_SPIKES is commented out, Emboss.cpp 42) and are not compared."
+ },
+ {
+  "unit": "Emboss",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/emboss_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/emboss/gen.cpp, which compiles the pin's Emboss.cpp into itself, with the OFL font NotoSansThai-Regular.ttf beside it; unchanged test, passing on the R1045 tree): 692 GLYPH lines (letter2glyph: is_valid, load_font_info, get_glyph from the font info, to_point of every curve point; GLYPH1 with a font index past the collection: is_valid false) and 80 TEXT lines (text2vshapes / text2shapes with FontProp's char_gap, line_gap, boldness, skew and alignments, half of them with a back font cache: the cached get_glyph, letter2shapes and align_shape, and the back-font letter2shapes and align_shape), every shape, id, offset and layout equal; the calls counted on the R1045 tree with temporary counters (removed): letter2shapes 432, the back-font letter2shapes 428, align_shape 82, the back-font align_shape 78; 1 passed.",
+  "functions": [
+   "is_valid",
+   "load_font_info",
+   "get_glyph",
+   "to_point",
+   "letter2shapes",
+   "align_shape"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/emboss.rs is_valid (Emboss.cpp 262), load_font_info (269), get_glyph (686) and cached::get_glyph (755), to_point (820), letter2shapes (1196) and with_back_fonts::letter2shapes (1239), align_shape (2210) and align_with_back_fonts::align_shape (2258), all reached from the public letter2glyph / text2vshapes / text2shapes the test calls. These ran in the test since R917 but were not in its evidence."
+ },
+ {
+  "unit": "CutSurface",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/cut_surface_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/cut_surface/gen.cpp, the pin's CutSurface.cpp compiled into the generator; unchanged test, passing on the R1045 tree): Slic3r::cut_surface over 13 cases stage by stage (skip flags, the to_cgal meshes, the visitor's sources, face types, areas of interest, reduction maps, patches, distances, the surface cuts and the merged result) and the functions cut_surface does not call (cut2model, its_cut_AoI, its_mask, ...) equal to the pin, with CGAL's corefine and clip both replayed and run on cgal-min (R1044); every function listed here reached by the test, counted on the R1045 tree with temporary counters (removed): to_vec3d 4,501, IntersectingElement::get_type 9,990 / is_first 615 / is_last 1,425 / set_is_first 63 / set_is_last 63, the IntersectionSources subface and edge-split callbacks 2 each, its_mask 17, is_out_of 18,824, is_all_on_one_side 9,744, exist_duplicit_vertex 39, is_face_inside 1,599, collect_surface_data 60, calc_distance 1,278, create_search_data 81, get_closest_point_index 45, find_closest_point_index 36, find_closest_point_pair 45, get_closest_projection 72, fill_polygon_distances 9, fill_shape_distances 9, clip_cut 21, create_surface_patch 66, create_bbs 39, has_bb_intersection 27, is_patch_inside_of_model 6, get_shape_point_index 60, separate_patch 6, divide_patch 21, collect_open_edges 39, is_over_whole_expoly 24 + 18 (both overloads), create_loops 60, unproject_loops 24, to_expoly 24, patch2cut 60, append 60; 2 passed.",
+  "functions": [
+   "to_vec3d",
+   "IntersectingElement::set_is_first",
+   "IntersectingElement::set_is_last",
+   "IntersectingElement::get_type",
+   "IntersectingElement::is_first",
+   "IntersectingElement::is_last",
+   "IntersectionSources::before_subface_creations",
+   "IntersectionSources::after_subface_created",
+   "IntersectionSources::after_subface_creations",
+   "IntersectionSources::before_subface_created",
+   "IntersectionSources::before_edge_split",
+   "IntersectionSources::edge_split",
+   "IntersectionSources::after_edge_split",
+   "IntersectionSources::add_retriangulation_edge",
+   "Slic3r::its_mask",
+   "priv::is_out_of",
+   "priv::is_all_on_one_side",
+   "priv::exist_duplicit_vertex",
+   "priv::is_face_inside",
+   "priv::collect_surface_data",
+   "priv::calc_distance",
+   "priv::create_search_data",
+   "priv::get_closest_point_index",
+   "priv::find_closest_point_index",
+   "priv::find_closest_point_pair",
+   "priv::get_closest_projection",
+   "priv::fill_polygon_distances",
+   "priv::fill_shape_distances",
+   "priv::clip_cut",
+   "priv::create_surface_patch",
+   "priv::create_bbs",
+   "priv::has_bb_intersection",
+   "priv::is_patch_inside_of_model",
+   "priv::get_shape_point_index",
+   "priv::separate_patch",
+   "priv::divide_patch",
+   "priv::collect_open_edges",
+   "priv::is_over_whole_expoly",
+   "priv::create_loops",
+   "priv::unproject_loops",
+   "priv::to_expoly",
+   "priv::patch2cut",
+   "priv::append"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/cut_surface.rs (the functions at the lines the checklist names). These ran in the test since R918 (the stage outputs they feed are compared) but were not in its evidence. Not reached and not listed: Slic3r::corefine_test, priv::create_indexed_triangle_set, priv::get_triangle_tip, priv::create_contour_its (the debug store helpers' path). The IntersectionSources subface / edge-split callbacks are empty in C++ (CutSurface.cpp 2410-2417) and in Rust."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1045,
+  "evidence": "Tests of crates/cgal-min against CGAL 5.4 (vectors from each test's tests/data/<name>/gen.cpp, built with CGAL 5.4's headers and the engine's link line), passing on the R1045 tree: crates/cgal-min/tests/surface_sweep_2_native_parity.rs (CGAL::compute_intersection_points over Arr_segment_traits_2<Epeck>, 260 segment sets) and crates/cgal-min/tests/do_curves_intersect_native_parity.rs (CGAL::do_curves_intersect over the same traits, 300 segment sets), whose segments are Epeck Point_2 pairs: the traits' constructions and predicates and Epeck's Point_2 on Gmpq run by both; crates/cgal-min/tests/corefine_and_compute_native_parity.rs (312 cases, every call with parameters::throw_on_self_intersection(true) as MeshBoolean.cpp 256-272 passes it, 24 throws of Self_intersection_exception equal) and crates/cgal-min/tests/corefine_native_parity.rs (156 pairs, family 6 self-intersecting with the parameter set: 9 throws equal); crates/cgal-min/tests/corefinement_visitor_native_parity.rs (336 mesh pairs: every callback of the corefinement visitor, Default_visitor's set as CutSurface.cpp 1105 derives from it, in CGAL's order and arguments equal).",
+  "functions": [
+   "CGAL::Arr_segment_traits_2",
+   "CGAL::Exact_predicates_exact_constructions_kernel::Point_2",
+   "CGAL::Polygon_mesh_processing::parameters::throw_on_self_intersection",
+   "CGAL::Polygon_mesh_processing::Corefinement::Default_visitor"
+  ],
+  "notes": "Rust: crates/cgal-min/src/arr_segment_traits_2.rs (Arr_segment_traits_2), exact_predicates_exact_constructions_kernel.rs (Point_2 on Gmpq), polygon_mesh_processing/corefinement.rs (Corefine_parameters::throw_on_self_intersection), polygon_mesh_processing/internal/corefinement/visitor.rs (User_visitor with Default_visitor's callbacks). These tests are R1039-R1043's; the symbols were left [x] in the third-party table."
+ },
+ {
+  "unit": "TextureToColor/ColorUtils",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/texture_to_color_color_utils_native_parity.rs (vectors from tests/data/texture_to_color_color_utils/, printed by the pin's ColorUtils.cpp): color_differences_match_the_pin compares the colour differences built on convert_rgb_uint_to_rgb_double, called 600 times (unchanged test, passing on the R1045 tree; the call counted with temporary counters, removed); 6 passed.",
+  "functions": [
+   "convert_rgb_uint_to_rgb_double"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/texture_to_color/color_utils.rs convert_rgb_uint_to_rgb_double (ColorUtils.cpp)."
+ },
+ {
+  "unit": "TextureToColor/TextureToColor",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/texture_painting_native_parity.rs (decoding_meshes_sampling_matching_and_cache_match_the_pin, against the pin's TextureToColor.cpp): the repair cache's bookkeeping equal, MeshRepairCache::invalidate_prepared_mesh called 13 times (unchanged test, passing on the R1045 tree; the call counted with temporary counters, removed); 3 passed.",
+  "functions": [
+   "MeshRepairCache::invalidate_prepared_mesh"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/texture_to_color/texture_to_color.rs MeshRepairCache::invalidate_prepared_mesh."
+ },
+ {
+  "unit": "TextureToColor/TriMesh",
+  "round": 1045,
+  "evidence": "crates/libslic3r-rs/tests/texture_to_color_texture_to_color_native_parity.rs (91 calls), crates/libslic3r-rs/tests/texture_painting_native_parity.rs (34) and crates/libslic3r-rs/tests/texture_to_color_repair_native_parity.rs (1) run TriMesh::facets_count inside pipelines whose results equal the pin's (unchanged test, passing on the R1045 tree; the call counted with temporary counters, removed).",
+  "functions": [
+   "TriMesh::facets_count"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/texture_to_color/tri_mesh.rs TriMesh::facets_count (TriMesh.hpp)."
+ },
+ {
+  "unit": "GCode/GCodeEditor",
+  "round": 1045,
+  "functions": [
+   "calc_aux_fan_speed"
+  ],
+  "evidence": "tests/g_code_editor_aux_fan_native_parity.rs: 6,000 calls (1,301 on the interpolation ramp) of the pin's static calc_aux_fan_speed (GCodeEditor.cpp 360-375), recorded by tests/data/g_code_editor_aux_fan/gen.cpp, which includes the pin's GCodeEditor.cpp; every result of gcode/g_code_editor.rs calc_aux_fan_speed is equal (the float interpolation with the left product fused)."
+ },
+ {
+  "unit": "GCode/GCodeEditor",
+  "round": 1045,
+  "functions": [
+   "CoolingLine::total_time",
+   "CoolingLine::total_length",
+   "CoolingLine::total_time_max",
+   "CoolingLine::adjustable"
+  ],
+  "evidence": "tests/g_code_editor_cooling_line_native_parity.rs: 1,800 lines built by the pin's own CoolingLine (tests/data/g_code_editor_cooling_line/gen.cpp, GCodeEditor.hpp 71-103): random type flags (adjustable, external, first internal perimeter), times, lengths, feature sets; total_time, total_length, total_time_max (float bits) and the three adjustable overloads (gcode/g_code_editor.rs adjustable(), adjustable_legacy(bool), adjustable_with_features(AdjustableFeatureType); 257 / 341 / 236 true) all equal. Note: the checklist lists CoolingLine::adjustable three times; only the overload without arguments carries the C++ name in the Rust file."
  }
 ]

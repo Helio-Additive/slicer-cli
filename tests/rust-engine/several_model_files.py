@@ -7,7 +7,8 @@ header, 3207-3210 and 3568-3582 M639, 4818-4835 layer labels, 5843-5855 / 6004-6
 ordered by chain_print_object_instances from the wipe tower position, 5545-5563), then writes result.json
 (write_result_json 3301-3497, record_plate_statistics 5097-5190). `--slice 0` slices every plate (model files
 make one) and reports plate 0; `--slice 2` is refused (13178-13195: result.json, a line on stderr, the
-PlateOutOfRange event, CLI_INVALID_PARAMS). Two and three copies of Cube_25.6.stl on calib_base's X1C settings
+PlateOutOfRange event, CLI_INVALID_PARAMS), as are `--slice 3` with two files and `--slice 2` with three. Every call's
+stderr starts with the resources line (main.cpp 13579-13590, configure_engine_resources 2951-2961). Two and three copies of Cube_25.6.stl on calib_base's X1C settings
 (an outer brim of 5 mm, so the brims of neighbouring cubes meet): the whole G-code's SHA-256, the event and
 result.json and, in order, the events of the kinds the port prints (model_loaded, cli_model_load.cpp 269-271;
 config_unknown_keys and config_substituted, main.cpp 214-238; every progress line, the engine's Print::set_status
@@ -90,6 +91,9 @@ def main():
                     ported.append(e)
             if ported != case["events"]:
                 problems.append(f"events {[(e.get('tag'), e.get('message')) for e in ported]}")
+            prefix = data.get("stderr_first_line_prefix")
+            if prefix is not None and not (run.stderr.splitlines() or [""])[0].startswith(prefix):
+                problems.append(f"stderr's first line {run.stderr[:120]!r}, want {prefix!r}...")
             if "stderr_line" in case and case["stderr_line"] not in run.stderr.splitlines():
                 problems.append(f"stderr {run.stderr[:300]!r}")
             result_path = os.path.join(outdir, "result.json")

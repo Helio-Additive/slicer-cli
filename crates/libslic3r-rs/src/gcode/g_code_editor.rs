@@ -1154,6 +1154,9 @@ impl super::cooling::GCodeEditorState {
                 } else {
                     sline[toolchange_prefix.len()..].trim().parse::<u32>()
                 };
+                if crate::probe_enabled("COOLING_TOOL_PROBE") {
+                    eprintln!("COOLING_TOOL_PROBE line={:?} parsed={:?} num_extruders={} current={}", sline, parsed_tool, num_extruders, current_extruder);
+                }
                 if let Ok(new_ext) = parsed_tool {
                     if (new_ext as usize) < num_extruders && new_ext as usize != current_extruder {
                         cl.line_type = CoolingLine::TYPE_SET_TOOL;
@@ -1324,6 +1327,32 @@ mod tests {
 
 /// C's `atoi` (as libc's `strtol(s, NULL, 10)` cast to int): leading white space, an optional sign, the decimal
 /// digits that follow; 0 without digits. GCodeEditor.cpp 306 and 552 read a tool change's number with it.
+/// GCodeEditor.cpp 360-375 `static int calc_aux_fan_speed(size_t layer_id, int target_speed, int initial_layer_speed,
+/// int initial_layers, int full_speed_layer)`: ramps one auxiliary fan from its initial-layer speed up to its target
+/// speed; below `initial_layers` the initial-layer speed, then interpolated in float up to `full_speed_layer`, then the
+/// target. `float(a) * (1.0f - factor) + float(b) * factor + 0.5f` is one expression: clang fuses the left product
+/// (`fma(a, 1 - factor, b * factor)`) and adds 0.5f after (tests/g_code_editor_aux_fan_native_parity.rs).
+pub fn calc_aux_fan_speed(
+    layer_id: usize,
+    target_speed: i32,
+    initial_layer_speed: i32,
+    initial_layers: i32,
+    full_speed_layer: i32,
+) -> i32 {
+    // GCodeEditor.cpp 366-367
+    if (layer_id as i32) < initial_layers {
+        return initial_layer_speed;
+    }
+    // GCodeEditor.cpp 369-372
+    if (layer_id as i32) + 1 < full_speed_layer && full_speed_layer > initial_layers {
+        let factor = (((layer_id + 1) as i32) - initial_layers) as f32 / (full_speed_layer - initial_layers) as f32;
+        let v = (initial_layer_speed as f32).mul_add(1.0f32 - factor, target_speed as f32 * factor) + 0.5f32;
+        return (v as i32).clamp(0, 100);
+    }
+    // GCodeEditor.cpp 374
+    target_speed
+}
+
 pub(crate) fn c_atoi(s: &str) -> i32 {
     let bytes = s.as_bytes();
     let mut k = 0;

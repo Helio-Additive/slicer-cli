@@ -104,6 +104,20 @@ where
                 1,
             );
         }
+        if let Some(e) = err.downcast_ref::<slicer::app_slice::ExportSlicingError>() {
+            // main.cpp 12304-12309: the slicing_error event of phase export_gcode on stdout, then the sentence and
+            // the hint on stderr, exit 1.
+            let event = serde_json::json!({"event": "slicing_error", "kind": e.kind, "message": e.message,
+                "phase": "export_gcode"});
+            println!("\n[[SLICER_EVENT]] {event}");
+            return (
+                format!(
+                    "\n\u{274c} G-code export failed ({}): {}\n\nSlicing succeeded, but export needs additional configuration.",
+                    e.kind, e.message
+                ),
+                1,
+            );
+        }
         if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PlateNozzleDiameterRefusal>() {
             // main.cpp 11960-11967: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;
@@ -379,11 +393,48 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     }
 }
 
+/// main.cpp 2951-2961 `configure_engine_resources`, its line: `engine_resources_root` (2918-2940, Bambu
+/// build: the parent of `engine_profiles_dir`, 2258-2272) of `engine_executable_dir` (2223-2251: the
+/// canonical executable's directory), or `<not found>`. FIDELITY-NOTE: main.cpp also points
+/// libslic3r at that root (`Slic3r::set_resources_dir`); the port reads it where a slice needs it
+/// (model_arrange.rs `filament_temp_type_lists`), and `engine_profiles_dir`'s fifth candidate, one
+/// fixed absolute path, is not looked at (model_arrange.rs `engine_resources_root`).
+fn engine_resources_line() -> String {
+    let root = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.canonicalize().ok())
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+        .and_then(|exe_dir| slicer::model_arrange::engine_resources_root(&exe_dir));
+    match root {
+        // boost::filesystem::canonical gives a drive path; std's canonicalize gives Windows'
+        // verbatim form (`\\?\C:\...`), whose prefix is dropped here.
+        Some(root) => {
+            let text = root.display().to_string();
+            if cfg!(windows) {
+                if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                    return format!(r"\\{unc}");
+                }
+                if let Some(drive) = text.strip_prefix(r"\\?\") {
+                    return drive.to_owned();
+                }
+            }
+            text
+        }
+        None => "<not found>".to_owned(),
+    }
+}
+
 /// Run the program; the return value is the process exit status.
 pub fn run(args: &[String]) -> u8 {
     // main.cpp 13486-13498. The timing mode returns before logging and slicing.
     if slicer::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
         return crate::cli_gcode_timing::run(args);
+    }
+    // main.cpp 13579-13590 and 2951-2961 `configure_engine_resources`: before the command line is
+    // read, the resources root this engine reads at slice time goes to stderr, or `<not found>`;
+    // `--layout-plan` keeps it off (that mode's streams are JSON documents).
+    if slicer::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !crate::cli_command_line::layout_plan_requested(args) {
+        eprintln!("  Engine resources: {}", engine_resources_line());
     }
     let request = match parse(args) {
         Ok(request) => request,

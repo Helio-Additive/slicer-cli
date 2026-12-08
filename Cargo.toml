@@ -44,6 +44,7 @@ members = [
     "crates/boost-voronoi-sys",
     "crates/libcxx-sort",
     "crates/cgal-min",
+    "crates/qhull-min",
 ]
 default-members = ["."]
 

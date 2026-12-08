@@ -33,6 +33,9 @@ CASES = {
     # No brim and two skirt loops: each object prints its own skirt (`skirt_per_object`, Print.cpp 3017-3058) on its
     # first layer before its `; OBJECT_ID` line, split where the move to it ended (GCode.cpp 5794-5821).
     "two-cubes-skirt-no-brim": dict(BY_OBJECT, brim_type="no_brim", skirt_loops="2"),
+    # R1045 SEVERAL_OBJECTS_RAFT: two raft layers: each object is laid on its own slicing parameters above its own raft
+    # (PrintObject.cpp 3847-3859 per object, PrintObjectSlice.cpp 1099-1109).
+    "two-cubes-raft": dict(BY_OBJECT, raft_layers="2"),
     # R1042 BY_OBJECT_SEVERAL_FILAMENTS: the sparse infill on filament 2 (two filaments, one extruder): every object
     # prints its layers in the tools of its own ToolOrdering (ByObjectPrintData.cpp 86-208, ToolOrdering.cpp 478-553),
     # the next object starting with the filament the previous one ended with, the tool changes GCode::set_extruder's;
@@ -53,6 +56,17 @@ CASES = {
     # Flush into the objects' infill: a ToolOrdering of one object has no print config, so collect_extruders asks
     # `is_obj_overriddable_and_mark` (ToolOrdering.cpp 1002-1008, 2658-2667) and the sparse infill's filament is not
     # one of the layer's tools; process_layer prints it with the layer's last tool (R1043 BY_OBJECT_OBJ_OVERRIDABLE).
+    # R1045 BY_OBJECT_FIRST_LAYER_SEQUENCE: with first_layer_print_sequence every object's first layer is ordered by
+    # generate_first_layer_tool_order sorted by the sequence (ToolOrdering.cpp 529-537, 796-810); before, refused.
+    "two-cubes-sparse-2-first-layer-sequence": dict(BY_OBJECT, sparse_infill_filament="2",
+                                                    filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
+                                                    brim_type="no_brim", skirt_loops="0", enable_prime_tower="0",
+                                                    first_layer_print_sequence=["2", "1"]),
+    # R1045 BY_OBJECT_RAFT_SEVERAL_FILAMENTS: the same on rafts (two raft layers): each object's ToolOrdering takes its
+    # raft's support layers (ToolOrdering.cpp 507-516); before, the print went layer by layer.
+    "two-cubes-sparse-2-raft": dict(BY_OBJECT, raft_layers="2", sparse_infill_filament="2",
+                                    filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
+                                    brim_type="no_brim", skirt_loops="0", enable_prime_tower="0"),
     "two-cubes-sparse-2-flush-into-infill": dict(BY_OBJECT, sparse_infill_filament="2",
                                                  filament_colour=["#00AE42", "#E28C00"], filament_map=["1", "1"],
                                                  brim_type="no_brim", skirt_loops="2", enable_prime_tower="0",
@@ -82,14 +96,13 @@ CASES = {
 # TimelapsePosPicker.cpp 499-537).
 TIMELAPSE_KEY = {"h2d-two-cubes-sparse-2", "h2d-two-cubes-sparse-2-farthest", "h2d-two-cubes-sparse-2-smooth"}
 # None (R1042 CLI_ARRANGE_EXCLUDE_SCALED_TRUNC: the excluded region's corners scaled by truncation as main.cpp scales
-# them, which placed the second cube one scaled unit off): every file is slicer_cli's but the H2D one's.
+# them, which placed the second cube one scaled unit off; R1045: the H2D ones too): every file is slicer_cli's.
 OPEN = {
-    # Between the objects: the change_filament_gcode's M620.11 B values, the move up and the pre-cooling
-    # temperatures; two layers' cooling slowdown.
-    "h2d-two-cubes-sparse-2": ["between", "gcode", "lines"],
-    # Two layers' cooling slowdown and the pre-cooling temperature before a tool change (the time estimate).
-    "h2d-two-cubes-sparse-2-farthest": ["gcode", "lines"],
-    "h2d-two-cubes-sparse-2-smooth": ["gcode", "lines"],
+    # None since R1045: the text between the objects (BY_OBJECT_TRAVEL_LAZY_LIFT: after the layer-end timelapse the
+    # travel to the next object's origin takes the lazy lift, GCode.cpp 3409-3410 / 8205-8240) and the layers with a
+    # tool change to the sparse infill's filament (COOLING_PER_EXTRUDER_ADJUSTMENTS: the cooling buffer slows each
+    # extruder's lines with its own time, GCodeEditor.cpp 111-131 / 304-314) are slicer_cli's: the three H2D files are
+    # byte for byte.
 }
 
 

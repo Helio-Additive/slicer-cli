@@ -1531,24 +1531,33 @@ pub type Points3F = Vec<Point3F>;
 
 /// Point.cpp:29-46 (`Pointf3s transform(const Pointf3s&, const Transform3d&)`)
 ///
-/// Applies an affine transform to a vector of 3D points (homogeneous).
-/// Mirrors `dst = t * src.colwise().homogeneous();`.
+/// Applies an affine transform to a vector of 3D points: `dst = t * src.colwise().homogeneous();` with `src` the
+/// 3 x n `MatrixXd` of the points. Eigen 5.0.1 as the pin's build evaluates it (R1045): Transform.h's
+/// `transform_right_product_impl` for an Affine transform and a right side of HDim rows assigns `T.affine() *
+/// other` to the top 3 x n block of a 4 x n result, and Homogeneous.h's `homogeneous_left_product_impl` makes that
+/// the 3x3 linear block times `src` (a coefficient-based product over a SliceVectorized traversal of a 3-row block
+/// whose columns, four doubles apart, all start aligned: rows 0 and 1 one packet, `fma(m2, p2, fma(m1, p1, m0 *
+/// p0))`, row 2 alone, `m0 * p0 + (m1 * p1 + m2 * p2)`), then adds the translation column (`dst +=
+/// lhs.col(3).replicate(...)`).
 ///
-/// NOTE: The C++ float overload `transform(const std::vector<Vec3f>&, const Transform3f&)`
-/// (Point.cpp:10-27) is identical in structure but operates on f32. The crate's
-/// `Transform3D` is f64-based, so both overloads collapse to this single f64 path.
+/// NOTE: The C++ float overload `transform(const std::vector<Vec3f>&, const Transform3f&)` (Point.cpp:10-27) is not
+/// ported here: the crate's `Transform3D` and `Point3F` are f64.
 pub fn transform(points: &[Point3F], t: &crate::geometry::Transform3D) -> Vec<Point3F> {
+    use eigen_min::core::product_evaluators::{coeff_dot3, packet_dot3};
     // Point.cpp:31-32
     let vertices_count = points.len();
     if vertices_count == 0 {
         // Point.cpp:33
         return Vec::new();
     }
-
     // Point.cpp:37-44: src/dst Eigen matrices, dst = t * src.colwise().homogeneous();
+    let m = |r: usize, c: usize| t.get(r, c);
     let mut ret_points: Vec<Point3F> = Vec::with_capacity(vertices_count);
     for p in points {
-        ret_points.push(t.apply(*p));
+        let x = packet_dot3(m(0, 0), m(0, 1), m(0, 2), p.x, p.y, p.z) + m(0, 3);
+        let y = packet_dot3(m(1, 0), m(1, 1), m(1, 2), p.x, p.y, p.z) + m(1, 3);
+        let z = coeff_dot3(m(2, 0), m(2, 1), m(2, 2), p.x, p.y, p.z) + m(2, 3);
+        ret_points.push(Point3F::new(x, y, z));
     }
     // Point.cpp:45
     ret_points

@@ -1646,8 +1646,8 @@ impl Transformation {
             let qy = eigen::Quaterniond::from_angle_axis(-r.y, &unit_y());
             let qz = eigen::Quaterniond::from_angle_axis(-r.z, &unit_z());
             let volume_rotation_trafo = qx.mul(&qy).mul(&qz).to_rotation_matrix();
-            // Geometry.cpp:656-664 — 8 corners of the bounding box.
-            let pts: [[f64; 3]; 8] = [
+            // Geometry.cpp:655-664 — auto pts = Eigen::MatrixXd(8, 3): the 8 corners of the bounding box.
+            let corners: [[f64; 3]; 8] = [
                 [bbox.min.x, bbox.min.y, bbox.min.z],
                 [bbox.min.x, bbox.min.y, bbox.max.z],
                 [bbox.min.x, bbox.max.y, bbox.min.z],
@@ -1657,30 +1657,30 @@ impl Transformation {
                 [bbox.max.x, bbox.max.y, bbox.min.z],
                 [bbox.max.x, bbox.max.y, bbox.max.z],
             ];
-            // Geometry.cpp:667-670 — qs = pts * (rot * Scaling(sf .* mirror) * vrot).inverse().transpose(),
-            // an 8x3 product of a dynamic-size matrix, every row in a packet.
-            let sm = instance_transformation.get_scaling_factor().component_mul(&instance_transformation.get_mirror());
-            let p = eigen::mat3_mul(&eigen::mat3_mul_diag(&instance_rotation_trafo, &sm), &volume_rotation_trafo);
-            let rt = eigen::mat3_inverse(&p).transpose();
-            let mut qs = [[0.0_f64; 3]; 8];
-            for (r, pt) in pts.iter().enumerate() {
-                for c in 0..3 {
-                    qs[r][c] = eigen::packet_dot3(pt[0], pt[1], pt[2], rt[(0, c)], rt[(1, c)], rt[(2, c)]);
+            let mut pts = eigen_min::core::matrix::MatrixXd::new(8, 3);
+            for (r, pt) in corners.iter().enumerate() {
+                for (c, x) in pt.iter().enumerate() {
+                    pts.set(r, c, *x);
                 }
             }
-            // Geometry.cpp:672-674 — pts.col(i).dot(qs.col(i)) / pts.col(i).dot(pts.col(i)): inner
-            // products of size 8 (InnerProduct.h, four packets added as p0 + (p1 + (p2 + p3)))
-            let dot8 = |a: &dyn Fn(usize) -> f64, b: &dyn Fn(usize) -> f64| -> f64 {
-                let e = |k: usize| a(k) * b(k);
-                let lane0 = e(0) + (e(2) + (e(4) + e(6)));
-                let lane1 = e(1) + (e(3) + (e(5) + e(7)));
-                lane0 + lane1
-            };
+            // Geometry.cpp:666-670 — qs = pts * (rot * Eigen::Scaling(sf .* mirror) * vrot).inverse().transpose():
+            // the 3x3 product (rows 0-1 in a packet, row 2 alone), its inverse, and the n x 3 product evaluated as
+            // its evaluator does (eigen-min core/matrix.rs `MatrixXd::product3`; 8 rows: every row in a packet).
+            let sm = instance_transformation.get_scaling_factor().component_mul(&instance_transformation.get_mirror());
+            let scaled = eigen_min::geometry::scaling::scaling([sm.x, sm.y, sm.z]).mul_from_left(&eigen::to_arr3(&instance_rotation_trafo));
+            let p = eigen_min::core::product_evaluators::mat3_mul(&scaled, &eigen::to_arr3(&volume_rotation_trafo));
+            let inv = eigen_min::lu::inverse_impl::compute_inverse_size3(&p);
+            let mut rt = [[0.0_f64; 3]; 3];
+            for (r, row) in rt.iter_mut().enumerate() {
+                for (c, x) in row.iter_mut().enumerate() {
+                    *x = inv[c][r];
+                }
+            }
+            let qs = pts.product3(&rt);
+            // Geometry.cpp:671-674 — scale(i) = pts.col(i).dot(qs.col(i)) / pts.col(i).dot(pts.col(i)) (InnerProduct.h)
             let mut scale = Vec3d::zeros();
             for i in 0..3 {
-                let pc = |k: usize| pts[k][i];
-                let qc = |k: usize| qs[k][i];
-                scale[i] = dot8(&pc, &qc) / dot8(&pc, &pc);
+                scale[i] = pts.col_dot(i, &qs, i) / pts.col_dot(i, &pts, i);
             }
             // Geometry.cpp:676-678
             out.set_rotation(&extract_euler_angles_from_matrix(&volume_rotation_trafo));
@@ -1838,10 +1838,15 @@ impl TransformationSVD {
         let m0 = eigen::linear(trafo);
         let mirror = eigen::determinant3(&m0) < 0.0;
         // Geometry.cpp:749-753
-        let m = if mirror { eigen::mat3_mul_diag(&m0, &Vec3d::new(-1.0, 1.0, 1.0)) } else { m0 };
-        // Geometry.cpp:754-757
+        // m = m0 * Eigen::DiagonalMatrix<double, 3, 3>(-1.0, 1.0, 1.0) (eigen-min core/diagonal_matrix.rs)
+        let m = if mirror {
+            eigen::from_arr3(&eigen_min::core::diagonal_matrix::DiagonalMatrix::from_xyz(-1.0, 1.0, 1.0).mul_from_left(&eigen::to_arr3(&m0)))
+        } else {
+            m0
+        };
+        // Geometry.cpp:753-757 — JacobiSVD(m, ComputeFullU | ComputeFullV); s = singularValues().asDiagonal()
         let (u, v, sv) = eigen::jacobi_svd3(&m);
-        let s = Matrix3::from_diagonal(&sv);
+        let s = eigen::from_arr3(&eigen_min::core::diagonal_matrix::as_diagonal([sv.x, sv.y, sv.z]).to_dense());
         // Geometry.cpp:759-761
         let scale = !eigen::is_approx3(&s, &Matrix3::identity());
         let anisotropic_scale = !is_approx(s[(0, 0)], s[(1, 1)]) || !is_approx(s[(1, 1)], s[(2, 2)]);

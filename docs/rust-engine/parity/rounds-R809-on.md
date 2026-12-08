@@ -269,9 +269,59 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1042 | Printing by object byte-identical: the bed's excluded region scaled with truncation, several filaments by object; "don't care" supports at heights of their own; a settings file over a 3MF project; the filament temperature types in the arrangement; the Voronoi offset on the faithful diagram; the auto-orienter's sort and target function; Clipper2's scaling; SLA's pad outline; CGAL's intersection of triangle meshes, the corefinement to its edge splits, orient_to_bound_a_volume and does_bound_a_volume; seventeen jobs joined the identical list. | main.cpp, ModelArrange, GCode, GCode/ByObjectPrintData, GCode/ToolOrdering, Print, PrintConfig, Geometry/VoronoiOffset, Orient, clipper2/clipper.core, SLA/Pad, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1043 | 3MF objects with settings of their own; the filament temperature types with and without resources; each object's support islands in its frame for the skirt; printing by object on an H2D and with flushing into infill; SLA's pad outline 60 of 60; the slicer's facet intersection fused; SelfAdjointEigenSolver in eigen-min; the corefinement through PMP::corefine; sixty functions of the export, layers, slicing, tree supports and extrusions verified; four jobs joined the identical list. | PrintApply, Print, Model, ModelArrange, GCode/ByObjectPrintData, GCode/ToolOrdering, GCode, Layer, Slicing, ShortestPath, Fill/FillRectilinear, PrintObject, Support/TreeSupport, ExtrusionEntity, SLA/Pad, MTUtils, TriangleMeshSlicer, Orient, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1044 | 3MF parts with settings of their own and an object's filament past the project's; an H2D's time-lapse and wall smoothing by object; the corefinement's output builder, corefine_and_compute_* and PMP::clip in cgal-min; MeshBoolean's CGAL booleans and CutSurface on cgal-min; Orient's cooling directions, SVG's overloads, CutUtils' progress, Time, Surface and SurfaceCollection verified; two jobs joined the identical list. | PrintApply, PrintObjectSlice, Format/bbs_3mf, GCode, GCode/TimelapsePosPicker, GCode/GCodeEditor, ExtrusionEntityCollection, MeshBoolean, CutSurface, Orient, SVG, CutUtils, Point, Time, Surface, SurfaceCollection, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1045 | An island's walls of every region before its infill; objects on other filaments in the tool loop; rafts, first-layer order and the H2D by object byte-identical; a negative part; unprintable 3MF items and a part's own filament; the engine resources line; remove_degenerate_faces and triangulate_hole's search in cgal-min; qhull-min begun; Orient's process, Point's transform, Eigen's scaling and rotation, Emboss, GCodeProcessor verified; 3MF store and load on the live Model; thirteen jobs joined the identical list. | GCode, GCode/GCodeEditor, GCode/ToolOrdering, Print, Fill/FillFloatingConcentric, Format/bbs_3mf, Format/3mf, GCode/GCodeProcessor, Orient, Point, Emboss, CutSurface, TextureToColor, CGAL, Eigen, qhull | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1045. The fixtures keep R1044's bytes with the round's twelve new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the ninety-eight identical jobs stay
+  byte-identical and thirteen join them, one hundred and eleven in all.
+  - `ISLAND_WALLS_BEFORE_INFILL` (GCode.cpp 5973-6000, 6959-7008): an
+    island's walls of every region, then its infill of every region; a cube
+    with a modifier part 91.47% to 99.33%, beside a cube 83.76% to 84.37%
+    (the rest is the object's frame, about one scaled unit).
+    `SEVERAL_OBJECTS_REGION_FILAMENTS` (ToolOrdering.cpp 939-1017, GCode.cpp
+    5479-5537): objects whose regions use other filaments share the tool
+    loop; slicer_cli's two-filament project 75.79% to byte-identical, so
+    `THREEMF_OBJECT_FILAMENT` is faithful now.
+  - By object: `BY_OBJECT_TRAVEL_LAZY_LIFT` (GCode.cpp 8205-8240, the lazy
+    lift after a layer-end time-lapse), `COOLING_PER_EXTRUDER_ADJUSTMENTS`
+    (GCodeEditor.cpp 27-32, 111-131, 304-314), `SEVERAL_OBJECTS_RAFT`,
+    `BY_OBJECT_RAFT_SEVERAL_FILAMENTS`, `BY_OBJECT_FIRST_LAYER_SEQUENCE`
+    (ToolOrdering.cpp 529-537, 796-810): the three H2D jobs 99.6% to
+    byte-identical, rafts 65.78% and 41.45%, the first-layer order 67.57%,
+    all to byte-identical. `FFC_BBOX_OVERLAP_PIN` (FillFloatingConcentric.cpp
+    410, 585, 604, the override layer's `BoundingBoxBase::overlap`): a
+    straight line's box was undefined, so a floating line over a negative
+    part's hole was missed; 99.90% to byte-identical.
+  - The front end: `THREEMF_UNPRINTABLE_ITEMS` (bbs_3mf.cpp 532-536,
+    4535-4537; PrintApply.cpp 147-148; GCode.cpp 2812-2814): an item with
+    `printable="0"` stays out (51.43% to byte-identical) and a project of
+    only such items gives the pin's export error instead of a panic.
+    `THREEMF_PART_EXTRUDER_LOAD` (bbs_3mf.cpp 2686-2700). `CLI_ENGINE_RESOURCES_LINE`
+    (main.cpp 2951-2961): the first stderr line; `--slice N` with several
+    model files already matched slicer_cli's result.json and refusal.
+    Format/3mf stores and loads the live Model (two cases against the pin;
+    nothing on the command line calls the writer).
+  - cgal-min: `remove_degenerate_faces` and `remove_degenerate_edges` (900
+    of 900 meshes against CGAL 5.4; CGAL 5.4's degree-3 cap test compares a
+    `boost::optional` and never holds), Euler operations; `triangulate_hole`
+    over all triangles (494 of 494 holes), its default search needs CGAL's
+    `Delaunay_triangulation_3`. qhull-min: qhull 2020.2's sets, memory
+    sizes, determinants, elimination and normalisation, bit for bit
+    (`references/` carries qhull 2015, which differs).
+  - Verified against the pin: Orient's `area_cumulation` (libc++'s hash
+    table order and sort) and `process`, Point's `transform` (row 2 summed
+    alone, `e0+(e1+e2)`), Eigen's `Scaling`, `DiagonalMatrix` and
+    `Rotation2D`, sixteen Emboss functions, forty-three CutSurface
+    functions run by its end-to-end test, `remove_degenerate_faces`,
+    nineteen GCodeProcessor commands, CoolingLine and `calc_aux_fan_speed`.
+  - Findings left open: Eigen's `Rotation2Df * v` is `fma(-s, y, c*x)`
+    where the port's `rotate2d` (the wipe tower's transform) does not fuse:
+    1,326 of 4,000 cases differ, none at angle 0; painted objects by object;
+    a modifier part's frame; qhull's hull, mcut, CGAL's 3D Delaunay
+    triangulation.
 - R1044. The fixtures keep R1043's bytes with the round's seven new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the ninety-six identical jobs stay byte-identical

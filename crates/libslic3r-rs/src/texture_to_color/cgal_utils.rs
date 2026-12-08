@@ -303,8 +303,12 @@ pub trait PolygonMeshProcessing {
     fn polygon_soup_to_polygon_mesh(&self, points: &[Point_3], polygons: &[Vec<usize>], out: &mut CGALMesh) {
         cgal_min::polygon_mesh_processing::polygon_soup_to_polygon_mesh::polygon_soup_to_polygon_mesh(points, polygons, out)
     }
-    /// `PMP::remove_degenerate_faces(mesh)`
-    fn remove_degenerate_faces(&self, mesh: &mut CGALMesh) -> bool;
+    /// `PMP::remove_degenerate_faces(mesh)`. Default: cgal-min's port (R1045,
+    /// polygon_mesh_processing/repair_degeneracies.rs, verified against CGAL 5.4), with the default
+    /// named parameters as Repair.hpp 100 and 178 call it.
+    fn remove_degenerate_faces(&self, mesh: &mut CGALMesh) -> bool {
+        cgal_min::polygon_mesh_processing::repair_degeneracies::remove_degenerate_faces(mesh, &cgal_min::polygon_mesh_processing::repair_degeneracies::Remove_degenerate_parameters::default())
+    }
     /// `PMP::stitch_borders(mesh)`. Default: cgal-min's port (R1040,
     /// polygon_mesh_processing/stitch_borders.rs, verified against CGAL 5.4; it leaves the removed
     /// edges and vertices in the mesh as CGAL does).

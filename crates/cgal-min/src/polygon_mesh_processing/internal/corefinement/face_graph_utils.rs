@@ -699,7 +699,7 @@ pub fn node_vector_exact_vertex_point(v: SM_Vertex_index, tm: &Surface_mesh, nod
 /// kernel is Epick): the primitives are the faces of `tm` (`AABB_face_graph_triangle_primitive`'s
 /// datum: target(h), target(next(h)), source(h) on the exact point map), each face's box from its
 /// vertices' boxes (`get_v_box`: an input point, or the node's approximation); the tree is the
-/// face walk of [`Side_of_triangle_mesh_exact`]
+/// face walk of [`Side_of_triangle_mesh_exact`](crate::side_of_triangle_mesh::Side_of_triangle_mesh_exact)
 pub fn side_of_helper_build_tree(tm: &Surface_mesh, node_ids: &HashMap<SM_Vertex_index, usize>, nodes: &Intersection_nodes) -> crate::side_of_triangle_mesh::Side_of_triangle_mesh_exact {
     let get_v_box = |v: SM_Vertex_index| -> [f64; 6] {
         match node_ids.get(&v) {

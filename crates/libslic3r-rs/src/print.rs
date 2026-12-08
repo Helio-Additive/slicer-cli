@@ -3190,6 +3190,14 @@ impl Print {
                         insert_timelapse_block!(self, writer, false, pos);
                         timelapse_inserted_this_layer = true;
                     };
+                    // R1045 SEVERAL_OBJECTS_REGION_FILAMENTS: the instance's islands are binned by its own region's
+                    // filaments (GCode.cpp 5502-5509).
+                    let object_feature_tools: std::borrow::Cow<'_, [usize]> =
+                        if several_tool_loop && self.several_objects_region_filaments() {
+                            std::borrow::Cow::Owned(Self::object_region_tools(object))
+                        } else {
+                            std::borrow::Cow::Borrowed(self.feature_tools.as_slice())
+                        };
                     emit_layer_by_island(
                         if defer_here {
                             Some(&mut after_first_tool)
@@ -3227,7 +3235,7 @@ impl Print {
                         &mut toolchange_count,
                         total_tool_changes,
                         optimized_tools,
-                        &self.feature_tools,
+                        &object_feature_tools,
                         wiping_overrides,
                         if object_id_per_pass { Some(label_id) } else { None },
                         self.wipe_tower_cpp_results,
@@ -3399,7 +3407,7 @@ impl Print {
         // Port of BambuStudio GCodeEditor::process_layer() + write_layer_gcode()
         if self.config.slow_down_for_layer_cooling {
             // Build per-extruder configs (use Vec from config, or derive from scalar fields)
-            let extruder_configs = if !self.config.per_extruder_cooling.is_empty() {
+            let mut extruder_configs = if !self.config.per_extruder_cooling.is_empty() {
                 self.config.per_extruder_cooling.clone()
             } else {
                 vec![crate::print_config::PerExtruderCoolingConfig {
@@ -3436,6 +3444,23 @@ impl Print {
                         .cooling_perimeter_transition_distance,
                 }]
             };
+            // R1045 COOLING_PER_EXTRUDER_ADJUSTMENTS (faithful): GCodeEditor's constructor takes the writer's extruders
+            // (GCodeEditor.cpp 27-32: `m_num_extruders` = the largest id + 1, `m_extruder_ids`), and process_layer
+            // makes one PerExtruderAdjustments per extruder and maps each tool change's number to its own
+            // (GCodeEditor.cpp 111-131, 304-314), so the lines after `T1` are slowed down with extruder 1's time
+            // (CoolingBuffer.cpp 259-330 calculate_layer_slowdown). The port's editor had one configuration, so a
+            // tool change was ignored and every line of a layer of two filaments was one extruder's. Taken when the
+            // writer's extruders are 0..n (a missing id maps to the first adjustment in the pin, the port's editor
+            // indexes by the id). FIDELITY-NOTE: every extruder takes this one configuration's values (the per-filament
+            // values are not read here, as before). `=0`: one configuration.
+            if extruder_configs.len() == 1 && crate::faithful_gate("COOLING_PER_EXTRUDER_ADJUSTMENTS") {
+                let ids = self.export_set_extruders_ids();
+                let n = ids.len();
+                if n > 1 && ids.iter().enumerate().all(|(k, &id)| id as usize == k) {
+                    let single = extruder_configs[0].clone();
+                    extruder_configs = vec![single; n];
+                }
+            }
 
             let raw = layer_gcode.content().to_string();
             let mut processed = String::with_capacity(raw.len() + 4096);
@@ -5199,7 +5224,10 @@ impl Print {
             // then numbered and placed above the raft (print_object.rs slice, new_layers). Only for a Model of one
             // object without its own layer heights, the case the live slice handles; `=0`: the object is sliced
             // from the bed as before.
-            if crate::faithful_gate("LIVE_RAFT_SLICE") && self.objects.len() == 1 && self.objects[0].config.raft_layers > 0 {
+            if crate::faithful_gate("LIVE_RAFT_SLICE")
+                && ((self.objects.len() == 1 && self.objects[0].config.raft_layers > 0)
+                    || (self.objects.len() > 1 && crate::faithful_gate("SEVERAL_OBJECTS_RAFT")))
+            {
                 self.prepare_live_raft_slice();
             }
 
@@ -8184,6 +8212,9 @@ fn emit_layer_by_island(
             }
         }
     }
+    // R1045 ISLAND_WALLS_BEFORE_INFILL (faithful; GCode.cpp 5973-6000): an island's walls of every region, then
+    // its infill of every region. =0: walls and infill region by region.
+    let island_walls_first = crate::faithful_gate("ISLAND_WALLS_BEFORE_INFILL");
     // Emit per-island, per region. Under the gate, use the first-appearance
     // (chain_expolygons) order; otherwise the natural slice order.
     // ISLAND_LSLICE_ORDER (on): GCode.cpp:5922 walks
@@ -8587,6 +8618,50 @@ fn emit_layer_by_island(
         }
         for &isl_idx in &emit_order {
             let island = &islands[isl_idx];
+            if island_walls_first {
+                // R1045 ISLAND_WALLS_BEFORE_INFILL (faithful): GCode.cpp 5973-6000 prints an island with
+                // `extrude_perimeters(print, by_region_specific)` (GCode.cpp 6959-6980: every region's walls, in
+                // region order) and then `extrude_infill(print, by_region_specific, false)` (6983-7008: every
+                // region's infill, in region order), the infill first only with `is_infill_first` off the first
+                // layer.
+                let wanted = |region_id: usize| !(multi_tool && region_tools.get(region_id) != Some(&tool));
+                let do_perims_all = |w: &mut crate::gcode::GCodeWriter| {
+                    for (region_id, bucket) in island.iter().enumerate() {
+                        if !wanted(region_id) {
+                            continue;
+                        }
+                        // Gated `; COOLING_NODE:` emission (GCode.cpp 6969-6974), as below.
+                        let node_ids = if zsmooth_gate { Some(bucket.perim_nodes.as_slice()) } else { None };
+                        crate::gcode::exporter::extrude_perimeters_entities(
+                            &bucket.perims, w, config, is_first_layer, skip_inner_walls, node_ids,
+                        );
+                    }
+                };
+                let do_fills_all = |w: &mut crate::gcode::GCodeWriter| {
+                    for (region_id, bucket) in island.iter().enumerate() {
+                        if !wanted(region_id) {
+                            continue;
+                        }
+                        crate::gcode::exporter::extrude_infill_entities(&bucket.fills, w, config, is_first_layer);
+                        if !bucket.thins.is_empty() {
+                            let coll = crate::extrusion_entity::ExtrusionEntityCollection {
+                                entities: bucket.thins.clone(),
+                                no_sort: true,
+                                ..Default::default()
+                            };
+                            let _ = crate::gcode::exporter::extrude_collection(&coll, w, config, is_first_layer);
+                        }
+                    }
+                };
+                if is_infill_first && !is_first_layer {
+                    do_fills_all(writer);
+                    do_perims_all(writer);
+                } else {
+                    do_perims_all(writer);
+                    do_fills_all(writer);
+                }
+                continue;
+            }
             for (region_id, bucket) in island.iter().enumerate() {
                 if multi_tool && region_tools.get(region_id) != Some(&tool) {
                     continue;
@@ -9171,6 +9246,27 @@ fn generate_first_layer_tool_order_object(object: &PrintObject) -> Vec<usize> {
     order
 }
 
+/// R1045 BY_OBJECT_FIRST_LAYER_SEQUENCE: `generate_first_layer_tool_order(object)` with its last step, ToolOrdering.cpp
+/// 796-810: when `first_layer_print_sequence` holds at least as many filaments as the order, the order (1-based
+/// filaments here) is sorted by their place in it with libc++'s `std::sort` (a filament the sequence lacks compares
+/// false both ways). 0-based in and out, as `generate_first_layer_tool_order_object`.
+fn generate_first_layer_tool_order_object_sequence(object: &PrintObject, sequence: &[i64]) -> Vec<usize> {
+    let order = generate_first_layer_tool_order_object(object);
+    if sequence.len() < order.len() {
+        return order;
+    }
+    let mut one_based: Vec<i64> = order.iter().map(|&t| t as i64 + 1).collect();
+    crate::clipper::libcxx_sort(one_based.as_mut_slice(), |lh: &i64, rh: &i64| {
+        let lh_it = sequence.iter().position(|v| v == lh);
+        let rh_it = sequence.iter().position(|v| v == rh);
+        match (lh_it, rh_it) {
+            (Some(l), Some(r)) => l < r,
+            _ => false,
+        }
+    });
+    one_based.into_iter().map(|t| (t - 1) as usize).collect()
+}
+
 /// The view of one layer that `WipingExtrusions` reads (Print.cpp:4308, 4329;
 /// ToolOrdering.cpp:3906-4117): the fills of each region of the object's layer
 /// at `z`, with the region's filament. Perimeters are read only with
@@ -9565,19 +9661,63 @@ impl Print {
             let c = r.config();
             (c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament)
         };
+        // R1045 BY_OBJECT_RAFT_SEVERAL_FILAMENTS (faithful): a print by object takes objects on rafts too: every object's
+        // ToolOrdering holds its raft's support layers (ToolOrdering.cpp 507-516) and the objects are printed one after
+        // the other (GCode.cpp 3366-3477), so nothing is shared between them. `=0`: refused as for a print by layer.
+        let by_object_raft = self.config.print_sequence == crate::print_config::PrintSequence::ByObject
+            && crate::faithful_gate("BY_OBJECT_RAFT_SEVERAL_FILAMENTS");
         // R1039 SEVERAL_OBJECTS_SUPPORTS: objects with supports when Print::support_filament_passes takes them.
         let supports_in_loop = self.objects.iter().any(|o| !o.support_layers.is_empty())
             && crate::faithful_gate("SEVERAL_OBJECTS_SUPPORTS")
             && self.support_filament_passes().is_some();
         !self.print_regions.is_empty()
-            && self.print_regions.iter().all(|r| slots(r) == slots(&self.print_regions[0]))
+            && (self.print_regions.iter().all(|r| slots(r) == slots(&self.print_regions[0]))
+                || self.several_objects_region_filaments())
             && self.objects.iter().all(|o| {
                 (o.support_layers.is_empty() || supports_in_loop)
                     && o.painted_submeshes.is_empty()
-                    && o.raft_lift.is_none()
+                    && (o.raft_lift.is_none() || by_object_raft)
                     && (o.layers().len() == zs.len() || (heights && !o.layers().is_empty() && o.layers().len() < zs.len()))
                     && o.layers().iter().zip(&zs).all(|(l, z)| (l.print_z - z).abs() < crate::libslic3r::EPSILON)
             })
+    }
+
+    /// R1045 SEVERAL_OBJECTS_REGION_FILAMENTS (faithful): objects whose regions print on other filaments share the
+    /// tool loop too. ToolOrdering::collect_extruders asks each object's regions for their own filaments
+    /// (ToolOrdering.cpp 939-1017, per object 557-603), and GCode::process_layer prints each extruder's pass over
+    /// the instances that have extrusions of it (`filament_to_print_instances`, GCode.cpp 5479-5537), the instance's
+    /// islands binned by the extruder of each wall and fill (5502-5509). Taken for objects without supports, each
+    /// of one region (its walls and fills binned by that region's filaments), when the regions' filament slots
+    /// differ. `=0`: such objects keep the object-by-object export with each region's wall filament.
+    fn several_objects_region_filaments(&self) -> bool {
+        if self.objects.len() < 2 || self.print_regions.is_empty() || !crate::faithful_gate("SEVERAL_OBJECTS_REGION_FILAMENTS") {
+            return false;
+        }
+        let slots = |r: &PrintRegion| {
+            let c = r.config();
+            (c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament)
+        };
+        !self.print_regions.iter().all(|r| slots(r) == slots(&self.print_regions[0]))
+            && self.objects.iter().all(|o| {
+                o.support_layers.is_empty() && o.layers().iter().all(|l| l.regions().len() == 1)
+            })
+    }
+
+    /// R1045 SEVERAL_OBJECTS_REGION_FILAMENTS: the 0-based filaments of one object's region (walls, sparse infill,
+    /// solid infill, first appearance), the object's walls in the first bucket of `emit_layer_by_island` as the
+    /// region's wall filament is there for one object (GCode.cpp 5502-5509).
+    fn object_region_tools(object: &PrintObject) -> Vec<usize> {
+        let mut tools = Vec::new();
+        if let Some(region) = object.layers().iter().find_map(|l| l.regions().first()) {
+            let c = region.region().config();
+            for slot in [c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament] {
+                let tool = slot.max(1) - 1;
+                if !tools.contains(&tool) {
+                    tools.push(tool);
+                }
+            }
+        }
+        tools
     }
 
     /// R1039 SEVERAL_OBJECTS_HEIGHTS (faithful): ToolOrdering's constructor for a print takes the print_z of every
@@ -9607,7 +9747,26 @@ impl Print {
         let support_passes = self.support_filament_passes();
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects of one region configuration.
         let several = self.several_objects_tool_loop();
-        if !crate::faithful_gate("FEATURE_FILAMENT_ORDER") || !self.region_filaments_resolved
+        // R1045 probe (diagnostics only): the inputs of the feature path's choice.
+        if crate::probe_enabled("REGION_FILAMENTS_PROBE") {
+            eprintln!(
+                "REGION_FILAMENTS_PROBE support_passes={:?} objects={} regions={:?} resolved={} flush_into_objects={} several={} region_filaments={} layers={:?} regions_per_layer={:?}",
+                support_passes,
+                self.objects.len(),
+                self.print_regions.iter().map(|r| { let c = r.config(); (c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament) }).collect::<Vec<_>>(),
+                self.region_filaments_resolved,
+                self.config.flush_into_objects,
+                several,
+                self.several_objects_region_filaments(),
+                self.objects.iter().map(|o| o.layers().len()).collect::<Vec<_>>(),
+                self.objects.iter().map(|o| o.layers().first().map(|l| l.regions().len())).collect::<Vec<_>>(),
+            );
+        }
+        // R1045 SEVERAL_OBJECTS_REGION_FILAMENTS: objects whose regions are on other filaments come with each
+        // object's regions resolved over its own keys (Print::add_object_with_regions); the merged model's common
+        // slots (`region_filaments_resolved`) cannot agree there.
+        let region_filaments = several && self.several_objects_region_filaments();
+        if !crate::faithful_gate("FEATURE_FILAMENT_ORDER") || !(self.region_filaments_resolved || region_filaments)
             || self.config.flush_into_objects
             || (self.objects.len() != 1 && !several)
             || (self.print_regions.len() != 1 && !several)
@@ -9617,7 +9776,15 @@ impl Print {
             return Vec::new();
         }
         let cfg = self.print_regions[0].config();
-        let slots = [cfg.wall_filament, cfg.sparse_infill_filament, cfg.solid_infill_filament];
+        let mut slots = vec![cfg.wall_filament, cfg.sparse_infill_filament, cfg.solid_infill_filament];
+        // R1045 SEVERAL_OBJECTS_REGION_FILAMENTS: every region's filaments (each object's regions ask for their
+        // own, ToolOrdering.cpp 939-1017).
+        if region_filaments {
+            for region in &self.print_regions[1..] {
+                let c = region.config();
+                slots.extend([c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament]);
+            }
+        }
         let count = self.config.num_filaments();
         if (slots.iter().all(|&s| s == slots[0]) && support_passes.is_none()) || !slots.iter().all(|s| (1..=count).contains(s)) {
             return Vec::new();
@@ -9829,7 +9996,11 @@ impl Print {
             || !crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")
             || !crate::faithful_gate("FIRST_LAYER_TOOL_ORDER")
             || !crate::faithful_gate("FLUSH_OPT")
-            || self.objects.iter().any(|o| !o.painted_submeshes.is_empty() || o.raft_lift.is_some())
+            || self.objects.iter().any(|o| {
+                !o.painted_submeshes.is_empty()
+                    // R1045 BY_OBJECT_RAFT_SEVERAL_FILAMENTS: objects on rafts too. `=0`: refused.
+                    || (o.raft_lift.is_some() && !crate::faithful_gate("BY_OBJECT_RAFT_SEVERAL_FILAMENTS"))
+            })
         {
             return None;
         }
@@ -9855,7 +10026,18 @@ impl Print {
         if Self::uses_static_extruder_groups(&cfg) {
             return None;
         }
-        if self.raw_settings.as_ref().and_then(|s| s.get("first_layer_print_sequence")).and_then(|v| v.as_array()).is_some_and(|a| a.len() > 1) {
+        // R1045 BY_OBJECT_FIRST_LAYER_SEQUENCE (faithful): ToolOrdering(object, first_extruder) takes
+        // `first_layer_print_sequence` (ToolOrdering.cpp 518-537, 796-810): with more than one filament in it every
+        // object's first layer is ordered by generate_first_layer_tool_order, sorted by the sequence. `=0`: refused.
+        let first_layer_sequence: Vec<i64> = self
+            .raw_settings
+            .as_ref()
+            .and_then(|s| s.get("first_layer_print_sequence"))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().and_then(|t| t.trim().parse::<i64>().ok()).or_else(|| v.as_i64())).collect())
+            .unwrap_or_default();
+        let sequence_gate = crate::faithful_gate("BY_OBJECT_FIRST_LAYER_SEQUENCE");
+        if first_layer_sequence.len() > 1 && !sequence_gate {
             return None;
         }
         // Print.cpp 747-750 `Print::has_skirt()`.
@@ -9895,10 +10077,20 @@ impl Print {
             let can_add_skirt_filament = |ordering: &crate::gcode::tool_ordering::ToolOrdering, filament: u32| {
                 !multi_diameter || ordering.layer_tools()[0].has_extruder(filament)
             };
+            // R1045 BY_OBJECT_FIRST_LAYER_SEQUENCE: ToolOrdering.cpp 529 `first_extruder == -1 ||
+            // first_layer_print_sequence_op->size() > 1`.
+            let last_filament_id = if sequence_gate && first_layer_sequence.len() > 1 { None } else { last_filament_id };
             match last_filament_id {
                 // ToolOrdering.cpp 529-537: the first object, `first_extruder == -1`.
                 None => {
-                    let order: Vec<u32> = generate_first_layer_tool_order_object(object).into_iter().map(|t| t as u32 + 1).collect();
+                    let order: Vec<u32> = if sequence_gate {
+                        generate_first_layer_tool_order_object_sequence(object, &first_layer_sequence)
+                    } else {
+                        generate_first_layer_tool_order_object(object)
+                    }
+                    .into_iter()
+                    .map(|t| t as u32 + 1)
+                    .collect();
                     if has_skirt && !order.is_empty() && can_add_skirt_filament(&ordering, order[0]) {
                         let front = &mut ordering.layer_tools_mut()[0].extruders;
                         front.push(order[0]);
@@ -10273,6 +10465,29 @@ impl Print {
     /// Leaves the object as it is without a Model of one object, with an object that already has its layers
     /// laid, or with one that has its own layer heights (update_layer_height_profile's other branches).
     fn prepare_live_raft_slice(&mut self) {
+        // R1045 SEVERAL_OBJECTS_RAFT (faithful): every object on a raft is laid on its own slicing parameters
+        // (PrintObject.cpp 3847-3859 per object, PrintObjectSlice.cpp 1099-1109 in each object's slice step), the
+        // object i of the Model handed over being the live object i (several model files: one ModelObject each).
+        // `=0`: one object only, as before.
+        let several = self.objects.len() > 1
+            && crate::faithful_gate("SEVERAL_OBJECTS_RAFT")
+            && self.objects.iter().all(|o| o.config.raft_layers > 0)
+            && {
+                let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+                model.is_some_and(|m| m.objects.len() == self.objects.len())
+            };
+        if several {
+            for idx in 0..self.objects.len() {
+                self.prepare_live_raft_slice_object(idx);
+            }
+        } else if self.objects.len() == 1 {
+            self.prepare_live_raft_slice_object(0);
+        }
+    }
+
+    /// The body of `prepare_live_raft_slice` for the live object `idx` and the Model's object `idx` (a Model of one
+    /// object for the one live object).
+    fn prepare_live_raft_slice_object(&mut self, idx: usize) {
         let probe = crate::probe_enabled("LIVE_RAFT_SLICE_PROBE");
         let Some(cfg) = self.full_print_config_from_raw_settings().cloned() else {
             if probe { eprintln!("LIVE_RAFT_SLICE probe: no full config"); }
@@ -10283,7 +10498,11 @@ impl Print {
             if probe { eprintln!("LIVE_RAFT_SLICE probe: no model"); }
             return;
         };
-        let [model_object] = model.objects.as_slice() else {
+        let model_object = if idx == 0 && model.objects.len() == 1 {
+            &model.objects[0]
+        } else if self.objects.len() > 1 && model.objects.len() == self.objects.len() {
+            &model.objects[idx]
+        } else {
             if probe { eprintln!("LIVE_RAFT_SLICE probe: {} model objects", model.objects.len()); }
             return;
         };
@@ -10301,7 +10520,7 @@ impl Print {
         if own_layering && model_object.layer_config_ranges.values().any(|config| { use crate::config::ConfigBase; !config.has("layer_height") }) {
             return;
         }
-        let obj = &self.objects[0];
+        let obj = &self.objects[idx];
         if obj.object_layers.is_some() || obj.is_step_done(crate::print_object::PrintObjectStep::Slice) {
             if probe { eprintln!("LIVE_RAFT_SLICE probe: layers laid {} / sliced", obj.object_layers.is_some()); }
             return;
@@ -10339,7 +10558,7 @@ impl Print {
                 &layers[..layers.len().min(6)]
             );
         }
-        let obj = &mut self.objects[0];
+        let obj = &mut self.objects[idx];
         obj.object_layers = Some(layers);
         obj.raft_lift = Some((params.raft_layers(), params.object_print_z_min));
         obj.raft_gap_object = params.gap_raft_object;
@@ -17878,6 +18097,9 @@ impl Print {
             writer.retract_with_lift_type_is_last(1, false, true);
         }
         let z_hop = self.raw_setting_at("z_hop", extruder).unwrap_or(self.config.retract_lift);
+        if crate::probe_enabled("BY_OBJECT_PROBE") {
+            eprintln!("BY_OBJECT_PROBE start: z={} lifted={} to_lift={} max_layer_z={} z_hop={} nominal={} clear={}", writer.z(), writer.m_lifted, writer.m_to_lift, max_layer_z, z_hop, writer.nominal_z, writer.is_current_position_clear());
+        }
         writer.forget_emitted_feedrate();
         writer.travel_to_z_cancel_lift(max_layer_z + z_hop);
         // GCode.cpp 8198-8346 `travel_to`: the retraction decision for the straight travel (already retracted:
@@ -17889,7 +18111,12 @@ impl Print {
         let travel_len = (pos.x * pos.x + pos.y * pos.y).sqrt();
         // R1042 BY_OBJECT_SEVERAL_FILAMENTS: after the tool change the writer is retracted and its lift spent before
         // the template (GCode.cpp 8899-8901); `travel_to` still asks needs_retraction and its `retract()` lifts.
-        let did_retract = if tool_changed {
+        // R1045 BY_OBJECT_TRAVEL_LAZY_LIFT (faithful): GCode::travel_to asks needs_retraction whatever the writer's
+        // retraction state (GCode.cpp 8205-8240) and its `retract()` asks the lazy lift (GCodeWriter.cpp 487-509);
+        // after a layer-end timelapse the writer stood lifted, `travel_to_z` above spent the lift, so the lazy lift
+        // is taken here and the travel to the origin goes up by it (XY, then Z max_layer_z + 2 z_hop). `=0`: the
+        // decision only while not retracted.
+        let did_retract = if tool_changed || crate::faithful_gate("BY_OBJECT_TRAVEL_LAZY_LIFT") {
             writer.needs_retraction_any_state(from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len)
         } else {
             crate::g_code::needs_retraction(writer, from, to, crate::extrusion_entity::ExtrusionRole::None, travel_len)
@@ -17897,10 +18124,16 @@ impl Print {
         if did_retract {
             writer.retract_for_export();
         }
+        if crate::probe_enabled("BY_OBJECT_PROBE") {
+            eprintln!("BY_OBJECT_PROBE travel: did_retract={} z={} lifted={} to_lift={} nominal={}", did_retract, writer.z(), writer.m_lifted, writer.m_to_lift, writer.nominal_z);
+        }
         writer.set_travel_acceleration_for(crate::extrusion_entity::ExtrusionRole::None, travel_len);
         writer.forget_emitted_feedrate();
         let zdest = if writer.nominal_z > 0.0 { writer.nominal_z } else { writer.z() };
-        if tool_changed {
+        // R1045 BY_OBJECT_TRAVEL_LAZY_LIFT: after a layer-end timelapse the position is unclear too (the block's
+        // text), and the travel's XY and Z lines go to the file with their feed rates.
+        let unclear_after_block = !writer.is_current_position_clear() && crate::faithful_gate("BY_OBJECT_TRAVEL_LAZY_LIFT");
+        if tool_changed || unclear_after_block {
             // R1042 BY_OBJECT_SEVERAL_FILAMENTS: after the template the position is unclear, so the travel is an XY
             // move then a Z move, each with its feed rate in the file (GCodeWriter.cpp 565-580).
             writer.with_every_feedrate(|w| w.travel_to_xyz(0.0, 0.0, zdest));

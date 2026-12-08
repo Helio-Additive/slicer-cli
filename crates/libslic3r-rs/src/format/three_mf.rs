@@ -27,6 +27,8 @@ use std::io::{Read, Write as IoWrite};
 use log::error;
 
 use crate::calib::DynamicPrintConfig;
+/// R1045: the exporter takes the reflective config (3mf.cpp 2334, 3051-3069: `config.keys()` / `opt_serialize`).
+use crate::print_config::config_def::DynamicPrintConfig as FullDynamicPrintConfig;
 use crate::format::bbs_3mf::ConfigSubstitutionContext;
 use crate::format::objparser;
 use crate::gcode::thumbnail_data::ThumbnailData;
@@ -1538,13 +1540,21 @@ impl<'a> _3MF_Importer<'a> {
 
                 // apply object's name and config data
                 // 3mf.cpp:897-902
+                // FIDELITY-NOTE: the importer's substitution context is the placeholder type (format/bbs_3mf.rs); the
+                // object config reads its keys through a context of its own, whose substitutions are not handed back.
+                let mut object_substitutions =
+                    crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
                 for metadata in &obj_metadata.metadata {
                     if metadata.key == "name" {
                         self.m_model.objects[model_object_idx].name = metadata.value.clone();
+                    } else {
+                        let _ = self.m_model.objects[model_object_idx].config.set_deserialize(
+                            &metadata.key,
+                            &metadata.value,
+                            &mut object_substitutions,
+                            false,
+                        );
                     }
-                    // BLOCKED(config): `model_object->config.set_deserialize(key, value,
-                    // config_substitutions)` — the reflective DynamicPrintConfig /
-                    // ModelConfig layer is unported; non-"name" keys are dropped.
                 }
 
                 // select object's detected volumes
@@ -1580,14 +1590,19 @@ impl<'a> _3MF_Importer<'a> {
         }
 
         // 3mf.cpp:921-935
-        // for (ModelObject* o : model.objects)
-        //     for (ModelVolume* v : o->volumes)
-        //         if (v->source.input_file.empty() && v->type() == ModelVolumeType::MODEL_PART) {
-        //             v->source.input_file = filename;
-        //             if (v->source.volume_idx == -1) v->source.volume_idx = volume_idx;
-        //             if (v->source.object_idx == -1) v->source.object_idx = object_idx;
-        //         }
-        // BLOCKED(model): the simplified Model has no ModelVolume::source.
+        for (object_idx, o) in self.m_model.objects.iter_mut().enumerate() {
+            for (volume_idx, v) in o.volumes.iter_mut().enumerate() {
+                if v.source.input_file.is_empty() && v.type_() == ModelVolumeType::ModelPart {
+                    v.source.input_file = filename.to_owned();
+                    if v.source.volume_idx == -1 {
+                        v.source.volume_idx = volume_idx as i32;
+                    }
+                    if v.source.object_idx == -1 {
+                        v.source.object_idx = object_idx as i32;
+                    }
+                }
+            }
+        }
 
         //BBS: copy object isteadof instance
         // 3mf.cpp:938-947
@@ -1595,15 +1610,15 @@ impl<'a> _3MF_Importer<'a> {
         for obj_index in 0..object_size {
             while self.m_model.objects[obj_index].instances.len() > 1 {
                 // ModelObject* new_model_object = model.add_object(*object);
-                let mut new_model_object = self.m_model.objects[obj_index].clone();
+                let object = self.m_model.objects[obj_index].clone();
+                let last_instance = object.instances.last().unwrap().clone();
+                let new_model_object = self.m_model.add_object_clone(&object);
                 // new_model_object->clear_instances();
-                new_model_object.instances.clear();
+                new_model_object.clear_instances();
                 // new_model_object->add_instance(*object->instances.back());
-                let last_instance = self.m_model.objects[obj_index].instances.last().unwrap().clone();
-                new_model_object.instances.push(last_instance);
+                new_model_object.add_instance_copy(&last_instance);
                 // object->delete_last_instance();
-                self.m_model.objects[obj_index].instances.pop();
-                self.m_model.objects.push(new_model_object);
+                self.m_model.objects[obj_index].delete_last_instance();
             }
         }
 
@@ -3254,9 +3269,7 @@ impl<'a> _3MF_Importer<'a> {
         _config_substitutions: &mut ConfigSubstitutionContext,
     ) -> bool {
         // 3mf.cpp:2073-2076 — if (!object.volumes.empty())
-        // BLOCKED(model): no ModelVolume list; the merged object mesh is empty
-        // exactly when no volumes have been generated yet.
-        if !object.mesh.is_empty() {
+        if !object.volumes.is_empty() {
             base.add_error("Found invalid volumes count");
             return false;
         }
@@ -3346,19 +3359,7 @@ impl<'a> _3MF_Importer<'a> {
             }
 
             // 3mf.cpp:2135 — TriangleMesh triangle_mesh(std::move(its), volume_data.mesh_stats);
-            // BLOCKED(model): the simplified TriangleMesh carries no
-            // RepairedMeshErrors; `volume_data.mesh_stats` is parsed but cannot
-            // be attached to the mesh.
-            let mut triangle_mesh = TriangleMesh::from_parts(
-                its.vertices
-                    .iter()
-                    .map(|v| Point3F::new(v[0] as f64, v[1] as f64, v[2] as f64))
-                    .collect(),
-                its.indices
-                    .iter()
-                    .map(|f| Triangle::new(f[0] as u32, f[1] as u32, f[2] as u32))
-                    .collect(),
-            );
+            let mut triangle_mesh = crate::triangle_mesh::ModelMesh::from_its_with_errors(its, volume_data.mesh_stats.clone());
 
             // 3mf.cpp:2137-2146
             if m_version == 0 {
@@ -3366,101 +3367,86 @@ impl<'a> _3MF_Importer<'a> {
                 // bake the transformation into the geometry to allow the reload from disk command
                 // to work properly
                 if object.instances.len() == 1 {
-                    // 3mf.cpp:2142 — triangle_mesh.transform(get_transformation().get_matrix(), false);
-                    // (the second argument `fix_left_handed=false` has no
-                    //  counterpart in the simplified TriangleMesh::transform.)
-                    let matrix = object.instances[0].transform();
-                    triangle_mesh.transform(&matrix);
-                    // 3mf.cpp:2143 — set_transformation(Slic3r::Geometry::Transformation());
-                    object.instances[0].position = Point3F::new(0.0, 0.0, 0.0);
-                    object.instances[0].rotation_z = 0.0;
-                    object.instances[0].scale = [1.0, 1.0, 1.0];
+                    // 3mf.cpp:2142
+                    let matrix = object.instances[0].get_matrix(false, false, false, false);
+                    triangle_mesh.transform(&matrix, false);
+                    // 3mf.cpp:2143
                     object.instances[0].set_transformation(&Transformation::new());
                     //FIXME do the mesh fixing?
                 }
             }
-            // 3mf.cpp:2147-2148 — if (triangle_mesh.volume() < 0) flip_triangles();
+            // 3mf.cpp:2147-2148
             if triangle_mesh.volume() < 0.0 {
-                // TriangleMesh::flip_triangles() == its_flip_triangles: swap face(1), face(2).
-                for tri in triangle_mesh.indices_mut() {
-                    tri.indices.swap(1, 2);
-                }
+                triangle_mesh.flip_triangles();
             }
 
             // 3mf.cpp:2150 — ModelVolume* volume = object.add_volume(std::move(triangle_mesh));
-            // BLOCKED(model): no ModelVolume; merge this volume's mesh into the
-            // object's single TriangleMesh (same convention as format::amf).
-            {
-                let base_idx = object.mesh.vertices().len() as u32;
-                let mut vertices = object.mesh.vertices().to_vec();
-                let mut indices = object.mesh.indices().to_vec();
-                vertices.extend(triangle_mesh.vertices().iter().copied());
-                indices.extend(triangle_mesh.indices().iter().map(|t| {
-                    Triangle::new(
-                        base_idx + t.indices[0],
-                        base_idx + t.indices[1],
-                        base_idx + t.indices[2],
-                    )
-                }));
-                object.mesh = TriangleMesh::from_parts(vertices, indices);
+            let object_name = object.name.clone();
+            let volume = object.add_volume_mesh(triangle_mesh, ModelVolumeType::ModelPart, true);
+            // stores the volume matrix taken from the metadata, if present
+            // 3mf.cpp:2151-2153
+            if has_transform {
+                volume.source.transform = Transformation::from_transform(volume_matrix_to_object);
             }
 
-            // stores the volume matrix taken from the metadata, if present
-            // 3mf.cpp:2151-2153 — volume->source.transform = Transformation(volume_matrix_to_object);
-            // BLOCKED(model): no ModelVolume::source. `has_transform` is
-            // computed faithfully above but its target field does not exist.
-            let _ = has_transform;
-
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
-            // 3mf.cpp:2155-2173 —
-            //   volume->supported_facets / seam_facets / mmu_segmentation_facets
-            //   .set_triangle_from_string(i, geometry.custom_supports[first_triangle_id + i]) ...
-            // BLOCKED(model): no per-volume FacetsAnnotation on the simplified
-            // Model; the strings were parsed into `geometry.custom_supports` /
-            // `custom_seam` / `mmu_segmentation` but cannot be applied.
+            // 3mf.cpp:2155-2176 (reserve / shrink_to_fit are capacity only)
+            for i in 0..triangles_count {
+                let index = volume_data.first_triangle_id as usize + i;
+                if let Some(text) = geometry.custom_supports.get(index).filter(|t| !t.is_empty()) {
+                    volume.supported_facets.set_triangle_from_string(i as i32, text);
+                }
+                if let Some(text) = geometry.custom_seam.get(index).filter(|t| !t.is_empty()) {
+                    volume.seam_facets.set_triangle_from_string(i as i32, text);
+                }
+                if let Some(text) = geometry.mmu_segmentation.get(index).filter(|t| !t.is_empty()) {
+                    volume.mmu_segmentation_facets.set_triangle_from_string(i as i32, text);
+                }
+            }
 
             // apply the remaining volume's metadata
-            // 3mf.cpp:2175-2201
-            // BLOCKED(model): no per-volume name; track the name string locally
-            // so the `volume->name.empty()` rename test below mirrors C++.
-            let mut volume_name = String::new();
+            // 3mf.cpp:2181-2205
+            // FIDELITY-NOTE: the importer's substitution context is the placeholder type (format/bbs_3mf.rs); the
+            // volume config reads its keys through a context of its own, whose substitutions are not handed back.
+            let mut volume_substitutions =
+                crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
             for metadata in &volume_data.metadata {
                 if metadata.key == NAME_KEY {
-                    // 3mf.cpp:2177-2178 — volume->name = metadata.value;
-                    volume_name = metadata.value.clone();
+                    volume.name = metadata.value.clone();
                 } else if metadata.key == MODIFIER_KEY && metadata.value == "1" {
-                    // 3mf.cpp:2179-2180 — volume->set_type(PARAMETER_MODIFIER);
-                    // BLOCKED(model): no per-volume type.
+                    volume.set_type(ModelVolumeType::ParameterModifier);
                 } else if metadata.key == VOLUME_TYPE_KEY {
-                    // 3mf.cpp:2181-2182 — volume->set_type(type_from_string(metadata.value));
-                    // BLOCKED(model): no per-volume type (the parser
-                    // `type_from_string` is ported above).
-                } else if metadata.key == SOURCE_FILE_KEY
-                    || metadata.key == SOURCE_OBJECT_ID_KEY
-                    || metadata.key == SOURCE_VOLUME_ID_KEY
-                    || metadata.key == SOURCE_OFFSET_X_KEY
-                    || metadata.key == SOURCE_OFFSET_Y_KEY
-                    || metadata.key == SOURCE_OFFSET_Z_KEY
-                    || metadata.key == SOURCE_IN_INCHES
-                    || metadata.key == SOURCE_IN_METERS
-                {
-                    // 3mf.cpp:2183-2198 — volume->source.* assignments.
-                    // BLOCKED(model): no ModelVolume::source.
+                    volume.set_type(type_from_string(&metadata.value));
+                } else if metadata.key == SOURCE_FILE_KEY {
+                    volume.source.input_file = metadata.value.clone();
+                } else if metadata.key == SOURCE_OBJECT_ID_KEY {
+                    volume.source.object_idx = crate::config::c_atoi_str(&metadata.value);
+                } else if metadata.key == SOURCE_VOLUME_ID_KEY {
+                    volume.source.volume_idx = crate::config::c_atoi_str(&metadata.value);
+                } else if metadata.key == SOURCE_OFFSET_X_KEY {
+                    volume.source.mesh_offset.x = crate::geometry::geometry::c_atof(&metadata.value);
+                } else if metadata.key == SOURCE_OFFSET_Y_KEY {
+                    volume.source.mesh_offset.y = crate::geometry::geometry::c_atof(&metadata.value);
+                } else if metadata.key == SOURCE_OFFSET_Z_KEY {
+                    volume.source.mesh_offset.z = crate::geometry::geometry::c_atof(&metadata.value);
+                } else if metadata.key == SOURCE_IN_INCHES {
+                    volume.source.is_converted_from_inches = metadata.value == "1";
+                } else if metadata.key == SOURCE_IN_METERS {
+                    volume.source.is_converted_from_meters = metadata.value == "1";
                 } else {
-                    // 3mf.cpp:2199-2200 — volume->config.set_deserialize(key, value, config_substitutions);
-                    // BLOCKED(config): reflective config unported.
+                    let _ = volume.config.set_deserialize(&metadata.key, &metadata.value, &mut volume_substitutions, false);
                 }
             }
 
             // this may happen for 3mf saved by 3rd part softwares
-            // 3mf.cpp:2203-2209 — if (volume->name.empty()) { volume->name = object.name; ... }
-            // BLOCKED(model): no per-volume name; the counter is incremented only
-            // when the volume name is empty, mirroring the C++ control flow.
-            if volume_name.is_empty() {
-                // volume->name = object.name; (+ "_N" when renamed_volumes_count > 0)
+            // 3mf.cpp:2207-2213
+            if volume.name.is_empty() {
+                volume.name = object_name.clone();
+                if renamed_volumes_count > 0 {
+                    volume.name += &format!("_{}", renamed_volumes_count + 1);
+                }
                 renamed_volumes_count += 1;
             }
-            let _ = renamed_volumes_count;
         }
 
         // 3mf.cpp:2212
@@ -3624,7 +3610,7 @@ impl _3MF_Exporter {
         &mut self,
         filename: &str,
         model: &Model,
-        config: Option<&DynamicPrintConfig>,
+        config: Option<&FullDynamicPrintConfig>,
         fullpath_sources: bool,
         thumbnail_data: Option<&ThumbnailData>,
         zip64: bool,
@@ -3642,7 +3628,7 @@ impl _3MF_Exporter {
         &mut self,
         filename: &str,
         model: &Model,
-        config: Option<&DynamicPrintConfig>,
+        config: Option<&FullDynamicPrintConfig>,
         thumbnail_data: Option<&ThumbnailData>,
     ) -> bool {
         // 3mf.cpp:2330-2336 — mz_zip_zero_struct / open_zip_writer
@@ -3891,11 +3877,25 @@ impl _3MF_Exporter {
                 METADATA_TAG, SLIC3RPE_3MF_VERSION, VERSION_3MF, METADATA_TAG
             ));
 
-            // 3mf.cpp:2537-2544 — model.is_fdm_support_painted() /
-            // is_seam_painted() / is_mm_painted() metadata lines.
-            // BLOCKED(model): the simplified Model carries no painting
-            // annotations, so the painted-version metadata is never emitted
-            // (matches an unpainted model in C++).
+            // 3mf.cpp:2537-2544
+            if model.is_fdm_support_painted() {
+                stream.push_str(&format!(
+                    " <{} name=\"{}\">{}</{}>\n",
+                    METADATA_TAG, SLIC3RPE_FDM_SUPPORTS_PAINTING_VERSION, FDM_SUPPORTS_PAINTING_VERSION, METADATA_TAG
+                ));
+            }
+            if model.is_seam_painted() {
+                stream.push_str(&format!(
+                    " <{} name=\"{}\">{}</{}>\n",
+                    METADATA_TAG, SLIC3RPE_SEAM_PAINTING_VERSION, SEAM_PAINTING_VERSION, METADATA_TAG
+                ));
+            }
+            if model.is_mm_painted() {
+                stream.push_str(&format!(
+                    " <{} name=\"{}\">{}</{}>\n",
+                    METADATA_TAG, SLIC3RPE_MM_PAINTING_VERSION, MM_PAINTING_VERSION, METADATA_TAG
+                ));
+            }
 
             // 3mf.cpp:2546-2547
             let name = xml_escape(
@@ -4076,9 +4076,7 @@ impl _3MF_Exporter {
             }
 
             // 3mf.cpp:2645-2648 — Transform3d t = instance->get_matrix();
-            // (the simplified Instance transform: offset + Z rotation + scale.)
-            let m = instance.transform();
-            let t = Transform3d::from_column_slice(&m.matrix);
+            let t = instance.get_matrix(false, false, false, false);
             // instance_id is just a 1 indexed index in build_items.
             debug_assert!(instance_id as usize == build_items.len() + 1);
             build_items.push(BuildItem::new(instance_id, t, instance.printable));
@@ -4140,38 +4138,36 @@ impl _3MF_Exporter {
 
         // 3mf.cpp:2730-2763
         let mut vertices_count: u32 = 0;
-        // BLOCKED(model): `for (ModelVolume* volume : object.volumes)` — the
-        // simplified ModelObject exposes one merged volume (its mesh), keyed 0.
-        {
-            let volume_key = 0usize;
-            // 3mf.cpp:2736
+        for (volume_key, volume) in object.volumes.iter().enumerate() {
+            // 3mf.cpp:2736 — volumes_offsets.insert({ volume, Offsets(vertices_count) });
             volumes_offsets.insert(volume_key, Offsets::new(vertices_count));
 
             // 3mf.cpp:2738-2742
-            let its_vertices = object.mesh.vertices();
-            if its_vertices.is_empty() {
+            let its = &volume.mesh().its;
+            if its.vertices.is_empty() {
                 base.add_error("Found invalid mesh");
                 return false;
             }
 
             // 3mf.cpp:2744
-            vertices_count += its_vertices.len() as u32;
+            vertices_count += its.vertices.len() as u32;
 
-            // 3mf.cpp:2746 — const Transform3d& matrix = volume->get_matrix();
-            // BLOCKED(model): no per-volume matrix; identity (vertices are
-            // stored in object coordinates already).
+            // 3mf.cpp:2746
+            let matrix = volume.get_matrix(false, false, false, false);
 
             // 3mf.cpp:2748-2762
-            for v in its_vertices {
+            for vertex in &its.vertices {
                 // Vec3f v = (matrix * its.vertices[i].cast<double>()).cast<float>();
+                let p = matrix * nalgebra::Vector4::new(vertex.x as f64, vertex.y as f64, vertex.z as f64, 1.0);
+                let (x, y, z) = (p.x as f32, p.y as f32, p.z as f32);
                 output_buffer.push_str("     <");
                 output_buffer.push_str(VERTEX_TAG);
                 output_buffer.push_str(" x=\"");
-                output_buffer.push_str(&format_coordinate(v.x as f32));
+                output_buffer.push_str(&format_coordinate(x));
                 output_buffer.push_str("\" y=\"");
-                output_buffer.push_str(&format_coordinate(v.y as f32));
+                output_buffer.push_str(&format_coordinate(y));
                 output_buffer.push_str("\" z=\"");
-                output_buffer.push_str(&format_coordinate(v.z as f32));
+                output_buffer.push_str(&format_coordinate(z));
                 output_buffer.push_str("\"/>\n");
                 if !flush(&mut output_buffer, context, false) {
                     return false;
@@ -4188,47 +4184,48 @@ impl _3MF_Exporter {
 
         // 3mf.cpp:2771-2834
         let mut triangles_count: u32 = 0;
-        {
-            let volume_key = 0usize;
-            // 3mf.cpp:2776 — bool is_left_handed = volume->is_left_handed();
-            // BLOCKED(model): no per-volume mirrored transform on the
-            // simplified model; always right-handed.
-            let is_left_handed = false;
+        for (volume_key, volume) in object.volumes.iter().enumerate() {
+            // 3mf.cpp:2776
+            let is_left_handed = volume.is_left_handed();
             // 3mf.cpp:2777-2778
             let volume_it = volumes_offsets.get_mut(&volume_key).unwrap();
 
-            let its_indices = object.mesh.indices();
+            let its = &volume.mesh().its;
 
             // updates triangle offsets
             // 3mf.cpp:2782-2785
             volume_it.first_triangle_id = triangles_count;
-            triangles_count += its_indices.len() as u32;
+            triangles_count += its.indices.len() as u32;
             volume_it.last_triangle_id = triangles_count.wrapping_sub(1);
 
             // 3mf.cpp:2787-2833
-            for idx in its_indices {
+            for (i, idx) in its.indices.iter().enumerate() {
                 // 3mf.cpp:2788-2800
+                let first_vertex_id = volume_it.first_vertex_id as i64;
                 output_buffer.push_str("     <");
                 output_buffer.push_str(TRIANGLE_TAG);
                 output_buffer.push_str(" v1=\"");
-                output_buffer.push_str(
-                    &(idx.indices[if is_left_handed { 2 } else { 0 }] + volume_it.first_vertex_id)
-                        .to_string(),
-                );
+                output_buffer.push_str(&(idx[if is_left_handed { 2 } else { 0 }] as i64 + first_vertex_id).to_string());
                 output_buffer.push_str("\" v2=\"");
-                output_buffer.push_str(&(idx.indices[1] + volume_it.first_vertex_id).to_string());
+                output_buffer.push_str(&(idx[1] as i64 + first_vertex_id).to_string());
                 output_buffer.push_str("\" v3=\"");
-                output_buffer.push_str(
-                    &(idx.indices[if is_left_handed { 0 } else { 2 }] + volume_it.first_vertex_id)
-                        .to_string(),
-                );
+                output_buffer.push_str(&(idx[if is_left_handed { 0 } else { 2 }] as i64 + first_vertex_id).to_string());
                 output_buffer.push_str("\"");
 
-                // 3mf.cpp:2802-2827 — volume->supported_facets / seam_facets /
-                // mmu_segmentation_facets .get_triangle_as_string(i).
-                // BLOCKED(model): no FacetsAnnotation on the simplified model;
-                // the strings are always empty, so no attribute is emitted
-                // (matches an unpainted model in C++).
+                // 3mf.cpp:2802-2827
+                for (attr, data) in [
+                    (CUSTOM_SUPPORTS_ATTR, volume.supported_facets.get_triangle_as_string(i as i32)),
+                    (CUSTOM_SEAM_ATTR, volume.seam_facets.get_triangle_as_string(i as i32)),
+                    (MMU_SEGMENTATION_ATTR, volume.mmu_segmentation_facets.get_triangle_as_string(i as i32)),
+                ] {
+                    if !data.is_empty() {
+                        output_buffer.push(' ');
+                        output_buffer.push_str(attr);
+                        output_buffer.push_str("=\"");
+                        output_buffer.push_str(&data);
+                        output_buffer.push('"');
+                    }
+                }
 
                 // 3mf.cpp:2829
                 output_buffer.push_str("/>\n");
@@ -4468,19 +4465,20 @@ impl _3MF_Exporter {
     fn _add_print_config_file_to_archive(
         &mut self,
         archive: &mut zip::ZipWriter<std::fs::File>,
-        _config: &DynamicPrintConfig,
+        config: &FullDynamicPrintConfig,
     ) -> bool {
+        use crate::config::ConfigBase;
         // 3mf.cpp:3053
         debug_assert!(is_decimal_separator_point());
         // 3mf.cpp:3054-3056
-        let out = format!("; {}\n\n", header_slic3r_generated());
+        let mut out = format!("; {}\n\n", header_slic3r_generated());
 
-        // 3mf.cpp:3058-3060 —
-        //   for (const std::string &key : config.keys())
-        //       if (key != "compatible_printers")
-        //           out += "; " + key + " = " + config.opt_serialize(key) + "\n";
-        // BLOCKED(config): the placeholder DynamicPrintConfig exposes no
-        // keys()/opt_serialize; only the generator header is written.
+        // 3mf.cpp:3058-3060
+        for key in config.keys() {
+            if key != "compatible_printers" {
+                out += &format!("; {} = {}\n", key, config.opt_serialize(&key).unwrap_or_default());
+            }
+        }
 
         // 3mf.cpp:3062-3067
         if !out.is_empty() {
@@ -4541,37 +4539,43 @@ impl _3MF_Exporter {
             }
 
             // stores object's config data
-            // 3mf.cpp:3092-3094 —
-            //   for (const std::string& key : obj->config.keys()) { ... opt_serialize ... }
-            // BLOCKED(config): ModelConfig::keys()/opt_serialize unported; the
-            // simplified ObjectConfig carries no serializable overrides.
+            // 3mf.cpp:3092-3094
+            for key in obj.config.keys() {
+                let value = obj.config.option(&key).and_then(|o| o.serialize().ok()).unwrap_or_default();
+                stream.push_str(&format!(
+                    "  <{} {}=\"{}\" {}=\"{}\" {}=\"{}\"/>\n",
+                    METADATA_TAG, TYPE_ATTR, OBJECT_TYPE, KEY_ATTR, key, VALUE_ATTR, value
+                ));
+            }
 
-            // 3mf.cpp:3096-3165 — for (const ModelVolume* volume : volumes)
-            // BLOCKED(model): single merged volume per object (key 0).
-            for (_volume_key, offsets) in &obj_metadata.volumes_offsets {
+            // 3mf.cpp:3096-3165
+            for (volume_key, volume) in obj.volumes.iter().enumerate() {
+                let Some(offsets) = obj_metadata.volumes_offsets.get(&volume_key) else { continue };
                 // stores volume's offsets
                 // 3mf.cpp:3102-3104
                 stream.push_str(&format!("  <{} ", VOLUME_TAG));
-                stream.push_str(&format!(
-                    "{}=\"{}\" ",
-                    FIRST_TRIANGLE_ID_ATTR, offsets.first_triangle_id
-                ));
-                stream.push_str(&format!(
-                    "{}=\"{}\">\n",
-                    LAST_TRIANGLE_ID_ATTR, offsets.last_triangle_id
-                ));
+                stream.push_str(&format!("{}=\"{}\" ", FIRST_TRIANGLE_ID_ATTR, offsets.first_triangle_id));
+                stream.push_str(&format!("{}=\"{}\">\n", LAST_TRIANGLE_ID_ATTR, offsets.last_triangle_id));
 
                 // stores volume's name
-                // 3mf.cpp:3107-3108 — if (!volume->name.empty()) ...
-                // BLOCKED(model): no per-volume name; omitted (matches an
-                // unnamed volume in C++).
+                // 3mf.cpp:3107-3108
+                if !volume.name.is_empty() {
+                    stream.push_str(&format!(
+                        "   <{} {}=\"{}\" {}=\"{}\" {}=\"{}\"/>\n",
+                        METADATA_TAG, TYPE_ATTR, VOLUME_TYPE, KEY_ATTR, NAME_KEY, VALUE_ATTR, xml_escape(&volume.name, false)
+                    ));
+                }
 
                 // stores volume's modifier field (legacy, to support old slicers)
-                // 3mf.cpp:3111-3112 — if (volume->is_modifier()) ...
-                // BLOCKED(model): no per-volume type; never a modifier.
+                // 3mf.cpp:3111-3112
+                if volume.is_modifier() {
+                    stream.push_str(&format!(
+                        "   <{} {}=\"{}\" {}=\"{}\" {}=\"1\"/>\n",
+                        METADATA_TAG, TYPE_ATTR, VOLUME_TYPE, KEY_ATTR, MODIFIER_KEY, VALUE_ATTR
+                    ));
+                }
                 // stores volume's type (overrides the modifier field above)
                 // 3mf.cpp:3114-3115
-                // BLOCKED(model): no per-volume type; always MODEL_PART.
                 stream.push_str(&format!(
                     "   <{} {}=\"{}\" {}=\"{}\" {}=\"{}\"/>\n",
                     METADATA_TAG,
@@ -4580,13 +4584,13 @@ impl _3MF_Exporter {
                     KEY_ATTR,
                     VOLUME_TYPE_KEY,
                     VALUE_ATTR,
-                    ModelVolumeType::type_to_string(ModelVolumeType::ModelPart)
+                    ModelVolumeType::type_to_string(volume.type_())
                 ));
 
                 // stores volume's local matrix
-                // 3mf.cpp:3118-3127 — matrix = volume->get_matrix() * volume->source.transform.get_matrix()
-                // BLOCKED(model): both are identity on the simplified model.
-                let matrix = Transform3d::identity();
+                // 3mf.cpp:3118-3127
+                let matrix = volume.get_matrix(false, false, false, false)
+                    * volume.source.transform.get_matrix(false, false, false, false);
                 stream.push_str(&format!(
                     "   <{} {}=\"{}\" {}=\"{}\" {}=\"",
                     METADATA_TAG, TYPE_ATTR, VOLUME_TYPE, KEY_ATTR, MATRIX_KEY, VALUE_ATTR
@@ -4602,44 +4606,65 @@ impl _3MF_Exporter {
                 stream.push_str("\"/>\n");
 
                 // stores volume's source data
-                // 3mf.cpp:3129-3146 — source_file / source_object_id /
-                // source_volume_id / source_offset_{x,y,z} / source_in_inches /
-                // source_in_meters metadata.
-                // BLOCKED(model): no ModelVolume::source; `input_file` is empty
-                // and the conversion flags are false, so nothing is emitted
-                // (matches a volume without source info in C++).
+                // 3mf.cpp:3129-3146
+                {
+                    let source = &volume.source;
+                    let input_file = xml_escape(
+                        &if self.m_fullpath_sources {
+                            source.input_file.clone()
+                        } else {
+                            std::path::Path::new(&source.input_file)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        },
+                        false,
+                    );
+                    let prefix = format!("   <{} {}=\"{}\" {}=\"", METADATA_TAG, TYPE_ATTR, VOLUME_TYPE, KEY_ATTR);
+                    if !source.input_file.is_empty() {
+                        stream.push_str(&format!("{prefix}{}\" {}=\"{}\"/>\n", SOURCE_FILE_KEY, VALUE_ATTR, input_file));
+                        stream.push_str(&format!("{prefix}{}\" {}=\"{}\"/>\n", SOURCE_OBJECT_ID_KEY, VALUE_ATTR, source.object_idx));
+                        stream.push_str(&format!("{prefix}{}\" {}=\"{}\"/>\n", SOURCE_VOLUME_ID_KEY, VALUE_ATTR, source.volume_idx));
+                        for (key, v) in [
+                            (SOURCE_OFFSET_X_KEY, source.mesh_offset.x),
+                            (SOURCE_OFFSET_Y_KEY, source.mesh_offset.y),
+                            (SOURCE_OFFSET_Z_KEY, source.mesh_offset.z),
+                        ] {
+                            stream.push_str(&format!(
+                                "{prefix}{}\" {}=\"{}\"/>\n",
+                                key,
+                                VALUE_ATTR,
+                                general_format(v, DOUBLE_MAX_DIGITS10)
+                            ));
+                        }
+                    }
+                    debug_assert!(!source.is_converted_from_inches || !source.is_converted_from_meters);
+                    if source.is_converted_from_inches {
+                        stream.push_str(&format!("{prefix}{}\" {}=\"1\"/>\n", SOURCE_IN_INCHES, VALUE_ATTR));
+                    } else if source.is_converted_from_meters {
+                        stream.push_str(&format!("{prefix}{}\" {}=\"1\"/>\n", SOURCE_IN_METERS, VALUE_ATTR));
+                    }
+                }
 
                 // stores volume's config data
-                // 3mf.cpp:3148-3151 — volume->config.keys()/opt_serialize.
-                // BLOCKED(config): unported.
+                // 3mf.cpp:3148-3151
+                for key in volume.config.keys() {
+                    let value = volume.config.option(&key).and_then(|o| o.serialize().ok()).unwrap_or_default();
+                    stream.push_str(&format!(
+                        "   <{} {}=\"{}\" {}=\"{}\" {}=\"{}\"/>\n",
+                        METADATA_TAG, TYPE_ATTR, VOLUME_TYPE, KEY_ATTR, key, VALUE_ATTR, value
+                    ));
+                }
 
                 // stores mesh's statistics
-                // 3mf.cpp:3153-3160 — const RepairedMeshErrors& stats =
-                //   volume->mesh().stats().repaired_errors;
-                // BLOCKED(model): the simplified TriangleMesh carries no
-                // repaired statistics; zeros match an unrepaired mesh.
-                let stats = RepairedMeshErrors::default();
+                // 3mf.cpp:3153-3160
+                let stats = &volume.mesh().stats().repaired_errors;
                 stream.push_str(&format!("   <{} ", MESH_TAG));
-                stream.push_str(&format!(
-                    "{}=\"{}\" ",
-                    MESH_STAT_EDGES_FIXED, stats.edges_fixed
-                ));
-                stream.push_str(&format!(
-                    "{}=\"{}\" ",
-                    MESH_STAT_DEGENERATED_FACETS, stats.degenerate_facets
-                ));
-                stream.push_str(&format!(
-                    "{}=\"{}\" ",
-                    MESH_STAT_FACETS_REMOVED, stats.facets_removed
-                ));
-                stream.push_str(&format!(
-                    "{}=\"{}\" ",
-                    MESH_STAT_FACETS_RESERVED, stats.facets_reversed
-                ));
-                stream.push_str(&format!(
-                    "{}=\"{}\"/>\n",
-                    MESH_STAT_BACKWARDS_EDGES, stats.backwards_edges
-                ));
+                stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_EDGES_FIXED, stats.edges_fixed));
+                stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_DEGENERATED_FACETS, stats.degenerate_facets));
+                stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_FACETS_REMOVED, stats.facets_removed));
+                stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_FACETS_RESERVED, stats.facets_reversed));
+                stream.push_str(&format!("{}=\"{}\"/>\n", MESH_STAT_BACKWARDS_EDGES, stats.backwards_edges));
 
                 // 3mf.cpp:3162
                 stream.push_str(&format!("  </{}>\n", VOLUME_TAG));
@@ -4672,7 +4697,7 @@ impl _3MF_Exporter {
         &mut self,
         _archive: &mut zip::ZipWriter<std::fs::File>,
         _model: &Model,
-        _config: Option<&DynamicPrintConfig>,
+        _config: Option<&FullDynamicPrintConfig>,
     ) -> bool {
         // 3mf.cpp:3185
         true
@@ -4752,7 +4777,7 @@ pub fn load_3mf(
 pub fn store_3mf(
     path: &str,
     model: &Model,
-    config: Option<&DynamicPrintConfig>,
+    config: Option<&FullDynamicPrintConfig>,
     fullpath_sources: bool,
     thumbnail_data: Option<&ThumbnailData>,
     zip64: bool,

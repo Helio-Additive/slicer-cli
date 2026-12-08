@@ -603,7 +603,7 @@ pub mod lazy_3 {
         det.sign().opposite()
     }
 
-    /// `Epeck::Orientation_3` on exact coordinates (its exact stage, [`orientation_exact`]): the
+    /// `Epeck::Orientation_3` on exact coordinates (its exact stage, `orientation_exact`): the
     /// predicates of Side_of_triangle_mesh over the exact kernel, whose signs are those of any
     /// exact evaluation
     pub fn orientation_3_exact(p: &[Gmpq; 3], q: &[Gmpq; 3], r: &[Gmpq; 3], s: &[Gmpq; 3]) -> Orientation {
