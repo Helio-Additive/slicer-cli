@@ -80,6 +80,18 @@ pub trait User_visitor {
     fn intersection_point_detected(&mut self, _node_id: usize, _sdim: Intersection_type, _principal_edge: SM_Halfedge_index, _additional_edge: SM_Halfedge_index, _tm1: usize, _tm2: usize, _is_target_coplanar: bool, _is_source_coplanar: bool) {}
     fn before_vertex_copy(&mut self, _v_src: SM_Vertex_index, _tm_src: usize, _tm_tgt: usize) {}
     fn after_vertex_copy(&mut self, _v_src: SM_Vertex_index, _tm_src: usize, _v_tgt: SM_Vertex_index, _tm_tgt: usize) {}
+    /// `intersection_point_detected(node_id, sdim, principal_edge, additional_edge, tm1, tm2,
+    /// is_target_coplanar, is_source_coplanar)` with the two meshes themselves, as C++ passes them
+    /// (a visitor such as CutSurface.cpp 1248-1298 reads them); `m1` / `m2` name them. Default:
+    /// [`Self::intersection_point_detected`] with the names only.
+    #[allow(clippy::too_many_arguments)]
+    fn intersection_point_detected_in(&mut self, node_id: usize, sdim: Intersection_type, principal_edge: SM_Halfedge_index, additional_edge: SM_Halfedge_index, _tm1: &Surface_mesh, _tm2: &Surface_mesh, m1: usize, m2: usize, is_target_coplanar: bool, is_source_coplanar: bool) {
+        self.intersection_point_detected(node_id, sdim, principal_edge, additional_edge, m1, m2, is_target_coplanar, is_source_coplanar)
+    }
+    /// `new_vertex_added(node_id, vh, tm)` with the mesh itself; default: [`Self::new_vertex_added`]
+    fn new_vertex_added_in(&mut self, node_id: usize, vh: SM_Vertex_index, _tm: &Surface_mesh, m: usize) {
+        self.new_vertex_added(node_id, vh, m)
+    }
 }
 
 /// face_graph_utils.h:416-480 `Corefinement::Default_visitor`
@@ -440,7 +452,7 @@ impl<OB: Output_builder, UV: User_visitor> Surface_intersection_visitor_for_core
                 if hedge_is_marked {
                     self.call_put_mark(m, tm.edge(hnew), true);
                 }
-                self.user_visitor.new_vertex_added(node_id, tm.target(hnew), m);
+                self.user_visitor.new_vertex_added_in(node_id, tm.target(hnew), &*tm, m);
                 self.user_visitor.edge_split(hnew, m);
             }
             self.user_visitor.after_edge_split();
@@ -841,7 +853,7 @@ impl<OB: Output_builder, UV: User_visitor> Node_visitor for Surface_intersection
         self.graph_node_classifier.new_node(node_id, b);
 
         //forward to the visitor
-        self.user_visitor.intersection_point_detected(node_id, type_, h_1, h_2, a, b, is_target_coplanar, is_source_coplanar);
+        self.user_visitor.intersection_point_detected_in(node_id, type_, h_1, h_2, tm1, tm2, a, b, is_target_coplanar, is_source_coplanar);
         if self.const_mesh != Some(b) {
         match type_ {
             ON_FACE => {

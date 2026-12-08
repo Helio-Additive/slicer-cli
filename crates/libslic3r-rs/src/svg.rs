@@ -62,6 +62,23 @@ pub struct SVG {
     f: Option<std::fs::File>,
 }
 
+/// SVG.hpp:22 `SVG() = default;`: no file open. The pin leaves `arrows`, `origin`, `height` and `flipY`
+/// uninitialized; here they start false / zero, which open() with a bounding box overwrites (R1044).
+impl Default for SVG {
+    fn default() -> Self {
+        SVG {
+            arrows: false,
+            fill: String::new(),
+            stroke: String::new(),
+            origin: Point::new(0, 0),
+            height: 0.0,
+            flip_y: false,
+            filename: String::new(),
+            f: None,
+        }
+    }
+}
+
 /// SVG.hpp:104   struct ExPolygonAttributes
 #[derive(Debug, Clone)]
 pub struct ExPolygonAttributes {
@@ -638,7 +655,7 @@ impl SVG {
         // SVG.cpp:218   this->stroke = stroke;
         self.stroke = stroke.to_string();
         // SVG.cpp:219   this->path(this->get_path_d(polygon, scale, true), false, stroke_width, 1.f);
-        let d = self.get_path_d_clipper(polygon, scale, true);
+        let d = SvgGetPathD::get_path_d((polygon, scale, true), self);
         self.path(&d, false, stroke_width, 1.0);
     }
 
@@ -940,22 +957,14 @@ impl SVG {
         let num_columns: usize = 3;
         // SVG.cpp:493-494   // Width of the column.
         //                   coord_t step_x = scale_(20.);
-        let step_x: Coord = scale(20.0);
+        let step_x: Coord = scale_macro(20.0) as Coord;
         // SVG.cpp:495   Point legend_size(scale_(1.) + num_columns * step_x, scale_(0.4 + 1.3 * (num_legend + num_columns - 1) / num_columns));
-        // NOTE: C++ `scale_(val)` is the macro `((val) / SCALING_FACTOR)` (libslic3r.h:81),
-        // which performs a raw double divide (== `val * 100000.0`) followed by an implicit
-        // truncating conversion to `coord_t`; it does NOT round like the crate `scale()`.
-        // Also: the y expression `1.3 * (num_legend + num_columns - 1) / num_columns` is
-        // evaluated in floating point (operator `*`/`/` left-assoc, `1.3` promotes the whole
-        // chain to double), so this is a double division, NOT integer division.
-        // crate::SCALING_FACTOR == 100000.0 == 1.0 / 0.00001, so `v * crate::SCALING_FACTOR`
-        // reproduces the C++ `(v) / SCALING_FACTOR` macro exactly.
-        let scale_trunc = |v: CoordF| -> Coord { (v * crate::SCALING_FACTOR) as Coord };
+        // R1044: `scale_(v)` is the macro `((v) / SCALING_FACTOR)`, a double (1 / 1e-5 is 99999.99999999999, not
+        // 100000), and `Point(double, double)` rounds with lrint (Point.hpp 179), half to even; the y expression is a
+        // double division. Earlier the port multiplied by 1e5 and truncated (the legend box one unit off).
         let legend_size = Point::new(
-            scale_trunc(1.0) + num_columns as Coord * step_x,
-            scale_trunc(
-                0.4 + 1.3 * (num_legend + num_columns - 1) as CoordF / num_columns as CoordF,
-            ),
+            (scale_macro(1.0) + (num_columns as Coord * step_x) as CoordF).round_ties_even() as Coord,
+            scale_macro(0.4 + 1.3 * (num_legend + num_columns - 1) as CoordF / num_columns as CoordF).round_ties_even() as Coord,
         );
 
         // SVG.cpp:497   BoundingBox bbox = get_extents(expolygons_with_attributes.front().first);
@@ -966,7 +975,8 @@ impl SVG {
         }
         // SVG.cpp:500-501   // Legend y.
         //                   coord_t pos_y  = bbox.max.y() + scale_(1.5);
-        let mut pos_y: Coord = bbox.max.y() + scale(1.5);
+        // (a double converted to coord_t: truncated)
+        let mut pos_y: Coord = (bbox.max.y() as CoordF + scale_macro(1.5)) as Coord;
         // SVG.cpp:502   bbox.merge(Point(std::max(bbox.min.x() + legend_size.x(), bbox.max.x()), bbox.max.y() + legend_size.y()));
         bbox.merge_point(Point::new(
             std::cmp::max(bbox.min.x() + legend_size.x(), bbox.max.x()),
@@ -1021,7 +1031,7 @@ impl SVG {
         // SVG.cpp:523-524   // Export legend.
         //                   // 1st row
         // SVG.cpp:525   coord_t pos_x0 = bbox.min.x() + scale_(1.);
-        let pos_x0: Coord = bbox.min.x() + scale(1.0);
+        let pos_x0: Coord = (bbox.min.x() as CoordF + scale_macro(1.0)) as Coord;
         // SVG.cpp:526   coord_t pos_x  = pos_x0;
         let mut pos_x: Coord = pos_x0;
         // SVG.cpp:527   size_t  i_legend = 0;
@@ -1037,7 +1047,7 @@ impl SVG {
                 i_legend += 1;
                 if i_legend % num_columns == 0 {
                     pos_x = pos_x0;
-                    pos_y += scale(1.3);
+                    pos_y = (pos_y as CoordF + scale_macro(1.3)) as Coord;
                 } else {
                     pos_x += step_x;
                 }
@@ -1431,124 +1441,168 @@ pub fn convert_to_expolygon(svg_paths: &[String]) -> ExPolygon {
     ex_polygon
 }
 
+// R1044: SVG.cpp 544-612, the nlohmann adl `to_json` / `from_json` overloads, under their C++ names: one
+// implementation of `ToJson` / `FromJson` per type (Point, Polygon, ExPolygon, ExPolygons); the earlier free
+// functions (point_to_json, ...) call them.
+
+/// The value of one `void to_json(nlohmann::json &j, const T &value)` overload (SVG.cpp 544-600).
+pub trait ToJson {
+    fn to_json(&self) -> serde_json::Value;
+}
+
+/// One `void from_json(const nlohmann::json &j, T &value)` overload (SVG.cpp 546-612); the pin's throw is the Err.
+pub trait FromJson: Sized {
+    fn from_json(j: &serde_json::Value) -> crate::Result<Self>;
+}
+
 // SVG.cpp:544   void to_json(nlohmann::json &j, const Point &p) { j = nlohmann::json{p.x(), p.y()}; }
-// JSON serialization for Point using compact format [x, y]
-pub fn point_to_json(p: &Point) -> serde_json::Value {
-    serde_json::json!([p.x(), p.y()])
-}
-
-// SVG.cpp:546   void from_json(const nlohmann::json &j, Point &p)
-pub fn point_from_json(j: &serde_json::Value) -> crate::Result<Point> {
-    // SVG.cpp:548-553   if (j.is_array() && j.size() == 2) { ... } else { throw ... }
-    if j.is_array() && j.as_array().map(|a| a.len()).unwrap_or(0) == 2 {
-        let arr = j.as_array().unwrap();
-        let x = arr[0].as_i64().ok_or_else(|| {
-            crate::Error::Config("Invalid Point JSON format. Expected [x, y].".to_string())
-        })?;
-        let y = arr[1].as_i64().ok_or_else(|| {
-            crate::Error::Config("Invalid Point JSON format. Expected [x, y].".to_string())
-        })?;
-        Ok(Point::new(x as Coord, y as Coord))
-    } else {
-        Err(crate::Error::Config(
-            "Invalid Point JSON format. Expected [x, y].".to_string(),
-        ))
+impl ToJson for Point {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!([self.x(), self.y()])
     }
 }
 
-// SVG.cpp:557   void to_json(nlohmann::json &j, const Polygon &polygon)
-// Serialization for Polygon
-pub fn polygon_to_json(polygon: &Polygon) -> serde_json::Value {
-    // SVG.cpp:559   j = nlohmann::json::array();
-    let mut j = Vec::new();
-    // SVG.cpp:560-562   for (const auto &point : polygon.points) j.push_back(point);
-    for point in &polygon.points {
-        j.push(point_to_json(point)); // Push each point (serialized as [x, y])
-    }
-    serde_json::Value::Array(j)
-}
-
-// SVG.cpp:565   void from_json(const nlohmann::json &j, Polygon &polygon)
-pub fn polygon_from_json(j: &serde_json::Value) -> crate::Result<Polygon> {
-    // SVG.cpp:567-572   if (j.is_array()) { ... } else { throw ... }
-    if let Some(arr) = j.as_array() {
-        // SVG.cpp:568   polygon.clear();
-        let mut polygon = Polygon::default();
-        // SVG.cpp:569   for (const auto &item : j) polygon.append(item.get<Point>());
-        for item in arr {
-            polygon.points.push(point_from_json(item)?);
+// SVG.cpp:546-555   void from_json(const nlohmann::json &j, Point &p)
+impl FromJson for Point {
+    fn from_json(j: &serde_json::Value) -> crate::Result<Self> {
+        // SVG.cpp:548-553   if (j.is_array() && j.size() == 2) { ... } else { throw ... }
+        if j.is_array() && j.as_array().map(|a| a.len()).unwrap_or(0) == 2 {
+            let arr = j.as_array().unwrap();
+            let x = arr[0].as_i64().ok_or_else(|| crate::Error::Config("Invalid Point JSON format. Expected [x, y].".to_string()))?;
+            let y = arr[1].as_i64().ok_or_else(|| crate::Error::Config("Invalid Point JSON format. Expected [x, y].".to_string()))?;
+            Ok(Point::new(x as Coord, y as Coord))
+        } else {
+            Err(crate::Error::Config("Invalid Point JSON format. Expected [x, y].".to_string()))
         }
-        Ok(polygon)
-    } else {
-        Err(crate::Error::Config(
-            "Invalid Polygon JSON format. Expected array of points.".to_string(),
-        ))
     }
 }
 
-// SVG.cpp:577   void to_json(nlohmann::json &j, const ExPolygon &exPolygon)
-// Serialization for ExPolygon
-pub fn expolygon_to_json(ex_polygon: &ExPolygon) -> serde_json::Value {
-    // SVG.cpp:578   j = nlohmann::json{{"contour", exPolygon.contour}, {"holes", exPolygon.holes}};
-    let holes: Vec<serde_json::Value> = ex_polygon.holes.iter().map(polygon_to_json).collect();
-    serde_json::json!({
-        "contour": polygon_to_json(&ex_polygon.contour),
-        "holes": serde_json::Value::Array(holes),
-    })
+// SVG.cpp:557-563   void to_json(nlohmann::json &j, const Polygon &polygon)
+impl ToJson for Polygon {
+    fn to_json(&self) -> serde_json::Value {
+        // SVG.cpp:559   j = nlohmann::json::array();
+        let mut j = Vec::new();
+        // SVG.cpp:560-562   for (const auto &point : polygon.points) j.push_back(point);
+        for point in &self.points {
+            j.push(point.to_json());
+        }
+        serde_json::Value::Array(j)
+    }
 }
 
-// SVG.cpp:581   void from_json(const nlohmann::json &j, ExPolygon &exPolygon)
-pub fn expolygon_from_json(j: &serde_json::Value) -> crate::Result<ExPolygon> {
-    // SVG.cpp:583-590   if (j.contains("contour")) { ... } else { throw ... }
-    if let Some(contour) = j.get("contour") {
-        let mut ex_polygon = ExPolygon::default();
-        // SVG.cpp:584   j.at("contour").get_to(exPolygon.contour);
-        ex_polygon.contour = polygon_from_json(contour)?;
-        // SVG.cpp:585-587   if (j.contains("holes")) j.at("holes").get_to(exPolygon.holes);
-        if let Some(holes) = j.get("holes") {
-            if let Some(arr) = holes.as_array() {
-                ex_polygon.holes.clear();
-                for item in arr {
-                    ex_polygon.holes.push(polygon_from_json(item)?);
+// SVG.cpp:565-573   void from_json(const nlohmann::json &j, Polygon &polygon)
+impl FromJson for Polygon {
+    fn from_json(j: &serde_json::Value) -> crate::Result<Self> {
+        if let Some(arr) = j.as_array() {
+            // SVG.cpp:568   polygon.clear();
+            let mut polygon = Polygon::default();
+            // SVG.cpp:569   for (const auto &item : j) polygon.append(item.get<Point>());
+            for item in arr {
+                polygon.points.push(Point::from_json(item)?);
+            }
+            Ok(polygon)
+        } else {
+            Err(crate::Error::Config("Invalid Polygon JSON format. Expected array of points.".to_string()))
+        }
+    }
+}
+
+// SVG.cpp:577-579   void to_json(nlohmann::json &j, const ExPolygon &exPolygon)
+impl ToJson for ExPolygon {
+    fn to_json(&self) -> serde_json::Value {
+        // j = nlohmann::json{{"contour", exPolygon.contour}, {"holes", exPolygon.holes}};
+        let holes: Vec<serde_json::Value> = self.holes.iter().map(|h| h.to_json()).collect();
+        serde_json::json!({
+            "contour": self.contour.to_json(),
+            "holes": serde_json::Value::Array(holes),
+        })
+    }
+}
+
+// SVG.cpp:581-592   void from_json(const nlohmann::json &j, ExPolygon &exPolygon)
+impl FromJson for ExPolygon {
+    fn from_json(j: &serde_json::Value) -> crate::Result<Self> {
+        if let Some(contour) = j.get("contour") {
+            let mut ex_polygon = ExPolygon::default();
+            // SVG.cpp:584   j.at("contour").get_to(exPolygon.contour);
+            ex_polygon.contour = Polygon::from_json(contour)?;
+            // SVG.cpp:585-587   if (j.contains("holes")) j.at("holes").get_to(exPolygon.holes);
+            if let Some(holes) = j.get("holes") {
+                if let Some(arr) = holes.as_array() {
+                    ex_polygon.holes.clear();
+                    for item in arr {
+                        ex_polygon.holes.push(Polygon::from_json(item)?);
+                    }
                 }
             }
+            Ok(ex_polygon)
+        } else {
+            Err(crate::Error::Config("Invalid ExPolygon JSON format. Missing 'contour' or 'holes'.".to_string()))
         }
-        Ok(ex_polygon)
-    } else {
-        Err(crate::Error::Config(
-            "Invalid ExPolygon JSON format. Missing 'contour' or 'holes'.".to_string(),
-        ))
     }
 }
 
-// SVG.cpp:594   void to_json(nlohmann::json &j, const std::vector<ExPolygon> &exPolygons)
-// Serialization for ExPolygons
+// SVG.cpp:594-600   void to_json(nlohmann::json &j, const std::vector<ExPolygon> &exPolygons)
+impl ToJson for [ExPolygon] {
+    fn to_json(&self) -> serde_json::Value {
+        // SVG.cpp:596   j = nlohmann::json::array();
+        let mut j = Vec::new();
+        // SVG.cpp:597-599   for (const auto &exPolygon : exPolygons) j.push_back(exPolygon);
+        for ex_polygon in self {
+            j.push(ex_polygon.to_json());
+        }
+        serde_json::Value::Array(j)
+    }
+}
+
+// SVG.cpp:602-612   void from_json(const nlohmann::json& j, std::vector<ExPolygon>& exPolygons)
+impl FromJson for Vec<ExPolygon> {
+    fn from_json(j: &serde_json::Value) -> crate::Result<Self> {
+        if let Some(arr) = j.as_array() {
+            // SVG.cpp:605   exPolygons.clear();
+            let mut ex_polygons = Vec::new();
+            // SVG.cpp:606-608   for (const auto& item : j) exPolygons.push_back(item.get<ExPolygon>());
+            for item in arr {
+                ex_polygons.push(ExPolygon::from_json(item)?);
+            }
+            Ok(ex_polygons)
+        } else {
+            Err(crate::Error::Config("Invalid ExPolygons JSON format. Expected array of ExPolygons.".to_string()))
+        }
+    }
+}
+
+/// [`ToJson`] of a Point.
+pub fn point_to_json(p: &Point) -> serde_json::Value {
+    p.to_json()
+}
+/// [`FromJson`] of a Point.
+pub fn point_from_json(j: &serde_json::Value) -> crate::Result<Point> {
+    Point::from_json(j)
+}
+/// [`ToJson`] of a Polygon.
+pub fn polygon_to_json(polygon: &Polygon) -> serde_json::Value {
+    polygon.to_json()
+}
+/// [`FromJson`] of a Polygon.
+pub fn polygon_from_json(j: &serde_json::Value) -> crate::Result<Polygon> {
+    Polygon::from_json(j)
+}
+/// [`ToJson`] of an ExPolygon.
+pub fn expolygon_to_json(ex_polygon: &ExPolygon) -> serde_json::Value {
+    ex_polygon.to_json()
+}
+/// [`FromJson`] of an ExPolygon.
+pub fn expolygon_from_json(j: &serde_json::Value) -> crate::Result<ExPolygon> {
+    ExPolygon::from_json(j)
+}
+/// [`ToJson`] of ExPolygons.
 pub fn expolygons_to_json(ex_polygons: &[ExPolygon]) -> serde_json::Value {
-    // SVG.cpp:596   j = nlohmann::json::array();
-    let mut j = Vec::new();
-    // SVG.cpp:597-599   for (const auto &exPolygon : exPolygons) j.push_back(exPolygon);
-    for ex_polygon in ex_polygons {
-        j.push(expolygon_to_json(ex_polygon)); // Serialize each ExPolygon
-    }
-    serde_json::Value::Array(j)
+    ex_polygons.to_json()
 }
-
-// SVG.cpp:602   void from_json(const nlohmann::json& j, std::vector<ExPolygon>& exPolygons)
+/// [`FromJson`] of ExPolygons.
 pub fn expolygons_from_json(j: &serde_json::Value) -> crate::Result<Vec<ExPolygon>> {
-    // SVG.cpp:604-612   if (j.is_array()) { ... } else { throw ... }
-    if let Some(arr) = j.as_array() {
-        // SVG.cpp:605   exPolygons.clear();
-        let mut ex_polygons = Vec::new();
-        // SVG.cpp:606-608   for (const auto& item : j) exPolygons.push_back(item.get<ExPolygon>());
-        for item in arr {
-            ex_polygons.push(expolygon_from_json(item)?);
-        }
-        Ok(ex_polygons)
-    } else {
-        Err(crate::Error::Config(
-            "Invalid ExPolygons JSON format. Expected array of ExPolygons.".to_string(),
-        ))
-    }
+    <Vec<ExPolygon>>::from_json(j)
 }
 
 /// `nlohmann::json::dump(4)`: pretty printed with an indentation of 4 spaces (serde_json's pretty printer with a
@@ -1951,3 +2005,96 @@ impl<'a> WordStream<'a> {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// R1044: the remaining overloads under their C++ names (SVG.hpp 36-42, 93, 95-101, 172-173; SVG.cpp 27-49,
+// 270-280, 470-476, 485-...), as the `draw` overloads are: one implementation of a trait per argument list. A C++
+// `const char*` and a `const std::string&` overload are `&str` and `&String` here.
+// ---------------------------------------------------------------------------------------------------------
+
+/// The argument tuple of one `SVG::open` overload.
+pub trait SvgOpen {
+    fn open(self, svg: &mut SVG) -> bool;
+}
+
+/// SVG.cpp:27-49 `bool open(const char* filename, const BoundingBox &bbox, const coord_t bbox_offset, bool flipY)`
+impl<'a, 'b> SvgOpen for (&'a str, &'b BoundingBox, Coord, bool) {
+    fn open(self, svg: &mut SVG) -> bool {
+        svg.open_bbox(self.0, self.1, self.2, self.3)
+    }
+}
+
+/// SVG.hpp:38-39 `bool open(const std::string &filename) { return open(filename.c_str()); }`
+impl<'a> SvgOpen for (&'a String,) {
+    fn open(self, svg: &mut SVG) -> bool {
+        svg.open(self.0.as_str())
+    }
+}
+
+/// SVG.hpp:40-41 `bool open(const std::string &filename, const BoundingBox &bbox, const coord_t bbox_offset, bool
+/// flipY) { return open(filename.c_str(), bbox, bbox_offset, flipY); }`
+impl<'a, 'b> SvgOpen for (&'a String, &'b BoundingBox, Coord, bool) {
+    fn open(self, svg: &mut SVG) -> bool {
+        svg.open_bbox(self.0.as_str(), self.1, self.2, self.3)
+    }
+}
+
+/// The argument tuple of one `SVG::get_path_d` overload.
+pub trait SvgGetPathD {
+    fn get_path_d(self, svg: &SVG) -> String;
+}
+
+/// SVG.cpp:270-280 `std::string get_path_d(const ClipperLib::Path &path, double scale, bool closed) const`
+impl<'a> SvgGetPathD for (&'a [Point], f64, bool) {
+    fn get_path_d(self, svg: &SVG) -> String {
+        svg.get_path_d_clipper(self.0, self.1, self.2)
+    }
+}
+
+/// The argument tuple of one static `SVG::export_expolygons` overload.
+pub trait SvgExportExpolygons {
+    fn export_expolygons(self);
+}
+
+/// SVG.cpp:470-476 `static void export_expolygons(const char *path, const BoundingBox &bbox, const ExPolygons
+/// &expolygons, std::string stroke_outer, std::string stroke_holes, coordf_t stroke_width)`
+impl<'a, 'b, 'c, 'd, 'e> SvgExportExpolygons for (&'a str, &'b BoundingBox, &'c [ExPolygon], &'d str, &'e str, CoordF) {
+    fn export_expolygons(self) {
+        SVG::export_expolygons_bbox(self.0, self.1, self.2, self.3, self.4, self.5)
+    }
+}
+
+/// SVG.hpp:97-98 the same with `const std::string &path`
+impl<'a, 'b, 'c, 'd, 'e> SvgExportExpolygons for (&'a String, &'b BoundingBox, &'c [ExPolygon], &'d str, &'e str, CoordF) {
+    fn export_expolygons(self) {
+        SVG::export_expolygons_bbox(self.0.as_str(), self.1, self.2, self.3, self.4, self.5)
+    }
+}
+
+/// SVG.hpp:101-102 `export_expolygons(const std::string &path, const ExPolygons &expolygons, ...)`: the extents of
+/// the expolygons as the box.
+impl<'a, 'c, 'd, 'e> SvgExportExpolygons for (&'a String, &'c [ExPolygon], &'d str, &'e str, CoordF) {
+    fn export_expolygons(self) {
+        SVG::export_expolygons(self.0.as_str(), self.1, self.2, self.3, self.4)
+    }
+}
+
+/// SVG.cpp:485-... `static void export_expolygons(const char *path, const std::vector<std::pair<ExPolygons,
+/// ExPolygonAttributes>> &expolygons_with_attributes)`
+impl<'a, 'b> SvgExportExpolygons for (&'a str, &'b [(Vec<ExPolygon>, ExPolygonAttributes)]) {
+    fn export_expolygons(self) {
+        SVG::export_expolygons_with_attributes(self.0, self.1)
+    }
+}
+
+/// SVG.hpp:172-173 the same with `const std::string &path`
+impl<'a, 'b> SvgExportExpolygons for (&'a String, &'b [(Vec<ExPolygon>, ExPolygonAttributes)]) {
+    fn export_expolygons(self) {
+        SVG::export_expolygons_with_attributes(self.0.as_str(), self.1)
+    }
+}
+
+/// libslic3r.h `#define scale_(val) ((val) / SCALING_FACTOR)`: a double, not rounded (R1044).
+#[inline]
+fn scale_macro(val: CoordF) -> CoordF {
+    val / crate::libslic3r::SCALING_FACTOR
+}

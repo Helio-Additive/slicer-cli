@@ -1569,41 +1569,41 @@ fn get_extents_points_slice(pts: &[Point], include_boundary: bool) -> crate::geo
 /// (274-280, no `IncludeBoundary`: the flag is not read) a `BoundingBoxf`.
 pub trait PointsGetExtents {
     type Output;
-    fn points_get_extents(&self, include_boundary: bool) -> Self::Output;
+    fn get_extents(&self, include_boundary: bool) -> Self::Output;
 }
 impl PointsGetExtents for [Point] {
     type Output = crate::geometry::BoundingBox;
-    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, include_boundary: bool) -> Self::Output {
         get_extents_points_slice(self, include_boundary)
     }
 }
 impl PointsGetExtents for Vec<Point> {
     type Output = crate::geometry::BoundingBox;
-    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, include_boundary: bool) -> Self::Output {
         get_extents_points_slice(self, include_boundary)
     }
 }
 impl PointsGetExtents for [Vec<Point>] {
     type Output = crate::geometry::BoundingBox;
-    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, include_boundary: bool) -> Self::Output {
         get_extents_vec_of_points(self, include_boundary)
     }
 }
 impl PointsGetExtents for Vec<Vec<Point>> {
     type Output = crate::geometry::BoundingBox;
-    fn points_get_extents(&self, include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, include_boundary: bool) -> Self::Output {
         get_extents_vec_of_points(self, include_boundary)
     }
 }
 impl PointsGetExtents for [PointF] {
     type Output = crate::geometry::BoundingBoxF;
-    fn points_get_extents(&self, _include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, _include_boundary: bool) -> Self::Output {
         get_extents_vec2d(self)
     }
 }
 impl PointsGetExtents for Vec<PointF> {
     type Output = crate::geometry::BoundingBoxF;
-    fn points_get_extents(&self, _include_boundary: bool) -> Self::Output {
+    fn get_extents(&self, _include_boundary: bool) -> Self::Output {
         get_extents_vec2d(self)
     }
 }
@@ -1650,7 +1650,7 @@ pub fn to_string<T: PointToString + ?Sized>(pt: &T) -> String {
 
 /// Point.cpp:252-280 `get_extents`: the overload of the argument's type.
 pub fn get_extents<T: PointsGetExtents + ?Sized>(pts: &T, include_boundary: bool) -> T::Output {
-    pts.points_get_extents(include_boundary)
+    PointsGetExtents::get_extents(pts, include_boundary)
 }
 
 /// if `include_boundary`, then a bounding box is defined even for a single point.

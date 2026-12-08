@@ -53,7 +53,7 @@
 //! | `CGAL::is_closed(mesh)` | 155, 471 | boost/graph/helpers.h | [`boost::graph::helpers`] |
 //! | `PMP::orient_to_bound_a_volume(out)` | 156 | Polygon_mesh_processing/orientation.h; Side_of_triangle_mesh.h; Point_inside_vertical_ray_cast.h; Ray_3_Triangle_3_traversal_traits.h; Intersections_3/internal/Ray_3_Triangle_3_do_intersect.h; connected_components.h; Random.h; point_generators_3.h | [`polygon_mesh_processing::orientation`] on [`side_of_triangle_mesh`] (a walk over the triangles in place of the AABB tree, see its FIDELITY-NOTE), [`polygon_mesh_processing::connected_components`], [`intersections_3::ray_3_triangle_3_do_intersect`], [`random`], [`point_generators_3`] (R1042, verified) |
 //! | `Cartesian_converter<Epeck, Epick>` | 188 | Cartesian_converter.h | [`cartesian_converter`] (R1041) |
-//! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | open; first pieces in [`polygon_mesh_processing::internal::corefinement`] (R1041: `Intersection_nodes`, the predicates, `intersection_type`, the coplanar faces, the box filter `filter_intersections`; R1042: the whole `Intersection_of_triangle_meshes` on Boost's table order ([`boost::unordered`]), the corefinement visitor's bookkeeping and `finalize` steps 0-1 (edge splits by [`boost::graph::euler_operations::split_edge`]); R1043: `finalize` step 2, the triangulation of the intersected faces on the CDT over [`projection_traits_3`] (`triangulate_intersected_faces`, `triangulate_a_face`), `nodes.finalize`; open: `Face_graph_output_builder`) and [`box_intersection_d`] |
+//! | `PMP::corefine_and_compute_difference / _union / _intersection(A, B, R, np, np)` with `parameters::throw_on_self_intersection(true)` | 258-271 | Polygon_mesh_processing/corefinement.h; Named_function_parameters.h | done (R1044): [`polygon_mesh_processing::corefinement`] `corefine_and_compute_*` on `Face_graph_output_builder` ([`polygon_mesh_processing::internal::corefinement`]: R1041-R1043 the intersection, the visitor, the splits and the triangulation; R1044 the output builder, the out-of-place operations and the exact-kernel side test) |
 //! | `PMP::does_self_intersect(mesh)` | 299, 464 | Polygon_mesh_processing/self_intersections.h; Intersections_3/internal/Triangle_3_Triangle_3_do_intersect.h, Segment_3_Triangle_3_do_intersect.h | [`polygon_mesh_processing::self_intersections`], [`intersections_3`] (the face pairs from [`box_intersection_d`] since R1041) |
 //! | `Face_filtered_graph<_EpicMesh>` | 305 | boost/graph/Face_filtered_graph.h | [`boost::graph::face_filtered_graph`] (R1041; what MeshBoolean reaches) |
 //! | `CGAL::sdf_values`, `CGAL::segmentation_from_sdf_values` | 312, 319 | mesh_segmentation.h | open |
@@ -71,7 +71,7 @@
 //! | `PMP::Corefinement::Default_visitor<CutMesh>` (overridden callbacks) | 1105, 2565 | Polygon_mesh_processing/corefinement.h | the callbacks `corefine` makes: [`polygon_mesh_processing::internal::corefinement::visitor`] (`User_visitor`, `Default_visitor`); the copy callbacks of the output builders open |
 //! | `CGAL::orientation(Point_3, Point_3, Point_3, Point_3)` (Epick) | 1352-1356, 2547 | Filtered_kernel/internal/Static_filters/Orientation_3.h:40-139 | [`exact_predicates_inexact_constructions_kernel::orientation_3`] |
 //! | `PMP::corefine(tm, shape, np.visitor().edge_is_constrained_map().throw_on_self_intersection(false), np.do_not_modify(true))` | 1418-1422 | Polygon_mesh_processing/corefinement.h | [`polygon_mesh_processing::corefinement`] (R1043: `corefine` with the visitor, the edge-is-constrained maps, `do_not_modify`, `throw_on_self_intersection`; the allocator's orders as inputs); not yet behind cut_surface.rs's `PolygonMeshProcessing` trait (its visitor takes the meshes in its callbacks) |
-//! | `PMP::clip(tm, clipper, np.visitor().throw_on_self_intersection(false), np.throw_on_self_intersection(false))` | 2577-2589 | Polygon_mesh_processing/clip.h | open |
+//! | `PMP::clip(tm, clipper, np.visitor().throw_on_self_intersection(false), np.throw_on_self_intersection(false))` | 2577-2589 | Polygon_mesh_processing/clip.h | done (R1044): [`polygon_mesh_processing::clip`] (the in-place intersection clipping a surface; `do_not_modify` / `clip_volume` not ported) |
 //! | `AABB_face_graph_triangle_primitive<CutMesh>`, `AABB_traits<Epick, Primitive>`, `AABB_tree<Traits>`, `Epick::Ray_3`, `tree.nodes()` | 2766-2769, 1920 | AABB_tree.h, AABB_traits.h, AABB_face_graph_triangle_primitive.h | [`aabb_tree::Tree`] (closest_point only) |
 //! | `CGAL::IO::write_OFF`, `read_OFF`, `CGAL::Color` (debug output only) | 570, 3690-3728, 3836, 4059-4087 | IO/OFF.h, IO/Color.h | out of scope (debug) |
 //!
@@ -134,7 +134,8 @@
 //!
 //! # Open (not written)
 //!
-//! The corefinement's `Face_graph_output_builder` (`corefine_and_compute_*`, `clip`),
+//! The corefinement's in-place operations other than `PMP::clip`'s (tm2 in place, TM2_MINUS_TM1
+//! in place), `PMP::clip` with `do_not_modify` or `clip_volume`,
 //! `Projected_intersect_3` (crossing constraints of the corefinement's CDT: a self-intersecting
 //! mesh), and every `Polygon_mesh_processing`
 //! function marked open above (`remove_degenerate_faces`, `triangulate_hole`,

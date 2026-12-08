@@ -1146,8 +1146,15 @@ impl super::cooling::GCodeEditorState {
                 cl.line_type = CoolingLine::TYPE_EXTRUDE_END;
                 active_speed_modifier = None;
             } else if sline.starts_with(toolchange_prefix) && !toolchange_prefix.is_empty() {
-                // Tool change line
-                if let Ok(new_ext) = sline[toolchange_prefix.len()..].trim().parse::<u32>() {
+                // Tool change line. R1044 COOLING_TOOL_ATOI (faithful): GCodeEditor.cpp 306
+                // `(unsigned int)atoi(sline.c_str() + m_toolchange_prefix.size())` reads the leading number of
+                // `T1 H-1`; the port's whole-word parse failed on it and kept the old extruder's adjustments.
+                let parsed_tool = if crate::faithful_gate("COOLING_TOOL_ATOI") {
+                    Ok(c_atoi(&sline[toolchange_prefix.len()..]) as u32)
+                } else {
+                    sline[toolchange_prefix.len()..].trim().parse::<u32>()
+                };
+                if let Ok(new_ext) = parsed_tool {
                     if (new_ext as usize) < num_extruders && new_ext as usize != current_extruder {
                         cl.line_type = CoolingLine::TYPE_SET_TOOL;
                         current_extruder = new_ext as usize;
@@ -1312,5 +1319,43 @@ mod tests {
         adj.sort_lines_by_decreasing_feedrate();
         assert_eq!(adj.n_lines_adjustable, 2);
         assert_eq!(adj.lines[0].feedrate, 200.0);
+    }
+}
+
+/// C's `atoi` (as libc's `strtol(s, NULL, 10)` cast to int): leading white space, an optional sign, the decimal
+/// digits that follow; 0 without digits. GCodeEditor.cpp 306 and 552 read a tool change's number with it.
+pub(crate) fn c_atoi(s: &str) -> i32 {
+    let bytes = s.as_bytes();
+    let mut k = 0;
+    while k < bytes.len() && matches!(bytes[k], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        k += 1;
+    }
+    let negative = k < bytes.len() && bytes[k] == b'-';
+    if k < bytes.len() && (bytes[k] == b'-' || bytes[k] == b'+') {
+        k += 1;
+    }
+    let mut value: i64 = 0;
+    while k < bytes.len() && bytes[k].is_ascii_digit() {
+        value = (value * 10 + (bytes[k] - b'0') as i64).min(i64::from(i32::MAX) + 1);
+        k += 1;
+    }
+    let value = if negative { -value } else { value };
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+#[cfg(test)]
+mod c_atoi_tests {
+    use super::c_atoi;
+
+    /// GCodeEditor.cpp 306: `atoi("1 H-1")` is 1, `atoi("1001 O0")` 1001, `atoi(" 2")` 2, `atoi("x")` 0.
+    #[test]
+    fn atoi_reads_the_leading_number() {
+        assert_eq!(c_atoi("1 H-1"), 1);
+        assert_eq!(c_atoi("0 H-1"), 0);
+        assert_eq!(c_atoi("1001 O0"), 1001);
+        assert_eq!(c_atoi(" 2"), 2);
+        assert_eq!(c_atoi("x"), 0);
+        assert_eq!(c_atoi("-1"), -1);
+        assert_eq!(c_atoi("65535"), 65535);
     }
 }

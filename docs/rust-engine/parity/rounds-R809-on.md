@@ -268,9 +268,66 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1041 | A 3MF project of several plain objects, one object per build item; printing by object for one filament; several objects with "don't care" supports; the arrangement's doubles; the fuzzy-skin region keys; CGAL's box intersection, Epeck's lazy 3D point and the corefinement's first stages; SLA's pad, triangulate_wall, the SLA step labels and configurations; the third-party checklist counts only mathematics (owner's decision); five jobs joined the identical list. | bbs_3mf, main.cpp, ModelArrange, PrintConfig, GCode, Print, ToolOrdering, SLAPrint, SLAPrintSteps, SLA/Pad, TriangulateWall, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1042 | Printing by object byte-identical: the bed's excluded region scaled with truncation, several filaments by object; "don't care" supports at heights of their own; a settings file over a 3MF project; the filament temperature types in the arrangement; the Voronoi offset on the faithful diagram; the auto-orienter's sort and target function; Clipper2's scaling; SLA's pad outline; CGAL's intersection of triangle meshes, the corefinement to its edge splits, orient_to_bound_a_volume and does_bound_a_volume; seventeen jobs joined the identical list. | main.cpp, ModelArrange, GCode, GCode/ByObjectPrintData, GCode/ToolOrdering, Print, PrintConfig, Geometry/VoronoiOffset, Orient, clipper2/clipper.core, SLA/Pad, MeshBoolean, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1043 | 3MF objects with settings of their own; the filament temperature types with and without resources; each object's support islands in its frame for the skirt; printing by object on an H2D and with flushing into infill; SLA's pad outline 60 of 60; the slicer's facet intersection fused; SelfAdjointEigenSolver in eigen-min; the corefinement through PMP::corefine; sixty functions of the export, layers, slicing, tree supports and extrusions verified; four jobs joined the identical list. | PrintApply, Print, Model, ModelArrange, GCode/ByObjectPrintData, GCode/ToolOrdering, GCode, Layer, Slicing, ShortestPath, Fill/FillRectilinear, PrintObject, Support/TreeSupport, ExtrusionEntity, SLA/Pad, MTUtils, TriangleMeshSlicer, Orient, Geometry/VoronoiUtilsCgal, CGAL, Eigen | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1044 | 3MF parts with settings of their own and an object's filament past the project's; an H2D's time-lapse and wall smoothing by object; the corefinement's output builder, corefine_and_compute_* and PMP::clip in cgal-min; MeshBoolean's CGAL booleans and CutSurface on cgal-min; Orient's cooling directions, SVG's overloads, CutUtils' progress, Time, Surface and SurfaceCollection verified; two jobs joined the identical list. | PrintApply, PrintObjectSlice, Format/bbs_3mf, GCode, GCode/TimelapsePosPicker, GCode/GCodeEditor, ExtrusionEntityCollection, MeshBoolean, CutSurface, Orient, SVG, CutUtils, Point, Time, Surface, SurfaceCollection, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1044. The fixtures keep R1043's bytes with the round's seven new
+  faithful gates on and =0; the three-gate arm stays byte-identical to the
+  one-worker `slicer_cli`; the ninety-six identical jobs stay byte-identical
+  and two join them (two cubes with `wall_loops` 4 on a part of one, and
+  two cubes whose second object's filament is past the project's),
+  ninety-eight in all.
+  - `THREEMF_OBJECT_PARTS` (PrintApply.cpp 1045-1091, PrintObjectSlice.cpp
+    645-690): each object with modifier or negative parts, or parts with
+    settings, gets a ModelGeometryRegions plan of its own and goes in
+    through `Print::add_object_with_regions`; a part's settings refused to
+    byte-identical, a modifier part refused to 83.76% (the pin prints an
+    island's walls of every region, then the infill of every region), a
+    negative part refused to 99.90% (one bridge at Z4.4, also on the single
+    object path). `THREEMF_OBJECT_EXTRUDER_CLAMP` (bbs_3mf.cpp 2676-2685):
+    refused to byte-identical. `THREEMF_OBJECT_FILAMENT` is opt-in (75.79%:
+    `physical_region_tools` takes one region configuration for several
+    objects).
+  - `TIMELAPSE_TRADITIONAL_LAYER_END` (GCode.cpp 5024-5040, 5729-5745,
+    6373-6394; TimelapsePosPicker.cpp 128-163, 176-294, 455-537): without a
+    tower that takes it, a printer of several extruders writes the
+    traditional time-lapse at the end of the layer or before a tool change,
+    at the per-layer safe position. `FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS`
+    (GCode.cpp 4664-4755, 4818-4835, 7949-7951): the farthest point of a
+    print of several filaments on a printer of several nozzles.
+    `SET_EXTRUDER_RAW_HOTEND` (GCode.cpp 8948): the next tool change reads
+    the raw nozzle id. `BY_OBJECT_ZSMOOTH` (GCode.cpp 3975-4100): z-direction
+    wall smoothing object by object. An H2D's two cubes by object, sparse
+    infill on filament 2: 71.41% (traditional), 71.49% (farthest point) and
+    23.66% (smoothing) to 99.60%, 99.59% and 99.60% in order.
+    `COOLING_TOOL_ATOI` (GCodeEditor.cpp 306, 552): `T1 H-1` is tool 1, as
+    `atoi` reads it; no measured job moved.
+    `ExtrusionEntityCollection::length` panics as the pin throws (no
+    caller).
+  - cgal-min: `Face_graph_output_builder` with every classification arm
+    and the exact side test, `corefine_and_compute_union`, `_intersection`,
+    `_difference` (312 of 312 against CGAL 5.4, 23,200 output faces) and
+    `PMP::clip` (160 of 160) with its in-place branch. MeshBoolean's
+    `minus`, `plus` and `intersect` on it: 432 of 432 with the pin's
+    recorded orders, 428 with the fixed defaults (`A` above `B`, as the
+    compiled `_mesh_boolean_do` lays out its locals). CutSurface's
+    `corefine` and `clip` on cgal-min (34 of 34 and 14 of 14 recorded
+    calls) and `cut_surface` end to end (13 of 13). An edge key keeps the
+    halfedge it was made from: the builder reads the stored key's.
+  - Verified against the pin: Orient's `find_cooling_direction`,
+    `find_cooling_direction2`, `orient_for_cooling` (600 cases; double
+    comparisons, fused sums, angles through float twice), SVG's overloads
+    (72 files) and its `to_json` / `from_json`, Point's `get_extents`,
+    CutUtils' progress ranges (2,682 operations), Time's helpers and its
+    third format, Surface's free functions and SurfaceCollection's
+    operations: 51 functions in all.
+  - Findings left open: Orient's `preprocess` needs qhull's hull order;
+    Point's `transform` row 2 matches no summation order tried; the H2D by
+    object's layer with a tool change to the infill's filament (cooling and
+    pre-cooling) and its move up between objects; a modifier part's order
+    of walls and infill; objects on different filaments in the tool loop;
+    `m_support_traditional_timelapse` is not tracked.
 - R1043. The fixtures keep R1042's bytes with the round's six new faithful
   gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the ninety-two identical jobs stay

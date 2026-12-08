@@ -603,6 +603,31 @@ pub mod lazy_3 {
         det.sign().opposite()
     }
 
+    /// `Epeck::Orientation_3` on exact coordinates (its exact stage, [`orientation_exact`]): the
+    /// predicates of Side_of_triangle_mesh over the exact kernel, whose signs are those of any
+    /// exact evaluation
+    pub fn orientation_3_exact(p: &[Gmpq; 3], q: &[Gmpq; 3], r: &[Gmpq; 3], s: &[Gmpq; 3]) -> Orientation {
+        orientation_exact(p, q, r, s)
+    }
+
+    /// `Epeck::Orientation_2` of the points' (x, y) on exact coordinates (`orientationC2`)
+    pub fn orientation_2_exact(p: (&Gmpq, &Gmpq), q: (&Gmpq, &Gmpq), r: (&Gmpq, &Gmpq)) -> Orientation {
+        orientation_c2_exact(p.0, p.1, q.0, q.1, r.0, r.1)
+    }
+
+    /// predicates/kernel_ftC3.h 156-171 `coplanar_orientationC3(p, q, r)` on exact coordinates
+    pub fn coplanar_orientation_3_3_exact(p: &[Gmpq; 3], q: &[Gmpq; 3], r: &[Gmpq; 3]) -> Orientation {
+        let oxy_pqr = orientation_c2_exact(&p[0], &p[1], &q[0], &q[1], &r[0], &r[1]);
+        if oxy_pqr != Sign::ZERO {
+            return oxy_pqr;
+        }
+        let oyz_pqr = orientation_c2_exact(&p[1], &p[2], &q[1], &q[2], &r[1], &r[2]);
+        if oyz_pqr != Sign::ZERO {
+            return oyz_pqr;
+        }
+        orientation_c2_exact(&p[0], &p[2], &q[0], &q[2], &r[0], &r[2])
+    }
+
     /// predicates/kernel_ftC2.h `orientationC2(px, py, qx, qy, rx, ry)` on intervals:
     /// `sign_of_determinant(qx-px, qy-py, rx-px, ry-py)` = `compare((qx-px)*(ry-py), (rx-px)*(qy-py))`
     /// (predicates/sign_of_determinant.h 27-33); `None` is indeterminate

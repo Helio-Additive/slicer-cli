@@ -10,8 +10,8 @@ objects, the power-loss recovery closed, the retraction with its wipe (no coolin
 `printing_by_object_gcode`, and the cooling buffer starts again from there (GCodeEditor::reset); with
 `skirt_per_object` each object without a brim prints its own skirt. R1041 BY_OBJECT_EXPORT; with several
 filaments each object's own tool ordering, R1042 BY_OBJECT_SEVERAL_FILAMENTS. Compared per case: the exit status, the number of G-code lines, the header's layer count, every
-`; layer num/total_layer_count` line, the objects' order, the part-fan lines, the text between the objects and
-the whole file's SHA-256. Keys in OPEN are known to differ and are checked to keep differing, so a fix shows up.
+`; layer num/total_layer_count` line, the objects' order, the part-fan lines, the text between the objects,
+where the layers' timelapse blocks go (the H2D cases) and the whole file's SHA-256. Keys in OPEN are known to differ and are checked to keep differing, so a fix shows up.
 Pass the CLI executable and --record to regenerate the vectors from the pinned Bambu CLI (the recorded file was
 written by a build of it limited to one worker).
 """
@@ -64,13 +64,32 @@ CASES = {
     "h2d-two-cubes-sparse-2": dict(BY_OBJECT, base="single_diameter_map_settings.json", sparse_infill_filament="2",
                                    timelapse_type="0", farthest_point_timelapse="0",
                                    z_direction_outwall_speed_continuous="0"),
+    # R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS: the same with the farthest point: each path's extruder decides
+    # whether the photo head prints the farthest point (GCode.cpp 4664-4731); the inline photo only while it prints
+    # (7949-7951), case b before a tool change (5735-5737), the layer end's fallback (6366-6372).
+    "h2d-two-cubes-sparse-2-farthest": dict(BY_OBJECT, base="single_diameter_map_settings.json",
+                                            sparse_infill_filament="2", timelapse_type="0",
+                                            farthest_point_timelapse="1", z_direction_outwall_speed_continuous="0"),
+    # R1044 BY_OBJECT_ZSMOOTH: with the z-direction wall smoothing (on in the H2D profile) each object is smoothed
+    # on its own, its SmoothCalculator over its own layers (GCode.cpp 3975-4100).
+    "h2d-two-cubes-sparse-2-smooth": dict(BY_OBJECT, base="single_diameter_map_settings.json",
+                                          sparse_infill_filament="2", timelapse_type="0",
+                                          farthest_point_timelapse="1", z_direction_outwall_speed_continuous="1"),
 }
+# Cases that also compare where the layers' timelapse blocks go (R1044 TIMELAPSE_TRADITIONAL_LAYER_END: a printer of
+# several extruders without a tower inserts the traditional timelapse before a tool change off the photo head or at
+# the end of the layer, GCode.cpp 5037-5040, 5729-5745, 6373-6394, with the per-layer safe position,
+# TimelapsePosPicker.cpp 499-537).
+TIMELAPSE_KEY = {"h2d-two-cubes-sparse-2", "h2d-two-cubes-sparse-2-farthest", "h2d-two-cubes-sparse-2-smooth"}
 # None (R1042 CLI_ARRANGE_EXCLUDE_SCALED_TRUNC: the excluded region's corners scaled by truncation as main.cpp scales
 # them, which placed the second cube one scaled unit off): every file is slicer_cli's but the H2D one's.
 OPEN = {
-    # The traditional timelapse of a printer of several extruders without a tower goes at the end of the layer
-    # (GCode.cpp 5037-5040, 6373-6394); the port writes it at the layer change.
+    # Between the objects: the change_filament_gcode's M620.11 B values, the move up and the pre-cooling
+    # temperatures; two layers' cooling slowdown.
     "h2d-two-cubes-sparse-2": ["between", "gcode", "lines"],
+    # Two layers' cooling slowdown and the pre-cooling temperature before a tool change (the time estimate).
+    "h2d-two-cubes-sparse-2-farthest": ["gcode", "lines"],
+    "h2d-two-cubes-sparse-2-smooth": ["gcode", "lines"],
 }
 
 
@@ -92,7 +111,22 @@ def between_objects(lines):
     return blocks
 
 
-def slice_job(binary, directory, changes):
+def timelapse_placement(lines):
+    """Where each layer's timelapse block goes and its safe position: the four lines before its start label, its
+    M9711 lines and the two lines after its end label; the progress lines (M73, from the time estimate) left out."""
+    lines = [line for line in lines if not line.startswith("M73 ")]
+    out = []
+    for k, line in enumerate(lines):
+        if line.startswith("; object ids of layer ") and " start: " in line:
+            out += lines[max(0, k - 4):k]
+        elif line.lstrip().startswith("M9711"):
+            out.append(line.strip())
+        elif line.startswith("; object ids of this layer"):
+            out += lines[k + 1:k + 3]
+    return "\n".join(out)
+
+
+def slice_job(binary, directory, changes, case=None):
     changes = dict(changes)
     base = changes.pop("base", None)
     if base:
@@ -119,7 +153,10 @@ def slice_job(binary, directory, changes):
             if not order or order[-1] != label:
                 order.append(label)
     layer_nums = "\n".join(line for line in lines if line.startswith("; layer num/total_layer_count"))
-    return {"status": run.returncode, "lines": data.count(b"\n"),
+    extra = {}
+    if case in TIMELAPSE_KEY:
+        extra["timelapse"] = hashlib.sha256(timelapse_placement(lines).encode()).hexdigest()
+    return {**extra, "status": run.returncode, "lines": data.count(b"\n"),
             "layer_count": [line for line in lines if line.startswith("; total layer number")],
             "layer_nums": hashlib.sha256(layer_nums.encode()).hexdigest(),
             "object_order": order,
@@ -139,7 +176,7 @@ def main():
         actual = {}
         for name in jobs:
             (Path(tmp) / name).mkdir()
-            actual[name] = slice_job(args.binary.resolve(), Path(tmp) / name, CASES[name])
+            actual[name] = slice_job(args.binary.resolve(), Path(tmp) / name, CASES[name], name)
     if args.record:
         VECTORS.write_text(json.dumps(actual, indent=1) + "\n")
         for name, r in actual.items():

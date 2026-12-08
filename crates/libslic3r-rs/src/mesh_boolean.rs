@@ -176,6 +176,27 @@ pub mod cgal {
     /// (`CGALMeshDeleter::operator()` (MeshBoolean.cpp:467) is the drop of the box).
     pub type CGALMeshPtr = Box<CGALMesh>;
 
+    /// FIDELITY-NOTE (allocator): CGAL's corefinement reads three orders no C++ line states, all
+    /// the allocator's (cgal-min's corefinement.rs): the address order of `A.m` and `B.m`, the
+    /// order of the face and edge box vectors of each filter call, and the address order of each
+    /// retriangulation's face blocks. They decide which new vertex, halfedge and face gets which
+    /// index in the result, not its geometry. MeshBoolean's calls take fixed defaults here: `A.m`
+    /// above `B.m` (`_mesh_boolean_do`'s locals `meshA`, `meshB` lie so in the compiled
+    /// MeshBoolean.cpp: tests/mesh_boolean_cgal_native_parity.rs equals the pin in all 432 cases
+    /// with it and not with `A` below `B`), the face boxes first, each triangulation's blocks at
+    /// increasing addresses. That test runs the calls with the orders the pin's process had (from
+    /// its allocation log) and counts how many results the defaults reproduce.
+    pub fn default_allocator_orders() -> cgal_min::polygon_mesh_processing::corefinement::Allocator_orders {
+        cgal_min::polygon_mesh_processing::corefinement::Allocator_orders { tm1_lt_tm2: false, ..Default::default() }
+    }
+
+    /// `std::exception::what()` of what CGAL's corefinement throws (intersection_impl.h 43-48)
+    pub fn corefinement_error_text(e: cgal_min::polygon_mesh_processing::corefinement::Corefinement_error) -> String {
+        match e {
+            cgal_min::polygon_mesh_processing::corefinement::Corefinement_error::Self_intersection(_) => "Self-intersection detected in input mesh".to_string(),
+        }
+    }
+
     /// The CGAL calls of MeshBoolean.cpp's namespace `cgal` (CGAL/Polygon_mesh_processing,
     /// CGAL/mesh_segmentation.h, CGAL/boost/graph). An `Err` is the exception CGAL throws, with its
     /// text. FIDELITY-NOTE: implemented nowhere in the crate (see the top of the file).
@@ -204,12 +225,25 @@ pub mod cgal {
             cgal_min::polygon_mesh_processing::orientation::orient_to_bound_a_volume(mesh)
         }
         /// `CGALProc::corefine_and_compute_difference(A, B, R, p, p)` with
-        /// `p = throw_on_self_intersection(true)`
-        fn corefine_and_compute_difference(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
-        /// `CGALProc::corefine_and_compute_union(A, B, R, p, p)`
-        fn corefine_and_compute_union(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
-        /// `CGALProc::corefine_and_compute_intersection(A, B, R, p, p)`
-        fn corefine_and_compute_intersection(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String>;
+        /// `p = throw_on_self_intersection(true)` (MeshBoolean.cpp:256-260). Default: cgal-min's
+        /// port (R1044, polygon_mesh_processing/corefinement.rs, verified against CGAL 5.4) with
+        /// [`default_allocator_orders`]; `Err` is `Self_intersection_exception`'s text.
+        fn corefine_and_compute_difference(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String> {
+            let p = || cgal_min::polygon_mesh_processing::corefinement::parameters::throw_on_self_intersection(true);
+            cgal_min::polygon_mesh_processing::corefinement::corefine_and_compute_difference(a, b, r, p(), p(), default_allocator_orders()).map_err(corefinement_error_text)
+        }
+        /// `CGALProc::corefine_and_compute_union(A, B, R, p, p)` (MeshBoolean.cpp:262-266).
+        /// Default: cgal-min's port with [`default_allocator_orders`].
+        fn corefine_and_compute_union(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String> {
+            let p = || cgal_min::polygon_mesh_processing::corefinement::parameters::throw_on_self_intersection(true);
+            cgal_min::polygon_mesh_processing::corefinement::corefine_and_compute_union(a, b, r, p(), p(), default_allocator_orders()).map_err(corefinement_error_text)
+        }
+        /// `CGALProc::corefine_and_compute_intersection(A, B, R, p, p)` (MeshBoolean.cpp:268-272).
+        /// Default: cgal-min's port with [`default_allocator_orders`].
+        fn corefine_and_compute_intersection(&self, a: &mut EpicMesh, b: &mut EpicMesh, r: &mut EpicMesh) -> Result<bool, String> {
+            let p = || cgal_min::polygon_mesh_processing::corefinement::parameters::throw_on_self_intersection(true);
+            cgal_min::polygon_mesh_processing::corefinement::corefine_and_compute_intersection(a, b, r, p(), p(), default_allocator_orders()).map_err(corefinement_error_text)
+        }
         /// `CGALProc::does_self_intersect(mesh)` (MeshBoolean.cpp:299, 464). Default: cgal-min's
         /// port (R1040, polygon_mesh_processing/self_intersections.rs, verified against CGAL 5.4).
         fn does_self_intersect(&self, mesh: &EpicMesh) -> bool {

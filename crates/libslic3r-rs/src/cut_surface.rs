@@ -501,16 +501,123 @@ pub trait PolygonMeshProcessing {
     /// `CGAL::Polygon_mesh_processing::corefine(tm1, tm2, np1, np2)`: refines the two meshes
     /// along their intersection (`tm2` stays as it is under `do_not_modify(true)`), reports each
     /// intersection point and each new vertex to the visitor of `np1` and marks the edges on the
-    /// intersection in the `edge_is_constrained_map` of `np1`.
-    fn corefine(&self, tm1: &mut CutMesh, tm2: &mut CutMesh, np1: NamedParameters<'_>, np2: NamedParameters<'_>);
+    /// intersection in the `edge_is_constrained_map` of `np1`. Default: cgal-min's port
+    /// ([`cgal_min_corefine`], verified against CGAL 5.4) with [`corefine_allocator_orders`].
+    fn corefine(&self, tm1: &mut CutMesh, tm2: &mut CutMesh, np1: NamedParameters<'_>, np2: NamedParameters<'_>) {
+        cgal_min_corefine(tm1, tm2, np1, np2, corefine_allocator_orders())
+    }
 
     /// `CGAL::Polygon_mesh_processing::clip(tm, clipper, np_tm, np_c)`: clips `tm` by the volume
     /// bounded by `clipper`; whether the output surface mesh is manifold (when it is not, `tm`
     /// and `clipper` are only corefined). An `Err` is the exception CGAL throws, with its text.
-    fn clip(&self, tm: &mut CutMesh, clipper: &mut CutMesh, np_tm: NamedParameters<'_>, np_c: NamedParameters<'_>) -> Result<bool, String>;
+    /// Default: cgal-min's port ([`cgal_min_clip`], verified against CGAL 5.4) with
+    /// [`corefine_allocator_orders`].
+    fn clip(&self, tm: &mut CutMesh, clipper: &mut CutMesh, np_tm: NamedParameters<'_>, np_c: NamedParameters<'_>) -> Result<bool, String> {
+        cgal_min_clip(tm, clipper, np_tm, np_c, corefine_allocator_orders())
+    }
 
     /// `CGAL::IO::read_OFF(path, mesh)`
     fn read_off(&self, path: &str, mesh: &mut CutMesh) -> bool;
+}
+
+/// FIDELITY-NOTE (allocator): CGAL's corefinement reads three orders no C++ line states (cgal-min's
+/// corefinement.rs): the meshes' address order, the order of each filter call's face and edge box
+/// vectors and the address order of each retriangulation's face blocks; they decide which new
+/// vertex, halfedge and face gets which index, not the geometry. CutSurface's calls take fixed
+/// defaults: the first mesh below the second, the face boxes first, each triangulation's blocks at
+/// increasing addresses (tests/cut_surface_native_parity.rs counts how many of the pin's corefines
+/// they reproduce).
+pub fn corefine_allocator_orders() -> cgal_min::polygon_mesh_processing::corefinement::Allocator_orders {
+    cgal_min::polygon_mesh_processing::corefinement::Allocator_orders::default()
+}
+
+/// The user visitor cgal-min's corefinement calls, forwarding to CutSurface.cpp's
+/// `PMPCorefinementVisitor` with the meshes themselves (CutSurface.cpp 1248-1309 reads them and
+/// tells them apart by address). The callbacks CutSurface.cpp's visitors do not define
+/// (subfaces, edge splits, retriangulation edges: `Default_visitor`'s, which do nothing) are not
+/// forwarded.
+struct Corefinement_visitor_forward<'v, 'a> {
+    visitor: Option<&'v mut (dyn CorefinementVisitor + 'a)>,
+}
+
+impl cgal_min::polygon_mesh_processing::internal::corefinement::visitor::User_visitor for Corefinement_visitor_forward<'_, '_> {
+    #[allow(clippy::too_many_arguments)]
+    fn intersection_point_detected_in(
+        &mut self,
+        node_id: usize,
+        sdim: cgal_min::polygon_mesh_processing::internal::corefinement::intersection_type::Intersection_type,
+        principal_edge: HI,
+        additional_edge: HI,
+        tm1: &CutMesh,
+        tm2: &CutMesh,
+        _m1: usize,
+        _m2: usize,
+        is_target_coplanar: bool,
+        is_source_coplanar: bool,
+    ) {
+        if let Some(v) = self.visitor.as_mut() {
+            v.intersection_point_detected(node_id, sdim as i32, principal_edge, additional_edge, tm1, tm2, is_target_coplanar, is_source_coplanar);
+        }
+    }
+    fn new_vertex_added_in(&mut self, node_id: usize, vh: VI, tm: &CutMesh, _m: usize) {
+        if let Some(v) = self.visitor.as_mut() {
+            v.new_vertex_added(node_id, vh, tm);
+        }
+    }
+}
+
+/// `CGAL::Polygon_mesh_processing::corefine(tm1, tm2, np1, np2)` (corefinement.h 320-410) on
+/// cgal-min with the named parameters CutSurface.cpp passes (`visitor`, `edge_is_constrained_map`,
+/// `throw_on_self_intersection`, `do_not_modify`) and the allocator's orders `orders`: the edge
+/// maps are read before and written back after the call (the corefinement reads and writes them
+/// only through its own copies). A `Self_intersection_exception` (only with
+/// `throw_on_self_intersection(true)`, which CutSurface.cpp never passes) is a panic with its text.
+pub fn cgal_min_corefine(tm1: &mut CutMesh, tm2: &mut CutMesh, np1: NamedParameters<'_>, np2: NamedParameters<'_>, orders: cgal_min::polygon_mesh_processing::corefinement::Allocator_orders) {
+    use cgal_min::polygon_mesh_processing::corefinement::{corefine, Corefine_parameters};
+    let ecm1 = np1.edge_is_constrained_map.clone();
+    let ecm2 = np2.edge_is_constrained_map.clone();
+    let p1 = Corefine_parameters { edge_is_constrained_map: ecm1.as_ref().map(|m| m.to_vec()), throw_on_self_intersection: np1.throw_on_self_intersection.unwrap_or(false), do_not_modify: np1.do_not_modify.unwrap_or(false) };
+    let p2 = Corefine_parameters { edge_is_constrained_map: ecm2.as_ref().map(|m| m.to_vec()), throw_on_self_intersection: np2.throw_on_self_intersection.unwrap_or(false), do_not_modify: np2.do_not_modify.unwrap_or(false) };
+    let uv = Corefinement_visitor_forward { visitor: np1.visitor };
+    match corefine(tm1, tm2, p1, p2, uv, orders.tm1_lt_tm2, orders.face_boxes_below_edge_boxes, orders.cdt_face_block_ranks) {
+        Ok((_, marks)) => {
+            for (map, mark) in [(ecm1, &marks[0]), (ecm2, &marks[1])] {
+                if let (Some(map), Some(mark)) = (map, mark.as_ref()) {
+                    for i in 0..map.len() {
+                        map.set_at(i, mark.get(i).copied().unwrap_or(false));
+                    }
+                }
+            }
+        }
+        Err(_) => panic!("Self-intersection detected in input mesh"),
+    }
+}
+
+/// `CGAL::Polygon_mesh_processing::clip(tm, clipper, np_tm, np_c)` (clip.h 590-612, the arm
+/// CutSurface.cpp 2577-2589 reaches) on cgal-min with the named parameters CutSurface.cpp passes
+/// and the allocator's orders `orders`; the visitor of `np_tm` receives the meshes themselves, the
+/// edge maps are read before and written back after the call. `Err` is
+/// `Self_intersection_exception`'s text.
+pub fn cgal_min_clip(tm: &mut CutMesh, clipper: &mut CutMesh, np_tm: NamedParameters<'_>, np_c: NamedParameters<'_>, orders: cgal_min::polygon_mesh_processing::corefinement::Allocator_orders) -> Result<bool, String> {
+    use cgal_min::polygon_mesh_processing::corefinement::Corefine_parameters;
+    let ecm1 = np_tm.edge_is_constrained_map.clone();
+    let ecm2 = np_c.edge_is_constrained_map.clone();
+    let p1 = Corefine_parameters { edge_is_constrained_map: ecm1.as_ref().map(|m| m.to_vec()), throw_on_self_intersection: np_tm.throw_on_self_intersection.unwrap_or(false), do_not_modify: np_tm.do_not_modify.unwrap_or(false) };
+    let p2 = Corefine_parameters { edge_is_constrained_map: ecm2.as_ref().map(|m| m.to_vec()), throw_on_self_intersection: np_c.throw_on_self_intersection.unwrap_or(false), do_not_modify: np_c.do_not_modify.unwrap_or(false) };
+    let uv = Corefinement_visitor_forward { visitor: np_tm.visitor };
+    match cgal_min::polygon_mesh_processing::clip::clip(tm, clipper, p1, p2, uv, orders) {
+        Ok((b, _, marks)) => {
+            for (map, mark) in [(ecm1, &marks[0]), (ecm2, &marks[1])] {
+                if let (Some(map), Some(mark)) = (map, mark.as_ref()) {
+                    for i in 0..map.len() {
+                        map.set_at(i, mark.get(i).copied().unwrap_or(false));
+                    }
+                }
+            }
+            Ok(b)
+        }
+        Err(_) => Err("Self-intersection detected in input mesh".to_string()),
+    }
 }
 
 /// `EpicKernel::Ray_3` built from two points (CutSurface.cpp:2768): the ray from `source` through

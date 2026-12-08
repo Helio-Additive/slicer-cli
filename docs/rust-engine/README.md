@@ -312,7 +312,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1043) |
+| Fixture | As brought over (R808) | Now (R1044) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -322,11 +322,11 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1043:
+missing most often. Lines of the oracle's body the port has verbatim, at R1044:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
 
-On the H2D Majora job, R1043 matches 4,614,342 and 4,614,863 motion lines in order against the
+On the H2D Majora job, R1044 matches 4,614,342 and 4,614,863 motion lines in order against the
 two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
@@ -677,6 +677,25 @@ supports and extrusions are verified one by one against the pin. Four jobs
 joined the byte-identical list, ninety-six in all. The fixtures keep their
 bytes.
 
+R1044 sliced 3MF projects of several objects with parts: a part with
+settings of its own is byte-identical, where the port refused it, each
+such object sliced with its own ModelGeometryRegions plan (PrintApply.cpp
+1045-1091, PrintObjectSlice.cpp 645-690); a modifier part is 83.76% in
+order and a negative part 99.90%. An object's filament past the project's
+filaments is filament 1, as bbs_3mf.cpp 2676-2685 loads it
+(byte-identical). An H2D printing by object places its time-lapse as the
+pin does, at the end of the layer or before a tool change, with the
+per-layer safe position and the farthest point of a print of several
+filaments, and smooths the outer walls' speed object by object: 71-78% to
+99.6% in order. `crates/cgal-min` has the corefinement's output builder:
+`corefine_and_compute_union`, `_intersection`, `_difference` and
+`PMP::clip` equal CGAL 5.4, MeshBoolean's CGAL booleans and CutSurface run
+on them, and `cut_surface` gives the pin's result end to end. Orient's
+cooling directions, SVG's overloads, CutUtils' progress ranges, Time,
+Surface and SurfaceCollection are verified against the pin. Two jobs
+joined the byte-identical list, ninety-eight in all. The fixtures keep
+their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -972,16 +991,22 @@ object per build item, and the arrangement's settings read as doubles
   3366-3477) is ported (R1041) and byte-identical for one filament or
   several, with or without supports (R1042), with flushing into an object's
   infill (R1043). On an H2D the filaments are grouped onto the extruders per
-  object (ByObjectPrintData.cpp 117-130, 182-203; R1043), but the time-lapse
-  of a printer of several extruders is not placed as the pin places it
-  (77.78% in order), and z-direction wall smoothing by object is not
-  ported. Painted objects, rafts and `first_layer_print_sequence` still
-  print layer by layer.
+  object (ByObjectPrintData.cpp 117-130, 182-203; R1043), and the time-lapse
+  and z-direction wall smoothing follow the pin by object (R1044, 99.6% in
+  order): left are the cooling of the one layer with a tool change to the
+  infill's filament, its pre-cooling temperature, and the move up between
+  objects after a layer-end time-lapse (the pin's writer stays lifted).
+  Painted objects, rafts and `first_layer_print_sequence` still print layer
+  by layer.
 - A 3MF project of several objects (#55): plain objects slice one object
-  per build item (R1041), objects with settings of their own too (R1043);
-  settings on a part, modifier and negative parts, and an object on another
-  filament are still refused (a settings file over such a project keeps
-  the project's other keys since R1042). A height range's other settings take
+  per build item (R1041), objects with settings of their own too (R1043),
+  and parts with settings of their own (R1044, byte-identical). A modifier
+  part is 83.76% in order (the pin prints an island's walls of every region
+  before any infill; the port goes region by region), a negative part
+  99.90% (one bridge over the hole). An object on another filament is
+  refused unless `THREEMF_OBJECT_FILAMENT=1` (75.79%: the tool loop takes
+  one region configuration for several objects). A settings file over such
+  a project keeps the project's other keys since R1042. A height range's other settings take
   effect (a range with `wall_loops` is 11,166 of 11,171 lines in order).
 - The filament temperature types follow the resources lookup since R1043:
   `filament_info.json` when the resources are found, Print.cpp's fallback
@@ -992,8 +1017,8 @@ object per build item, and the arrangement's settings read as doubles
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 39.4% of the
-  symbols libslic3r uses from those libraries are ported or verified (161
+  R1041 is that only mathematics for slicing is ported. 40.3% of the
+  symbols libslic3r uses from those libraries are ported or verified (165
   of 409), and 28 engine call sites still use a crates.io stand-in
   (nalgebra, earcutr and boostvoronoi, most of them in the off arms of
   faithful gates). Threads, JSON, serialization, archives, XML, number
@@ -1001,12 +1026,14 @@ object per build item, and the arrangement's settings read as doubles
   serde, zip, quick-xml, std) and not counted; where such a library's
   behaviour decides the result (a parallel sum's order, a hash map's
   iteration order, the text of a number), the calling code reproduces it.
-  Still open in CGAL: the corefinement's output builder
-  (`corefine_and_compute_*`), `remove_degenerate_faces` and PMP's
-  `triangulate_hole`. CGAL's corefinement takes three orders from where
-  the allocator placed memory (the two meshes, the face and edge box
-  lists, the triangulation's face blocks): the port takes them as inputs,
-  and its callers must fix them.
+  Still open in CGAL: `remove_degenerate_faces`, PMP's `triangulate_hole`,
+  and the in-place operations `PMP::clip` does not ask for; qhull's 3D
+  hull (Orient's `preprocess`). CGAL's corefinement takes three orders
+  from where the allocator placed memory (the two meshes, the face and
+  edge box lists, the triangulation's face blocks): the port takes them as
+  inputs, and MeshBoolean and CutSurface fix them (the pin's own layout
+  for MeshBoolean: 432 of 432 with the recorded orders, 428 with the
+  fixed ones).
 
 `--simplify`, `--layout-plan`, calibration and the rest of
 the command line are refused by `slicer_cli-rust` by name until ported.

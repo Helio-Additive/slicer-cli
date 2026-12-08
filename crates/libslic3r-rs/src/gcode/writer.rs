@@ -525,6 +525,12 @@ pub struct GCodeWriter {
     /// to write once an extrusion ends within 0.5 mm of it (GCode.cpp 7946-7973).
     farthest_timelapse: Option<((f64, f64), String)>,
     farthest_timelapse_inserted: bool,
+    /// R1044 SET_EXTRUDER_RAW_HOTEND: the filament the last `GCode::set_extruder` of several extruders switched to
+    /// and the `current_hotend` it left in the export's placeholder parser (GCode.cpp 8948: the raw nozzle id).
+    /// Kept here because the port's parser slot is rebuilt when another template is processed with other inputs.
+    pub(crate) set_extruder_hotend: Option<(u32, i32)>,
+    /// R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS: the filaments on the photo head (GCode.cpp 7949-7951); None: any.
+    farthest_timelapse_photo_filaments: Option<Vec<usize>>,
     /// GCodeWriter.hpp:195-196 `m_gcode_label_objects_start` / `m_gcode_label_objects_end`: the object
     /// label text written at the next travel (R1033, several objects).
     gcode_label_objects_start: String,
@@ -639,6 +645,8 @@ impl GCodeWriter {
             pin_origin_at_zero: true,
             farthest_timelapse: None,
             farthest_timelapse_inserted: false,
+            set_extruder_hotend: None,
+            farthest_timelapse_photo_filaments: None,
             gcode_label_objects_start: String::new(),
             gcode_label_objects_end: String::new(),
             last_extrusion_role: None,
@@ -662,9 +670,20 @@ impl GCodeWriter {
     /// GCode.cpp 7946-7973 `check_and_insert_timelapse`, called by `_extrude`
     /// after each extruded segment with the segment's end point (slice frame,
     /// mm). `unscale(endpoint) + m_origin` is compared with the farthest point.
+    /// R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS: the filaments whose extruder is the photo head (None: any).
+    pub fn set_farthest_timelapse_photo_filaments(&mut self, filaments: Option<Vec<usize>>) {
+        self.farthest_timelapse_photo_filaments = filaments;
+    }
+
     pub fn check_and_insert_timelapse(&mut self, x: f64, y: f64) {
         if self.farthest_timelapse_inserted {
             return;
+        }
+        // GCode.cpp 7949-7951: only while the current extruder is the photo head.
+        if let Some(filaments) = &self.farthest_timelapse_photo_filaments {
+            if !filaments.contains(&self.extruder()) {
+                return;
+            }
         }
         let Some(((fx, fy), _)) = self.farthest_timelapse.as_ref() else {
             return;

@@ -52,3 +52,42 @@ impl Side_of_triangle_mesh {
         }
     }
 }
+
+/// Side_of_triangle_mesh.h:80-355 `Side_of_triangle_mesh<TriangleMesh, Exact_kernel, VPM, Tree>`
+/// as Face_graph_output_builder.h 1349-1355 / 1417-1423 builds it from `Side_of_helper`'s tree
+/// (face_graph_utils.h 251-317): the triangles of the faces in `faces(tm)` order with exact
+/// vertices (a node's exact point, else the input point made exact) and boxes from the points'
+/// approximations. The tree's traversal is a walk over the triangles
+/// (point_inside_vertical_ray_cast.rs).
+pub struct Side_of_triangle_mesh_exact {
+    triangles: Vec<crate::polygon_mesh_processing::internal::side_of_triangle_mesh::ray_3_triangle_3_traversal_traits::Exact_triangle>,
+    /// `box = tree.bbox()`
+    pub bbox: Bbox_3,
+    pub ray_cast: Point_inside_vertical_ray_cast,
+}
+
+impl Side_of_triangle_mesh_exact {
+    /// Side_of_triangle_mesh.h:163-176 `Side_of_triangle_mesh(const AABB_tree& tree)`; the tree's
+    /// box is the union of the triangles' boxes (`custom_build`'s `Compute_bbox`)
+    pub fn from_triangles(triangles: Vec<crate::polygon_mesh_processing::internal::side_of_triangle_mesh::ray_3_triangle_3_traversal_traits::Exact_triangle>) -> Self {
+        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for t in &triangles {
+            for i in 0..3 {
+                bbox[i] = bbox[i].min(t.1[i]);
+                bbox[i + 3] = bbox[i + 3].max(t.1[i + 3]);
+            }
+        }
+        Side_of_triangle_mesh_exact { triangles, bbox, ray_cast: Point_inside_vertical_ray_cast::default() }
+    }
+
+    /// Side_of_triangle_mesh.h:253-290 `operator()(point)` for an exact point
+    pub fn bounded_side(&self, point: &[crate::gmpq::Gmpq; 3]) -> Bounded_side {
+        use crate::polygon_mesh_processing::internal::side_of_triangle_mesh::ray_3_triangle_3_traversal_traits::{exact_gt, exact_lt};
+        let b = &self.bbox;
+        if exact_lt(&point[0], b[0]) || exact_gt(&point[0], b[3]) || exact_lt(&point[1], b[1]) || exact_gt(&point[1], b[4]) || exact_lt(&point[2], b[2]) || exact_gt(&point[2], b[5]) {
+            Bounded_side::ON_UNBOUNDED_SIDE
+        } else {
+            self.ray_cast.call_exact(point, &self.triangles, &self.bbox)
+        }
+    }
+}

@@ -7,8 +7,8 @@ THREEMF_SEVERAL_OBJECTS; before, it refused the project). The projects are slice
 of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r-rs/tests/data/threemf_build_items),
 sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
 one worker. Objects with settings
-of their own slice with them (#55 step 3, R1043 THREEMF_OBJECT_OWN_SETTINGS); a part with settings of its own keeps
-the refusal. The two cubes with a
+of their own slice with them (#55 step 3, R1043 THREEMF_OBJECT_OWN_SETTINGS), and so does a part with settings of
+its own (R1044 THREEMF_OBJECT_PARTS). The two cubes with a
 settings file (`--config`) keep the project's keys the file does not state, as main.cpp loads it over the project.
 
 Usage: python3 threemf_several_objects.py <slicer_cli-rust>
@@ -26,6 +26,9 @@ DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
 CASES = {
     "cubes.3mf": ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718),
     "cube_tee.3mf": ("3357ad53c433c6f646e8b439305fcab3a69d2078cdcd3f8ae1668b328a328bd8", 20507),
+    # R1044: slicer_cli's export of two cubes on filaments 1 and 2 with one filament_settings_id: the object's extruder 2
+    # is past the project's filaments, so bbs_3mf.cpp 2676-2685 makes it filament 1 on load.
+    "two_objects_extruder_past_filaments.3mf": ("cf5bc90ae19643e9cd978cbedcd2edd062eaab1e0a04bbe3583087b78216e6d8", 26457),
 }
 
 
@@ -61,7 +64,7 @@ def main():
             failures += 1
     # Objects with settings of their own (R1043 THREEMF_OBJECT_OWN_SETTINGS): the two cubes with wall_loops 4 on a.stl,
     # and with wall_loops 1 and a 40% sparse infill on b.stl, each object sliced with its own region and object configs
-    # (PrintApply.cpp 2214-2291); a part with a setting of its own is not covered, so that project is still refused.
+    # (PrintApply.cpp 2214-2291).
     def edited(tmp, name, obj, extra, part=False):
         path = os.path.join(tmp, name)
         with zipfile.ZipFile(os.path.join(DATA, "cubes.3mf")) as src, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst:
@@ -92,11 +95,16 @@ def main():
             if run.returncode != 0 or got != want:
                 print(f"FAIL {name}: exit {run.returncode}, sha256 / lines {got}, want {want}")
                 failures += 1
+    # A part with a setting of its own (R1044 THREEMF_OBJECT_PARTS): the object slices with a ModelGeometryRegions plan
+    # of its own (PrintApply.cpp 1045-1091, PrintObjectSlice.cpp 645-690).
     with tempfile.TemporaryDirectory() as tmp:
         edited(tmp, "part.3mf", "a.stl", '<metadata key="wall_loops" value="4"/>', part=True)
         run = subprocess.run([binary, "-o", "out.gcode", "part.3mf"], cwd=tmp, capture_output=True, text=True)
-        if run.returncode == 0 or os.path.exists(os.path.join(tmp, "out.gcode")):
-            print(f"FAIL part.3mf: a part with its own settings was sliced (exit {run.returncode})")
+        out = os.path.join(tmp, "out.gcode")
+        data = open(out, "rb").read() if os.path.exists(out) else b""
+        got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
+        if run.returncode != 0 or got != ("ff0a27eb547603467f7ca01a8ed0825ce7ad3f7198f5c7dabcc04f432178dee4", 27159):
+            print(f"FAIL part.3mf: exit {run.returncode}, sha256 / lines {got}")
             failures += 1
     print(f"{len(CASES) + 4} projects, {failures} failures")
     return 1 if failures else 0

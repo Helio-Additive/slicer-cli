@@ -1170,11 +1170,13 @@ impl GCodeEditorState {
             } else if (line.line_type & CoolingLine::TYPE_SET_TOOL) != 0 {
                 // Tool change
                 let sline = &gcode[line.line_start..line.line_end];
-                if let Ok(new_ext) = sline
-                    .trim_start_matches(toolchange_prefix)
-                    .trim()
-                    .parse::<u32>()
-                {
+                // R1044 COOLING_TOOL_ATOI: GCodeEditor.cpp 552 `(unsigned int)atoi(line_start + prefix.size())`.
+                let parsed_tool = if crate::faithful_gate("COOLING_TOOL_ATOI") {
+                    Ok(crate::gcode::g_code_editor::c_atoi(sline.strip_prefix(toolchange_prefix).unwrap_or(sline)) as u32)
+                } else {
+                    sline.trim_start_matches(toolchange_prefix).trim().parse::<u32>()
+                };
+                if let Ok(new_ext) = parsed_tool {
                     if new_ext != self.m_current_extruder {
                         self.m_current_extruder = new_ext;
                         compute_fan(

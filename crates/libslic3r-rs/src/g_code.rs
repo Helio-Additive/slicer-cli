@@ -6933,7 +6933,16 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         };
         let hotend_of = |nozzle: i32| -> i32 { group.as_ref().map_or(-1, |g| nozzle_id_for_gcode(g, nozzle)) };
         let old_nozzle_id = nozzle_of(old_filament, old_extruder_id);
-        gp.set_current_filament(old_filament, hotend_of(old_nozzle_id), old_nozzle_id);
+        // R1044 SET_EXTRUDER_RAW_HOTEND (faithful): the parser's `current_hotend` is what set the old filament: the
+        // previous GCode::set_extruder of several extruders leaves the raw nozzle id (GCode.cpp 8948), the export's
+        // start NOZZLE_ID_FOR_GCODE (2921), so the change_filament_gcode's `B[current_hotend]` of a two-extruder
+        // printer without a dynamic nozzle map is the nozzle id after a change made here. `=0`: NOZZLE_ID_FOR_GCODE
+        // for every old filament.
+        let old_hotend = match writer.set_extruder_hotend {
+            Some((filament, hotend)) if filament == old_filament && crate::faithful_gate("SET_EXTRUDER_RAW_HOTEND") => hotend,
+            _ => hotend_of(old_nozzle_id),
+        };
+        gp.set_current_filament(old_filament, old_hotend, old_nozzle_id);
         let filament_end_gcode = filament_text("filament_end_gcode", old_filament);
         if !filament_end_gcode.is_empty() {
             let mut config = crate::config::DynamicConfig::new();
@@ -7265,6 +7274,7 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
         // GCode.cpp 8935-8948
         // (8936: `current_hotend` is the nozzle id itself here.)
         gp.set_current_filament(new_filament_id, new_nozzle_id, new_nozzle_id);
+        writer.set_extruder_hotend = Some((new_filament_id, new_nozzle_id));
         // GCode.cpp 8960-8974
         let filament_start_gcode = filament_text("filament_start_gcode", new_filament_id);
         if !filament_start_gcode.is_empty() {

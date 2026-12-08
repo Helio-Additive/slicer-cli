@@ -955,6 +955,79 @@ impl AutoOrienter {
         costs
     }
 
+    /// Orient.cpp 607-645 `Vec3d find_cooling_direction(Vec3d euler_angles, const Eigen::VectorXf &areas_in,
+    /// TriangleMesh &mesh)`: the mesh copy rotated by the Euler angles and moved to its XY centre on the bed, the
+    /// overhang faces' normals projected on XY (unit, scaled by the area), their sum normalized; snapped to -X when
+    /// close. `num_faces` is the member `areas`' size, as in the pin (R1044).
+    pub fn find_cooling_direction(&self, euler_angles: crate::geometry::geometry::Vec3d, areas_in: &DVector<f32>, mesh: &crate::model::ModelMesh) -> crate::geometry::geometry::Vec3d {
+        use eigen_min::core::dot::normalized3f;
+        let num_faces = self.areas.len();
+        let area_thres = 0.0f32;
+        let left_direction = [-1.0f32, 0.0, 0.0];
+        let mut best_direction = [0.0f32; 3];
+        let mesh_copy = cooling_mesh_copy(euler_angles, mesh);
+        // 2. accumulate the weighted overhang faces normal projected to the XY plane
+        let mut total_overhang_area = 0.0f32;
+        let mut scatter_overhang: Vec<[f32; 3]> = Vec::new();
+        let face_normals_copy = crate::triangle_mesh::its_face_normals(&mesh_copy.its);
+        for i in 0..num_faces {
+            if areas_in[i] > area_thres {
+                let mut normal_xy = [face_normals_copy[i][0], face_normals_copy[i][1], 0.0f32];
+                // `normal_xy.cwiseAbs2().sum()`: (x*x + y*y) + z*z; `normalize()`: divided by the sqrt of it when > 0
+                let n2 = (normal_xy[0] * normal_xy[0] + normal_xy[1] * normal_xy[1]) + normal_xy[2] * normal_xy[2];
+                // `< 0.001`: the float sum compared with a double literal
+                if (n2 as f64) < 0.001 {
+                    normal_xy = [0.0; 3];
+                } else if n2 > 0.0 {
+                    let n = n2.sqrt();
+                    normal_xy = [normal_xy[0] / n, normal_xy[1] / n, normal_xy[2] / n];
+                }
+                scatter_overhang.push([normal_xy[0] * areas_in[i], normal_xy[1] * areas_in[i], 0.0]);
+                total_overhang_area += areas_in[i];
+            }
+        }
+        // std::accumulate from init_vec = 0, left to right
+        let accumulate = |v: &[[f32; 3]]| -> [f32; 3] {
+            let mut acc = [0.0f32; 3];
+            for x in v {
+                acc = [acc[0] + x[0], acc[1] + x[1], acc[2] + x[2]];
+            }
+            acc
+        };
+        if total_overhang_area > area_thres {
+            best_direction = normalized3f(&accumulate(&scatter_overhang));
+        }
+        let d = [best_direction[0] - left_direction[0], best_direction[1] - left_direction[1], best_direction[2] - left_direction[2]];
+        if (((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2]) as f64) < 0.01 {
+            best_direction = left_direction;
+        }
+        crate::geometry::geometry::Vec3d::new(best_direction[0] as f64, best_direction[1] as f64, best_direction[2] as f64)
+    }
+
+    /// Orient.cpp 540-605 `Vec3d find_cooling_direction2(Vec3d euler_angles, const Eigen::VectorXf& areas_in,
+    /// TriangleMesh& mesh)`: of 180 sampled XY directions the one with the largest area-weighted projection of the
+    /// overhang normals, or the machine's cooling direction when that is within 1 of the best. The pin reads
+    /// `orient_mesh->cooling_direction`; the port takes it (`machine_cool_dir`). `num_faces` is the member `areas`'
+    /// size (R1044).
+    pub fn find_cooling_direction2(
+        &self,
+        euler_angles: crate::geometry::geometry::Vec3d,
+        areas_in: &DVector<f32>,
+        mesh: &crate::model::ModelMesh,
+        machine_cool_dir: crate::geometry::geometry::Vec3d,
+    ) -> crate::geometry::geometry::Vec3d {
+        let machine = [machine_cool_dir.x as f32, machine_cool_dir.y as f32, machine_cool_dir.z as f32];
+        let num_faces = self.areas.len();
+        let mesh_copy = cooling_mesh_copy(euler_angles, mesh);
+        let face_normals_copy = crate::triangle_mesh::its_face_normals(&mesh_copy.its);
+        let best = best_cooling_direction(&face_normals_copy, num_faces, |i| areas_in[i], machine);
+        let best = match best {
+            Some(b) => b,
+            None => machine,
+        };
+        crate::geometry::geometry::Vec3d::new(best[0] as f64, best[1] as f64, best[2] as f64)
+    }
+
     /// remove duplicate orientations
     ///
     /// `tol` tolerance. default 0.01 =sin(0.57\degree)
@@ -1161,3 +1234,111 @@ fn sq(x: f32) -> f32 {
 /// constants imported for the future port.
 #[allow(unused)]
 const _UNUSED_GUARD: (f64, f64) = (PI, EPSILON);
+
+/// Orient.cpp 549-556 / 617-624: the mesh copy of the cooling-direction functions: `TriangleMesh(mesh.its)` rotated
+/// about X, Y, Z by the Euler angles (each as a float, TriangleMesh::rotate converting to degrees for admesh), then
+/// translated by `(-center.x, -center.y, -bbox.min.z)` (floats).
+fn cooling_mesh_copy(euler_angles: crate::geometry::geometry::Vec3d, mesh: &crate::model::ModelMesh) -> crate::model::ModelMesh {
+    let mut mesh_copy = crate::model::ModelMesh::from_its(mesh.its.clone());
+    mesh_copy.rotate_x(euler_angles.x as f32);
+    mesh_copy.rotate_y(euler_angles.y as f32);
+    mesh_copy.rotate_z(euler_angles.z as f32);
+    let bounding_box = mesh_copy.bounding_box();
+    let translate_z = bounding_box.min.z as f32;
+    let mesh_center = mesh_copy.center();
+    mesh_copy.translate(&Vec3f::new(-mesh_center.x as f32, -mesh_center.y as f32, -translate_z));
+    mesh_copy
+}
+
+/// Orient.cpp 559-604 / 780-818, shared by find_cooling_direction2 and orient_for_cooling: the 180 sampled XY
+/// directions (`float(i * (360.0 / 180))` degrees, `float(deg * (PI / 180.0))` radians, cosf / sinf), for each the
+/// sum of `weight(i) * projection` over the faces with a positive weight and projection (the product fused into the
+/// sum, `tmp += a * b`), the first maximum, and the sum along the machine's direction (dot > 0.999). None when the
+/// best is within 1 of the machine's (the pin then keeps the machine's direction, or does not rotate).
+fn best_cooling_direction(face_normals: &[Vec3f], num_faces: usize, weight: impl Fn(usize) -> f32, machine: [f32; 3]) -> Option<[f32; 3]> {
+    use eigen_min::core::dot::dot3f;
+    let sample_nums = 180usize;
+    let mut best_direction = [0.0f32; 3];
+    let mut overhang_projected_max = 0.0f32;
+    let mut overhang_projected_origin = 0.0f32;
+    for i in 0..sample_nums {
+        let angle_deg = (i as f64 * (360.0 / sample_nums as f64)) as f32;
+        let angle_rad = (angle_deg as f64 * (std::f64::consts::PI / 180.0)) as f32;
+        let cool_dir = [angle_rad.cos(), angle_rad.sin(), 0.0f32];
+        let mut tmp = 0.0f32;
+        for f in 0..num_faces {
+            let n = face_normals[f];
+            let projection = dot3f(&[n.x, n.y, n.z], &cool_dir);
+            let w = weight(f);
+            if w > 0.0 && projection > 0.0 {
+                tmp = w.mul_add(projection, tmp);
+            }
+        }
+        if tmp > overhang_projected_max {
+            overhang_projected_max = tmp;
+            best_direction = cool_dir;
+        }
+        if (dot3f(&cool_dir, &machine) as f64) > 0.999 {
+            overhang_projected_origin = tmp;
+        }
+    }
+    if (overhang_projected_origin - overhang_projected_max).abs() < 1.0 {
+        None
+    } else {
+        Some(best_direction)
+    }
+}
+
+/// Orient.cpp 742-835 `void orient_for_cooling(TriangleMesh& mesh, const FanDirection& fan_dir)`: the overhang
+/// faces (normal z in (-0.97, -0.6427)) weighted by `facet_area * (1 - nz)`, the best of the 180 sampled cooling
+/// directions, and the mesh rotated about Z (rotation_from_two_vectors from the best to the machine's direction)
+/// unless the best is within 1 of the machine's (R1044).
+pub fn orient_for_cooling(mesh: &mut crate::model::ModelMesh, fan_dir: FanDirection) {
+    use eigen_min::core::dot::dot3f;
+    use eigen_min::geometry::ortho_methods::cross3;
+    let machine_cool_dir: [f32; 3] = match fan_dir {
+        FanDirection::FdUndefine => [0.0, 0.0, 0.0],
+        FanDirection::FdRight => [1.0, 0.0, 0.0],
+        _ => [-1.0, 0.0, 0.0],
+    };
+    // 1. filter the overhang areas
+    let nfaces = mesh.its.indices.len();
+    let face_normals = crate::triangle_mesh::its_face_normals(&mesh.its);
+    let normal_projection: Vec<f32> = face_normals.iter().map(|n| dot3f(&[n.x, n.y, n.z], &[0.0, 0.0, 1.0])).collect();
+    let (angle_thres_high, angle_thres_low) = (-0.6427f32, -0.97f32);
+    // 2. the weighted overhang faces' areas: stl.h 251-254 facet_area, |(v0 - v1) x (v0 - v2)| / 2 in float
+    let facet_area = |i: usize| -> f32 {
+        let f = mesh.its.indices[i];
+        let v = |k: usize| mesh.its.vertices[f[k] as usize];
+        let (v0, v1, v2) = (v(0), v(1), v(2));
+        let c = cross3(&[v0.x - v1.x, v0.y - v1.y, v0.z - v1.z], &[v0.x - v2.x, v0.y - v2.y, v0.z - v2.z]);
+        ((c[0] * c[0] + c[1] * c[1]) + c[2] * c[2]).sqrt().abs() / 2.0
+    };
+    let weighted_areas: Vec<f32> = (0..nfaces)
+        .map(|i| {
+            let np = normal_projection[i];
+            if np < angle_thres_high && np > angle_thres_low {
+                facet_area(i) * (1.0 - np)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // 3. the best sampled direction
+    let best_direction = match best_cooling_direction(&face_normals, nfaces, |i| weighted_areas[i], machine_cool_dir) {
+        Some(b) => b,
+        None => return,
+    };
+    // rotate the mesh
+    let mut axis = crate::geometry::geometry::Vec3d::zeros();
+    let mut angle = 0.0f64;
+    let mut rotation_matrix = nalgebra::Matrix3::<f64>::zeros();
+    crate::geometry::geometry::rotation_from_two_vectors(
+        crate::geometry::geometry::Vec3d::new(best_direction[0] as f64, best_direction[1] as f64, best_direction[2] as f64),
+        crate::geometry::geometry::Vec3d::new(machine_cool_dir[0] as f64, machine_cool_dir[1] as f64, machine_cool_dir[2] as f64),
+        &mut axis,
+        &mut angle,
+        Some(&mut rotation_matrix),
+    );
+    crate::triangle_mesh::TriangleMeshRotateVec3d::rotate(mesh, angle as f32, &axis);
+}

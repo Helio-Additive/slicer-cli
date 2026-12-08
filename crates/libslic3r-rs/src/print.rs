@@ -296,9 +296,9 @@ impl Print {
     /// R812 — GCode::compute_farthest_point (GCode.cpp 4582-4733) and the inline
     /// timelapse block of generate_timelapse_gcode (4735-4840, skip_pos_pick).
     ///
-    /// Returns the farthest point in G-code millimetres and the block, when
-    /// farthest-point timelapse is on for this layer and the head that prints
-    /// the farthest point is the one that takes the photo.
+    /// Returns the farthest point in G-code millimetres, the block and whether
+    /// the head that prints the farthest point is the one that takes the photo,
+    /// when farthest-point timelapse is on for this layer.
     ///
     /// Enabled (5030-5032): `farthest_point_timelapse`, traditional timelapse
     /// (`timelapse_type` 0), printer structure not i3. The farthest point is the
@@ -309,14 +309,20 @@ impl Print {
     ///
     /// `farthest_is_photo_head` (4731) needs the extruder of the farthest point
     /// and the print's most used extruder. They are the same when the print uses
-    /// one filament, which is the only multi-nozzle case taken here; a print that
-    /// uses several filaments on a multi-nozzle printer returns None.
-    fn farthest_point_timelapse(
+    /// one filament (with the gate below `=0`, a print that uses several
+    /// filaments on a multi-nozzle printer returns None).
+    ///
+    /// GCode.cpp 4590-4732 `update_farthest_point_timelapse` with its extruders: the farthest point, the extruder of
+    /// the path it lies on (the region's wall / sparse / solid infill filament's extruder, 4675-4692, through
+    /// `get_extruder_id`, 3793-3800) and `farthest_is_photo_head` (4726-4731); with the inline block of
+    /// `generate_timelapse_gcode(.., skip_pos_pick = true)`. R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS (faithful):
+    /// also for a print of several filaments on a printer of several nozzles (before: None there). `=0`: None.
+    fn farthest_point_timelapse_state(
         &self,
         group: &[(usize, &crate::layer::Layer)],
         print_z: f64,
         layer_index: i32,
-    ) -> Option<((f64, f64), String)> {
+    ) -> Option<FarthestTimelapseState> {
         let settings = self.raw_settings.as_ref()?;
         let text = |key: &str| -> String {
             match settings.get(key) {
@@ -343,26 +349,30 @@ impl Print {
             Some(serde_json::Value::Array(a)) => a.len(),
             _ => 1,
         };
-        if !single_nozzle && filaments > 1 {
+        let several_filaments = crate::faithful_gate("FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS");
+        if !single_nozzle && filaments > 1 && !several_filaments {
             return None;
         }
 
         use crate::extrusion_entity::ExtrusionRole as R;
         let sf = crate::libslic3r::SCALING_FACTOR;
-        let (mut max_ext, mut far_ext) = (-1i64, (0i64, 0i64));
-        let (mut max_fb, mut far_fb) = (-1i64, (0i64, 0i64));
-        let update = |max: &mut i64, far: &mut (i64, i64), p: (i64, i64), shift: (i64, i64)| {
+        let (mut max_ext, mut far_ext, mut far_ext_id) = (-1i64, (0i64, 0i64), 0i32);
+        let (mut max_fb, mut far_fb, mut far_fb_id) = (-1i64, (0i64, 0i64), 0i32);
+        let update = |max: &mut i64, far: &mut (i64, i64), far_id: &mut i32, p: (i64, i64), shift: (i64, i64), eid: i32| {
             let g = (p.0 + shift.0, p.1 + shift.1);
             let dsq = g.0.wrapping_mul(g.0).wrapping_add(g.1.wrapping_mul(g.1));
             if dsq > *max {
                 *max = dsq;
                 *far = g;
+                *far_id = eid;
             }
         };
         let collect = |max: &mut i64,
                        far: &mut (i64, i64),
+                       far_id: &mut i32,
                        path: &crate::extrusion_entity::ExtrusionPath,
-                       shift: (i64, i64)| {
+                       shift: (i64, i64),
+                       eid: i32| {
             let pts = path.polyline.points();
             if pts.is_empty() {
                 return;
@@ -372,27 +382,27 @@ impl Print {
                 use crate::arc_fitter::EMovePathType as M;
                 if fit[0].start_point_index < pts.len() {
                     let p = pts[fit[0].start_point_index];
-                    update(max, far, (p.x, p.y), shift);
+                    update(max, far, far_id, (p.x, p.y), shift, eid);
                 }
                 for seg in fit {
                     match seg.path_type {
                         M::LinearMove => {
                             let mut k = seg.start_point_index;
                             while k <= seg.end_point_index && k < pts.len() {
-                                update(max, far, (pts[k].x, pts[k].y), shift);
+                                update(max, far, far_id, (pts[k].x, pts[k].y), shift, eid);
                                 k += 1;
                             }
                         }
                         M::ArcMoveCw | M::ArcMoveCcw => {
                             let e = seg.arc_data.end_point;
-                            update(max, far, (e.x, e.y), shift);
+                            update(max, far, far_id, (e.x, e.y), shift, eid);
                         }
                         _ => {}
                     }
                 }
             } else {
                 for p in pts {
-                    update(max, far, (p.x, p.y), shift);
+                    update(max, far, far_id, (p.x, p.y), shift, eid);
                 }
             }
         };
@@ -401,22 +411,37 @@ impl Print {
             // The instance's shift (scaled); slice_center_offset is unscale(shift).
             let shift = ((cx / sf).round() as i64, (cy / sf).round() as i64);
             for region in layer.regions() {
+                // GCode.cpp 3793-3800 `get_extruder_id`: the filament's extruder for this layer.
+                let filament_extruder = |filament_1based: usize| -> i32 {
+                    let filament = filament_1based.max(1) - 1;
+                    match self.nozzle_group_result.as_deref() {
+                        Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0)).max(0),
+                        None => self.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as i32),
+                    }
+                };
+                let rcfg = region.region.as_ref().map(|pr| pr.config());
+                let wall_eid = filament_extruder(rcfg.map_or(1, |c| c.wall_filament));
+                let sparse_eid = filament_extruder(rcfg.map_or(1, |c| c.sparse_infill_filament));
+                let solid_eid = filament_extruder(rcfg.map_or(1, |c| c.solid_infill_filament));
                 for path in region.perimeters.flatten_paths() {
                     if path.role == R::ExternalPerimeter {
-                        collect(&mut max_ext, &mut far_ext, path, shift);
+                        collect(&mut max_ext, &mut far_ext, &mut far_ext_id, path, shift, wall_eid);
                     }
                 }
                 for path in region.fills.flatten_paths() {
                     if matches!(path.role, R::InternalInfill | R::SolidInfill | R::TopSolidInfill) {
-                        collect(&mut max_fb, &mut far_fb, path, shift);
+                        let eid = if path.role == R::InternalInfill { sparse_eid } else { solid_eid };
+                        collect(&mut max_fb, &mut far_fb, &mut far_fb_id, path, shift, eid);
                     }
                 }
             }
         }
-        let (max, far) = if max_ext > 0 { (max_ext, far_ext) } else { (max_fb, far_fb) };
+        let (max, far, far_id) = if max_ext > 0 { (max_ext, far_ext, far_ext_id) } else { (max_fb, far_fb, far_fb_id) };
         if max <= 0 {
             return None;
         }
+        // GCode.cpp 4729-4731
+        let is_photo_head = single_nozzle || far_id == self.export_most_used_extruder() as i32;
         let pos = (far.0 as f64 * sf, far.1 as f64 * sf);
 
         // generate_timelapse_gcode(..., skip_pos_pick = true): the template with
@@ -457,7 +482,7 @@ impl Print {
         ctx.set_int("timelapse_type", self.config.timelapse_type as i64);
         let mut block = crate::gcode::gcode_template::process_text(&template, &ctx);
         block.push('\n');
-        Some((pos, block))
+        Some(FarthestTimelapseState { pos, block, is_photo_head, farthest_point: crate::geometry::Point::new(far.0, far.1) })
     }
 
     /// `Print::is_BBL_Printer()` as `slicer_cli` sets it (main.cpp 11010-11023):
@@ -1352,7 +1377,9 @@ impl Print {
             && self.wipe_tower_results.iter().all(|grp| grp.is_empty())
             // R1042 BY_OBJECT_SEVERAL_FILAMENTS: several filaments with each object's own ToolOrdering.
             && (self.export_set_extruders_ids().len() <= 1 || !self.by_object_layer_tools.is_empty())
-            && !self.config.z_direction_outwall_speed_continuous
+            // R1044 BY_OBJECT_ZSMOOTH (faithful): with the z-direction wall smoothing too, each object smoothed on
+            // its own (GCode.cpp 3975-4100). `=0`: such a print keeps the layer-by-layer export.
+            && (!self.config.z_direction_outwall_speed_continuous || crate::faithful_gate("BY_OBJECT_ZSMOOTH"))
             && crate::faithful_gate("BY_OBJECT_EXPORT");
         if crate::probe_enabled("BY_OBJECT_PROBE") {
             eprintln!(
@@ -1366,6 +1393,8 @@ impl Print {
         // file between two objects starts (outside the cooling buffer, GCode.cpp 3385-3425 and 3442-3474), with
         // the writer's position and extruder the cooling buffer is reset to after it (GCode.cpp 3427-3428).
         let mut by_object_prev: Option<usize> = None;
+        // GCode.hpp 671 `m_printed_objects` (R1044, the timelapse's per-layer pick).
+        let mut by_object_printed: Vec<usize> = Vec::new();
         let mut by_object_breaks: Vec<(usize, [f32; 3], u32)> = Vec::new();
         // R1041 BY_OBJECT_EXPORT: GCode.cpp 4519-4528 / 4541-4544, a sequential print with `skirt_per_object` (on by
         // default, PrintConfig.cpp 6034) prints no skirt around all objects: each object prints its own skirt
@@ -1627,8 +1656,54 @@ impl Print {
         // live objects carry no `get_raft_height` here) and on the first plate (offset 0). =0, or
         // otherwise, the template keeps the constant safe position (X0 Y83) it had.
         let mut live_pos_picker: Option<crate::gcode::timelapse_pos_picker::LiveTimelapsePosPicker> = None;
+        // R1044 TIMELAPSE_TRADITIONAL_LAYER_END (faithful): GCode.cpp 5024-5040. Without a tower whose
+        // `enable_timelapse_print` holds (a tower takes the timelapse only for the smooth type, GCode.hpp 91), an
+        // i3 printer outside vase mode or a printer of several extruders inserts the traditional timelapse not at
+        // the layer change (5604) but before a tool change onto the photo head (5729-5745) or at the end of the
+        // layer (6373-6394), with the per-layer safe position (TimelapsePosPicker.cpp 499-537). FIDELITY-NOTE: the
+        // pin's `m_wipe_tower` (GCode.cpp 3483, `print.has_wipe_tower()`) is the port's generated tower results.
+        // `=0`: at the layer change, as before.
+        let timelapse_traditional_layer_end = crate::faithful_gate("TIMELAPSE_TRADITIONAL_LAYER_END") && {
+            let settings_text = |key: &str| -> String {
+                match self.raw_settings.as_ref().and_then(|s| s.get(key)) {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(serde_json::Value::Array(a)) => a.first().and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                    _ => String::new(),
+                }
+            };
+            let is_i3_printer = settings_text("printer_structure") == "i3";
+            let is_multi_extruder = match self.raw_settings.as_ref().and_then(|s| s.get("nozzle_diameter")) {
+                Some(serde_json::Value::Array(a)) => a.len() > 1,
+                Some(serde_json::Value::String(s)) => s.split(',').count() > 1,
+                _ => false,
+            };
+            let tower_takes_timelapse = !self.wipe_tower_results.is_empty() && self.config.timelapse_type == 1;
+            !tower_takes_timelapse && ((is_i3_printer && !self.config.spiral_vase) || is_multi_extruder)
+        };
+        // GCode.cpp 5729-5734: `m_config.nozzle_diameter.values.size() == 2`; case b (5737) needs the farthest point,
+        // which the port does not compute for a print of several filaments on such a printer.
+        // R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS (faithful): with the farthest point known for several filaments
+        // on a printer of several nozzles, case b at a tool change (5735-5737), the inline photo only on the photo
+        // head (7949-7951), the layer end's fallback when the inline photo did not come (6366-6372). `=0`: no tool
+        // change insertion with `farthest_point_timelapse`, no fallback.
+        let farthest_several_filaments = crate::faithful_gate("FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS");
+        let farthest_setting = matches!(
+            self.raw_settings.as_ref().and_then(|s| s.get("farthest_point_timelapse")),
+            Some(serde_json::Value::String(v)) if v == "1"
+        );
+        let filament_count_for_photo = match self.raw_settings.as_ref().and_then(|s| s.get("filament_type")) {
+            Some(serde_json::Value::Array(a)) => a.len(),
+            _ => 1,
+        };
+        let timelapse_on_tool_change = timelapse_traditional_layer_end
+            && match self.raw_settings.as_ref().and_then(|s| s.get("nozzle_diameter")) {
+                Some(serde_json::Value::Array(a)) => a.len() == 2,
+                Some(serde_json::Value::String(s)) => s.split(',').count() == 2,
+                _ => false,
+            }
+            && (!farthest_setting || farthest_several_filaments);
         if crate::faithful_gate("TIMELAPSE_POS_PICKER_LIVE")
-            && self.config.timelapse_type == 1
+            && (self.config.timelapse_type == 1 || timelapse_traditional_layer_end)
             && self.objects.iter().all(|o| o.config.raft_layers == 0)
         {
             if let (Some(settings), Some(boxes)) = (self.raw_settings.as_ref(), self.change_filament_object_bounding_boxes()) {
@@ -1735,6 +1810,8 @@ impl Print {
         // cooling buffer (GCode.cpp 4960 `result { {}, layer.id(), .. }`, 4034): for a sequential print the object's
         // layer index, not the export's running count.
         let mut cooling_layer_ids: Vec<usize> = Vec::new();
+        // R1044 BY_OBJECT_ZSMOOTH: per "; CHANGE_LAYER" written, the object it belongs to (a print by object).
+        let mut cooling_layer_objects: Vec<usize> = Vec::new();
         while i < all_layers.len() {
             let print_z = all_layers[i].layer.print_z;
             let mut j = i + 1;
@@ -1767,6 +1844,10 @@ impl Print {
                     by_object_breaks.push((break_at, position, extruder));
                 }
                 by_object_prev = Some(object_idx);
+                // GCode.cpp 3432: `m_printed_objects.emplace_back(object)` before the object's layers.
+                if by_object_printed.last() != Some(&object_idx) {
+                    by_object_printed.push(object_idx);
+                }
             }
             // R1042 BY_OBJECT_SEVERAL_FILAMENTS: in a sequential print each object's layers take the tools of its own
             // ToolOrdering (GCode.cpp 3374, 4008 `tool_ordering.tools_for_layer(layer.print_z())`).
@@ -1803,6 +1884,7 @@ impl Print {
             // raft layer was cooled together with the next object layer.
             let raft_flush = crate::faithful_gate("COOLING_FLUSH_AT_RAFT_LAYER");
             cooling_layer_ids.push(all_layers[i].layer.id());
+            cooling_layer_objects.push(all_layers[i].object_idx);
             cooling_flush_flags.push(all_layers[i..j].iter().any(|l| {
                 l.support_layer.map_or(true, |sl| !std::ptr::eq(sl, l.layer))
                     || (raft_flush
@@ -2123,185 +2205,274 @@ impl Print {
             // 5604: with farthest_point_timelapse the photo is taken where the
             // head already is, at the layer's farthest point, and nothing is
             // inserted at the layer change.
-            let farthest = if crate::faithful_gate("FARTHEST_TIMELAPSE") {
+            let farthest_state = if crate::faithful_gate("FARTHEST_TIMELAPSE") {
                 let group: Vec<(usize, &crate::layer::Layer)> =
                     all_layers[i..j].iter().map(|l| (l.object_idx, l.layer)).collect();
-                self.farthest_point_timelapse(&group, print_z, layer_index)
+                self.farthest_point_timelapse_state(&group, print_z, layer_index)
             } else {
                 None
             };
-            let farthest_inline = farthest.is_some();
-            writer.set_farthest_timelapse(farthest);
+            let farthest_inline = farthest_state.as_ref().is_some_and(|f| f.is_photo_head);
+            // R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS: GCode.cpp 5737 case b, the farthest point on a head that is
+            // not the photo head; 4752-4755 the farthest point the safe position pick weighs.
+            let farthest_case_b = farthest_state.as_ref().is_some_and(|f| !f.is_photo_head);
+            let farthest_point_scaled = farthest_state.as_ref().map(|f| f.farthest_point);
+            // GCode.cpp 7949-7951: the inline photo only while the photo head prints, with several nozzles and
+            // several filaments the filaments whose extruder is the most used one.
+            let photo_filaments: Option<Vec<usize>> = if farthest_inline && farthest_several_filaments {
+                Some(
+                    (0..filament_count_for_photo)
+                        .filter(|&f| {
+                            let e = match self.nozzle_group_result.as_deref() {
+                                Some(group) => group.get_extruder_id(f as i32, (layer_index - 1).max(0)).max(0),
+                                None => self.raw_setting_at("filament_map", f).map_or(0, |v| (v as i64 - 1).max(0) as i32),
+                            };
+                            e == most_used_extruder as i32
+                        })
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            // GCode.cpp 4818-4835: the inline block too carries the layer's object labels on a print of several
+            // instances (FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS; the port wrote them only around the layer change's).
+            let inline_labels = if farthest_several_filaments {
+                label_objects.as_ref().and_then(|lo| {
+                    lo.layer_labels(all_layers[i..j].iter().map(|l| l.object_idx), layer_index, is_bbl_printer)
+                })
+            } else {
+                None
+            };
+            writer.set_farthest_timelapse(farthest_state.filter(|f| f.is_photo_head).map(|f| match &inline_labels {
+                Some((start, end)) => (f.pos, format!("{start}{}{end}", f.block)),
+                None => (f.pos, f.block),
+            }));
+            writer.set_farthest_timelapse_photo_filaments(photo_filaments);
 
             // GCode.cpp:4412-4416 -- timelapse gcode (non-traditional mode, i.e. X1C)
             // insert_timelapse_gcode() processes time_lapse_gcode template with layer_z
-            if farthest_inline {
-                // 5604: skipped; check_and_insert_timelapse writes it inline.
-            } else if let Some(ref settings) = self.raw_settings {
-                // GCode.cpp:5604-5607 — before the timelapse block, a retract
-                // with an eager lift of `auto_lift_type` (:5061-5063).
-                if change_layer_retract_cpp && retract_when_changing_layer {
-                    let auto_lift_type = writer.auto_lift_type();
-                    writer.retract_with_lift_type(auto_lift_type, true);
-                }
-                let tl_tmpl = settings
-                    .get("time_lapse_gcode")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !tl_tmpl.is_empty() {
-                    // Inject per-layer variables into a temporary settings copy
-                    let mut tl_settings = settings.clone();
-                    // TIMELAPSE_LAYER_Z_G6 (on): the placeholder parser writes a double
-                    // through an ostringstream, six significant digits
-                    // (PlaceholderParser.cpp:271-283). =0 writes it in full.
-                    let fmt_z = |z: f64| {
-                        if crate::faithful_gate("TIMELAPSE_LAYER_Z_G6") {
-                            crate::g_code::fmt_g6(z)
-                        } else {
-                            format!("{}", z)
+            // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: generate_timelapse_gcode's block (GCode.cpp:4733-4810), written
+            // at the layer change (5604-5609) or at the end of the layer (6373-6394). `$retract`: the retraction with
+            // an eager lift before it; `$pos`: the per-layer safe position (`Option<Point>`).
+            macro_rules! insert_timelapse_block {
+                ($s:ident, $w:ident, $retract:expr, $pos:expr) => {
+                    if let Some(ref settings) = $s.raw_settings {
+                        // GCode.cpp:5604-5607 — before the timelapse block, a retract
+                        // with an eager lift of `auto_lift_type` (:5061-5063).
+                        if $retract {
+                            let auto_lift_type = $w.auto_lift_type();
+                            $w.retract_with_lift_type(auto_lift_type, true);
                         }
-                    };
-                    tl_settings["layer_z"] = serde_json::Value::String(fmt_z(print_z));
-                    tl_settings["layer_num"] = serde_json::json!(layer_index);
-                    if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
-                        // R224: native injects the TimelapsePosPicker outputs
-                        // (GCode.cpp:4522-4534). For this single-object job the
-                        // picker resolves a CONSTANT safe pos (X0 Y83 on all
-                        // 240 layers) — full picker port is future work; these
-                        // drive the {if has_timelapse_safe_pos ...} branch that
-                        // rust previously missed (leaving M9711 placeholders
-                        // unsubstituted + the wrong-branch whitespace).
-                        tl_settings["has_timelapse_safe_pos"] = serde_json::json!(1);
-                        // R641: this was hardcoded to 0, which selects the
-                        // template's `{if timelapse_type == 0}` "timelapse
-                        // WITHOUT wipe tower" branch. `timelapse_type` is a real
-                        // config option (C++ `m_config.timelapse_type`, read
-                        // correctly elsewhere at print.rs:2072), and Majora's is
-                        // **1** — the "with wipe tower" branch, which carries a
-                        // `G17` + `G2` arc. R640's marker classifier measured the
-                        // cost: C++ emits 657 `; timelapse with wipe tower`
-                        // blocks and we emitted 1, exactly the 656 `M622 J1`
-                        // spirals that round mis-attributed to a missing retract.
-                        tl_settings["timelapse_type"] =
-                            serde_json::json!(self.config.timelapse_type);
-                        tl_settings["timelapse_pos_x"] = serde_json::json!(0);
-                        tl_settings["timelapse_pos_y"] = serde_json::json!(83);
-                        // TIMELAPSE_POS_PICKER_LIVE: GCode.cpp:4758-4774 `timelapse_pos_x/y` and
-                        // `has_timelapse_safe_pos = timelapse_pos != DefaultTimelapsePos`.
-                        if let Some(pos) = live_pos_picker.as_mut().and_then(|p| p.pick_pos(print_z)) {
-                            tl_settings["timelapse_pos_x"] = serde_json::json!(pos.x);
-                            tl_settings["timelapse_pos_y"] = serde_json::json!(pos.y);
-                            tl_settings["has_timelapse_safe_pos"] =
-                                serde_json::json!(if pos.x != 0 || pos.y != 0 { 1 } else { 0 });
-                        }
-                        tl_settings["most_used_physical_extruder_id"] = serde_json::json!(0);
-                        tl_settings["curr_physical_extruder_id"] = serde_json::json!(0);
-                        // R1029 TIMELAPSE_PHYSICAL_EXTRUDER_IDS (faithful): GCode.cpp:4768-4769,
-                        // `physical_extruder_map.get_at(most_used_extruder)` and `.get_at(ctx.
-                        // curr_extruder_id)` (:4749, the printing filament's extruder,
-                        // Extruder.cpp:22-26). The port wrote 0 for both. `=0`: 0.
-                        if crate::faithful_gate("TIMELAPSE_PHYSICAL_EXTRUDER_IDS") {
-                            // The printing filament: the writer's, or for a print with one filament
-                            // (whose writer is not switched to it) the startup filament.
-                            let filament = if self.feature_tools.is_empty() {
-                                startup_filaments.as_ref().map_or(writer.extruder(), |startup| startup.initial as usize)
-                            } else {
-                                writer.extruder()
-                            };
-                            let curr_extruder = match self.nozzle_group_result.as_deref() {
-                                Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0) as i32).max(0) as usize,
-                                None => self.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as usize),
-                            };
-                            tl_settings["most_used_physical_extruder_id"] =
-                                serde_json::json!(self.export_physical_extruder_id(most_used_extruder));
-                            tl_settings["curr_physical_extruder_id"] =
-                                serde_json::json!(self.export_physical_extruder_id(curr_extruder));
-                        }
-                        tl_settings["spiral_mode"] = serde_json::json!(0);
-                        tl_settings["max_layer_z"] = serde_json::Value::String(fmt_z(print_z));
-                    }
-                    // TIMELAPSE_INLINE_PHOTO_VAR (on): GCode.cpp:4773 and 4778 set
-                    // `timelapse_inline_photo` (= skip_pos_pick, false for the layer-change
-                    // call at 5601) and `farthest_point_timelapse_enabled`
-                    // (m_farthest_point_timelapse.enabled, 5030-5033) before the template;
-                    // a template that reads them (H2D) fails without. =0 leaves them out.
-                    if crate::faithful_gate("TIMELAPSE_INLINE_PHOTO_VAR") {
-                        let text = |key: &str| -> String {
-                            match settings.get(key) {
-                                Some(serde_json::Value::String(s)) => s.clone(),
-                                Some(serde_json::Value::Array(a)) => {
-                                    a.first().and_then(|v| v.as_str()).unwrap_or("").to_owned()
+                        let tl_tmpl = settings
+                            .get("time_lapse_gcode")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if !tl_tmpl.is_empty() {
+                            // Inject per-layer variables into a temporary settings copy
+                            let mut tl_settings = settings.clone();
+                            // TIMELAPSE_LAYER_Z_G6 (on): the placeholder parser writes a double
+                            // through an ostringstream, six significant digits
+                            // (PlaceholderParser.cpp:271-283). =0 writes it in full.
+                            let fmt_z = |z: f64| {
+                                if crate::faithful_gate("TIMELAPSE_LAYER_Z_G6") {
+                                    crate::g_code::fmt_g6(z)
+                                } else {
+                                    format!("{}", z)
                                 }
-                                Some(serde_json::Value::Bool(b)) => (if *b { "1" } else { "0" }).to_owned(),
-                                Some(serde_json::Value::Number(n)) => n.to_string(),
-                                _ => String::new(),
+                            };
+                            tl_settings["layer_z"] = serde_json::Value::String(fmt_z(print_z));
+                            tl_settings["layer_num"] = serde_json::json!(layer_index);
+                            if crate::faithful_gate("ZSMOOTH_FAITHFUL") {
+                                // R224: native injects the TimelapsePosPicker outputs
+                                // (GCode.cpp:4522-4534). For this single-object job the
+                                // picker resolves a CONSTANT safe pos (X0 Y83 on all
+                                // 240 layers) — full picker port is future work; these
+                                // drive the {if has_timelapse_safe_pos ...} branch that
+                                // rust previously missed (leaving M9711 placeholders
+                                // unsubstituted + the wrong-branch whitespace).
+                                tl_settings["has_timelapse_safe_pos"] = serde_json::json!(1);
+                                // R641: this was hardcoded to 0, which selects the
+                                // template's `{if timelapse_type == 0}` "timelapse
+                                // WITHOUT wipe tower" branch. `timelapse_type` is a real
+                                // config option (C++ `m_config.timelapse_type`, read
+                                // correctly elsewhere at print.rs:2072), and Majora's is
+                                // **1** — the "with wipe tower" branch, which carries a
+                                // `G17` + `G2` arc. R640's marker classifier measured the
+                                // cost: C++ emits 657 `; timelapse with wipe tower`
+                                // blocks and we emitted 1, exactly the 656 `M622 J1`
+                                // spirals that round mis-attributed to a missing retract.
+                                tl_settings["timelapse_type"] =
+                                    serde_json::json!($s.config.timelapse_type);
+                                tl_settings["timelapse_pos_x"] = serde_json::json!(0);
+                                tl_settings["timelapse_pos_y"] = serde_json::json!(83);
+                                // TIMELAPSE_POS_PICKER_LIVE: GCode.cpp:4758-4774 `timelapse_pos_x/y` and
+                                // `has_timelapse_safe_pos = timelapse_pos != DefaultTimelapsePos`.
+                                if let Some(pos) = live_pos_picker.as_mut().and_then(|p| p.pick_pos(print_z)) {
+                                    tl_settings["timelapse_pos_x"] = serde_json::json!(pos.x);
+                                    tl_settings["timelapse_pos_y"] = serde_json::json!(pos.y);
+                                    tl_settings["has_timelapse_safe_pos"] =
+                                        serde_json::json!(if pos.x != 0 || pos.y != 0 { 1 } else { 0 });
+                                }
+                                // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: the per-layer pick of the traditional
+                                // timelapse (TimelapsePosPicker.cpp:499-537), `has_timelapse_safe_pos` against
+                                // DefaultTimelapsePos (GCode.cpp:4770-4772).
+                                if let Some(pos) = $pos {
+                                    tl_settings["timelapse_pos_x"] = serde_json::json!(pos.x);
+                                    tl_settings["timelapse_pos_y"] = serde_json::json!(pos.y);
+                                    tl_settings["has_timelapse_safe_pos"] = serde_json::json!(
+                                        if pos != crate::gcode::timelapse_pos_picker::DEFAULT_TIMELAPSE_POS { 1 } else { 0 }
+                                    );
+                                }
+                                tl_settings["most_used_physical_extruder_id"] = serde_json::json!(0);
+                                tl_settings["curr_physical_extruder_id"] = serde_json::json!(0);
+                                // R1029 TIMELAPSE_PHYSICAL_EXTRUDER_IDS (faithful): GCode.cpp:4768-4769,
+                                // `physical_extruder_map.get_at(most_used_extruder)` and `.get_at(ctx.
+                                // curr_extruder_id)` (:4749, the printing filament's extruder,
+                                // Extruder.cpp:22-26). The port wrote 0 for both. `=0`: 0.
+                                if crate::faithful_gate("TIMELAPSE_PHYSICAL_EXTRUDER_IDS") {
+                                    // The printing filament: the $w's, or for a print with one filament
+                                    // (whose $w is not switched to it) the startup filament.
+                                    let filament = if $s.feature_tools.is_empty() {
+                                        startup_filaments.as_ref().map_or($w.extruder(), |startup| startup.initial as usize)
+                                    } else {
+                                        $w.extruder()
+                                    };
+                                    let curr_extruder = match $s.nozzle_group_result.as_deref() {
+                                        Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0) as i32).max(0) as usize,
+                                        None => $s.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as usize),
+                                    };
+                                    tl_settings["most_used_physical_extruder_id"] =
+                                        serde_json::json!($s.export_physical_extruder_id(most_used_extruder));
+                                    tl_settings["curr_physical_extruder_id"] =
+                                        serde_json::json!($s.export_physical_extruder_id(curr_extruder));
+                                }
+                                tl_settings["spiral_mode"] = serde_json::json!(0);
+                                tl_settings["max_layer_z"] = serde_json::Value::String(fmt_z(print_z));
                             }
-                        };
-                        let farthest_enabled = text("farthest_point_timelapse") == "1"
-                            && self.config.timelapse_type == 0
-                            && text("printer_structure") != "i3";
-                        tl_settings["timelapse_inline_photo"] = serde_json::json!(0);
-                        tl_settings["farthest_point_timelapse_enabled"] =
-                            serde_json::json!(if farthest_enabled { 1 } else { 0 });
-                    }
-                    let processed =
-                        crate::gcode::process_gcode_template(tl_tmpl, &tl_settings, &self.config);
-                    // GCode.cpp:4818-4835: the layer's object labels around the timelapse block.
-                    let layer_labels = label_objects.as_ref().and_then(|lo| lo.layer_labels(all_layers[i..j].iter().map(|l| l.object_idx), layer_index, is_bbl_printer));
-                    if let Some((start, _)) = &layer_labels {
-                        writer.write_raw_content(start);
-                    }
-                    writer.write_raw_content(&processed);
-                    // GCode.cpp:4538 — the spliced template may move the head, so
-                    // the writer no longer knows where it is; the next lift must
-                    // be a normal lift, not a spiral. R630.
-                    writer.set_current_position_clear(false);
-                    // R1028 TIMELAPSE_TEMPLATE_POSITION_UNCLEAR (faithful): GCode.cpp:4789-4790 also in
-                    // the flag the port reads by default (`position_known`), so after the timelapse
-                    // block the next travel cannot climb on a slope: a layer change without a
-                    // retraction (retract_when_changing_layer off) travels in XY first and then in Z
-                    // (GCodeWriter.cpp:724-733), where the port wrote one sloped `G1 X.. Y.. Z..`
-                    // and a second leg. With the retraction the eager lift comes before the block
-                    // and nothing changes. `=0`: the position stays known.
-                    if crate::faithful_gate("TIMELAPSE_TEMPLATE_POSITION_UNCLEAR") {
-                        writer.forget_current_position();
-                    }
-                    writer.write_raw(""); // blank separator matching C++ output
-                    if let Some((_, end)) = &layer_labels {
-                        writer.write_raw_content(end);
-                    }
-                    // TIMELAPSE_F_NOTED (on): the template's own feedrate is the
-                    // current one after it, as the cooling buffer reads the text.
-                    if crate::faithful_gate("TIMELAPSE_F_NOTED") {
-                        writer.note_raw_feedrate(&processed);
-                    }
-                    // TIMELAPSE_Z_RESTORE (on): GCode.cpp:4783-4806 — when the
-                    // template leaves the head at another Z, a raw `G1 Z%.3f` takes
-                    // it back to the Z from before it, and the writer's position is
-                    // left alone (so its lift stays); when it leaves it at the same
-                    // Z, that Z becomes the position's. =0 writes nothing.
-                    if crate::faithful_gate("TIMELAPSE_Z_RESTORE") {
-                        let timelapse_gcode = format!("{processed}\n");
-                        let z_before_timelapse = writer.z();
-                        if let Some(tz) =
-                            crate::gcode::g_code_processor::get_last_z_from_gcode(&timelapse_gcode)
-                        {
-                            if (tz - z_before_timelapse).abs() > crate::libslic3r::EPSILON {
-                                writer.write_raw(&format!("G1 Z{:.3}", z_before_timelapse));
-                            } else {
-                                writer.set_position_z(tz);
+                            // TIMELAPSE_INLINE_PHOTO_VAR (on): GCode.cpp:4773 and 4778 set
+                            // `timelapse_inline_photo` (= skip_pos_pick, false for the layer-change
+                            // call at 5601) and `farthest_point_timelapse_enabled`
+                            // (m_farthest_point_timelapse.enabled, 5030-5033) before the template;
+                            // a template that reads them (H2D) fails without. =0 leaves them out.
+                            if crate::faithful_gate("TIMELAPSE_INLINE_PHOTO_VAR") {
+                                let text = |key: &str| -> String {
+                                    match settings.get(key) {
+                                        Some(serde_json::Value::String(s)) => s.clone(),
+                                        Some(serde_json::Value::Array(a)) => {
+                                            a.first().and_then(|v| v.as_str()).unwrap_or("").to_owned()
+                                        }
+                                        Some(serde_json::Value::Bool(b)) => (if *b { "1" } else { "0" }).to_owned(),
+                                        Some(serde_json::Value::Number(n)) => n.to_string(),
+                                        _ => String::new(),
+                                    }
+                                };
+                                let farthest_enabled = text("farthest_point_timelapse") == "1"
+                                    && $s.config.timelapse_type == 0
+                                    && text("printer_structure") != "i3";
+                                tl_settings["timelapse_inline_photo"] = serde_json::json!(0);
+                                tl_settings["farthest_point_timelapse_enabled"] =
+                                    serde_json::json!(if farthest_enabled { 1 } else { 0 });
                             }
+                            let processed =
+                                crate::gcode::process_gcode_template(tl_tmpl, &tl_settings, &$s.config);
+                            // GCode.cpp:4818-4835: the layer's object labels around the timelapse block.
+                            let layer_labels = label_objects.as_ref().and_then(|lo| lo.layer_labels(all_layers[i..j].iter().map(|l| l.object_idx), layer_index, is_bbl_printer));
+                            if let Some((start, _)) = &layer_labels {
+                                $w.write_raw_content(start);
+                            }
+                            $w.write_raw_content(&processed);
+                            // GCode.cpp:4538 — the spliced template may move the head, so
+                            // the $w no longer knows where it is; the next lift must
+                            // be a normal lift, not a spiral. R630.
+                            $w.set_current_position_clear(false);
+                            // R1028 TIMELAPSE_TEMPLATE_POSITION_UNCLEAR (faithful): GCode.cpp:4789-4790 also in
+                            // the flag the port reads by default (`position_known`), so after the timelapse
+                            // block the next travel cannot climb on a slope: a layer change without a
+                            // retraction (retract_when_changing_layer off) travels in XY first and then in Z
+                            // (GCodeWriter.cpp:724-733), where the port wrote one sloped `G1 X.. Y.. Z..`
+                            // and a second leg. With the retraction the eager lift comes before the block
+                            // and nothing changes. `=0`: the position stays known.
+                            if crate::faithful_gate("TIMELAPSE_TEMPLATE_POSITION_UNCLEAR") {
+                                $w.forget_current_position();
+                            }
+                            $w.write_raw(""); // blank separator matching C++ output
+                            if let Some((_, end)) = &layer_labels {
+                                $w.write_raw_content(end);
+                            }
+                            // TIMELAPSE_F_NOTED (on): the template's own feedrate is the
+                            // current one after it, as the cooling buffer reads the text.
+                            if crate::faithful_gate("TIMELAPSE_F_NOTED") {
+                                $w.note_raw_feedrate(&processed);
+                            }
+                            // TIMELAPSE_Z_RESTORE (on): GCode.cpp:4783-4806 — when the
+                            // template leaves the head at another Z, a raw `G1 Z%.3f` takes
+                            // it back to the Z from before it, and the $w's position is
+                            // left alone (so its lift stays); when it leaves it at the same
+                            // Z, that Z becomes the position's. =0 writes nothing.
+                            if crate::faithful_gate("TIMELAPSE_Z_RESTORE") {
+                                let timelapse_gcode = format!("{processed}\n");
+                                let z_before_timelapse = $w.z();
+                                if let Some(tz) =
+                                    crate::gcode::g_code_processor::get_last_z_from_gcode(&timelapse_gcode)
+                                {
+                                    if (tz - z_before_timelapse).abs() > crate::libslic3r::EPSILON {
+                                        $w.write_raw(&format!("G1 Z{:.3}", z_before_timelapse));
+                                    } else {
+                                        $w.set_position_z(tz);
+                                    }
+                                }
+                            }
+                        } else if crate::faithful_gate("TIMELAPSE_POSITION_UNCLEAR_PIN") {
+                            // R1027 TIMELAPSE_POSITION_UNCLEAR_PIN (faithful): GCode.cpp:4789-4790,
+                            // `if (!skip_pos_pick) m_writer.set_current_position_clear(false);` runs in
+                            // generate_timelapse_gcode whether the time_lapse_gcode template is empty or
+                            // not (:4763 only builds the text), so after every layer change the next
+                            // travel goes in XY first and then in Z (GCodeWriter.cpp:724-733). The port
+                            // kept the position unless a tool change's block had been written. `=0`: that.
+                            $w.forget_current_position();
                         }
                     }
-                } else if crate::faithful_gate("TIMELAPSE_POSITION_UNCLEAR_PIN") {
-                    // R1027 TIMELAPSE_POSITION_UNCLEAR_PIN (faithful): GCode.cpp:4789-4790,
-                    // `if (!skip_pos_pick) m_writer.set_current_position_clear(false);` runs in
-                    // generate_timelapse_gcode whether the time_lapse_gcode template is empty or
-                    // not (:4763 only builds the text), so after every layer change the next
-                    // travel goes in XY first and then in Z (GCodeWriter.cpp:724-733). The port
-                    // kept the position unless a tool change's block had been written. `=0`: that.
-                    writer.forget_current_position();
-                }
+                };
+            }
+            // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: GCode.cpp 4741-4758, the PosPickCtx of generate_timelapse_gcode: the
+            // writer's position, its filament's extruder, the most used extruder, the printed objects of a print by
+            // object of several objects; the safe position of the live picker (None without one).
+            macro_rules! timelapse_pick_pos {
+                ($s:ident, $w:ident) => {{
+                    let filament = $w.extruder();
+                    let curr_extruder_id = match $s.nozzle_group_result.as_deref() {
+                        Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0) as i32).max(0),
+                        None => $s.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as i32),
+                    };
+                    let printed_objects = if by_object_export && $s.objects.len() > 1 {
+                        Some(by_object_printed.clone())
+                    } else {
+                        None
+                    };
+                    let p = $w.position();
+                    live_pos_picker.as_mut().map(|picker| {
+                        picker.pick_pos_ctx(&crate::gcode::timelapse_pos_picker::LivePosPickCtx {
+                            curr_pos: crate::geometry::Point::new(
+                                (p.x / crate::libslic3r::SCALING_FACTOR) as i64,
+                                (p.y / crate::libslic3r::SCALING_FACTOR) as i64,
+                            ),
+                            curr_print_z: all_layers[i].layer.print_z,
+                            picture_extruder_id: most_used_extruder as i32,
+                            curr_extruder_id,
+                            printed_objects,
+                            farthest_point: if farthest_several_filaments { farthest_point_scaled } else { None },
+                        })
+                    })
+                }};
+            }
+            // GCode.cpp 5042 `has_insert_timelapse_gcode`, set by the insertion before a tool change (5729-5745).
+            let mut timelapse_inserted_this_layer = false;
+            if farthest_inline || timelapse_traditional_layer_end {
+                // 5604: skipped; check_and_insert_timelapse writes it inline, or (R1044
+                // TIMELAPSE_TRADITIONAL_LAYER_END, GCode.cpp:5037-5040) the traditional timelapse of a printer of
+                // several extruders, or of an i3 printer, without a tower that takes it goes at the end of the layer.
+            } else {
+                insert_timelapse_block!(self, writer, change_layer_retract_cpp && retract_when_changing_layer, None::<crate::geometry::Point>);
             }
 
             // GCode.cpp:4023-4069 -- second layer transition
@@ -2991,6 +3162,34 @@ impl Print {
                     if pass_brim {
                         several_brims_printed[ltp.object_idx] = true;
                     }
+                    // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: GCode.cpp 5729-5745, before a tool change of a printer of
+                    // two extruders without a tower, the traditional timelapse not inserted yet goes in when the
+                    // filament in the nozzle is on the photo head (case b, farthest point on a head that is not the
+                    // photo head, is not taken: the port has no farthest point there, `timelapse_on_tool_change` is
+                    // off with `farthest_point_timelapse`): the retraction with an eager lift, the object change
+                    // labels, the block.
+                    let mut timelapse_before_tool_change = |writer: &mut crate::gcode::GCodeWriter, tool: usize| {
+                        // GCode.cpp 5695: the inline photo counts as inserted.
+                        if timelapse_inserted_this_layer || writer.farthest_timelapse_inserted() || writer.extruder() == tool {
+                            return;
+                        }
+                        let filament = writer.extruder();
+                        let filament_extruder = match self.nozzle_group_result.as_deref() {
+                            Some(group) => group.get_extruder_id(filament as i32, (layer_index - 1).max(0) as i32).max(0),
+                            None => self.raw_setting_at("filament_map", filament).map_or(0, |v| (v as i64 - 1).max(0) as i32),
+                        };
+                        // GCode.cpp 5735-5737: case b inserts while the nozzle is NOT on the photo head.
+                        let curr_is_photo_head = filament_extruder == most_used_extruder as i32;
+                        if curr_is_photo_head == farthest_case_b {
+                            return;
+                        }
+                        let auto_lift_type = writer.auto_lift_type();
+                        writer.retract_with_lift_type(auto_lift_type, true);
+                        writer.add_object_change_labels();
+                        let pos = timelapse_pick_pos!(self, writer);
+                        insert_timelapse_block!(self, writer, false, pos);
+                        timelapse_inserted_this_layer = true;
+                    };
                     emit_layer_by_island(
                         if defer_here {
                             Some(&mut after_first_tool)
@@ -3034,6 +3233,11 @@ impl Print {
                         self.wipe_tower_cpp_results,
                         pass_tool.map(|tool| (tool, pass_tower_pending, pass_origin, pass_start_str.take())),
                         wipe_phase,
+                        if timelapse_on_tool_change && !farthest_inline {
+                            Some(&mut timelapse_before_tool_change)
+                        } else {
+                            None
+                        },
                     );
                 });
                 pass_tower_pending = false;
@@ -3077,6 +3281,37 @@ impl Print {
                 }
             }
             }
+            }
+
+            // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: GCode.cpp 6373-6394, the traditional timelapse not inserted
+            // yet goes at the end of the layer: the retraction with an eager lift of `auto_lift_type`
+            // (FILAMENT_CONFIG(retract_when_changing_layer) of the filament now in the nozzle), the object change
+            // labels, then the block with the per-layer safe position (GCode.cpp 4741-4758: the writer's position,
+            // its filament's extruder, the most used extruder, the printed objects of a print by object).
+            // GCode.cpp 6359 `has_insert_timelapse_gcode |= inserted_this_layer`, then 6366-6372: the inline photo
+            // that did not come is inserted here (R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS), on every printer.
+            timelapse_inserted_this_layer |= writer.farthest_timelapse_inserted();
+            let farthest_fallback = farthest_several_filaments && farthest_inline && !timelapse_inserted_this_layer;
+            if farthest_fallback || (timelapse_traditional_layer_end && !farthest_inline && !timelapse_inserted_this_layer) {
+                let filament = writer.extruder();
+                let retract_at_end = self
+                    .raw_setting_at("retract_when_changing_layer", filament)
+                    .or_else(|| self.raw_setting_at("retract_when_changing_layer", 0))
+                    .map(|v| v != 0.0)
+                    .unwrap_or(self.config.retract_when_changing_layer);
+                if retract_at_end {
+                    let auto_lift_type = writer.auto_lift_type();
+                    writer.retract_with_lift_type(auto_lift_type, true);
+                }
+                writer.add_object_change_labels();
+                let pos = timelapse_pick_pos!(self, writer);
+                insert_timelapse_block!(self, writer, false, pos);
+                // The block (its spiral lift's F) ends this layer's text; a layer the cooling buffer flushes after
+                // hands the next one to `GCodeEditor::write_layer_gcode` with `current_feedrate = 0`
+                // (GCodeEditor.cpp 90-96, 511), which keeps the F of the next layer's first move.
+                if cooling_flush_flags.last().copied().unwrap_or(true) {
+                    writer.forget_emitted_feedrate();
+                }
             }
 
             // GCode.cpp:4806-4828 -- end of layer retraction
@@ -3254,6 +3489,11 @@ impl Print {
                     let n = cooling_flush_flags.len();
                     cooling_layer_ids = (0..n).filter(|&k| cooling_flush_flags[k] || k + 1 == n).map(|k| cooling_layer_ids[k]).collect();
                 }
+                if cooling_layer_objects.len() == cooling_flush_flags.len() {
+                    let n = cooling_flush_flags.len();
+                    cooling_layer_objects =
+                        (0..n).filter(|&k| cooling_flush_flags[k] || k + 1 == n).map(|k| cooling_layer_objects[k]).collect();
+                }
                 layer_starts = merged;
             }
             layer_starts.push(match end_sequence_offset {
@@ -3268,7 +3508,79 @@ impl Print {
                 && self.config.z_direction_outwall_speed_continuous
                 && !self.config.spiral_vase;
 
-            if zsmooth {
+            if zsmooth && by_object_export {
+                // R1044 BY_OBJECT_ZSMOOTH: GCode.cpp 3975-4100, every object's own `process_layers`: its layers
+                // parsed with `object_label` holding the object's label once per layer (3988-3990), a
+                // SmoothCalculator of that size (4049) fed with its flushed layers (4091-4097), smoothed, each layer
+                // after the object's first given its time again (4073-4076), then written; the text between two
+                // objects goes to the file as it is and the cooling buffer starts again (3427-3428).
+                let n_layers = layer_starts.len().saturating_sub(1);
+                let mut first = 0usize;
+                while first < n_layers {
+                    let mut last = first;
+                    while last + 1 < n_layers
+                        && !by_object_breaks.iter().any(|b| b.0 > layer_starts[last] && b.0 <= layer_starts[last + 1])
+                    {
+                        last += 1;
+                    }
+                    let object_idx = cooling_layer_objects.get(first).copied().unwrap_or(0);
+                    let label = object_label.get(object_idx).copied().unwrap_or(0);
+                    let object_label_obj: Vec<i32> = vec![label; last - first + 1];
+                    let mut smoother = crate::gcode::smoothing::SmoothCalculator::new(object_label_obj.len() as i32);
+                    let mut parsed_layers: Vec<crate::gcode::cooling::ParsedLayer> = Vec::new();
+                    let mut preambles: Vec<String> = Vec::new();
+                    let mut breaks: Vec<Option<((usize, [f32; 3], u32), usize)>> = Vec::new();
+                    for k in first..=last {
+                        let start = layer_starts[k];
+                        let end = layer_starts[k + 1];
+                        preambles.push(if start > last_end { raw[last_end..start].to_string() } else { String::new() });
+                        let object_break = by_object_breaks.iter().find(|b| b.0 > start && b.0 <= end).copied();
+                        let cooling_layer_id = cooling_layer_ids.get(k).copied().unwrap_or(k);
+                        let parsed = editor_state.process_layer_parse_only(
+                            &raw[start..object_break.map_or(end, |b| b.0)],
+                            cooling_layer_id,
+                            &extruder_configs,
+                            self.config.cooling_logic_proportional,
+                            &self.config.toolchange_prefix,
+                            self.config.use_relative_e_distances_cooling,
+                            &object_label_obj,
+                            self.config.spiral_vase,
+                        );
+                        let mut wall: Vec<crate::gcode::smoothing::OutwallCollection> = Vec::new();
+                        crate::gcode::cooling::build_node_postproc(&mut wall, &object_label_obj, &parsed.adjustments);
+                        smoother.append_data_no_time(&wall);
+                        parsed_layers.push(parsed);
+                        breaks.push(object_break.map(|b| (b, end)));
+                        last_end = end;
+                    }
+                    smoother.smooth_layer_speed();
+                    for (n, parsed) in parsed_layers.iter_mut().enumerate() {
+                        if n > 0 {
+                            parsed.layer_time = crate::gcode::cooling::recalculate_layer_time_postproc(
+                                &mut smoother,
+                                n,
+                                &mut parsed.adjustments,
+                            );
+                        }
+                        processed.push_str(&preambles[n]);
+                        let cooled = editor_state.write_parsed_layer(
+                            parsed,
+                            &extruder_configs,
+                            self.config.auxiliary_fan,
+                            &self.config.toolchange_prefix,
+                        );
+                        processed.push_str(&cooled);
+                        if let Some(((at, position, extruder), end)) = breaks[n] {
+                            processed.push_str(&raw[at..end]);
+                            if extruder != u32::MAX {
+                                editor_state.reset(position, self.config.travel_speed as f32);
+                                editor_state.m_current_extruder = extruder;
+                            }
+                        }
+                    }
+                    first = last + 1;
+                }
+            } else if zsmooth {
                 let mut smoother =
                     crate::gcode::smoothing::SmoothCalculator::new(object_label.len() as i32);
                 let mut parsed_layers: Vec<crate::gcode::cooling::ParsedLayer> = Vec::new();
@@ -7561,6 +7873,9 @@ fn emit_layer_by_island(
     // has overridden extrusions, the wipe pass over every instance, then `; PURGING FINISHED` once, then the rest:
     // 1 prints only this instance's part of the wipe pass, 2 only its part of the rest; 0 both, as one instance.
     wipe_phase: u8,
+    // R1044 TIMELAPSE_TRADITIONAL_LAYER_END: a step run before a tool change without a tower, with the new tool
+    // (GCode.cpp 5729-5745, the traditional timelapse before `set_extruder`); None: nothing.
+    mut before_tool_change: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter, usize)>,
 ) {
     // R1034 WIPE_TOWER_RIB_OFFSET_PIN (faithful): WipeTowerIntegration::append_tcr moves the tower's G-code by
     // `m_wipe_tower_pos + m_rib_offset` (GCode.cpp 759-779; a priming result has no position, none is printed
@@ -8094,6 +8409,9 @@ fn emit_layer_by_island(
                 );
                 writer.set_extruder(tool);
             } else {
+                if let Some(step) = before_tool_change.as_mut() {
+                    step(writer, tool);
+                }
                 // R468 (TOOLCHANGE_DEBUG=1): this fallback emits a filament change with
                 // NO tower purge — C++ routes every change through append_tcr. Report
                 // what the tower DID plan for this layer so we can tell "the plan is
@@ -17723,4 +18041,13 @@ fn extrude_live_brim_at_origin0(
     let x = (abs_pos.x / sf).round() as i64 - to_abs.x;
     let y = (abs_pos.y / sf).round() as i64 - to_abs.y;
     writer.set_position_xy(x as f64 * sf, y as f64 * sf);
+}
+
+/// R1044 FARTHEST_TIMELAPSE_SEVERAL_FILAMENTS: GCode.hpp's `m_farthest_point_timelapse` for one layer: the farthest
+/// point in G-code millimetres, the inline block, `farthest_is_photo_head` and the point scaled (plate frame).
+pub(crate) struct FarthestTimelapseState {
+    pub(crate) pos: (f64, f64),
+    pub(crate) block: String,
+    pub(crate) is_photo_head: bool,
+    pub(crate) farthest_point: crate::geometry::Point,
 }

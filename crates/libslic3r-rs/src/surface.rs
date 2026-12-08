@@ -2352,3 +2352,109 @@ impl SurfacePolygonsAppend for &Vec<&Surface> {
 pub fn polygons_append<T: SurfacePolygonsAppend>(dst: &mut crate::geometry::Polygons, src: T) {
     src.surface_polygons_append(dst)
 }
+
+#[cfg(test)]
+mod surface_free_functions_tests {
+    use super::*;
+    use crate::geometry::{Point, Polygon, Polygons};
+
+    fn pl(p: &Polygon) -> String {
+        let mut s = String::from("(");
+        for q in p.points() {
+            s += &format!("{},{};", q.x, q.y);
+        }
+        s + ")"
+    }
+    fn ps(polys: &Polygons) -> String {
+        let mut s = polys.len().to_string();
+        for p in polys {
+            s += &format!(" {}", pl(p));
+        }
+        s
+    }
+    fn ex(es: &ExPolygons) -> String {
+        let mut s = es.len().to_string();
+        for e in es {
+            s += &format!(" [{}", pl(&e.contour));
+            for h in &e.holes {
+                s += &format!(" {}", pl(h));
+            }
+            s += "]";
+        }
+        s
+    }
+    fn bb(b: &crate::geometry::BoundingBox) -> String {
+        format!("{} {} {} {} {}", b.is_defined() as i32, b.min.x, b.min.y, b.max.x, b.max.y)
+    }
+    fn hexf(v: f64) -> String {
+        if v == 0.0 {
+            return "0x0p+0".into();
+        }
+        let bits = v.to_bits();
+        let sign = if bits >> 63 == 1 { "-" } else { "" };
+        let exp = ((bits >> 52) & 0x7ff) as i64 - 1023;
+        let mut mant = format!("{:013x}", bits & ((1u64 << 52) - 1));
+        while mant.ends_with('0') {
+            mant.pop();
+        }
+        if mant.is_empty() { format!("{sign}0x1p{exp:+}") } else { format!("{sign}0x1.{mant}p{exp:+}") }
+    }
+    fn sf(ss: &Surfaces) -> String {
+        let mut s = ss.len().to_string();
+        for f in ss {
+            s += &format!(" {{{} {} {} {} {} {} {}}}", f.surface_type as i32, hexf(f.thickness), f.thickness_layers,
+                hexf(f.bridge_angle.unwrap_or(-1.0)), f.extra_perimeters, pl(&f.expolygon.contour), f.expolygon.holes.len());
+        }
+        s
+    }
+    fn poly(pts: &[(i64, i64)]) -> Polygon {
+        Polygon::from_points(pts.iter().map(|&(x, y)| Point::new(x, y)).collect())
+    }
+
+    /// R1044: Surface.hpp / Surface.cpp's free functions against the pin (tests/data/surface_free_functions: gen.cpp
+    /// on the same three surfaces): to_polygons (Surface, Surfaces, SurfacesPtr), to_expolygons, number_polygons,
+    /// polygons_append, get_extents (Surface, Surfaces, SurfacesPtr, empty) and the surfaces_append overloads.
+    #[test]
+    fn surface_free_functions_match_the_pin() {
+        let a = ExPolygon { contour: poly(&[(0, 0), (1000000, 0), (1000000, 1000000), (0, 1000000)]),
+            holes: vec![poly(&[(200000, 200000), (200000, 400000), (400000, 400000), (400000, 200000)])] };
+        let b = ExPolygon { contour: poly(&[(-500000, -300000), (700000, -250000), (100000, 900000)]), holes: vec![] };
+        let c = ExPolygon { contour: poly(&[(2000000, 0), (3000000, 0), (3000000, 1500000), (2000000, 1500000)]),
+            holes: vec![poly(&[(2100000, 100000), (2100000, 300000), (2300000, 300000), (2300000, 100000)]),
+                poly(&[(2500000, 600000), (2500000, 900000), (2800000, 900000), (2800000, 600000)])] };
+        let ss: Surfaces = vec![Surface::new(SurfaceType::Top, a.clone()), Surface::new(SurfaceType::Internal, b.clone()),
+            Surface::new(SurfaceType::Bottom, c.clone())];
+        let sp: Vec<&Surface> = vec![&ss[2], &ss[0]];
+        let mut got = Vec::new();
+        got.push(format!("tp1 {}", ps(&to_polygons(&ss[0]))));
+        got.push(format!("tps {}", ps(&to_polygons(&ss))));
+        got.push(format!("tpp {}", ps(&to_polygons(&sp))));
+        got.push(format!("tes {}", ex(&to_expolygons(&ss))));
+        got.push(format!("tep {}", ex(&to_expolygons(&sp))));
+        got.push(format!("nps {} {}", number_polygons(&ss), number_polygons(&sp)));
+        let mut dst: Polygons = vec![poly(&[(5, 5), (6, 5), (6, 6)])];
+        polygons_append(&mut dst, &ss);
+        polygons_append(&mut dst, &sp);
+        got.push(format!("pap {}", ps(&dst)));
+        got.push(format!("ge1 {}", bb(&get_extents(&ss[1]))));
+        got.push(format!("ges {}", bb(&get_extents(&ss))));
+        got.push(format!("gep {}", bb(&get_extents(&sp))));
+        got.push(format!("ge0 {}", bb(&get_extents(&Surfaces::new()))));
+        let mut templ = Surface::new(SurfaceType::InternalBridge, b.clone());
+        templ.thickness = 0.4;
+        templ.thickness_layers = 2;
+        templ.bridge_angle = Some(1.25);
+        templ.extra_perimeters = 3;
+        let mut out: Surfaces = vec![Surface::new(SurfaceType::Top, a.clone())];
+        surfaces_append(&mut out, vec![b.clone(), c.clone()], SurfaceType::InternalSolid);
+        surfaces_append(&mut out, vec![a.clone()], &templ);
+        surfaces_append_surfaces(&mut out, vec![Surface::new(SurfaceType::BottomBridge, c.clone())]);
+        got.push(format!("sap {}", sf(&out)));
+        let want = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/surface_free_functions/vectors.txt")).unwrap();
+        let want: Vec<&str> = want.lines().collect();
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            assert_eq!(g, w);
+        }
+    }
+}

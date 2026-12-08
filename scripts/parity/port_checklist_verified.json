@@ -7906,5 +7906,136 @@
    "is_stable",
    "avoid_object_remove_extra_small_parts"
   ]
+ },
+ {
+  "unit": "Orient",
+  "round": 1044,
+  "evidence": "tests/orient_cooling_native_parity.rs (orient_cooling_matches_the_pin) against tests/data/orient_cooling/gen.cpp, which compiles the pin's Orient.cpp translation unit with the engine's flags: on 60 transformed cubes, cylinders, cones and spheres, three cases each (Euler angles, the machine's cooling direction, random areas_in of the orienter's face count), orient.rs AutoOrienter::find_cooling_direction and AutoOrienter::find_cooling_direction2 (the machine's direction passed in, the pin's orient_mesh->cooling_direction) return the pin's directions bit for bit in 180 of 180, the mesh copy they make (ModelMesh::from_its, rotate_x / rotate_y / rotate_z, bounding_box, center, translate) has the pin's vertices in 180 of 180, and orient_for_cooling with the four fan directions leaves the pin's mesh bit for bit in 240 of 240 (114 of them rotated, through rotation_from_two_vectors and TriangleMesh::rotate about an axis).",
+  "functions": [
+   "AutoOrienter::find_cooling_direction",
+   "AutoOrienter::find_cooling_direction2",
+   "orient_for_cooling"
+  ]
+ },
+ {
+  "unit": "SVG",
+  "round": 1044,
+  "evidence": "tests/svg_overloads_native_parity.rs (svg_overloads_match_the_pin) against tests/data/svg_overloads/gen.cpp (the text the pin's SVG writes): svg.rs SVG::open under its C++ name on a default SVG (SvgOpen: the const char* and std::string overloads, with and without a bounding box, offsets and flips random) followed by add_comment, draw and SVG::Close; SVG::export_expolygons with a std::string path (SvgExportExpolygons, with a box and with the expolygons' extents) and with ExPolygonAttributes (const char* and std::string paths; legends, outlines, points, every attribute constructor): 72 of 72 files line for line, after R1044 corrected the attributes export's scale_() (a double, 1 / 1e-5) and Point(double, double) (lrint). tests/svg_draw_native_parity.rs still passes with draw(ClipperLib::Path) going through the SvgGetPathD get_path_d overload.",
+  "functions": [
+   "SVG::open",
+   "SVG::export_expolygons",
+   "SVG::Close",
+   "SVG::get_path_d"
+  ]
+ },
+ {
+  "unit": "SVG",
+  "round": 1044,
+  "evidence": "tests/svg_expolygons_io_native_parity.rs (R1035's test against the pin's dumpExPolygonToJson / dumpExPolygonsToJson / loadExPolygonsFromJson text) passes with R1044's svg.rs to_json / from_json under their C++ names (the ToJson / FromJson implementations for Point, Polygon, ExPolygon and ExPolygons, SVG.cpp 544-612), which the dump and load functions now call: every JSON text written and every ExPolygon read back equal to the pin's.",
+  "functions": [
+   "to_json",
+   "from_json"
+  ]
+ },
+ {
+  "unit": "Point",
+  "round": 1044,
+  "evidence": "tests/point_get_extents_native_parity.rs (point_get_extents_match_the_engine) against tests/data/point_get_extents/gen.cpp, the engine's compiled get_extents<false / true>(const Points &), get_extents<false / true>(const VecOfPoints &) and get_extents(const std::vector<Vec2d> &) (Point.cpp 251-280): geometry/point.rs's get_extents overloads (the PointsGetExtents implementations for Points, VecOfPoints and Vec2d slices, renamed to the C++ name in R1044) give the same defined flag and corners in 4,000 of 4,000 random point sets (empty, single, duplicate, horizontal and vertical).",
+  "functions": [
+   "get_extents"
+  ]
+ },
+ {
+  "unit": "CutUtils",
+  "round": 1044,
+  "evidence": "tests/cut_progress_native_parity.rs (cut_progress_matches_the_engine) against tests/data/cut_progress/gen.cpp (CutUtils.hpp 27-61 and the engine's Cut compiled with its flags): cut_utils.rs CutProgressRange::sub (nested up to twelve times, ranges partly outside 0..100), CutProgressRange::report (the callback's int(map(local percent)) and message, or no call without a callback) and CutProgressRange::canceled (with and without a cancel callback) give the engine's results in 2,682 of 2,682 operations over 400 ranges, CutProgressRange::map running inside each; Cut::was_canceled is false before and after set_progress as in the engine.",
+  "functions": [
+   "CutProgressRange::sub",
+   "CutProgressRange::report",
+   "CutProgressRange::canceled",
+   "CutProgressRange::map",
+   "Cut::was_canceled"
+  ]
+ },
+ {
+  "unit": "Time",
+  "round": 1044,
+  "functions": [
+   "_gmtime_r",
+   "_timegm",
+   "put_time"
+  ],
+  "evidence": "time.rs time_helpers_tests against tests/data/time_helpers/vectors.txt (gen.cpp, linked against the pinned libslic3r, through the pin's time2str and str2time, which run these helpers): 13 times from 0 to 9999-12-31 23:59:59 formatted in the gcode, iso8601Z and datetime formats by put_time(_gmtime_r(t)) and read back by _timegm, and 6 well-formed gcode / ISO strings read to the pin's time_t by _timegm; all equal. put_time formats through chrono's strftime implementation."
+ },
+ {
+  "unit": "Surface",
+  "round": 1044,
+  "functions": [
+   "to_polygons",
+   "to_expolygons",
+   "number_polygons",
+   "polygons_append",
+   "get_extents",
+   "surfaces_append"
+  ],
+  "evidence": "surface.rs surface_free_functions_tests against tests/data/surface_free_functions/vectors.txt (gen.cpp, linked against the pinned libslic3r): three surfaces (a square with a hole, a triangle, a square with two holes); to_polygons of a Surface, of Surfaces and of SurfacesPtr, to_expolygons (Surfaces, SurfacesPtr), number_polygons, polygons_append onto a non-empty list, get_extents (Surface, Surfaces, SurfacesPtr, empty) and the surfaces_append overloads (surface type, template surface with thickness / bridge angle / extra perimeters, Surfaces); 13 lines equal."
+ },
+ {
+  "unit": "SurfaceCollection",
+  "round": 1044,
+  "functions": [
+   "SurfaceCollection::group",
+   "SurfaceCollection::filter_by_type",
+   "SurfaceCollection::filter_by_types",
+   "SurfaceCollection::has",
+   "SurfaceCollection::empty",
+   "SurfaceCollection::any_internal_contains",
+   "SurfaceCollection::any_bottom_contains",
+   "SurfaceCollection::keep_type",
+   "SurfaceCollection::keep_types",
+   "SurfaceCollection::remove_type",
+   "SurfaceCollection::remove_types",
+   "SurfaceCollection::set_type",
+   "SurfaceCollection::change_to_new_type"
+  ],
+  "evidence": "surface_collection.rs surface_collection_ops_tests against tests/data/surface_collection_ops/vectors.txt (gen.cpp, linked against the pinned libslic3r): one collection of seven surfaces (internal, top, bottom, bottom bridge; one internal with a bridge angle): group, filter_by_type (SurfacesPtr, by types, into polygons), has, empty, any_internal_contains / any_bottom_contains (points), keep_type with the kept expolygons and without, keep_types, remove_type, remove_types, set_type, change_to_new_type; 13 lines equal."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1044,
+  "evidence": "crates/cgal-min/tests/corefine_and_compute_native_parity.rs (vectors from crates/cgal-min/tests/data/corefine_and_compute/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::corefine_and_compute_union / corefine_and_compute_intersection / corefine_and_compute_difference(tm1, tm2, out, p, p) with p = throw_on_self_intersection(true) and out a third mesh, as MeshBoolean.cpp 256-272 calls them, on 312 pairs of Surface_mesh<Epick::Point_3> built by PMP::polygon_soup_to_polygon_mesh (cubes on a grid, octahedra, open folded height fields, rotated UV spheres and subdivided boxes, boxes shifted by whole or half units along one axis: coplanar faces, edges through vertices and along edges, pairs that do not meet, an open mesh beside a closed one; two crossing cubes in one soup: a self-intersecting mesh), 96 per operation and 24 throws of Self_intersection_exception; the meshes' address order, the box vectors' order of each filter call and each corefinement triangulation's face block order recorded from the generator's allocations): the returned bool (false where the output builder finds the operation non-manifold) and the whole output mesh (every halfedge's next, prev, target and face, every vertex's halfedge and point bits, every face's halfedge; 23,200 output faces), and the throws, equal in all 312; 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::corefine_and_compute_union",
+   "CGAL::Polygon_mesh_processing::corefine_and_compute_intersection",
+   "CGAL::Polygon_mesh_processing::corefine_and_compute_difference"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/corefinement.rs (corefine_and_compute_boolean_operations for output meshes other than tm1 and tm2: the empty-mesh cases with copy_face_graph / clear, the corefinement with Face_graph_output_builder as the visitor's output builder; corefine_and_compute_union / _intersection / _difference with Allocator_orders); internal/corefinement/face_graph_output_builder.rs (Face_graph_output_builder: start_new_polyline, add_node_to_polyline, set_edge_per_polyline, set_vertex_id, operator() as call: the coplanar intersection-edge filter, the patch labels, every classification arm around an intersection edge, the isolated patches by Side_of_triangle_mesh over the exact kernel, the bitsets of the four operations, fill_polylines_to_skip, the out-of-place operations); internal/corefinement/face_graph_utils.rs (import_polyline, Triangle_mesh_extension_helper, append_patches_to_triangle_mesh, fill_new_triangle_mesh, copy_edge_mark, Node_vector_exact_vertex_point_map, Side_of_helper::build_tree); predicates.rs (the node-index overloads); side_of_triangle_mesh.rs (Side_of_triangle_mesh_exact), point_inside_vertical_ray_cast.rs / ray_3_triangle_3_traversal_traits.rs (the exact-kernel arms), intersections_3/ray_3_triangle_3_do_intersect.rs (generic over its kernel: Epick and Epeck's exact values). An output mesh in Rust is a third &mut mesh, so the in-place operations (compute_inplace_operation*, remove_unused_polylines, remove_disconnected_patches, the clipping of a surface) cannot be asked for; libslic3r's three calls always pass a third mesh. FIDELITY-NOTE: the Side_of tree's traversal is the face walk of R1042 (the answer of a closed mesh's side test does not depend on the order or the ray); its box and the vertical ray's direction come from the nodes' approximations as in C++."
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1044,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_cgal_native_parity.rs (vectors from crates/libslic3r-rs/tests/data/mesh_boolean_cgal/gen.cpp, which includes the pin's MeshBoolean.cpp and is built with the engine's compile and link line and CGAL 5.4's headers: MeshBoolean::cgal::minus / plus / intersect on TriangleMesh and on indexed_triangle_set (MeshBoolean.cpp 406-458: _mesh_boolean_do, triangle_mesh_to_cgal(V, F, out), _cgal_do with _cgal_diff / _cgal_union / _cgal_intersection, i.e. CGAL's corefine_and_compute_* with throw_on_self_intersection(true), then cgal_to_triangle_mesh / cgal_to_indexed_triangle_set) on 432 pairs of float meshes (cubes on a grid, octahedra, rotated UV spheres, boxes shifted by whole or half units, open grids, pairs that do not meet, two crossing cubes in one mesh), 72 per operation and overload; the corefinement's box vector order and triangulation face block order recorded from the generator's allocations): the resulting mesh (every vertex's float bits, every triangle) or the RuntimeError \"CGAL mesh boolean operation failed.\" (46 cases: self-intersecting inputs and non-manifold results) equal in all 432; 1 passed.",
+  "functions": [
+   "_cgal_diff",
+   "_cgal_union",
+   "_cgal_intersection",
+   "_cgal_do",
+   "_mesh_boolean_do",
+   "minus",
+   "plus",
+   "intersect",
+   "cgal_to_triangle_mesh",
+   "cgal_to_indexed_triangle_set"
+  ],
+  "notes": "Rust: crates/libslic3r-rs/src/mesh_boolean.rs, namespace cgal: cgal_diff / cgal_union / cgal_intersection, cgal_do, mesh_boolean_do (TriangleMesh) and mesh_boolean_do_its (indexed_triangle_set), minus / plus / intersect (the TriangleMesh overloads, MeshBoolean.cpp 430-443) and minus_its / plus_its / intersect_its (445-458), triangle_mesh_to_cgal_into, cgal_to_triangle_mesh_epic / cgal_to_indexed_triangle_set_epic; the trait CgalMeshBooleanKernel's corefine_and_compute_difference / _union / _intersection now have default bodies on cgal-min (R1044 corefinement.rs) with default_allocator_orders (FIDELITY-NOTE: A.m above B.m as the compiled _mesh_boolean_do lays its locals, measured: all 432 equal with it, case 72 differs with A below B; the face boxes first; triangulation face blocks at increasing addresses: 428 of the 432 results equal with these defaults, all 432 with the recorded orders, which the test passes through a kernel). Not run by this test: the CGALMesh overloads minus / plus / intersect (296-298, the same _cgal_do), the igl overloads of minus. _cgal_do's try_catch_signal / HardCrash arm has no Rust counterpart (a Rust kernel raises no signal)."
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1044,
+  "evidence": "crates/cgal-min/tests/clip_native_parity.rs (vectors from crates/cgal-min/tests/data/clip/gen.cpp, built with CGAL 5.4's headers and the engine's link line: CGAL 5.4's PMP::clip(tm, clipper, np_tm, np_c) with throw_on_self_intersection(false) on both lists, as CutSurface.cpp 2577-2589 calls it, on 160 pairs of Surface_mesh<Epick::Point_3> (open folded height fields and closed cubes, rotated UV spheres and subdivided boxes clipped by closed cubes, octahedra, spheres, shifted boxes and far boxes; the meshes' address order, the box vectors' order and each corefinement triangulation's face block order recorded from the generator's allocations): the returned bool and tm after the call (every halfedge's next, prev, target and face, every vertex's halfedge, point bits and removed flag, every face's halfedge and removed flag, every edge's removed flag; 5,439 faces kept, 11,318 removed) equal in all 160; 1 passed.",
+  "functions": [
+   "CGAL::Polygon_mesh_processing::clip"
+  ],
+  "notes": "Rust: crates/cgal-min/src/polygon_mesh_processing/clip.rs (clip.h 590-612's arm CutSurface reaches: corefine_and_compute_intersection(tm, clipper, tm, np_tm.use_bool_op_to_clip_surface(true), np_c) with the empty-mesh cases); internal/corefinement/face_graph_output_builder.rs (setup_for_clipping_a_surface, the non-manifold border vertices, the clipping bitsets, the in-place branch for tm1 with the clipping's shared-edge and border_nm_vertices code (Boost unordered order for border_nm_vertices and id_p_rm.begin()), compute_inplace_operation); face_graph_utils.rs (remove_patches, compute_border_edge_map, remove_unused_polylines, copy_edge_mark on a mesh). Not ported (the Rust parameters cannot ask for them): do_not_modify on the clipper (generic_clip_impl), clip_volume, the reversal of tm1 for an in-place TM2_MINUS_TM1, the in-place operations on tm2."
  }
 ]

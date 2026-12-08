@@ -627,3 +627,97 @@ impl ExPolygonContains for crate::geometry::Point {
 }
 
 // } // namespace Slic3r                                                SurfaceCollection.cpp:164
+
+#[cfg(test)]
+mod surface_collection_ops_tests {
+    use super::*;
+    use crate::geometry::{Point, Polygon};
+
+    fn sq(x: i64, y: i64, s: i64) -> ExPolygon {
+        ExPolygon {
+            contour: Polygon::from_points(vec![Point::new(x, y), Point::new(x + s, y), Point::new(x + s, y + s), Point::new(x, y + s)]),
+            holes: vec![],
+        }
+    }
+    fn ss(v: &[Surface]) -> String {
+        let mut s = v.len().to_string();
+        for f in v {
+            s += &format!(" {}@{}", f.surface_type as i32, f.expolygon.contour.points()[0].x);
+        }
+        s
+    }
+    fn sp(v: &[&Surface]) -> String {
+        let mut s = v.len().to_string();
+        for f in v {
+            s += &format!(" {}@{}", f.surface_type as i32, f.expolygon.contour.points()[0].x);
+        }
+        s
+    }
+    fn make() -> SurfaceCollection {
+        let mut c = SurfaceCollection::new();
+        c.surfaces.push(Surface::new(SurfaceType::Internal, sq(0, 0, 100)));
+        c.surfaces.push(Surface::new(SurfaceType::Top, sq(200, 0, 100)));
+        c.surfaces.push(Surface::new(SurfaceType::Internal, sq(400, 0, 100)));
+        c.surfaces.push(Surface::new(SurfaceType::Bottom, sq(600, 0, 100)));
+        c.surfaces.push(Surface::new(SurfaceType::Top, sq(800, 0, 100)));
+        c.surfaces.push(Surface::new(SurfaceType::BottomBridge, sq(1000, 0, 100)));
+        let mut s = Surface::new(SurfaceType::Internal, sq(1200, 0, 100));
+        s.bridge_angle = Some(0.5);
+        c.surfaces.push(s);
+        c
+    }
+
+    /// R1044: SurfaceCollection's operations against the pin (tests/data/surface_collection_ops: gen.cpp on the same
+    /// collection): group, filter_by_type (SurfacesPtr, by types, into polygons), has, empty, any_internal_contains,
+    /// any_bottom_contains, keep_type (with the kept expolygons), keep_types, remove_type, remove_types, set_type,
+    /// change_to_new_type.
+    #[test]
+    fn surface_collection_ops_match_the_pin() {
+        let mut got = Vec::new();
+        let c = make();
+        let groups = c.group();
+        let mut g = format!("group {}", groups.len());
+        for p in &groups {
+            g += &format!(" [{}]", sp(p));
+        }
+        got.push(g);
+        got.push(format!("fbt {}", sp(&c.filter_by_type(SurfaceType::Top))));
+        got.push(format!("fbts {}", sp(&c.filter_by_types(&[SurfaceType::Bottom, SurfaceType::BottomBridge]))));
+        let mut polys: Polygons = vec![Polygon::from_points(vec![Point::new(1, 1), Point::new(2, 1), Point::new(2, 2)])];
+        c.filter_by_type_into(SurfaceType::Internal, &mut polys);
+        got.push(format!("fbtp {} {}", polys.len(), polys.last().unwrap().points()[0].x));
+        got.push(format!("has {} {} {} {}", c.has(SurfaceType::Top) as i32, c.has(SurfaceType::InternalVoid) as i32, c.empty() as i32,
+            SurfaceCollection::new().empty() as i32));
+        got.push(format!("contains {} {} {} {}", c.any_internal_contains(&Point::new(50, 50)) as i32,
+            c.any_internal_contains(&Point::new(250, 50)) as i32, c.any_bottom_contains(&Point::new(650, 50)) as i32,
+            c.any_bottom_contains(&Point::new(1050, 50)) as i32));
+        let mut d = make();
+        let mut exps = ExPolygons::new();
+        d.keep_type_collect_exps(SurfaceType::Top, &mut exps);
+        got.push(format!("ktx {} {}", ss(&d.surfaces), exps.len()));
+        let mut d = make();
+        d.keep_type(SurfaceType::Internal);
+        got.push(format!("kt {}", ss(&d.surfaces)));
+        let mut d = make();
+        d.keep_types(&[SurfaceType::Top, SurfaceType::Bottom]);
+        got.push(format!("kts {}", ss(&d.surfaces)));
+        let mut d = make();
+        d.remove_type(SurfaceType::Internal);
+        got.push(format!("rt {}", ss(&d.surfaces)));
+        let mut d = make();
+        d.remove_types(&[SurfaceType::Top, SurfaceType::BottomBridge]);
+        got.push(format!("rts {}", ss(&d.surfaces)));
+        let mut d = make();
+        d.set_type(SurfaceType::InternalSolid);
+        got.push(format!("st {}", ss(&d.surfaces)));
+        let mut d = make();
+        d.change_to_new_type(SurfaceType::Top, SurfaceType::InternalVoid);
+        got.push(format!("ct {}", ss(&d.surfaces)));
+        let want = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/surface_collection_ops/vectors.txt")).unwrap();
+        let want: Vec<&str> = want.lines().collect();
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            assert_eq!(g, w);
+        }
+    }
+}

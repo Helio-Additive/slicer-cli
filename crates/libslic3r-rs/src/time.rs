@@ -62,7 +62,16 @@ pub enum TimeFormat {
     /// Time.hpp:15
     /// Time.cpp:25
     Iso8601Z,
+
+    /// "YYYY-MM-DD HH:MM:SS" for human-readable display
+    /// Time.hpp:16 (R1043 pin), Time.cpp:28
+    Datetime,
 }
+
+// "YYYY-MM-DD HH:MM:SS" for human-readable display
+// Time.cpp:28
+// C++: static const constexpr char *const DATETIME_TIME_FMT = "%Y-%m-%d %H:%M:%S";
+const DATETIME_TIME_FMT: &str = "%Y-%m-%d %H:%M:%S";
 
 /// Time.cpp:27-35
 /// C++: static const char * get_fmtstr(TimeFormat fmt)
@@ -77,6 +86,205 @@ fn get_fmtstr(fmt: TimeFormat) -> &'static str {
     match fmt {
         TimeFormat::GCode => SLICER_UTC_TIME_FMT,
         TimeFormat::Iso8601Z => ISO8601Z_TIME_FMT,
+        // Time.cpp:34
+        TimeFormat::Datetime => DATETIME_TIME_FMT,
+    }
+}
+
+/// `struct std::tm` (`<ctime>`): the broken-down time the Time.cpp helpers fill and read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tm {
+    pub tm_sec: i32,
+    pub tm_min: i32,
+    pub tm_hour: i32,
+    pub tm_mday: i32,
+    pub tm_mon: i32,
+    pub tm_year: i32,
+    pub tm_wday: i32,
+    pub tm_yday: i32,
+    pub tm_isdst: i32,
+}
+
+/// Days from 1970-01-01 of a proleptic Gregorian date (month 1-12), the civil algorithm `timegm` / `gmtime_r` use.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Time.cpp 122-133 `_gmtime_r(const time_t *timep, struct tm *result)` (POSIX `gmtime_r`): the UTC broken-down time
+/// of `t`, with the weekday and the day of the year; `tm_isdst` 0.
+pub fn _gmtime_r(t: i64) -> Tm {
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    let yday = days - days_from_civil(y, 1, 1);
+    Tm {
+        tm_sec: (secs % 60) as i32,
+        tm_min: ((secs / 60) % 60) as i32,
+        tm_hour: (secs / 3600) as i32,
+        tm_mday: d as i32,
+        tm_mon: (m - 1) as i32,
+        tm_year: (y - 1900) as i32,
+        tm_wday: (days + 4).rem_euclid(7) as i32,
+        tm_yday: yday as i32,
+        tm_isdst: 0,
+    }
+}
+
+/// Time.cpp 157-165 `_timegm(const struct std::tm *tms)` (POSIX `timegm`): the `time_t` of a UTC broken-down time,
+/// out-of-range fields carried over (a month past 11 into the year, seconds into minutes, and so on).
+pub fn _timegm(tms: &Tm) -> i64 {
+    let mon = tms.tm_mon as i64;
+    let year = tms.tm_year as i64 + 1900 + mon.div_euclid(12);
+    let mon = mon.rem_euclid(12) + 1;
+    let days = days_from_civil(year, mon, 1) + tms.tm_mday as i64 - 1;
+    days * 86_400 + tms.tm_hour as i64 * 3600 + tms.tm_min as i64 * 60 + tms.tm_sec as i64
+}
+
+/// Time.cpp 135-148 `_localtime_r(const time_t *timep, struct tm *result)` (POSIX `localtime_r`): the local broken-down
+/// time of `t` (the local time zone through chrono, as `<ctime>` reads TZ).
+pub fn _localtime_r(t: i64) -> Tm {
+    use chrono::{Datelike, Local, TimeZone as ChronoTimeZone, Timelike};
+    let Some(dt) = Local.timestamp_opt(t, 0).single() else { return _gmtime_r(t) };
+    let offset = dt.offset().local_minus_utc() as i64;
+    // FIDELITY-NOTE: chrono does not say whether daylight saving time is in effect, so tm_isdst stays 0; the date and
+    // time fields are localtime_r's.
+    let _ = (dt.hour(), dt.day());
+    _gmtime_r(t + offset)
+}
+
+/// Time.cpp 150-155 `_mktime(const struct std::tm *tms)` (`mktime`): the `time_t` of a local broken-down time; -1 when
+/// it does not name one local time.
+pub fn _mktime(tms: &Tm) -> i64 {
+    use chrono::{Local, TimeZone as ChronoTimeZone};
+    let naive_utc = _timegm(tms);
+    let Some(naive) = chrono::DateTime::from_timestamp(naive_utc, 0).map(|d| d.naive_utc()) else { return -1 };
+    match Local.from_local_datetime(&naive).earliest() {
+        Some(dt) => dt.timestamp(),
+        None => -1,
+    }
+}
+
+/// Time.cpp 50-54 `sscanf_fmt_map`: the scanf format the emulated `strptime` reads each of Time.cpp's time formats with.
+fn sscanf_fmt(fmt: &str) -> Option<(&'static str, &'static str)> {
+    // (the literal parts around the six numbers, as `%04d-%02d-%02d at %02d:%02d:%02d` reads them)
+    if fmt == "%Y-%m-%d at %T" || fmt == SLICER_UTC_TIME_FMT {
+        Some(("-- at ::", ""))
+    } else if fmt == "%Y-%m-%d at %T UTC" || fmt == format!("{SLICER_UTC_TIME_FMT} UTC") {
+        Some(("-- at ::", " UTC"))
+    } else if fmt == ISO8601Z_TIME_FMT {
+        Some(("", "Z"))
+    } else {
+        None
+    }
+}
+
+/// Time.cpp 56-73 `strptime(const char *str, const char *const fmt, std::tm *tms)` (the MSVC emulation over
+/// `sscanf_fmt_map`): the six numbers of `str` read by the format's scanf pattern into a broken-down time (year since
+/// 1900, month 0-11); `None` when the format is not in the map or fewer than six numbers match.
+pub fn strptime(s: &str, fmt: &str) -> Option<Tm> {
+    sscanf_fmt(fmt)?;
+    let iso = fmt == ISO8601Z_TIME_FMT;
+    // scanf's %d skips leading white space and reads an optional sign and digits; %04d / %02d read at most 4 / 2 chars.
+    let bytes = s.as_bytes();
+    let mut pos = 0usize;
+    let mut read_int = |pos: &mut usize, width: usize| -> Option<i32> {
+        while *pos < bytes.len() && (bytes[*pos] as char).is_ascii_whitespace() {
+            *pos += 1;
+        }
+        let start = *pos;
+        let mut end = start;
+        if end < bytes.len() && (bytes[end] == b'-' || bytes[end] == b'+') {
+            end += 1;
+        }
+        while end < bytes.len() && end - start < width && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        let text = std::str::from_utf8(&bytes[start..end]).ok()?;
+        let v: i32 = text.parse().ok()?;
+        *pos = end;
+        Some(v)
+    };
+    let lit = |pos: &mut usize, text: &str| -> bool {
+        for c in text.bytes() {
+            if c == b' ' {
+                // a space in a scanf format matches any amount of white space, none included
+                while *pos < bytes.len() && (bytes[*pos] as char).is_ascii_whitespace() {
+                    *pos += 1;
+                }
+                continue;
+            }
+            if *pos >= bytes.len() || bytes[*pos] != c {
+                return false;
+            }
+            *pos += 1;
+        }
+        true
+    };
+    let (y, mo, d, h, mi, se);
+    if iso {
+        // "%04d%02d%02dT%02d%02d%02dZ"
+        y = read_int(&mut pos, 4)?;
+        mo = read_int(&mut pos, 2)?;
+        d = read_int(&mut pos, 2)?;
+        if !lit(&mut pos, "T") {
+            return None;
+        }
+        h = read_int(&mut pos, 2)?;
+        mi = read_int(&mut pos, 2)?;
+        se = read_int(&mut pos, 2)?;
+    } else {
+        // "%04d-%02d-%02d at %02d:%02d:%02d[ UTC]"
+        y = read_int(&mut pos, 4)?;
+        if !lit(&mut pos, "-") {
+            return None;
+        }
+        mo = read_int(&mut pos, 2)?;
+        if !lit(&mut pos, "-") {
+            return None;
+        }
+        d = read_int(&mut pos, 2)?;
+        if !lit(&mut pos, " at ") {
+            return None;
+        }
+        h = read_int(&mut pos, 2)?;
+        if !lit(&mut pos, ":") {
+            return None;
+        }
+        mi = read_int(&mut pos, 2)?;
+        if !lit(&mut pos, ":") {
+            return None;
+        }
+        se = read_int(&mut pos, 2)?;
+    }
+    Some(Tm { tm_year: y - 1900, tm_mon: mo - 1, tm_mday: d, tm_hour: h, tm_min: mi, tm_sec: se, ..Tm::default() })
+}
+
+/// Time.cpp 86-99 `put_time(const std::tm *tms, const char *fmt)` with its `operator<<` (`strftime` into a 200-character
+/// buffer): `tms` formatted by `fmt` in the "C" locale.
+pub fn put_time(tms: &Tm, fmt: &str) -> String {
+    let date = chrono::NaiveDate::from_ymd_opt(tms.tm_year + 1900, (tms.tm_mon + 1) as u32, tms.tm_mday as u32);
+    let time = chrono::NaiveTime::from_hms_opt(tms.tm_hour as u32, tms.tm_min as u32, tms.tm_sec as u32);
+    match (date, time) {
+        (Some(date), Some(time)) => {
+            let out = chrono::NaiveDateTime::new(date, time).format(fmt).to_string();
+            // strftime writes nothing when the result does not fit its 200-character buffer
+            if out.len() >= 200 { String::new() } else { out }
+        }
+        _ => String::new(),
     }
 }
 
@@ -464,5 +672,49 @@ mod tests {
     fn test_str2time_failure() {
         // Garbage input fails to parse => Err (time_t(-1)).
         assert!(str2time("not a time", TimeZone::Utc, TimeFormat::Iso8601Z).is_err());
+    }
+}
+
+#[cfg(test)]
+mod time_helpers_tests {
+    use super::*;
+
+    /// R1044: Time.cpp's `_gmtime_r`, `put_time` and `_timegm` against the pin's public functions that run them
+    /// (tests/data/time_helpers: gen.cpp's `time2str(t, utc, ..)` for gcode, iso8601Z and datetime over 13 times, and
+    /// `str2time(s, utc, ..)` over well-formed strings). The pin's `str2time` on macOS / Linux reads with the system
+    /// `strptime`, not Time.cpp's MSVC emulation, so the malformed strings (where the two differ) are not compared.
+    #[test]
+    fn time_helpers_match_the_pin() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/time_helpers/vectors.txt")).unwrap();
+        let mut checked = 0;
+        for line in text.lines() {
+            let (tag, rest) = line.split_once(' ').unwrap();
+            let fields: Vec<&str> = rest.split('|').collect();
+            match tag {
+                "t" => {
+                    let t: i64 = fields[0].parse().unwrap();
+                    let tm = _gmtime_r(t);
+                    let fmts = [TimeFormat::GCode, TimeFormat::Iso8601Z, TimeFormat::Datetime];
+                    for (k, fmt) in fmts.into_iter().enumerate() {
+                        assert_eq!(put_time(&tm, &process_format(get_fmtstr(fmt), TimeZone::Utc)), fields[k + 1], "{line}");
+                    }
+                    assert_eq!(_timegm(&tm), t, "{line}");
+                    assert_eq!(time2str(t, TimeZone::Utc, TimeFormat::Datetime), fields[3], "{line}");
+                    checked += 1;
+                }
+                "g" | "i" => {
+                    let want: i64 = fields[1].parse().unwrap();
+                    if want < 0 {
+                        continue;
+                    }
+                    let fmt = if tag == "g" { process_format(get_fmtstr(TimeFormat::GCode), TimeZone::Utc) } else { ISO8601Z_TIME_FMT.to_string() };
+                    let tm = strptime(fields[0], &fmt).unwrap_or_else(|| panic!("{line}"));
+                    assert_eq!(_timegm(&tm), want, "{line}");
+                    checked += 1;
+                }
+                _ => panic!("{line}"),
+            }
+        }
+        assert_eq!(checked, 13 + 3 + 3);
     }
 }

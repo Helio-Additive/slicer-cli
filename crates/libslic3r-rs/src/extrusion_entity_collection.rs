@@ -707,16 +707,11 @@ impl ExtrusionEntityCollection {
         result
     }
 
+    /// ExtrusionEntityCollection.hpp 142-145: `throw Slic3r::RuntimeError("Calling length() on a
+    /// ExtrusionEntityCollection")`. R1044: the port summed its entities' lengths; nothing calls it (the pin's
+    /// callers never reach it with a collection), so it follows the pin.
     pub fn length(&self) -> CoordF {
-        self.entities
-            .iter()
-            .map(|e| match e {
-                ExtrusionEntityType::Path(path) => path.length(),
-                ExtrusionEntityType::MultiPath(multipath) => multipath.length(),
-                ExtrusionEntityType::Loop(loop_) => loop_.length(),
-                ExtrusionEntityType::Collection(coll) => coll.length(),
-            })
-            .sum()
+        panic!("Calling length() on a ExtrusionEntityCollection")
     }
 
     pub fn total_volume(&self) -> CoordF {
@@ -729,5 +724,18 @@ impl ExtrusionEntityCollection {
                 ExtrusionEntityType::Collection(coll) => coll.total_volume(),
             })
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use crate::extrusion_entity::ExtrusionEntityCollection;
+
+    /// ExtrusionEntityCollection.hpp 142-145: `length()` of a collection throws (R1044, the port summed).
+    #[test]
+    #[should_panic(expected = "Calling length() on a ExtrusionEntityCollection")]
+    fn length_of_a_collection_throws() {
+        let collection = ExtrusionEntityCollection::default();
+        let _ = collection.length();
     }
 }

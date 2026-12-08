@@ -5,8 +5,9 @@
 //! thirteen cases stage by stage (the header comment there says how, and describes the records).
 //! The generator requires the staged run to be equal to the pin's `cut_surface` for every case.
 //!
-//! The crate has no corefinement: `CGAL::Polygon_mesh_processing::corefine` and `clip` are taken
-//! through the trait `PolygonMeshProcessing`. `Replay` below implements it from the vectors: it
+//! `CGAL::Polygon_mesh_processing::corefine` and `clip` are taken through the trait
+//! `PolygonMeshProcessing`, whose default bodies run crates/cgal-min (R1044). `Replay` below
+//! implements it from the vectors (and checks the default bodies against every recorded call): it
 //! makes the calls to the visitor CGAL made, in CGAL's order, and sets the mesh and the
 //! constrained edges as CGAL left them. Everything before and after is computed by the port and
 //! has to be equal to the pin's, record by record: the skip flags, the three kinds of `to_cgal`
@@ -14,7 +15,8 @@
 //! the visitor ran, the face types after each of the three passes, the areas of interest, the
 //! reduction maps, the patches (mesh, source vertices, loops, bounding box), the distances, the
 //! chosen distances, the mask of the patches, the surface cut and `cut2model` of it. Each case is
-//! run a second time through `cut_surface` itself.
+//! run a second time through `cut_surface` itself, and a third time through `cut_surface` on
+//! cgal-min (`CgalMinPmp`: the trait's default bodies, no replay).
 //!
 //! Integers are decimal, doubles and floats the hex of their bits.
 
@@ -297,7 +299,7 @@ impl Out {
 // What CGAL did, replayed
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum Event {
     /// `intersection_point_detected(i_id, sdim, h_f, h_e, tm_f, tm_e, is_target_coplanar,
     /// is_source_coplanar)`; `e_is_shape` says that `tm_e` is the shape (and `tm_f` the object)
@@ -327,9 +329,100 @@ struct Replay {
     clips: RefCell<VecDeque<ClipRecord>>,
 }
 
+thread_local! {
+    /// cgal-min's corefinement against each recorded corefine of this thread's test: (compared, equal)
+    static CGAL_MIN_COREFINES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    /// cgal-min's clip against each recorded clip of this thread's test: (compared, equal)
+    static CGAL_MIN_CLIPS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+/// Notes that an intersection point was reported (as CutSurface.cpp's clip visitor does)
+struct ExistRecorder {
+    exist: bool,
+}
+
+impl CorefinementVisitor for ExistRecorder {
+    fn intersection_point_detected(&mut self, _i_id: usize, _sdim: i32, _h_f: HI, _h_e: HI, _tm_f: &CutMesh, _tm_e: &CutMesh, _is_target_coplanar: bool, _is_source_coplanar: bool) {
+        self.exist = true;
+    }
+}
+
+/// cut_surface.rs's `cgal_min_clip` (the trait's default body, default allocator orders) on copies
+/// of the inputs of a recorded clip: the exception, the result, whether an intersection point was
+/// reported, the clipped mesh and its `v:patch_source` against the pin's
+fn cgal_min_clip_equals(rec: &ClipRecord, tm: &CutMesh, clipper: &CutMesh) -> bool {
+    let (mut c1, mut c2) = (CutMesh::new(), CutMesh::new());
+    c1.set_raw(&tm.raw());
+    c2.set_raw(&clipper.raw());
+    let src: CvtVI2VI = tm.property_map(patch_source_name).0;
+    let dst: CvtVI2VI = c1.add_property_map(patch_source_name, VI::null()).0;
+    for (i, v) in src.to_vec().into_iter().enumerate() {
+        dst.set_at(i, v);
+    }
+    let mut recorder = ExistRecorder { exist: false };
+    let res = {
+        let np_tm = NamedParameters::default_values().visitor(&mut recorder).throw_on_self_intersection(false);
+        let np_c = NamedParameters::default_values().throw_on_self_intersection(false);
+        cgal_min_clip(&mut c1, &mut c2, np_tm, np_c, corefine_allocator_orders())
+    };
+    match res {
+        Err(_) => rec.exception,
+        Ok(suc) => {
+            let have: Vec<u32> = dst.to_vec().iter().map(|v| v.0).collect();
+            !rec.exception && suc == rec.suc && recorder.exist == rec.exist_intersection && c1.raw() == rec.post && have == rec.patch_source
+        }
+    }
+}
+
+/// Records what cgal-min's corefinement reports, as the generator records what CGAL reports
+struct Recorder {
+    shape: *const CutMesh,
+    events: Vec<Event>,
+}
+
+impl CorefinementVisitor for Recorder {
+    fn intersection_point_detected(&mut self, i_id: usize, sdim: i32, h_f: HI, h_e: HI, _tm_f: &CutMesh, tm_e: &CutMesh, is_target_coplanar: bool, is_source_coplanar: bool) {
+        self.events.push(Event::I { i_id, sdim, h_f: h_f.idx(), h_e: h_e.idx(), e_is_shape: std::ptr::eq(tm_e, self.shape), is_target_coplanar, is_source_coplanar });
+    }
+    fn new_vertex_added(&mut self, i_id: usize, v: VI, _tm: &CutMesh) {
+        self.events.push(Event::N { i_id, v: v.idx() });
+    }
+}
+
+/// cut_surface.rs's `cgal_min_corefine` (the trait's default body, with the default allocator
+/// orders) on copies of the inputs of a recorded corefine: the visitor's calls, the object after
+/// the call and the edge map against the pin's
+fn cgal_min_corefine_equals(rec: &CorefineRecord, tm1: &CutMesh, tm2: &CutMesh) -> bool {
+    let (mut c1, mut c2) = (CutMesh::new(), CutMesh::new());
+    c1.set_raw(&tm1.raw());
+    c2.set_raw(&tm2.raw());
+    let ecm: EdgeBoolMap = c1.add_property_map("e:cgal_min_constrained", false).0;
+    let mut recorder = Recorder { shape: &c2 as *const CutMesh, events: Vec::new() };
+    {
+        let p = NamedParameters::default_values().visitor(&mut recorder).edge_is_constrained_map(ecm.clone()).throw_on_self_intersection(false);
+        let q = NamedParameters::default_values().do_not_modify(true);
+        cgal_min_corefine(&mut c1, &mut c2, p, q, corefine_allocator_orders());
+    }
+    recorder.events == rec.events && c1.raw() == rec.post && ecm.to_vec() == rec.ecm
+}
+
+/// CGAL as cgal-min computes it: the trait's default `corefine` and `clip`
+struct CgalMinPmp;
+
+impl PolygonMeshProcessing for CgalMinPmp {
+    fn read_off(&self, _path: &str, _mesh: &mut CutMesh) -> bool {
+        panic!("read_OFF is not part of the vectors")
+    }
+}
+
 impl PolygonMeshProcessing for Replay {
     fn corefine(&self, tm1: &mut CutMesh, tm2: &mut CutMesh, np1: NamedParameters<'_>, np2: NamedParameters<'_>) {
         let rec = self.corefines.borrow_mut().pop_front().expect("a corefine the pin did not make");
+        let equal = cgal_min_corefine_equals(&rec, tm1, tm2);
+        CGAL_MIN_COREFINES.with(|c| {
+            let (n, e) = c.get();
+            c.set((n + 1, e + equal as usize));
+        });
         // what CutSurface.cpp passes
         assert_eq!(np1.throw_on_self_intersection, Some(false));
         assert_eq!(np2.do_not_modify, Some(true));
@@ -365,6 +458,11 @@ impl PolygonMeshProcessing for Replay {
 
     fn clip(&self, tm: &mut CutMesh, clipper: &mut CutMesh, np_tm: NamedParameters<'_>, np_c: NamedParameters<'_>) -> Result<bool, String> {
         let rec = self.clips.borrow_mut().pop_front().expect("a clip the pin did not make");
+        let equal = cgal_min_clip_equals(&rec, tm, clipper);
+        CGAL_MIN_CLIPS.with(|c| {
+            let (n, e) = c.get();
+            c.set((n + 1, e + equal as usize));
+        });
         assert_eq!(np_tm.throw_on_self_intersection, Some(false));
         assert_eq!(np_c.throw_on_self_intersection, Some(false));
         if rec.exception {
@@ -743,6 +841,18 @@ fn run_case(case: &Case, compared: &mut BTreeMap<String, (usize, usize)>, failur
         c.failures.push(format!("{}: cut_surface differs from the pin's result", case.name));
     }
 
+    // ---- the same case through cut_surface on cgal-min (the trait's default corefine and clip,
+    // default allocator orders): no replay ----
+    let whole_cgal_min = cut_surface(&shapes, &models, &projection, projection_ratio, &CgalMinPmp);
+    let mut o = Out::default();
+    o.cut(&whole_cgal_min);
+    let entry = c.compared.entry("cut_surface on cgal-min".to_string()).or_insert((0, 0));
+    entry.0 += 1;
+    if o.0.trim_start() != want {
+        entry.1 += 1;
+        c.failures.push(format!("{}: cut_surface on cgal-min differs from the pin's result", case.name));
+    }
+
     // every record of the case was compared
     for key in case.records.keys() {
         let tag = key.split(' ').next().unwrap();
@@ -767,6 +877,12 @@ fn cut_surface_stages_equal_to_the_pin() {
         total += n;
     }
     println!("{} cases, {} records compared, {} differ", cases.len(), total, failures.len());
+    let (n, e) = CGAL_MIN_COREFINES.with(|c| c.get());
+    println!("cgal-min's corefine (cut_surface.rs cgal_min_corefine, default allocator orders): {e} of {n} corefines equal to the pin's (visitor calls, object after the call, edge map)");
+    assert_eq!(e, n, "cgal-min's corefine differs from the pin's in {} of {n} corefines", n - e);
+    let (n, e) = CGAL_MIN_CLIPS.with(|c| c.get());
+    println!("cgal-min's clip (cut_surface.rs cgal_min_clip, default allocator orders): {e} of {n} clips equal to the pin's (exception, result, intersection reported, clipped mesh, v:patch_source)");
+    assert_eq!(e, n, "cgal-min's clip differs from the pin's in {} of {n} clips", n - e);
     for f in failures.iter().take(12) {
         println!("{f}");
     }

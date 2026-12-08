@@ -1,5 +1,6 @@
 //! CGAL/Polygon_mesh_processing/
 pub mod border;
+pub mod clip;
 pub mod compute_normal;
 pub mod connected_components;
 pub mod corefinement;

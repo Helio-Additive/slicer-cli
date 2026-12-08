@@ -12,7 +12,8 @@
 //! by every non-degenerate ray, and the parity of a full walk does not depend on its order, so the
 //! answer is the same.
 
-use super::ray_3_triangle_3_traversal_traits::{Bbox_3, Ray_3_Triangle_3_traversal_traits, Tribool};
+use super::ray_3_triangle_3_traversal_traits::{Bbox_3, Exact_triangle, Ray_3_Triangle_3_traversal_traits, Tribool};
+use crate::gmpq::Gmpq;
 use crate::exact_predicates_inexact_constructions_kernel::Point_3;
 use crate::point_generators_3::Random_points_on_sphere_3;
 use crate::r#enum::Bounded_side;
@@ -72,6 +73,54 @@ impl Point_inside_vertical_ray_cast {
         }
         match status.0 {
             Tribool::Indeterminate => None, // indeterminate
+            Tribool::True => Some(if (status.1 & 1) == 1 { Bounded_side::ON_BOUNDED_SIDE } else { Bounded_side::ON_UNBOUNDED_SIDE }),
+            Tribool::False => Some(Bounded_side::ON_BOUNDARY),
+        }
+    }
+}
+
+impl Point_inside_vertical_ray_cast {
+    /// Point_inside_vertical_ray_cast.h:74-96 `operator()(point, tree, ray_functor, vector_functor)`
+    /// over the exact kernel (Face_graph_output_builder's `Side_of_triangle_mesh<TriangleMesh,
+    /// Exact_kernel, ..>`): the ray `Ray_3(point, vector)` has `point + vector` as its second
+    /// point, exactly; the tree's box is that of the triangles' approximations
+    pub fn call_exact(&self, point: &[Gmpq; 3], triangles: &[Exact_triangle], bbox: &Bbox_3) -> Bounded_side {
+        // 2*point.z() < bbox.zmax()+bbox.zmin()
+        let two_z = Gmpq::from_i32(2).mul(&point[2]);
+        let dz = if Gmpq::compare(&two_z, &Gmpq::from_f64(bbox[5] + bbox[2])) == crate::r#enum::SMALLER { -1 } else { 1 };
+        let mut query = [point.clone(), [point[0].clone(), point[1].clone(), point[2].add(&Gmpq::from_i32(dz))]];
+        let mut res = Self::is_inside_ray_tree_traversal_exact(&query, triangles, true);
+        if res.is_none() {
+            let mut rg = Random::new(SEED); // seed some value for make it easy to debug
+            let mut random_point = Random_points_on_sphere_3::new_with_sin_cos(1.0, &mut rg, self.sin_cos);
+            loop {
+                //retry with a random ray
+                let d = random_point.next_point(); // Vector(ORIGIN, *random_point++)
+                query = [point.clone(), [point[0].add(&Gmpq::from_f64(d[0])), point[1].add(&Gmpq::from_f64(d[1])), point[2].add(&Gmpq::from_f64(d[2]))]];
+                res = Self::is_inside_ray_tree_traversal_exact(&query, triangles, false);
+                if res.is_some() {
+                    break;
+                }
+            }
+        }
+        res.expect("an answer")
+    }
+
+    /// Point_inside_vertical_ray_cast.h:99-120 `is_inside_ray_tree_traversal<ray_is_vertical>(ray,
+    /// tree)` over the exact kernel
+    fn is_inside_ray_tree_traversal_exact(ray: &[[Gmpq; 3]; 2], triangles: &[Exact_triangle], ray_is_vertical: bool) -> Option<Bounded_side> {
+        let mut status: (Tribool, usize) = (Tribool::Indeterminate, 0);
+        {
+            let mut traversal_traits = Ray_3_Triangle_3_traversal_traits::new(&mut status, ray_is_vertical);
+            for t in triangles {
+                if !traversal_traits.go_further() {
+                    break;
+                }
+                traversal_traits.intersection_exact(ray, t);
+            }
+        }
+        match status.0 {
+            Tribool::Indeterminate => None,
             Tribool::True => Some(if (status.1 & 1) == 1 { Bounded_side::ON_BOUNDED_SIDE } else { Bounded_side::ON_UNBOUNDED_SIDE }),
             Tribool::False => Some(Bounded_side::ON_BOUNDARY),
         }

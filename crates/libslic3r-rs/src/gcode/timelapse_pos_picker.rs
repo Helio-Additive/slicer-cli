@@ -1091,6 +1091,26 @@ pub struct LiveTimelapsePosPicker {
     /// `get_real_instance_bbox` per object and instance (raft height added, plate offset removed).
     m_real_instance_bboxes: Vec<Vec<BoundingBoxf3>>,
     m_all_layer_pos: Option<Point>,
+    /// R1044 (per-layer pick): `m_nozzle_height_to_rod`, `m_liftable_extruder_id`, `m_plate_height`,
+    /// `m_plate_width` (TimelapsePosPicker.cpp:14-18, 81-83).
+    m_nozzle_height_to_rod: i32,
+    m_liftable_extruder_id: Option<i32>,
+    m_plate_height: i32,
+    m_plate_width: i32,
+}
+
+/// TimelapsePosPicker.hpp:18-26 `struct PosPickCtx` as the live export fills it (GCode.cpp:4741-4752):
+/// `curr_layer` is handed over as its `print_z`, the only member the per-layer pick reads of it.
+#[derive(Clone, Debug)]
+pub struct LivePosPickCtx {
+    /// scaled, plate frame as the writer has it
+    pub curr_pos: Point,
+    pub curr_print_z: f64,
+    pub picture_extruder_id: i32,
+    pub curr_extruder_id: i32,
+    /// printed objects (indices into the instance boxes), only in by-object mode
+    pub printed_objects: Option<Vec<usize>>,
+    pub farthest_point: Option<Point>,
 }
 
 impl LiveTimelapsePosPicker {
@@ -1119,10 +1139,18 @@ impl LiveTimelapsePosPicker {
             m_extruder_height_gap: None,
             m_real_instance_bboxes: Vec::new(),
             m_all_layer_pos: None,
+            m_nozzle_height_to_rod: 0,
+            m_liftable_extruder_id: None,
+            m_plate_height: 0,
+            m_plate_width: 0,
         };
+        // TimelapsePosPicker.cpp:14
+        s.m_nozzle_height_to_rod = cfg_float(config, "extruder_clearance_height_to_rod") as i32;
         s.m_nozzle_clearance_radius = cfg_float(config, "extruder_clearance_max_radius") as i32;
         if cfg_floats(config, "nozzle_diameter").len() > 1 {
             let extruder_printable_height = cfg_floats(config, "extruder_printable_height");
+            // TimelapsePosPicker.cpp:18
+            s.m_liftable_extruder_id = Some(if extruder_printable_height[0] < extruder_printable_height[1] { 0 } else { 1 });
             // Only honor the dual-nozzle height gap when more than one extruder is actually used.
             if used_extruders.is_some_and(|n| n > 1) {
                 s.m_extruder_height_gap = Some((extruder_printable_height[0] - extruder_printable_height[1]).abs() as i32);
@@ -1171,6 +1199,10 @@ impl LiveTimelapsePosPicker {
         for p in cfg_points(config, "printable_area") {
             self.m_bed_polygon.points.push(Point::new(scale_(p.x) as i64, scale_(p.y) as i64));
         }
+        // TimelapsePosPicker.cpp:81-83
+        let bed_bbox = crate::geometry::polygon::get_extents(&self.m_bed_polygon);
+        self.m_plate_height = unscale_(bed_bbox.max.y as f64) as i32;
+        self.m_plate_width = unscale_(bed_bbox.max.x as f64) as i32;
         let mut bed_exclude_area = Polygon::new();
         for p in cfg_points(config, "bed_exclude_area") {
             bed_exclude_area.points.push(Point::new(scale_(p.x) as i64, scale_(p.y) as i64));
@@ -1328,6 +1360,214 @@ impl LiveTimelapsePosPicker {
         let starting_pos = self.get_objects_center(&object_list);
         self.m_all_layer_pos = Some(pick_pos_internal(&starting_pos, &safe_area, &ExPolygons::new(), by_object, &None));
         self.m_all_layer_pos.unwrap()
+    }
+
+    /// TimelapsePosPicker.cpp:455-464 `pick_pos(const PosPickCtx& ctx)`, both branches: the all-layer pick
+    /// (smooth timelapse) or the per-layer one (`pick_pos_for_curr_layer`, traditional timelapse).
+    pub fn pick_pos_ctx(&mut self, ctx: &LivePosPickCtx) -> Point {
+        let res = if self.m_based_on_all_layer {
+            self.pick_pos_for_all_layer(ctx.curr_print_z)
+        } else {
+            self.pick_pos_for_curr_layer(ctx)
+        };
+        point_lrint(unscale_(res.x as f64), unscale_(res.y as f64))
+    }
+
+    /// TimelapsePosPicker.cpp:54-64 `get_object_list(printed_objects)`
+    fn get_object_list(&self, printed_objects: &Option<Vec<usize>>) -> Vec<usize> {
+        match printed_objects {
+            Some(p) => p.clone(),
+            None => (0..self.m_real_instance_bboxes.len()).collect(),
+        }
+    }
+
+    /// TimelapsePosPicker.cpp:128-163 `collect_object_slices_data(layer, height_range, object_list, by_object)`
+    /// (`layer->print_z` handed over).
+    fn collect_object_slices_data(&self, print_z: f64, height_range: f32, object_list: &[usize], by_object: bool) -> ExPolygons {
+        let range_intersect = |left1: i32, right1: i32, left2: i32, right2: i32| -> bool {
+            if left1 <= left2 && left2 <= right1 {
+                return true;
+            }
+            if left2 <= left1 && left1 <= right2 {
+                return true;
+            }
+            false
+        };
+        let mut ret: ExPolygons = ExPolygons::new();
+        let z_target: f32 = print_z as f32;
+        let z_low: f32 = if height_range < 0.0 { (print_z + height_range as f64) as f32 } else { print_z as f32 };
+        let z_high: f32 = if height_range < 0.0 { print_z as f32 } else { (print_z + height_range as f64) as f32 };
+        if z_low <= 0.0 {
+            return vec![ExPolygon::new(self.m_bed_polygon.clone())];
+        }
+        for &obj in object_list {
+            for instance_bbox in &self.m_real_instance_bboxes[obj] {
+                let higher_than_curr_layer = if Some(&obj) == object_list.last() { false } else { instance_bbox.max.z > z_target as f64 };
+                if range_intersect(instance_bbox.min.z as i32, instance_bbox.max.z as i32, z_low as i32, z_high as i32) {
+                    let mut expoly = ExPolygon::default();
+                    expoly.contour = Polygon::from_points(vec![
+                        point_lrint(scale_(instance_bbox.min.x), scale_(instance_bbox.min.y)),
+                        point_lrint(scale_(instance_bbox.max.x), scale_(instance_bbox.min.y)),
+                        point_lrint(scale_(instance_bbox.max.x), scale_(instance_bbox.max.y)),
+                        point_lrint(scale_(instance_bbox.min.x), scale_(instance_bbox.max.y)),
+                    ]);
+                    expoly.contour = self.expand_object_projection(&expoly.contour, by_object, higher_than_curr_layer);
+                    ret.push(expoly);
+                }
+            }
+        }
+        union_ex(&ret)
+    }
+
+    /// TimelapsePosPicker.cpp:279-294 `expand_object_bbox(bbox, by_object)`, unscaled data.
+    fn expand_object_bbox(&self, bbox: &BoundingBoxf3, by_object: bool) -> BoundingBoxf3 {
+        let radius: f32 = if by_object {
+            self.m_extruder_clearance_max_radius as f32
+        } else {
+            (self.m_extruder_clearance_max_radius / 2.0) as f32
+        };
+        let mut ret = *bbox;
+        ret.min.x -= radius as f64;
+        ret.min.y -= radius as f64;
+        ret.max.x += radius as f64;
+        ret.max.y += radius as f64;
+        ret
+    }
+
+    /// TimelapsePosPicker.cpp:176-253 `collect_limit_areas_for_rod(object_list, ctx)`, scaled data.
+    fn collect_limit_areas_for_rod(&self, object_list: &[usize], ctx: &LivePosPickCtx) -> Vec<Polygon> {
+        let rod_limit_height: f64 = self.m_nozzle_height_to_rod as f64 + ctx.curr_print_z;
+        let mut rod_collision_candidates: Vec<usize> = Vec::new();
+        for &obj in object_list {
+            if let Some(printed_objects) = &ctx.printed_objects {
+                if Some(&obj) == printed_objects.last() {
+                    continue;
+                }
+            }
+            let bbox = self.m_real_instance_bboxes[obj][0];
+            if bbox.max.z >= rod_limit_height {
+                rod_collision_candidates.push(obj);
+            }
+        }
+        if rod_collision_candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut collision_obj_bboxs: Vec<BoundingBoxf3> = Vec::new();
+        for &obj in &rod_collision_candidates {
+            let bbox = self.m_real_instance_bboxes[obj][0];
+            collision_obj_bboxs.push(self.expand_object_bbox(&bbox, self.m_print_seq == PrintSequence::ByObject));
+        }
+        crate::clipper::libcxx_sort(&mut collision_obj_bboxs, |lbbox, rbbox| {
+            if lbbox.min.y == rbbox.min.y {
+                return lbbox.max.y < rbbox.max.y;
+            }
+            lbbox.min.y < rbbox.min.y
+        });
+        let mut object_y_ranges: Vec<(i32, i32)> = vec![(0, 0)];
+        for bbox in &collision_obj_bboxs {
+            if object_y_ranges.last().unwrap().1 as f64 >= bbox.min.y {
+                object_y_ranges.last_mut().unwrap().1 = bbox.max.y as i32;
+            } else {
+                object_y_ranges.push((bbox.min.y as i32, bbox.max.y as i32));
+            }
+        }
+        if object_y_ranges.last().unwrap().1 < self.m_plate_height {
+            object_y_ranges.push((self.m_plate_height, self.m_plate_height));
+        }
+        let mut lower_y_pos: i32 = -1;
+        let mut upper_y_pos: i32 = -1;
+        let unscaled_curr_pos = point_lrint(
+            unscale_(ctx.curr_pos.x as f64) - self.m_plate_offset.x as f64,
+            unscale_(ctx.curr_pos.y as f64) - self.m_plate_offset.y as f64,
+        );
+        for idx in 1..object_y_ranges.len() {
+            if unscaled_curr_pos.y >= object_y_ranges[idx - 1].1 as i64 && unscaled_curr_pos.y <= object_y_ranges[idx].0 as i64 {
+                lower_y_pos = object_y_ranges[idx - 1].1;
+                upper_y_pos = object_y_ranges[idx].0;
+                break;
+            }
+        }
+        if lower_y_pos == -1 && upper_y_pos == -1 {
+            return vec![self.m_bed_polygon.clone()];
+        }
+        vec![
+            Polygon::from_points(vec![
+                point_lrint(scale_(0.0), scale_(0.0)),
+                point_lrint(scale_(self.m_plate_width as f64), scale_(0.0)),
+                point_lrint(scale_(self.m_plate_width as f64), scale_(lower_y_pos as f64)),
+                point_lrint(scale_(0.0), scale_(lower_y_pos as f64)),
+            ]),
+            Polygon::from_points(vec![
+                point_lrint(scale_(0.0), scale_(upper_y_pos as f64)),
+                point_lrint(scale_(self.m_plate_width as f64), scale_(upper_y_pos as f64)),
+                point_lrint(scale_(self.m_plate_width as f64), scale_(self.m_plate_height as f64)),
+                point_lrint(scale_(0.0), scale_(self.m_plate_height as f64)),
+            ]),
+        ]
+    }
+
+    /// TimelapsePosPicker.cpp:467-478 `get_object_center(obj)`, scaled data.
+    fn get_object_center(&self, obj: Option<usize>) -> Point {
+        let obj = match obj {
+            Some(obj) => obj,
+            None => return Point::new(0, 0),
+        };
+        let instance_bbox = self.m_real_instance_bboxes[obj][0];
+        let min_p = point_lrint(instance_bbox.min.x, instance_bbox.min.y);
+        let max_p = point_lrint(instance_bbox.max.x, instance_bbox.max.y);
+        point_lrint(scale_(((min_p.x + max_p.x) / 2) as f64), scale_(((min_p.y + max_p.y) / 2) as f64))
+    }
+
+    /// TimelapsePosPicker.cpp:499-538 `pick_pos_for_curr_layer(const PosPickCtx& ctx)`, scaled data.
+    fn pick_pos_for_curr_layer(&self, ctx: &LivePosPickCtx) -> Point {
+        let mut height_gap: f32 = 0.0;
+        if ctx.curr_extruder_id != ctx.picture_extruder_id {
+            if self.m_liftable_extruder_id.is_some()
+                && Some(ctx.picture_extruder_id) != self.m_liftable_extruder_id
+                && self.m_extruder_height_gap.is_some()
+            {
+                height_gap = -self.m_extruder_height_gap.unwrap() as f32;
+            }
+        }
+        let by_object = self.m_print_seq == PrintSequence::ByObject;
+        let has_printed = by_object && ctx.printed_objects.as_ref().is_some_and(|p| !p.is_empty());
+        let object_list: Vec<usize> = self.get_object_list(&ctx.printed_objects);
+        let layer_slices: ExPolygons = self.collect_object_slices_data(ctx.curr_print_z, height_gap, &object_list, by_object);
+        let camera_limit_areas: Vec<Polygon> = self.collect_limit_areas_for_camera(&object_list);
+        let mut rod_limit_areas: Vec<Polygon> = Vec::new();
+        if has_printed {
+            rod_limit_areas = self.collect_limit_areas_for_rod(&object_list, ctx);
+        }
+        let unplacable_area: ExPolygons =
+            union_ex_expolygons_polygons(&union_ex_expolygons_polygons(&layer_slices, &camera_limit_areas), &rod_limit_areas);
+        let extruder_printable_area: ExPolygons = self.m_extruder_printable_area[ctx.curr_extruder_id as usize].clone();
+        let mut safe_area: ExPolygons = _clipper_ex(
+            ClipType::ctDifference,
+            &expolygons_paths(&extruder_printable_area),
+            &expolygons_paths(&unplacable_area),
+            ApplySafetyOffset::No,
+            PolyFillType::pftNonZero,
+        );
+        safe_area = opening_ex(&safe_area, scale_(FILTER_THRESHOLD as f64) as f32);
+        let center_p: Point = if has_printed {
+            self.get_object_center(ctx.printed_objects.as_ref().unwrap().last().copied())
+        } else {
+            self.get_objects_center(&object_list)
+        };
+        let mut path_collision_area: ExPolygons = ExPolygons::new();
+        if has_printed {
+            let mut object_without_curr = ctx.printed_objects.clone();
+            if let Some(object_without_curr) = object_without_curr.as_mut() {
+                if !object_without_curr.is_empty() {
+                    object_without_curr.pop();
+                }
+            }
+            let object_list_without_curr = self.get_object_list(&object_without_curr);
+            let layer_slices_without_curr: ExPolygons =
+                self.collect_object_slices_data(ctx.curr_print_z, height_gap, &object_list_without_curr, by_object);
+            path_collision_area = union_ex_expolygons_polygons(&layer_slices_without_curr, &rod_limit_areas);
+        }
+        pick_pos_internal(&center_p, &safe_area, &path_collision_area, by_object, &ctx.farthest_point)
     }
 
     /// TimelapsePosPicker.cpp:455-464 `pick_pos(const PosPickCtx& ctx)`: `None` for the per-layer pick.
