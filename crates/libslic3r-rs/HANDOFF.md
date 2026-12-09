@@ -10,9 +10,10 @@ still contains unsafe Rust on each target, as recorded by the locked audit. How 
 
 ## Where things stand
 
-- **Parity (R1048), against this repository's `slicer_cli` (Bambu Studio 02.09.01.70):**
+- **Parity (R1049), against this repository's `slicer_cli` (Bambu Studio 02.09.01.70):**
   Benchy classic 190,680 lines in order (100.00%), Benchy arachne 243,167 (100.00%), Majora
-  2,864,040 (99.86%), prime tower 99.96%. `docs/rust-engine/README.md` has what the numbers
+  2,867,951 (100.00%, byte-identical) against the one-worker `slicer_cli` and 2,863,693 (99.85%)
+  against the kept multi-threaded run, prime tower 99.96%. `docs/rust-engine/README.md` has what the numbers
   rest on and where each fixture stands; `docs/rust-engine/parity/rounds-R809-on.md` is the
   round log from R809, `docs/rust-engine/PARITY_STATUS.md` (to R471) and
   `docs/rust-engine/parity/rounds-R472-R808.md` the rounds against the 02.06.00.51 engine.
@@ -52,7 +53,7 @@ still contains unsafe Rust on each target, as recorded by the locked audit. How 
 
 ## Test status
 
-R1048 on macOS arm64: `cargo test -p slicer --lib --tests --no-fail-fast -- --skip
+R1049 on macOS arm64: `cargo test -p slicer --lib --tests --no-fail-fast -- --skip
 test_tree_support_many_layers` gives 2,945 passed, 0 failed, three ignored (a timing diagnostic, and `print_dropped_keys` and `print_dropped_region_keys`, which list the keys `set_deserialize` leaves out) and one filtered test (debug profile), and `cargo test -p
 slicer-cli-rust` 39 passed. The two sorting tests that used to run separately in both
 Clipper variants now run in `libcxx-sort`, along with a third native ordering test. R913 settled the 67 that failed in R912 one by one against the pin (a

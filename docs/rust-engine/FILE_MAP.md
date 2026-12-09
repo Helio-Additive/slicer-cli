@@ -10069,14 +10069,14 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 
 - partial: `slice_make_lines` :511 and `slice_make_lines` :483 (57%, 0.49x)
 - partial: `chain_lines_by_triangle_connectivity` :1063 and `chain_lines_by_triangle_connectivity` :610 (54%, 0.99x)
-- stub: `make_loops` :1433 and `IntersectionLines::make_loops` :3017 (0%, 0.01x)
-- divergent: `make_loops` :1534 and `[IntersectionLines]::make_loops` :3029 (8%, 0.03x)
-- partial: `make_slab_loops` :1589 and `make_slab_loops` :2829 (38%, 0.44x)
-- partial: `make_expolygons_simple` :1716 and `make_expolygons_simple` :1320 (46%, 0.44x)
-- partial: `make_expolygons` :1852 and `make_expolygons` :1374 (43%, 1.4x)
-- partial: `slice_mesh` :1982 and `indexed_triangle_set::slice_mesh` :3047 (41%, 0.54x)
-- partial: `slice_mesh_slabs` :2177 and `slice_mesh_slabs` :2906 (34%, 0.4x)
-- divergent: `cut_mesh` :2727 and `indexed_triangle_set::cut_mesh` :4415 (9%, 0.04x)
+- stub: `make_loops` :1433 and `IntersectionLines::make_loops` :3018 (0%, 0.01x)
+- divergent: `make_loops` :1534 and `[IntersectionLines]::make_loops` :3030 (8%, 0.03x)
+- partial: `make_slab_loops` :1589 and `make_slab_loops` :2830 (38%, 0.44x)
+- partial: `make_expolygons_simple` :1716 and `make_expolygons_simple` :1321 (46%, 0.44x)
+- partial: `make_expolygons` :1852 and `make_expolygons` :1375 (43%, 1.4x)
+- partial: `slice_mesh` :1982 and `indexed_triangle_set::slice_mesh` :3048 (41%, 0.54x)
+- partial: `slice_mesh_slabs` :2177 and `slice_mesh_slabs` :2907 (34%, 0.4x)
+- divergent: `cut_mesh` :2727 and `indexed_triangle_set::cut_mesh` :4416 (9%, 0.04x)
 
 Missing in the Rust file:
 
@@ -10093,49 +10093,49 @@ Rust only:
 - `upper_bound` :471
 - `slice_make_lines_single` :506
 - `OpenPolyline::new` :590
-- `find_first_unskipped` :736
-- `ClosestPointLookup::new` :989
-- `ClosestPointLookup::point_of` :1020
-- `ClosestPointLookup::insert` :1033 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arachne/utils/SparseLineGrid`, `Arachne/utils/SparsePointGrid`
-- `ClosestPointLookup::erase` :1041 — C++ has it in `AppConfig`, `Config`, `Point`
-- `ClosestPointLookup::find` :1055 — C++ has it in `MeasureUtils`, `Point`, `SLAPrintSteps`
-- `make_loops_single` :1229
-- `make_loops_layers` :1253
-- `remove_short_backtracks_polygon` :1458
-- `MeshSlicingParams::default` :1598
-- `MeshSlicingParamsEx::default` :1625
-- `slice_mesh_its` :1638
-- `slice_facet_intersection_fma` :1798
-- `slice_facet_intersection_coord` :1808
-- `scaled_f32` :1819
-- `slice_mesh_its_identity` :1829
-- `slice_mesh_ex_its_identity` :1852
-- `slice_mesh_plane_its` :1897
-- `dp_distance_to_squared` :2003
-- `dp_douglas_peucker` :2030
-- `dp_simplify_ring` :2075
-- `expolygon_simplify` :2093
-- `slice_mesh_ex_its` :2132
-- `its_from_triangle_mesh` :2266
-- `slice_mesh_at_z_params` :2293
-- `slice_mesh_at_z_ex` :2314
-- `slice_mesh_at_z` :2327
-- `slice_mesh` :2340
-- `slice_mesh_ex` :2363
-- `to_2d_coord` :2404
-- `slice_mesh_at_z_transformed` :2978
-- `slice_make_lines_raw` :3275
-- `make_expolygons_simple_at_plane` :3313
-- `_unscale_marker` :3331
-- `transform_flat` :3431
-- `transform_verts_unified` :3447
-- `slice_mesh_slabs_trafo` :3500
-- `transform_verts_for_slicing` :3559
-- `transform_verts_affine_f32_pair` :3574
-- `is_equal_vec3f` :3594
-- `to_2d_f` :3600
-- `lower_bound_by_predicate` :3787 — C++ has it in `libslic3r`
-- `cut_mesh_plane_points` :4432
+- `find_first_unskipped` :737
+- `ClosestPointLookup::new` :990
+- `ClosestPointLookup::point_of` :1021
+- `ClosestPointLookup::insert` :1034 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arachne/utils/SparseLineGrid`, `Arachne/utils/SparsePointGrid`
+- `ClosestPointLookup::erase` :1042 — C++ has it in `AppConfig`, `Config`, `Point`
+- `ClosestPointLookup::find` :1056 — C++ has it in `MeasureUtils`, `Point`, `SLAPrintSteps`
+- `make_loops_single` :1230
+- `make_loops_layers` :1254
+- `remove_short_backtracks_polygon` :1459
+- `MeshSlicingParams::default` :1599
+- `MeshSlicingParamsEx::default` :1626
+- `slice_mesh_its` :1639
+- `slice_facet_intersection_fma` :1799
+- `slice_facet_intersection_coord` :1809
+- `scaled_f32` :1820
+- `slice_mesh_its_identity` :1830
+- `slice_mesh_ex_its_identity` :1853
+- `slice_mesh_plane_its` :1898
+- `dp_distance_to_squared` :2004
+- `dp_douglas_peucker` :2031
+- `dp_simplify_ring` :2076
+- `expolygon_simplify` :2094
+- `slice_mesh_ex_its` :2133
+- `its_from_triangle_mesh` :2267
+- `slice_mesh_at_z_params` :2294
+- `slice_mesh_at_z_ex` :2315
+- `slice_mesh_at_z` :2328
+- `slice_mesh` :2341
+- `slice_mesh_ex` :2364
+- `to_2d_coord` :2405
+- `slice_mesh_at_z_transformed` :2979
+- `slice_make_lines_raw` :3276
+- `make_expolygons_simple_at_plane` :3314
+- `_unscale_marker` :3332
+- `transform_flat` :3432
+- `transform_verts_unified` :3448
+- `slice_mesh_slabs_trafo` :3501
+- `transform_verts_for_slicing` :3560
+- `transform_verts_affine_f32_pair` :3575
+- `is_equal_vec3f` :3595
+- `to_2d_f` :3601
+- `lower_bound_by_predicate` :3788 — C++ has it in `libslic3r`
+- `cut_mesh_plane_points` :4433
 
 ### `TriangleSelector` (.cpp+.hpp) and `triangle_selector.rs`
 

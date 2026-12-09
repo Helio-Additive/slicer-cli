@@ -4247,13 +4247,13 @@ impl SeamPlacer {
         // edge of a square hole the inner seam lands on.
         let new_scale = |v: f32| -> i64 {
             if crate::faithful_gate("SEAM_NEW_SCALE_TRUNC") {
-                // R1023 SEAM_NEW_SCALE_NARROW (opt-in, off unless `=1`): see `new_scale_narrowed`.
-                // With it Majora layer 355 is the bytes of every saved run of slicer_cli (less
-                // the M73 lines) and no other extrusion line of the four fixtures moves; it is
-                // opt-in because the layer's time changes with the seam, and the M73 lines after
-                // it then sit one line away from the kept reference run's more often (Majora
-                // -32 in order against that run, all of it M73 lines).
-                if crate::opt_in_gate("SEAM_NEW_SCALE_NARROW") {
+                // R1023 SEAM_NEW_SCALE_NARROW (faithful since R1049, on unless `=0`): see
+                // `new_scale_narrowed`. With it Majora layer 355 is the bytes of every saved run of
+                // slicer_cli (less the M73 lines) and no other extrusion line of the four fixtures
+                // moves. It was opt-in until the Majora and H2D references became the one-thread
+                // slicer_cli's (R1049): the M73 lines after that layer sat one line away from the
+                // kept multi-threaded run's more often (Majora -32 in order against that run).
+                if crate::faithful_gate("SEAM_NEW_SCALE_NARROW") {
                     return new_scale_narrowed(v);
                 }
                 (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64

@@ -17,6 +17,10 @@ re-measured against it through the gates (`NAME=0`), which is where the "before"
 numbers come from. From R810 the STL jobs' settings bundle also keeps
 `printer_model`, so `slicer_cli` treats the printer as the Bambu Lab printer it
 is (main.cpp 11010-11023); without it the oracle left out the Bambu-only lines.
+From R1049, at the owner's decision, Majora's and the H2D job's kept G-code is
+that of a `slicer_cli` limited to one worker, which gives the same bytes on
+every run; the Majora column names its reference from R1049 on, with the kept
+multi-threaded run scored beside it.
 
 ## Baseline
 
@@ -273,9 +277,23 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1046 | A 3MF object with a modifier part in the pin's frame; a prime tower turned by its rotation angle; the toolpath conflict check with the fake wipe tower; the 3MF layer height profile and height ranges; CGAL's 3D Delaunay triangulation and triangulate_hole's default call in cgal-min; qhull's initial simplex and facet planes; mcut-min begun; ConflictChecker, Eigen's homogeneous product, Polygon::transform and nineteen 3MF functions verified; eleven jobs joined the identical list. | Format/bbs_3mf, PrintObjectSlice, PrintObject, GCode, GCode/WipeTower, GCode/ConflictChecker, Print, Format/3mf, TriangleMesh, Polygon, Point, TriangleMeshSlicer, MeshBoolean, TextureToColor, CGAL, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1047 | The command line's conflict refusal and event, `--no-check`, the printable-area check with the G-code processor's arc interpolation; painted objects by object; a Print without objects; the seam before the first move; the sequential clearance check; qhull's hull to the premerge's facet merge; mcut-min to the kernel's inputs; Eigen's coefficient-wise operations, reductions, AlignedBox and Translation2d; twelve jobs joined the identical list. | GCode, GCode/GCodeProcessor, GCode/ConflictChecker, GCode/ToolOrdering, Print, Format/bbs_3mf, Config, PrintConfig, BoundingBox, Eigen, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1048 | Several painted objects as several objects for every job, and their flush into each object's infill with a prime tower; several plain 3MF items as several objects; the `clearance_violation` event; the brim around the fake prime tower; the seam's search radius and occlusion; aligned rectilinear, anchoring and plane-path infill; the first-layer box of the start G-code; the unlift's travel acceleration; qhull's whole "Qt" hull; mcut's kernel `dispatch` and `preproc`; Fifty-eight jobs joined the identical list. | Format/bbs_3mf, Print, Brim, GCode, GCode/SeamPlacer, GCode/ConflictChecker, GCode/PrintExtents, GCode/GCodeProcessor, GCodeWriter, Fill, BoundingBox, PrintConfig, Model, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1049 | Majora's and the H2D job's references re-recorded from the one-worker `slicer_cli` (the owner's decision); `TMS_CHAIN_LIBCXX_SORT`, `ARACHNE_UQM_LIBCXX_SORT` and `SEAM_NEW_SCALE_NARROW` faithful: Majora and the H2D job byte-identical to it. | TriangleMeshSlicer, Arachne/SkeletalTrapezoidation, GCode/SeamPlacer | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1049 (the coordinator alone). The owner had Majora's and the H2D job's
+  references re-recorded from the one-worker `slicer_cli` (run twice, the
+  same bytes, which are also those of R967's and R965's one-worker runs), so
+  the three gates of R1023 became faithful: `TMS_CHAIN_LIBCXX_SORT`
+  (TriangleMeshSlicer.cpp 1079-1080), `ARACHNE_UQM_LIBCXX_SORT`
+  (SkeletalTrapezoidation.cpp 1488) and `SEAM_NEW_SCALE_NARROW`
+  (SeamPlacer.cpp 1597, 1619). Majora is byte-identical to the one-worker
+  run (2,867,951 of 2,867,951 in order) and at 2,863,693 against the kept
+  multi-threaded run (2,864,040 before); the H2D job is byte-identical to
+  the one-worker run (4,616,014) and at 4,614,210 and 4,615,158 against the
+  two kept multi-threaded runs (4,614,342 and 4,614,863 before). With the
+  three gates =0 both keep R1048's bytes. The Benchys and the one hundred and ninety-two
+  identical jobs keep their bytes.
 - R1048. The fixtures keep R1047's bytes with the round's twenty-two new
   faithful gates on and =0 (`THREEMF_SEVERAL_PAINTED_OBJECTS` is faithful
   now); Majora and the H2D job are scored, as before, against the kept

@@ -306,28 +306,34 @@ the multi-material segmentation differs between runs on 80 of its 656 layers.
 In-order matched lines (`seq_parity.py`) against this repository's `slicer_cli`
 (Bambu Studio 02.09.01.70), both programs built on one machine with the same
 Eigen (5.0.1) and Boost (1.90). `slicer_cli` is not reproducible run to run, so
-one oracle G-code per fixture is kept and every round is scored against it. The
+one oracle G-code per fixture is kept and every round is scored against it.
+Since R1049 the kept G-code of Majora and of the H2D job is that of a
+`slicer_cli` limited to one worker, which gives the same bytes on every run;
+the kept multi-threaded runs are still scored and named beside it. The
 round log is [`parity/rounds-R809-on.md`](parity/rounds-R809-on.md). The checklist of every C++ file and function with its
 status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is chosen from it. What still runs as C++
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1048) |
+| Fixture | As brought over (R808) | Now (R1049) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
-| Majora | 1,512,438 (55.88%) | 2,864,040 (99.86%) |
+| Majora, against the one-worker `slicer_cli` | | 2,867,951 (100.00%) |
+| Majora, against the kept multi-threaded run | 1,512,438 (55.88%) | 2,863,693 (99.85%) |
 | Majora, prime tower | 83.5% | 99.96% |
 
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1048:
+missing most often. Lines of the oracle's body the port has verbatim, at R1049:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
-(100.0%), Majora 3,022,796 of 3,024,752 (99.9%).
+(100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
+and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1048 matches 4,614,342 and 4,614,863 motion lines in order against the
-two saved C++ runs (99.96% and 99.97% of the Rust body). The R960 short-wipe fix added
+On the H2D Majora job, R1049 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
+two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
 match against each run and makes layer 671 byte-identical apart from M73 progress.
 R964 matches two more wipe retractions verbatim on each of Majora and H2D. The
@@ -353,9 +359,11 @@ byte-identical, on Majora and on the H2D job, to that of a `slicer_cli` linked
 with one more object file holding a static
 `tbb::global_control(max_allowed_parallelism, 1)`; that one-worker program
 gives the same bytes on every run. Both Benchys stay byte-identical with the
-three gates set. The gates stay opt-in because the kept multi-threaded runs
-score that arm lower (Majora 2,863,693 in order; `slicer_cli`'s own reruns
-score 2,863,766 to 2,864,266 against the kept run).
+three gates set. The gates were opt-in until R1049 because the kept
+multi-threaded runs score that arm lower (Majora 2,863,693 in order;
+`slicer_cli`'s own reruns score 2,863,766 to 2,864,266 against the kept
+run); R1049 made them faithful when the owner had Majora's and the H2D
+job's references re-recorded from the one-worker program.
 
 R1024 took jobs the four fixtures do not cover; the fixtures keep their bytes.
 The brim (`Brim.cpp` `make_brim`) now runs by default on the STL and the 3MF
@@ -774,6 +782,14 @@ qhull's whole "Qt" hull with its merges and triangulation, and
 output conversion, all bit for bit. Majora and the H2D job keep their
 scores against the kept multi-threaded runs. Fifty-eight jobs joined the
 byte-identical list, one hundred and ninety-two in all. The fixtures keep
+their bytes.
+
+R1049 scores Majora and the H2D job against the one-worker `slicer_cli`, at
+the owner's decision, and makes the three gates of R1023 faithful: both jobs
+are byte-identical to it. Against the kept multi-threaded runs Majora moves
+from 2,864,040 to 2,863,693 lines in order and the H2D job from 4,614,342 and
+4,614,863 to 4,614,210 and 4,615,158, inside the spread of `slicer_cli`'s
+own reruns. The Benchys and the one hundred and ninety-two identical jobs keep
 their bytes.
 
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
