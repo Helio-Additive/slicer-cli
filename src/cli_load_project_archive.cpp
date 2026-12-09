@@ -25,6 +25,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r_version.h"
+#include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -129,8 +130,18 @@ static int read_3mf_archive(const CliOptions& o, PlateOutcome& outcome, int load
 #ifdef ENGINE_SNAPMAKER
     slicer_cli::convert_flow_type_spelling(config, archive.config_subst, "3mf:project_settings.config");
 #endif
+    // A project line with no key is not a setting. Bambu Studio writes one for
+    // every object (<metadata face_count="..."/>, bbs_3mf.cpp:8645 at 56a57d0).
+    // BambuStudio (bbs_3mf.cpp:4918 at 56a57d0) and OrcaSlicer (bbs_3mf.cpp:4583
+    // at f92a7c0) skip such a line on read. Snapmaker Orca has no such skip
+    // (bbs_3mf.cpp:4224 at bac6fd5): it applies the line as an object setting
+    // with an empty name (bbs_3mf.cpp:2080), and Config.cpp:586 records that
+    // name as unknown. Drop it, so the event and result.json name real settings
+    // only, the same on every engine.
+    auto& unknown_keys = archive.config_subst.unrecogized_keys;   // sic — upstream spelling
+    unknown_keys.erase(std::remove(unknown_keys.begin(), unknown_keys.end(), std::string()), unknown_keys.end());
     emit_config_substitutions(archive.config_subst, "3mf:project_settings.config");
-    outcome.unknown_settings = archive.config_subst.unrecogized_keys;   // sic — upstream spelling
+    outcome.unknown_settings = unknown_keys;
 #ifdef ENGINE_SNAPMAKER
     if (result)
         slicer_cli::warn_newer_project_schema(config);
