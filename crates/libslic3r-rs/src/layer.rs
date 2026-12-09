@@ -3830,6 +3830,20 @@ impl Layer {
             // TODO: Implement Fill factory (Fill::new_from_type)
 
             let fill_pattern = surface_fill.params.pattern;
+            // R1048 FILL_PLANE_PATH_PIN (on unless =0): ipHilbertCurve, ipArchimedeanChords and ipOctagramSpiral are
+            // filled by FillPlanePath (FillBase.cpp new_from_type, FillPlanePath.cpp 69-157) with single-width
+            // polylines; fill/mod.rs folds them into Concentric. =0: filled as concentric, as before.
+            let plane_path = if crate::faithful_gate("FILL_PLANE_PATH_PIN") {
+                use crate::fill::fill_plane_path::PlanPathPattern;
+                match surface_fill.params.pin_pattern {
+                    Some(crate::print_config::InfillPattern::HilbertCurve) => Some(PlanPathPattern::HilbertCurve),
+                    Some(crate::print_config::InfillPattern::ArchimedeanChords) => Some(PlanPathPattern::ArchimedeanChords),
+                    Some(crate::print_config::InfillPattern::OctagramSpiral) => Some(PlanPathPattern::OctagramSpiral),
+                    _ => None,
+                }
+            } else {
+                None
+            };
 
             // FILL_CONCENTRIC_PIN (on unless =0): ipConcentric as group_fills left it, that is
             // the CONFIGURED pattern of a surface (Fill.cpp:239, 264-282), is filled by
@@ -3911,7 +3925,7 @@ impl Layer {
             // (Z-clipper) prunes/re-seeds the bead set vs the plain concentric path;
             // it needs the lower layer's unsupport areas + sparse anchor polygons
             // (Fill.cpp:638-675). Both are now ported.
-            if matches!(
+            if plane_path.is_none() && matches!(
                 fill_pattern,
                 InfillPattern::Concentric | InfillPattern::FloatingConcentric
             ) {
@@ -4174,6 +4188,10 @@ impl Layer {
                 zigzag_rotate_step: zag.zigzag_rotate_step,
                 symmetric_y_axis: zag.symmetric_y_axis,
                 locked_zag: false,
+                // R1048 FILL_ALIGNED_RECTILINEAR (faithful): ipAlignedRectilinear keeps its own filler class
+                // (FillBase.cpp 45, FillRectilinear.hpp 36-44: the same angle on every layer). =0: as Rectilinear.
+                aligned_rectilinear: crate::faithful_gate("FILL_ALIGNED_RECTILINEAR")
+                    && surface_fill.params.pin_pattern == Some(crate::print_config::InfillPattern::AlignedRectilinear),
             };
 
             // Fill.cpp:735-747
@@ -4430,6 +4448,21 @@ impl Layer {
                 let mut route_island_end: Vec<usize> = Vec::new();
                 let mut route_scan_angle: f32 = 0.0;
                 let generated = match fill_pattern {
+                    // R1048 FILL_PLANE_PATH_PIN: FillPlanePath through Fill::fill_surface (FillBase.cpp 99-113).
+                    InfillPattern::Concentric if plane_path.is_some() => {
+                        fss_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_plane_path_pin(
+                            &[expoly],
+                            &infill_config,
+                            fill_layer_id,
+                            plane_path.unwrap(),
+                            resolution,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                            self.object_bounding_box.as_ref(),
+                        )
+                    }
                     // R1034 FILL_ADAPTIVE_OCTREE_PIN: FillAdaptive::Filler through Fill::fill_surface
                     // (FillBase.cpp 99-113, FillAdaptive.cpp 1326-1417) with the FillParams of Fill.cpp 789-797
                     // and `f->z = this->print_z` (Fill.cpp 703).
@@ -5207,8 +5240,11 @@ impl Layer {
                 // collections whose internal order native preserves (no_sort=true
                 // fillers, FillBase.hpp:149 overrides). A/B: benchy-arachne content
                 // +5,892 / in-order +1,481; Majora and benchy classic neutral.
+                // R1048 FILL_PLANE_PATH_PIN: FillPlanePath keeps the base `no_sort()` false (FillPlanePath.hpp), though
+                // fill/mod.rs folds its patterns into Concentric.
                 collection.no_sort = crate::faithful_gate("FILL_NO_SORT")
                     && !surface_fill.params.bridge
+                    && plane_path.is_none()
                     && matches!(
                         fill_pattern,
                         InfillPattern::Concentric
@@ -5842,6 +5878,20 @@ impl Layer {
             }
 
             let fill_pattern = surface_fill.params.pattern;
+            // R1048 FILL_PLANE_PATH_PIN (on unless =0): ipHilbertCurve, ipArchimedeanChords and ipOctagramSpiral are
+            // filled by FillPlanePath (FillBase.cpp new_from_type, FillPlanePath.cpp 69-157) with single-width
+            // polylines; fill/mod.rs folds them into Concentric. =0: filled as concentric, as before.
+            let plane_path = if crate::faithful_gate("FILL_PLANE_PATH_PIN") {
+                use crate::fill::fill_plane_path::PlanPathPattern;
+                match surface_fill.params.pin_pattern {
+                    Some(crate::print_config::InfillPattern::HilbertCurve) => Some(PlanPathPattern::HilbertCurve),
+                    Some(crate::print_config::InfillPattern::ArchimedeanChords) => Some(PlanPathPattern::ArchimedeanChords),
+                    Some(crate::print_config::InfillPattern::OctagramSpiral) => Some(PlanPathPattern::OctagramSpiral),
+                    _ => None,
+                }
+            } else {
+                None
+            };
 
             // Fill.cpp:786-812
             // C++: switch over pattern; ipCount / ipSupportBase -> continue.
@@ -5932,6 +5982,10 @@ impl Layer {
                 zigzag_rotate_step: zag.zigzag_rotate_step,
                 symmetric_y_axis: zag.symmetric_y_axis,
                 locked_zag: false,
+                // R1048 FILL_ALIGNED_RECTILINEAR (faithful): ipAlignedRectilinear keeps its own filler class
+                // (FillBase.cpp 45, FillRectilinear.hpp 36-44: the same angle on every layer). =0: as Rectilinear.
+                aligned_rectilinear: crate::faithful_gate("FILL_ALIGNED_RECTILINEAR")
+                    && surface_fill.params.pin_pattern == Some(crate::print_config::InfillPattern::AlignedRectilinear),
             };
 
             // Fill.cpp:862-871
@@ -6135,6 +6189,59 @@ impl Layer {
 
                 let mut rect_connected = false;
                 let generated = match fill_pattern {
+                    // R1048 FILL_PLANE_PATH_PIN: the anchors of a plane path sparse infill are FillPlanePath's
+                    // (Fill.cpp 912-971), not connected again.
+                    InfillPattern::Concentric if plane_path.is_some() => {
+                        rect_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_plane_path_pin(
+                            &[expoly],
+                            &infill_config,
+                            self.fill_layer_id(),
+                            plane_path.unwrap(),
+                            self.object().print().config().resolution,
+                            surface_fill.params.multiline,
+                            surface_fill.params.anchor_length as f64,
+                            surface_fill.params.anchor_length_max as f64,
+                            self.object_bounding_box.as_ref(),
+                        )
+                    }
+                    // R1048 FILL_ANCHOR_CONCENTRIC_PIN (on unless =0): Fill.cpp 912-971 create the region's own filler,
+                    // so the anchors of a concentric sparse infill are FillConcentric::fill_surface's (FillBase.cpp
+                    // 99-113; FillConcentric.cpp 18-64 with `params.use_arachne` false, Fill.cpp 954: the loops split at
+                    // the point nearest the last one and clipped by `loop_clipping`, Fill.cpp 943), not connected again;
+                    // a floating vertical shell above reads them as `lower_sparse_polys` (Fill.cpp 759-765). =0 takes
+                    // the generate_infill helper and connect_infill as before.
+                    InfillPattern::Concentric
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Concentric)
+                            && crate::faithful_gate("FILL_ANCHOR_CONCENTRIC_PIN") =>
+                    {
+                        rect_connected = true;
+                        // Fill.cpp:943 `f->loop_clipping = coord_t(scale_(nozzle_diameter) * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER)`
+                        let loop_clipping = ((surface_fill.params.flow.nozzle_diameter()
+                            / crate::libslic3r::SCALING_FACTOR)
+                            * 0.15) as crate::Coord;
+                        // Fill.cpp:948-958
+                        let mut fp = crate::fill::FillParams::new();
+                        fp.density = density;
+                        fp.multiline = surface_fill.params.multiline;
+                        fp.dont_adjust = false;
+                        fp.anchor_length = surface_fill.params.anchor_length as f64;
+                        fp.anchor_length_max = surface_fill.params.anchor_length_max as f64;
+                        fp.resolution = self.object().print().config().resolution;
+                        fp.use_arachne = false;
+                        fp.layer_height = self.height;
+                        // Fill.cpp:966-972: the spacing reset for each expolygon, `Fill::overlap` 0.
+                        let mut filler = crate::fill::fill_concentric::FillConcentric {
+                            spacing: surface_fill.params.spacing,
+                            loop_clipping,
+                            print_config: self.print_config.as_deref(),
+                            print_object_config: self.object_config.as_deref(),
+                        };
+                        let mut surface = surface_fill.surface.clone();
+                        surface.expolygon = expoly.clone();
+                        filler.fill_surface(&surface, &fp, 0.0).into_iter().map(InfillPath::Line).collect()
+                    }
                     // R1032 FILL_ANCHOR_HONEYCOMB_PIN (on unless =0): Fill.cpp 912 / 971 create the
                     // region's own filler, so the anchors of a honeycomb sparse infill are FillHoneycomb's
                     // (FillBase.cpp 99-113, FillHoneycomb.cpp 9-84, connected there), the lines make_fills
@@ -6189,6 +6296,23 @@ impl Layer {
                             surface_fill.params.multiline,
                             surface_fill.params.anchor_length as f64,
                             surface_fill.params.anchor_length_max as f64,
+                        )
+                    }
+                    // R1048 FILL_ANCHOR_LINE_PIN (on unless =0): Fill.cpp 912-971 create the region's own filler, so the
+                    // anchors of an ipLine sparse infill are FillLine's (FillBase.cpp 44 and 99-113, FillLine.cpp 10-120),
+                    // as make_fills lays them behind FILL_LINE_PIN, and nothing connects them again; =0 lays them as
+                    // a rectilinear infill, as before.
+                    InfillPattern::Rectilinear
+                        if surface_fill.params.pin_pattern
+                            == Some(crate::print_config::InfillPattern::Line)
+                            && crate::fill::fill_line::fill_line_pin()
+                            && crate::faithful_gate("FILL_ANCHOR_LINE_PIN") =>
+                    {
+                        rect_connected = true;
+                        crate::fill::fill_rectilinear::generate_fill_line_pin(
+                            &[expoly],
+                            &infill_config,
+                            self.fill_layer_id(),
                         )
                     }
                     InfillPattern::Rectilinear | InfillPattern::Grid => {

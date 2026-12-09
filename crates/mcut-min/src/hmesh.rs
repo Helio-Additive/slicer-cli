@@ -941,4 +941,30 @@ impl hmesh_t {
     pub fn raw_state(&self) -> (&[vertex_data_t], &[edge_data_t], &[halfedge_data_t], &[face_data_t]) {
         (&self.m_vertices, &self.m_edges, &self.m_halfedges, &self.m_faces)
     }
+
+    /// A mesh with the given raw element arrays and free lists (the inverse of [`hmesh_t::raw_state`]
+    /// plus the removed lists), for tests that rebuild a mesh the library left with removed
+    /// elements.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_raw_state(
+        vertices: Vec<vertex_data_t>,
+        edges: Vec<edge_data_t>,
+        halfedges: Vec<halfedge_data_t>,
+        faces: Vec<face_data_t>,
+        faces_removed: Vec<face_descriptor_t>,
+        edges_removed: Vec<edge_descriptor_t>,
+        halfedges_removed: Vec<halfedge_descriptor_t>,
+        vertices_removed: Vec<vertex_descriptor_t>,
+    ) -> Self {
+        hmesh_t {
+            m_vertices: vertices,
+            m_edges: edges,
+            m_halfedges: halfedges,
+            m_faces: faces,
+            m_faces_removed: faces_removed,
+            m_edges_removed: edges_removed,
+            m_halfedges_removed: halfedges_removed,
+            m_vertices_removed: vertices_removed,
+        }
+    }
 }

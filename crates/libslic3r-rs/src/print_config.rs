@@ -8939,7 +8939,7 @@ pub mod config_def {
     }
 
     /// PrintConfig.cpp:1487-1492
-    fn assign_printer_technology_to_unknown(options: &mut t_optiondef_map, printer_technology: PrinterTechnology) {
+    pub fn assign_printer_technology_to_unknown(options: &mut t_optiondef_map, printer_technology: PrinterTechnology) {
         for (_k, kvp_second) in options.iter_mut() {
             if kvp_second.printer_technology == PrinterTechnology::PtUnknown {
                 kvp_second.printer_technology = printer_technology;

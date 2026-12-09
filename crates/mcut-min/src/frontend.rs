@@ -358,3 +358,171 @@ pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u3
     let _ = cc_face_vtx_to_is_used_flag;
     Ok(())
 }
+
+/// frontend.cpp 1906-1960, `get_connected_component_data_impl_detail`'s
+/// MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE case (threadpool arm, one block): the component's
+/// vertex coordinates in vertex order
+pub fn connected_component_data_vertex_double(cc: &crate::kernel::output_mesh_info_t) -> Vec<f64> {
+    let mesh = &cc.mesh;
+    let mut out = Vec::with_capacity(mesh.number_of_vertices() as usize * 3);
+    let mut v = mesh.vertices_begin(true);
+    while v != mesh.vertices_end() {
+        let coords = mesh.vertex(v.deref());
+        out.extend_from_slice(coords);
+        v.inc();
+    }
+    out
+}
+
+/// frontend.cpp 1763-1795, `map_internal_inputmesh_face_idx_to_user_inputmesh_face_idx(idx, cc)`:
+/// an internal input-mesh face to the user's face (through the birth-face maps of partitioned
+/// faces; cut-mesh faces offset by the user's source-mesh face count)
+pub fn map_internal_inputmesh_face_idx_to_user_inputmesh_face_idx(internal_inputmesh_face_idx: u32, cc: &crate::preproc::connected_component_t) -> u32 {
+    let user_inputmesh_face_idx;
+    let internal_input_mesh_face_idx_is_for_src_mesh = internal_inputmesh_face_idx < cc.internal_sourcemesh_face_count as u32;
+    if internal_input_mesh_face_idx_is_for_src_mesh {
+        user_inputmesh_face_idx = match cc.source_hmesh_child_to_usermesh_birth_face.get(&face_descriptor_t(internal_inputmesh_face_idx)) {
+            Some(f) => f.0,
+            None => internal_inputmesh_face_idx,
+        };
+    } else {
+        let unoffsetted_descr = match cc.cut_hmesh_child_to_usermesh_birth_face.get(&face_descriptor_t(internal_inputmesh_face_idx)) {
+            Some(f) => f.0.wrapping_sub(cc.internal_sourcemesh_face_count as u32),
+            None => internal_inputmesh_face_idx.wrapping_sub(cc.internal_sourcemesh_face_count as u32),
+        };
+        user_inputmesh_face_idx = unoffsetted_descr.wrapping_add(cc.client_sourcemesh_face_count);
+    }
+    user_inputmesh_face_idx
+}
+
+/// frontend.cpp 2773-2919, the MC_CONNECTED_COMPONENT_DATA_VERTEX_MAP case (threadpool arm, one
+/// block) into the caller's buffer: intersection points and partition vertices `UINT32_MAX`,
+/// cut-mesh vertices offset by the user's source-mesh vertex count; `Err` without a map
+pub fn connected_component_data_vertex_map(cc: &crate::preproc::connected_component_t, out: &mut [u32]) -> Result<(), &'static str> {
+    let vertex_map = &cc.kernel_hmesh_data.data_maps.vertex_map;
+    if vertex_map.is_empty() {
+        return Err("vertex map not available");
+    }
+    if out.len() > vertex_map.len() {
+        return Err("out of bounds memory access");
+    }
+    let elems_to_copy = out.len();
+    for (elem_offset, internal) in vertex_map.iter().enumerate() {
+        if elem_offset >= elems_to_copy {
+            break;
+        }
+        let internal_input_mesh_vertex_idx = internal.0;
+        let mut client_input_mesh_vertex_idx = u32::MAX;
+        let internal_input_mesh_vertex_is_intersection_point = internal_input_mesh_vertex_idx == u32::MAX;
+        if !internal_input_mesh_vertex_is_intersection_point {
+            let internal_input_mesh_vertex_is_for_source_mesh = internal_input_mesh_vertex_idx < cc.internal_sourcemesh_vertex_count as u32;
+            let vertex_exists_due_to_face_partitioning = if internal_input_mesh_vertex_is_for_source_mesh {
+                cc.source_hmesh_new_poly_partition_vertices.get(&vertex_descriptor_t(internal_input_mesh_vertex_idx)).is_some()
+            } else {
+                cc.cut_hmesh_new_poly_partition_vertices.get(&vertex_descriptor_t(internal_input_mesh_vertex_idx)).is_some()
+            };
+            if !vertex_exists_due_to_face_partitioning {
+                if !internal_input_mesh_vertex_is_for_source_mesh {
+                    let without_offset = internal_input_mesh_vertex_idx.wrapping_sub(cc.internal_sourcemesh_vertex_count as u32);
+                    client_input_mesh_vertex_idx = without_offset.wrapping_add(cc.client_sourcemesh_vertex_count);
+                } else {
+                    client_input_mesh_vertex_idx = internal_input_mesh_vertex_idx;
+                }
+            }
+        }
+        out[elem_offset] = client_input_mesh_vertex_idx;
+    }
+    Ok(())
+}
+
+/// frontend.cpp 2921-2997, the MC_CONNECTED_COMPONENT_DATA_FACE_MAP case (threadpool arm, one
+/// block) into the caller's buffer. The threadpool arm stops one element early (`(elem_offset + 1)
+/// >= elems_to_copy`, frontend.cpp 2945): the buffer's last element is never written, as in the
+/// library. `Err` without a map
+pub fn connected_component_data_face_map(cc: &crate::preproc::connected_component_t, out: &mut [u32]) -> Result<(), &'static str> {
+    let face_map = &cc.kernel_hmesh_data.data_maps.face_map;
+    if face_map.is_empty() {
+        return Err("face map not available");
+    }
+    if out.len() > face_map.len() {
+        return Err("out of bounds memory access");
+    }
+    let elems_to_copy = out.len();
+    for (elem_offset, internal) in face_map.iter().enumerate() {
+        if elem_offset + 1 >= elems_to_copy {
+            break;
+        }
+        out[elem_offset] = map_internal_inputmesh_face_idx_to_user_inputmesh_face_idx(internal.0, cc);
+    }
+    Ok(())
+}
+
+/// frontend.cpp 2999-3168, the MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION case (threadpool
+/// arm, one block): each face's vertices, a triangle as it is, a larger face through
+/// `triangulate_face` with its local indices mapped back; with a face map, each triangle's user
+/// face too (`cdt_face_map_cache`, which MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION_MAP,
+/// 3307-3367, returns). Returns the index cache and the face map cache
+pub fn connected_component_data_face_triangulation_and_map(cc: &crate::preproc::connected_component_t) -> Result<(Vec<u32>, Vec<u32>), &'static str> {
+    let mesh = &cc.kernel_hmesh_data.mesh;
+    let face_map = &cc.kernel_hmesh_data.data_maps.face_map;
+    let user_requested_cdt_face_maps = !face_map.is_empty();
+    let mut cdt_index_cache_local: Vec<u32> = Vec::new();
+    let mut cdt_face_map_cache_local: Vec<u32> = Vec::new();
+    let mut cc_face_vertices: Vec<vertex_descriptor_t> = Vec::new();
+    let mut cc_face_triangulation: Vec<u32> = Vec::new();
+    let mut f = mesh.faces_begin(true);
+    while f != mesh.faces_end() {
+        let fd = f.deref();
+        f.inc();
+        mesh.get_vertices_around_face_into(&mut cc_face_vertices, fd, 0);
+        let cc_face_vcount = cc_face_vertices.len() as u32;
+        if cc_face_vcount == 3 {
+            for v in cc_face_vertices.iter() {
+                cdt_index_cache_local.push(v.0);
+            }
+            if user_requested_cdt_face_maps {
+                let internal_inputmesh_face_idx = face_map[fd.idx()].0;
+                cdt_face_map_cache_local.push(map_internal_inputmesh_face_idx_to_user_inputmesh_face_idx(internal_inputmesh_face_idx, cc));
+            }
+        } else {
+            cc_face_triangulation.clear();
+            triangulate_face(&mut cc_face_triangulation, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
+            for (i, local_idx) in cc_face_triangulation.iter().enumerate() {
+                cdt_index_cache_local.push(cc_face_vertices[*local_idx as usize].0);
+                if user_requested_cdt_face_maps && i % 3 == 0 {
+                    let internal_inputmesh_face_idx = face_map[fd.idx()].0;
+                    cdt_face_map_cache_local.push(map_internal_inputmesh_face_idx_to_user_inputmesh_face_idx(internal_inputmesh_face_idx, cc));
+                }
+            }
+        }
+    }
+    Ok((cdt_index_cache_local, cdt_face_map_cache_local))
+}
+
+/// frontend.cpp 2999-3168, the MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION case without face
+/// maps (MeshBoolean.cpp asks for none): see [`connected_component_data_face_triangulation_and_map`]
+pub fn connected_component_data_face_triangulation(cc: &crate::kernel::output_mesh_info_t) -> Result<Vec<u32>, &'static str> {
+    let mesh = &cc.mesh;
+    let mut cdt_index_cache_local: Vec<u32> = Vec::new();
+    let mut cc_face_vertices: Vec<vertex_descriptor_t> = Vec::new();
+    let mut cc_face_triangulation: Vec<u32> = Vec::new();
+    let mut f = mesh.faces_begin(true);
+    while f != mesh.faces_end() {
+        let fd = f.deref();
+        f.inc();
+        mesh.get_vertices_around_face_into(&mut cc_face_vertices, fd, 0);
+        let cc_face_vcount = cc_face_vertices.len() as u32;
+        if cc_face_vcount == 3 {
+            for v in cc_face_vertices.iter() {
+                cdt_index_cache_local.push(v.0);
+            }
+        } else {
+            cc_face_triangulation.clear();
+            triangulate_face(&mut cc_face_triangulation, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
+            for local_idx in cc_face_triangulation.iter() {
+                cdt_index_cache_local.push(cc_face_vertices[*local_idx as usize].0);
+            }
+        }
+    }
+    Ok(cdt_index_cache_local)
+}

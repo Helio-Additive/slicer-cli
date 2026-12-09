@@ -206,6 +206,93 @@ pub struct QhT {
     pub ALLOWwide: bool,
     /// `traceridge_id`: ridge to trace, -1 for none (an unsigned id)
     pub traceridge_id: u32,
+    /// `build_cnt`: number of calls to qh_initbuild
+    pub build_cnt: i32,
+    /// `mergereport`: Ztotmerge at last report
+    pub mergereport: i32,
+    /// `REPORTfreq2`: tracemerging reporting frequency
+    pub REPORTfreq2: i32,
+    /// `AVOIDold`: true 'Q4' if avoid old->new merges
+    pub AVOIDold: bool,
+    /// `TRACEmerge`: merge to trace, 0 for none ('TMn')
+    pub TRACEmerge: i32,
+    /// `MERGEindependent`: true if merging independent sets of coplanar facets. 'Q2' disables
+    pub MERGEindependent: bool,
+    /// `MERGEvertices`: true if merging redundant vertices, 'Q3' disables or qh.hull_dim > qh_DIMmergeVertex
+    pub MERGEvertices: bool,
+    /// Not in qhT: the number of `qsort` calls on 7 or more merges or vertices with equal keys. qhull's comparators
+    /// never return 0, so the C library orders such ties (macOS and glibc differently); the port's insertion sort
+    /// agrees with macOS's qsort below 7 elements only. A diagnostic for tests; it changes nothing.
+    pub qsort_ties: i32,
+    /// `hasTriangulation`: true if triangulation created by qh_triangulate
+    pub hasTriangulation: bool,
+    /// `isRenameVertex`: true during qh_merge_pinchedvertices, disables duplicate ridge vertices in qh_checkfacet
+    pub isRenameVertex: bool,
+    /// `MERGEpinched`: true 'Q14' if merging pinched vertices due to dupridge
+    pub MERGEpinched: bool,
+    /// `DROPdim`: drops dim 'GDn' for 4-d -> 3-d output
+    pub DROPdim: i32,
+    /// `SPLITthresholds`: true if upper_/lower_threshold defines a region else qh.GOODthresholds
+    pub SPLITthresholds: bool,
+    /// `TESTvneighbors`: true 'Qv' if test vertex neighbors at end
+    pub TESTvneighbors: bool,
+    /// `QHULLfinished`: True after qhull() is finished
+    pub QHULLfinished: bool,
+    /// `DOcheckmax`: true if calling qh_check_maxout (!qh.SKIPcheckmax && qh.MERGING)
+    pub DOcheckmax: bool,
+    /// `TRIangulate`: true 'Qt' if triangulate non-simplicial facets
+    pub TRIangulate: bool,
+    /// `GETarea`: true 'Fa', 'FA', 'FS', 'PAn', 'PFn' if compute facet area/Voronoi volume in io_r.c
+    pub GETarea: bool,
+    /// `KEEParea`: 'PAn' number of largest facets to keep
+    pub KEEParea: i32,
+    /// `KEEPmerge`: 'PMn' number of facets to keep with most merges
+    pub KEEPmerge: i32,
+    /// `KEEPminArea`: 'PFn' minimum facet area to keep
+    pub KEEPminArea: RealT,
+    /// `PRINTgood`: true 'Pg' if printing good facets
+    pub PRINTgood: bool,
+    /// `num_good`: number of good facets (after findgood_all or findgood)
+    pub num_good: i32,
+    /// `totarea`: 'FA' total facet area computed by qh_getarea, hasAreaVolume
+    pub totarea: RealT,
+    /// `totvol`: 'FA' total volume computed by qh_getarea, hasAreaVolume
+    pub totvol: RealT,
+    /// `hasAreaVolume`: true if totarea, totvol was defined by qh_getarea
+    pub hasAreaVolume: bool,
+    /// `AREAfactor`: 1/(hull_dim-1)! for converting det's to area
+    pub AREAfactor: RealT,
+    /// `last_errcode`: last error exit code from qh_errexit, reset in quick_qhull
+    pub last_errcode: i32,
+    /// `TRACElastrun`: qh.TRACElevel applies to last qh.RERUN
+    pub TRACElastrun: i32,
+    /// `qhull_optionsiz`: size of qhull_options at qh_build_withrestart
+    pub qhull_optionsiz: usize,
+    /// `input_points`: the original coordinates of qh.first_point's points when 'QJ' joggles a copy (C keeps a
+    /// pointer to the input and mallocs the copy; the port keeps the copy in the caller's coordinates)
+    pub input_points: Option<Vec<RealT>>,
+    /// `last_low`: qh_scalelast parameters for qh_setdelaunay
+    pub last_low: RealT,
+    /// `last_high`
+    pub last_high: RealT,
+    /// `last_newhigh`
+    pub last_newhigh: RealT,
+    /// `GOODvertex`: 1+n, good facet if vertex for point n, -n if not ('QVn')
+    pub GOODvertex: i32,
+    /// `GOODpoint`: 1+n for good facet if visible to point n, -n for not visible ('QGn')
+    pub GOODpoint: i32,
+    /// `GOODthreshold`: true if qh.lower_threshold/upper_threshold defined ('Pd' / 'PD')
+    pub GOODthreshold: bool,
+    /// `STOPadd`: 'TAn' 1+n for stop after adding n vertices
+    pub STOPadd: i32,
+    /// `REPORTfreq`: 'TFn' buildtracing reports every n facets
+    pub REPORTfreq: i32,
+    /// `lastreport`: last qh.facet_id reported by qh_buildtracing
+    pub lastreport: u32,
+    /// `retry_addpoint`: number of retries of qh_addpoint due to merging pinched vertices
+    pub retry_addpoint: i32,
+    /// `VORONOI`: true 'v' if computing Voronoi diagram, also sets qh.DELAUNAY
+    pub VORONOI: bool,
     /// `centrum_radius`: max centrum radius for convexity ('Cn' + 2*qh.DISTround)
     pub centrum_radius: RealT,
     /// `cos_max`: max cosine for convexity (roundoff added)
@@ -338,6 +425,8 @@ pub const QH_IDINTERIOR: i32 = -2;
 pub const QH_IDUNKNOWN: i32 = -1;
 /// `qh_AScentrum` (libqhull_r.h 134): facet->center is a centrum.
 pub const QH_ASCENTRUM: i32 = 2;
+/// `qh_ASvoronoi` (libqhull_r.h 133): f.center is the Voronoi center
+pub const QH_ASVORONOI: i32 = 1;
 /// A `vertexT *`: an index into `QhT::vertices`, 0 being NULL.
 pub type VertexId = usize;
 /// A `ridgeT *`: an index into `QhT::ridges`, 0 being NULL.
@@ -402,6 +491,14 @@ pub struct FacetT {
     pub keepcentrum: bool,
     /// `tested`: True if facet convexity has been tested (false after merge)
     pub tested: bool,
+    /// `mergeridge`: True if merge was due to a dupridge (qh_mark_dupridges)
+    pub mergeridge: bool,
+    /// `mergeridge2`: True if merge was due to a dupridge, and facet is the second facet of the pair
+    pub mergeridge2: bool,
+    /// `cycledone`: True if mergecycle_all already done
+    pub cycledone: bool,
+    /// `isarea`: True if f.area is defined (its bits in f)
+    pub isarea: bool,
     /// `tricoplanar`: True if TRIangulate and simplicial and coplanar with a neighbor
     pub tricoplanar: bool,
     /// `seen`: used to perform operations only once, like visitid
@@ -490,6 +587,8 @@ pub struct RidgeT {
     pub tested: bool,
     /// `nonconvex`: True if getmergeset detected a non-convex neighbor
     pub nonconvex: bool,
+    /// `mergevertex2`: True if merged into this vertex by a MRGvertices merge that was dropped (qh_drop_mergevertex)
+    pub mergevertex2: bool,
     /// `mergevertex`: True if pending qh_appendvertexmerge due to qh_maybe_duplicateridge
     pub mergevertex: bool,
     /// `simplicialtop`: True if top was simplicial (original vertices)
@@ -595,6 +694,48 @@ impl QhT {
             PRINTout: [QH_PRINTNONE; QH_PRINTEND],
             ALLOWwide: false,
             traceridge_id: 0,
+            build_cnt: 0,
+            mergereport: 0,
+            REPORTfreq2: 0,
+            AVOIDold: false,
+            TRACEmerge: 0,
+            MERGEindependent: false,
+            MERGEvertices: false,
+            qsort_ties: 0,
+            hasTriangulation: false,
+            isRenameVertex: false,
+            MERGEpinched: false,
+            DROPdim: -1,
+            SPLITthresholds: false,
+            TESTvneighbors: false,
+            QHULLfinished: false,
+            DOcheckmax: false,
+            TRIangulate: false,
+            GETarea: false,
+            KEEParea: 0,
+            KEEPmerge: 0,
+            KEEPminArea: REAL_MAX,
+            PRINTgood: false,
+            num_good: 0,
+            totarea: 0.0,
+            totvol: 0.0,
+            hasAreaVolume: false,
+            AREAfactor: 0.0,
+            last_errcode: 0,
+            TRACElastrun: 0,
+            qhull_optionsiz: 0,
+            input_points: None,
+            last_low: REAL_MAX,
+            last_high: REAL_MAX,
+            last_newhigh: REAL_MAX,
+            GOODvertex: 0,
+            GOODpoint: 0,
+            GOODthreshold: false,
+            STOPadd: 0,
+            REPORTfreq: 0,
+            lastreport: 0,
+            retry_addpoint: 0,
+            VORONOI: false,
             centrum_radius: 0.0,
             cos_max: 0.0,
             SKIPconvex: false,
@@ -1265,4 +1406,445 @@ pub fn qh_partitionvisible(qh: &mut QhT, coords: &[RealT], allpoints: bool) -> R
         }
     }
     Ok(numoutside)
+}
+
+/// `qh_buildcone_onlygood(qh, apex, goodhorizon)` (libqhull_r.c 460-490): with 'Qg', keeps the tentative cone only if
+/// a new facet is good (qh_findgood) or qh.GOODclosest is set (else deletes it and the apex), then attaches it.
+pub fn qh_buildcone_onlygood(qh: &mut QhT, coords: &[RealT], apex: VertexId, goodhorizon: i32) -> Result<bool, QhRestart> {
+    crate::poly_r::qh_makenewplanes(qh, coords)?;
+    let nl = qh.newfacet_list;
+    if crate::poly2_r::qh_findgood(qh, coords, nl, goodhorizon) == 0 && qh.GOODclosest == 0 {
+        let mut newfacet = qh.newfacet_list;
+        while newfacet != 0 && qh.facets[newfacet].next != 0 {
+            let nextfacet = qh.facets[newfacet].next;
+            crate::poly_r::qh_delfacet(qh, newfacet);
+            newfacet = nextfacet;
+        }
+        crate::poly2_r::qh_delvertex(qh, apex);
+        crate::poly2_r::qh_resetlists(qh, false, true); // !good outside points dropped from hull
+        return Ok(false);
+    }
+    crate::poly_r::qh_attachnewfacets(qh);
+    crate::poly_r::qh_matchnewfacets(qh, coords)?; // ignore returned value.  qh_forcedmerges will merge dupridges if any
+    crate::poly_r::qh_update_vertexneighbors_cone(qh);
+    Ok(true)
+}
+
+/// `qh_buildcone_mergepinched(qh, apex, facet, retryfacet)` (libqhull_r.c 500-545): with 'Q14', when a dupridge of
+/// the tentative cone would be wide, merges the pinched vertices instead (the cone and apex deleted; a coplanar apex
+/// partitioned, else qh_all_vertexmerges) and returns (true, retry facet); else attaches the cone.
+pub fn qh_buildcone_mergepinched(qh: &mut QhT, coords: &[RealT], apex: VertexId, facet: FacetId) -> Result<(bool, FacetId), QhRestart> {
+    let mut retryfacet = 0;
+    let maxdupdist = crate::poly_r::qh_matchnewfacets(qh, coords)?;
+    if maxdupdist > crate::merge_r::QH_RATIOTRYPINCHED * qh.ONEmerge {
+        // one or more dupridges with a wide merge
+        crate::merge_r::qh_initmergesets(qh);
+        let (found, iscoplanar) = crate::merge_r::qh_getpinchedmerges(qh, coords, apex, maxdupdist);
+        if found {
+            let mut newfacet = qh.newfacet_list;
+            while newfacet != 0 && qh.facets[newfacet].next != 0 {
+                let nextfacet = qh.facets[newfacet].next;
+                crate::poly_r::qh_delfacet(qh, newfacet);
+                newfacet = nextfacet;
+            }
+            let apexpoint = qh.vertices[apex].point.expect("point");
+            let apexpointid = crate::poly2_r::qh_pointid(qh, Some(apexpoint));
+            crate::poly2_r::qh_delvertex(qh, apex);
+            crate::poly2_r::qh_resetlists(qh, false, true);
+            if iscoplanar {
+                qh.facets[facet].notfurthest = true;
+                let allnew = qh.findbestnew;
+                qh_partitioncoplanar(qh, coords, apexpoint, facet, None, allnew)?;
+            } else {
+                retryfacet = crate::merge_r::qh_all_vertexmerges(qh, coords, apexpointid, facet)?;
+            }
+            crate::merge_r::qh_freemergesets(qh); // errors if not empty
+            return Ok((true, retryfacet));
+        }
+        // MRGridge are better than vertex merge, but may report an error
+        crate::merge_r::qh_freemergesets(qh);
+    }
+    crate::poly_r::qh_attachnewfacets(qh);
+    crate::poly_r::qh_makenewplanes(qh, coords)?;
+    crate::poly_r::qh_update_vertexneighbors_cone(qh);
+    Ok((false, retryfacet))
+}
+
+/// `qh_buildcone(qh, furthest, facet, goodhorizon, retryfacet)` (libqhull_r.c 401-445): the cone of new facets from
+/// the visible facets to furthest (tentative with 'Q14' or 'Qg'); the apex, or 0 if 'Qg' found no good facet or
+/// 'Q14' merged pinched vertices instead (with the retry facet).
+pub fn qh_buildcone(qh: &mut QhT, coords: &[RealT], furthest: usize, facet: FacetId, goodhorizon: i32) -> Result<(VertexId, FacetId), QhRestart> {
+    let mut retryfacet = 0;
+    qh.first_newfacet = qh.facet_id;
+    qh.NEWtentative = qh.MERGEpinched || qh.ONLYgood; // cleared by qh_attachnewfacets or qh_resetlists
+    let apex = crate::poly2_r::qh_makenewfacets(qh, furthest); // attaches new facets if !qh.NEWtentative
+    if qh.ONLYgood {
+        // qh.MERGEpinched is false by QH6362
+        if !qh_buildcone_onlygood(qh, coords, apex, goodhorizon)? {
+            qh.facets[facet].notfurthest = true;
+            return Ok((0, retryfacet));
+        }
+    } else if qh.MERGEpinched {
+        let (merged, rf) = qh_buildcone_mergepinched(qh, coords, apex, facet)?;
+        retryfacet = rf;
+        if merged {
+            return Ok((0, retryfacet));
+        }
+    } else {
+        // qh_makenewfacets attached new facets to the horizon
+        crate::poly_r::qh_matchnewfacets(qh, coords)?; // ignore returned value.  qh_forcedmerges will merge dupridges if any
+        crate::poly_r::qh_makenewplanes(qh, coords)?;
+        crate::poly_r::qh_update_vertexneighbors_cone(qh);
+    }
+    // Wnewbalance statistics
+    Ok((apex, retryfacet))
+}
+
+/// `qh_buildtracing(qh, furthest, facet)` (libqhull_r.c 664-736): the state of the build's tracing: 'TPn' / 'TWn'
+/// tracing levels, qh.lastreport for 'TFn', the visit counters reset before they overflow, and qh.furthest_id
+/// (qh.RANDOMdist off meanwhile). The reports are printed only.
+pub fn qh_buildtracing(qh: &mut QhT, furthest: Option<usize>, _facet: FacetId) {
+    qh.old_randomdist = qh.RANDOMdist;
+    qh.RANDOMdist = false;
+    let Some(furthest) = furthest else {
+        return; // the progress report (printed only); RANDOMdist stays off as in the C
+    };
+    let furthestid = crate::poly2_r::qh_pointid(qh, Some(furthest));
+    if qh.TRACEpoint == furthestid {
+        qh.IStracing = qh.TRACElevel;
+        qh.qhmem.IStracing = qh.TRACElevel;
+    } else if qh.TRACEpoint != QH_IDNONE && qh.TRACEdist < REAL_MAX / 2.0 {
+        qh.IStracing = 0;
+        qh.qhmem.IStracing = 0;
+    }
+    if qh.REPORTfreq != 0 && qh.facet_id - 1 > qh.lastreport + qh.REPORTfreq as u32 {
+        qh.lastreport = qh.facet_id - 1;
+        // report printed only (its qh_distplane does not change state with qh.RANDOMdist off)
+    }
+    if qh.visit_id > i32::MAX as u32 {
+        if !crate::poly2_r::qh_checklists(qh, qh.facet_list) {
+            panic!("qhull internal error: qh_checklists failed on reset of qh.visit_id {}", qh.visit_id);
+        }
+        qh.visit_id = 0;
+        let mut f = qh.facet_list;
+        while f != 0 && qh.facets[f].next != 0 {
+            qh.facets[f].visitid = 0;
+            f = qh.facets[f].next;
+        }
+    }
+    if qh.vertex_visit > i32::MAX as u32 {
+        if qh.visit_id != 0 && !crate::poly2_r::qh_checklists(qh, qh.facet_list) {
+            panic!("qhull internal error: qh_checklists failed on reset of qh.vertex_visit {}", qh.vertex_visit);
+        }
+        qh.vertex_visit = 0;
+        let mut v = qh.vertex_list;
+        while v != 0 && qh.vertices[v].next != 0 {
+            qh.vertices[v].visitid = 0;
+            v = qh.vertices[v].next;
+        }
+    }
+    qh.furthest_id = furthestid;
+    qh.RANDOMdist = qh.old_randomdist;
+}
+
+/// `qh_addpoint(qh, furthest, facet, checkdist)` (libqhull_r.c 176-310): adds furthest to the hull: its horizon, the
+/// cone of new facets (qh_buildcone), the premerge, the visible points repartitioned and the visible facets deleted,
+/// then the pending vertex merges; false to stop ('TVn' / 'TCn'). With checkdist, a point no longer outside becomes
+/// coplanar. A 'Q14' retry after merging pinched vertices recurses.
+pub fn qh_addpoint(qh: &mut QhT, coords: &[RealT], furthest: usize, facet: FacetId, checkdist: bool) -> Result<bool, QhRestart> {
+    let mut facet = facet;
+    let mut isoutside = false;
+    let mut numpart = 0;
+    qh.maxoutdone = false;
+    if crate::poly2_r::qh_pointid(qh, Some(furthest)) == QH_IDUNKNOWN {
+        crate::qset_r::qh_setappend(&mut qh.qhmem, &mut qh.other_points, furthest + 1);
+    }
+    if facet == 0 {
+        panic!("qhull internal error (qh_addpoint): NULL facet.  Need to call qh_findbestfacet first");
+    }
+    crate::geom2_r::qh_detmaxoutside(qh);
+    if checkdist {
+        let (f, mut dist) = crate::geom_r::qh_findbest(qh, coords, furthest, facet, false, false, false, Some(&mut isoutside), &mut numpart);
+        facet = f;
+        if !isoutside {
+            qh.facets[facet].notfurthest = true; // last point of outsideset is no longer furthest
+            let allnew = qh.findbestnew;
+            qh_partitioncoplanar(qh, coords, furthest, facet, Some(&mut dist), allnew)?;
+            return Ok(true);
+        }
+    }
+    qh_buildtracing(qh, Some(furthest), facet);
+    if qh.STOPpoint < 0 && qh.furthest_id == -qh.STOPpoint - 1 {
+        qh.facets[facet].notfurthest = true;
+        return Ok(false);
+    }
+    let (goodvisible, goodhorizon) = qh_findhorizon(qh, coords, furthest, facet)?;
+    if qh.ONLYgood && qh.GOODclosest == 0 && goodvisible + goodhorizon == 0 {
+        qh.facets[facet].notfurthest = true;
+        // last point of outsideset is no longer furthest.  This is ok since all points of the outside are likely to be bad
+        crate::poly2_r::qh_resetlists(qh, false, true);
+        return Ok(true);
+    }
+    let (apex, replacefacet) = qh_buildcone(qh, coords, furthest, facet, goodhorizon)?;
+    // qh.newfacet_list, visible_list, newvertex_list
+    if apex == 0 {
+        if qh.ONLYgood {
+            return Ok(true); // ignore this furthest point, a good new facet was not found
+        }
+        if replacefacet != 0 {
+            let r = qh.retry_addpoint;
+            qh.retry_addpoint += 1;
+            if r >= qh.num_vertices {
+                panic!(
+                    "qhull internal error (qh_addpoint): infinite loop ({} retries) of merging pinched vertices due to dupridge for point p{}, facet f{}, and {} vertices",
+                    qh.retry_addpoint,
+                    crate::poly2_r::qh_pointid(qh, Some(furthest)),
+                    qh.facets[facet].id,
+                    qh.num_vertices
+                );
+            }
+            // retry qh_addpoint after resolving a dupridge via qh_merge_pinchedvertices
+            return qh_addpoint(qh, coords, furthest, replacefacet, true);
+        }
+        qh.retry_addpoint = 0;
+        return Ok(true); // ignore this furthest point, resolved a dupridge by making furthest a coplanar point
+    }
+    if qh.retry_addpoint != 0 {
+        qh.retry_addpoint = 0; // Zretryadd statistics
+    }
+    let apexpointid = crate::poly2_r::qh_pointid(qh, qh.vertices[apex].point);
+    qh.zprocessed += 1;
+    if qh.STOPcone != 0 && qh.furthest_id == qh.STOPcone - 1 {
+        qh.facets[facet].notfurthest = true;
+        return Ok(false); // visible_list etc. still defined
+    }
+    qh.findbestnew = false;
+    if qh.PREmerge || qh.MERGEexact {
+        crate::merge_r::qh_initmergesets(qh);
+        let (pc, pcos) = (qh.premerge_centrum, qh.premerge_cos);
+        crate::merge_r::qh_premerge(qh, coords, apexpointid, pc, pcos)?;
+        if crate::geom_r::qh_usefindbestnew(qh) {
+            qh.findbestnew = true;
+        } else {
+            let mut newfacet = qh.newfacet_list;
+            while newfacet != 0 && qh.facets[newfacet].next != 0 {
+                if !qh.facets[newfacet].simplicial {
+                    qh.findbestnew = true; // use qh_findbestnew instead of qh_findbest
+                    break;
+                }
+                newfacet = qh.facets[newfacet].next;
+            }
+        }
+    } else if qh.BESToutside {
+        qh.findbestnew = true;
+    }
+    if qh.IStracing >= 4 {
+        let vl = qh.visible_list;
+        crate::poly2_r::qh_checkpolygon(qh, vl);
+    }
+    qh_partitionvisible(qh, coords, false)?;
+    qh.findbestnew = false;
+    qh.findbest_notsharp = false;
+    // Zpbalance / Wpbalance statistics
+    crate::poly_r::qh_deletevisible(qh);
+    qh.NEWfacets = false;
+    if qh.IStracing >= 4 {
+        let fl = qh.facet_list;
+        crate::poly2_r::qh_checkpolygon(qh, fl); // qh_printlists / qh_printfacetlist printed only
+    } else if qh.CHECKfrequently {
+        let fl = if qh.num_facets < 1000 { qh.facet_list } else { qh.newfacet_list };
+        crate::poly2_r::qh_checkpolygon(qh, fl);
+    }
+    if qh.STOPpoint > 0 && qh.furthest_id == qh.STOPpoint - 1 && crate::qset_r::qh_setsize(qh.vertex_mergeset.as_ref()) > 0 {
+        return Ok(false);
+    }
+    crate::poly2_r::qh_resetlists(qh, true, true);
+    if qh.facet_mergeset.is_some() {
+        // vertex merges occur after facet merges (qh_premerge) and qh_resetlists
+        crate::merge_r::qh_all_vertexmerges(qh, coords, apexpointid, 0)?;
+        crate::merge_r::qh_freemergesets(qh);
+    }
+    if qh.STOPpoint > 0 && qh.furthest_id == qh.STOPpoint - 1 {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// `qh_buildhull(qh)` (libqhull_r.c 589-640): adds the furthest outside point of each facet in turn (qh_nextfurthest,
+/// qh_addpoint) until none is left or a stop option ('TVn', 'TCn', 'TAn') ends the build; for a narrow hull moves the
+/// remaining outside points to coplanar sets.
+pub fn qh_buildhull(qh: &mut QhT, coords: &[RealT]) -> Result<(), QhRestart> {
+    let mut facet = qh.facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        if qh.facets[facet].visible || qh.facets[facet].newfacet {
+            panic!("qhull internal error (qh_buildhull): visible or new facet f{} in facet list", qh.facets[facet].id);
+        }
+        facet = qh.facets[facet].next;
+    }
+    let mut vertex = qh.vertex_list;
+    while vertex != 0 && qh.vertices[vertex].next != 0 {
+        if qh.vertices[vertex].newfacet {
+            panic!("qhull internal error (qh_buildhull): new vertex f{} in vertex list", qh.vertices[vertex].id);
+        }
+        let id = crate::poly2_r::qh_pointid(qh, qh.vertices[vertex].point);
+        if (qh.STOPpoint > 0 && id == qh.STOPpoint - 1) || (qh.STOPpoint < 0 && id == -qh.STOPpoint - 1) || (qh.STOPcone > 0 && id == qh.STOPcone - 1) {
+            return Ok(()); // stop point or cone in initial hull
+        }
+        vertex = qh.vertices[vertex].next;
+    }
+    qh.facet_next = qh.facet_list; // advance facet when processed
+    let mut ended_with_none = false;
+    loop {
+        let Some((furthest, facet)) = qh_nextfurthest(qh, coords) else {
+            ended_with_none = true;
+            break;
+        };
+        qh.num_outside -= 1; // if ONLYmax, furthest may not be outside
+        if qh.STOPadd > 0 && qh.num_vertices - qh.hull_dim - 1 >= qh.STOPadd - 1 {
+            return Ok(()); // stop after adding n vertices
+        }
+        let onlymax = qh.ONLYmax;
+        if !qh_addpoint(qh, coords, furthest, facet, onlymax)? {
+            break;
+        }
+    }
+    if qh.NARROWhull {
+        // move points from outsideset to coplanarset
+        crate::poly2_r::qh_outcoplanar(qh, coords)?;
+    }
+    if qh.num_outside != 0 && ended_with_none {
+        panic!("qhull internal error (qh_buildhull): {} outside points were never processed.", qh.num_outside);
+    }
+    Ok(())
+}
+
+/// One build of qh_build_withrestart: qh_initbuild, qh_buildhull and, joggled without merging, qh_checkconvex; a
+/// joggle restart (qh_joggle_restart) comes back as Err.
+fn build_once(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
+    crate::poly2_r::qh_initbuild(qh, coords)?;
+    qh_buildhull(qh, coords)?;
+    if qh.JOGGLEmax < REAL_MAX / 2.0 && !qh.MERGING {
+        let fl = qh.facet_list;
+        crate::poly2_r::qh_checkconvex(qh, coords, fl, crate::poly2_r::QH_ALGORITHMFAULT)?;
+    }
+    Ok(())
+}
+
+/// `qh_build_withrestart(qh)` (libqhull_r.c 320-372): builds the hull, again on a joggle restart ('QJ', the setjmp of
+/// qh.restartexit: here an Err from the build) or for each 'TRn' rerun, freeing the previous build (qh_freebuild) and
+/// joggling the input each time; too many joggle attempts end qhull (a panic).
+pub fn qh_build_withrestart(qh: &mut QhT, coords: &mut [RealT]) {
+    qh.ALLOWrestart = true;
+    let mut restart = false;
+    loop {
+        if restart {
+            // only from qh_joggle_restart()
+            qh.last_errcode = 0; // qh_ERRnone
+            qh.STOPcone = QH_IDUNKNOWN; // if break from joggle, prevents normal output
+            for vertex in qh.del_vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                if qh.vertices[vertex].point.is_some() && !qh.vertices[vertex].partitioned {
+                    qh.vertices[vertex].partitioned = true; // avoid error in qh_freebuild -> qh_delvertex
+                }
+            }
+        }
+        if qh.RERUN == 0 && qh.JOGGLEmax < REAL_MAX / 2.0 {
+            if qh.build_cnt > crate::geom2_r::QH_JOGGLEMAXRETRY {
+                panic!("qhull input error: {} attempts to construct a convex hull with joggled input.  Increase joggle above 'QJ{}'", qh.build_cnt, qh.JOGGLEmax);
+            }
+            if qh.build_cnt != 0 && !restart {
+                break;
+            }
+        } else if qh.build_cnt != 0 && qh.build_cnt >= qh.RERUN {
+            break;
+        }
+        qh.STOPcone = 0;
+        crate::global_r::qh_freebuild(qh, true); // first call is a nop
+        qh.build_cnt += 1;
+        if qh.qhull_optionsiz == 0 {
+            qh.qhull_optionsiz = qh.qhull_options.len();
+        } else {
+            let siz = qh.qhull_optionsiz;
+            qh.qhull_options.truncate(siz);
+            qh.qhull_optionlen = crate::global_r::QH_OPTIONLINE; // starts a new line
+        }
+        let bc = qh.build_cnt;
+        crate::global_r::qh_option(qh, "_run", Some(bc), None);
+        if qh.build_cnt == qh.RERUN {
+            qh.IStracing = qh.TRACElastrun; // duplicated from qh_initqhull_globals
+            if qh.TRACEpoint != QH_IDNONE || qh.TRACEdist < REAL_MAX / 2.0 || qh.TRACEmerge != 0 {
+                qh.TRACElevel = if qh.IStracing != 0 { qh.IStracing } else { 3 };
+                qh.IStracing = 0;
+            }
+            qh.qhmem.IStracing = qh.IStracing;
+        }
+        if qh.JOGGLEmax < REAL_MAX / 2.0 {
+            crate::geom2_r::qh_joggleinput(qh, coords);
+        }
+        restart = build_once(qh, coords).is_err();
+    }
+    qh.ALLOWrestart = false;
+}
+
+/// `qh_qhull(qh)` (libqhull_r.c 60-150): builds the hull (qh_build_withrestart for 'QJ' / 'TRn', else qh_initbuild and
+/// qh_buildhull), then unless stopped early: the zero-centrum check, the post-merges ('Qx', above
+/// qh_DIMreduceBuild, 'Qv', 'C' / 'A'), the pending vertex merges, qh_check_maxout and qh_nearcoplanar. The temporary
+/// sets must be empty at the end (else a panic). Reports are printed only.
+pub fn qh_qhull(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
+    // qh->hulltime= qh_CPUclock
+    if qh.RERUN != 0 || qh.JOGGLEmax < REAL_MAX / 2.0 {
+        qh_build_withrestart(qh, coords);
+    } else {
+        crate::poly2_r::qh_initbuild(qh, coords)?;
+        qh_buildhull(qh, coords)?;
+    }
+    let coords: &[RealT] = coords;
+    if qh.STOPadd == 0 && qh.STOPcone == 0 && qh.STOPpoint == 0 {
+        if qh.ZEROall_ok && !qh.TESTvneighbors && qh.MERGEexact {
+            crate::merge_r::qh_checkzero(qh, coords, true);
+        }
+        if qh.ZEROall_ok && !qh.TESTvneighbors && !qh.WAScoplanar {
+            qh.DOcheckmax = false;
+        } else {
+            crate::merge_r::qh_initmergesets(qh);
+            if qh.MERGEexact || (qh.hull_dim > crate::merge_r::QH_DIMREDUCEBUILD && qh.PREmerge) {
+                let (pc, pcos, tv) = (qh.premerge_centrum, qh.premerge_cos, if qh.POSTmerge { false } else { qh.TESTvneighbors });
+                crate::merge_r::qh_postmerge(qh, coords, "First post-merge", pc, pcos, tv)?; // calls qh_reducevertices
+            } else if !qh.POSTmerge && qh.TESTvneighbors {
+                let (pc, pcos) = (qh.premerge_centrum, qh.premerge_cos);
+                crate::merge_r::qh_postmerge(qh, coords, "For testing vertex neighbors", pc, pcos, true)?; // calls qh_test_vneighbors
+            }
+            if qh.POSTmerge {
+                let (pc, pcos, tv) = (qh.postmerge_centrum, qh.postmerge_cos, qh.TESTvneighbors);
+                crate::merge_r::qh_postmerge(qh, coords, "For post-merging", pc, pcos, tv)?;
+            }
+            if qh.visible_list == qh.facet_list {
+                // qh_postmerge was called
+                qh.findbestnew = true;
+                qh_partitionvisible(qh, coords, false)?;
+                qh.findbestnew = false;
+                crate::poly_r::qh_deletevisible(qh); // stops at first !f.visible
+                crate::poly2_r::qh_resetlists(qh, false, true);
+            }
+            crate::merge_r::qh_all_vertexmerges(qh, coords, -1, 0)?;
+            crate::merge_r::qh_freemergesets(qh);
+        }
+        if qh.TRACEpoint == QH_IDUNKNOWN && qh.TRACElevel > qh.IStracing {
+            qh.IStracing = qh.TRACElevel; // start tracing (TP-1), message printed only
+        }
+        if qh.DOcheckmax {
+            if qh.REPORTfreq != 0 {
+                qh_buildtracing(qh, None, 0);
+            }
+            crate::poly2_r::qh_check_maxout(qh, coords);
+        }
+        if qh.KEEPnearinside && !qh.maxoutdone {
+            crate::poly2_r::qh_nearcoplanar(qh, coords);
+        }
+    }
+    if crate::qset_r::qh_setsize(qh.qhmem.tempstack.as_ref()) != 0 {
+        panic!("qhull internal error (qh_qhull): temporary sets not empty({}) at end of Qhull", crate::qset_r::qh_setsize(qh.qhmem.tempstack.as_ref()));
+    }
+    // qh->hulltime= qh_CPUclock - qh->hulltime
+    qh.QHULLfinished = true;
+    Ok(())
 }

@@ -8498,5 +8498,256 @@
    "LinesBucket::curRange"
   ],
   "evidence": "tests/conflict_checker_native_parity.rs (the R1046 vectors written by tests/data/conflict_checker/gen.cpp, which includes the pin's GCode/ConflictChecker.cpp): its 300 LinesBucketQueue walks call LinesBucket::curRange through raise() and curLines() for every bucket; R1047 made the body the libc++ lower_bound / upper_bound bisections (it was a linear scan), and every line count, bottom z and line of the walks stays equal to the pin's."
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_translation3d_native_parity.rs (eigen_translation3d_matches_eigen) against tests/data/eigen_translation3d/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as CutUtils.cpp 85-86 composes it (`(*destination_to_source) * Eigen::Translation3d(mesh_offset)` on the pin's Transform3d): crates/eigen-min geometry/translation.rs Translation3d::new and transform3d_mul_translation (Transform.h operator*(TranslationType): a copy, then translate(), translation() += linear() * v with the rows 0-1 a packet and row 2 alone, geometry/transform.rs translate) on 4,000 affine transforms (rotations times scalings, general matrices with signed zeros) and offsets: the 4x4 product bit for bit, 4,000 of 4,000.",
+  "functions": [
+   "Eigen::Translation3d"
+  ]
+ },
+ {
+  "unit": "BoundingBox",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_cwise_native_parity.rs (eigen_cwise_matches_eigen_and_the_pin) against tests/data/eigen_cwise/gen.cpp, which links the pin's libslic3r: with the faithful gate BOUNDING_BOXF_EIGEN_CWISE (new), the engine's bounding_box.rs BoundingBoxf / BoundingBoxf3 merge_point (BoundingBox.cpp 73-84 / 137-148: min = min.cwiseMin(point), max = max.cwiseMax(point), the Vec2d one packet of FMIN / FMAX lanes, the Vec3d a packet then std::min / std::max for z, through eigen-min cwise_min2 / cwise_max2 / cwise_min3 / cwise_max3), merge_bb (BoundingBox.cpp 97-111 / 159-173: cwiseMin(bb.min) / cwiseMax(bb.max), an undefined box taking bb's corners) and the points constructors (BoundingBox.hpp 97-98 / 126-127) equal the pin's BoundingBoxf / BoundingBoxf3 merges of the same two points in 3,000 of 3,000 cases with signed zeros, NaNs and infinities (2,226 of them differ with the gate =0, the f64::min / max arm).",
+  "functions": [
+   "BoundingBoxBase::merge",
+   "BoundingBox3Base::merge"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_hyperplane_native_parity.rs (eigen_hyperplane_and_parametrized_line_match_eigen) against tests/data/eigen_hyperplane/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as Measure.cpp 694-953 uses them: crates/eigen-min geometry/hyperplane.rs Hyperplane3d (new: offset = -n.dot(e); signed_distance, abs_distance, projection p - s * n with the product and difference unfused, as Eigen's expression templates evaluate) and Hyperplane2d (through: (p1 - p0).unitOrthogonal(), offset = -p0.dot(n); intersection, the determinant and numerators fused as the C body compiles, the nearly-parallel case), geometry/parametrized_line.rs ParametrizedLine3d (through, projection, squared_distance / distance, point_at, intersection_parameter, intersection_point): 4,000 plane / line cases (unit normals, signed zeros, lines along an axis) and 4,000 2-d line pairs (a quarter nearly parallel), every value bit for bit (20 values per plane / line case, 8 per line pair).",
+  "functions": [
+   "Eigen::Hyperplane",
+   "Eigen::ParametrizedLine"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_quaternion_measure_native_parity.rs (eigen_quaternion_measure_matches_eigen) against tests/data/eigen_quaternion_measure/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as Measure.cpp 703-706 writes it (`Eigen::Quaternion<double>::FromTwoVectors(normal, Vec3d::UnitZ())`, `qp.inverse()`, `qp * e11_proj`): crates/eigen-min geometry/quaternion.rs Quaterniond::set_from_two_vectors (with the nearly opposite case's 2x3 JacobiSVD), the new Quaterniond::inverse (conjugate / squaredNorm of the four coefficients) and Quaterniond::mul_vec (`_transformVector`: uv = vec x v, uv += uv, v + w * uv + vec x uv, unfused) on 4,000 unit normals (UnitZ, -UnitZ, nearly -UnitZ, axis-aligned, random) and points: the quaternion, its inverse, the rotated point and the point rotated back, bit for bit, 4,000 of 4,000.",
+  "functions": [
+   "Eigen::Quaternion"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_angleaxis_emboss_native_parity.rs (eigen_angleaxis_emboss_matches_eigen) against tests/data/eigen_angleaxis_emboss/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as Emboss.cpp 1959-1961 writes it (`Eigen::AngleAxis view_rot(angle_view, axis_view)`, deduced AngleAxis<double>; `view_rot.matrix().inverse() * wanted_up_dir` then `normalize()`): crates/eigen-min geometry/angle_axis.rs AngleAxisd::new / to_rotation_matrix, lu/inverse_impl.rs compute_inverse_size3, core/product_evaluators.rs mat3_mul_vec and core/dot.rs normalized3 on 4,000 view rotations made as Emboss.cpp 1949-1957 makes them (the -UnitZ case among them) and unit up directions: the matrix and the rotated, normalized vector bit for bit, 4,000 of 4,000.",
+  "functions": [
+   "Eigen::AngleAxis"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_dynamic_nullary_native_parity.rs (eigen_dynamic_nullary_matches_eigen) against tests/data/eigen_dynamic_nullary/gen.cpp, Eigen 5.0.1 compiled with the engine's flags, the dynamic-size constructors as Orient.cpp writes them: crates/eigen-min core/cwise_nullary_op.rs vector_xf_zero (`VectorXf::Zero(n)`, 193), matrix_xf_zero (`MatrixXf::Zero(n, 3)`, 195, column major), vector_xf_ones (`VectorXf::Ones(n)`, 431) and vector_xi_lin_spaced (`VectorXi::LinSpaced(size, low, high)`, 407: linspaced_op's single-step low, then the integer linspaced_op_impl's divisor when the range is shorter than the size, else the multiplier), 1,000 cases each (LinSpaced on (size, 0, size-1), ranges shorter and longer than the size, descending and single-step), every coefficient, 4,000 of 4,000.",
+  "functions": [
+   "Eigen::VectorXf::Zero",
+   "Eigen::MatrixXf::Zero",
+   "Eigen::VectorXf::Ones",
+   "Eigen::VectorXi::LinSpaced"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_colwise_mean_native_parity.rs (eigen_colwise_mean_matches_eigen) against tests/data/eigen_colwise_mean/gen.cpp, Eigen 5.0.1 compiled with the engine's flags as TextureToColor/ColorUtils.cpp 1171-1182 writes it: crates/eigen-min core/vectorwise_op.rs colwise_sum_xd and colwise_mean_xd (`data.colwise().sum()` / `data.colwise().mean()` of an n x 3 column-major MatrixXd: a vertical partial redux without packet access, each coefficient the column's LinearVectorizedTraversal redux through core/redux.rs redux_sum_f64_from, the packets from the column's first 16-byte aligned coefficient, then the leading and trailing coefficients, then / rows, into the RowVector3d of 1181) and rowwise_sub_xd (`data.rowwise() - mean`, 1182, one subtraction per coefficient, column major), n from 1 to 70, colors / 255.0 and random values, 3,000 of 3,000 cases, every coefficient of the sum, the mean and the centered matrix; the other five uses, `t * m.colwise().homogeneous()`, are geometry/homogeneous.rs transform_mul_colwise_homogeneous, verified by tests/eigen_homogeneous_native_parity.rs.",
+  "functions": [
+   "MatrixBase::colwise",
+   "MatrixBase::rowwise",
+   "Eigen::RowVector3d"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1048,
+  "evidence": "crates/libslic3r-rs/tests/eigen_fixed_vectors_native_parity.rs (eigen_fixed_vectors_match_eigen) against tests/data/eigen_fixed_vectors/gen.cpp, Eigen 5.0.1 compiled with the engine's flags, the fixed-size vectors as libslic3r writes them, through crates/eigen-min geometry/rotation_2d.rs Rotation2D::new / to_rotation_matrix / mul_vec: `Eigen::Rotation2Df(angle_step * i) * Eigen::Vector2f(0, float(r))` of TriangleMesh.cpp 1022-1042 its_make_cylinder (with 1038's `Rotation2Df(0.f) * Eigen::Vector2f(0, r)` from a double, every tenth case), `Eigen::Vector2f(0, len)` rotated by `Rotation2Df(angle)` of its_make_snap 1323-1329 / 1376 / 1391, and `Eigen::Rotation2Dd(ring[i]) * Eigen::Vector2d(0, r)` of SLA/SupportTreeMesher.cpp 41-45 / 56-61 (r = sqrt(abs(rho*rho - z*z)), contracted by the pin's clang to fma(rho, rho, -(z*z))), 1,000 cases each, both coordinates, 3,000 of 3,000.",
+  "functions": [
+   "Eigen::Vector2f",
+   "Eigen::Vector2d"
+  ]
+ },
+ {
+  "unit": "PrintConfig",
+  "round": 1048,
+  "functions": [
+   "SplitStringAndRemoveDuplicateElement",
+   "ReplaceString",
+   "is_filament_extruder_override_key",
+   "trim_option_values",
+   "enum_names_from_keys_map",
+   "assign_printer_technology_to_unknown",
+   "DynamicPrintConfig::handle_legacy"
+  ],
+  "evidence": "tests/print_config_string_helpers_native_parity.rs against tests/data/print_config_string_helpers (gen.cpp compiles the pin's PrintConfig.cpp into itself, so its anonymous namespace and file-local template are callable, and links the engine's libslic3r): 416 SplitStringAndRemoveDuplicateElement cases (16 fixed incl. empty input, leading/trailing/doubled separators, multi-character and overlapping separators, then 400 random over a,b,',',';' with 1-2 character separators; the set compared in order), 409 ReplaceString cases (9 fixed incl. replacements containing the old string and growing/shrinking ones, 400 random), 480 trim_option_values cases (120 each for Strings, Ints, Floats by bits and Bools; indices in range, past the end and negative, where get_at gives the first value), and is_filament_extruder_override_key over all 733 keys of print_config_def plus 6 near-miss names (19 true). 150 enum_names_from_keys_map cases (maps of 0-6 keys to values 0-7, repeated values included, so the last key in map order wins and gaps stay empty), 100 assign_printer_technology_to_unknown cases (option maps of 0-5 definitions of every technology, assigned each technology). 1,531 DynamicPrintConfig::handle_legacy cases (each of the 134 string literals of PrintConfigDef::handle_legacy as the key with six values, then every key of the definition with \"1\"; 557 change the key or the value). All equal."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1048,
+  "functions": [
+   "GCodeProcessor::get_xyz_max_jerk",
+   "GCodeProcessor::get_retract_acceleration",
+   "GCodeProcessor::set_retract_acceleration",
+   "GCodeProcessor::get_acceleration",
+   "GCodeProcessor::set_acceleration",
+   "GCodeProcessor::get_travel_acceleration",
+   "GCodeProcessor::set_travel_acceleration",
+   "GCodeProcessor::get_filament_load_time",
+   "GCodeProcessor::get_filament_unload_time",
+   "GCodeProcessor::get_extruder_change_time",
+   "GCodeProcessor::get_hotend_change_time",
+   "GCodeProcessor::Trapezoid::deceleration_time",
+   "GCodeProcessor::TimeBlock::time",
+   "GCodeProcessor::get_time",
+   "GCodeProcessor::get_prepare_time",
+   "GCodeProcessor::get_custom_gcode_times",
+   "GCodeProcessor::get_moves_time",
+   "GCodeProcessor::get_roles_time",
+   "GCodeProcessor::get_layers_time",
+   "GCodeProcessor::get_extruder_id",
+   "GCodeProcessor::get_filament_id",
+   "GCodeProcessor::get_last_filament_id",
+   "GCodeProcessor::set_xy_offset",
+   "GCodeProcessor::detect_layer_based_on_tag",
+   "GCodeProcessor::is_helio_gcode",
+   "GCodeProcessor::TimeProcessor::reset"
+  ],
+  "evidence": "tests/g_code_processor_accessors_native_parity.rs against tests/data/g_code_processor_accessors (gen.cpp reads the pin's GCodeProcessor.hpp with its private members public and links the engine's libslic3r), each case on a new GCodeProcessor: 300 acceleration cases (the maximum, retract and travel maxima of one machine 0 or random, then set_acceleration / set_retract_acceleration / set_travel_acceleration with a random value, zero or negative included; the three getters of both modes, so the clamp, the no-clamp at a zero maximum and the untouched machine), 200 get_xyz_max_jerk cases (jerk lists of 0-3 values each, both modes: empty, in range and past the end), 100 load/unload/extruder/hotend change time cases (extruder_unloaded both ways, any extruder id), 400 Trapezoid::deceleration_time cases (zero acceleration and zero cruise feedrate included) and 400 TimeBlock::time cases after calculate_trapezoid (blocks with and without cruise). 200 time-getter cases (both machines' time, prepare_time, 0-3 custom G-code times of every type, the 11 move and 22 role times with zero and negative entries left out by the getters, 0-3 layer times; get_time, get_prepare_time, get_custom_gcode_times without and with the remaining time, get_moves_time, get_roles_time, get_layers_time of both modes) and 200 id cases (m_extruder_id unset or set, 1-3 per-extruder filament and last-filament ids, unset ones included; get_extruder_id, get_filament_id, get_last_filament_id with and without force_initialize; set_xy_offset, detect_layer_based_on_tag, is_helio_gcode). 40 TimeProcessor::reset cases (every member set, compared before and after: extruder_unloaded on, envelope processing off, the 17 machine limit lists back to MachineEnvelopeConfig's defaults, the four change times 0, both machines reset and machine 0 enabled). All floats equal bit for bit."
+ },
+ {
+  "unit": "Format/bbs_3mf",
+  "round": 1048,
+  "functions": [
+   "ZipUnicodePathExtraField::encode",
+   "ZipUnicodePathExtraField::decode",
+   "local_tag_name",
+   "is_texture_resource_tag",
+   "add_vector",
+   "bbs_join_path_within_dir",
+   "bbs_encoded_has_dotdot_component",
+   "bbs_auxiliary_subpath_safe_for_encoding",
+   "bbs_auxiliary_sanitize_after_encoding",
+   "bbs_encoded_path_within_dir",
+   "bbs_auxiliary_shorten_subpath_for_max_path",
+   "PlateData::get_gcode_prediction_str",
+   "PlateData::get_gcode_weight_str",
+   "modify_import_color",
+   "check_painting_version"
+  ],
+  "evidence": "tests/bbs_3mf_path_helpers_native_parity.rs against tests/data/bbs_3mf_path_helpers (gen.cpp compiles the pin's bbs_3mf.cpp into itself, so its file-static functions are callable, and links the engine's libslic3r): 236 ZipUnicodePathExtraField::encode cases (equal and different names, UTF-8 and ASCII), 738 decode cases (encoded fields alone, after another record, with a trailing partial header, truncated, and 600 random byte strings with length bytes of the high bit set, which `char` sign-extends; none had a non-UTF-8 result), 114 local_tag_name / is_texture_resource_tag cases, 100 add_vector<int> cases (0-5 values), 840 bbs_join_path_within_dir cases (12 bases x 20 relative paths with dot, dot-dot, absolute, doubled and trailing separators and backslashes, then 600 random), 822 cases of bbs_encoded_has_dotdot_component / bbs_auxiliary_subpath_safe_for_encoding / bbs_auxiliary_sanitize_after_encoding (22 fixed incl. fullwidth dots, 800 random over a . / \\\\), 740 bbs_encoded_path_within_dir cases (5 directories, paths joined with / and \\\\ and unjoined, random), 40 bbs_auxiliary_shorten_subpath_for_max_path cases (short and over 240 characters; the non-Windows branch, which returns the sub path), 20 PlateData prediction/weight cases, 120 modify_import_color cases (three corner indices in -3..3: negatives take the first non-negative), 40 check_painting_version cases (the version_error and its what() when the loaded version is newer, none otherwise); plus 1,528 cases of boost::filesystem lexically_normal (v3) that bbs_join_path_within_dir calls. All equal. The test found bbs_join_path_within_dir's normalisation unlike boost's (empty path as \".\", trailing separators dropped, backslashes as separators on POSIX, \"/..\" dropped): ported faithfully in R1048 behind BBS_JOIN_PATH_LEXICALLY_NORMAL, and the test fails with it at 0."
+ },
+ {
+  "unit": "Model",
+  "round": 1048,
+  "functions": [
+   "auto_extruder_id",
+   "get_real_filament_id"
+  ],
+  "evidence": "tests/model_static_helpers_native_parity.rs against tests/data/model_static_helpers (gen.cpp compiles the pin's Model.cpp into itself, so its static functions are callable, and links the engine's libslic3r): 708 auto_extruder_id calls (max_extruders 1-8, the counter starting at every value 0..max+1, runs of 2*max+3 calls, so the wrap to 0 and a counter past the maximum), the returned id and the counter after each; get_real_filament_id for every unsigned char 0-255 (the CONST_FILAMENTS string, empty past the table and for index 0). All equal."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1048,
+  "functions": [
+   "GCodeProcessor::process_M132",
+   "GCodeProcessor::process_M140",
+   "GCodeProcessor::process_M190",
+   "GCodeProcessor::process_M191",
+   "GCodeProcessor::process_M622",
+   "GCodeProcessor::process_M623",
+   "GCodeProcessor::process_M702",
+   "GCodeProcessor::process_SYNC",
+   "GCodeProcessor::enable_stealth_time_estimator",
+   "GCodeProcessor::is_stealth_time_estimator_enabled",
+   "GCodeProcessor::enable_machine_envelope_processing",
+   "GCodeProcessor::process_M106",
+   "GCodeProcessor::process_M107",
+   "GCodeProcessor::process_T",
+   "GCodeProcessor::process_M1020",
+   "GCodeProcessor::process_filament_change"
+  ],
+  "evidence": "tests/g_code_processor_commands_native_parity.rs against tests/data/g_code_processor_commands (gen.cpp reads the pin's GCodeProcessor.hpp with its private members public and links the engine's libslic3r): 600 cases, each a new GCodeProcessor with stealth estimation and envelope processing on or off, extruder_unloaded and the unload time set, and one process_buffer of 1-8 lines from a pool of 36 (M140/M190 with fractional, negative and missing S; M622 with J 0.49/0.5/1.49/2 and none; M623; G92 offsets; M132 with bare axis letters; M191 S35/40/41 and none; SYNC with T and R 0/1/2 and none; M702 with and without C; G1, G28): the state each handler writes compared after the program (the highest bed temperature, the G29 timing flag, the four origin doubles, extruder_unloaded, is_stealth_time_estimator_enabled, machine_envelope_processing_enabled, and each machine's additional time buffer, where simulate_st_synchronize keeps M191's, SYNC's and M702's times with fewer than two blocks). Then 300 fan programs of 1-5 M106/M107 lines (P bare, P1, P2, P3, P10, no P, S values, a P in a comment): the part and auxiliary fan speeds. Then 400 tool programs of 1-6 lines (T0-T3, T9, T255, T1000, Tx, T-1, a bare T, T with H, M1020 with S and H, a bare M1020) on a processor with 2-4 filaments, a filament map of 1s and 2s or none (its nozzle group from ensure_nozzle_group_result), the change times, a flavor (MarlinLegacy, MarlinFirmware, RepRapFirmware, RepRapSprinter), extruder_unloaded and m_handle_hotend_as_extruder set: m_extruder_id, m_filament_id, m_last_filament_id, extruder_unloaded, the load and unload time per filament, the two change totals, each machine's additional time buffer, m_cp_color.current, every stored move's type, extruder and color, and each machine's time blocks (move id, role, move type, layer, skippable type). All equal. The test found process_M106/M107 reading the axis mask for P where the pin calls has('P') (a bare P), fixed behind PROCESS_M106_M107_HAS_CHAR (the R915 whole-program evidence of those two had no bare P), and process_M132 reading the axis mask, which a bare letter does not set, where the pin calls GCodeLine::has(char): fixed in R1048 behind PROCESS_M132_HAS_CHAR, and the test fails with it at 0."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1048,
+  "functions": [
+   "GCodeProcessor::SeamsDetector::activate",
+   "GCodeProcessor::SeamsDetector::get_first_vertex",
+   "GCodeProcessor::SeamsDetector::set_first_vertex",
+   "GCodeProcessor::SeamsDetector::is_active",
+   "GCodeProcessor::SeamsDetector::has_first_vertex",
+   "ExtruderUsageBlcok::initialize_step_1",
+   "ExtruderUsageBlcok::initialize_step_2",
+   "ExtruderUsageBlcok::initialize_step_3",
+   "ExtruderUsageBlcok::reset",
+   "FilamentPrintableResult::has_value",
+   "FilamentPrintableResult::reset",
+   "GCodeProcessor::TimeMachine::merge_adjacent_addtional_time_blocks",
+   "GCodeCheckResult::reset",
+   "GCodeProcessor::set_skippable_type",
+   "GCodeProcessor::set_extrusion_role",
+   "GCodeProcessor::FilamentVariantRows::value_at",
+   "GCodeProcessor::TimeMachine::handle_time_block",
+   "GCodeProcessor::TimeMachine::reset"
+  ],
+  "evidence": "tests/g_code_processor_small_types_native_parity.rs against tests/data/g_code_processor_small_types (gen.cpp reads the pin's GCodeProcessor.hpp with its private members public and links the engine's libslic3r): 300 SeamsDetector sequences of 1-8 activate(true/false) / set_first_vertex calls with the state after each (is_active, has_first_vertex, the vertex: activating clears it, re-activating an active detector does not), 300 ExtruderUsageBlcok sequences of 1-6 initialize_step_1/2/3 and reset calls with all ten fields after each (negative ids into the unsigned fields; reset restores the member initialisers, ignore_cooling_before_tower included), 60 FilamentPrintableResult cases (has_value before, then has_value, the list and the plate name after reset), 300 merge_adjacent_addtional_time_blocks buffers of 0-6 blocks of erNone / erPerimeter / erFlush. 60 GCodeCheckResult::reset cases (the error code and both error maps filled, every member compared before and after reset: code 0, maps empty), 100 set_skippable_type cases (m_skippable on and off; timelapse, head_wrap_detect, near misses, empty), 100 runs of 1-6 set_extrusion_role calls over all 22 roles (m_extrusion_role after each; floating vertical shell becomes solid infill), 100 FilamentVariantRows::value_at cases for int and float rows of 0-3 values and rows -1..4. 150 runs of 1-5 TimeMachine::handle_time_block calls into a result of four moves (blocks of every skippable type with their trapezoid, a time, machine 0 or 1; the skippable part time per type and every move's two times after the run), 60 TimeMachine::reset cases (every member set, compared before and after: accelerations 0, extrude factor 1, lists empty, states and custom G-code time reset, move and role times 0). All equal."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1048,
+  "functions": [
+   "PrintEstimatedStatistics::Mode::reset",
+   "PrintEstimatedStatistics::reset",
+   "GCodeProcessorResult::SettingsIds::reset",
+   "GCodeProcessor::CpColor::reset",
+   "GCodeProcessor::TimeMachine::State::reset",
+   "GCodeProcessor::TimeMachine::CustomGCodeTime::reset",
+   "GCodeProcessorResult::reset"
+  ],
+  "evidence": "tests/g_code_processor_resets_native_parity.rs against tests/data/g_code_processor_resets (gen.cpp reads the pin's GCodeProcessor.hpp with its private members public and links the engine's libslic3r): every member of the type filled from an xorshift generator, printed, reset() called, printed again; the Rust test builds the value from the first half, resets it and compares every member with the second half: 100 Mode (times and all five lists), 100 PrintEstimatedStatistics (the color-change volumes, the seven per-extruder/per-filament maps, the per-role map, both modes and the two totals; the pin resets copies of its modes, so they keep their values, as the port does), 50 SettingsIds, 30 CpColor, 50 TimeMachine::State (the axis feed rates as doubles, the enter/exit directions), 50 CustomGCodeTime. 60 GCodeProcessorResult cases (every member reset touches filled: moves, line ends, the three areas, the flags, printable height, settings ids, filament counts, colors and the four per-filament vectors back to MIN_EXTRUDERS_COUNT defaults, custom G-codes, spiral vase layers, layer_filaments, filament_change_count_map, the change sequences, optimal assignment, pauses, skippable times, warnings, the mixed and direct filament lists; and three members reset leaves). All equal; the eight members the port lacked were added in R1048 and their clearing is RESULT_RESET_ALL_MEMBERS, the test fails with it at 0."
+ },
+ {
+  "unit": "Format/bbs_3mf",
+  "round": 1048,
+  "functions": [
+   "MaterialColorResources::has_textures",
+   "MaterialColorResources::start_element",
+   "MaterialColorResources::end_element",
+   "MaterialColorResources::merge",
+   "MaterialColorResources::resolve",
+   "MaterialColorResources::parse_numbers"
+  ],
+  "evidence": "tests/bbs_3mf_material_colors_native_parity.rs against tests/data/bbs_3mf_material_colors (gen.cpp compiles the pin's bbs_3mf.cpp into itself, where the class is local, and links the engine's libslic3r): 500 cases, each a starting color group map (as m:colorgroup leaves it) and 1-6 random resource blocks given as start/end events (basematerials with base displaycolors, compositematerials with matid, matindices and composite values, multiproperties with pids and multi pindices, texture2d/texture2dgroup, prefixed and unprefixed names, unclosed parents, stray children), part of them to a second object that the first merges, then resolve; has_textures and the whole resolved map compared. The number attributes go through parse_numbers (strtod: blanks, '0x1', '1e-1', '.5', '1,0', 'x', negative). All equal. The test found the composite mixing `mixed[c] += rgba[c] * values[i]` computed unfused where the engine's build fuses it (a channel one step lower in the encoded color): R1048 MATERIAL_COLOR_MIX_FMA, and the test fails with it at 0."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1048,
+  "functions": [
+   "CommandProcessor::register_command",
+   "CommandProcessor::process_comand"
+  ],
+  "evidence": "tests/command_processor_native_parity.rs against tests/data/command_processor (gen.cpp links the engine's libslic3r): 400 tries, each a random subset of 16 commands (G1, G10, G11, M1, M10, M104, M1040, T, SYNC, M62, M622, M623, G, M, G2, G28: prefixes of each other) registered with random early-quit flags, then 12 queries (pool commands with and without a trailing character, random strings over G M T 0 1 2 4 S Y N C, the empty string): the handler the pin's process_comand ran, or none when it returned false, equals the handler the port returns. 4,800 queries, all equal (the early-quit node fires on the next character; a prefix without a handler does not)."
+ },
+ {
+  "unit": "GCode/PrintExtents",
+  "round": 1048,
+  "functions": [
+   "get_wipe_tower_extrusions_extents",
+   "get_wipe_tower_priming_extrusions_extents"
+  ],
+  "evidence": "tests/print_extents_wipe_tower_native_parity.rs against tests/data/print_extents_wipe_tower/vectors.txt.gz, written by tests/data/print_extents_wipe_tower/gen.cpp, which calls the pin's compiled get_wipe_tower_extrusions_extents and get_wipe_tower_priming_extrusions_extents on a Print without objects: 2,000 cases of wipe_tower_x / wipe_tower_y lists (one to three plates, plate index past the end included), plate origins, rotation angles (fixed and random, -360 to 360), zero to four layers of zero to three tool changes of up to eight extrusions (travels, repeated points, signed zeros), max_print_z equal to a layer's print_z or random, priming results present or not; every bounding box (defined flag and the four doubles) bit-equal to gcode/print_extents.rs (1,166 defined tower boxes, 594 defined priming boxes). With PRINT_EXTENTS_EIGEN_TRAFO=0 (the earlier cos * x - sin * y + tx arm) 182 cases differ."
+ },
+ {
+  "unit": "GCode/ConflictChecker",
+  "round": 1048,
+  "functions": [
+   "LinesBucketQueue::emplace_back_bucket"
+  ],
+  "evidence": "tests/conflict_checker_queue_native_parity.rs against tests/data/conflict_checker_queue/vectors.txt.gz, written by tests/data/conflict_checker_queue/gen.cpp, which includes the pin's GCode/ConflictChecker.cpp and reads the std::priority_queue's container: 1,500 queues of 1 to 17 buckets (0 to 6 layers each, bottom z on shared grids, ties inside and between buckets, some within EPSILON of the grid); after every emplace_back_bucket (libc++ vector capacity growth and the queue's rebuild when it grows, push_heap otherwise) and every getCurrBottomZ (pop_heap, the ties popped together, the raised buckets pushed back) the queue's order, as indices into line_buckets, and the bottom z equal to gcode/conflict_checker.rs. With CONFLICT_QUEUE_LIBCXX_HEAP=0 (the earlier scan-and-remove queue) the first queue already differs."
  }
 ]

@@ -3288,7 +3288,26 @@ pub mod live {
         full_config: &DynamicPrintConfig,
         objects: &[LiveObjectFirstLayer<'_>],
     ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
+        make_live_brim_with_fake_tower(model, full_config, objects, None)
+    }
+
+    /// [`make_live_brim`] with the fake wipe tower the pin's Print holds when the brim is made: Print::process makes
+    /// the wipe tower before the skirt and brim (Print.cpp 2700-2760) and `_make_wipe_tower` keeps its outer wall
+    /// (4396 `m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall()`) at its position (Print.hpp 744 `set_pos`),
+    /// which make_brim keeps out of the brim (Brim.cpp 1096-1104). `fake_tower`: the outer wall per print_z (tower
+    /// frame) and the tower's position; `None`, no tower (as before R1048).
+    pub fn make_live_brim_with_fake_tower(
+        model: &Model,
+        full_config: &DynamicPrintConfig,
+        objects: &[LiveObjectFirstLayer<'_>],
+        fake_tower: Option<(&[(f32, Vec<crate::geometry::Polyline>)], [f32; 2])>,
+    ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
         let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, full_config);
+        if let Some((outer_wall, pos)) = fake_tower {
+            print.m_fake_wipe_tower.pos = pos;
+            print.m_fake_wipe_tower.outer_wall =
+                outer_wall.iter().map(|(z, lines)| (ordered_float::OrderedFloat(*z), lines.clone())).collect();
+        }
         let mut obj_print_vec: Vec<(ObjectID, u32)> = Vec::new();
         let mut print_extruders: Vec<u32> = Vec::new();
         for live in objects {

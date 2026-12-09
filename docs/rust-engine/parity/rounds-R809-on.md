@@ -272,9 +272,81 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1045 | An island's walls of every region before its infill; objects on other filaments in the tool loop; rafts, first-layer order and the H2D by object byte-identical; a negative part; unprintable 3MF items and a part's own filament; the engine resources line; remove_degenerate_faces and triangulate_hole's search in cgal-min; qhull-min begun; Orient's process, Point's transform, Eigen's scaling and rotation, Emboss, GCodeProcessor verified; 3MF store and load on the live Model; thirteen jobs joined the identical list. | GCode, GCode/GCodeEditor, GCode/ToolOrdering, Print, Fill/FillFloatingConcentric, Format/bbs_3mf, Format/3mf, GCode/GCodeProcessor, Orient, Point, Emboss, CutSurface, TextureToColor, CGAL, Eigen, qhull | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1046 | A 3MF object with a modifier part in the pin's frame; a prime tower turned by its rotation angle; the toolpath conflict check with the fake wipe tower; the 3MF layer height profile and height ranges; CGAL's 3D Delaunay triangulation and triangulate_hole's default call in cgal-min; qhull's initial simplex and facet planes; mcut-min begun; ConflictChecker, Eigen's homogeneous product, Polygon::transform and nineteen 3MF functions verified; eleven jobs joined the identical list. | Format/bbs_3mf, PrintObjectSlice, PrintObject, GCode, GCode/WipeTower, GCode/ConflictChecker, Print, Format/3mf, TriangleMesh, Polygon, Point, TriangleMeshSlicer, MeshBoolean, TextureToColor, CGAL, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1047 | The command line's conflict refusal and event, `--no-check`, the printable-area check with the G-code processor's arc interpolation; painted objects by object; a Print without objects; the seam before the first move; the sequential clearance check; qhull's hull to the premerge's facet merge; mcut-min to the kernel's inputs; Eigen's coefficient-wise operations, reductions, AlignedBox and Translation2d; twelve jobs joined the identical list. | GCode, GCode/GCodeProcessor, GCode/ConflictChecker, GCode/ToolOrdering, Print, Format/bbs_3mf, Config, PrintConfig, BoundingBox, Eigen, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
+| R1048 | Several painted objects as several objects for every job, and their flush into each object's infill with a prime tower; several plain 3MF items as several objects; the `clearance_violation` event; the brim around the fake prime tower; the seam's search radius and occlusion; aligned rectilinear, anchoring and plane-path infill; the first-layer box of the start G-code; the unlift's travel acceleration; qhull's whole "Qt" hull; mcut's kernel `dispatch` and `preproc`; Fifty-eight jobs joined the identical list. | Format/bbs_3mf, Print, Brim, GCode, GCode/SeamPlacer, GCode/ConflictChecker, GCode/PrintExtents, GCode/GCodeProcessor, GCodeWriter, Fill, BoundingBox, PrintConfig, Model, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 
 ## Findings
 
+- R1048. The fixtures keep R1047's bytes with the round's twenty-two new
+  faithful gates on and =0 (`THREEMF_SEVERAL_PAINTED_OBJECTS` is faithful
+  now); Majora and the H2D job are scored, as before, against the kept
+  multi-threaded runs of `slicer_cli`. The three-gate arm stays
+  byte-identical to the one-worker `slicer_cli`; the one hundred and
+  thirty-four identical jobs stay byte-identical and fifty-eight join them,
+  one hundred and ninety-two in all.
+  - Painted and several objects: `THREEMF_SEVERAL_PAINTED_OBJECTS`
+    (faithful: two or three painted objects of a 3MF load as that many
+    objects; six painted jobs byte-identical),
+    `PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL` (ToolOrdering.cpp 4152-4170:
+    `entity_map` is keyed by entity and object; two painted cubes by layer
+    with a tower 88.40% to byte-identical, the BambuStudio-format project
+    88.56% to byte-identical), `THREEMF_SEVERAL_INLINE_OBJECTS` (bbs_3mf.cpp
+    4696-4735: three plain cubes by object are refused as slicer_cli refuses
+    them), `CLI_CLEARANCE_VIOLATION_EVENT` (main.cpp 11997-12033),
+    `BRIM_FAKE_WIPE_TOWER` (Print.cpp 2700-2760, Brim.cpp 1096-1104: a tower
+    on the tee, 97.36% to byte-identical).
+  - Seams: `SEAM_SEARCH_RADIUS_DOUBLE` (SeamPlacer.cpp 624: `PI` is a
+    double, so the radius is rounded to float once; the tee at layer height
+    0.12, 96.82% to byte-identical), `SEAM_OCCLUSION_ALIGNED_NEAREST`
+    (SeamPlacer.cpp 1505-1519: the port had both conditions inverted; rear
+    seams 93.78-97.22% to byte-identical).
+  - Infill: `FILL_ALIGNED_RECTILINEAR` (FillRectilinear.hpp 36-44,
+    `_layer_angle` 0; five jobs 94.55-99.04% to byte-identical),
+    `FILL_ANCHOR_CONCENTRIC_PIN` and `FILL_ANCHOR_LINE_PIN` (Fill.cpp
+    869-978; five jobs 97.50-99.41% to byte-identical),
+    `FILL_PLANE_PATH_PIN` (FillPlanePath.cpp 69-157 through Fill::fill_surface;
+    the tee's octagram 66.91% to byte-identical, Hilbert 65.62% to 99.94%).
+  - G-code: `FIRST_LAYER_BBOX_INSTANCE_BOXES` (GCode.cpp 1965-1984, Model.cpp
+    1789-1797), `UNLIFT_TRAVEL_ACCEL` (GCodeWriter.cpp 765-780, 851-860; the
+    tee with one wall 99.78% to byte-identical), `CONFLICT_QUEUE_LIBCXX_HEAP`
+    (ConflictChecker.cpp 93-119: libc++'s priority queue and vector growth),
+    `PRINT_EXTENTS_EIGEN_TRAFO` (PrintExtents.cpp 134-190, not on the
+    slicing path), `BOUNDING_BOXF_EIGEN_CWISE` (BoundingBox.cpp 73-173),
+    `PROCESS_M132_HAS_CHAR`, `PROCESS_M106_M107_HAS_CHAR` (the pin's
+    `GCodeLine::has(char)`), `RESULT_RESET_ALL_MEMBERS` (the eight
+    GCodeProcessorResult members the pin's reset clears),
+    `MATERIAL_COLOR_MIX_FMA` (bbs_3mf.cpp 999-1000, one fused multiply-add),
+    `BBS_JOIN_PATH_LEXICALLY_NORMAL` (boost::filesystem's `lexically_normal`).
+  - qhull-min: `qh_qhull`, `qh_buildhull`, `qh_addpoint`, `qh_premerge`,
+    `qh_postmerge`, every merge and vertex reduction, `qh_triangulate`,
+    `qh_prepare_output`, bit for bit on 1,500 point sets per test (dims
+    2-5). mcut-min: the kernel's `dispatch` (kernel.cpp 1558-10696) stage by
+    stage against the engine's libmcut (369 kernel calls, every stage's
+    locals, every output), `resolve_floating_polygons`, `preproc` through
+    the kernel loop (258 cases), the connected components and the vertex,
+    face and triangulation queries.
+  - Verified against the pin: GCodeProcessor's commands, accessors, resets
+    (`GCodeProcessorResult::reset`, `GCodeCheckResult::reset` member by
+    member), `process_T`, `process_filament_change`, the seams detector
+    and `CommandProcessor` (69 functions); Format/bbs_3mf's path helpers
+    and material colours (21); PrintConfig's string helpers (7); Model's
+    `auto_extruder_id` and `get_real_filament_id`; BoundingBox's merges;
+    PrintExtents' wipe tower extents; ConflictChecker's
+    `emplace_back_bucket`; Eigen's `Translation3d`, `Hyperplane`,
+    `ParametrizedLine`, `Quaternion`, `AngleAxis`, dynamic constructors,
+    `colwise` and `rowwise`, fixed vectors.
+  - Findings: libc++'s `default_random_engine` is `minstd_rand` (48271);
+    mcut's `SAFE_ACCESS` is `at()` in the engine's build, so a missing key
+    throws; mcut's threaded FACE_MAP query never writes the buffer's last
+    element; Eigen's expression templates are not contracted into fused
+    multiply-adds where a plain C expression is; LLVM on arm64 turns
+    `-(x.mul_add(y, z))` into one FNMADD, which gives +0.0 for an exact
+    zero, only where its instruction selection sees the pair, so the sign
+    of such a zero changed between two builds of one test (Eigen's
+    Hyperplane offset, now written out as the pin's fused form). Left open: XY contour
+    compensation on the live path (59.63% on the tee at 0.05),
+    `infill_combination`, `reduce_crossing_wall`, solid ironing; qhull's
+    runQhull setup and `its_convex_hull`; mcut's output conversion and
+    entry points.
 - R1047. The fixtures keep R1046's bytes with the round's fifteen new
   faithful gates on and =0; the three-gate arm stays byte-identical to the
   one-worker `slicer_cli`; the one hundred and twenty-two identical jobs

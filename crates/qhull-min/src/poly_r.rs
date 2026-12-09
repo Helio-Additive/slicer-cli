@@ -707,3 +707,96 @@ pub fn qh_update_vertexneighbors_cone(qh: &mut QhT) {
         }
     }
 }
+
+/// `qh_attachnewfacets(qh)` (poly_r.c 136-215): attaches the tentative new facets to the horizon: deletes the visible
+/// facets' ridges with each other and with simplicial horizon facets, points each horizon facet at its new facet in
+/// place of the visible one (f.replace), NULLs the visible facets' first ridge and neighbor, and clears
+/// qh.NEWtentative (qh.NEWfacets set).
+pub fn qh_attachnewfacets(qh: &mut QhT) {
+    if qh.CHECKfrequently {
+        crate::merge_r::qh_checkdelridge(qh);
+    }
+    qh.visit_id += 1;
+    let mut visible = qh.visible_list;
+    while visible != 0 && qh.facets[visible].visible {
+        qh.facets[visible].visitid = qh.visit_id;
+        for ridge in qh.facets[visible].ridges.as_ref().map(|s| s.elements()).unwrap_or_default() {
+            let r = &qh.ridges[ridge];
+            let neighbor = if r.top == visible { r.bottom } else { r.top };
+            if qh.facets[neighbor].visitid == qh.visit_id || (!qh.facets[neighbor].visible && qh.facets[neighbor].simplicial) {
+                if !qh.facets[neighbor].visible {
+                    crate::qset_r::qh_setdel(qh.facets[neighbor].ridges.as_mut(), ridge); // delete ridge for simplicial horizon
+                }
+                crate::poly2_r::qh_delridge(qh, ridge); // delete on second visit
+            }
+        }
+        visible = qh.facets[visible].next;
+    }
+    let mut newfacet = qh.newfacet_list;
+    while newfacet != 0 && qh.facets[newfacet].next != 0 {
+        let horizon = qh.facets[newfacet].neighbors.as_ref().expect("neighbors").e[0];
+        if qh.facets[horizon].simplicial {
+            let mut vis = 0;
+            for neighbor in qh.facets[horizon].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                // may have more than one horizon ridge
+                if qh.facets[neighbor].visible {
+                    if vis != 0 {
+                        let idx = crate::qset_r::qh_setindex(qh.facets[horizon].neighbors.as_ref(), neighbor);
+                        if crate::qset_r::qh_setequal_skip(qh.facets[newfacet].vertices.as_ref().expect("vertices"), 0, qh.facets[horizon].vertices.as_ref().expect("vertices"), idx) != 0 {
+                            vis = neighbor;
+                            break;
+                        }
+                    } else {
+                        vis = neighbor;
+                    }
+                }
+            }
+            if vis != 0 {
+                qh.facets[vis].f = newfacet as u64; // f.replace
+                crate::qset_r::qh_setreplace(qh.facets[horizon].neighbors.as_mut().expect("neighbors"), vis, newfacet);
+            } else {
+                panic!("qhull internal error (qh_attachnewfacets): could not find visible facet for horizon f{} of newfacet f{}", qh.facets[horizon].id, qh.facets[newfacet].id);
+            }
+        } else {
+            // non-simplicial, with a ridge for newfacet
+            let mut k = 0usize;
+            loop {
+                let neighbor = qh.facets[horizon].neighbors.as_ref().map_or(0, |s| s.e[k]);
+                if neighbor == 0 {
+                    break;
+                }
+                if qh.facets[neighbor].visible {
+                    qh.facets[neighbor].f = newfacet as u64; // may hold for many new facets
+                    let idx = crate::qset_r::qh_setindex(qh.facets[horizon].neighbors.as_ref(), neighbor);
+                    crate::qset_r::qh_setdelnth(qh.facets[horizon].neighbors.as_mut().expect("neighbors"), idx); // repeat
+                } else {
+                    k += 1;
+                }
+            }
+            let mut nb = qh.facets[horizon].neighbors.take();
+            crate::qset_r::qh_setappend(&mut qh.qhmem, &mut nb, newfacet);
+            qh.facets[horizon].neighbors = nb;
+            let ridge = qh.facets[newfacet].ridges.as_ref().expect("ridges").e[0];
+            if qh.ridges[ridge].top == horizon {
+                qh.ridges[ridge].bottom = newfacet;
+                qh.ridges[ridge].simplicialbot = true;
+            } else {
+                qh.ridges[ridge].top = newfacet;
+                qh.ridges[ridge].simplicialtop = true;
+            }
+        }
+        newfacet = qh.facets[newfacet].next;
+    }
+    let mut visible = qh.visible_list;
+    while visible != 0 && qh.facets[visible].visible {
+        if let Some(r) = qh.facets[visible].ridges.as_mut() {
+            r.e[0] = 0;
+        }
+        if let Some(n) = qh.facets[visible].neighbors.as_mut() {
+            n.e[0] = 0;
+        }
+        visible = qh.facets[visible].next;
+    }
+    qh.NEWtentative = false;
+    qh.NEWfacets = true;
+}

@@ -59,27 +59,55 @@ impl<K: PartialEq + Clone, V: Default + Clone> libcxx_hash_table<K, V> {
         libcxx_hash_table { keys: vec![None], hashes: vec![0], values: vec![None], next: vec![NIL], buckets: Vec::new(), size: 0, hasher }
     }
 
+    /// `reserve(n)` = `rehash(ceil(n / max_load_factor()))` with the max load factor 1
+    pub fn reserve(&mut self, n: usize) {
+        self.rehash(n);
+    }
+
     /// `bucket_count()`
     pub fn bucket_count(&self) -> usize {
         self.buckets.len()
     }
 
-    /// `__hash_table::__rehash<true>(n)` (growing only: the only direction these inserts take)
+    /// `__hash_table::__rehash<true>(n)`: grow to `n` (a prime unless a power of two), or shrink
+    /// to no fewer buckets than the size needs (inserts only grow; `reserve` can shrink)
     fn rehash(&mut self, mut n: usize) {
         if n == 1 {
             n = 2;
-        } else if n & (n - 1) != 0 {
+        } else if n & (n.wrapping_sub(1)) != 0 {
             n = next_prime(n);
         }
         let bc = self.buckets.len();
         if n > bc {
             self.do_rehash(n);
+        } else if n < bc {
+            // ceil(float(size()) / max_load_factor()) with the max load factor 1
+            let need = (self.size as f32).ceil() as usize;
+            let is_hash_power2 = bc > 2 && bc & (bc - 1) == 0;
+            let m = if is_hash_power2 {
+                if need < 2 {
+                    need
+                } else {
+                    1usize << (usize::BITS - (need - 1).leading_zeros())
+                }
+            } else if need == 0 {
+                0 // __next_prime(0) is 0 (libc++'s small primes start at 0)
+            } else {
+                next_prime(need)
+            };
+            n = n.max(m);
+            if n < bc {
+                self.do_rehash(n);
+            }
         }
     }
 
     /// `__hash_table::__do_rehash<true>(nbc)`
     fn do_rehash(&mut self, nbc: usize) {
         self.buckets = vec![NIL; nbc];
+        if nbc == 0 {
+            return; // the bucket list freed
+        }
         let mut pp = 0usize;
         let mut cp = self.next[pp];
         if cp != NIL {
@@ -209,6 +237,27 @@ impl<K: PartialEq + Clone, V: Default + Clone> libcxx_hash_table<K, V> {
     pub fn entry(&mut self, k: &K) -> &mut V {
         let (nd, _) = self.emplace_unique(k, V::default());
         self.values[nd].as_mut().expect("a node with a value")
+    }
+
+    /// `clear()`: every node is freed, the bucket count kept and every bucket emptied
+    pub fn clear(&mut self) {
+        let bc = self.buckets.len();
+        self.keys = vec![None];
+        self.hashes = vec![0];
+        self.values = vec![None];
+        self.next = vec![NIL];
+        self.buckets = vec![NIL; bc];
+        self.size = 0;
+    }
+
+    /// `find(k)->second` for writing: the value of the key when it is there (no insertion)
+    pub fn get_mut(&mut self, k: &K) -> Option<&mut V> {
+        let nd = self.find_node(k);
+        if nd == NIL {
+            None
+        } else {
+            self.values[nd].as_mut()
+        }
     }
 
     /// `erase(k)` (`__hash_table::remove`): whether a node was removed

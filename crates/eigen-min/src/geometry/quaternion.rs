@@ -136,6 +136,26 @@ impl Quaterniond {
         [self.x, self.y, self.z]
     }
 
+    /// `inverse()` (Quaternion.h): `conjugate().coeffs() / squaredNorm()` when the squared norm is positive, else zero.
+    pub fn inverse(&self) -> Self {
+        let n2 = self.squared_norm();
+        if n2 > 0.0 {
+            Quaterniond { x: -self.x / n2, y: -self.y / n2, z: -self.z / n2, w: self.w / n2 }
+        } else {
+            Quaterniond { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+        }
+    }
+
+    /// `operator*(const Vector3& v)` (`_transformVector`): `uv = vec().cross(v); uv += uv;
+    /// v + w() * uv + vec().cross(uv)`, the expression templates unfused.
+    pub fn mul_vec(&self, v: &V3) -> V3 {
+        let q = self.vec();
+        let mut uv = cross3(&q, v);
+        uv = [uv[0] + uv[0], uv[1] + uv[1], uv[2] + uv[2]];
+        let c = cross3(&q, &uv);
+        std::array::from_fn(|k| (v[k] + self.w * uv[k]) + c[k])
+    }
+
     /// `setFromTwoVectors(a, b)` (Quaternion.h 690-731). The branch of nearly opposite vectors
     /// takes the axis from a 2x3 JacobiSVD with a column-pivoting QR preconditioner
     /// ([`jacobi_svd_2x3_v_col2`]).

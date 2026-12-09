@@ -160,3 +160,50 @@ pub fn max_coeff_i64<const N: usize>(a: &[i64; N]) -> i64 {
 pub fn min_coeff_i64<const N: usize>(a: &[i64; N]) -> i64 {
     a[1..].iter().fold(a[0], |r, &x| crate::core::arch::neon::packet_math::mini(r, x))
 }
+
+/// [`redux_sum_f64`] for an expression whose first 16-byte aligned coefficient is `aligned_start` (Redux.h
+/// `first_default_aligned`: the packets start there; the leading coefficients are added after the packets' `predux`,
+/// then the tail).
+pub fn redux_sum_f64_from(size: usize, aligned_start: usize, coeff: impl Fn(usize) -> f64) -> f64 {
+    if size == 0 {
+        return 0.0;
+    }
+    const PS: usize = 2;
+    let aligned_start = aligned_start.min(size);
+    let packet = |index: usize| -> [f64; 2] { [coeff(index), coeff(index + 1)] };
+    let padd = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] { [a[0] + b[0], a[1] + b[1]] };
+    let aligned_size2 = ((size - aligned_start) / (2 * PS)) * (2 * PS);
+    let aligned_size = ((size - aligned_start) / PS) * PS;
+    let aligned_end2 = aligned_start + aligned_size2;
+    let aligned_end = aligned_start + aligned_size;
+    if aligned_size > 0 {
+        let mut packet_res0 = packet(aligned_start);
+        if aligned_size > PS {
+            let mut packet_res1 = packet(aligned_start + PS);
+            let mut index = aligned_start + 2 * PS;
+            while index < aligned_end2 {
+                packet_res0 = padd(packet_res0, packet(index));
+                packet_res1 = padd(packet_res1, packet(index + PS));
+                index += 2 * PS;
+            }
+            packet_res0 = padd(packet_res0, packet_res1);
+            if aligned_end > aligned_end2 {
+                packet_res0 = padd(packet_res0, packet(aligned_end2));
+            }
+        }
+        let mut res = packet_res0[0] + packet_res0[1];
+        for index in 0..aligned_start {
+            res = res + coeff(index);
+        }
+        for index in aligned_end..size {
+            res = res + coeff(index);
+        }
+        res
+    } else {
+        let mut res = coeff(0);
+        for index in 1..size {
+            res = res + coeff(index);
+        }
+        res
+    }
+}

@@ -4,7 +4,8 @@
 //! (tests/data/eigen_cwise/gen.cpp), and the pin's own BoundingBoxf / BoundingBoxf3 / BoundingBox merges
 //! (BoundingBox.cpp 73-84 / 137-148): every coefficient bit for bit, on values with signed zeros, NaNs and infinities.
 //! The engine's geometry::BoundingBoxF / BoundingBox3F merges (gate BOUNDING_BOX_EIGEN_CWISE) must equal the pin's;
-//! it also counts where the engine's bounding_box.rs merge_point (f64::min / f64::max) differs from the pin.
+//! so must bounding_box.rs BoundingBoxf / BoundingBoxf3 built from points, merge_point and merge_bb (gate
+//! BOUNDING_BOXF_EIGEN_CWISE).
 use eigen_min::plugins::matrix_cwise_binary_ops::{
     cwise_max2, cwise_max3, cwise_max_i64, cwise_min2, cwise_min3, cwise_min_i64, cwise_product, cwise_quotient, cwise_quotient33,
 };
@@ -97,7 +98,34 @@ fn eigen_cwise_matches_eigen_and_the_pin() {
                 ]
                 .concat();
                 let want_f: Vec<String> = [&t[5..9], &t[15..21]].concat().iter().map(|s| s.to_string()).collect();
-                if eng_bits != want_f {
+                // and the same corners through new_from_points_slice / from_iterator and merge_bb
+                let c2 = slicer::bounding_box::BoundingBoxf::new_from_points_slice(&[slicer::geometry::Vec2d::new(a[0], a[1]), slicer::geometry::Vec2d::new(b[0], b[1])]);
+                let c3 = slicer::bounding_box::BoundingBoxf3::new_from_points_slice(&[slicer::geometry::Vec3d::new(a3[0], a3[1], a3[2]), slicer::geometry::Vec3d::new(b3[0], b3[1], b3[2])]);
+                let mut mb2 = slicer::bounding_box::BoundingBoxf::new();
+                mb2.merge_point(slicer::geometry::Vec2d::new(a[0], a[1]));
+                let mut ob2 = slicer::bounding_box::BoundingBoxf::new();
+                ob2.merge_point(slicer::geometry::Vec2d::new(b[0], b[1]));
+                mb2.merge_bb(&ob2);
+                let mut mb3 = slicer::bounding_box::BoundingBoxf3::new();
+                mb3.merge_point(slicer::geometry::Vec3d::new(a3[0], a3[1], a3[2]));
+                let mut ob3 = slicer::bounding_box::BoundingBoxf3::new();
+                ob3.merge_point(slicer::geometry::Vec3d::new(b3[0], b3[1], b3[2]));
+                mb3.merge_bb(&ob3);
+                let more = [
+                    bd(&[c2.min.x, c2.min.y]),
+                    bd(&[c2.max.x, c2.max.y]),
+                    bd(&[c3.min.x, c3.min.y, c3.min.z]),
+                    bd(&[c3.max.x, c3.max.y, c3.max.z]),
+                ]
+                .concat();
+                let more_b = [
+                    bd(&[mb2.min.x, mb2.min.y]),
+                    bd(&[mb2.max.x, mb2.max.y]),
+                    bd(&[mb3.min.x, mb3.min.y, mb3.min.z]),
+                    bd(&[mb3.max.x, mb3.max.y, mb3.max.z]),
+                ]
+                .concat();
+                if eng_bits != want_f || more != want_f || more_b != want_f {
                     engine_bb_differs += 1;
                 }
                 // geometry::BoundingBoxF / BoundingBox3F (gate BOUNDING_BOX_EIGEN_CWISE, on by default)
@@ -154,9 +182,12 @@ fn eigen_cwise_matches_eigen_and_the_pin() {
             first.get_or_insert(format!("line {}: {tag}\n got {:?}\nwant {:?}", ln + 1, got, want));
         }
     }
-    eprintln!("eigen cwise: {counts:?}; geometry::BoundingBoxF / BoundingBox3F differ from the pin in {geometry_bb_differs} of 3000; bounding_box.rs BoundingBoxf / BoundingBoxf3 merge_point in {engine_bb_differs} of 3000");
+    eprintln!("eigen cwise: {counts:?}; geometry::BoundingBoxF / BoundingBox3F differ from the pin in {geometry_bb_differs} of 3000; bounding_box.rs BoundingBoxf / BoundingBoxf3 (points, merge_point, merge_bb) in {engine_bb_differs} of 3000");
     assert_eq!(counts.values().map(|c| c.0).sum::<usize>(), 24000);
     assert!(counts.values().all(|c| c.1 == 0), "{}", first.unwrap_or_default());
+    if slicer::faithful_gate("BOUNDING_BOXF_EIGEN_CWISE") {
+        assert_eq!(engine_bb_differs, 0, "bounding_box.rs BoundingBoxf / BoundingBoxf3 differ from the pin");
+    }
     if slicer::faithful_gate("BOUNDING_BOX_EIGEN_CWISE") {
         assert_eq!(geometry_bb_differs, 0, "geometry::BoundingBoxF / BoundingBox3F merges differ from the pin");
     }

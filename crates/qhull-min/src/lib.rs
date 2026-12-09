@@ -8,6 +8,7 @@
 pub mod geom2_r;
 pub mod geom_r;
 pub mod global_r;
+pub mod io_r;
 pub mod libqhull_r;
 pub mod mem_r;
 pub mod merge_r;

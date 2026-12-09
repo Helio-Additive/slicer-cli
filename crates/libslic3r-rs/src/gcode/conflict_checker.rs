@@ -437,6 +437,81 @@ pub struct LinesBucketQueue {
     // the std::priority_queue (a max-heap) actually pops the *smallest*
     // `_curBottomZ` first. We mirror that ordering here.
     pub line_bucket_ptr_queue: Vec<usize>,
+    /// R1048 CONFLICT_QUEUE_LIBCXX_HEAP: `line_buckets.capacity()` as libc++'s vector grows it (`__recommend`:
+    /// `max(2 * capacity(), new_size)`), which decides when emplace_back_bucket rebuilds the queue.
+    line_buckets_capacity: usize,
+}
+
+/// R1048 CONFLICT_QUEUE_LIBCXX_HEAP (faithful): `line_bucket_ptr_queue` is the libc++ `std::priority_queue` itself, a
+/// binary heap in a vector under `LinesBucketPtrComp` (`*left > *right`, ConflictChecker.hpp 100 and 105-108): `push` is
+/// `push_back` + push_heap.h `__sift_up`, `pop` is pop_heap.h `__pop_heap` (Floyd's sift down, then `__sift_up`) +
+/// `pop_back`, `top` is the front. Which of several buckets at the same bottom z comes out first, and the order the
+/// rebuilt queue holds them in, follow the reference build. `=0`: the earlier arm, the smallest bottom z found by a
+/// scan (the first of equal ones in the queue's order) and removed in place.
+fn conflict_queue_libcxx_heap() -> bool {
+    crate::faithful_gate("CONFLICT_QUEUE_LIBCXX_HEAP")
+}
+
+/// push_heap.h `__sift_up` of libc++, on `s[..last]` with `len == last`.
+fn libcxx_sift_up<T: Copy, F: FnMut(&T, &T) -> bool>(s: &mut [T], mut last: usize, c: &mut F, mut len: usize) {
+    if len > 1 {
+        len = (len - 2) / 2;
+        let mut ptr = len;
+        last -= 1;
+        if c(&s[ptr], &s[last]) {
+            let t = s[last];
+            loop {
+                s[last] = s[ptr];
+                last = ptr;
+                if len == 0 {
+                    break;
+                }
+                len = (len - 1) / 2;
+                ptr = len;
+                if !c(&s[ptr], &t) {
+                    break;
+                }
+            }
+            s[last] = t;
+        }
+    }
+}
+
+/// sift_down.h `__floyd_sift_down` of libc++, on the heap `s[..len]`: the hole at the front sinks to a leaf.
+fn libcxx_floyd_sift_down<T: Copy, F: FnMut(&T, &T) -> bool>(s: &mut [T], c: &mut F, len: usize) -> usize {
+    let mut hole = 0usize;
+    let mut child = 0usize;
+    loop {
+        child = 2 * child + 1;
+        if child + 1 < len && c(&s[child], &s[child + 1]) {
+            // right-child exists and is greater than left-child
+            child += 1;
+        }
+        // swap hole with its largest child
+        s[hole] = s[child];
+        hole = child;
+        // if hole is now a leaf, we're done
+        if child > (len - 2) / 2 {
+            return hole;
+        }
+    }
+}
+
+/// pop_heap.h `__pop_heap` of libc++, on the heap `s[..len]`.
+fn libcxx_pop_heap<T: Copy, F: FnMut(&T, &T) -> bool>(s: &mut [T], c: &mut F, len: usize) {
+    if len > 1 {
+        let top = s[0]; // create a hole at first
+        let mut hole = libcxx_floyd_sift_down(s, c, len);
+        let last = len - 1;
+        if hole == last {
+            s[hole] = top;
+        } else {
+            s[hole] = s[last];
+            hole += 1;
+            s[last] = top;
+            libcxx_sift_up(s, hole, c, hole);
+        }
+    }
 }
 
 impl LinesBucketQueue {
@@ -444,7 +519,23 @@ impl LinesBucketQueue {
         Self {
             line_buckets: Vec::new(),
             line_bucket_ptr_queue: Vec::new(),
+            line_buckets_capacity: 0,
         }
+    }
+
+    // `line_bucket_ptr_queue.push(bp)` (std::priority_queue::push: `c.push_back(v); std::push_heap(c.begin(), c.end(),
+    // comp);`), LinesBucketPtrComp comparing the buckets' `_curBottomZ` with `>`.
+    fn heap_push(buckets: &[LinesBucket], queue: &mut Vec<usize>, bp: usize) {
+        queue.push(bp);
+        let len = queue.len();
+        libcxx_sift_up(queue, len, &mut |a: &usize, b: &usize| buckets[*a].cur_bottom_z > buckets[*b].cur_bottom_z, len);
+    }
+
+    // `line_bucket_ptr_queue.pop()` (std::priority_queue::pop: `std::pop_heap(c.begin(), c.end(), comp); c.pop_back();`).
+    fn heap_pop(buckets: &[LinesBucket], queue: &mut Vec<usize>) {
+        let len = queue.len();
+        libcxx_pop_heap(queue, &mut |a: &usize, b: &usize| buckets[*a].cur_bottom_z > buckets[*b].cur_bottom_z, len);
+        queue.pop();
     }
 
     // Internal: comparator mirroring `LinesBucketPtrComp::operator()`
@@ -475,15 +566,40 @@ impl LinesBucketQueue {
         // Our index-based queue is immune to reallocation, so we just push the
         // new bucket and enqueue its index.
         let idx = self.line_buckets.len();
-        // ConflictChecker.cpp:95 `line_buckets.emplace_back(std::move(els), objPtr, offset);`
+        // ConflictChecker.cpp:95 `auto oldSize = line_buckets.capacity();`
+        let old_size = self.line_buckets_capacity;
+        // ConflictChecker.cpp:96 `line_buckets.emplace_back(std::move(els), objPtr, offset);`
         self.line_buckets.push(LinesBucket::new(els, obj_ptr, offset));
-        // ConflictChecker.cpp:101 `line_bucket_ptr_queue.push(&line_buckets.back());`
-        self.line_bucket_ptr_queue.push(idx);
+        if self.line_buckets.len() > self.line_buckets_capacity {
+            // vector::__recommend: `std::max<size_type>(2 * __cap, __new_size)`
+            self.line_buckets_capacity = (2 * self.line_buckets_capacity).max(self.line_buckets.len());
+        }
+        // ConflictChecker.cpp:97 `auto newSize = line_buckets.capacity();`
+        let new_size = self.line_buckets_capacity;
+        if !conflict_queue_libcxx_heap() {
+            // ConflictChecker.cpp:101 `line_bucket_ptr_queue.push(&line_buckets.back());`
+            self.line_bucket_ptr_queue.push(idx);
+            return;
+        }
+        // ConflictChecker.cpp:101-103
+        if old_size == new_size {
+            Self::heap_push(&self.line_buckets, &mut self.line_bucket_ptr_queue, idx);
+        } else {
+            // ConflictChecker.cpp:104-107 pointers change, create a new queue from scratch
+            let mut new_queue: Vec<usize> = Vec::new();
+            for bucket in 0..self.line_buckets.len() {
+                Self::heap_push(&self.line_buckets, &mut new_queue, bucket);
+            }
+            std::mem::swap(&mut self.line_bucket_ptr_queue, &mut new_queue);
+        }
     }
 
     // ConflictChecker.cpp:111 `float LinesBucketQueue::getCurrBottomZ()`
     // remove lowest and get the current bottom z
     pub fn get_curr_bottom_z(&mut self) -> f32 {
+        if conflict_queue_libcxx_heap() {
+            return self.get_curr_bottom_z_heap();
+        }
         // ConflictChecker.cpp:113 `auto lowest = line_bucket_ptr_queue.top();`
         let lowest = self.top_index().unwrap();
         // ConflictChecker.cpp:114 `line_bucket_ptr_queue.pop();`
@@ -521,6 +637,46 @@ impl LinesBucketQueue {
             // ConflictChecker.cpp:128 `if (bp->valid()) { line_bucket_ptr_queue.push(bp); }`
             if self.line_buckets[bp].valid() {
                 self.line_bucket_ptr_queue.push(bp);
+            }
+        }
+        // ConflictChecker.cpp:130 `return layerBottomZ;`
+        layer_bottom_z
+    }
+
+    // ConflictChecker.cpp:111-131 on the libc++ heap (CONFLICT_QUEUE_LIBCXX_HEAP).
+    fn get_curr_bottom_z_heap(&mut self) -> f32 {
+        // ConflictChecker.cpp:113 `auto lowest = line_bucket_ptr_queue.top();`
+        let lowest = self.line_bucket_ptr_queue[0];
+        // ConflictChecker.cpp:114 `line_bucket_ptr_queue.pop();`
+        Self::heap_pop(&self.line_buckets, &mut self.line_bucket_ptr_queue);
+        // ConflictChecker.cpp:115 `float layerBottomZ = lowest->curBottomZ();`
+        let layer_bottom_z = self.line_buckets[lowest].cur_bottom_z();
+        // ConflictChecker.cpp:116-117
+        let mut lowests: Vec<usize> = vec![lowest];
+        // ConflictChecker.cpp:119: the float difference's `std::abs` compared with the double EPSILON.
+        while !self.line_bucket_ptr_queue.is_empty()
+            && (((self.line_buckets[self.line_bucket_ptr_queue[0]].cur_bottom_z() - self.line_buckets[lowest].cur_bottom_z())
+                .abs()) as f64)
+                < EPSILON
+        {
+            // ConflictChecker.cpp:120 `lowests.push_back(line_bucket_ptr_queue.top());`
+            lowests.push(self.line_bucket_ptr_queue[0]);
+            // ConflictChecker.cpp:121 `line_bucket_ptr_queue.pop();`
+            Self::heap_pop(&self.line_buckets, &mut self.line_bucket_ptr_queue);
+        }
+        // ConflictChecker.cpp:124 `for (LinesBucket *bp : lowests) {`
+        for bp in lowests {
+            // ConflictChecker.cpp:125 `float prevZ = bp->curBottomZ();`
+            let prev_z = self.line_buckets[bp].cur_bottom_z();
+            // ConflictChecker.cpp:126 `bp->raise();`
+            self.line_buckets[bp].raise();
+            // ConflictChecker.cpp:127 `if (bp->curBottomZ() == prevZ) continue;`
+            if self.line_buckets[bp].cur_bottom_z() == prev_z {
+                continue;
+            }
+            // ConflictChecker.cpp:128 `if (bp->valid()) { line_bucket_ptr_queue.push(bp); }`
+            if self.line_buckets[bp].valid() {
+                Self::heap_push(&self.line_buckets, &mut self.line_bucket_ptr_queue, bp);
             }
         }
         // ConflictChecker.cpp:130 `return layerBottomZ;`
@@ -788,138 +944,40 @@ impl ConflictChecker {
         None
     }
 
-    // ConflictChecker.cpp:223 `ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectPtrs objs, std::optional<const FakeWipeTower *> wtdptr)`
-    // find the first intersection point of lines in different objects
-    //
-    // FIDELITY-NOTE(blocked-dep): the C++ `wtdptr` is `std::optional<const
-    // FakeWipeTower *>`. This crate has no `FakeWipeTower`
-    // extrusion-layer extractor (`getTrueExtrusionLayersFromWipeTower`) nor a
-    // `plate_origin`, so the wipe-tower branch (ConflictChecker.cpp:229-241,
-    // 274-281) cannot be ported faithfully. The parameter is kept as a `bool`
-    // placeholder (always pass `false`) and the wipe-tower handling is omitted;
-    // when a `FakeWipeTower` lands in the crate, restore the branch.
-    //
-    // FIDELITY-NOTE(blocked-dep): `obj->instances().front().shift` and
-    // `obj->model_object()->name` are unavailable on this crate's `PrintObject`
-    // (no `instances()` / `model_object()` accessors). The per-object offset is
-    // therefore `Point(0, 0)` and the conflicting object names are empty
-    // strings; the `ConflictResult` `_obj1`/`_obj2` pointers are also dropped by
-    // the crate's `ConflictResult` (see GCodeProcessor.hpp port).
+    /// ConflictChecker.cpp 223-287 `ConflictResultOpt ConflictChecker::find_inter_of_lines_in_diff_objs(PrintObjectPtrs
+    /// objs, std::optional<const FakeWipeTower *> wtdptr)`: find the first intersection point of lines in different
+    /// objects. What the C++ reads through each `PrintObject *` is passed with it: `obj->instances().front().shift` (its
+    /// first instance's shift, scaled: the frame the live layers are in) and `obj->model_object()->name`. `wtdptr`: the
+    /// fake wipe tower's `getTrueExtrusionLayersFromWipeTower()` ([`true_extrusion_layers_from_wipe_tower`]) and its
+    /// `plate_origin`, which the bucket takes as its offset through `Point(double, double)` (lrint, Point.hpp 178). The
+    /// layer scan is the one-thread reading of the `tbb::parallel_for` (one range from 0, so the first conflicting layer
+    /// from the bottom, as a slicer_cli limited to one worker finds it).
     pub fn find_inter_of_lines_in_diff_objs(
-        objs: &[&PrintObject],
-        wtdptr: bool,
+        objs: &[(&PrintObject, Point, &str)],
+        wtdptr: Option<(ExtrusionLayers, (f64, f64))>,
     ) -> ConflictResultOpt {
         // ConflictChecker.cpp:226 `if (objs.size() <= 1 && !wtdptr) { return {}; }`
-        if objs.len() <= 1 && !wtdptr {
+        if objs.len() <= 1 && wtdptr.is_none() {
             return None;
         }
         // ConflictChecker.cpp:227 `LinesBucketQueue conflictQueue;`
         let mut conflict_queue = LinesBucketQueue::new();
-
-        // ConflictChecker.cpp:229-241 wipe-tower branch — omitted (see note above).
-
-        // ConflictChecker.cpp:242 `for (PrintObject *obj : objs) {`
-        for obj in objs {
-            // ConflictChecker.cpp:243 `auto layers = getAllLayersExtrusionPathsFromObject(obj);`
-            let layers = get_all_layers_extrusion_paths_from_object(obj);
-            // ConflictChecker.cpp:244 `conflictQueue.emplace_back_bucket(std::move(layers.perimeters), obj, obj->instances().front().shift);`
-            let obj_ptr = *obj as *const PrintObject as *const ();
-            conflict_queue.emplace_back_bucket(layers.perimeters, obj_ptr, Point::new(0, 0));
-            // ConflictChecker.cpp:245 `conflictQueue.emplace_back_bucket(std::move(layers.support), obj, obj->instances().front().shift);`
-            conflict_queue.emplace_back_bucket(layers.support, obj_ptr, Point::new(0, 0));
-        }
-
-        // ConflictChecker.cpp:248 `std::vector<LineWithIDs> layersLines;`
-        let mut layers_lines: Vec<LineWithIDs> = Vec::new();
-        // ConflictChecker.cpp:249 `std::vector<float>       bottomZs;`
-        let mut bottom_zs: Vec<f32> = Vec::new();
-        // ConflictChecker.cpp:250 `while (conflictQueue.valid()) {`
-        while conflict_queue.valid() {
-            // ConflictChecker.cpp:251 `LineWithIDs lines = conflictQueue.getCurLines();`
-            let lines = conflict_queue.get_cur_lines();
-            // ConflictChecker.cpp:252 `float curBottomZ = conflictQueue.getCurrBottomZ();`
-            let cur_bottom_z = conflict_queue.get_curr_bottom_z();
-            // ConflictChecker.cpp:253 `bottomZs.push_back(curBottomZ);`
-            bottom_zs.push(cur_bottom_z);
-            // ConflictChecker.cpp:254 `layersLines.push_back(std::move(lines));`
-            layers_lines.push(lines);
-        }
-
-        // ConflictChecker.cpp:257 `bool find = false;`
-        // ConflictChecker.cpp:258 `tbb::concurrent_vector<std::pair<ConflictComputeResult, float>> conflict;`
-        // FIDELITY-NOTE(blocked-dep): C++ runs the per-layer scan under
-        // `tbb::parallel_for` (ConflictChecker.cpp:259-268) and collects the
-        // first hit per worker into a concurrent_vector, then takes `conflict[0]`.
-        // We have no TBB here; a sequential scan that stops at the first
-        // conflicting layer is a faithful serialization (the C++ result is
-        // already order-nondeterministic across workers).
-        let mut find = false;
-        let mut conflict: Vec<(ConflictComputeResult, f32)> = Vec::new();
-        // ConflictChecker.cpp:259-268 `tbb::parallel_for(..., [&](range){ for i in range { ... } });`
-        for i in 0..layers_lines.len() {
-            // ConflictChecker.cpp:261 `auto interRes = find_inter_of_lines(layersLines[i]);`
-            let inter_res = Self::find_inter_of_lines(&layers_lines[i]);
-            // ConflictChecker.cpp:262 `if (interRes.has_value()) {`
-            if let Some(inter_res) = inter_res {
-                // ConflictChecker.cpp:263 `find = true;`
-                find = true;
-                // ConflictChecker.cpp:264 `conflict.emplace_back(interRes.value(), bottomZs[i]);`
-                conflict.push((inter_res, bottom_zs[i]));
-                // ConflictChecker.cpp:265 `break;`
-                break;
-            }
-        }
-
-        // ConflictChecker.cpp:270 `if (find) {`
-        if find {
-            // ConflictChecker.cpp:271 `const void *ptr1           = conflict[0].first._obj1;`
-            let ptr1 = conflict[0].0.obj1;
-            // ConflictChecker.cpp:272 `const void *ptr2           = conflict[0].first._obj2;`
-            let ptr2 = conflict[0].0.obj2;
-            // ConflictChecker.cpp:273 `float       conflictPrintZ = conflict[0].second;`
-            let conflict_print_z = conflict[0].1;
-            // ConflictChecker.cpp:274-281 wipe-tower result branch — omitted (see note above).
-            let _ = (ptr1, ptr2);
-            // ConflictChecker.cpp:282-284 `const PrintObject *obj1/obj2 = ...; return std::make_optional<ConflictResult>(obj1->model_object()->name, obj2->model_object()->name, conflictPrintZ, ptr1, ptr2);`
-            // Object names are unavailable on this crate's PrintObject (see note);
-            // the crate's ConflictResult also drops the `_obj1`/`_obj2` pointers.
-            return Some(ConflictResult::new(
-                String::new(),
-                String::new(),
-                conflict_print_z,
-            ));
-        }
-        // ConflictChecker.cpp:286 `return {};`
-        None
-    }
-
-    /// R1046 GCODE_PATH_CONFLICT_CHECK: ConflictChecker.cpp 223-287 `find_inter_of_lines_in_diff_objs` as the live
-    /// print runs it: each object with `obj->instances().front().shift` (its first instance's shift, scaled: the frame
-    /// the live layers are in) and `obj->model_object()->name`. The layer scan is the one-thread reading of the
-    /// `tbb::parallel_for` (the first conflicting layer from the bottom, as a slicer_cli limited to one worker finds
-    /// it). `tower`: the fake wipe tower's layers ([`true_extrusion_layers_from_wipe_tower`]), its bucket first at the
-    /// plate origin (0, 0 on the command line's plate; ConflictChecker.cpp 229-241) and a conflict with it reported as
-    /// "WipeTower" (274-281).
-    pub fn find_inter_of_lines_in_diff_objs_shifted(
-        objs: &[(&PrintObject, Point, &str)],
-        tower: Option<ExtrusionLayers>,
-    ) -> ConflictResultOpt {
-        // ConflictChecker.cpp:226
-        if objs.len() <= 1 && tower.is_none() {
-            return None;
-        }
-        let mut conflict_queue = LinesBucketQueue::new();
         // The tower's identity: an address no object has (the C++ passes the FakeWipeTower's).
         let tower_tag = 0u8;
         let tower_ptr = &tower_tag as *const u8 as *const ();
-        let has_tower = tower.is_some();
-        if let Some(wtels) = tower {
-            conflict_queue.emplace_back_bucket(wtels, tower_ptr, Point::new(0, 0));
+        let has_tower = wtdptr.is_some();
+        // ConflictChecker.cpp:229-241 `if (wtdptr.has_value()) { ExtrusionLayers wtels = ...; conflictQueue.emplace_back_bucket(
+        // std::move(wtels), wtdptr.value(), {plate_origin.x(), plate_origin.y()}); }`
+        if let Some((wtels, plate_origin)) = wtdptr {
+            let offset = Point::new(plate_origin.0.round_ties_even() as i64, plate_origin.1.round_ties_even() as i64);
+            conflict_queue.emplace_back_bucket(wtels, tower_ptr, offset);
         }
         // ConflictChecker.cpp:242-246
         for (obj, shift, _) in objs {
+            // ConflictChecker.cpp:243 `auto layers = getAllLayersExtrusionPathsFromObject(obj);`
             let layers = get_all_layers_extrusion_paths_from_object(obj);
             let obj_ptr = *obj as *const PrintObject as *const ();
+            // ConflictChecker.cpp:244-245
             conflict_queue.emplace_back_bucket(layers.perimeters, obj_ptr, *shift);
             conflict_queue.emplace_back_bucket(layers.support, obj_ptr, *shift);
         }
@@ -927,38 +985,57 @@ impl ConflictChecker {
         let mut layers_lines: Vec<LineWithIDs> = Vec::new();
         let mut bottom_zs: Vec<f32> = Vec::new();
         while conflict_queue.valid() {
+            // ConflictChecker.cpp:251 `LineWithIDs lines = conflictQueue.getCurLines();`
             let lines = conflict_queue.get_cur_lines();
+            // ConflictChecker.cpp:252 `float curBottomZ = conflictQueue.getCurrBottomZ();`
             let cur_bottom_z = conflict_queue.get_curr_bottom_z();
             bottom_zs.push(cur_bottom_z);
             layers_lines.push(lines);
         }
-        // ConflictChecker.cpp:257-268, on one thread.
-        let mut conflict: Option<(ConflictComputeResult, f32)> = None;
+        // ConflictChecker.cpp:257-268 (`find`, the concurrent_vector, the parallel_for), on one thread.
+        let mut find = false;
+        let mut conflict: Vec<(ConflictComputeResult, f32)> = Vec::new();
         for i in 0..layers_lines.len() {
+            // ConflictChecker.cpp:261 `auto interRes = find_inter_of_lines(layersLines[i]);`
             if let Some(inter_res) = Self::find_inter_of_lines(&layers_lines[i]) {
-                conflict = Some((inter_res, bottom_zs[i]));
+                // ConflictChecker.cpp:263-265
+                find = true;
+                conflict.push((inter_res, bottom_zs[i]));
                 break;
             }
         }
-        // ConflictChecker.cpp:270-286
-        let (res, conflict_print_z) = conflict?;
-        // ConflictChecker.cpp:274-281
-        if has_tower && (std::ptr::eq(res.obj1, tower_ptr) || std::ptr::eq(res.obj2, tower_ptr)) {
-            let ptr2 = if std::ptr::eq(res.obj2, tower_ptr) { res.obj1 } else { res.obj2 };
-            let name2 = objs
-                .iter()
-                .find(|(obj, _, _)| std::ptr::eq(*obj as *const PrintObject as *const (), ptr2))
-                .map(|(_, _, name)| name.to_string())
-                .unwrap_or_default();
-            return Some(ConflictResult::new("WipeTower".to_string(), name2, conflict_print_z));
+        // ConflictChecker.cpp:270
+        if !find {
+            // ConflictChecker.cpp:286 `return {};`
+            return None;
         }
+        // ConflictChecker.cpp:271-273
+        let (mut ptr1, mut ptr2) = (conflict[0].0.obj1, conflict[0].0.obj2);
+        let conflict_print_z = conflict[0].1;
         let name_of = |ptr: *const ()| -> String {
             objs.iter()
                 .find(|(obj, _, _)| std::ptr::eq(*obj as *const PrintObject as *const (), ptr))
                 .map(|(_, _, name)| name.to_string())
                 .unwrap_or_default()
         };
-        Some(ConflictResult::new(name_of(res.obj1), name_of(res.obj2), conflict_print_z))
+        // ConflictChecker.cpp:274-281
+        if has_tower && (std::ptr::eq(ptr1, tower_ptr) || std::ptr::eq(ptr2, tower_ptr)) {
+            if std::ptr::eq(ptr2, tower_ptr) {
+                std::mem::swap(&mut ptr1, &mut ptr2);
+            }
+            return Some(ConflictResult::new("WipeTower".to_string(), name_of(ptr2), conflict_print_z));
+        }
+        // ConflictChecker.cpp:282-284
+        Some(ConflictResult::new(name_of(ptr1), name_of(ptr2), conflict_print_z))
+    }
+
+    /// R1046 GCODE_PATH_CONFLICT_CHECK: the live print's call of [`ConflictChecker::find_inter_of_lines_in_diff_objs`],
+    /// the tower's bucket at the command line's plate origin (0, 0).
+    pub fn find_inter_of_lines_in_diff_objs_shifted(
+        objs: &[(&PrintObject, Point, &str)],
+        tower: Option<ExtrusionLayers>,
+    ) -> ConflictResultOpt {
+        Self::find_inter_of_lines_in_diff_objs(objs, tower.map(|wtels| (wtels, (0.0, 0.0))))
     }
 
     // ConflictChecker.cpp:289 `ConflictComputeOpt ConflictChecker::line_intersect(const LineWithID &l1, const LineWithID &l2)`

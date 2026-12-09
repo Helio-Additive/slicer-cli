@@ -31,15 +31,17 @@ pub fn det3_(a1: RealT, a2: RealT, a3: RealT, b1: RealT, b2: RealT, b3: RealT, c
     c1.mul_add(d3, a1.mul_add(d1, -(b1 * d2)))
 }
 
-/// `-det3_(...)` as clang compiles it: the negation pushed through both fused multiply-adds (fnmadd),
-/// `fma(-c1, D3, fma(-a1, D1, b1 * D2))`; it differs from `-det3_` in the sign of a zero.
+/// `-det3_(...)` as clang compiles it: the negation folded into the outer fused multiply-add only (fnmadd), the
+/// inner one negated, `fma(-c1, D3, -fma(a1, D1, -(b1 * D2)))`; it differs from `-det3_` in the sign of a zero.
+/// (R1048: the earlier `fma(-c1, D3, fma(-a1, D1, b1 * D2))` gave the other sign of an exact zero in 36,784 of
+/// 200,000 zero-rich inputs; this form agrees with clang's in all of them.)
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn neg_det3_(a1: RealT, a2: RealT, a3: RealT, b1: RealT, b2: RealT, b3: RealT, c1: RealT, c2: RealT, c3: RealT) -> RealT {
     let d1 = det2_(b2, b3, c2, c3);
     let d2 = det2_(a2, a3, c2, c3);
     let d3 = det2_(a2, a3, b2, b3);
-    (-c1).mul_add(d3, (-a1).mul_add(d1, b1 * d2))
+    (-c1).mul_add(d3, -a1.mul_add(d1, -(b1 * d2)))
 }
 
 /// `qh_gausselim(qh, rows, numrow, numcol, sign, nearzero)` (geom_r.c 620-669): Gaussian elimination with partial

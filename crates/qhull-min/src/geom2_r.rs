@@ -647,3 +647,370 @@ pub fn qh_furthestvertex(qh: &mut QhT, coords: &[RealT], facet_a: crate::libqhul
     *mindistp = mindist;
     maxvertex
 }
+
+/// `qh_INFINITE` (user_r.h 516): coordinate of a Voronoi vertex at infinity.
+pub const QH_INFINITE: RealT = -10.101;
+
+/// `qh_voronoi_center(qh, dim, points)` (geom2_r.c 2220-2290): the Voronoi center of dim+1 points (the max simplex of
+/// more), by Cramer's rule on the differences from the first point; qh_INFINITE coordinates for a zero determinant.
+/// `points` are point handles (coordinate offset + 1). Traces are not printed.
+pub fn qh_voronoi_center(qh: &mut QhT, coords: &[RealT], dim: usize, points: &crate::qset_r::SetT) -> Result<Vec<RealT>, QhRestart> {
+    let size = crate::qset_r::qh_setsize(Some(points)) as usize;
+    let mut center = vec![0.0; dim];
+    let simplex: crate::qset_r::SetT;
+    let own;
+    if size == dim + 1 {
+        simplex = points.clone();
+        own = false;
+    } else if size < dim + 1 {
+        panic!("qhull internal error (qh_voronoi_center):  need at least {} points to construct a Voronoi center", dim + 1);
+    } else {
+        let mut sx = Some(crate::qset_r::qh_settemp(&mut qh.qhmem, dim as i32 + 1));
+        // qh_maxsimplex(qh, dim, points, NULL, 0, &simplex): maxpoints = points, no point array
+        qh_maxsimplex(qh, coords, dim, Some(points), 0, 0, &mut sx)?;
+        simplex = sx.expect("simplex");
+        own = true;
+    }
+    let pts: Vec<usize> = simplex.elements().iter().map(|&h| h - 1).collect();
+    let point0 = pts[0];
+    let diffrows = |k: usize| -> Vec<RealT> { pts.iter().filter(|&&p| p != point0).map(|&p| coords[p + k] - coords[point0 + k]).collect() };
+    let base: Vec<Vec<RealT>> = (0..dim).map(diffrows).collect();
+    let mut sum2row = vec![0.0; dim];
+    for (i, s) in sum2row.iter_mut().enumerate() {
+        let mut sum2: RealT = 0.0;
+        for row in base.iter().take(dim) {
+            let d = row[i];
+            sum2 = d.mul_add(d, sum2); // sum2 += *diffp * *diffp, contracted
+        }
+        *s = sum2;
+    }
+    let mut nearzero = false;
+    let mut rows = base.clone();
+    let det = {
+        let mut r: Vec<&mut [RealT]> = rows.iter_mut().map(|v| v.as_mut_slice()).collect();
+        qh_determinant(qh, &mut r, dim, &mut nearzero)?
+    };
+    let mut infinite = false;
+    let factor = qh_divzero(0.5, det, qh.MINdenom, &mut infinite);
+    if infinite {
+        for c in center.iter_mut() {
+            *c = QH_INFINITE;
+        }
+    } else {
+        for i in 0..dim {
+            let mut rows: Vec<Vec<RealT>> = (0..dim).map(|k| if k == i { sum2row.clone() } else { base[k].clone() }).collect();
+            let d = {
+                let mut r: Vec<&mut [RealT]> = rows.iter_mut().map(|v| v.as_mut_slice()).collect();
+                qh_determinant(qh, &mut r, dim, &mut nearzero)?
+            };
+            center[i] = d.mul_add(factor, coords[point0 + i]); // det * factor + point0[i], contracted
+        }
+    }
+    if own {
+        let mut sx = Some(simplex);
+        crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut sx);
+    }
+    Ok(center)
+}
+
+/// `qh_facetcenter(qh, vertices)` (geom2_r.c 628-641): the Voronoi center of the vertices' points in hull_dim-1.
+pub fn qh_facetcenter(qh: &mut QhT, coords: &[RealT], vertices: &crate::qset_r::SetT) -> Result<Vec<RealT>, QhRestart> {
+    let n = crate::qset_r::qh_setsize(Some(vertices));
+    let mut points = Some(crate::qset_r::qh_settemp(&mut qh.qhmem, n));
+    for vertex in vertices.elements() {
+        let p = qh.vertices[vertex].point.expect("point") + 1;
+        crate::qset_r::qh_setappend(&mut qh.qhmem, &mut points, p);
+    }
+    let dim = qh.hull_dim as usize - 1;
+    let pset = points.clone().expect("points");
+    let center = qh_voronoi_center(qh, coords, dim, &pset)?;
+    crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut points);
+    Ok(center)
+}
+
+/// `qh_inthresholds(qh, normal, angle)` (geom2_r.c): true if normal is within qh.lower_threshold / upper_threshold;
+/// with angle, the sum of the distances to the thresholds.
+pub fn qh_inthresholds(qh: &QhT, normal: &[RealT], angle: Option<&mut RealT>) -> bool {
+    let mut within = true;
+    let mut sum = 0.0;
+    let want = angle.is_some();
+    for k in 0..qh.hull_dim as usize {
+        let threshold = qh.lower_threshold[k];
+        if threshold > -crate::libqhull_r::REAL_MAX / 2.0 {
+            if normal[k] < threshold {
+                within = false;
+            }
+            if want {
+                sum += crate::geom_r::fabs_(threshold - normal[k]);
+            }
+        }
+        if qh.upper_threshold[k] < crate::libqhull_r::REAL_MAX / 2.0 {
+            let threshold = qh.upper_threshold[k];
+            if normal[k] > threshold {
+                within = false;
+            }
+            if want {
+                sum += crate::geom_r::fabs_(threshold - normal[k]);
+            }
+        }
+    }
+    if let Some(a) = angle {
+        *a = sum;
+    }
+    within
+}
+
+/// `qh_scalelast(qh, points, numpoints, dim, low, high, newhigh)` (geom2_r.c): scales the last coordinate of every
+/// point from [low, high] to [0, newhigh] ('Qbb'); a zero scale ends qhull (a panic).
+pub fn qh_scalelast(qh: &mut QhT, coords: &mut [RealT], points: usize, numpoints: usize, dim: usize, low: RealT, high: RealT, newhigh: RealT) {
+    let newlow = 0.0;
+    qh.last_low = low;
+    qh.last_high = high;
+    qh.last_newhigh = newhigh;
+    let mut nearzero = false;
+    let scale = qh_divzero(newhigh - newlow, high - low, qh.MINdenom_1, &mut nearzero);
+    if nearzero {
+        panic!("qhull input error (qh_scalelast): can not scale last coordinate to [{newlow}, {newhigh}] from [{low}, {high}]");
+    }
+    let shift = (-low).mul_add(scale, newlow); // newlow - low * scale, contracted
+    let mut coord = points + dim - 1;
+    for _ in 0..numpoints {
+        coords[coord] = coords[coord].mul_add(scale, shift); // *coord * scale + shift, contracted
+        coord += dim;
+    }
+}
+
+/// `qh_JOGGLEdefault` (user_r.h 365): default joggle is qh_JOGGLEdefault times qh.DISTround.
+pub const QH_JOGGLEDEFAULT: RealT = 30000.0;
+/// `qh_JOGGLEincrease` (user_r.h 373): factor to increase qh.JOGGLEmax on qh_JOGGLEretry or qh_JOGGLEagain
+pub const QH_JOGGLEINCREASE: RealT = 10.0;
+/// `qh_JOGGLEretry` (user_r.h 384): if ZEROcoord and newfacet, retry this many times before increasing joggle
+pub const QH_JOGGLERETRY: i32 = 2;
+/// `qh_JOGGLEagain` (user_r.h 395): every following qh_JOGGLEagain, increase qh.JOGGLEmax
+pub const QH_JOGGLEAGAIN: i32 = 1;
+/// `qh_JOGGLEmaxincrease` (user_r.h 407): maximum qh.JOGGLEmax due to qh_JOGGLEincrease, relative to qh.MAXwidth
+pub const QH_JOGGLEMAXINCREASE: RealT = 1e-2;
+/// `qh_JOGGLEmaxretry` (user_r.h 415): stop after qh_JOGGLEmaxretry attempts
+pub const QH_JOGGLEMAXRETRY: i32 = 50;
+
+/// `qh_detjoggle(qh, points, numpoints, dimension)` (geom2_r.c): the default joggle, qh_JOGGLEdefault times the
+/// round-off of the points ('En' as given), at least REALepsilon * qh_JOGGLEdefault.
+pub fn qh_detjoggle(qh: &QhT, coords: &[RealT], points: usize, numpoints: usize, dimension: usize) -> RealT {
+    use crate::geom_r::{fmax_, maximize_, minimize_};
+    use crate::libqhull_r::REAL_MAX;
+    let distround;
+    if qh.SETroundoff {
+        distround = qh.DISTround; // 'En'
+    } else {
+        let (mut maxabs, mut sumabs, mut maxwidth) = (-REAL_MAX, 0.0, 0.0);
+        for k in 0..dimension {
+            let abscoord;
+            if qh.SCALElast && k == dimension - 1 {
+                abscoord = maxwidth;
+            } else if qh.DELAUNAY && k == dimension - 1 {
+                abscoord = 2.0 * maxabs * maxabs; // will qh_setdelaunay(), may be low by qh->hull_dim/2
+            } else {
+                let (mut maxcoord, mut mincoord) = (-REAL_MAX, REAL_MAX);
+                for i in 0..numpoints {
+                    let c = coords[points + i * qh.hull_dim as usize + k];
+                    maximize_(&mut maxcoord, c);
+                    minimize_(&mut mincoord, c);
+                }
+                maximize_(&mut maxwidth, maxcoord - mincoord);
+                abscoord = fmax_(maxcoord, -mincoord);
+            }
+            sumabs += abscoord;
+            maximize_(&mut maxabs, abscoord);
+        }
+        distround = qh_distround(qh, qh.hull_dim, maxabs, sumabs);
+    }
+    let mut joggle = distround * QH_JOGGLEDEFAULT;
+    crate::geom_r::maximize_(&mut joggle, RealT::EPSILON * QH_JOGGLEDEFAULT);
+    joggle
+}
+
+/// `qh_setdelaunay(qh, dim, count, points)` (geom2_r.c): the last coordinate of each point becomes the sum of the squares
+/// of the others (the paraboloid lifting), rescaled as 'Qbb' did (qh.last_low).
+pub fn qh_setdelaunay(qh: &mut QhT, coords: &mut [RealT], dim: usize, count: usize, points: usize) {
+    let mut c = points;
+    for _ in 0..count {
+        let coord = coords[c];
+        c += 1;
+        let mut paraboloid = coord * coord;
+        for _ in 0..dim - 2 {
+            let coord = coords[c];
+            c += 1;
+            paraboloid = coord.mul_add(coord, paraboloid); // paraboloid += coord*coord, contracted
+        }
+        coords[c] = paraboloid;
+        c += 1;
+    }
+    if qh.last_low < crate::libqhull_r::REAL_MAX / 2.0 {
+        let (lo, hi, nh) = (qh.last_low, qh.last_high, qh.last_newhigh);
+        qh_scalelast(qh, coords, points, count, dim, lo, hi, nh);
+    }
+}
+
+/// `qh_joggleinput(qh)` (geom2_r.c 995-1048): 'QJ': replaces the points by the input plus a random joggle in
+/// [-qh.JOGGLEmax, qh.JOGGLEmax] (qh_RANDOMint), the input kept on the first call (qh.input_points) and the joggle set
+/// by qh_detjoggle for 'QJ0' or increased on retries; a joggle too large for the width ends qhull (a panic).
+pub fn qh_joggleinput(qh: &mut QhT, coords: &mut [RealT]) {
+    let (fp, n, dim) = (qh.first_point, qh.num_points as usize, qh.hull_dim as usize);
+    if qh.input_points.is_none() {
+        // first call: qh.input_points= qh.first_point, a malloc'd copy for the joggled points
+        qh.input_points = Some(coords[fp..fp + n * dim].to_vec());
+        if qh.JOGGLEmax == 0.0 {
+            qh.JOGGLEmax = qh_detjoggle(qh, coords, fp, n, dim);
+            let j = qh.JOGGLEmax;
+            crate::global_r::qh_option(qh, "QJoggle", None, Some(j));
+        }
+    } else {
+        // repeated call
+        if qh.RERUN == 0 && qh.build_cnt > QH_JOGGLERETRY && ((qh.build_cnt - QH_JOGGLERETRY - 1) % QH_JOGGLEAGAIN) == 0 {
+            let maxjoggle = qh.MAXwidth * QH_JOGGLEMAXINCREASE;
+            if qh.JOGGLEmax < maxjoggle {
+                qh.JOGGLEmax *= QH_JOGGLEINCREASE;
+                crate::geom_r::minimize_(&mut qh.JOGGLEmax, maxjoggle);
+            }
+        }
+        let j = qh.JOGGLEmax;
+        crate::global_r::qh_option(qh, "QJoggle", None, Some(j));
+    }
+    if qh.build_cnt > 1 && qh.JOGGLEmax > crate::geom_r::fmax_(qh.MAXwidth / 4.0, 0.1) {
+        panic!("qhull input error (qh_joggleinput): the current joggle for 'QJn', {}, is too large for the width of the input.", qh.JOGGLEmax);
+    }
+    let seed = crate::random_r::qh_rand(qh); // qh_RANDOMint
+    crate::global_r::qh_option(qh, "_joggle-seed", Some(seed), None);
+    let randa = 2.0 * qh.JOGGLEmax / crate::random_r::QH_RANDOMMAX;
+    let randb = -qh.JOGGLEmax;
+    let input = qh.input_points.clone().expect("input_points");
+    for i in 0..n * dim {
+        let randr = crate::random_r::qh_rand(qh) as RealT;
+        coords[fp + i] = input[i] + randr.mul_add(randa, randb); // *inputp + (randr * randa + randb), contracted inside
+    }
+    if qh.DELAUNAY {
+        qh.last_low = crate::libqhull_r::REAL_MAX;
+        qh.last_high = crate::libqhull_r::REAL_MAX;
+        qh.last_newhigh = crate::libqhull_r::REAL_MAX;
+        qh_setdelaunay(qh, coords, dim, n, fp);
+    }
+}
+
+/// `qh_facetarea_simplex(qh, dim, apex, vertices, notvertex, toporient, normal, offset)` (geom2_r.c 554-610): the area
+/// (times qh.AREAfactor, signed by toporient) of the simplex of apex and the vertices but notvertex, each projected
+/// onto the hyperplane when there is no notvertex (a vertex below -qh.WIDEfacet gives 0). `apex` is a coordinate slice.
+#[allow(clippy::too_many_arguments)]
+pub fn qh_facetarea_simplex(qh: &QhT, coords: &[RealT], dim: usize, apex: &[RealT], vertices: &crate::qset_r::SetT, notvertex: crate::libqhull_r::VertexId, toporient: bool, normal: &[RealT], offset: RealT) -> Result<RealT, QhRestart> {
+    let mut rows: Vec<Vec<RealT>> = Vec::with_capacity(dim);
+    for vertex in vertices.elements() {
+        if vertex == notvertex {
+            continue;
+        }
+        let p = qh.vertices[vertex].point.expect("point");
+        let row: Vec<RealT>;
+        if notvertex != 0 {
+            row = (0..dim).map(|k| coords[p + k] - apex[k]).collect();
+        } else {
+            let mut dist = offset;
+            for k in 0..dim {
+                dist = coords[p + k].mul_add(normal[k], dist); // dist += *coordp++ * *normalp++, contracted
+            }
+            if dist < -qh.WIDEfacet {
+                return Ok(0.0);
+            }
+            row = (0..dim).map(|k| (-dist).mul_add(normal[k], coords[p + k]) - apex[k]).collect(); // (p - dist * n) - a
+        }
+        rows.push(row);
+    }
+    if rows.len() != dim - 1 {
+        panic!("qhull internal error (qh_facetarea_simplex): #points {} != dim {} -1", rows.len(), dim);
+    }
+    if qh.DELAUNAY {
+        for row in rows.iter_mut() {
+            row[dim - 1] = 0.0;
+        }
+        let mut last = vec![0.0; dim];
+        last[dim - 1] = -1.0;
+        rows.push(last);
+    } else {
+        rows.push(normal[..dim].to_vec());
+    }
+    let mut nearzero = false;
+    let mut r: Vec<&mut [RealT]> = rows.iter_mut().map(|v| v.as_mut_slice()).collect();
+    let mut area = qh_determinant(qh, &mut r, dim, &mut nearzero)?;
+    if toporient {
+        area = -area;
+    }
+    area *= qh.AREAfactor;
+    Ok(area)
+}
+
+/// `qh_facetarea(qh, facet)` (geom2_r.c 494-525): a simplicial facet's simplex area from its first vertex, else the
+/// sum over its ridges from its centrum; negated for an upper Delaunay facet.
+pub fn qh_facetarea(qh: &mut QhT, coords: &[RealT], facet: crate::libqhull_r::FacetId) -> Result<RealT, QhRestart> {
+    let dim = qh.hull_dim as usize;
+    let mut area = 0.0;
+    let normal = qh.facets[facet].normal.clone();
+    let offset = qh.facets[facet].offset;
+    if qh.facets[facet].simplicial {
+        let vs = qh.facets[facet].vertices.clone().expect("vertices");
+        let apex = vs.e[0];
+        let p = qh.vertices[apex].point.expect("point");
+        let toporient = qh.facets[facet].toporient;
+        area = qh_facetarea_simplex(qh, coords, dim, &coords[p..p + dim], &vs, apex, toporient, &normal, offset)?;
+    } else {
+        let centrum: Vec<RealT> = if qh.CENTERtype == crate::libqhull_r::QH_ASCENTRUM {
+            qh.facets[facet].center.as_ref().expect("center").to_vec()
+        } else {
+            crate::geom_r::qh_getcentrum(qh, coords, facet)
+        };
+        for ridge in qh.facets[facet].ridges.as_ref().map(|s| s.elements()).unwrap_or_default() {
+            let rv = qh.ridges[ridge].vertices.clone().expect("vertices");
+            let top = qh.ridges[ridge].top == facet;
+            area += qh_facetarea_simplex(qh, coords, dim, &centrum, &rv, 0, top, &normal, offset)?;
+        }
+    }
+    if qh.facets[facet].upperdelaunay && qh.DELAUNAY {
+        area = -area; // the normal should be [0,...,1]
+    }
+    Ok(area)
+}
+
+/// `qh_getarea(qh, facetlist)` (geom2_r.c 823-866): each facet's area (f.area, once) and the hull's total area and
+/// volume (`-dist * area / hull_dim` from the interior point); with 'TFn' the totals are not reset (as the C).
+pub fn qh_getarea(qh: &mut QhT, coords: &[RealT], facetlist: crate::libqhull_r::FacetId) -> Result<(), QhRestart> {
+    if qh.hasAreaVolume {
+        return Ok(());
+    }
+    if qh.REPORTfreq == 0 {
+        qh.totarea = 0.0;
+        qh.totvol = 0.0;
+    }
+    let mut facet = facetlist;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        let next = qh.facets[facet].next;
+        if qh.facets[facet].normal.is_empty() || (qh.facets[facet].upperdelaunay && qh.ATinfinity) {
+            facet = next;
+            continue;
+        }
+        if !qh.facets[facet].isarea {
+            let a = qh_facetarea(qh, coords, facet)?;
+            qh.facets[facet].f = a.to_bits(); // f.area
+            qh.facets[facet].isarea = true;
+        }
+        let area = f64::from_bits(qh.facets[facet].f);
+        if qh.DELAUNAY {
+            if qh.facets[facet].upperdelaunay == qh.UPPERdelaunay {
+                qh.totarea += area;
+            }
+        } else {
+            qh.totarea += area;
+            let ip = qh.interior_point.clone();
+            let dist = crate::geom_r::qh_distplane(qh, &ip, 0, facet);
+            qh.totvol += -dist * area / qh.hull_dim as RealT;
+        }
+        facet = next;
+    }
+    qh.hasAreaVolume = true;
+    Ok(())
+}

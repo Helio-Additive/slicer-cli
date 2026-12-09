@@ -7,7 +7,7 @@ event, `Validation error: ...` on stderr, exit 1). The port's live validation di
 no instance hulls on the live path); now it runs the pin's check (verified in print_clearance_native_parity) on the
 job's Model as the pin applies it. Project (crates/libslic3r-rs/tests/data/threemf_build_items): three copies of the
 tagged painted cube at X 40, 105 and 170, print by object (loaded as three objects with worker B's
-THREEMF_SEVERAL_PAINTED_OBJECTS=1, which the test sets). The expected event and exit status were recorded from a
+THREEMF_SEVERAL_PAINTED_OBJECTS, faithful since R1048). The expected event and exit status were recorded from a
 slicer_cli build limited to one worker (run twice). With SEQUENTIAL_CLEARANCE_LIVE=0 the port slices the plate.
 
 Usage: python3 sequential_clearance.py <slicer_cli-rust>
@@ -29,7 +29,7 @@ EVENT = {"event": "validation_error", "message": MESSAGE, "tag": "STRING_EXCEPT_
 
 def main():
     binary = os.path.abspath(sys.argv[1])
-    env = dict(os.environ, THREEMF_SEVERAL_PAINTED_OBJECTS="1")
+    env = dict(os.environ)
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(os.path.join(DATA, NAME), os.path.join(tmp, NAME))
         run = subprocess.run([binary, "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True, env=env)

@@ -1778,6 +1778,12 @@ impl GCodeWriter {
 
     /// Write a G-code command.
     pub fn write_command(&mut self, cmd: &GCodeCommand) {
+        // WRITER_Z_PROBE (diagnostics only): who writes a Z-only linear move, with the travel register.
+        if crate::probe_enabled("WRITER_Z_PROBE") {
+            if let GCodeCommand::LinearMove { x: None, y: None, z: Some(z), .. } = cmd {
+                eprintln!("WZP z={} last_travel_accel={} bt={}", z, self.last_travel_accel, std::backtrace::Backtrace::force_capture());
+            }
+        }
         // C++ reference: GCode.cpp:7089 point_to_gcode() subtracts (m_origin +
         // extruder_offset) from ABSOLUTE XY. m_origin = the gcode-export origin
         // (FRAME_PAIR: = center_offset, the second half of the centered-slice +
@@ -3566,6 +3572,16 @@ impl GCodeWriter {
         if lift_faithful_gate() {
             if self.m_lifted > 0.0 {
                 let target = self.z - self.m_lifted;
+                // R1048 UNLIFT_TRAVEL_ACCEL (faithful): GCodeWriter::unlift writes the Z through `_travel_to_z`
+                // (GCodeWriter.cpp 851-860), which begins with `set_travel_acceleration()` (765-780, `use_short` off),
+                // as `travel_to_z` here does: after a short travel to an outer wall (travel_short_distance_acceleration)
+                // the regular travel acceleration goes back into the register before the Z line. =0: none.
+                if crate::faithful_gate("UNLIFT_TRAVEL_ACCEL") {
+                    self.flush_deferred_travel_accel();
+                    if crate::faithful_gate("TRAVEL_TO_Z_TRAVEL_ACCEL") {
+                        self.set_travel_acceleration_writer(0.0);
+                    }
+                }
                 self.write_command(&GCodeCommand::LinearMove {
                     x: None,
                     y: None,

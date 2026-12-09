@@ -114,3 +114,123 @@ pub fn qh_initqhull_buffers(qh: &mut QhT) {
     qh.upper_bound = vec![REAL_MAX; n];
     // gm_matrix, gm_row: scratch rows, allocated by the functions that use them
 }
+
+/// `qh_freebuild(qh, allmem)` (global_r.c 339-426): frees the merge sets, the hash table and the temporary sets, and
+/// with allmem deletes every vertex, ridge and facet (the list sentinels too); without it frees the long sets only.
+/// qh.VERTEXneighbors and qh.GOODclosest cleared, qh.interior_point freed.
+pub fn qh_freebuild(qh: &mut QhT, allmem: bool) {
+    // free qhT global sets first, includes references from qh_buildhull (the merges themselves: qh_memfree)
+    qh.facet_mergeset = None; // temp set freed by qh_settempfree_all
+    qh.degen_mergeset = None;
+    qh.vertex_mergeset = None;
+    let mut ht = qh.hash_table.take();
+    crate::qset_r::qh_setfree(&mut qh.qhmem, &mut ht);
+    qh.qhmem.tempstack = None; // qh_settempfree_all
+    if let Some(dv) = qh.del_vertices.as_mut() {
+        crate::qset_r::qh_settruncate(dv, 0);
+    }
+    if allmem {
+        loop {
+            let vertex = qh.vertex_list;
+            if vertex == 0 {
+                break;
+            }
+            if qh.vertices[vertex].next != 0 {
+                crate::poly2_r::qh_delvertex(qh, vertex);
+            } else {
+                // sentinel: qh_memfree
+                qh.newvertex_list = 0;
+                qh.vertex_list = 0;
+                break;
+            }
+        }
+    } else if qh.VERTEXneighbors {
+        let mut vertex = qh.vertex_list;
+        while vertex != 0 && qh.vertices[vertex].next != 0 {
+            let mut nb = qh.vertices[vertex].neighbors.take();
+            setfreelong(qh, &mut nb);
+            qh.vertices[vertex].neighbors = nb;
+            vertex = qh.vertices[vertex].next;
+        }
+    }
+    qh.VERTEXneighbors = false;
+    qh.GOODclosest = 0;
+    if allmem {
+        let mut facet = qh.facet_list;
+        while facet != 0 && qh.facets[facet].next != 0 {
+            for ridge in qh.facets[facet].ridges.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                qh.ridges[ridge].seen = false;
+            }
+            facet = qh.facets[facet].next;
+        }
+        loop {
+            let facet = qh.facet_list;
+            if facet == 0 {
+                break;
+            }
+            if !qh.facets[facet].newfacet || !qh.NEWtentative || crate::qset_r::qh_setsize(qh.facets[facet].ridges.as_ref()) > 1 {
+                // skip tentative horizon ridges
+                for ridge in qh.facets[facet].ridges.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                    if qh.ridges[ridge].seen {
+                        crate::poly2_r::qh_delridge(qh, ridge);
+                    } else {
+                        qh.ridges[ridge].seen = true;
+                    }
+                }
+            }
+            let f = &mut qh.facets[facet];
+            let mut sets = [f.outsideset.take(), f.coplanarset.take(), f.neighbors.take(), f.ridges.take(), f.vertices.take()];
+            for s in sets.iter_mut() {
+                crate::qset_r::qh_setfree(&mut qh.qhmem, s);
+            }
+            if qh.facets[facet].next != 0 {
+                crate::poly_r::qh_delfacet(qh, facet);
+            } else {
+                // sentinel: qh_memfree
+                qh.visible_list = 0;
+                qh.newfacet_list = 0;
+                qh.facet_list = 0;
+            }
+        }
+    } else {
+        let mut newsize = 0;
+        let freeall = crate::qset_r::qh_setlarger_quick(&qh.qhmem, qh.hull_dim + 1, &mut newsize) == 0;
+        let mut facet = qh.facet_list;
+        while facet != 0 && qh.facets[facet].next != 0 {
+            let mut os = qh.facets[facet].outsideset.take();
+            setfreelong(qh, &mut os);
+            qh.facets[facet].outsideset = os;
+            let mut cs = qh.facets[facet].coplanarset.take();
+            setfreelong(qh, &mut cs);
+            qh.facets[facet].coplanarset = cs;
+            if !qh.facets[facet].simplicial || freeall {
+                for which in 0..3 {
+                    let mut st = match which {
+                        0 => qh.facets[facet].neighbors.take(),
+                        1 => qh.facets[facet].ridges.take(),
+                        _ => qh.facets[facet].vertices.take(),
+                    };
+                    setfreelong(qh, &mut st);
+                    match which {
+                        0 => qh.facets[facet].neighbors = st,
+                        1 => qh.facets[facet].ridges = st,
+                        _ => qh.facets[facet].vertices = st,
+                    }
+                }
+            }
+            facet = qh.facets[facet].next;
+        }
+    }
+    // qh internal constants
+    qh.interior_point = Vec::new();
+}
+
+/// `qh_setfreelong(qh, setp)` (qset_r.c): frees *setp (to NULL) if it is longer than the quick memory's last size.
+fn setfreelong(qh: &mut QhT, setp: &mut Option<crate::qset_r::SetT>) {
+    if let Some(set) = setp.as_ref() {
+        let size = 16 + set.maxsize * 8; // sizeof(setT) + maxsize * SETelemsize
+        if size > qh.qhmem.LASTsize {
+            crate::qset_r::qh_setfree(&mut qh.qhmem, setp);
+        }
+    }
+}

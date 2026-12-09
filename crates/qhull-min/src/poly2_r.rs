@@ -1582,3 +1582,742 @@ pub fn qh_check_maxout(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) {
         }
     }
 }
+
+/// `qh_addfacetvertex(qh, facet, newvertex)` (poly2_r.c 33-49): inserts newvertex into facet's vertices (sorted by
+/// decreasing id) unless it is there; true if added.
+pub fn qh_addfacetvertex(qh: &mut QhT, facet: FacetId, newvertex: VertexId) -> bool {
+    let mut isnew = true;
+    let vertices = qh.facets[facet].vertices.as_ref().map(|s| s.elements()).unwrap_or_default();
+    let mut vertex_i = vertices.len();
+    for (k, &vertex) in vertices.iter().enumerate() {
+        if qh.vertices[vertex].id < qh.vertices[newvertex].id {
+            vertex_i = k;
+            break;
+        } else if qh.vertices[vertex].id == qh.vertices[newvertex].id {
+            vertex_i = k;
+            isnew = false;
+            break;
+        }
+    }
+    if isnew {
+        let mut vs = qh.facets[facet].vertices.take();
+        crate::qset_r::qh_setaddnth(&mut qh.qhmem, &mut vs, vertex_i as i32, newvertex);
+        qh.facets[facet].vertices = vs;
+    }
+    isnew
+}
+
+/// `qh_vertexintersect(qh, vertexsetA, vertexsetB)` (poly2_r.c): *vertexsetA (a temporary set on top of the stack)
+/// becomes its intersection with vertexsetB, pushed as a temporary set.
+pub fn qh_vertexintersect(qh: &mut QhT, vertexset_a: &mut Option<crate::qset_r::SetT>, vertexset_b: &crate::qset_r::SetT) {
+    let intersection = qh_vertexintersect_new(qh, vertexset_a.as_ref().expect("vertexsetA"), vertexset_b);
+    crate::qset_r::qh_settempfree(&mut qh.qhmem, vertexset_a);
+    crate::qset_r::qh_settemppush(&mut qh.qhmem, Some(&intersection));
+    *vertexset_a = Some(intersection);
+}
+
+/// `qh_clearcenters(qh, type)` (poly2_r.c 1449-1470): drops every facet's center (a tricoplanar facet's is its
+/// owner's) when switching qh.CENTERtype to type.
+pub fn qh_clearcenters(qh: &mut QhT, ctype: i32) {
+    if qh.CENTERtype != ctype {
+        let mut facet = qh.facet_list;
+        while facet != 0 && qh.facets[facet].next != 0 {
+            qh.facets[facet].center = None; // owned by the ->keepcentrum facet, or qh_memfree
+            facet = qh.facets[facet].next;
+        }
+        qh.CENTERtype = ctype;
+    }
+}
+
+/// `qh_update_vertexneighbors(qh)` (poly_r.c 1279-1340): with qh.VERTEXneighbors, drops the visible facets from the
+/// neighbors of qh.newvertex_list, adds the new facets to their vertices' neighbors (qh_setunique for facets older
+/// than qh.first_newfacet), and deletes the vertices of visible facets left without other neighbors; without it,
+/// deletes the old vertices of the visible facets.
+pub fn qh_update_vertexneighbors(qh: &mut QhT) {
+    if qh.VERTEXneighbors {
+        let mut vertex = qh.newvertex_list;
+        while vertex != 0 && qh.vertices[vertex].next != 0 {
+            let nbs = qh.vertices[vertex].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default();
+            let mut neighborcount = 0;
+            for (k, &neighbor) in nbs.iter().enumerate() {
+                if qh.facets[neighbor].visible {
+                    neighborcount += 1;
+                    qh.vertices[vertex].neighbors.as_mut().expect("neighbors").e[k] = 0;
+                }
+            }
+            if neighborcount > 0 {
+                crate::qset_r::qh_setcompact(qh.vertices[vertex].neighbors.as_mut());
+            }
+            vertex = qh.vertices[vertex].next;
+        }
+        let mut newfacet = qh.newfacet_list;
+        while newfacet != 0 && qh.facets[newfacet].next != 0 {
+            let fresh = qh.first_newfacet != 0 && qh.facets[newfacet].id >= qh.first_newfacet;
+            for v in qh.facets[newfacet].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                let mut nb = qh.vertices[v].neighbors.take();
+                if fresh {
+                    crate::qset_r::qh_setappend(&mut qh.qhmem, &mut nb, newfacet);
+                } else {
+                    crate::qset_r::qh_setunique(&mut qh.qhmem, &mut nb, newfacet);
+                }
+                qh.vertices[v].neighbors = nb;
+            }
+            newfacet = qh.facets[newfacet].next;
+        }
+        let mut visible = qh.visible_list;
+        while visible != 0 && qh.facets[visible].visible {
+            for v in qh.facets[visible].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                if !qh.vertices[v].newfacet && !qh.vertices[v].deleted {
+                    let anynot = qh.vertices[v].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default().into_iter().any(|n| !qh.facets[n].visible);
+                    if anynot {
+                        crate::qset_r::qh_setdel(qh.vertices[v].neighbors.as_mut(), visible);
+                    } else {
+                        qh.vertices[v].deleted = true;
+                        crate::qset_r::qh_setappend(&mut qh.qhmem, &mut qh.del_vertices, v);
+                    }
+                }
+            }
+            visible = qh.facets[visible].next;
+        }
+    } else {
+        let mut visible = qh.visible_list;
+        while visible != 0 && qh.facets[visible].visible {
+            for v in qh.facets[visible].vertices.as_ref().map(|s| s.elements()).unwrap_or_default() {
+                if !qh.vertices[v].newfacet && !qh.vertices[v].deleted {
+                    qh.vertices[v].deleted = true;
+                    crate::qset_r::qh_setappend(&mut qh.qhmem, &mut qh.del_vertices, v);
+                }
+            }
+            visible = qh.facets[visible].next;
+        }
+    }
+}
+
+/// `qh_triangulate_link(qh, oldfacetA, facetA, oldfacetB, facetB)` (poly2_r.c 3745-3772): links facetA and facetB in
+/// place of the null or mirrored facets they bordered, appending MRGmirror if they already were neighbors.
+pub fn qh_triangulate_link(qh: &mut QhT, oldfacet_a: FacetId, facet_a: FacetId, oldfacet_b: FacetId, facet_b: FacetId) {
+    use crate::qset_r::qh_setin;
+    let mut errmirror = false;
+    if qh_setin(qh.facets[facet_a].neighbors.as_ref(), facet_b) != 0 {
+        if qh_setin(qh.facets[facet_b].neighbors.as_ref(), facet_a) == 0 {
+            errmirror = true;
+        } else if !qh.facets[facet_a].redundant
+            || !qh.facets[facet_b].redundant
+            || !crate::merge_r::qh_hasmerge(qh, qh.degen_mergeset.as_ref(), crate::merge_r::MRGMIRROR, facet_a, facet_b)
+        {
+            crate::merge_r::qh_appendmergeset(qh, facet_a, facet_b, crate::merge_r::MRGMIRROR, 0.0, 1.0);
+        }
+    } else if qh_setin(qh.facets[facet_b].neighbors.as_ref(), facet_a) != 0 {
+        errmirror = true;
+    }
+    if errmirror {
+        panic!(
+            "qhull internal error (qh_triangulate_link): neighbors f{} and f{} do not match for null facet or mirrored facets f{} and f{}",
+            qh.facets[facet_a].id,
+            qh.facets[facet_b].id,
+            qh.facets[oldfacet_a].id,
+            qh.facets[oldfacet_b].id
+        );
+    }
+    crate::qset_r::qh_setreplace(qh.facets[facet_b].neighbors.as_mut().expect("neighbors"), oldfacet_b, facet_a);
+    crate::qset_r::qh_setreplace(qh.facets[facet_a].neighbors.as_mut().expect("neighbors"), oldfacet_a, facet_b);
+}
+
+/// `qh_triangulate_mirror(qh, facetA, facetB)` (poly2_r.c 3781-3800): deletes two mirrored facets, linking their
+/// neighbors pairwise.
+pub fn qh_triangulate_mirror(qh: &mut QhT, facet_a: FacetId, facet_b: FacetId) {
+    let nbs = qh.facets[facet_a].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default();
+    for (neighbor_i, &neighbor) in nbs.iter().enumerate() {
+        let neighbor_b = qh.facets[facet_b].neighbors.as_ref().expect("neighbors").e[neighbor_i];
+        if neighbor == facet_b && neighbor_b == facet_a {
+            continue; // occurs twice
+        } else if qh.facets[neighbor].redundant
+            && qh.facets[neighbor_b].redundant
+            && crate::merge_r::qh_hasmerge(qh, qh.degen_mergeset.as_ref(), crate::merge_r::MRGMIRROR, neighbor, neighbor_b)
+        {
+            continue; // also mirrored facets (D5+)
+        }
+        if qh.facets[neighbor].visible && qh.facets[neighbor_b].visible {
+            continue; // previously deleted as mirrored facets
+        }
+        qh_triangulate_link(qh, facet_a, neighbor, facet_b, neighbor_b);
+    }
+    crate::merge_r::qh_willdelete(qh, facet_a, 0);
+    crate::merge_r::qh_willdelete(qh, facet_b, 0);
+}
+
+/// `qh_triangulate_null(qh, facetA)` (poly2_r.c 3816-3824): deletes a null facet (two equal vertices), linking its
+/// first two neighbors.
+pub fn qh_triangulate_null(qh: &mut QhT, facet_a: FacetId) {
+    let (neighbor, otherfacet) = {
+        let n = qh.facets[facet_a].neighbors.as_ref().expect("neighbors");
+        (n.e[0], n.e[1])
+    };
+    qh_triangulate_link(qh, facet_a, neighbor, facet_a, otherfacet);
+    crate::merge_r::qh_willdelete(qh, facet_a, 0);
+}
+
+/// `qh_triangulate_facet(qh, facetA, first_vertex)` (poly2_r.c 3671-3735): replaces a non-simplicial facet by a fan
+/// of tricoplanar simplicial facets from its first vertex (qh_makenew_nonsimplicial), sharing its hyperplane (copies
+/// with 'Q11'), matched to one another (qh_matchnewfacets); *first_vertex is the first triangulated vertex list.
+pub fn qh_triangulate_facet(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facet_a: FacetId, first_vertex: &mut VertexId) -> Result<(), crate::libqhull_r::QhRestart> {
+    let mut numnew = 0;
+    qh.first_newfacet = qh.facet_id;
+    for neighbor in qh.facets[facet_a].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default() {
+        qh.facets[neighbor].seen = false;
+        qh.facets[neighbor].coplanarhorizon = false;
+    }
+    if qh.CENTERtype == crate::libqhull_r::QH_ASVORONOI
+        && qh.facets[facet_a].center.is_none()
+        && crate::geom_r::fabs_(qh.facets[facet_a].normal[qh.hull_dim as usize - 1]) >= qh.ANGLEround * crate::geom_r::QH_ZERODELAUNAY
+    {
+        // matches upperdelaunay in qh_setfacetplane()
+        let vs = qh.facets[facet_a].vertices.clone().expect("vertices");
+        let c = crate::geom2_r::qh_facetcenter(qh, coords, &vs)?;
+        qh.facets[facet_a].center = Some(std::rc::Rc::new(c));
+    }
+    qh.visible_list = qh.facet_tail;
+    qh.newfacet_list = qh.facet_tail;
+    qh.facets[facet_a].visitid = qh.visit_id;
+    let apex = qh.facets[facet_a].vertices.as_ref().expect("vertices").e[0];
+    crate::poly_r::qh_makenew_nonsimplicial(qh, facet_a, apex, &mut numnew);
+    crate::merge_r::qh_willdelete(qh, facet_a, 0);
+    let mut newfacet = qh.newfacet_list;
+    while newfacet != 0 && qh.facets[newfacet].next != 0 {
+        let (upper, good, offset, maxoutside) = {
+            let a = &qh.facets[facet_a];
+            (a.upperdelaunay, a.good, a.offset, a.maxoutside)
+        };
+        {
+            let nf = &mut qh.facets[newfacet];
+            nf.tricoplanar = true;
+            nf.f = facet_a as u64; // f.trivisible
+            nf.degenerate = false;
+            nf.upperdelaunay = upper;
+            nf.good = good;
+        }
+        if qh.TRInormals {
+            // 'Q11' triangulate duplicates ->normal and ->center
+            qh.facets[newfacet].keepcentrum = true;
+            if !qh.facets[facet_a].normal.is_empty() {
+                qh.facets[newfacet].normal = qh.facets[facet_a].normal.clone();
+            }
+            if qh.CENTERtype == crate::libqhull_r::QH_ASCENTRUM {
+                let c = crate::geom_r::qh_getcentrum(qh, coords, newfacet);
+                qh.facets[newfacet].center = Some(std::rc::Rc::new(c));
+            } else if qh.CENTERtype == crate::libqhull_r::QH_ASVORONOI && qh.facets[facet_a].center.is_some() {
+                let c = qh.facets[facet_a].center.as_ref().expect("center").to_vec();
+                qh.facets[newfacet].center = Some(std::rc::Rc::new(c));
+            }
+        } else {
+            // one facet will have keepcentrum=True at end of qh_triangulate
+            qh.facets[newfacet].keepcentrum = false;
+            qh.facets[newfacet].normal = qh.facets[facet_a].normal.clone(); // shares facetA->normal in C
+            qh.facets[newfacet].center = qh.facets[facet_a].center.clone();
+        }
+        qh.facets[newfacet].offset = offset;
+        qh.facets[newfacet].maxoutside = maxoutside; // qh_MAXoutside
+        newfacet = qh.facets[newfacet].next;
+    }
+    crate::poly_r::qh_matchnewfacets(qh, coords)?; // ignore returned value, maxdupdist
+    if *first_vertex == 0 {
+        *first_vertex = qh.newvertex_list;
+    }
+    qh.newvertex_list = 0;
+    qh.visible_list = 0;
+    // only update v.neighbors for qh.newfacet_list.  qh.visible_list and qh.newvertex_list are NULL
+    qh_update_vertexneighbors(qh);
+    qh_resetlists(qh, false, false);
+    Ok(())
+}
+
+/// `qh_triangulate(qh)` (poly2_r.c 3482-3660): 'Qt': triangulates every non-simplicial facet into tricoplanar facets
+/// (qh_triangulate_facet), deletes null and mirrored facets, marks degenerate tricoplanar facets, makes one
+/// tricoplanar facet of each original the owner of its hyperplane and point sets (f.keepcentrum) and deletes the
+/// originals. Once (qh.hasTriangulation), not in 2-d.
+pub fn qh_triangulate(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) -> Result<(), crate::libqhull_r::QhRestart> {
+    let mut triangulated_facet_list: FacetId = 0;
+    let mut triangulated_vertex_list: VertexId = 0;
+    let onlygood = qh.ONLYgood;
+    if qh.hasTriangulation || qh.hull_dim == 2 {
+        return Ok(());
+    }
+    if qh.VORONOI {
+        // otherwise lose Voronoi centers [could rebuild vertex set from tricoplanar]
+        qh_clearcenters(qh, crate::libqhull_r::QH_ASVORONOI);
+        qh_vertexneighbors(qh);
+    }
+    qh.ONLYgood = false; // for makenew_nonsimplicial
+    qh.visit_id += 1;
+    crate::merge_r::qh_initmergesets(qh);
+    qh.newvertex_list = qh.vertex_tail;
+    let mut facet = qh.facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        // non-simplicial facets moved to end
+        let nextfacet = qh.facets[facet].next;
+        if qh.facets[facet].visible || qh.facets[facet].simplicial {
+            facet = nextfacet;
+            continue;
+        }
+        if triangulated_facet_list == 0 {
+            triangulated_facet_list = facet; // will be first triangulated facet
+        }
+        qh_triangulate_facet(qh, coords, facet, &mut triangulated_vertex_list)?; // qh_resetlists !
+        facet = nextfacet;
+    }
+    // qh_checkpolygon invalid due to f.visible without qh.visible_list
+    let mut facet = triangulated_facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        let nextfacet = qh.facets[facet].next;
+        if qh.facets[facet].visible {
+            facet = nextfacet;
+            continue;
+        }
+        if qh.facets[facet].ridges.is_some() {
+            if crate::qset_r::qh_setsize(qh.facets[facet].ridges.as_ref()) > 0 {
+                panic!("qhull internal error (qh_triangulate): ridges still defined for f{}", qh.facets[facet].id);
+            }
+            let mut r = qh.facets[facet].ridges.take();
+            crate::qset_r::qh_setfree(&mut qh.qhmem, &mut r);
+        }
+        let vs = qh.facets[facet].vertices.as_ref().expect("vertices");
+        if vs.e[0] == vs.e[1] {
+            qh_triangulate_null(qh, facet); // will delete facet
+        }
+        facet = nextfacet;
+    }
+    qh.visible_list = qh.facet_tail;
+    loop {
+        let merge = crate::qset_r::qh_setdellast(qh.degen_mergeset.as_mut());
+        if merge == 0 {
+            break;
+        }
+        let (facet1, facet2, mergetype) = (qh.merges[merge].facet1, qh.merges[merge].facet2, qh.merges[merge].mergetype);
+        if mergetype == crate::merge_r::MRGMIRROR {
+            qh_triangulate_mirror(qh, facet1, facet2); // will delete both facets
+        }
+    }
+    crate::merge_r::qh_freemergesets(qh);
+    qh.newvertex_list = triangulated_vertex_list; // all vertices of triangulated facets
+    qh.visible_list = 0;
+    qh_update_vertexneighbors(qh);
+    qh_resetlists(qh, false, false);
+    let triowner = |qh: &QhT, f: FacetId| if qh.facets[f].tricoplanar { qh.facets[f].f as usize } else { f };
+    let mut facet = triangulated_facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        if qh.facets[facet].tricoplanar && !qh.facets[facet].visible {
+            let mut orig_neighbor = 0;
+            for (neighbor_i, neighbor) in qh.facets[facet].neighbors.as_ref().map(|s| s.elements()).unwrap_or_default().into_iter().enumerate() {
+                if neighbor_i == 0 {
+                    orig_neighbor = triowner(qh, neighbor);
+                } else if orig_neighbor == triowner(qh, neighbor) {
+                    qh.facets[facet].degenerate = true;
+                    break;
+                }
+            }
+        }
+        facet = qh.facets[facet].next;
+    }
+    let mut owner: FacetId = 0;
+    let mut visible: FacetId = 0;
+    let mut facet = triangulated_facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        // deleting facets, triangulated_facet_list is no longer valid
+        let mut nextfacet = qh.facets[facet].next;
+        if qh.facets[facet].visible {
+            if qh.facets[facet].tricoplanar {
+                // a null or mirrored facet
+                crate::poly_r::qh_delfacet(qh, facet);
+                qh.num_visible -= 1;
+            } else {
+                // a non-simplicial facet followed by its tricoplanars
+                if visible != 0 && owner == 0 {
+                    crate::poly_r::qh_delfacet(qh, visible);
+                    qh.num_visible -= 1;
+                }
+                visible = facet;
+                owner = 0;
+            }
+        } else if qh.facets[facet].tricoplanar {
+            if qh.facets[facet].f as usize != visible || visible == 0 {
+                panic!(
+                    "qhull internal error (qh_triangulate): tricoplanar facet f{} not owned by its visible, non-simplicial facet f{}",
+                    qh.facets[facet].id,
+                    if visible == 0 { -1 } else { qh.facets[visible].id as i64 }
+                );
+            }
+            if owner != 0 {
+                qh.facets[facet].f = owner as u64; // f.triowner
+            } else if !qh.facets[facet].degenerate {
+                owner = facet;
+                nextfacet = qh.facets[visible].next; // rescan tricoplanar facets with owner, visible!=0 by QH6162
+                qh.facets[facet].keepcentrum = true; // one facet owns ->normal, etc.
+                let cs = qh.facets[visible].coplanarset.take();
+                let os = qh.facets[visible].outsideset.take();
+                qh.facets[facet].coplanarset = cs;
+                qh.facets[facet].outsideset = os;
+                if !qh.TRInormals {
+                    // center and normal copied to tricoplanar facets
+                    qh.facets[visible].center = None;
+                    qh.facets[visible].normal = Vec::new();
+                }
+                crate::poly_r::qh_delfacet(qh, visible);
+                qh.num_visible -= 1;
+            }
+        }
+        qh.facets[facet].degenerate = false; // reset f.degenerate set by qh_triangulate
+        facet = nextfacet;
+    }
+    if visible != 0 && owner == 0 {
+        crate::poly_r::qh_delfacet(qh, visible);
+        qh.num_visible -= 1;
+    }
+    qh.ONLYgood = onlygood; // restore value
+    if qh.CHECKfrequently {
+        let fl = qh.facet_list;
+        qh_checkpolygon(qh, fl);
+    }
+    qh.hasTriangulation = true;
+    Ok(())
+}
+
+/// `qh_replacefacetvertex(qh, facet, oldvertex, newvertex)` (poly2_r.c): in a simplicial facet, replaces oldvertex by
+/// newvertex keeping the vertices sorted, moves the opposite neighbor with it and flips f.toporient for an odd shift.
+pub fn qh_replacefacetvertex(qh: &mut QhT, facet: FacetId, oldvertex: VertexId, newvertex: VertexId) {
+    if !qh.facets[facet].simplicial {
+        panic!("qhull internal error (qh_replacefacetvertex): f{} is not simplicial", qh.facets[facet].id);
+    }
+    let (mut old_i, mut new_i) = (-1i32, -1i32);
+    let vs = qh.facets[facet].vertices.as_ref().map(|s| s.elements()).unwrap_or_default();
+    let vertex_n = vs.len() as i32;
+    let newid = qh.vertices[newvertex].id;
+    for (vertex_i, &vertex) in vs.iter().enumerate() {
+        let id = qh.vertices[vertex].id;
+        if new_i == -1 && id < newid {
+            new_i = vertex_i as i32;
+        } else if id == newid {
+            panic!("qhull internal error (qh_replacefacetvertex): f{} already contains new v{}", qh.facets[facet].id, newid);
+        }
+        if id == qh.vertices[oldvertex].id {
+            old_i = vertex_i as i32;
+        }
+    }
+    if old_i == -1 {
+        panic!("qhull internal error (qh_replacefacetvertex): f{} does not contain old v{}", qh.facets[facet].id, qh.vertices[oldvertex].id);
+    }
+    if new_i == -1 {
+        new_i = vertex_n;
+    }
+    if old_i < new_i {
+        new_i -= 1;
+    }
+    if (old_i & 0x1) != (new_i & 0x1) {
+        qh.facets[facet].toporient ^= true;
+    }
+    crate::qset_r::qh_setdelnthsorted(qh.facets[facet].vertices.as_mut().expect("vertices"), old_i);
+    let mut v = qh.facets[facet].vertices.take();
+    crate::qset_r::qh_setaddnth(&mut qh.qhmem, &mut v, new_i, newvertex);
+    qh.facets[facet].vertices = v;
+    let neighbor = qh.facets[facet].neighbors.as_ref().expect("neighbors").e[old_i as usize];
+    crate::qset_r::qh_setdelnthsorted(qh.facets[facet].neighbors.as_mut().expect("neighbors"), old_i);
+    let mut n = qh.facets[facet].neighbors.take();
+    crate::qset_r::qh_setaddnth(&mut qh.qhmem, &mut n, new_i, neighbor);
+    qh.facets[facet].neighbors = n;
+}
+
+/// `qh_isvertex(point, vertices)` (poly2_r.c): the vertex of point in vertices, 0 if none.
+pub fn qh_isvertex(qh: &QhT, point: Option<usize>, vertices: Option<&crate::qset_r::SetT>) -> VertexId {
+    vertices.map(|s| s.elements()).unwrap_or_default().into_iter().find(|&v| qh.vertices[v].point == point).unwrap_or(0)
+}
+
+/// `qh_findgood(qh, facetlist, goodhorizon)` (poly2_r.c 1825-1898): marks the good facets of facetlist for 'QVn' (no
+/// merging), 'QGn' and 'Pd' / 'PD' (keeping the closest facet, qh.GOODclosest, when none is within the thresholds);
+/// the number of good facets (goodhorizon for 'QVn' without one).
+pub fn qh_findgood(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facetlist: FacetId, goodhorizon: i32) -> i32 {
+    let mut numgood = 0;
+    let mut bestfacet = 0;
+    let mut bestangle = crate::libqhull_r::REAL_MAX;
+    let list = |qh: &QhT| {
+        let mut v = Vec::new();
+        let mut f = facetlist;
+        while f != 0 && qh.facets[f].next != 0 {
+            v.push(f);
+            f = qh.facets[f].next;
+        }
+        v
+    };
+    for f in list(qh) {
+        if qh.facets[f].good {
+            numgood += 1;
+        }
+    }
+    if qh.GOODvertex > 0 && !qh.MERGING {
+        for f in list(qh) {
+            if qh.facets[f].good && qh_isvertex(qh, qh.GOODvertexp, qh.facets[f].vertices.as_ref()) == 0 {
+                qh.facets[f].good = false;
+                numgood -= 1;
+            }
+        }
+    }
+    if qh.GOODpoint != 0 && numgood != 0 {
+        for f in list(qh) {
+            if qh.facets[f].good && !qh.facets[f].normal.is_empty() {
+                let dist = crate::geom_r::qh_distplane(qh, coords, qh.GOODpointp.expect("GOODpointp"), f);
+                if (qh.GOODpoint > 0) ^ (dist > 0.0) {
+                    qh.facets[f].good = false;
+                    numgood -= 1;
+                }
+            }
+        }
+    }
+    if qh.GOODthreshold && (numgood != 0 || goodhorizon != 0 || qh.GOODclosest != 0) {
+        for f in list(qh) {
+            if qh.facets[f].good && !qh.facets[f].normal.is_empty() {
+                let mut angle = 0.0;
+                if !crate::geom2_r::qh_inthresholds(qh, &qh.facets[f].normal, Some(&mut angle)) {
+                    qh.facets[f].good = false;
+                    numgood -= 1;
+                    if angle < bestangle {
+                        bestangle = angle;
+                        bestfacet = f;
+                    }
+                }
+            }
+        }
+        if numgood == 0 && (goodhorizon == 0 || qh.GOODclosest != 0) {
+            if qh.GOODclosest != 0 {
+                if qh.facets[qh.GOODclosest].visible {
+                    qh.GOODclosest = 0;
+                } else {
+                    let mut angle = 0.0;
+                    crate::geom2_r::qh_inthresholds(qh, &qh.facets[qh.GOODclosest].normal, Some(&mut angle));
+                    if angle < bestangle {
+                        bestfacet = qh.GOODclosest;
+                    }
+                }
+            }
+            if bestfacet != 0 && bestfacet != qh.GOODclosest {
+                // numgood == 0
+                if qh.GOODclosest != 0 {
+                    let gc = qh.GOODclosest;
+                    qh.facets[gc].good = false;
+                }
+                qh.GOODclosest = bestfacet;
+                qh.facets[bestfacet].good = true;
+                numgood += 1;
+                return numgood;
+            }
+        } else if qh.GOODclosest != 0 {
+            // numgood > 0
+            let gc = qh.GOODclosest;
+            qh.facets[gc].good = false;
+            qh.GOODclosest = 0;
+        }
+    }
+    if numgood == 0 && qh.GOODvertex > 0 && !qh.MERGING {
+        return goodhorizon;
+    }
+    numgood
+}
+
+/// `qh_outcoplanar(qh)` (poly2_r.c 3060-3076): for a narrow hull, moves every outside point to a coplanar set
+/// ('Qc' or near-inside) or drops it.
+pub fn qh_outcoplanar(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) -> Result<(), crate::libqhull_r::QhRestart> {
+    let mut facet = qh.facet_list;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        for point in qh.facets[facet].outsideset.as_ref().map(|s| s.elements()).unwrap_or_default() {
+            qh.num_outside -= 1;
+            if qh.KEEPcoplanar || qh.KEEPnearinside {
+                let mut dist = crate::geom_r::qh_distplane(qh, coords, point - 1, facet);
+                let allnew = qh.findbestnew;
+                crate::libqhull_r::qh_partitioncoplanar(qh, coords, point - 1, facet, Some(&mut dist), allnew)?;
+            }
+        }
+        let mut os = qh.facets[facet].outsideset.take();
+        crate::qset_r::qh_setfree(&mut qh.qhmem, &mut os);
+        facet = qh.facets[facet].next;
+    }
+    Ok(())
+}
+
+/// `qh_PRINTgeom` (libqhull_r.h 154): 'G' output.
+pub const QH_PRINTGEOM: i32 = 7;
+
+/// `qh_initbuild(qh)` (poly2_r.c 2271-2366): the start of a build: counters reset, the 'QGn' / 'QVn' points,
+/// qh_maxmin (and 'Qbb' scaling), qh_detroundoff, the Delaunay threshold, the facet and vertex lists, the initial
+/// simplex (qh_initialvertices, qh_initialhull), qh_partitionall, qh.facet_next and its furthest facet, the premerge
+/// radius, and for 'Qg' the good facets (a 'QVn' point added first without merging). Errors in the 'QGn' / 'QVn' / 'Qg'
+/// options end qhull (a panic). The statistics and option reports are printed only.
+pub fn qh_initbuild(qh: &mut QhT, coords: &mut [crate::libqhull_r::RealT]) -> Result<(), crate::libqhull_r::QhRestart> {
+    use crate::libqhull_r::{QH_IDUNKNOWN, REAL_MAX};
+    qh.furthest_id = QH_IDUNKNOWN;
+    qh.lastreport = 0; // lastfacets, lastmerges, lastplanes, lastdist: tracing only
+    qh.facet_id = 0;
+    qh.vertex_id = 0;
+    qh.ridge_id = 0;
+    qh.visit_id = 0;
+    qh.vertex_visit = 0;
+    qh.maxoutdone = false;
+    let handle_to_offset = |h: usize| if h == 0 { None } else { Some(h - 1) };
+    if qh.GOODpoint > 0 {
+        qh.GOODpointp = handle_to_offset(qh_point(qh, qh.GOODpoint - 1));
+    } else if qh.GOODpoint < 0 {
+        qh.GOODpointp = handle_to_offset(qh_point(qh, -qh.GOODpoint - 1));
+    }
+    if qh.GOODvertex > 0 {
+        qh.GOODvertexp = handle_to_offset(qh_point(qh, qh.GOODvertex - 1));
+    } else if qh.GOODvertex < 0 {
+        qh.GOODvertexp = handle_to_offset(qh_point(qh, -qh.GOODvertex - 1));
+    }
+    let last = handle_to_offset(qh_point(qh, qh.num_points - 1));
+    let out_of_range = |p: Option<usize>| match (p, last) {
+        (None, _) => true,
+        (Some(p), Some(l)) => p < qh.first_point || p > l,
+        (Some(_), None) => true,
+    };
+    if (qh.GOODpoint != 0 && out_of_range(qh.GOODpointp)) || (qh.GOODvertex != 0 && out_of_range(qh.GOODvertexp)) {
+        panic!("qhull input error: either QGn or QVn point is > p{}", qh.num_points - 1);
+    }
+    let (fp, np, dim) = (qh.first_point, qh.num_points as usize, qh.hull_dim as usize);
+    let mut maxpoints = Some(crate::geom2_r::qh_maxmin(qh, coords, fp, np, dim));
+    if qh.SCALElast {
+        let (lo, hi, nh) = (qh.MINlastcoord, qh.MAXlastcoord, qh.MAXabs_coord);
+        crate::geom2_r::qh_scalelast(qh, coords, fp, np, dim, lo, hi, nh);
+    }
+    crate::geom2_r::qh_detroundoff(qh);
+    if qh.DELAUNAY && qh.upper_threshold[dim - 1] > REAL_MAX / 2.0 && qh.lower_threshold[dim - 1] < -REAL_MAX / 2.0 {
+        let geom = (0..crate::libqhull_r::QH_PRINTEND).rev().any(|i| qh.PRINTout[i] == QH_PRINTGEOM && qh.DROPdim < 0 && !qh.GOODthreshold && !qh.SPLITthresholds);
+        if !geom {
+            // in that case, don't set upper_threshold
+            if qh.UPPERdelaunay {
+                // matches qh.upperdelaunay in qh_setfacetplane
+                qh.lower_threshold[dim - 1] = qh.ANGLEround * crate::geom_r::QH_ZERODELAUNAY;
+                qh.GOODthreshold = true;
+            } else {
+                qh.upper_threshold[dim - 1] = -qh.ANGLEround * crate::geom_r::QH_ZERODELAUNAY;
+                if !qh.GOODthreshold {
+                    qh.SPLITthresholds = true; // build upper-convex hull even if Qg
+                }
+            }
+        }
+    }
+    let tail = crate::poly_r::qh_newfacet(qh);
+    qh.facet_list = tail;
+    qh.newfacet_list = tail;
+    qh.facet_tail = tail;
+    qh.num_facets = 0;
+    qh.num_vertices = 0;
+    qh.num_visible = 0;
+    let vtail = qh_newvertex(qh, None);
+    qh.vertex_list = vtail;
+    qh.newvertex_list = vtail;
+    qh.vertex_tail = vtail;
+    let vertices = qh_initialvertices(qh, coords, dim, maxpoints.as_mut().expect("maxpoints"), fp, np)?;
+    qh_initialhull(qh, coords, &vertices)?; // initial qh->facet_list
+    crate::libqhull_r::qh_partitionall(qh, coords, &vertices, fp, np)?;
+    // options report printed only
+    qh_resetlists(qh, false, true);
+    qh.facet_next = qh.facet_list;
+    crate::libqhull_r::qh_furthestnext(qh);
+    if qh.PREmerge {
+        qh.cos_max = qh.premerge_cos;
+        qh.centrum_radius = qh.premerge_centrum; // overwritten by qh_premerge
+    }
+    let mut vertices = Some(vertices);
+    if qh.ONLYgood {
+        if qh.GOODvertex > 0 && qh.MERGING {
+            panic!("qhull input error: 'Qg QVn' (only good vertex) does not work with merging.");
+        }
+        if !(qh.GOODthreshold || qh.GOODpoint != 0 || (!qh.MERGEexact && !qh.PREmerge && qh.GOODvertexp.is_some())) {
+            panic!("qhull input error: 'Qg' (ONLYgood) needs a good threshold('Pd0D0'), a good point(QGn or QG-n), or a good vertex with 'QJ' or 'Q0' (QVn).");
+        }
+        if qh.GOODvertex > 0 && !qh.MERGING && qh_isvertex(qh, qh.GOODvertexp, vertices.as_ref()) == 0 {
+            let gv = qh.GOODvertexp.expect("GOODvertexp");
+            let mut isoutside = false;
+            let mut numpart = 0;
+            let fl = qh.facet_list;
+            let (facet, _dist) = crate::geom_r::qh_findbestnew(qh, coords, gv, fl, false, Some(&mut isoutside), &mut numpart);
+            if !isoutside {
+                panic!("qhull input error: point for QV{} is inside initial simplex.  It can not be made a vertex.", qh_pointid(qh, Some(gv)));
+            }
+            if !crate::libqhull_r::qh_addpoint(qh, coords, gv, facet, false)? {
+                crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut vertices);
+                crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut maxpoints);
+                return Ok(());
+            }
+        }
+        let fl = qh.facet_list;
+        qh_findgood(qh, coords, fl, 0);
+    }
+    crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut vertices);
+    crate::qset_r::qh_settempfree(&mut qh.qhmem, &mut maxpoints);
+    Ok(())
+}
+
+/// `qh_findgood_all(qh, facetlist)` (poly2_r.c 1927-1990): with 'QVn', 'QGn', 'Pd' / 'PD' or split thresholds, the
+/// good facets of the whole hull (qh_findgood unless 'Qg'; the 'QVn' vertex; the thresholds keeping the closest facet;
+/// qh.GOODclosest dropped when alone); sets qh.num_good. Warnings are printed only.
+pub fn qh_findgood_all(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facetlist: FacetId) {
+    let mut bestfacet = 0;
+    let mut bestangle = crate::libqhull_r::REAL_MAX;
+    let mut numgood = 0;
+    if qh.GOODvertex == 0 && !qh.GOODthreshold && qh.GOODpoint == 0 && !qh.SPLITthresholds {
+        return;
+    }
+    if !qh.ONLYgood {
+        let fl = qh.facet_list;
+        qh_findgood(qh, coords, fl, 0);
+    }
+    let list = |qh: &QhT| {
+        let mut v = Vec::new();
+        let mut f = facetlist;
+        while f != 0 && qh.facets[f].next != 0 {
+            v.push(f);
+            f = qh.facets[f].next;
+        }
+        v
+    };
+    for f in list(qh) {
+        if qh.facets[f].good {
+            numgood += 1;
+        }
+    }
+    if qh.GOODvertex < 0 || (qh.GOODvertex > 0 && qh.MERGING) {
+        for f in list(qh) {
+            if qh.facets[f].good && ((qh.GOODvertex > 0) ^ (qh_isvertex(qh, qh.GOODvertexp, qh.facets[f].vertices.as_ref()) != 0)) {
+                numgood -= 1;
+                if numgood == 0 && qh.ONLYgood {
+                    return; // warning QH7064 printed only
+                } // else warnings QH7065 / QH7066 printed only
+                qh.facets[f].good = false;
+            }
+        }
+    }
+    let startgood = numgood;
+    let _ = startgood;
+    if qh.SPLITthresholds {
+        for f in list(qh) {
+            if qh.facets[f].good {
+                let mut angle = 0.0;
+                if !crate::geom2_r::qh_inthresholds(qh, &qh.facets[f].normal, Some(&mut angle)) {
+                    qh.facets[f].good = false;
+                    numgood -= 1;
+                    if angle < bestangle {
+                        bestangle = angle;
+                        bestfacet = f;
+                    }
+                }
+            }
+        }
+        if numgood == 0 && bestfacet != 0 {
+            qh.facets[bestfacet].good = true;
+            return;
+        }
+    }
+    if numgood == 1 && !qh.PRINTgood && qh.GOODclosest != 0 && qh.facets[qh.GOODclosest].good {
+        let gc = qh.GOODclosest;
+        qh.facets[gc].good = false;
+        numgood = 0;
+    }
+    qh.num_good = numgood;
+}

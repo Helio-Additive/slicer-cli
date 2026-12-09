@@ -179,6 +179,8 @@ expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_la
 # model files (slicer_cli-rust takes one). The one with supports is in since R1026 (the supports' brim,
 # then the supports with one travel to their first path, GCode.cpp 7611).
 expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto,outer-only-support
+# R1048: the brim keeps out of the fake prime tower made before it (BRIM_FAKE_WIPE_TOWER, Brim.cpp 1096-1104).
+expect_exit brim-fake-wipe-tower 0 -- python3 "$ROOT/tests/rust-engine/brim_fake_wipe_tower.py" "$BIN"
 expect_exit foreign-3mf-defaults 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_defaults.py" "$BIN"
 expect_exit single-filament-prime-tower 0 -- python3 "$ROOT/tests/rust-engine/single_filament_prime_tower.py" "$BIN"
 expect_exit threemf-object-frame 0 -- python3 "$ROOT/tests/rust-engine/threemf_object_frame.py" "$BIN"
@@ -288,6 +290,33 @@ expect_exit sequential-clearance 0 -- python3 "$ROOT/tests/rust-engine/sequentia
 # `--no-check` as slicer_cli takes it: Print::set_no_check_flag skips the support necessity check and its status line
 # (main.cpp 11888-11894, PrintObject.cpp 1335); the refusal of a value it does not take.
 expect_exit no-check-flag 0 -- python3 "$ROOT/tests/rust-engine/no_check_flag.py" "$BIN"
+
+# Three unpainted cubes of a 3MF with inline meshes, by object: one ModelObject per build item (bbs_3mf.cpp 4696-4735),
+# refused by the sequential clearance check with slicer_cli's clearance_violation and validation_error events.
+expect_exit threemf-inline-objects 0 -- python3 "$ROOT/tests/rust-engine/threemf_inline_objects.py" "$BIN"
+
+# The seam placer's visibility search radius in double (SeamPlacer.cpp 624, PI is libslic3r.h's double): the tee at
+# layer height 0.12 with aligned seams, without and with a prime tower.
+expect_exit seam-search-radius 0 -- python3 "$ROOT/tests/rust-engine/seam_search_radius.py" "$BIN"
+
+# The start G-code's first-layer box from the instances' bounding boxes in doubles (GCode.cpp 1965-1984, Print.cpp
+# 5836-5838): the tee with the prime tower at 130/118, its bed-mesh width as slicer_cli prints it.
+expect_exit first-layer-print-box 0 -- python3 "$ROOT/tests/rust-engine/first_layer_print_box.py" "$BIN"
+
+# The candidates' visibility only for aligned and nearest seams (SeamPlacer.cpp 1505-1519): a rear seam on the tee.
+expect_exit seam-visibility-rear 0 -- python3 "$ROOT/tests/rust-engine/seam_visibility_rear.py" "$BIN"
+
+# ipAlignedRectilinear keeps its filler class, the same line direction on every layer (FillRectilinear.hpp 36-44).
+expect_exit fill-aligned-rectilinear 0 -- python3 "$ROOT/tests/rust-engine/fill_aligned_rectilinear.py" "$BIN"
+
+# The anchors of a concentric and a line sparse infill are their own fillers' (Fill.cpp 869-978), as a floating shell reads them.
+expect_exit fill-anchor-patterns 0 -- python3 "$ROOT/tests/rust-engine/fill_anchor_patterns.py" "$BIN"
+
+# A plane path sparse infill (octagram spiral) laid by FillPlanePath (FillBase.cpp 99-113, FillPlanePath.cpp 69-157).
+expect_exit fill-plane-path 0 -- python3 "$ROOT/tests/rust-engine/fill_plane_path.py" "$BIN"
+
+# The regular travel acceleration before an unlift (GCodeWriter.cpp 851-860, 765-780): the tee with one wall.
+expect_exit unlift-travel-acceleration 0 -- python3 "$ROOT/tests/rust-engine/unlift_travel_acceleration.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

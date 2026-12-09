@@ -6685,7 +6685,16 @@ fn live_fill_params(config: &InfillConfig, monotonic: bool) -> FillParams {
 fn generate_fill_rectilinear_pin(fill_area: &[ExPolygon], config: &InfillConfig, layer_index: usize, monotonic: bool) -> Vec<InfillPath> {
     let mut paths = Vec::new();
     for expoly in fill_area {
-        let mut f = FillRectilinear::with_class(if config.consistent_pattern { FillRectilinearClass::ZigZag } else { FillRectilinearClass::Rectilinear });
+        // R1048 FILL_ALIGNED_RECTILINEAR: ipAlignedRectilinear is a FillAlignedRectilinear (FillBase.cpp 45), whose
+        // `_layer_angle` is 0 (FillRectilinear.hpp 43).
+        let class = if config.consistent_pattern {
+            FillRectilinearClass::ZigZag
+        } else if config.aligned_rectilinear {
+            FillRectilinearClass::AlignedRectilinear
+        } else {
+            FillRectilinearClass::Rectilinear
+        };
+        let mut f = FillRectilinear::with_class(class);
         live_fill_members(&mut f.base, config, layer_index);
         let surface = live_surface(expoly, config);
         let params = live_fill_params(config, monotonic);
@@ -6735,6 +6744,69 @@ pub fn generate_fill_line_pin(fill_area: &[ExPolygon], config: &InfillConfig, la
         // Fill::fill_surface_extrusion reads back (FillBase.cpp:146-153).
         if params.density > 0.9999 && !params.dont_adjust && !polylines.is_empty() {
             ADJUSTED_SPACING_MM.with(|c| c.set(Some(f.spacing)));
+        }
+        for polyline in polylines {
+            if polyline.points.len() >= 2 {
+                paths.push(InfillPath::Line(polyline));
+            }
+        }
+    }
+    paths
+}
+
+/// R1048 FILL_PLANE_PATH_PIN: ipHilbertCurve, ipArchimedeanChords and ipOctagramSpiral as the pin fills them:
+/// `Fill::new_from_type` makes a FillHilbertCurve / FillArchimedeanChords / FillOctagramSpiral (FillBase.cpp), which do
+/// not override `Fill::fill_surface` (FillBase.cpp:99-113): the surface is offset by
+/// `float(scale_(this->overlap - 0.5 * this->spacing))` and every island goes to `FillPlanePath::_fill_surface_single`
+/// (FillPlanePath.cpp:69-157) with `_infill_direction(surface)` and the filler's `_layer_angle` 0 (FillPlanePath.hpp:50).
+/// `resolution` is `params.resolution` (Fill.cpp: the print's `resolution`). Nothing connects the polylines again.
+pub fn generate_fill_plane_path_pin(
+    fill_area: &[ExPolygon],
+    config: &InfillConfig,
+    layer_index: usize,
+    pattern: super::fill_plane_path::PlanPathPattern,
+    resolution: f64,
+    multiline: i32,
+    anchor_length: f64,
+    anchor_length_max: f64,
+    object_bounding_box: Option<&BoundingBox>,
+) -> Vec<InfillPath> {
+    ADJUSTED_SPACING_MM.with(|c| c.set(None));
+    let mut paths = Vec::new();
+    for expoly in fill_area {
+        let mut base = Fill::new();
+        live_fill_members(&mut base, config, layer_index);
+        // Fill.cpp:699 / 913 `f->set_bounding_box(bbox)`: the object's bounding box, which FillPlanePath aligns a
+        // sparse fill to (FillPlanePath.cpp 84-94; a Hilbert curve starts at its rotated min).
+        if let Some(bbox) = object_bounding_box {
+            base.set_bounding_box(bbox);
+        }
+        let surface = live_surface(expoly, config);
+        // Fill.cpp:789-797 (make_fills) / 948-958 (the anchoring): the surface fill's density, multiline and anchors,
+        // which FillPlanePath's connect_infill reads (FillPlanePath.cpp 123-126).
+        let mut params = FillParams::new();
+        params.density = config.density;
+        params.multiline = multiline;
+        params.dont_adjust = false;
+        params.anchor_length = anchor_length;
+        params.anchor_length_max = anchor_length_max;
+        params.resolution = resolution;
+        let mut f = super::fill_plane_path::FillPlanePath::new(pattern);
+        f.spacing = base.spacing;
+        f.bounding_box = base.bounding_box.clone();
+        // FillBase.cpp:102 — `offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)))`
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let expp = crate::clipper_utils::offset_ex_expolygon_clib(
+            &surface.expolygon,
+            delta as f64,
+            crate::clipper_utils::OffsetJoinType::Miter,
+            3.0,
+        );
+        // FillBase.cpp:104-111, FillPlanePath.hpp:50 `_layer_angle` 0
+        let direction = base._infill_direction_with(&surface, |_| 0.0);
+        let mut polylines: Vec<Polyline> = Vec::new();
+        for ex in expp {
+            f._fill_surface_single(&params, surface.thickness_layers as u32, &direction, ex, &mut polylines);
         }
         for polyline in polylines {
             if polyline.points.len() >= 2 {

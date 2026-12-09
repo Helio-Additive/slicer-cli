@@ -13,13 +13,20 @@
 //! ([`kernel`]); the CDT `triangulate_face` runs ([`cdt`]: utils.h, kdtree.h, cdt.h, and
 //! triangulate.h but the constructor taking a locator object); libc++'s unordered containers'
 //! iteration order ([`libcxx_hash_table`], which the CDT's edge sets need); frontend.cpp's
-//! `triangulate_face` ([`frontend`]). MeshBoolean.cpp creates its context with
-//! `mcCreateContext`, whose compute pool has no helper thread: every `parallel_for` is one block on
-//! the calling thread, and the ports run their loops in order.
+//! `triangulate_face` ([`frontend`]); the kernel whole ([`kernel::dispatch`] assembled from the
+//! stage methods of [`kernel::dispatch_t`], kernel.cpp 1558-10696, with
+//! `extract_connected_components`, `update_neighouring_ps_iface_m0_edge_list` and
+//! `resolve_intersection_point_descriptor`) but the exhaustive-sealing arms preproc never asks for;
+//! preproc.cpp's `resolve_floating_polygons`, `preproc` through its kernel loop and the connected
+//! components it stores (`store_connected_components`); frontend.cpp's vertex, triangulation and
+//! map queries; utils.h's logger and ordered pair ([`utils`]). MeshBoolean.cpp creates its context with
+//! `mcCreateContext`, whose compute pool has no helper thread: every `parallel_for` is one block
+//! on the calling thread, and the ports run their loops in order. `SAFE_ACCESS` is `.at()` in the
+//! engine's build (utils.h 94): its throws are `Err(kernel_exception_t)`.
 //!
-//! Open: the kernel's `dispatch` (kernel.cpp 1558-10696, one function in 33 stages) and
-//! `extract_connected_components`, preproc.cpp's `preproc` loop and `resolve_floating_polygons`,
-//! the rest of frontend.cpp (the connected-component queries) and the `mc*` entry points.
+//! Open: the other query types of frontend.cpp (FACE, FACE_SIZE, the adjacency, EDGE, SEAM_VERTEX,
+//! VERTEX_FLOAT, ...) and the `mc*` entry points; then MeshBoolean.cpp's mcut namespace on this
+//! crate.
 #![allow(clippy::too_many_arguments, non_camel_case_types)]
 
 pub mod bvh;
@@ -32,3 +39,4 @@ pub mod math;
 pub mod mcut;
 pub mod preproc;
 pub mod shewchuk;
+pub mod utils;

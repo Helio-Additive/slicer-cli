@@ -277,6 +277,10 @@ pub struct Print {
     pub wiping_support_overrides: Vec<(f64, (i32, i32))>,
     /// R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: the same per object (by object index) for several objects.
     pub wiping_support_overrides_several: Vec<(f64, Vec<(i32, i32)>)>,
+    /// R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL: per layer (by print_z), each object's own fills the layer's tool
+    /// changes flushed into (by object index), keyed as `wiping_layer_overrides` is (`WipingExtrusions::entity_map`
+    /// is keyed by entity and object, ToolOrdering.cpp 4152-4170).
+    pub wiping_layer_overrides_several: Vec<(f64, Vec<std::collections::HashMap<(usize, usize), usize>>)>,
 
     /// `m_wipe_tower_data` (Print.hpp:774-808) besides the tool changes and the
     /// box: what `Print::_make_wipe_tower` keeps of the tower (Print.cpp:4359-4389).
@@ -702,6 +706,7 @@ impl Print {
             wiping_layer_overrides: Vec::new(),
             wiping_support_overrides: Vec::new(),
             wiping_support_overrides_several: Vec::new(),
+            wiping_layer_overrides_several: Vec::new(),
             wipe_tower_depth: 0.0,
             wipe_tower_brim_width: 0.0,
             wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f::zero(),
@@ -2982,6 +2987,17 @@ impl Print {
                     .iter()
                     .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
                     .map(|(_, m)| m);
+                // R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL: the instance's own overrides (GCode.cpp 5922-5925).
+                let wiping_overrides = if self.wiping_layer_overrides_several.is_empty() {
+                    wiping_overrides
+                } else {
+                    wiping_overrides.and(
+                        self.wiping_layer_overrides_several
+                            .iter()
+                            .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
+                            .and_then(|(_, o)| o.get(ltp.object_idx)),
+                    )
+                };
                 // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE: the skirt, printed by emit_layer_by_island after the layer's first
                 // tool's tower visit (GCode.cpp 5726-5786), as the block above prints it.
                 let mut skirt_after_first_tool = |writer: &mut crate::gcode::GCodeWriter| {
@@ -3830,7 +3846,43 @@ impl Print {
                 // C++: for (auto& obj : print.objects()) {
                 //        for (auto& instance : obj->instances()) {
                 //          bbox.merge(instance.get_bounding_box()); }}
+                // R1048 FIRST_LAYER_BBOX_INSTANCE_BOXES (faithful): GCode.cpp 1968-1973 merges each PrintInstance's
+                // `get_bounding_box()` = `ModelObject::instance_bounding_box(*model_instance, false)` (Print.cpp
+                // 5836-5838, Model.cpp 1789-1797: the model parts' meshes through the instance and volume matrices,
+                // in doubles), as `BoundingBoxf{min.xy, max.xy}` (defined only when min < max on both axes). The live
+                // mesh is placed by the scaled shift and can be a scaled unit off at its corners (the tee with the
+                // tower at 130/118: 117.99999 for the pin's 118, the G29 width 36.2211 for 36.221). From the job's
+                // Model (`model`, else `live_brim_model`, as GCODE_TRAVEL_POINTS_LIVE_MODEL takes it), over the
+                // instances `print_objects_from_model_object` makes PrintInstances of. =0, or without a Model: the
+                // live meshes' boxes.
+                let instance_box_model = if !crate::faithful_gate("FIRST_LAYER_BBOX_INSTANCE_BOXES") {
+                    None
+                } else if !self.model.objects.is_empty() {
+                    Some(&self.model)
+                } else {
+                    self.live_brim_model.as_ref()
+                };
+                if let Some(model) = instance_box_model {
+                    for model_object in &model.objects {
+                        for trafo_and_instances in crate::print_apply::print_objects_from_model_object(model_object) {
+                            for instance in &trafo_and_instances.instances {
+                                let instance_bbox =
+                                    model_object.instance_bounding_box_of(&model_object.instances[instance.model_instance], false);
+                                if !(instance_bbox.min.x < instance_bbox.max.x && instance_bbox.min.y < instance_bbox.max.y) {
+                                    continue;
+                                }
+                                min_x = min_x.min(instance_bbox.min.x);
+                                min_y = min_y.min(instance_bbox.min.y);
+                                max_x = max_x.max(instance_bbox.max.x);
+                                max_y = max_y.max(instance_bbox.max.y);
+                            }
+                        }
+                    }
+                }
                 for print_obj in &self.objects {
+                    if instance_box_model.is_some() {
+                        break;
+                    }
                     if let Some(mesh) = print_obj.mesh() {
                         let bbox = mesh.compute_bounding_box();
                         if bbox.min.x < min_x {
@@ -5565,6 +5617,7 @@ impl Print {
             self.wiping_layer_overrides.clear();
         }
         self.wiping_support_overrides_several.clear();
+        self.wiping_layer_overrides_several.clear();
         self.feature_tools = self.physical_region_tools();
         let by_feature = !self.feature_tools.is_empty();
         let is_multicolour = self
@@ -5723,8 +5776,14 @@ impl Print {
             // region's tool. Taken for one object (the port prints one copy) and
             // flush_into_infill without flush_into_objects; the other cases keep
             // the =0 arm (PORT_LEDGER).
+            // R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL (faithful): several painted objects on the same layers
+            // too: `WipingExtrusions::mark_wiping_extrusions` walks every object of the print in id order
+            // (ToolOrdering.cpp 3919-3929, 3937-3998) and `ensure_perimeters_infills_order` every object
+            // (4053-4108); collect_extruders asks each object's region for its filament only for what cannot be
+            // overridden (939-1017). `=0`: several objects keep the =0 arm (no wiping, every fill its region's tool).
             let wipe_gate = crate::faithful_gate("WIPE_INTO_INFILL")
-                && self.objects.len() == 1
+                && (self.objects.len() == 1
+                    || (painted_several && !by_feature && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL")))
                 && self.config.flush_into_infill
                 && !self.config.flush_into_objects
                 && !self.config.filament_soluble;
@@ -7463,7 +7522,23 @@ impl Print {
                 })
             })
             .collect();
-        let (brims, islands_area) = crate::brim::live::make_live_brim(model, &config, &objects)
+        // R1048 BRIM_FAKE_WIPE_TOWER (faithful; worker B's hunk): the tower is made before the brim (Print.cpp
+        // 2700-2760), and make_brim keeps the fake tower's outer wall at its position out of the brim (Brim.cpp
+        // 1096-1104; the position as the conflict check takes it, Print.hpp 744 `set_pos`). `=0`: no tower there.
+        let fake_tower = if crate::faithful_gate("BRIM_FAKE_WIPE_TOWER") {
+            self.fake_wipe_tower_outer_wall.as_deref().map(|outer| {
+                (
+                    outer,
+                    [
+                        self.config.wipe_tower_x as f32 + self.wipe_tower_rib_offset.x,
+                        self.config.wipe_tower_y as f32 + self.wipe_tower_rib_offset.y,
+                    ],
+                )
+            })
+        } else {
+            None
+        };
+        let (brims, islands_area) = crate::brim::live::make_live_brim_with_fake_tower(model, &config, &objects, fake_tower)
             .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
         let mut brim = ExtrusionEntityCollection::new();
         let mut support_brim = ExtrusionEntityCollection::new();
@@ -10967,6 +11042,14 @@ impl Print {
             && wipe_support_passes.is_some()
             && !self.config.flush_into_infill
             && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS");
+        // R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL: several painted objects whose infill takes the flush, each a
+        // WipingObject of its own (its index as the id: the pin sorts `print.objects()` by id, ToolOrdering.cpp
+        // 3919-3929), their overrides kept per object for the export (GCode.cpp 5922-5925 by_region_per_copy).
+        let several_painted_wiping = several
+            && wipe_gate
+            && self.feature_tools.is_empty()
+            && wipe_support_passes.is_none()
+            && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL");
         // R1039 SEVERAL_OBJECTS_SUPPORTS: any object's supports (one object: its own, as before).
         if (self.objects.len() != 1 && !several)
             || (self.objects.iter().any(|o| !o.support_layers.is_empty()) && !support_passes)
@@ -11165,6 +11248,8 @@ impl Print {
         let mut wiping_layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)> = Vec::new();
         let mut wiping_support_overrides: Vec<(f64, (i32, i32))> = Vec::new();
         let mut wiping_support_overrides_several: Vec<(f64, Vec<(i32, i32)>)> = Vec::new();
+        let mut wiping_layer_overrides_several: Vec<(f64, Vec<std::collections::HashMap<(usize, usize), usize>>)> =
+            Vec::new();
         // :4241-4342
         {
             let nozzle_nums = nozzle_diameter.len();
@@ -11225,7 +11310,7 @@ impl Print {
                 // layer_tools.wiping_extrusions() (Print.cpp:4308, 4329).
                 // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: every object of the layer, each its own WipingObject (its
                 // index as the id, the order mark_wiping_extrusions walks them in, ToolOrdering.cpp 4045-4090).
-                let wiping_objects = if wipe_gate && several_dontcare_wiping {
+                let wiping_objects = if wipe_gate && (several_dontcare_wiping || several_painted_wiping) {
                     self.objects
                         .iter()
                         .enumerate()
@@ -11373,6 +11458,16 @@ impl Print {
                         if support_overridden {
                             wiping_support_overrides_several.push((layer_seqs[li].0 as f64, per_object));
                         }
+                    }
+                    if several_painted_wiping && !map.is_empty() {
+                        let per_object: Vec<std::collections::HashMap<(usize, usize), usize>> = (0..self.objects.len())
+                            .map(|k| {
+                                let own: Vec<crate::gcode::tool_ordering::WipingObject> =
+                                    wiping_objects.iter().filter(|o| o.id == k as u64).cloned().collect();
+                                wiping_overrides_of(&wiping_extrusions, &own)
+                            })
+                            .collect();
+                        wiping_layer_overrides_several.push((layer_seqs[li].0 as f64, per_object));
                     }
                     if !map.is_empty() || support_overridden {
                         wiping_layer_overrides.push((layer_seqs[li].0 as f64, map));
@@ -11530,6 +11625,7 @@ impl Print {
         self.wiping_layer_overrides = wiping_layer_overrides;
         self.wiping_support_overrides = wiping_support_overrides;
         self.wiping_support_overrides_several = wiping_support_overrides_several;
+        self.wiping_layer_overrides_several = wiping_layer_overrides_several;
         true
     }
 }

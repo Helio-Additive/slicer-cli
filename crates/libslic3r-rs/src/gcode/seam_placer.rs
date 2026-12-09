@@ -1085,6 +1085,16 @@ impl GlobalModelInfo {
                 total_visibility += weight * self.mesh_samples_visibility[sample_idx];
             }
             total_weight += weight;
+            // SEAMVIS_PROBE (diagnostics only): every sample's weight and running sums of a candidate below z 0.15.
+            if crate::probe_enabled("SEAMVIS_PROBE") && position.z < 0.15 {
+                eprintln!(
+                    "D3V pos {:08x} {:08x} {:08x} s {} sp {:08x} {:08x} {:08x} sn {:08x} {:08x} {:08x} w {:08x} v {:08x} tv {:08x} tw {:08x}",
+                    position.x.to_bits(), position.y.to_bits(), position.z.to_bits(), sample_idx,
+                    sample_point.x.to_bits(), sample_point.y.to_bits(), sample_point.z.to_bits(),
+                    sample_normal.x.to_bits(), sample_normal.y.to_bits(), sample_normal.z.to_bits(),
+                    weight.to_bits(), self.mesh_samples_visibility[sample_idx].to_bits(), total_visibility.to_bits(), total_weight.to_bits()
+                );
+            }
         }
 
         // SeamPlacer.cpp:325
@@ -1468,7 +1478,14 @@ fn finish_global_occlusion(
     let density =
         RAYCASTING_VISIBILITY_SAMPLES_COUNT as f32 / result.mesh_samples.total_area;
     let search_area = samples / (-probability.ln() * density);
-    let search_radius = (search_area / PI).sqrt();
+    // SeamPlacer.cpp 624 `float search_radius = sqrt(search_area / PI)`: PI is libslic3r.h's `double`, so the
+    // quotient and the root are taken in double and rounded to float once (R1048 SEAM_SEARCH_RADIUS_DOUBLE,
+    // faithful; `=0`: float(PI), a float quotient and sqrtf, one ulp off on the tee at layer height 0.12).
+    let search_radius = if crate::faithful_gate("SEAM_SEARCH_RADIUS_DOUBLE") {
+        ((search_area as f64) / std::f64::consts::PI).sqrt() as f32
+    } else {
+        (search_area / PI).sqrt()
+    };
     result.mesh_samples_radius = search_radius;
 
     // SeamPlacer.cpp:633 — build the AABB tree over the (f32) triangle set. The
@@ -3897,12 +3914,26 @@ impl SeamPlacer {
         // the comparator would otherwise resolve arbitrarily).
         self.frame_offset_xy = Self::seam_frame_offset(po).unwrap_or((0, 0));
         let __t = std::time::Instant::now();
-        let mut global_model_info = compute_global_occlusion(po);
+        // R1048 SEAM_OCCLUSION_ALIGNED_NEAREST (faithful): SeamPlacer.cpp 1505-1519 gathers the enforcers and blockers
+        // for every seam position and computes the global occlusion (and, 1515-1519, the candidates' visibility) only
+        // for spAligned and spNearest; spRear and spRandom keep the candidates' visibility at gather_seam_candidates'
+        // 0, so a rear seam on two corners of the same Y is decided by the angle alone. The port had the two
+        // conditions the other way round (occlusion and visibility always, enforcers only for aligned / nearest).
+        // `=0`: that earlier arm.
+        let occlusion_pin = crate::faithful_gate("SEAM_OCCLUSION_ALIGNED_NEAREST");
+        let aligned_or_nearest = matches!(configured_seam_preference, SeamPosition::spAligned | SeamPosition::spNearest);
+        let mut global_model_info = if occlusion_pin {
+            // SeamPlacer.cpp:1506 `GlobalModelInfo global_model_info{};` and 1509: the occlusion fills the mesh samples,
+            // their visibility and radius only; 1507 `gather_enforcers_blockers` the enforcers, blockers and their trees
+            // (disjoint members, so the order of the two does not matter).
+            let mut info = if aligned_or_nearest { compute_global_occlusion(po) } else { GlobalModelInfo::default() };
+            gather_enforcers_blockers(&mut info, po);
+            info
+        } else {
+            compute_global_occlusion(po)
+        };
         // SeamPlacer.cpp:1515-1519
-        if matches!(
-            configured_seam_preference,
-            SeamPosition::spAligned | SeamPosition::spNearest
-        ) {
+        if !occlusion_pin && aligned_or_nearest {
             gather_enforcers_blockers(&mut global_model_info, po);
         }
         // SEAMGMI=1 with SEAMSTAGE (diagnostic only, R949): the mesh samples, their radius and
@@ -3933,7 +3964,10 @@ impl SeamPlacer {
         SPPROF_GATHER.fetch_add(__t.elapsed().as_nanos() as usize, std::sync::atomic::Ordering::Relaxed);
         // SeamPlacer.cpp:1457 — calculate_candidates_visibility (visibility==1.0).
         let __t = std::time::Instant::now();
-        self.calculate_candidates_visibility(po, &global_model_info);
+        // SeamPlacer.cpp:1515-1519 (SEAM_OCCLUSION_ALIGNED_NEAREST): only for spAligned and spNearest.
+        if !occlusion_pin || aligned_or_nearest {
+            self.calculate_candidates_visibility(po, &global_model_info);
+        }
         self.seam_stage_dump("vis");
         SPPROF_VIS.fetch_add(__t.elapsed().as_nanos() as usize, std::sync::atomic::Ordering::Relaxed);
         // SeamPlacer.cpp:1458 — calculate_overhangs_and_layer_embedding.
@@ -3981,6 +4015,19 @@ impl SeamPlacer {
             }
         }
         self.seam_stage_dump("pick");
+        // SEAM_CAND_PROBE (diagnostics only): every candidate of the first three layers after the pick, as bits.
+        if crate::probe_enabled("SEAM_CAND_PROBE") {
+            for (li, layer) in self.seam_data.layers.iter().enumerate().take(3) {
+                for (i, c) in layer.points.iter().enumerate() {
+                    eprintln!(
+                        "SC pick L={} i={} pos={:08x},{:08x},{:08x} vis={:08x} ang={:08x} ovh={:08x} emb={:08x} type={} ce={} eop={:08x}",
+                        li, i, c.position.x.to_bits(), c.position.y.to_bits(), c.position.z.to_bits(), c.visibility.to_bits(),
+                        c.local_ccw_angle.to_bits(), c.overhang.to_bits(), c.embedded_distance.to_bits(), c.r#type as i32,
+                        c.central_enforcer as i32, c.extra_overhang_point.to_bits()
+                    );
+                }
+            }
+        }
         if std::env::var("CANDDBG").is_ok() {
             let layer = &self.seam_data.layers[6];
             for (i, c) in layer.points.iter().enumerate() {

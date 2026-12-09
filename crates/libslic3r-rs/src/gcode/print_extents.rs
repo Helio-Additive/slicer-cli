@@ -229,20 +229,42 @@ pub fn get_print_object_extrusions_extents(
     bbox
 }
 
-// Faithful port of the per-extrusion extent accumulation shared by
-// PrintExtents.cpp:152-162 (general wipe-tower extents) — operates on a single
-// `ToolChangeResult`'s extrusion list, applying the wipe-tower placement transform.
-//
-// `trafo` mirrors the C++ `Transform2d trafo = Translation2d(x, y) * Rotation2Dd(angle)`,
-// expressed as (translation, cos, sin) so `trafo * p == rotate(p) + translation`.
-#[allow(dead_code)]
-fn wipe_tower_toolchange_extents(
-    bbox: &mut BoundingBoxF,
-    extrusions: &[crate::gcode::wipe_tower::Extrusion],
+// The tower's extrusions are saved as if the tower stood at the origin unrotated (PrintExtents.cpp:138-139);
+// `trafo` places them. R1048 PRINT_EXTENTS_EIGEN_TRAFO (faithful): `Transform2d trafo = Eigen::Translation2d(x, y) *
+// Eigen::Rotation2Dd(angle)` and `trafo * p` as Eigen evaluates them (eigen-min `Translation2::mul_rotation`,
+// `Transform2::mul_vec`: the linear part's rows `fma(m(r, 1), p(1), m(r, 0) * p(0))`, then the translation added),
+// and `p1.cwiseMin(p2)` / `p1.cwiseMax(p2)` as one packet; =0 keeps the earlier arm (`cos * x - sin * y + tx`, f64
+// min / max), which differed from the pin's `trafo * p` in about one case in eight.
+#[derive(Clone, Copy, Debug)]
+struct WipeTowerTrafo {
+    trafo: eigen_min::geometry::translation::Transform2d,
     translation: PointF,
     cos_a: f64,
     sin_a: f64,
+}
+
+impl WipeTowerTrafo {
+    // PrintExtents.cpp:144-146
+    fn new(wipe_tower_x: f64, wipe_tower_y: f64, angle_rad: f64) -> Self {
+        use eigen_min::geometry::rotation_2d::Rotation2Dd;
+        use eigen_min::geometry::translation::Translation2d;
+        let trafo = Translation2d::new(wipe_tower_x, wipe_tower_y).mul_rotation(&Rotation2Dd::new(angle_rad));
+        WipeTowerTrafo {
+            trafo,
+            translation: PointF::new(wipe_tower_x, wipe_tower_y),
+            cos_a: angle_rad.cos(),
+            sin_a: angle_rad.sin(),
+        }
+    }
+}
+
+// PrintExtents.cpp:152-162: one `ToolChangeResult`'s extrusions through `trafo`, each widened by half its width.
+fn wipe_tower_toolchange_extents(
+    bbox: &mut BoundingBoxF,
+    extrusions: &[crate::gcode::wipe_tower::Extrusion],
+    trafo: &WipeTowerTrafo,
 ) {
+    let eigen = crate::faithful_gate("PRINT_EXTENTS_EIGEN_TRAFO");
     // PrintExtents.cpp:153
     for i in 1..extrusions.len() {
         // PrintExtents.cpp:154
@@ -251,25 +273,29 @@ fn wipe_tower_toolchange_extents(
         if e.width > 0.0 {
             // PrintExtents.cpp:156: Vec2d delta = 0.5 * Vec2d(e.width, e.width);
             let delta = PointF::new(0.5 * e.width as f64, 0.5 * e.width as f64);
-            // PrintExtents.cpp:157-158: p1 = trafo * (&e - 1)->pos; p2 = trafo * e.pos;
             let prev = &extrusions[i - 1];
-            let p1 = apply_trafo(translation, cos_a, sin_a, prev.pos.x as f64, prev.pos.y as f64);
-            let p2 = apply_trafo(translation, cos_a, sin_a, e.pos.x as f64, e.pos.y as f64);
-            // PrintExtents.cpp:159: bbox.merge(p1.cwiseMin(p2) - delta);
-            bbox.merge_point(
-                PointF::new(p1.x.min(p2.x), p1.y.min(p2.y)) - delta,
-            );
-            // PrintExtents.cpp:160: bbox.merge(p1.cwiseMax(p2) + delta);
-            bbox.merge_point(
-                PointF::new(p1.x.max(p2.x), p1.y.max(p2.y)) + delta,
-            );
+            if eigen {
+                use eigen_min::plugins::matrix_cwise_binary_ops::{cwise_max2, cwise_min2};
+                // PrintExtents.cpp:157-158: p1 = trafo * (&e - 1)->pos.cast<double>(); p2 = trafo * e.pos.cast<double>();
+                let p1 = trafo.trafo.mul_vec(&[prev.pos.x as f64, prev.pos.y as f64]);
+                let p2 = trafo.trafo.mul_vec(&[e.pos.x as f64, e.pos.y as f64]);
+                // PrintExtents.cpp:159: bbox.merge(p1.cwiseMin(p2) - delta);
+                let mn = cwise_min2(&p1, &p2);
+                bbox.merge_point(PointF::new(mn[0] - delta.x, mn[1] - delta.y));
+                // PrintExtents.cpp:160: bbox.merge(p1.cwiseMax(p2) + delta);
+                let mx = cwise_max2(&p1, &p2);
+                bbox.merge_point(PointF::new(mx[0] + delta.x, mx[1] + delta.y));
+            } else {
+                let p1 = apply_trafo(trafo.translation, trafo.cos_a, trafo.sin_a, prev.pos.x as f64, prev.pos.y as f64);
+                let p2 = apply_trafo(trafo.translation, trafo.cos_a, trafo.sin_a, e.pos.x as f64, e.pos.y as f64);
+                bbox.merge_point(PointF::new(p1.x.min(p2.x), p1.y.min(p2.y)) - delta);
+                bbox.merge_point(PointF::new(p1.x.max(p2.x), p1.y.max(p2.y)) + delta);
+            }
         }
     }
 }
 
-// `Transform2d trafo = Translation2d * Rotation2Dd` applied to a point:
-// rotate by `[cos -sin; sin cos]` then translate.
-#[allow(dead_code)]
+// The PRINT_EXTENTS_EIGEN_TRAFO=0 arm: rotate by `[cos -sin; sin cos]`, then translate, unfused.
 #[inline]
 fn apply_trafo(translation: PointF, cos_a: f64, sin_a: f64, x: f64, y: f64) -> PointF {
     PointF::new(
@@ -281,31 +307,85 @@ fn apply_trafo(translation: PointF, cos_a: f64, sin_a: f64, x: f64, y: f64) -> P
 // PrintExtents.cpp:134-166
 // Returns a bounding box of a projection of the wipe tower for the layers <= max_print_z.
 // The projection does not contain the priming regions.
-pub fn get_wipe_tower_extrusions_extents(_print: &Print, _max_print_z: f64) -> BoundingBoxF {
-    // FIDELITY-NOTE(blocked-dep): C++ reads `print.get_plate_index()`,
-    // `print.get_plate_origin()`, `print.config().wipe_tower_x/y.get_at(plate_idx)`,
-    // `print.config().wipe_tower_rotation_angle`, and `print.wipe_tower_data().tool_changes`
-    // (PrintExtents.cpp:140-149) to build the placement transform and walk the per-layer tool
-    // changes. This crate's `Print` models none of the WipeTowerData holder / plate-index /
-    // plate-origin / wipe_tower_rotation_angle accessors, so the faithful body cannot be wired
-    // up per-file. The per-extrusion extent math is ported verbatim in
-    // `wipe_tower_toolchange_extents`/`apply_trafo` above; this returns the C++ default
-    // (empty BoundingBoxf) until the WipeTowerData subsystem is added (cross-cutting).
-    BoundingBoxF::new()
+// The pin calls it only from GCode.cpp 3493-3499, inside `#if 0` (the priming check of `_do_export`), so nothing on
+// the slicing path reaches it. It reads `print.wipe_tower_data()` with no filament count (Print.cpp 3671-3740), which
+// changes at most the tower's estimated depth and brim width, never the tool changes: they are read from the field.
+pub fn get_wipe_tower_extrusions_extents(print: &crate::print::faithful::Print, max_print_z: f64) -> BoundingBoxF {
+    use crate::gcode::wipe_tower::{cfg_float, cfg_floats, get_at};
+    // Wipe tower extrusions are saved as if the tower was at the origin with no rotation
+    // We need to get position and angle of the wipe tower to transform them to actual position.
+    // PrintExtents.cpp:140-143
+    let plate_idx = print.base.base.get_plate_index();
+    let plate_origin = print.get_plate_origin();
+    // ConfigOptionFloats::get_at: `values.front()` past the end (Config.hpp).
+    let wipe_tower_x = get_at(&cfg_floats(&print.m_config, "wipe_tower_x"), plate_idx as usize) + plate_origin[0];
+    let wipe_tower_y = get_at(&cfg_floats(&print.m_config, "wipe_tower_y"), plate_idx as usize) + plate_origin[1];
+    // PrintExtents.cpp:144-146
+    let trafo = WipeTowerTrafo::new(
+        wipe_tower_x,
+        wipe_tower_y,
+        crate::geometry::geometry::deg2rad(cfg_float(&print.m_config, "wipe_tower_rotation_angle")),
+    );
+
+    // PrintExtents.cpp:148
+    let mut bbox = BoundingBoxF::new();
+    // PrintExtents.cpp:149
+    for tool_changes in &print.m_wipe_tower_data.tool_changes {
+        // PrintExtents.cpp:150-151
+        if !tool_changes.is_empty() && tool_changes[0].print_z as f64 > max_print_z {
+            break;
+        }
+        // PrintExtents.cpp:152
+        for tcr in tool_changes {
+            wipe_tower_toolchange_extents(&mut bbox, &tcr.extrusions, &trafo);
+        }
+    }
+    // PrintExtents.cpp:165
+    bbox
+}
+
+// `std::min(a, b)` / `std::max(a, b)` of doubles (libc++ <algorithm>: `b < a ? b : a`, `a < b ? b : a`).
+#[inline]
+fn std_min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+#[inline]
+fn std_max(a: f64, b: f64) -> f64 {
+    if a < b { b } else { a }
 }
 
 // PrintExtents.cpp:168-190
 // Returns a bounding box of the wipe tower priming extrusions.
-pub fn get_wipe_tower_priming_extrusions_extents(_print: &Print) -> BoundingBoxF {
+pub fn get_wipe_tower_priming_extrusions_extents(print: &crate::print::faithful::Print) -> BoundingBoxF {
     // PrintExtents.cpp:171
-    let bbox = BoundingBoxF::new();
-    // PrintExtents.cpp:172: `if (print.wipe_tower_data().priming != nullptr)`
-    // FIDELITY-NOTE(blocked-dep): C++ walks `*print.wipe_tower_data().priming`
-    // (PrintExtents.cpp:173-187), merging each priming extrusion's endpoints widened by
-    // `0.5 * e.width`. This crate's `Print` exposes no `wipe_tower_data()` accessor (the
-    // WipeTowerData holder, incl. its `priming` field, is unmodeled), so the priming list is
-    // never available here; this mirrors the `priming == nullptr` branch and returns the empty
-    // BoundingBoxf default. Restoring parity requires the WipeTowerData subsystem (cross-cutting).
+    let mut bbox = BoundingBoxF::new();
+    // PrintExtents.cpp:172: `if (print.wipe_tower_data().priming != nullptr)` (the field, as above)
+    if let Some(priming) = &print.m_wipe_tower_data.priming {
+        // PrintExtents.cpp:173
+        for tcr in priming {
+            // PrintExtents.cpp:174
+            for i in 1..tcr.extrusions.len() {
+                // PrintExtents.cpp:175
+                let e = &tcr.extrusions[i];
+                // PrintExtents.cpp:176
+                if e.width > 0.0 {
+                    // PrintExtents.cpp:177-178
+                    let prev = &tcr.extrusions[i - 1];
+                    let p1 = PointF::new(prev.pos.x as f64, prev.pos.y as f64);
+                    let p2 = PointF::new(e.pos.x as f64, e.pos.y as f64);
+                    // PrintExtents.cpp:179
+                    bbox.merge_point(p1);
+                    // PrintExtents.cpp:180
+                    let radius = 0.5 * e.width as f64;
+                    // PrintExtents.cpp:181-184
+                    bbox.min.x = std_min(bbox.min.x, std_min(p1.x, p2.x) - radius);
+                    bbox.min.y = std_min(bbox.min.y, std_min(p1.y, p2.y) - radius);
+                    bbox.max.x = std_max(bbox.max.x, std_max(p1.x, p2.x) + radius);
+                    bbox.max.y = std_max(bbox.max.y, std_max(p1.y, p2.y) + radius);
+                }
+            }
+        }
+    }
     // PrintExtents.cpp:189
     bbox
 }

@@ -168,6 +168,10 @@ pub struct InfillConfig {
     /// `FillParams::locked_zag` (FillBase.hpp:99; Fill.cpp:812-813): the lines
     /// are turned by a further quarter (FillRectilinear.cpp:2837-2838).
     pub locked_zag: bool,
+    /// R1048 FILL_ALIGNED_RECTILINEAR: the surface's pattern is ipAlignedRectilinear, which
+    /// `Fill::new_from_type` makes a FillAlignedRectilinear (FillBase.cpp 45), whose `_layer_angle` is 0
+    /// on every layer (FillRectilinear.hpp 36-44); `pattern` above folds it into Rectilinear.
+    pub aligned_rectilinear: bool,
 }
 
 impl Default for InfillConfig {
@@ -190,6 +194,7 @@ impl Default for InfillConfig {
             zigzag_rotate_step: None,
             symmetric_y_axis: None,
             locked_zag: false,
+            aligned_rectilinear: false,
         }
     }
 }

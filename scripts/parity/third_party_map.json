@@ -273,6 +273,24 @@
  },
  {
   "library": "Eigen",
+  "symbol": "MatrixBase::colwise",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:colwise_mean_xd",
+  "note": "`data.colwise().mean()` of an n x 3 MatrixXd (TextureToColor/ColorUtils.cpp 1181); the five `colwise().homogeneous()` uses are geometry/homogeneous.rs transform_mul_colwise_homogeneous"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::rowwise",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:rowwise_sub_xd",
+  "note": "`data.rowwise() - mean` of an n x 3 MatrixXd and a RowVector3d (TextureToColor/ColorUtils.cpp 1182)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::RowVector3d",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:colwise_mean_xd",
+  "note": "the RowVector3d `data.colwise().mean()` returns (TextureToColor/ColorUtils.cpp 1181), three doubles"
+ },
+ {
+  "library": "Eigen",
   "symbol": "MatrixBase::cwiseMin",
   "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min2",
   "note": "Vec2d / Vec2f one packet (FMIN lanes, core/arch/neon/packet_math.rs pmin_lane), Vec3d / Vec3f a packet then numext::mini, coord_t exact (cwise_min3, cwise_min_i64); BoundingBox.cpp 77 / 103 / 141 / 165, BoundingBox.hpp 97 / 126"
@@ -540,5 +558,77 @@
   "symbol": "McSize",
   "rust": "crates/mcut-min/src/mcut.rs:McSize",
   "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Translation3d",
+  "rust": "crates/eigen-min/src/geometry/translation.rs:Translation3d",
+  "note": "`Transform3d * Eigen::Translation3d(v)` (CutUtils.cpp 85-86): transform3d_mul_translation through transform.rs translate"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Hyperplane",
+  "rust": "crates/eigen-min/src/geometry/hyperplane.rs:Hyperplane3d",
+  "note": "Hyperplane<double, 3> from a normal and a point, signedDistance / absDistance / projection; Hyperplane<double, 2> Through and intersection (Hyperplane2d); Measure.cpp 694-953"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ParametrizedLine",
+  "rust": "crates/eigen-min/src/geometry/parametrized_line.rs:ParametrizedLine3d",
+  "note": "ParametrizedLine<double, 3> Through, projection, distance, pointAt, intersectionParameter / intersectionPoint (Measure.cpp 758-953)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Quaternion",
+  "rust": "crates/eigen-min/src/geometry/quaternion.rs:Quaterniond",
+  "note": "Quaternion<double> as Measure.cpp 703-706 uses it: FromTwoVectors (set_from_two_vectors), inverse, the product with a vector (mul_vec)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AngleAxis",
+  "rust": "crates/eigen-min/src/geometry/angle_axis.rs:AngleAxisd",
+  "note": "AngleAxis<double> by class template argument deduction (Emboss.cpp 1959-1961): matrix(), its inverse times a vector, normalize"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf::Zero",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xf_zero",
+  "note": "Orient.cpp 193"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXf::Zero",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:matrix_xf_zero",
+  "note": "Orient.cpp 195, column major"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf::Ones",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xf_ones",
+  "note": "Orient.cpp 431"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXi::LinSpaced",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xi_lin_spaced",
+  "note": "Orient.cpp 407, the integer linspaced_op_impl"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector2f",
+  "rust": "crates/eigen-min/src/geometry/rotation_2d.rs:mul_vec",
+  "note": "`[f32; 2]`; `Eigen::Rotation2Df(a) * Eigen::Vector2f(0, r)` (TriangleMesh.cpp 1038-1042, 1323-1329, 1376, 1391)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector2d",
+  "rust": "crates/eigen-min/src/geometry/rotation_2d.rs:mul_vec",
+  "note": "`[f64; 2]`; `Eigen::Rotation2Dd(ring[i]) * Eigen::Vector2d(0, r)` (SLA/SupportTreeMesher.cpp 45 / 61)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3f",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min3",
+  "note": "`[f32; 3]`; the MeshDiagnostics.cpp 102-109 bounding box (cwiseMin / cwiseMax, cast<double>); the Orient.hpp 85 / 133 members wait for Orient"
  }
 ]

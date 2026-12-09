@@ -52,3 +52,26 @@ impl<S: RotationScalar> Transform2<S> {
         [lv[0] + self.translation[0], lv[1] + self.translation[1]]
     }
 }
+
+/// `Eigen::Translation3d`: the translation vector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Translation3d {
+    /// `m_coeffs`
+    pub coeffs: [f64; 3],
+}
+
+impl Translation3d {
+    /// `Translation(const Scalar& sx, const Scalar& sy, const Scalar& sz)` / `Translation(const VectorType& vector)`
+    pub fn new(x: f64, y: f64, z: f64) -> Self {
+        Self { coeffs: [x, y, z] }
+    }
+}
+
+/// `Transform3d * Translation3d` (Transform.h `operator*(const TranslationType& t)`: a copy of the transform, then
+/// `translate(t.vector())`, `translation() += linear() * other` as geometry/transform.rs translate evaluates it), as
+/// CutUtils.cpp 85-86 composes `(*destination_to_source) * Eigen::Translation3d(vol->source.mesh_offset)`.
+pub fn transform3d_mul_translation(t: &crate::scalar::M4, tr: &Translation3d) -> crate::scalar::M4 {
+    let mut res = *t;
+    crate::geometry::transform::translate(&mut res, &tr.coeffs);
+    res
+}

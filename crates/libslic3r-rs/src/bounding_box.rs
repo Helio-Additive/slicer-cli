@@ -989,7 +989,14 @@ impl BoundingBoxf {
         if let Some(first) = points.next() {
             out.min = first;
             out.max = out.min;
+            let eigen = bounding_boxf_eigen_cwise();
             for point in points {
+                if eigen {
+                    // BoundingBox.hpp:97-98: out.min = out.min.cwiseMin(vec); out.max = out.max.cwiseMax(vec);
+                    out.min = cwise_min_v2(out.min, point);
+                    out.max = cwise_max_v2(out.max, point);
+                    continue;
+                }
                 out.min.x = out.min.x.min(point.x);
                 out.min.y = out.min.y.min(point.y);
                 out.max.x = out.max.x.max(point.x);
@@ -1010,7 +1017,11 @@ impl BoundingBoxf {
     /// Merge a point into the bounding box
     /// BoundingBox.cpp:73-84 (BoundingBoxBase<Vec2d>::merge instantiated at line 87)
     pub fn merge_point(&mut self, point: Vec2d) {
-        if self.defined {
+        if self.defined && bounding_boxf_eigen_cwise() {
+            // BoundingBox.cpp:77-78: cwiseMin / cwiseMax
+            self.min = cwise_min_v2(self.min, point);
+            self.max = cwise_max_v2(self.max, point);
+        } else if self.defined {
             self.min.x = self.min.x.min(point.x);
             self.min.y = self.min.y.min(point.y);
             self.max.x = self.max.x.max(point.x);
@@ -1034,7 +1045,11 @@ impl BoundingBoxf {
     pub fn merge_bb(&mut self, bb: &BoundingBoxf) {
         debug_assert!(bb.defined || bb.min.x >= bb.max.x || bb.min.y >= bb.max.y);
         if bb.defined {
-            if self.defined {
+            if self.defined && bounding_boxf_eigen_cwise() {
+                // BoundingBox.cpp:103-104: cwiseMin / cwiseMax
+                self.min = cwise_min_v2(self.min, bb.min);
+                self.max = cwise_max_v2(self.max, bb.max);
+            } else if self.defined {
                 self.min.x = self.min.x.min(bb.min.x);
                 self.min.y = self.min.y.min(bb.min.y);
                 self.max.x = self.max.x.max(bb.max.x);
@@ -1228,7 +1243,14 @@ impl BoundingBoxf3 {
         if let Some(first) = points.next() {
             bb.min = first;
             bb.max = first;
+            let eigen = bounding_boxf_eigen_cwise();
             for point in points {
+                if eigen {
+                    // BoundingBox.hpp:126-127: min = min.cwiseMin(vec); max = max.cwiseMax(vec);
+                    bb.min = cwise_min_v3(bb.min, point);
+                    bb.max = cwise_max_v3(bb.max, point);
+                    continue;
+                }
                 bb.min.x = bb.min.x.min(point.x);
                 bb.min.y = bb.min.y.min(point.y);
                 bb.min.z = bb.min.z.min(point.z);
@@ -1252,7 +1274,11 @@ impl BoundingBoxf3 {
     /// Merge a point into the bounding box
     /// BoundingBox.cpp:137-148 (instantiated for Vec3d at line 150)
     pub fn merge_point(&mut self, point: Vec3d) {
-        if self.defined {
+        if self.defined && bounding_boxf_eigen_cwise() {
+            // BoundingBox.cpp:141-142: cwiseMin / cwiseMax
+            self.min = cwise_min_v3(self.min, point);
+            self.max = cwise_max_v3(self.max, point);
+        } else if self.defined {
             self.min.x = self.min.x.min(point.x);
             self.min.y = self.min.y.min(point.y);
             self.min.z = self.min.z.min(point.z);
@@ -1280,7 +1306,11 @@ impl BoundingBoxf3 {
             bb.defined || bb.min.x >= bb.max.x || bb.min.y >= bb.max.y || bb.min.z >= bb.max.z
         );
         if bb.defined {
-            if self.defined {
+            if self.defined && bounding_boxf_eigen_cwise() {
+                // BoundingBox.cpp:165-166: cwiseMin / cwiseMax
+                self.min = cwise_min_v3(self.min, bb.min);
+                self.max = cwise_max_v3(self.max, bb.max);
+            } else if self.defined {
                 self.min.x = self.min.x.min(bb.min.x);
                 self.min.y = self.min.y.min(bb.min.y);
                 self.min.z = self.min.z.min(bb.min.z);
@@ -2111,4 +2141,42 @@ impl BoundingBoxRotateArg for (f64, Point) {
         out.merge_point(Point::new(bb.max.x, bb.min.y).rotate_around(angle, center));
         out
     }
+}
+
+/// The gate `BOUNDING_BOXF_EIGEN_CWISE` (R1048, a `faithful_gate`, on unless `BOUNDING_BOXF_EIGEN_CWISE=0`):
+/// `BoundingBoxf` / `BoundingBoxf3` build from points and merge a point or a box with Eigen's cwiseMin / cwiseMax
+/// as the pin's clang build evaluates them on AArch64 (eigen-min plugins/matrix_cwise_binary_ops.rs: packet FMIN /
+/// FMAX lanes for x and y, numext::mini / maxi for z), which differ from f64::min / max on signed zeros and NaNs.
+/// The off arm keeps f64::min / max.
+pub(crate) fn bounding_boxf_eigen_cwise() -> bool {
+    static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GATE.get_or_init(|| crate::faithful_gate("BOUNDING_BOXF_EIGEN_CWISE"))
+}
+
+/// `Vec2d::cwiseMin` (one packet).
+#[inline]
+fn cwise_min_v2(a: Vec2d, b: Vec2d) -> Vec2d {
+    let m = eigen_min::plugins::matrix_cwise_binary_ops::cwise_min2(&[a.x, a.y], &[b.x, b.y]);
+    Vec2d::new(m[0], m[1])
+}
+
+/// `Vec2d::cwiseMax` (one packet).
+#[inline]
+fn cwise_max_v2(a: Vec2d, b: Vec2d) -> Vec2d {
+    let m = eigen_min::plugins::matrix_cwise_binary_ops::cwise_max2(&[a.x, a.y], &[b.x, b.y]);
+    Vec2d::new(m[0], m[1])
+}
+
+/// `Vec3d::cwiseMin` (a packet, then the third coefficient).
+#[inline]
+fn cwise_min_v3(a: Vec3d, b: Vec3d) -> Vec3d {
+    let m = eigen_min::plugins::matrix_cwise_binary_ops::cwise_min3(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
+    Vec3d::new(m[0], m[1], m[2])
+}
+
+/// `Vec3d::cwiseMax` (a packet, then the third coefficient).
+#[inline]
+fn cwise_max_v3(a: Vec3d, b: Vec3d) -> Vec3d {
+    let m = eigen_min::plugins::matrix_cwise_binary_ops::cwise_max3(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
+    Vec3d::new(m[0], m[1], m[2])
 }

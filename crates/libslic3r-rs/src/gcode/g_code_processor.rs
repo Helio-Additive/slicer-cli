@@ -1167,7 +1167,7 @@ pub struct TimeMachine {
     /// BBS: prepare stage time before print model
     pub prepare_time: f32,
     /// GCodeProcessor.hpp:668  AdditionalBuffer m_additional_time_buffer;
-    m_additional_time_buffer: AdditionalBuffer,
+    pub m_additional_time_buffer: AdditionalBuffer,
 }
 
 impl Default for TimeMachine {
@@ -2351,6 +2351,27 @@ pub struct GCodeProcessorResult {
     pub gcode_check_result: GCodeCheckResult,
     /// GCodeProcessor.hpp:303 `std::vector<int> limit_filament_maps;`
     pub limit_filament_maps: Vec<i32>,
+    /// GCodeProcessor.hpp:283 `bool support_material_on_wipe_tower{false};` (set by GCode.cpp 2185).
+    pub support_material_on_wipe_tower: bool,
+    /// GCodeProcessor.hpp:309-310 `std::unordered_map<std::vector<unsigned int>, std::vector<std::pair<int, int>>,
+    /// FilamentSequenceHash> layer_filaments;`: the filaments of a layer, and the layer ranges (enclosed) using them
+    /// (GCode.cpp `export_layer_filaments`, 3670-3700).
+    pub layer_filaments: HashMap<Vec<u32>, Vec<(i32, i32)>>,
+    /// GCodeProcessor.hpp:311 `std::vector<unsigned int> nozzle_change_sequence;`
+    pub nozzle_change_sequence: Vec<u32>,
+    /// GCodeProcessor.hpp:312 `std::vector<unsigned int> filament_change_sequence;`
+    pub filament_change_sequence: Vec<u32>,
+    /// GCodeProcessor.hpp:313 `std::vector<int> optimal_assignment;`
+    pub optimal_assignment: Vec<i32>,
+    /// GCodeProcessor.hpp:315-316 `std::map<std::pair<int,int>, int > filament_change_count_map;`: the count of
+    /// changes from the first filament to the second.
+    pub filament_change_count_map: BTreeMap<(i32, i32), i32>,
+    /// GCodeProcessor.hpp:323-325 `std::vector<unsigned int> used_mixed_filaments;`: 0-based mixed filament slots
+    /// used on the plate.
+    pub used_mixed_filaments: Vec<u32>,
+    /// GCodeProcessor.hpp:326-327 `std::vector<unsigned int> directly_used_filaments;`: 0-based physical filament
+    /// slots used directly on the plate.
+    pub directly_used_filaments: Vec<u32>,
 }
 
 impl Default for GCodeProcessorResult {
@@ -2396,6 +2417,14 @@ impl Default for GCodeProcessorResult {
             filament_used_mm: 0.0,
             filament_used_g: 0.0,
             filament_used_mm3: 0.0,
+            support_material_on_wipe_tower: false,
+            layer_filaments: HashMap::new(),
+            nozzle_change_sequence: Vec::new(),
+            filament_change_sequence: Vec::new(),
+            optimal_assignment: Vec::new(),
+            filament_change_count_map: BTreeMap::new(),
+            used_mixed_filaments: Vec::new(),
+            directly_used_filaments: Vec::new(),
         };
         r.reset();
         r
@@ -2403,7 +2432,7 @@ impl Default for GCodeProcessorResult {
 }
 
 impl GCodeProcessorResult {
-    /// GCodeProcessor.cpp:1516-1555  void GCodeProcessorResult::reset()
+    /// GCodeProcessor.cpp:1571-1615  void GCodeProcessorResult::reset()
     /// (non-`ENABLE_GCODE_VIEWER_STATISTICS` branch)
     pub fn reset(&mut self) {
         self.moves.clear();
@@ -2434,6 +2463,18 @@ impl GCodeProcessorResult {
         self.spiral_vase_layers = Vec::new();
         self.skippable_part_time.clear();
         self.warnings.clear();
+        // GCodeProcessor.cpp:1586, 1600-1604, 1608-1609: the members the port lacked before R1048
+        // (RESULT_RESET_ALL_MEMBERS, faithful; `=0` leaves them as they are).
+        if crate::faithful_gate("RESULT_RESET_ALL_MEMBERS") {
+            self.support_material_on_wipe_tower = false;
+            self.layer_filaments.clear();
+            self.filament_change_count_map.clear();
+            self.filament_change_sequence.clear();
+            self.nozzle_change_sequence.clear();
+            self.optimal_assignment.clear();
+            self.used_mixed_filaments.clear();
+            self.directly_used_filaments.clear();
+        }
     }
 }
 
@@ -2933,26 +2974,26 @@ pub struct GCodeProcessor {
     m_units: EUnits,
     m_global_positioning_type: EPositioningType,
     m_e_local_positioning_type: EPositioningType,
-    m_flavor: GCodeFlavor,
+    pub m_flavor: GCodeFlavor,
 
     m_start_position: AxisCoords, // mm  [X,Y,Z,E]
     m_end_position: AxisCoords,   // mm
-    m_origin: AxisCoords,         // mm
+    pub m_origin: AxisCoords,         // mm
     m_cached_position: CachedPosition,
 
     m_wiping: bool,
     m_flushing: bool,
     m_virtual_flushing: bool,
     m_wipe_tower: bool,
-    m_skippable: bool,
-    m_skippable_type: SkipType,
+    pub m_skippable: bool,
+    pub m_skippable_type: SkipType,
     m_object_label_id: i32,
     m_print_z: f32,
     m_remaining_volume: Vec<f32>,
 
     // BBS: x, y offset for gcode generated (default 0)
-    m_x_offset: f64,
-    m_y_offset: f64,
+    pub m_x_offset: f64,
+    pub m_y_offset: f64,
     // BBS: arc move related data
     m_move_path_type: EMovePathType,
     m_arc_center: [f32; 3],
@@ -2966,21 +3007,21 @@ pub struct GCodeProcessor {
     m_forced_width: f32,
     m_forced_height: f32,
     m_mm3_per_mm: f32,
-    m_fan_speed: f32, // percentage
+    pub m_fan_speed: f32, // percentage
     /// GCodeProcessor.hpp:1215 `float m_additional_fan_speed;` (auxiliary/side fan, M106 P2)
-    m_additional_fan_speed: f32,
-    m_extrusion_role: ExtrusionRole,
+    pub m_additional_fan_speed: f32,
+    pub m_extrusion_role: ExtrusionRole,
 
-    m_filament_maps: Vec<i32>,
+    pub m_filament_maps: Vec<i32>,
     m_physical_extruder_map: Vec<i32>,
-    m_last_filament_id: Vec<u8>,
-    m_filament_id: Vec<u8>,
-    m_extruder_id: u8,
+    pub m_last_filament_id: Vec<u8>,
+    pub m_filament_id: Vec<u8>,
+    pub m_extruder_id: u8,
     m_extruder_colors: Vec<u8>,
     m_extruder_temps: Vec<f32>,
     m_thermal_index: ThermalIndex,
-    m_is_helio_gcode: bool,
-    m_highest_bed_temp: i32,
+    pub m_is_helio_gcode: bool,
+    pub m_highest_bed_temp: i32,
     m_extruded_last_z: f32,
     m_first_layer_height: f32, // mm
     m_zero_layer_height: f32,  // mm
@@ -2992,19 +3033,19 @@ pub struct GCodeProcessor {
     /// GCodeProcessor.hpp `m_nozzle_volume`.
     m_nozzle_volume: Vec<f32>,
     /// GCodeProcessor.hpp `m_handle_hotend_as_extruder`.
-    m_handle_hotend_as_extruder: bool,
+    pub m_handle_hotend_as_extruder: bool,
     /// GCodeProcessor.hpp `m_nozzle_group_result`.
     m_nozzle_group_result: Option<std::sync::Arc<crate::multi_nozzle_utils::LayeredNozzleGroupResult>>,
     /// GCodeProcessor.hpp:1172 `m_nozzle_status_recorder`.
     m_nozzle_status_recorder: crate::multi_nozzle_utils::NozzleStatusRecorder,
     m_g1_line_id: u32,
     m_layer_id: u32,
-    m_cp_color: CpColor,
+    pub m_cp_color: CpColor,
     m_last_default_color_id: usize,
     m_options_z_corrector: OptionsZCorrector,
     m_seams_count: i32,
-    m_detect_layer_based_on_tag: bool,
-    m_measure_g29_time: bool,
+    pub m_detect_layer_based_on_tag: bool,
+    pub m_measure_g29_time: bool,
     quiet: bool,
     /// GCodeProcessor.hpp:1206 `SeamsDetector m_seams_detector;`
     m_seams_detector: SeamsDetector,
@@ -3013,7 +3054,7 @@ pub struct GCodeProcessor {
     /// GCodeProcessor.hpp m_extruder_offsets, one Vec3f per filament.
     m_extruder_offsets: Vec<[f32; 3]>,
 
-    m_time_processor: TimeProcessor,
+    pub m_time_processor: TimeProcessor,
     m_used_filaments: UsedFilaments,
 
     m_result: GCodeProcessorResult,
@@ -3468,16 +3509,16 @@ impl GCodeProcessor {
 
     // ----- filament / extruder id helpers (cpp:6348-6377) -----
 
-    /// GCodeProcessor.cpp:6372-6377  int get_extruder_id(bool force_initialize)
-    fn get_extruder_id(&self, force_initialize: bool) -> i32 {
+    /// GCodeProcessor.cpp:6589-6594  int get_extruder_id(bool force_initialize)
+    pub fn get_extruder_id(&self, force_initialize: bool) -> i32 {
         if self.m_extruder_id == 0xff {
             return if force_initialize { 0 } else { -1 };
         }
         self.m_extruder_id as i32
     }
 
-    /// GCodeProcessor.cpp:6348-6358  int get_filament_id(bool force_initialize)
-    fn get_filament_id(&self, force_initialize: bool) -> i32 {
+    /// GCodeProcessor.cpp:6565-6575  int get_filament_id(bool force_initialize)
+    pub fn get_filament_id(&self, force_initialize: bool) -> i32 {
         let extruder_id = self.get_extruder_id(force_initialize);
         if extruder_id == -1 {
             return if force_initialize { 0 } else { -1 };
@@ -3488,8 +3529,8 @@ impl GCodeProcessor {
         self.m_filament_id[extruder_id as usize] as i32
     }
 
-    /// GCodeProcessor.cpp:6360-6370  int get_last_filament_id(bool force_initialize)
-    fn get_last_filament_id(&self, force_initialize: bool) -> i32 {
+    /// GCodeProcessor.cpp:6577-6587  int get_last_filament_id(bool force_initialize)
+    pub fn get_last_filament_id(&self, force_initialize: bool) -> i32 {
         let extruder_id = self.get_extruder_id(force_initialize);
         if extruder_id == -1 {
             return if force_initialize { 0 } else { -1 };
@@ -3586,8 +3627,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6076-6081 — (x,y,z) max jerk.
-    fn get_xyz_max_jerk(&self, mode: ETimeMode) -> [f32; 3] {
+    /// GCodeProcessor.cpp:6302-6307 — (x,y,z) max jerk.
+    pub fn get_xyz_max_jerk(&self, mode: ETimeMode) -> [f32; 3] {
         let ml = &self.m_time_processor.machine_limits;
         [
             ml_get(&ml.machine_max_jerk_x, mode as usize),
@@ -3596,8 +3637,8 @@ impl GCodeProcessor {
         ]
     }
 
-    /// GCodeProcessor.cpp:6083-6087  get_retract_acceleration
-    fn get_retract_acceleration(&self, mode: ETimeMode) -> f32 {
+    /// GCodeProcessor.cpp:6309-6313  get_retract_acceleration
+    pub fn get_retract_acceleration(&self, mode: ETimeMode) -> f32 {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             self.m_time_processor.machines[id].retract_acceleration
@@ -3606,8 +3647,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6089-6097  set_retract_acceleration
-    fn set_retract_acceleration(&mut self, mode: ETimeMode, value: f32) {
+    /// GCodeProcessor.cpp:6315-6323  set_retract_acceleration
+    pub fn set_retract_acceleration(&mut self, mode: ETimeMode, value: f32) {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             let m = &mut self.m_time_processor.machines[id];
@@ -3619,8 +3660,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6099-6103  get_acceleration
-    fn get_acceleration(&self, mode: ETimeMode) -> f32 {
+    /// GCodeProcessor.cpp:6325-6329  get_acceleration
+    pub fn get_acceleration(&self, mode: ETimeMode) -> f32 {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             self.m_time_processor.machines[id].acceleration
@@ -3629,8 +3670,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6105-6113  set_acceleration
-    fn set_acceleration(&mut self, mode: ETimeMode, value: f32) {
+    /// GCodeProcessor.cpp:6331-6339  set_acceleration
+    pub fn set_acceleration(&mut self, mode: ETimeMode, value: f32) {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             let m = &mut self.m_time_processor.machines[id];
@@ -3642,8 +3683,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6115-6119  get_travel_acceleration
-    fn get_travel_acceleration(&self, mode: ETimeMode) -> f32 {
+    /// GCodeProcessor.cpp:6341-6345  get_travel_acceleration
+    pub fn get_travel_acceleration(&self, mode: ETimeMode) -> f32 {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             self.m_time_processor.machines[id].travel_acceleration
@@ -3652,8 +3693,8 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:6121-6128  set_travel_acceleration
-    fn set_travel_acceleration(&mut self, mode: ETimeMode, value: f32) {
+    /// GCodeProcessor.cpp:6347-6355  set_travel_acceleration
+    pub fn set_travel_acceleration(&mut self, mode: ETimeMode, value: f32) {
         let id = mode as usize;
         if id < self.m_time_processor.machines.len() {
             let m = &mut self.m_time_processor.machines[id];
@@ -4213,7 +4254,7 @@ impl GCodeProcessor {
             .unwrap_or(DEFAULT_FILAMENT_DIAMETER)
     }
 
-    fn set_extrusion_role(&mut self, role: ExtrusionRole) {
+    pub fn set_extrusion_role(&mut self, role: ExtrusionRole) {
         // m_used_filaments.process_role_cache(this): the current filament's
         // diameter and density, the role before this one.
         let active_filament_id = self.get_filament_id(true);
@@ -4235,7 +4276,7 @@ impl GCodeProcessor {
     }
 
     /// GCodeProcessor.cpp:6234-6246  set_skippable_type.
-    fn set_skippable_type(&mut self, r#type: &str) {
+    pub fn set_skippable_type(&mut self, r#type: &str) {
         if !self.m_skippable {
             self.m_skippable_type = SkipType::StNone;
             return;
@@ -5045,11 +5086,14 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:5293-5305  process_M106 — set fan speed.
+    /// GCodeProcessor.cpp:5487-5508  process_M106 — set fan speed.
     fn process_m106(&mut self, line: &crate::g_code_reader::GCodeLine) {
         //BBS: for Bambu machine ,we both use M106 P1 and M106 to indicate the part cooling fan
         //So we must not ignore M106 P1
-        if !line.has_p() || (line.has_p() && line.p() == 1.0) {
+        // R1048 PROCESS_M106_M107_HAS_CHAR (faithful): the pin asks `line.has('P')`, the overload of a character
+        // (GCodeReader.cpp `GCodeLine::has(char)`), which also finds a bare "P" with no value; `=0`: the axis mask.
+        let has_p = if crate::faithful_gate("PROCESS_M106_M107_HAS_CHAR") { line.has_char(b'P') } else { line.has_p() };
+        if !has_p || (has_p && line.p() == 1.0) {
             // The absence of P means the print cooling fan, so ignore anything else.
             if let Some(new_fan_speed) = line.has_value(b'S') {
                 self.m_fan_speed = (100.0 / 255.0) * new_fan_speed;
@@ -5057,7 +5101,7 @@ impl GCodeProcessor {
                 self.m_fan_speed = 100.0;
             }
         } else if crate::faithful_gate("PROCESSOR_AUX_FAN")
-            && line.has_p()
+            && has_p
             && (line.p() == AUX_FAN_STANDARD_GCODE_INDEX as f32 || line.p() == AUX_FAN_OPTIONAL_GCODE_INDEX as f32)
         {
             // GCodeProcessor.cpp:5497-5507 — auxiliary/side cooling fan. The preview only has a single
@@ -5079,9 +5123,11 @@ impl GCodeProcessor {
             return;
         }
         // M107: disable fan; without P or P1 = part fan, P2 / P10 = auxiliary side fans
-        if !line.has_p() || (line.has_p() && line.p() == 1.0) {
+        // R1048 PROCESS_M106_M107_HAS_CHAR: `line.has('P')` (GCodeProcessor.cpp:5513-5515), as in process_m106.
+        let has_p = if crate::faithful_gate("PROCESS_M106_M107_HAS_CHAR") { line.has_char(b'P') } else { line.has_p() };
+        if !has_p || (has_p && line.p() == 1.0) {
             self.m_fan_speed = 0.0;
-        } else if line.has_p()
+        } else if has_p
             && (line.p() == AUX_FAN_STANDARD_GCODE_INDEX as f32 || line.p() == AUX_FAN_OPTIONAL_GCODE_INDEX as f32)
         {
             self.m_additional_fan_speed = 0.0;
@@ -5122,19 +5168,24 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:5349-5365  process_M132 — recall home offsets.
+    /// GCodeProcessor.cpp:5544-5560  process_M132 — recall home offsets. The pin asks `line.has('X')`, the
+    /// overload of a character (GCodeReader.cpp `GCodeLine::has(char)`), which finds a bare "X" with no value
+    /// (Makerbot writes `M132 X Y Z A B`). R1048 PROCESS_M132_HAS_CHAR (faithful); `=0`: the axis mask, which
+    /// only a letter with a number sets.
     fn process_m132(&mut self, line: &crate::g_code_reader::GCodeLine) {
         use crate::g_code_reader::Axis;
-        if line.has(Axis::X) {
+        let by_char = crate::faithful_gate("PROCESS_M132_HAS_CHAR");
+        let has = |axis: Axis, letter: u8| if by_char { line.has_char(letter) } else { line.has(axis) };
+        if has(Axis::X, b'X') {
             self.m_origin[Axis::X as usize] = 0.0;
         }
-        if line.has(Axis::Y) {
+        if has(Axis::Y, b'Y') {
             self.m_origin[Axis::Y as usize] = 0.0;
         }
-        if line.has(Axis::Z) {
+        if has(Axis::Z, b'Z') {
             self.m_origin[Axis::Z as usize] = 0.0;
         }
-        if line.has(Axis::E) {
+        if has(Axis::E, b'E') {
             self.m_origin[Axis::E as usize] = 0.0;
         }
     }
@@ -5642,7 +5693,7 @@ impl GCodeProcessor {
     /// GCodeProcessor.cpp:5993-6052  ensure_nozzle_group_result: without a
     /// nozzle group result from the print, one nozzle per extruder of
     /// `filament_map`.
-    fn ensure_nozzle_group_result(&mut self, min_filament_count: i32) {
+    pub fn ensure_nozzle_group_result(&mut self, min_filament_count: i32) {
         use crate::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
         if self.m_nozzle_group_result.is_some() {
             return;
@@ -5700,7 +5751,7 @@ impl GCodeProcessor {
     }
 
     /// GCodeProcessor.cpp:6357-6361  get_filament_load_time.
-    fn get_filament_load_time(&self, _extruder_id: usize) -> f32 {
+    pub fn get_filament_load_time(&self, _extruder_id: usize) -> f32 {
         if self.m_time_processor.extruder_unloaded {
             0.0
         } else {
@@ -5709,7 +5760,7 @@ impl GCodeProcessor {
     }
 
     /// GCodeProcessor.cpp:6363-6367  get_filament_unload_time.
-    fn get_filament_unload_time(&self, _extruder_id: usize) -> f32 {
+    pub fn get_filament_unload_time(&self, _extruder_id: usize) -> f32 {
         if self.m_time_processor.extruder_unloaded {
             0.0
         } else {
@@ -5718,7 +5769,7 @@ impl GCodeProcessor {
     }
 
     /// GCodeProcessor.cpp:6369-6373  get_extruder_change_time.
-    fn get_extruder_change_time(&self, _extruder_id: usize) -> f32 {
+    pub fn get_extruder_change_time(&self, _extruder_id: usize) -> f32 {
         self.m_time_processor.extruder_change_times
     }
 

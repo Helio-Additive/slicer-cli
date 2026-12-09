@@ -1380,12 +1380,126 @@ pub fn bbs_is_valid_object_type(type_: &str) -> bool {
     false
 }
 
-/// boost::filesystem `path::lexically_normal()` of a generic ('/'-separated) path: "." elements
-/// dropped, "name/.." pairs removed, separators collapsed.
-///
-/// FIDELITY-NOTE: a trailing separator is dropped (boost keeps it as a trailing "."); the only
-/// use, `bbs_join_path_within_dir`, compares a directory with a path inside it.
-fn lexically_normal(p: &str) -> String {
+/// boost::filesystem `path::lexically_normal()` then `generic_string()`, Filesystem v3 (boost's default, the
+/// one the engine compiles) on POSIX, where '/' is the only separator and "//name" a root name: boost's
+/// libs/filesystem/src/path.cpp `path_algorithms::lexically_normal_v3` with `find_root_directory_start`,
+/// `find_filename_size` and `append_separator_if_needed`. A "." element is dropped but leaves a trailing "."
+/// when it is last, a trailing separator becomes "/.", ".." removes the element before it unless that is
+/// ".." or the root, and an empty result of a non-empty path is ".". Checked against boost by
+/// tests/bbs_3mf_path_helpers_native_parity.rs (`norm` cases).
+pub fn lexically_normal(p: &str) -> String {
+    let s = p.as_bytes();
+    let n = s.len();
+    let is_sep = |c: u8| c == b'/';
+    // find_root_directory_start (POSIX): "//" alone is a root name; "//net..." a root name up to the next
+    // separator; a path starting with one separator (or three or more) has its root directory at 0.
+    let mut root_name_size = 0usize;
+    let root_dir_pos = if n == 0 {
+        0
+    } else if is_sep(s[0]) {
+        if n >= 2 && is_sep(s[1]) {
+            if n == 2 {
+                root_name_size = 2;
+                2
+            } else if !is_sep(s[2]) {
+                let mut pos = 2;
+                while pos < n && !is_sep(s[pos]) {
+                    pos += 1;
+                }
+                root_name_size = pos;
+                pos
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        n
+    };
+    let mut normal: Vec<u8> = s[..root_name_size].to_vec();
+    let mut root_path_size = root_name_size;
+    if root_dir_pos < n {
+        root_path_size = root_dir_pos + 1;
+        normal.push(b'/');
+    }
+    let append_separator_if_needed = |normal: &mut Vec<u8>| {
+        if let Some(&last) = normal.last() {
+            if !is_sep(last) {
+                normal.push(b'/');
+            }
+        }
+    };
+    let mut i = root_path_size;
+    // Skip redundant directory separators after the root directory.
+    while i < n && is_sep(s[i]) {
+        i += 1;
+    }
+    if i < n {
+        let mut last_element_was_dot = false;
+        let mut trailing_dot = false;
+        loop {
+            let start_pos = i;
+            while i < n && !is_sep(s[i]) {
+                i += 1;
+            }
+            let size = i - start_pos;
+            let mut append = true;
+            if size == 1 && s[start_pos] == b'.' {
+                // Skip dot elements.
+                last_element_was_dot = true;
+                append = false;
+            } else {
+                last_element_was_dot = false;
+                if size == 2 && s[start_pos] == b'.' && s[start_pos + 1] == b'.' && normal.len() > root_path_size {
+                    // Don't remove previous dot dot elements (find_filename_size from the root path).
+                    let normal_size = normal.len();
+                    let mut pos = normal_size;
+                    while pos > root_path_size {
+                        pos -= 1;
+                        if is_sep(normal[pos]) {
+                            pos += 1;
+                            break;
+                        }
+                    }
+                    let filename_size = normal_size - pos;
+                    if filename_size != 2 || normal[pos] != b'.' || normal[pos + 1] != b'.' {
+                        if pos > root_path_size && is_sep(normal[pos - 1]) {
+                            pos -= 1;
+                        }
+                        normal.truncate(pos);
+                        append = false;
+                    }
+                }
+            }
+            if append {
+                append_separator_if_needed(&mut normal);
+                normal.extend_from_slice(&s[start_pos..start_pos + size]);
+            }
+            if i == n {
+                break;
+            }
+            // Skip directory separators, including duplicates.
+            while i < n && is_sep(s[i]) {
+                i += 1;
+            }
+            if i == n {
+                // A path ending with a separator gets a trailing dot element.
+                trailing_dot = true;
+                break;
+            }
+        }
+        if trailing_dot || normal.is_empty() || last_element_was_dot {
+            append_separator_if_needed(&mut normal);
+            normal.push(b'.');
+        }
+    }
+    String::from_utf8(normal).expect("lexically_normal keeps whole UTF-8 elements")
+}
+
+/// The generic-path normalisation `bbs_join_path_within_dir` used before R1048 (BBS_JOIN_PATH_LEXICALLY_NORMAL
+/// `=0`): "." elements dropped, "name/.." pairs removed, separators collapsed, a trailing separator dropped.
+fn lexically_normal_pre_r1048(p: &str) -> String {
     let absolute = p.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for part in p.split('/') {
@@ -1416,10 +1530,20 @@ fn lexically_normal(p: &str) -> String {
 }
 
 /// bbs_3mf.cpp:694-705 `static std::string bbs_join_path_within_dir(const std::string& base_dir, const std::string& rel_path)`
-fn bbs_join_path_within_dir(base_dir: &str, rel_path: &str) -> String {
+pub fn bbs_join_path_within_dir(base_dir: &str, rel_path: &str) -> String {
     let joined = format!("{}/{}", base_dir, rel_path);
-    let base_str = lexically_normal(&base_dir.replace('\\', "/"));
-    let joined_str = lexically_normal(&joined.replace('\\', "/"));
+    // R1048 BBS_JOIN_PATH_LEXICALLY_NORMAL (faithful): boost's lexically_normal as the pin calls it (on POSIX a
+    // backslash is an ordinary character; on Windows it is a separator, which generic_string() writes as '/').
+    // `=0`: the earlier normalisation (trailing separators dropped, "" as ".", backslashes as separators).
+    let (base_str, joined_str) = if crate::faithful_gate("BBS_JOIN_PATH_LEXICALLY_NORMAL") {
+        if cfg!(windows) {
+            (lexically_normal(&base_dir.replace('\\', "/")), lexically_normal(&joined.replace('\\', "/")))
+        } else {
+            (lexically_normal(base_dir), lexically_normal(&joined))
+        }
+    } else {
+        (lexically_normal_pre_r1048(&base_dir.replace('\\', "/")), lexically_normal_pre_r1048(&joined.replace('\\', "/")))
+    };
     let inside = joined_str.len() >= base_str.len()
         && joined_str.as_bytes()[..base_str.len()] == *base_str.as_bytes()
         && (joined_str.len() == base_str.len() || joined_str.as_bytes()[base_str.len()] == b'/');
@@ -1433,7 +1557,7 @@ fn bbs_join_path_within_dir(base_dir: &str, rel_path: &str) -> String {
 /// bbs_3mf.cpp:707-729 `static bool bbs_encoded_has_dotdot_component(const std::string& encoded)`:
 /// encode_path() calls WideCharToMultiByte without WC_NO_BEST_FIT_CHARS, so on systems with a
 /// best-fit code page (e.g. CP1252) U+FF0E/U+FF0F map to '.'/'/'. Reject a ".." component.
-fn bbs_encoded_has_dotdot_component(encoded: &str) -> bool {
+pub fn bbs_encoded_has_dotdot_component(encoded: &str) -> bool {
     let b = encoded.as_bytes();
     if b.is_empty() {
         return true;
@@ -1456,7 +1580,7 @@ fn bbs_encoded_has_dotdot_component(encoded: &str) -> bool {
 }
 
 /// bbs_3mf.cpp:731-736 `static bool bbs_auxiliary_subpath_safe_for_encoding(const std::string& subpath)`
-fn bbs_auxiliary_subpath_safe_for_encoding(subpath: &str) -> bool {
+pub fn bbs_auxiliary_subpath_safe_for_encoding(subpath: &str) -> bool {
     if subpath.is_empty() {
         return false;
     }
@@ -1465,7 +1589,7 @@ fn bbs_auxiliary_subpath_safe_for_encoding(subpath: &str) -> bool {
 
 /// bbs_3mf.cpp:738-764 `static std::string bbs_auxiliary_sanitize_after_encoding(const std::string& subpath)`:
 /// drop encoded "." / ".." components and keep the remaining relative path.
-fn bbs_auxiliary_sanitize_after_encoding(subpath: &str) -> String {
+pub fn bbs_auxiliary_sanitize_after_encoding(subpath: &str) -> String {
     if subpath.is_empty() {
         return String::new();
     }
@@ -1494,7 +1618,7 @@ fn bbs_auxiliary_sanitize_after_encoding(subpath: &str) -> String {
 }
 
 /// bbs_3mf.cpp:766-781 `static bool bbs_encoded_path_within_dir(const std::string& encoded_dir, const std::string& encoded_path)`
-fn bbs_encoded_path_within_dir(encoded_dir: &str, encoded_path: &str) -> bool {
+pub fn bbs_encoded_path_within_dir(encoded_dir: &str, encoded_path: &str) -> bool {
     if encoded_path.len() <= encoded_dir.len() {
         return false;
     }
@@ -1516,7 +1640,7 @@ const BBS_AUXILIARY_MAX_PATH_LEN: usize = 240;
 /// bbs_3mf.cpp:788-825 `static std::string bbs_auxiliary_shorten_subpath_for_max_path(const std::string& dir, const std::string& subpath)`:
 /// on Windows, shortens the file name of a too long path (keeping the extension and appending a
 /// CRC of the original sub path); elsewhere the sub path unchanged.
-fn bbs_auxiliary_shorten_subpath_for_max_path(dir: &str, subpath: &str) -> String {
+pub fn bbs_auxiliary_shorten_subpath_for_max_path(dir: &str, subpath: &str) -> String {
     #[cfg(windows)]
     {
         let full: Vec<u16> = format!("{}/{}", dir, subpath).encode_utf16().collect();
@@ -2469,7 +2593,7 @@ fn fast_float_from_chars_f32(text: &str) -> Option<f32> {
 
 /// bbs_3mf.cpp:204-208 `static const char* local_tag_name(const char* name)`: the name without
 /// its namespace prefix.
-fn local_tag_name(name: &str) -> &str {
+pub fn local_tag_name(name: &str) -> &str {
     match name.rfind(':') {
         Some(p) => &name[p + 1..],
         None => name,
@@ -2477,7 +2601,7 @@ fn local_tag_name(name: &str) -> &str {
 }
 
 /// bbs_3mf.cpp:210-213 `static bool is_texture_resource_tag(const char* name)`
-fn is_texture_resource_tag(name: &str) -> bool {
+pub fn is_texture_resource_tag(name: &str) -> bool {
     let local_name = local_tag_name(name);
     local_name == "texture2d" || local_name == "texture2dgroup"
 }
@@ -2759,8 +2883,16 @@ impl MaterialColorResources {
                         continue;
                     }
                     let rgba = crate::color::convert_color_string_to_rgba(color.as_deref().unwrap());
+                    // R1048 MATERIAL_COLOR_MIX_FMA (faithful): `mixed[c] += rgba[c] * values[i]` (bbs_3mf.cpp:999-1000)
+                    // is one fused multiply-add in the engine's build (clang contracts it); `=0`: separate
+                    // multiply and add.
+                    let fused = crate::faithful_gate("MATERIAL_COLOR_MIX_FMA");
                     for c in 0..3 {
-                        mixed[c] += rgba[c] * values[i];
+                        if fused {
+                            mixed[c] = rgba[c].mul_add(values[i], mixed[c]);
+                        } else {
+                            mixed[c] += rgba[c] * values[i];
+                        }
                     }
                     total += values[i];
                     i += 1;
@@ -8045,7 +8177,7 @@ impl ObjectImporterXmlCallbacks {
 /// bbs_3mf.cpp:4558-4562 `inline static void check_painting_version(unsigned int loaded_version, unsigned int highest_supported_version, const std::string &error_msg)`
 /// (its callers in `_handle_end_metadata` are commented out at the pin).
 #[allow(dead_code)]
-fn check_painting_version(loaded_version: u32, highest_supported_version: u32, error_msg: &str) -> Result<(), VersionError> {
+pub fn check_painting_version(loaded_version: u32, highest_supported_version: u32, error_msg: &str) -> Result<(), VersionError> {
     if loaded_version > highest_supported_version {
         return Err(VersionError::new(error_msg));
     }

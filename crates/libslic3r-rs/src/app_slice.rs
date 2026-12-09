@@ -2815,6 +2815,71 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
 /// The error a hard validation error becomes. Gate FRONT_END_VALIDATE_REFUSAL_PIN (faithful, R947): a
 /// [`ValidationRefusal`] the front end prints and maps as `slicer_cli` does; off, the earlier plain
 /// `validation error: <message>` (a slicing error, -100).
+/// R1048 CLI_CLEARANCE_VIOLATION_EVENT (faithful): main.cpp 11997-12033, the `clearance_violation` event slicer_cli
+/// writes when Print::validate hands back the sequential print's collision hulls (Print.cpp 1435-1440
+/// `sequential_print_clearance_valid(*this, collison_polygons, height_polygons)`, 777-1122): each hull's points in mm
+/// less the plate's origin (the live job's plate is the first, at the origin), the height hulls with their height,
+/// keys in nlohmann's order. Computed on the same faithful Print the live validation checks (print.rs
+/// SEQUENTIAL_CLEARANCE_LIVE: the job's Model, the full configuration of its settings). FIDELITY-NOTE: taken
+/// whenever the print is by object with several objects; the pin computes it only when validate reaches the
+/// check (no earlier error of the job).
+fn clearance_violation_event(model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>) -> Option<String> {
+    if !crate::faithful_gate("CLI_CLEARANCE_VIOLATION_EVENT") || !crate::faithful_gate("SEQUENTIAL_CLEARANCE_LIVE") {
+        return None;
+    }
+    let (model, settings) = (model?, settings?);
+    let full = crate::print::full_print_config_from_settings(settings);
+    {
+        use crate::config::ConfigOptionResolver;
+        let by_object = full.option("print_sequence").and_then(|o| o.serialize().ok()).is_some_and(|v| v == "by object");
+        if !by_object {
+            return None;
+        }
+    }
+    let mut fp = crate::support::tree_support_3d::assemble_faithful_print(model, &full);
+    if fp.m_objects.len() <= 1 {
+        return None;
+    }
+    let mut polygons = Vec::new();
+    let mut height_polygons = Vec::new();
+    let _ = crate::print::faithful::Print::sequential_print_clearance_valid(&mut fp, Some(&mut polygons), Some(&mut height_polygons));
+    if polygons.is_empty() && height_polygons.is_empty() {
+        return None;
+    }
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    let points = |poly: &crate::Polygon| -> serde_json::Value {
+        serde_json::Value::Array(
+            poly.points
+                .iter()
+                .map(|p| serde_json::json!({"x_mm": p.x as f64 * sf - 0.0, "y_mm": p.y as f64 * sf - 0.0}))
+                .collect(),
+        )
+    };
+    let mut m = serde_json::Map::new();
+    m.insert("collision_hull_count".into(), polygons.len().into());
+    if !polygons.is_empty() {
+        m.insert("collision_hulls".into(), serde_json::Value::Array(polygons.iter().map(points).collect()));
+    }
+    m.insert("event".into(), "clearance_violation".into());
+    m.insert("height_hull_count".into(), height_polygons.len().into());
+    if !height_polygons.is_empty() {
+        m.insert(
+            "height_hulls".into(),
+            serde_json::Value::Array(
+                height_polygons
+                    .iter()
+                    .map(|(poly, height)| {
+                        serde_json::json!({"height_mm": *height as f64, "point_count": poly.points.len(), "points": points(poly)})
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    m.insert("message".into(), "Object clearance hulls overlap; the GUI would paint these regions red on the plate".into());
+    m.insert("tag".into(), "SequentialPrintClearance".into());
+    Some(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)))
+}
+
 /// R1047 CLI_NO_CHECK_FLAG: main.cpp 12038-12045, with `--no-check` a layer height over the printer's limit
 /// (STRING_EXCEPT_LAYER_HEIGHT_EXCEEDS_LIMIT) is reported as a validation warning (the event and "Validation warning:"
 /// on stdout) and the print goes on.
@@ -4417,7 +4482,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     // layer misses the region of a colour MultiMaterialSegmentation asks about (its assert at
     // MultiMaterialSegmentation.cpp 1572); =0, the painted filaments only.
     // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS: a further object's paint asks for the painting regions too.
-    let extra_painted = crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS")
+    let extra_painted = crate::faithful_gate("THREEMF_SEVERAL_PAINTED_OBJECTS")
         && job_filament_count > 1
         && extra_items.iter().any(|item| !item.mmu_facets.is_empty());
     if (!painting_extruders.is_empty() || extra_painted)
@@ -4429,6 +4494,13 @@ pub fn slice_3mf_to_gcode_for_cli(
     if !painting_extruders.is_empty() {
         print.install_painted_regions(&painting_extruders);
     }
+    // R1048 CLI_CLEARANCE_VIOLATION_EVENT: on the Model the live validation checks (print.rs SEQUENTIAL_CLEARANCE_LIVE).
+    // Only for a live print of several objects, the one the live validation checks.
+    let clearance_event = if several_objects {
+        clearance_violation_event(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref())
+    } else {
+        None
+    };
     print.raw_settings = raw_settings_json;
     print.config_block_settings = config_block_settings_json;
     print.cli_profile_parent = parent;
@@ -4495,6 +4567,13 @@ pub fn slice_3mf_to_gcode_for_cli(
 
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
+    // main.cpp 12003-12033: the event comes out of validate before its warnings and its error.
+    if let Some(event) = clearance_event.as_deref() {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(event.as_bytes());
+        let _ = out.flush();
+    }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
         return Err(validation_refusal(validation));
@@ -4704,19 +4783,23 @@ fn threemf_several_plain_items(input: &Path) -> (Vec<Parsed3mfModel>, Vec<Vec<(S
     if !crate::faithful_gate("THREEMF_SEVERAL_OBJECTS") {
         return (Vec::new(), Vec::new(), Vec::new());
     }
-    // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS (OPT-IN until the print side prints several painted objects as the pin
-    // does: two painted cubes by layer, inline meshes 57.26 -> 38.89 % in order, by object without a tower 51.05 ->
-    // 43.79 %; the BambuStudio-format exports, refused before, 57.84 / 43.79 %): painted objects are taken too, each with its own paint (bbs_3mf.cpp
+    // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048, the print side printing several painted objects as
+    // the pin does; opt-in before): painted objects are taken too, each with its own paint (bbs_3mf.cpp
     // `_create_object_instance` makes one ModelObject per build item, 4696-4735, and `_generate_volumes_new` gives each
     // volume its own `mmu_segmentation_facets`, 5800-5823); a project whose items the merged load accepts (inline
     // meshes) is split when it has several items and one of them is painted (the merged load gave one PrintObject).
-    let painted_gate = crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS");
+    let painted_gate = crate::faithful_gate("THREEMF_SEVERAL_PAINTED_OBJECTS");
     let merged_ok = load_3mf_model(input, false).is_ok();
     if merged_ok && !painted_gate {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let Ok(items) = load_3mf_build_items(input) else { return (Vec::new(), Vec::new(), Vec::new()) };
-    if merged_ok && !(items.len() >= 2 && items.iter().any(|item| !item.mmu_facets.is_empty())) {
+    // R1048 THREEMF_SEVERAL_INLINE_OBJECTS (faithful): a project of several items whose meshes are inline (the merged
+    // load accepts it) is split too when nothing is painted: the pin makes one ModelObject per build item whatever the
+    // file keeps its meshes in (bbs_3mf.cpp `_create_object_instance`, 4696-4735), so three cubes by object are three
+    // objects there, and a sequential print (D's SEQUENTIAL_CLEARANCE_LIVE checks it); `=0`, merged unless painted.
+    let split_inline = crate::faithful_gate("THREEMF_SEVERAL_INLINE_OBJECTS");
+    if merged_ok && !(items.len() >= 2 && (split_inline || items.iter().any(|item| !item.mmu_facets.is_empty()))) {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     // R1044 THREEMF_OBJECT_PARTS: negative parts are taken with the object's plan (checked below).
@@ -5222,7 +5305,7 @@ fn threemf_extra_print_object(
     // (slice_3mf_to_gcode_for_cli, R787 / R768: the selector on the volume-local mesh, the facets then through the f32
     // pair trafo() * volume matrix; the strict meshes local). A print of one filament does not read the paint
     // (PrintApply.cpp 1017, 1649; MM_PAINT_NEEDS_TWO_FILAMENTS).
-    if crate::opt_in_gate("THREEMF_SEVERAL_PAINTED_OBJECTS") && !mmu_facets.is_empty() && num_filaments > 1 {
+    if crate::faithful_gate("THREEMF_SEVERAL_PAINTED_OBJECTS") && !mmu_facets.is_empty() && num_filaments > 1 {
         let a16: [f64; 16] = [
             b0[0], b0[1], b0[2], b0[9],
             b0[3], b0[4], b0[5], b0[10],
