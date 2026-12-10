@@ -605,7 +605,7 @@ static void normalize_project_support_filaments(Slic3r::DynamicPrintConfig& conf
 #endif
 
 static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
-            const Slic3r::DynamicPrintConfig& config, const Slic3r::Semver& file_version) {
+            const Slic3r::DynamicPrintConfig& config, const Slic3r::Semver& file_version, bool settings_read) {
     const auto& input_file = o.input_file;
 
     // Engine fit: a project for a printer this engine does not have is
@@ -646,7 +646,15 @@ static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
             // (ProjectPresetRebaseSkipped says so), and the name is resolved
             // against this engine's own printers, which refuses a printer it
             // does not have.
-            if (fit.this_catalog_found && !fit.this_has && !o.printer_preset.empty()) {
+            // That holds only where this engine's loader read the project's
+            // settings. The Bambu Studio loader reads them from a Bambu
+            // Studio project alone (`settings_read`): of a project made by
+            // another app it takes the geometry, as the app does, and
+            // Bambu Studio's geometry import drops the plates as well. Such
+            // a run sliced one plate of the named printer's defaults in one
+            // unnamed filament and reported success, so it is refused with
+            // the binary that reads the project.
+            if (fit.this_catalog_found && !fit.this_has && !o.printer_preset.empty() && settings_read) {
                 emit_event({{"event","presets_resolved"},
                             {"tag","ProjectPrinterNotInEngine"},
                             {"printer_model", printer_model},
@@ -655,7 +663,11 @@ static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
                                        "The run names '" + o.printer_preset + "', so the project is sliced for that printer"}});
             } else
             if (fit.this_catalog_found && !fit.this_has) {
-                const std::string sentence = engine_mismatch_sentence(fit, printer_model);
+                std::string sentence = engine_mismatch_sentence(fit, printer_model);
+                if (!o.printer_preset.empty())
+                    sentence += " This engine does not read the settings of a project made by another app (the "
+                                "app itself imports only its geometry), so it cannot move the project to '" +
+                                o.printer_preset + "'.";
                 json fits = json::array();
                 if (fit.other_has) fits.push_back(fit.other_binary);
                 emit_event({{"event","engine_mismatch"},
@@ -1258,7 +1270,12 @@ int load_project_archive(CliRunContext& context, const CliOptions& o, LoadedProj
     slicer_cli::fix_out_of_range_filaments(model, config, project_filament_count(config), context.g_filament_id_remap,
                                            context.g_filament_id_total, context.g_filament_count_changed);
 #endif
-    if (check_project_version(o, outcome, config, file_version) != 0)
+#ifdef ENGINE_BAMBU
+    const bool project_settings_read = loaded_project.is_bbl_3mf;
+#else
+    const bool project_settings_read = true;
+#endif
+    if (check_project_version(o, outcome, config, file_version, project_settings_read) != 0)
         return 1;
     check_project_substitutions(o, settings.unknown_values, settings.unknown_items, config_subst);
 #ifdef ENGINE_BAMBU

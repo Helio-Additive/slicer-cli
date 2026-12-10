@@ -85,7 +85,13 @@ inside the new bed when its saved place is off it (`PrimeTowerMoved`), and a
 project whose filaments have more than one colour keeps its tower when the
 same filament preset is named for every slot: a different colour is a
 different filament. A project made for a printer this engine does not have
-is still moved to a printer it has (`ProjectPrinterNotInEngine`).
+is still moved to a printer it has (`ProjectPrinterNotInEngine`), where the
+engine reads the project's settings. `slicer_cli` reads the settings of a
+Bambu Studio project only (Bambu Studio imports the geometry of another app's
+project, without its plates), so it refuses an OrcaSlicer or Snapmaker Orca
+project for a printer it does not have and names the binary that reads it
+(-15, `engine_mismatch` event `PrinterModelNotInEngine`): `slicer_cli-orcaslicer`
+has the Bambu Lab printers too.
 
 A Bambu Studio project states `filament_notes` as one value; OrcaSlicer and
 Snapmaker Orca keep one per filament. Each filament takes the value

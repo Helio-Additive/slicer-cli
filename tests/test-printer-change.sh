@@ -258,5 +258,20 @@ if [ -n "$S" ]; then
     pass "snapmaker slices a project for a printer it does not have, for the printer the run names"
 fi
 
+# The other way round: a Snapmaker Orca project for the U1, sent to the
+# BambuStudio engine for a Bambu Lab printer. The Bambu Studio loader reads the
+# settings of a Bambu Studio project only; of this one it takes the geometry,
+# and the app's geometry import drops the plates too. The run is refused with
+# the binary that reads the project, not sliced in one unnamed filament.
+if [ -n "$S" ]; then
+    run u1-make "$S" cube.stl --printer-preset "$U1" --filament-preset "Snapmaker PLA Basic @U1" \
+        --filament-preset "Snapmaker PLA Basic @U1" --export-3mf u1.3mf
+    [ "$(cat u1-make/rc)" = 0 ] || { show u1-make; fail "the U1 project was not made"; }
+    run u1-on-bambu "$B" u1-make/out/u1.3mf --printer-preset "$A1M" --process-preset "0.20mm Standard @BBL A1M"
+    check u1-on-bambu 'rc not in (0, None) and "PrinterModelNotInEngine" in tags and "slicer_cli-orcaslicer" in r["error_string"]' \
+        "a Snapmaker Orca project was sliced by the BambuStudio engine without its settings"
+    pass "bambu refuses a project it cannot read, with the binary that reads it"
+fi
+
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: printer change"
