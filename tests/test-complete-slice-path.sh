@@ -4044,8 +4044,10 @@ for e in bambu orca; do
 import collections, json, sys
 c = collections.Counter(json.loads(l)["tag"] for l in open(sys.argv[1]) if l.strip())
 assert c.get("SettingsFilesMerged") == 1 and c.get("PlateSettingsApplied") == 2, dict(c)
-# PrimeTowerMoved comes from the load: the saved tower is put inside the new bed once.
-assert all(n == 2 for t, n in c.items() if t not in ("SettingsFilesMerged", "ProjectRebasedOnSystemPresets", "PrimeTowerMoved")), dict(c)
+# PrimeTowerMoved and ProjectNozzlesFitToPrinter come from the load: the saved
+# tower is put inside the new bed once, and the nozzles of the old printer
+# model are replaced once.
+assert all(n == 2 for t, n in c.items() if t not in ("SettingsFilesMerged", "ProjectRebasedOnSystemPresets", "PrimeTowerMoved", "ProjectNozzlesFitToPrinter")), dict(c)
 ' ev2-$e/normalized.jsonl || { show ev2-$e; fail "$e: --slice 0 sent a settings event more than once per plate"; }
 done
 echo "PASS: --slice 0's check pass sends no event twice (both engines)"
