@@ -55,7 +55,8 @@ for f in flags:
 for flag, value in [("--list-flags", None), ("--list-settings", None), ("--engine-info", "FILE"),
                     ("--help", None), ("--gcode-timing", "ORIGINAL OPTIMIZED"),
                     ("--printer-preset", "NAME"), ("--simplify", "LEVEL"), ("--simplify-ratio", "PERCENT"),
-                    ("--simplify-triangles", "N"), ("--simplify-objects", "IDS"), ("--simplify-keep-paint", None)]:
+                    ("--simplify-triangles", "N"), ("--simplify-objects", "IDS"), ("--simplify-keep-paint", None),
+                    ("--replace-filament", "FROM:TO")]:
     f = by[flag]
     assert f["source"] == "slicer-cli", f
     assert f["supported"] is True or flag == "--simplify-keep-paint", f

@@ -503,6 +503,73 @@ StepResult normative_check(const CliOptions& o, const Slic3r::DynamicPrintConfig
     return r;
 }
 
+int replace_filament_on_model(Slic3r::Model& model, int from, int to) {
+    using Slic3r::EnforcerBlockerType;
+    if (from == to || from < 1 || to < 1 || from > int(EnforcerBlockerType::ExtruderMax) ||
+        to > int(EnforcerBlockerType::ExtruderMax))
+        return 0;
+    int changed = 0;
+    // The feature filaments an object, part or height range may set: the
+    // desktop's three, by this engine's names (PrintConfig.cpp).
+    static const char* const feature_keys[] = {
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+        "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+        "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
+#else
+        "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+#endif
+    };
+    const auto follow = [&](Slic3r::ModelConfig& config, bool is_object) {
+        for (const char* key : feature_keys)
+            if (config.has(key) && config.option(key)->getInt() == from) {
+                config.set(key, to);
+                ++changed;
+            }
+        // An object with no filament of its own prints with filament 1.
+        const int own = config.has("extruder") ? config.option("extruder")->getInt() : (is_object ? 1 : 0);
+        if ((is_object ? std::max(own, 1) : own) == from) {
+            config.set("extruder", to);
+            ++changed;
+        }
+    };
+#ifdef ENGINE_ORCA
+    Slic3r::EnforcerBlockerStateMap paint;
+    for (size_t state = 0; state < paint.size(); ++state)
+        paint[state] = EnforcerBlockerType(state);
+    paint[size_t(from)] = EnforcerBlockerType(to);
+#endif
+    for (Slic3r::ModelObject* object : model.objects) {
+        follow(object->config, true);
+        for (Slic3r::ModelVolume* volume : object->volumes) {
+            follow(volume->config, false);
+            if (volume->mmu_segmentation_facets.empty())
+                continue;
+#if !defined(ENGINE_ORCA)
+            if (volume->mmu_segmentation_facets.replace_state(*volume, EnforcerBlockerType(from), EnforcerBlockerType(to)))
+                ++changed;
+#else
+            const auto before = volume->mmu_segmentation_facets.get_data().bitstream;
+#ifdef ENGINE_SNAPMAKER
+            volume->remap_extruder_ids(size_t(EnforcerBlockerType::ExtruderMax), paint);
+#else
+            volume->mmu_segmentation_facets.remap_states(*volume, paint);
+#endif
+            if (before != volume->mmu_segmentation_facets.get_data().bitstream)
+                ++changed;
+#endif
+        }
+        for (auto& range : object->layer_config_ranges)
+            follow(range.second, false);
+    }
+    for (auto& plate : model.plates_custom_gcodes)
+        for (auto& item : plate.second.gcodes)
+            if (item.type == Slic3r::CustomGCode::ToolChange && item.extruder == from) {
+                item.extruder = to;
+                ++changed;
+            }
+    return changed;
+}
+
 int apply_skip_objects(const CliOptions& o, Slic3r::Model& model, std::vector<int>& skipped_ids) {
     const auto& skip = o.cli.option<Slic3r::ConfigOptionInts>("skip_objects")->values;
     if (skip.empty())

@@ -673,11 +673,32 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
             nlohmann::json facts = {{"tag","MoreFilamentsThanToolheads"}, {"plate_id", plate_id},
                                     {"filaments_defined", defined}, {"toolheads", toolheads},
                                     {"filaments_used", std::vector<int>(used.begin(), used.end())}};
+            // Each filament the plate prints with, by number, material and colour.
+            const auto* all_colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+            const auto* all_types   = config.option<Slic3r::ConfigOptionStrings>("filament_type");
+            const auto filament_text = [&](int filament, std::string& colour, std::string& type) {
+                const size_t at = size_t(filament - 1);
+                colour = all_colours && at < all_colours->values.size() ? all_colours->values[at] : std::string();
+                type   = all_types && at < all_types->values.size() ? all_types->values[at] : std::string();
+                return std::to_string(filament) + (colour.empty() && type.empty() ? "" :
+                       " (" + type + (type.empty() || colour.empty() ? "" : ", ") + colour + ")");
+            };
             if (int(used.size()) > toolheads) {
-                const std::string why = "Plate " + plate_shown + " uses " + std::to_string(used.size()) +
-                                        " filaments (" + list + "), and " + printer + " has " + heads +
-                                        " toolheads, one filament each. Use at most " + heads +
-                                        " filaments on a plate: give some parts the same filament, or move parts to another plate.";
+                nlohmann::json filaments = nlohmann::json::array();
+                std::string named;
+                for (int filament : used) {
+                    std::string colour, type;
+                    named += (named.empty() ? "" : "; ") + filament_text(filament, colour, type);
+                    filaments.push_back({{"filament", filament}, {"colour", colour}, {"type", type}});
+                }
+                facts["filaments"] = filaments;
+                const std::string why = "Plate " + plate_shown + " prints with " + std::to_string(used.size()) +
+                                        " filaments (" + named + "), and " + printer + " has " + heads +
+                                        " toolheads, one filament each. Print " + std::to_string(used.size() - toolheads) +
+                                        " of them with another's spool: --replace-filament FROM:TO (--replace-filament " +
+                                        std::to_string(*used.rbegin()) + ":" + std::to_string(*used.begin()) +
+                                        " prints filament " + std::to_string(*used.rbegin()) + "'s parts and paint with filament " +
+                                        std::to_string(*used.begin()) + "). Or slice fewer objects of the plate (--skip-objects).";
                 facts["event"] = "plate_error"; facts["message"] = why;
                 emit_event(facts);
                 std::cerr << "Error: " << why << "\n";
@@ -698,19 +719,14 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
             // every tool above T3 prints from the first toolhead.
             const bool maps_at_print_start = printer_model.rfind("Snapmaker U1", 0) == 0;
             if (highest > toolheads && maps_at_print_start) {
-                const auto* colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
-                const auto* types   = config.option<Slic3r::ConfigOptionStrings>("filament_type");
                 nlohmann::json tools = nlohmann::json::array();
                 std::string spoken;
                 for (int filament : used) {
-                    const size_t at = size_t(filament - 1);
-                    const std::string colour = colours && at < colours->values.size() ? colours->values[at] : std::string();
-                    const std::string type   = types && at < types->values.size() ? types->values[at] : std::string();
+                    std::string colour, type;
+                    const std::string text = filament_text(filament, colour, type);
                     tools.push_back({{"filament", filament}, {"tool", "T" + std::to_string(filament - 1)},
                                      {"colour", colour}, {"type", type}});
-                    spoken += (spoken.empty() ? "" : "; ") + std::string("filament ") + std::to_string(filament) +
-                              (colour.empty() && type.empty() ? "" : " (" + type + (type.empty() || colour.empty() ? "" : ", ") + colour + ")") +
-                              " is tool T" + std::to_string(filament - 1);
+                    spoken += (spoken.empty() ? "" : "; ") + std::string("filament ") + text + " is tool T" + std::to_string(filament - 1);
                 }
                 facts["tag"] = "ToolheadMapNeeded";
                 facts["event"] = "warning";
@@ -1097,6 +1113,13 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
             if (!boost::algorithm::icontains(conflict, "tower") && !context.objects_arranged)
                 conflict += ". The prime tower is not part of it: these two objects' toolpaths cross (supports and "
                             "brims count). Give --arrange 1 to space the plate's objects again";
+            // The prime tower and an object: the tower stands where the
+            // project put it, and on another printer it may be larger. The
+            // official sentence says to move it and names no way to.
+            else if (boost::algorithm::icontains(conflict, "tower"))
+                conflict += std::string(". Here the tower is moved with --wipe-tower-x and --wipe-tower-y (mm from the plate's "
+                                        "front left corner)") +
+                            (context.objects_arranged ? "" : ", and --arrange 1 places the plate's objects and the tower again");
             set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".");
             emit_event({{"event","plate_error"}, {"tag","GcodePathConflicts"}, {"message", conflict}});
             return 1;

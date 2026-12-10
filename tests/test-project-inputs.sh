@@ -263,6 +263,13 @@ PYEOF
     check u1-five-used 'rc not in (0, None) and "MoreFilamentsThanToolheads" in tags and "4 toolheads" in r["error_string"]' \
         "snapmaker: a U1 plate with five filaments was not refused"
     [ ! -e u1-five-used/out/plate_1.gcode ] || fail "snapmaker: a refused U1 plate left a G-code"
+    # The refusal names what the caller can change, and the change works: the
+    # parts of filament 5 print with filament 2, and the other four keep theirs.
+    check u1-five-used '"--replace-filament 5:1" in r["error_string"] and len([e for e in events if e.get("tag") == "MoreFilamentsThanToolheads"][0]["filaments"]) == 5' \
+        "snapmaker: the five-filament refusal does not name --replace-filament and the five filaments"
+    run u1-five-replaced "$bin" five-used.3mf --replace-filament 5:2
+    check u1-five-replaced 'rc == 0 and used == [1, 2, 3, 4] and "FilamentReplaced" in tags' \
+        "snapmaker: --replace-filament 5:2 did not put a five-filament U1 plate on four toolheads"
     run u1-four-used "$bin" four-used.3mf
     check u1-four-used 'rc == 0 and used == [1, 2, 3, 4] and "MoreFilamentsThanToolheads" in tags and "5 filaments" in msg["MoreFilamentsThanToolheads"]' \
         "snapmaker: a job with five filaments and four on the plate did not slice with a warning"
@@ -441,6 +448,13 @@ prusa_case() {   # NAME BINARY PRINTER FILAMENT
     run $e-prusa-paint "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament"
     check $e-prusa-paint 'rc == 0 and "PrusaSlicerProjectRead" in tags and used == [1, 2]' \
         "$e: a PrusaSlicer project's paint did not print in its own filament"
+    # --replace-filament follows paint; a number nothing uses changes nothing.
+    run $e-paint-replaced "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --replace-filament 2:1
+    check $e-paint-replaced 'rc == 0 and used == [1] and "FilamentReplaced" in tags' \
+        "$e: --replace-filament 2:1 did not print the painted colour with filament 1"
+    run $e-paint-unused "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --replace-filament 7:1
+    check $e-paint-unused 'rc == 0 and used == [1, 2] and "ReplaceFilamentNotUsed" in tags' \
+        "$e: --replace-filament of a filament nothing uses changed the slice or said nothing"
     check $e-times '"PlateFilamentNotDefined" not in tags' "$e: a one-filament cube drew the missing-filament warning"
     pass "$e reads a PrusaSlicer project's filaments"
 }
@@ -457,6 +471,9 @@ five_case() {   # NAME BINARY
     run $e-five "$bin" prusa-five.3mf --printer-preset "$A1"
     check $e-five 'rc == 0 and used == [1, 2, 3, 4, 5] and "FilamentsAddedForModel" in tags and g.get("enable_prime_tower") == "1"' \
         "$e: a model with five filaments did not slice with its five filaments and a prime tower"
+    run $e-five-replaced "$bin" prusa-five.3mf --printer-preset "$A1" --replace-filament 5:2
+    check $e-five-replaced 'rc == 0 and used == [1, 2, 3, 4] and "FilamentReplaced" in tags' \
+        "$e: --replace-filament 5:2 did not print the fifth filament's part with filament 2"
     pass "$e slices a model with five filaments with none named"
 }
 five_case bambu "$B"

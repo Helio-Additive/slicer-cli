@@ -94,6 +94,9 @@ struct CliOptions {
         bool             objects_given = false;
         bool             keep_paint    = false;  // --simplify-keep-paint
     } simplify;
+    // --replace-filament FROM:TO, in the order given: the parts and paint of
+    // filament FROM print with filament TO (numbers from 1).
+    std::vector<std::pair<int, int>> replace_filaments;
     bool uses_presets() const {
         return !printer_preset.empty() || !process_preset.empty() || !filament_presets.empty();
     }

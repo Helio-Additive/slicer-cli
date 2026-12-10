@@ -1270,6 +1270,19 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         return 1;
     // Model files with presets by name: the run gets the filaments the
     // model uses, as the apps give them (cli_named_presets.hpp).
+    // --replace-filament, before the filaments the model uses are counted.
+    for (const auto& [from, to] : o.replace_filaments) {
+        const int changed = slicer_cli::replace_filament_on_model(model, from, to);
+        const std::string f = std::to_string(from), t = std::to_string(to);
+        emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
+                    {"from", from}, {"to", to}, {"places_changed", changed},
+                    {"message", changed ? "--replace-filament " + f + ":" + t + ": what printed with filament " + f +
+                                          " prints with filament " + t + " (changed in " + std::to_string(changed) +
+                                          (changed == 1 ? " place" : " places") +
+                                          " among objects, parts, paint, height ranges and filament changes)."
+                                        : "--replace-filament " + f + ":" + t + ": nothing in the file prints with filament " +
+                                          f + ", so nothing changed."}});
+    }
     if (inputs.geometry_input) {
         int code = 0;
         std::string error;
