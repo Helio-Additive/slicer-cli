@@ -252,6 +252,39 @@ static void load_desktop_project_presets(const CliOptions& o, LoadedProject& loa
                 // load gets a copy, and `config` is replaced only when
                 // the rebase itself succeeded.
                 Slic3r::DynamicPrintConfig file_config_for_bundle = config;
+#ifdef ENGINE_ORCA
+                // A filament setting the file states as one value, where this
+                // engine keeps one per filament, reads as a list with no
+                // entries, and the load below throws on it
+                // (filament_keys_split_reads_empty). Bambu Studio saves
+                // filament_notes that way in every project. The value means
+                // the same for each filament, so each filament takes it: the
+                // project then loads over its presets like any other, instead
+                // of being sliced from the flat file with a note that blamed
+                // filament_notes for whatever failed later.
+                {
+                    const auto* colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+                    const size_t filaments = colours ? colours->values.size() : 0;
+                    std::string widened;
+                    for (const auto& key : filament_keys_split_reads_empty(config, file_settings)) {
+                        Slic3r::ConfigOption* opt = file_config_for_bundle.option(key.first, false);
+                        if (opt == nullptr || opt->is_scalar())
+                            continue;
+                        if (auto* strings = dynamic_cast<Slic3r::ConfigOptionStrings*>(opt);
+                            strings != nullptr && key.second && file_settings[key.first].is_string())
+                            strings->values.assign(filaments, file_settings[key.first].get<std::string>());
+                        else
+                            static_cast<Slic3r::ConfigOptionVectorBase*>(opt)->resize(filaments);
+                        widened += (widened.empty() ? "" : ", ") + key.first;
+                    }
+                    if (!widened.empty())
+                        emit_event({{"event","config_normalized"},
+                                    {"tag","FilamentSettingReadPerFilament"},
+                                    {"filament_count", int(filaments)},
+                                    {"message","The file states " + widened + " as one value where this engine keeps one per "
+                                               "filament; each of the " + std::to_string(filaments) + " filaments takes it"}});
+                }
+#endif
                 bundle.load_config_model(input_file, std::move(file_config_for_bundle), file_version);
 #ifdef ENGINE_BAMBU
                 // The file's nozzles win over the selected printer's
@@ -319,32 +352,11 @@ static void load_desktop_project_presets(const CliOptions& o, LoadedProject& loa
         } catch (const std::exception& e) {
             unavailable = e.what();
             rebase      = false;
-            // A filament setting the preset split cannot read. The
-            // desktop calls the same load_config_model (Plater.cpp 6391
-            // at 31f6803) inside a catch that shows the error and skips
-            // the file (6639-6642), so the project is not widened here:
-            // the reason is named, and any refusal of the plate says
-            // which key it is.
-#ifdef ENGINE_ORCA
-            const auto empty = filament_keys_split_reads_empty(config, project_settings_json(input_file));
-            if (!empty.empty()) {
-                std::string names;
-                bool        single = true;
-                for (const auto& key : empty) {
-                    names += (names.empty() ? "" : ", ") + key.first;
-                    single = single && key.second;
-                }
-                const bool  one  = empty.size() == 1;
-                const char* what = single ? (one ? " is a single value" : " are single values")
-                                          : (one ? " has no entries" : " have no entries");
-                unavailable += ": the file's " + names + what + " where OrcaSlicer expects one per filament";
-                outcome.refusal_note =
-                    "This project's " + names + what +
-                    " where OrcaSlicer expects one per filament, so its settings could not be matched to the "
-                    "desktop presets; slice it with slicer_cli (BambuStudio), or re-save it with one " +
-                    names + " entry per filament.";
-            }
-#endif
+            // The load could not use the project's presets; the reason is on
+            // the record (ProjectPresetRebaseSkipped) and the file's own
+            // settings are sliced. No note is kept for a later refusal: the
+            // one that was kept here named filament_notes as the cause of
+            // failures it had nothing to do with.
         }
         if (rebase) {
             outcome.settings_replaced_by_presets = slicer_cli::settings_replaced_by_presets(config, rebased);

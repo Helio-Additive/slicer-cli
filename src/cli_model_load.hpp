@@ -28,7 +28,8 @@ enum class ThreeMfKind {
     NotA3mf,       // not a .3mf at all
     Project,       // holds Metadata/project_settings.config (is_bbl_3mf true)
     GeometryOnly,  // holds no project settings, as the official CLI treats it
-                   // (is_bbl_3mf false; BambuStudio.cpp 2075-2131 at 5873b5f)
+                   // (is_bbl_3mf false; BambuStudio.cpp 2075-2131 at 5873b5f),
+                   // or a settings file that names no printer
     Unreadable,    // missing, or not a readable zip archive
 };
 

@@ -60,8 +60,9 @@ static std::string bambu_catalog_filament_id(const std::string& orca_filament_id
 
 /// Per-plate figures the official CLI records after export (BambuStudio.cpp
 /// 7262-7356 at 5873b5f): print time, filament per slot in grams, and each
-/// object with its bounding box. Orca's statistics carry no per-role times
-/// and name the change count total_filament_changes.
+/// object with its bounding box. OrcaSlicer's statistics carry no per-role
+/// times (they are summed from the moves, below) and name the change count
+/// total_filament_changes.
 void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& model,
                                     const Slic3r::DynamicPrintConfig& config, const Slic3r::DynamicPrintConfig& project,
                                     const Slic3r::GCodeProcessorResult& result, PlateOutcome& outcome) {
@@ -89,8 +90,40 @@ void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& mo
     // Snapmaker Orca names the counter total_filamentchanges
     // (references/SnapmakerOrca/src/libslic3r/GCode/GCodeProcessor.hpp at bac6fd5).
     outcome.filament_change_times = int(stat.total_filamentchanges);
+    // Snapmaker Orca keeps the time of each feature, as BambuStudio does
+    // (roles_times: GCodeProcessor.hpp 60, filled at GCodeProcessor.cpp 5010,
+    // at bac6fd5). The result left it out.
+    for (const auto& [role, t] : mode.roles_times)
+        if (t > 0.f)
+            outcome.feature_type_times.emplace_back(Slic3r::ExtrusionEntity::role_to_string(role), t);
+    for (const auto& [move, t] : mode.moves_times)
+        if (move == Slic3r::EMoveType::Travel) {
+            if (t > 0.f) outcome.feature_type_times.emplace_back("Travel", t);
+            break;
+        }
 #else
     outcome.filament_change_times = int(stat.total_filament_changes);
+    // OrcaSlicer from 2.5 keeps no time per feature in its statistics
+    // (GCodeProcessor.hpp 94-106 at f92a7c0). Its preview shows them from a
+    // sum of each move's own time, by the move's feature, and of the travels
+    // (libvgcode ViewerImpl.cpp 1144-1155; MoveVertex::time,
+    // GCodeProcessor.hpp 236-256). The same sum.
+    {
+        const size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+        std::map<Slic3r::ExtrusionRole, float> roles;
+        float travel = 0.f;
+        for (const auto& move : result.moves) {
+            if (move.type == Slic3r::EMoveType::Extrude)
+                roles[move.extrusion_role] += move.time[normal];
+            else if (move.type == Slic3r::EMoveType::Travel)
+                travel += move.time[normal];
+        }
+        for (const auto& [role, t] : roles)
+            if (t > 0.f)
+                outcome.feature_type_times.emplace_back(Slic3r::ExtrusionEntity::role_to_string(role), t);
+        if (travel > 0.f)
+            outcome.feature_type_times.emplace_back("Travel", travel);
+    }
 #endif
 #endif
     const auto* filament_ids = dynamic_cast<const Slic3r::ConfigOptionStrings*>(config.option("filament_ids"));

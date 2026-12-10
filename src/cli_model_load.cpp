@@ -1,10 +1,12 @@
 // cli_model_load.cpp — see cli_model_load.hpp.
 #include "cli_model_load.hpp"
 #include "cli_failure_reason.hpp"
+#include "cli_project_archive.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <nlohmann/json.hpp>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
@@ -87,7 +89,34 @@ ThreeMfKind classify_3mf(const std::string& path) {
         return ThreeMfKind::Unreadable;   // missing, or not a readable archive
     const int idx = mz_zip_reader_locate_file(&zip, "Metadata/project_settings.config", nullptr, 0);
     Slic3r::close_zip_reader(&zip);
-    return idx < 0 ? ThreeMfKind::GeometryOnly : ThreeMfKind::Project;
+    if (idx < 0)
+        return ThreeMfKind::GeometryOnly;
+    // A settings file that names no printer carries no settings to slice
+    // with: OrcaSlicer saves its own sample models that way (an empty object,
+    // resources/handy_models/OrcaBadge.3mf at f92a7c0). Taken for a project,
+    // the presets the run names were merged into nothing and the slice ran on
+    // the engine's defaults, in one filament, with exit code 0. The desktop
+    // opens such a file with the presets selected in the app, which here are
+    // the ones the run names: geometry, with the objects' own settings.
+    std::string text;
+    if (read_zip_member(path, "Metadata/project_settings.config", text)) {
+        try {
+            const nlohmann::json settings = nlohmann::json::parse(text);
+            const auto states = [&settings](const char* key) {
+                const auto it = settings.find(key);
+                if (it == settings.end())
+                    return false;
+                if (it->is_string())
+                    return !it->get<std::string>().empty();
+                return !it->is_null();
+            };
+            if (settings.is_object() && !states("printer_settings_id") && !states("printer_model"))
+                return ThreeMfKind::GeometryOnly;
+        } catch (...) {
+            // Not JSON: the loader's to report.
+        }
+    }
+    return ThreeMfKind::Project;
 }
 
 bool is_loadable_model_file(const std::string& path) {
@@ -210,6 +239,23 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
         if (!o.given_flag("convert_unit")) {
             const char* unit = loaded.looks_like_saved_in_meters() ? "meters"
                              : loaded.looks_like_imperial_units()  ? "inches" : nullptr;
+            // --scale applies after the load (cli_run_steps.cpp), so the test
+            // above saw the file's size, and a model the run scales to a normal
+            // size was still called very small. With --scale, the same test on
+            // the size the run slices: an object's volume under 0.2^3 mm^3
+            // reads as meters, under 2^3 mm^3 as inches (Model.cpp 979 and
+            // 1026 at 56a57d0; the same numbers at f92a7c0 and bac6fd5).
+            if (unit && o.given_flag("scale")) {
+                const double ratio  = o.cli.opt_float("scale");
+                const double factor = ratio > 0. ? ratio * ratio * ratio : 1.;
+                bool meters = false, inches = false;
+                for (const Slic3r::ModelObject* object : loaded.objects) {
+                    const double volume = object->get_object_stl_stats().volume * factor;
+                    meters = meters || volume < 0.008;
+                    inches = inches || volume < 8.0;
+                }
+                unit = meters ? "meters" : inches ? "inches" : nullptr;
+            }
             if (unit) {
                 const std::string msg = "Warning: the object from " + file_name(file) +
                                         " is very small and may be in " + unit +

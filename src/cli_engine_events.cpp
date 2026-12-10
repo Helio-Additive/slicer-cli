@@ -55,6 +55,17 @@ const char* slicing_notification_tag(int t) {
         case NT::SlicingNeedSupportOn:          return "SlicingNeedSupportOn";
         case NT::SlicingEmptyGcodeLayers:       return "SlicingEmptyGcodeLayers";
         case NT::SlicingGcodeOverlap:           return "SlicingGcodeOverlap";
+#if defined(ENGINE_BAMBU)
+        // BambuStudio only (PrintBase.hpp 60 at 56a57d0): overhang regions the
+        // supports could not reach (PrintObject.cpp 6340-6354). They read
+        // "SlicingUnknown" before.
+        case NT::SlicingSupportIncomplete:             return "SlicingSupportIncomplete";
+        case NT::SlicingSupportIncompleteOnBuildPlate: return "SlicingSupportIncompleteOnBuildPlate";
+#elif defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+        // OrcaSlicer from 2.5 (PrintBase.hpp 66 at f92a7c0).
+        case NT::SlicingExclusionVolumeToolpath: return "SlicingExclusionVolumeToolpath";
+        case NT::SlicingPreciseSeamWarning:      return "SlicingPreciseSeamWarning";
+#endif
     }
     return "SlicingUnknown";
 }
