@@ -240,7 +240,10 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     // writes plate N's objects only).
     bool pictures_dropped = false, pictures_kept = false;
     {
-        const bool changed = context.objects_arranged || settings_merge.filament_color_changed ||
+        // An arrange of one plate or of the whole project (--slice 0), and a
+        // filament replaced by another, change what a picture would show.
+        const bool changed = context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
+                             settings_merge.filament_color_changed ||
                              settings_merge.machine_switch || settings_merge.printer_changed;
         for (size_t k = 0; k < plates.size(); ++k) {
             PlateData& plate = *plates[k];
