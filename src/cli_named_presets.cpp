@@ -774,6 +774,10 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
 #endif
                 highest = std::max(highest, filament);
         }
+        // A height range may print in a filament of its own.
+        for (const auto& range : object->layer_config_ranges)
+            if (range.second.has("extruder"))
+                highest = std::max(highest, range.second.option("extruder")->getInt());
     }
     // set_num_filaments stops at the engine's filament limit.
     const size_t wanted = size_t(std::min(highest, int(Slic3r::EnforcerBlockerType::ExtruderMax)));
