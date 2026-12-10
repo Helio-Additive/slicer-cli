@@ -651,9 +651,12 @@ static void note_unread_colours(const std::string& file) {
     if (read_zip_member(file, "3D/3dmodel.model", xml)) {
         std::set<std::string> colours;
         const std::string_view text(xml);
+        // The next search starts after the tag just read, so no byte is read
+        // twice (a comment full of "<triangle " has no ">" until its end).
+        size_t end = 0;
         for (size_t at = text.find("<triangle "); at != std::string_view::npos && colours.size() < 2;
-             at = text.find("<triangle ", at + 10)) {
-            const size_t end = text.find('>', at);
+             at = text.find("<triangle ", end + 1)) {
+            end = text.find('>', at);
             if (end == std::string_view::npos)
                 break;
             const std::string_view tag = text.substr(at, end - at);
