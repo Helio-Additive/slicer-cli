@@ -105,7 +105,10 @@ filament 3, the run has three filaments. Each added filament is a copy of the
 last one named. The filaments take the colours the 3MF's own settings file
 states; an added filament the file states no colour for takes the next colour
 of the app's list (`presets_resolved` event
-`FilamentsAddedForModel`). Name every filament to choose them. With settings
+`FilamentsAddedForModel`). Name every filament to choose them. In the
+BambuStudio build the prime tower those filaments need is put inside the plate
+(`PrimeTowerMoved`), unless `--wipe-tower-x` / `--wipe-tower-y` or `--arrange 1`
+place it. With settings
 files in place of presets the run has the filaments the files bring, and a
 plate that uses a higher number draws a `warning` event
 `PlateFilamentNotDefined`.
@@ -119,7 +122,9 @@ more filaments than toolheads, each plate within them, slices with a
 filament number above it (filament 5 on a U1) is refused too, with the tool
 the G-code would call (`T4`): the engines number tools by filament, and
 Snapmaker Orca's desktop maps them to toolheads only when it sends the print. A Bambu Lab
-printer is not checked this way: it maps filaments onto its nozzles.
+printer is not checked this way: it maps filaments onto its nozzles. A Snapmaker
+Orca mixed filament (a number above the real filaments, printed by taking
+turns between two or more of them) counts as the real filaments it is made of.
 
 A settings file given to any of these flags is read the way the desktop reads
 a preset: if it states `inherits`, the file's parents are resolved out of this
