@@ -138,6 +138,14 @@ maker_case() {   # NAME BINARY PRINTER PROCESS FILAMENT
     run $e-flag "$bin" maker.3mf --printer-preset "$printer" --process-preset "$process" --filament-preset "$filament" --wall-loops 2
     check $e-flag "$with_presets and g.get(\"wall_loops\") == \"2\" and g.get(\"enable_support\") == \"1\" and g.get(\"sparse_infill_density\") == \"33%\"" \
         "$e: --wall-loops did not win over the maker's value, or the other settings were lost"
+    # A process file the caller wrote: the setting it states wins over the
+    # maker's; the maker's others stay.
+    printf '{"type": "process", "name": "Caller walls %s", "from": "User", "inherits": "%s", "wall_loops": "3"}' "$e" "$process" > $e-walls.json
+    local walls; walls="$(abs $e-walls.json)"
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) walls="$(cygpath -w "$walls")";; esac
+    run $e-file "$bin" maker.3mf --printer-preset "$printer" --load-settings "$walls" --filament-preset "$filament"
+    check $e-file "rc == 0 and g.get(\"wall_loops\") == \"3\" and g.get(\"enable_support\") == \"1\" and g.get(\"sparse_infill_density\") == \"33%\"" \
+        "$e: a process file's own wall_loops did not win over the maker's value, or the other settings were lost"
     pass "$e keeps the maker's settings on a printer change"
 }
 maker_case bambu "$B" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"

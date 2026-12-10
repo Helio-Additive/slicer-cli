@@ -221,6 +221,37 @@ std::string config_type_from_keys(const DynamicPrintConfig& config) {
 /// A file that states neither "type" nor "from" — the desktop's own exports —
 /// is taken as the kind its keys say, else as the kind `expected_type` names
 /// (the flag that read it).
+/// The settings a process file the caller hands over changes itself: its
+/// different_settings_to_system list, and for a file that is not a system
+/// preset every setting the file states (a user preset holds the settings it
+/// changes over the preset it inherits). The maker's changes do not stay
+/// over these.
+static std::string process_file_own_changes(const std::string& file, const DynamicPrintConfig& config,
+                                            const std::string& config_from) {
+    std::vector<std::string> keys;
+    if (const auto* own = config.option<ConfigOptionStrings>("different_settings_to_system"); own && !own->values.empty())
+        unescape_strings_cstyle(own->values[0], keys);
+    if (config_from != "system") {
+        static const std::set<std::string> about_the_file = {
+            "name", "inherits", "from", "type", "version", "setting_id", "instantiation", "is_custom_defined",
+            "description", "print_settings_id", "different_settings_to_system", "compatible_printers",
+            "compatible_printers_condition", "filament_id", "base_id", "renamed_from"};
+        try {
+            CNumericLocalesSetter locales_setter;
+            json j;
+            boost::nowide::ifstream ifs(file);
+            ifs >> j;
+            for (auto it = j.begin(); it != j.end(); ++it)
+                if (!about_the_file.count(it.key()) && config.has(it.key()) &&
+                    std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+                    keys.push_back(it.key());
+        } catch (...) {
+        }
+    }
+    keys.erase(std::remove(keys.begin(), keys.end(), std::string()), keys.end());
+    return escape_strings_cstyle(keys);
+}
+
 int load_settings_file(const std::string& profiles_dir, const std::string& file, DynamicPrintConfig& config,
                        std::string& config_type, std::string& config_name, std::string& filament_id,
                        std::string& config_from, std::string& why, const char* expected_type = "") {
@@ -842,8 +873,7 @@ static StepResult read_machine_and_process_files(LoadedSettingsPresets& presets,
             }
             config.set("print_settings_id", presets.new_process_name, true);
             presets.new_print_compatible_printers = config.option<ConfigOptionStrings>("compatible_printers", true)->values;
-            if (const auto* own = config.option<ConfigOptionStrings>("different_settings_to_system"); own && !own->values.empty())
-                presets.brought_process_changes = own->values[0];
+            presets.brought_process_changes = process_file_own_changes(file, config, config_from);
             if (!is_bbl_3mf && config.option<ConfigOptionStrings>("different_settings_to_system")) {
                 const std::vector<std::string> diff_settings = config.option<ConfigOptionStrings>("different_settings_to_system")->values;
                 if (!diff_settings.empty())
