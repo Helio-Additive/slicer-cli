@@ -1269,6 +1269,7 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     if (load_input_geometry(context, o, loaded_project, plate_plan, outcome, plate_id, settings, inputs) != 0)
         return 1;
     // --replace-filament, before the filaments the model uses are counted.
+    std::vector<int> replaced_places;
     for (const auto& [from, to] : o.replace_filaments) {
         // A project has its filaments; a model file gets the ones it uses below.
         const int defined = int(project_filament_count(config));
@@ -1282,17 +1283,7 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
             set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
             return 1;
         }
-        const int changed = slicer_cli::replace_filament_on_model(model, from, to);
-        const std::string f = std::to_string(from), t = std::to_string(to);
-        emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
-                    {"from", from}, {"to", to}, {"places_changed", changed},
-                    {"message", changed ? "--replace-filament " + f + ":" + t + ": what printed with filament " + f +
-                                          " prints with filament " + t + " (changed in " + std::to_string(changed) +
-                                          (changed == 1 ? " place" : " places") +
-                                          " among objects, parts, paint, height ranges and filament changes)."
-                                        : "--replace-filament " + f + ":" + t + ": no object, part or paint in the file is in filament " +
-                                          f + ", so nothing changed. A filament used only for supports is set with "
-                                          "--support-filament and --support-interface-filament."}});
+        replaced_places.push_back(slicer_cli::replace_filament_on_model(model, from, to));
     }
     // Model files with presets by name: the run gets the filaments the
     // model uses, as the apps give them (cli_named_presets.hpp).
@@ -1314,6 +1305,22 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     if (merge_slice_settings(context, o, outcome, plate_id, config, inputs, loaded_project,
             run_settings) != 0)
         return 1;
+    // --replace-filament on the wall and infill filaments of the settings the
+    // run has now (project, presets, files); a setting flag below still wins.
+    for (size_t i = 0; i < o.replace_filaments.size(); ++i) {
+        const auto& [from, to] = o.replace_filaments[i];
+        const int changed = replaced_places[i] + slicer_cli::replace_filament_in_settings(config, from, to);
+        const std::string f = std::to_string(from), t = std::to_string(to);
+        emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
+                    {"from", from}, {"to", to}, {"places_changed", changed},
+                    {"message", changed ? "--replace-filament " + f + ":" + t + ": what printed with filament " + f +
+                                          " prints with filament " + t + " (changed in " + std::to_string(changed) +
+                                          (changed == 1 ? " place" : " places") +
+                                          " among objects, parts, paint, height ranges, filament changes and the process's wall and infill filaments)."
+                                        : "--replace-filament " + f + ":" + t + ": no object, part, paint or wall or infill setting is in filament " +
+                                          f + ", so nothing changed. A filament used only for supports is set with "
+                                          "--support-filament and --support-interface-filament."}});
+    }
     // Every setting given as a flag, over the loaded settings: the
     // official m_print_config.apply(m_extra_config, true)
     // (BambuStudio.cpp 4091 at 5873b5f; OrcaSlicer.cpp 4189 at f92a7c0).

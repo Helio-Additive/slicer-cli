@@ -503,23 +503,36 @@ StepResult normative_check(const CliOptions& o, const Slic3r::DynamicPrintConfig
     return r;
 }
 
+// The wall and infill filaments a process, object, part or height range may
+// set: Bambu Studio's three, or what this engine has in their place
+// (PrintConfig.cpp; OrcaSlicer splits them into six).
+static const char* const feature_keys[] = {
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+    "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+    "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
+#else
+    "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+#endif
+};
+
+int replace_filament_in_settings(Slic3r::DynamicPrintConfig& config, int from, int to) {
+    int changed = 0;
+    if (from == to || from < 1 || to < 1)
+        return changed;
+    for (const char* key : feature_keys)
+        if (auto* filament = config.option<Slic3r::ConfigOptionInt>(key); filament && filament->value == from) {
+            filament->value = to;
+            ++changed;
+        }
+    return changed;
+}
+
 int replace_filament_on_model(Slic3r::Model& model, int from, int to) {
     using Slic3r::EnforcerBlockerType;
     if (from == to || from < 1 || to < 1 || from > int(EnforcerBlockerType::ExtruderMax) ||
         to > int(EnforcerBlockerType::ExtruderMax))
         return 0;
     int changed = 0;
-    // The wall and infill filaments an object, part or height range may
-    // set: Bambu Studio's three, or what this engine has in their place
-    // (PrintConfig.cpp; OrcaSlicer splits them into six).
-    static const char* const feature_keys[] = {
-#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
-        "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
-        "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
-#else
-        "wall_filament", "sparse_infill_filament", "solid_infill_filament",
-#endif
-    };
     const auto follow = [&](Slic3r::ModelConfig& config, bool is_object) {
         for (const char* key : feature_keys)
             if (config.has(key) && config.option(key)->getInt() == from) {

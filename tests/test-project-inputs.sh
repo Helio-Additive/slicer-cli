@@ -258,6 +258,21 @@ def write(name, filaments):
 write("five-used.3mf", [1, 2, 3, 4, 5])   # five filaments on the plate
 write("four-used.3mf", [1, 2, 3, 4, 4])   # five in the job, four on the plate
 write("high-used.3mf", [5, 5, 5, 5, 5])   # one on the plate, and it is filament 5
+# Four filaments on the objects, and the process prints every wall in filament 5.
+import json
+with zipfile.ZipFile("four-used.3mf") as zin, zipfile.ZipFile("wall-five.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            settings = json.loads(data)
+            assert "wall_filament" in settings, "the made project states no wall_filament"
+            settings["wall_filament"] = "5"
+            # A setting the maker changed, so it stays over the presets.
+            changed = settings.get("different_settings_to_system") or [""]
+            changed[0] = ";".join(k for k in changed[0].split(";") + ["wall_filament"] if k)
+            settings["different_settings_to_system"] = changed
+            data = json.dumps(settings, indent=4).encode("utf-8")
+        zout.writestr(copy.copy(item), data)
 PYEOF
     run u1-five-used "$bin" five-used.3mf
     check u1-five-used 'rc not in (0, None) and "MoreFilamentsThanToolheads" in tags and "4 toolheads" in r["error_string"]' \
@@ -276,6 +291,13 @@ PYEOF
     run u1-five-support "$bin" five-used.3mf --replace-filament 5:2 --enable-support=1 --support-filament 5
     check u1-five-support 'rc not in (0, None) and "--support-filament" in r["error_string"] and "--replace-filament 5:" not in r["error_string"]' \
         "snapmaker: a plate kept at five filaments by its support filament does not name --support-filament"
+    # The process's own wall filament follows too: it counts for every object
+    # that sets none.
+    run u1-wall-five "$bin" wall-five.3mf
+    check u1-wall-five 'rc not in (0, None) or 5 in used' "snapmaker: a process wall filament of 5 does not print in filament 5"
+    run u1-wall-five-replaced "$bin" wall-five.3mf --replace-filament 5:2
+    check u1-wall-five-replaced 'rc == 0 and 5 not in used and "FilamentReplaced" in tags' \
+        "snapmaker: --replace-filament 5:2 left the process's wall filament in filament 5"
     run u1-five-replaced "$bin" five-used.3mf --replace-filament 5:2
     check u1-five-replaced 'rc == 0 and used == [1, 2, 3, 4] and "FilamentReplaced" in tags' \
         "snapmaker: --replace-filament 5:2 did not put a five-filament U1 plate on four toolheads"

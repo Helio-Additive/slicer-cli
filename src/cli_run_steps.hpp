@@ -111,6 +111,13 @@ int apply_skip_objects(const CliOptions& o, Slic3r::Model& model, std::vector<in
 /// Returns how many places changed.
 int replace_filament_on_model(Slic3r::Model& model, int from, int to);
 
+/// The same for the wall and infill filaments the process sets for every
+/// object that sets none of its own: the plate's filaments are counted from
+/// them too. Bambu Studio moves them with the filament when one is merged
+/// into another (Plater::on_filaments_delete, Plater.cpp 28903-28916 at
+/// 56a57d0). Returns how many settings changed.
+int replace_filament_in_settings(Slic3r::DynamicPrintConfig& config, int from, int to);
+
 /// --mtcpp: the triangle count of the plate's printable instances inside
 /// the bed is over the limit; each instance counts its object's parts
 /// (BambuStudio.cpp 6541-6597; OrcaSlicer.cpp 5657-5720). Run after the
