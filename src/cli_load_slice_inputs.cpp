@@ -988,6 +988,8 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
             // BambuStudio.cpp 3804 and 7088, 7170-7191.
             const bool support_multi_nozzle = std::any_of(max_nozzle_count.begin(), max_nozzle_count.end(),
                                                           [](int v) { return v > 1; });
+            const bool printer_changed = !run_settings.settings_merge.new_printer_name.empty() &&
+                                         run_settings.settings_merge.new_printer_name != project_facts.current_printer_name;
             if (new_extruder_count > 1 || support_multi_nozzle) {
                 // An input without the full per-slot layout (extruder_nozzle_count,
                 // _volume_type, _diameter, _slot) gets it from the counts: a
@@ -999,20 +1001,20 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 const bool from_flags = slicer_cli::command_line_nozzle_rack(extra, config, new_extruder_count, nozzle_stats_obj);
                 slicer_cli::sync_ams_count_with_command_line(extra, config);
                 // A project moved to another printer keeps its nozzles
-                // only where they hold the printer's diameter, as the
-                // app keeps them (cli_nozzle_options.hpp). The official
+                // only on the same printer model and where they hold the
+                // printer's diameter, as the app keeps them
+                // (cli_nozzle_options.hpp). The official
                 // command line keeps a complete per-slot layout from the
                 // file as it is (BambuStudio.cpp 7173-7174). The
                 // printer changes whenever the run names another one;
                 // machine_switch is set only when the project's process
                 // does not suit it.
-                const bool printer_changed = !run_settings.settings_merge.new_printer_name.empty() &&
-                                             run_settings.settings_merge.new_printer_name != project_facts.current_printer_name;
                 if (!from_flags && printer_changed &&
-                    slicer_cli::fit_project_nozzles_to_printer(config))
+                    slicer_cli::fit_project_nozzles_to_printer(config, project_facts.current_printer_model))
                     emit_event({{"event","config_normalized"}, {"tag","ProjectNozzlesFitToPrinter"},
-                                {"message","The project's nozzles do not hold the new printer's diameter; "
-                                           "those extruders take the printer's default nozzles, as the app does"}});
+                                {"message","The project's nozzles do not suit the new printer (another model, or "
+                                           "another diameter); those extruders take the printer's default nozzles, "
+                                           "as the app does"}});
                 const bool derived = !from_flags && !Slic3r::per_slot_nozzle_options_consistent(config);
                 if (derived) {
                     for (size_t eid = 0; eid < new_nozzle_volume_type.size(); ++eid) {
@@ -1032,6 +1034,14 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 // the newer one.
                 config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats", true)->values =
                     Slic3r::save_extruder_nozzle_stats_to_string(nozzle_stats_obj.get_raw_stat());
+            } else if (printer_changed && slicer_cli::fit_project_nozzles_to_printer(config, project_facts.current_printer_model)) {
+                // A printer with one nozzle: the project's own nozzles (a
+                // rack of seven from an H2C) must not stay on it either.
+                config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats", true)->values =
+                    Slic3r::save_extruder_nozzle_stats_to_string(nozzle_stats_obj.get_raw_stat());
+                emit_event({{"event","config_normalized"}, {"tag","ProjectNozzlesFitToPrinter"},
+                            {"message","The project's nozzles do not suit the new printer (another model, or "
+                                       "another diameter); it takes the printer's default nozzle, as the app does"}});
             }
         }
     }

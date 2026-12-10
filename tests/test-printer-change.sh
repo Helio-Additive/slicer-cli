@@ -199,6 +199,50 @@ check toweroff '"enable_prime_tower" in ev["MakerSettingsKept"][0]["not_kept"] a
 check toweroff "$tower_inside" "the prime tower was left outside the P1S bed after the printer change"
 pass "the prime tower follows the new printer across a change of extruder count"
 
+# --- 2b. the old printer's nozzles and plate maps stay with the old printer --
+# An H2C holds seven nozzles: one, and a rack of six. Its project sliced for
+# the two-nozzle H2D takes the H2D's nozzles, as the app does (a project's
+# nozzles count only on the printer model they were saved for,
+# NozzleInventory.cpp 461-471 at 56a57d0). Kept, the engine planned the prime
+# tower for seven nozzles on a printer with two, and the run aborted.
+H2C="Bambu Lab H2C 0.4 nozzle"
+run h2c-make "$B" cube.stl --printer-preset "$H2C" --filament-preset "Bambu PLA Basic @BBL H2C" \
+    --filament-preset "Bambu PLA Basic @BBL H2C" --export-3mf h2c.3mf
+[ "$(cat h2c-make/rc)" = 0 ] || { show h2c-make; fail "the H2C project was not made"; }
+run h2c-h2d "$B" h2c-make/out/h2c.3mf --printer-preset "$H2D"
+check h2c-h2d 'rc == 0 and g.get("extruder_nozzle_count") == "1,1"' \
+    "an H2C project kept its seven nozzles on the two-nozzle H2D"
+check h2c-h2d '"ProjectNozzlesFitToPrinter" in tags' "the change of nozzles was not reported"
+pass "an H2C project takes the H2D's nozzles"
+
+# A plate saved in Manual with both filaments on extruder 2, sliced for a
+# printer with one extruder: every filament goes to extruder 1 and the plate's
+# own map is dropped, as the app does (PartPlate::on_extruder_count_changed,
+# PartPlate.cpp 4371-4384 at 56a57d0). Kept, the run aborted.
+python3 - <<'PYEOF'
+import copy, re, zipfile
+def plate_key(text, key, value):
+    pattern = re.compile(r'(<metadata key="%s" value=")[^"]*(")' % key)
+    if pattern.search(text):
+        return pattern.sub(lambda m: m.group(1) + value + m.group(2), text, count=1)
+    return text.replace("<plate>", '<plate>\n    <metadata key="%s" value="%s"/>' % (key, value), 1)
+with zipfile.ZipFile("h2d-make/out/h2d.3mf") as zin, zipfile.ZipFile("manual-plate.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/slice_info.config":
+            continue
+        if item.filename == "Metadata/model_settings.config":
+            text = data.decode("utf-8")
+            assert "<plate>" in text
+            text = plate_key(plate_key(text, "filament_map_mode", "Manual"), "filament_maps", "2 2")
+            data = text.encode("utf-8")
+        zout.writestr(copy.copy(item), data)
+PYEOF
+run manual-plate "$B" manual-plate.3mf --printer-preset "$P1S"
+check manual-plate 'rc == 0 and g.get("filament_map") == "1,1" and g.get("filament_map_mode") == "Auto For Flush"' \
+    "a plate's filaments stayed on extruder 2 on a printer with one extruder"
+pass "a plate's own filament map does not go to a printer with one extruder"
+
 # --- 3. a project for a printer the engine does not have -------------------
 # Snapmaker Orca ships no Bambu Lab H2D.
 if [ -n "$S" ]; then

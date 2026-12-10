@@ -362,7 +362,7 @@ std::string manual_map_extruder_refusal(const DynamicPrintConfig& config, const 
 #endif // ENGINE_SNAPMAKER
 
 #ifdef ENGINE_BAMBU
-bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config) {
+bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config, const std::string& project_printer_model) {
     using namespace Slic3r;
     if (!per_slot_nozzle_options_consistent(config) || !config.has("printer_variant"))
         return false;
@@ -383,32 +383,45 @@ bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config) {
     }
 
     // The file's slots per extruder: extruder_nozzle_count nozzles each, in
-    // order, at the global slot extruder_nozzle_slot names.
+    // order, at the global slot extruder_nozzle_slot names. An extruder with
+    // more nozzles than the printer has slots is read whole and cut below
+    // (read_per_slot_keys, NozzleInventory.cpp 161-187).
     const std::vector<int>    counts = config.option<ConfigOptionInts>("extruder_nozzle_count")->values;
     const std::vector<int>    types  = config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type")->values;
     const std::vector<double> sizes  = config.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values;
     const std::vector<int>    slots  = config.option<ConfigOptionInts>("extruder_nozzle_slot")->values;
-    if (counts.size() != extruder_count)
-        return false;
+    // The file's nozzles count only on the printer model they were saved
+    // for, with its number of extruders (top_layer, 461-471: a layer of
+    // another model is passed over). Kept on another model, an H2C project's
+    // seven nozzles stayed on a two-nozzle H2D and the engine's prime tower
+    // planning wrote outside its tables (the run aborted).
+    // An input with no printer of its own (model files) holds only the keys
+    // of the printer the run names.
+    const bool file_counts = (project_printer_model.empty() || project_printer_model == config.opt_string("printer_model")) &&
+                             counts.size() == extruder_count;
     using Slot = std::pair<std::string, std::string>;   // diameter, volume type; empty when no nozzle
     std::vector<std::vector<Slot>> file(extruder_count);
-    size_t nozzle = 0;
-    int    offset = 0;
-    for (size_t eid = 0; eid < extruder_count; ++eid) {
-        file[eid].assign(size_t(slot_counts[eid]), Slot{});
-        for (int i = 0; i < counts[eid]; ++i, ++nozzle) {
-            const int at = slots[nozzle] - offset;
-            if (at < 0 || at >= slot_counts[eid])
-                return false;
-            file[eid][size_t(at)] = {format_diameter_to_str(sizes[nozzle]),
-                                     GetNozzleVolumeTypeStr(NozzleVolumeType(types[nozzle]))};
+    if (file_counts) {
+        size_t nozzle = 0;
+        int    offset = 0;
+        for (size_t eid = 0; eid < extruder_count; ++eid) {
+            const int slot_count = std::max(counts[eid], slot_counts[eid]);
+            file[eid].assign(size_t(slot_count), Slot{});
+            for (int i = 0; i < counts[eid]; ++i, ++nozzle) {
+                int at = slots[nozzle] - offset;
+                if (at < 0 || at >= slot_count)
+                    at = i;
+                file[eid][size_t(at)] = {format_diameter_to_str(sizes[nozzle]),
+                                         GetNozzleVolumeTypeStr(NozzleVolumeType(types[nozzle]))};
+            }
+            offset += slot_count;
         }
-        offset += slot_counts[eid];
     }
 
-    // holds_selected_diameter, then resolve(): the file's slots, or the
-    // printer's defaults (uniform_slots) with a type the diameter is not
-    // made in replaced by Standard (drop_unmade_volume_types).
+    // holds_selected_diameter, then resolve(): the file's slots cut or padded
+    // to the printer's (fit_slot_count), or the printer's defaults
+    // (uniform_slots) with a type the diameter is not made in replaced by
+    // Standard (drop_unmade_volume_types).
     bool changed = false;
     ExtruderFullStat full_stat;
     full_stat.resize(extruder_count);
@@ -417,6 +430,8 @@ bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config) {
             ? std::any_of(file[eid].begin(), file[eid].end(), [](const Slot& s) { return !s.second.empty(); })
             : std::any_of(file[eid].begin(), file[eid].end(), [&diameter](const Slot& s) { return s.first == diameter; });
         std::vector<Slot> result = file[eid];
+        changed = changed || result.size() != size_t(slot_counts[eid]);
+        result.resize(size_t(slot_counts[eid]));
         if (!holds) {
             changed = true;
             result.clear();
