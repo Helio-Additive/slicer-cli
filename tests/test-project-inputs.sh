@@ -266,10 +266,13 @@ PYEOF
     run u1-four-used "$bin" four-used.3mf
     check u1-four-used 'rc == 0 and used == [1, 2, 3, 4] and "MoreFilamentsThanToolheads" in tags and "5 filaments" in msg["MoreFilamentsThanToolheads"]' \
         "snapmaker: a job with five filaments and four on the plate did not slice with a warning"
+    # One filament on the plate, and it is filament 5: a valid file for a U1,
+    # whose firmware maps a file's tools (it knows 32) to its 4 toolheads when
+    # the print starts (print_task_config.py 8-9, 40 of Snapmaker/u1-klipper at
+    # 7ac453b). The run slices and says which tool the filament is.
     run u1-high-used "$bin" high-used.3mf
-    check u1-high-used 'rc not in (0, None) and "T4" in r["error_string"] and "filaments 1 to 4" in r["error_string"]' \
-        "snapmaker: a U1 plate that would call tool T4 was not refused"
-    [ ! -e u1-high-used/out/plate_1.gcode ] || fail "snapmaker: a U1 plate that would call tool T4 left a G-code"
+    check u1-high-used 'rc == 0 and used == [5] and "ToolheadMapNeeded" in tags and [e for e in events if e.get("tag") == "ToolheadMapNeeded"][0]["tools"][0]["tool"] == "T4" and [w for w in warnings if w.get("tag") == "ToolheadMapNeeded"][0]["tools"][0]["filament"] == 5' \
+        "snapmaker: a U1 plate in filament 5 did not slice with its tool named"
     run u1-four "$bin" cube.stl --printer-preset "$U1" "${u4[@]}" --export-3mf four.3mf
     check u1-four 'rc == 0 and "MoreFilamentsThanToolheads" not in tags' "snapmaker: four filaments on a U1 drew the toolhead warning"
     # A mixed filament: Snapmaker Orca prints filament 5, a mix of filaments 2

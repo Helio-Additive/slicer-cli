@@ -118,11 +118,19 @@ feed many filaments to one nozzle (the Snapmaker U1 has four toolheads), a
 plate that uses more filaments than the printer has toolheads is refused
 (-2, `plate_error` event `MoreFilamentsThanToolheads`). A job that defines
 more filaments than toolheads, each plate within them, slices with a
-`warning` event of the same tag. A plate within the count that uses a
-filament number above it (filament 5 on a U1) is refused too, with the tool
-the G-code would call (`T4`): the engines number tools by filament, and
-Snapmaker Orca's desktop maps them to toolheads only when it sends the print. A Bambu Lab
-printer is not checked this way: it maps filaments onto its nozzles. A Snapmaker
+`warning` event of the same tag.
+
+A plate within the count may use any filament numbers on a Snapmaker U1
+(filaments 1, 5 and 6): the engines write a filament's number as its tool
+(`T0`, `T4`, `T5`), and the U1 takes, when the print starts, which of its
+toolheads holds each tool of the file. Its firmware knows 32 tools for 4
+toolheads; with nothing set, every tool above `T3` prints from the first
+toolhead. Such a plate slices with a `warning` event `ToolheadMapNeeded`,
+whose `tools` list gives each filament's number, tool, colour and material,
+for whoever starts the print. On another printer of this kind a filament
+number above the toolhead count is refused, with the tool the G-code would
+call. A Bambu Lab printer is not checked this way: it maps filaments onto
+its nozzles. A Snapmaker
 Orca mixed filament (a number above the real filaments, printed by taking
 turns between two or more of them) counts as the real filaments it is made of.
 

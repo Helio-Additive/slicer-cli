@@ -410,6 +410,26 @@
           "type": "integer",
           "minimum": 0,
           "description": "ExcessivePurgeWaste: the number of filament changes."
+        },
+        "toolheads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "ToolheadMapNeeded: the printer's number of toolheads."
+        },
+        "tools": {
+          "type": "array",
+          "description": "ToolheadMapNeeded: each filament the plate prints with, and the tool the G-code calls for it. A Snapmaker U1 takes, when the print starts, which of its toolheads holds each tool.",
+          "items": {
+            "type": "object",
+            "required": ["filament", "tool"],
+            "additionalProperties": false,
+            "properties": {
+              "filament": {"type": "integer", "minimum": 1, "description": "The filament's number in the job, from 1."},
+              "tool": {"type": "string", "description": "The tool the G-code calls for it, such as T4."},
+              "colour": {"type": "string"},
+              "type": {"type": "string", "description": "The filament's material, such as PETG."}
+            }
+          }
         }
       }
     }

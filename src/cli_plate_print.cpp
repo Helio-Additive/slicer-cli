@@ -643,8 +643,8 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
     // against that: the test is there and switched off (Print.cpp 1826-1833
     // at bac6fd5; 2608-2615 at f92a7c0), and the tool a filament gets is its
     // own number (GCodeWriter.cpp 465-466 at bac6fd5; 816-824 at f92a7c0; 436
-    // at 56a57d0), so a fifth filament on a U1 plate becomes T4, a tool the
-    // printer does not have, in a slice that reports success. A Bambu Lab
+    // at 56a57d0), so a plate with five filaments on a four-toolhead printer
+    // sliced and reported success. A Bambu Lab
     // printer is left out: it maps many filaments onto its nozzles
     // (filament_map).
     {
@@ -684,14 +684,53 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
                 set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
                 return 1;
             }
-            if (highest > toolheads) {
-                // The plate fits the toolheads by count, and the G-code would
-                // still call a tool the printer does not have: the engines
-                // number tools by filament. The Snapmaker desktop slices it
-                // and hands a filament-to-toolhead map over when it sends the
-                // print (SSWCP.cpp 2646-2651 at bac6fd5); a run of this
-                // command line has no such step, so the plate is refused
-                // rather than written with a tool that is not there.
+            // The Snapmaker U1 maps a file's tools to its toolheads when the
+            // print starts. Its firmware knows 32 tools for 4 toolheads and
+            // keeps a table between them (LOGICAL_EXTRUDER_NUM,
+            // PHYSICAL_EXTRUDER_NUM and extruder_map_table,
+            // klippy/extras/print_task_config.py 8-9 and 40 of
+            // Snapmaker/u1-klipper at 7ac453b; the lookup for each tool line,
+            // virtual_sdcard.py 2180-2191); Snapmaker's app sets the table
+            // when it sends the print (SSWCP.cpp 2646-2651 at bac6fd5). So a
+            // plate that fits the toolheads by count is a valid file whatever
+            // its filament numbers. What the person who starts the print
+            // must know is which tool each filament is: with no table set,
+            // every tool above T3 prints from the first toolhead.
+            const bool maps_at_print_start = printer_model.rfind("Snapmaker U1", 0) == 0;
+            if (highest > toolheads && maps_at_print_start) {
+                const auto* colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+                const auto* types   = config.option<Slic3r::ConfigOptionStrings>("filament_type");
+                nlohmann::json tools = nlohmann::json::array();
+                std::string spoken;
+                for (int filament : used) {
+                    const size_t at = size_t(filament - 1);
+                    const std::string colour = colours && at < colours->values.size() ? colours->values[at] : std::string();
+                    const std::string type   = types && at < types->values.size() ? types->values[at] : std::string();
+                    tools.push_back({{"filament", filament}, {"tool", "T" + std::to_string(filament - 1)},
+                                     {"colour", colour}, {"type", type}});
+                    spoken += (spoken.empty() ? "" : "; ") + std::string("filament ") + std::to_string(filament) +
+                              (colour.empty() && type.empty() ? "" : " (" + type + (type.empty() || colour.empty() ? "" : ", ") + colour + ")") +
+                              " is tool T" + std::to_string(filament - 1);
+                }
+                facts["tag"] = "ToolheadMapNeeded";
+                facts["event"] = "warning";
+                facts["tools"] = tools;
+                const std::string message =
+                    "Plate " + plate_shown + " prints from " + std::to_string(used.size()) +
+                    (used.size() == 1 ? " toolhead: " : " toolheads: ") + spoken + ". The printer has " + heads +
+                    " toolheads and takes, when the print starts, which toolhead holds each tool of the file "
+                    "(Snapmaker's app asks for it). Set it before printing: with none set, the printer "
+                    "prints every tool above T" + std::to_string(toolheads - 1) + " from its first toolhead.";
+                facts["message"] = message;
+                emit_event(facts);
+                // In the result file too, where a caller that reads no events finds it.
+                outcome.warnings.push_back(nlohmann::json{{"message", message}, {"level", "warning"},
+                                                          {"tag", "ToolheadMapNeeded"}, {"toolheads", toolheads},
+                                                          {"tools", tools}});
+            } else if (highest > toolheads) {
+                // Another printer with one filament for each toolhead: the
+                // engines number tools by filament, and the G-code would call
+                // a tool the printer does not have.
                 const std::string why = "Plate " + plate_shown + " uses filament " + std::to_string(highest) + ", and " +
                                         printer + " has " + heads + " toolheads: the G-code would call tool T" +
                                         std::to_string(highest - 1) + ", and the printer has T0 to T" + std::to_string(toolheads - 1) +
