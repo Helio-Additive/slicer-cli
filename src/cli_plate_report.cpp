@@ -579,8 +579,12 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             set_outcome_failure(outcome, CLI_GCODE_IN_WRAPPING_DETECT_AREA,
                                 where.empty() ? std::string() : "It comes from " + where + ".");
         } else {
+            // The official sentence names no way out. On such a printer
+            // each nozzle reaches only a part of the bed.
             set_outcome_failure(outcome, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
-                                where.empty() ? std::string() : "It comes from " + where + ".");
+                                (where.empty() ? std::string() : "It comes from " + where + ". ") +
+                                "Each nozzle of this printer reaches only a part of the bed; --arrange 1 places the "
+                                "plate's objects again.");
         }
         return false;
     }

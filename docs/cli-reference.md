@@ -1013,8 +1013,8 @@ for -2):
 | -68 | A filament cannot print on the extruder its map names |
 | -69 | A mixed filament is not valid: its components are different material types, or its slot has no filament of its own (`slicer_cli-orcaslicer`) |
 | -100 | Slicing failed |
-| -101 | G-code path conflicts. Between two objects, `--arrange 1` spaces the plate again |
-| -102 | G-code in an area a multi-extruder printer cannot reach |
+| -101 | G-code path conflicts. Between two objects, `--arrange 1` spaces the plate again. Between the prime tower and an object, `--wipe-tower-x` and `--wipe-tower-y` move the tower and `--arrange 1` places objects and tower again; the message names them |
+| -102 | G-code in an area a multi-extruder printer cannot reach: each nozzle reaches only a part of the bed. `--arrange 1` places the plate's objects again; the message names it |
 | -103 | A filament cannot print on the first layer of this plate type |
 | -104 | G-code outside the printable area |
 | -105 | G-code in the wrapping detection area |
