@@ -509,8 +509,9 @@ int replace_filament_on_model(Slic3r::Model& model, int from, int to) {
         to > int(EnforcerBlockerType::ExtruderMax))
         return 0;
     int changed = 0;
-    // The feature filaments an object, part or height range may set: the
-    // desktop's three, by this engine's names (PrintConfig.cpp).
+    // The wall and infill filaments an object, part or height range may
+    // set: Bambu Studio's three, or what this engine has in their place
+    // (PrintConfig.cpp; OrcaSlicer splits them into six).
     static const char* const feature_keys[] = {
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
         "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",

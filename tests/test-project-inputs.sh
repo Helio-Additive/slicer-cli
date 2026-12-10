@@ -267,6 +267,15 @@ PYEOF
     # parts of filament 5 print with filament 2, and the other four keep theirs.
     check u1-five-used '"--replace-filament 5:1" in r["error_string"] and len([e for e in events if e.get("tag") == "MoreFilamentsThanToolheads"][0]["filaments"]) == 5' \
         "snapmaker: the five-filament refusal does not name --replace-filament and the five filaments"
+    # A filament the project does not have is refused with the numbers it has.
+    run u1-five-to9 "$bin" five-used.3mf --replace-filament 5:9
+    check u1-five-to9 'rc not in (0, None) and "ReplaceFilamentNotDefined" in tags and "from 1 to 5" in r["error_string"]' \
+        "snapmaker: --replace-filament onto a filament the project lacks was not refused with the filaments it has"
+    # A filament the supports still use keeps the plate at five, and the
+    # refusal says which setting changes that.
+    run u1-five-support "$bin" five-used.3mf --replace-filament 5:2 --enable-support=1 --support-filament 5
+    check u1-five-support 'rc not in (0, None) and "--support-filament" in r["error_string"]' \
+        "snapmaker: a plate kept at five filaments by its support filament does not name --support-filament"
     run u1-five-replaced "$bin" five-used.3mf --replace-filament 5:2
     check u1-five-replaced 'rc == 0 and used == [1, 2, 3, 4] and "FilamentReplaced" in tags' \
         "snapmaker: --replace-filament 5:2 did not put a five-filament U1 plate on four toolheads"

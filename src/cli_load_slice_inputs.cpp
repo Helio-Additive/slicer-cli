@@ -1268,10 +1268,20 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     const RunBackupDetach detach_run_model{model};
     if (load_input_geometry(context, o, loaded_project, plate_plan, outcome, plate_id, settings, inputs) != 0)
         return 1;
-    // Model files with presets by name: the run gets the filaments the
-    // model uses, as the apps give them (cli_named_presets.hpp).
     // --replace-filament, before the filaments the model uses are counted.
     for (const auto& [from, to] : o.replace_filaments) {
+        // A project has its filaments; a model file gets the ones it uses below.
+        const int defined = int(project_filament_count(config));
+        if (!inputs.geometry_input && defined > 0 && to > defined) {
+            const std::string why = "--replace-filament " + std::to_string(from) + ":" + std::to_string(to) + ": the project has " +
+                                    std::to_string(defined) + " filaments, so there is no filament " + std::to_string(to) +
+                                    ". Give a filament from 1 to " + std::to_string(defined) + " after the colon.";
+            emit_event({{"event","config_refused"}, {"tag","ReplaceFilamentNotDefined"}, {"from", from}, {"to", to},
+                        {"filaments_defined", defined}, {"message", why}});
+            std::cerr << "Error: " << why << "\n";
+            set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+            return 1;
+        }
         const int changed = slicer_cli::replace_filament_on_model(model, from, to);
         const std::string f = std::to_string(from), t = std::to_string(to);
         emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
@@ -1280,9 +1290,12 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
                                           " prints with filament " + t + " (changed in " + std::to_string(changed) +
                                           (changed == 1 ? " place" : " places") +
                                           " among objects, parts, paint, height ranges and filament changes)."
-                                        : "--replace-filament " + f + ":" + t + ": nothing in the file prints with filament " +
-                                          f + ", so nothing changed."}});
+                                        : "--replace-filament " + f + ":" + t + ": no object, part or paint in the file is in filament " +
+                                          f + ", so nothing changed. A filament used only for supports is set with "
+                                          "--support-filament and --support-interface-filament."}});
     }
+    // Model files with presets by name: the run gets the filaments the
+    // model uses, as the apps give them (cli_named_presets.hpp).
     if (inputs.geometry_input) {
         int code = 0;
         std::string error;

@@ -699,10 +699,20 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
                                         std::to_string(*used.rbegin()) + ":" + std::to_string(*used.begin()) +
                                         " prints filament " + std::to_string(*used.rbegin()) + "'s parts and paint with filament " +
                                         std::to_string(*used.begin()) + "). Or slice fewer objects of the plate (--skip-objects).";
-                facts["event"] = "plate_error"; facts["message"] = why;
+                // The flag leaves support filaments alone, as the desktop's does.
+                std::string support_note;
+                for (const char* key : {"support_filament", "support_interface_filament"}) {
+                    const auto* filament = config.option<Slic3r::ConfigOptionInt>(key);
+                    if (filament && used.count(filament->value))
+                        support_note += std::string(" Filament ") + std::to_string(filament->value) + " is also the " +
+                                        (std::string(key) == "support_filament" ? "support filament: --support-filament"
+                                                                                 : "support interface filament: --support-interface-filament") +
+                                        " changes that.";
+                }
+                facts["event"] = "plate_error"; facts["message"] = why + support_note;
                 emit_event(facts);
-                std::cerr << "Error: " << why << "\n";
-                set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+                std::cerr << "Error: " << why << support_note << "\n";
+                set_outcome_failure(outcome, CLI_INVALID_PARAMS, why + support_note);
                 return 1;
             }
             // The Snapmaker U1 maps a file's tools to its toolheads when the
