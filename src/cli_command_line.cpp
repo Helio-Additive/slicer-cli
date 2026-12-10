@@ -116,7 +116,7 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"simplify-objects",          Legacy::SimplifyObjects,   true,  "IDS",     "Simplify only these objects, by the ids --engine-info lists (what --skip-objects takes); default: every object"},
         {"simplify-keep-paint",       Legacy::SimplifyKeepPaint, false, "",        "Simplify: carry painted colours, supports and seams onto the reduced mesh (slicer_cli, slicer_cli-orcaslicer)"},
         {"project-settings-as-saved", Legacy::ProjectSettingsAsSaved, false, "",   "Slice a project with the values saved in the file, as the official command line does; default: values the maker did not change come from this engine's presets, as the desktop app loads it"},
-        {"replace-filament",          Legacy::ReplaceFilament,   true,  "FROM:TO", "Print the parts and paint of filament FROM with filament TO, as Bambu Studio's replace-filament does (numbers from 1); several as 5:2,6:3 or by repeating the flag"},
+        {"replace-filament",          Legacy::ReplaceFilament,   true,  "FROM:TO", "Print the parts and paint of filament FROM with filament TO on every plate, as Bambu Studio's replace-filament does (numbers from 1); several as 5:2,6:3 or by repeating the flag"},
 #ifdef ENGINE_SNAPMAKER
         // Snapmaker Orca's engine has no allow_mix_temp setting (PrintConfig.cpp
         // at bac6fd5), so this build takes the desktop's temperature rule as its

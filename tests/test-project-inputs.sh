@@ -265,7 +265,7 @@ PYEOF
     [ ! -e u1-five-used/out/plate_1.gcode ] || fail "snapmaker: a refused U1 plate left a G-code"
     # The refusal names what the caller can change, and the change works: the
     # parts of filament 5 print with filament 2, and the other four keep theirs.
-    check u1-five-used '"--replace-filament 5:1" in r["error_string"] and len([e for e in events if e.get("tag") == "MoreFilamentsThanToolheads"][0]["filaments"]) == 5' \
+    check u1-five-used '"--replace-filament 5:1 " in r["error_string"] and len([e for e in events if e.get("tag") == "MoreFilamentsThanToolheads"][0]["filaments"]) == 5' \
         "snapmaker: the five-filament refusal does not name --replace-filament and the five filaments"
     # A filament the project does not have is refused with the numbers it has.
     run u1-five-to9 "$bin" five-used.3mf --replace-filament 5:9
@@ -274,7 +274,7 @@ PYEOF
     # A filament the supports still use keeps the plate at five, and the
     # refusal says which setting changes that.
     run u1-five-support "$bin" five-used.3mf --replace-filament 5:2 --enable-support=1 --support-filament 5
-    check u1-five-support 'rc not in (0, None) and "--support-filament" in r["error_string"]' \
+    check u1-five-support 'rc not in (0, None) and "--support-filament" in r["error_string"] and "--replace-filament 5:" not in r["error_string"]' \
         "snapmaker: a plate kept at five filaments by its support filament does not name --support-filament"
     run u1-five-replaced "$bin" five-used.3mf --replace-filament 5:2
     check u1-five-replaced 'rc == 0 and used == [1, 2, 3, 4] and "FilamentReplaced" in tags' \

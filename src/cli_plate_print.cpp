@@ -692,13 +692,27 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
                     filaments.push_back({{"filament", filament}, {"colour", colour}, {"type", type}});
                 }
                 facts["filaments"] = filaments;
+                // The example pair: the highest filament the flag can move (it
+                // leaves the support filaments alone), onto the lowest other one.
+                const auto is_support = [&](int filament) {
+                    for (const char* key : {"support_filament", "support_interface_filament"}) {
+                        const auto* option = config.option<Slic3r::ConfigOptionInt>(key);
+                        if (option && option->value == filament)
+                            return true;
+                    }
+                    return false;
+                };
+                int example_from = *used.rbegin();
+                for (auto it = used.rbegin(); it != used.rend(); ++it)
+                    if (!is_support(*it)) { example_from = *it; break; }
+                const int example_to = *used.begin() == example_from ? *std::next(used.begin()) : *used.begin();
                 const std::string why = "Plate " + plate_shown + " prints with " + std::to_string(used.size()) +
                                         " filaments (" + named + "), and " + printer + " has " + heads +
                                         " toolheads, one filament each. Print " + std::to_string(used.size() - toolheads) +
                                         " of them with another's spool: --replace-filament FROM:TO (--replace-filament " +
-                                        std::to_string(*used.rbegin()) + ":" + std::to_string(*used.begin()) +
-                                        " prints filament " + std::to_string(*used.rbegin()) + "'s parts and paint with filament " +
-                                        std::to_string(*used.begin()) + "). Or slice fewer objects of the plate (--skip-objects).";
+                                        std::to_string(example_from) + ":" + std::to_string(example_to) +
+                                        " prints filament " + std::to_string(example_from) + "'s parts and paint with filament " +
+                                        std::to_string(example_to) + ", on every plate). Or slice fewer objects of the plate (--skip-objects).";
                 // The flag leaves support filaments alone, as the desktop's does.
                 std::string support_note;
                 for (const char* key : {"support_filament", "support_interface_filament"}) {
