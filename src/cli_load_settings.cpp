@@ -6,9 +6,11 @@
 #include "cli_load_settings.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <iomanip>
 #include <map>
+#include <set>
 #include <sstream>
 
 #include <boost/algorithm/string/join.hpp>
@@ -761,6 +763,16 @@ struct PrinterCompatibility {
     std::vector<std::string> upward_compatible_printers, current_print_compatible_printers;
     bool fetch_compatible_values = false, fetch_upward_values = false;
     bool machine_upwards = false, machine_switch = false;
+    // The run names a printer other than the project's (SettingsMerge).
+    bool printer_changed = false;
+    // The input is a project, so different_settings_to_system[0] names the
+    // process settings its maker changed.
+    bool project_settings = false;
+    // The printer changed to one with another number of extruders: whether a
+    // prime tower is needed is the new printer's question, not the maker's.
+    bool tower_follows_printer = false;
+    std::vector<std::string> maker_settings_kept, maker_settings_not_kept;
+    std::map<std::string, std::string> maker_values_not_kept;
     // The project's own system printer and process, in full, when the shipped
     // profiles hold them: OrcaSlicer checks the compatibility condition on them.
     DynamicPrintConfig current_process_full_config, current_printer_full_config;
@@ -1270,6 +1282,8 @@ static bool contains(const std::vector<std::string>& list, const std::string& na
 
 static StepResult check_process_compatibility(const LoadedSettingsPresets& presets,
         PrinterCompatibility& compatibility, const ProjectFacts& facts, const DynamicPrintConfig& m_print_config) {
+    compatibility.printer_changed = !presets.new_printer_name.empty() && !facts.current_printer_name.empty() &&
+                                    presets.new_printer_name != facts.current_printer_name;
     bool process_compatible = false;
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
     // OrcaSlicer from 2.5 (OrcaSlicer.cpp 2905-2994 at f92a7c0): the check the
@@ -1570,6 +1584,62 @@ static void read_merged_extruder_count(MergedExtruders& merged_extruders, Dynami
 #endif
 }
 
+/// The process settings a project's maker changed that stay when the run
+/// brings another process, either the one the new printer takes or one the
+/// caller names. `project_different` is the project's own
+/// different_settings_to_system[0]; `brought_different` the same list of the
+/// process brought, which is empty for a system preset.
+///
+/// The official merge keeps exactly these keys when it lays a process the
+/// caller did not name over the project (update_full_config with update_all
+/// false: BambuStudio.cpp 3531-3539 and 3762-3771 at 56a57d0; OrcaSlicer.cpp
+/// the same lambda), and on a printer change it keeps the project's whole
+/// process (3846-3863). It replaces every key only for a process file the
+/// caller hands it (3784), whose own changes its caller wrote into that file.
+/// This command line is given a process by name for any printer, so the
+/// maker's changes ride on top of it. That is the desktop's "Transfer": when a
+/// printer change makes the changed process unusable the app asks (Tab.cpp
+/// 7040 at 56a57d0; OrcaSlicer 7669 at f92a7c0; Snapmaker Orca 6040 at
+/// bac6fd5), and Transfer copies the changed settings onto the process
+/// selected next (cache_config_diff and apply_config_from_cache: Tab.cpp
+/// 2776-2780, 2869-2885, 7309; OrcaSlicer 2792, 2798, 7927; Snapmaker Orca
+/// 2435, 2449, 6343). Two kinds of keys
+/// do not stay: one the brought process file itself changes (the caller's own
+/// choice), and enable_prime_tower across a change of extruder count.
+static std::set<std::string> maker_keys_to_keep(const std::string& project_different, const std::string& brought_different,
+                                                const DynamicPrintConfig& m_print_config, PrinterCompatibility& compatibility) {
+    std::vector<std::string> maker, brought;
+    unescape_strings_cstyle(project_different, maker);
+    unescape_strings_cstyle(brought_different, brought);
+    std::set<std::string> keep;
+    for (const std::string& key : maker) {
+        if (key.empty() || key == "compatible_printers" || !m_print_config.has(key))
+            continue;
+        const bool callers_own = std::find(brought.begin(), brought.end(), key) != brought.end();
+        const bool printers_own = compatibility.tower_follows_printer && key == "enable_prime_tower";
+        auto& list = (callers_own || printers_own) ? compatibility.maker_settings_not_kept : compatibility.maker_settings_kept;
+        if (std::find(list.begin(), list.end(), key) == list.end())
+            list.push_back(key);
+        if (!callers_own && !printers_own)
+            keep.insert(key);
+        else
+            compatibility.maker_values_not_kept[key] = m_print_config.opt_serialize(key);
+    }
+    return keep;
+}
+
+/// different_settings_to_system[0] after the maker's kept keys joined the
+/// list the brought process states.
+static std::string with_maker_keys(const std::string& brought_different, const std::set<std::string>& kept) {
+    std::vector<std::string> keys;
+    unescape_strings_cstyle(brought_different, keys);
+    for (const std::string& key : kept)
+        if (std::find(keys.begin(), keys.end(), key) == keys.end())
+            keys.push_back(key);
+    keys.erase(std::remove(keys.begin(), keys.end(), std::string()), keys.end());
+    return escape_strings_cstyle(keys);
+}
+
 static StepResult merge_process_preset_values(LoadedSettingsPresets& presets,
         PrinterCompatibility& compatibility, DynamicPrintConfig& m_print_config, bool up_config_to_date,
         bool skip_modified_gcodes, std::vector<std::string>& different_settings,
@@ -1590,6 +1660,13 @@ static StepResult merge_process_preset_values(LoadedSettingsPresets& presets,
             }
             print_compatible_printers = compatibility.current_print_compatible_printers;
         } else {
+            // The maker's changed settings, read before the list below
+            // becomes the brought process's own.
+            std::set<std::string> maker_kept;
+            if (compatibility.project_settings && !different_settings.empty())
+                maker_kept = maker_keys_to_keep(different_settings[0], presets.different_process_setting, m_print_config,
+                                                compatibility);
+            different_keys.assign(maker_kept.begin(), maker_kept.end());
 #ifdef ENGINE_SNAPMAKER
             different_settings[0] = "";
 #elif defined(ENGINE_ORCA)
@@ -1605,6 +1682,8 @@ static StepResult merge_process_preset_values(LoadedSettingsPresets& presets,
 #else
             different_settings[0] = presets.different_process_setting;
 #endif
+            if (!maker_kept.empty())
+                different_settings[0] = with_maker_keys(different_settings[0], maker_kept);
             inherits_group[0] = presets.new_process_config_is_system ? "" : presets.new_process_system_name;
             print_compatible_printers = presets.new_print_compatible_printers;
         }
@@ -1622,8 +1701,15 @@ static StepResult merge_process_preset_values(LoadedSettingsPresets& presets,
             if (diff_keys_size != different_keys_set.size())
                 different_settings[0] = escape_strings_cstyle(std::vector<std::string>(different_keys_set.begin(), different_keys_set.end()));
         } else {
+            // Every key of the brought process, less the maker's kept ones.
+            // With none kept this is the official call (update_all).
+#ifndef ENGINE_SNAPMAKER
+            if (!different_keys_set.empty())
+                compute_variant_index(m_print_config, presets.load_process_config, "print_extruder_id", "print_extruder_variant",
+                                      new_variant_index, variant_count_changed);
+#endif
             ret = update_full_config(m_print_config, presets.load_process_config, different_keys_set, variant_count_changed,
-                                     print_options_with_variant, empty_options, new_variant_index, true);
+                                     print_options_with_variant, empty_options, new_variant_index, different_keys_set.empty());
         }
 #ifndef ENGINE_SNAPMAKER
         current_print_variant_count = int(m_print_config.option<ConfigOptionStrings>("print_extruder_variant", true)->values.size());
@@ -1765,12 +1851,28 @@ static StepResult switch_process_extruder_variants(LoadedSettingsPresets& preset
                 profiles_dir, new_vendor, presets.new_printer_system_name, presets.new_default_process_name, m_print_config,
                 compatibility.current_print_compatible_printers, facts.current_process_system_name);
             if (picked.replaced) {
-                // The whole preset, less its bookkeeping key.
-                t_config_option_keys keys;
-                for (const t_config_option_key& key : picked.config.keys())
-                    if (key != "print_settings_id")
-                        keys.push_back(key);
-                m_print_config.apply_only(picked.config, keys, true);
+                // The preset, less its bookkeeping key and less the settings
+                // the project's maker changed, which stay (maker_keys_to_keep).
+                // The whole preset was applied here before, which turned a
+                // maker's supports off and reset their walls and infill
+                // without a word.
+                DynamicPrintConfig picked_config = picked.config;
+                picked_config.erase("print_settings_id");
+                std::set<std::string> maker_kept;
+                if (compatibility.project_settings)
+                    maker_kept = maker_keys_to_keep(different_settings[0], std::string(), m_print_config, compatibility);
+                std::vector<int> picked_variant_index;
+                bool picked_variant_count_changed = false;
+#ifndef ENGINE_SNAPMAKER
+                if (!maker_kept.empty())
+                    compute_variant_index(m_print_config, picked_config, "print_extruder_id", "print_extruder_variant",
+                                          picked_variant_index, picked_variant_count_changed);
+#endif
+                std::set<std::string> keep_set = maker_kept;
+                if (update_full_config(m_print_config, picked_config, keep_set, picked_variant_count_changed,
+                                       print_options_with_variant, empty_options, picked_variant_index, maker_kept.empty()))
+                    return fail(CLI_CONFIG_FILE_ERROR, "Merging the new printer's process failed.");
+                different_settings[0] = with_maker_keys("compatible_printers", maker_kept);
                 // The process is now the selected preset: it names itself, as
                 // the desktop's full config does (PresetBundle.cpp 4106).
                 m_print_config.option<ConfigOptionString>("print_settings_id", true)->value = picked.name;
@@ -2460,6 +2562,12 @@ static void report_merged_settings(const LoadedSettingsPresets& presets,
         bool filament_color_changed) {
     out.machine_switch                   = compatibility.machine_switch;
     out.machine_upwards                  = compatibility.machine_upwards;
+    out.printer_changed                  = compatibility.printer_changed;
+    out.maker_settings_kept              = compatibility.maker_settings_kept;
+    out.maker_settings_not_kept          = compatibility.maker_settings_not_kept;
+    out.maker_values_not_kept            = compatibility.maker_values_not_kept;
+    std::sort(out.maker_settings_kept.begin(), out.maker_settings_kept.end());
+    std::sort(out.maker_settings_not_kept.begin(), out.maker_settings_not_kept.end());
     out.disable_wipe_tower_after_mapping = filaments.disable_wipe_tower_after_mapping;
     out.filament_color_changed           = filament_color_changed;
     out.filament_count                   = filament_count;
@@ -2528,6 +2636,24 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
 
     if (is_bbl_3mf && filaments.load_filament_count > 0 && filaments.load_filaments_set.size() == 1 && !estimate_mode)
         filaments.disable_wipe_tower_after_mapping = true;   // B 2630-2634; O 2252-2256
+    // A different colour is a different filament. The official turns the
+    // tower back on only for colours given as --filament-colour (B 4163-4182
+    // at 56a57d0), which its own caller sends with every slot. This command
+    // line's callers name one preset per slot and leave the colours to the
+    // project, so five colours of one preset read as one filament and a
+    // single-nozzle printer changed colour hundreds of times with no tower.
+    // With no colours given, the project's own count.
+    if (filaments.disable_wipe_tower_after_mapping && !m_extra_config.has("filament_colour"))
+        if (const auto* colours = m_print_config.option<ConfigOptionStrings>("filament_colour")) {
+            std::set<std::string> distinct;
+            for (std::string colour : colours->values) {
+                std::transform(colour.begin(), colour.end(), colour.begin(), [](unsigned char c) { return std::toupper(c); });
+                if (!colour.empty())
+                    distinct.insert(colour);
+            }
+            if (distinct.size() > 1)
+                filaments.disable_wipe_tower_after_mapping = false;
+        }
 
     // --uptodate (B 2636-2870; O 2258-2420).
 
@@ -2588,6 +2714,9 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
 
     MergedExtruders merged_extruders;
     read_merged_extruder_count(merged_extruders, m_print_config);
+    compatibility.project_settings      = is_bbl_3mf;
+    compatibility.tower_follows_printer = compatibility.printer_changed &&
+                                          facts.current_extruder_count != merged_extruders.new_extruder_count;
 
     // The process into the print settings (B 3340-3406; O 2881-2945).
     int current_print_variant_count = facts.current_print_variant_count;

@@ -625,6 +625,23 @@ static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
         const std::string& printer_model = file_printer_model;
         if (!printer_model.empty()) {
             const EngineFit fit = engine_fit_for(o.argv0, printer_model);
+            // The refusal is for a project sliced for its own printer. A run
+            // that names the printer to slice for takes that printer's
+            // presets, so the reason above does not hold: a Bambu Studio
+            // project for a printer only another engine has is exactly the
+            // file a caller sends here to print on this engine's printer.
+            // The project's settings are then read as the file states them
+            // (ProjectPresetRebaseSkipped says so), and the name is resolved
+            // against this engine's own printers, which refuses a printer it
+            // does not have.
+            if (fit.this_catalog_found && !fit.this_has && !o.printer_preset.empty()) {
+                emit_event({{"event","presets_resolved"},
+                            {"tag","ProjectPrinterNotInEngine"},
+                            {"printer_model", printer_model},
+                            {"printer", o.printer_preset},
+                            {"message","This engine has no " + printer_model + " printer, the one the project was saved for. "
+                                       "The run names '" + o.printer_preset + "', so the project is sliced for that printer"}});
+            } else
             if (fit.this_catalog_found && !fit.this_has) {
                 const std::string sentence = engine_mismatch_sentence(fit, printer_model);
                 json fits = json::array();

@@ -11,7 +11,10 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BuildVolume.hpp"
+#include <algorithm>
+#include <cmath>
 #include <set>
+#include <sstream>
 #include <functional>
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
@@ -127,6 +130,56 @@ static int load_input_geometry(CliRunContext& context, const CliOptions& o, Load
     return 0;
 }
 
+#ifdef ENGINE_BAMBU
+/// Each loaded plate's saved prime tower, put back inside the plate the
+/// settings describe now (project_load_tower_inside_plate). Returns the plates
+/// whose tower moved, as "plate: (x, y) -> (x, y)".
+static std::vector<std::string> put_project_towers_inside_plate(Slic3r::DynamicPrintConfig& config, Slic3r::Model& model,
+                                                                RunPlatePlan& plate_plan, int plate_id) {
+    std::vector<std::string> moved;
+    const auto* area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
+    if (area == nullptr || area->values.size() < 3)
+        return moved;
+    const Slic3r::BoundingBoxf reach = tower_reach_box(config, *area);
+    const double height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
+    const Slic3r::BoundingBoxf3 plate_box(Slic3r::Vec3d(reach.min.x(), reach.min.y(), 0.),
+                                          Slic3r::Vec3d(reach.max.x(), reach.max.y(), height));
+    const TowerWipeParams wipe = tower_wipe_params(config);
+    const auto exclude = arrange_exclude_boxes(config);
+    const auto position = [&config](int index) {
+        const auto* x = config.option<Slic3r::ConfigOptionFloats>("wipe_tower_x");
+        const auto* y = config.option<Slic3r::ConfigOptionFloats>("wipe_tower_y");
+        if (x == nullptr || y == nullptr || index >= (int)x->values.size() || index >= (int)y->values.size())
+            return Slic3r::Vec2d(std::nan(""), std::nan(""));
+        return Slic3r::Vec2d(x->values[index], y->values[index]);
+    };
+    for (int index = 0; index < (int)plate_plan.plates.size(); ++index) {
+        if (plate_id > 0 && index != plate_id - 1)
+            continue;
+        const Slic3r::Vec2d before = position(index);
+        PlateScope scope(model, plate_plan.plates[index]);
+        slicer_cli::project_load_tower_inside_plate(
+            config, index, (int)plate_plan.plates.size(), reach,
+            (int)arrange_plate_extruders(model, config, index).size(),
+            [&](int filaments) {
+                return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
+                                                        wipe.extruder_count, filaments, wipe.wrapping,
+                                                        plate_box, exclude, nullptr,
+                                                        /*legacy_behavior=*/false);
+            });
+        const Slic3r::Vec2d after = position(index);
+        if (!std::isnan(before.x()) && !std::isnan(after.x()) &&
+            (std::abs(before.x() - after.x()) > 1e-3 || std::abs(before.y() - after.y()) > 1e-3)) {
+            std::ostringstream text;
+            text << std::fixed << std::setprecision(2) << "plate " << (index + 1) << ": (" << before.x() << ", " << before.y()
+                 << ") -> (" << after.x() << ", " << after.y() << ")";
+            moved.push_back(text.str());
+        }
+    }
+    return moved;
+}
+#endif
+
 static int finish_loaded_geometry(const CliOptions& o, LoadedProject& loaded_project, RunPlatePlan& plate_plan,
             PlateOutcome& outcome, int plate_id, Slic3r::DynamicPrintConfig& config,
             const PlateLoadInputs& inputs) {
@@ -167,29 +220,7 @@ static int finish_loaded_geometry(const CliOptions& o, LoadedProject& loaded_pro
     // the corrected one. Every plate whose objects are loaded (one plate
     // with --slice N or --plate N). --arrange places the tower itself.
     if (loaded_project.project_loaded_like_desktop && !o.arrange_forced())
-        if (const auto* area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
-            area != nullptr && area->values.size() >= 3) {
-            const Slic3r::BoundingBoxf reach = tower_reach_box(config, *area);
-            const double height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
-            const Slic3r::BoundingBoxf3 plate_box(Slic3r::Vec3d(reach.min.x(), reach.min.y(), 0.),
-                                                  Slic3r::Vec3d(reach.max.x(), reach.max.y(), height));
-            const TowerWipeParams wipe = tower_wipe_params(config);
-            const auto exclude = arrange_exclude_boxes(config);
-            for (int index = 0; index < (int)plate_plan.plates.size(); ++index) {
-                if (plate_id > 0 && index != plate_id - 1)
-                    continue;
-                PlateScope scope(model, plate_plan.plates[index]);
-                slicer_cli::project_load_tower_inside_plate(
-                    config, index, (int)plate_plan.plates.size(), reach,
-                    (int)arrange_plate_extruders(model, config, index).size(),
-                    [&](int filaments) {
-                        return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
-                                                                wipe.extruder_count, filaments, wipe.wrapping,
-                                                                plate_box, exclude, nullptr,
-                                                                /*legacy_behavior=*/false);
-                    });
-            }
-        }
+        put_project_towers_inside_plate(config, model, plate_plan, plate_id);
 #else
     // OrcaSlicer and Snapmaker Orca keep a project's saved tower position
     // when they open it (cli_project_load.hpp), and their slice reads a
@@ -362,6 +393,41 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
         }
         slicer_cli::update_object_configs_after_switch(project_facts, settings_merge, config, model);
         outcome.settings_merge = std::make_shared<slicer_cli::SettingsMerge>(settings_merge);
+        if (!settings_merge.maker_settings_kept.empty() || !settings_merge.maker_settings_not_kept.empty()) {
+            const auto joined = [](const std::vector<std::string>& keys) {
+                std::string text;
+                for (const std::string& key : keys)
+                    text += (text.empty() ? "" : ", ") + key;
+                return text;
+            };
+            std::string message;
+            if (!settings_merge.maker_settings_kept.empty())
+                message = "The process settings the project's maker changed stay over the new process: " +
+                          joined(settings_merge.maker_settings_kept) + ".";
+            if (!settings_merge.maker_settings_not_kept.empty())
+                message += std::string(message.empty() ? "" : " ") + "Not kept, the new printer or the process given decides them: " +
+                           joined(settings_merge.maker_settings_not_kept) + ".";
+            emit_event({{"event","presets_resolved"}, {"tag","MakerSettingsKept"},
+                        {"kept", settings_merge.maker_settings_kept},
+                        {"not_kept", settings_merge.maker_settings_not_kept},
+                        {"message", message}});
+            // A maker's setting that did not stay was replaced by a preset.
+            // The list keeps it when the print used another value than the
+            // maker's (keep_replaced_printed_differently), which reads the
+            // maker's value from replaced_file_values.
+            for (const std::string& key : settings_merge.maker_settings_not_kept) {
+                if (std::find(outcome.settings_replaced_by_presets.begin(), outcome.settings_replaced_by_presets.end(), key) ==
+                    outcome.settings_replaced_by_presets.end())
+                    outcome.settings_replaced_by_presets.push_back(key);
+                const auto value = settings_merge.maker_values_not_kept.find(key);
+                if (value != settings_merge.maker_values_not_kept.end()) {
+                    auto& values = outcome.replaced_file_values[key];
+                    if (std::find(values.begin(), values.end(), value->second) == values.end())
+                        values.push_back(value->second);
+                }
+            }
+            std::sort(outcome.settings_replaced_by_presets.begin(), outcome.settings_replaced_by_presets.end());
+        }
         if (slicer_cli::disable_tower_after_mapping(o, settings_merge, config, extra))
             emit_event({{"event","config_normalized"}, {"tag","PrimeTowerOffOneFilament"},
                         {"message","Every filament slot holds the same filament: the prime tower is off"}});
@@ -772,8 +838,13 @@ static void move_loaded_project_to_bed(CliRunContext& context, RunPlatePlan& pla
             Slic3r::Vec3d moved;
             {
                 PlateScope scope(model, run_plate);
-                shrink_to_new_bed = move_to_new_bed(context, project_facts, settings_merge.machine_switch, model, config,
-                                                    index, is_sequence, moved);
+                // The printer changed, whether or not the process already
+                // suited the new one (SettingsMerge::printer_changed): a run
+                // that named the printer, a process and the filaments left
+                // the objects and the tower where the old bed had them.
+                shrink_to_new_bed = move_to_new_bed(context, project_facts,
+                                                    settings_merge.machine_switch || settings_merge.printer_changed, model,
+                                                    config, index, is_sequence, moved);
             }
             if (moved.x() != 0. || moved.y() != 0.) {
                 std::ostringstream text;
@@ -796,7 +867,7 @@ static void move_loaded_project_to_bed(CliRunContext& context, RunPlatePlan& pla
 #ifdef ENGINE_ORCA
         const bool translated = shrink_to_new_bed > 0;
 #else
-        const bool translated = settings_merge.machine_switch;
+        const bool translated = settings_merge.machine_switch || settings_merge.printer_changed;
 #endif
         const auto* new_area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
         if (translated && new_area && new_area->values.size() >= 4 && !plate_data.empty())
@@ -862,7 +933,9 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
         const auto* stats_new = config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats_new");
         const auto* stats     = config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats");
         const Slic3r::ConfigOptionStrings* carried =
-            run_settings.settings_merge.machine_switch ? nullptr : has_values(stats_new) ? stats_new : has_values(stats) ? stats : nullptr;
+            (run_settings.settings_merge.machine_switch || run_settings.settings_merge.printer_changed)
+                ? nullptr
+                : has_values(stats_new) ? stats_new : has_values(stats) ? stats : nullptr;
         const auto* max_opt = config.option<Slic3r::ConfigOptionIntsNullable>("extruder_max_nozzle_count");
         const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
         if (max_opt != nullptr && !max_opt->values.empty() && nozzles != nullptr) {
@@ -899,7 +972,7 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 for (int i = 0; i < new_extruder_count; i++)
                     new_nozzle_volume_type.push_back(Slic3r::NozzleVolumeType(opt_nvt->values[i]));
             } else {
-                if (!run_settings.settings_merge.machine_switch)
+                if (!run_settings.settings_merge.machine_switch && !run_settings.settings_merge.printer_changed)
                     for (int v : project_facts.current_nozzle_volume_type)
                         new_nozzle_volume_type.push_back(Slic3r::NozzleVolumeType(v));
                 new_nozzle_volume_type.resize(new_extruder_count, Slic3r::NozzleVolumeType::nvtStandard);
@@ -1202,6 +1275,24 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         return 1;
 
     move_loaded_project_to_bed(context, plate_plan, plate_id, config, inputs, loaded_project, run_settings);
+#ifdef ENGINE_BAMBU
+    // On another printer the plate the tower must be inside is the new one:
+    // the same step the app runs when it opens the project (above), now on
+    // the new printer's bed. A tower the move left past the edge made the
+    // slice fail at its end with "G-code outside of the printable area".
+    if (run_settings.settings_merge.printer_changed && loaded_project.project_facts.is_bbl_3mf && !inputs.assemble_input &&
+        !o.arrange_forced() && !o.given_flag("wipe_tower_x") && !o.given_flag("wipe_tower_y")) {
+        const std::vector<std::string> towers =
+            put_project_towers_inside_plate(config, loaded_project.model, plate_plan, plate_id);
+        if (!towers.empty()) {
+            std::string list;
+            for (const std::string& t : towers)
+                list += (list.empty() ? "" : "; ") + t;
+            emit_event({{"event","config_normalized"}, {"tag","PrimeTowerMoved"},
+                        {"message","The prime tower was put inside the new printer's plate: " + list}});
+        }
+    }
+#endif
 
 #ifdef ENGINE_BAMBU
     initialize_extruder_nozzle_stats(run_settings, config, project_facts);

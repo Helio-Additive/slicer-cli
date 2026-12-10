@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# A project sliced for another printer.
+#
+# The run names the printer to slice for (--printer-preset), with or without a
+# process and filaments. This test builds its projects from the repo's fixture
+# and a generated cube, and requires on each packaged engine that:
+#   - the process settings the project's maker changed stay, over the process
+#     the new printer takes and over a process the run names; a setting the
+#     run gives as a flag still wins; the result says what stayed;
+#   - a project saved for a printer the engine does not have is sliced for the
+#     printer the run names, and is still refused when the run names none;
+#   - the objects and the prime tower move onto the new bed when the run names
+#     the printer, a process and the filaments, and the tower is inside it;
+#   - two colours of one filament preset are two filaments: the prime tower
+#     stays on; one colour in every slot turns it off, as the official does;
+#   - a maker's "prime tower off" does not carry to a printer with another
+#     number of extruders;
+#   - no run slices on engine defaults (no preset_resolution_failed event, a
+#     printer name in the G-code).
+# Usage: tests/test-printer-change.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
+set -euo pipefail
+
+B="${1:?usage: $0 /path/to/slicer_cli [/path/to/slicer_cli-orcaslicer [/path/to/slicer_cli-snapmaker]]}"
+O="${2:-}"
+S="${3:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+abs() { echo "$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"; }
+B="$(abs "$B")"; [ -z "$O" ] || O="$(abs "$O")"; [ -z "$S" ] || S="$(abs "$S")"
+WORKDIR="$(mktemp -d)"
+# KEEP_WORKDIR=1 leaves the run's files in place, to read after a failure.
+[ -n "${KEEP_WORKDIR:-}" ] && echo "work directory: $WORKDIR" || trap 'rm -rf "$WORKDIR"' EXIT
+cp "$SCRIPT_DIR/fixtures/calib_base.3mf" "$WORKDIR/base.3mf"
+cd "$WORKDIR"
+
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); [ "${E2E_CONTINUE:-0}" = "1" ] || exit 1; }
+pass() { echo "PASS: $*"; }
+run() {
+    local name=$1; shift
+    mkdir -p "$name"
+    set +e
+    "$@" --slice 1 --outputdir "$name/out" > "$name/stdout" 2> "$name/stderr"
+    echo $? > "$name/rc"
+    set -e
+}
+show() { tail -n 12 "$1/stderr"; grep '^\[\[SLICER_EVENT\]\]' "$1/stdout" | grep -v -e engine_log -e '"progress"' | tail -n 6 || true; }
+
+# check NAME 'python expression over r (result.json), g (G-code settings), tags (event tags), ev (events by tag)'
+cat > check.py <<'PYEOF'
+import json, os, re, sys
+name, expr = sys.argv[1], sys.argv[2]
+r = {}
+if os.path.exists(name + "/out/result.json"):
+    r = json.load(open(name + "/out/result.json", encoding="utf-8"))
+g = {}
+path = name + "/out/plate_1.gcode"
+if os.path.exists(path):
+    for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.match(r"^; ([a-z0-9_]+) = (.*)$", line.rstrip("\r\n"))
+        if m:
+            g[m.group(1)] = m.group(2).strip()
+ev = {}
+prefix = "[[SLICER_EVENT]] "
+for line in open(name + "/stdout", encoding="utf-8", errors="replace"):
+    if line.startswith(prefix):
+        e = json.loads(line[len(prefix):])
+        ev.setdefault(e.get("tag"), []).append(e)
+        ev.setdefault("event:" + str(e.get("event")), []).append(e)
+tags = set(ev)
+rc = r.get("return_code")
+def used():   # the filaments the plate used
+    plates = r.get("sliced_plates") or [{}]
+    return sorted(f.get("id") for f in plates[0].get("filaments") or [])
+if not eval(expr):
+    print("  %s: not true: %s" % (name, expr))
+    print("  rc=%r error=%r" % (rc, (r.get("error_string") or "")[:200]))
+    print("  tags=%s" % sorted(t for t in tags if t and not t.startswith("event:")))
+    keys = re.findall(r'g\.get\("([a-z0-9_]+)"\)|g\["([a-z0-9_]+)"\]', expr)
+    print("  gcode=%s" % {a or b: g.get(a or b) for a, b in keys})
+    sys.exit(1)
+PYEOF
+check() { python3 check.py "$1" "$2" || { show "$1"; fail "$3"; }; }
+# Every slice that names a printer: sliced with presets, not on engine defaults.
+with_presets='rc == 0 and "event:preset_resolution_failed" not in tags and g.get("printer_settings_id", "") not in ("", "\"\"")'
+
+# --- the projects ---------------------------------------------------------
+python3 - <<'PYEOF'
+import json, zipfile
+def box(path, s, h):
+    v = [(x, y, z) for z in (0, h) for y in (0, s) for x in (0, s)]
+    f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for a, b, c in f:
+            o.write("facet normal 0 0 0\nouter loop\n")
+            for i in (a, b, c): o.write("vertex %g %g %g\n" % v[i])
+            o.write("endloop\nendfacet\n")
+        o.write("endsolid t\n")
+box("cube.stl", 20, 20)
+# The fixture (a Bambu Studio project for an X1 Carbon) with three settings
+# its maker changed, listed the way the app lists them when it saves.
+with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("maker.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/slice_info.config":
+            continue
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            d.update({"enable_support": "1", "wall_loops": "4", "sparse_infill_density": "33%"})
+            diff = list(d.get("different_settings_to_system") or [""])
+            keys = [k for k in diff[0].split(";") if k]
+            diff[0] = ";".join(keys + [k for k in ("enable_support", "wall_loops", "sparse_infill_density") if k not in keys])
+            d["different_settings_to_system"] = diff
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+kept='g.get("enable_support") == "1" and g.get("wall_loops") == "4" and g.get("sparse_infill_density") == "33%"'
+kept_event='"MakerSettingsKept" in tags and {"enable_support", "wall_loops", "sparse_infill_density"} <= set(ev["MakerSettingsKept"][0]["kept"])'
+
+A1M="Bambu Lab A1 mini 0.4 nozzle"
+U1="Snapmaker U1 (0.4 nozzle)"
+
+# --- 1. the maker's settings stay ----------------------------------------
+maker_case() {   # NAME BINARY PRINTER PROCESS FILAMENT
+    local e=$1 bin=$2 printer=$3 process=$4 filament=$5
+    run $e-asis "$bin" maker.3mf
+    check $e-asis "rc == 0 and $kept" "$e: the project as saved lost its maker's settings"
+    run $e-printer "$bin" maker.3mf --printer-preset "$printer"
+    check $e-printer "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$printer\"" "$e: the printer change did not slice for $printer"
+    check $e-printer "$kept" "$e: a printer change lost the maker's settings"
+    check $e-printer "$kept_event" "$e: a printer change did not say which maker's settings stayed"
+    run $e-named "$bin" maker.3mf --printer-preset "$printer" --process-preset "$process" --filament-preset "$filament"
+    check $e-named "$with_presets and $kept" "$e: a named process lost the maker's settings"
+    check $e-named "$kept_event" "$e: a named process did not say which maker's settings stayed"
+    # A setting the run gives wins over the maker's; the others stay.
+    run $e-flag "$bin" maker.3mf --printer-preset "$printer" --process-preset "$process" --filament-preset "$filament" --wall-loops 2
+    check $e-flag "$with_presets and g.get(\"wall_loops\") == \"2\" and g.get(\"enable_support\") == \"1\" and g.get(\"sparse_infill_density\") == \"33%\"" \
+        "$e: --wall-loops did not win over the maker's value, or the other settings were lost"
+    pass "$e keeps the maker's settings on a printer change"
+}
+maker_case bambu "$B" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"
+[ -z "$O" ] || maker_case orca "$O" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"
+[ -z "$S" ] || maker_case snapmaker "$S" "$U1" "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" "Snapmaker PLA Basic @U1"
+
+# --- 2. a two-colour project on a big bed, with the tower far right --------
+# Made by the BambuStudio engine for an H2D (350 mm wide, two nozzles): the
+# cube's sparse infill prints in filament 2, so both filaments are used.
+H2D="Bambu Lab H2D 0.4 nozzle"
+run h2d-make "$B" cube.stl --printer-preset "$H2D" --filament-preset "Bambu PLA Basic @BBL H2D" \
+    --filament-preset "Bambu PLA Basic @BBL H2D" --export-3mf h2d.3mf
+[ "$(cat h2d-make/rc)" = 0 ] || { show h2d-make; fail "the two-filament H2D project was not made"; }
+python3 - <<'PYEOF'
+import json, zipfile
+def variant(dst, colours, tower, listed):
+    with zipfile.ZipFile("h2d-make/out/h2d.3mf") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "Metadata/slice_info.config":
+                continue
+            if item.filename == "Metadata/project_settings.config":
+                d = json.loads(data)
+                d.update({"sparse_infill_filament": "2", "enable_prime_tower": tower,
+                          "wipe_tower_x": ["300"], "wipe_tower_y": ["250"], "filament_colour": colours})
+                diff = list(d.get("different_settings_to_system") or [""])
+                diff[0] = ";".join(listed)
+                d["different_settings_to_system"] = diff
+                data = json.dumps(d, indent=4).encode("utf-8")
+            zout.writestr(item, data)
+variant("two-colours.3mf", ["#FF0000", "#0000FF"], "1", ["sparse_infill_filament"])
+variant("one-colour.3mf", ["#FF0000", "#FF0000"], "1", ["sparse_infill_filament"])
+variant("tower-off.3mf", ["#FF0000", "#0000FF"], "0", ["sparse_infill_filament", "enable_prime_tower"])
+PYEOF
+P1S="Bambu Lab P1S 0.4 nozzle"
+P1S_FIL="Bambu PLA Basic @BBL P1S 0.4 nozzle"
+to_p1s=(--printer-preset "$P1S" --process-preset "0.20mm Standard @BBL X1C" --filament-preset "$P1S_FIL" --filament-preset "$P1S_FIL")
+tower_inside='float(g["wipe_tower_x"].split(",")[0]) + float(g.get("prime_tower_width", "35")) <= 256 and float(g["wipe_tower_y"].split(",")[0]) <= 256'
+
+run colours "$B" two-colours.3mf "${to_p1s[@]}"
+check colours "$with_presets" "two colours of one preset: the slice for the P1S failed"
+check colours 'g.get("enable_prime_tower") == "1" and "PrimeTowerOffOneFilament" not in tags' \
+    "two colours of one filament preset turned the prime tower off"
+check colours 'used() == [1, 2]' "two colours of one preset: both filaments were not used"
+check colours "$tower_inside" "the prime tower was left outside the P1S bed"
+pass "two colours of one preset keep the prime tower, inside the new bed"
+
+run onecolour "$B" one-colour.3mf "${to_p1s[@]}"
+check onecolour "$with_presets and g.get(\"enable_prime_tower\") == \"0\" and \"PrimeTowerOffOneFilament\" in tags" \
+    "one colour in every slot did not turn the prime tower off"
+pass "one colour in every slot turns the prime tower off"
+
+# The maker turned the tower off on a two-nozzle printer; the P1S has one.
+run toweroff "$B" tower-off.3mf --printer-preset "$P1S"
+check toweroff "$with_presets and g.get(\"enable_prime_tower\") == \"1\"" \
+    "a maker's prime tower off carried from a two-nozzle printer to a one-nozzle printer"
+check toweroff '"enable_prime_tower" in ev["MakerSettingsKept"][0]["not_kept"] and "enable_prime_tower" in r["settings_replaced_by_presets"]' \
+    "the prime tower setting that did not stay was not reported"
+check toweroff "$tower_inside" "the prime tower was left outside the P1S bed after the printer change"
+pass "the prime tower follows the new printer across a change of extruder count"
+
+# --- 3. a project for a printer the engine does not have -------------------
+# Snapmaker Orca ships no Bambu Lab H2D.
+if [ -n "$S" ]; then
+    run foreign "$S" two-colours.3mf --printer-preset "$U1"
+    check foreign "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$U1\"" \
+        "an H2D project was not sliced for the U1 on Snapmaker Orca"
+    check foreign '"ProjectPrinterNotInEngine" in tags and "PrinterModelNotInEngine" not in tags' \
+        "the H2D project for the U1 did not say its own printer is not in this engine"
+    check foreign 'g.get("sparse_infill_filament") == "2"' "the H2D project for the U1 lost the maker's setting"
+    run foreign-asis "$S" two-colours.3mf
+    check foreign-asis 'rc != 0 and "PrinterModelNotInEngine" in tags' \
+        "an H2D project with no printer named was not refused on Snapmaker Orca"
+    pass "snapmaker slices a project for a printer it does not have, for the printer the run names"
+fi
+
+[ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
+echo "PASS: printer change"
