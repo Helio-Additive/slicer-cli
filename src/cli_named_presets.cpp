@@ -13,6 +13,7 @@
 #include <iostream>
 #include "cli_events.hpp"
 #include "cli_preset_staging.hpp"
+#include "cli_project_archive.hpp"
 #include "cli_printer_catalog.hpp"
 #include "cli_snapmaker.hpp"
 #include "desktop_presets.hpp"
@@ -753,6 +754,96 @@ bool resolve_named_presets(CliRunContext& context, const CliOptions& o, Slic3r::
 /// --list-presets [--printer NAME]: the system presets of this engine, as one
 /// JSON document. With a printer: the processes and filaments it can use,
 /// and its defaults.
+bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, const Slic3r::Model& model,
+                                  const std::string& input_file, int& code, std::string& error) {
+    if (!context.g_preset_config)
+        return true;
+    const auto* named = context.g_preset_config->option<Slic3r::ConfigOptionStrings>("filament_settings_id");
+    const size_t have = named ? named->values.size() : 0;
+    int highest = 0;
+    for (const Slic3r::ModelObject* object : model.objects) {
+        if (object->config.option("extruder"))
+            highest = std::max(highest, object->config.extruder());
+        for (const Slic3r::ModelVolume* volume : object->volumes) {
+            if (volume->config.option("extruder"))
+                highest = std::max(highest, volume->config.extruder());
+#ifdef ENGINE_ORCA
+            for (int filament : volume->get_extruders())
+#else
+            for (int filament : volume->get_extruders({}))
+#endif
+                highest = std::max(highest, filament);
+        }
+    }
+    // set_num_filaments stops at the engine's filament limit.
+    const size_t wanted = size_t(std::min(highest, int(Slic3r::EnforcerBlockerType::ExtruderMax)));
+    if (have == 0 || wanted <= have)
+        return true;
+
+    CliOptions more = o;
+    more.filament_presets = named->values;
+    more.filament_presets.resize(wanted, named->values.back());
+    auto resolved = std::make_unique<Slic3r::DynamicPrintConfig>();
+    if (!resolve_named_presets(context, more, *resolved, code, error))
+        return false;
+    auto* colours = resolved->option<Slic3r::ConfigOptionStrings>("filament_colour");
+    if (colours == nullptr || colours->values.size() <= have) {
+        // The printer does not take that many filaments (a switch that trims
+        // them): the run keeps what the printer takes.
+        context.g_preset_config = std::move(resolved);
+        return true;
+    }
+    // Colours: the one the 3MF's own settings file states for a filament
+    // (every filament it states, the named ones too, so the plate's colours
+    // are the file's); else, for a new filament, the next of the app's list (get_next_color_for_filament,
+    // Plater.cpp 11230-11252 at 56a57d0; OrcaSlicer 8533-8558 at f92a7c0, the
+    // same list in Snapmaker Orca 11280 at bac6fd5). A copy with the last
+    // filament's colour would be the same filament again, and the prime
+    // tower goes off when every filament is the same.
+#ifdef ENGINE_ORCA
+    static const char* const app_colours[] = {"#00C1AE", "#F4E2C1", "#ED1C24", "#00FF7F", "#F26722", "#FFEB31",
+                                              "#7841CE", "#115877", "#ED1E79", "#2EBDEF", "#345B2F", "#800080",
+                                              "#FA8173", "#800000", "#F7B763", "#A4C41E"};
+#else
+    static const char* const app_colours[] = {"#FFFF00", "#FF0000", "#0000FF", "#00FFFF", "#C0C0C0", "#FFFFFF",
+                                              "#000000", "#007FFF", "#8B00FF", "#66FF00", "#FFD700", "#002364",
+                                              "#FF00FF", "#082567", "#7FFFD4", "#FFBF00"};
+#endif
+    std::vector<std::string> stated;
+    if (std::string text; boost::algorithm::iends_with(input_file, ".3mf") &&
+                          slicer_cli::read_zip_member(input_file, "Metadata/project_settings.config", text)) {
+        try {
+            const nlohmann::json settings = nlohmann::json::parse(text);
+            if (const auto it = settings.find("filament_colour"); it != settings.end() && it->is_array())
+                for (const auto& value : *it)
+                    stated.push_back(value.is_string() ? value.get<std::string>() : std::string());
+        } catch (...) {
+            // Not JSON: no colours stated.
+        }
+    }
+    auto* multi = resolved->option<Slic3r::ConfigOptionStrings>("filament_multi_colour");
+    for (size_t i = 0, next = 0; i < colours->values.size(); ++i) {
+        const bool file_states = i < stated.size() && !stated[i].empty();
+        if (i < have && !file_states)
+            continue;   // a filament the run named, with its preset's colour
+        const std::string colour = file_states ? stated[i] : app_colours[next++ % 16];
+        colours->values[i] = colour;
+        if (multi != nullptr && i < multi->values.size())
+            multi->values[i] = colour;
+    }
+    const size_t now = colours->values.size();
+    context.g_preset_config = std::move(resolved);
+    emit_event({{"event","presets_resolved"}, {"tag","FilamentsAddedForModel"},
+                {"filaments_named", have}, {"filaments", now}, {"highest_filament_used", highest},
+                {"filament_added", more.filament_presets.back()},
+                {"message","The model uses filament " + std::to_string(highest) + " and the run named " +
+                           std::to_string(have) + (have == 1 ? " filament: " : " filaments: ") +
+                           std::to_string(now - have) + " more of '" + more.filament_presets.back() +
+                           "' were added, each with its own colour, as the desktop app adds them when it loads a "
+                           "model. Name every filament with --filament-preset to choose them."}});
+    return true;
+}
+
 int run_list_presets(const CliOptions& o, const std::string& printer_name) {
     namespace fs = boost::filesystem;
     struct Cleanup { fs::path dir; ~Cleanup() { remove_owned_temp_dir(dir); } } cleanup;

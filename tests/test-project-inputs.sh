@@ -19,7 +19,7 @@
 #   - --engine-info states each object's size, triangles, bodies and whether
 #     it is a closed solid, and the slice says when a file holds several bodies;
 #   - a PrusaSlicer project keeps each part's filament, and a part in a
-#     filament the run does not have is reported;
+#     filament the run did not name gets that filament;
 #   - colours on single triangles, which no command line imports, are named;
 #   - the "needs support" warning states the layers and heights without support;
 #   - the result states the start routine's time on its own;
@@ -171,6 +171,15 @@ no_settings_case() {   # NAME BINARY PRINTER FILAMENT
     check $e-nosettings "$with_presets" "$e: a 3MF with an empty settings file was not sliced with the named presets"
     check $e-nosettings 'used == [2] or used == [1, 2]' "$e: a 3MF with an empty settings file lost its part's filament"
     check $e-nosettings 'g.get("filament_settings_id", "").count("'"$filament"'") == 2' "$e: the two named filaments are not the run's filaments"
+    # One filament named for a model whose part is in filament 2: the run gets
+    # a second filament, a copy of the first with its own colour, as the apps
+    # give a loaded model the filaments it uses (add_missing_filaments,
+    # Plater.cpp 11697-11720 at 56a57d0; 9373-9392 at f92a7c0).
+    run $e-nosettings-one "$bin" no-settings.3mf --printer-preset "$printer" --filament-preset "$filament"
+    check $e-nosettings-one 'rc == 0 and "FilamentsAddedForModel" in tags and "PlateFilamentNotDefined" not in tags and (used == [2] or used == [1, 2])' \
+        "$e: a part in a filament the run did not name was not given its filament"
+    check $e-nosettings-one 'g.get("filament_settings_id", "").count("'"$filament"'") == 2 and len(set(g.get("filament_colour", "").split(";"))) == 2' \
+        "$e: the added filament is not a copy of the named one with its own colour"
     pass "$e slices a 3MF with an empty settings file with the named presets"
 }
 no_settings_case bambu "$B" "$X1C" "$X1C_FIL"
@@ -383,8 +392,8 @@ prusa_case() {   # NAME BINARY PRINTER FILAMENT
     check $e-prusa 'rc == 0 and "PrusaSlicerProjectRead" in tags and used == [1, 2]' \
         "$e: a PrusaSlicer project's second part did not print in its own filament"
     run $e-prusa-one "$bin" prusa.3mf --printer-preset "$printer" --filament-preset "$filament"
-    check $e-prusa-one 'rc == 0 and "PlateFilamentNotDefined" in tags and "filament 2" in msg["PlateFilamentNotDefined"]' \
-        "$e: a part in a filament the run does not have was printed in another without a word"
+    check $e-prusa-one 'rc == 0 and "FilamentsAddedForModel" in tags and used == [1, 2]' \
+        "$e: a PrusaSlicer project's second part was not given its filament"
     run $e-prusa-paint "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament"
     check $e-prusa-paint 'rc == 0 and "PrusaSlicerProjectRead" in tags and used == [1, 2]' \
         "$e: a PrusaSlicer project's paint did not print in its own filament"

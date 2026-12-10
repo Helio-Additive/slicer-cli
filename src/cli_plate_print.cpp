@@ -772,6 +772,16 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
                            " file that states its layer_change_gcode, or the printer preset"
                            " (--printer-preset).";
         }
+        // Organic tree supports with a variable layer height (Print.cpp
+        // 2515-2523 at f92a7c0: organic, or the default style, which
+        // OrcaSlicer reads as organic). The sentence states the rule; add
+        // the two settings that keep the supports and the layer heights.
+        if (message.find("Variable layer height is not supported with Organic supports") != std::string::npos) {
+            while (!message.empty() && (message.back() == '\n' || message.back() == ' '))
+                message.pop_back();
+            message += " Pass --support-style tree_hybrid (or tree_slim, tree_strong), or --support-type"
+                       " \"normal(auto)\", to keep the supports and the layer heights.";
+        }
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
         // OrcaSlicer from 2.5 checks the prime tower before it slices: partly
         // outside the printable area, on an exclusion area or on the clumping
@@ -999,8 +1009,15 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
     // 7111-7116 at 5873b5f). Print::process() sets the conflict
     // result in both engines (Print.cpp 2396 / 2553).
     if (o.slice_mode) {
-        const std::string conflict = print.get_conflict_string();
+        std::string conflict = print.get_conflict_string();
         if (!conflict.empty()) {
+            // Two objects, not the prime tower: their toolpaths cross where
+            // they stand (supports and brims count), and the official
+            // sentence names only the tower. Spacing the plate again is the
+            // way out, unless the run has done it already.
+            if (!boost::algorithm::icontains(conflict, "tower") && !context.objects_arranged)
+                conflict += ". The prime tower is not part of it: these two objects' toolpaths cross (supports and "
+                            "brims count). Give --arrange 1 to space the plate's objects again";
             set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".");
             emit_event({{"event","plate_error"}, {"tag","GcodePathConflicts"}, {"message", conflict}});
             return 1;

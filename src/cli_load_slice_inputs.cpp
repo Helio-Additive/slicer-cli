@@ -1268,6 +1268,17 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     const RunBackupDetach detach_run_model{model};
     if (load_input_geometry(context, o, loaded_project, plate_plan, outcome, plate_id, settings, inputs) != 0)
         return 1;
+    // Model files with presets by name: the run gets the filaments the
+    // model uses, as the apps give them (cli_named_presets.hpp).
+    if (inputs.geometry_input) {
+        int code = 0;
+        std::string error;
+        if (!slicer_cli::add_filaments_the_model_uses(context, o, model, input_file, code, error)) {
+            emit_event({{"event","preset_error"}, {"tag","NamedPresetRefused"}, {"message", error}});
+            set_outcome_failure(outcome, code, error);
+            return 1;
+        }
+    }
 
     if (finish_loaded_geometry(o, loaded_project, plate_plan, outcome, plate_id, config,
             inputs) != 0)

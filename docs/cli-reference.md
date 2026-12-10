@@ -92,6 +92,18 @@ Snapmaker Orca keep one per filament. Each filament takes the value
 (`config_normalized` event `FilamentSettingReadPerFilament`) and the project
 loads over its presets like any other.
 
+The filaments a model uses. Model files sliced with presets by name get a
+filament for every filament number their objects, parts or paint use, as the
+desktop apps give a loaded model: with one `--filament-preset` and a part in
+filament 3, the run has three filaments. Each added filament is a copy of the
+last one named. The filaments take the colours the 3MF's own settings file
+states; an added filament the file states no colour for takes the next colour
+of the app's list (`presets_resolved` event
+`FilamentsAddedForModel`). Name every filament to choose them. With settings
+files in place of presets the run has the filaments the files bring, and a
+plate that uses a higher number draws a `warning` event
+`PlateFilamentNotDefined`.
+
 One filament per toolhead. On a printer with several nozzles that does not
 feed many filaments to one nozzle (the Snapmaker U1 has four toolheads), a
 plate that uses more filaments than the printer has toolheads is refused
@@ -344,12 +356,14 @@ whose printer has other extruder clearances, is arranged again (`arranged` /
 `ClearanceArrange`); `--slice 0` is never re-arranged. Works in the BambuStudio
 build only after a printer change; in the OrcaSlicer build with or without one.
 
-In the BambuStudio build, a project moved to a printer with another nozzle
-diameter (an H2D project given the H2D 0.6 mm printer file) keeps the file's
-nozzles only on an extruder where they hold the new diameter, as the Bambu
-Studio app does; another extruder takes the new printer's default nozzles
-(event `config_normalized` / `ProjectNozzlesFitToPrinter`). On a printer with a
-nozzle rack, an extruder keeps its nozzles while any is installed.
+In the BambuStudio build, a project moved to another printer keeps the file's
+nozzles only on the same printer model (an H2D project given the H2D 0.6 mm
+printer), and there only on an extruder where they hold the new diameter, as
+the Bambu Studio app does; another extruder, and every extruder of another
+model, takes the new printer's default nozzles (event `config_normalized` /
+`ProjectNozzlesFitToPrinter`). On a printer with a nozzle rack, an extruder
+keeps its nozzles while any is installed. A plate's own filament map does not
+go to a printer with one extruder: every filament is on extruder 1 there.
 
 Which process settings such a change slices with differs between the two
 binaries. The BambuStudio build keeps the project's own process and only points
@@ -977,7 +991,7 @@ for -2):
 | -68 | A filament cannot print on the extruder its map names |
 | -69 | A mixed filament is not valid: its components are different material types, or its slot has no filament of its own (`slicer_cli-orcaslicer`) |
 | -100 | Slicing failed |
-| -101 | G-code path conflicts |
+| -101 | G-code path conflicts. Between two objects, `--arrange 1` spaces the plate again |
 | -102 | G-code in an area a multi-extruder printer cannot reach |
 | -103 | A filament cannot print on the first layer of this plate type |
 | -104 | G-code outside the printable area |
