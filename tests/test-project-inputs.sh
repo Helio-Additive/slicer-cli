@@ -9,9 +9,26 @@
 #     over its presets on OrcaSlicer and Snapmaker Orca like any other project;
 #   - a model the run scales to a normal size is not called "very small", and
 #     one it does not scale still is;
-#   - the result gives the time of each feature on every engine.
+#   - the result gives the time of each feature on every engine;
+#   - a plate with more filaments than the printer has toolheads is refused,
+#     and a job with more filaments than toolheads says so;
+#   - a plate that purges a third of its filament or time says so, with numbers;
+#   - a G-code warning is a sentence with its values, never the bare key, and
+#     the timelapse note is a tip on a run that did not ask for timelapse;
+#   - the G-code header's bed temperature is the plate's in use;
+#   - --engine-info states each object's size, triangles, bodies and whether
+#     it is a closed solid, and the slice says when a file holds several bodies;
+#   - a PrusaSlicer project keeps each part's filament, and a part in a
+#     filament the run does not have is reported;
+#   - colours on single triangles, which no command line imports, are named;
+#   - the "needs support" warning states the layers and heights without support;
+#   - the result states the start routine's time on its own;
+#   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
+#   - --convert-unit says when it converted nothing.
 # Usage: tests/test-project-inputs.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
 set -euo pipefail
+# Python prints file and object names as UTF-8 on every system (Windows defaults to cp1252).
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 
 B="${1:?usage: $0 /path/to/slicer_cli [/path/to/slicer_cli-orcaslicer [/path/to/slicer_cli-snapmaker]]}"
 O="${2:-}"
@@ -48,15 +65,22 @@ g = {}
 path = name + "/out/plate_1.gcode"
 if os.path.exists(path):
     for line in open(path, encoding="utf-8", errors="replace"):
-        m = re.match(r"^; ([a-z0-9_]+) = (.*)$", line.rstrip("\r\n"))
+        m = re.match(r"^; ([a-z0-9_]+) = (.*)$", line.rstrip("\r\n")) or re.match(r"^; (total filament [a-z]+ \[[a-z^0-9]+\]) : (.*)$", line.rstrip("\r\n"))
         if m:
             g[m.group(1)] = m.group(2).strip()
-tags = set()
+tags, msg, level, events = set(), {}, {}, []
 prefix = "[[SLICER_EVENT]] "
 for line in open(name + "/stdout", encoding="utf-8", errors="replace"):
     if line.startswith(prefix):
         e = json.loads(line[len(prefix):])
+        events.append(e)
         tags.add(e.get("tag")); tags.add("event:" + str(e.get("event")))
+        msg[e.get("tag")] = str(e.get("message") or ""); level[e.get("tag")] = e.get("level")
+info = {}
+if os.path.exists(name + "/info.json"):
+    info = json.load(open(name + "/info.json", encoding="utf-8"))
+models = info.get("models") or [{}]
+warnings = plate.get("warnings") or []
 rc = r.get("return_code")
 used = sorted(f.get("id") for f in plate.get("filaments") or [])
 times = plate.get("feature_type_times") or {}
@@ -67,6 +91,10 @@ if not eval(expr):
     sys.exit(1)
 PYEOF
 check() { python3 check.py "$1" "$2" || { show "$1"; fail "$3"; }; }
+info() {   # info NAME BINARY FILE: --engine-info of the file
+    mkdir -p "$1"; : > "$1/stdout"; : > "$1/stderr"
+    "$2" --engine-info "$3" > "$1/info.json" 2> "$1/stderr" || true
+}
 with_presets='rc == 0 and "event:preset_resolution_failed" not in tags and g.get("printer_settings_id", "") not in ("", "\"\"")'
 
 python3 - <<'PYEOF'
@@ -82,6 +110,17 @@ def box(path, s, h):
         o.write("endsolid t\n")
 box("cube.stl", 20, 20)
 box("meters.stl", 0.02, 0.02)   # the same cube, saved in meters
+# Two cubes 10 mm apart in one file: two bodies, one object.
+import io
+def facets(s, h, ox):
+    b = io.StringIO()
+    v = [(x + ox, y, z) for z in (0, h) for y in (0, s) for x in (0, s)]
+    for a, c, d in [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]:
+        b.write("facet normal 0 0 0\nouter loop\n")
+        for i in (a, c, d): b.write("vertex %g %g %g\n" % v[i])
+        b.write("endloop\nendfacet\n")
+    return b.getvalue()
+open("bodies.stl", "w").write("solid t\n" + facets(20, 20, 0) + facets(20, 20, 30) + "endsolid t\n")
 PYEOF
 
 X1C="Bambu Lab X1 Carbon 0.4 nozzle"
@@ -148,11 +187,12 @@ notes_case() {   # NAME BINARY FILAMENTS-USED
     check $e-notes "$3" "$e: a Bambu Studio project lost a filament"
     pass "$e loads a Bambu Studio project over its presets"
 }
-# The sparse infill is in filament 2. Snapmaker Orca 2.4.1 prints an object
-# whose own filament is set in that filament throughout, as its desktop does,
-# so only filament 1 is used there.
+# The sparse infill is in filament 2 and the object's own filament is 1.
+# BambuStudio and OrcaSlicer 2.5 print the infill in filament 2. Snapmaker
+# Orca 2.4.1 gives an object's own filament to its walls and infill
+# (PrintObject.cpp 3238-3247 at bac6fd5), so it uses filament 1 only.
 [ -z "$O" ] || notes_case orca "$O" 'used == [1, 2]'
-[ -z "$S" ] || notes_case snapmaker "$S" '1 in used'
+[ -z "$S" ] || notes_case snapmaker "$S" 'used == [1]'
 
 
 # --- 3. the unit warning looks at the size the run slices -------------------
@@ -176,12 +216,281 @@ times_case() {   # NAME BINARY PRINTER
     run $e-times "$bin" cube.stl --printer-preset "$printer"
     check $e-times 'rc == 0 and {"Outer wall", "Inner wall", "Sparse infill"} <= set(times) and all(t > 0 for t in times.values())' \
         "$e: the result has no time for each feature"
-    check $e-times 'max(times.values()) < plate["total_predication"]' "$e: one feature takes longer than the whole print"
+    # Travel is also inside the features it happens in, so it is left out of the sum.
+    check $e-times 'sum(t for k, t in times.items() if k != "Travel") <= plate["total_predication"] * 1.01' \
+        "$e: the feature times add up to more than the print time"
     pass "$e gives the time of each feature"
 }
 times_case bambu "$B" "$X1C"
 [ -z "$O" ] || times_case orca "$O" "$X1C"
 [ -z "$S" ] || times_case snapmaker "$S" "$U1"
+
+# --- 5. one filament per toolhead (the Snapmaker U1 has four) ---------------
+toolheads_case() {   # BINARY
+    local bin=$1 i u5=() u4=()
+    for i in 1 2 3 4 5; do cp cube.stl c$i.stl; u5+=(--filament-preset "$U1_FIL"); done
+    u4=("${u5[@]:0:8}")
+    run u1-five "$bin" c1.stl c2.stl c3.stl c4.stl c5.stl --printer-preset "$U1" "${u5[@]}" --arrange 1 --export-3mf five.3mf
+    [ "$(cat u1-five/rc)" = 0 ] || { show u1-five; fail "snapmaker: the five-object project was not made"; return; }
+    python3 - <<'PYEOF'
+import copy, re, zipfile
+def write(name, filaments):
+    it = iter(filaments)
+    with zipfile.ZipFile("u1-five/out/five.3mf") as zin, zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename in ("Metadata/slice_info.config", "Metadata/plate_1.gcode", "Metadata/plate_1.gcode.md5"):
+                continue
+            if item.filename == "Metadata/model_settings.config":
+                text, n = re.subn(r'key="extruder" value="\d+"', lambda m: 'key="extruder" value="%d"' % next(it), data.decode("utf-8"))
+                assert n == 5, "the made project has %d extruder lines, not 5" % n
+                data = text.encode("utf-8")
+            zout.writestr(copy.copy(item), data)
+write("five-used.3mf", [1, 2, 3, 4, 5])   # five filaments on the plate
+write("four-used.3mf", [1, 2, 3, 4, 4])   # five in the job, four on the plate
+write("high-used.3mf", [5, 5, 5, 5, 5])   # one on the plate, and it is filament 5
+PYEOF
+    run u1-five-used "$bin" five-used.3mf
+    check u1-five-used 'rc not in (0, None) and "MoreFilamentsThanToolheads" in tags and "4 toolheads" in r["error_string"]' \
+        "snapmaker: a U1 plate with five filaments was not refused"
+    [ ! -e u1-five-used/out/plate_1.gcode ] || fail "snapmaker: a refused U1 plate left a G-code"
+    run u1-four-used "$bin" four-used.3mf
+    check u1-four-used 'rc == 0 and used == [1, 2, 3, 4] and "MoreFilamentsThanToolheads" in tags and "5 filaments" in msg["MoreFilamentsThanToolheads"]' \
+        "snapmaker: a job with five filaments and four on the plate did not slice with a warning"
+    run u1-high-used "$bin" high-used.3mf
+    check u1-high-used 'rc not in (0, None) and "T4" in r["error_string"] and "filaments 1 to 4" in r["error_string"]' \
+        "snapmaker: a U1 plate that would call tool T4 was not refused"
+    [ ! -e u1-high-used/out/plate_1.gcode ] || fail "snapmaker: a U1 plate that would call tool T4 left a G-code"
+    run u1-four "$bin" cube.stl --printer-preset "$U1" "${u4[@]}"
+    check u1-four 'rc == 0 and "MoreFilamentsThanToolheads" not in tags' "snapmaker: four filaments on a U1 drew the toolhead warning"
+    pass "snapmaker checks a plate's filaments against the toolheads"
+}
+[ -z "$S" ] || toolheads_case "$S"
+
+# --- 6. purge waste ----------------------------------------------------------
+# The two-filament project changes filament on every layer of a 20 mm cube.
+run bambu-purge "$B" project.3mf
+check bambu-purge 'rc == 0 and "ExcessivePurgeWaste" in tags' "bambu: a plate that purges most of its filament did not say so"
+check bambu-purge 'any(w["tag"] == "ExcessivePurgeWaste" and w["waste_g"] > 0 and 0.3 <= max(w["waste_share"], w["flush_time_share"]) <= 1 and w["filament_changes"] > 0 for w in warnings)' \
+    "bambu: the purge warning has no numbers in the result"
+check bambu-times '"ExcessivePurgeWaste" not in tags' "bambu: a one-filament plate drew the purge warning"
+pass "bambu warns about purge waste, with numbers"
+
+# --- 7. G-code warnings are sentences ----------------------------------------
+sentences='all(e["message"] != e["tag"] and " " in e["message"] for e in events if e.get("event") == "slice_warning")'
+A1="Bambu Lab A1 0.4 nozzle"
+run bambu-a1 "$B" cube.stl --printer-preset "$A1"
+check bambu-a1 "rc == 0 and $sentences" "bambu: a G-code warning is a bare key"
+check bambu-a1 'level.get("not_support_traditional_timelapse") in (None, "tip")' \
+    "bambu: the timelapse note is an error on a run that did not ask for timelapse"
+# --- 8. the header's bed temperature is the plate's in use (BambuStudio) ----
+check bambu-a1 'g.get("curr_bed_type") == "Textured PEI Plate" and g["bed_temperature_initial_layer"] == g["textured_plate_temp_initial_layer"] and g["bed_temperature"] == g["textured_plate_temp"]' \
+    "bambu: the G-code header's bed temperature is not the plate's in use"
+# The header's filament volume is in cm3: grams over density.
+check bambu-a1 'abs(float(g["total filament volume [cm^3]"].split(",")[0]) - plate["filaments"][0]["total_used_g"] / float(g["filament_density"].split(",")[0])) < 0.05' \
+    "bambu: the header's filament volume is not in cm3"
+pass "bambu words its G-code warnings and states the bed temperature in use"
+if [ -n "$S" ]; then
+    check snapmaker-times "rc == 0 and $sentences" "snapmaker: a G-code warning is a bare key"
+    check snapmaker-times '"bed_temperature_too_high_than_filament" not in tags or ("softens at" in msg["bed_temperature_too_high_than_filament"] and "The bed reaches" in msg["bed_temperature_too_high_than_filament"])' \
+        "snapmaker: the bed temperature warning does not name the two temperatures"
+    pass "snapmaker words its G-code warnings"
+fi
+[ -z "$O" ] || { check orca-times "rc == 0 and $sentences" "orca: a G-code warning is a bare key"; pass "orca words its G-code warnings"; }
+
+# --- 9. what --engine-info says about a model -------------------------------
+info_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
+    info $e-info-cube "$bin" cube.stl
+    check $e-info-cube 'len(models) == 1 and abs(models[0]["size_x"] - 20) < 1e-6 and abs(models[0]["size_z"] - 20) < 1e-6 and models[0]["number_of_facets"] == 12 and models[0]["manifold"] and models[0]["number_of_parts"] == 1 and abs(models[0]["volume"] - 8000) < 1 and models[0]["looks_like"] is None' \
+        "$e: --engine-info does not state a cube's size, triangles and bodies"
+    info $e-info-meters "$bin" meters.stl
+    check $e-info-meters 'models[0]["looks_like"] == "meters"' "$e: --engine-info does not say a model looks like meters"
+    info $e-info-bodies "$bin" bodies.stl
+    check $e-info-bodies 'models[0]["number_of_parts"] == 2 and models[0]["number_of_facets"] == 24' "$e: --engine-info does not count a file's bodies"
+    info $e-info-project "$bin" project.3mf
+    check $e-info-project 'len(models) == 1 and abs(models[0]["size_x"] - 20) < 1e-6' "$e: --engine-info states no model facts for a project"
+    run $e-bodies "$bin" bodies.stl --printer-preset "$printer"
+    check $e-bodies 'rc == 0 and "ModelHasSeveralBodies" in tags and "2 separate bodies" in msg["ModelHasSeveralBodies"]' \
+        "$e: a file with two bodies was sliced as one object without a word"
+    check $e-times '"ModelHasSeveralBodies" not in tags and "MeshRepaired" not in tags and "MeshNotClosed" not in tags' \
+        "$e: a clean cube drew a mesh warning"
+    pass "$e states a model's facts"
+}
+info_case bambu "$B" "$X1C"
+[ -z "$O" ] || info_case orca "$O" "$X1C"
+[ -z "$S" ] || info_case snapmaker "$S" "$U1"
+
+# --- 10. a PrusaSlicer project keeps each part's filament -------------------
+# Two cubes in one object, the second in filament 2, written the way
+# PrusaSlicer writes a project: no relationships file for the model part, its
+# name in the Application metadata, the parts in Metadata/Slic3r_PE_model.config.
+python3 - <<'PYEOF'
+import zipfile
+def cube(s, ox):
+    v = [(x + ox, y, z) for z in (0, s) for y in (0, s) for x in (0, s)]
+    f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+    return v, f
+va, fa = cube(20, 0); vb, fb = cube(20, 30)
+vertices = "".join('<vertex x="%g" y="%g" z="%g"/>' % p for p in va + vb)
+triangles = "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % t for t in fa) + \
+            "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % tuple(i + 8 for i in t) for t in fb)
+model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+         '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+         'xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n'
+         '<metadata name="slic3rpe:Version3mf">1</metadata>\n'
+         '<metadata name="Application">PrusaSlicer-2.7.4</metadata>\n'
+         '<resources><object id="1" type="model"><mesh><vertices>' + vertices + '</vertices><triangles>' + triangles +
+         '</triangles></mesh></object></resources>\n'
+         '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 0" printable="1"/></build>\n</model>\n')
+def volume(first, last, name, extruder):
+    return ('  <volume firstid="%d" lastid="%d">\n'
+            '   <metadata type="volume" key="name" value="%s"/>\n'
+            '   <metadata type="volume" key="volume_type" value="ModelPart"/>\n'
+            '   <metadata type="volume" key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
+            '   <metadata type="volume" key="extruder" value="%d"/>\n'
+            '  </volume>\n') % (first, last, name, extruder)
+config = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n <object id="1" instances_count="1">\n'
+          '  <metadata type="object" key="name" value="two"/>\n' + volume(0, 11, "left", 1) + volume(12, 23, "right", 2) +
+          ' </object>\n</config>\n')
+with zipfile.ZipFile("prusa.3mf", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+               '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               '<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    z.writestr("3D/3dmodel.model", model)
+    z.writestr("Metadata/Slic3r_PE_model.config", config)
+# The same file with both parts in filament 1 and the second cube painted in
+# filament 2 (PrusaSlicer's multi-material painting: "8" is a whole triangle
+# in state 2).
+painted = model.replace('<triangle v1="', '<triangle slic3rpe:mmu_segmentation="8" v1="')
+head, tail = painted.split("<triangles>")
+first = tail.split("/>", 12)
+tail = "/>".join(t.replace(' slic3rpe:mmu_segmentation="8"', "") for t in first[:12]) + "/>" + first[12]
+with zipfile.ZipFile("prusa.3mf") as zin, zipfile.ZipFile("prusa-paint.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for name in zin.namelist():
+        data = zin.read(name)
+        if name == "3D/3dmodel.model":
+            data = (head + "<triangles>" + tail).encode("utf-8")
+        if name == "Metadata/Slic3r_PE_model.config":
+            data = data.replace(b'key="extruder" value="2"', b'key="extruder" value="1"')
+        zout.writestr(name, data)
+PYEOF
+prusa_case() {   # NAME BINARY PRINTER FILAMENT
+    local e=$1 bin=$2 printer=$3 filament=$4
+    run $e-prusa "$bin" prusa.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament"
+    check $e-prusa 'rc == 0 and "PrusaSlicerProjectRead" in tags and used == [1, 2]' \
+        "$e: a PrusaSlicer project's second part did not print in its own filament"
+    run $e-prusa-one "$bin" prusa.3mf --printer-preset "$printer" --filament-preset "$filament"
+    check $e-prusa-one 'rc == 0 and "PlateFilamentNotDefined" in tags and "filament 2" in msg["PlateFilamentNotDefined"]' \
+        "$e: a part in a filament the run does not have was printed in another without a word"
+    run $e-prusa-paint "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament"
+    check $e-prusa-paint 'rc == 0 and "PrusaSlicerProjectRead" in tags and used == [1, 2]' \
+        "$e: a PrusaSlicer project's paint did not print in its own filament"
+    check $e-times '"PlateFilamentNotDefined" not in tags' "$e: a one-filament cube drew the missing-filament warning"
+    pass "$e reads a PrusaSlicer project's filaments"
+}
+prusa_case bambu "$B" "$X1C" "$X1C_FIL"
+[ -z "$O" ] || prusa_case orca "$O" "$X1C" "$X1C_FIL"
+[ -z "$S" ] || prusa_case snapmaker "$S" "$U1" "$U1_FIL"
+
+# --- 11. colours no command line imports are named ---------------------------
+# A plain 3MF whose triangles carry colours of a colour group.
+python3 - <<'PYEOF'
+import zipfile
+v = [(x, y, z) for z in (0, 20) for y in (0, 20) for x in (0, 20)]
+f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+vertices = "".join('<vertex x="%g" y="%g" z="%g"/>' % p for p in v)
+triangles = "".join('<triangle v1="%d" v2="%d" v3="%d" pid="2" p1="%d"/>' % (t + (i % 2,)) for i, t in enumerate(f))
+model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+         '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+         'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n'
+         '<resources><m:colorgroup id="2"><m:color color="#FF0000FF"/><m:color color="#0000FFFF"/></m:colorgroup>'
+         '<object id="1" type="model"><mesh><vertices>' + vertices + '</vertices><triangles>' + triangles +
+         '</triangles></mesh></object></resources>\n<build><item objectid="1"/></build>\n</model>\n')
+with zipfile.ZipFile("colours.3mf", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+               '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               '<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    z.writestr("3D/3dmodel.model", model)
+PYEOF
+colours_case() {   # NAME BINARY PRINTER FILAMENT
+    local e=$1 bin=$2 printer=$3 filament=$4
+    run $e-colours "$bin" colours.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament"
+    check $e-colours 'rc == 0 and "ColoursNotImported" in tags' "$e: a 3MF with coloured triangles was sliced in one colour without a word"
+    check $e-nosettings '"ColoursNotImported" not in tags' "$e: a 3MF without triangle colours drew the colour warning"
+    pass "$e names the colours it does not import"
+}
+colours_case bambu "$B" "$X1C" "$X1C_FIL"
+[ -z "$O" ] || colours_case orca "$O" "$X1C" "$X1C_FIL"
+[ -z "$S" ] || colours_case snapmaker "$S" "$U1" "$U1_FIL"
+
+# --- 11b. the "needs support" warning says where -----------------------------
+# A column with an arm 30 mm out to one side at z 16 to 20, and no support.
+python3 - <<'PYEOF'
+def facets(x0, x1, y0, y1, z0, z1):
+    v = [(x, y, z) for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)]
+    out = ""
+    for a, b, c in [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]:
+        out += "facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % v[i] for i in (a, b, c)) + "endloop\nendfacet\n"
+    return out
+open("arm.stl", "w").write("solid t\n" + facets(0, 10, 0, 10, 0, 20) + facets(5, 40, 0, 10, 16, 20) + "endsolid t\n")
+PYEOF
+arm_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
+    run $e-arm "$bin" arm.stl --printer-preset "$printer"
+    check $e-arm 'rc == 0 and any(w["tag"] == "SlicingNeedSupportOn" and 15 < w.get("z_from", 0) < 17.5 and w["first_layer"] <= w["last_layer"] and "layers " in w["message"] for w in warnings)' \
+        "$e: the needs-support warning does not say where the unsupported regions are"
+    check $e-arm '"UnsupportedRegions" in tags' "$e: no event names the unsupported layers"
+    pass "$e says where a model needs support"
+}
+arm_case bambu "$B" "$X1C"
+[ -z "$O" ] || arm_case orca "$O" "$X1C"
+[ -z "$S" ] || arm_case snapmaker "$S" "$U1"
+
+# --- 12. the start routine has its own time ---------------------------------
+start_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2
+    check $e-times 'plate["prepare_predication"] > 0 and plate["main_predication"] <= plate["total_predication"] - plate["prepare_predication"] + 1' \
+        "$e: the result does not state the start routine's time"
+}
+start_case bambu "$B"
+[ -z "$O" ] || start_case orca "$O"
+[ -z "$S" ] || start_case snapmaker "$S"
+if [ -n "$O" ]; then
+    # OrcaSlicer 2.4 estimated 26 minutes for the Prusa MK4S's start routine.
+    run orca-mk4s "$O" cube.stl --printer-preset "Prusa MK4S 0.4 nozzle"
+    check orca-mk4s 'rc == 0 and 0 < plate["prepare_predication"] < 600' "orca: the Prusa MK4S's start routine is estimated at ten minutes or more"
+fi
+pass "the start routine has its own time"
+
+# --- 13. OrcaSlicer's mixed-temperature refusal says what to do --------------
+# PLA and PETG, one part each (the PrusaSlicer file's two cubes), on a printer
+# with one nozzle.
+if [ -n "$O" ]; then
+    run orca-mix "$O" prusa.3mf --printer-preset "$X1C" --filament-preset "$X1C_FIL" --filament-preset "Bambu PETG Basic @BBL X1C" --curr-bed-type "Textured PEI Plate"
+    check orca-mix 'rc == -62 and "--allow-mix-temp" in r["error_string"] and "Preferences" not in r["error_string"] and "prints at" in r["error_string"] and "range of" in r["error_string"]' \
+        "orca: the mixed-temperature refusal does not name the filaments and --allow-mix-temp"
+    run orca-mix-allowed "$O" prusa.3mf --printer-preset "$X1C" --filament-preset "$X1C_FIL" --filament-preset "Bambu PETG Basic @BBL X1C" --curr-bed-type "Textured PEI Plate" --allow-mix-temp
+    check orca-mix-allowed 'rc == 0 and used == [1, 2]' "orca: --allow-mix-temp did not slice PLA with PETG"
+    pass "orca's mixed-temperature refusal names the filaments and the flag"
+fi
+
+# --- 14. --convert-unit that converts nothing says so ------------------------
+convert_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
+    run $e-convert-none "$bin" cube.stl --printer-preset "$printer" --convert-unit
+    check $e-convert-none 'rc == 0 and "ConvertUnitNotApplied" in tags and "--scale 25.4" in msg["ConvertUnitNotApplied"]' \
+        "$e: --convert-unit changed nothing and did not say so"
+    check $e-converted '"ConvertUnitNotApplied" not in tags' "$e: a converted model drew the nothing-converted notice"
+    pass "$e says when --convert-unit converts nothing"
+}
+convert_case bambu "$B" "$X1C"
+[ -z "$O" ] || convert_case orca "$O" "$X1C"
+[ -z "$S" ] || convert_case snapmaker "$S" "$U1"
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: project inputs"

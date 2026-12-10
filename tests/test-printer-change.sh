@@ -19,6 +19,8 @@
 #     printer name in the G-code).
 # Usage: tests/test-printer-change.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
 set -euo pipefail
+# Python prints file and object names as UTF-8 on every system (Windows defaults to cp1252).
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 
 B="${1:?usage: $0 /path/to/slicer_cli [/path/to/slicer_cli-orcaslicer [/path/to/slicer_cli-snapmaker]]}"
 O="${2:-}"

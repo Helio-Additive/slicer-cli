@@ -1953,6 +1953,10 @@ jobs:
           bash tests/test_list_settings.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
           # --list-flags: the flags of every binary as JSON.
           bash tests/test_list_flags.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # A project sliced for another printer keeps its maker's settings.
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # What a run reads from its input and reports about it.
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           kill "$HANG_WATCHDOG" 2>/dev/null || true
 
       - name: Upload hang samples (macOS)
@@ -2096,6 +2100,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "unknown setting names assertion failed" }
           bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe
           if ($LASTEXITCODE -ne 0) { throw "complete slice path assertion failed" }
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "printer change assertion failed" }
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "project inputs assertion failed" }
 
       - name: Upload engine release package artifact
         uses: actions/upload-artifact@v4
@@ -2324,6 +2332,10 @@ jobs:
           bash tests/test-inherits-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer
           # A project line with no key is never reported as an unknown setting.
           bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # A project sliced for another printer keeps its maker's settings.
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # What a run reads from its input and reports about it.
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
 
       - name: Backtraces of crashed slicer runs (Linux)
         if: failure()

@@ -379,6 +379,7 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
         plate["warning_message"]        = p.warning_message;
         plate["total_predication"]      = p.total_predication;
         plate["main_predication"]       = p.main_predication;
+        plate["prepare_predication"]    = p.prepare_predication;
         plate["filament_change_times"]  = p.filament_change_times;
         if (!p.feature_type_times.empty()) {
             json times = json::object();

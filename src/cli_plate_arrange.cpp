@@ -576,6 +576,7 @@ static bool apply_bed_placements(CliRunContext& context, Slic3r::Model& model, S
         placed.push_back(json{{"object", object->name},
                               {"center_x_mm", box.center().x()}, {"center_y_mm", box.center().y()}});
     }
+    context.objects_arranged = true;
     emit_event({{"event","arranged"}, {"tag","ObjectsArranged"}, {"objects", placed},
                 {"message","Placed " + std::to_string(model.objects.size()) + " object(s) on the " +
                            bed_size_text(config) + " bed"}});
@@ -1413,6 +1414,7 @@ bool arrange_assemble_plate(CliRunContext& context, Slic3r::Model& model, Slic3r
         placed.push_back(json{{"object", object->name},
                               {"center_x_mm", box.center().x()}, {"center_y_mm", box.center().y()}});
     }
+    context.objects_arranged = true;
     emit_event({{"event","arranged"}, {"tag","ObjectsArranged"}, {"objects", placed},
                 {"message","Placed " + std::to_string(model.objects.size()) + " object(s) on the " +
                            bed_size_text(config) + " bed"}});

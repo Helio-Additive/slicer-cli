@@ -395,13 +395,13 @@ assert abs(o["x"] - 115.2) < 0.5 and abs(o["y"] - 115.2) < 0.5, o
 ' slice/out/result.json
 run plate2 "$B" two-plates.3mf --slice 2 --outputdir plate2/out
 [ "$(rc plate2)" = 0 ] || { show plate2; fail "plate 2 of a two-plate file exit $(rc plate2)"; }
-# result.json states each object's box in the scene, as the official
-# sliced_info does (object->bounding_box(), BambuStudio.cpp 7353): plate 2 of
-# two 256 mm plates sits at (256 * 1.2, 0).
+# result.json states each object's box on its plate's own bed. (The official
+# sliced_info states it in the scene, object->bounding_box(), BambuStudio.cpp
+# 7353, where plate 2 of two 256 mm plates sits at (256 * 1.2, 0).)
 py '
 import json, sys
 o = json.load(open(sys.argv[1]))["sliced_plates"][0]["objects"][0]["bbox"]
-assert abs(o["x"] - (115.2 + 307.2)) < 0.5 and abs(o["y"] - 115.2) < 0.5, o
+assert abs(o["x"] - 115.2) < 0.5 and abs(o["y"] - 115.2) < 0.5, o
 ' plate2/out/result.json
 echo "PASS: plates keep the maker's positions (plate grid origin, no corner snap)"
 
@@ -2221,9 +2221,10 @@ assert [p["id"] for p in plates] == [1, 2], plates
 assert len(plates[0]["objects"]) == 2, plates[0]["objects"]
 assert [o["name"] for o in plates[1]["objects"]] == ["assemble_1"], plates[1]["objects"]
 box = plates[1]["objects"][0]["bbox"]
-# The copies stay where the list puts them: x 60..110, y 60..140 on plate 2,
-# which sits at (180 * 1.2, 0) in the scene result.json states.
-assert abs(box["x"] - (60 + 216)) < 0.5 and abs(box["width"] - 50) < 0.5, box
+# The copies stay where the list puts them: x 60..110, y 60..140 on plate 2.
+# The box is on the bed of plate 2 itself, not at the place of plate 2 in the
+# scene (180 * 1.2 further along x).
+assert abs(box["x"] - 60) < 0.5 and abs(box["width"] - 50) < 0.5, box
 assert abs(box["y"] - 60) < 0.5 and abs(box["depth"] - 80) < 0.5, box
 z = zipfile.ZipFile(sys.argv[2])
 model = z.read("Metadata/model_settings.config").decode()
@@ -4043,7 +4044,8 @@ for e in bambu orca; do
 import collections, json, sys
 c = collections.Counter(json.loads(l)["tag"] for l in open(sys.argv[1]) if l.strip())
 assert c.get("SettingsFilesMerged") == 1 and c.get("PlateSettingsApplied") == 2, dict(c)
-assert all(n == 2 for t, n in c.items() if t not in ("SettingsFilesMerged", "ProjectRebasedOnSystemPresets")), dict(c)
+# PrimeTowerMoved comes from the load: the saved tower is put inside the new bed once.
+assert all(n == 2 for t, n in c.items() if t not in ("SettingsFilesMerged", "ProjectRebasedOnSystemPresets", "PrimeTowerMoved")), dict(c)
 ' ev2-$e/normalized.jsonl || { show ev2-$e; fail "$e: --slice 0 sent a settings event more than once per plate"; }
 done
 echo "PASS: --slice 0's check pass sends no event twice (both engines)"

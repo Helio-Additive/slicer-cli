@@ -188,6 +188,16 @@ StepResult apply_transforms(const CliOptions& o, Slic3r::Model& model,
                 model.convert_from_imperial_units(true);
                 emit({{"event", "model_loaded"}, {"tag", "ConvertedFromInches"},
                       {"message", "--convert-unit: the model looked like inches and was scaled to millimeters"}});
+            } else {
+                // The engine converts only a model its own test takes for
+                // meters or inches: an object's volume under 0.008 mm3 or
+                // under 8 mm3 (Model.cpp 979-1050 at 56a57d0). A 5 inch
+                // wheel has more volume than that, so nothing happened, and
+                // the run said nothing.
+                emit({{"event", "model_warning"}, {"tag", "ConvertUnitNotApplied"},
+                      {"message", "--convert-unit changed nothing: the model does not look like meters or inches to the engine's"
+                                  " test (an object's volume under 0.008 mm3 or under 8 mm3). To convert it anyway, scale it:"
+                                  " --scale 25.4 for inches, --scale 1000 for meters."}});
             }
         } else if (opt_key == "orient") {
             // 0 = never, 1 = every object, other = as before

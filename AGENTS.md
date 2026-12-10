@@ -215,6 +215,9 @@ bash tests/test-complete-slice-path.sh <slicer_cli> <slicer_cli-orcaslicer>
 bash tests/test-packaged-slice.sh <slicer_cli> [<slicer_cli-orcaslicer> [<slicer_cli-snapmaker>]]
 # every OS; the second and third programs are optional
 bash tests/test-unknown-setting-names.sh <slicer_cli> [<slicer_cli-orcaslicer> [<slicer_cli-snapmaker>]]
+# every OS; the second and third programs are optional
+bash tests/test-printer-change.sh <slicer_cli> [<slicer_cli-orcaslicer> [<slicer_cli-snapmaker>]]
+bash tests/test-project-inputs.sh <slicer_cli> [<slicer_cli-orcaslicer> [<slicer_cli-snapmaker>]]
 # macOS only; both programs required
 bash tests/test_list_settings.sh <slicer_cli> <slicer_cli-orcaslicer>
 # Linux package only; takes the package root and checks the bin/ layout

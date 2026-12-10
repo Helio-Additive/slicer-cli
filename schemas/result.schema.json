@@ -182,6 +182,11 @@
           "type": "number",
           "description": "The estimated time of the model's own extrusions in seconds."
         },
+        "prepare_predication": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds of the start routine inside total_predication: the engine's estimate of the printer's start G-code."
+        },
         "filament_change_times": {
           "type": "integer",
           "minimum": 0
@@ -360,6 +365,51 @@
         },
         "tag": {
           "type": "string"
+        },
+        "first_layer": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "SlicingNeedSupportOn: the first layer with a region without support."
+        },
+        "last_layer": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "SlicingNeedSupportOn: the last such layer."
+        },
+        "z_from": {
+          "type": "number",
+          "description": "SlicingNeedSupportOn: the height of first_layer in mm."
+        },
+        "z_to": {
+          "type": "number",
+          "description": "SlicingNeedSupportOn: the height of last_layer in mm."
+        },
+        "waste_g": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: grams of filament that do not end up in the model or its supports."
+        },
+        "waste_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "ExcessivePurgeWaste: waste_g as a share of all the filament used."
+        },
+        "flush_time_s": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: seconds spent flushing and on the prime tower."
+        },
+        "flush_time_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "ExcessivePurgeWaste: flush_time_s as a share of the print time."
+        },
+        "filament_changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: the number of filament changes."
         }
       }
     }

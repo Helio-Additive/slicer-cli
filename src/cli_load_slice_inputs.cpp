@@ -407,9 +407,17 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
             if (!settings_merge.maker_settings_not_kept.empty())
                 message += std::string(message.empty() ? "" : " ") + "Not kept, the new printer or the process given decides them: " +
                            joined(settings_merge.maker_settings_not_kept) + ".";
+            // Each setting not kept, with the maker's value and the value the run has now.
+            nlohmann::json not_kept_values = nlohmann::json::object();
+            for (const std::string& key : settings_merge.maker_settings_not_kept) {
+                const auto maker = settings_merge.maker_values_not_kept.find(key);
+                not_kept_values[key] = {{"maker", maker != settings_merge.maker_values_not_kept.end() ? nlohmann::json(maker->second) : nlohmann::json(nullptr)},
+                                        {"now", config.has(key) ? nlohmann::json(config.opt_serialize(key)) : nlohmann::json(nullptr)}};
+            }
             emit_event({{"event","presets_resolved"}, {"tag","MakerSettingsKept"},
                         {"kept", settings_merge.maker_settings_kept},
                         {"not_kept", settings_merge.maker_settings_not_kept},
+                        {"not_kept_values", not_kept_values},
                         {"message", message}});
             // A maker's setting that did not stay was replaced by a preset.
             // The list keeps it when the print used another value than the
@@ -1284,7 +1292,10 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         !o.arrange_forced() && !o.given_flag("wipe_tower_x") && !o.given_flag("wipe_tower_y")) {
         const std::vector<std::string> towers =
             put_project_towers_inside_plate(config, loaded_project.model, plate_plan, plate_id);
-        if (!towers.empty()) {
+        // Said only when the run prints a tower: the place of a tower that is
+        // off is of no use to anyone.
+        const auto* tower_on = config.option<Slic3r::ConfigOptionBool>("enable_prime_tower");
+        if (!towers.empty() && tower_on != nullptr && tower_on->value) {
             std::string list;
             for (const std::string& t : towers)
                 list += (list.empty() ? "" : "; ") + t;
