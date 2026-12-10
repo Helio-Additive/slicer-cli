@@ -270,8 +270,32 @@ PYEOF
     check u1-high-used 'rc not in (0, None) and "T4" in r["error_string"] and "filaments 1 to 4" in r["error_string"]' \
         "snapmaker: a U1 plate that would call tool T4 was not refused"
     [ ! -e u1-high-used/out/plate_1.gcode ] || fail "snapmaker: a U1 plate that would call tool T4 left a G-code"
-    run u1-four "$bin" cube.stl --printer-preset "$U1" "${u4[@]}"
+    run u1-four "$bin" cube.stl --printer-preset "$U1" "${u4[@]}" --export-3mf four.3mf
     check u1-four 'rc == 0 and "MoreFilamentsThanToolheads" not in tags' "snapmaker: four filaments on a U1 drew the toolhead warning"
+    # A mixed filament: Snapmaker Orca prints filament 5, a mix of filaments 2
+    # and 4, by taking turns between the two, so the plate calls their tools
+    # only (MixedFilament.cpp 866-890 at bac6fd5). It is not a fifth toolhead.
+    python3 - <<'PYEOF'
+import copy, json, re, zipfile
+with zipfile.ZipFile("u1-four/out/four.3mf") as zin, zipfile.ZipFile("mixed.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename in ("Metadata/slice_info.config", "Metadata/plate_1.gcode", "Metadata/plate_1.gcode.md5"):
+            continue
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            d["filament_colour"] = ["#FFFFFF", "#000000", "#FF0000", "#00B1B7"]
+            d["mixed_filament_definitions"] = "2,4,1,1,50,0,g,w,m2,z0,xa0,xb0,d0,o0,u1"
+            data = json.dumps(d, indent=4).encode("utf-8")
+        if item.filename == "Metadata/model_settings.config":
+            text, n = re.subn(r'key="extruder" value="\d+"', 'key="extruder" value="5"', data.decode("utf-8"))
+            assert n == 1, "the made project has %d extruder lines, not 1" % n
+            data = text.encode("utf-8")
+        zout.writestr(copy.copy(item), data)
+PYEOF
+    run u1-mixed "$bin" mixed.3mf
+    check u1-mixed 'rc == 0 and used == [2, 4] and "MoreFilamentsThanToolheads" not in tags and "PlateFilamentNotDefined" not in tags' \
+        "snapmaker: a U1 plate in a mixed filament was not sliced with the two filaments it is made of"
     pass "snapmaker checks a plate's filaments against the toolheads"
 }
 [ -z "$S" ] || toolheads_case "$S"

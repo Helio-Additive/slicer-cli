@@ -27,6 +27,9 @@
 #include "cli_snapmaker.hpp"
 #include "diagnostic_output.hpp"
 #include "libslic3r/BuildVolume.hpp"
+#ifdef ENGINE_SNAPMAKER
+#include "libslic3r/MixedFilament.hpp"
+#endif
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -127,6 +130,39 @@ bool PreparedPlate::outputs_ok(bool after_slice_actions_only) {
         return false;
     }
     return true;
+}
+
+/// The real filaments behind the filament numbers a plate uses. Snapmaker
+/// Orca prints a mixed filament, a number above the real ones, by taking
+/// turns between two or more real filaments, so such a plate calls only the
+/// real filaments' tools. The table is built as the engine builds it
+/// (PrintApply.cpp 1440-1446 at bac6fd5), and its own
+/// expand_virtual_extruder_ids gives the parts (MixedFilament.cpp 866-890).
+/// The other engines keep their mixed slots in filament_is_mixed, which
+/// arrange_plate_extruders expands.
+static std::set<int> real_filaments(const Slic3r::DynamicPrintConfig& config, std::set<int> used) {
+#ifdef ENGINE_SNAPMAKER
+    const auto* diameters = config.option<Slic3r::ConfigOptionFloats>("filament_diameter");
+    const size_t physical = diameters ? diameters->values.size() : 0;
+    if (physical == 0 || used.empty() || *used.rbegin() <= int(physical))
+        return used;
+    std::vector<std::string> colours;
+    if (const auto* opt = config.option<Slic3r::ConfigOptionStrings>("filament_colour"))
+        colours = opt->values;
+    colours.resize(physical, "#26A69A");
+    std::string definitions;
+    if (const auto* opt = config.option<Slic3r::ConfigOptionString>("mixed_filament_definitions"))
+        definitions = opt->value;
+    Slic3r::MixedFilamentManager mixed;
+    mixed.auto_generate(colours);
+    mixed.load_custom_entries(definitions, colours);
+    std::vector<int> ids(used.begin(), used.end());
+    mixed.expand_virtual_extruder_ids(ids, physical);
+    return std::set<int>(ids.begin(), ids.end());
+#else
+    (void)config;
+    return used;
+#endif
 }
 
 static void set_plate_printer_vendor(LoadedProject& loaded_project, const SettingsMerge& settings_merge, int plate_id,
@@ -583,12 +619,14 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
     // only the filaments it was given, and the engine prints such a part in
     // filament 1 without a word.
     {
-        int highest = 0;
+        std::set<int> plate_filaments;
         {
             PlateScope scope(model, plate_plan.plate(plate_id));
             for (int filament : arrange_plate_extruders(model, config, std::max(0, plate_id - 1), false))
-                highest = std::max(highest, filament);
+                plate_filaments.insert(filament);
         }
+        plate_filaments = real_filaments(config, plate_filaments);
+        const int highest = plate_filaments.empty() ? 0 : *plate_filaments.rbegin();
         const int defined = int(project_filament_count(config));
         if (defined > 0 && highest > defined)
             emit_event({{"event","warning"}, {"tag","PlateFilamentNotDefined"}, {"plate_id", plate_id},
@@ -622,6 +660,8 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
                     if (filament >= 1)
                         used.insert(filament);
             }
+            // A mixed filament counts as the real filaments it is made of.
+            used = real_filaments(config, used);
             std::string list;
             for (int filament : used)
                 list += (list.empty() ? "" : ", ") + std::to_string(filament);
