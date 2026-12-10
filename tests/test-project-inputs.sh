@@ -385,6 +385,23 @@ with zipfile.ZipFile("prusa.3mf") as zin, zipfile.ZipFile("prusa-paint.3mf", "w"
         if name == "Metadata/Slic3r_PE_model.config":
             data = data.replace(b'key="extruder" value="2"', b'key="extruder" value="1"')
         zout.writestr(name, data)
+# Five cubes, each in its own filament (section 10b).
+points, faces, parts = [], "", ""
+for i in range(5):
+    v, f = cube(20, 30 * i)
+    points += v
+    faces += "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % tuple(k + 8 * i for k in t) for t in f)
+    parts += volume(12 * i, 12 * i + 11, "cube%d" % (i + 1), i + 1)
+five_model = model.replace(vertices, "".join('<vertex x="%g" y="%g" z="%g"/>' % q for q in points)).replace(triangles, faces)
+five_config = config.replace(volume(0, 11, "left", 1) + volume(12, 23, "right", 2), parts)
+with zipfile.ZipFile("prusa.3mf") as zin, zipfile.ZipFile("prusa-five.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for name in zin.namelist():
+        data = zin.read(name)
+        if name == "3D/3dmodel.model":
+            data = five_model.encode("utf-8")
+        if name == "Metadata/Slic3r_PE_model.config":
+            data = five_config.encode("utf-8")
+        zout.writestr(name, data)
 PYEOF
 prusa_case() {   # NAME BINARY PRINTER FILAMENT
     local e=$1 bin=$2 printer=$3 filament=$4
@@ -403,6 +420,20 @@ prusa_case() {   # NAME BINARY PRINTER FILAMENT
 prusa_case bambu "$B" "$X1C" "$X1C_FIL"
 [ -z "$O" ] || prusa_case orca "$O" "$X1C" "$X1C_FIL"
 [ -z "$S" ] || prusa_case snapmaker "$S" "$U1" "$U1_FIL"
+
+# --- 10b. a model with five filaments, sliced with none named ---------------
+# The run gets the five filaments, and the prime tower they need is inside the
+# plate: the place the printer's process gives it is set for fewer filaments,
+# and the slice ended with "G-code outside of the printable area".
+five_case() {   # NAME BINARY
+    local e=$1 bin=$2
+    run $e-five "$bin" prusa-five.3mf --printer-preset "$A1"
+    check $e-five 'rc == 0 and used == [1, 2, 3, 4, 5] and "FilamentsAddedForModel" in tags and g.get("enable_prime_tower") == "1"' \
+        "$e: a model with five filaments did not slice with its five filaments and a prime tower"
+    pass "$e slices a model with five filaments with none named"
+}
+five_case bambu "$B"
+[ -z "$O" ] || five_case orca "$O"
 
 # --- 11. colours no command line imports are named ---------------------------
 # A plain 3MF whose triangles carry colours of a colour group.

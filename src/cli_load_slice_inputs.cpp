@@ -1309,7 +1309,11 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     // the same step the app runs when it opens the project (above), now on
     // the new printer's bed. A tower the move left past the edge made the
     // slice fail at its end with "G-code outside of the printable area".
-    if (run_settings.settings_merge.printer_changed && loaded_project.project_facts.is_bbl_3mf && !inputs.assemble_input &&
+    // Model files take the tower place of the printer's process, which is
+    // set for one or two filaments: with the filaments a model uses, the
+    // tower is wider and must be inside the plate just the same.
+    const bool moved_project = run_settings.settings_merge.printer_changed && loaded_project.project_facts.is_bbl_3mf;
+    if ((moved_project || inputs.geometry_input) && !inputs.assemble_input &&
         !o.arrange_forced() && !o.given_flag("wipe_tower_x") && !o.given_flag("wipe_tower_y")) {
         const std::vector<std::string> towers =
             put_project_towers_inside_plate(config, loaded_project.model, plate_plan, plate_id);
@@ -1321,7 +1325,8 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
             for (const std::string& t : towers)
                 list += (list.empty() ? "" : "; ") + t;
             emit_event({{"event","config_normalized"}, {"tag","PrimeTowerMoved"},
-                        {"message","The prime tower was put inside the new printer's plate: " + list}});
+                        {"message",std::string("The prime tower was put inside the ") + (moved_project ? "new " : "") +
+                                   "printer's plate: " + list}});
         }
     }
 #endif
