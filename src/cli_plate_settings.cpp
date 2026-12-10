@@ -267,7 +267,12 @@ static int apply_bambu_plate_filament_map(const CliOptions& o, RunSettings& run_
     if ((run_settings.settings_merge.machine_switch || run_settings.settings_merge.printer_changed) &&
         !plate_data.empty() && plate_data[plate_data_idx] != nullptr) {
         const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
-        if (nozzles != nullptr && nozzles->values.size() < 2) {
+        // Only when the extruder count changes, as the app's step runs: a
+        // one-extruder project on another one-extruder printer keeps its maps.
+        const int project_extruders = run_settings.settings_merge.project_extruder_count;
+        const bool count_changed = nozzles != nullptr &&
+                                   (project_extruders == 0 || project_extruders != int(nozzles->values.size()));
+        if (nozzles != nullptr && nozzles->values.size() < 2 && count_changed) {
             auto* plate = plate_data[plate_data_idx];
             plate->filament_maps.clear();
             for (const char* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"})

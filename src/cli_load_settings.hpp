@@ -99,6 +99,9 @@ struct SettingsMerge {
     bool filament_color_changed = false;
     int  filament_count = 0;
     int  new_extruder_count = 1;
+    // The extruder count of the printer the project was saved for (its
+    // nozzle_diameter list); 0 when the run read no project.
+    int  project_extruder_count = 0;
     int  new_printer_variant_count = 1;
     bool new_is_multi_extruder = false;
     std::string new_printer_name, new_printer_system_name, new_process_name, printer_model, printer_model_id;

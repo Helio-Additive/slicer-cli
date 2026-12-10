@@ -241,6 +241,11 @@ PYEOF
 run manual-plate "$B" manual-plate.3mf --printer-preset "$P1S"
 check manual-plate 'rc == 0 and g.get("filament_map") == "1,1" and g.get("filament_map_mode") == "Auto For Flush"' \
     "a plate's filaments stayed on extruder 2 on a printer with one extruder"
+# The same when the run also writes a project (the plate step then has the
+# run's own settings at hand, which are the new printer's).
+run manual-plate-export "$B" manual-plate.3mf --printer-preset "$P1S" --export-3mf manual-out.3mf
+check manual-plate-export 'rc == 0 and g.get("filament_map") == "1,1" and g.get("filament_map_mode") == "Auto For Flush"' \
+    "a plate's filaments stayed on extruder 2 on a printer with one extruder, in a run that exports a project"
 pass "a plate's own filament map does not go to a printer with one extruder"
 
 # --- 3. a project for a printer the engine does not have -------------------

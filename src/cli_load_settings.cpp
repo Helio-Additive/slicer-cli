@@ -733,6 +733,10 @@ struct LoadedSettingsPresets {
     std::string profiles_dir;   // where the parents of a user preset are read from
     std::string new_printer_name, new_printer_system_name, new_process_name, new_process_system_name, printer_model,
         printer_model_id, new_default_process_name, different_process_setting;
+    // The settings the brought process file says it changed itself, read for
+    // every input: the maker's changes do not stay over them. (The official
+    // reads different_process_setting above for other apps' files only.)
+    std::string brought_process_changes;
     bool new_printer_config_is_system = true, new_process_config_is_system = true;
     std::vector<std::string> new_print_compatible_printers;
     DynamicPrintConfig load_process_config, load_machine_config;
@@ -838,6 +842,8 @@ static StepResult read_machine_and_process_files(LoadedSettingsPresets& presets,
             }
             config.set("print_settings_id", presets.new_process_name, true);
             presets.new_print_compatible_printers = config.option<ConfigOptionStrings>("compatible_printers", true)->values;
+            if (const auto* own = config.option<ConfigOptionStrings>("different_settings_to_system"); own && !own->values.empty())
+                presets.brought_process_changes = own->values[0];
             if (!is_bbl_3mf && config.option<ConfigOptionStrings>("different_settings_to_system")) {
                 const std::vector<std::string> diff_settings = config.option<ConfigOptionStrings>("different_settings_to_system")->values;
                 if (!diff_settings.empty())
@@ -1664,7 +1670,7 @@ static StepResult merge_process_preset_values(LoadedSettingsPresets& presets,
             // becomes the brought process's own.
             std::set<std::string> maker_kept;
             if (compatibility.project_settings && !different_settings.empty())
-                maker_kept = maker_keys_to_keep(different_settings[0], presets.different_process_setting, m_print_config,
+                maker_kept = maker_keys_to_keep(different_settings[0], presets.brought_process_changes, m_print_config,
                                                 compatibility);
             different_keys.assign(maker_kept.begin(), maker_kept.end());
 #ifdef ENGINE_SNAPMAKER
@@ -2715,8 +2721,15 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
     MergedExtruders merged_extruders;
     read_merged_extruder_count(merged_extruders, m_print_config);
     compatibility.project_settings      = is_bbl_3mf;
+    // The new printer's extruder count, from the merged nozzles on every
+    // build: the Bambu build fills merged_extruders only further down
+    // (read_nozzle_volume_types), and the count read here was its default.
+    const auto* merged_nozzles = m_print_config.option<ConfigOptionFloats>("nozzle_diameter");
+    const int merged_extruder_count = merged_nozzles ? int(merged_nozzles->values.size())
+                                                     : merged_extruders.new_extruder_count;
     compatibility.tower_follows_printer = compatibility.printer_changed &&
-                                          facts.current_extruder_count != merged_extruders.new_extruder_count;
+                                          facts.current_extruder_count != merged_extruder_count;
+    out.project_extruder_count = is_bbl_3mf ? facts.current_extruder_count : 0;
 
     // The process into the print settings (B 3340-3406; O 2881-2945).
     int current_print_variant_count = facts.current_print_variant_count;
