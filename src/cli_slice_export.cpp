@@ -1,6 +1,7 @@
 #include "cli_slice_export.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "cli_run_context.hpp"
 #include "cli_slice_state.hpp"
@@ -245,8 +246,21 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
         // An arrange of one plate or of the whole project (--slice 0), and a
         // filament replaced by another, change what a picture would show; so
         // does any transform (scale, rotate, orient, ...) and a simplify.
+        // A transform whose value leaves the model as it is (--scale 1,
+        // --rotate 0, --orient 0) changes nothing.
+        const auto changes_model = [&o](const std::string& k) {
+            if (k == "arrange")
+                return false;
+            if (k == "scale")
+                return o.cli.opt_float(k) != 1.;
+            if (k == "rotate" || k == "rotate_x" || k == "rotate_y")
+                return std::fmod(o.cli.opt_float(k), 360.) != 0.;
+            if (k == "orient")
+                return o.cli.opt_int(k) != 0;
+            return true;
+        };
         const bool transformed =
-            std::any_of(o.transforms.begin(), o.transforms.end(), [](const std::string& k) { return k != "arrange"; }) ||
+            std::any_of(o.transforms.begin(), o.transforms.end(), changes_model) ||
             !o.simplify.level.empty() || o.simplify.ratio > 0 || o.simplify.triangles > 0;
         const bool changed = transformed || context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
                              settings_merge.filament_color_changed ||

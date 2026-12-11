@@ -108,10 +108,10 @@ with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("maker.3mf", "w", zipfi
             continue
         if item.filename == "Metadata/project_settings.config":
             d = json.loads(data)
-            d.update({"enable_support": "1", "wall_loops": "4", "sparse_infill_density": "33%"})
+            d.update({"enable_support": "1", "wall_loops": "4", "sparse_infill_density": "33%", "support_angle": "10"})
             diff = list(d.get("different_settings_to_system") or [""])
             keys = [k for k in diff[0].split(";") if k]
-            diff[0] = ";".join(keys + [k for k in ("enable_support", "wall_loops", "sparse_infill_density") if k not in keys])
+            diff[0] = ";".join(keys + [k for k in ("enable_support", "wall_loops", "sparse_infill_density", "support_angle") if k not in keys])
             d["different_settings_to_system"] = diff
             data = json.dumps(d, indent=4).encode("utf-8")
         zout.writestr(item, data)
@@ -146,6 +146,14 @@ maker_case() {   # NAME BINARY PRINTER PROCESS FILAMENT
     run $e-file "$bin" maker.3mf --printer-preset "$printer" --load-settings "$walls" --filament-preset "$filament"
     check $e-file "rc == 0 and g.get(\"wall_loops\") == \"3\" and g.get(\"enable_support\") == \"1\" and g.get(\"sparse_infill_density\") == \"33%\"" \
         "$e: a process file's own wall_loops did not win over the maker's value, or the other settings were lost"
+    # The same under a setting's old name: support_material_angle is read as
+    # support_angle, and the caller's value wins over the maker's.
+    printf '{"type": "process", "name": "Caller angle %s", "from": "User", "inherits": "%s", "support_material_angle": "45"}' "$e" "$process" > $e-angle.json
+    local angle; angle="$(abs $e-angle.json)"
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) angle="$(cygpath -w "$angle")";; esac
+    run $e-oldname "$bin" maker.3mf --printer-preset "$printer" --load-settings "$angle" --filament-preset "$filament"
+    check $e-oldname "rc == 0 and g.get(\"support_angle\") == \"45\" and g.get(\"wall_loops\") == \"4\"" \
+        "$e: a process file's support_material_angle (support_angle) did not win over the maker's value"
     pass "$e keeps the maker's settings on a printer change"
 }
 maker_case bambu "$B" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"

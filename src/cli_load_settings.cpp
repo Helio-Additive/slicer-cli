@@ -241,10 +241,16 @@ static std::string process_file_own_changes(const std::string& file, const Dynam
             json j;
             boost::nowide::ifstream ifs(file);
             ifs >> j;
-            for (auto it = j.begin(); it != j.end(); ++it)
-                if (!about_the_file.count(it.key()) && config.has(it.key()) &&
-                    std::find(keys.begin(), keys.end(), it.key()) == keys.end())
-                    keys.push_back(it.key());
+            for (auto it = j.begin(); it != j.end(); ++it) {
+                // A setting under an old name is read under its new one
+                // (support_material_angle is support_angle), as the loader
+                // reads it.
+                std::string key = it.key(), value = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
+                PrintConfigDef::handle_legacy(key, value);
+                if (!key.empty() && !about_the_file.count(key) && config.has(key) &&
+                    std::find(keys.begin(), keys.end(), key) == keys.end())
+                    keys.push_back(key);
+            }
         } catch (...) {
         }
     }

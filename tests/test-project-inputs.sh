@@ -631,6 +631,9 @@ pictures_case() {   # NAME BINARY
     run $e-pictures-kept "$bin" "$FIXTURES/calib_base.3mf" --export-3mf p.3mf
     check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags' \
         "$e: an unchanged project's export did not keep its plate pictures"
+    run $e-pictures-same "$bin" "$FIXTURES/calib_base.3mf" --scale 1 --rotate 0 --arrange 0 --export-3mf p.3mf
+    check $e-pictures-same 'rc == 0 and "PlatePicturesKept" in tags' \
+        "$e: --scale 1 --rotate 0, which change nothing, dropped the plate pictures"
     run $e-pictures-turned "$bin" "$FIXTURES/calib_base.3mf" --rotate 45 --arrange 0 --export-3mf p.3mf
     check $e-pictures-turned 'rc == 0 and "NoPlatePictures" in tags and "PlatePicturesKept" not in tags' \
         "$e: a turned project's export kept plate pictures of the model as it stood"
