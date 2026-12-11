@@ -204,6 +204,18 @@ notes_case() {   # NAME BINARY FILAMENTS-USED
 [ -z "$O" ] || notes_case orca "$O" 'used == [1, 2]'
 [ -z "$S" ] || notes_case snapmaker "$S" 'used == [1]'
 
+# --replace-filament also reaches the model files given after a project.
+appended_case() {   # NAME BINARY
+    local e=$1 bin=$2
+    run $e-appended "$bin" make/out/two.3mf cube.stl --replace-filament 1:2
+    check $e-appended 'rc == 0 and used == [2] and "FilamentReplaced" in tags' \
+        "$e: --replace-filament 1:2 left a model file given after the project in filament 1"
+    pass "$e replaces the filament of a model file given after a project"
+}
+appended_case bambu "$B"
+[ -z "$O" ] || appended_case orca "$O"
+[ -z "$S" ] || appended_case snapmaker "$S"
+
 
 # --- 3. the unit warning looks at the size the run slices -------------------
 units_case() {   # NAME BINARY PRINTER

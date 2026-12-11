@@ -1268,7 +1268,9 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     const RunBackupDetach detach_run_model{model};
     if (load_input_geometry(context, o, loaded_project, plate_plan, outcome, plate_id, settings, inputs) != 0)
         return 1;
-    // --replace-filament, before the filaments the model uses are counted.
+    // --replace-filament on the model: a model file's before the filaments
+    // it uses are counted, a project's after the model files given after it
+    // are loaded, so those are replaced too.
     std::vector<int> replaced_places;
     // A filament after the colon that the run does not have: the engine
     // would print that feature with filament 1, so the run is refused.
@@ -1281,15 +1283,20 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         std::cerr << "Error: " << why << "\n";
         set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
     };
-    for (const auto& [from, to] : o.replace_filaments) {
-        // A project has its filaments; a model file gets the ones it uses below.
-        const int defined = int(project_filament_count(config));
-        if (!inputs.geometry_input && defined > 0 && to > defined) {
-            refuse_undefined_filament(from, to, defined, "the project has");
-            return 1;
+    const auto replace_on_model = [&]() {
+        for (const auto& [from, to] : o.replace_filaments) {
+            // A project has its filaments; a model file gets the ones it uses below.
+            const int defined = int(project_filament_count(config));
+            if (!inputs.geometry_input && defined > 0 && to > defined) {
+                refuse_undefined_filament(from, to, defined, "the project has");
+                return false;
+            }
+            replaced_places.push_back(slicer_cli::replace_filament_on_model(model, from, to));
         }
-        replaced_places.push_back(slicer_cli::replace_filament_on_model(model, from, to));
-    }
+        return true;
+    };
+    if (inputs.geometry_input && !replace_on_model())
+        return 1;
     // Model files with presets by name: the run gets the filaments the
     // model uses, as the apps give them (cli_named_presets.hpp).
     if (inputs.geometry_input) {
@@ -1304,6 +1311,8 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
 
     if (finish_loaded_geometry(o, loaded_project, plate_plan, outcome, plate_id, config,
             inputs) != 0)
+        return 1;
+    if (!inputs.geometry_input && !replace_on_model())
         return 1;
 
     load_named_and_file_profiles(context, o, outcome, config, explicit_config_supplied_nozzle_map);
