@@ -286,7 +286,24 @@ with zipfile.ZipFile("four-used.3mf") as zin, zipfile.ZipFile("wall-five.3mf", "
             settings["different_settings_to_system"] = changed
             data = json.dumps(settings, indent=4).encode("utf-8")
         zout.writestr(copy.copy(item), data)
+# Four filaments on the objects, and the sparse infill in filament 5 at 0%:
+# no sparse infill prints, so filament 5 prints nothing.
+with zipfile.ZipFile("four-used.3mf") as zin, zipfile.ZipFile("infill-five-empty.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            settings = json.loads(data)
+            settings.update({"sparse_infill_filament": "5", "sparse_infill_density": "0%"})
+            changed = settings.get("different_settings_to_system") or [""]
+            changed[0] = ";".join(k for k in changed[0].split(";") + ["sparse_infill_filament", "sparse_infill_density"] if k)
+            settings["different_settings_to_system"] = changed
+            data = json.dumps(settings, indent=4).encode("utf-8")
+        zout.writestr(copy.copy(item), data)
 PYEOF
+    # A feature that prints nothing takes no toolhead.
+    run u1-infill-five-empty "$bin" infill-five-empty.3mf
+    check u1-infill-five-empty 'rc == 0 and used == [1, 2, 3, 4]' \
+        "snapmaker: a sparse infill filament at 0% density was counted as a fifth toolhead"
     run u1-five-used "$bin" five-used.3mf
     check u1-five-used 'rc not in (0, None) and "MoreFilamentsThanToolheads" in tags and "4 toolheads" in r["error_string"]' \
         "snapmaker: a U1 plate with five filaments was not refused"
@@ -304,10 +321,12 @@ PYEOF
     run u1-five-support "$bin" five-used.3mf --replace-filament 5:2 --enable-support=1 --support-filament 5
     check u1-five-support 'rc not in (0, None) and "--support-filament" in r["error_string"] and "--replace-filament 5:" not in r["error_string"]' \
         "snapmaker: a plate kept at five filaments by its support filament does not name --support-filament"
-    # The process's own wall filament follows too: it counts for every object
-    # that sets none.
+    # The process's wall filament is 5, and every object has a filament of its
+    # own. Snapmaker Orca 2.4.1 gives an object's own filament to its walls
+    # and infill (PrintObject.cpp 3238-3247 at bac6fd5), so filament 5 prints
+    # nothing and the plate takes four toolheads.
     run u1-wall-five "$bin" wall-five.3mf
-    check u1-wall-five 'rc not in (0, None) or 5 in used' "snapmaker: a process wall filament of 5 does not print in filament 5"
+    check u1-wall-five 'rc == 0 and used == [1, 2, 3, 4]' "snapmaker: a process wall filament no object prints with was counted as a fifth toolhead"
     run u1-wall-five-replaced "$bin" wall-five.3mf --replace-filament 5:2
     check u1-wall-five-replaced 'rc == 0 and 5 not in used and "FilamentReplaced" in tags' \
         "snapmaker: --replace-filament 5:2 left the process's wall filament in filament 5"
@@ -364,7 +383,7 @@ check bambu-times '"ExcessivePurgeWaste" not in tags' "bambu: a one-filament pla
 pass "bambu warns about purge waste, with numbers"
 
 # --- 7. G-code warnings are sentences ----------------------------------------
-sentences='all(e["message"] != e["tag"] and " " in e["message"] for e in events if e.get("event") == "slice_warning")'
+sentences='all(e["message"] == e["tag"] and e["sentence"] != e["tag"] and " " in e["sentence"] for e in events if e.get("event") == "slice_warning")'
 A1="Bambu Lab A1 0.4 nozzle"
 run bambu-a1 "$B" cube.stl --printer-preset "$A1"
 check bambu-a1 "rc == 0 and $sentences" "bambu: a G-code warning is a bare key"
@@ -379,7 +398,7 @@ check bambu-a1 'abs(float(g["total filament volume [cm^3]"].split(",")[0]) - pla
 pass "bambu words its G-code warnings and states the bed temperature in use"
 if [ -n "$S" ]; then
     check snapmaker-times "rc == 0 and $sentences" "snapmaker: a G-code warning is a bare key"
-    check snapmaker-times '"bed_temperature_too_high_than_filament" not in tags or ("softens at" in msg["bed_temperature_too_high_than_filament"] and "The bed reaches" in msg["bed_temperature_too_high_than_filament"])' \
+    check snapmaker-times '"bed_temperature_too_high_than_filament" not in tags or any("softens at" in e["sentence"] and "The bed reaches" in e["sentence"] for e in events if e.get("tag") == "bed_temperature_too_high_than_filament")' \
         "snapmaker: the bed temperature warning does not name the two temperatures"
     pass "snapmaker words its G-code warnings"
 fi

@@ -653,13 +653,17 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
         const std::string printer_model = config.has("printer_model") ? config.opt_string("printer_model") : std::string();
         const int toolheads = nozzles ? int(nozzles->values.size()) : 0;
         if (toolheads > 1 && !(one_nozzle_many && one_nozzle_many->value) && printer_model.rfind("Bambu Lab", 0) != 0) {
+            // The filaments the engine prints the plate with, after
+            // print.apply: a wall, infill or surface filament counts only
+            // when that feature prints (PrintRegion::
+            // collect_object_printing_extruders: sparse infill only above 0%
+            // density; OrcaSlicer Print.cpp 689-701 at f92a7c0, Snapmaker Orca
+            // 909-940 at bac6fd5). Bambu Studio's list counts the volumes'
+            // global feature filaments as they are (Print.cpp 482-519 at
+            // 56a57d0).
             std::set<int> used;
-            {
-                PlateScope scope(model, plate_plan.plate(plate_id));
-                for (int filament : arrange_plate_extruders(model, config, std::max(0, plate_id - 1)))
-                    if (filament >= 1)
-                        used.insert(filament);
-            }
+            for (unsigned int filament : print.extruders(true))
+                used.insert(int(filament) + 1);
             // A mixed filament counts as the real filaments it is made of.
             used = real_filaments(config, used);
             std::string list;

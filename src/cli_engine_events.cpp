@@ -341,7 +341,8 @@ void emit_gcode_result_diagnostics(const Slic3r::GCodeProcessorResult& r, const 
         e["tag"]        = w.msg;          // the enum-name string the GUI keys off
         e["level"]      = level;
         e["error_code"] = w.error_code;   // the code BambuStudio shows the user
-        e["message"]    = sentence;
+        e["message"]    = w.msg;          // the key, as before
+        e["sentence"]   = sentence;       // what the desktop shows for it
         if (!w.params.empty()) e["params"] = w.params;
         emit_event(e);
     }
