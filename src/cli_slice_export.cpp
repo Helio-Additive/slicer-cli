@@ -1,5 +1,7 @@
 #include "cli_slice_export.hpp"
 
+#include <algorithm>
+
 #include "cli_run_context.hpp"
 #include "cli_slice_state.hpp"
 #include "cli_result_json.hpp"
@@ -241,8 +243,12 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     bool pictures_dropped = false, pictures_kept = false;
     {
         // An arrange of one plate or of the whole project (--slice 0), and a
-        // filament replaced by another, change what a picture would show.
-        const bool changed = context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
+        // filament replaced by another, change what a picture would show; so
+        // does any transform (scale, rotate, orient, ...) and a simplify.
+        const bool transformed =
+            std::any_of(o.transforms.begin(), o.transforms.end(), [](const std::string& k) { return k != "arrange"; }) ||
+            !o.simplify.level.empty() || o.simplify.ratio > 0 || o.simplify.triangles > 0;
+        const bool changed = transformed || context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
                              settings_merge.filament_color_changed ||
                              settings_merge.machine_switch || settings_merge.printer_changed;
         for (size_t k = 0; k < plates.size(); ++k) {

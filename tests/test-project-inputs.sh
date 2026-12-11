@@ -34,6 +34,7 @@ B="${1:?usage: $0 /path/to/slicer_cli [/path/to/slicer_cli-orcaslicer [/path/to/
 O="${2:-}"
 S="${3:-}"
 abs() { echo "$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"; }
+FIXTURES="$(cd "$(dirname "$0")" && pwd -P)/fixtures"
 B="$(abs "$B")"; [ -z "$O" ] || O="$(abs "$O")"; [ -z "$S" ] || S="$(abs "$S")"
 WORKDIR="$(mktemp -d)"
 # KEEP_WORKDIR=1 leaves the run's files in place, to read after a failure.
@@ -486,6 +487,11 @@ prusa_case() {   # NAME BINARY PRINTER FILAMENT
     run $e-paint-unused "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --replace-filament 7:1
     check $e-paint-unused 'rc == 0 and used == [1, 2] and "ReplaceFilamentNotUsed" in tags' \
         "$e: --replace-filament of a filament nothing uses changed the slice or said nothing"
+    # A model file's run has the filaments its parts use: one after the colon
+    # that it lacks is refused, as a project's is.
+    run $e-paint-undefined "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --replace-filament 7:3
+    check $e-paint-undefined 'rc not in (0, None) and "ReplaceFilamentNotDefined" in tags and "from 1 to 2" in r["error_string"]' \
+        "$e: --replace-filament onto a filament a model file's run lacks was not refused with the filaments it has"
     check $e-times '"PlateFilamentNotDefined" not in tags' "$e: a one-filament cube drew the missing-filament warning"
     pass "$e reads a PrusaSlicer project's filaments"
 }
@@ -606,6 +612,21 @@ convert_case() {   # NAME BINARY PRINTER
 convert_case bambu "$B" "$X1C"
 [ -z "$O" ] || convert_case orca "$O" "$X1C"
 [ -z "$S" ] || convert_case snapmaker "$S" "$U1"
+
+# --- 15. an exported project keeps its plate pictures only while they show it -
+pictures_case() {   # NAME BINARY
+    local e=$1 bin=$2
+    run $e-pictures-kept "$bin" "$FIXTURES/calib_base.3mf" --export-3mf p.3mf
+    check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags' \
+        "$e: an unchanged project's export did not keep its plate pictures"
+    run $e-pictures-turned "$bin" "$FIXTURES/calib_base.3mf" --rotate 45 --arrange 0 --export-3mf p.3mf
+    check $e-pictures-turned 'rc == 0 and "NoPlatePictures" in tags and "PlatePicturesKept" not in tags' \
+        "$e: a turned project's export kept plate pictures of the model as it stood"
+    pass "$e drops plate pictures after a transform"
+}
+pictures_case bambu "$B"
+[ -z "$O" ] || pictures_case orca "$O"
+[ -z "$S" ] || pictures_case snapmaker "$S"
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: project inputs"

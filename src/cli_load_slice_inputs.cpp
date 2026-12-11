@@ -1270,17 +1270,22 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         return 1;
     // --replace-filament, before the filaments the model uses are counted.
     std::vector<int> replaced_places;
+    // A filament after the colon that the run does not have: the engine
+    // would print that feature with filament 1, so the run is refused.
+    const auto refuse_undefined_filament = [&](int from, int to, int defined, const std::string& whose) {
+        const std::string why = "--replace-filament " + std::to_string(from) + ":" + std::to_string(to) + ": " + whose + " " +
+                                std::to_string(defined) + " filaments, so there is no filament " + std::to_string(to) +
+                                ". Give a filament from 1 to " + std::to_string(defined) + " after the colon.";
+        emit_event({{"event","config_refused"}, {"tag","ReplaceFilamentNotDefined"}, {"from", from}, {"to", to},
+                    {"filaments_defined", defined}, {"message", why}});
+        std::cerr << "Error: " << why << "\n";
+        set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+    };
     for (const auto& [from, to] : o.replace_filaments) {
         // A project has its filaments; a model file gets the ones it uses below.
         const int defined = int(project_filament_count(config));
         if (!inputs.geometry_input && defined > 0 && to > defined) {
-            const std::string why = "--replace-filament " + std::to_string(from) + ":" + std::to_string(to) + ": the project has " +
-                                    std::to_string(defined) + " filaments, so there is no filament " + std::to_string(to) +
-                                    ". Give a filament from 1 to " + std::to_string(defined) + " after the colon.";
-            emit_event({{"event","config_refused"}, {"tag","ReplaceFilamentNotDefined"}, {"from", from}, {"to", to},
-                        {"filaments_defined", defined}, {"message", why}});
-            std::cerr << "Error: " << why << "\n";
-            set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+            refuse_undefined_filament(from, to, defined, "the project has");
             return 1;
         }
         replaced_places.push_back(slicer_cli::replace_filament_on_model(model, from, to));
@@ -1309,6 +1314,13 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     // run has now (project, presets, files); a setting flag below still wins.
     for (size_t i = 0; i < o.replace_filaments.size(); ++i) {
         const auto& [from, to] = o.replace_filaments[i];
+        // A model file's filaments are known only now (the ones its parts
+        // use, or those loaded); a part moved to `to` has made it one.
+        const int defined = int(project_filament_count(config));
+        if (defined > 0 && to > defined) {
+            refuse_undefined_filament(from, to, defined, "the run has");
+            return 1;
+        }
         const int changed = replaced_places[i] + slicer_cli::replace_filament_in_settings(config, from, to);
         const std::string f = std::to_string(from), t = std::to_string(to);
         emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
