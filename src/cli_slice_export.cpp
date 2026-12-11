@@ -242,6 +242,7 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     // printer's bed, and for every plate this file does not hold (--slice N
     // writes plate N's objects only).
     bool pictures_dropped = false, pictures_kept = false;
+    std::vector<int> plates_without_pictures;
     {
         // An arrange of one plate or of the whole project (--slice 0), and a
         // filament replaced by another, change what a picture would show; so
@@ -281,6 +282,9 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
                 pictures_kept = true;
             }
         }
+        for (size_t k = 0; k < plates.size(); ++k)
+            if (plates[k]->thumbnail_file.empty() && (o.slice_plate <= 0 || int(k) == o.slice_plate - 1))
+                plates_without_pictures.push_back(plates[k]->plate_index + 1);
     }
     // --makerlab-*, --metadata-* (BambuStudio.cpp 8137-8154).
     slicer_cli::apply_model_metadata(o, model);
@@ -308,16 +312,27 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     // slicer-cli makes none. Said once, here, rather than left for a reader
     // to find missing, and said as it is: a project that kept the pictures
     // it came with is not told it has none.
+    // A caller can add its own picture where the engines read one: a PNG at
+    // Metadata/plate_N.png, named by the plate's thumbnail_file entry in
+    // Metadata/model_settings.config (bbs_3mf.cpp 5046 and 8841-8848 at
+    // 56a57d0; 4722 and 8555-8562 at f92a7c0; 4304 and 7789-7796 at bac6fd5).
+    context.plates_without_pictures = plates_without_pictures;
+    const std::string add_own =
+        plates_without_pictures.empty() ? std::string() :
+        ". To add one, put a PNG at Metadata/plate_N.png in the 3MF and add <metadata key=\"thumbnail_file\" "
+        "value=\"Metadata/plate_N.png\"/> to that plate in Metadata/model_settings.config";
     if (pictures_kept)
         emit_event({{"event","export_note"}, {"tag","PlatePicturesKept"}, {"path", path}, {"pictures_dropped", pictures_dropped},
+                    {"plates_without_pictures", plates_without_pictures},
                     {"message", std::string("The project keeps the plate pictures it came with") +
                                 (pictures_dropped ? " for the plates this run did not change; the others have none" : "") +
-                                ": slicer-cli does not render new ones"}});
+                                ": slicer-cli does not render new ones" + add_own}});
     else
         emit_event({{"event","export_note"}, {"tag","NoPlatePictures"}, {"path", path}, {"pictures_dropped", pictures_dropped},
-                    {"message", pictures_dropped
+                    {"plates_without_pictures", plates_without_pictures},
+                    {"message", std::string(pictures_dropped
                                     ? "The project has no plate pictures: the ones it came with no longer show the plates, and slicer-cli does not render new ones"
-                                    : "The project has no plate pictures: slicer-cli does not render them"}});
+                                    : "The project has no plate pictures: slicer-cli does not render them") + add_own}});
     return 0;
 }
 

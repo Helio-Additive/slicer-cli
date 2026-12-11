@@ -108,6 +108,13 @@
       },
       "description": "Settings the project file states and that printed with the preset's value instead, because the file does not list them as changed by its maker (different_settings_to_system); the desktop app loads the project the same way. Only settings the app shows, not set by a flag, whose printed value differs from the file's. Empty with --project-settings-as-saved and for model files."
     },
+    "plates_without_pictures": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "Only when a project 3MF was exported: its plates that have no plate picture, by number. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
+    },
     "downward_compatible_machine": {
       "type": "array",
       "items": {

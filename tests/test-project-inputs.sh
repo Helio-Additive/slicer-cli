@@ -645,10 +645,10 @@ convert_case bambu "$B" "$X1C"
 [ -z "$S" ] || convert_case snapmaker "$S" "$U1"
 
 # --- 15. an exported project keeps its plate pictures only while they show it -
-pictures_case() {   # NAME BINARY
-    local e=$1 bin=$2
+pictures_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
     run $e-pictures-kept "$bin" "$FIXTURES/calib_base.3mf" --export-3mf p.3mf
-    check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags' \
+    check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags and [x for x in events if x.get("tag") == "PlatePicturesKept"][0]["plates_without_pictures"] == [] and r["plates_without_pictures"] == []' \
         "$e: an unchanged project's export did not keep its plate pictures"
     run $e-pictures-same "$bin" "$FIXTURES/calib_base.3mf" --scale 1 --rotate 0 --arrange 0 --export-3mf p.3mf
     check $e-pictures-same 'rc == 0 and "PlatePicturesKept" in tags' \
@@ -656,11 +656,14 @@ pictures_case() {   # NAME BINARY
     run $e-pictures-turned "$bin" "$FIXTURES/calib_base.3mf" --rotate 45 --arrange 0 --export-3mf p.3mf
     check $e-pictures-turned 'rc == 0 and "NoPlatePictures" in tags and "PlatePicturesKept" not in tags' \
         "$e: a turned project's export kept plate pictures of the model as it stood"
-    pass "$e drops plate pictures after a transform"
+    run $e-pictures-stl "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf
+    check $e-pictures-stl 'rc == 0 and [x for x in events if x.get("tag") == "NoPlatePictures"][0]["plates_without_pictures"] == [1] and r["plates_without_pictures"] == [1] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
+        "$e: an STL's export did not name the plate without a picture and how to add one"
+    pass "$e drops plate pictures after a transform and says how to add one"
 }
-pictures_case bambu "$B"
-[ -z "$O" ] || pictures_case orca "$O"
-[ -z "$S" ] || pictures_case snapmaker "$S"
+pictures_case bambu "$B" "$X1C"
+[ -z "$O" ] || pictures_case orca "$O" "$X1C"
+[ -z "$S" ] || pictures_case snapmaker "$S" "$U1"
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: project inputs"

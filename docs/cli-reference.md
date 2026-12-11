@@ -752,6 +752,13 @@ arrange, a filament colour change or a move to another printer, and for
 every plate a `--slice N` export does not hold; the official tools redraw
 them there. A project with none says so (`NoPlatePictures`).
 
+Both events and `result.json` list the plates left without a picture in
+`plates_without_pictures`, and the events' message says how to add one. A caller
+that wants pictures draws its own and puts each one where all three engines
+read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
+entry of `Metadata/model_settings.config` by
+`<metadata key="thumbnail_file" value="Metadata/plate_N.png"/>`.
+
 ### Flags that are refused
 
 | Flag | Works in | Why |
@@ -917,6 +924,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a printer's per-nozzle-variant lists are compared after the print narrows them to the plate's own variant. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
+| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Output schemas" above for how to add one) |
 | `sliced_plates[]` | One entry per sliced plate |
 | `sliced_plates[].id` | The plate number |
 | `sliced_plates[].sliced_time` | Milliseconds |

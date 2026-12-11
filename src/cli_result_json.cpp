@@ -328,6 +328,10 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
     for (const PlateOutcome& p : outcomes)
         replaced.insert(p.settings_replaced_by_presets.begin(), p.settings_replaced_by_presets.end());
     j["settings_replaced_by_presets"] = std::vector<std::string>(replaced.begin(), replaced.end());
+    // The exported project's plates that have no picture: slicer-cli draws
+    // none (export_sliced_3mf says how a caller adds its own).
+    if (context.plates_without_pictures)
+        j["plates_without_pictures"] = *context.plates_without_pictures;
     // --downward-check and the settings merge: the official keys, written
     // only when they have entries (BambuStudio.cpp 488-493; OrcaSlicer.cpp
     // 429-430). A printer is compatible when every checked plate fits it.
