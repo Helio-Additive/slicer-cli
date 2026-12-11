@@ -113,7 +113,7 @@
       "items": {
         "type": "integer"
       },
-      "description": "Only when a project 3MF was exported: its plates that have no plate picture, by number. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
+      "description": "Only when a project 3MF was exported: its plates that have no main plate picture (thumbnail_file, the one the apps show), by number. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
     },
     "downward_compatible_machine": {
       "type": "array",
@@ -390,6 +390,10 @@
         "z_to": {
           "type": "number",
           "description": "SlicingNeedSupportOn: the height of last_layer in mm."
+        },
+        "unsupported_regions": {
+          "type": "string",
+          "description": "SlicingNeedSupportOn: where the regions without support are, in words (layers, heights and count). The message stays the engine's own."
         },
         "waste_g": {
           "type": "number",

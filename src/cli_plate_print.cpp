@@ -29,6 +29,8 @@
 #include "libslic3r/BuildVolume.hpp"
 #ifdef ENGINE_SNAPMAKER
 #include "libslic3r/MixedFilament.hpp"
+#else
+#include "libslic3r/FilamentMixer.hpp"
 #endif
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -138,8 +140,9 @@ bool PreparedPlate::outputs_ok(bool after_slice_actions_only) {
 /// real filaments' tools. The table is built as the engine builds it
 /// (PrintApply.cpp 1440-1446 at bac6fd5), and its own
 /// expand_virtual_extruder_ids gives the parts (MixedFilament.cpp 866-890).
-/// The other engines keep their mixed slots in filament_is_mixed, which
-/// arrange_plate_extruders expands.
+/// The other engines keep their mixed slots in filament_is_mixed and count a
+/// mixed slot as its components (Bambu PartPlate.cpp 1414-1426 at 56a57d0;
+/// OrcaSlicer PartPlate.cpp 3399-3413 at f92a7c0).
 static std::set<int> real_filaments(const Slic3r::DynamicPrintConfig& config, std::set<int> used) {
 #ifdef ENGINE_SNAPMAKER
     const auto* diameters = config.option<Slic3r::ConfigOptionFloats>("filament_diameter");
@@ -160,8 +163,18 @@ static std::set<int> real_filaments(const Slic3r::DynamicPrintConfig& config, st
     mixed.expand_virtual_extruder_ids(ids, physical);
     return std::set<int>(ids.begin(), ids.end());
 #else
-    (void)config;
-    return used;
+    using namespace Slic3r;
+    const auto* is_mixed = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto* components = config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (is_mixed == nullptr || components == nullptr || !has_any_mixed_filament(is_mixed->values))
+        return used;
+    std::vector<unsigned int> zero_based;
+    for (int filament : used)
+        if (filament >= 1) zero_based.push_back((unsigned int)(filament - 1));
+    std::set<int> real;
+    for (unsigned int filament : expand_mixed_filaments(zero_based, is_mixed->values, components->values))
+        real.insert(int(filament) + 1);
+    return real;
 #endif
 }
 

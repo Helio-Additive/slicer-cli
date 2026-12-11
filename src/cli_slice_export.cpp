@@ -278,7 +278,9 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
                 plate.top_file.clear();
                 plate.pick_file.clear();
                 pictures_dropped = true;
-            } else {
+            } else if (!plate.thumbnail_file.empty()) {
+                // A plate "has a picture" when it has its main one, the
+                // picture the apps show (thumbnail_file), in both reports.
                 pictures_kept = true;
             }
         }

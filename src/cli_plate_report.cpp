@@ -237,7 +237,9 @@ void add_unsupported_heights(Slic3r::PrintObject& object, nlohmann::json& warnin
     std::ostringstream where;
     where << std::fixed << std::setprecision(2) << "layers " << first << " to " << last << " (z " << z_from << " to " << z_to
           << " mm), " << count << " in all";
-    warning["message"] = warning.value("message", "") + " The regions without support are in " + where.str() + ".";
+    // The engine's message stays as it is: callers read it. Where the regions
+    // are is a field of its own.
+    warning["unsupported_regions"] = where.str();
     warning["first_layer"] = first; warning["last_layer"] = last;
     warning["z_from"] = z_from;     warning["z_to"] = z_to;
     const std::string name = object.model_object()->name;

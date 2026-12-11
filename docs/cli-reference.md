@@ -752,7 +752,8 @@ arrange, a filament colour change or a move to another printer, and for
 every plate a `--slice N` export does not hold; the official tools redraw
 them there. A project with none says so (`NoPlatePictures`).
 
-Both events and `result.json` list the plates left without a picture in
+Both events and `result.json` list the plates left without their main picture
+(`thumbnail_file`, the one the apps show) in
 `plates_without_pictures`, and the events' message says how to add one. A caller
 that wants pictures draws its own and puts each one where all three engines
 read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
@@ -932,7 +933,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `sliced_plates[].total_predication`, `main_predication`, `prepare_predication` | Estimated time, seconds. `total_predication` is the whole job as the engine estimates it. `prepare_predication` is the start routine inside it (heating, homing, bed probing: the engine's estimate of the printer's start G-code, which is long on some printers; the G-code header calls it the first layer's printing time on the OrcaSlicer engines). `main_predication` is the total without the start routine and, on slicer_cli, without the prime tower and flush times, as the official result states it. Compare printers on `main_predication` |
 | `sliced_plates[].filament_change_times` | Filament changes |
 | `sliced_plates[].feature_type_times` | Seconds per feature (walls, infill, ...), on every engine. `Travel` is also inside the features it happens in, so the entries add up to more than the print time by that much. OrcaSlicer from 2.5 keeps no such table; the entries are its preview's sums of each move's time by feature |
-| `sliced_plates[].warnings[]` | Every slicing warning of the plate: `message`, `level`, `tag`. The engine's "needs support" warning (`SlicingNeedSupportOn`) also states where: `first_layer`, `last_layer`, `z_from`, `z_to` of the regions without support (the `warning` event `UnsupportedRegions` carries the same). `ExcessivePurgeWaste` is this command line's own: purging takes 30% or more of the plate's filament or of its print time. It carries `waste_g`, `waste_share`, `flush_time_s`, `flush_time_share` and `filament_changes` |
+| `sliced_plates[].warnings[]` | Every slicing warning of the plate: `message`, `level`, `tag`. The engine's "needs support" warning (`SlicingNeedSupportOn`) also states where, its `message` unchanged: `first_layer`, `last_layer`, `z_from`, `z_to` of the regions without support, and `unsupported_regions`, the same in words (the `warning` event `UnsupportedRegions` carries the same). `ExcessivePurgeWaste` is this command line's own: purging takes 30% or more of the plate's filament or of its print time. It carries `waste_g`, `waste_share`, `flush_time_s`, `flush_time_share` and `filament_changes` |
 | `sliced_plates[].objects[]` | `id`, `name`, `triangle_count`, `bbox` (`x`, `y`, `z`, `width`, `depth`, `height`). The box is on the plate's own bed, in mm from the bed's origin, on every plate. (The official result file states it in the project's scene, where plate 2 and later sit at their place in the plate grid.) |
 | `sliced_plates[].filaments[]` | `id`, `filament_id`, `total_used_g`, `main_used_g`; on a printer with more than one nozzle also `extruder`, the nozzle the filament printed with (1 = left, 2 = right) |
 | `sliced_plates[].filament_maps` | Printers with more than one nozzle (slicer_cli and slicer_cli-orcaslicer): the nozzle each of the project's filaments printed with, in filament order (1 = left, 2 = right), the plate's `slice_info.config` `filament_maps`. Set by `--filament-map`, else by the engine's own grouping |

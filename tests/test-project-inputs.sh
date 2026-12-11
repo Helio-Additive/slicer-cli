@@ -372,6 +372,19 @@ PYEOF
     pass "snapmaker checks a plate's filaments against the toolheads"
 }
 [ -z "$S" ] || toolheads_case "$S"
+# OrcaSlicer prints a mixed slot by taking turns between the filaments it is
+# made of (FilamentMixer.cpp expand_mixed_filaments at f92a7c0), so slot 3, a
+# mix of filaments 1 and 2, needs the two toolheads of a two-toolhead printer
+# only (PartPlate.cpp 3399-3413).
+if [ -n "$O" ]; then
+    run orca-idex-mixed "$O" cube.stl --printer-preset "EXO42 IDRE (0.4 nozzle)" \
+        --filament-preset "Generic PLA @System" --filament-preset "Generic PLA @System" --filament-preset "Generic PLA @System" \
+        --filament-is-mixed=0,0,1 --filament-mixed-components=";;1,2" --filament-mixed-sublayer-ratios=";;0.5,0.5" \
+        --load-filament-ids 3 --filament-colour "#FF0000;#0000FF;#800080"
+    check orca-idex-mixed 'rc == 0 and used == [1, 2] and [e for e in events if e.get("tag") == "MoreFilamentsThanToolheads"][0]["filaments_used"] == [1, 2]' \
+        "orca: a plate in a mixed slot of filaments 1 and 2 was refused on a two-toolhead printer"
+    pass "orca counts a mixed slot as the filaments it is made of"
+fi
 
 # --- 6. purge waste ----------------------------------------------------------
 # The two-filament project changes filament on every layer of a 20 mm cube.
@@ -594,7 +607,7 @@ PYEOF
 arm_case() {   # NAME BINARY PRINTER
     local e=$1 bin=$2 printer=$3
     run $e-arm "$bin" arm.stl --printer-preset "$printer"
-    check $e-arm 'rc == 0 and any(w["tag"] == "SlicingNeedSupportOn" and 15 < w.get("z_from", 0) < 17.5 and w["first_layer"] <= w["last_layer"] and "layers " in w["message"] for w in warnings)' \
+    check $e-arm 'rc == 0 and any(w["tag"] == "SlicingNeedSupportOn" and 15 < w.get("z_from", 0) < 17.5 and w["first_layer"] <= w["last_layer"] and "layers " in w["unsupported_regions"] and "layers " not in w["message"] for w in warnings)' \
         "$e: the needs-support warning does not say where the unsupported regions are"
     check $e-arm '"UnsupportedRegions" in tags' "$e: no event names the unsupported layers"
     pass "$e says where a model needs support"
@@ -656,6 +669,22 @@ pictures_case() {   # NAME BINARY PRINTER
     run $e-pictures-turned "$bin" "$FIXTURES/calib_base.3mf" --rotate 45 --arrange 0 --export-3mf p.3mf
     check $e-pictures-turned 'rc == 0 and "NoPlatePictures" in tags and "PlatePicturesKept" not in tags' \
         "$e: a turned project's export kept plate pictures of the model as it stood"
+    # Only the top and pick pictures, no main one: the plate has no picture
+    # in both reports.
+    python3 - "$FIXTURES/calib_base.3mf" top-only.3mf <<'PYEOF'
+import copy, re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/model_settings.config":
+            text, n = re.subn(r'\s*<metadata key="thumbnail_file" value="[^"]*"/>', "", data.decode("utf-8"))
+            assert n == 1, n
+            data = text.encode("utf-8")
+        zout.writestr(copy.copy(item), data)
+PYEOF
+    run $e-pictures-top "$bin" top-only.3mf --export-3mf p.3mf
+    check $e-pictures-top 'rc == 0 and "PlatePicturesKept" not in tags and "NoPlatePictures" in tags and r["plates_without_pictures"] == [1]' \
+        "$e: a plate with only its top picture was reported as keeping its pictures"
     run $e-pictures-stl "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf
     check $e-pictures-stl 'rc == 0 and [x for x in events if x.get("tag") == "NoPlatePictures"][0]["plates_without_pictures"] == [1] and r["plates_without_pictures"] == [1] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
         "$e: an STL's export did not name the plate without a picture and how to add one"
