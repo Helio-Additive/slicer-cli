@@ -685,6 +685,31 @@ PYEOF
     run $e-pictures-top "$bin" top-only.3mf --export-3mf p.3mf
     check $e-pictures-top 'rc == 0 and "PlatePicturesKept" not in tags and "NoPlatePictures" in tags and r["plates_without_pictures"] == [1]' \
         "$e: a plate with only its top picture was reported as keeping its pictures"
+    # A thumbnail_file whose PNG the 3MF does not hold: the writer drops it.
+    # A second, empty plate: the writer writes it too, with no picture.
+    python3 - "$FIXTURES/calib_base.3mf" no-png.3mf two-plates.3mf <<'PYEOF'
+import copy, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zin, \
+     zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as nopng, \
+     zipfile.ZipFile(sys.argv[3], "w", zipfile.ZIP_DEFLATED) as two:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename != "Metadata/plate_1.png":
+            nopng.writestr(copy.copy(item), data)
+        if item.filename == "Metadata/model_settings.config":
+            text = data.decode("utf-8")
+            assert text.count("</plate>") == 1
+            text = text.replace("</plate>", '</plate>\n  <plate>\n    <metadata key="plater_id" value="2"/>\n'
+                                '    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n  </plate>')
+            data = text.encode("utf-8")
+        two.writestr(copy.copy(item), data)
+PYEOF
+    run $e-pictures-nopng "$bin" no-png.3mf --export-3mf p.3mf
+    check $e-pictures-nopng 'rc == 0 and "PlatePicturesKept" not in tags and "NoPlatePictures" in tags and r["plates_without_pictures"] == [1]' \
+        "$e: a plate whose picture file is missing from the 3MF was reported as keeping its picture"
+    run $e-pictures-plate1 "$bin" two-plates.3mf --export-3mf p.3mf
+    check $e-pictures-plate1 'rc == 0 and "PlatePicturesKept" in tags and r["plates_without_pictures"] == [2]' \
+        "$e: a --slice 1 export did not list the other plate it writes without a picture"
     run $e-pictures-stl "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf
     check $e-pictures-stl 'rc == 0 and [x for x in events if x.get("tag") == "NoPlatePictures"][0]["plates_without_pictures"] == [1] and r["plates_without_pictures"] == [1] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
         "$e: an STL's export did not name the plate without a picture and how to add one"

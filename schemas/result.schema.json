@@ -113,7 +113,7 @@
       "items": {
         "type": "integer"
       },
-      "description": "Only when a project 3MF was exported: its plates that have no main plate picture (thumbnail_file, the one the apps show), by number. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
+      "description": "Only when a project 3MF was exported: every plate it holds that has no main plate picture (thumbnail_file, the one the apps show), by number, including plates a --slice N export did not slice and a thumbnail_file whose PNG the input 3MF did not hold. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
     },
     "downward_compatible_machine": {
       "type": "array",

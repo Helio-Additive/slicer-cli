@@ -266,6 +266,16 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
         const bool changed = transformed || context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
                              settings_merge.filament_color_changed ||
                              settings_merge.machine_switch || settings_merge.printer_changed;
+        // A plate "has a picture" when the writer keeps its main one, the
+        // picture the apps show: pixels in memory, or a thumbnail_file that
+        // exists (a name whose PNG the 3MF did not hold is dropped). The
+        // writer writes every plate, not only the --slice N one (bbs_3mf.cpp
+        // 6982, 8749-8750 and 8841-8848 at 56a57d0; 6591, 8441 and 8555-8562
+        // at f92a7c0; 5992, 7713 and 7789-7796 at bac6fd5).
+        const auto keeps_main = [](const PlateData& p) {
+            return p.plate_thumbnail.is_valid() ||
+                   (!p.thumbnail_file.empty() && boost::filesystem::exists(p.thumbnail_file));
+        };
         for (size_t k = 0; k < plates.size(); ++k) {
             PlateData& plate = *plates[k];
             const bool has = !plate.thumbnail_file.empty() || !plate.no_light_thumbnail_file.empty() ||
@@ -278,14 +288,12 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
                 plate.top_file.clear();
                 plate.pick_file.clear();
                 pictures_dropped = true;
-            } else if (!plate.thumbnail_file.empty()) {
-                // A plate "has a picture" when it has its main one, the
-                // picture the apps show (thumbnail_file), in both reports.
+            } else if (keeps_main(plate)) {
                 pictures_kept = true;
             }
         }
         for (size_t k = 0; k < plates.size(); ++k)
-            if (plates[k]->thumbnail_file.empty() && (o.slice_plate <= 0 || int(k) == o.slice_plate - 1))
+            if (!keeps_main(*plates[k]))
                 plates_without_pictures.push_back(plates[k]->plate_index + 1);
     }
     // --makerlab-*, --metadata-* (BambuStudio.cpp 8137-8154).

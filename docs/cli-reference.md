@@ -752,9 +752,11 @@ arrange, a filament colour change or a move to another printer, and for
 every plate a `--slice N` export does not hold; the official tools redraw
 them there. A project with none says so (`NoPlatePictures`).
 
-Both events and `result.json` list the plates left without their main picture
-(`thumbnail_file`, the one the apps show) in
-`plates_without_pictures`, and the events' message says how to add one. A caller
+Both events and `result.json` list the plates of the written 3MF left without
+their main picture (`thumbnail_file`, the one the apps show) in
+`plates_without_pictures`: every plate the 3MF holds, also the ones a
+`--slice N` export did not slice, and a plate whose `thumbnail_file` names a
+PNG the input 3MF did not hold. The events' message says how to add one. A caller
 that wants pictures draws its own and puts each one where all three engines
 read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
 entry of `Metadata/model_settings.config` by
