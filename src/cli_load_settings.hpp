@@ -17,6 +17,7 @@
 // settings and says so in a preset_warning event.
 #pragma once
 
+#include <map>
 #include <array>
 #include <memory>
 #include <set>
@@ -78,6 +79,19 @@ void read_project_facts(const Slic3r::DynamicPrintConfig& file_config, ProjectFa
 struct SettingsMerge {
     bool machine_switch = false;
     bool machine_upwards = false;
+    // The run names a printer other than the project's. The official sets
+    // machine_switch only when the process does not already suit the new
+    // printer (BambuStudio.cpp 3254-3259 at 56a57d0), so a run that names the
+    // printer and a process that suits it is no switch there, and nothing
+    // moves onto the new bed. This command line is given both by its callers
+    // for any printer, so the bed move reads this instead.
+    bool printer_changed = false;
+    // The process settings the project's maker changed
+    // (different_settings_to_system[0]) that the run kept over the process the
+    // new printer or the caller brought, and those it did not keep.
+    std::vector<std::string> maker_settings_kept, maker_settings_not_kept;
+    // The maker's value of each setting that was not kept, as the project held it.
+    std::map<std::string, std::string> maker_values_not_kept;
     bool disable_wipe_tower_after_mapping = false;
     // Kept for parity: the official reads it only to clear the plate
     // thumbnails (BambuStudio.cpp 5297-5322; OrcaSlicer.cpp
@@ -85,6 +99,9 @@ struct SettingsMerge {
     bool filament_color_changed = false;
     int  filament_count = 0;
     int  new_extruder_count = 1;
+    // The extruder count of the printer the project was saved for (its
+    // nozzle_diameter list); 0 when the run read no project.
+    int  project_extruder_count = 0;
     int  new_printer_variant_count = 1;
     bool new_is_multi_extruder = false;
     std::string new_printer_name, new_printer_system_name, new_process_name, printer_model, printer_model_id;

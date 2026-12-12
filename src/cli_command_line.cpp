@@ -61,7 +61,7 @@ enum class Legacy {
     PrinterPreset, ProcessPreset, FilamentPreset, ListPresets, ListSettings, Printer,
     AllowSubstitution, EngineInfo, LayerHeight, SingleInstance, ListFlags,
     Simplify, SimplifyRatio, SimplifyTriangles, SimplifyObjects, SimplifyKeepPaint,
-    ProjectSettingsAsSaved,
+    ProjectSettingsAsSaved, ReplaceFilament,
 };
 
 struct LegacyFlag {
@@ -116,6 +116,7 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"simplify-objects",          Legacy::SimplifyObjects,   true,  "IDS",     "Simplify only these objects, by the ids --engine-info lists (what --skip-objects takes); default: every object"},
         {"simplify-keep-paint",       Legacy::SimplifyKeepPaint, false, "",        "Simplify: carry painted colours, supports and seams onto the reduced mesh (slicer_cli, slicer_cli-orcaslicer)"},
         {"project-settings-as-saved", Legacy::ProjectSettingsAsSaved, false, "",   "Slice a project with the values saved in the file, as the official command line does; default: values the maker did not change come from this engine's presets, as the desktop app loads it"},
+        {"replace-filament",          Legacy::ReplaceFilament,   true,  "FROM:TO", "Print the parts and paint of filament FROM with filament TO on every plate, as Bambu Studio's replace-filament does (numbers from 1); several as 5:2,6:3 or by repeating the flag"},
 #ifdef ENGINE_SNAPMAKER
         // Snapmaker Orca's engine has no allow_mix_temp setting (PrintConfig.cpp
         // at bac6fd5), so this build takes the desktop's temperature rule as its
@@ -598,6 +599,26 @@ static bool apply_legacy_flag(CliOptions& o, ModeArgs& m, ParseRefusal& refusal,
     }
     case Legacy::SimplifyKeepPaint: o.simplify.keep_paint = true; break;
     case Legacy::ProjectSettingsAsSaved: o.project_settings_as_saved = true; break;
+    case Legacy::ReplaceFilament: {
+        // "5:2" or "5:2,6:3".
+        std::stringstream list(value);
+        std::string item;
+        bool ok = !value.empty();
+        while (ok && std::getline(list, item, ',')) {
+            const size_t colon = item.find(':');
+            int from = 0, to = 0;
+            ok = colon != std::string::npos && parse_int_text(item.substr(0, colon), from) &&
+                 parse_int_text(item.substr(colon + 1), to) && from >= 1 && to >= 1 && from != to;
+            if (ok)
+                o.replace_filaments.emplace_back(from, to);
+        }
+        if (!ok) {
+            refusal = refuse("--replace-filament expects two different filament numbers from 1 as FROM:TO, like 5:2 "
+                             "(several: 5:2,6:3), got '" + value + "'");
+            return false;
+        }
+        break;
+    }
     }
     return true;
 }

@@ -96,6 +96,28 @@ StepResult normative_check(const CliOptions& o, const Slic3r::DynamicPrintConfig
 /// or -1 when every object on the plate was skipped (CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP).
 int apply_skip_objects(const CliOptions& o, Slic3r::Model& model, std::vector<int>& skipped_ids);
 
+/// --replace-filament: everything on the model that prints with filament
+/// `from` prints with filament `to` (numbers from 1); the filament list stays
+/// as it is. A port of Bambu Studio's replace-filament
+/// (Plater::replace_filament_on_model, Plater.cpp 28944-28966, with
+/// ObjectList::update_filament_values_for_items_when_replace_filament,
+/// GUI_ObjectList.cpp 927-962, at 56a57d0): painted colour, the filament of
+/// objects, parts and height ranges, their wall and infill filaments, and the
+/// plates' filament changes by height. Support filaments stay, as there. The
+/// paint goes through each engine's own rewrite (FacetsAnnotation::
+/// replace_state, Model.cpp 4624-4633 at 56a57d0; remap_states, used by
+/// remap_model_filament_slots, Model.cpp 4336 at f92a7c0;
+/// ModelVolume::remap_extruder_ids, Model.cpp 2781-2793 at bac6fd5).
+/// Returns how many places changed.
+int replace_filament_on_model(Slic3r::Model& model, int from, int to);
+
+/// The same for the wall and infill filaments the process sets for every
+/// object that sets none of its own: the plate's filaments are counted from
+/// them too. Bambu Studio moves them with the filament when one is merged
+/// into another (Plater::on_filaments_delete, Plater.cpp 28903-28916 at
+/// 56a57d0). Returns how many settings changed.
+int replace_filament_in_settings(Slic3r::DynamicPrintConfig& config, int from, int to);
+
 /// --mtcpp: the triangle count of the plate's printable instances inside
 /// the bed is over the limit; each instance counts its object's parts
 /// (BambuStudio.cpp 6541-6597; OrcaSlicer.cpp 5657-5720). Run after the

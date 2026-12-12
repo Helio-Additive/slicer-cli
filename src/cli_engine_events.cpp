@@ -55,6 +55,17 @@ const char* slicing_notification_tag(int t) {
         case NT::SlicingNeedSupportOn:          return "SlicingNeedSupportOn";
         case NT::SlicingEmptyGcodeLayers:       return "SlicingEmptyGcodeLayers";
         case NT::SlicingGcodeOverlap:           return "SlicingGcodeOverlap";
+#if defined(ENGINE_BAMBU)
+        // BambuStudio only (PrintBase.hpp 60 at 56a57d0): overhang regions the
+        // supports could not reach (PrintObject.cpp 6340-6354). They read
+        // "SlicingUnknown" before.
+        case NT::SlicingSupportIncomplete:             return "SlicingSupportIncomplete";
+        case NT::SlicingSupportIncompleteOnBuildPlate: return "SlicingSupportIncompleteOnBuildPlate";
+#elif defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+        // OrcaSlicer from 2.5 (PrintBase.hpp 66 at f92a7c0).
+        case NT::SlicingExclusionVolumeToolpath: return "SlicingExclusionVolumeToolpath";
+        case NT::SlicingPreciseSeamWarning:      return "SlicingPreciseSeamWarning";
+#endif
     }
     return "SlicingUnknown";
 }
@@ -171,6 +182,10 @@ static const char* slice_warning_level_tag(int level) {
         case 0:  return "tip";
         case 1:  return "warning";
         case 2:  return "error";
+        // OrcaSlicer gives its bed temperature warning level 3
+        // (GCodeProcessor.cpp 8281 at f92a7c0), a level its own header does
+        // not name (GCodeProcessor.hpp 273: 0 tips, 1 warning, 2 error).
+        case 3:  return "warning";
         default: return "unknown";
     }
 }
@@ -223,15 +238,111 @@ static void emit_gcode_check_result(const Slic3r::GCodeProcessorResult& r) {
 }
 #endif // ENGINE_SNAPMAKER
 
+/// The sentence the desktop shows for an engine warning key
+/// (Plater::get_slice_warning_string: BambuStudio Plater.cpp 11254-11270 at
+/// 56a57d0; OrcaSlicer 8558-8573 at f92a7c0; Snapmaker Orca 11305-11317 at
+/// bac6fd5), each engine's own wording. `shown` is false for a key the desktop
+/// shows nothing for. A key the desktop has no sentence for is returned as it
+/// is, as the desktop does.
+static std::string slice_warning_sentence(const std::string& key, bool& shown) {
+    shown = true;
+    if (key == NOT_GENERATE_TIMELAPSE) {
+        shown = false;
+        return std::string();
+    }
+#if defined(ENGINE_BAMBU)
+    if (key == NOZZLE_HRC_CHECKER)
+        return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.";
+    if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
+        return "Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+    if (key == SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER)
+        return "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. "
+               "Please enable the prime tower, re-slice and print again.";
+#elif defined(ENGINE_SNAPMAKER)
+    if (key == BED_TEMP_TOO_HIGH_THAN_FILAMENT)
+        return "The current hot bed temperature is relatively high. The nozzle may be clogged when printing this filament in a "
+               "closed enclosure. Please open the front door and/or remove the upper glass.";
+    if (key == NOZZLE_HRC_CHECKER)
+        return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.";
+    if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
+        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+#else
+    if (key == BED_TEMP_TOO_HIGH_THAN_FILAMENT)
+        return "The current heatbed temperature is relatively high. The nozzle may clog when printing this filament in a closed "
+               "environment. Please open the front door and/or remove the upper glass.";
+    if (key == NOZZLE_HRC_CHECKER)
+        return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be worn down or damaged.";
+    if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
+        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+    if (key == SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER)
+        return "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. "
+               "Please enable the prime tower, re-slice and print again.";
+#endif
+    return key;
+}
+
+std::string bed_temperature_detail(const Slic3r::DynamicPrintConfig& config, const Slic3r::GCodeProcessorResult& r) {
+    using namespace Slic3r;
+    if (!config.has("curr_bed_type"))
+        return std::string();
+    const BedType bed    = config.opt_enum<BedType>("curr_bed_type");
+    const auto*   first  = config.option<ConfigOptionInts>(get_bed_temp_1st_layer_key(bed));
+    const auto*   other  = config.option<ConfigOptionInts>(get_bed_temp_key(bed));
+    const auto*   soften = config.option<ConfigOptionInts>("temperature_vitrification");
+    const auto*   names  = config.option<ConfigOptionStrings>("filament_settings_id");
+    if (soften == nullptr || soften->values.empty() || (first == nullptr && other == nullptr))
+        return std::string();
+    int         bed_max = 0;
+    std::string list;
+    for (const auto& [extruder, volume] : r.print_statistics.total_volumes_per_extruder) {
+        (void)volume;
+        const int at_bed = std::max(first && !first->values.empty() ? first->get_at(extruder) : 0,
+                                    other && !other->values.empty() ? other->get_at(extruder) : 0);
+        const int softens = soften->get_at(extruder);
+        bed_max = std::max(bed_max, at_bed);
+        if (softens > 0 && at_bed >= softens) {
+            std::string name = names && extruder < names->values.size() ? names->values[extruder] : std::string();
+            list += (list.empty() ? "" : "; ") + std::string("filament ") + std::to_string(extruder + 1) +
+                    (name.empty() ? "" : " (" + name + ")") + " softens at " + std::to_string(softens) + " C";
+        }
+    }
+    if (list.empty())
+        return std::string();
+    return "The bed reaches " + std::to_string(bed_max) + " C on this plate; " + list + ".";
+}
+
 /// Emits diagnostics retained in a completed G-code processing result.
-void emit_gcode_result_diagnostics(const Slic3r::GCodeProcessorResult& r) {
+void emit_gcode_result_diagnostics(const Slic3r::GCodeProcessorResult& r, const SliceWarningFacts& facts) {
     for (const auto& w : r.warnings) {
+        bool shown = true;
+        std::string sentence = slice_warning_sentence(w.msg, shown);
+        if (!shown)
+            continue;   // the desktop shows nothing for this key
+        const char* level = slice_warning_level_tag(w.level);
+        // The engine raises the timelapse warning for every plate that does
+        // not suit the traditional mode, at its highest level, asked for or
+        // not (GCodeProcessor.cpp 6526-6531 at 56a57d0). The desktop shows it
+        // where a print with timelapse is sent (SelectMachine.cpp 2615). On a
+        // run that did not ask for timelapse it is a tip, not an error on a
+        // slice that succeeded.
+        if (w.msg == NOT_SUPPORT_TRADITIONAL_TIMELAPSE && !facts.timelapse_requested) {
+            level = "tip";
+            sentence = "This plate does not suit traditional timelapse, should it be switched on when the print is sent. " + sentence;
+        }
+#ifndef ENGINE_BAMBU
+        if (w.msg == BED_TEMP_TOO_HIGH_THAN_FILAMENT && !facts.bed_detail.empty())
+            sentence = facts.bed_detail + " " + sentence;
+#endif
         json e;
         e["event"]      = "slice_warning";
         e["tag"]        = w.msg;          // the enum-name string the GUI keys off
-        e["level"]      = slice_warning_level_tag(w.level);
+        e["level"]      = level;
         e["error_code"] = w.error_code;   // the code BambuStudio shows the user
-        e["message"]    = w.msg;
+        e["message"]    = w.msg;          // the key, as before
+        e["sentence"]   = sentence;       // what the desktop shows for it
         if (!w.params.empty()) e["params"] = w.params;
         emit_event(e);
     }

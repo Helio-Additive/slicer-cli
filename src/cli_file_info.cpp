@@ -154,6 +154,11 @@ int run_info(const std::string& argv0, const std::string& path, const std::strin
     } else {
         out["plates"] = 1;
     }
+    // What the official --info prints about each object: its size, triangles,
+    // whether it is a closed solid, what the load repaired, its bodies and
+    // volume, with a hint when the size suggests meters or inches.
+    if (kind != "unknown" || is_3mf)
+        out["models"] = slicer_cli::model_file_facts(path);
     // A model file with --printer-preset: the printer is the preset's model,
     // from either engine's profiles tree.
     if (printer_model.empty() && !printer_preset.empty()) {

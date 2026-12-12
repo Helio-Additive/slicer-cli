@@ -96,7 +96,7 @@ static void prepare_run(CliRunContext& context, const CliOptions& o, Slic3r::Cal
     if (rc == 0 && prepare_outcome.cli_code == 0 && rs.preparation.prepared)
         return;
     if (prepare_outcome.cli_code == 0)
-        set_outcome_failure(prepare_outcome, CLI_SLICING_ERROR);
+        set_outcome_failure(prepare_outcome, CLI_SLICING_ERROR, prepare_outcome.error_reason);
     if (prepare_outcome.error_string.empty())
         prepare_outcome.error_string = cli_error_sentence(prepare_outcome.cli_code);
     preparation.plan_code = prepare_outcome.cli_code;
@@ -228,7 +228,7 @@ static void precheck_slice_plates(CliRunContext& context, const CliOptions& o,
         for (const std::string& line : held)
             slicer_cli::diagnostics::write_event_now(line);
         if (outcome.cli_code == 0)
-            set_outcome_failure(outcome, CLI_SLICING_ERROR);
+            set_outcome_failure(outcome, CLI_SLICING_ERROR, outcome.error_reason);
         if (outcome.error_string.empty())
             set_outcome_failure(outcome, outcome.cli_code);
         // The refused plate starts without a G-code, as in the slice pass.
@@ -280,7 +280,7 @@ static void slice_selected_plates(CliRunContext& context, const CliOptions& o,
         // cli_errors[CLI_SLICING_ERROR], ...), BambuStudio.cpp 7139, 7423);
         // the exception text is in the slicing_error event.
         if (rc != 0 && outcome.cli_code == 0)
-            set_outcome_failure(outcome, CLI_SLICING_ERROR);
+            set_outcome_failure(outcome, CLI_SLICING_ERROR, outcome.error_reason);
         if (outcome.cli_code != 0 && outcome.error_string.empty())
             set_outcome_failure(outcome, outcome.cli_code);
         outcomes.push_back(outcome);

@@ -256,6 +256,34 @@ static int apply_bambu_plate_filament_map(const CliOptions& o, RunSettings& run_
     // from filament_nozzle_map using the physical_extruder_map inverse.
     int plate_data_idx = (plate_id > 0 && (int)plate_data.size() >= plate_id) ? plate_id - 1 : 0;
     bool explicit_plate_mapping_applied = false;
+    // A printer change to a printer with one extruder: the app sets every
+    // filament to extruder 1 and clears each plate's own filament, nozzle and
+    // flow-type maps, and the plate's mode goes back to the printer's default
+    // (PartPlate::on_extruder_count_changed and reset_default_filament_map_mode,
+    // PartPlate.cpp 4358-4384; called on a printer switch, Tab.cpp 5811-5819,
+    // at 56a57d0). Kept, a plate saved in Manual with its filaments on
+    // extruder 2 went to the engine for a printer with no extruder 2, and
+    // the prime tower planning wrote outside its tables (the run aborted).
+    if ((run_settings.settings_merge.machine_switch || run_settings.settings_merge.printer_changed) &&
+        !plate_data.empty() && plate_data[plate_data_idx] != nullptr) {
+        const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+        // Only when the extruder count changes, as the app's step runs: a
+        // one-extruder project on another one-extruder printer keeps its maps.
+        const int project_extruders = run_settings.settings_merge.project_extruder_count;
+        const bool count_changed = nozzles != nullptr &&
+                                   (project_extruders == 0 || project_extruders != int(nozzles->values.size()));
+        if (nozzles != nullptr && nozzles->values.size() < 2 && count_changed) {
+            auto* plate = plate_data[plate_data_idx];
+            plate->filament_maps.clear();
+            for (const char* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"})
+                plate->config.erase(key);
+            plate->config.option<Slic3r::ConfigOptionEnum<Slic3r::FilamentMapMode>>("filament_map_mode", true)->value =
+                Slic3r::is_single_ext_multi_nozzle(config) ? Slic3r::FilamentMapMode::fmmAutoForMatch
+                                                           : Slic3r::FilamentMapMode::fmmAutoForFlush;
+            if (auto* map = config.option<Slic3r::ConfigOptionInts>("filament_map"))
+                std::fill(map->values.begin(), map->values.end(), 1);
+        }
+    }
     // --filament-map-mode and --filament-map (apply_filament_map_flag).
     // --filament-map alone is Manual, not Nozzle Manual, on the H2C as
     // well: Manual groups by filament_map and checks the result against it

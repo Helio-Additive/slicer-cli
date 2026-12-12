@@ -99,6 +99,113 @@
           "$ref": "#/$defs/strings",
           "description": "A 3MF's nozzle_diameter, as the file writes it. 3MF only."
         },
+        "models": {
+          "description": "One entry per object of the file, read with the slice's loader: what the official --info prints (ModelObject::print_info), under the same names. Empty when the file's objects do not read.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "size_x",
+              "size_y",
+              "size_z",
+              "number_of_facets",
+              "manifold",
+              "open_edges",
+              "number_of_parts",
+              "volume",
+              "repaired",
+              "looks_like"
+            ],
+            "additionalProperties": false,
+            "properties": {
+            "name": {
+              "type": "string",
+              "description": "The object's name."
+            },
+            "size_x": {
+              "type": "number",
+              "description": "Width in mm, as the file states its size."
+            },
+            "size_y": {
+              "type": "number",
+              "description": "Depth in mm."
+            },
+            "size_z": {
+              "type": "number",
+              "description": "Height in mm."
+            },
+            "min_x": {
+              "type": "number",
+              "description": "Lowest x of the mesh."
+            },
+            "min_y": {
+              "type": "number",
+              "description": "Lowest y."
+            },
+            "min_z": {
+              "type": "number",
+              "description": "Lowest z."
+            },
+            "max_x": {
+              "type": "number",
+              "description": "Highest x."
+            },
+            "max_y": {
+              "type": "number",
+              "description": "Highest y."
+            },
+            "max_z": {
+              "type": "number",
+              "description": "Highest z."
+            },
+            "number_of_facets": {
+              "type": "integer",
+              "description": "Triangles after the repair on load."
+            },
+            "manifold": {
+              "type": "boolean",
+              "description": "True when the mesh is a closed solid."
+            },
+            "open_edges": {
+              "type": "integer",
+              "description": "Edges that belong to one triangle only."
+            },
+            "non_manifold_edges": {
+              "type": "integer",
+              "description": "slicer_cli only."
+            },
+            "non_manifold_vertices": {
+              "type": "integer",
+              "description": "slicer_cli only."
+            },
+            "number_of_parts": {
+              "type": "integer",
+              "description": "Separate bodies in the mesh."
+            },
+            "volume": {
+              "type": "number",
+              "description": "Volume in mm3."
+            },
+            "repaired": {
+              "type": "object",
+              "description": "What the load repaired, by kind (degenerate_facets, edges_fixed, facets_removed, facets_reversed, backwards_edges); only the counts that are not zero.",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "looks_like": {
+              "enum": [
+                "meters",
+                "inches",
+                null
+              ],
+              "description": "The unit the size suggests when the object is very small for millimeters (the desktop's own limits); null otherwise."
+            }
+            }
+          }
+        },
         "objects": {
           "description": "The placed objects a project 3MF declares in Metadata/model_settings.config, in plate order. `id` is the identify_id the engine's loader gives the placed object: the id --skip-objects and --simplify-objects take. Absent for a model file and for a 3MF without that member.",
           "type": "array",

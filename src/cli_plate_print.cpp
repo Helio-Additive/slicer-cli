@@ -27,6 +27,11 @@
 #include "cli_snapmaker.hpp"
 #include "diagnostic_output.hpp"
 #include "libslic3r/BuildVolume.hpp"
+#ifdef ENGINE_SNAPMAKER
+#include "libslic3r/MixedFilament.hpp"
+#else
+#include "libslic3r/FilamentMixer.hpp"
+#endif
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -127,6 +132,50 @@ bool PreparedPlate::outputs_ok(bool after_slice_actions_only) {
         return false;
     }
     return true;
+}
+
+/// The real filaments behind the filament numbers a plate uses. Snapmaker
+/// Orca prints a mixed filament, a number above the real ones, by taking
+/// turns between two or more real filaments, so such a plate calls only the
+/// real filaments' tools. The table is built as the engine builds it
+/// (PrintApply.cpp 1440-1446 at bac6fd5), and its own
+/// expand_virtual_extruder_ids gives the parts (MixedFilament.cpp 866-890).
+/// The other engines keep their mixed slots in filament_is_mixed and count a
+/// mixed slot as its components (Bambu PartPlate.cpp 1414-1426 at 56a57d0;
+/// OrcaSlicer PartPlate.cpp 3399-3413 at f92a7c0).
+static std::set<int> real_filaments(const Slic3r::DynamicPrintConfig& config, std::set<int> used) {
+#ifdef ENGINE_SNAPMAKER
+    const auto* diameters = config.option<Slic3r::ConfigOptionFloats>("filament_diameter");
+    const size_t physical = diameters ? diameters->values.size() : 0;
+    if (physical == 0 || used.empty() || *used.rbegin() <= int(physical))
+        return used;
+    std::vector<std::string> colours;
+    if (const auto* opt = config.option<Slic3r::ConfigOptionStrings>("filament_colour"))
+        colours = opt->values;
+    colours.resize(physical, "#26A69A");
+    std::string definitions;
+    if (const auto* opt = config.option<Slic3r::ConfigOptionString>("mixed_filament_definitions"))
+        definitions = opt->value;
+    Slic3r::MixedFilamentManager mixed;
+    mixed.auto_generate(colours);
+    mixed.load_custom_entries(definitions, colours);
+    std::vector<int> ids(used.begin(), used.end());
+    mixed.expand_virtual_extruder_ids(ids, physical);
+    return std::set<int>(ids.begin(), ids.end());
+#else
+    using namespace Slic3r;
+    const auto* is_mixed = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto* components = config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (is_mixed == nullptr || components == nullptr || !has_any_mixed_filament(is_mixed->values))
+        return used;
+    std::vector<unsigned int> zero_based;
+    for (int filament : used)
+        if (filament >= 1) zero_based.push_back((unsigned int)(filament - 1));
+    std::set<int> real;
+    for (unsigned int filament : expand_mixed_filaments(zero_based, is_mixed->values, components->values))
+        real.insert(int(filament) + 1);
+    return real;
+#endif
 }
 
 static void set_plate_printer_vendor(LoadedProject& loaded_project, const SettingsMerge& settings_merge, int plate_id,
@@ -306,6 +355,24 @@ static int normalize_plate_before_apply(CliRunContext& context, const CliOptions
         }
     }
     slicer_cli::force_u1_bed_type(config, plate_id);
+#endif
+#ifdef ENGINE_BAMBU
+    // bed_temperature and bed_temperature_initial_layer are not settings of
+    // BambuStudio: the bed heats from the keys of the plate type in use
+    // (get_bed_temp_key, get_bed_temp_1st_layer_key). This command line adds
+    // the two with 60 when the settings hold none (cli_filament_config.cpp),
+    // and the G-code header then stated 60 beside a plate that heats to 70.
+    // They take the temperatures of the plate in use, so the header agrees
+    // with the heat commands.
+    if (config.has("curr_bed_type")) {
+        const Slic3r::BedType bed = config.opt_enum<Slic3r::BedType>("curr_bed_type");
+        if (const auto* first = config.option<Slic3r::ConfigOptionInts>(Slic3r::get_bed_temp_1st_layer_key(bed));
+            first != nullptr && !first->values.empty() && config.has("bed_temperature_initial_layer"))
+            config.set_key_value("bed_temperature_initial_layer", new Slic3r::ConfigOptionInts(first->values));
+        if (const auto* other = config.option<Slic3r::ConfigOptionInts>(Slic3r::get_bed_temp_key(bed));
+            other != nullptr && !other->values.empty() && config.has("bed_temperature"))
+            config.set_key_value("bed_temperature", new Slic3r::ConfigOptionInts(other->values));
+    }
 #endif
     return 0;
 }
@@ -493,7 +560,7 @@ static void install_plate_progress(const CliOptions& o, RunPipeProgress& pipe_pr
     // Every run keeps the slicing warnings (result.json lists them, and --strict
     // and the post-slice checks act on them); only the progress events depend
     // on --progress, which --slice turns on.
-    print.set_status_callback([&outcome, &o, piped](const Slic3r::PrintBase::SlicingStatus& status) {
+    print.set_status_callback([&outcome, &o, &print, piped](const Slic3r::PrintBase::SlicingStatus& status) {
         if (piped)
             slicer_cli::pipe_update(status.percent, status.text, status.warning_step);
         emit_status_warning(status);
@@ -505,10 +572,19 @@ static void install_plate_progress(const CliOptions& o, RunPipeProgress& pipe_pr
             // cli_status_callback) and reports the last one per plate.
             if (!status.text.empty() &&
                 status.message_type != Slic3r::PrintStateBase::SlicingDefaultNotification) {
-                outcome.warning_message = status.text;
-                outcome.warnings.push_back(json{{"message", status.text},
-                                                {"level", warning_level_tag(status.warning_level)},
-                                                {"tag", slicing_notification_tag(static_cast<int>(status.message_type))}});
+                json warning = {{"message", status.text},
+                                {"level", warning_level_tag(status.warning_level)},
+                                {"tag", slicing_notification_tag(static_cast<int>(status.message_type))}};
+                // "Needs support": where, read from the object that raised it
+                // while the engine still holds the regions.
+                if (status.message_type == Slic3r::PrintStateBase::SlicingNeedSupportOn)
+                    for (const Slic3r::PrintObject* object : print.objects())
+                        if (object->id() == status.warning_object_id) {
+                            add_unsupported_heights(*const_cast<Slic3r::PrintObject*>(object), warning);
+                            break;
+                        }
+                outcome.warning_message = warning["message"].get<std::string>();
+                outcome.warnings.push_back(warning);
             }
             return;
         }
@@ -551,6 +627,185 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
     // stops the slice.
     slicer_cli::post_apply_filament_notes(print, config, plate_id);
 #endif
+    // A plate that uses a filament the run does not have. The desktop adds
+    // filaments up to the highest one a loaded model uses; a command line has
+    // only the filaments it was given, and the engine prints such a part in
+    // filament 1 without a word.
+    {
+        std::set<int> plate_filaments;
+        {
+            PlateScope scope(model, plate_plan.plate(plate_id));
+            for (int filament : arrange_plate_extruders(model, config, std::max(0, plate_id - 1), false))
+                plate_filaments.insert(filament);
+        }
+        plate_filaments = real_filaments(config, plate_filaments);
+        const int highest = plate_filaments.empty() ? 0 : *plate_filaments.rbegin();
+        const int defined = int(project_filament_count(config));
+        if (defined > 0 && highest > defined)
+            emit_event({{"event","warning"}, {"tag","PlateFilamentNotDefined"}, {"plate_id", plate_id},
+                        {"filament", highest}, {"filaments_defined", defined},
+                        {"message","Plate " + std::to_string(std::max(1, plate_id)) + " has parts or paint in filament " + std::to_string(highest) +
+                                   ", and the run has " + std::to_string(defined) + (defined == 1 ? " filament" : " filaments") +
+                                   ": the engine prints them in a filament the run has, so colours are lost. Name " +
+                                   std::to_string(highest) + " filaments (--filament-preset, once for each)."}});
+    }
+    // One filament per toolhead. A printer with several nozzles that does not
+    // feed many filaments to one nozzle (single_extruder_multi_material off;
+    // the Snapmaker U1's profile states four nozzles and that, fdm_U1.json)
+    // prints each filament from its own toolhead. No engine checks a plate
+    // against that: the test is there and switched off (Print.cpp 1826-1833
+    // at bac6fd5; 2608-2615 at f92a7c0), and the tool a filament gets is its
+    // own number (GCodeWriter.cpp 465-466 at bac6fd5; 816-824 at f92a7c0; 436
+    // at 56a57d0), so a plate with five filaments on a four-toolhead printer
+    // sliced and reported success. A Bambu Lab
+    // printer is left out: it maps many filaments onto its nozzles
+    // (filament_map).
+    {
+        const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+        const auto* one_nozzle_many = config.option<Slic3r::ConfigOptionBool>("single_extruder_multi_material");
+        const std::string printer_model = config.has("printer_model") ? config.opt_string("printer_model") : std::string();
+        const int toolheads = nozzles ? int(nozzles->values.size()) : 0;
+        if (toolheads > 1 && !(one_nozzle_many && one_nozzle_many->value) && printer_model.rfind("Bambu Lab", 0) != 0) {
+            // The filaments the engine prints the plate with, after
+            // print.apply: a wall, infill or surface filament counts only
+            // when that feature prints (PrintRegion::
+            // collect_object_printing_extruders: sparse infill only above 0%
+            // density; OrcaSlicer Print.cpp 689-701 at f92a7c0, Snapmaker Orca
+            // 909-940 at bac6fd5). Bambu Studio's list counts the volumes'
+            // global feature filaments as they are (Print.cpp 482-519 at
+            // 56a57d0).
+            std::set<int> used;
+            for (unsigned int filament : print.extruders(true))
+                used.insert(int(filament) + 1);
+            // A mixed filament counts as the real filaments it is made of.
+            used = real_filaments(config, used);
+            std::string list;
+            for (int filament : used)
+                list += (list.empty() ? "" : ", ") + std::to_string(filament);
+            const std::string printer = printer_model.empty() ? std::string("this printer") : "the " + printer_model;
+            const std::string heads = std::to_string(toolheads);
+            const std::string plate_shown = std::to_string(std::max(1, plate_id));
+            const int defined = int(project_filament_count(config));
+            const int highest = used.empty() ? 0 : *used.rbegin();
+            nlohmann::json facts = {{"tag","MoreFilamentsThanToolheads"}, {"plate_id", plate_id},
+                                    {"filaments_defined", defined}, {"toolheads", toolheads},
+                                    {"filaments_used", std::vector<int>(used.begin(), used.end())}};
+            // Each filament the plate prints with, by number, material and colour.
+            const auto* all_colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+            const auto* all_types   = config.option<Slic3r::ConfigOptionStrings>("filament_type");
+            const auto filament_text = [&](int filament, std::string& colour, std::string& type) {
+                const size_t at = size_t(filament - 1);
+                colour = all_colours && at < all_colours->values.size() ? all_colours->values[at] : std::string();
+                type   = all_types && at < all_types->values.size() ? all_types->values[at] : std::string();
+                return std::to_string(filament) + (colour.empty() && type.empty() ? "" :
+                       " (" + type + (type.empty() || colour.empty() ? "" : ", ") + colour + ")");
+            };
+            if (int(used.size()) > toolheads) {
+                nlohmann::json filaments = nlohmann::json::array();
+                std::string named;
+                for (int filament : used) {
+                    std::string colour, type;
+                    named += (named.empty() ? "" : "; ") + filament_text(filament, colour, type);
+                    filaments.push_back({{"filament", filament}, {"colour", colour}, {"type", type}});
+                }
+                facts["filaments"] = filaments;
+                // The example pair: the highest filament the flag can move (it
+                // leaves the support filaments alone), onto the lowest other one.
+                const auto is_support = [&](int filament) {
+                    for (const char* key : {"support_filament", "support_interface_filament"}) {
+                        const auto* option = config.option<Slic3r::ConfigOptionInt>(key);
+                        if (option && option->value == filament)
+                            return true;
+                    }
+                    return false;
+                };
+                int example_from = *used.rbegin();
+                for (auto it = used.rbegin(); it != used.rend(); ++it)
+                    if (!is_support(*it)) { example_from = *it; break; }
+                const int example_to = *used.begin() == example_from ? *std::next(used.begin()) : *used.begin();
+                const std::string why = "Plate " + plate_shown + " prints with " + std::to_string(used.size()) +
+                                        " filaments (" + named + "), and " + printer + " has " + heads +
+                                        " toolheads, one filament each. Print " + std::to_string(used.size() - toolheads) +
+                                        " of them with another's spool: --replace-filament FROM:TO (--replace-filament " +
+                                        std::to_string(example_from) + ":" + std::to_string(example_to) +
+                                        " prints filament " + std::to_string(example_from) + "'s parts and paint with filament " +
+                                        std::to_string(example_to) + ", on every plate). Or slice fewer objects of the plate (--skip-objects).";
+                // The flag leaves support filaments alone, as the desktop's does.
+                std::string support_note;
+                for (const char* key : {"support_filament", "support_interface_filament"}) {
+                    const auto* filament = config.option<Slic3r::ConfigOptionInt>(key);
+                    if (filament && used.count(filament->value))
+                        support_note += std::string(" Filament ") + std::to_string(filament->value) + " is also the " +
+                                        (std::string(key) == "support_filament" ? "support filament: --support-filament"
+                                                                                 : "support interface filament: --support-interface-filament") +
+                                        " changes that.";
+                }
+                facts["event"] = "plate_error"; facts["message"] = why + support_note;
+                emit_event(facts);
+                std::cerr << "Error: " << why << support_note << "\n";
+                set_outcome_failure(outcome, CLI_INVALID_PARAMS, why + support_note);
+                return 1;
+            }
+            // The Snapmaker U1 maps a file's tools to its toolheads when the
+            // print starts. Its firmware knows 32 tools for 4 toolheads and
+            // keeps a table between them (LOGICAL_EXTRUDER_NUM,
+            // PHYSICAL_EXTRUDER_NUM and extruder_map_table,
+            // klippy/extras/print_task_config.py 8-9 and 40 of
+            // Snapmaker/u1-klipper at 7ac453b; the lookup for each tool line,
+            // virtual_sdcard.py 2180-2191); Snapmaker's app sets the table
+            // when it sends the print (SSWCP.cpp 2646-2651 at bac6fd5). So a
+            // plate that fits the toolheads by count is a valid file whatever
+            // its filament numbers. What the person who starts the print
+            // must know is which tool each filament is: with no table set,
+            // every tool above T3 prints from the first toolhead.
+            const bool maps_at_print_start = printer_model.rfind("Snapmaker U1", 0) == 0;
+            if (highest > toolheads && maps_at_print_start) {
+                nlohmann::json tools = nlohmann::json::array();
+                std::string spoken;
+                for (int filament : used) {
+                    std::string colour, type;
+                    const std::string text = filament_text(filament, colour, type);
+                    tools.push_back({{"filament", filament}, {"tool", "T" + std::to_string(filament - 1)},
+                                     {"colour", colour}, {"type", type}});
+                    spoken += (spoken.empty() ? "" : "; ") + std::string("filament ") + text + " is tool T" + std::to_string(filament - 1);
+                }
+                facts["tag"] = "ToolheadMapNeeded";
+                facts["event"] = "warning";
+                facts["tools"] = tools;
+                const std::string message =
+                    "Plate " + plate_shown + " prints from " + std::to_string(used.size()) +
+                    (used.size() == 1 ? " toolhead: " : " toolheads: ") + spoken + ". The printer has " + heads +
+                    " toolheads and takes, when the print starts, which toolhead holds each tool of the file "
+                    "(Snapmaker's app asks for it). Set it before printing: with none set, the printer "
+                    "prints every tool above T" + std::to_string(toolheads - 1) + " from its first toolhead.";
+                facts["message"] = message;
+                emit_event(facts);
+                // In the result file too, where a caller that reads no events finds it.
+                outcome.warnings.push_back(nlohmann::json{{"message", message}, {"level", "warning"},
+                                                          {"tag", "ToolheadMapNeeded"}, {"toolheads", toolheads},
+                                                          {"tools", tools}});
+            } else if (highest > toolheads) {
+                // Another printer with one filament for each toolhead: the
+                // engines number tools by filament, and the G-code would call
+                // a tool the printer does not have.
+                const std::string why = "Plate " + plate_shown + " uses filament " + std::to_string(highest) + ", and " +
+                                        printer + " has " + heads + " toolheads: the G-code would call tool T" +
+                                        std::to_string(highest - 1) + ", and the printer has T0 to T" + std::to_string(toolheads - 1) +
+                                        ". Give the plate's parts filaments 1 to " + heads + ".";
+                facts["event"] = "plate_error"; facts["message"] = why;
+                emit_event(facts);
+                std::cerr << "Error: " << why << "\n";
+                set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+                return 1;
+            } else if (defined > toolheads) {
+                facts["event"] = "warning";
+                facts["message"] = "The job has " + std::to_string(defined) + " filaments and " + printer + " has " + heads +
+                                   " toolheads. Plate " + plate_shown + " uses " + (used.empty() ? "none" : list) +
+                                   ", which the toolheads hold.";
+                emit_event(facts);
+            }
+        }
+    }
 #ifdef ENGINE_SNAPMAKER
     // The Snapmaker desktop's own pre-slice blockers
     // (references/SnapmakerOrca/src/slic3r/GUI/Plater.cpp:21485-21530 at
@@ -653,6 +908,16 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
                            " file that states its layer_change_gcode, or the printer preset"
                            " (--printer-preset).";
         }
+        // Organic tree supports with a variable layer height (Print.cpp
+        // 2515-2523 at f92a7c0: organic, or the default style, which
+        // OrcaSlicer reads as organic). The sentence states the rule; add
+        // the two settings that keep the supports and the layer heights.
+        if (message.find("Variable layer height is not supported with Organic supports") != std::string::npos) {
+            while (!message.empty() && (message.back() == '\n' || message.back() == ' '))
+                message.pop_back();
+            message += " Pass --support-style tree_hybrid (or tree_slim, tree_strong), or --support-type"
+                       " \"normal(auto)\", to keep the supports and the layer heights.";
+        }
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
         // OrcaSlicer from 2.5 checks the prime tower before it slices: partly
         // outside the printable area, on an exclusion area or on the clumping
@@ -664,6 +929,44 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
                 message.pop_back();
             message += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with"
                        " --enable-prime-tower=0.";
+        }
+#endif
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+        // OrcaSlicer from 2.5 compares numbers: each used filament's nozzle
+        // temperature must lie inside the recommended range of every other
+        // (Print.cpp 1788-1850 at f92a7c0). PLA with PETG supports, which
+        // Bambu Studio's rule by material class allows, is refused by it.
+        // The engine's sentence sends the user to a preference of the
+        // desktop app; this command line's switch for that preference is
+        // --allow-mix-temp, and the sentence names the two filaments.
+        if (validation_result.type == Slic3r::STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP) {
+            const size_t preference = message.find("If you still want to print");
+            if (preference != std::string::npos)
+                message.erase(preference);
+            while (!message.empty() && (message.back() == '\n' || message.back() == ' '))
+                message.pop_back();
+            const auto& pc = print.config();
+            const auto* names = config.option<Slic3r::ConfigOptionStrings>("filament_settings_id");
+            const auto label = [&](unsigned int filament) {
+                std::string text = "filament " + std::to_string(filament + 1);
+                if (names != nullptr && filament < names->values.size() && !names->values[filament].empty())
+                    text += " (" + names->values[filament] + ")";
+                return text;
+            };
+            const std::vector<unsigned int> used = print.extruders();
+            bool named = false;
+            for (size_t i = 0; i < used.size() && !named; ++i)
+                for (size_t j = 0; j < used.size() && !named; ++j) {
+                    if (i == j) continue;
+                    const int temperature = pc.nozzle_temperature.get_at(used[i]);
+                    const int low = pc.nozzle_temperature_range_low.get_at(used[j]);
+                    const int high = pc.nozzle_temperature_range_high.get_at(used[j]);
+                    if (low <= 0 || high <= 0 || (temperature >= low && temperature <= high)) continue;
+                    message += " Here " + label(used[i]) + " prints at " + std::to_string(temperature) + " C, and " + label(used[j]) +
+                               " has a range of " + std::to_string(low) + " to " + std::to_string(high) + " C.";
+                    named = true;
+                }
+            message += " Pass --allow-mix-temp to slice anyway.";
         }
 #endif
         // The engine's own sentence names the plate and the filament
@@ -842,14 +1145,49 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
     // 7111-7116 at 5873b5f). Print::process() sets the conflict
     // result in both engines (Print.cpp 2396 / 2553).
     if (o.slice_mode) {
-        const std::string conflict = print.get_conflict_string();
+        std::string conflict = print.get_conflict_string();
         if (!conflict.empty()) {
+            // Two objects, not the prime tower: their toolpaths cross where
+            // they stand (supports and brims count), and the official
+            // sentence names only the tower. Spacing the plate again is the
+            // way out, unless the run has done it already.
+            if (!boost::algorithm::icontains(conflict, "tower") && !context.objects_arranged)
+                conflict += ". The prime tower is not part of it: these two objects' toolpaths cross (supports and "
+                            "brims count). Give --arrange 1 to space the plate's objects again";
+            // The prime tower and an object: the tower stands where the
+            // project put it, and on another printer it may be larger. The
+            // official sentence says to move it and names no way to.
+            else if (boost::algorithm::icontains(conflict, "tower"))
+                conflict += std::string(". Here the tower is moved with --wipe-tower-x and --wipe-tower-y (mm from the plate's "
+                                        "front left corner)") +
+                            (context.objects_arranged ? "" : ", and --arrange 1 places the plate's objects and the tower again");
             set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".");
             emit_event({{"event","plate_error"}, {"tag","GcodePathConflicts"}, {"message", conflict}});
             return 1;
         }
     }
     return 0;
+}
+
+/// Every engine collects one error per object and throws them under the
+/// message "Errors" (GCode.cpp 1809 at 56a57d0, 2538 at f92a7c0, 1986 at
+/// bac6fd5, and the slicing steps). Only OrcaSlicer from 2.5 words them, one
+/// line per object (OrcaSlicer.cpp 7295-7300, Print.cpp 1964-1978 at
+/// f92a7c0); the same wording here on every build, so the reason is the
+/// engine's sentence and not the word "Errors".
+static std::string slicing_errors_text(const Slic3r::Print& print, const Slic3r::SlicingErrors& errors) {
+    std::string message;
+    for (const Slic3r::SlicingError& error : errors.errors_) {
+        std::string object_name;
+        for (const Slic3r::PrintObject* object : print.objects())
+            if (object->id().id == error.objectId()) {
+                object_name = object->model_object()->name;
+                break;
+            }
+        message += (message.empty() ? "" : "\n") +
+                   (object_name.empty() ? std::string(error.what()) : object_name + ": " + error.what());
+    }
+    return message;
 }
 
 static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const Slic3r::DynamicPrintConfig& base,
@@ -871,14 +1209,26 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
         const std::string export_path = boost::filesystem::path(output_file).has_parent_path()
                                             ? output_file : (boost::filesystem::path(".") / output_file).string();
         print.export_gcode(export_path, &gcode_result, nullptr);
+#ifdef ENGINE_BAMBU
+        correct_filament_volume_line(export_path);
+#endif
 
         // The result object is fully populated by the export. Drain
         // every check the GUI would show a human before reporting
         // success — a run can exit 0 and still carry warnings,
         // toolpath conflicts or printable-area failures.
-        emit_gcode_result_diagnostics(gcode_result);
+        {
+            SliceWarningFacts facts;
+            facts.timelapse_requested = o.given_flag("enable_timelapse") && o.cli.opt_bool("enable_timelapse");
+            facts.bed_detail          = bed_temperature_detail(print.full_print_config(), gcode_result);
+            emit_gcode_result_diagnostics(gcode_result, facts);
+        }
         if (o.slice_mode) {
-            record_plate_statistics(print, model, config, base, gcode_result, outcome);
+            // The plate's place in the scene, not the Print's origin (which is
+            // zero: the slice runs in the plate's own frame).
+            record_plate_statistics(print, model, config, base, gcode_result, outcome,
+                                    actions.plate_plan.plate(cache_plate).origin);
+            warn_purge_waste(outcome);
             outcome.sliced_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - plate_started).count();
             // --mstpp: a plate that took longer ends the run, listed with
@@ -988,17 +1338,12 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
         std::cerr << "\nOut of memory during slicing.\n";
         set_outcome_failure(outcome, CLI_OUT_OF_MEMORY);
         return 1;
-#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
     } catch (const Slic3r::SlicingErrors& exs) {
-        // OrcaSlicer from 2.5 collects the errors of several objects; the
-        // engine words them, one line per object (OrcaSlicer.cpp 7295-7300,
-        // Print.cpp 1964-1978 at f92a7c0).
-        const std::string message = print.slicing_errors_message(exs);
+        const std::string message = slicing_errors_text(print, exs);
         emit_event({{"event","slicing_error"},{"phase","export_gcode"},{"kind","SlicingErrors"},{"message",message}});
         slicer_cli::add_engine_reason(outcome.error_reason, message.c_str());
         std::cerr << "\n" << message << "\n";
         return 1;
-#endif
     } catch (const Slic3r::RuntimeError& e) {
         emit_event({{"event","slicing_error"},{"phase","export_gcode"},{"kind","RuntimeError"},{"message",std::string(e.what())}});
         slicer_cli::add_engine_reason(outcome.error_reason, e.what());
@@ -1187,15 +1532,12 @@ int PreparedPlate::print_plate(Slic3r::Calib_Params& calib_params, int plate_id,
         std::cerr << "\nOut of memory during slicing.\n";
         set_outcome_failure(outcome, CLI_OUT_OF_MEMORY);
         return 1;
-#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
     } catch (const Slic3r::SlicingErrors& exs) {
-        // See export_plate_gcode.
-        const std::string message = print.slicing_errors_message(exs);
+        const std::string message = slicing_errors_text(print, exs);
         emit_event({{"event","slicing_error"},{"phase","process"},{"kind","SlicingErrors"},{"message",message}});
         slicer_cli::add_engine_reason(outcome.error_reason, message.c_str());
         std::cerr << message << "\n";
         return 1;
-#endif
     } catch (const Slic3r::RuntimeError& e) {
         emit_event({{"event","slicing_error"},{"phase","process"},{"kind","RuntimeError"},{"message",std::string(e.what())}});
         slicer_cli::add_engine_reason(outcome.error_reason, e.what());

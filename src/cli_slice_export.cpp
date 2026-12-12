@@ -1,5 +1,8 @@
 #include "cli_slice_export.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "cli_run_context.hpp"
 #include "cli_slice_state.hpp"
 #include "cli_result_json.hpp"
@@ -90,8 +93,9 @@ static void copy_sliced_plate_results(CliRunContext& context, const std::vector<
 /// plate N's objects only, as the official loads only that plate
 /// (BambuStudio.cpp 1889). The plates are the file's (or the run's), each
 /// listing its instances, and each sliced plate gets its G-code and slice
-/// facts. No thumbnails are rendered (the CLI has no OpenGL), so a project
-/// keeps the plate pictures it came with.
+/// facts. No thumbnails are rendered (the CLI has no OpenGL): a project keeps
+/// the plate pictures it came with where they still show the plate, and
+/// loses the others.
 int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::filesystem::path& outdir,
                              LoadedProject& loaded_project, RunPlatePlan& plate_plan, const SettingsMerge& settings_merge,
                              std::vector<PlateOutcome>& outcomes, const Slic3r::DynamicPrintConfig& project,
@@ -229,6 +233,69 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
         bbox_storage.push_back(std::make_unique<PlateBBoxData>(found ? *found : PlateBBoxData()));
         plate_bboxes.push_back(bbox_storage.back().get());
     }
+    // Plate pictures. The official drops a plate's loaded pictures and draws
+    // new ones after an arrange or a filament colour change (BambuStudio.cpp
+    // 5773-5796 and 8085-8190 at 56a57d0; OrcaSlicer.cpp 5367 at f92a7c0;
+    // Snapmaker Orca 3860 at bac6fd5). This command line draws none, so a
+    // picture that no longer shows the plate is left out and never shipped
+    // as if it did: after an arrange, a colour change or a move to another
+    // printer's bed, and for every plate this file does not hold (--slice N
+    // writes plate N's objects only).
+    bool pictures_dropped = false, pictures_kept = false;
+    std::vector<int> plates_without_pictures;
+    {
+        // An arrange of one plate or of the whole project (--slice 0), and a
+        // filament replaced by another, change what a picture would show; so
+        // does any transform (scale, rotate, orient, ...) and a simplify.
+        // A transform whose value leaves the model as it is (--scale 1,
+        // --rotate 0, --orient 0) changes nothing.
+        const auto changes_model = [&o](const std::string& k) {
+            if (k == "arrange")
+                return false;
+            if (k == "scale")
+                return o.cli.opt_float(k) != 1.;
+            if (k == "rotate" || k == "rotate_x" || k == "rotate_y")
+                return std::fmod(o.cli.opt_float(k), 360.) != 0.;
+            if (k == "orient")
+                return o.cli.opt_int(k) != 0;
+            return true;
+        };
+        const bool transformed =
+            std::any_of(o.transforms.begin(), o.transforms.end(), changes_model) ||
+            !o.simplify.level.empty() || o.simplify.ratio > 0 || o.simplify.triangles > 0;
+        const bool changed = transformed || context.objects_arranged || plate_plan.plan.arranged || !o.replace_filaments.empty() ||
+                             settings_merge.filament_color_changed ||
+                             settings_merge.machine_switch || settings_merge.printer_changed;
+        // A plate "has a picture" when the writer keeps its main one, the
+        // picture the apps show: pixels in memory, or a thumbnail_file that
+        // exists (a name whose PNG the 3MF did not hold is dropped). The
+        // writer writes every plate, not only the --slice N one (bbs_3mf.cpp
+        // 6982, 8749-8750 and 8841-8848 at 56a57d0; 6591, 8441 and 8555-8562
+        // at f92a7c0; 5992, 7713 and 7789-7796 at bac6fd5).
+        const auto keeps_main = [](const PlateData& p) {
+            return p.plate_thumbnail.is_valid() ||
+                   (!p.thumbnail_file.empty() && boost::filesystem::exists(p.thumbnail_file));
+        };
+        for (size_t k = 0; k < plates.size(); ++k) {
+            PlateData& plate = *plates[k];
+            const bool has = !plate.thumbnail_file.empty() || !plate.no_light_thumbnail_file.empty() ||
+                             !plate.top_file.empty() || !plate.pick_file.empty();
+            if (!has)
+                continue;
+            if (changed || (o.slice_plate > 0 && int(k) != o.slice_plate - 1)) {
+                plate.thumbnail_file.clear();
+                plate.no_light_thumbnail_file.clear();
+                plate.top_file.clear();
+                plate.pick_file.clear();
+                pictures_dropped = true;
+            } else if (keeps_main(plate)) {
+                pictures_kept = true;
+            }
+        }
+        for (size_t k = 0; k < plates.size(); ++k)
+            if (!keeps_main(*plates[k]))
+                plates_without_pictures.push_back(plates[k]->plate_index + 1);
+    }
     // --makerlab-*, --metadata-* (BambuStudio.cpp 8137-8154).
     slicer_cli::apply_model_metadata(o, model);
 
@@ -252,10 +319,30 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     emit_event({{"event","exported_3mf"}, {"tag","SlicedProjectWritten"}, {"path", path},
                 {"message","Wrote the sliced project " + path}});
     // The official CLI renders plate pictures with its GUI's OpenGL code;
-    // slicer-cli makes none, so the project has no plate pictures. Said
-    // once, here, rather than left for a reader to find missing.
-    emit_event({{"event","export_note"}, {"tag","NoPlatePictures"}, {"path", path},
-                {"message","The project has no plate pictures: slicer-cli does not render them"}});
+    // slicer-cli makes none. Said once, here, rather than left for a reader
+    // to find missing, and said as it is: a project that kept the pictures
+    // it came with is not told it has none.
+    // A caller can add its own picture where the engines read one: a PNG at
+    // Metadata/plate_N.png, named by the plate's thumbnail_file entry in
+    // Metadata/model_settings.config (bbs_3mf.cpp 5046 and 8841-8848 at
+    // 56a57d0; 4722 and 8555-8562 at f92a7c0; 4304 and 7789-7796 at bac6fd5).
+    context.plates_without_pictures = plates_without_pictures;
+    const std::string add_own =
+        plates_without_pictures.empty() ? std::string() :
+        ". To add one, put a PNG at Metadata/plate_N.png in the 3MF and add <metadata key=\"thumbnail_file\" "
+        "value=\"Metadata/plate_N.png\"/> to that plate in Metadata/model_settings.config";
+    if (pictures_kept)
+        emit_event({{"event","export_note"}, {"tag","PlatePicturesKept"}, {"path", path}, {"pictures_dropped", pictures_dropped},
+                    {"plates_without_pictures", plates_without_pictures},
+                    {"message", std::string("The project keeps the plate pictures it came with") +
+                                (pictures_dropped ? " for the plates this run did not change; the others have none" : "") +
+                                ": slicer-cli does not render new ones" + add_own}});
+    else
+        emit_event({{"event","export_note"}, {"tag","NoPlatePictures"}, {"path", path}, {"pictures_dropped", pictures_dropped},
+                    {"plates_without_pictures", plates_without_pictures},
+                    {"message", std::string(pictures_dropped
+                                    ? "The project has no plate pictures: the ones it came with no longer show the plates, and slicer-cli does not render new ones"
+                                    : "The project has no plate pictures: slicer-cli does not render them") + add_own}});
     return 0;
 }
 

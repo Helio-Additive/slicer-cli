@@ -252,6 +252,39 @@ static void load_desktop_project_presets(const CliOptions& o, LoadedProject& loa
                 // load gets a copy, and `config` is replaced only when
                 // the rebase itself succeeded.
                 Slic3r::DynamicPrintConfig file_config_for_bundle = config;
+#ifdef ENGINE_ORCA
+                // A filament setting the file states as one value, where this
+                // engine keeps one per filament, reads as a list with no
+                // entries, and the load below throws on it
+                // (filament_keys_split_reads_empty). Bambu Studio saves
+                // filament_notes that way in every project. The value means
+                // the same for each filament, so each filament takes it: the
+                // project then loads over its presets like any other, instead
+                // of being sliced from the flat file with a note that blamed
+                // filament_notes for whatever failed later.
+                {
+                    const auto* colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+                    const size_t filaments = colours ? colours->values.size() : 0;
+                    std::string widened;
+                    for (const auto& key : filament_keys_split_reads_empty(config, file_settings)) {
+                        Slic3r::ConfigOption* opt = file_config_for_bundle.option(key.first, false);
+                        if (opt == nullptr || opt->is_scalar())
+                            continue;
+                        if (auto* strings = dynamic_cast<Slic3r::ConfigOptionStrings*>(opt);
+                            strings != nullptr && key.second && file_settings[key.first].is_string())
+                            strings->values.assign(filaments, file_settings[key.first].get<std::string>());
+                        else
+                            static_cast<Slic3r::ConfigOptionVectorBase*>(opt)->resize(filaments);
+                        widened += (widened.empty() ? "" : ", ") + key.first;
+                    }
+                    if (!widened.empty())
+                        emit_event({{"event","config_normalized"},
+                                    {"tag","FilamentSettingReadPerFilament"},
+                                    {"filament_count", int(filaments)},
+                                    {"message","The file states " + widened + " as one value where this engine keeps one per "
+                                               "filament; each of the " + std::to_string(filaments) + " filaments takes it"}});
+                }
+#endif
                 bundle.load_config_model(input_file, std::move(file_config_for_bundle), file_version);
 #ifdef ENGINE_BAMBU
                 // The file's nozzles win over the selected printer's
@@ -319,32 +352,11 @@ static void load_desktop_project_presets(const CliOptions& o, LoadedProject& loa
         } catch (const std::exception& e) {
             unavailable = e.what();
             rebase      = false;
-            // A filament setting the preset split cannot read. The
-            // desktop calls the same load_config_model (Plater.cpp 6391
-            // at 31f6803) inside a catch that shows the error and skips
-            // the file (6639-6642), so the project is not widened here:
-            // the reason is named, and any refusal of the plate says
-            // which key it is.
-#ifdef ENGINE_ORCA
-            const auto empty = filament_keys_split_reads_empty(config, project_settings_json(input_file));
-            if (!empty.empty()) {
-                std::string names;
-                bool        single = true;
-                for (const auto& key : empty) {
-                    names += (names.empty() ? "" : ", ") + key.first;
-                    single = single && key.second;
-                }
-                const bool  one  = empty.size() == 1;
-                const char* what = single ? (one ? " is a single value" : " are single values")
-                                          : (one ? " has no entries" : " have no entries");
-                unavailable += ": the file's " + names + what + " where OrcaSlicer expects one per filament";
-                outcome.refusal_note =
-                    "This project's " + names + what +
-                    " where OrcaSlicer expects one per filament, so its settings could not be matched to the "
-                    "desktop presets; slice it with slicer_cli (BambuStudio), or re-save it with one " +
-                    names + " entry per filament.";
-            }
-#endif
+            // The load could not use the project's presets; the reason is on
+            // the record (ProjectPresetRebaseSkipped) and the file's own
+            // settings are sliced. No note is kept for a later refusal: the
+            // one that was kept here named filament_notes as the cause of
+            // failures it had nothing to do with.
         }
         if (rebase) {
             outcome.settings_replaced_by_presets = slicer_cli::settings_replaced_by_presets(config, rebased);
@@ -593,7 +605,7 @@ static void normalize_project_support_filaments(Slic3r::DynamicPrintConfig& conf
 #endif
 
 static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
-            const Slic3r::DynamicPrintConfig& config, const Slic3r::Semver& file_version) {
+            const Slic3r::DynamicPrintConfig& config, const Slic3r::Semver& file_version, bool settings_read) {
     const auto& input_file = o.input_file;
 
     // Engine fit: a project for a printer this engine does not have is
@@ -625,8 +637,37 @@ static int check_project_version(const CliOptions& o, PlateOutcome& outcome,
         const std::string& printer_model = file_printer_model;
         if (!printer_model.empty()) {
             const EngineFit fit = engine_fit_for(o.argv0, printer_model);
+            // The refusal is for a project sliced for its own printer. A run
+            // that names the printer to slice for takes that printer's
+            // presets, so the reason above does not hold: a Bambu Studio
+            // project for a printer only another engine has is exactly the
+            // file a caller sends here to print on this engine's printer.
+            // The project's settings are then read as the file states them
+            // (ProjectPresetRebaseSkipped says so), and the name is resolved
+            // against this engine's own printers, which refuses a printer it
+            // does not have.
+            // That holds only where this engine's loader read the project's
+            // settings. The Bambu Studio loader reads them from a Bambu
+            // Studio project alone (`settings_read`): of a project made by
+            // another app it takes the geometry, as the app does, and
+            // Bambu Studio's geometry import drops the plates as well. Such
+            // a run sliced one plate of the named printer's defaults in one
+            // unnamed filament and reported success, so it is refused with
+            // the binary that reads the project.
+            if (fit.this_catalog_found && !fit.this_has && !o.printer_preset.empty() && settings_read) {
+                emit_event({{"event","presets_resolved"},
+                            {"tag","ProjectPrinterNotInEngine"},
+                            {"printer_model", printer_model},
+                            {"printer", o.printer_preset},
+                            {"message","This engine has no " + printer_model + " printer, the one the project was saved for. "
+                                       "The run names '" + o.printer_preset + "', so the project is sliced for that printer"}});
+            } else
             if (fit.this_catalog_found && !fit.this_has) {
-                const std::string sentence = engine_mismatch_sentence(fit, printer_model);
+                std::string sentence = engine_mismatch_sentence(fit, printer_model);
+                if (!o.printer_preset.empty())
+                    sentence += " This engine does not read the settings of a project made by another app (the "
+                                "app itself imports only its geometry), so it cannot move the project to '" +
+                                o.printer_preset + "'.";
                 json fits = json::array();
                 if (fit.other_has) fits.push_back(fit.other_binary);
                 emit_event({{"event","engine_mismatch"},
@@ -1229,7 +1270,12 @@ int load_project_archive(CliRunContext& context, const CliOptions& o, LoadedProj
     slicer_cli::fix_out_of_range_filaments(model, config, project_filament_count(config), context.g_filament_id_remap,
                                            context.g_filament_id_total, context.g_filament_count_changed);
 #endif
-    if (check_project_version(o, outcome, config, file_version) != 0)
+#ifdef ENGINE_BAMBU
+    const bool project_settings_read = loaded_project.is_bbl_3mf;
+#else
+    const bool project_settings_read = true;
+#endif
+    if (check_project_version(o, outcome, config, file_version, project_settings_read) != 0)
         return 1;
     check_project_substitutions(o, settings.unknown_values, settings.unknown_items, config_subst);
 #ifdef ENGINE_BAMBU

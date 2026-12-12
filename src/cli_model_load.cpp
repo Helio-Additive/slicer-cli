@@ -1,14 +1,19 @@
 // cli_model_load.cpp — see cli_model_load.hpp.
 #include "cli_model_load.hpp"
 #include "cli_failure_reason.hpp"
+#include "cli_project_archive.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <string_view>
+#include <set>
+#include <nlohmann/json.hpp>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 
+#include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -78,6 +83,9 @@ std::string file_name(const std::string& path) {
 
 } // namespace
 
+static void note_mesh_state(const Slic3r::ModelObject& object, const std::string& file);
+static void note_unread_colours(const std::string& file);
+
 ThreeMfKind classify_3mf(const std::string& path) {
     if (!boost::algorithm::iends_with(path, ".3mf"))
         return ThreeMfKind::NotA3mf;
@@ -87,7 +95,34 @@ ThreeMfKind classify_3mf(const std::string& path) {
         return ThreeMfKind::Unreadable;   // missing, or not a readable archive
     const int idx = mz_zip_reader_locate_file(&zip, "Metadata/project_settings.config", nullptr, 0);
     Slic3r::close_zip_reader(&zip);
-    return idx < 0 ? ThreeMfKind::GeometryOnly : ThreeMfKind::Project;
+    if (idx < 0)
+        return ThreeMfKind::GeometryOnly;
+    // A settings file that names no printer carries no settings to slice
+    // with: OrcaSlicer saves its own sample models that way (an empty object,
+    // resources/handy_models/OrcaBadge.3mf at f92a7c0). Taken for a project,
+    // the presets the run names were merged into nothing and the slice ran on
+    // the engine's defaults, in one filament, with exit code 0. The desktop
+    // opens such a file with the presets selected in the app, which here are
+    // the ones the run names: geometry, with the objects' own settings.
+    std::string text;
+    if (read_zip_member(path, "Metadata/project_settings.config", text)) {
+        try {
+            const nlohmann::json settings = nlohmann::json::parse(text);
+            const auto states = [&settings](const char* key) {
+                const auto it = settings.find(key);
+                if (it == settings.end())
+                    return false;
+                if (it->is_string())
+                    return !it->get<std::string>().empty();
+                return !it->is_null();
+            };
+            if (settings.is_object() && !states("printer_settings_id") && !states("printer_model"))
+                return ThreeMfKind::GeometryOnly;
+        } catch (...) {
+            // Not JSON: the loader's to report.
+        }
+    }
+    return ThreeMfKind::Project;
 }
 
 bool is_loadable_model_file(const std::string& path) {
@@ -169,6 +204,24 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
                 Slic3r::PlateDataPtrs plates;
                 std::vector<Slic3r::Preset*> presets;
                 bool is_bbl_3mf = false;
+                // A PrusaSlicer project. The desktop reads it with the
+                // PrusaSlicer reader, which keeps the paint and each part's
+                // filament, and takes its geometry and colour data only
+                // (Model::read_from_archive, Model.cpp 509-515 at 56a57d0,
+                // 535 at f92a7c0, 373 at bac6fd5; "The 3mf is not from Bambu
+                // Lab, load geometry data and color data only.", Plater.cpp
+                // 11805-11811 at 56a57d0). The official command lines read
+                // every 3MF with their own reader (read_from_file), which
+                // reads neither, so such a project printed in one filament.
+                if (boost::algorithm::iends_with(file, ".3mf") && Slic3r::PrusaFileParser().check_3mf_from_prusa(file)) {
+                    if (!Slic3r::load_3mf(file.c_str(), file_config, subst, &loaded, true))
+                        throw Slic3r::RuntimeError("Loading of a model file failed.");
+                    for (Slic3r::ModelObject* object : loaded.objects)
+                        object->input_file = file;
+                    emit({{"event", "model_loaded"}, {"tag", "PrusaSlicerProjectRead"}, {"path", file},
+                          {"message", "The 3MF is a PrusaSlicer project: its geometry, paint and each part's filament are"
+                                      " read, as the desktop app reads them; its settings are not"}});
+                } else
                 loaded = Slic3r::Model::read_from_file(file, &file_config, &subst, strategy, &plates, &presets,
                                                        &is_bbl_3mf);
                 Slic3r::release_PlateData_list(plates);
@@ -204,12 +257,34 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
                   {"message", "Skipped " + file_name(file) + ": it holds no object"}});
             continue;
         }
+        for (const Slic3r::ModelObject* object : loaded.objects)
+            note_mesh_state(*object, file);
+        if (boost::algorithm::iends_with(file, ".3mf"))
+            note_unread_colours(file);
+
         // The desktop asks whether a very small model is in meters or inches
         // (BambuStudio Plater.cpp 9001-9020, OrcaSlicer Plater.cpp 6665-6684).
         // A command line cannot ask: it says so, and --convert-unit converts.
         if (!o.given_flag("convert_unit")) {
             const char* unit = loaded.looks_like_saved_in_meters() ? "meters"
                              : loaded.looks_like_imperial_units()  ? "inches" : nullptr;
+            // --scale applies after the load (cli_run_steps.cpp), so the test
+            // above saw the file's size, and a model the run scales to a normal
+            // size was still called very small. With --scale, the same test on
+            // the size the run slices: an object's volume under 0.2^3 mm^3
+            // reads as meters, under 2^3 mm^3 as inches (Model.cpp 979 and
+            // 1026 at 56a57d0; the same numbers at f92a7c0 and bac6fd5).
+            if (unit && o.given_flag("scale")) {
+                const double ratio  = o.cli.opt_float("scale");
+                const double factor = ratio > 0. ? ratio * ratio * ratio : 1.;
+                bool meters = false, inches = false;
+                for (const Slic3r::ModelObject* object : loaded.objects) {
+                    const double volume = object->get_object_stl_stats().volume * factor;
+                    meters = meters || volume < 0.008;
+                    inches = inches || volume < 8.0;
+                }
+                unit = meters ? "meters" : inches ? "inches" : nullptr;
+            }
             if (unit) {
                 const std::string msg = "Warning: the object from " + file_name(file) +
                                         " is very small and may be in " + unit +
@@ -498,6 +573,150 @@ std::vector<std::string> loader_side_files(const std::string& path, bool model_f
         }
     }
 #endif
+    return out;
+}
+
+nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object) {
+    using json = nlohmann::json;
+    Slic3r::TriangleMesh mesh = object.raw_mesh();   // volume() is not const in these engines
+    const Slic3r::BoundingBoxf3 box = mesh.bounding_box();
+    const Slic3r::Vec3d size = box.size();
+    const double volume = mesh.volume();
+    const auto& stats = mesh.stats();
+    json out = {{"name", object.name},
+                {"size_x", size.x()}, {"size_y", size.y()}, {"size_z", size.z()},
+                {"min_x", box.min.x()}, {"min_y", box.min.y()}, {"min_z", box.min.z()},
+                {"max_x", box.max.x()}, {"max_y", box.max.y()}, {"max_z", box.max.z()},
+                {"number_of_facets", mesh.facets_count()},
+                {"manifold", stats.manifold()},
+                {"open_edges", stats.open_edges},
+                {"number_of_parts", stats.number_of_parts},
+                {"volume", volume}};
+#ifdef ENGINE_BAMBU
+    out["non_manifold_edges"]    = stats.non_manifold_edges;
+    out["non_manifold_vertices"] = stats.non_manifold_vertices;
+#endif
+    json repaired = json::object();
+    const Slic3r::RepairedMeshErrors& fixed = stats.repaired_errors;
+    if (fixed.degenerate_facets > 0) repaired["degenerate_facets"] = fixed.degenerate_facets;
+    if (fixed.edges_fixed > 0)       repaired["edges_fixed"]       = fixed.edges_fixed;
+    if (fixed.facets_removed > 0)    repaired["facets_removed"]    = fixed.facets_removed;
+    if (fixed.facets_reversed > 0)   repaired["facets_reversed"]   = fixed.facets_reversed;
+    if (fixed.backwards_edges > 0)   repaired["backwards_edges"]   = fixed.backwards_edges;
+    out["repaired"] = repaired;
+    out["looks_like"] = volume < 0.008 ? json("meters") : volume < 8.0 ? json("inches") : json(nullptr);
+    return out;
+}
+
+/// What the load did to a mesh and what the slice will make of it: the
+/// desktop shows the repairs on the object ("%1$d errors repaired",
+/// GUI_ObjectList.cpp 549 at 56a57d0, 633 at f92a7c0, 618 at bac6fd5) and
+/// the open edges beside it; a command line has only its events.
+static void note_mesh_state(const Slic3r::ModelObject& object, const std::string& file) {
+    const nlohmann::json facts = object_mesh_facts(object);
+    const std::string name = file_name(file);
+    if (!facts["repaired"].empty()) {
+        std::string list;
+        for (const auto& [what, count] : facts["repaired"].items())
+            list += (list.empty() ? "" : ", ") + what + " " + std::to_string(count.get<int>());
+        emit({{"event", "model_warning"}, {"tag", "MeshRepaired"}, {"path", file}, {"repaired", facts["repaired"]},
+              {"number_of_facets", facts["number_of_facets"]},
+              {"message", "The mesh from " + name + " was repaired when it was read (" + list +
+                          "); the slice uses the repaired mesh of " + std::to_string(facts["number_of_facets"].get<size_t>()) +
+                          " triangles."}});
+    }
+    if (!facts["manifold"].get<bool>() || facts["open_edges"].get<int>() > 0)
+        emit({{"event", "model_warning"}, {"tag", "MeshNotClosed"}, {"path", file}, {"open_edges", facts["open_edges"]},
+              {"message", "The mesh from " + name + " is not a closed solid (" +
+                          std::to_string(facts["open_edges"].get<int>()) + " open edges); the slice may miss or fill in parts of it."}});
+    if (object.volumes.size() == 1 && facts["number_of_parts"].get<int>() > 1)
+        emit({{"event", "model_warning"}, {"tag", "ModelHasSeveralBodies"}, {"path", file},
+              {"number_of_parts", facts["number_of_parts"]},
+              {"message", name + " holds " + std::to_string(facts["number_of_parts"].get<int>()) +
+                          " separate bodies; they are sliced as one object with one set of settings."}});
+}
+
+/// Colour data in a 3MF that no engine's command-line reader imports, said
+/// rather than dropped in silence:
+///  - a colour on single triangles (the 3MF colour groups: `pid`/`p1` on a
+///    triangle). Bambu Studio parses them only for a dialog of its desktop
+///    (bbs_3mf.cpp 4430, Plater.cpp 12561-12774 at 56a57d0); OrcaSlicer and
+///    Snapmaker Orca read one colour per object and never the triangles'
+///    (bbs_3mf.cpp 3947 at f92a7c0, 3616 at bac6fd5);
+///  - PrusaSlicer's colour changes and pauses by height: the reader's own
+///    code for them is switched off (Format/3mf.cpp 1374 at 56a57d0, 1420 at
+///    f92a7c0, 1371 at bac6fd5), in the desktop apps too.
+static void note_unread_colours(const std::string& file) {
+    std::string xml;
+    if (read_zip_member(file, "3D/3dmodel.model", xml)) {
+        std::set<std::string> colours;
+        const std::string_view text(xml);
+        // The next search starts after the tag just read, so no byte is read
+        // twice (a comment full of "<triangle " has no ">" until its end).
+        size_t end = 0;
+        for (size_t at = text.find("<triangle "); at != std::string_view::npos && colours.size() < 2;
+             at = text.find("<triangle ", end + 1)) {
+            end = text.find('>', at);
+            if (end == std::string_view::npos)
+                break;
+            const std::string_view tag = text.substr(at, end - at);
+            const size_t pid = tag.find(" pid=\"");
+            if (pid == std::string_view::npos)
+                continue;
+            // The group and the colour in it: pid="G" p1="C".
+            const size_t p1 = tag.find(" p1=\"");
+            colours.insert(std::string(tag.substr(pid, tag.find('"', pid + 6) - pid)) + "/" +
+                           (p1 == std::string_view::npos ? std::string() : std::string(tag.substr(p1, tag.find('"', p1 + 5) - p1))));
+        }
+        if (colours.size() > 1)
+            emit({{"event", "model_warning"}, {"tag", "ColoursNotImported"}, {"path", file}, {"what", "triangle_colours"},
+                  {"message", file_name(file) + " colours single triangles (3MF colour groups). No engine's command line"
+                              " imports a colour for a triangle, so those faces print in their object's filament; paint"
+                              " the model in the slicer's desktop app, or give each colour its own part."}});
+    }
+    std::string changes;
+    if (read_zip_member(file, "Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml", changes)) {
+        size_t count = 0;
+        for (size_t at = changes.find("<code "); at != std::string::npos; at = changes.find("<code ", at + 6))
+            ++count;
+        if (count > 0)
+            emit({{"event", "model_warning"}, {"tag", "ColoursNotImported"}, {"path", file}, {"what", "height_changes"},
+                  {"count", count},
+                  {"message", file_name(file) + " has " + std::to_string(count) + " PrusaSlicer colour change(s) or pause(s) by"
+                              " height. They are not imported: the engines' PrusaSlicer reader does not read them."}});
+    }
+}
+
+nlohmann::json model_file_facts(const std::string& path) {
+    nlohmann::json out = nlohmann::json::array();
+    // As model_file_has_objects: the loaders' own printing goes to stderr.
+    struct StdoutToStderr {
+        std::streambuf* out = std::cout.rdbuf(std::cerr.rdbuf());
+        ~StdoutToStderr() { std::cout.rdbuf(out); }
+    } quiet;
+    try {
+        Slic3r::Model m;
+        if (is_step(path)) {
+            m = Slic3r::Model::read_from_step(path, Slic3r::LoadStrategy::LoadModel, nullptr, nullptr,
+                                              [](Slic3r::Step&, double& l, double& a, bool& s) -> int { l = 0.003; a = 0.5; s = false; return 1; },
+                                              0.003, 0.5, false);
+        } else {
+            Slic3r::DynamicPrintConfig file_config;
+            Slic3r::ConfigSubstitutionContext subst(Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
+            Slic3r::PlateDataPtrs plates;
+            std::vector<Slic3r::Preset*> presets;
+            bool is_bbl_3mf = false;
+            m = Slic3r::Model::read_from_file(path, &file_config, &subst, Slic3r::LoadStrategy::LoadModel, &plates, &presets,
+                                              &is_bbl_3mf);
+            Slic3r::release_PlateData_list(plates);
+            for (Slic3r::Preset* p : presets)
+                delete p;
+        }
+        for (const Slic3r::ModelObject* object : m.objects)
+            out.push_back(object_mesh_facts(*object));
+    } catch (...) {
+        return nlohmann::json::array();
+    }
     return out;
 }
 

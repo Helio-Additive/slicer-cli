@@ -78,14 +78,16 @@ std::string manual_map_extruder_refusal(const Slic3r::DynamicPrintConfig& config
 
 #ifdef ENGINE_BAMBU
 /// A project moved to another printer (a printer settings file): the Bambu
-/// Studio app keeps the file's nozzles on an extruder only when they hold the
-/// new printer's diameter (on a nozzle rack, when any nozzle is installed);
-/// another extruder takes the printer's default nozzles (NozzleInventory
-/// resolve and holds_selected_diameter, NozzleInventory.cpp 69-76, 523-541,
-/// read_selected_printer 128-155, at v02.09.01.70). Rewrites the per-slot
-/// nozzle keys of `config` when an extruder's do not hold it; returns whether
-/// it did. `config` already holds the new printer's settings.
-bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config);
+/// Studio app keeps the file's nozzles only on the printer model they were
+/// saved for (`project_printer_model`), and there on an extruder only when
+/// they hold the new printer's diameter (on a nozzle rack, when any nozzle is
+/// installed); another extruder, and every extruder of another model, takes
+/// the printer's default nozzles (NozzleInventory top_layer 461-471, resolve
+/// and holds_selected_diameter 69-76, 523-541, read_selected_printer
+/// 128-155, read_per_slot_keys 161-187, at v02.09.01.70). Rewrites the
+/// per-slot nozzle keys of `config` when they change; returns whether it did.
+/// `config` already holds the new printer's settings.
+bool fit_project_nozzles_to_printer(Slic3r::DynamicPrintConfig& config, const std::string& project_printer_model);
 #endif
 
 } // namespace slicer_cli

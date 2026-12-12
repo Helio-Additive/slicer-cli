@@ -15,7 +15,16 @@ const char* warning_level_tag(Slic3r::PrintStateBase::WarningLevel l);
 std::vector<nlohmann::json>& recorded_config_substitutions();
 void emit_config_substitutions(const Slic3r::ConfigSubstitutionContext& ctx,
                                const std::string& source);
-void emit_gcode_result_diagnostics(const Slic3r::GCodeProcessorResult& r);
+/// What the run knows that turns an engine warning key into a sentence.
+struct SliceWarningFacts {
+    bool        timelapse_requested = false;   // --enable-timelapse
+    std::string bed_detail;                    // bed_temperature_detail()
+};
+/// The bed temperature this plate reaches and each used filament that softens
+/// at or under it, for the bed-temperature warning. Empty when no used
+/// filament does.
+std::string bed_temperature_detail(const Slic3r::DynamicPrintConfig& config, const Slic3r::GCodeProcessorResult& r);
+void emit_gcode_result_diagnostics(const Slic3r::GCodeProcessorResult& r, const SliceWarningFacts& facts = {});
 void emit_status_warning(const Slic3r::PrintBase::SlicingStatus& s);
 void emit_validation_event(const Slic3r::StringObjectException& v);
 

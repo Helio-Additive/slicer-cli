@@ -8,6 +8,7 @@
 // file's own coordinates are kept (and 1 arranges them).
 #pragma once
 
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,8 @@ enum class ThreeMfKind {
     NotA3mf,       // not a .3mf at all
     Project,       // holds Metadata/project_settings.config (is_bbl_3mf true)
     GeometryOnly,  // holds no project settings, as the official CLI treats it
-                   // (is_bbl_3mf false; BambuStudio.cpp 2075-2131 at 5873b5f)
+                   // (is_bbl_3mf false; BambuStudio.cpp 2075-2131 at 5873b5f),
+                   // or a settings file that names no printer
     Unreadable,    // missing, or not a readable zip archive
 };
 
@@ -72,6 +74,20 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
 /// least one object, as --engine-info checks it. Nothing the loader prints
 /// reaches stdout, which holds --engine-info's JSON only.
 bool model_file_has_objects(const std::string& path);
+
+/// What the official command lines print about an object for --info
+/// (ModelObject::print_info, Model.cpp 3148-3190 at 56a57d0, 2564-2603 at
+/// f92a7c0, 2550-2589 at bac6fd5), as JSON under the same names: size_*,
+/// min_*, max_*, number_of_facets, manifold, open_edges, the repair counts
+/// that are not zero, number_of_parts and volume. `looks_like` is "meters"
+/// or "inches" when the volume is under the desktop's limit for that
+/// question (Model.cpp 979 and 1026 at 56a57d0), else null.
+nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object);
+
+/// object_mesh_facts of every object in the file at `path`, read with the
+/// slice path's loader; an empty array when it does not read. Nothing the
+/// loader prints reaches stdout.
+nlohmann::json model_file_facts(const std::string& path);
 
 /// The desktop app's placement of loaded geometry when nothing arranges it
 /// (Plater::priv::load_files and load_model_objects, BambuStudio Plater.cpp

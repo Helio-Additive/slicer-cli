@@ -47,6 +47,7 @@ struct PlateOutcome {
     std::string warning_message;
     float       total_predication = 0.f;
     float       main_predication  = 0.f;
+    float       prepare_predication = 0.f;   // the start routine: the engine's prepare time
     int         filament_change_times = 0;
     size_t      triangle_count = 0;
     std::vector<std::pair<std::string, float>> feature_type_times;

@@ -11,7 +11,10 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BuildVolume.hpp"
+#include <algorithm>
+#include <cmath>
 #include <set>
+#include <sstream>
 #include <functional>
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
@@ -127,6 +130,56 @@ static int load_input_geometry(CliRunContext& context, const CliOptions& o, Load
     return 0;
 }
 
+#ifdef ENGINE_BAMBU
+/// Each loaded plate's saved prime tower, put back inside the plate the
+/// settings describe now (project_load_tower_inside_plate). Returns the plates
+/// whose tower moved, as "plate: (x, y) -> (x, y)".
+static std::vector<std::string> put_project_towers_inside_plate(Slic3r::DynamicPrintConfig& config, Slic3r::Model& model,
+                                                                RunPlatePlan& plate_plan, int plate_id) {
+    std::vector<std::string> moved;
+    const auto* area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
+    if (area == nullptr || area->values.size() < 3)
+        return moved;
+    const Slic3r::BoundingBoxf reach = tower_reach_box(config, *area);
+    const double height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
+    const Slic3r::BoundingBoxf3 plate_box(Slic3r::Vec3d(reach.min.x(), reach.min.y(), 0.),
+                                          Slic3r::Vec3d(reach.max.x(), reach.max.y(), height));
+    const TowerWipeParams wipe = tower_wipe_params(config);
+    const auto exclude = arrange_exclude_boxes(config);
+    const auto position = [&config](int index) {
+        const auto* x = config.option<Slic3r::ConfigOptionFloats>("wipe_tower_x");
+        const auto* y = config.option<Slic3r::ConfigOptionFloats>("wipe_tower_y");
+        if (x == nullptr || y == nullptr || index >= (int)x->values.size() || index >= (int)y->values.size())
+            return Slic3r::Vec2d(std::nan(""), std::nan(""));
+        return Slic3r::Vec2d(x->values[index], y->values[index]);
+    };
+    for (int index = 0; index < (int)plate_plan.plates.size(); ++index) {
+        if (plate_id > 0 && index != plate_id - 1)
+            continue;
+        const Slic3r::Vec2d before = position(index);
+        PlateScope scope(model, plate_plan.plates[index]);
+        slicer_cli::project_load_tower_inside_plate(
+            config, index, (int)plate_plan.plates.size(), reach,
+            (int)arrange_plate_extruders(model, config, index).size(),
+            [&](int filaments) {
+                return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
+                                                        wipe.extruder_count, filaments, wipe.wrapping,
+                                                        plate_box, exclude, nullptr,
+                                                        /*legacy_behavior=*/false);
+            });
+        const Slic3r::Vec2d after = position(index);
+        if (!std::isnan(before.x()) && !std::isnan(after.x()) &&
+            (std::abs(before.x() - after.x()) > 1e-3 || std::abs(before.y() - after.y()) > 1e-3)) {
+            std::ostringstream text;
+            text << std::fixed << std::setprecision(2) << "plate " << (index + 1) << ": (" << before.x() << ", " << before.y()
+                 << ") -> (" << after.x() << ", " << after.y() << ")";
+            moved.push_back(text.str());
+        }
+    }
+    return moved;
+}
+#endif
+
 static int finish_loaded_geometry(const CliOptions& o, LoadedProject& loaded_project, RunPlatePlan& plate_plan,
             PlateOutcome& outcome, int plate_id, Slic3r::DynamicPrintConfig& config,
             const PlateLoadInputs& inputs) {
@@ -167,29 +220,7 @@ static int finish_loaded_geometry(const CliOptions& o, LoadedProject& loaded_pro
     // the corrected one. Every plate whose objects are loaded (one plate
     // with --slice N or --plate N). --arrange places the tower itself.
     if (loaded_project.project_loaded_like_desktop && !o.arrange_forced())
-        if (const auto* area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
-            area != nullptr && area->values.size() >= 3) {
-            const Slic3r::BoundingBoxf reach = tower_reach_box(config, *area);
-            const double height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
-            const Slic3r::BoundingBoxf3 plate_box(Slic3r::Vec3d(reach.min.x(), reach.min.y(), 0.),
-                                                  Slic3r::Vec3d(reach.max.x(), reach.max.y(), height));
-            const TowerWipeParams wipe = tower_wipe_params(config);
-            const auto exclude = arrange_exclude_boxes(config);
-            for (int index = 0; index < (int)plate_plan.plates.size(); ++index) {
-                if (plate_id > 0 && index != plate_id - 1)
-                    continue;
-                PlateScope scope(model, plate_plan.plates[index]);
-                slicer_cli::project_load_tower_inside_plate(
-                    config, index, (int)plate_plan.plates.size(), reach,
-                    (int)arrange_plate_extruders(model, config, index).size(),
-                    [&](int filaments) {
-                        return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
-                                                                wipe.extruder_count, filaments, wipe.wrapping,
-                                                                plate_box, exclude, nullptr,
-                                                                /*legacy_behavior=*/false);
-                    });
-            }
-        }
+        put_project_towers_inside_plate(config, model, plate_plan, plate_id);
 #else
     // OrcaSlicer and Snapmaker Orca keep a project's saved tower position
     // when they open it (cli_project_load.hpp), and their slice reads a
@@ -362,6 +393,49 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
         }
         slicer_cli::update_object_configs_after_switch(project_facts, settings_merge, config, model);
         outcome.settings_merge = std::make_shared<slicer_cli::SettingsMerge>(settings_merge);
+        if (!settings_merge.maker_settings_kept.empty() || !settings_merge.maker_settings_not_kept.empty()) {
+            const auto joined = [](const std::vector<std::string>& keys) {
+                std::string text;
+                for (const std::string& key : keys)
+                    text += (text.empty() ? "" : ", ") + key;
+                return text;
+            };
+            std::string message;
+            if (!settings_merge.maker_settings_kept.empty())
+                message = "The process settings the project's maker changed stay over the new process: " +
+                          joined(settings_merge.maker_settings_kept) + ".";
+            if (!settings_merge.maker_settings_not_kept.empty())
+                message += std::string(message.empty() ? "" : " ") + "Not kept, the new printer or the process given decides them: " +
+                           joined(settings_merge.maker_settings_not_kept) + ".";
+            // Each setting not kept, with the maker's value and the value the run has now.
+            nlohmann::json not_kept_values = nlohmann::json::object();
+            for (const std::string& key : settings_merge.maker_settings_not_kept) {
+                const auto maker = settings_merge.maker_values_not_kept.find(key);
+                not_kept_values[key] = {{"maker", maker != settings_merge.maker_values_not_kept.end() ? nlohmann::json(maker->second) : nlohmann::json(nullptr)},
+                                        {"now", config.has(key) ? nlohmann::json(config.opt_serialize(key)) : nlohmann::json(nullptr)}};
+            }
+            emit_event({{"event","presets_resolved"}, {"tag","MakerSettingsKept"},
+                        {"kept", settings_merge.maker_settings_kept},
+                        {"not_kept", settings_merge.maker_settings_not_kept},
+                        {"not_kept_values", not_kept_values},
+                        {"message", message}});
+            // A maker's setting that did not stay was replaced by a preset.
+            // The list keeps it when the print used another value than the
+            // maker's (keep_replaced_printed_differently), which reads the
+            // maker's value from replaced_file_values.
+            for (const std::string& key : settings_merge.maker_settings_not_kept) {
+                if (std::find(outcome.settings_replaced_by_presets.begin(), outcome.settings_replaced_by_presets.end(), key) ==
+                    outcome.settings_replaced_by_presets.end())
+                    outcome.settings_replaced_by_presets.push_back(key);
+                const auto value = settings_merge.maker_values_not_kept.find(key);
+                if (value != settings_merge.maker_values_not_kept.end()) {
+                    auto& values = outcome.replaced_file_values[key];
+                    if (std::find(values.begin(), values.end(), value->second) == values.end())
+                        values.push_back(value->second);
+                }
+            }
+            std::sort(outcome.settings_replaced_by_presets.begin(), outcome.settings_replaced_by_presets.end());
+        }
         if (slicer_cli::disable_tower_after_mapping(o, settings_merge, config, extra))
             emit_event({{"event","config_normalized"}, {"tag","PrimeTowerOffOneFilament"},
                         {"message","Every filament slot holds the same filament: the prime tower is off"}});
@@ -772,8 +846,13 @@ static void move_loaded_project_to_bed(CliRunContext& context, RunPlatePlan& pla
             Slic3r::Vec3d moved;
             {
                 PlateScope scope(model, run_plate);
-                shrink_to_new_bed = move_to_new_bed(context, project_facts, settings_merge.machine_switch, model, config,
-                                                    index, is_sequence, moved);
+                // The printer changed, whether or not the process already
+                // suited the new one (SettingsMerge::printer_changed): a run
+                // that named the printer, a process and the filaments left
+                // the objects and the tower where the old bed had them.
+                shrink_to_new_bed = move_to_new_bed(context, project_facts,
+                                                    settings_merge.machine_switch || settings_merge.printer_changed, model,
+                                                    config, index, is_sequence, moved);
             }
             if (moved.x() != 0. || moved.y() != 0.) {
                 std::ostringstream text;
@@ -796,7 +875,7 @@ static void move_loaded_project_to_bed(CliRunContext& context, RunPlatePlan& pla
 #ifdef ENGINE_ORCA
         const bool translated = shrink_to_new_bed > 0;
 #else
-        const bool translated = settings_merge.machine_switch;
+        const bool translated = settings_merge.machine_switch || settings_merge.printer_changed;
 #endif
         const auto* new_area = config.option<Slic3r::ConfigOptionPoints>("printable_area");
         if (translated && new_area && new_area->values.size() >= 4 && !plate_data.empty())
@@ -862,7 +941,9 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
         const auto* stats_new = config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats_new");
         const auto* stats     = config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats");
         const Slic3r::ConfigOptionStrings* carried =
-            run_settings.settings_merge.machine_switch ? nullptr : has_values(stats_new) ? stats_new : has_values(stats) ? stats : nullptr;
+            (run_settings.settings_merge.machine_switch || run_settings.settings_merge.printer_changed)
+                ? nullptr
+                : has_values(stats_new) ? stats_new : has_values(stats) ? stats : nullptr;
         const auto* max_opt = config.option<Slic3r::ConfigOptionIntsNullable>("extruder_max_nozzle_count");
         const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
         if (max_opt != nullptr && !max_opt->values.empty() && nozzles != nullptr) {
@@ -899,7 +980,7 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 for (int i = 0; i < new_extruder_count; i++)
                     new_nozzle_volume_type.push_back(Slic3r::NozzleVolumeType(opt_nvt->values[i]));
             } else {
-                if (!run_settings.settings_merge.machine_switch)
+                if (!run_settings.settings_merge.machine_switch && !run_settings.settings_merge.printer_changed)
                     for (int v : project_facts.current_nozzle_volume_type)
                         new_nozzle_volume_type.push_back(Slic3r::NozzleVolumeType(v));
                 new_nozzle_volume_type.resize(new_extruder_count, Slic3r::NozzleVolumeType::nvtStandard);
@@ -907,6 +988,8 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
             // BambuStudio.cpp 3804 and 7088, 7170-7191.
             const bool support_multi_nozzle = std::any_of(max_nozzle_count.begin(), max_nozzle_count.end(),
                                                           [](int v) { return v > 1; });
+            const bool printer_changed = !run_settings.settings_merge.new_printer_name.empty() &&
+                                         run_settings.settings_merge.new_printer_name != project_facts.current_printer_name;
             if (new_extruder_count > 1 || support_multi_nozzle) {
                 // An input without the full per-slot layout (extruder_nozzle_count,
                 // _volume_type, _diameter, _slot) gets it from the counts: a
@@ -918,20 +1001,20 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 const bool from_flags = slicer_cli::command_line_nozzle_rack(extra, config, new_extruder_count, nozzle_stats_obj);
                 slicer_cli::sync_ams_count_with_command_line(extra, config);
                 // A project moved to another printer keeps its nozzles
-                // only where they hold the printer's diameter, as the
-                // app keeps them (cli_nozzle_options.hpp). The official
+                // only on the same printer model and where they hold the
+                // printer's diameter, as the app keeps them
+                // (cli_nozzle_options.hpp). The official
                 // command line keeps a complete per-slot layout from the
                 // file as it is (BambuStudio.cpp 7173-7174). The
                 // printer changes whenever the run names another one;
                 // machine_switch is set only when the project's process
                 // does not suit it.
-                const bool printer_changed = !run_settings.settings_merge.new_printer_name.empty() &&
-                                             run_settings.settings_merge.new_printer_name != project_facts.current_printer_name;
                 if (!from_flags && printer_changed &&
-                    slicer_cli::fit_project_nozzles_to_printer(config))
+                    slicer_cli::fit_project_nozzles_to_printer(config, project_facts.current_printer_model))
                     emit_event({{"event","config_normalized"}, {"tag","ProjectNozzlesFitToPrinter"},
-                                {"message","The project's nozzles do not hold the new printer's diameter; "
-                                           "those extruders take the printer's default nozzles, as the app does"}});
+                                {"message","The project's nozzles do not suit the new printer (another model, or "
+                                           "another diameter); those extruders take the printer's default nozzles, "
+                                           "as the app does"}});
                 const bool derived = !from_flags && !Slic3r::per_slot_nozzle_options_consistent(config);
                 if (derived) {
                     for (size_t eid = 0; eid < new_nozzle_volume_type.size(); ++eid) {
@@ -951,6 +1034,14 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 // the newer one.
                 config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats", true)->values =
                     Slic3r::save_extruder_nozzle_stats_to_string(nozzle_stats_obj.get_raw_stat());
+            } else if (printer_changed && slicer_cli::fit_project_nozzles_to_printer(config, project_facts.current_printer_model)) {
+                // A printer with one nozzle: the project's own nozzles (a
+                // rack of seven from an H2C) must not stay on it either.
+                config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats", true)->values =
+                    Slic3r::save_extruder_nozzle_stats_to_string(nozzle_stats_obj.get_raw_stat());
+                emit_event({{"event","config_normalized"}, {"tag","ProjectNozzlesFitToPrinter"},
+                            {"message","The project's nozzles do not suit the new printer (another model, or "
+                                       "another diameter); it takes the printer's default nozzle, as the app does"}});
             }
         }
     }
@@ -1177,15 +1268,80 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
     const RunBackupDetach detach_run_model{model};
     if (load_input_geometry(context, o, loaded_project, plate_plan, outcome, plate_id, settings, inputs) != 0)
         return 1;
+    // --replace-filament on the model: a model file's before the filaments
+    // it uses are counted, a project's after the model files given after it
+    // are loaded, so those are replaced too.
+    std::vector<int> replaced_places;
+    // A filament after the colon that the run does not have: the engine
+    // would print that feature with filament 1, so the run is refused.
+    const auto refuse_undefined_filament = [&](int from, int to, int defined, const std::string& whose) {
+        const std::string why = "--replace-filament " + std::to_string(from) + ":" + std::to_string(to) + ": " + whose + " " +
+                                std::to_string(defined) + " filaments, so there is no filament " + std::to_string(to) +
+                                ". Give a filament from 1 to " + std::to_string(defined) + " after the colon.";
+        emit_event({{"event","config_refused"}, {"tag","ReplaceFilamentNotDefined"}, {"from", from}, {"to", to},
+                    {"filaments_defined", defined}, {"message", why}});
+        std::cerr << "Error: " << why << "\n";
+        set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+    };
+    const auto replace_on_model = [&]() {
+        for (const auto& [from, to] : o.replace_filaments) {
+            // A project has its filaments; a model file gets the ones it uses below.
+            const int defined = int(project_filament_count(config));
+            if (!inputs.geometry_input && defined > 0 && to > defined) {
+                refuse_undefined_filament(from, to, defined, "the project has");
+                return false;
+            }
+            replaced_places.push_back(slicer_cli::replace_filament_on_model(model, from, to));
+        }
+        return true;
+    };
+    if (inputs.geometry_input && !replace_on_model())
+        return 1;
+    // Model files with presets by name: the run gets the filaments the
+    // model uses, as the apps give them (cli_named_presets.hpp).
+    if (inputs.geometry_input) {
+        int code = 0;
+        std::string error;
+        if (!slicer_cli::add_filaments_the_model_uses(context, o, model, input_file, code, error)) {
+            emit_event({{"event","preset_error"}, {"tag","NamedPresetRefused"}, {"message", error}});
+            set_outcome_failure(outcome, code, error);
+            return 1;
+        }
+    }
 
     if (finish_loaded_geometry(o, loaded_project, plate_plan, outcome, plate_id, config,
             inputs) != 0)
+        return 1;
+    if (!inputs.geometry_input && !replace_on_model())
         return 1;
 
     load_named_and_file_profiles(context, o, outcome, config, explicit_config_supplied_nozzle_map);
     if (merge_slice_settings(context, o, outcome, plate_id, config, inputs, loaded_project,
             run_settings) != 0)
         return 1;
+    // --replace-filament on the wall and infill filaments of the settings the
+    // run has now (project, presets, files); a setting flag below still wins.
+    for (size_t i = 0; i < o.replace_filaments.size(); ++i) {
+        const auto& [from, to] = o.replace_filaments[i];
+        // A model file's filaments are known only now (the ones its parts
+        // use, or those loaded); a part moved to `to` has made it one.
+        const int defined = int(project_filament_count(config));
+        if (defined > 0 && to > defined) {
+            refuse_undefined_filament(from, to, defined, "the run has");
+            return 1;
+        }
+        const int changed = replaced_places[i] + slicer_cli::replace_filament_in_settings(config, from, to);
+        const std::string f = std::to_string(from), t = std::to_string(to);
+        emit_event({{"event","warning"}, {"tag", changed ? "FilamentReplaced" : "ReplaceFilamentNotUsed"},
+                    {"from", from}, {"to", to}, {"places_changed", changed},
+                    {"message", changed ? "--replace-filament " + f + ":" + t + ": what printed with filament " + f +
+                                          " prints with filament " + t + " (changed in " + std::to_string(changed) +
+                                          (changed == 1 ? " place" : " places") +
+                                          " among objects, parts, paint, height ranges, filament changes and the process's wall and infill filaments)."
+                                        : "--replace-filament " + f + ":" + t + ": no object, part, paint or wall or infill setting is in filament " +
+                                          f + ", so nothing changed. A filament used only for supports is set with "
+                                          "--support-filament and --support-interface-filament."}});
+    }
     // Every setting given as a flag, over the loaded settings: the
     // official m_print_config.apply(m_extra_config, true)
     // (BambuStudio.cpp 4091 at 5873b5f; OrcaSlicer.cpp 4189 at f92a7c0).
@@ -1202,6 +1358,32 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
         return 1;
 
     move_loaded_project_to_bed(context, plate_plan, plate_id, config, inputs, loaded_project, run_settings);
+#ifdef ENGINE_BAMBU
+    // On another printer the plate the tower must be inside is the new one:
+    // the same step the app runs when it opens the project (above), now on
+    // the new printer's bed. A tower the move left past the edge made the
+    // slice fail at its end with "G-code outside of the printable area".
+    // Model files take the tower place of the printer's process, which is
+    // set for one or two filaments: with the filaments a model uses, the
+    // tower is wider and must be inside the plate just the same.
+    const bool moved_project = run_settings.settings_merge.printer_changed && loaded_project.project_facts.is_bbl_3mf;
+    if ((moved_project || inputs.geometry_input) && !inputs.assemble_input &&
+        !o.arrange_forced() && !o.given_flag("wipe_tower_x") && !o.given_flag("wipe_tower_y")) {
+        const std::vector<std::string> towers =
+            put_project_towers_inside_plate(config, loaded_project.model, plate_plan, plate_id);
+        // Said only when the run prints a tower: the place of a tower that is
+        // off is of no use to anyone.
+        const auto* tower_on = config.option<Slic3r::ConfigOptionBool>("enable_prime_tower");
+        if (!towers.empty() && tower_on != nullptr && tower_on->value) {
+            std::string list;
+            for (const std::string& t : towers)
+                list += (list.empty() ? "" : "; ") + t;
+            emit_event({{"event","config_normalized"}, {"tag","PrimeTowerMoved"},
+                        {"message",std::string("The prime tower was put inside the ") + (moved_project ? "new " : "") +
+                                   "printer's plate: " + list}});
+        }
+    }
+#endif
 
 #ifdef ENGINE_BAMBU
     initialize_extruder_nozzle_stats(run_settings, config, project_facts);

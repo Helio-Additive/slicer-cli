@@ -37,6 +37,15 @@ struct DownwardRun {
 };
 
 struct CliRunContext {
+    // The run arranged objects on a plate: the plate pictures a project came
+    // with no longer show it (export_sliced_3mf).
+    bool objects_arranged = false;
+
+    // The plates of the exported project 3MF that have no picture
+    // (export_sliced_3mf); result.json states them. Unset when no project
+    // was exported.
+    std::optional<std::vector<int>> plates_without_pictures;
+
     // The settings the named presets resolve to, computed once per run (loading a
     // profiles tree takes seconds) and applied to every plate.
     std::unique_ptr<Slic3r::DynamicPrintConfig> g_preset_config;

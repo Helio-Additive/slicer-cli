@@ -3,8 +3,11 @@
 
 #include "cli_run_context.hpp"
 #include "cli_result_json.hpp"
+#include "cli_events.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Support/TreeSupport.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
@@ -12,8 +15,11 @@
 #endif
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <cstdlib>
 #include <map>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <set>
 #include "cli_plate_arrange.hpp"
 #include "cli_plate_arrange.hpp"
@@ -60,17 +66,20 @@ static std::string bambu_catalog_filament_id(const std::string& orca_filament_id
 
 /// Per-plate figures the official CLI records after export (BambuStudio.cpp
 /// 7262-7356 at 5873b5f): print time, filament per slot in grams, and each
-/// object with its bounding box. Orca's statistics carry no per-role times
-/// and name the change count total_filament_changes.
+/// object with its bounding box. OrcaSlicer's statistics carry no per-role
+/// times (they are summed from the moves, below) and name the change count
+/// total_filament_changes.
 void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& model,
                                     const Slic3r::DynamicPrintConfig& config, const Slic3r::DynamicPrintConfig& project,
-                                    const Slic3r::GCodeProcessorResult& result, PlateOutcome& outcome) {
+                                    const Slic3r::GCodeProcessorResult& result, PlateOutcome& outcome,
+                                    const Slic3r::Vec2d& plate_origin) {
     using Slic3r::PrintEstimatedStatistics;
     const PrintEstimatedStatistics& stat = result.print_statistics;
     const PrintEstimatedStatistics::Mode& mode =
         stat.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)];
     outcome.total_predication = mode.time;
     outcome.main_predication  = mode.time - mode.prepare_time;
+    outcome.prepare_predication = mode.prepare_time;
 #ifdef ENGINE_BAMBU
     outcome.filament_change_times = int(stat.total_flush_filament_changes);
     for (const auto& [role, t] : mode.roles_times) {
@@ -89,8 +98,40 @@ void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& mo
     // Snapmaker Orca names the counter total_filamentchanges
     // (references/SnapmakerOrca/src/libslic3r/GCode/GCodeProcessor.hpp at bac6fd5).
     outcome.filament_change_times = int(stat.total_filamentchanges);
+    // Snapmaker Orca keeps the time of each feature, as BambuStudio does
+    // (roles_times: GCodeProcessor.hpp 60, filled at GCodeProcessor.cpp 5010,
+    // at bac6fd5). The result left it out.
+    for (const auto& [role, t] : mode.roles_times)
+        if (t > 0.f)
+            outcome.feature_type_times.emplace_back(Slic3r::ExtrusionEntity::role_to_string(role), t);
+    for (const auto& [move, t] : mode.moves_times)
+        if (move == Slic3r::EMoveType::Travel) {
+            if (t > 0.f) outcome.feature_type_times.emplace_back("Travel", t);
+            break;
+        }
 #else
     outcome.filament_change_times = int(stat.total_filament_changes);
+    // OrcaSlicer from 2.5 keeps no time per feature in its statistics
+    // (GCodeProcessor.hpp 94-106 at f92a7c0). Its preview shows them from a
+    // sum of each move's own time, by the move's feature, and of the travels
+    // (libvgcode ViewerImpl.cpp 1144-1155; MoveVertex::time,
+    // GCodeProcessor.hpp 236-256). The same sum.
+    {
+        const size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+        std::map<Slic3r::ExtrusionRole, float> roles;
+        float travel = 0.f;
+        for (const auto& move : result.moves) {
+            if (move.type == Slic3r::EMoveType::Extrude)
+                roles[move.extrusion_role] += move.time[normal];
+            else if (move.type == Slic3r::EMoveType::Travel)
+                travel += move.time[normal];
+        }
+        for (const auto& [role, t] : roles)
+            if (t > 0.f)
+                outcome.feature_type_times.emplace_back(Slic3r::ExtrusionEntity::role_to_string(role), t);
+        if (travel > 0.f)
+            outcome.feature_type_times.emplace_back("Travel", travel);
+    }
 #endif
 #endif
     const auto* filament_ids = dynamic_cast<const Slic3r::ConfigOptionStrings*>(config.option("filament_ids"));
@@ -144,7 +185,13 @@ void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& mo
         for (const Slic3r::ModelInstance* inst : object->instances)
             printed = printed || inst->print_volume_state != Slic3r::ModelInstancePVS_Fully_Outside;
         if (!printed) continue;
-        const Slic3r::BoundingBoxf3 box = object_world_bbox(object);
+        // The box on this plate's bed. The model holds the project's scene,
+        // where plate 2 and later sit at their place in the plate grid, so a
+        // 132 mm object on a 256 mm bed read x = 369 there: off the bed, to
+        // anything that checks the fit from the box. The plate's origin is
+        // taken off, as the slice itself does (PlateScope).
+        Slic3r::BoundingBoxf3 box = object_world_bbox(object);
+        box.translate(Slic3r::Vec3d(-plate_origin.x(), -plate_origin.y(), 0.));
         const size_t triangles = object->facets_count();
         outcome.triangle_count += triangles;
         outcome.objects.push_back(json{
@@ -163,6 +210,121 @@ void record_plate_statistics(const Slic3r::Print& print, const Slic3r::Model& mo
     (void)print;
 }
 
+
+void add_unsupported_heights(Slic3r::PrintObject& object, nlohmann::json& warning) {
+    // The engine's check, run once more for what it throws away
+    // (PrintObject::is_support_necessary: the same three lines, then
+    // clear_support_layers, which also empties the regions it found).
+    Slic3r::TreeSupport tree_support(object, object.slicing_parameters());
+    tree_support.support_type = Slic3r::SupportType::stTreeAuto;
+    tree_support.detect_overhangs(true);
+    struct Clear {
+        Slic3r::PrintObject& object;
+        ~Clear() { object.clear_support_layers(); }
+    } clear{object};
+    int first = -1, last = -1, count = 0;
+    double z_from = 0., z_to = 0.;
+    const auto& layers = object.layers();
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i]->sharp_tails.empty() && layers[i]->cantilevers.empty())
+            continue;
+        if (first < 0) { first = int(i) + 1; z_from = layers[i]->print_z; }
+        last = int(i) + 1; z_to = layers[i]->print_z;
+        ++count;
+    }
+    if (first < 0)
+        return;
+    std::ostringstream where;
+    where << std::fixed << std::setprecision(2) << "layers " << first << " to " << last << " (z " << z_from << " to " << z_to
+          << " mm), " << count << " in all";
+    // The engine's message stays as it is: callers read it. Where the regions
+    // are is a field of its own.
+    warning["unsupported_regions"] = where.str();
+    warning["first_layer"] = first; warning["last_layer"] = last;
+    warning["z_from"] = z_from;     warning["z_to"] = z_to;
+    const std::string name = object.model_object()->name;
+    emit_event({{"event","warning"}, {"tag","UnsupportedRegions"}, {"object", name},
+                {"first_layer", first}, {"last_layer", last}, {"z_from", z_from}, {"z_to", z_to}, {"layers", count},
+                {"message", name + " has regions without support in " + where.str() + "."}});
+}
+
+#ifdef ENGINE_BAMBU
+void correct_filament_volume_line(const std::string& gcode_path) {
+    boost::nowide::fstream file(gcode_path, std::ios::in | std::ios::out | std::ios::binary);
+    if (!file)
+        return;
+    // The line is in the header block at the start of the file.
+    std::string head(size_t(1) << 16, '\0');
+    file.read(&head[0], std::streamsize(head.size()));
+    head.resize(size_t(file.gcount()));
+    file.clear();
+    const std::string label = "; total filament volume [cm^3] : ";
+    const size_t at = head.find(label);
+    if (at == std::string::npos)
+        return;
+    const size_t begin = at + label.size();
+    size_t end = head.find('\n', begin);
+    if (end == std::string::npos)
+        return;
+    if (end > begin && head[end - 1] == '\r')
+        --end;
+    std::string corrected;
+    std::istringstream values(head.substr(begin, end - begin));
+    for (std::string value; std::getline(values, value, ',');) {
+        char* rest = nullptr;
+        const double mm3 = std::strtod(value.c_str(), &rest);
+        if (rest == value.c_str())
+            return;   // not a number: leave the line as the engine wrote it
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(2) << mm3 / 1000.;
+        corrected += (corrected.empty() ? "" : ",") + text.str();
+    }
+    if (corrected.empty() || corrected.size() > end - begin)
+        return;
+    corrected.resize(end - begin, ' ');
+    file.seekp(std::streamoff(begin));
+    file.write(corrected.data(), std::streamsize(corrected.size()));
+}
+#endif
+
+void warn_purge_waste(PlateOutcome& outcome) {
+    if (outcome.filament_change_times <= 0)
+        return;   // one filament: nothing is purged
+    double total_g = 0., main_g = 0.;
+    for (const auto& filament : outcome.filaments) {
+        total_g += filament.value("total_used_g", 0.);
+        main_g  += filament.value("main_used_g", 0.);
+    }
+    const double waste_g = std::max(0., total_g - main_g);
+    // The time spent purging: the flush into the chute and the prime tower
+    // (erFlush and erWipeTower, the two the official takes off the model's
+    // print time, BambuStudio.cpp 7262-7356).
+    double flush_s = 0.;
+    for (const auto& [feature, seconds] : outcome.feature_type_times)
+        if (feature == "Flush" || feature == "Prime tower")
+            flush_s += seconds;
+    const double waste_share = total_g > 0. ? waste_g / total_g : 0.;
+    const double time_share  = outcome.total_predication > 0.f ? flush_s / outcome.total_predication : 0.;
+    if (waste_share < 0.3 && time_share < 0.3)
+        return;
+    const auto percent = [](double share) { return std::to_string(int(share * 100. + 0.5)) + "%"; };
+    const auto grams   = [](double g) { std::ostringstream text; text << std::fixed << std::setprecision(1) << g; return text.str(); };
+    const std::string message =
+        "Purging takes " + grams(waste_g) + " g of the " + grams(total_g) + " g of filament (" + percent(waste_share) +
+        ") and " + percent(time_share) + " of the print time, in " + std::to_string(outcome.filament_change_times) +
+        " filament changes. Fewer colours on this plate, or a printer with a nozzle for each filament, reduce it.";
+    emit_event({{"event","warning"}, {"tag","ExcessivePurgeWaste"},
+                {"waste_g", waste_g}, {"waste_share", waste_share},
+                {"flush_time_s", flush_s}, {"flush_time_share", time_share},
+                {"filament_changes", outcome.filament_change_times},
+                {"message", message}});
+    if (outcome.warning_message.empty())   // the engine's own last warning stays
+        outcome.warning_message = message;
+    outcome.warnings.push_back(json{{"message", message}, {"level", "warning"}, {"tag", "ExcessivePurgeWaste"},
+                                    {"waste_g", waste_g}, {"waste_share", waste_share},
+                                    {"flush_time_s", flush_s}, {"flush_time_share", time_share},
+                                    {"filament_changes", outcome.filament_change_times}});
+}
 
 /// The slice result of one plate in the shape the GUI stores it into a
 /// project (PartPlateList::store_to_3mf_structure, slic3r/GUI/PartPlate.cpp
@@ -419,8 +581,12 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             set_outcome_failure(outcome, CLI_GCODE_IN_WRAPPING_DETECT_AREA,
                                 where.empty() ? std::string() : "It comes from " + where + ".");
         } else {
+            // The official sentence names no way out. On such a printer
+            // each nozzle reaches only a part of the bed.
             set_outcome_failure(outcome, CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
-                                where.empty() ? std::string() : "It comes from " + where + ".");
+                                (where.empty() ? std::string() : "It comes from " + where + ". ") +
+                                "Each nozzle of this printer reaches only a part of the bed; --arrange 1 places the "
+                                "plate's objects again.");
         }
         return false;
     }
