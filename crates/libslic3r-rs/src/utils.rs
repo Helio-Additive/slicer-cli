@@ -513,65 +513,109 @@ where
 }
 
 // ----------------------------------------------------------------------------
-// next_highest_power_of_2 (Utils.hpp:463-515)
+// next_highest_power_of_2 (Utils.hpp:298-352)
 //
-// The C++ source has overloads for u16/u32/u64 plus SFINAE size_t shims. Rust
-// has no integer overloading; expose the u64 algorithm under a generic `usize`
-// entry point used by callers (e.g. kd_tree_indirect) and explicit-width helpers
-// matching each C++ overload bit-for-bit.
+// The pin has three overloads (uint16_t, uint32_t, uint64_t) and two templates for a
+// `size_t` that is a type of its own (64 or 32 bits wide). Rust has no overloading by
+// argument type: the three integer overloads are the impls of `NextHighestPowerOf2`
+// under the pin's one name, the two `size_t` templates are the free function, one per
+// pointer width. The `_u16` / `_u32` / `_u64` names are kept for their callers.
 // ----------------------------------------------------------------------------
 
-// Utils.hpp:463  inline uint16_t next_highest_power_of_2(uint16_t v)
-#[inline]
-pub fn next_highest_power_of_2_u16(mut v: u16) -> u16 {
-    // Utils.hpp:466-467
-    if v != 0 {
-        v -= 1;
-    }
-    v |= v >> 1;
-    v |= v >> 2;
-    v |= v >> 4;
-    v |= v >> 8;
-    v.wrapping_add(1)
+/// The integer overloads of `next_highest_power_of_2` (Utils.hpp:300-333).
+pub trait NextHighestPowerOf2: Sized {
+    fn next_highest_power_of_2(self) -> Self;
 }
 
-// Utils.hpp:473  inline uint32_t next_highest_power_of_2(uint32_t v)
-#[inline]
-pub fn next_highest_power_of_2_u32(mut v: u32) -> u32 {
-    // Utils.hpp:475-476
-    if v != 0 {
-        v -= 1;
+impl NextHighestPowerOf2 for u16 {
+    // Utils.hpp:300-309  inline uint16_t next_highest_power_of_2(uint16_t v)
+    #[inline]
+    fn next_highest_power_of_2(self) -> u16 {
+        let mut v = self;
+        // Utils.hpp:302-303
+        if v != 0 {
+            v -= 1;
+        }
+        v |= v >> 1;
+        v |= v >> 2;
+        v |= v >> 4;
+        v |= v >> 8;
+        // Utils.hpp:308  return ++ v;   (unsigned: 0xffff wraps to 0)
+        v.wrapping_add(1)
     }
-    v |= v >> 1;
-    v |= v >> 2;
-    v |= v >> 4;
-    v |= v >> 8;
-    v |= v >> 16;
-    v.wrapping_add(1)
 }
 
-// Utils.hpp:484  inline uint64_t next_highest_power_of_2(uint64_t v)
-#[inline]
-pub fn next_highest_power_of_2_u64(mut v: u64) -> u64 {
-    // Utils.hpp:486-487
-    if v != 0 {
-        v -= 1;
+impl NextHighestPowerOf2 for u32 {
+    // Utils.hpp:310-320  inline uint32_t next_highest_power_of_2(uint32_t v)
+    #[inline]
+    fn next_highest_power_of_2(self) -> u32 {
+        let mut v = self;
+        // Utils.hpp:312-313
+        if v != 0 {
+            v -= 1;
+        }
+        v |= v >> 1;
+        v |= v >> 2;
+        v |= v >> 4;
+        v |= v >> 8;
+        v |= v >> 16;
+        // Utils.hpp:319  return ++ v;
+        v.wrapping_add(1)
     }
-    v |= v >> 1;
-    v |= v >> 2;
-    v |= v >> 4;
-    v |= v >> 8;
-    v |= v >> 16;
-    v |= v >> 32;
-    v.wrapping_add(1)
 }
 
-// Utils.hpp:500-515  size_t next_highest_power_of_2(size_t v) -> dispatches to the
-// 64-bit form (size_t is 64-bit on our targets, incl. wasm64; on wasm32 size_t
-// is 32-bit so this mirrors the uint32 overload via the same bit operations).
+impl NextHighestPowerOf2 for u64 {
+    // Utils.hpp:321-332  inline uint64_t next_highest_power_of_2(uint64_t v)
+    #[inline]
+    fn next_highest_power_of_2(self) -> u64 {
+        let mut v = self;
+        // Utils.hpp:323-324
+        if v != 0 {
+            v -= 1;
+        }
+        v |= v >> 1;
+        v |= v >> 2;
+        v |= v >> 4;
+        v |= v >> 8;
+        v |= v >> 16;
+        v |= v >> 32;
+        // Utils.hpp:331  return ++ v;
+        v.wrapping_add(1)
+    }
+}
+
+// Utils.hpp:300  the uint16_t overload under its old Rust name
+#[inline]
+pub fn next_highest_power_of_2_u16(v: u16) -> u16 {
+    NextHighestPowerOf2::next_highest_power_of_2(v)
+}
+
+// Utils.hpp:310  the uint32_t overload under its old Rust name
+#[inline]
+pub fn next_highest_power_of_2_u32(v: u32) -> u32 {
+    NextHighestPowerOf2::next_highest_power_of_2(v)
+}
+
+// Utils.hpp:321  the uint64_t overload under its old Rust name
+#[inline]
+pub fn next_highest_power_of_2_u64(v: u64) -> u64 {
+    NextHighestPowerOf2::next_highest_power_of_2(v)
+}
+
+// Utils.hpp:337-344  template<class T> size_t next_highest_power_of_2(T v, ..): T is size_t and 64 bits wide
+#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn next_highest_power_of_2(v: usize) -> usize {
-    next_highest_power_of_2_u64(v as u64) as usize
+    // Utils.hpp:343  return next_highest_power_of_2(uint64_t(v));
+    NextHighestPowerOf2::next_highest_power_of_2(v as u64) as usize
+}
+
+// Utils.hpp:345-352  template<class T> size_t next_highest_power_of_2(T v, ..): T is size_t and 32 bits wide
+#[cfg(target_pointer_width = "32")]
+#[inline]
+pub fn next_highest_power_of_2(v: usize) -> usize {
+    // Utils.hpp:351  return next_highest_power_of_2(uint32_t(v));
+    NextHighestPowerOf2::next_highest_power_of_2(v as u32) as usize
 }
 
 // Utils.hpp:354-357  template<class VectorType> void reserve_more(VectorType &vector, size_t n)
@@ -590,38 +634,61 @@ pub fn reserve_more_power_of_2<T>(vector: &mut Vec<T>, n: usize) {
 }
 
 // ----------------------------------------------------------------------------
-// modulo index helpers (Utils.hpp:527-577)
+// modulo index helpers (Utils.hpp:364-414)
 // ----------------------------------------------------------------------------
 
-// Utils.hpp:528
+// Utils.hpp:364-370  template<typename INDEX_TYPE> INDEX_TYPE prev_idx_modulo(INDEX_TYPE idx, const INDEX_TYPE count)
 #[inline]
 pub fn prev_idx_modulo(mut idx: usize, count: usize) -> usize {
-    // Utils.hpp:530-531
+    // Utils.hpp:367-368
     if idx == 0 {
         idx = count;
     }
-    // Utils.hpp:532  return -- idx;
-    idx - 1
+    // Utils.hpp:369  return -- idx;   (unsigned: 0 of a count of 0 wraps)
+    idx.wrapping_sub(1)
 }
 
-// Utils.hpp:536
+// Utils.hpp:372-378  template<typename INDEX_TYPE> INDEX_TYPE next_idx_modulo(INDEX_TYPE idx, const INDEX_TYPE count)
 #[inline]
 pub fn next_idx_modulo(mut idx: usize, count: usize) -> usize {
-    // Utils.hpp:538-539  if (++ idx == count) idx = 0;
-    idx += 1;
+    // Utils.hpp:375-376  if (++ idx == count) idx = 0;
+    idx = idx.wrapping_add(1);
     if idx == count {
         idx = 0;
     }
     idx
 }
 
-// Utils.hpp:556  prev_value_modulo
+/// The overloads of `prev_idx_modulo` / `next_idx_modulo` that take the container (Utils.hpp:380-390), under the
+/// pin's names: `IdxModuloOfContainer::prev_idx_modulo(idx, &container[..])`.
+pub trait IdxModuloOfContainer<Container: ?Sized>: Sized {
+    fn prev_idx_modulo(self, container: &Container) -> Self;
+    fn next_idx_modulo(self, container: &Container) -> Self;
+}
+
+impl<T> IdxModuloOfContainer<[T]> for usize {
+    // Utils.hpp:380-384  prev_idx_modulo(typename CONTAINER_TYPE::size_type idx, const CONTAINER_TYPE &container)
+    #[inline]
+    fn prev_idx_modulo(self, container: &[T]) -> usize {
+        // Utils.hpp:383  return prev_idx_modulo(idx, container.size());
+        prev_idx_modulo(self, container.len())
+    }
+
+    // Utils.hpp:386-390  next_idx_modulo(typename CONTAINER_TYPE::size_type idx, const CONTAINER_TYPE &container)
+    #[inline]
+    fn next_idx_modulo(self, container: &[T]) -> usize {
+        // Utils.hpp:389  return next_idx_modulo(idx, container.size());
+        next_idx_modulo(self, container.len())
+    }
+}
+
+// Utils.hpp:392-402  prev_value_modulo
 #[inline]
 pub fn prev_value_modulo<T>(idx: usize, container: &[T]) -> &T {
     &container[prev_idx_modulo(idx, container.len())]
 }
 
-// Utils.hpp:568  next_value_modulo
+// Utils.hpp:404-414  next_value_modulo
 #[inline]
 pub fn next_value_modulo<T>(idx: usize, container: &[T]) -> &T {
     &container[next_idx_modulo(idx, container.len())]
@@ -982,10 +1049,22 @@ pub fn get_bbl_remain_time_dhms(mut time_in_secs: f32) -> String {
     }
 }
 
-// Utils.hpp:903
-pub fn filter_characters(s: &str, filter_chars: &str) -> String {
-    // Utils.hpp:905-911  erase-remove_if of every char present in filterChars.
-    s.chars().filter(|ch| !filter_chars.contains(*ch)).collect()
+// Utils.hpp:772-783  inline std::string filter_characters(const std::string& str, const std::string& filterChars)
+//
+// A std::string is a string of bytes: the pin removes every BYTE of `str` that occurs among the bytes of
+// `filterChars`, so a filter holding a character that is not ASCII also removes that character's bytes from
+// other characters, and the result need not be UTF-8. Hence bytes in and bytes out (a `&str` is taken as its
+// bytes).
+pub fn filter_characters(str: impl AsRef<[u8]>, filter_chars: impl AsRef<[u8]>) -> Vec<u8> {
+    let filter_chars = filter_chars.as_ref();
+    // Utils.hpp:774  std::string filteredStr = str;
+    let mut filtered_str: Vec<u8> = str.as_ref().to_vec();
+    // Utils.hpp:776-778  auto removeFunc = [&filterChars](char ch) { return filterChars.find(ch) != std::string::npos; };
+    let remove_func = |ch: u8| -> bool { filter_chars.iter().any(|&filter_ch| filter_ch == ch) };
+    // Utils.hpp:780  filteredStr.erase(std::remove_if(filteredStr.begin(), filteredStr.end(), removeFunc), filteredStr.end());
+    filtered_str.retain(|&ch| !remove_func(ch));
+    // Utils.hpp:782
+    filtered_str
 }
 
 // ============================================================================
@@ -2642,7 +2721,7 @@ mod tests {
     #[test]
     fn test_filter_characters() {
         // Utils.hpp:903
-        assert_eq!(filter_characters("a/b\\c:d", "/\\:"), "abcd");
+        assert_eq!(filter_characters("a/b\\c:d", "/\\:"), b"abcd".to_vec());
     }
 
     #[test]

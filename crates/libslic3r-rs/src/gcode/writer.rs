@@ -947,7 +947,16 @@ impl GCodeWriter {
         let from = crate::Point::new(crate::scale(self.x), crate::scale(self.y));
         let to = crate::Point::new(crate::scale(x), crate::scale(y));
         let len = ((x - self.x) * (x - self.x) + (y - self.y) * (y - self.y)).sqrt();
-        if self.needs_retraction_decision(from, to, ExtrusionRole::Mixed, len) {
+        let mut needs_retraction = self.needs_retraction_decision(from, to, ExtrusionRole::Mixed, len);
+        // R1052 TOWER_TRAVELS_AVOID_CROSSING (faithful): the tower's travels are `gcodegen.travel_to` calls
+        // (GCode.cpp 794-797, 1185, 1222-1227), so with `reduce_crossing_wall` the planner is asked for each
+        // (8216-8236) unless the caller disabled it once (1182), and the planned travel's retraction is decided
+        // whatever the retraction state (after a filament change the writer is retracted and the travel still
+        // takes its lift); the planned points are written by `travel_to_xyz`. `=0`: a straight travel.
+        if self.avoid_crossing_live && crate::faithful_gate("TOWER_TRAVELS_AVOID_CROSSING") {
+            needs_retraction = crate::g_code::avoid_crossing_tower_travel(self, from, to, needs_retraction);
+        }
+        if needs_retraction {
             self.retract_for_export();
         } else {
             self.reset_wipe_path();
@@ -1230,8 +1239,23 @@ impl GCodeWriter {
         travel: &crate::geometry::Polyline,
         dest_role: crate::extrusion_entity::ExtrusionRole,
     ) -> bool {
+        if self.retracted {
+            return false;
+        }
+        self.needs_retraction_polyline_decision(travel, dest_role)
+    }
+
+    /// `GCode::needs_retraction(travel, role, lift_type)` (GCode.cpp:8363-8496) for a planned travel, whatever the
+    /// retraction state (R1052): what [`Self::needs_retraction_decision`] is for a straight travel. A travel to
+    /// the wipe tower after a filament change starts retracted and still takes its lift (`retract` then only
+    /// lifts), so `append_tcr`'s travels ask this one.
+    pub(crate) fn needs_retraction_polyline_decision(
+        &mut self,
+        travel: &crate::geometry::Polyline,
+        dest_role: crate::extrusion_entity::ExtrusionRole,
+    ) -> bool {
         use crate::extrusion_entity::ExtrusionRole;
-        if self.retracted || travel.points.len() < 2 {
+        if travel.points.len() < 2 {
             return false;
         }
         // GCode.cpp:8365 `travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel))`

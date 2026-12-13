@@ -8902,5 +8902,40 @@
   "functions": [
    "ModelObject::make_boolean"
   ]
+ },
+ {
+  "unit": "SLA/Rotfinder",
+  "round": 1052,
+  "evidence": "tests/sla_rotfinder_find_native_parity.rs (sla_rotfinder_find_matches_the_pin) against tests/data/sla_rotfinder_find/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp): find_best_misalignment_rotation (327-353: RotfinderBoilerplate<1000>'s get_mesh_to_rotate, statusfn and the stop question, opt::AlgBruteForce maximizing get_misalginment_score over [-PI, PI]^2) on 60 objects, and find_min_z_height_rotation (432-474: the faces of the 3D convex hull turned down, find_min_score over bounding_box_with_tr, stopcond) on 240 objects, each one volume with an instance moved, turned, scaled and mirrored, with accuracies from 0 to 1 and a status callback that answers stop after a drawn number of calls (46 rows): the rotation's two doubles bit for bit, and how often the callback was asked for progress and for stop (for the misalignment search also the sum of the progress values), 0 differ; in the one row stopped before the first evaluation the pin returns an uninitialized optimum, and only the counts are compared. With the faithful gates ROTFINDER_EIGEN_FLOAT_PIN (=0: 24 of 60 and 132 of 240 differ) and BRUTEFORCE_GRID_FMA_PIN (new: the grid point `b.min() + idx * step` of BruteforceOptimizer.hpp 54 is one fused operation in the pin's build; =0: 20 of 60 differ). A hull qhull cannot build (the pin logs it and returns zeros) is an error return in qhull-min's qh_maxsimplex now, where it was a panic.",
+  "functions": [
+   "find_best_misalignment_rotation",
+   "find_min_z_height_rotation",
+   "RotfinderBoilerplate::get_mesh_to_rotate",
+   "RotfinderBoilerplate::statusfn",
+   "RotfinderBoilerplate::stopcond"
+  ]
+ },
+ {
+  "unit": "Utils",
+  "round": 1052,
+  "functions": [
+   "filter_characters",
+   "next_highest_power_of_2",
+   "prev_idx_modulo",
+   "next_idx_modulo"
+  ],
+  "evidence": "tests/utils_inline_native_parity.rs (utils_inline_native_parity) against tests/data/utils_inline/gen.cpp, built with slicer_cli's compile flags against the pinned libslic3r, one line per call of the pin's inline functions of Utils.hpp; 7,353 rows, 0 differ, seen in the default build and with CARGO_INCREMENTAL=0. filter_characters (772-783) now works on bytes as the pin's std::string does (bytes in, bytes out): 675 rows, of which 110 pair ten texts and eleven filters that are not ASCII (UTF-8 of two, three and four bytes, lone high bytes, an embedded NUL; a filter holding one byte of a character, so the result is not UTF-8) and 400 draw text and filter from a 16-byte alphabet with high bytes and NUL; the returned bytes equal in every row. next_highest_power_of_2 (300-344): the uint16_t, uint32_t and uint64_t overloads are the impls of the trait NextHighestPowerOf2 in utils.rs and the size_t template of 64 bits is the free function; 334 values each (0, 1, the powers of two and their neighbours up to 2^64 - 1, 300 drawn), every result equal. The size_t template of 32 bits (345-352) is in utils.rs under cfg(target_pointer_width = \"32\") and is NOT run here: the pin's build on this machine does not instantiate it either. prev_idx_modulo and next_idx_modulo: the overloads by count (364-378) on every index of counts 1 to 12 (78 rows each) and the overloads that take the container (380-390; trait IdxModuloOfContainer in utils.rs) on a std::vector<int> of 1 to 12 items (78 rows each), every result equal."
+ },
+ {
+  "unit": "CSGMesh/PerformCSGMeshBooleans",
+  "round": 1052,
+  "evidence": "crates/libslic3r-rs/tests/perform_csg_mesh_booleans_cgal_native_parity.rs against crates/libslic3r-rs/tests/data/perform_csg_mesh_booleans_cgal/gen.cpp, which compiles the pin's PerformCSGMeshBooleans.hpp over csg::CSGPart together with MeshBoolean.cpp (CGAL 5.4, the engine's flags): csg::get_cgalmesh (20-42) of every part, csg::check_csgmesh_booleans(range) (263-320) and csg::perform_csgmesh_booleans(range) (363-369: perform_csgmesh_booleans_cgal 162-208 with detail_cgal::get_cgalptrs 100-112 and detail_cgal::perform_csg 76-97 on MeshBoolean::cgal::plus / minus / intersect) over 120 lists of one to four parts (cubes, spheres and cylinders; float transforms: identity, a turn with a move and a scale, a mirror; Union, Difference and Intersection; Push ... Pop groups; parts without a mesh or with an empty one; parts that cross themselves). The generator records each boolean call's allocator orders (A.m below B.m, the box vectors of both filter calls, each corefinement CDT's face block ranks) and the port's call of the same number runs cgal-min's corefinement with them: every part's Surface_mesh (the points' doubles, the faces' vertices; the faces flipped for the 92 mirrored parts), the check's reason and part name, the operation of each of the 305 boolean calls (plus 174, minus 64, intersect 67) and the result's Surface_mesh (84 with faces) or the RuntimeError (12 cases) equal in all 120 cases, for each of three runs of the generator (three different sets of orders). detail_mcut::perform_csg (120-141) is run by perform_csg_mesh_booleans_native_parity.rs (140 cases equal). 1 passed each (default build and CARGO_INCREMENTAL=0).",
+  "functions": [
+   "get_cgalmesh",
+   "get_cgalptrs",
+   "perform_csg",
+   "perform_csgmesh_booleans_cgal",
+   "perform_csgmesh_booleans"
+  ]
  }
 ]

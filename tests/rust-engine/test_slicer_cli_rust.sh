@@ -295,6 +295,11 @@ expect_exit no-check-flag 0 -- python3 "$ROOT/tests/rust-engine/no_check_flag.py
 # refused by the sequential clearance check with slicer_cli's clearance_violation and validation_error events.
 expect_exit threemf-inline-objects 0 -- python3 "$ROOT/tests/rust-engine/threemf_inline_objects.py" "$BIN"
 
+# Three model files by object to -o, placed side by side without an arrangement: refused by the sequential clearance
+# check (Print.cpp 1435-1440) with slicer_cli's clearance_violation and validation_error events; the check reads the
+# volumes' convex hulls (Model.hpp 1257-1272), which the Model of several files now carries.
+expect_exit several-files-clearance 0 -- python3 "$ROOT/tests/rust-engine/several_files_clearance.py" "$BIN"
+
 # The seam placer's visibility search radius in double (SeamPlacer.cpp 624, PI is libslic3r.h's double): the tee at
 # layer height 0.12 with aligned seams, without and with a prime tower.
 expect_exit seam-search-radius 0 -- python3 "$ROOT/tests/rust-engine/seam_search_radius.py" "$BIN"
@@ -333,6 +338,10 @@ expect_exit first-layer-ironing 0 -- python3 "$ROOT/tests/rust-engine/first_laye
 # reduce_crossing_wall on the live travels (GCode.cpp 8198-8340 travel_to, AvoidCrossingPerimeters.cpp 1366-1448): the
 # detours, the wipe the planner drops, the detour limit, the skirt's and the brim's external boundaries.
 expect_exit avoid-crossing-perimeters 0 -- python3 "$ROOT/tests/rust-engine/avoid_crossing_perimeters.py" "$BIN"
+
+# is_infill_first on the live export (GCode.cpp 5946-5998): off the first layer an island's infill before its walls,
+# also with reduce_crossing_wall, supports, a skirt and a brim.
+expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

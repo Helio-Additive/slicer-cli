@@ -341,7 +341,11 @@ pub fn qh_maxsimplex(
     let mut prevdet: RealT;
     let (mut mincoord, mut maxcoord) = (REAL_MAX, -REAL_MAX);
     if qh.MAXwidth <= 0.0 {
-        panic!("qhull internal error (qh_maxsimplex): qh.MAXwidth required for qh_maxsimplex.  Used to estimate determinate");
+        // "qhull internal error (qh_maxsimplex): qh.MAXwidth required for qh_maxsimplex.  Used to estimate
+        // determinate" (6421), qh_errexit(qh, qh_ERRqhull, NULL, NULL). R1052: the error value, not a panic: it is
+        // reachable from input (qh_maxmin leaves qh.MAXwidth at -REALmax when every coordinate is a NaN, and at 0
+        // for one repeated point), and Qhull::runQhull throws it to the caller.
+        return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRQHULL));
     }
     let stride = qh.hull_dim as usize;
     let mut sizinit = qh_setsize(simplex.as_ref());

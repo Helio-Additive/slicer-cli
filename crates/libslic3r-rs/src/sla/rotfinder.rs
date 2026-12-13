@@ -54,7 +54,8 @@ use std::f64::consts::PI;
 // ===========================================================================
 
 /// Rotfinder.hpp:18: `using RotOptimizeStatusCB = std::function<bool(int)>;`
-pub type RotOptimizeStatusCB = Box<dyn Fn(i32) -> bool + Send + Sync>;
+/// (R1052: an `Arc`, a `std::function` is copyable; the brute-force solver's stop condition holds a copy.)
+pub type RotOptimizeStatusCB = std::sync::Arc<dyn Fn(i32) -> bool + Send + Sync>;
 
 /// Rotfinder.hpp:20-42: `class RotOptimizeParams`
 ///
@@ -78,7 +79,7 @@ impl<'a> Default for RotOptimizeParams<'a> {
             // Rotfinder.hpp:22
             m_print_config: None,
             // Rotfinder.hpp:23
-            m_statuscb: Box::new(|_| true),
+            m_statuscb: std::sync::Arc::new(|_| true),
         }
     }
 }
@@ -153,6 +154,19 @@ fn hardware_concurrency() -> usize {
 /// exactly the upper three components of `m * (p.x, p.y, p.z, 1)`.
 #[inline]
 fn transform_point(tr: &Transform3f, p: &Vec3f) -> Vec3f {
+    // ROTFINDER_EIGEN_FLOAT_PIN (faithful; R1052 for this product): Eigen's `Transform3f * Vec3f` as the pin's build
+    // rounds it (crates/eigen-min transform3f_mul_vec3f: the linear part's columns accumulated with fused
+    // multiply-adds, the translation added last). `=0`: nalgebra's 4x4 product, whose bits differ.
+    if crate::faithful_gate("ROTFINDER_EIGEN_FLOAT_PIN") {
+        let mut tf = [[0f32; 4]; 3];
+        for r in 0..3 {
+            for c in 0..4 {
+                tf[r][c] = tr[(r, c)];
+            }
+        }
+        let o = eigen_min::geometry::transform::transform3f_mul_vec3f(&tf, [p.x, p.y, p.z]);
+        return Vec3f::new(o[0], o[1], o[2]);
+    }
     let v = tr * Vector4::new(p.x, p.y, p.z, 1.0f32);
     Vec3f::new(v.x, v.y, v.z)
 }
@@ -715,42 +729,123 @@ where
 }
 
 // ===========================================================================
-// Rotfinder.cpp:287-325 — BLOCKED, not ported (no stub):
-//
-//     template<unsigned MAX_ITER>
-//     struct RotfinderBoilerplate {
-//         static constexpr unsigned MAX_TRIES = MAX_ITER;
-//
-//         int status = 0;
-//         TriangleMesh mesh;
-//         unsigned max_tries;
-//         const RotOptimizeParams &params;
-//
-//         static TriangleMesh get_mesh_to_rotate(const ModelObject &mo) { ... }
-//         RotfinderBoilerplate(const ModelObject &mo, const RotOptimizeParams &p) ...
-//         void statusfn() { params.statuscb()(++status * 100.0 / max_tries); }
-//         bool stopcond() { return ! params.statuscb()(-1); }
-//     };
-//
-// Reason: `get_mesh_to_rotate` (Rotfinder.cpp:298-313) requires the faithful
-// `ModelObject::raw_mesh()`, `ModelInstance::get_scaling_factor()`,
-// `ModelInstance::get_mirror()` (Model.hpp) and `TriangleMesh::transform`
-// over the C++-layout mesh; the crate's `ModelObject`/`Instance` are documented
-// divergent simplified types without these members (same blocker is recorded by
-// slicing_adaptive.rs and sla/reproject_points_on_mesh.rs).
+// Rotfinder.cpp:287-325
 // ===========================================================================
 
-// Rotfinder.cpp:327-353 — BLOCKED, not ported (no stub):
-//
-//     Vec2d find_best_misalignment_rotation(const ModelObject &mo,
-//                                           const RotOptimizeParams &params)
-//
-// Rotfinder.hpp:44-59 documents it as: find the best rotation for SLA upside
-// down printing (brute-force `opt::Optimizer<opt::AlgBruteForce>` over
-// [-PI, PI]^2 maximizing `get_misalginment_score`).
-// Reason: requires `RotfinderBoilerplate` (blocked above). The optimizer
-// (`optimize::BruteForceOptimizer`) and the objective
-// (`get_misalginment_score` + `to_transform3f`) are already ported.
+/// Rotfinder.cpp:287-325 `template<unsigned MAX_ITER> struct RotfinderBoilerplate`.
+///
+/// `status` is an atomic: the pin's `++status` runs inside the objective, which `find_min_score` calls from the
+/// workers of `execution::for_each(ex_tbb, ..)`.
+pub struct RotfinderBoilerplate<'p, 'a, const MAX_ITER: u32> {
+    /// Rotfinder.cpp:291 `int status = 0;`
+    pub status: std::sync::atomic::AtomicI32,
+    /// Rotfinder.cpp:292
+    pub mesh: crate::triangle_mesh::ModelMesh,
+    /// Rotfinder.cpp:293
+    pub max_tries: u32,
+    /// Rotfinder.cpp:294
+    pub params: &'p RotOptimizeParams<'a>,
+}
+
+impl<'p, 'a, const MAX_ITER: u32> RotfinderBoilerplate<'p, 'a, MAX_ITER> {
+    /// Rotfinder.cpp:289 `static constexpr unsigned MAX_TRIES = MAX_ITER;`
+    pub const MAX_TRIES: u32 = MAX_ITER;
+
+    // Assemble the mesh with the correct transformation to be used in rotation
+    // optimization.
+    /// Rotfinder.cpp:298-313 `static TriangleMesh get_mesh_to_rotate(const ModelObject &mo)`
+    pub fn get_mesh_to_rotate(mo: &crate::model::ModelObject) -> crate::triangle_mesh::ModelMesh {
+        use crate::geometry::geometry::{assemble_transform, Vec3d};
+        // Rotfinder.cpp:300
+        let mut mesh = mo.raw_mesh();
+
+        // Rotfinder.cpp:302
+        let mi = &mo.instances[0];
+        // Rotfinder.cpp:303-304
+        let rotation = Vec3d::zeros();
+        let offset = Vec3d::zeros();
+        // Rotfinder.cpp:305-308
+        let trafo_instance = assemble_transform(&offset, &rotation, &mi.get_scaling_factor(), &mi.get_mirror());
+
+        // Rotfinder.cpp:310
+        mesh.transform(&trafo_instance, false);
+
+        // Rotfinder.cpp:312
+        mesh
+    }
+
+    /// Rotfinder.cpp:315-321 `RotfinderBoilerplate(const ModelObject &mo, const RotOptimizeParams &p)`
+    pub fn new(mo: &crate::model::ModelObject, p: &'p RotOptimizeParams<'a>) -> Self {
+        Self {
+            status: std::sync::atomic::AtomicI32::new(0),
+            // Rotfinder.cpp:316
+            mesh: Self::get_mesh_to_rotate(mo),
+            // Rotfinder.cpp:318 — `max_tries(p.accuracy() * MAX_TRIES)`: a float product truncated to unsigned
+            max_tries: (p.get_accuracy() * (Self::MAX_TRIES as f32)) as u32,
+            // Rotfinder.cpp:317
+            params: p,
+        }
+    }
+
+    /// Rotfinder.cpp:323 `void statusfn() { params.statuscb()(++status * 100.0 / max_tries); }` (the double is
+    /// converted to the callback's `int`).
+    pub fn statusfn(&self) {
+        let status = self.status.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
+        (self.params.get_statuscb())((status as f64 * 100.0 / self.max_tries as f64) as i32);
+    }
+
+    /// Rotfinder.cpp:324 `bool stopcond() { return ! params.statuscb()(-1); }`
+    pub fn stopcond(&self) -> bool {
+        !(self.params.get_statuscb())(-1)
+    }
+
+    /// The pin's `[&bp] { return bp.stopcond(); }` (Rotfinder.cpp:336, 392) for `opt::StopCriteria`, whose
+    /// condition outlives a borrow here: the same call on a copy of the callback.
+    fn stop_condition(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let statuscb = self.params.get_statuscb().clone();
+        move || !statuscb(-1)
+    }
+}
+
+/// Rotfinder.cpp:327-353 `Vec2d find_best_misalignment_rotation(const ModelObject &mo, const RotOptimizeParams &params)`
+/// (Rotfinder.hpp:44-59). The solver is `opt::Optimizer<opt::AlgBruteForce>` (BruteforceOptimizer.hpp), a grid
+/// over [-PI, PI]^2: no NLopt entry runs.
+pub fn find_best_misalignment_rotation(mo: &crate::model::ModelObject, params: &RotOptimizeParams) -> crate::geometry::geometry::Vec2d {
+    use crate::optimize::bruteforce_optimizer::BruteForceOptimizer;
+    use crate::optimize::optimizer::{bounds, initvals, Bound, Optimizer, StopCriteria};
+    // Rotfinder.cpp:330
+    let bp = RotfinderBoilerplate::<1000>::new(mo, params);
+
+    // Preparing the optimizer.
+    // Rotfinder.cpp:333 — `size_t gridsize = std::sqrt(bp.max_tries);`
+    let gridsize = (bp.max_tries as f64).sqrt() as usize;
+    // Rotfinder.cpp:334-338
+    let mut stc = StopCriteria::new();
+    stc.max_iterations(bp.max_tries as f64);
+    stc.set_stop_condition(bp.stop_condition());
+    let mut solver = BruteForceOptimizer::new(stc, gridsize);
+
+    // We are searching rotations around only two axes x, y. Thus the
+    // problem becomes a 2 dimensional optimization task.
+    // We can specify the bounds for a dimension in the following way:
+    // Rotfinder.cpp:343
+    let bounds = bounds([Bound::new(-PI, PI), Bound::new(-PI, PI)]);
+
+    // Rotfinder.cpp:345-350
+    Optimizer::<2>::to_max(&mut solver);
+    let result = Optimizer::<2>::optimize(
+        &mut solver,
+        |rot: &XYRotation| {
+            bp.statusfn();
+            get_misalginment_score(&bp.mesh.its, &to_transform3f(rot))
+        },
+        &initvals([0., 0.]),
+        &bounds,
+    );
+
+    // Rotfinder.cpp:352
+    crate::geometry::geometry::Vec2d::new(result.optimum[0], result.optimum[1])
+}
 
 // Rotfinder.cpp:355-413 — BLOCKED, not ported (no stub):
 //
@@ -794,16 +889,79 @@ pub fn bounding_box_with_tr(its: &indexed_triangle_set, tr: &Transform3f) -> Bou
     )
 }
 
-// Rotfinder.cpp:432-474 — BLOCKED, not ported (no stub):
-//
-//     Vec2d find_min_z_height_rotation(const ModelObject &mo,
-//                                      const RotOptimizeParams &params)
-//
-// Reason: requires `RotfinderBoilerplate` (blocked above) and the qhull-backed
-// `TriangleMesh::convex_hull_3d()` (blocked, see `get_chull_rotations`), plus
-// `Eigen::Quaternionf{}.FromTwoVectors(fc.normal, DOWN)` over the hull faces.
-// Its helpers `bounding_box_with_tr`, `from_transform3f`, `to_transform3f`
-// and `find_min_score` are already ported.
+/// Rotfinder.cpp:432-474 `Vec2d find_min_z_height_rotation(const ModelObject &mo, const RotOptimizeParams &params)`:
+/// every face of the 3D convex hull turned down, the lowest bounding box wins (`find_min_score`; no NLopt entry).
+pub fn find_min_z_height_rotation(mo: &crate::model::ModelObject, params: &RotOptimizeParams) -> crate::geometry::geometry::Vec2d {
+    // Rotfinder.cpp:435
+    let mut bp = RotfinderBoilerplate::<1000>::new(mo, params);
+
+    // Rotfinder.cpp:437
+    let chull = bp.mesh.convex_hull_3d();
+    // Rotfinder.cpp:438
+    let mut inputs: Vec<XYRotation> = Vec::with_capacity(chull.its.indices.len());
+    // Rotfinder.cpp:439-442
+    let rotcmp = |r1: &XYRotation, r2: &XYRotation| -> bool {
+        let (xdiff, ydiff) = (r1[0] - r2[0], r1[1] - r2[1]);
+        if xdiff.abs() < crate::libslic3r::EPSILON {
+            ydiff < 0.0
+        } else {
+            xdiff < 0.0
+        }
+    };
+    // Rotfinder.cpp:443-446
+    let eqcmp = |r1: &XYRotation, r2: &XYRotation| -> bool {
+        let (xdiff, ydiff) = (r1[0] - r2[0], r1[1] - r2[1]);
+        xdiff.abs() < crate::libslic3r::EPSILON && ydiff.abs() < crate::libslic3r::EPSILON
+    };
+
+    // Rotfinder.cpp:448-458
+    for fi in 0..chull.its.indices.len() {
+        // Rotfinder.cpp:449
+        let fc = Facestats::new(&get_triangle_vertices(&chull.its, fi));
+
+        // Rotfinder.cpp:451-452
+        let (_, tr) = face_down_rotation(&fc.normal);
+        let rot = from_transform3f(&tr);
+
+        // Rotfinder.cpp:454 — std::lower_bound(inputs.begin(), inputs.end(), rot, rotcmp): libc++'s halving loop
+        // (rotcmp is not a strict weak order, so the steps are the pin's own)
+        let (mut first, mut len) = (0usize, inputs.len());
+        while len != 0 {
+            let half = len / 2;
+            let mid = first + half;
+            if rotcmp(&inputs[mid], &rot) {
+                first = mid + 1;
+                len -= half + 1;
+            } else {
+                len = half;
+            }
+        }
+        let it = first;
+
+        // Rotfinder.cpp:456-457
+        if it == inputs.len() || !eqcmp(&inputs[it], &rot) {
+            inputs.insert(it, rot);
+        }
+    }
+
+    // Rotfinder.cpp:460-461
+    inputs.shrink_to_fit();
+    bp.max_tries = inputs.len() as u32;
+
+    // Rotfinder.cpp:463-467
+    let bp = &bp;
+    let objfn = |rot: &XYRotation| -> f64 {
+        bp.statusfn();
+        let tr = to_transform3f(rot);
+        bounding_box_with_tr(&chull.its, &tr).size().z
+    };
+
+    // Rotfinder.cpp:469-471
+    let rot = find_min_score::<2, _, _>(objfn, &inputs, || bp.stopcond());
+
+    // Rotfinder.cpp:473
+    crate::geometry::geometry::Vec2d::new(rot[0], rot[1])
+}
 
 #[cfg(test)]
 mod tests {

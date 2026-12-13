@@ -280,9 +280,79 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1049 | Majora's and the H2D job's references re-recorded from the one-worker `slicer_cli` (the owner's decision); `TMS_CHAIN_LIBCXX_SORT`, `ARACHNE_UQM_LIBCXX_SORT` and `SEAM_NEW_SCALE_NARROW` faithful: Majora and the H2D job byte-identical to it. | TriangleMeshSlicer, Arachne/SkeletalTrapezoidation, GCode/SeamPlacer | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1050 | XY contour and hole compensation on the live path; `infill_combination`; first-layer settings only for paths that reach the bed (solid ironing); `its_convex_hull` on qhull-min; several model files without `--slice`; mcut's entry points and MeshBoolean's mcut functions on mcut-min; thirty-three jobs joined the identical list. | PrintObjectSlice, PrintObject, GCode, TriangleMesh, Orient, GCode/GCodeProcessor, MeshBoolean, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1051 | `reduce_crossing_wall` on the live travels; several objects: the support pass's layer, the last position over an object change and the layer count; the first layer's box with the brim islands' area; `xy_hole_compensation`, `xy_contour_compensation` and `infill_combination` in fields of their own; `convex_hull_3d`, `get_chull_rotations` and Orient's cost texts; eigen-min's float quaternion, angle-axis, hyperplane and line; mcut's debug messages, `perform_csgmesh_booleans_mcut` and `ModelObject::make_boolean` on mcut-min; twenty-three jobs joined the identical list. | GCode, GCode/AvoidCrossingPerimeters, GCodeWriter, Print, PrintConfig, TriangleMesh, Orient, SLA/Rotfinder, SLA/Hollowing, CSGMesh/PerformCSGMeshBooleans, Model, Utils, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1052 | `is_infill_first` from the settings, with ironing after the walls and the tower's flush order; the travels to and from the prime tower through AvoidCrossingPerimeters; several model files by object refused when too close; the first layer's box with the scaled shift; Rotfinder's two rotation searches; the CGAL arm of the CSG booleans; mcut's .off dumps; CGAL's AABB tree ray count; thirty-six jobs joined the identical list. | GCode, GCodeWriter, Print, PrintObject, ToolOrdering, SLA/Rotfinder, Optimize/BruteforceOptimizer, CSGMesh/PerformCSGMeshBooleans, Utils, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1052 (the workers were stopped after half an hour by a network error;
+  closed the same day on what was in the tree). The fixtures keep R1051's
+  bytes with the round's six new faithful gates on and =0: Majora and the
+  H2D job byte-identical to the one-worker `slicer_cli`, and at 2,863,693
+  and 4,614,210 / 4,615,158 against the kept multi-threaded runs. The two
+  hundred and forty-eight identical jobs keep their bytes and thirty-six
+  join them, two hundred and eighty-four in all.
+  - `IS_INFILL_FIRST_LIVE` (GCode.cpp 5946; ToolOrdering.cpp 3961, 4078):
+    `is_infill_first` was a constant false at the export and in the two
+    WipingLayer sites. The tee with infill first goes from 80.36% to
+    byte-identical, and with `reduce_crossing_wall` from 77.89%.
+    `INFILL_FIRST_IRONING_AFTER_WALLS` (GCode.cpp 5976-5977, 6000: infill,
+    walls, then ironing): the tee with ironing from 95.61% to
+    byte-identical. Open: a tower that flushes into infill, 99.98% (on the
+    one layer where every sparse infill of the layer's first tool is
+    overridden to the other, the port writes `; OBJECT_ID` for a tool
+    with no object extrusion left; GCode.cpp 5826-5843).
+  - `TOWER_TRAVELS_AVOID_CROSSING` (GCode.cpp 791-797, 1182, 1376):
+    `use_external_mp_once` before the travel to the tower and at the end
+    of `append_tcr`, `disable_once` before the moves to the start
+    position; the re-check of the retraction on the planned polyline does
+    not ask whether the writer is retracted there. The tee with two
+    filaments, a tower and `reduce_crossing_wall` goes from 99.57% to
+    byte-identical. Open: the same with supports, 99.58% (the two detour
+    points of the travel to the tower on layers with supports are 0.011
+    mm further out in the pin: the external boundary's spacing after the
+    support pass).
+  - `combine_infill_live` reads the region's `infill_combination` and the
+    XY compensation its own two fields; the `xy_size_compensation`
+    fallback stays only in the =0 arm of R1051's gate.
+  - `SEVERAL_FILES_CLEARANCE_HULLS` (Model.hpp 1257-1272, Model.cpp
+    3531-3535, Print.cpp 777-1122, main.cpp 11997-12033): the Model of
+    several placed files carries its volumes' convex hulls when the print
+    is by object, so `sequential_print_clearance_valid` sees them; three
+    files side by side were sliced where `slicer_cli` exits 1 with a
+    `clearance_violation` and a `validation_error` event.
+  - `FIRST_LAYER_HULL_ISLANDS_SCALED_SHIFT` (Print.cpp 3073-3077,
+    GCode.cpp 1975-1980): the islands are moved by the instance's scaled
+    shift and unscaled once; the sum of two doubles was a last place off
+    and a box size on a decimal tie printed the other way (`G29 ..
+    J38.3674` for 38.3675).
+  - Several objects, twenty jobs against the one-worker `slicer_cli`:
+    seventeen byte-identical (supports of both kinds, rafts, skirts,
+    brims, two filaments, a tower, tree supports by object). One is
+    refused by both (exit 155). Open: three files arranged with
+    `--slice 1` and printed by object, 21 lines of the first object's
+    fills differ in Y by 0.001 on a rounding tie.
+  - `BRUTEFORCE_GRID_FMA_PIN` (BruteforceOptimizer.hpp 54): the grid point
+    `b.min() + idx * step` is one fused operation in the pin's build.
+    SLA/Rotfinder's `find_best_misalignment_rotation` (60 objects) and
+    `find_min_z_height_rotation` (240) with `RotfinderBoilerplate`: the
+    rotation bit for bit and the status callback's counts. A hull qhull
+    cannot start (`qh_maxsimplex`, geom2_r.c 1238-1241) is an error return
+    in qhull-min, not a panic. Not ported: `find_least_supports_rotation`,
+    `is_on_floor`.
+  - CSGMesh: the CGAL arm (`get_cgalmesh`, `detail_cgal::perform_csg`,
+    `get_cgalptrs`, `perform_csgmesh_booleans_cgal`,
+    `perform_csgmesh_booleans`) over 120 part lists and 305 boolean calls,
+    with the corefinement's allocator orders recorded by the generator,
+    for three runs of it; the two overloads the checklist paired with
+    nothing are functions of their own.
+  - mcut-min: `write_off` and the kernel's `dump_mesh` calls (hmesh.cpp
+    1246-1306, kernel.cpp 150-178): the 999 .off files of the debug
+    vectors, names and bytes. cgal-min: the AABB tree's
+    `number_of_intersected_primitives` of a ray with the exact ray and
+    box test (280 meshes, 16,574 rays against CGAL 5.4).
+  - Utils: `filter_characters` on bytes as the pin's `std::string`, and
+    the overloads of `next_highest_power_of_2`, `prev_idx_modulo` and
+    `next_idx_modulo` under the pin's names (7,353 rows).
 - R1051 (cut short by a usage limit after forty minutes; closed the same
   day on what was in the tree). The fixtures keep R1050's bytes with the
   round's eleven new faithful gates on and =0: Majora and the H2D job

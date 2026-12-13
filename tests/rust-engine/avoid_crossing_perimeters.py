@@ -10,9 +10,13 @@ a percentage of the direct travel (AvoidCrossingPerimeters.cpp 1424-1432). The p
 
 Jobs on tests/fixtures/calib_base.3mf's settings with `reduce_crossing_wall` on: the single-diameter tee
 (tests/rust-engine/data/single_diameter_map_tee.stl) and Cube_25.6 (tests/rust-engine/fixtures/Cube_25.6.stl) with
-no skirt and no brim, the tee with a detour limit of 2 mm and of 50%, with two skirt loops, with an outer brim. The
-whole G-code's SHA-256 and line count are those of a slicer_cli build limited to one worker (run twice with the same
-bytes). Every case fails with AVOID_CROSSING_PERIMETERS_LIVE=0.
+no skirt and no brim, the tee with a detour limit of 2 mm and of 50%, with two skirt loops, with an outer brim, and
+the tee with two filaments and a prime tower (R1052 TOWER_TRAVELS_AVOID_CROSSING): WipeTowerIntegration::append_tcr's
+travels are GCode::travel_to calls, the one to the tower on the external boundaries (GCode.cpp 793
+`use_external_mp_once`), the first after a filament change straight (1182 `disable_once`), the first travel back to
+the object on the external boundaries again (1376). The whole G-code's SHA-256 and line count are those of a
+slicer_cli build limited to one worker (run twice with the same bytes). Every case fails with
+AVOID_CROSSING_PERIMETERS_LIVE=0, and `tee-tower` with TOWER_TRAVELS_AVOID_CROSSING=0.
 
 Usage: python3 avoid_crossing_perimeters.py <slicer_cli-rust>
 """
@@ -47,6 +51,9 @@ CASES = {
                   ("026c8a050556aa45deea9c87422a1c3ecef96f98f9fbde05df73db4c97b03fda", 6803)),
     "tee-brim": (TEE, "tee.stl", {"brim_type": "outer_only", "brim_width": "3"},
                  ("e9b9d49111affc6b864d06d7979c459560db34e7149b6ac3b437141de099ca5f", 6971)),
+    "tee-tower": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+                                   "sparse_infill_filament": "2", "wipe_tower_x": ["200"], "wipe_tower_y": ["200"]},
+                  ("f3436e406deed0ef38cd7e8cc1d1ec7d61ae2c52336c690899dbd31dd32cc6ff", 21286)),
 }
 
 

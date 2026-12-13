@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use crate::hmesh::{ed_t, fd_t, hd_t, hmesh_t, vd_t};
+use crate::hmesh::{ed_t, fd_t, hd_t, hmesh_t, vd_t, write_off};
 use crate::libcxx_hash_table::libcxx_hash_table;
 use crate::math::{
     bounding_box_t, compute_point_in_polygon_test, compute_polygon_plane_coefficients, compute_segment_plane_intersection, compute_segment_plane_intersection_type, dot_product,
@@ -744,6 +744,14 @@ pub fn mark_seam_vertices(mesh_seam_vertices: &mut Vec<bool>, mesh: &hmesh_t, ps
 
 /// libc++'s `std::hash<edge_descriptor_t>` (hmesh.h 616-620): `std::hash<unsigned int>`, the
 /// value as `size_t`
+/// kernel.cpp 150-178, `dump_mesh(mesh, fbasename)`: the mesh as `<fbasename>.off` in the working
+/// directory (the four loops before the write have empty bodies; MCUT_ASSERT is compiled out).
+pub fn dump_mesh(mesh: &hmesh_t, fbasename: &str) {
+    let name = format!("{fbasename}.off");
+
+    write_off(&name, mesh);
+}
+
 pub fn hash_ed(e: &ed_t) -> usize {
     e.0 as usize
 }
@@ -896,9 +904,10 @@ impl Default for output_t {
 /// `.at()`). Ported and compared with the engine's libmcut.a stage by stage
 /// (tests/kernel_dispatch_native_parity.rs, every call's dump equal): every timed stage from the
 /// start (1558) to the output (10696). Not ported: the exhaustive-sealing arms of the stitching
-/// (10503-10535; preproc never sets those flags, preproc.cpp 1349-1350: `Err`). The verbose arms
-/// (`dump_mesh`, debug files) are not ported: the engine's context is created without MC_DEBUG,
-/// so `input.verbose` is false.
+/// (10503-10535; preproc never sets those flags, preproc.cpp 1349-1350: `Err`). With
+/// `input.verbose` the kernel writes its meshes as `.off` files into the working directory
+/// (`dump_mesh` at 1577-1578, 1752, 3236, 3575, 6313, 6363, 7736, 9148, 10678); the engine's
+/// context is created without MC_DEBUG, so `input.verbose` is false there.
 #[derive(Debug, Clone)]
 pub struct dispatch_t<'a> {
     pub input: &'a input_t<'a>,
@@ -1094,6 +1103,12 @@ impl<'a> dispatch_t<'a> {
         output.status = status_t::SUCCESS;
         let sm = input.src_mesh;
         let cs = input.cut_mesh;
+
+        if input.verbose {
+            dump_mesh(sm, "src-mesh");
+            dump_mesh(cs, "cut-mesh");
+        }
+
         dispatch_t {
             input,
             sm_vtx_cnt: sm.number_of_vertices(),
@@ -1254,6 +1269,11 @@ impl<'a> dispatch_t<'a> {
             let f = self.ps.add_face(&p.1);
             self.ps_to_cm_face[f.idx()] = p.0;
         }
+
+        if self.input.verbose {
+            dump_mesh(&self.ps, "polygon-soup");
+        }
+
         self.ps_vtx_cnt = self.ps.number_of_vertices();
     }
 
@@ -1639,6 +1659,10 @@ impl<'a> dispatch_t<'a> {
     /// (`linear_projection_sort`) and joined where the segment's midpoint is inside exactly two
     /// shared faces
     pub fn create_edges_with_intersection_points(&mut self, output: &mut output_t) -> bool {
+        if self.input.verbose {
+            dump_mesh(&self.m0, "m0.v"); // containing only vertices (polygon soup vertices and newly computed intersection points)
+        }
+
         if self.partial_cut_detected && self.input.require_looped_cutpaths {
             output.status = status_t::SUCCESS;
             return false;
@@ -1741,6 +1765,10 @@ impl<'a> dispatch_t<'a> {
                     }
                 }
             }
+        }
+
+        if self.input.verbose {
+            dump_mesh(&self.m0, "m0.v.e"); // containing only vertices & edges
         }
 
         self.m0_num_cutpath_edges = self.m0_cutpath_edges.len() as u32;
@@ -2626,6 +2654,9 @@ impl<'a> dispatch_t<'a> {
                     false,
                 )?;
                 let (mesh, info) = separated_src_mesh_fragments.into_iter().next().expect("one cc").1.into_iter().next().expect("one instance");
+                if input.verbose {
+                    dump_mesh(&mesh, "src-mesh-traced-poly");
+                }
                 output.seamed_src_mesh = Some(Rc::new(output_mesh_info_t { mesh, seam_vertices: info.seam_vertices, data_maps: info.data_maps }));
             }
         }
@@ -2659,6 +2690,9 @@ impl<'a> dispatch_t<'a> {
             if separated_cut_mesh_fragments.len() == 1 {
                 // usual case
                 let (mesh, info) = separated_cut_mesh_fragments.into_iter().next().expect("one cc").1.into_iter().next().expect("one instance");
+                if input.verbose {
+                    dump_mesh(&mesh, "cut-mesh-traced-poly");
+                }
                 output.seamed_cut_mesh = Some(Rc::new(output_mesh_info_t { mesh, seam_vertices: info.seam_vertices, data_maps: info.data_maps }));
             }
         }
@@ -3231,8 +3265,12 @@ impl<'a> dispatch_t<'a> {
                 input.keep_fragments_above_cutmesh,
                 input.keep_fragments_partially_cut,
             )?;
-            for (_, mesh_data) in unsealed_connected_components.into_iter() {
+            for (cc_id, mesh_data) in unsealed_connected_components.into_iter() {
+                let cc_id = cc_id as i32;
                 let (mesh, info) = mesh_data.into_iter().next().expect("one instance");
+                if input.verbose {
+                    dump_mesh(&mesh, &format!("fragment.unsealed.{}.{}", cc_id, to_string_frag_location(info.location)));
+                }
                 let location = info.location;
                 let omi = output_mesh_info_t { mesh, seam_vertices: info.seam_vertices, data_maps: info.data_maps };
                 output.unsealed_cc.entry(location).or_default().push(Rc::new(omi));
@@ -3678,6 +3716,10 @@ impl<'a> dispatch_t<'a> {
                 for (patch_poly_idx, remapped_poly_vertices) in partial_res.iter() {
                     let f = patch_mesh.add_face(remapped_poly_vertices);
                     patch_to_m0_face.insert(&f, *patch_poly_idx);
+                }
+
+                if input.verbose {
+                    dump_mesh(&patch_mesh, &format!("patch{}.{}.{}", cur_patch_idx, to_string_patch_location(patch_location), to_string_winding_order(patch_descriptor)));
                 }
 
                 let mut data_maps = output_mesh_data_maps_t::default();
@@ -4153,10 +4195,16 @@ impl<'a> dispatch_t<'a> {
         self.color_to_m1.clear();
         self.color_to_m1_polygons.clear();
 
+        let mut idx = 0;
         for (color_label, separated_sealed_ccs) in color_to_separated_connected_ccsponents.into_iter() {
             let patch_location = *self.patch_color_label_to_location.get(&color_label).ok_or(MAP_AT)?;
             for (_, cc_instances) in separated_sealed_ccs.into_iter() {
                 for (mesh, info) in cc_instances.into_iter() {
+                    if self.input.verbose {
+                        // const int idx = (int)std::distance(cc_instances.begin(), cc_instance_iter);
+                        dump_mesh(&mesh, &format!("cc{}.{}.{}", idx, to_string_frag_location(info.location), to_string_patch_location(patch_location)));
+                        idx += 1;
+                    }
                     let omi = output_mesh_info_t { mesh, seam_vertices: info.seam_vertices, data_maps: info.data_maps };
                     output.connected_components.entry(info.location).or_default().entry(patch_location).or_default().push(Rc::new(omi));
                 }

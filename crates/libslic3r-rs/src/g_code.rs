@@ -714,6 +714,11 @@ pub(crate) fn append_tcr(
     if finish_first_travel {
         writer.retract_with_lift_type(1, false);
         let (gox, goy) = writer.gcode_origin();
+        // R1052 TOWER_TRAVELS_AVOID_CROSSING: GCode.cpp 793 `gcodegen.m_avoid_crossing_perimeters
+        // .use_external_mp_once();` before "Travel to a Wipe Tower".
+        if crate::faithful_gate("TOWER_TRAVELS_AVOID_CROSSING") {
+            avoid_crossing_use_external_mp_once();
+        }
         writer.travel_to_tower_point(tcr.start_pos.x as f64 + gox, tcr.start_pos.y as f64 + goy);
         writer.unretract();
     }
@@ -1321,6 +1326,11 @@ pub(crate) fn append_tcr(
         let unscale = |c: crate::Coord| c as f64 * sf;
         // :1217-1229
         let mark_b = writer.output_mark();
+        // R1052 TOWER_TRAVELS_AVOID_CROSSING: GCode.cpp 1178-1182, after a filament change the travel that
+        // leads to the tower starts inside the object printed before: `disable_once()`.
+        if crate::faithful_gate("TOWER_TRAVELS_AVOID_CROSSING") {
+            avoid_crossing_disable_once();
+        }
         for p in &travel_points[..travel_points.len() - 1] {
             writer.travel_to_tower_point(unscale(p.x), unscale(p.y));
         }
@@ -1657,6 +1667,11 @@ pub(crate) fn append_tcr(
     // "Prime tower" length was actually object extrusion labelled that way.
     if crate::faithful_gate("TOWER_ROLE_RESET") {
         writer.set_last_extrusion_role(Some(crate::extrusion_entity::ExtrusionRole::WipeTower));
+    }
+    // R1052 TOWER_TRAVELS_AVOID_CROSSING: GCode.cpp 1375-1376 "Let the planner know we are traveling between
+    // objects." `gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();`
+    if crate::faithful_gate("TOWER_TRAVELS_AVOID_CROSSING") {
+        avoid_crossing_use_external_mp_once();
     }
     if tower_reset_accel {
         writer.reset_last_acceleration();
@@ -5311,11 +5326,25 @@ pub fn extrude_infill_entities(
     config: &crate::print_config::PrintObjectConfig,
     is_first_layer: bool,
 ) {
+    extrude_infill_entities_passes(entities, writer, config, is_first_layer, &[false, true]);
+}
+
+/// One region's fills for the passes named: `false` is `GCode::extrude_infill(print, by_region, false)`'s
+/// share of the region (every fill whose role is not erIroning), `true` its `ironing` call's (GCode.cpp
+/// 6983-7008, `(ee->role() == erIroning) == ironing`). The pin calls the two apart (5976 / 5997, then 6000):
+/// with `is_infill_first` the walls lie between them.
+pub fn extrude_infill_entities_passes(
+    entities: &[ExtrusionEntityType],
+    writer: &mut GCodeWriter,
+    config: &crate::print_config::PrintObjectConfig,
+    is_first_layer: bool,
+    passes: &[bool],
+) {
     use crate::extrusion_entity::ExtrusionRole;
     if entities.is_empty() {
         return;
     }
-    for ironing_pass in [false, true] {
+    for &ironing_pass in passes {
         let mut extrusions: Vec<ExtrusionEntityType> = entities
             .iter()
             .filter(|ee| (get_entity_role(ee) == ExtrusionRole::Ironing) == ironing_pass)
@@ -5952,6 +5981,21 @@ fn avoid_crossing_travel(
     straight_needs_retraction: bool,
     support_islands: bool,
 ) -> bool {
+    avoid_crossing_travel_state(writer, from, to, role, straight_needs_retraction, support_islands, false)
+}
+
+/// [`avoid_crossing_travel`] with `whatever_retraction_state`: the planned travel's retraction is decided as
+/// `GCode::needs_retraction` decides it, also for a writer that is retracted already (`append_tcr`'s travels,
+/// R1052 TOWER_TRAVELS_AVOID_CROSSING).
+fn avoid_crossing_travel_state(
+    writer: &mut GCodeWriter,
+    from: Point,
+    to: Point,
+    role: crate::extrusion_entity::ExtrusionRole,
+    straight_needs_retraction: bool,
+    support_islands: bool,
+    whatever_retraction_state: bool,
+) -> bool {
     if !writer.avoid_crossing_live {
         return straight_needs_retraction;
     }
@@ -5976,6 +6020,8 @@ fn avoid_crossing_travel(
                 // check again whether the new travel path still needs a retraction
                 needs_retraction = if support_islands && support_travel_skips_retraction_polyline(writer, &travel, role) {
                     false
+                } else if whatever_retraction_state {
+                    writer.needs_retraction_polyline_decision(&travel, role)
                 } else {
                     writer.needs_retraction_faithful_polyline(&travel, role)
                 };
@@ -6004,6 +6050,13 @@ fn avoid_crossing_travel(
         });
         needs_retraction
     })
+}
+
+/// `GCode::travel_to(point, erMixed, ..)`'s planner step (GCode.cpp 8203-8236) for a travel `append_tcr` makes
+/// to the wipe tower (794-797, 1185, 1222-1227): [`avoid_crossing_travel`] with the role erMixed. Returns
+/// `needs_retraction` for the travel that will be written.
+pub(crate) fn avoid_crossing_tower_travel(writer: &mut GCodeWriter, from: Point, to: Point, straight_needs_retraction: bool) -> bool {
+    avoid_crossing_travel_state(writer, from, to, crate::extrusion_entity::ExtrusionRole::Mixed, straight_needs_retraction, false, true)
 }
 
 /// The writer is about to travel to (x, y) (mm, the frame of the extrusions): the points of the planned travel

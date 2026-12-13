@@ -315,7 +315,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1051) |
+| Fixture | As brought over (R808) | Now (R1052) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -326,12 +326,12 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1051:
+missing most often. Lines of the oracle's body the port has verbatim, at R1052:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
 and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1051 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+On the H2D Majora job, R1052 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
 4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
 two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
@@ -828,6 +828,22 @@ jobs joined the byte-identical list, two hundred and forty-eight in all.
 Majora and the H2D job stay byte-identical to the one-worker `slicer_cli`;
 the fixtures keep their bytes.
 
+R1052's workers were stopped after half an hour by a network error and the
+round is closed on what they left, every test of theirs run again at the
+close. `is_infill_first` is read from the settings (GCode.cpp 5946), with
+ironing after the walls (5976-6000) and the wipe tower's flush order
+(ToolOrdering.cpp 3961, 4078); the travels to and from the prime tower are
+planned by AvoidCrossingPerimeters (GCode.cpp 791-797, 1182, 1376). Several
+model files printed by object are refused as `slicer_cli` refuses them when
+they stand too close, with its `clearance_violation` event (Print.cpp
+777-1122). The first layer's box adds an object's shift in scaled units
+(Print.cpp 3073-3077). SLA's `find_best_misalignment_rotation` and
+`find_min_z_height_rotation`, the CGAL arm of the CSG booleans and the .off
+files mcut's kernel writes for a verbose context are equal to the pin's.
+Thirty-six jobs joined the byte-identical list, two hundred and
+eighty-four in all. Majora and the H2D job stay byte-identical to the
+one-worker `slicer_cli`; the fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1077,7 +1093,10 @@ object per build item, and the arrangement's settings read as doubles
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
 - Several model files (#35): without `--slice` they are sliced together,
-  placed as on load and not arranged (R1050, main.cpp 11028-11036). With
+  placed as on load and not arranged (R1050, main.cpp 11028-11036), and
+  refused when printed by object too close to each other (R1052). Three
+  files arranged with `--slice 1` and printed by object differ in 21 fill
+  lines of the first object by 0.001 mm (open). With
   `--slice`, `slicer_cli`
   arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
   engine has the no-fit polygon of two convex shapes and the placer's bed and
@@ -1150,10 +1169,12 @@ object per build item, and the arrangement's settings read as doubles
 - XY contour and hole compensation is applied since R1050; two Benchy jobs
   with `xy_hole_compensation` 0.1 are at 99.86% and 99.87% in order (the
   geometry is equal; empty gap-fill comments and cooling speeds differ on
-  five layers). `reduce_crossing_wall` is live since R1051; with
-  `is_infill_first` the tee is at 77.89% in order (79.75% without
-  `reduce_crossing_wall`: infill first is short of the pin by itself), and
-  with two filaments and a prime tower at 99.57%. The Hilbert curve
+  five layers). `reduce_crossing_wall` is live since R1051 and
+  `is_infill_first` since R1052, also together and with a prime tower.
+  Open: the tee with a tower, supports and `reduce_crossing_wall` (99.58%
+  in order: the detour of the travel to the tower after the support pass
+  is 0.011 mm further in), and infill first with a tower that flushes
+  into infill (99.98%: one object label written twice on one layer). The Hilbert curve
   is at 99.94% (its clip is an approximation).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
@@ -1187,8 +1208,9 @@ object per build item, and the arrangement's settings read as doubles
   for; MeshBoolean's mcut functions, `csg::perform_csgmesh_booleans_mcut`
   and `ModelObject::make_boolean` give the pin's results on it in native
   tests (R1050, R1051). In the pin only the desktop app's screens call
-  them, so no job reaches them. The .off files the library's kernel
-  writes for a verbose debug context are not written. CGAL's corefinement takes three orders
+  them, so no job reaches them. The CGAL arm of the CSG booleans gives
+  the pin's meshes too, and the .off files the library's kernel writes for
+  a verbose debug context are written, the same names and bytes (R1052). CGAL's corefinement takes three orders
   from where the allocator placed memory (the two meshes, the face and
   edge box lists, the triangulation's face blocks): the port takes them as
   inputs, and MeshBoolean and CutSurface fix them (the pin's own layout

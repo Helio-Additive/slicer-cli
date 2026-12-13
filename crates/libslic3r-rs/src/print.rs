@@ -3042,7 +3042,11 @@ impl Print {
                 }
 
                 // GCode.cpp:4668-4749 -- per-region iteration
-                let is_infill_first = false; // TODO: from config
+                // R1052 IS_INFILL_FIRST_LIVE (faithful): GCode.cpp 5946 `bool is_infill_first =
+                // print.config().is_infill_first;` (5958-5998: off the first layer an island's infill goes before
+                // its walls). `=0`: the walls first, whatever the setting says.
+                let is_infill_first =
+                    crate::faithful_gate("IS_INFILL_FIRST_LIVE") && first_object_config.is_infill_first;
 
                 // Faithful C++ GCode::process_layer island grouping
                 // (GCode.cpp:4340-4392): assign each region's perimeter/infill/thin
@@ -4115,8 +4119,20 @@ impl Print {
                         }
                         (crate::unscale((own.0 / sf).round() as i64), crate::unscale((own.1 / sf).round() as i64))
                     };
+                    // R1052 FIRST_LAYER_HULL_ISLANDS_SCALED_SHIFT (faithful; worker B): the pin moves each object's
+                    // islands by the instance's SCALED shift (Print.cpp 3073-3077 `islands.back().translate(
+                    // instance.shift)`) and unscales the hull's points with one multiplication each (GCode.cpp
+                    // 1975-1980 `unscale(pt.x(), pt.y())`). `unscale(pt) + shift` in doubles is a last place off
+                    // for some points (the tee's support island beside a block: 114.30324000000002 for
+                    // 11430324 * 1e-5), and a box size on a decimal tie then prints the other way (`G29 ..
+                    // J38.3674` for the pin's 38.3675). `=0`: the sum of doubles.
+                    let scaled_shift_gate = crate::faithful_gate("FIRST_LAYER_HULL_ISLANDS_SCALED_SHIFT");
                     for print_obj in &self.objects {
                         let (hull_dx, hull_dy) = object_hull_shift(print_obj);
+                        let scaled_shift = (
+                            (hull_dx / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                            (hull_dy / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                        );
                         let first_print_z = print_obj.layers.first().map(|l| l.print_z);
                         let support = print_obj.support_layers.first().filter(|sl| first_print_z.is_some_and(|z| (sl.print_z - z).abs() < crate::libslic3r::EPSILON));
                         for layer in print_obj.layers.first().into_iter().chain(support) {
@@ -4126,8 +4142,11 @@ impl Print {
                             }
                             for expolygon in &layer.lslices {
                                 for pt in expolygon.contour.points() {
-                                    let x = crate::unscale(pt.x) + hull_dx;
-                                    let y = crate::unscale(pt.y) + hull_dy;
+                                    let (x, y) = if scaled_shift_gate {
+                                        (crate::unscale(pt.x + scaled_shift.0), crate::unscale(pt.y + scaled_shift.1))
+                                    } else {
+                                        (crate::unscale(pt.x) + hull_dx, crate::unscale(pt.y) + hull_dy)
+                                    };
                                     min_x = min_x.min(x);
                                     min_y = min_y.min(y);
                                     max_x = max_x.max(x);
@@ -6566,9 +6585,11 @@ impl Print {
                         extruders: &extruders,
                         filament_soluble: &filament_soluble,
                         filament_is_support: &filament_is_support,
-                        // The exporter prints walls first (`is_infill_first` is
-                        // false where the layers are written).
-                        is_infill_first: false,
+                        // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first`
+                        // (ToolOrdering.cpp 3961, 4078), the setting the export reads too (GCode.cpp 5946).
+                        // `=0`: false, the walls first.
+                        is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
+                            && self.objects.first().map_or(false, |o| o.config.is_infill_first),
                     };
                     let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
                     // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
@@ -9059,7 +9080,37 @@ fn emit_layer_by_island(
                         }
                     }
                 };
-                if is_infill_first && !is_first_layer {
+                if is_infill_first && !is_first_layer && crate::faithful_gate("INFILL_FIRST_IRONING_AFTER_WALLS") {
+                    // R1052 INFILL_FIRST_IRONING_AFTER_WALLS (faithful): GCode.cpp 5976-5977 and 6000,
+                    // `extrude_infill(print, by_region_specific, false)`, `extrude_perimeters(..)`, then
+                    // `extrude_infill(print, by_region_specific, true)`: the ironing follows the walls. `=0`:
+                    // each region's ironing right after its infill, before the walls.
+                    for (region_id, bucket) in island.iter().enumerate() {
+                        if !wanted(region_id) {
+                            continue;
+                        }
+                        crate::gcode::exporter::extrude_infill_entities_passes(
+                            &bucket.fills, writer, config, is_first_layer, &[false],
+                        );
+                        if !bucket.thins.is_empty() {
+                            let coll = crate::extrusion_entity::ExtrusionEntityCollection {
+                                entities: bucket.thins.clone(),
+                                no_sort: true,
+                                ..Default::default()
+                            };
+                            let _ = crate::gcode::exporter::extrude_collection(&coll, writer, config, is_first_layer);
+                        }
+                    }
+                    do_perims_all(writer);
+                    for (region_id, bucket) in island.iter().enumerate() {
+                        if !wanted(region_id) {
+                            continue;
+                        }
+                        crate::gcode::exporter::extrude_infill_entities_passes(
+                            &bucket.fills, writer, config, is_first_layer, &[true],
+                        );
+                    }
+                } else if is_infill_first && !is_first_layer {
                     do_fills_all(writer);
                     do_perims_all(writer);
                 } else {
@@ -11474,8 +11525,10 @@ impl Print {
                     extruders: &layer_tools_cur.extruders,
                     filament_soluble: &filament_soluble,
                     filament_is_support: &filament_is_support,
-                    // The exporter prints walls first.
-                    is_infill_first: false,
+                    // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first`
+                    // (ToolOrdering.cpp 3961, 4078). `=0`: false, the walls first.
+                    is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
+                        && self.objects.first().map_or(false, |o| o.config.is_infill_first),
                 };
                 let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
                 // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)

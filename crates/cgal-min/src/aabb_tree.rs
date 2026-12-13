@@ -276,6 +276,80 @@ impl Tree {
         }
     }
 
+    /// `Listing_primitive_traits` / `Do_intersect_traits`'s sibling of AABB_traversal_traits.h used by
+    /// `number_of_intersected_primitives`: `AABB_traits::Do_intersect(query, node.bbox())` of a ray
+    fn counting_do_intersect(&self, source: &Point_3, second_point: &Point_3, node: usize) -> bool {
+        do_intersect_ray_3_bbox_3(source, second_point, &self.m_nodes[node].m_bbox)
+    }
+
+    /// The same traits' `intersection(query, primitive)`: `if (do_intersect(query, datum)) ++count`
+    fn counting_intersection(mesh: &Surface_mesh, source: &Point_3, second_point: &Point_3, primitive: SM_Face_index, count: &mut usize) {
+        if do_intersect_triangle_3_ray_3(&Self::datum(mesh, primitive), source, second_point) {
+            *count += 1;
+        }
+    }
+
+    /// CGAL/AABB_tree/internal/AABB_node.h, `AABB_node::traversal(query, traits, nb_primitives)`
+    /// with the counting traits (`go_further()` is true)
+    fn counting_traversal(&self, mesh: &Surface_mesh, node: usize, source: &Point_3, second_point: &Point_3, count: &mut usize, nb_primitives: usize) {
+        let left = self.m_nodes[node].m_p_left_child;
+        let right = self.m_nodes[node].m_p_right_child;
+        let data = |c: AABB_child| -> SM_Face_index {
+            match c {
+                AABB_child::Primitive(f) => f,
+                AABB_child::Node(_) => unreachable!("a face is expected here"),
+            }
+        };
+        let child = |c: AABB_child| -> usize {
+            match c {
+                AABB_child::Node(n) => n,
+                AABB_child::Primitive(_) => unreachable!("a node is expected here"),
+            }
+        };
+        // Recursive traversal
+        match nb_primitives {
+            2 => {
+                Self::counting_intersection(mesh, source, second_point, data(left), count);
+                Self::counting_intersection(mesh, source, second_point, data(right), count);
+            }
+            3 => {
+                Self::counting_intersection(mesh, source, second_point, data(left), count);
+                if self.counting_do_intersect(source, second_point, child(right)) {
+                    self.counting_traversal(mesh, child(right), source, second_point, count, 2);
+                }
+            }
+            _ => {
+                if self.counting_do_intersect(source, second_point, child(left)) {
+                    self.counting_traversal(mesh, child(left), source, second_point, count, nb_primitives / 2);
+                    if self.counting_do_intersect(source, second_point, child(right)) {
+                        self.counting_traversal(mesh, child(right), source, second_point, count, nb_primitives - nb_primitives / 2);
+                    }
+                } else if self.counting_do_intersect(source, second_point, child(right)) {
+                    self.counting_traversal(mesh, child(right), source, second_point, count, nb_primitives - nb_primitives / 2);
+                }
+            }
+        }
+    }
+
+    /// CGAL/AABB_tree.h, `AABB_tree::number_of_intersected_primitives(query)` for a `Ray_3` from
+    /// `source` through `second_point` (CutSurface.cpp 2900-2901): the number of faces the ray
+    /// meets. The tree is built at the first query.
+    pub fn number_of_intersected_primitives(&mut self, mesh: &Surface_mesh, source: &Point_3, second_point: &Point_3) -> usize {
+        let mut count = 0usize;
+        match self.m_primitives.len() {
+            0 => {}
+            1 => Self::counting_intersection(mesh, source, second_point, self.m_primitives[0], &mut count),
+            n => {
+                // root_node() builds the tree when it is needed
+                if self.m_need_build {
+                    self.build(mesh);
+                }
+                self.counting_traversal(mesh, 0, source, second_point, &mut count, n);
+            }
+        }
+        count
+    }
+
     /// `AABB_tree::closest_point(query)`: the point of the mesh's faces nearest to `query`. The
     /// tree must not be empty. The tree is built at the first query.
     pub fn closest_point(&mut self, mesh: &Surface_mesh, query: &Point_3) -> Point_3 {
@@ -395,4 +469,53 @@ pub fn do_intersect_sphere_bbox_exact(c: &Point_3, ssr: f64, b: &Bbox_3) -> bool
     }
     terms.push(-ssr);
     sign_of_sum(&terms) != std::cmp::Ordering::Greater
+}
+
+/// `Do_intersect_3(Ray_3(source, second_point), Bbox_3)` of the kernel (Epick: a filtered
+/// predicate, so the answer is the exact one): whether the closed box holds a point
+/// `source + t (second_point - source)` with `t >= 0`. CGAL evaluates
+/// Intersections_3/internal/Bbox_3_Ray_3_do_intersect.h in doubles behind a semi-static filter and
+/// in exact numbers where that is not certain; here the slabs' parameter interval is computed in
+/// rationals straight away (any exact evaluation gives the same answer).
+pub fn do_intersect_ray_3_bbox_3(source: &Point_3, second_point: &Point_3, b: &Bbox_3) -> bool {
+    use crate::gmpq::Gmpq;
+    use crate::r#enum::Sign;
+
+    let zero = Gmpq::from_i32(0);
+    // the ray's parameters inside every slab so far: [tmin, tmax], tmax unbounded while `None`
+    let mut tmin = Gmpq::from_i32(0);
+    let mut tmax: Option<Gmpq> = None;
+    for i in 0..3 {
+        let p = Gmpq::from_f64(source[i]);
+        let d = Gmpq::from_f64(second_point[i]).sub(&p);
+        let lo = Gmpq::from_f64(b[i]).sub(&p);
+        let hi = Gmpq::from_f64(b[i + 3]).sub(&p);
+        match Gmpq::compare(&d, &zero) {
+            Sign::ZERO => {
+                // parallel to the slab: the source has to lie in it
+                if Gmpq::compare(&lo, &zero) == Sign::POSITIVE || Gmpq::compare(&hi, &zero) == Sign::NEGATIVE {
+                    return false;
+                }
+            }
+            sign => {
+                let (near, far) = if sign == Sign::POSITIVE { (lo.div(&d), hi.div(&d)) } else { (hi.div(&d), lo.div(&d)) };
+                if Gmpq::compare(&near, &tmin) == Sign::POSITIVE {
+                    tmin = near;
+                }
+                let closer = match &tmax {
+                    None => true,
+                    Some(t) => Gmpq::compare(&far, t) == Sign::NEGATIVE,
+                };
+                if closer {
+                    tmax = Some(far);
+                }
+            }
+        }
+        if let Some(t) = &tmax {
+            if Gmpq::compare(&tmin, t) == Sign::POSITIVE {
+                return false;
+            }
+        }
+    }
+    true
 }

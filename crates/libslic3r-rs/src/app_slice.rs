@@ -2652,7 +2652,15 @@ fn slice_stl_print_files(
             } else {
                 let mut all = vec![(place, name)];
                 all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
-                Some(live_model_from_desktop_placements(&all, false))
+                // R1052 SEVERAL_FILES_CLEARANCE_HULLS (faithful): several model files printed by object. The pin's
+                // volumes carry their convex hull from the load (Model.hpp:1257-1272, Model.cpp:3531-3535) and
+                // `Print::sequential_print_clearance_valid` (Print.cpp 777-1122, called at 1435) reads it through
+                // `ModelObject::convex_hull_2d`; without the hulls every instance's hull is empty there and three
+                // files placed side by side (`-o`, no arrangement) were sliced where slicer_cli refuses them
+                // ("<name> is too close to others, and collisions may be caused."). `=0`: no hulls, as before.
+                let by_object = settings_value.get("print_sequence").and_then(|v| v.as_str()) == Some("by object");
+                let clearance_hulls = by_object && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS");
+                Some(live_model_from_desktop_placements(&all, clearance_hulls))
             }
         }
         _ => None,
@@ -2710,6 +2718,14 @@ fn slice_stl_print_files(
         }
         None => check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?,
     }
+    // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
+    // `clearance_violation` event (main.cpp 11997-12033; CLI_CLEARANCE_VIOLATION_EVENT), on the Model whose volumes
+    // carry their hulls (above). Without the hulls, and for one file, there is none.
+    let clearance_event = if !more_places.is_empty() && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS") {
+        clearance_violation_event(live_brim_model.as_ref(), raw_settings_json.as_ref())
+    } else {
+        None
+    };
     // Create Print and add object.
     info!("Creating Print...");
     let mut print = Print::new();
@@ -2770,6 +2786,13 @@ fn slice_stl_print_files(
     // Run Print::process() pipeline.
     // main.cpp:1486 — Print::validate() before slicing; abort on a hard error
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
+    // main.cpp 12003-12033: the clearance event comes out of validate before its warnings and its error.
+    if let Some(event) = clearance_event.as_deref() {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(event.as_bytes());
+        let _ = out.flush();
+    }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
         return Err(validation_refusal(validation));

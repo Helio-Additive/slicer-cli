@@ -968,3 +968,116 @@ impl hmesh_t {
         }
     }
 }
+
+/// `std::ostream << double` with the stream's defaults (precision 6, no format flags), i.e.
+/// `printf("%g")`: the shortest of the fixed and the scientific form of six significant digits,
+/// trailing zeros dropped.
+fn ostream_double(v: f64) -> String {
+    if v.is_nan() {
+        return "nan".to_string();
+    }
+    if v.is_infinite() {
+        return if v < 0.0 { "-inf".to_string() } else { "inf".to_string() };
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+    }
+    fn strip(s: &str) -> &str {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            s
+        }
+    }
+    // the exponent of the value rounded to six significant digits decides the form
+    let e = format!("{:.5e}", v);
+    let (mantissa, exponent) = e.split_once('e').expect("an exponent");
+    let x: i32 = exponent.parse().expect("an exponent");
+    if !(-4..6).contains(&x) {
+        format!("{}e{}{:02}", strip(mantissa), if x < 0 { '-' } else { '+' }, x.abs())
+    } else {
+        strip(&format!("{:.*}", (5 - x) as usize, v)).to_string()
+    }
+}
+
+/// hmesh.cpp 1246-1306, `write_off(fpath, mesh)`: the mesh as an OFF file: the header, the
+/// vertex and face counts (the edge count is written as 0), every vertex's coordinates through
+/// `ostream << double`, every face's vertex count and vertices, each followed by a space.
+pub fn write_off(fpath: &str, mesh: &hmesh_t) {
+    use std::fmt::Write as _;
+
+    let mut outfile = String::new();
+
+    //
+    // file header
+    //
+    outfile.push_str("OFF\n");
+
+    //
+    // #vertices, #faces, #edges
+    //
+    writeln!(outfile, "{} {} {}", mesh.number_of_vertices(), mesh.number_of_faces(), 0 /*mesh.number_of_edges()*/).unwrap();
+
+    //
+    // vertices
+    //
+    let mut iter = mesh.vertices_begin(true);
+    while iter != mesh.vertices_end() {
+        let point = mesh.vertex(iter.deref());
+        writeln!(outfile, "{} {} {}", ostream_double(point[0]), ostream_double(point[1]), ostream_double(point[2])).unwrap();
+        iter.inc();
+    }
+
+    //
+    // faces
+    //
+    let mut iter = mesh.faces_begin(true);
+    while iter != mesh.faces_end() {
+        let vertices_around_face = mesh.get_vertices_around_face(iter.deref(), 0);
+
+        write!(outfile, "{} ", vertices_around_face.len()).unwrap();
+
+        for i in vertices_around_face.iter() {
+            write!(outfile, "{} ", i.0).unwrap();
+        }
+        outfile.push_str(" \n");
+        iter.inc();
+    }
+
+    // `std::ofstream outfile(fpath); if (!outfile.is_open()) { printf(...); std::exit(1); }`
+    if std::fs::write(fpath, outfile.as_bytes()).is_err() {
+        println!("error: could not open file: {}", fpath);
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod ostream_double_tests {
+    use super::ostream_double;
+
+    #[test]
+    fn test_ostream_double_is_printf_g() {
+        // printf("%g") of the same values
+        for (v, s) in [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (1.0, "1"),
+            (-2.5, "-2.5"),
+            (0.1, "0.1"),
+            (123456.0, "123456"),
+            (1234567.0, "1.23457e+06"),
+            (999999.5, "1e+06"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (0.000123456789, "0.000123457"),
+            (3.141592653589793, "3.14159"),
+            (-1.5e-10, "-1.5e-10"),
+            (1e100, "1e+100"),
+            (12.5000001, "12.5"),
+            (99999.96, "100000"),
+            (0.5, "0.5"),
+        ] {
+            assert_eq!(ostream_double(v), s, "{v:?}");
+        }
+    }
+}

@@ -1,6 +1,6 @@
-// R1051: Utils.hpp's inline helpers against the pin: round_divide, round_up_divide (150-159),
+// R1051, R1052: Utils.hpp's inline helpers against the pin: round_divide, round_up_divide (150-159),
 // next_highest_power_of_2 (300-351: uint16_t, uint32_t, uint64_t, size_t), prev_idx_modulo, next_idx_modulo
-// (364-378), get_bbl_time_dhms (546), get_timezone_utc_hm (599), get_time_dhm (617), get_time_hms (638),
+// (364-390, by count and by container), get_bbl_time_dhms (546), get_timezone_utc_hm (599), get_time_dhm (617), get_time_hms (638),
 // get_bbl_monitor_time_dhm (651), format_time_hm (675), get_bbl_remain_time_dhms (748), filter_characters (772)
 // and convert_to_full_version (114). One line per call; strings as hex ("-" when empty), floats as %a.
 // Built with slicer_cli's compile flags (build-bambu/CMakeFiles/slicer_cli.dir/flags.make) and its link line with
@@ -60,6 +60,14 @@ int main()
             std::printf("PI %zu %zu %zu\n", idx, count, prev_idx_modulo<size_t>(idx, count));
             std::printf("NI %zu %zu %zu\n", idx, count, next_idx_modulo<size_t>(idx, count));
         }
+    // prev_idx_modulo / next_idx_modulo with the container (380-390)
+    for (size_t count = 1; count <= 12; ++count) {
+        const std::vector<int> container(count, 0);
+        for (size_t idx = 0; idx < count; ++idx) {
+            std::printf("PIC %zu %zu %zu\n", idx, count, size_t(prev_idx_modulo(idx, container)));
+            std::printf("NIC %zu %zu %zu\n", idx, count, size_t(next_idx_modulo(idx, container)));
+        }
+    }
     // the time texts
     std::vector<float> secs = {0.f, 0.4f, 0.5f, 0.6f, 1.f, 29.5f, 30.f, 59.f, 59.4f, 59.5f, 59.99f, 60.f, 61.f, 89.5f,
         119.f, 3599.f, 3599.5f, 3600.f, 3601.f, 3660.f, 7199.9f, 86399.f, 86399.5f, 86400.f, 86401.f, 90000.f, 172800.f,
@@ -98,6 +106,25 @@ int main()
     for (const std::string &text : texts)
         for (const std::string &filter : filters)
             std::printf("FC %s %s %s\n", hex(text).c_str(), hex(filter).c_str(), hex(filter_characters(text, filter)).c_str());
+    // filter_characters on bytes (R1052): texts and filters that are not ASCII. The pin removes every byte of the
+    // text that occurs among the filter's bytes, so the result need not be UTF-8.
+    const std::vector<std::string> byte_texts = {"\xc3\xa9t\xc3\xa9", "\xc3\xa8\xc3\xa9\xc3\xaa", "na\xc3\xafve caf\xc3\xa9",
+        "\xe4\xb8\xad\xe6\x96\x87.gcode", "\xf0\x9f\x98\x80 ok", "\xff\xfe\x80 raw", "a\xc3\xa9" "b\xc3\xa8" "c", "\xc3\xc3\xa9\xa9",
+        std::string("nul\0inside", 10), "plain"};
+    const std::vector<std::string> byte_filters = {"\xc3\xa9", "\xc3", "\xa9", "\xc3\xa8", "\xe4\xb8\xad", "\xf0\x9f\x98\x80",
+        "\xff", "\x80\xfe", "e\xc3\xa9", std::string("\0", 1), "\xe6\x96\x87."};
+    for (const std::string &text : byte_texts)
+        for (const std::string &filter : byte_filters)
+            std::printf("FC %s %s %s\n", hex(text).c_str(), hex(filter).c_str(), hex(filter_characters(text, filter)).c_str());
+    for (int i = 0; i < 400; ++i) {
+        std::string text, filter;
+        const int text_size = int(next() % 24), filter_size = int(next() % 6);
+        // bytes from a small alphabet with high bytes, so that the filter hits
+        static const unsigned char alphabet[] = {'a', 'b', 'c', ' ', '/', 0xc3, 0xa9, 0xa8, 0xe4, 0xb8, 0xad, 0x80, 0xff, 0x00, '.', 'z'};
+        for (int k = 0; k < text_size; ++k) text += char(alphabet[next() % sizeof(alphabet)]);
+        for (int k = 0; k < filter_size; ++k) filter += char(alphabet[next() % sizeof(alphabet)]);
+        std::printf("FC %s %s %s\n", hex(text).c_str(), hex(filter).c_str(), hex(filter_characters(text, filter)).c_str());
+    }
     // convert_to_full_version
     for (const char *version : {"0.1.3.4", "1.2.3.4", "01.02.03.04", "10.20.30.40", "1.2.3", "1.2.3.4.5", "", ".", "...",
                                 "1..3.4", "a.b.c.d", "100.2.3.4", "1.2.3.4 ", " 1.2.3.4", "2.02.00.75", "1.10.0.1", "....",

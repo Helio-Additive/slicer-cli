@@ -11,9 +11,11 @@
 //! entry points and must print the generator's lines: every McResult, every callback call (source,
 //! type, id, severity, length, user parameter, text) in order, and every log read.
 //!
-//! Not compared: the "OFF" lines, the `.off` files the library's kernel writes into the working
-//! directory when `kernel_input.verbose` is set (a debug context whose type bitfield has bit 1,
-//! preproc.cpp 1312; kernel.cpp `dump_mesh`). The port does not write them; the test counts them.
+//! The "OFF" lines list the `.off` files the library's kernel writes into the working directory
+//! when `kernel_input.verbose` is set (a debug context whose type bitfield has bit 1, preproc.cpp
+//! 1312; kernel.cpp 150-178 `dump_mesh`, hmesh.cpp 1246-1306 `write_off`), sorted by name, each
+//! with its size and the FNV-1a hash of its bytes: the port's files (written into a temporary
+//! working directory of this test) must have the same names and bytes.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -79,6 +81,24 @@ fn fnv(bytes: &[u8]) -> u64 {
         h = (h ^ *b as u64).wrapping_mul(1099511628211);
     }
     h
+}
+
+/// gen.cpp `list_off_files(true)`: the `.off` files of the working directory, sorted by name,
+/// each printed with its size and hash and then removed
+fn list_off_files() {
+    let mut names: Vec<String> = Vec::new();
+    for e in std::fs::read_dir(".").expect("the working directory").flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.len() > 4 && n.ends_with(".off") {
+            names.push(n);
+        }
+    }
+    names.sort();
+    for n in names {
+        let bytes = std::fs::read(&n).expect("an .off file");
+        pr(format!("OFF {n} {} {:016x}", bytes.len(), fnv(&bytes)));
+        std::fs::remove_file(&n).expect("remove");
+    }
 }
 
 /// gen.cpp `read_log`
@@ -170,6 +190,7 @@ fn run_case(context_flags: McFlags, dispatch_flags: McFlags, callback_mode: u32,
         mcGetConnectedComponents(ctx, MC_CONNECTED_COMPONENT_TYPE_ALL, 0, None, Some(&mut ncc));
     }
     pr(format!("E {} {ncc}", err as i32));
+    list_off_files();
     let mut ccs = vec![McConnectedComponent(MC_NULL_HANDLE); ncc as usize];
     if ncc > 0 {
         mcGetConnectedComponents(ctx, MC_CONNECTED_COMPONENT_TYPE_ALL, ncc, Some(&mut ccs), None);
@@ -206,6 +227,11 @@ fn debug_messages_native_parity() {
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).expect("vectors")).read_to_string(&mut text).expect("gunzip");
     let lines: Vec<&str> = text.lines().collect();
+    // the kernel's .off files go to the working directory: a directory of this test's own
+    let work_dir = std::env::temp_dir().join(format!("mcut_min_debug_messages_{}", std::process::id()));
+    std::fs::create_dir_all(&work_dir).expect("a working directory");
+    let start_dir = std::env::current_dir().expect("the current directory");
+    std::env::set_current_dir(&work_dir).expect("enter the working directory");
     let mut i = 0;
     let (mut cases, mut crashed, mut messages, mut logged, mut off_lines) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut plain_contexts, mut plain_messages, mut meshboolean_control_messages) = (0usize, 0usize, 0usize);
@@ -238,11 +264,8 @@ fn debug_messages_native_parity() {
         let end_line = format!("D {c}");
         let mut want: Vec<&str> = Vec::new();
         while lines[i] != end_line {
-            if lines[i].starts_with("OFF ") {
-                off_lines += 1;
-            } else {
-                want.push(lines[i]);
-            }
+            off_lines += lines[i].starts_with("OFF ") as usize;
+            want.push(lines[i]);
             i += 1;
         }
         i += 1;
@@ -270,12 +293,15 @@ fn debug_messages_native_parity() {
         }
         cases += 1;
     }
+    std::env::set_current_dir(&start_dir).expect("leave the working directory");
+    std::fs::remove_dir_all(&work_dir).expect("remove the working directory");
     assert_eq!(mcut_min::frontend::context_count(), 0, "every context released");
+    assert!(off_lines >= 990, "{off_lines} .off files");
     // a context created with flags 0, as MeshBoolean.cpp's, reports nothing
     assert_eq!(plain_messages, 0);
     assert!(cases >= 470 && messages >= 900 && logged >= 300 && kinds.len() >= 20, "{cases} cases, {messages} messages, {logged} logged, {} kinds", kinds.len());
     eprintln!(
-        "debug_messages_native_parity: {cases} cases equal ({crashed} library crashes not run), {messages} callback messages of {} kinds, {logged} messages read from the internal log; {plain_contexts} contexts with flags 0 reported nothing; MeshBoolean.cpp's control call on a debug context passed {meshboolean_control_messages} messages; {off_lines} OFF lines (the verbose kernel's .off files) not compared: the port does not write them",
+        "debug_messages_native_parity: {cases} cases equal ({crashed} library crashes not run), {messages} callback messages of {} kinds, {logged} messages read from the internal log; {plain_contexts} contexts with flags 0 reported nothing; MeshBoolean.cpp's control call on a debug context passed {meshboolean_control_messages} messages; {off_lines} .off files of the verbose kernel equal (names and bytes)",
         kinds.len()
     );
 }

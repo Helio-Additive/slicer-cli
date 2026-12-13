@@ -11,8 +11,10 @@
 //!
 //! `tests/perform_csg_mesh_booleans_native_parity.rs` compares `get_mcutmesh`, both arms of
 //! `check_csgmesh_booleans` and `perform_csgmesh_booleans_mcut` with the pin's header compiled
-//! over `csg::CSGPart`. The CGAL booleans (`detail_cgal::perform_csg`, `get_cgalptrs`,
-//! `perform_csgmesh_booleans_cgal`, `perform_csgmesh_booleans`) are not compared with the pin yet.
+//! over `csg::CSGPart`; `tests/perform_csg_mesh_booleans_cgal_native_parity.rs` compares the CGAL
+//! arm (`get_cgalmesh`, `detail_cgal::perform_csg`, `get_cgalptrs`,
+//! `perform_csgmesh_booleans_cgal`, `perform_csgmesh_booleans`), each boolean call run with the
+//! allocator orders the pin's call had (the FIDELITY-NOTE of `mesh_boolean::cgal`).
 //!
 //! The C++ `const Range<It> &csgrange` is a `&[CSGPart]` (as in the sibling files
 //! `slice_csg_mesh.rs` and `voxelize_csg_mesh.rs`).
@@ -265,106 +267,130 @@ pub fn perform_csgmesh_booleans_cgal(kernel: &dyn CgalMeshBooleanKernel, cgalm: 
     Ok(())
 }
 
-// Process the sequence of CSG parts with mcut.
-/// PerformCSGMeshBooleans.hpp:211-259
-/// `template<class It> void perform_csgmesh_booleans_mcut(MeshBoolean::mcut::McutMeshPtr& mcutm,
-/// const Range<It>& csgrange)`
+/// PerformCSGMeshBooleans.hpp:211-259, the overload that fills `mcutm`
+/// (it is `of_mcutm::perform_csgmesh_booleans_mcut`; this name forwards to it).
 pub fn perform_csgmesh_booleans_mcut_into(api: &dyn McutApi, mcutm: &mut Option<McutMeshPtr>, csgrange: &[CSGPart]) {
-    use detail_mcut::{get_mcutptrs, perform_csg};
-
-    struct Frame {
-        op: CSGType,
-        mcutptr: Option<McutMeshPtr>,
-    }
-    impl Frame {
-        // explicit Frame(CSGType csgop = CSGType::Union)
-        fn new(csgop: CSGType) -> Self {
-            Self { op: csgop, mcutptr: Some(mcut::triangle_mesh_to_mcut_its(&indexed_triangle_set::default())) }
-        }
-    }
-
-    let mut opstack: Vec<Frame> = Vec::new();
-
-    opstack.push(Frame::new(CSGType::Union));
-
-    let mut mcut_meshes = get_mcutptrs(csgrange);
-
-    let mut csgidx: usize = 0;
-    for csgpart in csgrange.iter() {
-        // `auto op = get_operation(csgpart);` is set to Union after a push and not read again:
-        // the pin passes `get_operation(csgpart)` to perform_csg below.
-        let op = get_operation(csgpart);
-        let mcutptr = &mut mcut_meshes[csgidx];
-        csgidx += 1;
-
-        if get_stack_operation(csgpart) == CSGStackOp::Push {
-            opstack.push(Frame::new(op));
-        }
-
-        let top = opstack.last_mut().expect("the stack's first frame");
-
-        perform_csg(api, get_operation(csgpart), &mut top.mcutptr, mcutptr);
-
-        if get_stack_operation(csgpart) == CSGStackOp::Pop {
-            let popped = opstack.pop().expect("the stack's first frame");
-            let mut src = popped.mcutptr;
-            let popop = popped.op;
-            // `opstack.top()` of an emptied stack in the pin (a Pop without its Push): undefined there
-            let dst = &mut opstack.last_mut().expect("a Pop without its Push").mcutptr;
-            perform_csg(api, popop, dst, &mut src);
-        }
-    }
-
-    *mcutm = opstack.last_mut().expect("the stack's first frame").mcutptr.take();
+    of_mcutm::perform_csgmesh_booleans_mcut(api, mcutm, csgrange)
 }
 
-/// PerformCSGMeshBooleans.hpp:262-320
-/// `template<class It, class Visitor> std::tuple<BooleanFailReason,std::string>
-/// check_csgmesh_booleans(const Range<It> &csgrange, Visitor &&vfn)`: the CGAL check. `vfn` is not
-/// called by the pin (its loop is commented out, 307-317).
-pub fn check_csgmesh_booleans_visitor(csgrange: &[CSGPart], _vfn: &dyn Fn(usize)) -> (BooleanFailReason, String) {
-    let mut fail_reason = BooleanFailReason::Ok;
-    let mut fail_part_name = String::new();
-    let mut cgalmeshes: Vec<Option<CGALMeshPtr>> = (0..csgrange.len()).map(|_| None).collect();
-    let mut check_part = |i: usize| {
-        let csgpart = &csgrange[i];
-        let m = get_cgalmesh(csgpart);
+/// PerformCSGMeshBooleans.hpp: the overload that takes the mesh to fill; a second overload of a
+/// name lives in a small module named after what it takes, and the earlier name forwards to it.
+pub mod of_mcutm {
+    use super::*;
 
-        // mesh can be nullptr if this is a stack push or pull
-        if get_mesh(csgpart).is_none() && get_stack_operation(csgpart) != CSGStackOp::Continue {
-            cgalmeshes[i] = Some(cgal::triangle_mesh_to_cgal_its(&indexed_triangle_set::default()));
-            return;
+    // Process the sequence of CSG parts with mcut.
+    /// PerformCSGMeshBooleans.hpp:211-259
+    /// `template<class It> void perform_csgmesh_booleans_mcut(MeshBoolean::mcut::McutMeshPtr& mcutm,
+    /// const Range<It>& csgrange)`
+    pub fn perform_csgmesh_booleans_mcut(api: &dyn McutApi, mcutm: &mut Option<McutMeshPtr>, csgrange: &[CSGPart]) {
+        use detail_mcut::{get_mcutptrs, perform_csg};
+
+        struct Frame {
+            op: CSGType,
+            mcutptr: Option<McutMeshPtr>,
+        }
+        impl Frame {
+            // explicit Frame(CSGType csgop = CSGType::Union)
+            fn new(csgop: CSGType) -> Self {
+                Self { op: csgop, mcutptr: Some(mcut::triangle_mesh_to_mcut_its(&indexed_triangle_set::default())) }
+            }
         }
 
-        // try { ... } catch (...) { return; }: nothing in it throws
-        if m.as_ref().map_or(true, |m| cgal::empty(m)) {
-            // BOOST_LOG_TRIVIAL(info) << "check_csgmesh_booleans fails! mesh " << i << "/" << csgrange.size() << " is empty, cannot do boolean!";
-            fail_reason = BooleanFailReason::MeshEmpty;
-            fail_part_name = csgpart.name.clone();
-            return;
+        let mut opstack: Vec<Frame> = Vec::new();
+
+        opstack.push(Frame::new(CSGType::Union));
+
+        let mut mcut_meshes = get_mcutptrs(csgrange);
+
+        let mut csgidx: usize = 0;
+        for csgpart in csgrange.iter() {
+            // `auto op = get_operation(csgpart);` is set to Union after a push and not read again:
+            // the pin passes `get_operation(csgpart)` to perform_csg below.
+            let op = get_operation(csgpart);
+            let mcutptr = &mut mcut_meshes[csgidx];
+            csgidx += 1;
+
+            if get_stack_operation(csgpart) == CSGStackOp::Push {
+                opstack.push(Frame::new(op));
+            }
+
+            let top = opstack.last_mut().expect("the stack's first frame");
+
+            perform_csg(api, get_operation(csgpart), &mut top.mcutptr, mcutptr);
+
+            if get_stack_operation(csgpart) == CSGStackOp::Pop {
+                let popped = opstack.pop().expect("the stack's first frame");
+                let mut src = popped.mcutptr;
+                let popop = popped.op;
+                // `opstack.top()` of an emptied stack in the pin (a Pop without its Push): undefined there
+                let dst = &mut opstack.last_mut().expect("a Pop without its Push").mcutptr;
+                perform_csg(api, popop, dst, &mut src);
+            }
         }
 
-        // (does_bound_a_volume: commented out in the pin, "has crash problem")
-
-        // Skip CGAL self-intersection pre-check: it blocks boolean on inverted-face
-        // meshes, and the current backend has no such detector.
-
-        cgalmeshes[i] = m;
-    };
-    // execution::for_each(ex_tbb, size_t(0), csgrange.size(), check_part);
-    for i in 0..csgrange.len() {
-        check_part(i);
+        *mcutm = opstack.last_mut().expect("the stack's first frame").mcutptr.take();
     }
+} // mod of_mcutm
 
-    (fail_reason, fail_part_name)
+/// PerformCSGMeshBooleans.hpp:262-320, the overload with a visitor
+/// (it is `of_visitor::check_csgmesh_booleans`; this name forwards to it).
+pub fn check_csgmesh_booleans_visitor(csgrange: &[CSGPart], vfn: &dyn Fn(usize)) -> (BooleanFailReason, String) {
+    of_visitor::check_csgmesh_booleans(csgrange, vfn)
 }
+
+/// PerformCSGMeshBooleans.hpp: the overload that takes a visitor; a second overload of a name
+/// lives in a small module named after what it takes, and the earlier name forwards to it.
+pub mod of_visitor {
+    use super::*;
+
+    /// PerformCSGMeshBooleans.hpp:262-320
+    /// `template<class It, class Visitor> std::tuple<BooleanFailReason,std::string>
+    /// check_csgmesh_booleans(const Range<It> &csgrange, Visitor &&vfn)`: the CGAL check. `vfn` is not
+    /// called by the pin (its loop is commented out, 307-317).
+    pub fn check_csgmesh_booleans(csgrange: &[CSGPart], _vfn: &dyn Fn(usize)) -> (BooleanFailReason, String) {
+        let mut fail_reason = BooleanFailReason::Ok;
+        let mut fail_part_name = String::new();
+        let mut cgalmeshes: Vec<Option<CGALMeshPtr>> = (0..csgrange.len()).map(|_| None).collect();
+        let mut check_part = |i: usize| {
+            let csgpart = &csgrange[i];
+            let m = get_cgalmesh(csgpart);
+
+            // mesh can be nullptr if this is a stack push or pull
+            if get_mesh(csgpart).is_none() && get_stack_operation(csgpart) != CSGStackOp::Continue {
+                cgalmeshes[i] = Some(cgal::triangle_mesh_to_cgal_its(&indexed_triangle_set::default()));
+                return;
+            }
+
+            // try { ... } catch (...) { return; }: nothing in it throws
+            if m.as_ref().map_or(true, |m| cgal::empty(m)) {
+                // BOOST_LOG_TRIVIAL(info) << "check_csgmesh_booleans fails! mesh " << i << "/" << csgrange.size() << " is empty, cannot do boolean!";
+                fail_reason = BooleanFailReason::MeshEmpty;
+                fail_part_name = csgpart.name.clone();
+                return;
+            }
+
+            // (does_bound_a_volume: commented out in the pin, "has crash problem")
+
+            // Skip CGAL self-intersection pre-check: it blocks boolean on inverted-face
+            // meshes, and the current backend has no such detector.
+
+            cgalmeshes[i] = m;
+        };
+        // execution::for_each(ex_tbb, size_t(0), csgrange.size(), check_part);
+        for i in 0..csgrange.len() {
+            check_part(i);
+        }
+
+        (fail_reason, fail_part_name)
+    }
+} // mod of_visitor
 
 /// PerformCSGMeshBooleans.hpp:322-360
 /// `template<class It> std::tuple<BooleanFailReason, std::string> check_csgmesh_booleans(const
 /// Range<It> &csgrange, bool use_mcut=false)`
 pub fn check_csgmesh_booleans(csgrange: &[CSGPart], use_mcut: bool) -> (BooleanFailReason, String) {
     if !use_mcut {
-        return check_csgmesh_booleans_visitor(csgrange, &|_| {});
+        return of_visitor::check_csgmesh_booleans(csgrange, &|_| {});
     }
     let mut fail_reason = BooleanFailReason::Ok;
     let mut fail_part_name = String::new();
@@ -411,7 +437,7 @@ pub fn perform_csgmesh_booleans(kernel: &dyn CgalMeshBooleanKernel, csgparts: &[
 pub fn perform_csgmesh_booleans_mcut(api: &dyn McutApi, csgparts: &[CSGPart]) -> Option<McutMeshPtr> {
     let mut ret: Option<McutMeshPtr> = Some(mcut::triangle_mesh_to_mcut_its(&indexed_triangle_set::default()));
     if ret.is_some() {
-        perform_csgmesh_booleans_mcut_into(api, &mut ret, csgparts);
+        of_mcutm::perform_csgmesh_booleans_mcut(api, &mut ret, csgparts);
     }
     ret
 }

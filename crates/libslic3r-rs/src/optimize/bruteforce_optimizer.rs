@@ -109,7 +109,15 @@ impl AlgBruteForce {
                 // the gridsz==0 edge case matches C++ exactly.
                 let step =
                     (b.max() - b.min()) / (self.grid_size.wrapping_sub(1) as f64);
-                inp[d] = b.min() + idx[d] as f64 * step;
+                // BRUTEFORCE_GRID_FMA_PIN (faithful, R1052): the pin's build contracts `b.min() + idx[d] * step`
+                // into one fused multiply-add (clang, arm64, -ffp-contract=on); the grid point is an ulp off
+                // otherwise (seen against SLA/Rotfinder's find_best_misalignment_rotation). `=0`: the two rounded
+                // operations.
+                inp[d] = if crate::faithful_gate("BRUTEFORCE_GRID_FMA_PIN") {
+                    (idx[d] as f64).mul_add(step, b.min())
+                } else {
+                    b.min() + idx[d] as f64 * step
+                };
             }
 
             // auto score = fn(inp);

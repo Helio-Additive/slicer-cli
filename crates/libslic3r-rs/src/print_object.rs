@@ -10489,9 +10489,11 @@ impl PrintObject {
     /// (:2295-2387), and those places do it.
     /// R1050 COMBINE_INFILL_LIVE: PrintObject.cpp:5724-5832 `void PrintObject::combine_infill()` on the live object:
     /// combine the sparse infill of consecutive layers up to the sparse-infill nozzle diameter ("infill_combination").
-    /// The region config of this crate has no `infill_combination`, so the object's value is read (the same unless a
-    /// part or modifier sets its own); `nozzle_diameter_for_filament` (PrintConfig.cpp:454-469) is the float of the
-    /// live PrintConfig's one nozzle diameter.
+    /// R1052: the region's own `infill_combination` is read (PrintObject.cpp:5730 `region.config().infill_combination
+    /// .value`; the field REGION_CONFIG_INFILL_COMBINATION fills, a part's or modifier's value included); with that
+    /// gate `=0` the field is not filled and the object's value is read as before.
+    /// `nozzle_diameter_for_filament` (PrintConfig.cpp:454-469) is the float of the live PrintConfig's one nozzle
+    /// diameter.
     fn combine_infill_live(&mut self) {
         use crate::clipper::{ClipType, PolyFillType};
         use crate::clipper_utils::ApplySafetyOffset;
@@ -10507,7 +10509,11 @@ impl PrintObject {
             let Some(region) = self.printing_region(region_id) else { continue };
             let (sparse_infill_density, sparse_infill_pattern) = (region.config().fill_density, region.config().fill_pattern);
             //BBS
-            let enable_combine_infill = self.config.infill_combination;
+            let enable_combine_infill = if crate::faithful_gate("REGION_CONFIG_INFILL_COMBINATION") {
+                region.config().infill_combination
+            } else {
+                self.config.infill_combination
+            };
             if !enable_combine_infill || sparse_infill_density == 0. {
                 continue;
             }
@@ -10671,10 +10677,11 @@ impl PrintObject {
             return None;
         }
         let sf = crate::libslic3r::SCALING_FACTOR;
-        // The settings loader keeps `xy_hole_compensation` in `xy_size_compensation` (PrintObjectConfig::set_deserialize's
-        // arm for the key; only `apply_key_value` fills both), so the hole value is read from there when the field of
-        // its own name is 0.
-        let xy_hole = if self.config.xy_hole_compensation != 0.0 {
+        // R1052: `m_config.xy_hole_compensation.value` (PrintObjectSlice.cpp:2273), the field of its own name, which
+        // OBJECT_CONFIG_XY_COMPENSATION_PIN fills (PrintConfig.hpp 1106). With that gate `=0` the settings loader
+        // keeps the value in `xy_size_compensation`, and the hole value is read from there when the field of its own
+        // name is 0, as before.
+        let xy_hole = if crate::faithful_gate("OBJECT_CONFIG_XY_COMPENSATION_PIN") || self.config.xy_hole_compensation != 0.0 {
             self.config.xy_hole_compensation
         } else {
             self.config.xy_size_compensation
