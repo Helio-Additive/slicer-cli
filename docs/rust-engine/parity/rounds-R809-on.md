@@ -282,9 +282,63 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1051 | `reduce_crossing_wall` on the live travels; several objects: the support pass's layer, the last position over an object change and the layer count; the first layer's box with the brim islands' area; `xy_hole_compensation`, `xy_contour_compensation` and `infill_combination` in fields of their own; `convex_hull_3d`, `get_chull_rotations` and Orient's cost texts; eigen-min's float quaternion, angle-axis, hyperplane and line; mcut's debug messages, `perform_csgmesh_booleans_mcut` and `ModelObject::make_boolean` on mcut-min; twenty-three jobs joined the identical list. | GCode, GCode/AvoidCrossingPerimeters, GCodeWriter, Print, PrintConfig, TriangleMesh, Orient, SLA/Rotfinder, SLA/Hollowing, CSGMesh/PerformCSGMeshBooleans, Model, Utils, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1052 | `is_infill_first` from the settings, with ironing after the walls and the tower's flush order; the travels to and from the prime tower through AvoidCrossingPerimeters; several model files by object refused when too close; the first layer's box with the scaled shift; Rotfinder's two rotation searches; the CGAL arm of the CSG booleans; mcut's .off dumps; CGAL's AABB tree ray count; thirty-six jobs joined the identical list. | GCode, GCodeWriter, Print, PrintObject, ToolOrdering, SLA/Rotfinder, Optimize/BruteforceOptimizer, CSGMesh/PerformCSGMeshBooleans, Utils, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1053 | A pass of an extruder with nothing binned for the object walks no instance; AvoidCrossingPerimeters' `init_layer` for every pass; the offsets of arranged model files through the front end's PlateScope; Rotfinder's `find_least_supports_rotation`, `is_on_floor` and scores; the brute-force optimizer; CutSurface's ray counts on cgal-min's AABB tree; `mcDebugOutput`; clipper's enumerators paired; twenty-five jobs joined the identical list. | GCode, Print, GCode/AvoidCrossingPerimeters, main.cpp (PlateScope), SLA/Rotfinder, Optimize/BruteforceOptimizer, Optimize/Optimizer, CutSurface, MeshBoolean, CGAL, clipper | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1054 | `is_obj_overriddable` with the object's flush flags; an arrangement that does not fit refused as `slicer_cli` refuses it; Eigen's constants and index type in eigen-min; `StopCriteria::stop_condition` under the pin's name; six CGAL names paired; two jobs joined the identical list. | ToolOrdering, Print, main.cpp (the arrangement's refusal), Optimize/Optimizer, Eigen, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1054 (a round of a quarter of an hour with a hard deadline, closed the
+  same evening). The fixtures keep R1053's bytes with the round's two new
+  faithful gates on and =0: Majora and the H2D job byte-identical to the
+  one-worker `slicer_cli`, and at 2,863,693 and 4,614,210 / 4,615,158
+  against the kept multi-threaded runs. The three hundred and nine
+  identical jobs keep their bytes and two join them, three hundred and
+  eleven in all.
+  - `IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS` (ToolOrdering.cpp 3874-3883, called
+    per fill at 1006; 3886-3900, 3911): `is_obj_overriddable` is false for
+    an object with neither `flush_into_objects` nor `flush_into_infill`,
+    so its sparse infill does not make the layer `something_overridable`.
+    The port marked the layer on any sparse infill, went on to
+    4027-4028 and set the support interface's override on all 92 layers
+    with supports where the pin does on 4. The tee with a tower,
+    `reduce_crossing_wall` and supports on the second filament goes from
+    99.22% to byte-identical. A tee and a cube arranged with `--slice 1`,
+    a tower and supports: byte-identical. Open: two tees with the same
+    settings, 99.70% (30,084 of 30,175: 45 pairs of travel points 0.011
+    mm off under the supports of the second tool's pass, the first
+    object; `ACP_INIT_LAYER_EVERY_PASS` covers one object only, and
+    switching it on for several gave the same bytes). Not measured:
+    `flush_into_objects` 1, where the pin marks on every wall and fill
+    collection (ToolOrdering.cpp 950, 1006).
+  - `CLI_ARRANGE_FAILED_REFUSAL` (main.cpp 4731-4758, 11342, 13410): an
+    arrangement of model files that does not fit is refused with the
+    pin's `plate_error` event `ArrangeFailed`, its sentence (with the
+    clause for an object that fits only turned by 90 degrees) twice on
+    stderr and exit code 235; result.json carries the sentence and the
+    code. The port exited 156 with a sentence of its own. Not ported: the
+    check for a file larger than the bed before the arrangement (main.cpp
+    4483-4545) and the arm for `--repetitions` (4720-4730). Seen and
+    older than the round: a failed run's result.json of the port carries
+    `settings_replaced_by_presets: []`, the pin's does not.
+  - eigen-min: `Dynamic`, the enumerators of `StorageOptions` and
+    `TransformTraits` (Constants.h 25, 316-325, 453-463) and `Index` /
+    `DenseIndex` (Meta.h 75-82), their values and the layouts of
+    `Vector3d`, `Matrix3d` and Point.hpp's `DontAlign` matrices compared
+    with Eigen 5.0.1 (13 constants, 16 rows). Eleven of Eigen's names
+    have no counterpart yet: the class templates of generic signatures
+    (`Matrix`, `Map`, `MatrixBase`, `ArrayBase`, `PlainObjectBase`) and
+    the float and integer dynamic matrices orient.rs still holds as
+    nalgebra's.
+  - `StopCriteria::stop_condition` (Optimizer.hpp 94) has the pin's name;
+    it was `check_stop_condition`.
+  - CGAL: `Simple_cartesian`, `Filtered_kernel_adaptor`,
+    `Type_equality_wrapper`, the two namespace aliases of MeshBoolean.cpp
+    109-110 and `parameters::visitor` are paired with what cgal-min has.
+    Two are recorded as verified (`parameters::visitor`, the corefinement
+    with a recording visitor against CGAL 5.4; `Simple_cartesian`, the
+    filtered parabola predicates over its three number types); a
+    namespace alias and a declaration nothing uses (the local `Epick` of
+    VoronoiUtilsCgal.cpp 37) are not. `CGAL::Aff_transformation_3`
+    (ColorUtils.cpp 76) is a typedef nothing uses and stays open.
 - R1053 (the workers were stopped by the usage limit six minutes after
   their start and ran again for a quarter of an hour that evening; closed
   the same day). The fixtures keep R1052's bytes with the round's four new

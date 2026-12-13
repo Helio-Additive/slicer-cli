@@ -918,5 +918,83 @@
   "symbol": "boost::polygon::SOURCE_CATEGORY_SEGMENT_END_POINT",
   "rust": "crates/boost-polygon-voronoi/src/lib.rs:SOURCE_CATEGORY_SEGMENT_END_POINT",
   "note": "an enumerator of `enum SourceCategory` (boost/polygon/voronoi_diagram.hpp), 0x2: the `pub const` of the same name and value"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Simple_cartesian",
+  "rust": "crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:CgalPoint",
+  "note": "VoronoiUtilsCgal.cpp 32-34: `K = Simple_cartesian<double>`, whose `Point_2` / `Vector_2` are plain doubles (`CgalPoint`, `CgalVector`); `FK = Simple_cartesian<Interval_nt_advanced>` and `EK = Simple_cartesian<MP_Float>` are the same points with cgal-min's `Interval_nt` and `Mpzf` coordinates, the two stages the filtered predicates run"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Filtered_kernel_adaptor",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:orientation_3",
+  "note": "VoronoiUtilsCgal.cpp 37 declares a local `class Epick : Filtered_kernel_adaptor<Type_equality_wrapper<K::Base<Epick>::Type, Epick>, true>` that nothing in the file uses; it is word for word how CGAL 5.4 declares its own `Epick` (Exact_predicates_inexact_constructions_kernel.h 29-37, `true` = with the static filters), which is cgal-min's Epick"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Type_equality_wrapper",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_2",
+  "note": "VoronoiUtilsCgal.cpp 37, inside the unused local `class Epick`: the wrapper makes the kernel's `Point_2` the type `CGAL::Point_2<Epick>`; cgal-min's Epick has the one `Point_2`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/orient_polygon_soup.rs:orient_polygon_soup",
+  "note": "the namespace alias `CGALProc` (MeshBoolean.cpp 109): the module crates/cgal-min/src/polygon_mesh_processing; the entry points at the alias's first use (MeshBoolean.cpp 148)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing::parameters",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/corefinement.rs:Corefine_parameters",
+  "note": "the namespace alias `CGALParams` (MeshBoolean.cpp 110); its use is `throw_on_self_intersection(true)` (258, 264, 270): the function of that name in corefinement.rs's module `parameters`, which makes a `Corefine_parameters`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::visitor",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/corefinement.rs:corefine",
+  "note": "CutSurface.cpp 1418: the visitor is `corefine`'s `uv` argument (a `User_visitor`); the named parameters chained after it (`edge_is_constrained_map`, `throw_on_self_intersection`) are `Corefine_parameters`"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Dynamic",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:DYNAMIC",
+  "note": "`const int Dynamic = -1` (Eigen/src/Core/util/Constants.h 25): the `pub const` of the same value; compared with Eigen 5.0.1 by crates/eigen-min/tests/eigen_constants_native_parity.rs, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::DontAlign",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:DONT_ALIGN",
+  "note": "an enumerator of `enum StorageOptions` (Constants.h 316-325), 0x2: the `pub const` of the same value; the layouts it gives Vec3d / Matrix3d / Matrix4d (24, 72, 128 bytes, alignment 8) are those of eigen-min's arrays; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::RowMajor",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:ROW_MAJOR",
+  "note": "an enumerator of `enum StorageOptions` (Constants.h 316-325), 0x1: the `pub const` of the same value; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Affine",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:AFFINE",
+  "note": "an enumerator of `enum TransformTraits` (Constants.h 453-463), 0x2: the `pub const` of the same value, with Isometry, AffineCompact and Projective beside it; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Index",
+  "rust": "crates/eigen-min/src/core/util/meta.rs:Index",
+  "note": "`typedef EIGEN_DEFAULT_DENSE_INDEX_TYPE Index` (Meta.h 82; Macros.h 30-31: std::ptrdiff_t): `isize`; size and signedness compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXd::Index",
+  "rust": "crates/eigen-min/src/core/util/meta.rs:Index",
+  "note": "the dense objects' `Index` is `Eigen::Index` (std::is_same checked by the generator): the one `isize` alias, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3d",
+  "rust": "crates/eigen-min/src/scalar.rs:V3",
+  "note": "`Matrix<double, 3, 1>`: eigen-min's `[f64; 3]` (x, y, z in order), the argument and result type of its 3-vector functions; size 24 and alignment 8 compared with Eigen 5.0.1 (with and without DontAlign), R1054"
  }
 ]

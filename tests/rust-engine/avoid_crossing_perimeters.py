@@ -24,6 +24,12 @@ initialised for every instance of every extruder's pass (GCode.cpp 5829-5840), w
 support layer (default spacing and the layer below, 503-506, 1130-1133), not from the object layer an earlier pass
 of the layer travelled on. It fails with that gate `=0`.
 
+`tee-tower-supports-filament-2` (R1054 IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS): that job with `support_filament` 2 (the
+interface on any filament, `flush_into_support` on, `flush_into_infill` off). The object's sparse infill does not
+make a layer overridable when the object flushes into neither its infill nor itself (ToolOrdering.cpp 3874-3883),
+and a base-only support layer of a set filament does not either (3886-3900), so only the layers with an interface
+run the `print_wipe_extrusions` round (GCode.cpp 5826-5828). It fails with that gate `=0`.
+
 Usage: python3 avoid_crossing_perimeters.py <slicer_cli-rust>
 """
 import hashlib
@@ -65,6 +71,12 @@ CASES = {
                                             "wipe_tower_y": ["200"], "enable_support": "1",
                                             "support_type": "normal(auto)"},
                            ("a7fa4f3e09b811045d2d7557dcc4302259639ddfc7337529a1351377571105e0", 24464)),
+    "tee-tower-supports-filament-2": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"],
+                                                       "filament_map": ["1", "1"], "sparse_infill_filament": "2",
+                                                       "wipe_tower_x": ["200"], "wipe_tower_y": ["200"],
+                                                       "enable_support": "1", "support_type": "normal(auto)",
+                                                       "support_filament": "2"},
+                                      ("1aa6e0b65363df588c8f7e512e66271d5e4a89455c753ecf0ee104b6e03651a4", 25146)),
 }
 
 

@@ -201,9 +201,10 @@ impl StopCriteria {
 
     /// Evaluate the stop condition. Returns true if optimization should stop.
     /// C++ getter overload `bool stop_condition() { return m_stop_condition(); }`.
-    /// Renamed here because Rust cannot overload the setter name.
+    /// It keeps the pin's name; the setter overload of the same name is `set_stop_condition`, because Rust
+    /// cannot overload.
     /// Optimizer.hpp:94
-    pub fn check_stop_condition(&self) -> bool {
+    pub fn stop_condition(&self) -> bool {
         match &self.stop_condition {
             Some(cond) => cond(),
             None => false,
@@ -386,7 +387,7 @@ mod tests {
         assert!(sc.get_rel_score_diff().is_nan());
         assert!(sc.get_stop_score().is_nan());
         assert_eq!(sc.get_max_iterations(), 0.0);
-        assert!(!sc.check_stop_condition());
+        assert!(!sc.stop_condition());
     }
 
     #[test]
@@ -407,7 +408,7 @@ mod tests {
     fn test_stop_condition() {
         let mut sc = StopCriteria::new();
         sc.set_stop_condition(|| true);
-        assert!(sc.check_stop_condition());
+        assert!(sc.stop_condition());
     }
 
     #[test]

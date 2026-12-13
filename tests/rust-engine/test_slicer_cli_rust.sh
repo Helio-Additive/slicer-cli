@@ -300,6 +300,11 @@ expect_exit threemf-inline-objects 0 -- python3 "$ROOT/tests/rust-engine/threemf
 # volumes' convex hulls (Model.hpp 1257-1272), which the Model of several files now carries.
 expect_exit several-files-clearance 0 -- python3 "$ROOT/tests/rust-engine/several_files_clearance.py" "$BIN"
 
+# R1054 CLI_ARRANGE_FAILED_REFUSAL: twelve cubes by object with --slice 1 do not all land on the bed; the plate is
+# refused as slicer_cli refuses it (main.cpp 4731-4759, 11339-11343): the plate_error event ArrangeFailed, the
+# outcome's string on stderr and in result.json, exit status 235.
+expect_exit arrange-does-not-fit 0 -- python3 "$ROOT/tests/rust-engine/arrange_does_not_fit.py" "$BIN"
+
 # The seam placer's visibility search radius in double (SeamPlacer.cpp 624, PI is libslic3r.h's double): the tee at
 # layer height 0.12 with aligned seams, without and with a prime tower.
 expect_exit seam-search-radius 0 -- python3 "$ROOT/tests/rust-engine/seam_search_radius.py" "$BIN"

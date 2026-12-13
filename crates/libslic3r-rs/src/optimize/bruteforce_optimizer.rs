@@ -70,7 +70,7 @@ impl AlgBruteForce {
     {
         // Check stop condition
         // BruteforceOptimizer.hpp:42
-        if self.stc.check_stop_condition() {
+        if self.stc.stop_condition() {
             return false;
         }
 

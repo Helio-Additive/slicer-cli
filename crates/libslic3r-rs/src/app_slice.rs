@@ -2356,8 +2356,15 @@ fn cli_model_files_arranged_offsets(
         }
         scope
     });
-    let placed = cli_arrange_model_files(&mut model, &mut config, false, "")
-        .context("Arranging failed: not all objects fit on the plate")?;
+    let placed = match cli_arrange_model_files(&mut model, &mut config, false, "") {
+        Ok(placed) => placed,
+        // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
+        // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
+        Err(detail) if crate::faithful_gate("CLI_ARRANGE_FAILED_REFUSAL") => {
+            return Err(anyhow::Error::new(ArrangeRefusal { detail }));
+        }
+        Err(_) => anyhow::bail!("Arranging failed: not all objects fit on the plate"),
+    };
     // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre (emitted inside the scope).
     cli_emit_arranged_event(&placed, &config);
     if let Some(scope) = plate_scope {
@@ -5817,6 +5824,38 @@ impl GcodePathConflictRefusal {
     }
 }
 
+/// R1054 CLI_ARRANGE_FAILED_REFUSAL (faithful): the plate's arrangement left an object off the bed (main.cpp
+/// 4731-4759 `arrange_on_bed`): CLI_OBJECT_ARRANGE_FAILED with the sentence of `detail`, the `plate_error` event
+/// `ArrangeFailed` (4758), and the run ended at 11339-11343.
+#[derive(Debug)]
+pub struct ArrangeRefusal {
+    pub detail: String,
+}
+
+impl std::fmt::Display for ArrangeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.error_string())
+    }
+}
+
+impl std::error::Error for ArrangeRefusal {}
+
+impl ArrangeRefusal {
+    /// main.cpp 3189-3196 `set_outcome_failure`: the code's sentence, then " " and the detail.
+    pub fn error_string(&self) -> String {
+        format!("{} {}", cli_error_sentence(crate::utils::CLI_OBJECT_ARRANGE_FAILED), self.detail)
+    }
+
+    /// main.cpp 4758 `emit_event`: the record on stdout, keys in nlohmann's (sorted) order.
+    pub fn event_record(&self) -> String {
+        let mut m = serde_json::Map::new();
+        m.insert("event".into(), "plate_error".into());
+        m.insert("message".into(), self.detail.clone().into());
+        m.insert("tag".into(), "ArrangeFailed".into());
+        format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m))
+    }
+}
+
 /// R1047 CLI_POST_SLICE_CHECKS (faithful): the slice mode's checks after the export (main.cpp 5361-5423
 /// `post_slice_checks`, run at 12232), a failed one ending the plate with its code: the sentence, then the detail.
 #[derive(Debug)]
@@ -9019,7 +9058,7 @@ pub(crate) fn cli_arrange_model_files(
     config: &mut DynamicPrintConfig,
     enable_timelapse: bool,
     printer_model_id: &str,
-) -> Option<Vec<(String, f64, f64)>> {
+) -> std::result::Result<Vec<(String, f64, f64)>, String> {
     for object in model.objects.iter_mut() {
         object.ensure_on_bed(false);
     }
@@ -9055,8 +9094,45 @@ pub(crate) fn cli_arrange_model_files(
     // main.cpp 4713-4714
     crate::arrange::arrange(&mut selected, &unselected, &beds, &params);
     crate::arrange::arrange(&mut unprintable, &crate::arrange::ArrangePolygons::new(), &beds, &params);
-    if selected.iter().any(|ap| ap.bed_idx != 0) {
-        return None;
+    // main.cpp 4731-4759: every selected item must land on this plate; the ones that did not are named, and of
+    // those the ones whose box does not fit the bed as it stands (4738-4741).
+    let mut off_bed = String::new();
+    let mut only_turned = String::new();
+    let mut bed = crate::bounding_box::BoundingBoxf::new();
+    for pt in &cli_arrange_points(config, "printable_area") {
+        bed.merge_point(*pt);
+    }
+    for (k, ap) in selected.iter().enumerate() {
+        if ap.bed_idx == 0 {
+            continue;
+        }
+        off_bed += if off_bed.is_empty() { "'" } else { ", '" };
+        off_bed += &ap.name;
+        off_bed += "'";
+        let (oi, ii) = owners[k];
+        let object = &model.objects[oi];
+        let size = object.instance_bounding_box(ii, false).size();
+        if !(size.x <= bed.size().x + crate::libslic3r::EPSILON && size.y <= bed.size().y + crate::libslic3r::EPSILON) {
+            only_turned += if only_turned.is_empty() { "'" } else { ", '" };
+            only_turned += &object.name;
+            only_turned += "'";
+        }
+    }
+    if !off_bed.is_empty() {
+        // 4744-4756
+        let mut detail = format!(
+            "These objects do not fit on the {} bed together: {}. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+            cli_bed_size_text(config),
+            off_bed
+        );
+        if !only_turned.is_empty() {
+            detail += &format!(
+                " {} fit{} the bed only turned 90 degrees, which this arrange does not do; turn it in the file.",
+                only_turned,
+                if only_turned.contains(',') { "" } else { "s" }
+            );
+        }
+        return Err(detail);
     }
     for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
         for (ap, &(oi, ii)) in aps.iter().zip(owners.iter()) {
@@ -9069,7 +9145,7 @@ pub(crate) fn cli_arrange_model_files(
     for object in model.objects.iter_mut() {
         object.ensure_on_bed(false);
     }
-    Some(
+    Ok(
         model
             .objects
             .iter()

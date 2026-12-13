@@ -9054,5 +9054,35 @@
   "functions": [
    "mcDebugOutput"
   ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1054,
+  "evidence": "crates/eigen-min/tests/eigen_constants_native_parity.rs (eigen_constants_match_the_pin) against crates/eigen-min/tests/data/eigen_constants/gen.cpp (built against the headers of Eigen 5.0.1 alone; the generator prints the version and the test requires 5.0.1): the values of Dynamic (-1), of the four enumerators of StorageOptions (ColMajor 0, RowMajor 1, AutoAlign 0, DontAlign 2), of the four of TransformTraits (Isometry 1, Affine 2, AffineCompact 18, Projective 32) and of the SVD's four DecompositionOptions equal the constants of eigen-min's core/util/constants.rs; Eigen::Index, DenseIndex and MatrixXd::Index (std::is_same with Eigen::Index) are 8 bytes and signed as core/util/meta.rs's Index and DenseIndex; Vector3d and Matrix<double, 3, 1, DontAlign> are 24 bytes with alignment 8 as scalar.rs's V3, Matrix3d with and without DontAlign 72 / 8 as core/matrix.rs's Matrix3d, Matrix<double, 4, 4, DontAlign> 128 / 8 as scalar.rs's M4: 13 constants and 16 index and layout rows, 0 differ. Constants, a type alias and layouts only: no function body is compared here. The sizes are those of a 64-bit target. Default build and CARGO_INCREMENTAL=0: test result ok, 1 passed, 0 failed.",
+  "functions": [
+   "Eigen::Affine",
+   "Eigen::DontAlign",
+   "Eigen::Dynamic",
+   "Eigen::Index",
+   "Eigen::MatrixXd::Index",
+   "Eigen::RowMajor",
+   "Eigen::Vector3d"
+  ]
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1054,
+  "evidence": "CutSurface.cpp 1418's parameters::visitor(visitor) is the uv argument of cgal-min's corefine: crates/cgal-min/tests/corefine_native_parity.rs against crates/cgal-min/tests/data/corefine/gen.cpp calls corefine with a recording User_visitor (and with Default_visitor) and compares with CGAL 5.4's corefine, 1 / 0, default build; crates/libslic3r-rs/tests/cut_surface_native_parity.rs, whose cgal_min_corefine hands the engine's visitor to the same corefine, 2 / 0, default build.",
+  "functions": [
+   "CGAL::parameters::visitor"
+  ]
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1054,
+  "evidence": "VoronoiUtilsCgal.cpp 32-34's K / FK / EK (Simple_cartesian of double, Interval_nt_advanced and MP_Float): crates/libslic3r-rs/tests/voronoi_utils_cgal_native_parity.rs (parabola_predicates_native_parity) runs both filtered predicates on CgalPoint arguments, their interval stage and exact stage on cgal-min's Interval_nt and Mpzf, against the pin's, 1 / 0, default build. Simple_cartesian is a kernel type: what is compared is what the predicates compute over its three number types.",
+  "functions": [
+   "CGAL::Simple_cartesian"
+  ]
  }
 ]

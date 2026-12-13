@@ -245,7 +245,7 @@ pub mod detail {
             // NLoptOptimizer.hpp:85-86
             //   if (std::get<1>(*tdata)->m_stopcr.stop_condition())
             //       nlopt_force_stop(std::get<2>(*tdata));
-            if self.m_stopcr.check_stop_condition() {
+            if self.m_stopcr.stop_condition() {
                 force_stop();
             }
 

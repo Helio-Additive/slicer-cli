@@ -112,6 +112,16 @@ where
             let _ = out.flush();
             return (format!("Error: {}", refusal.error_string()), slicer::utils::CLI_GCODE_PATH_CONFLICTS);
         }
+        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ArrangeRefusal>() {
+            // R1054 CLI_ARRANGE_FAILED_REFUSAL: main.cpp 4758 the plate_error event on stdout, 11342 and 13410 the
+            // outcome's string on stderr (twice), CLI_OBJECT_ARRANGE_FAILED's exit status.
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(refusal.event_record().as_bytes());
+            let _ = out.flush();
+            let sentence = refusal.error_string();
+            return (format!("Error: {sentence}\nError: {sentence}"), slicer::utils::CLI_OBJECT_ARRANGE_FAILED);
+        }
         if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PostSliceRefusal>() {
             // main.cpp 11080 / 11290: "Error: " and the outcome's string on stderr, the code's exit status.
             return (format!("Error: {}", refusal.error_string()), refusal.code);
@@ -355,7 +365,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         let conflict = e
                             .downcast_ref::<slicer::app_slice::GcodePathConflictRefusal>()
                             .map(|r| r.error_string())
-                            .or_else(|| e.downcast_ref::<slicer::app_slice::PostSliceRefusal>().map(|r| r.error_string()));
+                            .or_else(|| e.downcast_ref::<slicer::app_slice::PostSliceRefusal>().map(|r| r.error_string()))
+                            .or_else(|| e.downcast_ref::<slicer::app_slice::ArrangeRefusal>().map(|r| r.error_string()));
                         let (sentence, code) = failed(e);
                         // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
                         // FIDELITY-NOTE: the official sentence alone, without the engine's detail.

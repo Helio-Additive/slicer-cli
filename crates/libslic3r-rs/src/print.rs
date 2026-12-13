@@ -11585,8 +11585,15 @@ impl Print {
                 };
                 let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
                 // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
+                // R1054 IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS (faithful): WipingExtrusions::is_obj_overriddable
+                // (ToolOrdering.cpp 3874-3883, called per fill at 1006) is false for an object with neither
+                // flush_into_objects nor flush_into_infill, so its sparse infill does not make the layer
+                // `something_overridable` (3911): a layer whose supports are not overridable either (a set
+                // support_filament, ToolOrdering.cpp 3886-3900) marks nothing. `=0`: any sparse infill marks the layer.
+                let obj_flush_flags = crate::faithful_gate("IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS");
                 if wiping_objects.iter().any(|o| {
-                    o.regions.as_ref().is_some_and(|rs| {
+                    (!obj_flush_flags || o.flush_into_objects || o.flush_into_infill)
+                        && o.regions.as_ref().is_some_and(|rs| {
                         rs.iter().any(|r| r.fills.iter().any(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill))
                     })
                 }) {

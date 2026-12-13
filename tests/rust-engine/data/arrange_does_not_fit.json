@@ -1,0 +1,31 @@
+{
+ "note": "Twelve copies of tests/rust-engine/fixtures/Cube_25.6.stl on calib_base's settings with print_sequence 'by object', with --slice 1 (arranged): four do not land on the bed. The plate_error event, the 'Error:' lines of stderr and result.json's error_string and return_code of a slicer_cli build limited to one worker, recorded twice with the same bytes (R1054). Exit status 235, no G-code.",
+ "files": [
+  "cube_00.stl",
+  "cube_01.stl",
+  "cube_02.stl",
+  "cube_03.stl",
+  "cube_04.stl",
+  "cube_05.stl",
+  "cube_06.stl",
+  "cube_07.stl",
+  "cube_08.stl",
+  "cube_09.stl",
+  "cube_10.stl",
+  "cube_11.stl"
+ ],
+ "exit": 235,
+ "events": [
+  {
+   "event": "plate_error",
+   "message": "These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+   "tag": "ArrangeFailed"
+  }
+ ],
+ "stderr_errors": [
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+ ],
+ "error_string": "An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+ "return_code": -21
+}
