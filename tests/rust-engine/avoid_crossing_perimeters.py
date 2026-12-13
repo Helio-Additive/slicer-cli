@@ -18,6 +18,12 @@ the object on the external boundaries again (1376). The whole G-code's SHA-256 a
 slicer_cli build limited to one worker (run twice with the same bytes). Every case fails with
 AVOID_CROSSING_PERIMETERS_LIVE=0, and `tee-tower` with TOWER_TRAVELS_AVOID_CROSSING=0.
 
+`tee-tower-supports` (R1053 ACP_INIT_LAYER_EVERY_PASS): the tower job with normal(auto) supports. The planner is
+initialised for every instance of every extruder's pass (GCode.cpp 5829-5840), which clears its boundaries
+(AvoidCrossingPerimeters.cpp 1452-1455): the pass that starts with the supports builds the inner boundary from the
+support layer (default spacing and the layer below, 503-506, 1130-1133), not from the object layer an earlier pass
+of the layer travelled on. It fails with that gate `=0`.
+
 Usage: python3 avoid_crossing_perimeters.py <slicer_cli-rust>
 """
 import hashlib
@@ -54,6 +60,11 @@ CASES = {
     "tee-tower": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
                                    "sparse_infill_filament": "2", "wipe_tower_x": ["200"], "wipe_tower_y": ["200"]},
                   ("f3436e406deed0ef38cd7e8cc1d1ec7d61ae2c52336c690899dbd31dd32cc6ff", 21286)),
+    "tee-tower-supports": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+                                            "sparse_infill_filament": "2", "wipe_tower_x": ["200"],
+                                            "wipe_tower_y": ["200"], "enable_support": "1",
+                                            "support_type": "normal(auto)"},
+                           ("a7fa4f3e09b811045d2d7557dcc4302259639ddfc7337529a1351377571105e0", 24464)),
 }
 
 

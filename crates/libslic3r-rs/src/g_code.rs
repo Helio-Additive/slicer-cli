@@ -5813,6 +5813,13 @@ struct LiveAvoidCrossing {
     /// `m_last_obj_copy` (GCode.cpp 5868-5872): the object and its instance shift
     last_obj_copy: Option<(usize, (i64, i64))>,
     planned: Option<LivePlannedTravel>,
+    /// R1053 ACP_INIT_LAYER_EVERY_PASS: what `init_layer(*m_layer)` read of the entry's layer (`layer.lslices`,
+    /// `get_external_perimeter_width(layer)`; None: the support layer, which has no `lslices`), kept for the
+    /// passes after the first, and how many passes of the entry walked its instance so far.
+    init_layer_args: Option<(Vec<crate::geometry::ExPolygon>, f32)>,
+    instance_passes: usize,
+    /// one object with one instance: the pass's instance is the entry's
+    init_layer_every_pass: bool,
 }
 
 thread_local! {
@@ -5843,6 +5850,9 @@ pub fn avoid_crossing_begin(
             max_travel_detour_distance,
             last_obj_copy: None,
             planned: None,
+            init_layer_args: None,
+            instance_passes: 0,
+            init_layer_every_pass: false,
         })
     });
 }
@@ -5891,6 +5901,56 @@ pub fn avoid_crossing_init_layer(
                 st.acp.use_external_mp_once();
             }
             st.last_obj_copy = Some(object_copy);
+            st.init_layer_args = layer.map(|layer| {
+                (layer.lslices.clone(), crate::gcode::avoid_crossing_perimeters::get_external_perimeter_width(layer))
+            });
+            st.instance_passes = 0;
+            st.init_layer_every_pass = false;
+        }
+    });
+}
+
+/// R1053 ACP_INIT_LAYER_EVERY_PASS: the entry just initialised is the print's only object (one instance), so
+/// every pass of the layer's tool loop that walks an instance walks this one ([`avoid_crossing_init_layer_pass`]).
+pub fn avoid_crossing_init_layer_every_pass(single_instance: bool) {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.init_layer_every_pass = single_instance;
+        }
+    });
+}
+
+/// R1053 ACP_INIT_LAYER_EVERY_PASS (faithful): GCode.cpp 5829-5840 runs `m_layer = layer_to_print.layer(); if
+/// (m_config.reduce_crossing_wall) m_avoid_crossing_perimeters.init_layer(*m_layer);` for every instance of every
+/// extruder's pass and of both `print_wipe_extrusions` rounds, so each pass starts with `m_internal` and
+/// `m_external` cleared (AvoidCrossingPerimeters.cpp 1452-1455) and builds them from the layer that is `m_layer`
+/// at its first travel: the support layer's when the pass starts with the supports (5875; default spacing and the
+/// layer below, cpp 1130-1133, 503-506). The port initialised once per layer entry, so a later pass kept the
+/// boundaries an earlier one had built from the object layer. The entry's first pass is the initialisation
+/// [`avoid_crossing_init_layer`] made; each later one repeats it here, before the pass's `; OBJECT_ID` line.
+/// `=0`: once per entry.
+pub fn avoid_crossing_init_layer_pass() {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            if !st.init_layer_every_pass || !crate::faithful_gate("ACP_INIT_LAYER_EVERY_PASS") {
+                return;
+            }
+            st.instance_passes += 1;
+            if st.instance_passes == 1 {
+                return;
+            }
+            // 5837 `m_layer = layer_to_print.layer()`
+            if st.on_support_layer && st.other_inputs.is_some() {
+                std::mem::swap(&mut st.inputs, &mut st.other_inputs);
+                st.on_support_layer = false;
+            }
+            match st.init_layer_args.take() {
+                Some((lslices, width)) => {
+                    st.acp.init_layer_from(&lslices, &|| width);
+                    st.init_layer_args = Some((lslices, width));
+                }
+                None => st.acp.init_layer_from(&[], &|| 0.0),
+            }
         }
     });
 }

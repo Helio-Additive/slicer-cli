@@ -946,7 +946,7 @@ fn get_perimeter_spacing_external<P: PrintObjectsLayers + ?Sized>(layer: &Layer,
 }
 
 // AvoidCrossingPerimeters.cpp:531-547 — get_external_perimeter_width
-fn get_external_perimeter_width(layer: &Layer) -> f32 {
+pub(crate) fn get_external_perimeter_width(layer: &Layer) -> f32 {
     let mut regions_count: usize = 0;
     let mut perimeter_width: f32 = 0.0;
     // AvoidCrossingPerimeters.cpp:536-540

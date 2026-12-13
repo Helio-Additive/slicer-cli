@@ -50,8 +50,15 @@ fn aabb_tree_ray_native_parity() {
             small[nf] += 1;
         }
         // CutSurface.cpp 2867-2869: `Tree tree; tree.insert(faces(model)...); tree.build();`
-        let mut tree = Tree::new(&mesh);
+        // (AABB_tree.h 681-686 the empty tree, 729-746 `insert`)
+        let mut tree = Tree::default();
+        assert!(tree.empty(), "mesh {meshes}: the default tree is empty");
+        tree.insert(mesh.faces());
+        assert!(!tree.empty(), "mesh {meshes}: the tree after insert");
         tree.build(&mesh);
+        // the constructor from the range of faces, as TextureToColor/ColorUtils.cpp builds its tree
+        let mut tree_of_range = Tree::new(&mesh);
+        tree_of_range.build(&mesh);
         let mut ray = 0usize;
         while i < lines.len() && lines[i].starts_with("R ") {
             let t: Vec<&str> = lines[i].split(' ').collect();
@@ -60,6 +67,8 @@ fn aabb_tree_ray_native_parity() {
             let want: usize = t[7].parse().unwrap();
             let got = tree.number_of_intersected_primitives(&mesh, &a, &b);
             assert_eq!(got, want, "mesh {meshes} ({nf} faces), ray {ray}: {a:?} -> {b:?}");
+            let got_of_range = tree_of_range.number_of_intersected_primitives(&mesh, &a, &b);
+            assert_eq!(got_of_range, want, "mesh {meshes} ({nf} faces), ray {ray}, the tree of the range: {a:?} -> {b:?}");
             rays += 1;
             hits += (want > 0) as usize;
             most = most.max(want);

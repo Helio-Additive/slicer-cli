@@ -890,8 +890,9 @@ fn cut_surface_stages_equal_to_the_pin() {
 }
 
 /// The functions of CutSurface.cpp that `cut_surface` never calls, against the pin's (the `D_`
-/// records): the count of the triangles a ray intersects (`create_trees` and the tree, which the
-/// port computes without CGAL's tree), `ModelCut2index::calc_index` and `calc_id`, `calc_size_sq`,
+/// records): the count of the triangles a ray intersects (`create_trees` and the tree: cgal-min's
+/// `aabb_tree::Tree`, or with `CUT_SURFACE_CGAL_AABB_TREE=0` the test of every face),
+/// `ModelCut2index::calc_index` and `calc_id`, `calc_size_sq`,
 /// `find_close_point`, and `IntersectionSources` as the visitor of a replayed corefinement with
 /// `create_face_types` over what it wrote and `bounding_box` of a patch.
 #[test]

@@ -14,6 +14,12 @@ R1052 INFILL_FIRST_IRONING_AFTER_WALLS). The whole G-code's SHA-256 and line cou
 limited to one worker (run twice with the same bytes). Every case fails with IS_INFILL_FIRST_LIVE=0, and
 `tee-ironing` with INFILL_FIRST_IRONING_AFTER_WALLS=0.
 
+`tee-tower-flush-infill` (R1053 PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE): two filaments, the sparse infill with the
+second, a prime tower and `flush_into_infill`. On the layer where every sparse infill collection of the tool the
+layer starts with is flushed into by the next tool, that tool's pass has nothing binned for it and walks no instance
+(GCode.cpp 5542-5543, 5788, 5826-5843): only `; PURGING FINISHED`, no `; OBJECT_ID` line. It fails with that gate
+`=0`.
+
 Usage: python3 infill_first.py <slicer_cli-rust>
 """
 import hashlib
@@ -53,6 +59,11 @@ CASES = {
                        ("77cb642e87e5eb961f642decb91e67b099908967feadbf86c279b7109a294c45", 6934)),
     "tee-ironing": (TEE, "tee.stl", {"ironing_type": "solid"},
                     ("3c94bb1b692da257f67f4ef9d772915e2143b731488888bd0ff3bb7c0fbe50b0", 9148)),
+    "tee-tower-flush-infill": (TEE, "tee.stl",
+                               {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+                                "sparse_infill_filament": "2", "wipe_tower_x": ["200"], "wipe_tower_y": ["200"],
+                                "flush_into_infill": "1"},
+                               ("ba4ebc5310c44ca73396e887814241bc6ffc11289612445816dd266a01f3847f", 12071)),
 }
 
 

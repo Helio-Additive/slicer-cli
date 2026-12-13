@@ -315,7 +315,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1052) |
+| Fixture | As brought over (R808) | Now (R1053) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -326,12 +326,12 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1052:
+missing most often. Lines of the oracle's body the port has verbatim, at R1053:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
 and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1052 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+On the H2D Majora job, R1053 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
 4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
 two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
@@ -844,6 +844,23 @@ Thirty-six jobs joined the byte-identical list, two hundred and
 eighty-four in all. Majora and the H2D job stay byte-identical to the
 one-worker `slicer_cli`; the fixtures keep their bytes.
 
+R1053's workers were stopped by the usage limit six minutes after their
+start and ran again for a quarter of an hour that evening; every test of
+theirs was run again at the close. A pass of an extruder that has nothing
+binned for an object walks no instance and writes no object label
+(GCode.cpp 5542-5543, 5826-5843), and AvoidCrossingPerimeters' layer is
+initialised for every pass (5829-5840), so a tower with supports and
+`reduce_crossing_wall` and a tower that flushes into infill are
+byte-identical. Model files arranged with `--slice` take their offsets
+through the front end's `PlateScope` (main.cpp 7942-7994), whose round trip
+puts the first file one scaled unit lower. SLA's
+`find_least_supports_rotation`, `is_on_floor` and Rotfinder's scores, the
+brute-force optimizer and MeshBoolean's `mcDebugOutput` are equal to the
+pin's; CutSurface's ray counts run on cgal-min's AABB tree. Twenty-five
+jobs joined the byte-identical list, three hundred and nine in all. Majora
+and the H2D job stay byte-identical to the one-worker `slicer_cli`; the
+fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1094,9 +1111,12 @@ object per build item, and the arrangement's settings read as doubles
   origin is 0.
 - Several model files (#35): without `--slice` they are sliced together,
   placed as on load and not arranged (R1050, main.cpp 11028-11036), and
-  refused when printed by object too close to each other (R1052). Three
-  files arranged with `--slice 1` and printed by object differ in 21 fill
-  lines of the first object by 0.001 mm (open). With
+  refused when printed by object too close to each other (R1052). Files
+  arranged with `--slice 1` take their offsets through the front end's
+  `PlateScope` since R1053 (main.cpp 7942-7994). Four files by object
+  that do not fit the bed are refused by both programs, by `slicer_cli`
+  with exit code 235 and its `plate_error` event, by the port with exit
+  code 156 and a sentence of its own (open). With
   `--slice`, `slicer_cli`
   arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
   engine has the no-fit polygon of two convex shapes and the placer's bed and
@@ -1170,18 +1190,20 @@ object per build item, and the arrangement's settings read as doubles
   with `xy_hole_compensation` 0.1 are at 99.86% and 99.87% in order (the
   geometry is equal; empty gap-fill comments and cooling speeds differ on
   five layers). `reduce_crossing_wall` is live since R1051 and
-  `is_infill_first` since R1052, also together and with a prime tower.
-  Open: the tee with a tower, supports and `reduce_crossing_wall` (99.58%
-  in order: the detour of the travel to the tower after the support pass
-  is 0.011 mm further in), and infill first with a tower that flushes
-  into infill (99.98%: one object label written twice on one layer). The Hilbert curve
+  `is_infill_first` since R1052, also together and with a prime tower;
+  with supports as well, and with a tower that flushes into infill,
+  since R1053. Open: supports on the second filament with a tower and
+  `flush_into_support` (99.22% in order: the port writes
+  `; PURGING FINISHED` and an object label on 92 layers, the pin on 4). The Hilbert curve
   is at 99.94% (its clip is an approximation).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 61.9% of the
-  symbols libslic3r uses from those libraries are ported or verified (253
-  of 409; 35 of them mcut.h's enumerators and typedefs), and 25
+  R1041 is that only mathematics for slicing is ported. 73.1% of the
+  symbols libslic3r uses from those libraries are ported or verified (299
+  of 409; 35 of them mcut.h's enumerators and typedefs, and 42 clipper's
+  and boost::polygon's enumerators and types, which were ported and are
+  paired by name since R1053), and 25
   engine call sites still use a crates.io stand-in (nalgebra, earcutr and
   boostvoronoi: twenty-two in the off arms of faithful gates, and
   boostvoronoi's other three called only from such arms). Threads, JSON, serialization, archives, XML, number
@@ -1210,7 +1232,8 @@ object per build item, and the arrangement's settings read as doubles
   tests (R1050, R1051). In the pin only the desktop app's screens call
   them, so no job reaches them. The CGAL arm of the CSG booleans gives
   the pin's meshes too, and the .off files the library's kernel writes for
-  a verbose debug context are written, the same names and bytes (R1052). CGAL's corefinement takes three orders
+  a verbose debug context are written, the same names and bytes (R1052).
+  CutSurface's ray counts run on cgal-min's AABB tree (R1053). CGAL's corefinement takes three orders
   from where the allocator placed memory (the two meshes, the face and
   edge box lists, the triangulation's face blocks): the port takes them as
   inputs, and MeshBoolean and CutSurface fix them (the pin's own layout

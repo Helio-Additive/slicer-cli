@@ -2797,6 +2797,8 @@ impl Print {
                         support_inputs,
                         (ltp.object_idx, object.instance_shift.unwrap_or((0, 0))),
                     );
+                    // R1053 ACP_INIT_LAYER_EVERY_PASS: GCode.cpp 5829-5840, once more in every later pass.
+                    exporter::avoid_crossing_init_layer_every_pass(self.objects.len() == 1);
                 }
 
                 // GCode.cpp:4589-4602 -- M624 label object start
@@ -3173,7 +3175,10 @@ impl Print {
                         _ => true,
                     }
                 };
-                let mut support_pass = |writer: &mut crate::gcode::GCodeWriter, tool: usize, wipe_pass: bool| {
+                let mut support_pass = |writer: &mut crate::gcode::GCodeWriter,
+                                        tool: usize,
+                                        wipe_pass: bool,
+                                        query: Option<&mut bool>| {
                     use crate::extrusion_entity::ExtrusionRole;
                     let Some((support_set, interface_set)) = support_passes_export else { return };
                     let Some(fills) = support_fills_of.filter(|f| !f.entities.is_empty()) else { return };
@@ -3256,6 +3261,12 @@ impl Print {
                     } else {
                         return;
                     };
+                    // R1053 PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE: only asked whether this tool has the supports
+                    // (GCode.cpp 5415-5421 `object_by_extruder(by_extruder, ..)`).
+                    if let Some(binned) = query {
+                        *binned = true;
+                        return;
+                    }
                     // GCode.cpp 5893-5904: printed in the wipe pass when a tool change flushed into it, else in the
                     // extruder's own pass; the supports' brim in the latter only (5876).
                     let is_overridden = if pass_role == ExtrusionRole::SupportMaterialInterface {
@@ -3406,6 +3417,9 @@ impl Print {
                         &object_feature_tools,
                         wiping_overrides,
                         if object_id_per_pass { Some(label_id) } else { None },
+                        // The supports are in the tool loop, or the layer has none (the query answers for them).
+                        crate::faithful_gate("PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE")
+                            && (support_in_tool_loop || support_fills_of.map_or(true, |f| f.entities.is_empty())),
                         self.wipe_tower_cpp_results,
                         pass_tool.map(|tool| (tool, pass_tower_pending, pass_origin, pass_start_str.take())),
                         wipe_phase,
@@ -8267,7 +8281,9 @@ fn emit_layer_by_island(
     mut before_first_islands: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter)>,
     // R1035 SUPPORT_FILAMENT_PASSES: the layer's supports of one extruder's pass, after its `; OBJECT_ID` line
     // (GCode.cpp 5895-5912), called with the pass's tool; None: the supports were printed before the tool loop.
-    mut support_pass: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter, usize, bool)>,
+    // R1053 PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE: with the fourth argument `Some(flag)` the step prints nothing and
+    // sets the flag when the layer's supports are binned for that tool (GCode.cpp 5415-5421), in either pass.
+    mut support_pass: Option<&mut dyn FnMut(&mut crate::gcode::GCodeWriter, usize, bool, Option<&mut bool>)>,
     // R1034 WIPE_TOWER_RIB_OFFSET_PIN: the tower's rib offset (`Print::get_rib_offset()`, GCode.cpp 3487).
     wipe_tower_rib_offset: crate::gcode::wipe_tower::Vec2f,
     // R1034 TOWER_ROLE_EVERY_EXTRUDER: `layer_tools.has_wipe_tower` of this layer (GCode.cpp 5755).
@@ -8301,6 +8317,9 @@ fn emit_layer_by_island(
     wiping_overrides: Option<&std::collections::HashMap<(usize, usize), usize>>,
     // `Some(id)`: write `; OBJECT_ID: id` in every extruder pass (GCode.cpp:5843).
     object_id_per_pass: Option<usize>,
+    // R1053 PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE: the pass of an extruder nothing of this instance was binned for
+    // walks no instance (GCode.cpp 5542-5543, 5788, 5829).
+    pass_without_extrusions_no_instance: bool,
     // The results come from the C++ driver (WIPE_TOWER_CPP_DRIVER): a result of
     // the layer that is not a tool change is printed where GCode::process_layer
     // asks for it, before the objects of the layer's last extruder.
@@ -9002,15 +9021,42 @@ fn emit_layer_by_island(
                 gcode_set_origin_last_pos(writer, origin);
             }
         }
+        // R1053 PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE (faithful): GCode.cpp 5540-5565 makes an extruder's
+        // `instances_to_print` only when `by_extruder` has that extruder (5542-5543), which it has when the layer's
+        // supports (5415-5421) or a collection of walls or infill (5490-5524; an overridden collection of one copy
+        // goes to the overriding extruder alone, 5494-5504) were binned for it. The pass of an extruder without
+        // one walks no instance (5788, 5829): no `; OBJECT_ID` line, no brim, only `; PURGING FINISHED` on a layer
+        // with overridden extrusions (5827-5828). The port wrote the `; OBJECT_ID` line in every pass (a tool whose
+        // sparse infill was all flushed into by the next tool). One instance, feature filaments, several tools.
+        // `=0`: the line in every pass.
+        let pass_has_instance = !(pass_without_extrusions_no_instance && by_feature && multi_tool && pass_filter.is_none())
+            || {
+                let mut supports_binned = false;
+                if let Some(step) = support_pass.as_mut() {
+                    step(writer, tool, false, Some(&mut supports_binned));
+                }
+                supports_binned
+                    || islands.iter().any(|island| {
+                        island.iter().enumerate().any(|(ri, b)| {
+                            (region_tools.get(ri) == Some(&tool)
+                                && (!b.perims.is_empty() || !b.fills.is_empty() || !b.thins.is_empty()))
+                                || b.wipe_fills.iter().any(|(t, _)| *t == tool)
+                        })
+                    })
+            };
         // GCode.cpp:5826-5828 — the overridden extrusions print first (the
         // `print_wipe_extrusions` pass, GCode.cpp:9080-9086), then the rest.
         if wiping_overrides.is_some() && wipe_phase != 2 {
-            if let Some(id) = object_id_per_pass {
+            // R1053 ACP_INIT_LAYER_EVERY_PASS: GCode.cpp 5837-5840, `init_layer` for the pass's instance.
+            if pass_has_instance {
+                crate::gcode::exporter::avoid_crossing_init_layer_pass();
+            }
+            if let Some(id) = object_id_per_pass.filter(|_| pass_has_instance) {
                 writer.write_raw(&format!("; OBJECT_ID: {}", id));
             }
             // R1035 SUPPORT_DONTCARE_PASSES: the supports a tool change flushed into (GCode.cpp 5893-5904).
             if let Some(step) = support_pass.as_mut() {
-                step(writer, tool, true);
+                step(writer, tool, true, None);
             }
             for &isl_idx in &emit_order {
                 for bucket in islands[isl_idx].iter() {
@@ -9034,14 +9080,21 @@ fn emit_layer_by_island(
         if wipe_phase == 1 {
             return;
         }
-        if let Some(id) = object_id_per_pass {
+        // R1053 ACP_INIT_LAYER_EVERY_PASS: GCode.cpp 5837-5840, `init_layer` for the pass's instance.
+        if pass_has_instance {
+            crate::gcode::exporter::avoid_crossing_init_layer_pass();
+        }
+        if let Some(id) = object_id_per_pass.filter(|_| pass_has_instance) {
             writer.write_raw(&format!("; OBJECT_ID: {}", id));
         }
         if let Some(step) = support_pass.as_mut() {
-            step(writer, tool, false);
+            step(writer, tool, false, None);
         }
-        if let Some(step) = before_first_islands.take() {
-            step(writer);
+        // The object's brim goes with the first pass that walks the instance (GCode.cpp 5925-5937).
+        if pass_has_instance {
+            if let Some(step) = before_first_islands.take() {
+                step(writer);
+            }
         }
         for &isl_idx in &emit_order {
             let island = &islands[isl_idx];

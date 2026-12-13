@@ -8937,5 +8937,122 @@
    "perform_csgmesh_booleans_cgal",
    "perform_csgmesh_booleans"
   ]
+ },
+ {
+  "unit": "SLA/Rotfinder",
+  "round": 1053,
+  "evidence": "tests/sla_rotfinder_find_native_parity.rs (sla_rotfinder_least_supports_matches_the_pin) against tests/data/sla_rotfinder_find/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, which includes Optimize/BruteforceOptimizer.hpp): find_least_supports_rotation (Rotfinder.cpp 355-413) on 150 objects (six shapes, turned, with an instance offset, rotation, scale and mirror; five accuracies; a print configuration in the params with support_object_elevation, pad_around_object, a key SLAPrintObjectConfig has no member for, or none; an object configuration with the same, with layer_height, or empty; a stop answer on a quarter of the rows): 61 take the on-floor branch (get_chull_rotations and find_min_score<2> over get_supportedness_onfloor_score), 59 the brute-force grid over get_supportedness_score(mesh, tr), 30 throw in the pin (the object's key is no member of SLAPrintObjectConfig) and return Err in the port. The returned rotation bit for bit, the number of progress calls and of stop questions on all 120 that return, and the sum of the progress values on the 59 off the floor: 0 differ (3 rows off the floor are stopped before the first evaluation, where the pin returns an opt::Result nothing wrote to: counts only there; on the floor the pin's ++status is not atomic in the parallel loop, so the progress values are not compared). is_on_floor (196-203) on 40 configurations (elevations on both sides of EPSILON and one ulp from it, negative, pad_around_object on and off) and inside the 120 searches: 0 differ. The rows read RotOptimizeParams' accuracy and print_config through the port's getters. Default build and CARGO_INCREMENTAL=0 (0 differ in both); ROTFINDER_EIGEN_FLOAT_PIN=0 makes 40 L rows differ and BRUTEFORCE_GRID_FMA_PIN=0 makes 18.",
+  "functions": [
+   "find_least_supports_rotation",
+   "is_on_floor",
+   "RotOptimizeParams::accuracy",
+   "RotOptimizeParams::print_config"
+  ]
+ },
+ {
+  "unit": "SLA/Rotfinder",
+  "round": 1053,
+  "evidence": "tests/sla_rotfinder_find_native_parity.rs (sla_rotfinder_scores_match_the_pin) against tests/data/sla_rotfinder_find/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, which includes Optimize/BruteforceOptimizer.hpp): on 400 meshes (six shapes, turned; every 23rd empty) under to_transform3f of a rotation in [-PI, PI]^2 (zero rotations among them) and 1 to 16 threads: get_misalginment_score (77-98, a double), get_supportedness_score(const TriangleMesh &, const Transform3f &) (118-132, a double), find_ground_level (135-149, a float), get_supportedness_onfloor_score (152-178, a float), bounding_box_with_tr (415-430: defined, min, max), and for the first six faces get_transformed_triangle (35-41: 9 floats), Facestats (62-74: normal, area) and get_supportedness_score(const Facestats &) (101-115): 400 + 400 + 400 + 400 + 2,800 + 20,682 + 9,192 + 2,298 values, bit for bit, 0 differ. sum_score<int_fast64_t> (51-59) on 60 rows (0 to 2,999 items, 1 to 16 threads): 0 differ. find_min_score<2> (257-281) on 200 score tables (empty, ties, NaN, DBL_MAX, -infinity; a stop answer on a sixth): the returned input, the calls of the objective and of the stop question: 0 differ. Default build and CARGO_INCREMENTAL=0 (0 differ in both); with ROTFINDER_EIGEN_FLOAT_PIN=0 the scores differ (get_misalginment_score on 322 of 400 rows, find_ground_level on 101).",
+  "functions": [
+   "get_misalginment_score",
+   "get_supportedness_score",
+   "find_ground_level",
+   "get_supportedness_onfloor_score",
+   "bounding_box_with_tr",
+   "get_transformed_triangle",
+   "sum_score",
+   "find_min_score"
+  ]
+ },
+ {
+  "unit": "Optimize/BruteforceOptimizer",
+  "round": 1053,
+  "evidence": "tests/sla_rotfinder_find_native_parity.rs (bruteforce_optimizer_matches_the_pin) against tests/data/sla_rotfinder_find/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, which includes Optimize/BruteforceOptimizer.hpp): opt::Optimizer<opt::AlgBruteForce>(stc, gridsz).to_min() / to_max() and optimize(fn, init, bounds) (BruteforceOptimizer.hpp 110-128, AlgBurteForce::optimize 83-102, run 36-80, num_iter 13-18) on the objective sum |x[d] - c[d]| in one, two and three dimensions (200, 300 and 200 rows): grid sizes 2 to 31, max_iterations 0, 1, 2.9, 7, 30 and 1e6, abs_score_diff or rel_score_diff set on a fifth of the rows each, a stop condition after 0 to 29 calls on a quarter, an interval of length zero on every 13th. The number of calls of the objective, the score and the optimum, bit for bit: 0 differ in 700 rows (no optimum is compared on the rows where the objective was never called: opt::Result has no initializer). Default build and CARGO_INCREMENTAL=0 (0 differ in both); BRUTEFORCE_GRID_FMA_PIN=0 makes 14, 23 and 10 rows differ.",
+  "functions": [
+   "num_iter",
+   "AlgBurteForce::run",
+   "AlgBurteForce::optimize",
+   "Optimizer<AlgBruteForce>::optimize"
+  ]
+ },
+ {
+  "unit": "Optimize/Optimizer",
+  "round": 1053,
+  "evidence": "tests/sla_rotfinder_find_native_parity.rs (bruteforce_optimizer_matches_the_pin) against tests/data/sla_rotfinder_find/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, which includes Optimize/BruteforceOptimizer.hpp): the 700 brute-force rows set StopCriteria's max_iterations (Optimizer.hpp 87), abs_score_diff (66) and rel_score_diff (73) and the Bounds through the port's setters, and AlgBurteForce::run reads them back through the getters and Bound::min / max (32-33): calls, score and optimum equal to the pin's on all 700, which they are not when a limit or a bound is lost (the rows with max_iterations 1 to 30 and with a score difference end early in the pin). Default build and CARGO_INCREMENTAL=0.",
+  "functions": [
+   "StopCriteria::max_iterations",
+   "StopCriteria::abs_score_diff",
+   "StopCriteria::rel_score_diff",
+   "Bound::min",
+   "Bound::max"
+  ]
+ },
+ {
+  "unit": "third-party/clipper",
+  "round": 1053,
+  "evidence": "tests/clipper_enumerators_native_parity.rs (clipper_enumerators_match_the_pin) against tests/data/clipper_enumerators/gen.cpp (slicer_cli's own build of src/clipper/clipper.hpp and of its XYZ build clipper_z.hpp): the value of each of the 18 enumerators of ClipType, PolyType, PolyFillType, JoinType and EndType in namespace ClipperLib and in namespace ClipperLib_Z, the seven scoped spellings the engine writes (EndType::etOpenButt, JoinType::jtMiter, PolyFillType::pftEvenOdd, ...), the size and signedness of cInt (4 bytes, signed) and the size and number of coordinates of IntPoint (8 bytes and 2 in ClipperLib, 12 and 3 in ClipperLib_Z) equal the variants of clipper.rs's enums as slicer::clipper and slicer::clipper_lib_z compile them and the two builds' cInt and IntPoint: 51 values, 0 differ. Default build and CARGO_INCREMENTAL=0. Constants and layouts only: no function of the library is covered by this entry (PolyNodes, the Path / Paths iterators and ZFillCallback are mapped in third_party_map.json and not compared).",
+  "functions": [
+   "ClipperLib::ctDifference",
+   "ClipperLib::ctIntersection",
+   "ClipperLib::ctUnion",
+   "ClipperLib::ctXor",
+   "ClipperLib::ptClip",
+   "ClipperLib::ptSubject",
+   "ClipperLib::pftEvenOdd",
+   "ClipperLib::pftNegative",
+   "ClipperLib::pftNonZero",
+   "ClipperLib::pftPositive",
+   "ClipperLib::PolyFillType::pftEvenOdd",
+   "ClipperLib::jtMiter",
+   "ClipperLib::jtRound",
+   "ClipperLib::jtSquare",
+   "ClipperLib::JoinType::jtMiter",
+   "ClipperLib::JoinType::jtRound",
+   "ClipperLib::JoinType::jtSquare",
+   "ClipperLib::etClosedLine",
+   "ClipperLib::etClosedPolygon",
+   "ClipperLib::etOpenButt",
+   "ClipperLib::etOpenRound",
+   "ClipperLib::etOpenSquare",
+   "ClipperLib::EndType::etOpenButt",
+   "ClipperLib::EndType::etOpenRound",
+   "ClipperLib::EndType::etOpenSquare",
+   "ClipperLib::cInt",
+   "ClipperLib::IntPoint",
+   "ClipperLib_Z::ctDifference",
+   "ClipperLib_Z::ctIntersection",
+   "ClipperLib_Z::ctUnion",
+   "ClipperLib_Z::pftEvenOdd",
+   "ClipperLib_Z::pftNonZero",
+   "ClipperLib_Z::ptClip",
+   "ClipperLib_Z::ptSubject",
+   "ClipperLib_Z::IntPoint"
+  ]
+ },
+ {
+  "unit": "third-party/CGAL",
+  "round": 1053,
+  "evidence": "crates/cgal-min/tests/aabb_tree_ray_native_parity.rs against crates/cgal-min/tests/data/aabb_tree_ray/gen.cpp (CGAL 5.4's AABB_tree<AABB_traits<Epick, AABB_face_graph_triangle_primitive<Surface_mesh>>>, as CutSurface.cpp 2766-2769 and 2863-2901 use it): 280 meshes (one, two and three triangles, boxes on whole coordinates, octahedra, open grids, turned spheres) and 16,574 rays; each mesh's tree is made twice, as CutSurface.cpp 2867-2869 makes it (the empty tree of AABB_tree.h 681-686, insert of the faces 729-746, build) and from the range of faces (as TextureToColor/ColorUtils.cpp 308), and number_of_intersected_primitives(Ray_3) of both is CGAL's count for every ray (the boxes of AABB_traits' Compute_bbox, the split along the longest axis, the ray against a node's box and against a face's triangle of the primitive's datum). crates/libslic3r-rs/tests/cut_surface_native_parity.rs's D_TREE records (priv::create_trees and the counts of CutSurface.cpp's own rays, from the pin's CutSurface.cpp) are equal on cgal-min's tree (the faithful gate CUT_SURFACE_CGAL_AABB_TREE, the default) and with the gate =0. 2 passed (aabb_tree_ray_native_parity, default build and CARGO_INCREMENTAL=0); cut_surface_native_parity 2 passed with the gate on (default build and CARGO_INCREMENTAL=0) and 2 passed with =0 (default build). Not run by these tests: closest_point and accelerate_distance_queries, which only ColorUtils.cpp calls.",
+  "functions": [
+   "CGAL::AABB_tree",
+   "CGAL::AABB_traits",
+   "CGAL::AABB_face_graph_triangle_primitive"
+  ]
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1053,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_mc_debug_output_native_parity.rs against crates/libslic3r-rs/tests/data/mesh_boolean_mc_debug_output/gen.cpp, which calls the engine's own compiled mcDebugOutput (MeshBoolean.cpp 604-649, the callback MeshBoolean.cpp 658 registers with mcDebugMessageCallback) at the log level debug and catches the records in a boost.log sink: 392 calls (every combination of seven source values, seven type values and eight severity values: the enumerators of mcut.h 311-346, zero, sums of two enumerators, the IGNORE bits, the ALL wildcards; ids up to 4294967295; ten messages: empty, per cent signs, a tab, two lines, UTF-8, 300 characters; the length the message's, zero or any number), 868 records: the number of records of every call (one to four), each record's severity (debug) and its text equal to the port's log records (mesh_boolean.rs mcut::mc_debug_output), after the prefix the engine's log macro writes (\"[MeshBoolean.cpp:<line> mcDebugOutput] \", checked to name the function and a line of it) is taken off the pin's text. The generator's output is the same bytes in two runs. 1 passed (default build and CARGO_INCREMENTAL=0).",
+  "functions": [
+   "mcDebugOutput"
+  ]
+ },
+ {
+  "unit": "third-party/mcut",
+  "round": 1053,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_mc_debug_output_native_parity.rs against crates/libslic3r-rs/tests/data/mesh_boolean_mc_debug_output/gen.cpp, which calls the engine's own compiled mcDebugOutput (MeshBoolean.cpp 604-649, the callback MeshBoolean.cpp 658 registers with mcDebugMessageCallback) at the log level debug and catches the records in a boost.log sink: 392 calls (every combination of seven source values, seven type values and eight severity values: the enumerators of mcut.h 311-346, zero, sums of two enumerators, the IGNORE bits, the ALL wildcards; ids up to 4294967295; ten messages: empty, per cent signs, a tab, two lines, UTF-8, 300 characters; the length the message's, zero or any number), 868 records: the number of records of every call (one to four), each record's severity (debug) and its text equal to the port's log records (mesh_boolean.rs mcut::mc_debug_output), after the prefix the engine's log macro writes (\"[MeshBoolean.cpp:<line> mcDebugOutput] \", checked to name the function and a line of it) is taken off the pin's text. The generator's output is the same bytes in two runs. 1 passed (default build and CARGO_INCREMENTAL=0). (The symbol is MeshBoolean.cpp's own function, not the library's: scripts/parity/third_party_map.json pairs it with crates/libslic3r-rs/src/mesh_boolean.rs:mc_debug_output, the body this test runs.)",
+  "functions": [
+   "mcDebugOutput"
+  ]
  }
 ]

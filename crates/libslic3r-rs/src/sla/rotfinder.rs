@@ -20,24 +20,14 @@
 //!   support_tree_mesher.rs) — these functions take `&indexed_triangle_set`
 //!   directly and every C++ `mesh.its.X` becomes `mesh.X`.
 //!
-//! BLOCKED symbols (not ported, no stubs — see the in-place comment blocks):
-//! - `is_on_floor` (Rotfinder.cpp:196-202): needs `SLAPrintObjectConfig`
-//!   (SLAPrint.hpp), which is not yet ported.
-//! - `get_chull_rotations` (Rotfinder.cpp:205-253): needs the qhull-backed
-//!   `TriangleMesh::convex_hull_3d()` and `TriangleMesh::convex_hull()`
-//!   (TriangleMesh.cpp), which are not yet ported (native qhull backend).
-//! - `RotfinderBoilerplate` (Rotfinder.cpp:287-325): needs the faithful
-//!   `ModelObject::raw_mesh()` / `ModelInstance::get_scaling_factor()` /
-//!   `ModelInstance::get_mirror()` API (Model.hpp); the crate's `ModelObject`
-//!   is a documented divergent simplified type without these members.
-//! - `find_best_misalignment_rotation` (Rotfinder.cpp:327-353),
-//!   `find_least_supports_rotation` (Rotfinder.cpp:355-413),
-//!   `find_min_z_height_rotation` (Rotfinder.cpp:432-474): each depends on
-//!   `RotfinderBoilerplate` (and, for the latter two, additionally on
-//!   `SLAPrintObjectConfig` / `TriangleMesh::convex_hull_3d`).
+//! - `SLAPrintObjectConfig` (PrintConfig.hpp 1783-1923) is not a struct here: print_config.rs gives a static
+//!   class as a `DynamicPrintConfig` holding its members (`static_print_config_defaults`), as sla_print.rs reads
+//!   it. `is_on_floor` and `find_least_supports_rotation` take / build such a configuration; the static class's
+//!   `apply` (a key that is not a member cannot be created) is [`sla_print_object_config_apply`].
+//! - Every function of the file is ported (R1053: `is_on_floor`, `find_least_supports_rotation`).
 
 use crate::bounding_box::BoundingBoxf3;
-use crate::calib::DynamicPrintConfig;
+use crate::print_config::config_def::DynamicPrintConfig;
 use crate::execution::{ExecutionPolicy, EX_TBB};
 use crate::geometry::geometry::Transformation;
 use crate::libslic3r::{unscale, SCALING_FACTOR};
@@ -61,7 +51,8 @@ pub type RotOptimizeStatusCB = std::sync::Arc<dyn Fn(i32) -> bool + Send + Sync>
 ///
 /// The C++ class holds a raw `const DynamicPrintConfig *` (the header only
 /// forward-declares `class DynamicPrintConfig;`); the Rust port holds an
-/// `Option<&DynamicPrintConfig>` with an explicit lifetime.
+/// `Option<&DynamicPrintConfig>` with an explicit lifetime (R1053: the reflective
+/// configuration of print_config.rs; it was calib.rs's placeholder, which nothing read).
 pub struct RotOptimizeParams<'a> {
     /// Rotfinder.hpp:21: `float m_accuracy = 1.;`
     m_accuracy: f32,
@@ -201,7 +192,7 @@ fn scaled_int_fast64_from_f64(v: f64) -> i64 {
 
 // Get the vertices of a triangle directly in an array of 3 points
 // Rotfinder.cpp:26-33
-pub(crate) fn get_triangle_vertices(
+pub fn get_triangle_vertices(
     mesh: &indexed_triangle_set,
     faceidx: usize,
 ) -> [Vec3f; 3] {
@@ -216,7 +207,7 @@ pub(crate) fn get_triangle_vertices(
 }
 
 // Rotfinder.cpp:35-41
-pub(crate) fn get_transformed_triangle(
+pub fn get_transformed_triangle(
     mesh: &indexed_triangle_set,
     tr: &Transform3f,
     faceidx: usize,
@@ -255,7 +246,7 @@ pub(crate) fn normal<T: nalgebra::RealField + Copy>(tri: &[Vector3<T>; 3]) -> Ve
 // C++: `template<class T, class AccessFn> T sum_score(AccessFn &&accessfn, size_t facecount, size_t Nthreads)`
 // The only instantiation in this file is `T = int_fast64_t`; `T initv = 0.`
 // maps to `T::default()` (== 0 for i64).
-pub(crate) fn sum_score<T, AccessFn>(accessfn: AccessFn, facecount: usize, nthreads: usize) -> T
+pub fn sum_score<T, AccessFn>(accessfn: AccessFn, facecount: usize, nthreads: usize) -> T
 where
     T: Clone + Send + Sync + Default + std::ops::Add<Output = T>,
     AccessFn: Fn(usize) -> T + Send + Sync,
@@ -275,7 +266,7 @@ where
 
 // Get area and normal of a triangle
 // Rotfinder.cpp:62-74
-pub(crate) struct Facestats {
+pub struct Facestats {
     /// Rotfinder.cpp:63
     pub normal: Vec3f,
     /// Rotfinder.cpp:64
@@ -314,7 +305,7 @@ impl Facestats {
 // Try to guess the number of support points needed to support a mesh
 // Rotfinder.cpp:77-98
 #[allow(dead_code)]
-pub(crate) fn get_misalginment_score(mesh: &indexed_triangle_set, tr: &Transform3f) -> f64 {
+pub fn get_misalginment_score(mesh: &indexed_triangle_set, tr: &Transform3f) -> f64 {
     // Rotfinder.cpp:79 — `if (mesh.its.vertices.empty()) return std::nan("");`
     if mesh.vertices.is_empty() {
         return f64::NAN;
@@ -355,7 +346,7 @@ pub(crate) fn get_misalginment_score(mesh: &indexed_triangle_set, tr: &Transform
 // The score function for a particular face
 // Rotfinder.cpp:101-115
 #[inline]
-pub(crate) fn get_supportedness_score(fc: &Facestats) -> f64 {
+pub fn get_supportedness_score(fc: &Facestats) -> f64 {
     // Simply get the angle (acos of dot product) between the face normal and
     // the DOWN vector.
     // Rotfinder.cpp:105 — `float cosphi = fc.normal.dot(DOWN);`
@@ -378,9 +369,25 @@ pub(crate) fn get_supportedness_score(fc: &Facestats) -> f64 {
 // Rotfinder.cpp:118-132
 //
 // C++ overloads `get_supportedness_score` on (const TriangleMesh &, const Transform3f &);
-// Rust cannot overload, hence the `_mesh` suffix.
+// Rust cannot overload, hence the `_mesh` suffix. The pin's own name is in the module
+// [`get_supportedness_score_of_mesh`] below (the convention of triangle_mesh.rs's
+// `its_convex_hull_of_indexed_triangle_set`).
 #[allow(dead_code)]
-pub(crate) fn get_supportedness_score_mesh(
+pub fn get_supportedness_score_mesh(
+    mesh: &indexed_triangle_set,
+    tr: &Transform3f,
+) -> f64 {
+    get_supportedness_score_of_mesh::get_supportedness_score(mesh, tr)
+}
+
+/// Rotfinder.cpp:118-132 `double get_supportedness_score(const TriangleMesh &mesh, const Transform3f &tr)`: the
+/// overload on a mesh (Rust has no overloads: the same name in a module of its own).
+pub mod get_supportedness_score_of_mesh {
+    use super::*;
+
+    // Try to guess the number of support points needed to support a mesh
+    /// Rotfinder.cpp:118-132
+    pub fn get_supportedness_score(
     mesh: &indexed_triangle_set,
     tr: &Transform3f,
 ) -> f64 {
@@ -394,7 +401,7 @@ pub(crate) fn get_supportedness_score_mesh(
         // Rotfinder.cpp:123
         let fc = Facestats::new(&get_transformed_triangle(mesh, tr, fi));
         // Rotfinder.cpp:124 — `scaled<int_fast64_t>` over a double here
-        scaled_int_fast64_from_f64(get_supportedness_score(&fc))
+        scaled_int_fast64_from_f64(super::get_supportedness_score(&fc))
     };
 
     // Rotfinder.cpp:127
@@ -406,11 +413,12 @@ pub(crate) fn get_supportedness_score_mesh(
 
     // Rotfinder.cpp:131
     s / facecount as f64
+    }
 }
 
 // Find transformed mesh ground level without copy and with parallel reduce.
 // Rotfinder.cpp:135-150
-pub(crate) fn find_ground_level(
+pub fn find_ground_level(
     mesh: &indexed_triangle_set,
     tr: &Transform3f,
     threads: usize,
@@ -434,7 +442,7 @@ pub(crate) fn find_ground_level(
 
 // Rotfinder.cpp:152-176
 #[allow(dead_code)]
-pub(crate) fn get_supportedness_onfloor_score(
+pub fn get_supportedness_onfloor_score(
     mesh: &indexed_triangle_set,
     tr: &Transform3f,
 ) -> f32 {
@@ -532,19 +540,75 @@ pub fn from_transform3f(tr: &Transform3f) -> XYRotation {
     [rot3.x, rot3.y]
 }
 
-// Rotfinder.cpp:196-202 — BLOCKED, not ported (no stub):
-//
-//     inline bool is_on_floor(const SLAPrintObjectConfig &cfg)
-//     {
-//         auto opt_elevation = cfg.support_object_elevation.getFloat();
-//         auto opt_padaround = cfg.pad_around_object.getBool();
-//
-//         return opt_elevation < EPSILON || opt_padaround;
-//     }
-//
-// Reason: `SLAPrintObjectConfig` (SLAPrint.hpp) is not yet ported; faithfully
-// porting it requires the reflective `ConfigOption` machinery from
-// PrintConfig.hpp threaded through the SLA print pipeline.
+/// `SLAPrintObjectConfig` (PrintConfig.hpp 1783-1923): the members of the static class in a DynamicPrintConfig
+/// (see the file's header).
+pub type SLAPrintObjectConfig = DynamicPrintConfig;
+
+/// `SLAPrintObjectConfig pocfg;`: the static class with the defaults of its members.
+pub fn sla_print_object_config_defaults() -> SLAPrintObjectConfig {
+    crate::print_config::config_def::static_print_config_defaults("SLAPrintObjectConfig").clone()
+}
+
+/// `pocfg.apply(other, ignore_nonexistent)` on the static class: Config.hpp 2584 and `ConfigBase::apply_only`
+/// (Config.cpp 454-493), where `this->option(opt_key, true)` is null for every key that is not a member of the
+/// class (a StaticConfig creates nothing).
+pub fn sla_print_object_config_apply(
+    pocfg: &mut SLAPrintObjectConfig,
+    other: &DynamicPrintConfig,
+    ignore_nonexistent: bool,
+) -> Result<(), crate::config::ConfigurationError> {
+    use crate::config::{ConfigBase, ConfigOptionResolver, UnknownOptionException};
+    // loop through options and apply them
+    // Config.cpp:457
+    for opt_key in other.keys() {
+        // Config.cpp:461-462
+        if pocfg.option(&opt_key).is_none() {
+            // Config.cpp:465-481 — `<key>#<index>`: the class has no member of that name, so `my_opt2` is null;
+            // with `other_opt` the pin goes on to `this->option(opt_key2, true)` and reads the vector behind
+            // it: the member is not a vector (or, for a key that is no member, null: the pin dereferences it).
+            if let Some(n) = opt_key.find('#') {
+                let opt_key2 = &opt_key[..n];
+                let my_opt2 = pocfg.option(opt_key2).map_or(false, |o| o.as_vector_base().is_some());
+                let other_opt = other.option(opt_key2);
+                if !my_opt2 && other_opt.is_some() {
+                    panic!("ConfigBase::apply_only(): dynamic_cast<ConfigOptionVectorBase*>(this->option(\"{opt_key2}\", true)) is null (Config.cpp 470-471)");
+                }
+            }
+            // Config.cpp:482-484
+            if ignore_nonexistent {
+                continue;
+            }
+            return Err(UnknownOptionException::with_key(&opt_key));
+        }
+        // Config.cpp:486-491
+        if let Some(other_opt) = other.option(&opt_key) {
+            let my_opt = pocfg.option_mut(&opt_key, false)?.expect("ConfigBase::apply_only(): my_opt");
+            my_opt.set(other_opt)?;
+        }
+    }
+    Ok(())
+}
+
+/// Rotfinder.cpp:196-202 `inline bool is_on_floor(const SLAPrintObjectConfig &cfg)`
+#[inline]
+pub fn is_on_floor(cfg: &SLAPrintObjectConfig) -> bool {
+    use crate::config::ConfigOptionResolver;
+    // Rotfinder.cpp:198
+    let opt_elevation = cfg
+        .option("support_object_elevation")
+        .expect("SLAPrintObjectConfig::support_object_elevation")
+        .get_float()
+        .expect("getFloat()");
+    // Rotfinder.cpp:199
+    let opt_padaround = cfg
+        .option("pad_around_object")
+        .expect("SLAPrintObjectConfig::pad_around_object")
+        .get_bool()
+        .expect("getBool()");
+
+    // Rotfinder.cpp:201
+    opt_elevation < crate::libslic3r::EPSILON || opt_padaround
+}
 
 /// `Eigen::Quaternionf{}.FromTwoVectors(normal, DOWN)` and `Transform3f::Identity() * q` (Rotfinder.cpp 227-228,
 /// 451-452) on crates/eigen-min's float kernels: the quaternion (x, y, z, w) and the transform.
@@ -659,7 +723,7 @@ pub fn get_chull_rotations(mesh: &crate::triangle_mesh::ModelMesh, max_count: us
 //       std::array<double, N> find_min_score(Fn &&fn, It from, It to, StopCond &&stopfn)`
 // The C++ iterator pair (from, to) over `XYRotation`s maps to a slice.
 #[allow(dead_code)]
-pub(crate) fn find_min_score<const N: usize, F, S>(
+pub fn find_min_score<const N: usize, F, S>(
     fn_: F,
     inputs: &[[f64; N]],
     stopfn: S,
@@ -847,16 +911,87 @@ pub fn find_best_misalignment_rotation(mo: &crate::model::ModelObject, params: &
     crate::geometry::geometry::Vec2d::new(result.optimum[0], result.optimum[1])
 }
 
-// Rotfinder.cpp:355-413 — BLOCKED, not ported (no stub):
-//
-//     Vec2d find_least_supports_rotation(const ModelObject &mo,
-//                                        const RotOptimizeParams &params)
-//
-// Reason: requires `RotfinderBoilerplate` (blocked above), `SLAPrintObjectConfig`
-// + `is_on_floor` (blocked above) and `get_chull_rotations` (blocked above).
-// The non-floor branch's machinery (`BruteForceOptimizer`,
-// `get_supportedness_score_mesh`, `find_min_score`,
-// `get_supportedness_onfloor_score`) is already ported.
+/// Rotfinder.cpp:355-413 `Vec2d find_least_supports_rotation(const ModelObject &mo, const RotOptimizeParams &params)`
+/// (Rotfinder.hpp:44-59). An `Err` is the exception the pin's `pocfg.apply(mo.config.get())` throws for a key
+/// of the object's configuration that `SLAPrintObjectConfig` has no member for (UnknownOptionException), or the
+/// one an option's `set` throws for another class of option.
+pub fn find_least_supports_rotation(
+    mo: &crate::model::ModelObject,
+    params: &RotOptimizeParams,
+) -> Result<crate::geometry::geometry::Vec2d, crate::config::ConfigurationError> {
+    use crate::optimize::bruteforce_optimizer::BruteForceOptimizer;
+    use crate::optimize::optimizer::{bounds, initvals, Bound, Optimizer, StopCriteria};
+    // Rotfinder.cpp:358
+    let mut bp = RotfinderBoilerplate::<1000>::new(mo, params);
+
+    // Rotfinder.cpp:360-362
+    let mut pocfg = sla_print_object_config_defaults();
+    if let Some(print_config) = params.get_print_config() {
+        sla_print_object_config_apply(&mut pocfg, print_config, true)?;
+    }
+
+    // Rotfinder.cpp:364
+    sla_print_object_config_apply(&mut pocfg, mo.config.get(), false)?;
+
+    // Rotfinder.cpp:366
+    let rot: XYRotation;
+
+    // Different search methods have to be used depending on the model elevation
+    // Rotfinder.cpp:369
+    if is_on_floor(&pocfg) {
+        // Rotfinder.cpp:371-372
+        let inputs = get_chull_rotations(&bp.mesh, bp.max_tries as usize);
+        bp.max_tries = inputs.len() as u32;
+
+        // If the model can be placed on the bed directly, we only need to
+        // check the 3D convex hull face rotations.
+
+        // Rotfinder.cpp:377-381 — the objective returns the score's float; `scores[i] = fn(..)` widens it
+        let bp = &bp;
+        let objfn = |rot: &XYRotation| -> f64 {
+            bp.statusfn();
+            let tr = to_transform3f(rot);
+            get_supportedness_onfloor_score(&bp.mesh.its, &tr) as f64
+        };
+
+        // Rotfinder.cpp:383-385
+        rot = find_min_score::<2, _, _>(objfn, &inputs, || bp.stopcond());
+    } else {
+        // Preparing the optimizer.
+        // Rotfinder.cpp:389 — 2D grid has gridsize^2 calls
+        let gridsize = (bp.max_tries as f64).sqrt() as usize;
+        // Rotfinder.cpp:390-394
+        let mut stc = StopCriteria::new();
+        stc.max_iterations(bp.max_tries as f64);
+        stc.set_stop_condition(bp.stop_condition());
+        let mut solver = BruteForceOptimizer::new(stc, gridsize);
+
+        // We are searching rotations around only two axes x, y. Thus the
+        // problem becomes a 2 dimensional optimization task.
+        // We can specify the bounds for a dimension in the following way:
+        // Rotfinder.cpp:399
+        let bounds = bounds([Bound::new(-PI, PI), Bound::new(-PI, PI)]);
+
+        // Rotfinder.cpp:401-406
+        Optimizer::<2>::to_min(&mut solver);
+        let result = Optimizer::<2>::optimize(
+            &mut solver,
+            |rot: &XYRotation| {
+                bp.statusfn();
+                get_supportedness_score_of_mesh::get_supportedness_score(&bp.mesh.its, &to_transform3f(rot))
+            },
+            &initvals([0., 0.]),
+            &bounds,
+        );
+
+        // Save the result
+        // Rotfinder.cpp:409
+        rot = result.optimum;
+    }
+
+    // Rotfinder.cpp:412
+    Ok(crate::geometry::geometry::Vec2d::new(rot[0], rot[1]))
+}
 
 // Rotfinder.cpp:415-430
 #[inline]

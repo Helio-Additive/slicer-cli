@@ -21,7 +21,9 @@
 //! `tests/cut_surface_native_parity.rs` replays what the pin's CGAL did. The two predicates of the
 //! kernel the file calls are computed here: `CGAL::orientation` of four points (exact, in
 //! `texture_to_color::cgal_utils`) and `AABB_tree::number_of_intersected_primitives` of a ray
-//! (the exact triangle and ray test over every face, see `Tree`).
+//! (cgal-min's `aabb_tree::Tree`, the port of CGAL's tree, behind the faithful gate
+//! `CUT_SURFACE_CGAL_AABB_TREE`; with the gate `=0` the exact triangle and ray test over every
+//! face; see `Tree`).
 //!
 //! `VertexShapeMap` holds `const IntersectingElement *` in C++, pointing into the two property
 //! arrays of the shape mesh, which nothing writes after `to_cgal(shapes, projection)`. Here it
@@ -638,13 +640,26 @@ impl Ray {
 /// (`AABB_face_graph_triangle_primitive`), what CutSurface.cpp uses of it: `insert`, `build`,
 /// `empty` and `number_of_intersected_primitives` of a ray.
 ///
-/// The count is the number of triangles the ray intersects by the exact predicate of the kernel
-/// (`Do_intersect_3(Triangle_3, Ray_3)`). CGAL reaches the same triangles through its tree: the
-/// boxes of the nodes are tested with exact predicates too and contain their triangles, so the
-/// traversal skips none that intersects. The primitives are tested here one by one.
+/// With the faithful gate `CUT_SURFACE_CGAL_AABB_TREE` (on unless `=0`) the count is made by
+/// cgal-min's `aabb_tree::Tree`, the port of CGAL 5.4's AABB_tree.h: the nodes built by `build`
+/// (the boxes, the split along the longest axis) and the traversal that tests the ray against a
+/// node's box and against a face's triangle with the kernel's exact predicates. CGAL's primitive
+/// keeps a pointer to the graph and reads a face's triangle from it at every use; the port keeps
+/// a copy of the graph made at `insert` (CutSurface.cpp does not change a model between `insert`
+/// and the queries: `clip_cut` gets its own copy, CutSurface.cpp 3090).
+///
+/// With the gate `=0`: the triangles are tested one by one with the same exact predicate
+/// (`Do_intersect_3(Triangle_3, Ray_3)`). The count is the same: the boxes of the nodes are
+/// tested exactly and contain their triangles, so the traversal skips none that intersects.
 #[derive(Debug, Clone, Default)]
 pub struct Tree {
+    /// the triangles of the inserted faces, in the order of insertion (the `=0` arm)
     m_primitives: Vec<[P3; 3]>,
+    /// CGAL's tree over the faces of `m_graph`. `number_of_intersected_primitives` is `const`
+    /// in CGAL and builds the nodes on demand through `mutable` members: a `RefCell` here.
+    m_tree: RefCell<cgal_min::aabb_tree::Tree>,
+    /// the graph of the primitives (`set_shared_data` of AABB_tree.h 736)
+    m_graph: Option<CutMesh>,
 }
 /// CutSurface.cpp:2770
 pub type Trees = Vec<Tree>;
@@ -657,19 +672,33 @@ impl Tree {
     /// triangle of a face is `target(h)`, `target(next(h))`, `source(h)` of its halfedge `h`
     /// (CGAL/boost/graph/property_maps.h `Triangle_from_face_descriptor_map`).
     pub fn insert(&mut self, faces: impl Iterator<Item = FI>, model: &CutMesh) {
-        for f in faces {
+        let faces: Vec<FI> = faces.collect();
+        for &f in faces.iter() {
             let h = model.halfedge(f);
             self.m_primitives.push([model.point(model.target(h)), model.point(model.target(model.next(h))), model.point(model.source(h))]);
         }
+        self.m_graph = Some(model.clone());
+        self.m_tree.get_mut().insert(faces.into_iter());
     }
     /// `tree.build()`
-    pub fn build(&mut self) {}
+    pub fn build(&mut self) {
+        if let Some(graph) = self.m_graph.as_ref() {
+            self.m_tree.get_mut().build(graph);
+        }
+    }
     /// `tree.empty()`
     pub fn empty(&self) -> bool {
         self.m_primitives.is_empty()
     }
     /// `tree.number_of_intersected_primitives(ray)`
     pub fn number_of_intersected_primitives(&self, ray: &Ray) -> usize {
+        if crate::faithful_gate("CUT_SURFACE_CGAL_AABB_TREE") {
+            return match self.m_graph.as_ref() {
+                Some(graph) => self.m_tree.borrow_mut().number_of_intersected_primitives(graph, &ray.source, &ray.second_point),
+                // nothing was inserted: the empty tree
+                None => 0,
+            };
+        }
         self.m_primitives.iter().filter(|t| do_intersect_triangle_3_ray_3(t, &ray.source, &ray.second_point)).count()
     }
 }

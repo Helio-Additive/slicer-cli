@@ -281,9 +281,84 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1050 | XY contour and hole compensation on the live path; `infill_combination`; first-layer settings only for paths that reach the bed (solid ironing); `its_convex_hull` on qhull-min; several model files without `--slice`; mcut's entry points and MeshBoolean's mcut functions on mcut-min; thirty-three jobs joined the identical list. | PrintObjectSlice, PrintObject, GCode, TriangleMesh, Orient, GCode/GCodeProcessor, MeshBoolean, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1051 | `reduce_crossing_wall` on the live travels; several objects: the support pass's layer, the last position over an object change and the layer count; the first layer's box with the brim islands' area; `xy_hole_compensation`, `xy_contour_compensation` and `infill_combination` in fields of their own; `convex_hull_3d`, `get_chull_rotations` and Orient's cost texts; eigen-min's float quaternion, angle-axis, hyperplane and line; mcut's debug messages, `perform_csgmesh_booleans_mcut` and `ModelObject::make_boolean` on mcut-min; twenty-three jobs joined the identical list. | GCode, GCode/AvoidCrossingPerimeters, GCodeWriter, Print, PrintConfig, TriangleMesh, Orient, SLA/Rotfinder, SLA/Hollowing, CSGMesh/PerformCSGMeshBooleans, Model, Utils, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1052 | `is_infill_first` from the settings, with ironing after the walls and the tower's flush order; the travels to and from the prime tower through AvoidCrossingPerimeters; several model files by object refused when too close; the first layer's box with the scaled shift; Rotfinder's two rotation searches; the CGAL arm of the CSG booleans; mcut's .off dumps; CGAL's AABB tree ray count; thirty-six jobs joined the identical list. | GCode, GCodeWriter, Print, PrintObject, ToolOrdering, SLA/Rotfinder, Optimize/BruteforceOptimizer, CSGMesh/PerformCSGMeshBooleans, Utils, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1053 | A pass of an extruder with nothing binned for the object walks no instance; AvoidCrossingPerimeters' `init_layer` for every pass; the offsets of arranged model files through the front end's PlateScope; Rotfinder's `find_least_supports_rotation`, `is_on_floor` and scores; the brute-force optimizer; CutSurface's ray counts on cgal-min's AABB tree; `mcDebugOutput`; clipper's enumerators paired; twenty-five jobs joined the identical list. | GCode, Print, GCode/AvoidCrossingPerimeters, main.cpp (PlateScope), SLA/Rotfinder, Optimize/BruteforceOptimizer, Optimize/Optimizer, CutSurface, MeshBoolean, CGAL, clipper | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1053 (the workers were stopped by the usage limit six minutes after
+  their start and ran again for a quarter of an hour that evening; closed
+  the same day). The fixtures keep R1052's bytes with the round's four new
+  faithful gates on and =0: Majora and the H2D job byte-identical to the
+  one-worker `slicer_cli`, and at 2,863,693 and 4,614,210 / 4,615,158
+  against the kept multi-threaded runs. The two hundred and eighty-four
+  identical jobs keep their bytes and twenty-five join them, three hundred
+  and nine in all.
+  - `PASS_WITHOUT_EXTRUSIONS_NO_INSTANCE` (GCode.cpp 5542-5543, 5788,
+    5826-5843): an extruder's `instances_to_print` exists only when
+    supports or a collection of walls or infill were binned for it; a pass
+    with none walks no instance, so it writes no `; OBJECT_ID` and no
+    brim, only `; PURGING FINISHED`. The port wrote the label in every
+    pass. Infill first with a tower that flushes into infill goes from
+    99.98% to byte-identical.
+  - `ACP_INIT_LAYER_EVERY_PASS` (GCode.cpp 5829-5840;
+    AvoidCrossingPerimeters.cpp 1452-1455): `init_layer` runs for every
+    instance of every extruder's pass and clears the planner's boundaries.
+    The port initialised once per layer, so the pass that starts with the
+    supports travelled on the inner boundary an earlier pass had built
+    from the object layer (the regions' spacing, 0.4071 mm) where the pin
+    builds one from the support layer (the nozzle's 0.4 mm): 1.5 times the
+    difference is the 0.0107 mm of R1052's finding, which was not the
+    external boundary's spacing. The tee with a tower, supports and
+    `reduce_crossing_wall` goes from 99.58% to byte-identical; so do four
+    new jobs (infill first, a flush into infill, tree supports, the
+    interface on the second filament). Only for a print of one object.
+    Open: supports on the second filament with `flush_into_support`,
+    99.22% (the port runs the `print_wipe_extrusions` round on 92 layers,
+    the pin on 4: `is_anything_overridden`, GCode.cpp 5826-5828).
+  - `PLATE_SCOPE_ARRANGED_OFFSETS` (main.cpp 7942-7994, 11339-11345;
+    Point.hpp 185; PrintApply.cpp 150): the front end arranges inside a
+    `PlateScope`, whose destructor gives a moved instance
+    `scene + (offset - local)`. For the first file, placed at the bed's
+    centre on load, 128 + (46.99909 - 128) is one last place below
+    46.99909, and `Point::new_scale` truncates the instance's shift to one
+    scaled unit less. Three files arranged with `--slice 1` and printed by
+    object differed in 21 fill lines by 0.001 mm in Y and are
+    byte-identical; `result.json`'s box has the pin's digits. Twenty more
+    jobs of several model files with `--slice 1`: eighteen byte-identical
+    (four of them only with the gate), one with fuzzy skin where the
+    oracle's own two runs differ. Open: four files by object that do not
+    fit are refused by both, by `slicer_cli` with exit code 235, the
+    `plate_error` event `ArrangeFailed` and the sentence of main.cpp
+    4743-4759, by the port with exit code 156 and its own sentence. Not
+    looked at: the same scope around a 3MF plate's arrangement and around
+    `arrange_repetitions` (main.cpp 11325-11337).
+  - SLA/Rotfinder: `find_least_supports_rotation` (Rotfinder.cpp 355-413)
+    and `is_on_floor` (196-203) over 150 objects and 40 configurations,
+    the rotation bit for bit; an object key `SLAPrintObjectConfig` has no
+    member for is an error as in the pin (30 rows). The scores
+    (`get_misalginment_score`, both `get_supportedness_score`,
+    `find_ground_level`, `get_supportedness_onfloor_score`,
+    `bounding_box_with_tr`, `get_transformed_triangle`, `sum_score`,
+    `find_min_score`) on 400 meshes, and the brute-force optimizer with
+    its stop criteria on 700 rows. Two things a generator has to know:
+    `opt::Result` has no initializer (BruteforceOptimizer.hpp 124), so an
+    optimum the objective never wrote is stack memory; and the pin's
+    `++status` is a plain int in a parallel loop, so the progress values
+    on the floor differ between runs of the pin itself.
+  - `CUT_SURFACE_CGAL_AABB_TREE` (CutSurface.cpp 2863-2916; AABB_tree.h
+    681-686, 729-746): CutSurface's ray counts run on cgal-min's AABB
+    tree, which gained the empty tree and `insert`; the counts are equal
+    in both arms. `mcDebugOutput` (MeshBoolean.cpp 604-649) over 392 calls
+    and 868 log records. A generator that wants the engine's debug or info
+    records has to raise the log level first (Log.cpp 105-119 starts at
+    error), and the engine's log macro puts the file, line and function
+    before every record's text.
+  - clipper's 39 symbols and three of boost::polygon's that the checklist
+    showed as not started are enumerators and types the port has: the
+    name search sees no enum variant or constant, so they are paired in
+    `third_party_map.json`. The enumerators' values and the sizes of
+    `cInt` and `IntPoint` in both builds are compared with the pin's (51
+    values).
 - R1052 (the workers were stopped after half an hour by a network error;
   closed the same day on what was in the tree). The fixtures keep R1051's
   bytes with the round's six new faithful gates on and =0: Majora and the

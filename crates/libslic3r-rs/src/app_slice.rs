@@ -2267,6 +2267,65 @@ fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintC
     let _ = out.flush();
 }
 
+/// main.cpp 7944-7977, `PlateScope`'s constructor for a plate that holds every instance of the model (the
+/// plate of model files): each instance's offset in the scene and on the plate (`local = scene - origin`), and
+/// the instance moved to its place on the plate when the origin is not zero. Per object, per instance:
+/// `(scene, local)`.
+fn cli_plate_scope_enter(
+    model: &mut crate::model::Model, origin: (f64, f64),
+) -> Vec<Vec<(crate::geometry::geometry::Vec3d, crate::geometry::geometry::Vec3d)>> {
+    let mut saved = Vec::with_capacity(model.objects.len());
+    for object in model.objects.iter_mut() {
+        let mut of_object = Vec::with_capacity(object.instances.len());
+        for inst in object.instances.iter_mut() {
+            // 7970-7971
+            let scene = inst.get_offset();
+            let local = crate::geometry::geometry::Vec3d::new(scene.x - origin.0, scene.y - origin.1, scene.z - 0.0);
+            // 7975-7976
+            if origin.0 != 0.0 || origin.1 != 0.0 {
+                inst.set_offset(&local);
+            }
+            of_object.push((scene, local));
+        }
+        saved.push(of_object);
+    }
+    saved
+}
+
+/// main.cpp 7979-7994, `~PlateScope`: an instance the scope did not move gets its scene offset back; one that
+/// moved inside the scope (the arrangement) gets `scene + (offset - local)`, a sum of doubles that is not
+/// always the arranged offset itself (128 + (46.99909 - 128) is one ulp below 46.99909, and
+/// `Point::new_scale` then truncates the instance's shift to one scaled unit less, Point.hpp 185,
+/// PrintApply.cpp 150); an instance added inside the scope gets the origin added.
+fn cli_plate_scope_leave(
+    model: &mut crate::model::Model, origin: (f64, f64),
+    saved: &[Vec<(crate::geometry::geometry::Vec3d, crate::geometry::geometry::Vec3d)>],
+) {
+    for (k, object) in model.objects.iter_mut().enumerate() {
+        for (i, inst) in object.instances.iter_mut().enumerate() {
+            let offset = inst.get_offset();
+            match saved.get(k).and_then(|of_object| of_object.get(i)) {
+                // 7984-7985: added in the scope
+                None => inst.set_offset(&crate::geometry::geometry::Vec3d::new(offset.x + origin.0, offset.y + origin.1, offset.z + 0.0)),
+                Some((scene, local)) => {
+                    // 7986-7989
+                    if offset.x != local.x || offset.y != local.y || offset.z != local.z {
+                        inst.set_offset(&crate::geometry::geometry::Vec3d::new(
+                            scene.x + (offset.x - local.x),
+                            scene.y + (offset.y - local.y),
+                            scene.z + (offset.z - local.z),
+                        ));
+                    } else {
+                        inst.set_offset(scene);
+                    }
+                }
+            }
+        }
+        // 7991
+        object.invalidate_bounding_box();
+    }
+}
+
 /// Where the arrangement puts each model file's instance (xy), in the order of the files (R1032), and each
 /// object's entry of the slice mode's result.json (R1034, main.cpp 5174-5186 with 3542-3547
 /// `object_world_bbox`).
@@ -2278,10 +2337,32 @@ fn cli_model_files_arranged_offsets(
     // reports its unknown keys.
     cli_emit_config_unknown_keys(settings_json);
     let mut config = crate::g_code::full_print_config_from_settings(settings);
+    // R1053 (gate PLATE_SCOPE_ARRANGED_OFFSETS): main.cpp 11339-11345 arranges inside a `PlateScope` of the
+    // plate (origin (0, 0) for the plate of model files).
+    // The scope's scene offsets are where `desktop_place_on_bed` put the files on load (main.cpp 11028-11036,
+    // cli_model_load.cpp 348-373: the first at the bed centre, the others at free cells).
+    // FIDELITY-NOTE: the pin arranges the model so placed; the port's arrangement has run on the model as
+    // loaded since R1032, so the instances get their offsets of before the placement back for it.
+    let plate_scope = crate::faithful_gate("PLATE_SCOPE_ARRANGED_OFFSETS").then(|| {
+        let as_loaded: Vec<Vec<crate::geometry::geometry::Vec3d>> =
+            model.objects.iter().map(|o| o.instances.iter().map(|i| i.get_offset()).collect()).collect();
+        cli_model_files_desktop_cells(&mut model, settings);
+        let scope = cli_plate_scope_enter(&mut model, (0.0, 0.0));
+        for (object, offsets) in model.objects.iter_mut().zip(&as_loaded) {
+            for (inst, offset) in object.instances.iter_mut().zip(offsets) {
+                inst.set_offset(offset);
+            }
+            object.invalidate_bounding_box();
+        }
+        scope
+    });
     let placed = cli_arrange_model_files(&mut model, &mut config, false, "")
         .context("Arranging failed: not all objects fit on the plate")?;
-    // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre.
+    // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre (emitted inside the scope).
     cli_emit_arranged_event(&placed, &config);
+    if let Some(scope) = plate_scope {
+        cli_plate_scope_leave(&mut model, (0.0, 0.0), &scope);
+    }
     let offsets = model
         .objects
         .iter()
@@ -9460,5 +9541,66 @@ mod cli_arrange_floats_tests {
         let config = crate::g_code::full_print_config_from_settings(&settings);
         assert_eq!(cli_arrange_floats(config.option("wipe_tower_x")), vec![165.1234567]);
         assert_eq!(cli_arrange_floats(config.option("filament_prime_volume")), vec![30.0000001, 45.0]);
+    }
+}
+
+#[cfg(test)]
+mod cli_plate_scope_tests {
+    use super::*;
+    use crate::geometry::geometry::Vec3d;
+
+    /// R1053 PLATE_SCOPE_ARRANGED_OFFSETS: main.cpp 7979-7994 `~PlateScope` gives an instance the arrangement
+    /// moved `scene + (offset - local)`. The values are those of three model files sliced with `--slice 1` on a
+    /// 256 mm bed by the one-worker slicer_cli: the first file stood at the bed centre (128, 128) and the
+    /// arrangement wrote 17200039 and 4699909 scaled units; slicer_cli's result.json then has the 30 mm object's
+    /// box at x 157.00039 and y 31.999089999999995, so its offset's y is one ulp below 46.99909.
+    #[test]
+    fn plate_scope_gives_scene_plus_the_move() {
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        let mut model = crate::model::Model::new();
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(128.0, 128.0, 2.5));
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(98.0, 128.0, 10.0));
+        let scope = cli_plate_scope_enter(&mut model, (0.0, 0.0));
+        // The origin is zero: the instances stay where they are (7975-7976).
+        assert_eq!(model.objects[0].instances[0].get_offset(), Vec3d::new(128.0, 128.0, 2.5));
+        // The arrangement moves the first (Model.cpp 4590-4597, apply_arrange_result) and adds an object.
+        model.objects[0].instances[0].set_offset(&Vec3d::new(17200039.0 * sf, 4699909.0 * sf, 2.5));
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(5.0, 6.0, 7.0));
+        assert_eq!(model.objects[0].instances[0].get_offset().y, 46.99909);
+        cli_plate_scope_leave(&mut model, (0.0, 0.0), &scope);
+        let moved = model.objects[0].instances[0].get_offset();
+        assert_eq!(moved.x, 172.00039);
+        assert_eq!(moved.y.to_bits(), 46.99909f64.to_bits() - 1);
+        assert_eq!(moved.x - 15.0, 157.00039);
+        assert_eq!(moved.y - 15.0, 31.999089999999995);
+        assert_eq!(moved.z, 2.5);
+        // Point::new_scale truncates (Point.hpp 185): the shift is one scaled unit below the arranged one.
+        assert_eq!((moved.y / sf) as i64, 4699908);
+        assert_eq!((moved.x / sf) as i64, 17200039);
+        // Not moved: the scene offset itself (7988-7989). Added in the scope: the origin added (7984-7985).
+        assert_eq!(model.objects[1].instances[0].get_offset(), Vec3d::new(98.0, 128.0, 10.0));
+        assert_eq!(model.objects[2].instances[0].get_offset(), Vec3d::new(5.0, 6.0, 7.0));
+    }
+
+    /// A plate with an origin: the instances stand on the plate inside the scope (7970-7976) and get the scene
+    /// offset, or the scene offset and the move, back (7986-7989); an instance added inside gets the origin.
+    #[test]
+    fn plate_scope_with_an_origin() {
+        let mut model = crate::model::Model::new();
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(400.0, 50.0, 1.0));
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(450.0, 60.0, 2.0));
+        let origin = (307.2, 0.0);
+        let scope = cli_plate_scope_enter(&mut model, origin);
+        assert_eq!(model.objects[0].instances[0].get_offset(), Vec3d::new(400.0 - 307.2, 50.0, 1.0));
+        let local = model.objects[1].instances[0].get_offset();
+        model.objects[1].instances[0].set_offset(&Vec3d::new(46.99909, 100.0, 2.0));
+        model.add_object_new().add_instance().set_offset(&Vec3d::new(10.0, 20.0, 3.0));
+        cli_plate_scope_leave(&mut model, origin, &scope);
+        assert_eq!(model.objects[0].instances[0].get_offset(), Vec3d::new(400.0, 50.0, 1.0));
+        assert_eq!(
+            model.objects[1].instances[0].get_offset(),
+            Vec3d::new(450.0 + (46.99909 - local.x), 60.0 + (100.0 - 60.0), 2.0 + (2.0 - 2.0))
+        );
+        assert_eq!(model.objects[2].instances[0].get_offset(), Vec3d::new(10.0 + 307.2, 20.0, 3.0));
     }
 }

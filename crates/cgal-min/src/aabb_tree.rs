@@ -56,10 +56,32 @@ pub struct Tree {
     m_search_tree_constructed: bool,
 }
 
+/// CGAL/AABB_tree.h 681-686, `AABB_tree(const AABBTraits& traits = AABBTraits())`: the empty
+/// tree (`m_need_build` is false, AABB_tree.h 672)
+impl Default for Tree {
+    fn default() -> Self {
+        Tree { m_primitives: Vec::new(), m_nodes: Vec::new(), m_need_build: false, m_search_points: Vec::new(), m_search_tree_constructed: false }
+    }
+}
+
 impl Tree {
     /// `Tree(mesh.faces().begin(), mesh.faces().end(), mesh)`: the faces are inserted, nothing is built
     pub fn new(mesh: &Surface_mesh) -> Self {
         Tree { m_primitives: mesh.faces().collect(), m_nodes: Vec::new(), m_need_build: true, m_search_points: Vec::new(), m_search_tree_constructed: false }
+    }
+
+    /// CGAL/AABB_tree.h 729-746, `AABB_tree::insert(first, beyond, mesh)`: the faces are appended
+    /// to the primitives and the tree has to be built again. (The search tree of the distance
+    /// queries is cleared there too: `clear_search_tree`.)
+    pub fn insert(&mut self, faces: impl Iterator<Item = SM_Face_index>) {
+        let before = self.m_primitives.len();
+        self.m_primitives.extend(faces);
+        if self.m_primitives.len() != before {
+            // if (m_use_default_search_tree && first != beyond) clear_search_tree();
+            self.m_search_points.clear();
+            self.m_search_tree_constructed = false;
+        }
+        self.m_need_build = true;
     }
 
     /// `AABB_tree::empty()`
