@@ -2,10 +2,12 @@
 //! input mesh check, the floating-polygon partitioning, `preproc` through its kernel loop and the
 //! connected components it stores.
 //!
-//! Every `context_ptr->dbg_cb(...)` here is a no-op in the engine's use: the callback logs only for
-//! a context created with `MC_DEBUG` (frontend.h 809), and MeshBoolean.cpp creates its context
-//! with flags 0 (MeshBoolean.cpp 656). They are cited, not ported.
+//! Every `context_ptr->dbg_cb(...)` reports through [`context_debug_t::dbg_cb`], the context's
+//! debug members: nothing in the engine's use (the callback logs only for a context created with
+//! `MC_DEBUG`, frontend.h 809, and MeshBoolean.cpp creates its context with flags 0,
+//! MeshBoolean.cpp 656), the library's messages for a context created with `MC_DEBUG`.
 
+use crate::frontend::context_debug_t;
 use crate::hmesh::{hmesh_t, vertex_descriptor_t, fd_t, vd_t};
 use crate::kernel::find_connected_components;
 use crate::math::{compwise_max, compwise_min, coplaner, length, sub3, Vec3};
@@ -27,7 +29,9 @@ pub enum vertex_array_t<'a> {
 /// and checked (size >= 3, indices in range, no index twice; the first error stops the reading),
 /// then, only if none failed, every face added in order (false at the first refused face, which
 /// leaves the faces before it in the mesh).
+#[allow(clippy::too_many_arguments)]
 pub fn client_input_arrays_to_hmesh(
+    context_ptr: &mut context_debug_t,
     dispatch_flags: u32,
     halfedge_mesh: &mut hmesh_t,
     bbox_diagonal: &mut f64,
@@ -38,7 +42,8 @@ pub fn client_input_arrays_to_hmesh(
     num_faces: u32,
     perturbation: Option<&Vec3>,
 ) -> bool {
-    // dbg_cb(API, OTHER, NOTIFICATION, "construct halfedge mesh") (preproc.cpp 35)
+    use crate::mcut::{MC_DEBUG_SEVERITY_HIGH, MC_DEBUG_SEVERITY_NOTIFICATION, MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, MC_DEBUG_TYPE_OTHER};
+    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "construct halfedge mesh");
 
     // minor optimization
     halfedge_mesh.reserve_for_additional_elements(num_vertices);
@@ -96,7 +101,9 @@ pub fn client_input_arrays_to_hmesh(
         let face_vertex_count: i32 = if assume_triangle_mesh { 3 } else { p_face_sizes.unwrap()[face_id] as i32 };
         if face_vertex_count < 3 {
             if atm_result == 0 {
-                atm_result = 1; // dbg_cb(API, ERROR, HIGH, "invalid face-size for face - ...")
+                // first thread to detect error (preproc.cpp 133-144)
+                atm_result = 1;
+                context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("invalid face-size for face - {} (size = {})", face_id as u32, face_vertex_count));
             }
             break;
         }
@@ -108,7 +115,9 @@ pub fn client_input_arrays_to_hmesh(
             let idx = p_face_indices[(face_base_offset + j) as usize];
             if idx >= num_vertices {
                 if atm_result == 0 {
-                    atm_result = 2; // dbg_cb(API, ERROR, HIGH, "vertex index out of range in face - ...")
+                    // first thread to detect error (preproc.cpp 154-165)
+                    atm_result = 2;
+                    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("vertex index out of range in face - {}", face_id as u32));
                 }
                 stop = true;
                 break;
@@ -117,7 +126,9 @@ pub fn client_input_arrays_to_hmesh(
             let is_duplicate = face_vertices.contains(&descr);
             if is_duplicate {
                 if atm_result == 0 {
-                    atm_result = 2; // dbg_cb(API, ERROR, HIGH, "duplicate vertex index in face f...")
+                    // first thread to detect error (preproc.cpp 173-184)
+                    atm_result = 2;
+                    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("duplicate vertex index in face f{}", face_id as u32));
                 }
                 stop = true;
                 break;
@@ -135,7 +146,8 @@ pub fn client_input_arrays_to_hmesh(
     for face_id in 0..num_faces as usize {
         let fd = halfedge_mesh.add_face(&faces[face_id]);
         if fd == hmesh_t::null_face() {
-            // dbg_cb(API, ERROR, HIGH, "invalid face f... (potentially contains non-manifold edge)")
+            // preproc.cpp 215-221
+            context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("invalid face f{} (potentially contains non-manifold edge)", face_id as u32));
             return false;
         }
     }
@@ -168,25 +180,33 @@ pub fn is_coplanar(m: &hmesh_t, f: fd_t, fv_count: &mut i32) -> bool {
 
 /// preproc.cpp 353-419, `check_input_mesh(context, m)`: at least three vertices and one face,
 /// exactly one connected component; a face whose vertices are not coplanar is only reported
-pub fn check_input_mesh(m: &hmesh_t) -> bool {
+pub fn check_input_mesh(context_ptr: &mut context_debug_t, m: &hmesh_t) -> bool {
+    use crate::mcut::{MC_DEBUG_SEVERITY_HIGH, MC_DEBUG_SEVERITY_NOTIFICATION, MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, MC_DEBUG_TYPE_OTHER};
     if m.number_of_vertices() < 3 {
-        return false; // dbg_cb(API, ERROR, HIGH, "Invalid vertex count (V=...)")
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("Invalid vertex count (V={})", m.number_of_vertices()));
+        return false;
     }
     if m.number_of_faces() < 1 {
-        return false; // dbg_cb(API, ERROR, HIGH, "Invalid face count (F=...)")
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("Invalid face count (F={})", m.number_of_faces()));
+        return false;
     }
     let mut fccmap: Vec<i32> = Vec::new();
     let mut cc_to_vertex_count: Vec<i32> = Vec::new();
     let mut cc_to_face_count: Vec<i32> = Vec::new();
     let n = find_connected_components(&mut fccmap, m, &mut cc_to_vertex_count, &mut cc_to_face_count);
     if n != 1 {
-        return false; // dbg_cb(API, ERROR, HIGH, "Detected multiple connected components in mesh (N=...)")
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("Detected multiple connected components in mesh (N={})", n));
+        return false;
     }
-    // check that the vertices of each face are co-planar (only a notification)
+    // check that the vertices of each face are co-planar (only a notification: no need to
+    // return false, simply warn, preproc.cpp 397-415)
     let mut f = m.faces_begin(true);
     while f != m.faces_end() {
         let mut fv_count = 0;
-        let _face_is_coplanar = is_coplanar(m, f.deref(), &mut fv_count);
+        let face_is_coplanar = is_coplanar(m, f.deref(), &mut fv_count);
+        if !face_is_coplanar {
+            context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, &format!("Vertices ({}) on face f{} are not coplanar", fv_count, f.deref().0));
+        }
         f.inc();
     }
     true
@@ -711,6 +731,7 @@ fn uniform_real(g: &mut crate::cdt::triangulate::mt19937, a: f64, b: f64) -> f64
 /// kernel's exception is rethrown sliced to `std::exception`, preproc.cpp 1703).
 #[allow(clippy::too_many_arguments)]
 pub fn preproc(
+    context_ptr: &mut context_debug_t,
     dispatch_flags: u32,
     p_src_mesh_vertices: vertex_array_t,
     p_src_mesh_face_indices: &[u32],
@@ -733,6 +754,7 @@ pub fn preproc(
     let mut source_hmesh = hmesh_t::new();
     let mut source_hmesh_aabb_diag = 0.0;
     if !client_input_arrays_to_hmesh(
+        context_ptr,
         dispatch_flags,
         &mut source_hmesh,
         &mut source_hmesh_aabb_diag,
@@ -745,11 +767,15 @@ pub fn preproc(
     ) {
         return Err(MC_INVALID_VALUE); // "invalid source-mesh arrays"
     }
-    if !check_input_mesh(&source_hmesh) {
+    if !check_input_mesh(context_ptr, &source_hmesh) {
         return Err(MC_INVALID_VALUE); // "invalid source-mesh connectivity"
     }
 
-    // the kernel's flags (kernel_input.verbose: the context has no MC_DEBUG)
+    // the kernel's flags. `verbose` (preproc.cpp 1312) tests the TYPE bitfield against
+    // MC_DEBUG_SOURCE_KERNEL (bit 1, which in the type bitfield is DEPRECATED_BEHAVIOR's): as the
+    // library. With it the library's kernel writes `.off` files of its meshes into the working
+    // directory (`dump_mesh`); the port's kernel does not (kernel.rs, `dispatch`).
+    let verbose = (context_ptr.get_flags() & MC_DEBUG) != 0 && (context_ptr.dbg_callback_bitfield_type & MC_DEBUG_SOURCE_KERNEL) != 0;
     let require_looped_cutpaths = dispatch_flags & MC_DISPATCH_REQUIRE_THROUGH_CUTS != 0;
     let populate_vertex_maps = dispatch_flags & MC_DISPATCH_INCLUDE_VERTEX_MAP != 0;
     let populate_face_maps = dispatch_flags & MC_DISPATCH_INCLUDE_FACE_MAP != 0;
@@ -775,10 +801,13 @@ pub fn preproc(
     };
     let enforce_general_position = dispatch_flags & MC_DISPATCH_ENFORCE_GENERAL_POSITION != 0 || dispatch_flags & MC_DISPATCH_ENFORCE_GENERAL_POSITION_ABSOLUTE != 0;
 
+    // Construct BVHs (preproc.cpp 1359-1377: both messages before the loop)
+    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Build source-mesh BVH");
     let mut source_hmesh_bvh_aabb_array: Vec<bounding_box_t> = Vec::new();
     let mut source_hmesh_bvh_leafdata_array: Vec<fd_t> = Vec::new();
     let mut source_hmesh_face_aabb_array: Vec<bounding_box_t> = Vec::new();
     build_oibvh(&source_hmesh, &mut source_hmesh_bvh_aabb_array, &mut source_hmesh_bvh_leafdata_array, &mut source_hmesh_face_aabb_array, 0.0);
+    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Build cut-mesh BVH");
 
     let hf = |f: &fd_t| f.0 as usize;
     let hv = |v: &vd_t| v.0 as usize;
@@ -813,7 +842,9 @@ pub fn preproc(
 
         if general_position_assumption_was_violated {
             // i.e. do we need to perturb the cut-mesh?
+            context_ptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_HIGH, "general position assumption violated!");
             if cut_mesh_perturbation_count as f64 == GENERAL_POSITION_ENFORCEMENT_CONSTANT {
+                context_ptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_HIGH, &kernel_output.logger.get_reason_for_failure());
                 return Err(MC_INVALID_OPERATION); // "max perturbation iteratons reached"
             }
             let g = rng.get_or_insert_with(|| {
@@ -829,6 +860,7 @@ pub fn preproc(
         if (cut_mesh_perturbation_count == 0 || general_position_assumption_was_violated) && !floating_polygon_was_detected {
             cut_hmesh.reset();
             if !client_input_arrays_to_hmesh(
+                context_ptr,
                 dispatch_flags,
                 &mut cut_hmesh,
                 &mut cut_hmesh_aabb_diag,
@@ -888,15 +920,19 @@ pub fn preproc(
             kernel_output.detected_floating_polygons.clear();
         }
 
-        if !check_input_mesh(&source_hmesh) {
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Check source-mesh for defects");
+        if !check_input_mesh(context_ptr, &source_hmesh) {
             return Err(MC_INVALID_VALUE); // "invalid source-mesh connectivity"
         }
-        if !check_input_mesh(&cut_hmesh) {
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Check cut-mesh for defects");
+        if !check_input_mesh(context_ptr, &cut_hmesh) {
             return Err(MC_INVALID_VALUE); // "invalid cut-mesh connectivity"
         }
 
         if source_or_cut_hmesh_bvh_rebuilt {
             source_or_cut_hmesh_bvh_rebuilt = false;
+            // Evaluate BVHs to find polygon pairs that will be tested for intersection
+            context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Find potentially-intersecting polygons");
             ps_face_to_potentially_intersecting_others.clear();
             intersectOIBVHs(
                 &mut ps_face_to_potentially_intersecting_others,
@@ -904,6 +940,13 @@ pub fn preproc(
                 &source_hmesh_bvh_leafdata_array,
                 &cut_hmesh_bvh_aabb_array,
                 &cut_hmesh_bvh_leafdata_array,
+            );
+            context_ptr.dbg_cb(
+                MC_DEBUG_SOURCE_API,
+                MC_DEBUG_TYPE_OTHER,
+                0,
+                MC_DEBUG_SEVERITY_NOTIFICATION,
+                &format!("Polygon-pairs found = {}", ps_face_to_potentially_intersecting_others.len()),
             );
             if ps_face_to_potentially_intersecting_others.is_empty() {
                 if general_position_assumption_was_violated && cut_mesh_perturbation_count > 0 {
@@ -914,6 +957,7 @@ pub fn preproc(
                     }
                     break;
                 } else {
+                    context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "Mesh BVHs do not overlap.");
                     // return: we are done (mcDispatch succeeds with no connected component)
                     return Ok(preproc_state_t {
                         kernel_output,
@@ -940,7 +984,7 @@ pub fn preproc(
             &source_hmesh_face_aabb_array,
             &cut_hmesh_face_face_aabb_array,
         );
-        kernel_input.verbose = false;
+        kernel_input.verbose = verbose;
         kernel_input.require_looped_cutpaths = require_looped_cutpaths;
         kernel_input.populate_vertex_maps = populate_vertex_maps;
         kernel_input.populate_face_maps = populate_face_maps;
@@ -958,6 +1002,7 @@ pub fn preproc(
         kernel_input.keep_fragments_sealed_inside_exhaustive = keep[11];
         kernel_input.enforce_general_position = enforce_general_position;
         kernel_input.general_position_enforcement_count = if cut_mesh_perturbation_count > 0 { cut_mesh_perturbation_count - 1 } else { 0 };
+        context_ptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "dispatch kernel");
         if crate::kernel::dispatch(&mut kernel_output, &kernel_input).is_err() {
             // "fatal kernel exception caught", rethrown as std::exception
             return Err(MC_RESULT_MAX_ENUM);
@@ -969,6 +1014,13 @@ pub fn preproc(
     }
 
     if convert_status(kernel_output.status) != MC_NO_ERROR {
+        context_ptr.dbg_cb(
+            MC_DEBUG_SOURCE_KERNEL,
+            MC_DEBUG_TYPE_ERROR,
+            0,
+            MC_DEBUG_SEVERITY_HIGH,
+            &format!("{} : {}", crate::kernel::to_string_status(kernel_output.status), kernel_output.logger.get_reason_for_failure()),
+        );
         return Err(MC_INVALID_OPERATION); // "incomplete kernel execution"
     }
     Ok(preproc_state_t {

@@ -5098,7 +5098,7 @@ pub fn extrude_infill(
                     .first()
                     .map(get_entity_role)
                     .unwrap_or(crate::extrusion_entity::ExtrusionRole::InternalInfill);
-                writer.needs_retraction_faithful(from, first_pt, role, travel_len)
+                needs_retraction_no_support_islands(writer, from, first_pt, role, travel_len)
             } else {
                 true
             };
@@ -5221,7 +5221,7 @@ pub fn extrude_perimeters_entities(
                 let dy = crate::unscale(fp.y()) - crate::unscale(from.y);
                 let travel_len = (dx * dx + dy * dy).sqrt();
                 let role = get_entity_role(&entities[first_idx]);
-                writer.needs_retraction_faithful(from, fp, role, travel_len)
+                needs_retraction_no_support_islands(writer, from, fp, role, travel_len)
             }
             None => true,
         }
@@ -5431,7 +5431,7 @@ pub fn extrude_infill_entities(
                 let dy = crate::unscale(first_pt.y()) - crate::unscale(from.y);
                 let travel_len = (dx * dx + dy * dy).sqrt();
                 let role = first_role.unwrap_or(crate::extrusion_entity::ExtrusionRole::InternalInfill);
-                writer.needs_retraction_faithful(from, first_pt, role, travel_len)
+                needs_retraction_no_support_islands(writer, from, first_pt, role, travel_len)
             } else {
                 true
             };
@@ -5572,6 +5572,18 @@ pub fn extrude_support_layer(
     is_first_layer: bool,
 ) {
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = Some(support_islands.to_vec()));
+    // R1051 SUPPORT_PASS_SUPPORT_LAYER_REGIONS (faithful): GCode.cpp 5875 `m_layer = layers[..].support_layer`
+    // around the support pass, 5917 `m_layer = layer_to_print.layer()` after it. needs_retraction's
+    // reduce_infill_retraction test (GCode.cpp 8466-8486) asks
+    // `travel_inside_internal_regions_no_wall_crossing(*m_layer, ..)`, and a SupportLayer has no regions
+    // (RetractWhenCrossingPerimeters.cpp 70-90: no internal island, so the travel is never inside one). The
+    // writer's context is the object layer exported last, with several objects ANOTHER object's layer in that
+    // object's frame: it is taken away for the pass and put back after it. `=0`: the context stays.
+    let object_layer_ctx = if crate::faithful_gate("SUPPORT_PASS_SUPPORT_LAYER_REGIONS") {
+        writer.zsmooth_retract_ctx.take()
+    } else {
+        None
+    };
     if support_chained_path_from_gate() {
         // GCode.cpp 5908 / 6286: process_layer prints
         // `extrude_support(object_by_extruder.support->chained_path_from(m_last_pos, support_extrusion_role))`:
@@ -5589,6 +5601,9 @@ pub fn extrude_support_layer(
         extrude_support(&chained, writer, config, is_first_layer);
     } else {
         extrude_support(support_fills, writer, config, is_first_layer);
+    }
+    if object_layer_ctx.is_some() {
+        writer.zsmooth_retract_ctx = object_layer_ctx;
     }
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = None);
 }
@@ -5609,6 +5624,12 @@ pub fn extrude_support_layer_role(
     if let Some(islands) = support_islands {
         SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = Some(islands.to_vec()));
     }
+    // R1051 SUPPORT_PASS_SUPPORT_LAYER_REGIONS: as in [`extrude_support_layer`] (GCode.cpp 5875 / 5917).
+    let object_layer_ctx = if crate::faithful_gate("SUPPORT_PASS_SUPPORT_LAYER_REGIONS") {
+        writer.zsmooth_retract_ctx.take()
+    } else {
+        None
+    };
     let last_pos = |writer: &GCodeWriter| {
         if extrude_support_pin_gate() {
             support_m_last_pos(writer)
@@ -5622,6 +5643,9 @@ pub fn extrude_support_layer_role(
         // GCode.cpp 5909-5912: the interface may be mixed with erSupportIroning, printed here too.
         let chained = support_fills.chained_path_from_self(&last_pos(writer), ExtrusionRole::SupportIroning);
         extrude_support(&chained, writer, config, is_first_layer);
+    }
+    if object_layer_ctx.is_some() {
+        writer.zsmooth_retract_ctx = object_layer_ctx;
     }
     SUPPORT_LAYER_ISLANDS.with(|s| *s.borrow_mut() = None);
 }
@@ -5647,6 +5671,16 @@ fn support_travel_skips_retraction(
     to: crate::Point,
     role: crate::extrusion_entity::ExtrusionRole,
 ) -> bool {
+    support_travel_skips_retraction_polyline(writer, &crate::geometry::Polyline::from_points(vec![from, to]), role)
+}
+
+/// [`support_travel_skips_retraction`] for a travel of any number of points (R1051: the detour of
+/// AvoidCrossingPerimeters, GCode.cpp:8226 `needs_retraction(travel, ..)` on the planned polyline).
+fn support_travel_skips_retraction_polyline(
+    writer: &GCodeWriter,
+    travel: &crate::geometry::Polyline,
+    role: crate::extrusion_entity::ExtrusionRole,
+) -> bool {
     use crate::extrusion_entity::ExtrusionRole;
     if !extrude_support_pin_gate()
         || !matches!(role, ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition)
@@ -5658,10 +5692,7 @@ fn support_travel_skips_retraction(
         return false;
     }
     SUPPORT_LAYER_ISLANDS.with(|s| {
-        s.borrow().as_ref().map_or(false, |islands| {
-            let travel = crate::geometry::Polyline::from_points(vec![from, to]);
-            islands.iter().any(|island| island.contains_polyline(&travel))
-        })
+        s.borrow().as_ref().map_or(false, |islands| islands.iter().any(|island| island.contains_polyline(travel)))
     })
 }
 
@@ -5691,10 +5722,338 @@ pub fn needs_retraction(
     role: crate::extrusion_entity::ExtrusionRole,
     travel_len_mm: f64,
 ) -> bool {
-    if support_travel_skips_retraction(writer, travel_from, travel_to, role) {
-        return false;
+    let straight = if support_travel_skips_retraction(writer, travel_from, travel_to, role) {
+        false
+    } else {
+        writer.needs_retraction_faithful(travel_from, travel_to, role, travel_len_mm)
+    };
+    avoid_crossing_travel(writer, travel_from, travel_to, role, straight, true)
+}
+
+/// [`needs_retraction`] for the call sites that ask the writer alone (no support-island test, as they had it).
+fn needs_retraction_no_support_islands(
+    writer: &mut GCodeWriter,
+    travel_from: crate::Point,
+    travel_to: crate::Point,
+    role: crate::extrusion_entity::ExtrusionRole,
+    travel_len_mm: f64,
+) -> bool {
+    let straight = writer.needs_retraction_faithful(travel_from, travel_to, role, travel_len_mm);
+    avoid_crossing_travel(writer, travel_from, travel_to, role, straight, false)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// R1051 AVOID_CROSSING_PERIMETERS_LIVE (faithful): `reduce_crossing_wall` on the live travels.
+//
+// GCode::travel_to (GCode.cpp 8198-8340) asks `m_avoid_crossing_perimeters.travel_to` for a path around the layer's
+// boundaries when a travel is longer than retraction_minimum_travel, decides on the retraction again for that path,
+// drops the wipe when the planner says it is not needed, plans once more after a wipe moved the nozzle, and writes
+// the path point by point. The live export decides on the retraction in [`needs_retraction`] and writes the travel
+// through the writer (`travel_to_xyz` / `travel_to`); both ask here. `=0`: straight travels, as before R1051.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The travel planned by [`avoid_crossing_travel`], waiting for the writer's travel to its last point.
+struct LivePlannedTravel {
+    /// the writer's position when the travel was planned (`last_pos()` before `retract`, GCode.cpp 8238)
+    pos_before_retract: Point,
+    /// the travel's last point
+    to: Point,
+    /// `travel.points`
+    points: Vec<Point>,
+    /// GCode.cpp 8235: the planned travel is retracted for
+    needs_retraction: bool,
+    /// GCode.cpp 8216
+    can_plan_detour: bool,
+    /// GCode.cpp 8211
+    used_external_mp_once: bool,
+}
+
+struct LiveAvoidCrossing {
+    /// `m_avoid_crossing_perimeters`
+    acp: crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters,
+    /// what the planner reads of `m_layer` (None before the first layer of an object)
+    inputs: Option<crate::gcode::avoid_crossing_perimeters::LiveLayerInputs>,
+    /// The inputs of the entry's other layer: the support layer's while `m_layer` is the object layer, the object
+    /// layer's while it is the support layer (`on_support_layer`). None: the entry has one layer.
+    other_inputs: Option<crate::gcode::avoid_crossing_perimeters::LiveLayerInputs>,
+    on_support_layer: bool,
+    /// `m_config.avoid_crossing_wall_includes_support`
+    include_supports_in_boundary: bool,
+    /// `m_config.max_travel_detour_distance`: value, percent
+    max_travel_detour_distance: (f64, bool),
+    /// `m_last_obj_copy` (GCode.cpp 5868-5872): the object and its instance shift
+    last_obj_copy: Option<(usize, (i64, i64))>,
+    planned: Option<LivePlannedTravel>,
+}
+
+thread_local! {
+    static LIVE_AVOID_CROSSING: std::cell::RefCell<Option<LiveAvoidCrossing>> = const { std::cell::RefCell::new(None) };
+}
+
+/// AVOID_CROSSING_PERIMETERS_LIVE (faithful_gate, R1051), see the block comment above.
+pub fn avoid_crossing_perimeters_live_gate() -> bool {
+    crate::faithful_gate("AVOID_CROSSING_PERIMETERS_LIVE")
+}
+
+/// The export starts (`reduce_crossing_wall` is the print's): a new `m_avoid_crossing_perimeters`, or none.
+pub fn avoid_crossing_begin(
+    writer: &mut GCodeWriter,
+    reduce_crossing_wall: bool,
+    include_supports_in_boundary: bool,
+    max_travel_detour_distance: (f64, bool),
+) {
+    let on = reduce_crossing_wall && avoid_crossing_perimeters_live_gate();
+    writer.avoid_crossing_live = on;
+    LIVE_AVOID_CROSSING.with(|c| {
+        *c.borrow_mut() = on.then(|| LiveAvoidCrossing {
+            acp: crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters::new(),
+            inputs: None,
+            other_inputs: None,
+            on_support_layer: false,
+            include_supports_in_boundary,
+            max_travel_detour_distance,
+            last_obj_copy: None,
+            planned: None,
+        })
+    });
+}
+
+/// The export ends.
+pub fn avoid_crossing_end(writer: &mut GCodeWriter) {
+    writer.avoid_crossing_live = false;
+    LIVE_AVOID_CROSSING.with(|c| *c.borrow_mut() = None);
+}
+
+/// Whether the live planner is on (the export asks before it gathers a layer's inputs).
+pub fn avoid_crossing_active() -> bool {
+    LIVE_AVOID_CROSSING.with(|c| c.borrow().is_some())
+}
+
+/// `m_config.avoid_crossing_wall_includes_support` of the running export.
+pub fn avoid_crossing_include_supports() -> bool {
+    LIVE_AVOID_CROSSING.with(|c| c.borrow().as_ref().is_some_and(|s| s.include_supports_in_boundary))
+}
+
+/// GCode.cpp 5837-5840 `m_layer = layer_to_print.layer(); if (m_config.reduce_crossing_wall)
+/// m_avoid_crossing_perimeters.init_layer(*m_layer);` and 5867-5872: a new object copy takes the external planner
+/// for its first travel.
+///
+/// `layer` is None when `m_layer` is the support layer (an entry with no object layer): the pin's SupportLayer has
+/// no `lslices`. `support_inputs` are the inputs of the entry's support layer when `inputs` are the object
+/// layer's: `m_layer` is that support layer while its extrusions are written (GCode.cpp 5875, 5917), see
+/// [`avoid_crossing_set_support_layer`].
+pub fn avoid_crossing_init_layer(
+    layer: Option<&crate::layer::Layer>,
+    inputs: crate::gcode::avoid_crossing_perimeters::LiveLayerInputs,
+    support_inputs: Option<crate::gcode::avoid_crossing_perimeters::LiveLayerInputs>,
+    object_copy: (usize, (i64, i64)),
+) {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            match layer {
+                Some(layer) => st.acp.init_layer(layer),
+                // no `lslices`: nothing to offset, whatever the width
+                None => st.acp.init_layer_from(&[], &|| 0.0),
+            }
+            st.inputs = Some(inputs);
+            st.other_inputs = support_inputs;
+            st.on_support_layer = false;
+            if st.last_obj_copy != Some(object_copy) {
+                st.acp.use_external_mp_once();
+            }
+            st.last_obj_copy = Some(object_copy);
+        }
+    });
+}
+
+/// `m_layer` changes without `init_layer` (GCode.cpp 5875 `m_layer = layers[..].support_layer` before the
+/// supports of an instance, 5917 `m_layer = layer_to_print.layer()` after them): the planner keeps the boundaries
+/// it has, and builds the ones it has not from the layer that is `m_layer` at that travel
+/// (AvoidCrossingPerimeters.cpp 1385-1392, 1403-1412). No-op for an entry with no object layer, whose `m_layer` is
+/// the support layer throughout.
+pub fn avoid_crossing_set_support_layer(on_support_layer: bool) {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            if st.on_support_layer != on_support_layer && st.other_inputs.is_some() {
+                std::mem::swap(&mut st.inputs, &mut st.other_inputs);
+                st.on_support_layer = on_support_layer;
+            }
+        }
+    });
+}
+
+/// `m_avoid_crossing_perimeters.use_external_mp(use)` (GCode.cpp 5763, 5782, 5881, 5885, 5928, 5932).
+pub fn avoid_crossing_use_external_mp(use_: bool) {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.acp.use_external_mp(use_);
+        }
+    });
+}
+
+/// `m_avoid_crossing_perimeters.use_external_mp_once()` (GCode.cpp 793, 1376, 3393).
+pub fn avoid_crossing_use_external_mp_once() {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.acp.use_external_mp_once();
+        }
+    });
+}
+
+/// `m_avoid_crossing_perimeters.disable_once()` (GCode.cpp 1182, 3414, 5785, 5887, 5934).
+pub fn avoid_crossing_disable_once() {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.acp.disable_once();
+        }
+    });
+}
+
+/// `m_avoid_crossing_perimeters.reset_once_modifiers()`: a travel the live export writes without asking
+/// [`needs_retraction`] (GCode.cpp 8231 runs for every `travel_to`).
+pub fn avoid_crossing_reset_once_modifiers() {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.acp.reset_once_modifiers();
+        }
+    });
+}
+
+fn avoid_crossing_context<'a>(
+    st_inputs: &'a crate::gcode::avoid_crossing_perimeters::LiveLayerInputs,
+    writer: &GCodeWriter,
+    last_pos: Point,
+    include_supports_in_boundary: bool,
+    max_travel_detour_distance: (f64, bool),
+) -> crate::gcode::avoid_crossing_perimeters::LiveTravelContext<'a> {
+    // `m_origin` is stored negated in the writer (`gcode_origin`).
+    let (ox, oy) = writer.gcode_origin();
+    crate::gcode::avoid_crossing_perimeters::LiveTravelContext {
+        inputs: st_inputs,
+        origin: crate::geometry::PointF { x: -ox, y: -oy },
+        last_pos,
+        include_supports_in_boundary,
+        max_travel_detour_distance,
+        // need_wipe (AvoidCrossingPerimeters.cpp:776-777): `z_hop.get_at(filament id) > 0.`
+        z_lift_enabled: writer.z_hop_of_current_filament() > 0.0,
     }
-    writer.needs_retraction_faithful(travel_from, travel_to, role, travel_len_mm)
+}
+
+/// GCode.cpp 8203-8262, the part of `GCode::travel_to` between the straight travel's retraction decision
+/// (`straight_needs_retraction`, :8207) and the retraction itself: the detour (:8216-8228), the once-modifiers
+/// (:8231) and the wipe the planner found unnecessary (:8236). Returns `needs_retraction` for the travel that will
+/// be written; the travel's points wait for the writer ([`avoid_crossing_take_planned_travel`]), which also plans
+/// again when the retraction's wipe moved the nozzle (:8243-8251).
+fn avoid_crossing_travel(
+    writer: &mut GCodeWriter,
+    from: Point,
+    to: Point,
+    role: crate::extrusion_entity::ExtrusionRole,
+    straight_needs_retraction: bool,
+    support_islands: bool,
+) -> bool {
+    if !writer.avoid_crossing_live {
+        return straight_needs_retraction;
+    }
+    LIVE_AVOID_CROSSING.with(|c| {
+        let mut guard = c.borrow_mut();
+        let Some(st) = guard.as_mut() else {
+            return straight_needs_retraction;
+        };
+        st.planned = None;
+        let mut travel = crate::geometry::Polyline::from_points(vec![from, to]);
+        let mut needs_retraction = straight_needs_retraction;
+        // check whether wipe could be disabled without causing visible stringing
+        let mut could_be_wipe_disabled = false;
+        // Save state of use_external_mp_once for the case that will be needed to call twice m_avoid_crossing_perimeters.travel_to.
+        let used_external_mp_once = st.acp.used_external_mp_once();
+        let can_plan_detour = writer.is_current_position_clear();
+        let min_travel = writer.config_ref().retract_before_travel / crate::libslic3r::SCALING_FACTOR;
+        if can_plan_detour && !st.acp.disabled_once() && travel.length() > min_travel {
+            if let Some(inputs) = st.inputs.as_ref() {
+                let ctx = avoid_crossing_context(inputs, writer, from, st.include_supports_in_boundary, st.max_travel_detour_distance);
+                travel = st.acp.travel_to_ctx(&ctx, &to, &mut could_be_wipe_disabled);
+                // check again whether the new travel path still needs a retraction
+                needs_retraction = if support_islands && support_travel_skips_retraction_polyline(writer, &travel, role) {
+                    false
+                } else {
+                    writer.needs_retraction_faithful_polyline(&travel, role)
+                };
+                if crate::probe_enabled("AVOID_CROSSING_PROBE") {
+                    eprintln!(
+                        "ACP z={:.3} role={:?} from=({},{}) to=({},{}) points={} straight={} planned={} wipe_disabled={}",
+                        writer.nominal_z, role, from.x, from.y, to.x, to.y, travel.points.len(),
+                        straight_needs_retraction, needs_retraction, could_be_wipe_disabled
+                    );
+                }
+            }
+        }
+        // Re-allow reduce_crossing_wall for the next travel moves
+        st.acp.reset_once_modifiers();
+        if needs_retraction && could_be_wipe_disabled {
+            // GCode.cpp 8236 (`m_last_scarf_seam_flag` is never set on the live path: no scarf seam there)
+            writer.reset_wipe_path();
+        }
+        st.planned = Some(LivePlannedTravel {
+            pos_before_retract: writer_last_pos(writer),
+            to,
+            points: travel.points,
+            needs_retraction,
+            can_plan_detour,
+            used_external_mp_once,
+        });
+        needs_retraction
+    })
+}
+
+/// The writer is about to travel to (x, y) (mm, the frame of the extrusions): the points of the planned travel
+/// after its first, when [`avoid_crossing_travel`] planned one of more than two points to this target
+/// (GCode.cpp 8311-8334). GCode.cpp 8243-8251: when the retraction's wipe moved the nozzle, the travel is planned
+/// again from where it is now.
+pub(crate) fn avoid_crossing_take_planned_travel(writer: &GCodeWriter, x: f64, y: f64) -> Option<Vec<(f64, f64)>> {
+    LIVE_AVOID_CROSSING.with(|c| {
+        let mut guard = c.borrow_mut();
+        let st = guard.as_mut()?;
+        let planned = st.planned.take()?;
+        if planned.to != Point::new(scale(x), scale(y)) {
+            return None;
+        }
+        let mut points = planned.points;
+        let now = writer_last_pos(writer);
+        // R1051 probe AVOID_CROSSING_PROBE (diagnostics only).
+        if crate::probe_enabled("AVOID_CROSSING_PROBE") {
+            eprintln!(
+                "ACP take to=({},{}) before=({},{}) now=({},{}) retract={} can_plan={} ext_once={} inputs={}",
+                planned.to.x, planned.to.y, planned.pos_before_retract.x, planned.pos_before_retract.y, now.x, now.y,
+                planned.needs_retraction, planned.can_plan_detour, planned.used_external_mp_once, st.inputs.is_some()
+            );
+        }
+        if planned.needs_retraction && planned.can_plan_detour && now != planned.pos_before_retract {
+            if let Some(inputs) = st.inputs.as_ref() {
+                // If in the previous call of m_avoid_crossing_perimeters.travel_to was use_external_mp_once set to true restore this value for next call.
+                if planned.used_external_mp_once {
+                    st.acp.use_external_mp_once();
+                }
+                let ctx = avoid_crossing_context(inputs, writer, now, st.include_supports_in_boundary, st.max_travel_detour_distance);
+                let mut could_be_wipe_disabled = false;
+                points = st.acp.travel_to_ctx(&ctx, &planned.to, &mut could_be_wipe_disabled).points;
+                // If state of use_external_mp_once was changed reset it to right value.
+                if planned.used_external_mp_once {
+                    st.acp.reset_once_modifiers();
+                }
+            }
+        }
+        if crate::probe_enabled("AVOID_CROSSING_PROBE") {
+            let o = writer.gcode_origin();
+            let pts: Vec<String> = points.iter().map(|p| format!("({:.3},{:.3})", unscale(p.x) - o.0, unscale(p.y) - o.1)).collect();
+            eprintln!("ACP take points {}", pts.join(" "));
+        }
+        if points.len() > 2 {
+            Some(points[1..].iter().map(|p| (unscale(p.x), unscale(p.y))).collect())
+        } else {
+            None
+        }
+    })
 }
 
 /// Extrude support material fills.

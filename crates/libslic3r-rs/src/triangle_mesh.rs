@@ -2426,9 +2426,17 @@ pub fn its_face_normal(its: &indexed_triangle_set, face_idx: i32) -> Vec3f {
 /// TriangleMesh.hpp:366-379
 /// C++: `inline BoundingBoxf3 bounding_box(const indexed_triangle_set& its)`
 pub fn bounding_box(its: &indexed_triangle_set) -> BoundingBox3F {
-    // TriangleMesh.hpp:368-369
+    // TriangleMesh.hpp:368-369 `return {};`: BoundingBoxBase's default constructor, min = max = zero and `defined`
+    // false (BoundingBox.hpp 20, 109).
+    // R1051 ITS_BOUNDING_BOX_EMPTY_ZERO (faithful): the statistics of `TriangleMesh(empty its)` hold zeros there
+    // (min, max, size); `=0`: this crate's empty box (min f64::MAX, max f64::MIN, size -inf).
     if its.vertices.is_empty() {
-        return BoundingBox3F::new();
+        let mut bbox = BoundingBox3F::new();
+        if crate::faithful_gate("ITS_BOUNDING_BOX_EMPTY_ZERO") {
+            bbox.min = Point3F::new(0.0, 0.0, 0.0);
+            bbox.max = Point3F::new(0.0, 0.0, 0.0);
+        }
+        return bbox;
     }
 
     // TriangleMesh.hpp:371
@@ -4421,7 +4429,9 @@ impl ModelMesh {
     /// [`its_convex_hull`] is the pin's qhull "Qt" hull ([`its_convex_hull_qhull`]); with it =0 it is the hull of
     /// the same extreme vertices whose vertex order and face triangulation are not qhull's.
     pub fn convex_hull_3d(&self) -> ModelMesh {
-        ModelMesh::from_its(its_convex_hull(&self.its.vertices))
+        // TriangleMesh mesh(its_convex_hull(this->its));
+        // "Quite often qhull produces non-manifold mesh." (562-564: the statistics are the constructor's)
+        ModelMesh::from_its(its_convex_hull_of_indexed_triangle_set::its_convex_hull(&self.its))
     }
 
     /// TriangleMesh.hpp:153
@@ -4454,6 +4464,17 @@ impl ModelMesh {
     /// TriangleMesh.hpp:166
     pub fn get_init_shift(&self) -> Vec3d {
         self.m_init_shift
+    }
+}
+
+/// TriangleMesh.hpp:358 `inline indexed_triangle_set its_convex_hull(const indexed_triangle_set &its)`: the overload
+/// on a mesh (Rust has no overloads: the same name in a module of its own, as `its_convex_hull_2d_above`'s).
+pub mod its_convex_hull_of_indexed_triangle_set {
+    use super::indexed_triangle_set;
+
+    /// TriangleMesh.hpp:358 `{ return its_convex_hull(its.vertices); }`
+    pub fn its_convex_hull(its: &indexed_triangle_set) -> indexed_triangle_set {
+        super::its_convex_hull(&its.vertices)
     }
 }
 

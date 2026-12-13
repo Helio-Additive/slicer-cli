@@ -630,5 +630,17 @@
   "symbol": "Eigen::Vector3f",
   "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min3",
   "note": "`[f32; 3]`; the MeshDiagnostics.cpp 102-109 bounding box (cwiseMin / cwiseMax, cast<double>); the Orient.hpp 85 / 133 members wait for Orient"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Quaternionf",
+  "rust": "crates/eigen-min/src/geometry/quaternion.rs:Quaternionf",
+  "note": "Quaternion<float> as SLA/Rotfinder.cpp 231 / 451 uses it: FromTwoVectors (set_from_two_vectors, the 2x3 float JacobiSVD for nearly opposite vectors: svd/jacobi_svd.rs jacobi_svd_2x3_v_col2_f32), toRotationMatrix; Transform3f::Identity() * q through geometry/transform.rs rotate_f32"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AngleAxisf",
+  "rust": "crates/eigen-min/src/geometry/angle_axis.rs:AngleAxisf",
+  "note": "AngleAxis<float> as SLA/Rotfinder.cpp 184-185 uses it: toRotationMatrix, Transform3f::rotate (geometry/transform.rs rotate_f32)"
  }
 ]

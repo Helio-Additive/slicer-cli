@@ -1853,15 +1853,15 @@ impl<'a> dispatch_t<'a> {
         }
 
         let registry = &self.m0_ivtx_to_intersection_registry_entry;
-        let face_of_terminal = |v: vd_t, terminals: &BTreeMap<vd_t, usize>| -> fd_t {
-            let e = registry[*terminals.get(&v).expect("a terminal vertex")].0;
+        let face_of_terminal = |v: vd_t, terminals: &BTreeMap<vd_t, usize>| -> Option<fd_t> {
+            let e = registry[*terminals.get(&v)?].0;
             let h0 = ps.halfedge_of_edge(e, 0);
             let mut f = ps.face(h0);
             if f == hmesh_t::null_face() {
                 let h1 = ps.opposite(h0);
                 f = ps.face(h1);
             }
-            f
+            Some(f)
         };
 
         for (cutpath_index, cutpath) in self.m0_cutpath_sequences.iter().enumerate() {
@@ -1884,7 +1884,7 @@ impl<'a> dispatch_t<'a> {
                 cutpath_is_hole = true;
             } else {
                 let first_edge_terminal_vertex = if first_edge_vertex0_is_terminal { first_edge_vertex0 } else { first_edge_vertex1 };
-                let ps_face_of_first_edge_terminal_vertex_he = face_of_terminal(first_edge_terminal_vertex, &m0_cutpath_terminal_vertices);
+                let ps_face_of_first_edge_terminal_vertex_he = face_of_terminal(first_edge_terminal_vertex, &m0_cutpath_terminal_vertices).expect("the first edge's terminal vertex");
                 let first_vtx_is_from_src_mesh = !ps_is_cutmesh_face(ps_face_of_first_edge_terminal_vertex_he, sm_face_count);
 
                 let last_edge = *cutpath.last().expect("an edge");
@@ -1903,8 +1903,17 @@ impl<'a> dispatch_t<'a> {
                 } else {
                     last_edge_vertex1
                 };
-                let ps_face_of_last_edge_terminal_vertex_he = face_of_terminal(last_edge_terminal_vertex, &m0_cutpath_terminal_vertices);
-                let last_vtx_is_from_src_mesh = !ps_is_cutmesh_face(ps_face_of_last_edge_terminal_vertex_he, sm_face_count);
+                let last_vtx_is_from_src_mesh = match face_of_terminal(last_edge_terminal_vertex, &m0_cutpath_terminal_vertices) {
+                    Some(ps_face_of_last_edge_terminal_vertex_he) => !ps_is_cutmesh_face(ps_face_of_last_edge_terminal_vertex_he, sm_face_count),
+                    // FIDELITY-NOTE: the pin reads `find_iter->second->first` with
+                    // `find_iter == end()` here (kernel.cpp 3947-3949; the MCUT_ASSERT before it is
+                    // compiled out): undefined behaviour, a read of the stack beside the map. In
+                    // the one case measured against the engine's libmcut (a box of quads cut by a
+                    // one-cell sheet, tests/data/debug_messages case 415; no other in about 6,000
+                    // sheet cuts) the library goes on as if the vertex came from the source mesh
+                    // and returns the same components as the port does with `true`.
+                    None => true,
+                };
 
                 cutpath_is_hole = !last_vtx_is_from_src_mesh && !first_vtx_is_from_src_mesh;
                 cutpath_is_srcmesh_severing = first_vtx_is_from_src_mesh && last_vtx_is_from_src_mesh;

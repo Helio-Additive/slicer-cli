@@ -330,5 +330,9 @@ expect_exit infill-combination 0 -- python3 "$ROOT/tests/rust-engine/infill_comb
 # default acceleration.
 expect_exit first-layer-ironing 0 -- python3 "$ROOT/tests/rust-engine/first_layer_ironing.py" "$BIN"
 
+# reduce_crossing_wall on the live travels (GCode.cpp 8198-8340 travel_to, AvoidCrossingPerimeters.cpp 1366-1448): the
+# detours, the wipe the planner drops, the detour limit, the skirt's and the brim's external boundaries.
+expect_exit avoid-crossing-perimeters 0 -- python3 "$ROOT/tests/rust-engine/avoid_crossing_perimeters.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

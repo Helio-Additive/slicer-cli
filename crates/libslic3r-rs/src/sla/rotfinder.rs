@@ -275,6 +275,18 @@ impl Facestats {
         let u = triangle[1] - triangle[0];
         // Rotfinder.cpp:69
         let v = triangle[2] - triangle[0];
+        // ROTFINDER_EIGEN_FLOAT_PIN (faithful, R1051): Eigen's float kernels (crates/eigen-min): the cross
+        // product's differences contracted (OrthoMethods.h), normalized() and norm() over the half packet.
+        if crate::faithful_gate("ROTFINDER_EIGEN_FLOAT_PIN") {
+            use eigen_min::core::dot::{norm3f, normalized3f};
+            // Rotfinder.cpp:70
+            let c = eigen_min::geometry::ortho_methods::cross3(&[u.x, u.y, u.z], &[v.x, v.y, v.z]);
+            // Rotfinder.cpp:71
+            let n = normalized3f(&c);
+            // Rotfinder.cpp:72 — `0.5 * C.norm()`: the float norm promoted to double
+            let area = 0.5f64 * (norm3f(&c) as f64);
+            return Self { normal: Vec3f::new(n[0], n[1], n[2]), area };
+        }
         // Rotfinder.cpp:70
         let c = u.cross(&v);
         // Rotfinder.cpp:71
@@ -465,8 +477,22 @@ pub type XYRotation = [f64; 2];
 
 // prepare the rotation transformation
 // Rotfinder.cpp:181-188
-#[allow(dead_code)]
-pub(crate) fn to_transform3f(rot: &XYRotation) -> Transform3f {
+/// `ROTFINDER_EIGEN_FLOAT_PIN` (faithful, R1051): the two `rt.rotate(Eigen::AngleAxisf(..))` calls as Eigen's
+/// float kernels round them (crates/eigen-min: AngleAxisf::toRotationMatrix, `linearExt() *= R` as a lazy 3x3
+/// product); `=0` keeps the nalgebra rotations, whose bits differ. Nothing on the FFF path calls it.
+pub fn to_transform3f(rot: &XYRotation) -> Transform3f {
+    if crate::faithful_gate("ROTFINDER_EIGEN_FLOAT_PIN") {
+        use eigen_min::geometry::angle_axis::AngleAxisf;
+        use eigen_min::geometry::transform::{identity4_f32, rotate_f32};
+        // Rotfinder.cpp:183
+        let mut rt = identity4_f32();
+        // Rotfinder.cpp:184 — `rt.rotate(Eigen::AngleAxisf(float(rot[1]), Vec3f::UnitY()));`
+        rotate_f32(&mut rt, &AngleAxisf::new(rot[1] as f32, [0.0, 1.0, 0.0]).to_rotation_matrix());
+        // Rotfinder.cpp:185 — `rt.rotate(Eigen::AngleAxisf(float(rot[0]), Vec3f::UnitX()));`
+        rotate_f32(&mut rt, &AngleAxisf::new(rot[0] as f32, [1.0, 0.0, 0.0]).to_rotation_matrix());
+        // Rotfinder.cpp:187
+        return transform3f_from_rows(&rt);
+    }
     // Rotfinder.cpp:183
     let mut rt = Transform3f::identity();
     // Rotfinder.cpp:184 — `rt.rotate(Eigen::AngleAxisf(float(rot[1]), Vec3f::UnitY()));`
@@ -479,9 +505,13 @@ pub(crate) fn to_transform3f(rot: &XYRotation) -> Transform3f {
     rt
 }
 
+/// A `Transform3f` from eigen-min's `[[f32; 4]; 4]` (row, column).
+fn transform3f_from_rows(m: &[[f32; 4]; 4]) -> Transform3f {
+    Transform3f::from_fn(|r, c| m[r][c])
+}
+
 // Rotfinder.cpp:190-194
-#[allow(dead_code)]
-pub(crate) fn from_transform3f(tr: &Transform3f) -> XYRotation {
+pub fn from_transform3f(tr: &Transform3f) -> XYRotation {
     // Rotfinder.cpp:192 — `Vec3d rot3 = Geometry::Transformation{tr.cast<double>()}.get_rotation();`
     let rot3 = Transformation::from_transform(tr.cast::<f64>()).get_rotation();
     // Rotfinder.cpp:193
@@ -502,16 +532,111 @@ pub(crate) fn from_transform3f(tr: &Transform3f) -> XYRotation {
 // porting it requires the reflective `ConfigOption` machinery from
 // PrintConfig.hpp threaded through the SLA print pipeline.
 
+/// `Eigen::Quaternionf{}.FromTwoVectors(normal, DOWN)` and `Transform3f::Identity() * q` (Rotfinder.cpp 227-228,
+/// 451-452) on crates/eigen-min's float kernels: the quaternion (x, y, z, w) and the transform.
+pub fn face_down_rotation(normal: &Vec3f) -> ([f32; 4], Transform3f) {
+    use eigen_min::geometry::quaternion::Quaternionf;
+    use eigen_min::geometry::transform::{identity4_f32, rotate_f32};
+    let d = down();
+    let q = Quaternionf::set_from_two_vectors(&[normal.x, normal.y, normal.z], &[d.x, d.y, d.z]);
+    // Transform::operator*(const RotationBase &): `Transform res = *this; res.rotate(r.derived());`
+    let mut t = identity4_f32();
+    rotate_f32(&mut t, &q.to_rotation_matrix());
+    ([q.x, q.y, q.z, q.w], transform3f_from_rows(&t))
+}
+
 // collect the rotations for each face of the convex hull
-// Rotfinder.cpp:205-253 — BLOCKED, not ported (no stub):
-//
-//     std::vector<XYRotation> get_chull_rotations(const TriangleMesh &mesh, size_t max_count)
-//
-// Reason: depends on the qhull-backed `TriangleMesh::convex_hull_3d()` and on
-// `TriangleMesh::convex_hull()` (TriangleMesh.cpp), both of which are listed
-// as blocked in triangle_mesh.rs (native qhull backend; the crate-level
-// `geometry::convex_hull_3d` is only the 2D XY-projected hull from
-// Geometry/ConvexHull.cpp, not a 3D hull mesh).
+/// Rotfinder.cpp:205-253 `std::vector<XYRotation> get_chull_rotations(const TriangleMesh &mesh, size_t max_count)`
+/// (R1051: `TriangleMesh::convex_hull_3d()` is the pin's qhull hull since R1050).
+pub fn get_chull_rotations(mesh: &crate::triangle_mesh::ModelMesh, max_count: usize) -> Vec<XYRotation> {
+    // Rotfinder.cpp:207
+    let chull = mesh.convex_hull_3d();
+    // Rotfinder.cpp:208
+    let chull2d_area = chull.convex_hull().area();
+    // Rotfinder.cpp:209 — `chull2d_area / (scaled<double>(1e3) * scaled(1.))`: Point.hpp 524-541, a double
+    // `1e3 / SCALING_FACTOR` times the coord_t `coord_t(1. / SCALING_FACTOR)` (truncated)
+    let area_threshold = chull2d_area / ((1e3 / SCALING_FACTOR) * ((1.0 / SCALING_FACTOR) as i64) as f64);
+
+    // Rotfinder.cpp:211
+    let facecount = chull.its.indices.len();
+
+    // Rotfinder.cpp:213 — `struct RotArea { XYRotation rot; double area; };`
+    #[derive(Clone, Copy)]
+    struct RotArea {
+        rot: XYRotation,
+        area: f64,
+    }
+
+    // Rotfinder.cpp:215
+    let mut inputs: Vec<RotArea> = Vec::with_capacity(facecount);
+
+    // Rotfinder.cpp:217-220
+    let rotcmp = |r1: &RotArea, r2: &RotArea| -> bool {
+        let (xdiff, ydiff) = (r1.rot[0] - r2.rot[0], r1.rot[1] - r2.rot[1]);
+        if xdiff.abs() < crate::libslic3r::EPSILON {
+            ydiff < 0.0
+        } else {
+            xdiff < 0.0
+        }
+    };
+
+    // Rotfinder.cpp:222-225
+    let eqcmp = |r1: &XYRotation, r2: &XYRotation| -> bool {
+        let (xdiff, ydiff) = (r1[0] - r2[0], r1[1] - r2[1]);
+        xdiff.abs() < crate::libslic3r::EPSILON && ydiff.abs() < crate::libslic3r::EPSILON
+    };
+
+    // Rotfinder.cpp:227-241
+    for fi in 0..facecount {
+        // Rotfinder.cpp:228
+        let fc = Facestats::new(&get_triangle_vertices(&chull.its, fi));
+
+        // Rotfinder.cpp:230
+        if fc.area > area_threshold {
+            // Rotfinder.cpp:231-232
+            let (_, tr) = face_down_rotation(&fc.normal);
+            let rot = from_transform3f(&tr);
+            // Rotfinder.cpp:233
+            let ra = RotArea { rot, area: fc.area };
+
+            // Rotfinder.cpp:235 — std::lower_bound(inputs.begin(), inputs.end(), ra, rotcmp) (libc++'s halving
+            // loop: rotcmp is not a strict weak order, so the steps are the pin's own)
+            let (mut first, mut len) = (0usize, inputs.len());
+            while len != 0 {
+                let half = len / 2;
+                let mid = first + half;
+                if rotcmp(&inputs[mid], &ra) {
+                    first = mid + 1;
+                    len -= half + 1;
+                } else {
+                    len = half;
+                }
+            }
+            let it = first;
+
+            // Rotfinder.cpp:237-238
+            if it == inputs.len() || !eqcmp(&inputs[it].rot, &rot) {
+                inputs.insert(it, ra);
+            }
+        }
+    }
+
+    // Rotfinder.cpp:243-244 — inputs.shrink_to_fit(); if (!max_count) max_count = inputs.size();
+    inputs.shrink_to_fit();
+    let max_count = if max_count == 0 { inputs.len() } else { max_count };
+    // Rotfinder.cpp:245-248 — std::sort by area, largest first (libc++'s order of equal areas)
+    crate::clipper::libcxx_sort(&mut inputs, |ra: &RotArea, rb: &RotArea| ra.area > rb.area);
+
+    // Rotfinder.cpp:250-251 — the vector reserves min(max_count, inputs.size()) and takes EVERY input: max_count
+    // limits the reservation only
+    let mut ret: Vec<XYRotation> = Vec::with_capacity(max_count.min(inputs.len()));
+    for ra in &inputs {
+        ret.push(ra.rot);
+    }
+
+    // Rotfinder.cpp:253
+    ret
+}
 
 // Find the best score from a set of function inputs. Evaluate for every point.
 // Rotfinder.cpp:256-281

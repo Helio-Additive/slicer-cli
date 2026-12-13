@@ -38,7 +38,9 @@ fn triangulate_face_native_parity() {
                 let fd = face_descriptor_t(t[1].parse().unwrap());
                 let verts = cc.get_vertices_around_face(fd, 0);
                 let mut tri: Vec<u32> = Vec::new();
-                let got = match triangulate_face(&mut tri, verts.len() as u32, &verts, &cc, fd) {
+                // the generator's context is created with flags 0: no debug message
+                let mut ctx = mcut_min::frontend::context_debug_t::new(0);
+                let got = match triangulate_face(&mut tri, &mut ctx, verts.len() as u32, &verts, &cc, fd) {
                     Err(e) => format!("E {} {}", fd.0, e),
                     Ok(()) => {
                         let mut s = format!("T {} {}", fd.0, tri.len());

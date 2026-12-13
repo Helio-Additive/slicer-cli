@@ -8818,5 +8818,89 @@
    "mcGetConnectedComponentData",
    "mcReleaseConnectedComponents"
   ]
+ },
+ {
+  "unit": "TriangleMesh",
+  "round": 1051,
+  "evidence": "tests/convex_hull_3d_native_parity.rs (convex_hull_3d_matches_the_pin) against tests/data/convex_hull_3d/gen.cpp, which calls the pin's TriangleMesh::convex_hull_3d() (TriangleMesh.cpp 560-566) and its_convex_hull(const indexed_triangle_set &) (TriangleMesh.hpp 358) as slicer_cli links them (qhull 2020.2, \"Qt\"): 600 meshes (boxes, prisms, cylinders, cones, pyramids and spheres as made, turned and moved, with vertices pushed slightly off, on an integer lattice, two shapes in one mesh, triangle soups; flat meshes, single triangles and an empty mesh, where the hull is empty: 172). With ITS_CONVEX_HULL_QHULL (faithful) the hull mesh's vertices bit for bit, its faces in order and orientation and the overload's result are equal on all 600, and the statistics the hull mesh's constructor fills on the 428 non-empty hulls; 0 differ. The bounding box in the statistics of the 172 empty hull meshes (bounding_box(its) of a mesh without vertices, TriangleMesh.hpp 373-374, another function) is equal too with the faithful gate ITS_BOUNDING_BOX_EMPTY_ZERO (new), and differs on all 172 at =0.",
+  "functions": [
+   "TriangleMesh::convex_hull_3d",
+   "its_convex_hull"
+  ]
+ },
+ {
+  "unit": "Orient",
+  "round": 1051,
+  "evidence": "tests/orient_cost_items_native_parity.rs (orient_cost_items_and_apply_match_the_pin) against tests/data/orient_cost_items/gen.cpp (slicer_cli's own build of Orient.cpp): CostItems::field_names (Orient.cpp 45-47), the string; CostItems::field_values (48-53) on 4,000 cost sets (zeros of both signs, ties of the one-decimal rounding, tiny and huge values, infinities, NaNs of both signs, a denormal): the text std::fixed << std::setprecision(1) prints, 0 differ (a NaN prints \"nan\"); OrientMesh::apply (Orient.hpp 47) on 200 meshes with and without a setter, applied once or twice: the number of calls and the angle, orientation and name the setter received, 0 differ.",
+  "functions": [
+   "CostItems::field_names",
+   "CostItems::field_values",
+   "OrientMesh::apply"
+  ]
+ },
+ {
+  "unit": "SLA/Rotfinder",
+  "round": 1051,
+  "evidence": "tests/sla_rotfinder_chull_native_parity.rs (sla_rotfinder_chull_matches_the_pin) against tests/data/sla_rotfinder_chull/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, its anonymous namespace reached by including the file): get_chull_rotations (205-253) on 300 meshes (boxes, prisms, cylinders, cones, pyramids, spheres; turned, merged in pairs, with vertices pushed slightly off; max_count 0 or 1 to 20) through TriangleMesh::convex_hull_3d (qhull 2020.2 \"Qt\"), the 2D hull's area threshold, Facestats per hull face (get_triangle_vertices), Quaternionf FromTwoVectors(normal, DOWN), from_transform3f, the lower_bound insertion and the sort by area: every rotation's two doubles bit for bit and their number, 0 differ; to_transform3f (181-188) on 3,000 rotations (multiples of pi/2, one axis, both): the 4x4 float matrix bit for bit, 0 differ; from_transform3f (190-194) on the transforms of 4,000 normals (random, the axes, straight up, nearly up and down, horizontal): both doubles, 0 differ. With the faithful gate ROTFINDER_EIGEN_FLOAT_PIN (new; =0: to_transform3f differs in 641 of 3,000, get_chull_rotations in 272 of 300).",
+  "functions": [
+   "get_chull_rotations",
+   "to_transform3f",
+   "from_transform3f",
+   "get_triangle_vertices"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1051,
+  "evidence": "crates/libslic3r-rs/tests/sla_rotfinder_chull_native_parity.rs (sla_rotfinder_chull_matches_the_pin) against tests/data/sla_rotfinder_chull/gen.cpp (slicer_cli's own build of SLA/Rotfinder.cpp, its anonymous namespace reached by including the file), Eigen 5.0.1 as SLA/Rotfinder.cpp 184-185 / 231 / 451 uses it: crates/eigen-min geometry/quaternion.rs Quaternionf::set_from_two_vectors (Quaternion.h 690-731 for float, dummy_precision 1e-5f; the branch of nearly opposite vectors through svd/jacobi_svd.rs jacobi_svd_2x3_v_col2_f32, the V column of JacobiSVD<Matrix<float, 2, 3>>) and Quaternionf::to_rotation_matrix with geometry/transform.rs rotate_f32 (Transform3f::Identity() * q): 4,000 normals against DOWN (925 take the SVD branch), the four quaternion coefficients and the sixteen matrix floats bit for bit, 0 differ; geometry/angle_axis.rs AngleAxisf::to_rotation_matrix and rotate_f32 twice (to_transform3f: rt.rotate(AngleAxisf(y, UnitY)); rt.rotate(AngleAxisf(x, UnitX))): 3,000 rotations, the sixteen matrix floats bit for bit, 0 differ.",
+  "functions": [
+   "Eigen::Quaternionf",
+   "Eigen::AngleAxisf"
+  ]
+ },
+ {
+  "unit": "Utils",
+  "round": 1051,
+  "evidence": "tests/utils_inline_native_parity.rs (utils_inline_native_parity) against tests/data/utils_inline/gen.cpp, built with slicer_cli's compile flags against the pinned libslic3r, one line per call of the pin's inline functions of Utils.hpp: round_divide and round_up_divide (150-159) on 400 pairs each; get_bbl_time_dhms (546), get_time_dhm (617), get_time_hms (638), get_bbl_monitor_time_dhm (651) and get_bbl_remain_time_dhms (748) on 738 times each (zero, the rounding ties, the unit borders, 2^24, 2^25 and 1e9 seconds, tiny values and 700 drawn ones); get_timezone_utc_hm (599) on 232 offsets of both signs; format_time_hm (675) on every hour with six minutes in both formats (288); convert_to_full_version (114) on 20 texts (four items, fewer, more, empty items, letters, spaces): every returned text equal, 6,687 rows with the other helpers' rows, 0 differ. With the faithful gate UTILS_TIME_FMSUB_PIN (new): the pin's build fuses `time_in_secs -= (float)n * unit`, and at =0 get_time_hms(1e9f) gives \"277777:46:56\" where the pin writes \"277777:46:40\" (1 row).",
+  "functions": [
+   "round_divide",
+   "round_up_divide",
+   "get_bbl_time_dhms",
+   "get_time_dhm",
+   "get_time_hms",
+   "get_bbl_monitor_time_dhm",
+   "get_bbl_remain_time_dhms",
+   "get_timezone_utc_hm",
+   "format_time_hm",
+   "convert_to_full_version"
+  ]
+ },
+ {
+  "unit": "third-party/mcut",
+  "round": 1051,
+  "evidence": "crates/mcut-min/tests/debug_messages_native_parity.rs against crates/mcut-min/tests/data/debug_messages/gen.cpp, which links the engine's libmcut.a and calls it through the public API as MeshBoolean.cpp 656-663 does and beyond: 480 cases of mcCreateContext with flags 0 or MC_DEBUG, mcDebugMessageCallback (a callback, a null callback, a null context, no call), mcDebugMessageControl (MeshBoolean.cpp's own call, everything enabled, drawn sources, types and severities including refused values and disabling), mcDispatch with MeshBoolean.cpp's flags, with every filter and without the general position flag over boxes, octahedra, tetrahedra, sheets, damaged arrays, meshes of two components and non-coplanar faces, FACE_TRIANGULATION of every component, mcGetDebugMessageLog reads and the calls on a released context: every return value, every callback message (source, type, id, severity, length, user pointer, text: 920 messages of 24 kinds), every message read from the internal log (816) and every component array equal in the 478 cases the library finishes (2 crash in the library); 93 contexts with flags 0 reported nothing and MeshBoolean.cpp's control call passed 0 messages. The .off files the library's kernel writes when verbose are listed by the generator and not compared: the port does not write them. 1 passed, default build and CARGO_INCREMENTAL=0.",
+  "functions": [
+   "mcDebugMessageCallback",
+   "mcDebugMessageControl"
+  ]
+ },
+ {
+  "unit": "CSGMesh/PerformCSGMeshBooleans",
+  "round": 1051,
+  "evidence": "crates/libslic3r-rs/tests/perform_csg_mesh_booleans_native_parity.rs against crates/libslic3r-rs/tests/data/perform_csg_mesh_booleans/gen.cpp, which compiles the pin's PerformCSGMeshBooleans.hpp over csg::CSGPart and links the engine's libslic3r and libmcut.a: csg::get_mcutmesh (47-70) of every part, csg::check_csgmesh_booleans(range, true) and csg::check_csgmesh_booleans(range) (263-360, the mcut and the CGAL arm) and csg::perform_csgmesh_booleans_mcut(range) (372-378 with the stack machine 212-259, detail_mcut::get_mcutptrs 144-156 and detail_mcut::perform_csg 120-141 on MeshBoolean::mcut::do_boolean) over 140 lists of one to six parts (cubes, spheres and cylinders; float transforms: identity, a turn with a move and a scale, a mirror; Union, Difference and Intersection; Push ... Pop groups; parts without a mesh or with an empty one), the port with McutMinApi: every part's McutMesh (the float its_transform bit for bit, the faces flipped for the 155 mirrored parts), both checks' reason and part name (23 cases with a failing part) and the result's McutMesh arrays (120 with a mesh) equal in all 140 cases. 1 passed (default build).",
+  "functions": [
+   "get_mcutmesh",
+   "get_mcutptrs",
+   "perform_csgmesh_booleans_mcut",
+   "check_csgmesh_booleans"
+  ]
+ },
+ {
+  "unit": "Model",
+  "round": 1051,
+  "evidence": "crates/libslic3r-rs/tests/model_object_make_boolean_native_parity.rs against crates/libslic3r-rs/tests/data/model_object_make_boolean/gen.cpp, which calls the engine's own compiled ModelObject::make_boolean (Model.cpp 1429-1448) linking the engine's libmcut.a, over 96 pairs of objects (cubes, spheres and cylinders; instances moved, turned and scaled; an object of two volumes; an object of two instances; a cut object away from the object; a cut object or an object without an instance) with UNION, A_NOT_B, INTERSECTION and B_NOT_A, the port with McutMinApi: the return value (12 refused), the number of volumes afterwards (29 left without one, 55 with the result's) and every volume's name, type, matrix (double bits) and mesh equal in all 96 cases. 1 passed (default build).",
+  "functions": [
+   "ModelObject::make_boolean"
+  ]
  }
 ]

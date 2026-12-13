@@ -206,6 +206,26 @@ fn is_approx_f32(value: f32, test_value: f32) -> bool {
     (value as f64 - test_value as f64).abs() < (EPSILON as f32) as f64
 }
 
+/// `HOLLOWING_EIGEN_FLOAT_PIN` (faithful, R1051): the `Eigen::Hyperplane<float, 3>`, `Eigen::ParametrizedLine<float,
+/// 3>` and `Eigen::Quaternionf` members below as Eigen's float kernels round them (crates/eigen-min, measured
+/// against Eigen compiled with the engine's flags: tests/eigen_hyperplane_float_native_parity.rs): the fused third
+/// term of a dot product, `offset = -n.dot(e)` with the negation folded into the fma, the contracted cross
+/// product, the 2x3 JacobiSVD axis of nearly opposite vectors. `=0` keeps the nalgebra arithmetic. SLA only:
+/// nothing on the FFF path calls it.
+fn hollowing_eigen_float_pin() -> bool {
+    crate::faithful_gate("HOLLOWING_EIGEN_FLOAT_PIN")
+}
+
+#[inline]
+fn arr3(v: &Vec3f) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+#[inline]
+fn vec3(v: [f32; 3]) -> Vec3f {
+    Vec3f::new(v[0], v[1], v[2])
+}
+
 // Eigen/src/Geometry/Hyperplane.h — `Eigen::Hyperplane<float, 3>`.
 struct Hyperplane3f {
     normal: Vec3f,
@@ -216,19 +236,33 @@ impl Hyperplane3f {
     // Hyperplane(const VectorType& n, const VectorType& e)
     //   : normal = n, offset = -n.dot(e)
     fn new(n: Vec3f, e: Vec3f) -> Self {
+        if hollowing_eigen_float_pin() {
+            let h = eigen_min::geometry::hyperplane::Hyperplane3f::new(&arr3(&n), &arr3(&e));
+            return Self { normal: n, offset: h.offset };
+        }
         Self {
             normal: n,
             offset: -n.dot(&e),
         }
     }
 
+    fn eigen(&self) -> eigen_min::geometry::hyperplane::Hyperplane3f {
+        eigen_min::geometry::hyperplane::Hyperplane3f { normal: arr3(&self.normal), offset: self.offset }
+    }
+
     // Scalar signedDistance(const VectorType& p) const { return normal().dot(p) + offset(); }
     fn signed_distance(&self, p: &Vec3f) -> f32 {
+        if hollowing_eigen_float_pin() {
+            return self.eigen().signed_distance(&arr3(p));
+        }
         self.normal.dot(p) + self.offset
     }
 
     // VectorType projection(const VectorType& p) const { return p - signedDistance(p) * normal(); }
     fn projection(&self, p: &Vec3f) -> Vec3f {
+        if hollowing_eigen_float_pin() {
+            return vec3(self.eigen().projection(&arr3(p)));
+        }
         p - self.signed_distance(p) * self.normal
     }
 }
@@ -245,21 +279,34 @@ impl ParametrizedLine3f {
         Self { origin, direction }
     }
 
+    fn eigen(&self) -> eigen_min::geometry::parametrized_line::ParametrizedLine3f {
+        eigen_min::geometry::parametrized_line::ParametrizedLine3f::new(&arr3(&self.origin), &arr3(&self.direction))
+    }
+
     // RealScalar squaredDistance(const VectorType& p) const
     // { VectorType diff = p - origin(); return (diff - diff.dot(direction()) * direction()).squaredNorm(); }
     fn squared_distance(&self, p: &Vec3f) -> f32 {
+        if hollowing_eigen_float_pin() {
+            return self.eigen().squared_distance(&arr3(p));
+        }
         let diff = p - self.origin;
         (diff - diff.dot(&self.direction) * self.direction).norm_squared()
     }
 
     // VectorType pointAt(const Scalar& t) const { return origin() + t * direction(); }
     fn point_at(&self, t: f32) -> Vec3f {
+        if hollowing_eigen_float_pin() {
+            return vec3(self.eigen().point_at(t));
+        }
         self.origin + t * self.direction
     }
 
     // VectorType projection(const VectorType& p) const
     // { return origin() + direction().dot(p - origin()) * direction(); }
     fn projection(&self, p: &Vec3f) -> Vec3f {
+        if hollowing_eigen_float_pin() {
+            return vec3(self.eigen().projection(&arr3(p)));
+        }
         self.origin + self.direction.dot(&(p - self.origin)) * self.direction
     }
 
@@ -267,6 +314,9 @@ impl ParametrizedLine3f {
     // { return -(hyperplane.offset() + hyperplane.normal().dot(origin()))
     //          / hyperplane.normal().dot(direction()); }
     fn intersection_parameter(&self, hyperplane: &Hyperplane3f) -> f32 {
+        if hollowing_eigen_float_pin() {
+            return self.eigen().intersection_parameter(&hyperplane.eigen());
+        }
         -(hyperplane.offset + hyperplane.normal.dot(&self.origin))
             / hyperplane.normal.dot(&self.direction)
     }
@@ -288,6 +338,11 @@ impl Quaternionf {
     // QuaternionBase::setFromTwoVectors(const MatrixBase& a, const MatrixBase& b)
     // (Eigen/src/Geometry/Quaternion.h) — returns the rotation taking `a` to `b`.
     fn set_from_two_vectors(a: &Vec3f, b: &Vec3f) -> Self {
+        if hollowing_eigen_float_pin() {
+            // Quaternion.h 690-731 for float, the 2x3 JacobiSVD axis of nearly opposite vectors included
+            let q = eigen_min::geometry::quaternion::Quaternionf::set_from_two_vectors(&arr3(a), &arr3(b));
+            return Self { w: q.w, vec: Vec3f::new(q.x, q.y, q.z) };
+        }
         // Vector3 v0 = a.normalized(); Vector3 v1 = b.normalized();
         let v0 = a.normalize();
         let v1 = b.normalize();
@@ -336,6 +391,10 @@ impl Quaternionf {
     // Vector3 uv = this->vec().cross(v); uv += uv;
     // return v + this->w() * uv + this->vec().cross(uv);
     fn transform_vector(&self, v: &Vec3f) -> Vec3f {
+        if hollowing_eigen_float_pin() {
+            let q = eigen_min::geometry::quaternion::Quaternionf { x: self.vec.x, y: self.vec.y, z: self.vec.z, w: self.w };
+            return vec3(q.mul_vec(&arr3(v)));
+        }
         let mut uv = self.vec.cross(v);
         uv += uv;
         v + self.w * uv + self.vec.cross(&uv)

@@ -279,9 +279,87 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1048 | Several painted objects as several objects for every job, and their flush into each object's infill with a prime tower; several plain 3MF items as several objects; the `clearance_violation` event; the brim around the fake prime tower; the seam's search radius and occlusion; aligned rectilinear, anchoring and plane-path infill; the first-layer box of the start G-code; the unlift's travel acceleration; qhull's whole "Qt" hull; mcut's kernel `dispatch` and `preproc`; Fifty-eight jobs joined the identical list. | Format/bbs_3mf, Print, Brim, GCode, GCode/SeamPlacer, GCode/ConflictChecker, GCode/PrintExtents, GCode/GCodeProcessor, GCodeWriter, Fill, BoundingBox, PrintConfig, Model, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1049 | Majora's and the H2D job's references re-recorded from the one-worker `slicer_cli` (the owner's decision); `TMS_CHAIN_LIBCXX_SORT`, `ARACHNE_UQM_LIBCXX_SORT` and `SEAM_NEW_SCALE_NARROW` faithful: Majora and the H2D job byte-identical to it. | TriangleMeshSlicer, Arachne/SkeletalTrapezoidation, GCode/SeamPlacer | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1050 | XY contour and hole compensation on the live path; `infill_combination`; first-layer settings only for paths that reach the bed (solid ironing); `its_convex_hull` on qhull-min; several model files without `--slice`; mcut's entry points and MeshBoolean's mcut functions on mcut-min; thirty-three jobs joined the identical list. | PrintObjectSlice, PrintObject, GCode, TriangleMesh, Orient, GCode/GCodeProcessor, MeshBoolean, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1051 | `reduce_crossing_wall` on the live travels; several objects: the support pass's layer, the last position over an object change and the layer count; the first layer's box with the brim islands' area; `xy_hole_compensation`, `xy_contour_compensation` and `infill_combination` in fields of their own; `convex_hull_3d`, `get_chull_rotations` and Orient's cost texts; eigen-min's float quaternion, angle-axis, hyperplane and line; mcut's debug messages, `perform_csgmesh_booleans_mcut` and `ModelObject::make_boolean` on mcut-min; twenty-three jobs joined the identical list. | GCode, GCode/AvoidCrossingPerimeters, GCodeWriter, Print, PrintConfig, TriangleMesh, Orient, SLA/Rotfinder, SLA/Hollowing, CSGMesh/PerformCSGMeshBooleans, Model, Utils, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1051 (cut short by a usage limit after forty minutes; closed the same
+  day on what was in the tree). The fixtures keep R1050's bytes with the
+  round's eleven new faithful gates on and =0: Majora and the H2D job
+  byte-identical to the one-worker `slicer_cli`, and at 2,863,693 and
+  4,614,210 / 4,615,158 against the kept multi-threaded runs. The two
+  hundred and twenty-five identical jobs keep their bytes and twenty-three
+  join them, two hundred and forty-eight in all.
+  - `AVOID_CROSSING_PERIMETERS_LIVE` (GCode.cpp 8203-8251, 8311-8334; the
+    skirt and the brim through `use_external_mp` and `disable_once`,
+    5763-5785, 5881-5887, 5928-5934; the layer's boundaries, 5837-5840,
+    5867-5872): the tee with `reduce_crossing_wall` goes from 97.48% to
+    byte-identical and a cube from 99.86%; sixteen jobs of eighteen
+    byte-identical (detour limits, a skirt, a brim, 0.12 layers, gyroid,
+    three walls, Arachne, two cubes with `--slice`, a Benchy, normal and
+    tree supports). `Polyline::append` drops a point equal to the last
+    (Polyline.hpp 59-65), which the Benchy needed. Open: the tee with
+    `is_infill_first` (77.89%; 79.75% with the gate at 0) and with two
+    filaments and a prime tower (99.57%).
+  - `SUPPORT_PASS_SUPPORT_LAYER_REGIONS` (GCode.cpp 5875, 5917): in the
+    support pass `m_layer` is the support layer, whose `regions()` are
+    empty, so a travel is never inside an object layer's infill
+    (RetractWhenCrossingPerimeters.cpp 70-80); the port kept the object
+    layer exported last. A tee with supports beside a block goes from
+    98.06% to byte-identical, and with it the tee with supports and
+    `reduce_crossing_wall` (95.64%, tree 98.32%).
+  - `SEVERAL_OBJECTS_ORIGIN_LAST_POS` (GCode.cpp 6446-6456): the last
+    position moves with the origin from one object to the next also when
+    the writer's position is not known; the same two objects with
+    `--slice 1` go from 92.85% to byte-identical.
+  - `SEVERAL_OBJECTS_LAYER_COUNT` (GCode.cpp 2522-2540):
+    `[total_layer_count]` counts the layers of every object; it was the
+    first object's.
+  - `FIRST_LAYER_HULL_BRIM_ISLANDS_PIN` (Print.cpp 2752-2760): the first
+    layer's box is the hull of the first-layer islands and the brim
+    islands' area; the port added every object's brim loops with the first
+    object's origin (G29's J 10 mm off for three objects with merged outer
+    brims). Five jobs byte-identical.
+  - `OBJECT_CONFIG_XY_COMPENSATION_PIN` and
+    `REGION_CONFIG_INFILL_COMBINATION` (PrintConfig.hpp 1106-1107, 1214):
+    `xy_hole_compensation`, `xy_contour_compensation` and
+    `infill_combination` in fields of their own; 888 calls of
+    `set_deserialize` end as the pin's (299 and 5 differ with the gates at
+    0).
+  - `ITS_BOUNDING_BOX_EMPTY_ZERO` (TriangleMesh.hpp 368-374):
+    `bounding_box(its)` of a mesh without vertices is two zero corners.
+    `TriangleMesh::convex_hull_3d` (TriangleMesh.cpp 560-566) through the
+    `indexed_triangle_set` overload of `its_convex_hull`: 600 meshes equal.
+  - `ROTFINDER_EIGEN_FLOAT_PIN` (SLA/Rotfinder.cpp 181-253):
+    `get_chull_rotations`, `to_transform3f` and `from_transform3f` on
+    eigen-min's `Quaternionf` (FromTwoVectors with the 2x3 JacobiSVD for
+    nearly opposite vectors) and `AngleAxisf`: 300 meshes, 3,000 rotations
+    and 4,000 normals bit for bit (641 and 272 differ at 0).
+    `HOLLOWING_EIGEN_FLOAT_PIN`: SLA/Hollowing's float hyperplane, line and
+    quaternion from eigen-min (6,000 rows against Eigen; Hollowing.cpp is
+    not in the engine's library, so `DrainHole` itself is not compared).
+  - `UTILS_TIME_FMSUB_PIN` (Utils.hpp 522-755): the pin's build fuses
+    `time_in_secs -= (float)n * unit`; `get_time_hms(1e9f)` was
+    "277777:46:56" for the pin's "277777:46:40". Found by the test of the
+    inline helpers (6,687 rows) at the close; below 2^24 seconds both arms
+    agree.
+  - Orient: `CostItems::field_names`, `field_values` (a NaN prints "nan")
+    and `OrientMesh::apply` (4,000 cost sets, 200 meshes).
+  - mcut-min: the debug context, `mcDebugMessageCallback`,
+    `mcDebugMessageControl` and `mcGetDebugMessageLog` (478 cases, 920
+    callback messages, 816 read from the log). Where the pin reads
+    through `end()` in `infer_cutpath_info` (kernel.cpp 3947-3949, the
+    assert compiled out) the port takes the value the library behaved as
+    in every case measured, with a note. `kernel_input.verbose`
+    (preproc.cpp 1312) tests the message types against a source constant;
+    the .off files the kernel then writes are not ported.
+    `csg::get_mcutmesh`, `get_mcutptrs`, `perform_csgmesh_booleans_mcut`
+    and `check_csgmesh_booleans` (140 part lists) and
+    `ModelObject::make_boolean` (96 pairs) on it. In the pin nothing
+    outside the desktop app's screens calls MeshBoolean's mcut functions.
+  - qhull-min read for the opt-level 3 hazard of R1050: only `det3_` and
+    `neg_det3_` have its shape; the hyperplane vectors grew to 6,000 rows
+    with zero-rich cases and pass at opt-level 3 and 0.
 - R1050 (cut short twice by a usage limit; closed three days later on what
   was in the tree). The fixtures keep R1049's bytes with the round's five
   new faithful gates on and =0: Majora and the H2D job byte-identical to

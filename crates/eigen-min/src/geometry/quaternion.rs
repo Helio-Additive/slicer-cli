@@ -178,6 +178,82 @@ impl Quaterniond {
     }
 }
 
+/// `Eigen::Quaternionf`, its coefficients in Eigen's order (x, y, z, w) (R1051; SLA/Rotfinder.cpp 227 / 451,
+/// SLA/Hollowing.cpp 154).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Quaternionf {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+impl Quaternionf {
+    /// `vec()`.
+    pub fn vec(&self) -> [f32; 3] {
+        [self.x, self.y, self.z]
+    }
+
+    /// `setFromTwoVectors(a, b)` / `FromTwoVectors(a, b)` (Quaternion.h 690-731) for `float`
+    /// (`NumTraits<float>::dummy_precision()` is 1e-5f). The branch of nearly opposite vectors takes the axis
+    /// from a 2x3 JacobiSVD ([`crate::svd::jacobi_svd::jacobi_svd_2x3_v_col2_f32`]).
+    pub fn set_from_two_vectors(a: &[f32; 3], b: &[f32; 3]) -> Self {
+        use crate::core::dot::{dot3f, normalized3f};
+        let v0 = normalized3f(a);
+        let v1 = normalized3f(b);
+        let mut c = dot3f(&v1, &v0);
+        // if dot == -1, vectors are nearly opposites
+        if c < -1.0_f32 + 1e-5_f32 {
+            c = if c < -1.0 { -1.0 } else { c }; // numext::maxi(c, Scalar(-1))
+            let axis = crate::svd::jacobi_svd::jacobi_svd_2x3_v_col2_f32(&v0, &v1);
+            let w2 = (1.0_f32 + c) * 0.5_f32;
+            let s = (1.0_f32 - w2).sqrt();
+            return Quaternionf { w: w2.sqrt(), x: axis[0] * s, y: axis[1] * s, z: axis[2] * s };
+        }
+        let axis = cross3(&v0, &v1);
+        let s = ((1.0_f32 + c) * 2.0_f32).sqrt();
+        let invs = 1.0_f32 / s;
+        Quaternionf { x: axis[0] * invs, y: axis[1] * invs, z: axis[2] * invs, w: s * 0.5_f32 }
+    }
+
+    /// `operator*(const Vector3& v)` (`_transformVector`) for `float`: `uv = vec().cross(v); uv += uv;
+    /// v + w() * uv + vec().cross(uv)`.
+    pub fn mul_vec(&self, v: &[f32; 3]) -> [f32; 3] {
+        let q = self.vec();
+        let mut uv = cross3(&q, v);
+        uv = [uv[0] + uv[0], uv[1] + uv[1], uv[2] + uv[2]];
+        let c = cross3(&q, &uv);
+        std::array::from_fn(|k| (v[k] + self.w * uv[k]) + c[k])
+    }
+
+    /// `toRotationMatrix()` (Quaternion.h) for `float`.
+    pub fn to_rotation_matrix(&self) -> [[f32; 3]; 3] {
+        let tx = 2.0_f32 * self.x;
+        let ty = 2.0_f32 * self.y;
+        let tz = 2.0_f32 * self.z;
+        let twx = tx * self.w;
+        let twy = ty * self.w;
+        let twz = tz * self.w;
+        let txx = tx * self.x;
+        let txy = ty * self.x;
+        let txz = tz * self.x;
+        let tyy = ty * self.y;
+        let tyz = tz * self.y;
+        let tzz = tz * self.z;
+        let mut res = [[0.0_f32; 3]; 3];
+        res[0][0] = 1.0 - (tyy + tzz);
+        res[0][1] = txy - twz;
+        res[0][2] = txz + twy;
+        res[1][0] = txy + twz;
+        res[1][1] = 1.0 - (txx + tzz);
+        res[1][2] = tyz - twx;
+        res[2][0] = txz - twy;
+        res[2][1] = tyz + twx;
+        res[2][2] = 1.0 - (txx + tyy);
+        res
+    }
+}
+
 /// `Transform::rotate(Eigen::AngleAxisd(z, UnitZ) * Eigen::AngleAxisd(y, UnitY) *
 /// Eigen::AngleAxisd(x, UnitX))`'s rotation: the quaternion product `(qz * qy) * qx`.
 pub fn zyx_quaternion(rotation: &V3) -> Quaterniond {

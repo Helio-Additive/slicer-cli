@@ -474,6 +474,10 @@ pub struct PrintRegionConfig {
     /// Embed wall into infill (used by InterlockingGenerator::generate_embedding_wall).
     /// PrintConfig.hpp:1136 ((ConfigOptionBool, embedding_wall_into_infill))
     pub embedding_wall_into_infill: bool,
+
+    /// Combine the sparse infill of several layers (PrintObject.cpp:5730 `region.config().infill_combination.value`).
+    /// PrintConfig.hpp:1214 ((ConfigOptionBool, infill_combination))
+    pub infill_combination: bool,
 }
 
 /// Implementation of PrintRegionConfig methods
@@ -714,6 +718,24 @@ impl PrintRegionConfig {
                     self.extra_perimeters = v;
                     self.extra_perimeters_on_overhangs = v;
                 }
+                true
+            }
+
+            // R1051 REGION_CONFIG_INFILL_COMBINATION (faithful): PrintConfig.cpp:4422-4428
+            // `def = this->add("infill_combination", coBool)` is a key of the pin's PrintRegionConfig
+            // (PrintConfig.hpp:1214), set by ConfigOptionBool::deserialize (Config.hpp:1866-1878: "1" or "0"); for
+            // any other text the loader's substitution rule (Enable, main.cpp 732 / 1099) stores
+            // `ConfigHelpers::enum_looks_like_true_value(value)` (Config.cpp:691-700, Config.hpp:101-104: the
+            // trimmed text is "enabled" or "on", case-insensitive). `=0`: the key is not taken here and the field
+            // keeps its default (the struct had no such field before R1051; the object config's copy is what
+            // the live path read).
+            "infill_combination" if crate::faithful_gate("REGION_CONFIG_INFILL_COMBINATION") => {
+                use crate::config::{ConfigOption, ConfigOptionBool};
+                let mut option = ConfigOptionBool { value: self.infill_combination };
+                if !matches!(option.deserialize(value, false), Ok(true)) {
+                    option.value = crate::config::config_helpers::enum_looks_like_true_value(value);
+                }
+                self.infill_combination = option.value;
                 true
             }
 
@@ -1400,6 +1422,8 @@ impl Default for PrintRegionConfig {
             initial_layer_flow_ratio: 1.0,
             // C++ default: PrintConfig.cpp:4218 (ConfigOptionBool(false))
             embedding_wall_into_infill: false,
+            // C++ default: PrintConfig.cpp:4428 (ConfigOptionBool(false))
+            infill_combination: false,
         }
     }
 }

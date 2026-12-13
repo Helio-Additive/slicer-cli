@@ -1072,7 +1072,10 @@ fn preproc_loop_native_parity() {
         let err: i64 = lines[i].split(' ').nth(2).unwrap().parse().unwrap();
         cases += 1;
         let (a, b) = (&arrays[0], &arrays[1]);
+        // the generator's context is created with flags 0: no debug message
+        let mut ctx = mcut_min::frontend::context_debug_t::new(0);
         let r = preproc(
+            &mut ctx,
             flags,
             vertex_array_t::Double(&a.0),
             &a.2,
@@ -1110,7 +1113,7 @@ fn preproc_loop_native_parity() {
                     writeln!(fr, "FR {}", ccs.len()).unwrap();
                     for cc in ccs.iter() {
                         let vs = mcut_min::frontend::connected_component_data_vertex_double(&cc.kernel_hmesh_data);
-                        let tris = mcut_min::frontend::connected_component_data_face_triangulation(&cc.kernel_hmesh_data).expect("triangulated");
+                        let tris = mcut_min::frontend::connected_component_data_face_triangulation(&mut ctx, &cc.kernel_hmesh_data).expect("triangulated");
                         writeln!(fr, "FL {} {} {} {} {}", cc.type_, cc.fragment_location, cc.patch_location, vs.len(), tris.len()).unwrap();
                         hashed(&mut fr, "fr_vertices", |out| {
                             for d in vs.iter() {
@@ -1139,7 +1142,7 @@ fn preproc_loop_native_parity() {
                             let (r2, tm) = if cc.kernel_hmesh_data.data_maps.face_map.is_empty() {
                                 (inv, Vec::new())
                             } else {
-                                (0, mcut_min::frontend::connected_component_data_face_triangulation_and_map(cc).expect("triangulated").1)
+                                (0, mcut_min::frontend::connected_component_data_face_triangulation_and_map(&mut ctx, cc).expect("triangulated").1)
                             };
                             writeln!(fr, "FM {} {} {} {} {} {}", r0, r1, r2, vm.len(), fm.len(), tm.len()).unwrap();
                             hashed(&mut fr, "fr_maps", |out| {

@@ -1,8 +1,9 @@
 //! mcut's source/frontend.cpp, as far as ported: `triangulate_face` (the triangulation of one face
 //! of a connected component that `mcGetConnectedComponentData(..FACE_TRIANGULATION..)` returns).
 //!
-//! The `context_uptr->dbg_cb(...)` calls are no-ops for a context made with flags 0, as
-//! MeshBoolean.cpp's (frontend.h 809); they are cited, not ported.
+//! The `context_uptr->dbg_cb(...)` calls report through [`context_debug_t::dbg_cb`]: nothing for a
+//! context made with flags 0, as MeshBoolean.cpp's (frontend.h 809), the library's messages for
+//! one made with `MC_DEBUG`.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -47,7 +48,15 @@ fn normalize2(v: &Vec2) -> Vec2 {
 /// oriented to agree with the neighbouring faces ("wot", the winding-order test mesh).
 ///
 /// The CDT's `std::runtime_error`s, which the C++ lets out of the function, are returned as `Err`.
-pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u32, cc_face_vertices: &[vertex_descriptor_t], cc: &hmesh_t, cc_face_iter: face_descriptor_t) -> Result<(), &'static str> {
+pub fn triangulate_face(
+    cc_face_triangulation: &mut Vec<u32>,
+    context_uptr: &mut context_debug_t,
+    cc_face_vcount: u32,
+    cc_face_vertices: &[vertex_descriptor_t],
+    cc: &hmesh_t,
+    cc_face_iter: face_descriptor_t,
+) -> Result<(), &'static str> {
+    use crate::mcut::{MC_DEBUG_SEVERITY_HIGH, MC_DEBUG_SEVERITY_NOTIFICATION, MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_ERROR, MC_DEBUG_TYPE_OTHER};
     let n = cc_face_vcount as usize;
     let mut cc_face_vcoords3d: Vec<Vec3> = vec![[0.0; 3]; n];
     let mut cc_face_vcoords2d: Vec<Vec2> = Vec::new(); // resized by project_to_2d(...)
@@ -253,7 +262,8 @@ pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u3
 
     let duplicates_info_post = find_duplicates(&cc_face_vcoords2d);
     if !duplicates_info_post.duplicates.is_empty() {
-        // dbg_cb(KERNEL, ERROR, HIGH, "face f.. has duplicate vertices that could not be resolved (bug)")
+        // This should not happen! (frontend.cpp 1486-1492)
+        context_uptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_ERROR, 0, MC_DEBUG_SEVERITY_HIGH, &format!("face f{} has duplicate vertices that could not be resolved (bug)", cc_face_iter.0));
         return Ok(()); // skip to next face (will leave a hole in the output)
     }
 
@@ -263,11 +273,13 @@ pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u3
     cdt.erase_outer_triangles(); // do the constrained delaunay triangulation
 
     if !check_topology(&cdt) {
-        // dbg_cb(KERNEL, OTHER, NOTIFICATION, "triangulation on face f.. has invalid topology")
+        // frontend.cpp 1504-1511
+        context_uptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, &format!("triangulation on face f{} has invalid topology", cc_face_iter.0));
         return Ok(());
     }
     if cdt.triangles.is_empty() {
-        // dbg_cb(KERNEL, OTHER, NOTIFICATION, "triangulation on face f.. produced zero faces")
+        // frontend.cpp 1514-1520
+        context_uptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, &format!("triangulation on face f{} produced zero faces", cc_face_iter.0));
         return Ok(());
     }
 
@@ -339,7 +351,9 @@ pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u3
             cc_face_triangulation.pop();
             cc_face_triangulation.pop();
             cc_face_triangulation.pop();
-            // dbg_cb(KERNEL, OTHER, HIGH, "triangulation on face f.. produced invalid triangles that could not be stored")
+            // frontend.cpp 1706-1711
+            let msg = format!("triangulation on face f{} produced invalid triangles that could not be stored", cc_face_iter.0);
+            context_uptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_HIGH, &msg);
         }
         for i in 0..triangle_vertex_count as u32 {
             let next = triangle.vertices[ccw(i) as usize];
@@ -354,8 +368,12 @@ pub fn triangulate_face(cc_face_triangulation: &mut Vec<u32>, cc_face_vcount: u3
             }
         }
     }
-    // dbg_cb(KERNEL, OTHER, HIGH, "triangulation on face f.. did not use vertex v..") for unused ones
-    let _ = cc_face_vtx_to_is_used_flag;
+    // Final sanity check (frontend.cpp 1744-1752)
+    for i in 0..cc_face_vcount {
+        if !cc_face_vtx_to_is_used_flag[i as usize] {
+            context_uptr.dbg_cb(MC_DEBUG_SOURCE_KERNEL, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_HIGH, &format!("triangulation on face f{} did not use vertex v{}", cc_face_iter.0, i));
+        }
+    }
     Ok(())
 }
 
@@ -462,7 +480,7 @@ pub fn connected_component_data_face_map(cc: &crate::preproc::connected_componen
 /// `triangulate_face` with its local indices mapped back; with a face map, each triangle's user
 /// face too (`cdt_face_map_cache`, which MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION_MAP,
 /// 3307-3367, returns). Returns the index cache and the face map cache
-pub fn connected_component_data_face_triangulation_and_map(cc: &crate::preproc::connected_component_t) -> Result<(Vec<u32>, Vec<u32>), &'static str> {
+pub fn connected_component_data_face_triangulation_and_map(context_uptr: &mut context_debug_t, cc: &crate::preproc::connected_component_t) -> Result<(Vec<u32>, Vec<u32>), &'static str> {
     let mesh = &cc.kernel_hmesh_data.mesh;
     let face_map = &cc.kernel_hmesh_data.data_maps.face_map;
     let user_requested_cdt_face_maps = !face_map.is_empty();
@@ -486,7 +504,7 @@ pub fn connected_component_data_face_triangulation_and_map(cc: &crate::preproc::
             }
         } else {
             cc_face_triangulation.clear();
-            triangulate_face(&mut cc_face_triangulation, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
+            triangulate_face(&mut cc_face_triangulation, context_uptr, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
             for (i, local_idx) in cc_face_triangulation.iter().enumerate() {
                 cdt_index_cache_local.push(cc_face_vertices[*local_idx as usize].0);
                 if user_requested_cdt_face_maps && i % 3 == 0 {
@@ -501,7 +519,7 @@ pub fn connected_component_data_face_triangulation_and_map(cc: &crate::preproc::
 
 /// frontend.cpp 2999-3168, the MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION case without face
 /// maps (MeshBoolean.cpp asks for none): see [`connected_component_data_face_triangulation_and_map`]
-pub fn connected_component_data_face_triangulation(cc: &crate::kernel::output_mesh_info_t) -> Result<Vec<u32>, &'static str> {
+pub fn connected_component_data_face_triangulation(context_uptr: &mut context_debug_t, cc: &crate::kernel::output_mesh_info_t) -> Result<Vec<u32>, &'static str> {
     let mesh = &cc.mesh;
     let mut cdt_index_cache_local: Vec<u32> = Vec::new();
     let mut cc_face_vertices: Vec<vertex_descriptor_t> = Vec::new();
@@ -518,7 +536,7 @@ pub fn connected_component_data_face_triangulation(cc: &crate::kernel::output_me
             }
         } else {
             cc_face_triangulation.clear();
-            triangulate_face(&mut cc_face_triangulation, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
+            triangulate_face(&mut cc_face_triangulation, context_uptr, cc_face_vcount, &cc_face_vertices, mesh, fd)?;
             for local_idx in cc_face_triangulation.iter() {
                 cdt_index_cache_local.push(cc_face_vertices[*local_idx as usize].0);
             }
@@ -609,13 +627,119 @@ pub struct context_t {
     pub m_connected_component_winding_order: u32,
     /// frontend.h 588, `connected_components`: a list, its front first
     pub connected_components: Vec<context_connected_component_t>,
-    /// frontend.h 771-772, `debugCallback`, `debugCallbackUserParam`
+    /// frontend.h 771-843: the debug members and `dbg_cb`
+    pub dbg: context_debug_t,
+}
+
+impl context_t {
+    /// frontend.h 517-530, the constructor's members as far as ported: the handle, the flags,
+    /// the default winding order, no connected component, the debug members at their defaults
+    pub fn new(m_user_handle: crate::mcut::McContext, flags: crate::mcut::McFlags) -> Self {
+        context_t {
+            m_user_handle,
+            m_flags: flags,
+            m_connected_component_winding_order: MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_AS_GIVEN,
+            connected_components: Vec::new(),
+            dbg: context_debug_t::new(flags),
+        }
+    }
+
+    /// frontend.h 542-545, `get_flags()`
+    pub fn get_flags(&self) -> crate::mcut::McFlags {
+        self.m_flags
+    }
+
+    /// frontend.h 786-791, `set_debug_callback_data(cb, data_ptr)`
+    pub fn set_debug_callback_data(&mut self, cb: Option<pfn_mcDebugOutput_CALLBACK>, data_ptr: usize) {
+        self.dbg.set_debug_callback_data(cb, data_ptr);
+    }
+
+    /// frontend.h 803-843, `dbg_cb(source, type, id, severity, message)`
+    pub fn dbg_cb(&mut self, source: crate::mcut::McDebugSource, type_: crate::mcut::McDebugType, id: u32, severity: crate::mcut::McDebugSeverity, message: &str) {
+        self.dbg.dbg_cb(source, type_, id, severity, message);
+    }
+}
+
+/// frontend.h 793-798, `context_t::debug_log_msg_t`: one message of the context's internal log
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct debug_log_msg_t {
+    pub source: crate::mcut::McDebugSource,
+    pub type_: crate::mcut::McDebugType,
+    pub severity: crate::mcut::McDebugSeverity,
+    pub str: String,
+}
+
+/// frontend.h 771-843: `context_t`'s debug members with `set_debug_callback_data` and `dbg_cb`,
+/// as a struct of their own (`context_t::dbg`): the functions that report (`preproc`,
+/// `client_input_arrays_to_hmesh`, `check_input_mesh`, `triangulate_face`) take it as their
+/// `context_ptr` / `context_uptr`, so the context's connected components can be borrowed beside
+/// it. `m_flags` is the context's creation flags again (set once, frontend.h 520).
+///
+/// The callback is called while the thread's contexts are borrowed: a callback that calls back
+/// into the `mc*` entry points panics (MeshBoolean.cpp's `mcDebugOutput` only logs).
+#[derive(Debug, Clone)]
+pub struct context_debug_t {
+    /// frontend.h 479, `m_flags` (the context creation flags)
+    pub m_flags: crate::mcut::McFlags,
+    /// frontend.h 773-775, `debugCallback`, `debugCallbackUserParam`
     pub debug_callback: Option<pfn_mcDebugOutput_CALLBACK>,
     pub debug_callback_user_param: usize,
     /// frontend.h 779-783 (0 at creation, 524-526)
     pub dbg_callback_bitfield_source: u32,
     pub dbg_callback_bitfield_type: u32,
     pub dbg_callback_bitfield_severity: u32,
+    /// frontend.h 784, `dbgCallbackAllowAsyncCalls = true` (nothing in the library changes it)
+    pub dbg_callback_allow_async_calls: bool,
+    /// frontend.h 800, `m_debug_logs`: the messages logged while no callback is set
+    pub m_debug_logs: Vec<debug_log_msg_t>,
+}
+
+impl context_debug_t {
+    /// The members as `context_t`'s constructor leaves them (frontend.h 517-530, 773-784)
+    pub fn new(flags: crate::mcut::McFlags) -> Self {
+        context_debug_t {
+            m_flags: flags,
+            debug_callback: None,
+            debug_callback_user_param: 0,
+            dbg_callback_bitfield_source: 0,
+            dbg_callback_bitfield_type: 0,
+            dbg_callback_bitfield_severity: 0,
+            dbg_callback_allow_async_calls: true,
+            m_debug_logs: Vec::new(),
+        }
+    }
+
+    /// frontend.h 542-545, `get_flags()`
+    pub fn get_flags(&self) -> crate::mcut::McFlags {
+        self.m_flags
+    }
+
+    /// frontend.h 786-791, `set_debug_callback_data(cb, data_ptr)`
+    pub fn set_debug_callback_data(&mut self, cb: Option<pfn_mcDebugOutput_CALLBACK>, data_ptr: usize) {
+        self.debug_callback = cb;
+        self.debug_callback_user_param = data_ptr;
+    }
+
+    /// frontend.h 803-843, `dbg_cb(source, type, id, severity, message)`: only a context created
+    /// with MC_DEBUG reports; a message whose source, type and severity each have a bit of the
+    /// bitfields `mcDebugMessageControl` set goes to the user's callback, or, without a callback,
+    /// to the internal log (the mutex is not taken: `dbgCallbackAllowAsyncCalls` is true)
+    pub fn dbg_cb(&mut self, source: crate::mcut::McDebugSource, type_: crate::mcut::McDebugType, id: u32, severity: crate::mcut::McDebugSeverity, message: &str) {
+        if self.m_flags & crate::mcut::MC_DEBUG != 0 {
+            // information logged only during debug mode
+            // can we log this type of message? (based on user preferences via mcDebugMessageControl)
+            let can_log = (source & self.dbg_callback_bitfield_source) != 0 && (type_ & self.dbg_callback_bitfield_type) != 0 && (severity & self.dbg_callback_bitfield_severity) != 0;
+            if can_log {
+                if let Some(debug_callback) = self.debug_callback {
+                    // user gave us a callback function pointer
+                    debug_callback(source, type_, id, severity, message.len(), message, self.debug_callback_user_param);
+                } else {
+                    // write to the internal log
+                    self.m_debug_logs.push(debug_log_msg_t { source, type_, severity, str: message.to_string() });
+                }
+            }
+        }
+    }
 }
 
 /// frontend.h 300-440, `event_t`: its handle and the status its command finished with
@@ -727,17 +851,7 @@ pub fn create_context_impl(p_out_context: &mut crate::mcut::McContext, flags: cr
         let handle = crate::mcut::McContext(next_object_handle(&mut g));
         g.g_contexts.insert(
             0,
-            context_t {
-                m_user_handle: handle,
-                m_flags: flags,
-                m_connected_component_winding_order: MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_AS_GIVEN,
-                connected_components: Vec::new(),
-                debug_callback: None,
-                debug_callback_user_param: 0,
-                dbg_callback_bitfield_source: 0,
-                dbg_callback_bitfield_type: 0,
-                dbg_callback_bitfield_severity: 0,
-            },
+            context_t::new(handle, flags),
         );
         handle
     });
@@ -750,8 +864,67 @@ pub fn debug_message_callback_impl(context_handle: crate::mcut::McContext, cb: p
         let mut g = g.borrow_mut();
         let context_ptr = find_context(&mut g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
         // set callback function ptr, and user pointer (frontend.h 786-791)
-        context_ptr.debug_callback = Some(cb);
-        context_ptr.debug_callback_user_param = user_param;
+        context_ptr.set_debug_callback_data(Some(cb), user_param);
+        Ok(())
+    })
+}
+
+/// frontend.cpp 78-134, `get_debug_message_log_impl(context, count, bufSize, sources, types,
+/// severities, lengths, messageLog, numFetched)`: the first messages of the context's internal log
+/// (at most `count`, and only while their text fits `bufSize` bytes together), their texts one
+/// after the other in `messageLog` without separators; a null `messageLog` is itself reported
+/// through `dbg_cb` and fetches nothing. The log keeps its messages. `None` is a null pointer; an
+/// output slice shorter than what the library would write panics (the C++ overruns the buffer).
+#[allow(clippy::too_many_arguments)]
+pub fn get_debug_message_log_impl(
+    context: crate::mcut::McContext,
+    count: u32,
+    buf_size: crate::mcut::McSize,
+    mut sources: Option<&mut [crate::mcut::McDebugSource]>,
+    mut types: Option<&mut [crate::mcut::McDebugType]>,
+    mut severities: Option<&mut [crate::mcut::McDebugSeverity]>,
+    mut lengths: Option<&mut [crate::mcut::McSize]>,
+    message_log: Option<&mut [u8]>,
+    num_fetched: &mut u32,
+) -> Result<(), api_exception_t> {
+    use crate::mcut::*;
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let context_ptr = find_context(&mut g, context).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
+        *num_fetched = 0;
+        let Some(message_log) = message_log else {
+            context_ptr.dbg_cb(MC_DEBUG_SOURCE_API, MC_DEBUG_TYPE_OTHER, 0, MC_DEBUG_SEVERITY_NOTIFICATION, "output messageLog is NULL. Return.");
+            return Ok(());
+        };
+        let mut message_log_offset: McSize = 0;
+        let n = count.min(context_ptr.dbg.m_debug_logs.len() as u32);
+        // for internal message
+        *num_fetched = 0;
+        while *num_fetched < n {
+            let k = *num_fetched as usize;
+            let cur_dbg_msg = &context_ptr.dbg.m_debug_logs[k];
+            let msg_length = cur_dbg_msg.str.len() as McSize;
+            let new_length_of_actual_message_log = message_log_offset + msg_length;
+            if new_length_of_actual_message_log > buf_size {
+                break; // stop
+            }
+            if let Some(sources) = sources.as_deref_mut() {
+                sources[k] = cur_dbg_msg.source;
+            }
+            if let Some(types) = types.as_deref_mut() {
+                types[k] = cur_dbg_msg.type_;
+            }
+            if let Some(severities) = severities.as_deref_mut() {
+                severities[k] = cur_dbg_msg.severity;
+            }
+            if let Some(lengths) = lengths.as_deref_mut() {
+                lengths[k] = msg_length;
+            }
+            // copy into output array
+            message_log[message_log_offset..message_log_offset + msg_length].copy_from_slice(cur_dbg_msg.str.as_bytes());
+            message_log_offset = new_length_of_actual_message_log;
+            *num_fetched += 1;
+        }
         Ok(())
     })
 }
@@ -788,24 +961,24 @@ pub fn debug_message_control_impl(
         for i in [MC_DEBUG_SOURCE_API, MC_DEBUG_SOURCE_KERNEL] {
             if source_bitfield_param & i != 0 {
                 let n = trailing_zeroes(MC_DEBUG_SOURCE_ALL & i);
-                context_ptr.dbg_callback_bitfield_source =
-                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_source, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_source, n as u32) } as u32;
+                context_ptr.dbg.dbg_callback_bitfield_source =
+                    if enabled { set_bit(context_ptr.dbg.dbg_callback_bitfield_source, n as u32) } else { clear_bit(context_ptr.dbg.dbg_callback_bitfield_source, n as u32) } as u32;
             }
         }
         // Debug "type" flag
         for i in [MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR, MC_DEBUG_TYPE_ERROR, MC_DEBUG_TYPE_OTHER] {
             if type_bitfield_param & i != 0 {
                 let n = trailing_zeroes(MC_DEBUG_TYPE_ALL & i);
-                context_ptr.dbg_callback_bitfield_type =
-                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_type, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_type, n as u32) } as u32;
+                context_ptr.dbg.dbg_callback_bitfield_type =
+                    if enabled { set_bit(context_ptr.dbg.dbg_callback_bitfield_type, n as u32) } else { clear_bit(context_ptr.dbg.dbg_callback_bitfield_type, n as u32) } as u32;
             }
         }
         // Debug "severity" flag
         for i in [MC_DEBUG_SEVERITY_HIGH, MC_DEBUG_SEVERITY_LOW, MC_DEBUG_SEVERITY_MEDIUM, MC_DEBUG_SEVERITY_NOTIFICATION] {
             if severity_bitfield_param & i != 0 {
                 let n = trailing_zeroes(MC_DEBUG_SEVERITY_ALL & i);
-                context_ptr.dbg_callback_bitfield_severity =
-                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_severity, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_severity, n as u32) } as u32;
+                context_ptr.dbg.dbg_callback_bitfield_severity =
+                    if enabled { set_bit(context_ptr.dbg.dbg_callback_bitfield_severity, n as u32) } else { clear_bit(context_ptr.dbg.dbg_callback_bitfield_severity, n as u32) } as u32;
             }
         }
         Ok(())
@@ -834,7 +1007,9 @@ pub fn dispatch_impl(context_handle: crate::mcut::McContext, dispatch_flags: cra
         find_context(&mut g, context_handle).map(|_| ()).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))
     })?;
     let event = prepare_and_submit_api_task(|g| {
+        let context_ptr = &mut find_context(g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?.dbg;
         let state = crate::preproc::preproc(
+            context_ptr,
             dispatch_flags,
             src.p_mesh_vertices.expect("checked by mcEnqueueDispatch"),
             src.p_mesh_face_indices.expect("checked by mcEnqueueDispatch"),
@@ -1077,11 +1252,12 @@ fn get_connected_component_data_impl_detail(
         }
         MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION => {
             // frontend.cpp 2999-3305
+            let context_uptr = &mut context.dbg;
             let cc_uptr = &mut context.connected_components[cc_index];
             let user_requested_cdt_face_maps = !cc_uptr.data.kernel_hmesh_data.data_maps.face_map.is_empty();
             if !cc_uptr.cdt_index_cache_initialized {
                 // compute triangulation if not yet available (the CDT's throws are runtime_errors)
-                let (index_cache, face_map_cache) = connected_component_data_face_triangulation_and_map(&cc_uptr.data).map_err(|s| Some(api_exception_t::runtime_error(s.to_string())))?;
+                let (index_cache, face_map_cache) = connected_component_data_face_triangulation_and_map(context_uptr, &cc_uptr.data).map_err(|s| Some(api_exception_t::runtime_error(s.to_string())))?;
                 cc_uptr.cdt_index_cache = index_cache;
                 cc_uptr.cdt_index_cache_initialized = true;
                 if user_requested_cdt_face_maps {

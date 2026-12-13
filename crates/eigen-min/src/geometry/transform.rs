@@ -226,3 +226,25 @@ pub fn pretranslate(t: &mut M4, other: &V3) {
         t[r][3] += o;
     }
 }
+
+/// [`rotate`] for a `Transform3f` (`Transform::rotate(rotation)`, `Transform * RotationBase`: Transform.h
+/// `linearExt() *= toRotationMatrix(rotation)`, the lazy 3x3 product evaluated into a temporary); R1051,
+/// SLA/Rotfinder.cpp 184-185 / 228 / 452.
+pub fn rotate_f32(t: &mut [[f32; 4]; 4], rot: &[[f32; 3]; 3]) {
+    let lin = [[t[0][0], t[0][1], t[0][2]], [t[1][0], t[1][1], t[1][2]], [t[2][0], t[2][1], t[2][2]]];
+    let l = mat3_mul(&lin, rot);
+    for r in 0..3 {
+        for c in 0..3 {
+            t[r][c] = l[r][c];
+        }
+    }
+}
+
+/// `Transform3f::Identity()`'s matrix.
+pub fn identity4_f32() -> [[f32; 4]; 4] {
+    let mut m = [[0.0_f32; 4]; 4];
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+    m
+}

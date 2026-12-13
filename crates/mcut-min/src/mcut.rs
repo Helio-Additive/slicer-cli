@@ -288,6 +288,39 @@ pub fn mcDebugMessageCallback(p_context: McContext, cb: Option<pfn_mcDebugOutput
     return_value
 }
 
+/// mcut.cpp 110-147, `mcGetDebugMessageLog(context, count, bufSize, sources, types, severities,
+/// lengths, messageLog, numFetched)`: the parameter checks, then `get_debug_message_log_impl`
+/// (`None` is a null pointer)
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub fn mcGetDebugMessageLog(
+    context: McContext,
+    count: u32,
+    buf_size: McSize,
+    sources: Option<&mut [McDebugSource]>,
+    types: Option<&mut [McDebugType]>,
+    severities: Option<&mut [McDebugSeverity]>,
+    lengths: Option<&mut [McSize]>,
+    message_log: Option<&mut [u8]>,
+    num_fetched: Option<&mut u32>,
+) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if count == 0 {
+        per_thread_api_log_str = "count must be > 0".into();
+    } else if buf_size == 0 {
+        per_thread_api_log_str = "bufSize must be > 0".into();
+    } else if let Some(num_fetched) = num_fetched {
+        let r = crate::frontend::get_debug_message_log_impl(context, count, buf_size, sources, types, severities, lengths, message_log, num_fetched);
+        catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value);
+    } else {
+        per_thread_api_log_str = "numFetched  undef (NULL)".into();
+    }
+    report("mcGetDebugMessageLog", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
 /// mcut.cpp 149-190, `mcDebugMessageControl(context, source, type, severity, enabled)` (the
 /// source check names MC_DEBUG_SOURCE_ALL twice and not MC_DEBUG_SOURCE_API: as the library)
 #[allow(non_snake_case)]

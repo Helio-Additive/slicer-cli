@@ -124,11 +124,21 @@ pub struct OrientMesh {
     pub has_cooling_fan: bool,
     /// Orient.hpp:41
     pub name: String,
-    // Orient.hpp:44 — `std::function<void(const OrientMesh&)> setter`: the
-    // arbitrary-closure setter / `apply()` are UI glue and are omitted (the
-    // closure would need a `Box<dyn Fn(&OrientMesh)>`, which conflicts with the
-    // `Clone`/`Default` derives the rest of the crate relies on). Not load-bearing
-    // for G-code parity.
+    /// Optional setter function which can store arbitrary data in its closure
+    /// Orient.hpp:44 `std::function<void(const OrientMesh&)> setter = nullptr;` (a copyable callable: an `Arc`,
+    /// so that a copy of the mesh calls the same closure as `std::function`'s copy does; nothing in libslic3r
+    /// sets it, the application's orient job does)
+    pub setter: Option<std::sync::Arc<dyn Fn(&OrientMesh) + Send + Sync>>,
+}
+
+impl OrientMesh {
+    /// Helper function to call the setter with the orient data arguments
+    /// Orient.hpp:47 `void apply() const { if (setter) setter(*this); }`
+    pub fn apply(&self) {
+        if let Some(setter) = &self.setter {
+            setter(self);
+        }
+    }
 }
 
 impl Default for OrientMesh {
@@ -163,6 +173,8 @@ impl Default for OrientMesh {
             has_cooling_fan: false,
             // Orient.hpp:41
             name: String::new(),
+            // Orient.hpp:44
+            setter: None,
         }
     }
 }
@@ -487,16 +499,25 @@ impl CostItems {
     /// `std::string field_values()`
     /// Orient.cpp:47-52
     pub fn field_values(&self) -> String {
-        // Orient.cpp:48-50 — std::fixed << std::setprecision(1)
+        // Orient.cpp:49-51 — std::stringstream ss; ss << std::fixed << std::setprecision(1); the floats then go
+        // through libc++'s num_put ("%.1f" of the value as a double): a NaN of either sign prints "nan" (Rust's
+        // formatter writes "NaN"), an infinity "inf" / "-inf", a negative zero "-0.0".
+        let v = |x: f32| -> String {
+            if x.is_nan() {
+                "nan".to_string()
+            } else {
+                format!("{:.1}", x as f64)
+            }
+        };
         format!(
-            "{:.1},\t{:.1},\t{:.1},\t{:.1},\t{:.1},\t{:.1},\t{:.1}",
-            self.overhang,
-            self.bottom,
-            self.bottom_hull,
-            self.contour,
-            self.area_laf,
-            self.area_projected,
-            self.unprintability
+            "{},\t{},\t{},\t{},\t{},\t{},\t{}",
+            v(self.overhang),
+            v(self.bottom),
+            v(self.bottom_hull),
+            v(self.contour),
+            v(self.area_laf),
+            v(self.area_projected),
+            v(self.unprintability)
         )
     }
 }

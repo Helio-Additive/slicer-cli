@@ -694,15 +694,36 @@ pub fn short_time(time: &str) -> String {
     }
 }
 
+/// `UTILS_TIME_FMSUB_PIN` (faithful: on unless `UTILS_TIME_FMSUB_PIN=0`): the time texts of Utils.hpp
+/// (522-529, 546-553, 617-622, 638-643, 651-656, 748-755) take the whole units away as the pin's build compiles
+/// `time_in_secs -= (float)n * unit;`: one fused multiply-subtract, the product not rounded to float first
+/// (clang contracts within a statement by default). The `=0` arm rounds the product, which differs once it no
+/// longer fits a float: the native test found `get_time_hms(1e9f)` "277777:46:56" where the pin writes
+/// "277777:46:40". Below 2^24 seconds both arms agree.
+fn utils_time_fmsub_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("UTILS_TIME_FMSUB_PIN"))
+}
+
+/// `time_in_secs -= (float)n * unit;` of the time texts; see [`utils_time_fmsub_pin`].
+#[inline]
+fn sub_units(time_in_secs: f32, n: i32, unit: f32) -> f32 {
+    if utils_time_fmsub_pin() {
+        (-(n as f32)).mul_add(unit, time_in_secs)
+    } else {
+        time_in_secs - n as f32 * unit
+    }
+}
+
 // Utils.hpp:685  Returns the given time is seconds in format DDd HHh MMm SSs
 pub fn get_time_dhms(mut time_in_secs: f32) -> String {
     // Utils.hpp:687-692
     let days = (time_in_secs / 86400.0f32) as i32;
-    time_in_secs -= days as f32 * 86400.0f32;
+    time_in_secs = sub_units(time_in_secs, days, 86400.0f32);
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32) as i32;
-    time_in_secs -= minutes as f32 * 60.0f32;
+    time_in_secs = sub_units(time_in_secs, minutes, 60.0f32);
 
     // Utils.hpp:694-704
     if days > 0 {
@@ -723,11 +744,11 @@ pub fn get_time_dhms(mut time_in_secs: f32) -> String {
 pub fn get_bbl_time_dhms(mut time_in_secs: f32) -> String {
     // Utils.hpp:711-716
     let days = (time_in_secs / 86400.0f32) as i32;
-    time_in_secs -= days as f32 * 86400.0f32;
+    time_in_secs = sub_units(time_in_secs, days, 86400.0f32);
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32) as i32;
-    time_in_secs -= minutes as f32 * 60.0f32;
+    time_in_secs = sub_units(time_in_secs, minutes, 60.0f32);
 
     // Utils.hpp:718-726
     if days > 0 {
@@ -791,9 +812,9 @@ pub fn get_timezone_utc_hm(mut second: i64) -> String {
 pub fn get_time_dhm(mut time_in_secs: f32) -> String {
     // Utils.hpp:751-755
     let days = (time_in_secs / 86400.0f32) as i32;
-    time_in_secs -= days as f32 * 86400.0f32;
+    time_in_secs = sub_units(time_in_secs, days, 86400.0f32);
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32) as i32;
 
     // Utils.hpp:757-765
@@ -812,9 +833,9 @@ pub fn get_time_dhm(mut time_in_secs: f32) -> String {
 pub fn get_time_hms(mut time_in_secs: f32) -> String {
     // Utils.hpp:772-776
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32) as i32;
-    time_in_secs -= minutes as f32 * 60.0f32;
+    time_in_secs = sub_units(time_in_secs, minutes, 60.0f32);
     let secs = time_in_secs as i32;
 
     // Utils.hpp:778-779  ::sprintf(buffer, "%02d:%02d:%02d", hours, minutes, secs);
@@ -825,9 +846,9 @@ pub fn get_time_hms(mut time_in_secs: f32) -> String {
 pub fn get_bbl_monitor_time_dhm(mut time_in_secs: f32) -> String {
     // Utils.hpp:785-789
     let days = (time_in_secs / 86400.0f32) as i32;
-    time_in_secs -= days as f32 * 86400.0f32;
+    time_in_secs = sub_units(time_in_secs, days, 86400.0f32);
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32).ceil() as i32;
 
     // Utils.hpp:791-800
@@ -943,11 +964,11 @@ pub fn get_bbl_finish_time_dhm(time_in_secs: f32, use_12h_format: bool) -> Strin
 pub fn get_bbl_remain_time_dhms(mut time_in_secs: f32) -> String {
     // Utils.hpp:881-886
     let days = (time_in_secs / 86400.0f32) as i32;
-    time_in_secs -= days as f32 * 86400.0f32;
+    time_in_secs = sub_units(time_in_secs, days, 86400.0f32);
     let hours = (time_in_secs / 3600.0f32) as i32;
-    time_in_secs -= hours as f32 * 3600.0f32;
+    time_in_secs = sub_units(time_in_secs, hours, 3600.0f32);
     let minutes = (time_in_secs / 60.0f32).ceil() as i32;
-    time_in_secs -= minutes as f32 * 60.0f32;
+    time_in_secs = sub_units(time_in_secs, minutes, 60.0f32);
 
     // Utils.hpp:888-897
     if days > 0 {

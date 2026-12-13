@@ -3,6 +3,9 @@
 //! (dimension 2 to 4, point0 any of the points, nearly coincident points, round-off thresholds from 1e-13 to 1e-3) and
 //! 1,500 by Gaussian elimination (dimension 2 to 6, zero and dependent columns, one in six with joggle and restarts):
 //! the normal, offset and nearzero (and the rows after elimination, or the restart), bit for bit.
+//! R1051 (the opt-level audit): as many again that are zero-rich (points on an integer or half-integer lattice, one
+//! or two coordinates constant over all points, signed zeros), so that exact zeros reach every negated fused
+//! multiply-add; the test must pass at the profile's opt-level 3 and at opt-level 0.
 use qhull_min::geom_r::{qh_sethyperplane_det, qh_sethyperplane_gauss};
 use qhull_min::libqhull_r::{QhT, REAL_MAX};
 use std::io::Read;
@@ -90,6 +93,6 @@ fn hyperplane_matches_qhull() {
         }
     }
     eprintln!("hyperplane: {nh} by determinants, {ng} by elimination ({restarts} restarts), {bad} differ");
-    assert_eq!((nh, ng), (1500, 1500));
+    assert_eq!((nh, ng), (3000, 3000));
     assert_eq!(bad, 0, "{}", first.unwrap_or_default());
 }

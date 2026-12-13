@@ -1,0 +1,84 @@
+"""Check `reduce_crossing_wall` on the live travels (R1051 AVOID_CROSSING_PERIMETERS_LIVE).
+
+GCode::travel_to (GCode.cpp 8198-8340) asks AvoidCrossingPerimeters::travel_to (AvoidCrossingPerimeters.cpp
+1366-1448) for a path around the layer's boundaries when a travel is longer than retraction_minimum_travel, decides
+on the retraction again for that path, drops the wipe the planner found unnecessary (8236), plans once more after a
+wipe moved the nozzle (8243-8251) and writes the path point by point (8311-8334). The planner is initialised per
+object layer (5837-5840), takes the external boundaries for the first travel to an object copy (5867-5872) and for
+the skirt and the brim (5763-5785, 5928-5934), and `max_travel_detour_distance` bounds the detour as a length or as
+a percentage of the direct travel (AvoidCrossingPerimeters.cpp 1424-1432). The port's live travels were straight.
+
+Jobs on tests/fixtures/calib_base.3mf's settings with `reduce_crossing_wall` on: the single-diameter tee
+(tests/rust-engine/data/single_diameter_map_tee.stl) and Cube_25.6 (tests/rust-engine/fixtures/Cube_25.6.stl) with
+no skirt and no brim, the tee with a detour limit of 2 mm and of 50%, with two skirt loops, with an outer brim. The
+whole G-code's SHA-256 and line count are those of a slicer_cli build limited to one worker (run twice with the same
+bytes). Every case fails with AVOID_CROSSING_PERIMETERS_LIVE=0.
+
+Usage: python3 avoid_crossing_perimeters.py <slicer_cli-rust>
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
+CUBE = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
+PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
+BASE = {
+    "reduce_crossing_wall": "1",
+    "skirt_loops": "0",
+    "brim_type": "no_brim",
+}
+CASES = {
+    "tee": (TEE, "tee.stl", {},
+            ("d67bd49cf25ae55134f60c21d40528dd704469cd68f1ab401988168f5804417b", 6752)),
+    "cube": (CUBE, "cube.stl", {},
+             ("dfcf0b837791e45e34bfbc635089cf18ac7c716a1ec02f93bd38e8df7fa244fb", 14468)),
+    "tee-detour-2mm": (TEE, "tee.stl", {"max_travel_detour_distance": "2"},
+                       ("0bca583b15289b1c4356dbe50e13b29091d1478e8334d8e648a2329abd5fd366", 6674)),
+    "tee-detour-50-percent": (TEE, "tee.stl", {"max_travel_detour_distance": "50%"},
+                              ("d8f1dffcfc0fde5bd8e7e705a5ffede7724062b2af556bd1e174e510a51e06d4", 6674)),
+    "tee-skirt": (TEE, "tee.stl", {"skirt_loops": "2"},
+                  ("026c8a050556aa45deea9c87422a1c3ecef96f98f9fbde05df73db4c97b03fda", 6803)),
+    "tee-brim": (TEE, "tee.stl", {"brim_type": "outer_only", "brim_width": "3"},
+                 ("e9b9d49111affc6b864d06d7979c459560db34e7149b6ac3b437141de099ca5f", 6971)),
+}
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    with zipfile.ZipFile(PROJECT) as project:
+        settings = json.loads(project.read("Metadata/project_settings.config"))
+    failures = 0
+    for name, (model, model_name, over, want) in CASES.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            job = dict(settings)
+            job.update(BASE)
+            job.update(over)
+            with open(os.path.join(tmp, "settings.json"), "w") as fh:
+                json.dump(job, fh)
+            shutil.copyfile(model, os.path.join(tmp, model_name))
+            run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", model_name], cwd=tmp,
+                                 capture_output=True, text=True)
+            out = os.path.join(tmp, "out.gcode")
+            if run.returncode != 0 or not os.path.exists(out):
+                print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")
+                failures += 1
+                continue
+            data = open(out, "rb").read()
+            got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
+            if got != want:
+                print(f"FAIL {name}: sha256 / lines {got}, want {want}")
+                failures += 1
+            else:
+                print(f"ok {name}: slicer_cli's G-code byte for byte")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3752,9 +3752,44 @@ impl PrintObjectConfig {
 }
 
 impl PrintObjectConfig {
+    /// R1051 OBJECT_CONFIG_XY_COMPENSATION_PIN: `xy_hole_compensation` and `xy_contour_compensation` of
+    /// PrintConfig.hpp:1106-1107, each a ConfigOptionFloat of its own name deserialized as the pin's
+    /// (Config.hpp:842-848: `iss >> value`). The pin has no `xy_size_compensation`: PrintConfigDef::handle_legacy
+    /// (PrintConfig.cpp) names neither key, so each goes to its own option and the legacy field stays as it is.
+    /// Returns false for any other key.
+    pub fn set_deserialize_xy_compensation(&mut self, key: &str, value: &str) -> bool {
+        use crate::config::ConfigOption as _;
+        match key {
+            "xy_hole_compensation" => {
+                let mut opt = crate::config::ConfigOptionFloat { value: self.xy_hole_compensation };
+                let _ = opt.deserialize(value, false);
+                self.xy_hole_compensation = opt.value;
+                true
+            }
+            "xy_contour_compensation" => {
+                let mut opt = crate::config::ConfigOptionFloat { value: self.xy_contour_compensation };
+                let _ = opt.deserialize(value, false);
+                self.xy_contour_compensation = opt.value;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl PrintObjectConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        // R1051 OBJECT_CONFIG_XY_COMPENSATION_PIN (faithful): the two XY compensation keys go to the fields of
+        // their own names, read as the pin's ConfigOptionFloat reads them. `=0`: `xy_hole_compensation` is kept
+        // only under the legacy `xy_size_compensation` and `xy_contour_compensation` goes through
+        // apply_key_value's `parse::<f64>` (a value with a leading blank or a trailing unit is dropped there).
+        if matches!(key, "xy_hole_compensation" | "xy_contour_compensation")
+            && crate::faithful_gate("OBJECT_CONFIG_XY_COMPENSATION_PIN")
+        {
+            return self.set_deserialize_xy_compensation(key, value);
+        }
         // R1040 SET_DESERIALIZE_ALL_KEYS (faithful): as PrintConfig::set_deserialize, for this struct's keys.
         if crate::faithful_gate("SET_DESERIALIZE_ALL_KEYS") && SET_DESERIALIZE_ALL_KEYS_OBJECT.contains(&key) {
             return self.apply_key_value(key, value);

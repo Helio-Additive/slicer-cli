@@ -62,3 +62,51 @@ impl ParametrizedLine3d {
         self.point_at(self.intersection_parameter(plane))
     }
 }
+
+/// `ParametrizedLine<float, 3>` (R1051; SLA/Hollowing.cpp 175 / 191 / 242): origin and direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParametrizedLine3f {
+    /// `origin()`
+    pub origin: [f32; 3],
+    /// `direction()`
+    pub direction: [f32; 3],
+}
+
+impl ParametrizedLine3f {
+    /// `ParametrizedLine(origin, direction)`
+    pub fn new(origin: &[f32; 3], direction: &[f32; 3]) -> Self {
+        Self { origin: *origin, direction: *direction }
+    }
+
+    /// `squaredDistance(p)`: `(diff - direction().dot(diff) * direction()).squaredNorm()` with `diff = p - origin()`.
+    pub fn squared_distance(&self, p: &[f32; 3]) -> f32 {
+        use crate::core::dot::{dot3f, squared_norm3f};
+        let diff = [p[0] - self.origin[0], p[1] - self.origin[1], p[2] - self.origin[2]];
+        let t = dot3f(&self.direction, &diff);
+        let v: [f32; 3] = std::array::from_fn(|k| diff[k] - t * self.direction[k]);
+        squared_norm3f(&v)
+    }
+
+    /// `projection(p)`: `origin() + direction().dot(p - origin()) * direction()`.
+    pub fn projection(&self, p: &[f32; 3]) -> [f32; 3] {
+        let diff = [p[0] - self.origin[0], p[1] - self.origin[1], p[2] - self.origin[2]];
+        let t = crate::core::dot::dot3f(&self.direction, &diff);
+        std::array::from_fn(|k| self.origin[k] + t * self.direction[k])
+    }
+
+    /// `pointAt(t)`: `origin() + (direction() * t)`.
+    pub fn point_at(&self, t: f32) -> [f32; 3] {
+        std::array::from_fn(|k| self.origin[k] + self.direction[k] * t)
+    }
+
+    /// `intersectionParameter(hyperplane)`: `-(offset() + normal().dot(origin())) / normal().dot(direction())`.
+    pub fn intersection_parameter(&self, plane: &crate::geometry::hyperplane::Hyperplane3f) -> f32 {
+        use crate::core::dot::dot3f;
+        -(plane.offset + dot3f(&plane.normal, &self.origin)) / dot3f(&plane.normal, &self.direction)
+    }
+
+    /// `intersectionPoint(hyperplane)`: `pointAt(intersectionParameter(hyperplane))`.
+    pub fn intersection_point(&self, plane: &crate::geometry::hyperplane::Hyperplane3f) -> [f32; 3] {
+        self.point_at(self.intersection_parameter(plane))
+    }
+}

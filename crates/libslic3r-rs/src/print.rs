@@ -1199,6 +1199,30 @@ impl Print {
 
         // Create G-code writer with config
         let mut writer = GCodeWriter::with_config(self.config.clone());
+        // R1051 AVOID_CROSSING_PERIMETERS_LIVE (faithful, g_code.rs): `m_config.reduce_crossing_wall` with
+        // `avoid_crossing_wall_includes_support` and `max_travel_detour_distance` (a length or a percentage of the
+        // direct travel, AvoidCrossingPerimeters.cpp:1424-1432) for the export's `m_avoid_crossing_perimeters`.
+        {
+            let setting = |key: &str| -> Option<&str> {
+                match self.raw_settings.as_ref().and_then(|s| s.get(key)) {
+                    Some(serde_json::Value::String(v)) => Some(v.as_str()),
+                    _ => None,
+                }
+            };
+            let max_travel_detour_distance = setting("max_travel_detour_distance").map_or((0.0, false), |v| {
+                let t = v.trim();
+                match t.strip_suffix('%') {
+                    Some(percent) => (percent.trim().parse::<f64>().unwrap_or(0.0), true),
+                    None => (t.parse::<f64>().unwrap_or(0.0), false),
+                }
+            });
+            exporter::avoid_crossing_begin(
+                &mut writer,
+                setting("reduce_crossing_wall") == Some("1"),
+                setting("avoid_crossing_wall_includes_support") == Some("1"),
+                max_travel_detour_distance,
+            );
+        }
         // R1027/R1028 (gate LIFT_ABOVE_BELOW_PIN, gcode/writer.rs `lift_target`): the Z window of the
         // lifts, `retract_lift_above` / `retract_lift_below` of every extruder (GCodeWriter.cpp:492-493
         // and 546-547 read them of the printing filament's extruder).
@@ -1515,7 +1539,13 @@ impl Print {
                 total += count;
             }
             Some(total)
-        } else if self.objects.iter().any(|o| object_has_pin_support(o)) {
+        } else if self.objects.iter().any(|o| object_has_pin_support(o))
+            // R1051 SEVERAL_OBJECTS_LAYER_COUNT (faithful): GCode.cpp 2522-2540 counts the print_z of EVERY object's
+            // layers; without supports the count was the first object's, so `[total_layer_count]` of the layer
+            // change G-code was 25 for the pin's 300 when a 5 mm object came before a 60 mm one. `=0`: the first
+            // object's layers.
+            || (self.objects.len() > 1 && crate::faithful_gate("SEVERAL_OBJECTS_LAYER_COUNT"))
+        {
             let mut zs: Vec<f64> = Vec::new();
             for object in &self.objects {
                 zs.extend(object.layers.iter().map(|l| l.print_z));
@@ -2578,9 +2608,16 @@ impl Print {
                 if crate::probe_enabled("SKIRT_PIN_PROBE") {
                     eprintln!("SKIRTPIN export frame_shift {frame_shift:?} writer origin {:?}", writer.gcode_origin());
                 }
+                // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5763, 5782-5785, the skirt with the external
+                // planner, and a straight travel to the first object point after the first layer's skirt.
+                exporter::avoid_crossing_use_external_mp(true);
                 let _ = crate::g_code::with_loop_clip_frame_shift(frame_shift, || {
                     exporter::extrude_collection(&self.skirt, &mut writer, first_object_config, first_layer)
                 });
+                exporter::avoid_crossing_use_external_mp(false);
+                if first_layer {
+                    exporter::avoid_crossing_disable_once();
+                }
                 skirt_done = true;
                 skirt_done_z.push(print_z);
             }
@@ -2722,6 +2759,45 @@ impl Print {
                 // R1050 PATH_TOUCHES_BED_PIN: `m_layer->print_z` for path_touches_bed (GCode.hpp:716-718).
                 crate::gcode::exporter::set_live_layer_print_z(Some(ltp.layer.print_z));
                 writer.object_base_over_raft_gap = raft_object_base && object.raft_gap_object > 0.;
+                // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5837-5840 `m_layer = layer_to_print.layer(); if
+                // (m_config.reduce_crossing_wall) m_avoid_crossing_perimeters.init_layer(*m_layer);` and 5867-5872,
+                // the external planner for the first travel to another object copy.
+                if exporter::avoid_crossing_active() {
+                    // `get_support_layer_at_printz(layer.print_z, EPSILON)`: the live support layer keeps its
+                    // islands in `lslices` (see `support_islands_of` below).
+                    let support_of = match ltp.support_layer {
+                        Some(sl) => Some(sl),
+                        None if ltp.layer.support_fills.is_some() => Some(ltp.layer),
+                        None => None,
+                    };
+                    let layer_support = support_of.and_then(|sl| sl.support_fills.as_ref().map(|f| (&sl.lslices[..], f)));
+                    let inputs = crate::gcode::avoid_crossing_perimeters::LiveLayerInputs::new(
+                        self,
+                        ltp.object_idx,
+                        ltp.layer,
+                        !is_object_layer,
+                        exporter::avoid_crossing_include_supports(),
+                        layer_support,
+                    );
+                    // GCode.cpp 5875, 5917: `m_layer` is the entry's support layer while its supports are written
+                    // (avoid_crossing_set_support_layer below); its inputs are taken here with the object layer's.
+                    let support_inputs = (is_object_layer && layer_support.is_some()).then(|| {
+                        crate::gcode::avoid_crossing_perimeters::LiveLayerInputs::new(
+                            self,
+                            ltp.object_idx,
+                            ltp.layer,
+                            true,
+                            exporter::avoid_crossing_include_supports(),
+                            layer_support,
+                        )
+                    });
+                    exporter::avoid_crossing_init_layer(
+                        is_object_layer.then_some(ltp.layer),
+                        inputs,
+                        support_inputs,
+                        (ltp.object_idx, object.instance_shift.unwrap_or((0, 0))),
+                    );
+                }
 
                 // GCode.cpp:4589-4602 -- M624 label object start
                 // Use label_id (from model_settings.config identify_id) if set,
@@ -2839,6 +2915,15 @@ impl Print {
                         // visit and the skirt (GCode.cpp 5873), by emit_layer_by_island.
                         if pass_tool.is_some() {
                             pass_origin = Some(origin);
+                        } else if crate::faithful_gate("SEVERAL_OBJECTS_ORIGIN_LAST_POS") {
+                            // R1051 SEVERAL_OBJECTS_ORIGIN_LAST_POS (faithful): GCode.cpp 6446-6456 `GCode::set_origin`
+                            // moves `m_last_pos` with the origin whenever it is defined, also right after a layer
+                            // change, where the writer's position is not clear: the first object of a layer whose
+                            // previous layer ended on ANOTHER object chains its supports from the last position in
+                            // its own frame (GCode.cpp 5873, 5908 `chained_path_from(m_last_pos, ..)`). As the
+                            // extruder passes do since R1038 (gcode_set_origin_last_pos). `=0`: the last position
+                            // moves only while the writer's position is known.
+                            gcode_set_origin_last_pos(&mut writer, origin);
                         } else {
                             gcode_set_origin(&mut writer, origin);
                         }
@@ -2910,6 +2995,8 @@ impl Print {
                 };
                 if let Some(support_fills) = support_fills_of {
                     if !support_fills.entities.is_empty() && !support_in_tool_loop {
+                        // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5875 `m_layer = ..support_layer`.
+                        exporter::avoid_crossing_set_support_layer(true);
                         match support_islands_of {
                             Some(islands) if crate::faithful_gate("GCODE_SUPPORT_ISLANDS_PIN") => {
                                 exporter::extrude_support_layer(
@@ -2929,6 +3016,8 @@ impl Print {
                                 );
                             }
                         }
+                        // GCode.cpp 5917 `m_layer = layer_to_print.layer()`
+                        exporter::avoid_crossing_set_support_layer(false);
                     }
                 }
 
@@ -3015,9 +3104,15 @@ impl Print {
                     } else {
                         (0, 0)
                     };
+                    // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5763, 5782-5785 (see the skirt above).
+                    exporter::avoid_crossing_use_external_mp(true);
                     let _ = crate::g_code::with_loop_clip_frame_shift(frame_shift, || {
                         exporter::extrude_collection(&self.skirt, writer, first_object_config, first_layer)
                     });
+                    exporter::avoid_crossing_use_external_mp(false);
+                    if first_layer {
+                        exporter::avoid_crossing_disable_once();
+                    }
                 };
                 // R1034 SKIRT_AFTER_FIRST_TOOL_CHANGE_BRIM: the object's brim after the pass's `; OBJECT_ID` line.
                 let mut brim_deferred_printed = false;
@@ -3171,6 +3266,8 @@ impl Print {
                         extrude_live_brim_at_origin0(writer, &self.live_support_brim, first_object_config);
                         support_brim_pending = false;
                     }
+                    // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5875 `m_layer = ..support_layer`, 5917 back.
+                    exporter::avoid_crossing_set_support_layer(true);
                     exporter::extrude_support_layer_role(
                         fills,
                         support_islands_pass,
@@ -3179,6 +3276,7 @@ impl Print {
                         is_first_layer,
                         pass_role,
                     );
+                    exporter::avoid_crossing_set_support_layer(false);
                 };
                 let mut skirt_deferred_printed = false;
                 let defer_here = defer_skirt_to_first_tool && !skirt_done;
@@ -3201,9 +3299,12 @@ impl Print {
                     };
                     let mut after_first_tool_other = |writer: &mut crate::gcode::GCodeWriter| {
                         if let Some(layer_skirt) = other_layer_skirt.take() {
+                            // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5763, 5782.
+                            exporter::avoid_crossing_use_external_mp(true);
                             let _ = crate::g_code::with_loop_clip_frame_shift(other_skirt_frame, || {
                                 exporter::extrude_collection(&layer_skirt, writer, first_object_config, false)
                             });
+                            exporter::avoid_crossing_use_external_mp(false);
                             other_skirt_printed = true;
                         }
                     };
@@ -3323,9 +3424,12 @@ impl Print {
                 // R1040 SKIRT_OTHER_LAYERS: no tool step in the pass, the skirt after it.
                 if other_skirt_here && !other_skirt_printed {
                     if let Some(layer_skirt) = other_layer_skirt.take() {
+                        // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5763, 5782.
+                        exporter::avoid_crossing_use_external_mp(true);
                         let _ = crate::g_code::with_loop_clip_frame_shift(other_skirt_frame, || {
                             exporter::extrude_collection(&layer_skirt, &mut writer, first_object_config, false)
                         });
+                        exporter::avoid_crossing_use_external_mp(false);
                     }
                 }
                 if brim_with_skirt && !brim_deferred_printed {
@@ -3463,6 +3567,8 @@ impl Print {
         }
         let end_filament_id = writer.extruder();
         let end_z = writer.z();
+        // R1051 AVOID_CROSSING_PERIMETERS_LIVE: the export's planner goes with its writer.
+        exporter::avoid_crossing_end(&mut writer);
         let mut layer_gcode = writer.finish();
         let export_t_gen = export_t0.elapsed();
 
@@ -3948,11 +4054,25 @@ impl Print {
                         max_y = max_y.max(y);
                     }
                 }
+                // R1051 FIRST_LAYER_HULL_BRIM_ISLANDS_PIN (faithful; worker B): for a print with a brim the pin's hull
+                // holds `union_(first_layer_islands(), islands_area)` with every polygon of the brim's islands_area
+                // through `douglas_peucker(SCALED_RESOLUTION)` (Print.cpp 2752-2760), never the brim's loops. Where
+                // the pin's make_brim made the brim (`live_brim_islands_area`), the loops stay out: with several
+                // objects `self.brim` holds each object's loops in that object's own frame, and the first object's
+                // origin put the loops of an object placed elsewhere 10 mm off (three objects with merged outer
+                // brims: `G29 ... J49.3414` for the pin's 44.3414). `=0`: the loops with the first object's origin
+                // and the islands area as make_brim left it.
+                let brim_islands_pin = hull_absolute
+                    && !self.live_brim_islands_area.is_empty()
+                    && crate::faithful_gate("FIRST_LAYER_HULL_BRIM_ISLANDS_PIN");
                 for (collection, margin) in [
                     (&self.skirt, if hull_absolute { half_spacing(&self.skirt) } else { 0.0 }),
                     (&self.brim, if hull_absolute { half_spacing(&self.brim) } else { 0.0 }),
                 ] {
                     if skirt_hull_pin && std::ptr::eq(collection, &self.skirt) {
+                        continue;
+                    }
+                    if brim_islands_pin && std::ptr::eq(collection, &self.brim) {
                         continue;
                     }
                     for entity in &collection.entities {
@@ -4021,7 +4141,21 @@ impl Print {
                         eprintln!("HULLPROBE before brim islands min_y={} brim islands min_y={}", min_y, ly);
                     }
                     for polygon in &self.live_brim_islands_area {
-                        for pt in polygon.points() {
+                        // FIRST_LAYER_HULL_BRIM_ISLANDS_PIN: Print.cpp 2757-2758 `poly_ex.douglas_peucker(
+                        // SCALED_RESOLUTION)` (libslic3r.h 63-64 RESOLUTION = 0.0125): closed, simplified, opened
+                        // again, as the skirt's points take the area (Print.cpp 2925-2926).
+                        let simplified: Vec<crate::geometry::Point>;
+                        let points: &[crate::geometry::Point] = if brim_islands_pin && !polygon.points().is_empty() {
+                            let mut pts = polygon.points().to_vec();
+                            pts.push(pts[0]);
+                            let mut pts = crate::multi_point::douglas_peucker(&pts, 0.0125 / crate::libslic3r::SCALING_FACTOR);
+                            pts.pop();
+                            simplified = pts;
+                            &simplified
+                        } else {
+                            polygon.points()
+                        };
+                        for pt in points {
                             let (x, y) = (crate::unscale(pt.x), crate::unscale(pt.y));
                             min_x = min_x.min(x);
                             min_y = min_y.min(y);
@@ -18615,7 +18749,12 @@ fn extrude_live_brim_at_origin0(
     if crate::faithful_gate("LIVE_BRIM_WIPE_PATH_FRAME") {
         writer.translate_wipe_path(to_abs.x as f64 * sf, to_abs.y as f64 * sf);
     }
+    // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp 5881-5887 / 5928-5934, the brim with the external planner and
+    // a straight travel to the first object point after it.
+    crate::gcode::exporter::avoid_crossing_use_external_mp(true);
     crate::gcode::exporter::extrude_perimeters_entities(&brim_abs.entities, writer, config, true, false, None);
+    crate::gcode::exporter::avoid_crossing_use_external_mp(false);
+    crate::gcode::exporter::avoid_crossing_disable_once();
     let abs_pos = writer.position();
     writer.set_gcode_origin(gox, goy);
     writer.translate_wipe_path(-(to_abs.x as f64) * sf, -(to_abs.y as f64) * sf);

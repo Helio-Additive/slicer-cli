@@ -5911,7 +5911,8 @@ impl ModelObject {
     /// Model.cpp:1428-1448 `bool make_boolean(ModelObject *cut_object, const std::string
     /// &boolean_opts)`: the single volume of this object replaced by the volumes of the boolean of
     /// its mesh with `cut_object`'s mesh. `api` is the mcut library `MeshBoolean::mcut::make_boolean`
-    /// calls (FIDELITY-NOTE in mesh_boolean.rs: the crate has no implementation of it).
+    /// calls (`mesh_boolean::mcut::McutMinApi`: the port on crates/mcut-min). Nothing in the pin
+    /// calls it; tests/model_object_make_boolean_native_parity.rs compares it with the engine's.
     pub fn make_boolean(&mut self, api: &dyn crate::mesh_boolean::mcut::McutApi, cut_object: &ModelObject, boolean_opts: &str) -> bool {
         // merge meshes into single volume instead of multi-parts object
         if self.volumes.len() != 1 {

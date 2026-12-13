@@ -73,9 +73,11 @@ fn preproc_native_parity() {
 
         let mut m = hmesh_t::new();
         let mut diag = -1.0f64;
+        // the generator's context is created with flags 0: no debug message
+        let mut ctx = mcut_min::frontend::context_debug_t::new(0);
         let flags = if use_float { MC_DISPATCH_VERTEX_ARRAY_FLOAT } else { MC_DISPATCH_VERTEX_ARRAY_DOUBLE };
         let va = if use_float { vertex_array_t::Float(&vf) } else { vertex_array_t::Double(&vd) };
-        let ok = client_input_arrays_to_hmesh(flags, &mut m, &mut diag, va, &idx, if use_sizes { Some(&sizes) } else { None }, nv, nf, if perturb { Some(&pert) } else { None });
+        let ok = client_input_arrays_to_hmesh(&mut ctx, flags, &mut m, &mut diag, va, &idx, if use_sizes { Some(&sizes) } else { None }, nv, nf, if perturb { Some(&pert) } else { None });
         assert_eq!(format!("R {} {:x}", ok as i32, diag.to_bits()), lines[li], "case {cases}");
         li += 1;
         for (j, want) in dump(&m).iter().enumerate() {
@@ -84,7 +86,7 @@ fn preproc_native_parity() {
         }
         if ok {
             converted += 1;
-            let chk = check_input_mesh(&m);
+            let chk = check_input_mesh(&mut ctx, &m);
             let mut s = format!("K {}", chk as i32);
             let mut f = m.faces_begin(true);
             while f != m.faces_end() {

@@ -315,7 +315,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1050) |
+| Fixture | As brought over (R808) | Now (R1051) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -326,12 +326,12 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1050:
+missing most often. Lines of the oracle's body the port has verbatim, at R1051:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
 and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1050 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+On the H2D Majora job, R1051 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
 4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
 two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
@@ -807,6 +807,27 @@ on it. Majora and the H2D job stay byte-identical to the one-worker
 `slicer_cli`. Thirty-three jobs joined the byte-identical list, two hundred and twenty-five in
 all. The fixtures keep their bytes.
 
+R1051 was cut short by a usage limit after forty minutes and is closed on
+what was in the tree, the checks its workers had not reached run at the
+close. `reduce_crossing_wall` plans the live travels with the ported
+AvoidCrossingPerimeters (GCode.cpp 8203-8251), around the skirt, the brim
+and supports as well. Several objects in one job follow the pin in three
+more places: the support pass decides on a retraction with the support
+layer, which has no regions (GCode.cpp 5875), the last position moves with
+the origin from one object to the next (6446-6456), and the layer count of
+the layer-change G-code counts every object (2522-2540). The first layer's
+box holds the brim islands' area in place of every object's brim loops
+(Print.cpp 2752-2760). `xy_hole_compensation`, `xy_contour_compensation`
+and `infill_combination` are read into fields of their own.
+`TriangleMesh::convex_hull_3d`, SLA's `get_chull_rotations` and Orient's
+cost texts are equal to the pin's; `crates/eigen-min` gained the float
+quaternion, angle-axis, hyperplane and line; `crates/mcut-min` reports
+mcut's debug messages, and `csg::perform_csgmesh_booleans_mcut` and
+`ModelObject::make_boolean` give the pin's results on it. Twenty-three
+jobs joined the byte-identical list, two hundred and forty-eight in all.
+Majora and the H2D job stay byte-identical to the one-worker `slicer_cli`;
+the fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1129,14 +1150,16 @@ object per build item, and the arrangement's settings read as doubles
 - XY contour and hole compensation is applied since R1050; two Benchy jobs
   with `xy_hole_compensation` 0.1 are at 99.86% and 99.87% in order (the
   geometry is equal; empty gap-fill comments and cooling speeds differ on
-  five layers). `reduce_crossing_wall` (97.48% on the tee): the live
-  travels never call the ported AvoidCrossingPerimeters. The Hilbert curve
+  five layers). `reduce_crossing_wall` is live since R1051; with
+  `is_infill_first` the tee is at 77.89% in order (79.75% without
+  `reduce_crossing_wall`: infill first is short of the pin by itself), and
+  with two filaments and a prime tower at 99.57%. The Hilbert curve
   is at 99.94% (its clip is an approximation).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 61.4% of the
-  symbols libslic3r uses from those libraries are ported or verified (251
+  R1041 is that only mathematics for slicing is ported. 61.9% of the
+  symbols libslic3r uses from those libraries are ported or verified (253
   of 409; 35 of them mcut.h's enumerators and typedefs), and 25
   engine call sites still use a crates.io stand-in (nalgebra, earcutr and
   boostvoronoi: twenty-two in the off arms of faithful gates, and
@@ -1155,13 +1178,17 @@ object per build item, and the arrangement's settings read as doubles
   `qh_prepare_output` are bit for bit (R1048), and `its_convex_hull` runs
   on it through a port of `orgQhull::Qhull`, its facets, vertices and
   points (R1050); Orient's `orient` over a model is ported and its test
-  is in the tree. In `crates/mcut-min` the kernel's `dispatch` (9,138
+  is in the tree, and `TriangleMesh::convex_hull_3d` and SLA's
+  `get_chull_rotations` run on the same hull (R1051). In `crates/mcut-min` the kernel's `dispatch` (9,138
   lines), `preproc`, the floating-polygon partitioning, the connected
   components and maps, the mc* entry points and every connected-component
   query are ported and verified
   (R1048, R1050), but for the exhaustive sealing arms preproc never asks
-  for; MeshBoolean's mcut functions give the pin's results on it in a
-  native test and are not wired to a live caller yet. CGAL's corefinement takes three orders
+  for; MeshBoolean's mcut functions, `csg::perform_csgmesh_booleans_mcut`
+  and `ModelObject::make_boolean` give the pin's results on it in native
+  tests (R1050, R1051). In the pin only the desktop app's screens call
+  them, so no job reaches them. The .off files the library's kernel
+  writes for a verbose debug context are not written. CGAL's corefinement takes three orders
   from where the allocator placed memory (the two meshes, the face and
   edge box lists, the triangulation's face blocks): the port takes them as
   inputs, and MeshBoolean and CutSurface fix them (the pin's own layout

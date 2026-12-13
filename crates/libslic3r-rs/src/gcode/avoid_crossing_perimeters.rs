@@ -634,10 +634,15 @@ fn get_middle_point_offset(
 }
 
 // AvoidCrossingPerimeters.cpp:348-355 — to_polyline
+// `result.append(t_point.point)` is Polyline::append(const Point &) (Polyline.hpp 59-65), which does not append a
+// point equal to the polyline's last ("BBS: don't need to append same point").
 fn to_polyline(travel: &[TravelPoint]) -> Polyline {
     let mut result = Polyline::new();
     result.points.reserve(travel.len());
     for t_point in travel {
+        if !result.points.is_empty() && *result.points.last().unwrap() == t_point.point {
+            continue;
+        }
         result.points.push(t_point.point);
     }
     result
@@ -974,7 +979,9 @@ fn avoid_perimeters_inner(
     boundary: &Boundary,
     start_point: &Point,
     end_point: &Point,
-    layer: &Layer,
+    // `get_perimeter_spacing(layer)` of the C++ `const Layer &layer` argument, the only thing the body reads of it
+    // (cpp:568, 598); a pure function of the layer, taken by the caller.
+    perimeter_spacing: f32,
     result_out: &mut Vec<TravelPoint>,
 ) -> usize {
     let boundaries = &boundary.boundaries;
@@ -991,7 +998,7 @@ fn avoid_perimeters_inner(
         if intersections.is_empty() {
             // try to find the closest point on boundaries to start/end with distance less than extend_distance, which is noted as new start_point/end_point
             // C++: auto search_radius = 1.5 * get_perimeter_spacing(layer); (double)
-            let search_radius = 1.5 * get_perimeter_spacing(layer) as f64;
+            let search_radius = 1.5 * perimeter_spacing as f64;
             let closest_line_to_start = get_closest_lines_in_radius(&boundary.grid, &start, search_radius as f32);
             let closest_line_to_end = get_closest_lines_in_radius(&boundary.grid, &end, search_radius as f32);
             if !(closest_line_to_start.is_empty() && closest_line_to_end.is_empty()) {
@@ -1052,7 +1059,7 @@ fn avoid_perimeters_inner(
 
         // Search radius should always be at least equals to the value of offset used for computing boundaries.
         // C++: const float search_radius = 2.0f * get_perimeter_spacing(layer);
-        let search_radius = 2.0 * get_perimeter_spacing(layer);
+        let search_radius = 2.0 * perimeter_spacing;
         // When the offset is too big, then original travel doesn't have to cross created boundaries.
         // These cases are fixed by calling extend_for_closest_lines.
         intersections = extend_for_closest_lines(&intersections, boundary, &start, &end, search_radius);
@@ -1199,12 +1206,13 @@ fn avoid_perimeters(
     boundary: &Boundary,
     start: &Point,
     end: &Point,
-    layer: &Layer,
+    // `get_perimeter_spacing(layer)`, see avoid_perimeters_inner.
+    perimeter_spacing: f32,
     result_out: &mut Polyline,
 ) -> usize {
     // Travel line is completely or partially inside the bounding box.
     let mut path: Vec<TravelPoint> = Vec::new();
-    let num_intersections = avoid_perimeters_inner(boundary, start, end, layer, &mut path);
+    let num_intersections = avoid_perimeters_inner(boundary, start, end, perimeter_spacing, &mut path);
     *result_out = to_polyline(&path);
 
     num_intersections
@@ -1290,7 +1298,9 @@ impl AnyExpolygonContains for Polyline {
 
 // AvoidCrossingPerimeters.cpp:768-799 — need_wipe
 fn need_wipe(
-    gcodegen: &GCode<'_>,
+    // cpp:776-777 `gcodegen.config().z_hop.get_at(gcodegen.writer().filament()->id()) > 0.`, taken by the caller
+    // (`TravelContext::z_lift_enabled`).
+    z_lift_enabled: bool,
     lslices_offset: &[crate::geometry::ExPolygon],
     lslices_offset_bboxes: &[BoundingBox],
     grid_lslices_offset: &EdgeGrid,
@@ -1298,8 +1308,6 @@ fn need_wipe(
     result_travel: &Polyline,
     intersection_count: usize,
 ) -> bool {
-    let filament_id = gcodegen.writer().filament().expect("need_wipe: no filament").id() as usize;
-    let z_lift_enabled = get_at(&cfg_floats(gcodegen.config(), "z_hop"), filament_id) > 0.0;
     let mut wipe_needed = false;
 
     // If the original unmodified path doesn't have any intersection with boundary, then it is entirely inside the object otherwise is entirely
@@ -1781,14 +1789,24 @@ fn inner_offset(ex_polygons: &[ExPolygon], offset_dis: f64) -> Vec<ExPolygon> {
 
 // AvoidCrossingPerimeters.cpp:1093-1109 — get_support_polygons
 fn get_support_polygons(support_layer: Option<&SupportLayer>, offset: f32) -> Vec<ExPolygon> {
-    if let Some(support_layer) = support_layer {
+    get_support_polygons_from(support_layer.map(|l| (&l.support_islands[..], &l.support_fills)), offset)
+}
+
+// AvoidCrossingPerimeters.cpp:1093-1109 — get_support_polygons, on the two members of the support layer the body
+// reads (`support_islands`, `support_fills`): the faithful `SupportLayer` and the live export's support layer both
+// give them.
+fn get_support_polygons_from(
+    support_layer: Option<(&[ExPolygon], &crate::extrusion_entity::ExtrusionEntityCollection)>,
+    offset: f32,
+) -> Vec<ExPolygon> {
+    if let Some((support_islands, support_fills)) = support_layer {
         // If the support layer is available, then use its support islands.
-        if !support_layer.support_islands.is_empty() {
-            offset_ex(&support_layer.support_islands, offset)
+        if !support_islands.is_empty() {
+            offset_ex(support_islands, offset)
         } else {
             let mut support_infill_polygons: Vec<ExPolygon> = Vec::new();
             let mut covered: Vec<Polygon> = Vec::new();
-            support_layer.support_fills.polygons_covered_by_spacing(&mut covered, offset);
+            support_fills.polygons_covered_by_spacing(&mut covered, offset);
             let infill_polygons: Vec<ExPolygon> = union_ex_polygons(&covered);
             // get all the contours of infill_polygons
             for ex_poly in &infill_polygons {
@@ -1816,23 +1834,65 @@ pub struct LayerOwner<'a> {
 // AvoidCrossingPerimeters.cpp:1111-1158 — get_boundary
 // called by AvoidCrossingPerimeters::travel_to()
 fn get_boundary(layer: &Layer, owner: &LayerOwner<'_>, perimeter_spacing: f32, include_supports_in_boundary: bool) -> Vec<ExPolygon> {
-    // const float perimeter_spacing = get_perimeter_spacing(layer);
-    let perimeter_offset: f32 = perimeter_spacing / 2.0f32;
-
     let object = &owner.print.objects()[owner.object];
     let support_layer = owner.support_layer;
     let object_supports_ptr = object.get_support_layer_at_printz(layer.print_z, crate::libslic3r::EPSILON);
+    // cpp:1121-1124, evaluated only under `include_supports_in_boundary`
+    let support_infill_polygons =
+        if include_supports_in_boundary { Some(get_support_polygons(object_supports_ptr, perimeter_spacing)) } else { None };
+    // cpp:1126-1130, looked up only for a support layer
+    let layer_below = if support_layer.is_some() {
+        object.get_first_layer_bellow_printz(layer.print_z, crate::libslic3r::EPSILON).map(|l| &l.lslices[..])
+    } else {
+        None
+    };
+    get_boundary_from(layer, support_infill_polygons, support_layer.is_some(), layer_below, perimeter_spacing)
+}
 
-    let mut boundary: Vec<ExPolygon> = layer.lslices.clone();
-    if include_supports_in_boundary {
-        let support_infill_polygons = get_support_polygons(object_supports_ptr, perimeter_spacing);
+// AvoidCrossingPerimeters.cpp:1111-1158 — get_boundary, the body on what it reads through the layer's parents:
+// `support_infill_polygons` is `get_support_polygons(object_supports_ptr, perimeter_spacing)` when
+// `include_supports_in_boundary` (None otherwise), `is_support_layer` is `support_layer != nullptr`, `layer_below`
+// the lslices of `object->get_first_layer_bellow_printz(layer.print_z, EPSILON)` (read only for a support layer).
+// The faithful `get_boundary` above and the live export (`LiveLayerInputs`) both call it.
+fn get_boundary_from(
+    layer: &Layer,
+    support_infill_polygons: Option<Vec<ExPolygon>>,
+    is_support_layer: bool,
+    layer_below: Option<&[ExPolygon]>,
+    perimeter_spacing: f32,
+) -> Vec<ExPolygon> {
+    get_boundary_from_parts(
+        &layer.lslices,
+        layer.regions(),
+        support_infill_polygons,
+        is_support_layer,
+        layer_below,
+        perimeter_spacing,
+    )
+}
+
+/// [`get_boundary_from`] over what `get_boundary` reads of `layer`: `layer.lslices` and `layer.regions()`
+/// (AvoidCrossingPerimeters.cpp:1116-1158). The pin's SupportLayer has neither (its islands are
+/// `support_islands`), while the live support layer keeps its islands in `lslices`.
+fn get_boundary_from_parts(
+    lslices: &[ExPolygon],
+    regions: &[crate::layer::LayerRegion],
+    support_infill_polygons: Option<Vec<ExPolygon>>,
+    is_support_layer: bool,
+    layer_below: Option<&[ExPolygon]>,
+    perimeter_spacing: f32,
+) -> Vec<ExPolygon> {
+    // const float perimeter_spacing = get_perimeter_spacing(layer);
+    let perimeter_offset: f32 = perimeter_spacing / 2.0f32;
+
+    let mut boundary: Vec<ExPolygon> = lslices.to_vec();
+    if let Some(support_infill_polygons) = support_infill_polygons {
         boundary.extend(support_infill_polygons);
     }
 
-    if support_layer.is_some() {
-        let layer_below = object.get_first_layer_bellow_printz(layer.print_z, crate::libslic3r::EPSILON);
+    if is_support_layer {
         if let Some(layer_below) = layer_below {
-            boundary.extend(layer_below.lslices.iter().cloned());
+            boundary.extend(layer_below.iter().cloned());
         }
         // After calling inner_offset it is necessary to call union_ex because of the possibility of intersection ExPolygons
         boundary = union_ex(&boundary);
@@ -1844,7 +1904,7 @@ fn get_boundary(layer: &Layer, owner: &LayerOwner<'_>, perimeter_spacing: f32, i
 
     // Collect all top layers that will not be crossed.
     let mut polygons_count: usize = 0;
-    for layer_region in layer.regions() {
+    for layer_region in regions {
         for surface in &layer_region.fill_surfaces.surfaces {
             if surface.is_top() {
                 polygons_count += 1;
@@ -1855,7 +1915,7 @@ fn get_boundary(layer: &Layer, owner: &LayerOwner<'_>, perimeter_spacing: f32, i
     if polygons_count > 0 {
         let mut top_layer_polygons: Vec<ExPolygon> = Vec::new();
         top_layer_polygons.reserve(polygons_count);
-        for layer_region in layer.regions() {
+        for layer_region in regions {
             for surface in &layer_region.fill_surfaces.surfaces {
                 if surface.is_top() {
                     top_layer_polygons.push(surface.expolygon.clone());
@@ -1886,23 +1946,56 @@ fn compute_object_boundary_local(
     offset_dis: f32,
     min_contour_width_values: &[f64],
 ) -> Vec<ExPolygon> {
+    let lslices_at_printz = object.get_layer_at_printz(layer.print_z, crate::libslic3r::EPSILON).map(|l| &l.lslices[..]);
+    let layer_below = if support_layer.is_some() {
+        object.get_first_layer_bellow_printz(layer.print_z, crate::libslic3r::EPSILON).map(|l| &l.lslices[..])
+    } else {
+        None
+    };
+    let support_polygons = if support_layer.is_some() && include_supports_in_boundary {
+        Some(get_support_polygons(support_layer, perimeter_spacing))
+    } else {
+        None
+    };
+    compute_object_boundary_local_from(
+        lslices_at_printz,
+        support_layer.is_some(),
+        layer_below,
+        support_polygons,
+        offset_dis,
+        min_contour_width_values,
+    )
+}
+
+// AvoidCrossingPerimeters.cpp:1160-1254 — compute_object_boundary_local, the body on what it reads of the object:
+// `lslices_at_printz` the lslices of `object->get_layer_at_printz(layer.print_z, EPSILON)`, `layer_below` those of
+// `object->get_first_layer_bellow_printz(..)` (read only for a support layer), `support_polygons`
+// `get_support_polygons(support_layer, perimeter_spacing)` (only for a support layer with
+// `include_supports_in_boundary`). The faithful function above and the live export both call it.
+fn compute_object_boundary_local_from(
+    lslices_at_printz: Option<&[ExPolygon]>,
+    is_support_layer: bool,
+    layer_below: Option<&[ExPolygon]>,
+    support_polygons: Option<Vec<ExPolygon>>,
+    offset_dis: f32,
+    min_contour_width_values: &[f64],
+) -> Vec<ExPolygon> {
     let mut ex_polys_per_obj: Vec<ExPolygon> = Vec::new();
     let mut offset_ex_polys_per_obj: Vec<ExPolygon> = Vec::new();
 
-    if let Some(l) = object.get_layer_at_printz(layer.print_z, crate::libslic3r::EPSILON) {
-        for island in &l.lslices {
+    if let Some(lslices) = lslices_at_printz {
+        for island in lslices {
             ex_polys_per_obj.push(island.clone());
         }
     }
-    if support_layer.is_some() {
-        let layer_below = object.get_first_layer_bellow_printz(layer.print_z, crate::libslic3r::EPSILON);
+    if is_support_layer {
         if let Some(layer_below) = layer_below {
-            for island in &layer_below.lslices {
+            for island in layer_below {
                 ex_polys_per_obj.push(island.clone());
             }
         }
-        if include_supports_in_boundary {
-            ex_polys_per_obj.extend(get_support_polygons(support_layer, perimeter_spacing));
+        if let Some(support_polygons) = support_polygons {
+            ex_polys_per_obj.extend(support_polygons);
         }
     }
 
@@ -2224,6 +2317,75 @@ impl AvoidCrossingPerimeters {
     }
 }
 
+/// What `AvoidCrossingPerimeters::travel_to` (AvoidCrossingPerimeters.cpp:1366-1448) reads of its `gcodegen` and of
+/// `gcodegen.layer()` with the layer's parents.
+pub trait TravelContext {
+    /// `gcodegen.origin()`
+    fn origin(&self) -> PointF;
+    /// `gcodegen.last_pos()`
+    fn last_pos(&self) -> Point;
+    /// `dynamic_cast<const SupportLayer *>(gcodegen.layer()) != nullptr` (cpp:1382)
+    fn is_support_layer(&self) -> bool;
+    /// `gcodegen.config().avoid_crossing_wall_includes_support` (cpp:1383)
+    fn include_supports_in_boundary(&self) -> bool;
+    /// `gcodegen.config().max_travel_detour_distance`: its value and whether it is a percentage (cpp:1424-1432)
+    fn max_travel_detour_distance(&self) -> (f64, bool);
+    /// `gcodegen.config().z_hop.get_at(gcodegen.writer().filament()->id()) > 0.` (need_wipe, cpp:776-777)
+    fn z_lift_enabled(&self) -> bool;
+    /// `get_perimeter_spacing(*gcodegen.layer())`
+    fn get_perimeter_spacing(&self) -> f32;
+    /// `get_boundary(*gcodegen.layer(), perimeter_spacing, include_supports_in_boundary)`
+    fn get_boundary(&self, perimeter_spacing: f32, include_supports_in_boundary: bool) -> Vec<ExPolygon>;
+    /// `get_boundary_external(*gcodegen.layer(), include_supports_in_boundary, m_object_boundary_cache)`
+    fn get_boundary_external(&self, include_supports_in_boundary: bool, boundary_cache: &mut ObjectBoundaryCache) -> Vec<Polygon>;
+}
+
+/// The [`TravelContext`] of the faithful `GCode`: `gcodegen`, its layer and what `LayerOwner` holds.
+struct PinTravelContext<'c, 'g, 'o> {
+    gcodegen: &'c GCode<'g>,
+    owner: &'c LayerOwner<'o>,
+    layer: &'c Layer,
+}
+
+impl TravelContext for PinTravelContext<'_, '_, '_> {
+    fn origin(&self) -> PointF {
+        let o = self.gcodegen.origin();
+        PointF { x: o.x, y: o.y }
+    }
+    fn last_pos(&self) -> Point {
+        *self.gcodegen.last_pos()
+    }
+    fn is_support_layer(&self) -> bool {
+        self.owner.support_layer.is_some()
+    }
+    fn include_supports_in_boundary(&self) -> bool {
+        use crate::config::ConfigOptionResolver;
+        self.gcodegen.config().option("avoid_crossing_wall_includes_support").and_then(|o| o.get_bool().ok()).unwrap_or(false)
+    }
+    fn max_travel_detour_distance(&self) -> (f64, bool) {
+        use crate::config::ConfigOptionResolver;
+        self.gcodegen
+            .config()
+            .option("max_travel_detour_distance")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloatOrPercent>())
+            .map(|o| (o.value, o.percent))
+            .unwrap_or((0.0, false))
+    }
+    fn z_lift_enabled(&self) -> bool {
+        let filament_id = self.gcodegen.writer().filament().expect("need_wipe: no filament").id() as usize;
+        get_at(&cfg_floats(self.gcodegen.config(), "z_hop"), filament_id) > 0.0
+    }
+    fn get_perimeter_spacing(&self) -> f32 {
+        get_perimeter_spacing(self.layer)
+    }
+    fn get_boundary(&self, perimeter_spacing: f32, include_supports_in_boundary: bool) -> Vec<ExPolygon> {
+        get_boundary(self.layer, self.owner, perimeter_spacing, include_supports_in_boundary)
+    }
+    fn get_boundary_external(&self, include_supports_in_boundary: bool, boundary_cache: &mut ObjectBoundaryCache) -> Vec<Polygon> {
+        get_boundary_external(self.layer, self.owner, include_supports_in_boundary, boundary_cache)
+    }
+}
+
 /// `AvoidCrossingPerimeters::travel_to(const GCode&, const Point&)` (AvoidCrossingPerimeters.hpp:29-33),
 /// the overload without `could_be_wipe_disabled`: `TravelToPoint::travel_to(&mut acp, gcodegen, owner, point)`.
 pub trait TravelToPoint {
@@ -2246,20 +2408,28 @@ impl AvoidCrossingPerimeters {
     //
     // `owner` is what the C++ reaches from `gcodegen.layer()` (see `LayerOwner`).
     pub fn travel_to(&mut self, gcodegen: &GCode<'_>, owner: &LayerOwner<'_>, point: &Point, could_be_wipe_disabled: &mut bool) -> Polyline {
-        use crate::config::ConfigOptionResolver;
+        let layer: &Layer = gcodegen.layer().expect("AvoidCrossingPerimeters::travel_to: no layer");
+        let ctx = PinTravelContext { gcodegen, owner, layer };
+        self.travel_to_ctx(&ctx, point, could_be_wipe_disabled)
+    }
+
+    // AvoidCrossingPerimeters.cpp:1366-1448, the body of `travel_to` on a [`TravelContext`]: what the C++ reads of
+    // `gcodegen` and of `gcodegen.layer()` with its parents. The faithful `GCode` (`travel_to` above) and the live
+    // export (`LiveTravelContext`) both run this one body.
+    pub fn travel_to_ctx<C: TravelContext + ?Sized>(&mut self, ctx: &C, point: &Point, could_be_wipe_disabled: &mut bool) -> Polyline {
         // If use_external, then perform the path planning in the world coordinate system (correcting for the gcodegen offset).
         // Otherwise perform the path planning in the coordinate system of the active object.
         let use_external = self.m_use_external_mp || self.m_use_external_mp_once;
         // Point::new_scale(x, y): Point(coord_t(scale_(x)), coord_t(scale_(y)))
         let scaled_origin = if use_external {
             Point::new(
-                (gcodegen.origin().x / crate::libslic3r::SCALING_FACTOR) as i64,
-                (gcodegen.origin().y / crate::libslic3r::SCALING_FACTOR) as i64,
+                (ctx.origin().x / crate::libslic3r::SCALING_FACTOR) as i64,
+                (ctx.origin().y / crate::libslic3r::SCALING_FACTOR) as i64,
             )
         } else {
             Point::new(0, 0)
         };
-        let start = Point::new(gcodegen.last_pos().x + scaled_origin.x, gcodegen.last_pos().y + scaled_origin.y);
+        let start = Point::new(ctx.last_pos().x + scaled_origin.x, ctx.last_pos().y + scaled_origin.y);
         let end = Point::new(point.x + scaled_origin.x, point.y + scaled_origin.y);
         let travel = Line::new(start, end);
         let mut result_pl = Polyline::new();
@@ -2267,10 +2437,8 @@ impl AvoidCrossingPerimeters {
         let startf = cast_d(start);
         let endf = cast_d(end);
 
-        let layer: &Layer = gcodegen.layer().expect("AvoidCrossingPerimeters::travel_to: no layer");
-        let is_support_layer = owner.support_layer.is_some();
-        let include_supports_in_boundary =
-            gcodegen.config().option("avoid_crossing_wall_includes_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let is_support_layer = ctx.is_support_layer();
+        let include_supports_in_boundary = ctx.include_supports_in_boundary();
         if !use_external
             && (is_support_layer
                 || (!self.m_lslices_offset.is_empty()
@@ -2280,7 +2448,7 @@ impl AvoidCrossingPerimeters {
             if self.m_internal.boundaries.is_empty() {
                 init_boundary_with_merge_points(
                     &mut self.m_internal,
-                    to_polygons(&get_boundary(layer, owner, get_perimeter_spacing(layer), include_supports_in_boundary)),
+                    to_polygons(&ctx.get_boundary(ctx.get_perimeter_spacing(), include_supports_in_boundary)),
                     &[start, end],
                 );
             } else if !(self.m_internal.bbox.contains_point(&startf) && self.m_internal.bbox.contains_point(&endf)) {
@@ -2288,31 +2456,31 @@ impl AvoidCrossingPerimeters {
                 self.m_internal.clear();
                 init_boundary_with_merge_points(
                     &mut self.m_internal,
-                    to_polygons(&get_boundary(layer, owner, get_perimeter_spacing(layer), include_supports_in_boundary)),
+                    to_polygons(&ctx.get_boundary(ctx.get_perimeter_spacing(), include_supports_in_boundary)),
                     &[start, end],
                 );
             }
 
             if !self.m_internal.boundaries.is_empty() {
-                travel_intersection_count = avoid_perimeters(&self.m_internal, &start, &end, layer, &mut result_pl);
+                travel_intersection_count = avoid_perimeters(&self.m_internal, &start, &end, ctx.get_perimeter_spacing(), &mut result_pl);
                 *result_pl.points.first_mut().unwrap() = start;
                 *result_pl.points.last_mut().unwrap() = end;
             }
         } else if use_external {
             // Initialize m_external only when exist any external travel for the current layer.
             if self.m_external.boundaries.is_empty() {
-                let boundary = get_boundary_external(layer, owner, include_supports_in_boundary, &mut self.m_object_boundary_cache);
+                let boundary = ctx.get_boundary_external(include_supports_in_boundary, &mut self.m_object_boundary_cache);
                 init_boundary_with_merge_points(&mut self.m_external, boundary, &[start, end]);
             } else if !(self.m_external.bbox.contains_point(&startf) && self.m_external.bbox.contains_point(&endf)) {
                 // check if start and end are in bbox
                 self.m_external.clear();
-                let boundary = get_boundary_external(layer, owner, include_supports_in_boundary, &mut self.m_object_boundary_cache);
+                let boundary = ctx.get_boundary_external(include_supports_in_boundary, &mut self.m_object_boundary_cache);
                 init_boundary_with_merge_points(&mut self.m_external, boundary, &[start, end]);
             }
 
             // Trim the travel line by the bounding box.
             if !self.m_external.boundaries.is_empty() {
-                travel_intersection_count = avoid_perimeters(&self.m_external, &start, &end, layer, &mut result_pl);
+                travel_intersection_count = avoid_perimeters(&self.m_external, &start, &end, ctx.get_perimeter_spacing(), &mut result_pl);
                 *result_pl.points.first_mut().unwrap() = start;
                 *result_pl.points.last_mut().unwrap() = end;
             }
@@ -2324,12 +2492,7 @@ impl AvoidCrossingPerimeters {
             travel_intersection_count = 0;
         }
 
-        let opt_max_detour = gcodegen
-            .config()
-            .option("max_travel_detour_distance")
-            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloatOrPercent>())
-            .map(|o| (o.value, o.percent))
-            .unwrap_or((0.0, false));
+        let opt_max_detour = ctx.max_travel_detour_distance();
         let mut max_detour_length_exceeded = false;
         if opt_max_detour.0 > 0.0 {
             let direct_length: f64 = travel.length();
@@ -2349,7 +2512,7 @@ impl AvoidCrossingPerimeters {
             *could_be_wipe_disabled = false;
         } else {
             *could_be_wipe_disabled = !need_wipe(
-                gcodegen,
+                ctx.z_lift_enabled(),
                 &self.m_lslices_offset,
                 &self.m_lslices_offset_bboxes,
                 &self.m_grid_lslice,
@@ -2367,6 +2530,14 @@ impl AvoidCrossingPerimeters {
     // AvoidCrossingPerimeters.cpp:1452-1475
     // void AvoidCrossingPerimeters::init_layer(const Layer &layer)
     pub fn init_layer(&mut self, layer: &Layer) {
+        self.init_layer_from(&layer.lslices, &|| get_external_perimeter_width(layer));
+    }
+
+    /// `init_layer` over what it reads of `layer`: `layer.lslices` and `get_external_perimeter_width(layer)`
+    /// (asked for once per coefficient, as there). The pin's SupportLayer has no `lslices` (its islands are
+    /// `support_islands`), while the live support layer keeps its islands in `lslices`: the live export passes
+    /// none for it.
+    pub fn init_layer_from(&mut self, lslices: &[ExPolygon], external_perimeter_width: &dyn Fn() -> f32) {
         self.m_internal.clear();
         self.m_external.clear();
         // Note: m_object_boundary_cache is intentionally NOT cleared here. init_layer() is called once per
@@ -2376,7 +2547,7 @@ impl AvoidCrossingPerimeters {
         self.m_lslices_offset.clear();
         self.m_lslices_offset_bboxes.clear();
         for coeff in [0.6f32, 0.5f32, 0.45f32] {
-            self.m_lslices_offset = offset_ex(&layer.lslices, -get_external_perimeter_width(layer) * coeff);
+            self.m_lslices_offset = offset_ex(lslices, -external_perimeter_width() * coeff);
             if !self.m_lslices_offset.is_empty() {
                 break;
             }
@@ -2386,7 +2557,7 @@ impl AvoidCrossingPerimeters {
             self.m_lslices_offset_bboxes.push(crate::ex_polygon::get_extents_expoly(ex_polygon));
         }
 
-        let mut bbox_slice = crate::ex_polygon::get_extents(&layer.lslices);
+        let mut bbox_slice = crate::ex_polygon::get_extents(lslices);
         bbox_slice.expand(SCALED_EPSILON_D as i64);
 
         self.m_grid_lslice.set_bbox(bbox_slice);
@@ -2398,6 +2569,202 @@ impl AvoidCrossingPerimeters {
 impl Default for AvoidCrossingPerimeters {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The live export (R1051, gate AVOID_CROSSING_PERIMETERS_LIVE in g_code.rs)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// One object of the live print as `get_boundary_external` reads it at the current print height
+/// (AvoidCrossingPerimeters.cpp:1160-1303): the lslices of `object->get_layer_at_printz(print_z, EPSILON)`, those of
+/// `object->get_first_layer_bellow_printz(print_z, EPSILON)` and the shift of every instance.
+pub struct LiveObjectAtPrintZ {
+    pub lslices_at_printz: Option<Vec<ExPolygon>>,
+    pub layer_below: Option<Vec<ExPolygon>>,
+    pub instance_shifts: Vec<Point>,
+}
+
+/// What `AvoidCrossingPerimeters::travel_to` reads of `gcodegen.layer()` and its parents, gathered where the live
+/// export enters a layer of an object (GCode.cpp 5837-5840, where the pin calls `init_layer`). The live export has
+/// no `GCode` object holding `m_layer`, so the values are taken there; every one of them is a function of the layer,
+/// its object and the print alone, so taking them early changes nothing.
+pub struct LiveLayerInputs {
+    /// `dynamic_cast<const SupportLayer *>(m_layer) != nullptr`
+    pub is_support_layer: bool,
+    /// `get_perimeter_spacing(layer)`
+    pub perimeter_spacing: f32,
+    /// `get_perimeter_spacing_external(layer)`
+    pub perimeter_spacing_external: f32,
+    /// `get_boundary(layer, perimeter_spacing, false)` and with the supports (None: not asked for)
+    pub boundary: Vec<ExPolygon>,
+    pub boundary_with_supports: Option<Vec<ExPolygon>>,
+    /// `get_support_polygons(support_layer, perimeter_spacing)` of the current support layer, for
+    /// `compute_object_boundary_local` with `include_supports_in_boundary` (None: not a support layer or not asked)
+    pub support_polygons: Option<Vec<ExPolygon>>,
+    /// every object of the print, in the print's order
+    pub objects: Vec<LiveObjectAtPrintZ>,
+    /// `layer.print_z`
+    pub print_z: f64,
+}
+
+impl LiveLayerInputs {
+    /// `layer` is `m_layer` (an object layer, or a support layer of the object when `support_layer` says so),
+    /// `object_idx` its object in `print.objects()`. `layer_support` is `(support_islands, support_fills)` of
+    /// `object->get_support_layer_at_printz(layer.print_z, EPSILON)`; the live support layer is a `Layer`, whose
+    /// islands the caller holds.
+    pub fn new(
+        print: &crate::print::Print,
+        object_idx: usize,
+        layer: &Layer,
+        is_support_layer: bool,
+        include_supports_in_boundary: bool,
+        layer_support: Option<(&[ExPolygon], &crate::extrusion_entity::ExtrusionEntityCollection)>,
+    ) -> Self {
+        let eps = crate::libslic3r::EPSILON;
+        let object = &print.objects()[object_idx];
+        // The pin's SupportLayer has no regions and no `lslices`: `get_perimeter_spacing` falls to the object's
+        // default (cpp:503-506) and `get_boundary` starts from nothing (cpp:1119). The live support layer keeps
+        // its islands in `lslices`, so neither is read from it; the object's default is asked of a layer of the
+        // object, which carries the same `layer.object()`.
+        let of_object = object.layers().first().unwrap_or(layer);
+        let perimeter_spacing =
+            if is_support_layer { get_default_perimeter_spacing(&of_object.object()) } else { get_perimeter_spacing(layer) };
+        let perimeter_spacing_external = get_perimeter_spacing_external(layer, print);
+        let layer_below = if is_support_layer {
+            object.get_first_layer_bellow_printz(layer.print_z, eps).map(|i| &object.layers()[i].lslices[..])
+        } else {
+            None
+        };
+        let (lslices, regions): (&[ExPolygon], &[crate::layer::LayerRegion]) =
+            if is_support_layer { (&[], &[]) } else { (&layer.lslices, layer.regions()) };
+        let boundary = get_boundary_from_parts(lslices, regions, None, is_support_layer, layer_below, perimeter_spacing);
+        let boundary_with_supports = if include_supports_in_boundary {
+            Some(get_boundary_from_parts(
+                lslices,
+                regions,
+                Some(get_support_polygons_from(layer_support, perimeter_spacing)),
+                is_support_layer,
+                layer_below,
+                perimeter_spacing,
+            ))
+        } else {
+            None
+        };
+        // compute_object_boundary_local reads `get_support_polygons(support_layer, perimeter_spacing)` with the
+        // external spacing (cpp:1288, 1183).
+        let support_polygons = if is_support_layer && include_supports_in_boundary {
+            Some(get_support_polygons_from(layer_support, perimeter_spacing_external))
+        } else {
+            None
+        };
+        let mut objects = Vec::with_capacity(print.objects().len());
+        for o in print.objects() {
+            objects.push(LiveObjectAtPrintZ {
+                lslices_at_printz: o.get_layer_at_printz(layer.print_z, eps).map(|i| o.layers()[i].lslices.clone()),
+                layer_below: if is_support_layer {
+                    o.get_first_layer_bellow_printz(layer.print_z, eps).map(|i| o.layers()[i].lslices.clone())
+                } else {
+                    None
+                },
+                // The live print keeps one instance per object: its shift (PrintInstance::shift, what
+                // `set_origin(unscale(shift))` gets, GCode.cpp 5873), or on the model-file path the object's slice
+                // centre, which the export takes for the origin there (print.rs export_gcode, SLICE_CENTER).
+                instance_shifts: vec![match o.instance_shift {
+                    Some((x, y)) => Point::new(x, y),
+                    None => Point::new(
+                        (o.slice_center_offset.0 / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                        (o.slice_center_offset.1 / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                    ),
+                }],
+            });
+        }
+        LiveLayerInputs {
+            is_support_layer,
+            perimeter_spacing,
+            perimeter_spacing_external,
+            boundary,
+            boundary_with_supports,
+            support_polygons,
+            objects,
+            print_z: layer.print_z,
+        }
+    }
+}
+
+/// The [`TravelContext`] of the live export: the layer's inputs and what the writer and the configuration give.
+pub struct LiveTravelContext<'a> {
+    pub inputs: &'a LiveLayerInputs,
+    /// `gcodegen.origin()`
+    pub origin: PointF,
+    /// `gcodegen.last_pos()`
+    pub last_pos: Point,
+    pub include_supports_in_boundary: bool,
+    pub max_travel_detour_distance: (f64, bool),
+    pub z_lift_enabled: bool,
+}
+
+impl TravelContext for LiveTravelContext<'_> {
+    fn origin(&self) -> PointF {
+        PointF { x: self.origin.x, y: self.origin.y }
+    }
+    fn last_pos(&self) -> Point {
+        self.last_pos
+    }
+    fn is_support_layer(&self) -> bool {
+        self.inputs.is_support_layer
+    }
+    fn include_supports_in_boundary(&self) -> bool {
+        self.include_supports_in_boundary
+    }
+    fn max_travel_detour_distance(&self) -> (f64, bool) {
+        self.max_travel_detour_distance
+    }
+    fn z_lift_enabled(&self) -> bool {
+        self.z_lift_enabled
+    }
+    fn get_perimeter_spacing(&self) -> f32 {
+        self.inputs.perimeter_spacing
+    }
+    fn get_boundary(&self, _perimeter_spacing: f32, include_supports_in_boundary: bool) -> Vec<ExPolygon> {
+        match (&self.inputs.boundary_with_supports, include_supports_in_boundary) {
+            (Some(with), true) => with.clone(),
+            _ => self.inputs.boundary.clone(),
+        }
+    }
+    // AvoidCrossingPerimeters.cpp:1276-1303 — get_boundary_external over the live objects, the per-object geometry
+    // through `compute_object_boundary_local_from` and the same cache by print height.
+    fn get_boundary_external(&self, include_supports_in_boundary: bool, boundary_cache: &mut ObjectBoundaryCache) -> Vec<Polygon> {
+        let perimeter_spacing: f32 = self.inputs.perimeter_spacing_external;
+        let offset_dis: f32 = (1.5 * perimeter_spacing as f64) as f32;
+        let min_contour_width_values: Vec<f64> =
+            vec![offset_dis as f64 / 2.0, offset_dis as f64, 2.0f64.mul_add(offset_dis as f64, SCALED_EPSILON_D)];
+        let mut offset_ex_polygons: Vec<ExPolygon> = Vec::new();
+        if boundary_cache.built_for_print_z != self.inputs.print_z {
+            boundary_cache.per_object.clear();
+            boundary_cache.built_for_print_z = self.inputs.print_z;
+        }
+        for (object, o) in self.inputs.objects.iter().enumerate() {
+            let offset_ex_polys_per_obj = boundary_cache.per_object.entry(object).or_insert_with(|| {
+                compute_object_boundary_local_from(
+                    o.lslices_at_printz.as_deref(),
+                    self.inputs.is_support_layer,
+                    o.layer_below.as_deref(),
+                    if include_supports_in_boundary { self.inputs.support_polygons.clone() } else { None },
+                    offset_dis,
+                    &min_contour_width_values,
+                )
+            });
+            for shift in &o.instance_shifts {
+                let mut index = offset_ex_polygons.len();
+                offset_ex_polygons.extend(offset_ex_polys_per_obj.iter().cloned());
+                while index < offset_ex_polygons.len() {
+                    offset_ex_polygons[index].translate(*shift);
+                    index += 1;
+                }
+            }
+        }
+        to_polygons(&offset_ex_polygons)
     }
 }
 

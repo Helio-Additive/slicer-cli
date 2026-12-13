@@ -401,6 +401,9 @@ pub struct GCodeWriter {
     /// Wipe state: accumulated extrusion path for wipe-during-retraction.
     /// C++ equivalent: GCode::m_wipe (Wipe class with path field)
     wipe_path: Vec<(CoordF, CoordF)>,
+    /// R1051 AVOID_CROSSING_PERIMETERS_LIVE: the export runs with `reduce_crossing_wall` and the live planner
+    /// (g_code.rs `avoid_crossing_begin`); `travel_to_xyz` / `travel_to` then ask it for the planned travel's points.
+    pub avoid_crossing_live: bool,
     /// "; Slow Down Start" of the path about to be extruded is already written
     /// (it precedes the role tag when the path opens a new feature).
     pub slow_down_start_written: bool,
@@ -611,6 +614,7 @@ impl GCodeWriter {
             layer_extrusion_time: 0.0,
             cooling_slowdown: 1.0,
             wipe_path: Vec::new(),
+            avoid_crossing_live: false,
             slow_down_start_written: false,
             m_lift_feedrate: None,
             wipe_path_src: "init",
@@ -1207,6 +1211,60 @@ impl GCodeWriter {
             return false;
         }
         self.needs_retraction_decision(from, to, dest_role, travel_len_mm)
+    }
+
+    /// `m_config.z_hop.get_at(filament()->id())` of the printing filament (AvoidCrossingPerimeters.cpp:776-777,
+    /// need_wipe's `z_lift_enabled`).
+    pub fn z_hop_of_current_filament(&self) -> CoordF {
+        self.retract_lift
+    }
+
+    /// R1051 AVOID_CROSSING_PERIMETERS_LIVE: `GCode::needs_retraction` (GCode.cpp:8363-8496) for a travel of any
+    /// number of points, the detour `AvoidCrossingPerimeters::travel_to` planned (GCode.cpp:8226). The statements of
+    /// [`Self::needs_retraction_decision`] on the polyline: the length is the polyline's (:8365), the clipped travel
+    /// the lift type is resolved on is its first segment (:8435-8439), and the travel inside the internal regions is
+    /// tested segment by segment (:8477-8484). A writer that is already retracted answers false, as
+    /// [`Self::needs_retraction_faithful`] does.
+    pub fn needs_retraction_faithful_polyline(
+        &mut self,
+        travel: &crate::geometry::Polyline,
+        dest_role: crate::extrusion_entity::ExtrusionRole,
+    ) -> bool {
+        use crate::extrusion_entity::ExtrusionRole;
+        if self.retracted || travel.points.len() < 2 {
+            return false;
+        }
+        // GCode.cpp:8365 `travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel))`
+        if travel.length() < self.config.retract_before_travel / crate::libslic3r::SCALING_FACTOR {
+            return false;
+        }
+        let (from, to) = (travel.points[0], travel.points[1]);
+        // GCode.cpp:8441-8451 — force retract when leaving an outer/overhang wall
+        if matches!(
+            self.last_extrusion_role,
+            Some(ExtrusionRole::ExternalPerimeter) | Some(ExtrusionRole::OverhangPerimeter)
+        ) {
+            self.resolve_travel_lift_type(from, to);
+            return true;
+        }
+        // GCode.cpp:8466-8486 — reduce_infill_retraction skip
+        let dest_is_perimeter = matches!(
+            dest_role,
+            ExtrusionRole::Perimeter | ExtrusionRole::ExternalPerimeter | ExtrusionRole::OverhangPerimeter
+        );
+        if !dest_is_perimeter {
+            if let Some(ctx) = &self.zsmooth_retract_ctx {
+                if ctx.density_ok
+                    && travel_polyline_inside_internal_no_crossing(ctx, travel)
+                    && !travel_polyline_near_wall_too_long(ctx, travel, self.config.retract_before_travel)
+                {
+                    return false;
+                }
+            }
+        }
+        // GCode.cpp:8488-8495
+        self.resolve_travel_lift_type(from, to);
+        true
     }
 
     /// `GCode::needs_retraction` (GCode.cpp:8363-8496) as such, whatever the
@@ -1953,6 +2011,18 @@ impl GCodeWriter {
 
     /// Travel move (no extrusion).
     pub fn travel_to(&mut self, x: CoordF, y: CoordF, feedrate: Option<CoordF>) {
+        // R1051 AVOID_CROSSING_PERIMETERS_LIVE: see `travel_to_xyz`; a call site that travels in XY alone writes
+        // every point of the planned travel in XY.
+        if self.avoid_crossing_live && feedrate.is_none() {
+            if let Some(points) = crate::g_code::avoid_crossing_take_planned_travel(self, x, y) {
+                self.avoid_crossing_live = false;
+                for p in &points {
+                    self.travel_to(p.0, p.1, None);
+                }
+                self.avoid_crossing_live = true;
+                return;
+            }
+        }
         // GCode.cpp:8265-8266 (GCode::travel_to): the pending object labels before the travel's lines.
         self.add_object_change_labels();
         // TRAVEL_ACCEL_AFTER_XY_UNCLEAR: GCodeWriter::travel_to_xy prefixes its line with the
@@ -2347,6 +2417,24 @@ impl GCodeWriter {
     /// combined XYZ travel at the lifted Z. `z` = the destination nominal Z
     /// (current layer z). Plate offsets are 0 in this pipeline.
     pub fn travel_to_xyz(&mut self, x: CoordF, y: CoordF, z: CoordF) {
+        // R1051 AVOID_CROSSING_PERIMETERS_LIVE: GCode.cpp:8311-8334, a travel of more than two points
+        // (`AvoidCrossingPerimeters::travel_to`'s detour): the first point with the Z (the lift is merged there),
+        // the others in XY alone. The live call sites pass the nominal Z (the pin's `z == DBL_MAX`), so the last
+        // point takes no Z either.
+        if self.avoid_crossing_live {
+            if let Some(points) = crate::g_code::avoid_crossing_take_planned_travel(self, x, y) {
+                self.avoid_crossing_live = false;
+                for (i, p) in points.iter().enumerate() {
+                    if i == 0 {
+                        self.travel_to_xyz(p.0, p.1, z);
+                    } else {
+                        self.travel_to(p.0, p.1, None);
+                    }
+                }
+                self.avoid_crossing_live = true;
+                return;
+            }
+        }
         // GCode.cpp:8265-8266 (GCode::travel_to): the pending object labels before the travel's lines.
         self.add_object_change_labels();
         const EPSILON: CoordF = 1e-4;
@@ -4893,6 +4981,69 @@ fn travel_near_wall_too_long(
     crate::gcode::retract_when_crossing_perimeters::travel_near_perimeters_too_long(
         distancer,
         &travel,
+        (ctx.wall_proximity_distance / sf) as crate::Coord,
+        (retraction_minimum_travel / sf) as crate::Coord,
+    )
+}
+
+/// R1051: [`travel_inside_internal_no_crossing`] for a travel of several points (the detour of
+/// AvoidCrossingPerimeters): every point inside one island, no segment leaving it, no segment crossing a wall line
+/// (RetractWhenCrossingPerimeters.cpp:194-199 on the whole polyline).
+fn travel_polyline_inside_internal_no_crossing(ctx: &RetractCtx, travel: &crate::geometry::Polyline) -> bool {
+    let pts = &travel.points;
+    if pts.len() == 2 {
+        return travel_inside_internal_no_crossing(ctx, pts[0], pts[1]);
+    }
+    let mut inside = false;
+    'outer: for island in &ctx.internal_islands {
+        if pts.iter().all(|p| island.contains_point(p)) {
+            for ring in std::iter::once(&island.contour).chain(island.holes.iter()) {
+                let ring_pts = &ring.points;
+                for i in 0..ring_pts.len() {
+                    let a = ring_pts[i];
+                    let b = ring_pts[(i + 1) % ring_pts.len()];
+                    if pts.windows(2).any(|w| segs_intersect(w[0], w[1], a, b)) {
+                        continue 'outer;
+                    }
+                }
+            }
+            inside = true;
+            break;
+        }
+    }
+    if !inside {
+        return false;
+    }
+    for &(a, b) in &ctx.wall_lines {
+        if pts.windows(2).any(|w| segs_intersect(w[0], w[1], a, b)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// R1051: [`travel_near_wall_too_long`] for a travel of several points (RetractWhenCrossingPerimeters.cpp:200).
+fn travel_polyline_near_wall_too_long(
+    ctx: &RetractCtx,
+    travel: &crate::geometry::Polyline,
+    retraction_minimum_travel: f64,
+) -> bool {
+    if !crate::faithful_gate("RETRACT_NEAR_WALL") {
+        return false;
+    }
+    let distancer = ctx.lines_distancer.get_or_init(|| {
+        crate::aabb_tree_lines::LinesDistancer::new(
+            ctx.wall_lines
+                .iter()
+                .map(|&(a, b)| crate::geometry::Line::new(a, b))
+                .collect(),
+        )
+    });
+    // `scale_(..)` into a coord_t parameter truncates.
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    crate::gcode::retract_when_crossing_perimeters::travel_near_perimeters_too_long(
+        distancer,
+        travel,
         (ctx.wall_proximity_distance / sf) as crate::Coord,
         (retraction_minimum_travel / sf) as crate::Coord,
     )

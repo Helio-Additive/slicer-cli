@@ -93,3 +93,31 @@ impl Hyperplane2d {
         }
     }
 }
+
+/// `Hyperplane<float, 3>` (R1051; SLA/Hollowing.cpp 170 / 208-231): the normal and the offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hyperplane3f {
+    /// `normal()`
+    pub normal: [f32; 3],
+    /// `offset()`
+    pub offset: f32,
+}
+
+impl Hyperplane3f {
+    /// `Hyperplane(const VectorType& n, const VectorType& e)`: `offset() = -n.dot(e)`, the negation folded into
+    /// the dot's fma as for `double` ([`Hyperplane3d::new`]).
+    pub fn new(n: &[f32; 3], e: &[f32; 3]) -> Self {
+        Self { normal: *n, offset: (-n[2]).mul_add(e[2], -(n[0] * e[0] + n[1] * e[1])) }
+    }
+
+    /// `signedDistance(p)`: `normal().dot(p) + offset()`.
+    pub fn signed_distance(&self, p: &[f32; 3]) -> f32 {
+        crate::core::dot::dot3f(&self.normal, p) + self.offset
+    }
+
+    /// `projection(p)`: `p - signedDistance(p) * normal()` (a product then a difference per coefficient).
+    pub fn projection(&self, p: &[f32; 3]) -> [f32; 3] {
+        let s = self.signed_distance(p);
+        std::array::from_fn(|k| p[k] - s * self.normal[k])
+    }
+}
