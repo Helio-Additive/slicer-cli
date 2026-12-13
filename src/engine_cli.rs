@@ -219,11 +219,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
-    if !request.input.is_file() {
-        return Err((
-            format!("The model file {} was not found.", request.input.display()),
-            CLI_FILE_NOTFOUND,
-        ));
+    for input in std::iter::once(&request.input).chain(request.more_inputs.iter()) {
+        if !input.is_file() {
+            return Err((format!("The model file {} was not found.", input.display()), CLI_FILE_NOTFOUND));
+        }
     }
     if let Some(config) = &request.config {
         if !config.is_file() {
@@ -365,6 +364,13 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         Err((sentence, code))
                     }
                 }
+            } else if !request.more_inputs.is_empty() {
+                // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT (cli_command_line.rs admits them): several model files to
+                // `-o`, placed as on load, not arranged (main.cpp 11028-11036, 11180).
+                let mut inputs = vec![request.input.clone()];
+                inputs.extend(request.more_inputs.iter().cloned());
+                slicer::app_slice::slice_model_files_to_gcode_for_cli(&inputs, config, &request.output, legacy_gcode, job, request.verbose)
+                    .map_err(failed)
             } else {
                 slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
                     .map_err(failed)

@@ -76,5 +76,21 @@ int main() {
             std::printf(" %llx %llx\n", bits(s), bits(tt));
         }
     }
+    // R1050: exact zeros of the t numerator (math.cpp 861-863, one FNMADD in the pin's object
+    // code), with signed-zero coordinates: c on the line ab, coordinates from a small set that
+    // holds -0.0, so the inner sum and c0*(b1-a1) cancel or vanish with every sign pattern.
+    static const double zc[] = {0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, -2.0};
+    for (int t = 0; t < 1200; ++t) {
+        double v[8];
+        for (int i = 0; i < 8; ++i) v[i] = zc[lcg() % 8];
+        vec2 a(v[0], v[1]), b(v[2], v[3]), c(v[4], v[5]), d(v[6], v[7]);
+        int kind = lcg() % 3;
+        if (kind == 1) c = a + (b - a) * double(int(lcg() % 5) - 2) * 0.5; // c on the line ab
+        if (kind == 2) { c = vec2(-0.0, v[5]); if (lcg() & 1) b = vec2(v[2], a.y()); } // c0 = -0, b1 = a1
+        vec2 p(0.0, 0.0); double s = 0, tt = 0;
+        char code = compute_segment_intersection(a, b, c, d, p, s, tt);
+        std::printf("segint"); p2(a); p2(b); p2(c); p2(d); std::printf(" %d", int(code)); p2(p);
+        std::printf(" %llx %llx\n", bits(s), bits(tt));
+    }
     return 0;
 }

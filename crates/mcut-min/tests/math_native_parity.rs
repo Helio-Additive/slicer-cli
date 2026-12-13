@@ -95,6 +95,16 @@ fn math_native_parity() {
                 let (mut p, mut s, mut t) = ([0.0; 2], 0.0, 0.0);
                 let code = compute_segment_intersection(&a, &b, &c, &e, &mut p, &mut s, &mut t);
                 assert_eq!((code as i64, p.map(f64::to_bits), s.to_bits(), t.to_bits()), (want_code, want_p.map(f64::to_bits), want_s.to_bits(), want_t.to_bits()), "line {ln}: compute_segment_intersection");
+                // R1050: the cases where the pin's t (one FNMADD over a plain inner fmadd) differs
+                // in its sign of zero from a build that folds the inner sum's negation as well
+                let denom = c[0].mul_add(a[1] - b[1], e[0].mul_add(b[1] - a[1], a[0].mul_add(e[1] - c[1], b[0] * (c[1] - e[1]))));
+                if denom != 0.0 {
+                    let folded_inner = (-a[0]).mul_add(c[1] - b[1], -(b[0] * (a[1] - c[1])));
+                    let folded = (-c[0]).mul_add(b[1] - a[1], folded_inner) / denom;
+                    if folded.to_bits() != want_t.to_bits() {
+                        *counts.entry("segint t sign-of-zero cases".into()).or_default() += 1;
+                    }
+                }
                 *codes.entry(("segint".into(), want_code)).or_default() += 1;
             }
             _ => panic!("line {ln}: tag {tag}"),
@@ -103,4 +113,6 @@ fn math_native_parity() {
     }
     eprintln!("mcut math: {counts:?}; result codes {codes:?}");
     assert!(counts.values().sum::<usize>() >= 4000);
+    // the exact-zero block of the generator (R1050) must keep discriminating the two shapes
+    assert_eq!(counts.get("segint t sign-of-zero cases").copied(), Some(47));
 }

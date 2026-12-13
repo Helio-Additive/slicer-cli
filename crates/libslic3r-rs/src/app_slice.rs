@@ -1041,6 +1041,15 @@ pub fn slice_to_gcode_for_cli(
     slice_files_to_gcode_for_cli(&[input.to_path_buf()], false, settings_json, output, legacy_gcode, job, verbose)
 }
 
+/// R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT (faithful): several model files sliced together to `output` (`-o`, no
+/// `--slice`): placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180).
+pub fn slice_model_files_to_gcode_for_cli(
+    inputs: &[std::path::PathBuf], settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>,
+    verbose: bool,
+) -> Result<()> {
+    slice_files_to_gcode_for_cli(inputs, false, settings_json, output, legacy_gcode, job, verbose)
+}
+
 /// R1034: main.cpp 3103-3160 `cli_error_sentence` (Bambu build): the official sentence of a `CLI_*` code, "Failed
 /// slicing the model." for a code it does not list.
 pub fn cli_error_sentence(code: i32) -> &'static str {
@@ -1845,6 +1854,89 @@ fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
     }
 }
 
+/// R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT (faithful): several model files sliced to `-o` (no `--slice`): main.cpp does
+/// not arrange them (11180: only the slice mode or a run of model actions arranges) and places them as the desktop
+/// does on load (11028-11036: `--arrange` automatic, `desktop_place_on_bed`). Returns each file's instance offset
+/// and label id, as [`cli_model_files_arranged_offsets`] does for the slice mode.
+fn cli_model_files_desktop_offsets(
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+) -> Result<(Vec<(f64, f64)>, Vec<usize>)> {
+    let mut model = cli_model_files_model(inputs)?;
+    // main.cpp 9594-9596: the --config file is loaded after the models and reports its unknown keys.
+    cli_emit_config_unknown_keys(settings_json);
+    cli_model_files_desktop_cells(&mut model, settings);
+    let offsets = model
+        .objects
+        .iter()
+        .map(|o| {
+            let offset = o.instances[0].get_offset();
+            (offset.x, offset.y)
+        })
+        .collect();
+    let label_ids = model.objects.iter().map(|o| o.instances[0].get_labeled_id()).collect();
+    Ok((offsets, label_ids))
+}
+
+/// cli_model_load.cpp 280-378 `desktop_place_on_bed`, its placement on load (Plater.cpp 9600-9625): the first object
+/// at the bed centre, each later one at the nearest 10 mm cell outside every object already placed
+/// (GLCanvas3D::get_empty_cells / get_nearest_empty_cell, GLCanvas3D.cpp 6738-6800). The centring, the instance and
+/// the lift (282-300, 326) are [`cli_model_files_place_on_bed`]'s, done before for every object: an object's place
+/// reads only the objects before it, so the order of the two loops gives the same offsets. FIDELITY-NOTE: the
+/// scale-down of an object 10000 times the bed (304-325) is not ported (as in `cli_model_files_place_on_bed`).
+fn cli_model_files_desktop_cells(model: &mut crate::model::Model, settings: &serde_json::Value) {
+    let sf = crate::libslic3r::SCALING_FACTOR;
+    // 282-283: bed_box(config) (65-73) and its centre.
+    let ((bed_min_x, bed_min_y), (bed_max_x, bed_max_y)) = bed_box(settings);
+    let centre = bed_box_center(settings);
+    let mut placed: Vec<crate::Polygon> = Vec::new();
+    for object in model.objects.iter_mut() {
+        // 348-372: the cell (a model file's object always gets a new instance, 293-298).
+        let mut at = centre;
+        if !placed.is_empty() {
+            let step = 10.0;
+            let min_x = centre.0 - step * ((centre.0 - bed_min_x) / step) as i32 as f64;
+            let min_y = centre.1 - step * ((centre.1 - bed_min_y) / step) as i32 as f64;
+            let mut cells: Vec<(f64, f64)> = Vec::new();
+            let mut x = min_x;
+            while x < bed_max_x - step / 2.0 {
+                let mut y = min_y;
+                while y < bed_max_y - step / 2.0 {
+                    // 355: Point(scale_(x), scale_(y)), Point.hpp 179 (lrint).
+                    let p = crate::Point::new((x / sf).round_ties_even() as i64, (y / sf).round_ties_even() as i64);
+                    if !placed.iter().any(|hull| hull.contains(&p)) {
+                        cells.push((x, y));
+                    }
+                    y += step;
+                }
+                x += step;
+            }
+            // 362-364: std::stable_sort by the distance to the centre ((a - centre).norm()).
+            let norm = |c: &(f64, f64)| {
+                let (dx, dy) = (c.0 - centre.0, c.1 - centre.1);
+                (dx * dx + dy * dy).sqrt()
+            };
+            cells.sort_by(|a, b| norm(a).partial_cmp(&norm(b)).unwrap_or(std::cmp::Ordering::Equal));
+            if let Some(first) = cells.first() {
+                at = *first;
+            } else {
+                // 368-369
+                let offset = 0.05 * (bed_max_x - bed_min_x).max(bed_max_y - bed_min_y);
+                at = (centre.0 + offset, centre.1 + offset);
+            }
+        }
+        // 373-376
+        if let Some(instance) = object.instances.last_mut() {
+            let z = instance.get_offset().z;
+            instance.set_offset(&crate::geometry::geometry::Vec3d::new(at.0, at.1, z));
+        }
+        object.invalidate_bounding_box();
+        for i in 0..object.instances.len() {
+            let trafo = object.instances[i].get_matrix(false, false, false, false);
+            placed.push(object.convex_hull_2d(&trafo));
+        }
+    }
+}
+
 /// R1033: the label id `slicer_cli` gives the instance of model file `k` of `n` (`ModelInstance::get_labeled_id`,
 /// Model.hpp: `loaded_id`, 0 for a model file, else the ObjectBase id). The pin's load of a one-volume STL
 /// (cli_model_load.cpp, Model::read_from_file and the copies into the plate's Model) allocates 25 ObjectBase ids
@@ -2458,6 +2550,14 @@ fn slice_stl_print_files(
                 more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
             }
             Some(desktop_place_stl_at(&mesh, offsets[0]))
+        } else if inputs.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT") {
+            // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o`, placed as on load, not arranged.
+            let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json)?;
+            label_ids = labels;
+            for (k, other) in more_meshes.iter().enumerate() {
+                more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
+            }
+            Some(desktop_place_stl_at(&mesh, offsets[0]))
         } else {
             Some(desktop_place_stl(&mesh, &settings_value))
         }
@@ -2649,7 +2749,8 @@ fn slice_stl_print_files(
     }
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
-    if arrange {
+    // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
+    if arrange || (file_count > 1 && !label_ids.is_empty()) {
         print_object.label_id = label_ids.first().copied().unwrap_or_else(|| cli_model_files_label_id(file_count, 0));
     }
     print.add_object(print_object);
@@ -3421,6 +3522,13 @@ fn add_live_object_from_desktop_placement(model: &mut crate::model::Model, place
 /// The bounding box of the `printable_area` points (cli_model_load.cpp `bed_box`;
 /// 200 x 200 when the setting is absent).
 fn bed_box_center(settings: &serde_json::Value) -> (f64, f64) {
+    let ((xl, yl), (xh, yh)) = bed_box(settings);
+    // BoundingBoxBase::center: (min + max) / 2.
+    ((xl + xh) / 2.0, (yl + yh) / 2.0)
+}
+
+/// cli_model_load.cpp 65-73 `bed_box`: the box of `printable_area`, else (0, 0) to (200, 200).
+fn bed_box(settings: &serde_json::Value) -> ((f64, f64), (f64, f64)) {
     let (mut xl, mut yl, mut xh, mut yh) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     let mut defined = false;
     let mut take = |text: &str| {
@@ -3448,10 +3556,9 @@ fn bed_box_center(settings: &serde_json::Value) -> (f64, f64) {
         _ => {}
     }
     if !defined {
-        return (100.0, 100.0);
+        return ((0.0, 0.0), (200.0, 200.0));
     }
-    // BoundingBoxBase::center: (min + max) / 2.
-    ((xl + xh) / 2.0, (yl + yh) / 2.0)
+    ((xl, yl), (xh, yh))
 }
 
 /// Place one model file on the plate as `slicer_cli` does.

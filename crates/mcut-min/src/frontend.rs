@@ -526,3 +526,956 @@ pub fn connected_component_data_face_triangulation(cc: &crate::kernel::output_me
     }
     Ok(cdt_index_cache_local)
 }
+
+// =============================================================================================
+// frontend.h's process objects (contexts, events, the connected components a context holds) and
+// frontend.cpp's `*_impl` functions behind the `mc*` entry points MeshBoolean.cpp calls
+// (mcut.rs holds the entry points). The library runs each enqueued command on a manager thread
+// and `mcDispatch` / `mcGet*` wait for its event at once (mcut.cpp 525-575, 705-726, 777-800):
+// here the command runs on the caller's thread before the event is waited on, which is the same
+// sequence for a caller that never enqueues without waiting, as MeshBoolean.cpp.
+// =============================================================================================
+
+/// A C++ exception the library's entry points catch (frontend.h 57-77,
+/// `CATCH_POSSIBLE_EXCEPTIONS`): each kind becomes its McResult.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum api_exception_t {
+    /// `std::invalid_argument`: MC_INVALID_VALUE
+    invalid_argument(String),
+    /// `std::runtime_error`: MC_INVALID_OPERATION
+    runtime_error(String),
+    /// `std::logic_error` (and `std::out_of_range` from `.at()`): MC_RESULT_MAX_ENUM
+    logic_error(String),
+}
+
+impl api_exception_t {
+    /// frontend.h 57-77: the McResult of the exception
+    pub fn result(&self) -> crate::mcut::McResult {
+        use crate::mcut::*;
+        match self {
+            api_exception_t::invalid_argument(_) => MC_INVALID_VALUE,
+            api_exception_t::runtime_error(_) => MC_INVALID_OPERATION,
+            api_exception_t::logic_error(_) => MC_RESULT_MAX_ENUM,
+        }
+    }
+    /// `e.what()`
+    pub fn what(&self) -> &str {
+        match self {
+            api_exception_t::invalid_argument(s) | api_exception_t::runtime_error(s) | api_exception_t::logic_error(s) => s,
+        }
+    }
+}
+
+/// mcut.h 1114, `pfn_mcDebugOutput_CALLBACK`: source, type, id, severity, length, message, user
+/// parameter (the user pointer as an integer)
+pub type pfn_mcDebugOutput_CALLBACK = fn(crate::mcut::McDebugSource, crate::mcut::McDebugType, u32, crate::mcut::McDebugSeverity, usize, &str, usize);
+
+/// mcut.h 462-463, `McConnectedComponentFaceWindingOrder`
+pub const MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_AS_GIVEN: u32 = 1 << 0;
+/// mcut.h 463
+pub const MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_REVERSED: u32 = 1 << 1;
+
+/// frontend.h 195-240, `connected_component_t`'s handle and query caches around the data its
+/// subclasses carry ([`crate::preproc::connected_component_t`])
+#[derive(Debug, Clone)]
+pub struct context_connected_component_t {
+    /// frontend.h 201, `m_user_handle`
+    pub m_user_handle: crate::mcut::McConnectedComponent,
+    /// the members of `fragment_cc_t` / `patch_cc_t` / `seam_cc_t` / `input_cc_t` and the base's
+    /// kernel data and maps
+    pub data: crate::preproc::connected_component_t,
+    /// frontend.h 233-238: the FACE_TRIANGULATION caches
+    pub cdt_index_cache: Vec<u32>,
+    pub cdt_index_cache_initialized: bool,
+    pub cdt_face_map_cache: Vec<u32>,
+    pub cdt_face_map_cache_initialized: bool,
+    /// frontend.h 238-255 (`MCUT_WITH_COMPUTE_HELPER_THREADPOOL`): the FACE_SIZE and
+    /// FACE_ADJACENT_FACE_SIZE caches the FACE and FACE_ADJACENT_FACE queries fill
+    pub face_sizes_cache: Vec<u32>,
+    pub face_sizes_cache_initialized: bool,
+    pub face_adjacent_faces_size_cache: Vec<u32>,
+    pub face_adjacent_faces_size_cache_initialized: bool,
+}
+
+/// frontend.h 456-800, `context_t`: the members the entry points MeshBoolean.cpp calls read or
+/// write (no manager or helper threads: see the top of this section)
+#[derive(Debug, Clone)]
+pub struct context_t {
+    /// frontend.h 576
+    pub m_user_handle: crate::mcut::McContext,
+    /// frontend.h 479
+    pub m_flags: crate::mcut::McFlags,
+    /// frontend.h 483 (MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_AS_GIVEN, 522)
+    pub m_connected_component_winding_order: u32,
+    /// frontend.h 588, `connected_components`: a list, its front first
+    pub connected_components: Vec<context_connected_component_t>,
+    /// frontend.h 771-772, `debugCallback`, `debugCallbackUserParam`
+    pub debug_callback: Option<pfn_mcDebugOutput_CALLBACK>,
+    pub debug_callback_user_param: usize,
+    /// frontend.h 779-783 (0 at creation, 524-526)
+    pub dbg_callback_bitfield_source: u32,
+    pub dbg_callback_bitfield_type: u32,
+    pub dbg_callback_bitfield_severity: u32,
+}
+
+/// frontend.h 300-440, `event_t`: its handle and the status its command finished with
+#[derive(Debug, Clone, Copy)]
+pub struct event_t {
+    pub m_user_handle: usize,
+    pub m_runtime_exec_status: crate::mcut::McResult,
+}
+
+/// frontend.cpp 17-24: the process's objects (`g_objects_counter` with its once-flag, `g_events`,
+/// `g_contexts`). Kept per thread: a handle is only an identity (its value never reaches a
+/// result) and a context is used on the thread that made it, as MeshBoolean.cpp does.
+#[derive(Debug, Default)]
+pub struct globals_t {
+    pub g_objects_counter: usize,
+    pub g_objects_counter_initialized: bool,
+    pub g_events: Vec<event_t>,
+    pub g_contexts: Vec<context_t>,
+}
+
+thread_local! {
+    static GLOBALS: std::cell::RefCell<globals_t> = std::cell::RefCell::new(globals_t::default());
+}
+
+/// `g_objects_counter.fetch_add(1)` (the counter starts at 0xDECAF, frontend.cpp 42)
+fn next_object_handle(g: &mut globals_t) -> usize {
+    if !g.g_objects_counter_initialized {
+        g.g_objects_counter_initialized = true;
+        g.g_objects_counter = 0xDECAF;
+    }
+    let h = g.g_objects_counter;
+    g.g_objects_counter += 1;
+    h
+}
+
+/// `g_contexts.find_first_if(handle)`
+fn find_context(g: &mut globals_t, handle: crate::mcut::McContext) -> Option<&mut context_t> {
+    g.g_contexts.iter_mut().find(|c| c.m_user_handle == handle)
+}
+
+/// frontend.h 627-761, `prepare_and_submit_API_task` for a command with an empty wait list, run
+/// at once: the event (a handle from the counter, pushed to the front of `g_events`), the command
+/// in a `try` whose exception becomes the event's status (731-751: a message with no status set is
+/// MC_INVALID_VALUE; the library prints it to stderr as `operator()(...) -> <what> (EventID=<p>)`).
+fn prepare_and_submit_api_task(api_fn: impl FnOnce(&mut globals_t) -> Result<(), api_exception_t>) -> crate::mcut::McEvent {
+    let handle = GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let handle = next_object_handle(&mut g);
+        g.g_events.insert(0, event_t { m_user_handle: handle, m_runtime_exec_status: crate::mcut::MC_NO_ERROR });
+        handle
+    });
+    let status = GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        match api_fn(&mut g) {
+            Ok(()) => crate::mcut::MC_NO_ERROR,
+            Err(e) => {
+                eprintln!("operator()(...) -> {} (EventID={:#x})", e.what(), handle);
+                e.result()
+            }
+        }
+    });
+    GLOBALS.with(|g| {
+        if let Some(ev) = g.borrow_mut().g_events.iter_mut().find(|e| e.m_user_handle == handle) {
+            ev.m_runtime_exec_status = status;
+        }
+    });
+    crate::mcut::McEvent(handle)
+}
+
+/// frontend.cpp 545-572, `wait_for_events_impl(n, events, status)`: the status of the first
+/// failed event (an unknown handle throws "null event object")
+pub fn wait_for_events_impl(p_event_wait_list: &[crate::mcut::McEvent], runtime_status_from_all_preceding_events: &mut crate::mcut::McResult) -> Result<(), api_exception_t> {
+    for event_handle in p_event_wait_list {
+        let status = GLOBALS.with(|g| g.borrow().g_events.iter().find(|e| e.m_user_handle == event_handle.0).map(|e| e.m_runtime_exec_status));
+        match status {
+            None => return Err(api_exception_t::invalid_argument("null event object".into())),
+            Some(s) => {
+                *runtime_status_from_all_preceding_events = s;
+                if s != crate::mcut::MC_NO_ERROR {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// frontend.cpp 3409-3429, `release_event_impl` for each event of `release_events_impl`
+pub fn release_events_impl(p_events: &[crate::mcut::McEvent]) -> Result<(), api_exception_t> {
+    for event_handle in p_events {
+        let found = GLOBALS.with(|g| {
+            let mut g = g.borrow_mut();
+            let n = g.g_events.len();
+            g.g_events.retain(|e| e.m_user_handle != event_handle.0);
+            n != g.g_events.len()
+        });
+        if !found {
+            return Err(api_exception_t::invalid_argument("invalid event handle".into()));
+        }
+    }
+    Ok(())
+}
+
+/// frontend.cpp 33-53, `create_context_impl(pOutContext, flags, helperThreadCount)`: a new context
+/// at the front of `g_contexts`, its handle from the object counter
+pub fn create_context_impl(p_out_context: &mut crate::mcut::McContext, flags: crate::mcut::McFlags, _helper_thread_count: u32) {
+    let handle = GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let handle = crate::mcut::McContext(next_object_handle(&mut g));
+        g.g_contexts.insert(
+            0,
+            context_t {
+                m_user_handle: handle,
+                m_flags: flags,
+                m_connected_component_winding_order: MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_AS_GIVEN,
+                connected_components: Vec::new(),
+                debug_callback: None,
+                debug_callback_user_param: 0,
+                dbg_callback_bitfield_source: 0,
+                dbg_callback_bitfield_type: 0,
+                dbg_callback_bitfield_severity: 0,
+            },
+        );
+        handle
+    });
+    *p_out_context = handle;
+}
+
+/// frontend.cpp 55-76, `debug_message_callback_impl(context, cb, userParam)`
+pub fn debug_message_callback_impl(context_handle: crate::mcut::McContext, cb: pfn_mcDebugOutput_CALLBACK, user_param: usize) -> Result<(), api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let context_ptr = find_context(&mut g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
+        // set callback function ptr, and user pointer (frontend.h 786-791)
+        context_ptr.debug_callback = Some(cb);
+        context_ptr.debug_callback_user_param = user_param;
+        Ok(())
+    })
+}
+
+/// frontend.cpp 138-162, `trailing_zeroes(v)`: the exponent of the float of v's lowest set bit
+pub fn trailing_zeroes(v: u32) -> i32 {
+    let f = (v & v.wrapping_neg()) as f32; // cast the least significant bit in v to a float
+    ((f.to_bits() >> 23) as i32) - 0x7f
+}
+
+/// frontend.cpp 164-168, `set_bit(v, pos)` (an `int` result)
+pub fn set_bit(v: u32, pos: u32) -> i32 {
+    (v | (1u32 << pos)) as i32
+}
+
+/// frontend.cpp 170-174, `clear_bit(v, pos)` (`~(1UL << pos)` in 64 bits, an `int` result)
+pub fn clear_bit(v: u32, pos: u32) -> i32 {
+    ((v as u64) & !(1u64 << pos)) as u32 as i32
+}
+
+/// frontend.cpp 176-239, `debug_message_control_impl(context, source, type, severity, enabled)`
+pub fn debug_message_control_impl(
+    context_handle: crate::mcut::McContext,
+    source_bitfield_param: crate::mcut::McDebugSource,
+    type_bitfield_param: crate::mcut::McDebugType,
+    severity_bitfield_param: crate::mcut::McDebugSeverity,
+    enabled: bool,
+) -> Result<(), api_exception_t> {
+    use crate::mcut::*;
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let context_ptr = find_context(&mut g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
+        // Debug "source" flag: for each possible "source" flag
+        for i in [MC_DEBUG_SOURCE_API, MC_DEBUG_SOURCE_KERNEL] {
+            if source_bitfield_param & i != 0 {
+                let n = trailing_zeroes(MC_DEBUG_SOURCE_ALL & i);
+                context_ptr.dbg_callback_bitfield_source =
+                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_source, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_source, n as u32) } as u32;
+            }
+        }
+        // Debug "type" flag
+        for i in [MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR, MC_DEBUG_TYPE_ERROR, MC_DEBUG_TYPE_OTHER] {
+            if type_bitfield_param & i != 0 {
+                let n = trailing_zeroes(MC_DEBUG_TYPE_ALL & i);
+                context_ptr.dbg_callback_bitfield_type =
+                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_type, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_type, n as u32) } as u32;
+            }
+        }
+        // Debug "severity" flag
+        for i in [MC_DEBUG_SEVERITY_HIGH, MC_DEBUG_SEVERITY_LOW, MC_DEBUG_SEVERITY_MEDIUM, MC_DEBUG_SEVERITY_NOTIFICATION] {
+            if severity_bitfield_param & i != 0 {
+                let n = trailing_zeroes(MC_DEBUG_SEVERITY_ALL & i);
+                context_ptr.dbg_callback_bitfield_severity =
+                    if enabled { set_bit(context_ptr.dbg_callback_bitfield_severity, n as u32) } else { clear_bit(context_ptr.dbg_callback_bitfield_severity, n as u32) } as u32;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The arrays of one input mesh as `mcDispatch` takes them (`const McVoid*` vertices read by the
+/// dispatch flags, `const uint32_t*` face indices and sizes; `None` is a null pointer), with the
+/// counts
+#[derive(Debug, Clone, Copy)]
+pub struct dispatch_mesh_t<'a> {
+    pub p_mesh_vertices: Option<crate::preproc::vertex_array_t<'a>>,
+    pub p_mesh_face_indices: Option<&'a [u32]>,
+    pub p_mesh_face_sizes: Option<&'a [u32]>,
+    pub num_mesh_vertices: u32,
+    pub num_mesh_faces: u32,
+}
+
+/// frontend.cpp 590-643, `dispatch_impl(context, flags, src..., cut..., 0, nullptr, &event)`: the
+/// context looked up ("invalid context"), then the command (`preproc`, preproc.cpp 1276-2255) run
+/// as the event's task: the connected components it makes go to the front of the context's list
+/// (each pushed to the front in turn). Returns the event.
+pub fn dispatch_impl(context_handle: crate::mcut::McContext, dispatch_flags: crate::mcut::McFlags, src: &dispatch_mesh_t, cut: &dispatch_mesh_t) -> Result<crate::mcut::McEvent, api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        find_context(&mut g, context_handle).map(|_| ()).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))
+    })?;
+    let event = prepare_and_submit_api_task(|g| {
+        let state = crate::preproc::preproc(
+            dispatch_flags,
+            src.p_mesh_vertices.expect("checked by mcEnqueueDispatch"),
+            src.p_mesh_face_indices.expect("checked by mcEnqueueDispatch"),
+            src.p_mesh_face_sizes,
+            src.num_mesh_vertices,
+            src.num_mesh_faces,
+            cut.p_mesh_vertices.expect("checked by mcEnqueueDispatch"),
+            cut.p_mesh_face_indices.expect("checked by mcEnqueueDispatch"),
+            cut.p_mesh_face_sizes,
+            cut.num_mesh_vertices,
+            cut.num_mesh_faces,
+        )
+        .map_err(|code| match code {
+            crate::mcut::MC_INVALID_VALUE => api_exception_t::invalid_argument("invalid input mesh".into()),
+            crate::mcut::MC_INVALID_OPERATION => api_exception_t::runtime_error("incomplete kernel execution".into()),
+            _ => api_exception_t::logic_error("kernel exception".into()),
+        })?;
+        let ccs = crate::preproc::store_connected_components(&state, dispatch_flags, src.num_mesh_vertices, src.num_mesh_faces);
+        // each component's handle from the counter in the order preproc creates them (the list
+        // holds them in reverse), each pushed to the front of the context's list
+        let n = ccs.len();
+        let handles: Vec<usize> = (0..n).map(|_| next_object_handle(g)).collect();
+        let context = find_context(g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
+        let mut front: Vec<context_connected_component_t> = ccs
+            .into_iter()
+            .enumerate()
+            .map(|(i, data)| context_connected_component_t {
+                m_user_handle: crate::mcut::McConnectedComponent(handles[n - 1 - i]),
+                data,
+                cdt_index_cache: Vec::new(),
+                cdt_index_cache_initialized: false,
+                cdt_face_map_cache: Vec::new(),
+                cdt_face_map_cache_initialized: false,
+                face_sizes_cache: Vec::new(),
+                face_sizes_cache_initialized: false,
+                face_adjacent_faces_size_cache: Vec::new(),
+                face_adjacent_faces_size_cache_initialized: false,
+            })
+            .collect();
+        front.append(&mut context.connected_components);
+        context.connected_components = front;
+        Ok(())
+    });
+    Ok(event)
+}
+
+/// frontend.cpp 878-931, `get_connected_components_impl(context, type, numEntries, pConnComps,
+/// numConnComps, 0, nullptr, &event)`: counts (`pConnComps` null) or lists, in the context's list
+/// order, the components whose type has a bit of `connected_component_type`, at most `num_entries`
+pub fn get_connected_components_impl(
+    context_handle: crate::mcut::McContext,
+    connected_component_type: crate::mcut::McConnectedComponentType,
+    num_entries: u32,
+    mut p_conn_comps: Option<&mut [crate::mcut::McConnectedComponent]>,
+    mut num_conn_comps: Option<&mut u32>,
+) -> Result<crate::mcut::McEvent, api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        find_context(&mut g, context_handle).map(|_| ()).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))
+    })?;
+    let event = prepare_and_submit_api_task(|g| {
+        let Some(context) = find_context(g, context_handle) else { return Ok(()) };
+        if let Some(n) = num_conn_comps.as_deref_mut() {
+            *n = 0; // reset
+        }
+        let mut valid_cc_counter: u32 = 0;
+        for cc_ptr in context.connected_components.iter() {
+            let is_valid = (cc_ptr.data.type_ & connected_component_type) != 0;
+            if is_valid {
+                match p_conn_comps.as_deref_mut() {
+                    // query number
+                    None => {
+                        if let Some(n) = num_conn_comps.as_deref_mut() {
+                            *n += 1;
+                        }
+                    }
+                    // populate pConnComps (the `return` of the for_each lambda goes on with the next)
+                    Some(out) => {
+                        if valid_cc_counter == num_entries {
+                            continue;
+                        }
+                        out[valid_cc_counter as usize] = cc_ptr.m_user_handle;
+                        valid_cc_counter += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    Ok(event)
+}
+
+/// The caller's buffer of `mcGetConnectedComponentData` as bytes (`McVoid* pMem`): the queries
+/// copy native-endian values into it, `memcpy` style
+fn write_u32s(p_mem: &mut [u8], src: &[u32], bytes: usize) {
+    for (k, chunk) in p_mem[..bytes].chunks_mut(4).enumerate() {
+        let b = src[k].to_ne_bytes();
+        chunk.copy_from_slice(&b[..chunk.len()]);
+    }
+}
+
+/// `*(casted_ptr + k) = v` for a `uint32_t*` client pointer: the library writes the element
+/// whatever the `bytes` the caller passed (where it overruns the caller's buffer the C++ is
+/// undefined: the port writes only what the caller's slice holds)
+fn put_u32(p_mem: &mut [u8], k: usize, v: u32) {
+    if let Some(chunk) = p_mem.get_mut(k * 4..k * 4 + 4) {
+        chunk.copy_from_slice(&v.to_ne_bytes());
+    }
+}
+
+/// frontend.cpp 2232-2263 / 2501-2532 (the threadpool arms, one block): fill a size cache of a
+/// connected component, `cache[k]` for face descriptor `k` (the cache resized to the face count
+/// unless the FACE / FACE_ADJACENT_FACE query sized it before the recursive call)
+fn fill_face_size_cache(mesh: &crate::hmesh::hmesh_t, cache: &mut Vec<u32>, adjacent_faces: bool) {
+    let face_count = mesh.number_of_faces() as usize;
+    let cache_allocated_prior = !cache.is_empty();
+    if !cache_allocated_prior {
+        cache.resize(face_count, 0);
+    }
+    for (face_offset, fs) in cache.iter_mut().enumerate() {
+        let descr = crate::hmesh::face_descriptor_t(face_offset as u32);
+        *fs = if adjacent_faces { mesh.get_num_faces_around_face(descr, None) } else { mesh.get_num_vertices_around_face(descr) };
+    }
+}
+
+/// frontend.cpp 1797-3367, `get_connected_component_data_impl_detail(context, cc, flags, bytes,
+/// pMem, pNumBytes)`, every query (the `MCUT_WITH_COMPUTE_HELPER_THREADPOOL` arms, which the
+/// engine's libmcut is built with, as one block: the pool has no helper threads).
+/// `compute_only` is the recursive call of FACE_TRIANGULATION_MAP (3337-3348), whose `pMem` is the
+/// face-map cache: the triangulation is computed and cached, nothing copied. The recursive
+/// FACE_SIZE / FACE_ADJACENT_FACE_SIZE calls of FACE / FACE_ADJACENT_FACE (2084-2097, 2385-2401)
+/// are `fill_face_size_cache`. `Err(None)` is not returned any more (kept for the signature).
+fn get_connected_component_data_impl_detail(
+    context: &mut context_t,
+    conn_comp_id: crate::mcut::McConnectedComponent,
+    flags: crate::mcut::McFlags,
+    bytes: crate::mcut::McSize,
+    p_mem: Option<&mut [u8]>,
+    p_num_bytes: Option<&mut crate::mcut::McSize>,
+    compute_only: bool,
+) -> Result<(), Option<api_exception_t>> {
+    use crate::mcut::*;
+    let ia = |s: &str| Some(api_exception_t::invalid_argument(s.to_string()));
+    let winding = context.m_connected_component_winding_order;
+    let Some(cc_index) = context.connected_components.iter().position(|c| c.m_user_handle == conn_comp_id) else {
+        return Err(ia("invalid connected component"));
+    };
+    match flags {
+        MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE => {
+            let cc_uptr = &context.connected_components[cc_index];
+            let allocated_bytes = cc_uptr.data.kernel_hmesh_data.mesh.number_of_vertices() as usize * 8 * 3;
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = allocated_bytes,
+                Some(p_mem) => {
+                    if bytes > allocated_bytes {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    // an element is a component
+                    let nelems = (bytes / 8) as i64;
+                    if nelems % 3 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let num_vertices_to_copy = (nelems / 3) as usize;
+                    let coords = connected_component_data_vertex_double(&cc_uptr.data.kernel_hmesh_data);
+                    // the threadpool arm stops at the vertex the caller asked for (1936-1938)
+                    for (k, d) in coords.iter().take(num_vertices_to_copy * 3).enumerate() {
+                        p_mem[k * 8..k * 8 + 8].copy_from_slice(&d.to_ne_bytes());
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_TYPE | MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION | MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION | MC_CONNECTED_COMPONENT_DATA_FRAGMENT_SEAL_TYPE | MC_CONNECTED_COMPONENT_DATA_ORIGIN => {
+            // frontend.cpp 2603-2712: one 4-byte value each
+            let d = &context.connected_components[cc_index].data;
+            let value = match flags {
+                MC_CONNECTED_COMPONENT_DATA_TYPE => d.type_,
+                MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION => {
+                    if d.type_ != MC_CONNECTED_COMPONENT_TYPE_FRAGMENT {
+                        return Err(ia("invalid client pointer type"));
+                    }
+                    d.fragment_location
+                }
+                MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION => {
+                    if d.type_ != MC_CONNECTED_COMPONENT_TYPE_FRAGMENT && d.type_ != MC_CONNECTED_COMPONENT_TYPE_PATCH {
+                        return Err(ia("connected component must be a patch or a fragment"));
+                    }
+                    d.patch_location
+                }
+                MC_CONNECTED_COMPONENT_DATA_FRAGMENT_SEAL_TYPE => {
+                    if d.type_ != MC_CONNECTED_COMPONENT_TYPE_FRAGMENT {
+                        return Err(ia("invalid client pointer type"));
+                    }
+                    d.src_mesh_seal_type
+                }
+                _ => {
+                    if d.type_ != MC_CONNECTED_COMPONENT_TYPE_SEAM && d.type_ != MC_CONNECTED_COMPONENT_TYPE_INPUT {
+                        return Err(ia("invalid connected component type"));
+                    }
+                    d.origin
+                }
+            };
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = 4,
+                Some(p_mem) => {
+                    if bytes > 4 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    write_u32s(p_mem, &[value], bytes);
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_VERTEX_MAP | MC_CONNECTED_COMPONENT_DATA_FACE_MAP => {
+            // frontend.cpp 2773-2997
+            let cc_uptr = &context.connected_components[cc_index];
+            let is_vertex = flags == MC_CONNECTED_COMPONENT_DATA_VERTEX_MAP;
+            let map_size = if is_vertex { cc_uptr.data.kernel_hmesh_data.data_maps.vertex_map.len() } else { cc_uptr.data.kernel_hmesh_data.data_maps.face_map.len() };
+            if map_size == 0 {
+                return Err(ia(if is_vertex { "vertex map not available" } else { "face map not available" })); // user probably forgot to set the dispatch flag
+            }
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = map_size * 4,
+                Some(p_mem) => {
+                    if bytes > map_size * 4 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let elems_to_copy = bytes / 4;
+                    // the elements the library leaves unwritten keep the caller's values
+                    let mut buf: Vec<u32> = p_mem[..bytes].chunks(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+                    let r = if is_vertex { connected_component_data_vertex_map(&cc_uptr.data, &mut buf[..elems_to_copy]) } else { connected_component_data_face_map(&cc_uptr.data, &mut buf[..elems_to_copy]) };
+                    r.map_err(|s| ia(s))?;
+                    write_u32s(p_mem, &buf, bytes);
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION => {
+            // frontend.cpp 2999-3305
+            let cc_uptr = &mut context.connected_components[cc_index];
+            let user_requested_cdt_face_maps = !cc_uptr.data.kernel_hmesh_data.data_maps.face_map.is_empty();
+            if !cc_uptr.cdt_index_cache_initialized {
+                // compute triangulation if not yet available (the CDT's throws are runtime_errors)
+                let (index_cache, face_map_cache) = connected_component_data_face_triangulation_and_map(&cc_uptr.data).map_err(|s| Some(api_exception_t::runtime_error(s.to_string())))?;
+                cc_uptr.cdt_index_cache = index_cache;
+                cc_uptr.cdt_index_cache_initialized = true;
+                if user_requested_cdt_face_maps {
+                    cc_uptr.cdt_face_map_cache = face_map_cache;
+                    cc_uptr.cdt_face_map_cache_initialized = true;
+                }
+            }
+            // `pMem != cc_uptr->cdt_face_map_cache.data()` (3279): the recursive call copies nothing
+            let proceed_and_copy_to_output_ptr = !user_requested_cdt_face_maps || !compute_only;
+            if proceed_and_copy_to_output_ptr {
+                let num_triangulation_indices = cc_uptr.cdt_index_cache.len() as u32;
+                match p_mem {
+                    None => *p_num_bytes.expect("pNumBytes") = num_triangulation_indices as usize * 4,
+                    Some(p_mem) => {
+                        if bytes > num_triangulation_indices as usize * 4 {
+                            return Err(ia("out of bounds memory access"));
+                        }
+                        if bytes % 4 != 0 || (bytes / 4) % 3 != 0 {
+                            return Err(ia("invalid number of bytes"));
+                        }
+                        let flip_winding_order = winding == MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_REVERSED;
+                        if flip_winding_order {
+                            let n = cc_uptr.cdt_index_cache.len();
+                            for i in 0..n {
+                                let k = n - 1 - i;
+                                p_mem[k * 4..k * 4 + 4].copy_from_slice(&cc_uptr.cdt_index_cache[i].to_ne_bytes());
+                            }
+                        } else {
+                            write_u32s(p_mem, &cc_uptr.cdt_index_cache, bytes);
+                        }
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION_MAP => {
+            // frontend.cpp 3307-3367
+            let face_map_size = context.connected_components[cc_index].data.kernel_hmesh_data.data_maps.face_map.len();
+            if face_map_size == 0 {
+                return Err(ia("face map not available")); // user probably forgot to set the dispatch flag
+            }
+            if !context.connected_components[cc_index].cdt_face_map_cache_initialized {
+                // recursive Internal API call to compute CDT and populate caches
+                get_connected_component_data_impl_detail(context, conn_comp_id, MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION, 4, None, None, true)?;
+            }
+            let cc_uptr = &context.connected_components[cc_index];
+            let triangulated_face_map_size = cc_uptr.cdt_face_map_cache.len();
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = triangulated_face_map_size * 4,
+                Some(p_mem) => {
+                    if bytes > triangulated_face_map_size * 4 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    write_u32s(p_mem, &cc_uptr.cdt_face_map_cache, bytes);
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_VERTEX_FLOAT => {
+            // frontend.cpp 1829-1905
+            let cc_uptr = &context.connected_components[cc_index];
+            let mesh = &cc_uptr.data.kernel_hmesh_data.mesh;
+            let allocated_bytes = mesh.number_of_vertices() as usize * 4 * 3;
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = allocated_bytes,
+                Some(p_mem) => {
+                    if bytes > allocated_bytes {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    // an element is a component
+                    let nelems = bytes / 4;
+                    if nelems % 3 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let num_vertices_to_copy = nelems / 3;
+                    let mut elem_offset = 0usize;
+                    let mut v = mesh.vertices_begin(true);
+                    while v != mesh.vertices_end() {
+                        if (elem_offset + 1) / 3 == num_vertices_to_copy {
+                            break; // reach what the user asked for
+                        }
+                        let coords = mesh.vertex(v.deref());
+                        // for each component of coordinate
+                        for c in coords.iter() {
+                            let val = *c as f32;
+                            if let Some(chunk) = p_mem.get_mut(elem_offset * 4..elem_offset * 4 + 4) {
+                                chunk.copy_from_slice(&val.to_ne_bytes());
+                            }
+                            elem_offset += 1;
+                        }
+                        v.inc();
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_DISPATCH_PERTURBATION_VECTOR => {
+            // frontend.cpp 1983-1999. `sizeof(vec3)` is 32, not 24: vec3_ derives from vec2_,
+            // which has a virtual destructor (math.h 68, 157-238), so the object is the vtable
+            // pointer and three doubles. The three doubles are written whatever `bytes` is.
+            const SIZEOF_VEC3: usize = 32;
+            let pv = context.connected_components[cc_index].data.perturbation_vector;
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = SIZEOF_VEC3,
+                Some(p_mem) => {
+                    if bytes > SIZEOF_VEC3 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % SIZEOF_VEC3 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    for (k, d) in pv.iter().enumerate() {
+                        if let Some(chunk) = p_mem.get_mut(k * 8..k * 8 + 8) {
+                            chunk.copy_from_slice(&d.to_ne_bytes());
+                        }
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_FACE => {
+            // frontend.cpp 2000-2215
+            let cc_uptr = &mut context.connected_components[cc_index];
+            let mesh = cc_uptr.data.kernel_hmesh_data.mesh.clone();
+            match p_mem {
+                None => {
+                    // querying for number of bytes
+                    let mut num_indices: u32 = 0;
+                    let mut f = mesh.faces_begin(true);
+                    while f != mesh.faces_end() {
+                        num_indices = num_indices.wrapping_add(mesh.get_num_vertices_around_face(f.deref()));
+                        f.inc();
+                    }
+                    *p_num_bytes.expect("pNumBytes") = num_indices as usize * 4;
+                }
+                Some(p_mem) => {
+                    // querying for data to copy back to user pointer
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let num_indices_to_copy = (bytes / 4) as u32;
+                    let nfaces = mesh.number_of_faces() as usize;
+                    // step 1: the face sizes (the recursive FACE_SIZE call fills the cache)
+                    if !cc_uptr.face_sizes_cache_initialized {
+                        cc_uptr.face_sizes_cache.resize(nfaces, 0);
+                        fill_face_size_cache(&mesh, &mut cc_uptr.face_sizes_cache, false);
+                        cc_uptr.face_sizes_cache_initialized = true;
+                    }
+                    // step 2: inclusive prefix sum (parallel_partial_sum with one block)
+                    let mut partial_sum_vec = cc_uptr.face_sizes_cache.clone(); // copy
+                    for k in 1..partial_sum_vec.len() {
+                        partial_sum_vec[k] = partial_sum_vec[k].wrapping_add(partial_sum_vec[k - 1]);
+                    }
+                    let flip_winding_order = winding == MC_CONNECTED_COMPONENT_FACE_WINDING_ORDER_REVERSED;
+                    // step 3: the one block starts at the first face (SAFE_ACCESS: `.at()`)
+                    let oor = || Some(api_exception_t::logic_error("vector".to_string()));
+                    let base_face_vertex_count = *cc_uptr.face_sizes_cache.first().ok_or_else(oor)?;
+                    let partial_sum_vec_val = *partial_sum_vec.first().ok_or_else(oor)?;
+                    let mut index_arr_offset = partial_sum_vec_val.wrapping_sub(base_face_vertex_count);
+                    let mut vertices_around_face: Vec<crate::hmesh::vertex_descriptor_t> = Vec::with_capacity(3);
+                    let mut f = mesh.faces_begin(true);
+                    while f != mesh.faces_end() {
+                        vertices_around_face.clear();
+                        mesh.get_vertices_around_face_into(&mut vertices_around_face, f.deref(), 0);
+                        let num_vertices_around_face = vertices_around_face.len() as u32;
+                        if flip_winding_order {
+                            // for each vertex in face
+                            for i in (0..num_vertices_around_face as i32).rev() {
+                                put_u32(p_mem, index_arr_offset as usize, vertices_around_face[i as usize].0);
+                                index_arr_offset = index_arr_offset.wrapping_add(1);
+                                if index_arr_offset == num_indices_to_copy {
+                                    break;
+                                }
+                            }
+                        } else {
+                            for i in 0..num_vertices_around_face {
+                                put_u32(p_mem, index_arr_offset as usize, vertices_around_face[i as usize].0);
+                                index_arr_offset = index_arr_offset.wrapping_add(1);
+                                if index_arr_offset == num_indices_to_copy {
+                                    break;
+                                }
+                            }
+                        }
+                        f.inc();
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_FACE_SIZE | MC_CONNECTED_COMPONENT_DATA_FACE_ADJACENT_FACE_SIZE => {
+            // frontend.cpp 2216-2298 / 2467-2546 (non-triangulated faces only)
+            let adjacent = flags == MC_CONNECTED_COMPONENT_DATA_FACE_ADJACENT_FACE_SIZE;
+            let cc_uptr = &mut context.connected_components[cc_index];
+            let mesh = cc_uptr.data.kernel_hmesh_data.mesh.clone();
+            let face_count = mesh.number_of_faces() as usize;
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = face_count * 4, // each face has a size value
+                Some(p_mem) => {
+                    if bytes > face_count * 4 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let (cache, initialized) = if adjacent {
+                        (&mut cc_uptr.face_adjacent_faces_size_cache, &mut cc_uptr.face_adjacent_faces_size_cache_initialized)
+                    } else {
+                        (&mut cc_uptr.face_sizes_cache, &mut cc_uptr.face_sizes_cache_initialized)
+                    };
+                    if !*initialized {
+                        fill_face_size_cache(&mesh, cache, adjacent);
+                        *initialized = true;
+                    }
+                    // copy to user pointer: `memcpy(casted_ptr, &cache[0], sizeof(uint32_t) * face_count)`
+                    for k in 0..face_count {
+                        put_u32(p_mem, k, cache[k]);
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_FACE_ADJACENT_FACE => {
+            // frontend.cpp 2299-2466
+            let cc_uptr = &mut context.connected_components[cc_index];
+            let mesh = cc_uptr.data.kernel_hmesh_data.mesh.clone();
+            match p_mem {
+                None => {
+                    let mut num_face_adjacent_face_indices: u32 = 0;
+                    let mut f = mesh.faces_begin(true);
+                    while f != mesh.faces_end() {
+                        num_face_adjacent_face_indices = num_face_adjacent_face_indices.wrapping_add(mesh.get_num_faces_around_face(f.deref(), None));
+                        f.inc();
+                    }
+                    *p_num_bytes.expect("pNumBytes") = num_face_adjacent_face_indices as usize * 4;
+                }
+                Some(p_mem) => {
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let nfaces = mesh.number_of_faces() as usize;
+                    // step 1 (the recursive FACE_ADJACENT_FACE_SIZE call fills the cache)
+                    if !cc_uptr.face_adjacent_faces_size_cache_initialized {
+                        cc_uptr.face_adjacent_faces_size_cache.resize(nfaces, 0);
+                        fill_face_size_cache(&mesh, &mut cc_uptr.face_adjacent_faces_size_cache, true);
+                        cc_uptr.face_adjacent_faces_size_cache_initialized = true;
+                    }
+                    // step 2
+                    let mut partial_sum_vec = cc_uptr.face_adjacent_faces_size_cache.clone(); // copy
+                    for k in 1..partial_sum_vec.len() {
+                        partial_sum_vec[k] = partial_sum_vec[k].wrapping_add(partial_sum_vec[k - 1]);
+                    }
+                    // step 3: one block from the first face
+                    let oor = || Some(api_exception_t::logic_error("vector".to_string()));
+                    let base_face_adjface_count = *cc_uptr.face_adjacent_faces_size_cache.first().ok_or_else(oor)?;
+                    let partial_sum_vec_val = *partial_sum_vec.first().ok_or_else(oor)?;
+                    let mut index_arr_offset = partial_sum_vec_val.wrapping_sub(base_face_adjface_count);
+                    let mut faces_around_face: Vec<crate::hmesh::face_descriptor_t> = Vec::with_capacity(3);
+                    let mut f = mesh.faces_begin(true);
+                    while f != mesh.faces_end() {
+                        faces_around_face.clear();
+                        mesh.get_faces_around_face_into(&mut faces_around_face, f.deref(), None);
+                        for fa in faces_around_face.iter() {
+                            put_u32(p_mem, index_arr_offset as usize, fa.0);
+                            index_arr_offset = index_arr_offset.wrapping_add(1);
+                        }
+                        f.inc();
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_EDGE => {
+            // frontend.cpp 2547-2602
+            let mesh = &context.connected_components[cc_index].data.kernel_hmesh_data.mesh;
+            let full = mesh.number_of_edges() as usize * 2 * 4; // each edge has two indices
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = full,
+                Some(p_mem) => {
+                    if bytes > full {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 8 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let mut elem_offset = 0usize; // two (vertex) indices per edge
+                    let mut e = mesh.edges_begin(true);
+                    while e != mesh.edges_end() {
+                        put_u32(p_mem, elem_offset, mesh.vertex_of_edge(e.deref(), 0).0);
+                        elem_offset += 1;
+                        put_u32(p_mem, elem_offset, mesh.vertex_of_edge(e.deref(), 1).0);
+                        elem_offset += 1;
+                        e.inc();
+                    }
+                }
+            }
+        }
+        MC_CONNECTED_COMPONENT_DATA_SEAM_VERTEX => {
+            // frontend.cpp 2714-2772
+            let d = &context.connected_components[cc_index].data;
+            if d.type_ == MC_CONNECTED_COMPONENT_TYPE_INPUT {
+                return Err(ia("cannot query seam vertices on input connected component"));
+            }
+            let seam_vertices = &d.kernel_hmesh_data.seam_vertices;
+            let seam_vertex_count = seam_vertices.len();
+            match p_mem {
+                None => *p_num_bytes.expect("pNumBytes") = seam_vertex_count * 4,
+                Some(p_mem) => {
+                    if bytes > seam_vertex_count * 4 {
+                        return Err(ia("out of bounds memory access"));
+                    }
+                    if bytes % 4 != 0 {
+                        return Err(ia("invalid number of bytes"));
+                    }
+                    let elems_to_copy = bytes / 4;
+                    let mut elem_offset = 0usize;
+                    for sv in seam_vertices.iter() {
+                        put_u32(p_mem, elem_offset, sv.0);
+                        elem_offset += 1;
+                        if elem_offset == elems_to_copy {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        _ => return Err(ia("invalid enum flag")),
+    }
+    Ok(())
+}
+
+/// What `get_connected_component_data_impl` panics with should the detail function ever answer
+/// `Err(None)`; it does not: every query of frontend.cpp 1797-3367 is ported
+pub const QUERY_NOT_PORTED: &str = "connected-component query not ported";
+
+/// frontend.cpp 3369-3407, `get_connected_component_data_impl(context, cc, flags, bytes, pMem,
+/// pNumBytes, 0, nullptr, &event)`: the context looked up ("invalid context"), then the query as
+/// the event's task.
+pub fn get_connected_component_data_impl(
+    context_handle: crate::mcut::McContext,
+    conn_comp_id: crate::mcut::McConnectedComponent,
+    flags: crate::mcut::McFlags,
+    bytes: crate::mcut::McSize,
+    p_mem: Option<&mut [u8]>,
+    p_num_bytes: Option<&mut crate::mcut::McSize>,
+) -> Result<crate::mcut::McEvent, api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        find_context(&mut g, context_handle).map(|_| ()).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))
+    })?;
+    let event = prepare_and_submit_api_task(|g| {
+        let Some(context) = find_context(g, context_handle) else { return Ok(()) };
+        match get_connected_component_data_impl_detail(context, conn_comp_id, flags, bytes, p_mem, p_num_bytes, false) {
+            Ok(()) => Ok(()),
+            Err(Some(e)) => Err(e),
+            Err(None) => panic!("{QUERY_NOT_PORTED}: {flags:#x}"),
+        }
+    });
+    Ok(event)
+}
+
+/// frontend.cpp 3431-3460, `release_connected_components_impl(context, numConnComps, pConnComps)`:
+/// all of them (0, null) or the listed ones ("invalid connected component handle" for one the
+/// context does not hold)
+pub fn release_connected_components_impl(context_handle: crate::mcut::McContext, num_conn_comps: u32, p_conn_comps: Option<&[crate::mcut::McConnectedComponent]>) -> Result<(), api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        let context_ptr = find_context(&mut g, context_handle).ok_or_else(|| api_exception_t::invalid_argument("invalid context".into()))?;
+        let free_all = num_conn_comps == 0 && p_conn_comps.is_none();
+        if free_all {
+            context_ptr.connected_components.clear();
+        } else {
+            let list = p_conn_comps.unwrap_or(&[]);
+            for i in 0..num_conn_comps as i32 {
+                let conn_comp_id = list[i as usize];
+                // report error if cc is not valid
+                if !context_ptr.connected_components.iter().any(|c| c.m_user_handle == conn_comp_id) {
+                    return Err(api_exception_t::invalid_argument("invalid connected component handle".into()));
+                }
+                context_ptr.connected_components.retain(|c| c.m_user_handle != conn_comp_id);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// frontend.cpp 3462-3471, `release_context_impl(context)`
+pub fn release_context_impl(context_handle: crate::mcut::McContext) -> Result<(), api_exception_t> {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        if find_context(&mut g, context_handle).is_none() {
+            return Err(api_exception_t::invalid_argument("invalid context handle".into()));
+        }
+        g.g_contexts.retain(|c| c.m_user_handle != context_handle);
+        Ok(())
+    })
+}
+
+/// How many contexts the calling thread holds (for tests: a released context is gone)
+pub fn context_count() -> usize {
+    GLOBALS.with(|g| g.borrow().g_contexts.len())
+}

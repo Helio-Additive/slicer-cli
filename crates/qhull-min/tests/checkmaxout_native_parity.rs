@@ -128,7 +128,7 @@ fn check_maxout_matches_qhull() {
                 f = qh.facets[f].next;
             }
         }
-        qh_check_maxout(&mut qh, &coords);
+        qh_check_maxout(&mut qh, &coords).expect("no qhull error");
         got += &format!(" {} {} {} {} {}", it, qh.num_facets, qh.num_vertices, qh.num_outside, qh.maxoutdone as i32);
         for v in [qh.max_outside, qh.min_vertex] {
             got += &format!(" {:016x}", v.to_bits());

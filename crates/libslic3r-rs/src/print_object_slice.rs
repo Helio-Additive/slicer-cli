@@ -2720,6 +2720,14 @@ impl PrintObject {
     ///
     /// BBS: this function is used to offset contour and holes of expolygons seperately by different value
     pub fn _shrink_contour_holes(&self, contour_delta: f64, hole_delta: f64, polys: &ExPolygons) -> ExPolygons {
+        shrink_contour_holes(contour_delta, hole_delta, polys)
+    }
+}
+
+/// The body of `PrintObject::_shrink_contour_holes` (PrintObjectSlice.cpp:2415-2447; the member reads nothing of the
+/// object), callable from the live slicing path (print_object.rs, XY_CONTOUR_HOLE_COMPENSATION_LIVE).
+pub(crate) fn shrink_contour_holes(contour_delta: f64, hole_delta: f64, polys: &ExPolygons) -> ExPolygons {
+    {
         let mut new_ex_polys = ExPolygons::new();
         for ex_poly in polys {
             let mut contours = Polygons::new();
@@ -2751,7 +2759,95 @@ impl PrintObject {
         }
         union_ex_expolygons(&new_ex_polys)
     }
+}
 
+/// PrintObjectSlice.cpp:2287-2383: the XY contour and hole size compensation of one layer in the make_slices loop of
+/// `PrintObject::slice_volumes`, for a layer the Elephant foot leaves alone (`elfoot == 0`). The live slicing path
+/// (print_object.rs, XY_CONTOUR_HOLE_COMPENSATION_LIVE) runs it on every layer before `make_slices`; the first layer's
+/// Elephant foot follows there (a single region in make_perimeters, the trimming of several regions in the live
+/// slice's L0_EFC_MULTI_REGION step, which then shrinks its trimming as :2370-2373 do), so `multi_region_trim` is false
+/// only for a first layer of several regions that step trims. `xy_contour_scaled` / `xy_hole_scaled` are
+/// `scaled<float>(..)` of the object's values, or 0 for a painted object with several filaments (:2275-2276).
+pub(crate) fn xy_contour_hole_compensation_live(
+    layer: &mut Layer,
+    xy_contour_scaled: f32,
+    xy_hole_scaled: f32,
+    multi_region_trim: bool,
+) {
+    if layer.regions().len() == 1 {
+        // :2315-2329 Apply the XY contour and hole size compensation.
+        if xy_contour_scaled != 0.0 || xy_hole_scaled != 0.0 {
+            let mut expolygons = to_expolygons(&layer.regions()[0].slices.surfaces);
+            if xy_contour_scaled > 0. || xy_hole_scaled > 0. {
+                expolygons = shrink_contour_holes(0f32.max(xy_contour_scaled) as f64, 0f32.max(xy_hole_scaled) as f64, &expolygons);
+            }
+            if xy_contour_scaled < 0. || xy_hole_scaled < 0. {
+                expolygons = shrink_contour_holes(0f32.min(xy_contour_scaled) as f64, 0f32.min(xy_hole_scaled) as f64, &expolygons);
+            }
+            layer.regions_mut()[0].slices.set(&expolygons, SurfaceType::Internal);
+        }
+        return;
+    }
+    // :2331-2333
+    let max_growth: f32 = (-xy_hole_scaled).max(xy_contour_scaled);
+    let min_growth: f32 = (-xy_hole_scaled).min(xy_contour_scaled);
+    // for hole, positive xy_hole means increase hole and shrink expolygon
+    if max_growth > 0. {
+        // :2336-2342 BBS: merge polygons because region can cut "holes". Then, cut them to give them again later to
+        // their region. `layer->merged(float(SCALED_EPSILON))` (Layer.cpp:150-170).
+        let merged = layer.merged_f32((EPSILON / SCALING_FACTOR) as f32);
+        let merged_poly_for_holes_growing = shrink_contour_holes(
+            0f32.max(xy_contour_scaled) as f64,
+            0f32.min(xy_hole_scaled) as f64, // negetative offset expand expolygons
+            &union_ex_expolygons(&merged),
+        );
+        // :2344-2358 BBS: clipping regions, priority is given to the first regions.
+        let mut processed = Polygons::new();
+        let n_regions = layer.regions().len();
+        for region_id in 0..n_regions {
+            let mut slices = to_expolygons(&layer.regions()[region_id].slices.surfaces);
+            if max_growth > 0. {
+                slices = intersection_ex(&offset_ex(&slices, max_growth as f64), &merged_poly_for_holes_growing);
+            }
+            //BBS: Trim by the slices of already processed regions.
+            if region_id > 0 {
+                slices = diff_ex_polygons(&to_polygons(&slices), &processed);
+            }
+            if region_id + 1 < n_regions {
+                // Collect the already processed regions to trim the to be processed regions.
+                processed.extend(to_polygons(&slices));
+            }
+            layer.regions_mut()[region_id].slices.set(&slices, SurfaceType::Internal);
+        }
+    }
+    // :2360-2382 without the Elephant foot: `trimming = layer->merged(float(SCALED_EPSILON))`.
+    if min_growth < 0. && multi_region_trim {
+        let mut trimming = layer.merged_f32((EPSILON / SCALING_FACTOR) as f32);
+        trimming = xy_compensation_trimming(trimming, xy_contour_scaled, xy_hole_scaled);
+        //BBS: trim surfaces
+        let trimming_p = to_polygons(&trimming);
+        for region_id in 0..layer.regions().len() {
+            // BBS: split trimming result by region
+            let contour_exp = to_expolygons(&layer.regions()[region_id].slices.surfaces);
+            layer.regions_mut()[region_id]
+                .slices
+                .set(&intersection_ex_polygons(&contour_exp, &trimming_p), SurfaceType::Internal);
+        }
+    }
+}
+
+/// PrintObjectSlice.cpp:2370-2373: `if (min_growth < 0.0f) trimming = _shrink_contour_holes(std::min(0.f,
+/// xy_contour_scaled), std::max(0.f, xy_hole_scaled), trimming);` (positive xy_hole means shrink).
+pub(crate) fn xy_compensation_trimming(trimming: ExPolygons, xy_contour_scaled: f32, xy_hole_scaled: f32) -> ExPolygons {
+    let min_growth: f32 = (-xy_hole_scaled).min(xy_contour_scaled);
+    if min_growth < 0.0 {
+        shrink_contour_holes(0f32.min(xy_contour_scaled) as f64, 0f32.max(xy_hole_scaled) as f64, &trimming)
+    } else {
+        trimming
+    }
+}
+
+impl PrintObject {
     /// PrintObjectSlice.cpp:2449-2477 `double PrintObject::support_shrinkage_scale() const`
     pub fn support_shrinkage_scale(&self, print: &Print) -> f64 {
         if self.num_printing_regions() == 0 {

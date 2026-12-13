@@ -22,7 +22,14 @@ pub fn det2_(a1: RealT, a2: RealT, b1: RealT, b2: RealT) -> RealT {
 
 /// `det3_(a1, ..., c3)` (geom_r.h 80-81): `a1 * det2_(b2,b3,c2,c3) - b1 * det2_(a2,a3,c2,c3) + c1 *
 /// det2_(a2,a3,b2,b3)`, contracted: `fma(c1, D3, fma(a1, D1, -(b1 * D2)))`.
-#[inline]
+///
+/// Not inlined, and neither is [`neg_det3_`] (R1050). `qh_sethyperplane_det`'s four 4-d determinants share their
+/// `det2_` values; inlined into it at opt-level 3, LLVM rewrites `-(b1 * D2)` as `b1 * (-D2)` to share `-D2`
+/// between two of them, and arm64 instruction selection then makes that negated fused multiply-add one FNMADD,
+/// `fma(-a, b, -c)`: an exact zero comes out `+0`, not the `-0` of `-(fma(a, b, c))`, and the normal's zero
+/// coordinate changes sign (22 to 40 of the 1,500 point sets of the prepare_output, qhull_qt and triangulate
+/// tests, all 4-d with a constant coordinate). Out of line, each call negates its own product.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn det3_(a1: RealT, a2: RealT, a3: RealT, b1: RealT, b2: RealT, b3: RealT, c1: RealT, c2: RealT, c3: RealT) -> RealT {
     let d1 = det2_(b2, b3, c2, c3);
@@ -34,8 +41,8 @@ pub fn det3_(a1: RealT, a2: RealT, a3: RealT, b1: RealT, b2: RealT, b3: RealT, c
 /// `-det3_(...)` as clang compiles it: the negation folded into the outer fused multiply-add only (fnmadd), the
 /// inner one negated, `fma(-c1, D3, -fma(a1, D1, -(b1 * D2)))`; it differs from `-det3_` in the sign of a zero.
 /// (R1048: the earlier `fma(-c1, D3, fma(-a1, D1, b1 * D2))` gave the other sign of an exact zero in 36,784 of
-/// 200,000 zero-rich inputs; this form agrees with clang's in all of them.)
-#[inline]
+/// 200,000 zero-rich inputs; this form agrees with clang's in all of them.) Not inlined: see [`det3_`].
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn neg_det3_(a1: RealT, a2: RealT, a3: RealT, b1: RealT, b2: RealT, b3: RealT, c1: RealT, c2: RealT, c3: RealT) -> RealT {
     let d1 = det2_(b2, b3, c2, c3);

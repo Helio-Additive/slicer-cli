@@ -403,6 +403,68 @@ pub struct QhT {
     pub vertices: Vec<VertexT>,
     /// The ridges (index; 0 is NULL).
     pub ridges: Vec<RidgeT>,
+    /// `NOpremerge`: true 'Q0' if no defaults for C-0 or Qx
+    pub NOpremerge: bool,
+    /// `HALFspace`: true 'Hn,n,n' if halfspace intersection
+    pub HALFspace: bool,
+    /// `PROJECTinput`: number of projected dimensions 'bn:0Bn:0'
+    pub PROJECTinput: i32,
+    /// `PROJECTdelaunay`: true if DELAUNAY, no readpoints() and need projectinput() for Delaunay in qh_init_B
+    pub PROJECTdelaunay: bool,
+    /// `SCALEinput`: true 'Qbk' if scaling input
+    pub SCALEinput: bool,
+    /// `ROTATErandom`: 'QRn' n<-1 random seed, n==-1 time is seed, n==0 random rotation by time, n>0 rotate input
+    pub ROTATErandom: i32,
+    /// `SKIPcheckmax`: true 'Q5' if skip qh_check_maxout, qh_check_points may fail
+    pub SKIPcheckmax: bool,
+    /// `NOnearinside`: true 'Q8' if ignore near-inside points when partitioning, qh_check_points may fail
+    pub NOnearinside: bool,
+    /// `ALLOWwarning`: true 'Qw' if allow option warnings
+    pub ALLOWwarning: bool,
+    /// `ALLOWshort`: true 'Qa' allow input with fewer or more points than coordinates
+    pub ALLOWshort: bool,
+    /// `TESTpoints`: 'QTn' num of test points after qh.num_points.  Test points always coplanar.
+    pub TESTpoints: i32,
+    /// `qhull_command[256]`: command line that invoked this program
+    pub qhull_command: String,
+    /// `rbox_command[256]`: command line that produced the input points
+    pub rbox_command: String,
+    /// `qhull[sizeof("qhull")]`: "qhull" for checking ownership while debugging
+    pub qhull: String,
+    /// `PRINTneighbors`: true 'PG' if print neighbors of good facets
+    pub PRINTneighbors: bool,
+    /// `PRINTtransparent`: true 'Gt' if print transparent outer ridges
+    pub PRINTtransparent: bool,
+    /// `PRINTdim`: print dimension for Geomview output
+    pub PRINTdim: i32,
+    /// `PRINTcoplanar`: true 'Gp' if print coplanar points
+    pub PRINTcoplanar: bool,
+    /// `PRINTspheres`: true 'Gv' if print vertices as spheres
+    pub PRINTspheres: bool,
+    /// `PRINTcentrums`: true 'Gc' if printing centrums
+    pub PRINTcentrums: bool,
+    /// `PRINTdots`: true 'Ga' if printing all points as dots
+    pub PRINTdots: bool,
+    /// `PRINTridges`: true 'Gr' if print ridges
+    pub PRINTridges: bool,
+    /// `PRINTnoplanes`: true 'Gn' if printing no planes
+    pub PRINTnoplanes: bool,
+    /// `DOintersections`: true 'Gh' if print hyperplane intersections
+    pub DOintersections: bool,
+    /// `center_size`: size in bytes for Voronoi centers
+    pub center_size: i32,
+    /// `run_id`: non-zero, random identifier for this instance of qhull
+    pub run_id: i32,
+    /// `outside_err`: application's epsilon for coplanar points
+    pub outside_err: RealT,
+    /// `PRINTradius`: radius for printing as spheres and points
+    pub PRINTradius: RealT,
+    /// `POINTSmalloc`: true if qh.first_point/num_points allocated
+    pub POINTSmalloc: bool,
+    /// `ISqhullQh`: Set by Qhull.cpp on initialization
+    pub ISqhullQh: bool,
+    /// `lastcpu`: last value of clock() reported by qh_buildtracing (not compared)
+    pub lastcpu: RealT,
 }
 
 /// A `facetT *`: an index into `QhT::facets`, 0 being NULL; 1 and 2 are the sentinels below.
@@ -792,8 +854,60 @@ impl QhT {
             facets: vec![FacetT::default(), FacetT::default(), FacetT::default()],
             vertices: vec![VertexT::default()],
             ridges: vec![RidgeT::default()],
+            NOpremerge: false,
+            HALFspace: false,
+            PROJECTinput: 0,
+            PROJECTdelaunay: false,
+            SCALEinput: false,
+            ROTATErandom: 0,
+            SKIPcheckmax: false,
+            NOnearinside: false,
+            ALLOWwarning: false,
+            ALLOWshort: false,
+            TESTpoints: 0,
+            qhull_command: String::new(),
+            rbox_command: String::new(),
+            qhull: String::new(),
+            PRINTneighbors: false,
+            PRINTtransparent: false,
+            PRINTdim: 0,
+            PRINTcoplanar: false,
+            PRINTspheres: false,
+            PRINTcentrums: false,
+            PRINTdots: false,
+            PRINTridges: false,
+            PRINTnoplanes: false,
+            DOintersections: false,
+            center_size: 0,
+            run_id: 0,
+            outside_err: 0.0,
+            PRINTradius: 0.0,
+            POINTSmalloc: false,
+            ISqhullQh: false,
+            lastcpu: 0.0,
         }
     }
+}
+
+/// `qh_ERRnone` .. `qh_ERRdebug` (libqhull_r.h 199-210): the exit codes of qh_errexit.
+pub const QH_ERRNONE: i32 = 0;
+pub const QH_ERRINPUT: i32 = 1;
+pub const QH_ERRSINGULAR: i32 = 2;
+pub const QH_ERRPREC: i32 = 3;
+pub const QH_ERRMEM: i32 = 4;
+pub const QH_ERRQHULL: i32 = 5;
+pub const QH_ERROTHER: i32 = 6;
+pub const QH_ERRTOPOLOGY: i32 = 7;
+pub const QH_ERRWIDE: i32 = 8;
+pub const QH_ERRDEBUG: i32 = 9;
+
+/// `qh_errexit(qh, exitcode, facet, ridge)` (user_r.c 213-253) as far as a caller sees it: the error is reported
+/// (printed by qhull, not here), qh.last_errcode is set and qhull leaves through `longjmp(qh->errexit, exitcode)`.
+/// Here the longjmp is the error value [`QhRestart`] with qh.last_errcode non-zero, which every caller returns
+/// unchanged (qh_build_withrestart does not restart on it), up to the QH_TRY_ of `Qhull::runQhull`, which throws.
+pub fn qh_errexit(qh: &mut QhT, exitcode: i32) -> QhRestart {
+    qh.last_errcode = exitcode;
+    QhRestart
 }
 
 /// `qh_joggle_restart(qh, reason)` (libqhull_r.c 898-907): if joggle ('QJn') is set and qhull may restart,
@@ -1733,7 +1847,7 @@ fn build_once(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
 /// `qh_build_withrestart(qh)` (libqhull_r.c 320-372): builds the hull, again on a joggle restart ('QJ', the setjmp of
 /// qh.restartexit: here an Err from the build) or for each 'TRn' rerun, freeing the previous build (qh_freebuild) and
 /// joggling the input each time; too many joggle attempts end qhull (a panic).
-pub fn qh_build_withrestart(qh: &mut QhT, coords: &mut [RealT]) {
+pub fn qh_build_withrestart(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
     qh.ALLOWrestart = true;
     let mut restart = false;
     loop {
@@ -1780,9 +1894,18 @@ pub fn qh_build_withrestart(qh: &mut QhT, coords: &mut [RealT]) {
         if qh.JOGGLEmax < REAL_MAX / 2.0 {
             crate::geom2_r::qh_joggleinput(qh, coords);
         }
-        restart = build_once(qh, coords).is_err();
+        match build_once(qh, coords) {
+            Ok(()) => restart = false,
+            // R1050: a qh_errexit leaves through qh.errexit, not qh.restartexit (qh.last_errcode set): no restart
+            Err(e) if qh.last_errcode != crate::libqhull_r::QH_ERRNONE => {
+                qh.ALLOWrestart = false;
+                return Err(e);
+            }
+            Err(_) => restart = true,
+        }
     }
     qh.ALLOWrestart = false;
+    Ok(())
 }
 
 /// `qh_qhull(qh)` (libqhull_r.c 60-150): builds the hull (qh_build_withrestart for 'QJ' / 'TRn', else qh_initbuild and
@@ -1792,7 +1915,7 @@ pub fn qh_build_withrestart(qh: &mut QhT, coords: &mut [RealT]) {
 pub fn qh_qhull(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
     // qh->hulltime= qh_CPUclock
     if qh.RERUN != 0 || qh.JOGGLEmax < REAL_MAX / 2.0 {
-        qh_build_withrestart(qh, coords);
+        qh_build_withrestart(qh, coords)?;
     } else {
         crate::poly2_r::qh_initbuild(qh, coords)?;
         qh_buildhull(qh, coords)?;
@@ -1835,7 +1958,7 @@ pub fn qh_qhull(qh: &mut QhT, coords: &mut [RealT]) -> Result<(), QhRestart> {
             if qh.REPORTfreq != 0 {
                 qh_buildtracing(qh, None, 0);
             }
-            crate::poly2_r::qh_check_maxout(qh, coords);
+            crate::poly2_r::qh_check_maxout(qh, coords)?;
         }
         if qh.KEEPnearinside && !qh.maxoutdone {
             crate::poly2_r::qh_nearcoplanar(qh, coords);

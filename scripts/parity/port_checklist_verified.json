@@ -8749,5 +8749,74 @@
    "LinesBucketQueue::emplace_back_bucket"
   ],
   "evidence": "tests/conflict_checker_queue_native_parity.rs against tests/data/conflict_checker_queue/vectors.txt.gz, written by tests/data/conflict_checker_queue/gen.cpp, which includes the pin's GCode/ConflictChecker.cpp and reads the std::priority_queue's container: 1,500 queues of 1 to 17 buckets (0 to 6 layers each, bottom z on shared grids, ties inside and between buckets, some within EPSILON of the grid); after every emplace_back_bucket (libc++ vector capacity growth and the queue's rebuild when it grows, push_heap otherwise) and every getCurrBottomZ (pop_heap, the ties popped together, the raised buckets pushed back) the queue's order, as indices into line_buckets, and the bottom z equal to gcode/conflict_checker.rs. With CONFLICT_QUEUE_LIBCXX_HEAP=0 (the earlier scan-and-remove queue) the first queue already differs."
+ },
+ {
+  "unit": "TriangleMesh",
+  "round": 1050,
+  "functions": [
+   "its_convex_hull"
+  ],
+  "evidence": "tests/its_convex_hull_native_parity.rs (its_convex_hull_matches_pin) against tests/data/its_convex_hull/gen.cpp, which calls the pin's its_convex_hull (TriangleMesh.cpp 1737-1818) as slicer_cli links it with qhull 2020.2: 1,704 point sets (random boxes, spheres, grids on box faces, lattices, cylinders, near-coplanar perturbations, duplicates, prisms, flat / collinear / tiny sets where qhull exits with an error and the result is empty: 293; every k-th vertex of 3DBenchy, Cube_25.6, a sphere and a tube). The live its_convex_hull (ITS_CONVEX_HULL_QHULL, on crates/qhull-min's Qhull with \"Qt\") gives every output vertex bit for bit and every face in the pin's order and orientation; 0 differ."
+ },
+ {
+  "unit": "third-party/qhull",
+  "round": 1050,
+  "functions": [
+   "orgQhull::Qhull",
+   "orgQhull::QhullFacet",
+   "orgQhull::QhullPoint",
+   "orgQhull::QhullVertex"
+  ],
+  "evidence": "crates/libslic3r-rs/tests/its_convex_hull_native_parity.rs (its_convex_hull_matches_pin) against tests/data/its_convex_hull/gen.cpp (the pin's its_convex_hull on qhull 2020.2's C++ interface, as slicer_cli links it): crates/qhull-min qhull.rs Qhull::new / run_qhull (\"\", 3, n, points, \"Qt\"; an error exit is an Err) / facet_list, qhull_facet.rs QhullFacet::vertices / get_base_t (the facet normal), qhull_vertex.rs QhullVertex::id / point, qhull_point.rs QhullPoint's coordinates, as TriangleMesh.cpp 1744-1812 uses them: over 1,704 point sets (293 with qhull's error exit) the facets in facetList()'s order, each facet's vertices in set order, the vertex ids and the point coordinates give the pin's hull, every vertex bit for bit and every face in order and orientation."
+ },
+ {
+  "unit": "Orient",
+  "round": 1050,
+  "functions": [
+   "_orient",
+   "orient",
+   "AutoOrienter::preprocess"
+  ],
+  "evidence": "tests/orient_model_native_parity.rs (orient_model_matches_the_pin) against tests/data/orient_model/gen.cpp (slicer_cli's own build of Orient.cpp): 120 objects (cubes, cylinders, spheres, cones, two-part meshes, tilted copies; one or two instances with offsets, rotations and scales; with and without support_threshold_angle): orient(ModelObject*) (710-728: every volume's and instance's matrix, the assemble matrix and origin_translation after rotate and ensure_on_bed), orient(ModelInstance*) (730-740: every instance's matrix) and orient(OrientMeshs&, excludes, params) through _orient (656-708) with the plain loop and with params.parallel (orientation, axis, angle, rotation matrix, Euler angles, and for a mesh with a cooling fan find_cooling_direction2 and its rotation): every double bit for bit, 0 differ. tests/orient_process_native_parity.rs (orient_process_matches_the_pin): AutoOrienter::preprocess (186-232) computing its own convex hull (convex_hull_3d on qhull 2020.2 \"Qt\") on 90 meshes: the hull, the normals, quantized normals and areas of the mesh and of the hull equal to the pin's members, 0 differ."
+ },
+ {
+  "unit": "GCode/GCodeProcessor",
+  "round": 1050,
+  "functions": [
+   "GCodeProcessor::TimeProcessor::handle_offsets_of_first_process",
+   "GCodeProcessor::TimeProcessor::handle_offsets_of_second_process",
+   "GCodeProcessor::CachedPosition::reset"
+  ],
+  "evidence": "tests/g_code_processor_offsets_native_parity.rs against tests/data/g_code_processor_offsets (gen.cpp reads the pin's GCodeProcessor.hpp with its private members public and links the engine's libslic3r): 1,500 first-pass cases (up to 11 offsets, sorted or not, counts that wrap past UINT_MAX; moves sorted or not; filament, extruder and skippable blocks and the two machine G-code line ids, with (unsigned)-1 and ids near UINT_MAX) and 1,500 second-pass cases (an InsertedLinesMap of up to 9 lines, moves sorted or not): every gcode id and block id after the call equal; 20 CachedPosition::reset calls: the four positions and the feedrate bit-equal (FLT_MAX widened). The unsorted offsets need libc++'s upper_bound loop (the port's first try with partition_point differed on case 9)."
+ },
+ {
+  "unit": "third-party/mcut",
+  "round": 1050,
+  "evidence": "crates/mcut-min/tests/mcut_api_native_parity.rs: every case of crates/mcut-min/tests/data/kernel_dispatch/gen.cpp (built with the engine's compile line, linking the engine's libmcut.a) driven through mcut-min's entry points exactly as the generator calls the library: mcCreateContext, mcDispatch (mcEnqueueDispatch's checks, preproc, the components pushed to the context's list), mcGetConnectedComponents (count of the fragments, count and list of all components), mcGetConnectedComponentData (VERTEX_DOUBLE and FACE_TRIANGULATION size then data, TYPE, PATCH_LOCATION, FRAGMENT_LOCATION, and VERTEX_MAP / FACE_MAP / FACE_TRIANGULATION_MAP for cases 200-259), mcReleaseContext: the printed lines (component types, locations, vertices and triangles hashed, maps, mcDispatch's McResult, the fragment count) equal for all 258 cases (244 dispatched with 1,329 components, 14 with the pin's failing McResult); and crates/libslic3r-rs/tests/mesh_boolean_mcut_native_parity.rs (MeshBoolean.cpp's mcut functions on mcut-min, 210 cases against the engine's compiled ones). 1 passed each.",
+  "functions": [
+   "mcCreateContext",
+   "mcDispatch",
+   "mcGetConnectedComponents",
+   "mcReleaseContext"
+  ]
+ },
+ {
+  "unit": "MeshBoolean",
+  "round": 1050,
+  "evidence": "crates/libslic3r-rs/tests/mesh_boolean_mcut_native_parity.rs against crates/libslic3r-rs/tests/data/mesh_boolean_mcut/gen.cpp, which calls the engine's own compiled MeshBoolean::mcut::make_boolean (949-988), do_boolean (853-947) and do_boolean_single (652-851), linking the engine's libmcut.a: mesh_boolean.rs's functions with McutMinApi (the mcut C API on crates/mcut-min) over cubes, spheres and cylinders turned and moved, sources of two or three parts, cut meshes with a part away from the source, meshes apart, empty sources, with UNION, A_NOT_B, INTERSECTION and B_NOT_A: the return value, every progress value bit for bit, the failure callbacks and the result (make_boolean's meshes, the McutMesh arrays) equal in all 150 cases (50 per function, 108 with a result); and 30 cases each of the backend-neutral MeshBoolean::make_boolean (992-1001, mcut in this build) and of openmeshcraft::make_boolean / is_enabled (488-510, the build without OpenMeshCraft), equal. 1 passed.",
+  "functions": [
+   "do_boolean_single",
+   "do_boolean",
+   "make_boolean"
+  ]
+ },
+ {
+  "unit": "third-party/mcut",
+  "round": 1050,
+  "evidence": "crates/mcut-min/tests/mcut_queries_native_parity.rs against crates/mcut-min/tests/data/mcut_queries/gen.cpp (built with the engine's compile line and mcut flags, linking the engine's libmcut.a): 120 mesh pairs (cubes, spheres and cylinders turned and moved, every eighth pair apart) dispatched through the public API with MeshBoolean.cpp's flags and one of its four operations, or with MC_DISPATCH_FILTER_ALL and the vertex and face maps; for every connected component mcGetConnectedComponentData's VERTEX_FLOAT, DISPATCH_PERTURBATION_VECTOR, FACE, FACE_SIZE, FACE_ADJACENT_FACE, FACE_ADJACENT_FACE_SIZE, EDGE, SEAM_VERTEX, ORIGIN, FRAGMENT_SEAL_TYPE and an unknown flag, the size then the data into buffers pre-filled with 0xA5, with whole, partial, out-of-bounds and misaligned byte counts, in an order that fills the size caches by either query; then mcReleaseConnectedComponents on one component, on it again, on a list with a released handle in it, with a count and no pointer, with a pointer and no count, on everything, on a null context and on a released context, with the component count after each step: every McResult, every size and every buffer word equal in all 120 cases (545 components, 18,153 queries). With crates/mcut-min/tests/mcut_api_native_parity.rs (VERTEX_DOUBLE, FACE_TRIANGULATION, TYPE, PATCH_LOCATION, FRAGMENT_LOCATION, VERTEX_MAP, FACE_MAP and FACE_TRIANGULATION_MAP over 258 cases) every query of frontend.cpp 1797-3367 is compared. The first run of the test found two differences, both corrected: sizeof(vec3) is 32 (vec2_ has a virtual destructor), and a dispatch whose BVHs do not overlap stores no component (preproc.cpp 1680). 1 passed.",
+  "functions": [
+   "mcGetConnectedComponentData",
+   "mcReleaseConnectedComponents"
+  ]
  }
 ]

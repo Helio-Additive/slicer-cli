@@ -32,6 +32,8 @@ boostvoronoi = "0.12"
 boost-polygon-voronoi = { path = "../boost-polygon-voronoi" }
 libcxx-sort = { path = "../libcxx-sort" }
 cgal-min = { path = "../cgal-min" }
+mcut-min = { path = "../mcut-min" }
+qhull-min = { path = "../qhull-min" }
 # Polygon tessellation (pure-Rust earcut; wasm-safe). Backend for Tesselate.cpp.
 # C++ uses native glu-libtess which is not wasm-safe; see src/tesselate.rs.
 earcutr = "0.4"

@@ -219,9 +219,15 @@ pub fn compute_segment_intersection(a: &Vec2, b: &Vec2, c: &Vec2, d: &Vec2, p: &
 
     *s = num / denom;
 
-    // -(a0*(c1-b1) + b0*(a1-c1) + c0*(b1-a1)): the negated last fused add is one AArch64 FNMADD,
-    // `(-x)*y + (-z)` rounded once (an exact zero comes out +0, not the -0 of a negated fma)
-    let num = (-c[0]).mul_add(b[1] - a[1], -a[0].mul_add(c[1] - b[1], b[0] * (a[1] - c[1])));
+    // -(a0*(c1-b1) + b0*(a1-c1) + c0*(b1-a1)): the pin's math.cpp.o (libmcut.a) computes the
+    // inner sum as a plain `fmadd` (a0*(c1-b1) fused onto the rounded b0*(a1-c1)) and folds the
+    // negation into the LAST fused add only, one AArch64 `fnmadd d1, c0, (b1-a1), inner` =
+    // `(-c0)*(b1-a1) + (-inner)` rounded once (an exact zero comes out +0 where a negated fma
+    // gives -0). The inner value is negated exactly, never fused with its own negation (a folded
+    // inner FNMADD gives +0 where the pin's `-inner` is -0 when inner cancels to +0): written out
+    // as such, R1050 (math_native_parity's exact-zero cases, both builds).
+    let inner = a[0].mul_add(c[1] - b[1], b[0] * (a[1] - c[1]));
+    let num = (-c[0]).mul_add(b[1] - a[1], -inner);
 
     if num == 0.0 || num == denom {
         code = b'v';

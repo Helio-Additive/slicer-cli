@@ -17,9 +17,10 @@
 //! - [`mcut::McutApi`]: the mcut C API (`mcCreateContext`, `mcDispatch`,
 //!   `mcGetConnectedComponents`, `mcGetConnectedComponentData`, the releases).
 //!
-//! FIDELITY-NOTE: the crate implements these traits nowhere (the libraries are native C/C++,
-//! not wasm-safe, and their cores are not ported), so the functions that take one cannot be run by
-//! the engine yet. The CGAL mesh is `texture_to_color::cgal_utils::CGALMesh`, the crate's port of
+//! [`mcut::McutMinApi`] implements [`mcut::McutApi`] on `mcut_min`, the crate's port of the libmcut
+//! the engine links (R1050): the mcut functions run, equal to the engine's compiled ones
+//! (tests/mesh_boolean_mcut_native_parity.rs). FIDELITY-NOTE: the other two traits are
+//! implemented nowhere yet, so the functions that take one cannot be run by the engine. The CGAL mesh is `texture_to_color::cgal_utils::CGALMesh`, the crate's port of
 //! `CGAL::Surface_mesh` over doubles, which is the `Exact_predicates_inexact_constructions_kernel`
 //! mesh `_EpicMesh` of the C++.
 //!
@@ -850,6 +851,126 @@ pub mod mcut {
         fn mc_release_connected_components(&self, context: McContext) -> McResult;
         /// `mcReleaseContext(context)`
         fn mc_release_context(&self, context: McContext) -> McResult;
+    }
+
+    /// The mcut C API of [`McutApi`] on `mcut_min` (crates/mcut-min, the port of the libmcut the
+    /// engine links): each method makes the calls `do_boolean_single` makes (MeshBoolean.cpp
+    /// 652-851) in the same order, a size query before each data query, and returns the first
+    /// call's McResult where the C++ tests only that one.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct McutMinApi;
+
+    /// `mcDebugOutput` as mcut-min's `pfn_mcDebugOutput_CALLBACK` (the user parameter, nullptr in
+    /// MeshBoolean.cpp, unused)
+    fn mc_debug_output_callback(source: McDebugSource, type_: McDebugType, id: u32, severity: McDebugSeverity, length: usize, message: &str, _user_param: usize) {
+        mc_debug_output(source, type_, id, severity, length, message);
+    }
+
+    /// `std::vector::data()` of a `McutMesh` array: nullptr when the vector is empty (libc++)
+    fn data_or_null<T>(v: &[T]) -> Option<&[T]> {
+        if v.is_empty() {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    /// MeshBoolean.cpp 689-698: one mesh's arguments of `mcDispatch`
+    fn dispatch_mesh(m: &McutMesh) -> mcut_min::frontend::dispatch_mesh_t<'_> {
+        mcut_min::frontend::dispatch_mesh_t {
+            p_mesh_vertices: data_or_null(&m.vertex_coords_array).map(mcut_min::preproc::vertex_array_t::Double),
+            p_mesh_face_indices: data_or_null(&m.face_indices_array),
+            p_mesh_face_sizes: data_or_null(&m.face_sizes_array),
+            num_mesh_vertices: (m.vertex_coords_array.len() / 3) as u32,
+            num_mesh_faces: m.face_sizes_array.len() as u32,
+        }
+    }
+
+    impl McutApi for McutMinApi {
+        fn mc_create_context(&self, context: &mut McContext) -> McResult {
+            let mut c = mcut_min::mcut::McContext(*context);
+            let err = mcut_min::mcut::mcCreateContext(Some(&mut c), 0);
+            *context = c.0;
+            err as McResult
+        }
+        fn mc_debug_message_control(&self, context: McContext, source: McDebugSource, type_: McDebugType, severity: McDebugSeverity, enabled: bool) {
+            // MeshBoolean.cpp 658-664: the callback, then the control
+            mcut_min::mcut::mcDebugMessageCallback(mcut_min::mcut::McContext(context), Some(mc_debug_output_callback), 0);
+            mcut_min::mcut::mcDebugMessageControl(mcut_min::mcut::McContext(context), source, type_, severity, enabled);
+        }
+        fn mc_dispatch(&self, context: McContext, dispatch_flags: McFlags, src_mesh: &McutMesh, cut_mesh: &McutMesh) -> McResult {
+            mcut_min::mcut::mcDispatch(mcut_min::mcut::McContext(context), dispatch_flags, &dispatch_mesh(src_mesh), &dispatch_mesh(cut_mesh)) as McResult
+        }
+        fn mc_get_connected_components(&self, context: McContext, type_: u32, connected_components: &mut Vec<McConnectedComponent>) -> McResult {
+            // MeshBoolean.cpp 716-735: the count, then (when the count call succeeded with some)
+            // the list; the second call's McResult is not tested by the C++
+            let ctx = mcut_min::mcut::McContext(context);
+            let mut num_conn_comps: u32 = 0;
+            let err = mcut_min::mcut::mcGetConnectedComponents(ctx, type_, 0, None, Some(&mut num_conn_comps));
+            connected_components.clear();
+            if err != MC_NO_ERROR as i64 || num_conn_comps == 0 {
+                return err as McResult;
+            }
+            let mut ccs = vec![mcut_min::mcut::McConnectedComponent(mcut_min::mcut::MC_NULL_HANDLE); num_conn_comps as usize];
+            mcut_min::mcut::mcGetConnectedComponents(ctx, type_, ccs.len() as u32, Some(&mut ccs), None);
+            connected_components.extend(ccs.iter().map(|c| c.0));
+            err as McResult
+        }
+        fn mc_get_connected_component_vertices(&self, context: McContext, connected_component: McConnectedComponent, vertices: &mut Vec<f64>) -> McResult {
+            // MeshBoolean.cpp 750-761: the size (`numBytes`), `ccVertexCount * 3` doubles, the data
+            let (ctx, cc) = (mcut_min::mcut::McContext(context), mcut_min::mcut::McConnectedComponent(connected_component));
+            let mut num_bytes: usize = 0;
+            mcut_min::mcut::mcGetConnectedComponentData(ctx, cc, mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE, 0, None, Some(&mut num_bytes));
+            let cc_vertex_count = (num_bytes / (8 * 3)) as u32;
+            let mut buf = vec![0u8; cc_vertex_count as usize * 3 * 8];
+            let err = mcut_min::mcut::mcGetConnectedComponentData(ctx, cc, mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE, num_bytes, Some(&mut buf), None);
+            *vertices = buf.chunks(8).map(|c| f64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect();
+            err as McResult
+        }
+        fn mc_get_connected_component_face_triangulation(&self, context: McContext, connected_component: McConnectedComponent, face_indices: &mut Vec<u32>) -> McResult {
+            // MeshBoolean.cpp 768-776: the size, `numBytes / sizeof(uint32_t)` indices, the data
+            let (ctx, cc) = (mcut_min::mcut::McContext(context), mcut_min::mcut::McConnectedComponent(connected_component));
+            let mut num_bytes: usize = 0;
+            mcut_min::mcut::mcGetConnectedComponentData(ctx, cc, mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION, 0, None, Some(&mut num_bytes));
+            let mut buf = vec![0u8; num_bytes / 4 * 4];
+            let err = mcut_min::mcut::mcGetConnectedComponentData(ctx, cc, mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION, num_bytes, Some(&mut buf), None);
+            *face_indices = buf.chunks(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+            err as McResult
+        }
+        fn mc_get_connected_component_patch_location(&self, context: McContext, connected_component: McConnectedComponent, patch_location: &mut McPatchLocation) -> McResult {
+            // MeshBoolean.cpp 787-788 (`patchLocation` stays 0 when the query fails)
+            let mut buf = patch_location.to_ne_bytes();
+            let err = mcut_min::mcut::mcGetConnectedComponentData(
+                mcut_min::mcut::McContext(context),
+                mcut_min::mcut::McConnectedComponent(connected_component),
+                mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION,
+                4,
+                Some(&mut buf),
+                None,
+            );
+            *patch_location = u32::from_ne_bytes(buf);
+            err as McResult
+        }
+        fn mc_get_connected_component_fragment_location(&self, context: McContext, connected_component: McConnectedComponent, fragment_location: &mut McFragmentLocation) -> McResult {
+            // MeshBoolean.cpp 794-795
+            let mut buf = fragment_location.to_ne_bytes();
+            let err = mcut_min::mcut::mcGetConnectedComponentData(
+                mcut_min::mcut::McContext(context),
+                mcut_min::mcut::McConnectedComponent(connected_component),
+                mcut_min::mcut::MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION,
+                4,
+                Some(&mut buf),
+                None,
+            );
+            *fragment_location = u32::from_ne_bytes(buf);
+            err as McResult
+        }
+        fn mc_release_connected_components(&self, context: McContext) -> McResult {
+            mcut_min::mcut::mcReleaseConnectedComponents(mcut_min::mcut::McContext(context), 0, None) as McResult
+        }
+        fn mc_release_context(&self, context: McContext) -> McResult {
+            mcut_min::mcut::mcReleaseContext(mcut_min::mcut::McContext(context)) as McResult
+        }
     }
 
     /// MeshBoolean.cpp:528 `bool empty(const McutMesh &mesh)`

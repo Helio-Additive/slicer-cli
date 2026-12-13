@@ -278,9 +278,73 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1047 | The command line's conflict refusal and event, `--no-check`, the printable-area check with the G-code processor's arc interpolation; painted objects by object; a Print without objects; the seam before the first move; the sequential clearance check; qhull's hull to the premerge's facet merge; mcut-min to the kernel's inputs; Eigen's coefficient-wise operations, reductions, AlignedBox and Translation2d; twelve jobs joined the identical list. | GCode, GCode/GCodeProcessor, GCode/ConflictChecker, GCode/ToolOrdering, Print, Format/bbs_3mf, Config, PrintConfig, BoundingBox, Eigen, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1048 | Several painted objects as several objects for every job, and their flush into each object's infill with a prime tower; several plain 3MF items as several objects; the `clearance_violation` event; the brim around the fake prime tower; the seam's search radius and occlusion; aligned rectilinear, anchoring and plane-path infill; the first-layer box of the start G-code; the unlift's travel acceleration; qhull's whole "Qt" hull; mcut's kernel `dispatch` and `preproc`; Fifty-eight jobs joined the identical list. | Format/bbs_3mf, Print, Brim, GCode, GCode/SeamPlacer, GCode/ConflictChecker, GCode/PrintExtents, GCode/GCodeProcessor, GCodeWriter, Fill, BoundingBox, PrintConfig, Model, Eigen, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,864,040 (same bytes) |
 | R1049 | Majora's and the H2D job's references re-recorded from the one-worker `slicer_cli` (the owner's decision); `TMS_CHAIN_LIBCXX_SORT`, `ARACHNE_UQM_LIBCXX_SORT` and `SEAM_NEW_SCALE_NARROW` faithful: Majora and the H2D job byte-identical to it. | TriangleMeshSlicer, Arachne/SkeletalTrapezoidation, GCode/SeamPlacer | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1050 | XY contour and hole compensation on the live path; `infill_combination`; first-layer settings only for paths that reach the bed (solid ironing); `its_convex_hull` on qhull-min; several model files without `--slice`; mcut's entry points and MeshBoolean's mcut functions on mcut-min; thirty-three jobs joined the identical list. | PrintObjectSlice, PrintObject, GCode, TriangleMesh, Orient, GCode/GCodeProcessor, MeshBoolean, qhull, mcut | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1050 (cut short twice by a usage limit; closed three days later on what
+  was in the tree). The fixtures keep R1049's bytes with the round's five
+  new faithful gates on and =0: Majora and the H2D job byte-identical to
+  the one-worker `slicer_cli`, and at 2,863,693 and 4,614,210 / 4,615,158
+  against the kept multi-threaded runs. The one hundred and ninety-two
+  identical jobs keep their bytes and thirty-three join them, two hundred and twenty-five in all.
+  - `XY_CONTOUR_HOLE_COMPENSATION_LIVE` (PrintObjectSlice.cpp 2271-2330:
+    `_shrink_contour_holes` on every layer before the slices are made, the
+    elephant foot's trimming shrunk with it): the tee at
+    `xy_contour_compensation` 0.05 goes from 59.63% to byte-identical;
+    sixteen jobs on the tee, a cube, a Benchy and a cube with a modifier,
+    fourteen byte-identical, two Benchys with `xy_hole_compensation` 0.1
+    at 99.86% and 99.87% (80.00% and less with the gate at 0).
+  - `COMBINE_INFILL_LIVE` (PrintObject.cpp 5724-5832): the tee with
+    `infill_combination` 87.54% to byte-identical, six jobs of six.
+  - `PATH_TOUCHES_BED_PIN` (GCode.hpp 716-718): the first layer's speed,
+    acceleration and flow only for a path whose height reaches the bed;
+    the tee with solid ironing 99.78% to byte-identical, seven jobs of
+    seven.
+  - `ITS_CONVEX_HULL_QHULL` (TriangleMesh.cpp 1737-1818): `its_convex_hull`
+    on qhull-min's `Qhull`, `QhullFacet`, `QhullVertex` and `QhullPoint`
+    (qhull's `qh_initflags`, `qh_init_B` and error exits behind them):
+    1,704 point sets, every vertex and face equal to the pin's; Orient's
+    `preprocess` computes its own hull with it.
+  - `CLI_SEVERAL_MODEL_FILES_OUTPUT` (main.cpp 11028-11036,
+    cli_model_load.cpp 280-378): several model files without `--slice`,
+    placed as on load; five jobs byte-identical.
+  - mcut-min: `mcCreateContext`, `mcDispatch`, `mcGetConnectedComponents`,
+    `mcGetConnectedComponentData`, `mcReleaseContext` (258 cases against
+    the engine's libmcut); every other query of
+    `mcGetConnectedComponentData` and `mcReleaseConnectedComponents` (120
+    cases, 545 components, 18,153 queries); MeshBoolean's `make_boolean`,
+    `do_boolean` and `do_boolean_single` on it (210 cases against the
+    engine's compiled functions). GCodeProcessor's
+    `handle_offsets_of_first_process`, `handle_offsets_of_second_process`
+    and `CachedPosition::reset` (3,020 cases).
+  - Found at the close, in work the limit had cut off before its tests
+    ran. The query test's first run gave two differences from libmcut:
+    `sizeof(vec3)` is 32, not 24 (`vec2_` has a virtual destructor, math.h
+    68), so the perturbation vector query answers and checks 32 bytes; and
+    a dispatch whose BVHs do not overlap returns before the output
+    conversion (preproc.cpp 1680), so the context gets no connected
+    component, not the two input ones. And qhull-min, built at opt-level 3
+    since this round, gave the other sign of a zero coordinate of a 4-d
+    facet normal in 22 to 40 of the 1,500 point sets of three of its
+    tests: `qh_sethyperplane_det`'s four determinants share their `det2_`
+    values, LLVM rewrites `-(b1 * D2)` as `b1 * (-D2)` to share `-D2`
+    between two of them, and arm64 instruction selection makes a negated
+    fused multiply-add one FNMADD, `fma(-a, b, -c)`, whose exact zero is
+    `+0` where `-(fma(a, b, c))` is `-0`. `det3_` and `neg_det3_` are kept
+    out of line; the tests pass at both optimization levels. A crate's
+    tests are run with `--no-fail-fast`: the first failing binary had
+    hidden the three behind it.
+  - Findings: `reduce_crossing_wall` (97.48% on the tee): the live
+    travels never call AvoidCrossingPerimeters; a tee with supports beside
+    a block is at 92.85% with `--slice 1` (the support's first-layer
+    travels and the G29 box); three objects with merged outer brims differ
+    only in the start G-code's G29 box (the brim islands' area);
+    `PrintObjectConfig::set_deserialize` keeps `xy_hole_compensation` only
+    under `xy_size_compensation`, and the region config has no
+    `infill_combination` field. The eight GCodeProcessorResult members of
+    R1048 are written only by GCode.cpp's `export_layer_filaments` and
+    `do_export`, for an exported 3MF.
 - R1049 (the coordinator alone). The owner had Majora's and the H2D job's
   references re-recorded from the one-worker `slicer_cli` (run twice, the
   same bytes, which are also those of R967's and R965's one-worker runs), so

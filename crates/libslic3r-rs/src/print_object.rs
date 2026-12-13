@@ -959,6 +959,24 @@ impl PrintObject {
         // AUTO_CIRCLE_COMPENSATION_LIVE: without the segmentation below this is each layer's last
         // make_slices, so the compensation goes right before it (PrintObjectSlice.cpp:2385-2388).
         let circle_comp_after_mms = num_regions > 1 && !self.painted_submeshes.is_empty();
+        // R1050 XY_CONTOUR_HOLE_COMPENSATION_LIVE (faithful): PrintObjectSlice.cpp:2272-2383, the XY contour and hole
+        // size compensation of every layer before its make_slices, so lslices are made of the compensated slices (the
+        // first layer's lslices are its compensated slices before the Elephant foot, :2295-2307). The Elephant foot
+        // follows: in make_perimeters for one region, in the L0_EFC_MULTI_REGION step below for several (which also
+        // shrinks its trimming, :2370-2373). `=0`: no XY compensation (the earlier arm).
+        let xy_live = self.xy_compensation_live_scaled();
+        let l0_efc_multi_region = self.l0_efc_multi_region_applies();
+        if let Some((xy_contour_scaled, xy_hole_scaled)) = xy_live {
+            self.wire_layer_hierarchy();
+            for (li, layer) in self.layers.iter_mut().enumerate() {
+                crate::print_object_slice::xy_contour_hole_compensation_live(
+                    layer,
+                    xy_contour_scaled,
+                    xy_hole_scaled,
+                    !(li == 0 && l0_efc_multi_region),
+                );
+            }
+        }
         if !circle_comp_after_mms {
             self.apply_circle_compensation_live_all_layers();
         }
@@ -1166,12 +1184,7 @@ impl PrintObject {
         // branch: the merged layer is compensated once and every region is
         // trimmed by the result. =0 compensates each region's slices by
         // themselves in make_perimeters (the single-region branch, :2295-2313).
-        if crate::faithful_gate("L0_EFC_MULTI_REGION")
-            && crate::faithful_gate("L0_EFC")
-            && self.config.raft_layers == 0
-            && self.config.elephant_foot_compensation > 0.0
-            && self.layers.first().is_some_and(|l| l.regions().len() > 1)
-        {
+        if self.l0_efc_multi_region_applies() {
             use crate::clipper_utils::OffsetJoinType;
             // :2277-2279 `float(scale_(elefant_foot_compensation))`, :2368 `unscale<double>(elfoot)`.
             let elfoot = crate::scaled_f(self.config.elephant_foot_compensation) as f32;
@@ -1221,6 +1234,13 @@ impl PrintObject {
                         &ext_flow,
                         elfoot as f64 * crate::libslic3r::SCALING_FACTOR,
                     );
+                // :2370-2373 the negative XY compensation of the trimming (XY_CONTOUR_HOLE_COMPENSATION_LIVE).
+                let trimming = match xy_live {
+                    Some((xy_contour_scaled, xy_hole_scaled)) => {
+                        crate::print_object_slice::xy_compensation_trimming(trimming, xy_contour_scaled, xy_hole_scaled)
+                    }
+                    None => trimming,
+                };
                 let trimming_p = crate::geometry::to_polygons(&trimming);
                 // :2372-2378 trim surfaces
                 for region in layer.regions_mut().iter_mut() {
@@ -2583,7 +2603,13 @@ impl PrintObject {
         /// PrintObject.cpp:725-727
         /// C++: this->combine_infill();
         /// C++: m_print->throw_if_canceled();
-        // TODO: Port combine_infill()
+        // R1050 COMBINE_INFILL_LIVE (faithful): the live object's combine_infill (`=0`: no combination, as before).
+        if crate::faithful_gate("COMBINE_INFILL_LIVE") {
+            self.combine_infill_live();
+        }
+        if self.canceled.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(crate::Error::Cancelled);
+        }
 
         /// PrintObject.cpp:1051-1052
         /// C++: this->discover_sub_top_surfaces();
@@ -10461,6 +10487,206 @@ impl PrintObject {
     /// layer when it has an Elephant foot step still to come (the multi-region branch of the live slice,
     /// or `efc_step` in make_perimeters for one region): the pin compensates after that step
     /// (:2295-2387), and those places do it.
+    /// R1050 COMBINE_INFILL_LIVE: PrintObject.cpp:5724-5832 `void PrintObject::combine_infill()` on the live object:
+    /// combine the sparse infill of consecutive layers up to the sparse-infill nozzle diameter ("infill_combination").
+    /// The region config of this crate has no `infill_combination`, so the object's value is read (the same unless a
+    /// part or modifier sets its own); `nozzle_diameter_for_filament` (PrintConfig.cpp:454-469) is the float of the
+    /// live PrintConfig's one nozzle diameter.
+    fn combine_infill_live(&mut self) {
+        use crate::clipper::{ClipType, PolyFillType};
+        use crate::clipper_utils::ApplySafetyOffset;
+        use crate::print_config::InfillPattern;
+        use crate::support::support_common::cu;
+        use crate::surface::SurfaceType;
+        let n_layers = self.layers.len();
+        if n_layers == 0 {
+            return;
+        }
+        // Work on each region separately.
+        for region_id in 0..self.num_printing_regions() {
+            let Some(region) = self.printing_region(region_id) else { continue };
+            let (sparse_infill_density, sparse_infill_pattern) = (region.config().fill_density, region.config().fill_pattern);
+            //BBS
+            let enable_combine_infill = self.config.infill_combination;
+            if !enable_combine_infill || sparse_infill_density == 0. {
+                continue;
+            }
+            // Limit the number of combined layers to the sparse-infill nozzle diameter. Solid fill is not
+            // combined here and must not constrain the sparse-infill band size.
+            //FIXME limit the layer height to max_layer_height
+            let nozzle_diameter: f64 = self.print_config.nozzle_diameter as f32 as f64;
+            // define the combinations
+            let mut combine: Vec<usize> = vec![0; n_layers];
+            {
+                let mut current_height = 0.;
+                let mut num_layers = 0usize;
+                for layer_idx in 0..n_layers {
+                    let layer = &self.layers[layer_idx];
+                    if layer.id() == 0 {
+                        // Skip first print layer (which may not be first layer in array because of raft).
+                        continue;
+                    }
+                    // Check whether the combination of this layer with the lower layers' buffer
+                    // would exceed max layer height or max combined layer count.
+                    // BBS: automatically calculate how many layers should be combined
+                    if current_height + layer.height > nozzle_diameter + crate::libslic3r::EPSILON {
+                        // Append combination to lower layer.
+                        combine[layer_idx - 1] = num_layers;
+                        current_height = 0.;
+                        num_layers = 0;
+                    }
+                    current_height += layer.height;
+                    num_layers += 1;
+                }
+                // Append lower layers (if any) to uppermost layer.
+                combine[n_layers - 1] = num_layers;
+            }
+            // loop through layers to which we have assigned layers to combine
+            for layer_idx in 0..n_layers {
+                let num_layers = combine[layer_idx];
+                if num_layers <= 1 {
+                    continue;
+                }
+                // Get all the LayerRegion objects to be combined: layers layer_idx + 1 - num_layers ..= layer_idx.
+                let first = layer_idx + 1 - num_layers;
+                if self.layers[first..=layer_idx].iter().any(|l| l.regions().len() <= region_id) {
+                    continue;
+                }
+                // We need to perform a multi-layer intersection, so let's split it in pairs.
+                // Initialize the intersection with the candidates of the lowest layer.
+                let mut intersection = crate::surface::to_expolygons_ptr(
+                    &self.layers[first].regions()[region_id].fill_surfaces.filter_by_type(SurfaceType::Internal),
+                );
+                // Start looping from the second layer and intersect the current intersection with it.
+                // intersection_ex(const SurfacesPtr &, const ExPolygons &) (ClipperUtils.cpp).
+                for i in (first + 1)..=layer_idx {
+                    let subject = crate::surface::to_expolygons_ptr(
+                        &self.layers[i].regions()[region_id].fill_surfaces.filter_by_type(SurfaceType::Internal),
+                    );
+                    intersection = crate::clipper_utils::_clipper_ex(
+                        ClipType::ctIntersection,
+                        &cu::expolygons_provider(&subject),
+                        &cu::expolygons_provider(&intersection),
+                        ApplySafetyOffset::No,
+                        PolyFillType::pftNonZero,
+                    );
+                }
+                // LayerRegion::infill_area_threshold (LayerRegion.cpp:690-694): the solid infill flow's scaled spacing,
+                // squared.
+                let area_threshold = {
+                    let front = &self.layers[first];
+                    let layerm = &front.regions()[region_id];
+                    match layerm.flow(crate::flow::FlowRole::SolidInfill, front.height) {
+                        Ok(flow) => layerm.infill_area_threshold_with_flow(&flow),
+                        Err(_) => 0.,
+                    }
+                };
+                if !intersection.is_empty() && area_threshold > 0. {
+                    intersection.retain(|expoly| !(expoly.area() <= area_threshold));
+                }
+                if intersection.is_empty() {
+                    continue;
+                }
+                // intersection now contains the regions that can be combined across the full amount of layers,
+                // so let's remove those areas from all layers.
+                let (perimeter_w, solid_w) = {
+                    let top = &self.layers[layer_idx];
+                    let layerm = &top.regions()[region_id];
+                    (
+                        layerm.flow(crate::flow::FlowRole::Perimeter, top.height).map(|f| f.scaled_width()).unwrap_or(0),
+                        layerm.flow(crate::flow::FlowRole::SolidInfill, top.height).map(|f| f.scaled_width()).unwrap_or(0),
+                    )
+                };
+                let grows = matches!(
+                    sparse_infill_pattern,
+                    InfillPattern::Rectilinear
+                        | InfillPattern::Monotonic
+                        | InfillPattern::Grid
+                        | InfillPattern::Lattice2D
+                        | InfillPattern::Line
+                        | InfillPattern::Honeycomb
+                );
+                let clearance_offset: f32 = 0.5f32 * perimeter_w as f32
+                    // Because fill areas for rectilinear and honeycomb are grown
+                    // later to overlap perimeters, we need to counteract that too.
+                    + (if grows { 1.5f32 } else { 0.5f32 }) * solid_w as f32;
+                let mut intersection_with_clearance: crate::geometry::Polygons = Vec::with_capacity(intersection.len());
+                for expoly in &intersection {
+                    // offset(const ExPolygon &, const float delta) (ClipperUtils.cpp), jtMiter, miter limit 3.
+                    intersection_with_clearance.extend(cu::offset_expolygon(
+                        expoly,
+                        clearance_offset,
+                        cu::DEFAULT_JOIN_TYPE,
+                        cu::DEFAULT_MITER_LIMIT,
+                    ));
+                }
+                let mut thickness = 0.;
+                for i in first..=layer_idx {
+                    thickness += self.layers[i].height;
+                }
+                for i in first..=layer_idx {
+                    let layerm = &mut self.layers[i].regions_mut()[region_id];
+                    let internal = crate::geometry::to_polygons(&crate::surface::to_expolygons_ptr(
+                        &layerm.fill_surfaces.filter_by_type(SurfaceType::Internal),
+                    ));
+                    layerm.fill_surfaces.remove_type(SurfaceType::Internal);
+                    layerm.fill_surfaces.append_expolygons(
+                        cu::diff_ex(&internal, &intersection_with_clearance, ApplySafetyOffset::No),
+                        SurfaceType::Internal,
+                    );
+                    if i == layer_idx {
+                        // Apply surfaces back with adjusted depth to the uppermost layer.
+                        let mut templ = crate::surface::Surface::new(SurfaceType::Internal, crate::geometry::ExPolygon::default());
+                        templ.thickness = thickness;
+                        templ.thickness_layers = num_layers;
+                        layerm.fill_surfaces.append_expolygons_templ(intersection.clone(), &templ);
+                    } else {
+                        // Save void surfaces.
+                        layerm.fill_surfaces.append_expolygons(
+                            cu::intersection_ex(&internal, &intersection_with_clearance, ApplySafetyOffset::No),
+                            SurfaceType::InternalVoid,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// L0_EFC_MULTI_REGION (on): whether the live slice compensates a first layer of several regions for the
+    /// Elephant foot (PrintObjectSlice.cpp:2277-2280 `raft_layers == 0`, :2360-2378).
+    fn l0_efc_multi_region_applies(&self) -> bool {
+        crate::faithful_gate("L0_EFC_MULTI_REGION")
+            && crate::faithful_gate("L0_EFC")
+            && self.config.raft_layers == 0
+            && self.config.elephant_foot_compensation > 0.0
+            && self.layers.first().is_some_and(|l| l.regions().len() > 1)
+    }
+
+    /// R1050 XY_CONTOUR_HOLE_COMPENSATION_LIVE: PrintObjectSlice.cpp:2272-2276, `scaled<float>` of the object's
+    /// `xy_contour_compensation` and `xy_hole_compensation` (`float(value / SCALING_FACTOR)`), both 0 for a painted
+    /// object with several filaments. None with the gate off, with both values 0, or for a painted object: the pin
+    /// compensates a painted object after its segmentation, which the live slice runs after make_slices (not ported).
+    fn xy_compensation_live_scaled(&self) -> Option<(f32, f32)> {
+        if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || !self.painted_submeshes.is_empty() {
+            return None;
+        }
+        let sf = crate::libslic3r::SCALING_FACTOR;
+        // The settings loader keeps `xy_hole_compensation` in `xy_size_compensation` (PrintObjectConfig::set_deserialize's
+        // arm for the key; only `apply_key_value` fills both), so the hole value is read from there when the field of
+        // its own name is 0.
+        let xy_hole = if self.config.xy_hole_compensation != 0.0 {
+            self.config.xy_hole_compensation
+        } else {
+            self.config.xy_size_compensation
+        };
+        let xy_hole_scaled = (xy_hole / sf) as f32;
+        let xy_contour_scaled = (self.config.xy_contour_compensation / sf) as f32;
+        if xy_hole_scaled == 0.0 && xy_contour_scaled == 0.0 {
+            return None;
+        }
+        Some((xy_contour_scaled, xy_hole_scaled))
+    }
+
     fn apply_circle_compensation_live_all_layers(&mut self) {
         if !circle_compensation_live_gate() || !self.config.enable_circle_compensation {
             return;

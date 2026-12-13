@@ -89,6 +89,14 @@ opt-level = 3
 [profile.test.package.libcxx-sort]
 opt-level = 3
 
+# qhull 2020.2 (R1050): TriangleMesh's its_convex_hull runs it on whole meshes.
+[profile.dev.package.qhull-min]
+debug-assertions = false
+opt-level = 3
+
+[profile.test.package.qhull-min]
+opt-level = 3
+
 # Tests keep the engine's debug assertions on: several of them guard real
 # limits (the i32 ClipperLib path, for one) that a release build would pass
 # over silently. See crates/libslic3r-rs/HANDOFF.md, "Test status".

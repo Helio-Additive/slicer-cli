@@ -1,6 +1,11 @@
 //! mcut's include/mcut/mcut.h, as far as MeshBoolean.cpp's mcut namespace uses it: the handle and
-//! scalar typedefs and the enumerations whose values it passes or reads. The `mc*` entry points
-//! themselves (mcut.cpp) are not ported yet: `mcDispatch` runs the whole kernel.
+//! scalar typedefs and the enumerations whose values it passes or reads; and mcut.cpp's `mc*`
+//! entry points MeshBoolean.cpp calls (`mcCreateContext`, `mcDebugMessageCallback`,
+//! `mcDebugMessageControl`, `mcDispatch` with `mcEnqueueDispatch`, `mcGetConnectedComponents`
+//! with `mcEnqueueGetConnectedComponents`, `mcGetConnectedComponentData` with
+//! `mcEnqueueGetConnectedComponentData`, `mcReleaseConnectedComponents`, `mcReleaseContext`) over
+//! frontend.rs's `*_impl` functions. A C pointer is an `Option` (`None` is NULL); a `McVoid*`
+//! buffer is a byte slice the queries copy native-endian values into.
 //!
 //! A C enumeration takes the smallest underlying type that holds its values: those with
 //! `0xFFFFFFFF` and only non-negative values are `unsigned int`; `McResult`, which also has
@@ -17,6 +22,10 @@ pub struct McConnectedComponent(pub usize);
 /// mcut.h 95, `McContext` (an opaque handle: `struct McContext_T*`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct McContext(pub usize);
+
+/// mcut.h 102, `McEvent` (an opaque handle: `struct McEvent_T*`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct McEvent(pub usize);
 
 /// mcut.h 132, `McFlags`
 pub type McFlags = u32;
@@ -207,3 +216,311 @@ pub const MC_DISPATCH_FILTER_ALL: McDispatchFlags = MC_DISPATCH_FILTER_FRAGMENT_
 pub const MC_DISPATCH_ENFORCE_GENERAL_POSITION: McDispatchFlags = 1 << 15;
 /// mcut.h 426
 pub const MC_DISPATCH_ENFORCE_GENERAL_POSITION_ABSOLUTE: McDispatchFlags = 1 << 16;
+
+// =============================================================================================
+// mcut.cpp: the entry points MeshBoolean.cpp calls
+// =============================================================================================
+
+use crate::frontend::{api_exception_t, dispatch_mesh_t, pfn_mcDebugOutput_CALLBACK};
+
+/// `CATCH_POSSIBLE_EXCEPTIONS(per_thread_api_log_str)` around an `*_impl` call (frontend.h 57-77):
+/// the exception's message and McResult
+fn catch_possible_exceptions<T>(r: Result<T, api_exception_t>, per_thread_api_log_str: &mut String, return_value: &mut McResult) -> Option<T> {
+    match r {
+        Ok(v) => Some(v),
+        Err(e) => {
+            *per_thread_api_log_str = e.what().to_string();
+            *return_value = e.result();
+            None
+        }
+    }
+}
+
+/// the common tail of mcut.cpp's checked entry points: a message is printed to stderr and makes
+/// MC_INVALID_VALUE of a call that has no status yet
+fn report(function: &str, per_thread_api_log_str: &str, return_value: &mut McResult) {
+    if !per_thread_api_log_str.is_empty() {
+        eprintln!("{}(...) -> {}", function, per_thread_api_log_str);
+        if *return_value == MC_NO_ERROR {
+            // i.e. problem with basic local parameter checks
+            *return_value = MC_INVALID_VALUE;
+        }
+    }
+}
+
+/// mcut.cpp 36-58, `mcCreateContext(pOutContext, contextFlags)`: a context without helper
+/// threads
+#[allow(non_snake_case)]
+pub fn mcCreateContext(p_out_context: Option<&mut McContext>, context_flags: McFlags) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let per_thread_api_log_str;
+    match p_out_context {
+        None => {
+            per_thread_api_log_str = "context ptr undef (NULL)".to_string();
+            return_value = MC_INVALID_VALUE;
+        }
+        Some(p) => {
+            // no helper threads
+            crate::frontend::create_context_impl(p, context_flags, 0);
+            per_thread_api_log_str = String::new();
+        }
+    }
+    if return_value != MC_NO_ERROR {
+        eprintln!("mcCreateContext(...) -> {}", per_thread_api_log_str);
+    }
+    return_value
+}
+
+/// mcut.cpp 82-108, `mcDebugMessageCallback(context, cb, userParam)`
+#[allow(non_snake_case)]
+pub fn mcDebugMessageCallback(p_context: McContext, cb: Option<pfn_mcDebugOutput_CALLBACK>, user_param: usize) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if p_context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if cb.is_none() {
+        per_thread_api_log_str = "callback function ptr (param1) undef (NULL)".into();
+    } else {
+        let r = crate::frontend::debug_message_callback_impl(p_context, cb.expect("checked"), user_param);
+        catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value);
+    }
+    report("mcDebugMessageCallback", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 149-190, `mcDebugMessageControl(context, source, type, severity, enabled)` (the
+/// source check names MC_DEBUG_SOURCE_ALL twice and not MC_DEBUG_SOURCE_API: as the library)
+#[allow(non_snake_case)]
+pub fn mcDebugMessageControl(p_context: McContext, source: McDebugSource, type_: McDebugType, severity: McDebugSeverity, enabled: bool) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if p_context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if !(source == MC_DEBUG_SOURCE_ALL || source == MC_DEBUG_SOURCE_KERNEL || source == MC_DEBUG_SOURCE_ALL) {
+        per_thread_api_log_str = "debug source val (param1) invalid".into();
+    } else if !(type_ == MC_DEBUG_TYPE_ALL || type_ == MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR || type_ == MC_DEBUG_TYPE_ERROR || type_ == MC_DEBUG_TYPE_OTHER) {
+        per_thread_api_log_str = "debug type val (param2) invalid".into();
+    } else if !(severity == MC_DEBUG_SEVERITY_HIGH
+        || severity == MC_DEBUG_SEVERITY_MEDIUM
+        || severity == MC_DEBUG_SEVERITY_LOW
+        || severity == MC_DEBUG_SEVERITY_NOTIFICATION
+        || severity == MC_DEBUG_SEVERITY_ALL)
+    {
+        per_thread_api_log_str = "debug severity val (param3) invalid".into();
+    } else {
+        let r = crate::frontend::debug_message_control_impl(p_context, source, type_, severity, enabled);
+        catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value);
+    }
+    report("mcDebugMessageControl", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 430-523, `mcEnqueueDispatch(context, flags, src..., cut..., numEventsInWaitlist,
+/// pEventWaitList, pEvent)` with an empty wait list (MeshBoolean.cpp's only use, through
+/// `mcDispatch`): the parameter checks, then `dispatch_impl`
+#[allow(non_snake_case)]
+pub fn mcEnqueueDispatch(context: McContext, dispatch_flags: McFlags, src: &dispatch_mesh_t, cut: &dispatch_mesh_t, p_event: Option<&mut McEvent>) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if dispatch_flags == 0 {
+        per_thread_api_log_str = "dispatch flags unspecified".into();
+    } else if (dispatch_flags & MC_DISPATCH_REQUIRE_THROUGH_CUTS) != 0 && (dispatch_flags & MC_DISPATCH_FILTER_FRAGMENT_LOCATION_UNDEFINED) != 0 {
+        // The user states that she does not want a partial cut but yet also states that she
+        // wants to keep fragments with partial cuts. These two options are mutually exclusive!
+        per_thread_api_log_str = "use of mutually-exclusive flags: MC_DISPATCH_REQUIRE_THROUGH_CUTS & MC_DISPATCH_FILTER_FRAGMENT_LOCATION_UNDEFINED".into();
+    } else if (dispatch_flags & MC_DISPATCH_VERTEX_ARRAY_FLOAT) == 0 && (dispatch_flags & MC_DISPATCH_VERTEX_ARRAY_DOUBLE) == 0 {
+        per_thread_api_log_str = "dispatch vertex aray type unspecified".into();
+    } else if src.p_mesh_vertices.is_none() {
+        per_thread_api_log_str = "source-mesh vertex-position array ptr undef (NULL)".into();
+    } else if src.num_mesh_vertices < 3 {
+        per_thread_api_log_str = "invalid source-mesh vertex count".into();
+    } else if src.p_mesh_face_indices.is_none() {
+        per_thread_api_log_str = "source-mesh face-index array ptr undef (NULL)".into();
+    } else if src.num_mesh_faces < 1 {
+        per_thread_api_log_str = "invalid source-mesh vertex count".into();
+    } else if cut.p_mesh_vertices.is_none() {
+        per_thread_api_log_str = "cut-mesh vertex-position array ptr undef (NULL)".into();
+    } else if cut.num_mesh_vertices < 3 {
+        per_thread_api_log_str = "invalid cut-mesh vertex count".into();
+    } else if cut.p_mesh_face_indices.is_none() {
+        per_thread_api_log_str = "cut-mesh face-index array ptr undef (NULL)".into();
+    } else if cut.num_mesh_faces < 1 {
+        per_thread_api_log_str = "invalid cut-mesh vertex count".into();
+    } else if p_event.is_none() {
+        per_thread_api_log_str = "invalid event ptr (zero)".into();
+    } else {
+        let r = crate::frontend::dispatch_impl(context, dispatch_flags, src, cut);
+        if let Some(ev) = catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value) {
+            *p_event.expect("checked") = ev;
+        }
+    }
+    report("mcEnqueueDispatch", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 525-574, `mcDispatch(context, flags, src..., cut...)`: `mcEnqueueDispatch`, then the
+/// event waited on (its failure is the result) and released
+#[allow(non_snake_case)]
+pub fn mcDispatch(context: McContext, dispatch_flags: McFlags, src: &dispatch_mesh_t, cut: &dispatch_mesh_t) -> McResult {
+    let mut event = McEvent(MC_NULL_HANDLE);
+    let mut return_value = mcEnqueueDispatch(context, dispatch_flags, src, cut, Some(&mut event));
+    if return_value == MC_NO_ERROR {
+        // API parameter checks are fine
+        if event.0 != MC_NULL_HANDLE {
+            // event must exist to wait on and query
+            let mut waitliststatus = MC_NO_ERROR;
+            let _ = crate::frontend::wait_for_events_impl(&[event], &mut waitliststatus); // block until event of mcEnqueueDispatch is completed!
+            if waitliststatus != MC_NO_ERROR {
+                return_value = waitliststatus;
+            }
+            let _ = crate::frontend::release_events_impl(&[event]); // destroy
+        }
+    }
+    return_value
+}
+
+/// mcut.cpp 659-703, `mcEnqueueGetConnectedComponents(context, type, numEntries, pConnComps,
+/// numConnComps, 0, nullptr, pEvent)`
+#[allow(non_snake_case)]
+pub fn mcEnqueueGetConnectedComponents(
+    context: McContext,
+    connected_component_type: McConnectedComponentType,
+    num_entries: u32,
+    p_conn_comps: Option<&mut [McConnectedComponent]>,
+    num_conn_comps: Option<&mut u32>,
+    p_event: Option<&mut McEvent>,
+) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if connected_component_type == 0 {
+        per_thread_api_log_str = "invalid type-parameter (param1) (0)".into();
+    } else if num_conn_comps.is_none() && p_conn_comps.is_none() {
+        per_thread_api_log_str = "output parameters undef (param3 & param4)".into();
+    } else if p_event.is_none() {
+        per_thread_api_log_str = "invalid event ptr (zero)".into();
+    } else {
+        let r = crate::frontend::get_connected_components_impl(context, connected_component_type, num_entries, p_conn_comps, num_conn_comps);
+        if let Some(ev) = catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value) {
+            *p_event.expect("checked") = ev;
+        }
+    }
+    report("mcEnqueueGetConnectedComponents", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 705-726, `mcGetConnectedComponents(context, type, numEntries, pConnComps,
+/// numConnComps)`: the enqueued query, its event waited on and released (even when the
+/// parameter checks failed, if an event was made)
+#[allow(non_snake_case)]
+pub fn mcGetConnectedComponents(
+    context: McContext,
+    connected_component_type: McConnectedComponentType,
+    num_entries: u32,
+    p_conn_comps: Option<&mut [McConnectedComponent]>,
+    num_conn_comps: Option<&mut u32>,
+) -> McResult {
+    let mut event = McEvent(MC_NULL_HANDLE);
+    let mut return_value = mcEnqueueGetConnectedComponents(context, connected_component_type, num_entries, p_conn_comps, num_conn_comps, Some(&mut event));
+    if event.0 != MC_NULL_HANDLE {
+        // event must exist to wait on and query
+        let mut waitliststatus = MC_NO_ERROR;
+        let _ = crate::frontend::wait_for_events_impl(&[event], &mut waitliststatus);
+        if waitliststatus != MC_NO_ERROR {
+            return_value = waitliststatus;
+        }
+        let _ = crate::frontend::release_events_impl(&[event]); // destroy
+    }
+    return_value
+}
+
+/// mcut.cpp 728-775, `mcEnqueueGetConnectedComponentData(context, cc, queryFlags, bytes, pMem,
+/// pNumBytes, 0, nullptr, pEvent)` (a null context is reported but the checks go on with the
+/// component, as the library's two separate `if`s)
+#[allow(non_snake_case)]
+pub fn mcEnqueueGetConnectedComponentData(
+    context: McContext,
+    conn_comp_id: McConnectedComponent,
+    query_flags: McFlags,
+    bytes: McSize,
+    p_mem: Option<&mut [u8]>,
+    p_num_bytes: Option<&mut McSize>,
+    p_event: Option<&mut McEvent>,
+) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    }
+    if conn_comp_id.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "connected component ptr (param1) undef (NULL)".into();
+    } else if query_flags == 0 {
+        per_thread_api_log_str = "flags (param1) undef (0)".into();
+    } else if bytes != 0 && p_mem.is_none() {
+        per_thread_api_log_str = "null parameter (param3 & param4)".into();
+    } else if p_event.is_none() {
+        per_thread_api_log_str = "invalid event ptr (zero)".into();
+    } else {
+        let r = crate::frontend::get_connected_component_data_impl(context, conn_comp_id, query_flags, bytes, p_mem, p_num_bytes);
+        if let Some(ev) = catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value) {
+            *p_event.expect("checked") = ev;
+        }
+    }
+    report("mcEnqueueGetConnectedComponentData", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 777-800, `mcGetConnectedComponentData(context, cc, queryFlags, bytes, pMem,
+/// pNumBytes)`: the enqueued query, its event waited on and released
+#[allow(non_snake_case)]
+pub fn mcGetConnectedComponentData(context: McContext, conn_comp_id: McConnectedComponent, query_flags: McFlags, bytes: McSize, p_mem: Option<&mut [u8]>, p_num_bytes: Option<&mut McSize>) -> McResult {
+    let mut event = McEvent(MC_NULL_HANDLE);
+    let mut return_value = mcEnqueueGetConnectedComponentData(context, conn_comp_id, query_flags, bytes, p_mem, p_num_bytes, Some(&mut event));
+    if event.0 != MC_NULL_HANDLE {
+        // event must exist to wait on and query
+        let mut waitliststatus = MC_NO_ERROR;
+        let _ = crate::frontend::wait_for_events_impl(&[event], &mut waitliststatus);
+        if waitliststatus != MC_NO_ERROR {
+            return_value = waitliststatus;
+        }
+        let _ = crate::frontend::release_events_impl(&[event]); // destroy
+    }
+    return_value
+}
+
+/// mcut.cpp 833-865, `mcReleaseConnectedComponents(context, numConnComps, pConnComps)`
+#[allow(non_snake_case)]
+pub fn mcReleaseConnectedComponents(context: McContext, num_conn_comps: u32, p_conn_comps: Option<&[McConnectedComponent]>) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else if num_conn_comps > 0 && p_conn_comps.is_none() {
+        per_thread_api_log_str = "invalid pointer to connected components".into();
+    } else if num_conn_comps == 0 && p_conn_comps.is_some() {
+        per_thread_api_log_str = "number of connected components not set".into();
+    } else {
+        let r = crate::frontend::release_connected_components_impl(context, num_conn_comps, p_conn_comps);
+        catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value);
+    }
+    report("mcReleaseConnectedComponents", &per_thread_api_log_str, &mut return_value);
+    return_value
+}
+
+/// mcut.cpp 867-890, `mcReleaseContext(context)`
+#[allow(non_snake_case)]
+pub fn mcReleaseContext(context: McContext) -> McResult {
+    let mut return_value = MC_NO_ERROR;
+    let mut per_thread_api_log_str = String::new();
+    if context.0 == MC_NULL_HANDLE {
+        per_thread_api_log_str = "context ptr (param0) undef (NULL)".into();
+    } else {
+        let r = crate::frontend::release_context_impl(context);
+        catch_possible_exceptions(r, &mut per_thread_api_log_str, &mut return_value);
+    }
+    report("mcReleaseContext", &per_thread_api_log_str, &mut return_value);
+    return_value
+}

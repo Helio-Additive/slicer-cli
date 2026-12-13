@@ -8822,6 +8822,113 @@ fn toolchange_wipe_fields(line: &str) -> Option<(bool, bool)> {
 }
 
 impl TimeProcessor {
+    /// GCodeProcessor.cpp:1307-1365 `void GCodeProcessor::TimeProcessor::handle_offsets_of_first_process(offsets,
+    /// moves, filament_blocks, extruder_blocks, skippable_blocks, machine_start_gcode_end_line_id,
+    /// machine_end_gcode_start_line_id)`: after the first pass, which inserted `offsets[i].1` lines at line
+    /// `offsets[i].0`, every move's gcode id and every block's ids move by the lines inserted before them. The ids are
+    /// `unsigned int`: the additions wrap. `post_process_with_context` reads the same ids off the first pass's output.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_offsets_of_first_process(
+        &self,
+        offsets: &[(u32, u32)],
+        moves: &mut [MoveVertex],
+        filament_blocks: &mut [FilamentUsageBlock],
+        extruder_blocks: &mut [ExtruderUsageBlcok],
+        skippable_blocks: &mut [(u32, u32)],
+        machine_start_gcode_end_line_id: &mut u32,
+        machine_end_gcode_start_line_id: &mut u32,
+    ) {
+        // :1316-1327 process moves
+        {
+            let mut curr_offset_id: u32 = 0;
+            let mut total_offset: u32 = 0;
+            for mv in moves.iter_mut() {
+                while curr_offset_id < offsets.len() as u32 && offsets[curr_offset_id as usize].0 <= mv.gcode_id {
+                    total_offset = total_offset.wrapping_add(offsets[curr_offset_id as usize].1);
+                    curr_offset_id += 1;
+                }
+                mv.gcode_id = mv.gcode_id.wrapping_add(total_offset);
+            }
+        }
+
+        // :1329-1337
+        let mut offset_line_id: Vec<u32> = vec![0; offsets.len()];
+        let mut prefix_sum_offset: Vec<u32> = vec![0; offsets.len()];
+        let mut sum: u32 = 0;
+        for idx in 0..offsets.len() {
+            sum = sum.wrapping_add(offsets[idx].1);
+            offset_line_id[idx] = offsets[idx].0;
+            prefix_sum_offset[idx] = sum;
+        }
+        // :1338-1346 get_offset_before_line_id: std::upper_bound over offset_line_id, libc++'s loop
+        // (__upper_bound: halve the length, step past the middle while `!(value < *middle)`), which decides the
+        // answer when the offsets are not sorted.
+        let get_offset_before_line_id = |line_id: u32| -> u32 {
+            if line_id == u32::MAX {
+                return 0;
+            }
+            let mut it = 0usize;
+            let mut len = offset_line_id.len();
+            while len != 0 {
+                let half = len / 2;
+                let m = it + half;
+                if line_id < offset_line_id[m] {
+                    len = half;
+                } else {
+                    it = m + 1;
+                    len -= half + 1;
+                }
+            }
+            if it == 0 {
+                return 0;
+            }
+            prefix_sum_offset[it - 1]
+        };
+
+        // :1348-1351
+        for block in filament_blocks.iter_mut() {
+            block.lower_gcode_id = block.lower_gcode_id.wrapping_add(get_offset_before_line_id(block.lower_gcode_id));
+            block.upper_gcode_id = block.upper_gcode_id.wrapping_add(get_offset_before_line_id(block.upper_gcode_id));
+        }
+        // :1352-1357
+        for block in extruder_blocks.iter_mut() {
+            block.start_id = block.start_id.wrapping_add(get_offset_before_line_id(block.start_id));
+            block.end_id = block.end_id.wrapping_add(get_offset_before_line_id(block.end_id));
+            block.post_extrusion_start_id =
+                block.post_extrusion_start_id.wrapping_add(get_offset_before_line_id(block.post_extrusion_start_id));
+            block.post_extrusion_end_id =
+                block.post_extrusion_end_id.wrapping_add(get_offset_before_line_id(block.post_extrusion_end_id));
+        }
+        // :1359-1362
+        for block in skippable_blocks.iter_mut() {
+            block.0 = block.0.wrapping_add(get_offset_before_line_id(block.0));
+            block.1 = block.1.wrapping_add(get_offset_before_line_id(block.1));
+        }
+        // :1364-1365
+        *machine_start_gcode_end_line_id =
+            machine_start_gcode_end_line_id.wrapping_add(get_offset_before_line_id(*machine_start_gcode_end_line_id));
+        *machine_end_gcode_start_line_id =
+            machine_end_gcode_start_line_id.wrapping_add(get_offset_before_line_id(*machine_end_gcode_start_line_id));
+    }
+
+    /// GCodeProcessor.cpp:1367-1378 `void GCodeProcessor::TimeProcessor::handle_offsets_of_second_process(const
+    /// InsertedLinesMap& inserted_operation_lines, std::vector<GCodeProcessorResult::MoveVertex>& moves)`: every move's
+    /// gcode id moves by the lines the second pass inserted before it (an `int` total added to the `unsigned int` id).
+    pub fn handle_offsets_of_second_process(&self, inserted_operation_lines: &InsertedLinesMap, moves: &mut [MoveVertex]) {
+        let mut total_offset: i32 = 0;
+        let mut iter = inserted_operation_lines.iter().peekable();
+        for mv in moves.iter_mut() {
+            while let Some((&line, lines)) = iter.peek() {
+                if line >= mv.gcode_id {
+                    break;
+                }
+                total_offset = total_offset.wrapping_add(lines.len() as i32);
+                iter.next();
+            }
+            mv.gcode_id = mv.gcode_id.wrapping_add(total_offset as u32);
+        }
+    }
+
     /// GCodeProcessor.cpp:571-1300 `TimeProcessor::post_process(filename, moves, lines_ends, context)`
     /// with the pre-heating pass: the first pass (M73 lines, :1012-1124) and its block collection, the
     /// offsets (:1307-1365, applied by reading the ids off the first pass's output, which is what

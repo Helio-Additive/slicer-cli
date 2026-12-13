@@ -315,7 +315,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1049) |
+| Fixture | As brought over (R808) | Now (R1050) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -326,12 +326,12 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1049:
+missing most often. Lines of the oracle's body the port has verbatim, at R1050:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
 and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1049 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+On the H2D Majora job, R1050 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
 4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
 two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
@@ -792,6 +792,21 @@ from 2,864,040 to 2,863,693 lines in order and the H2D job from 4,614,342 and
 own reruns. The Benchys and the one hundred and ninety-two identical jobs keep
 their bytes.
 
+R1050 was cut short twice by a usage limit and holds what its four workers
+had finished and checked. XY contour and hole compensation runs on the live
+slicing path (PrintObjectSlice.cpp 2271-2330), `infill_combination` combines
+the sparse infill of several layers (PrintObject.cpp 5724-5832), and a path
+takes the first layer's speed, acceleration and flow only when its height
+reaches the bed (GCode.hpp 716-718), which was the difference with solid
+ironing. `its_convex_hull` runs on `crates/qhull-min` through a port of
+qhull's C++ interface (TriangleMesh.cpp 1737-1818), vertices and faces equal
+to the pin's. Several model files without `--slice` are sliced together as
+slicer_cli places them (cli_model_load.cpp 280-378). `crates/mcut-min` has
+mcut's entry points, and MeshBoolean's mcut functions give the pin's results
+on it. Majora and the H2D job stay byte-identical to the one-worker
+`slicer_cli`. Thirty-three jobs joined the byte-identical list, two hundred and twenty-five in
+all. The fixtures keep their bytes.
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1040,7 +1055,9 @@ object per build item, and the arrangement's settings read as doubles
 
 - Plate origin (#35): it only matters once a plate selection is added; plate 1's
   origin is 0.
-- Several model files (#35): a job of two model files is refused. `slicer_cli`
+- Several model files (#35): without `--slice` they are sliced together,
+  placed as on load and not arranged (R1050, main.cpp 11028-11036). With
+  `--slice`, `slicer_cli`
   arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
   engine has the no-fit polygon of two convex shapes and the placer's bed and
   vertex helpers (R1026), the optimizer (`crate::nlopt`) and the placer's
@@ -1109,16 +1126,17 @@ object per build item, and the arrangement's settings read as doubles
   them, while a `slicer_cli-rust` under `target/` does: the two differ for
   PETG, PCTG, ASA-CF, ASA-AERO, TPU-AMS, PETG-CF and ABS-Aero, which no
   reference job uses.
-- XY contour and hole compensation (`xy_contour_compensation`,
-  `xy_hole_compensation`; PrintObjectSlice.cpp 2271-2330): the live
-  slicing path does not apply it (the tee at 0.05 is 59.63% in order).
-  Also short of the pin on the tee: `infill_combination` (87.54%),
-  `reduce_crossing_wall` (97.48%) and solid ironing (99.78%).
+- XY contour and hole compensation is applied since R1050; two Benchy jobs
+  with `xy_hole_compensation` 0.1 are at 99.86% and 99.87% in order (the
+  geometry is equal; empty gap-fill comments and cooling speeds differ on
+  five layers). `reduce_crossing_wall` (97.48% on the tee): the live
+  travels never call the ported AvoidCrossingPerimeters. The Hilbert curve
+  is at 99.94% (its clip is an approximation).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 58.4% of the
-  symbols libslic3r uses from those libraries are ported or verified (239
+  R1041 is that only mathematics for slicing is ported. 61.4% of the
+  symbols libslic3r uses from those libraries are ported or verified (251
   of 409; 35 of them mcut.h's enumerators and typedefs), and 25
   engine call sites still use a crates.io stand-in (nalgebra, earcutr and
   boostvoronoi: twenty-two in the off arms of faithful gates, and
@@ -1134,14 +1152,16 @@ object per build item, and the arrangement's settings read as doubles
   `preprocess` and `orient`) is under way in `crates/qhull-min`, from
   qhull 2020.2, the version the engine links (`references/` carries
   2015's): `qh_qhull` with its merges, `qh_triangulate` and
-  `qh_prepare_output` are bit for bit (R1048); Qhull::runQhull's setup,
-  the output check and the facet readout, then `its_convex_hull`, are not
-  ported yet. In `crates/mcut-min` the kernel's `dispatch` (9,138 lines)
-  and `preproc` up to the output conversion are ported and verified
-  (R1048), with the floating-polygon partitioning and the connected
-  components and maps the front end reads, but for the exhaustive sealing
-  arms preproc never asks for; the mc* entry points and MeshBoolean's mcut
-  path are not. CGAL's corefinement takes three orders
+  `qh_prepare_output` are bit for bit (R1048), and `its_convex_hull` runs
+  on it through a port of `orgQhull::Qhull`, its facets, vertices and
+  points (R1050); Orient's `orient` over a model is ported and its test
+  is in the tree. In `crates/mcut-min` the kernel's `dispatch` (9,138
+  lines), `preproc`, the floating-polygon partitioning, the connected
+  components and maps, the mc* entry points and every connected-component
+  query are ported and verified
+  (R1048, R1050), but for the exhaustive sealing arms preproc never asks
+  for; MeshBoolean's mcut functions give the pin's results on it in a
+  native test and are not wired to a live caller yet. CGAL's corefinement takes three orders
   from where the allocator placed memory (the two meshes, the face and
   edge box lists, the triangulation's face blocks): the port takes them as
   inputs, and MeshBoolean and CutSurface fix them (the pin's own layout

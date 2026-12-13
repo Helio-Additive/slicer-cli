@@ -59,6 +59,13 @@ pub(crate) fn several_model_files_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_SEVERAL_MODEL_FILES")
 }
 
+/// R1050 (gate CLI_SEVERAL_MODEL_FILES_OUTPUT, faithful): several STL model files without `--slice`, sliced together
+/// to `-o` and placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180). `=0` refuses
+/// them as before.
+pub(crate) fn several_model_files_output_enabled() -> bool {
+    native_tokens() && slicer::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT")
+}
+
 pub(crate) fn temperature_options_enabled() -> bool {
     native_tokens() && slicer::faithful_gate("CLI_TEMPERATURE_OPTIONS")
 }
@@ -289,7 +296,11 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
-    if inputs.len() > 1 && slice_plate.is_none() {
+    if inputs.len() > 1
+        && slice_plate.is_none()
+        && !(several_model_files_output_enabled()
+            && inputs.iter().all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))))
+    {
         return Err(multiple_models());
     }
     // R1032: `--slice` here arranges model files; a project's plates are not taken yet.

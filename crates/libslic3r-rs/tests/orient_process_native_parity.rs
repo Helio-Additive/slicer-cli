@@ -3,8 +3,10 @@
 //! (area_cumulation_accurate over the faces and the hull, add_principal_axes, add_supplements, remove_duplicates),
 //! the cost of each candidate (project_vertices, get_features, target_function) in libc++'s
 //! `std::unordered_map<Vec3f, CostItems, VecHash>`, libc++'s `std::sort` by unprintability and the flip check; the
-//! orientations, areas_cooling and the returned direction bit for bit. The crate has no port of qhull, so each case
-//! carries what the pin's preprocess() computed, the convex hull included.
+//! orientations, areas_cooling and the returned direction bit for bit. Each case carries what the pin's
+//! preprocess() computed, the convex hull included: since R1050 the port's preprocess() computes the hull itself (qhull
+//! 2020.2 "Qt", crates/qhull-min); every member and the hull's vertices and faces must equal the pin's, and process()
+//! runs on the port's own preprocess state and hull.
 use nalgebra::{DMatrix, DVector, Vector3};
 use slicer::normal_utils::indexed_triangle_set;
 use slicer::orient::{AutoOrienter, OrientParams};
@@ -110,7 +112,7 @@ fn orient_process_matches_the_pin() {
     let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/orient_process/vectors.txt.gz")).expect("vectors");
     let mut text = String::new();
     flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    let (mut cases, mut bad_orient, mut bad_cool, mut bad_best, mut bad_pre) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut cases, mut bad_orient, mut bad_cool, mut bad_best, mut bad_pre, mut bad_hull) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut first: Option<String> = None;
     for (ln, row) in text.lines().enumerate() {
         let mut r = Reader { t: row.split_ascii_whitespace().collect(), at: 0 };
@@ -135,9 +137,14 @@ fn orient_process_matches_the_pin() {
         let want_cool = r.vx();
         let want_best = [r.d(), r.d(), r.d()];
         assert_eq!(r.at, r.t.len(), "line {}", ln + 1);
-        // preprocess() of the port on the same mesh and hull: every member as the pin's
+        // preprocess() of the port on the same mesh (its own convex_hull_3d): every member as the pin's
         let mut pre = orienter();
-        pre.preprocess(&its, &[], &hull);
+        let own_hull = pre.preprocess(&its, &[]);
+        let hbits = |h: &indexed_triangle_set| -> (Vec<[u32; 3]>, Vec<[i32; 3]>) { (bits(&h.vertices), h.indices.iter().map(|i| [i[0], i[1], i[2]]).collect()) };
+        if hbits(&own_hull) != hbits(&hull) {
+            bad_hull += 1;
+            first.get_or_insert(format!("line {}: convex hull differs ({} / {} vertices, {} / {} faces)", ln + 1, own_hull.vertices.len(), hull.vertices.len(), own_hull.indices.len(), hull.indices.len()));
+        }
         let mbits = |m: &DMatrix<f32>| -> Vec<u32> { m.iter().map(|x| x.to_bits()).collect() };
         let vbits = |v: &DVector<f32>| -> Vec<u32> { v.iter().map(|x| x.to_bits()).collect() };
         if bits(&pre.face_normals) != bits(&ao.face_normals)
@@ -163,7 +170,9 @@ fn orient_process_matches_the_pin() {
                 vbits(&pre.areas_hull) == vbits(&ao.areas_hull)
             ));
         }
-        let best = ao.process(&its, &hull, area, radius, volume);
+        let _ = &mut ao;
+        let best = pre.process(&its, &own_hull, area, radius, volume);
+        let ao = pre;
         cases += 1;
         if bits(&ao.orientations) != bits(&want_orient) {
             bad_orient += 1;
@@ -180,7 +189,7 @@ fn orient_process_matches_the_pin() {
             first.get_or_insert(format!("line {}: best got {:?} want {:?}", ln + 1, best, want_best));
         }
     }
-    eprintln!("orient_process: {cases} meshes; preprocess differs in {bad_pre}; orientations differ in {bad_orient}, areas_cooling in {bad_cool}, the result in {bad_best}");
+    eprintln!("orient_process: {cases} meshes; convex hull differs in {bad_hull}, preprocess in {bad_pre}; orientations differ in {bad_orient}, areas_cooling in {bad_cool}, the result in {bad_best}");
     assert_eq!(cases, 90);
-    assert_eq!((bad_pre, bad_orient, bad_cool, bad_best), (0, 0, 0, 0), "{}", first.unwrap_or_default());
+    assert_eq!((bad_hull, bad_pre, bad_orient, bad_cool, bad_best), (0, 0, 0, 0, 0), "{}", first.unwrap_or_default());
 }

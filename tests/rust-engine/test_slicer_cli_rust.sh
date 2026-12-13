@@ -175,10 +175,10 @@ expect_exit explicit-nozzle-mapping 0 -- python3 "$ROOT/tests/rust-engine/explic
 expect_exit printer-default-plate 0 -- python3 "$ROOT/tests/rust-engine/printer_default_plate.py" "$BIN"
 expect_exit settings-nozzle-stats 0 -- python3 "$ROOT/tests/rust-engine/settings_nozzle_stats.py" "$BIN"
 expect_exit object-layer-heights 0 -- python3 "$ROOT/tests/rust-engine/object_layer_heights.py" "$BIN"
-# The pin's brim (LIVE_BRIM_PIN): every job that matches slicer_cli byte for byte. Not yet: the job with two
-# model files (slicer_cli-rust takes one). The one with supports is in since R1026 (the supports' brim,
-# then the supports with one travel to their first path, GCode.cpp 7611).
-expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,project-outer-only,project-auto,outer-only-support
+# The pin's brim (LIVE_BRIM_PIN): every job that matches slicer_cli byte for byte. The one with supports is in since
+# R1026 (the supports' brim, then the supports with one travel to their first path, GCode.cpp 7611); the one with
+# two model files since R1050 (CLI_SEVERAL_MODEL_FILES_OUTPUT: placed as on load, not arranged).
+expect_exit live-brim 0 -- python3 "$ROOT/tests/rust-engine/live_brim.py" "$BIN" --jobs auto-tall-box,auto-block,outer-only,outer-only-gap,inner-only-ring,outer-and-inner-ring,no-brim,outer-only-two-objects,project-outer-only,project-auto,outer-only-support
 # R1048: the brim keeps out of the fake prime tower made before it (BRIM_FAKE_WIPE_TOWER, Brim.cpp 1096-1104).
 expect_exit brim-fake-wipe-tower 0 -- python3 "$ROOT/tests/rust-engine/brim_fake_wipe_tower.py" "$BIN"
 expect_exit foreign-3mf-defaults 0 -- python3 "$ROOT/tests/rust-engine/foreign_3mf_defaults.py" "$BIN"
@@ -317,6 +317,18 @@ expect_exit fill-plane-path 0 -- python3 "$ROOT/tests/rust-engine/fill_plane_pat
 
 # The regular travel acceleration before an unlift (GCodeWriter.cpp 851-860, 765-780): the tee with one wall.
 expect_exit unlift-travel-acceleration 0 -- python3 "$ROOT/tests/rust-engine/unlift_travel_acceleration.py" "$BIN"
+
+# The XY contour and hole size compensation of every layer (PrintObjectSlice.cpp 2272-2383, 2415-2447): the tee,
+# the Benchy and a cube with a modifier part, with and without the Elephant foot.
+expect_exit xy-contour-hole-compensation 0 -- python3 "$ROOT/tests/rust-engine/xy_contour_hole_compensation.py" "$BIN"
+
+# Sparse infill combined over several layers (PrintObject.cpp 5724-5832, infill_combination): the tee and a cube with
+# a modifier part.
+expect_exit infill-combination 0 -- python3 "$ROOT/tests/rust-engine/infill_combination.py" "$BIN"
+
+# The first layer's ironing does not touch the bed (GCode.hpp 716-718 path_touches_bed): its own speed and the
+# default acceleration.
+expect_exit first-layer-ironing 0 -- python3 "$ROOT/tests/rust-engine/first_layer_ironing.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

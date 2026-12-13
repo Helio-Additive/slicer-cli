@@ -1325,12 +1325,21 @@ impl AutoOrienter {
 }
 
 impl AutoOrienter {
-    /// Orient.cpp 189-231 `void preprocess()`: the faces' normals (`its_face_normals`), quantized normals and areas
-    /// (`its.facet_area`), whether each face is an exterior-appearance face, and the same for the convex hull. The pin
-    /// computes the hull itself (`mesh->convex_hull_3d()`, qhull's "Qt" hull: the crate has no port of qhull) and
-    /// reads `its.get_property(i).type`; the port takes the hull and the appearance flags (one per face, or empty
-    /// for a mesh without face properties, where `get_property` gives the default type) from the caller (R1045).
-    pub fn preprocess(
+    /// Orient.cpp 186-232 `void preprocess()`: the faces' normals (`its_face_normals`), quantized normals and areas
+    /// (`its.facet_area`), whether each face is an exterior-appearance face, and the same for the convex hull
+    /// `mesh->convex_hull_3d()` (TriangleMesh.cpp 560-566: `TriangleMesh(its_convex_hull(this->its))`, whose
+    /// constructor keeps the set as it is, :89-98), on qhull 2020.2 "Qt" (crates/qhull-min, R1050). The pin reads
+    /// `its.get_property(i).type`; the port takes the appearance flags from the caller (one per face, or empty for a
+    /// mesh without face properties, where `get_property` gives the default type). Returns the hull
+    /// (`mesh_convex_hull.its`), which `process()` reads.
+    pub fn preprocess(&mut self, its: &crate::normal_utils::indexed_triangle_set, exterior_appearance: &[bool]) -> crate::normal_utils::indexed_triangle_set {
+        let hull = crate::triangle_mesh::its_convex_hull(&its.vertices); // mesh->convex_hull_3d().its
+        self.preprocess_with_hull(its, exterior_appearance, &hull);
+        hull
+    }
+
+    /// The body of [`AutoOrienter::preprocess`] on a hull the caller computed (R1045's signature).
+    pub fn preprocess_with_hull(
         &mut self,
         its: &crate::normal_utils::indexed_triangle_set,
         exterior_appearance: &[bool],
@@ -1676,4 +1685,196 @@ pub fn orient_for_cooling(mesh: &mut crate::model::ModelMesh, fan_dir: FanDirect
         Some(&mut rotation_matrix),
     );
     crate::triangle_mesh::TriangleMeshRotateVec3d::rotate(mesh, angle as f32, &axis);
+}
+
+/// `memcpy(&orienter.params, &params_area, sizeof(orienter.params))` (Orient.cpp 715): OrientParamsArea and
+/// OrientParams have the same members in the same order (Orient.hpp 52-98 / 101-147), so the copy is member by member.
+pub fn orient_params_from_area(a: &OrientParamsArea) -> OrientParams {
+    OrientParams {
+        tar_a: a.tar_a,
+        tar_b: a.tar_b,
+        relative_f: a.relative_f,
+        contour_f: a.contour_f,
+        bottom_f: a.bottom_f,
+        bottom_hull_f: a.bottom_hull_f,
+        tar_c: a.tar_c,
+        tar_d: a.tar_d,
+        tar_e: a.tar_e,
+        first_lay_h: a.first_lay_h,
+        vector_tol: a.vector_tol,
+        negl_face_size: a.negl_face_size,
+        ascent: a.ascent,
+        plafond_adv: a.plafond_adv,
+        contour_amount: a.contour_amount,
+        ov_h: a.ov_h,
+        height_offset: a.height_offset,
+        height_log: a.height_log,
+        height_log_k: a.height_log_k,
+        laf_max: a.laf_max,
+        laf_min: a.laf_min,
+        tar_laf: a.tar_laf,
+        tar_proj_area: a.tar_proj_area,
+        bottom_min: a.bottom_min,
+        bottom_max: a.bottom_max,
+        height_to_bottom_hull_ratio_min: a.height_to_bottom_hull_ratio_min,
+        bottom_hull_max: a.bottom_hull_max,
+        apperance_face_supp: a.apperance_face_supp,
+        overhang_angle: a.overhang_angle,
+        use_low_angle_face: a.use_low_angle_face,
+        min_volume: a.min_volume,
+        fun_dir: a.fun_dir,
+        parallel: a.parallel,
+    }
+}
+
+impl AutoOrienter {
+    /// The members of a new AutoOrienter before `preprocess()` (Orient.cpp 59-79: Eigen's default-constructed
+    /// matrices are empty, `params` default-constructed, `has_cooling_fan = false`).
+    pub fn with_params(params: OrientParams, has_cooling_fan: bool) -> Self {
+        AutoOrienter {
+            face_count_hull: 0,
+            normals: DMatrix::zeros(0, 0),
+            normals_quantize: DMatrix::zeros(0, 0),
+            normals_hull: DMatrix::zeros(0, 0),
+            normals_hull_quantize: DMatrix::zeros(0, 0),
+            areas: DVector::zeros(0),
+            areas_hull: DVector::zeros(0),
+            is_apperance: DVector::zeros(0),
+            z_projected: DMatrix::zeros(0, 0),
+            z_max: DVector::zeros(0),
+            z_max_hull: DVector::zeros(0),
+            z_median: DVector::zeros(0),
+            z_mean: DVector::zeros(0),
+            areas_cooling: DVector::zeros(0),
+            face_normals: Vec::new(),
+            face_normals_hull: Vec::new(),
+            params,
+            has_cooling_fan,
+            orientations: Vec::new(),
+        }
+    }
+
+    /// Orient.cpp 105-109 `AutoOrienter(TriangleMesh* mesh_)`: default params, then `preprocess()` on the mesh (a mesh
+    /// whose faces carry no properties: `get_property(i).type` is the default, not an exterior-appearance face).
+    /// Returns the orienter and `mesh_convex_hull.its`.
+    pub fn new_on_mesh(mesh: &crate::model::ModelMesh) -> (Self, crate::normal_utils::indexed_triangle_set) {
+        let mut orienter = Self::with_params(OrientParams::default(), false);
+        let hull = orienter.preprocess(&mesh.its, &[]);
+        (orienter, hull)
+    }
+
+    /// Orient.cpp 87-103 `AutoOrienter(OrientMesh*, const OrientParams&, progressind, stopcond)`: the params, the
+    /// mesh's cooling fan, `params.ASCENT = cos(PI - orient_mesh->overhang_angle * PI / 180)` (the per-object overhang
+    /// angle, a double), then `preprocess()`. Returns the orienter, `mesh->its` as a float set (OrientMesh::mesh is
+    /// the crate's f64 mesh of float coordinates) and `mesh_convex_hull.its`.
+    pub fn new_on_orient_mesh(
+        orient_mesh: &OrientMesh,
+        params: &OrientParams,
+    ) -> (Self, crate::model::ModelMesh, crate::normal_utils::indexed_triangle_set) {
+        let mut orienter = Self::with_params(params.clone(), orient_mesh.has_cooling_fan);
+        orienter.params.ascent = (PI - orient_mesh.overhang_angle * PI / 180.0).cos() as f32;
+        let mesh = crate::model::ModelMesh::from_triangle_mesh(&orient_mesh.mesh);
+        let hull = orienter.preprocess(&mesh.its, &[]);
+        (orienter, mesh, hull)
+    }
+
+    /// `process()` (Orient.cpp 116-187) with the mesh reads of `get_features` (Orient.cpp 434-437):
+    /// `mesh->bounding_box().area()` (BoundingBoxBase::area, BoundingBox.hpp 44: the XY extent), `radius()`
+    /// (BoundingBox3Base, BoundingBox.cpp 203-210) and `stats().volume > 0 ? stats().volume : its_volume(its)`.
+    pub fn process_mesh(&mut self, mesh: &crate::model::ModelMesh, hull: &crate::normal_utils::indexed_triangle_set) -> Vec3d {
+        let bb = mesh.bounding_box();
+        let area = (bb.max.x - bb.min.x) * (bb.max.y - bb.min.y);
+        let radius = bb.radius();
+        let volume = if mesh.stats().volume > 0.0 { mesh.stats().volume } else { crate::triangle_mesh::its_volume(&mesh.its) };
+        self.process(&mesh.its, hull, area, radius, volume)
+    }
+}
+
+/// Orient.cpp 656-696 `void _orient(OrientMeshs& meshs_, const OrientParams &params, progressfn, stopfn)`: for each
+/// mesh an AutoOrienter, its `process()` as the orientation and `rotation_from_two_vectors(orientation, {0,0,1})` as
+/// axis, angle and rotation matrix. With `params.parallel` the pin runs the meshes in a `tbb::parallel_for` (each one
+/// on its own, so the order does not matter here) and also sets the Euler angles and, for a mesh with a cooling fan,
+/// `find_cooling_direction2` with its rotation (Orient.cpp 680-689). `stopfn` is not read by the pin's loop.
+pub fn _orient(meshs_: &mut OrientMeshs, params: &OrientParams, progressfn: &mut dyn FnMut(u32, &str), _stopfn: &dyn Fn() -> bool) {
+    use crate::geometry::geometry::{extract_euler_angles_from_matrix, rotation_from_two_vectors};
+    for (i, mesh_) in meshs_.iter_mut().enumerate() {
+        progressfn(i as u32, &mesh_.name);
+        let (mut orienter, mesh, hull) = AutoOrienter::new_on_orient_mesh(mesh_, params);
+        mesh_.orientation = orienter.process_mesh(&mesh, &hull);
+        let mut rotation_matrix = mesh_.rotation_matrix;
+        rotation_from_two_vectors(mesh_.orientation, Vec3d::new(0.0, 0.0, 1.0), &mut mesh_.axis, &mut mesh_.angle, Some(&mut rotation_matrix));
+        mesh_.rotation_matrix = rotation_matrix;
+        if params.parallel {
+            // Orient.cpp 678: Geometry::extract_euler_angles(const Eigen::Matrix<double, 3, 3, Eigen::DontAlign>&)
+            mesh_.euler_angles = extract_euler_angles_from_matrix(&mesh_.rotation_matrix);
+            // find cool direction
+            if mesh_.has_cooling_fan {
+                let areas_cooling = orienter.areas_cooling.clone();
+                // find_cooling_direction2 reads this->orient_mesh->cooling_direction (Orient.cpp 542)
+                mesh_.orientation_vertical = orienter.find_cooling_direction2(mesh_.euler_angles, &areas_cooling, &mesh, mesh_.cooling_direction);
+                let mut rotation_matrix_vertical = mesh_.rotation_matrix_vertical;
+                rotation_from_two_vectors(
+                    mesh_.orientation_vertical,
+                    mesh_.cooling_direction,
+                    &mut mesh_.axis_vertical,
+                    &mut mesh_.angle_vertical,
+                    Some(&mut rotation_matrix_vertical),
+                );
+                mesh_.rotation_matrix_vertical = rotation_matrix_vertical;
+            }
+        }
+    }
+}
+
+/// Orient.cpp 698-708 `void orient(OrientMeshs &arrangables, const OrientMeshs &excludes, const OrientParams &params)`:
+/// `_orient` with the params' progress indicator and stop condition (`excludes` is not read).
+pub fn orient(arrangables: &mut OrientMeshs, _excludes: &OrientMeshs, params: &OrientParams, progressind: &mut dyn FnMut(u32, &str), stopcondition: &dyn Fn() -> bool) {
+    _orient(arrangables, params, progressind, stopcondition);
+}
+
+/// Orient.cpp 710-728 `void orient(ModelObject* obj)`.
+pub mod orient_model_object {
+    use super::*;
+
+    /// Orient.cpp 710-728 `void orient(ModelObject* obj)`: an AutoOrienter on `obj->mesh()` with OrientParamsArea's
+    /// params (the memcpy), the object's `support_threshold_angle` as overhang angle with
+    /// `ASCENT = cos(PI - overhang_angle * PI / 180)` (the float angle widened), `process()`, then
+    /// `rotation_from_two_vectors(orientation, {0,0,1})`, `obj->rotate(angle, axis)` and `obj->ensure_on_bed()`.
+    pub fn orient(obj: &mut crate::model::ModelObject) {
+        let m = obj.mesh();
+        let (mut orienter, hull) = AutoOrienter::new_on_mesh(&m);
+        let params_area = OrientParamsArea::default();
+        orienter.params = orient_params_from_area(&params_area);
+        if obj.config.has("support_threshold_angle") {
+            orienter.params.overhang_angle = obj.config.opt_int("support_threshold_angle") as f32;
+            orienter.params.ascent = (PI - orienter.params.overhang_angle as f64 * PI / 180.0).cos() as f32;
+        }
+        let orientation = orienter.process_mesh(&m, &hull);
+        let mut axis = Vec3d::zeros();
+        let mut angle = 0.0f64;
+        crate::geometry::geometry::rotation_from_two_vectors(orientation, Vec3d::new(0.0, 0.0, 1.0), &mut axis, &mut angle, None);
+
+        obj.rotate(angle, &axis);
+        obj.ensure_on_bed(false);
+    }
+}
+
+/// Orient.cpp 730-740 `void orient(ModelInstance* instance)`.
+pub mod orient_model_instance {
+    use super::*;
+
+    /// Orient.cpp 730-740 `void orient(ModelInstance* instance)`: an AutoOrienter with the default params on
+    /// `instance->get_object()->mesh()` (the object is passed with the instance's index), `process()`, then
+    /// `rotation_from_two_vectors(orientation, {0,0,1}, axis, angle, &rotation_matrix)` and
+    /// `instance->rotate(rotation_matrix)`.
+    pub fn orient(object: &mut crate::model::ModelObject, instance_idx: usize) {
+        let m = object.mesh();
+        let (mut orienter, hull) = AutoOrienter::new_on_mesh(&m);
+        let orientation = orienter.process_mesh(&m, &hull);
+        let mut axis = Vec3d::zeros();
+        let mut angle = 0.0f64;
+        let mut rotation_matrix = Matrix3d::zeros();
+        crate::geometry::geometry::rotation_from_two_vectors(orientation, Vec3d::new(0.0, 0.0, 1.0), &mut axis, &mut angle, Some(&mut rotation_matrix));
+        object.instances[instance_idx].rotate(&rotation_matrix);
+    }
 }

@@ -774,7 +774,8 @@ pub fn qh_checkconvex(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facetli
                 if dist >= -qh.DISTround {
                     if fault == QH_DATAFAULT {
                         qh_joggle_restart(qh, "non-convex initial simplex")?;
-                        panic!("qhull precision error: initial simplex is not convex, since v{} is {dist} above or within roundoff of opposite f{}", qh.vertices[vertex].id, qh.facets[neighbor].id);
+                        // QH6114 / QH6379 "qhull precision error: initial simplex is not convex" (poly2_r.c 587-594)
+                        return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRSINGULAR));
                     }
                     if dist > qh.DISTround {
                         qh_joggle_restart(qh, "concave ridge")?;
@@ -833,7 +834,8 @@ pub fn qh_checkconvex(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facetli
         facet = next;
     }
     if waserror && !qh.FORCEoutput {
-        panic!("qhull precision error (qh_checkconvex): the facets are not convex");
+        // qh_errexit2(qh, qh_ERRprec, errfacet1, errfacet2) (poly2_r.c 668-672)
+        return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRPREC));
     }
     Ok(())
 }
@@ -905,10 +907,12 @@ pub fn qh_initialhull(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], vertice
         if !crate::poly_r::qh_checkflipped(qh, f, None, true)? {
             if qh.DELAUNAY && !qh.ATinfinity {
                 qh_joggle_restart(qh, "initial Delaunay cocircular or cospherical")?;
-                panic!("qhull input error: initial simplex is cocircular or cospherical");
+                // QH6239 / QH6240 (poly2_r.c 2294-2301)
+                return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRINPUT));
             } else {
                 qh_joggle_restart(qh, "initial simplex is flat")?;
-                panic!("qhull precision error (qh_initialhull): initial simplex is flat (facet {} is coplanar with the interior point)", qh.facets[f].id);
+                // QH6154 "Qhull precision error: Initial simplex is flat" (poly2_r.c 2302-2306)
+                return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRSINGULAR));
             }
         }
         let normal = qh.facets[f].normal.clone();
@@ -1471,7 +1475,7 @@ pub fn qh_nearcoplanar(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) {
 /// their neighbors (with qh.VERTEXneighbors and an option that reports it) and qh.max_outside from each point's best
 /// facet by qh_findbesthorizon (and f.maxoutside without 'Qc'); then qh_nearcoplanar and qh.maxoutdone. Without 'Q12',
 /// a wide qh.max_outside or qh.min_vertex ends qhull (a panic). Warnings and traces are printed only.
-pub fn qh_check_maxout(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) {
+pub fn qh_check_maxout(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) -> Result<(), crate::libqhull_r::QhRestart> {
     use crate::geom2_r::{QH_WIDEMAXOUTSIDE, QH_WIDEMAXOUTSIDE2};
     use crate::geom_r::{fmax_, fmin_};
     let minvertex_base = fmin_(qh.min_vertex, -(qh.ONEmerge + qh.DISTround));
@@ -1566,21 +1570,24 @@ pub fn qh_check_maxout(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) {
     qh_nearcoplanar(qh, coords);
     qh.maxoutdone = true;
     let _ = (minvertex, maxfacet, minfacet, maxpointfacet, maxpoint, notgood, maxbestfacet); // trace 1 only
+    // QH6297 / QH6298 / QH6354 / QH6380: qh_errexit(qh, qh_ERRwide, ..) (poly2_r.c 309-330), the error value (R1050)
     if !qh.ALLOWwide {
         if maxoutside / maxoutside_base > QH_WIDEMAXOUTSIDE {
-            panic!("Qhull precision error (qh_check_maxout): large increase in qh.max_outside during post-processing dist {maxoutside} ({}x).  See warning QH0032/QH0033.  Allow with 'Q12' (allow-wide) and 'Pp'", maxoutside / maxoutside_base);
+            return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRWIDE));
         } else if !qh.APPROXhull && maxoutside_base > (qh.ONEmerge * QH_WIDEMAXOUTSIDE2) {
             if maxoutside > (qh.ONEmerge * QH_WIDEMAXOUTSIDE2) {
                 // wide facets may have been deleted
-                panic!("Qhull precision error (qh_check_maxout): a facet merge, vertex merge, vertex, or coplanar point produced a wide facet {maxoutside_base}. Trace with option 'TWn' to identify the merge.   Allow with 'Q12' (allow-wide)");
+                return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRWIDE));
             }
         } else if qh.min_vertex / minvertex_base > QH_WIDEMAXOUTSIDE {
-            panic!("Qhull precision error (qh_check_maxout): large increase in qh.min_vertex during post-processing dist {} ({}x).  See warning QH7083.  Allow with 'Q12' (allow-wide) and 'Pp'", qh.min_vertex, qh.min_vertex / minvertex_base);
+            return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRWIDE));
         } else if minvertex_base < -(qh.ONEmerge * QH_WIDEMAXOUTSIDE2) && qh.min_vertex < -(qh.ONEmerge * QH_WIDEMAXOUTSIDE2) {
             // wide facets may have been deleted
-            panic!("Qhull precision error (qh_check_maxout): a facet or vertex merge produced a wide facet: v{} below f{} distance {mindist}. Trace with option 'TWn' to identify the merge.  Allow with 'Q12' (allow-wide)", qh.vertices[minvertex].id, qh.facets[minfacet].id);
+            let _ = (minvertex, minfacet, mindist);
+            return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRWIDE));
         }
     }
+    Ok(())
 }
 
 /// `qh_addfacetvertex(qh, facet, newvertex)` (poly2_r.c 33-49): inserts newvertex into facet's vertices (sorted by
@@ -2320,4 +2327,42 @@ pub fn qh_findgood_all(qh: &mut QhT, coords: &[crate::libqhull_r::RealT], facetl
         numgood = 0;
     }
     qh.num_good = numgood;
+}
+
+/// `qh_checkflipped_all(qh, facetlist)` (poly2_r.c 972-995): a facet with a normal that qh_checkflipped finds
+/// flipped (QH6136) is a precision error unless 'Po' (qh_errexit qh_ERRprec after the list).
+pub fn qh_checkflipped_all(qh: &mut QhT, facetlist: FacetId) -> Result<(), crate::libqhull_r::QhRestart> {
+    let mut waserror = false;
+    // if (facetlist == qh->facet_list) zzval_(Zflippedfacets)= 0: statistics are not kept
+    let mut facet = facetlist;
+    while facet != 0 && qh.facets[facet].next != 0 {
+        let mut dist = 0.0;
+        if !qh.facets[facet].normal.is_empty() && !crate::poly_r::qh_checkflipped(qh, facet, Some(&mut dist), false)? && !qh.FORCEoutput {
+            waserror = true; // QH6136 "qhull precision error: facet f%d is flipped, distance= %6.12g"
+        }
+        facet = qh.facets[facet].next;
+    }
+    if waserror {
+        return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRPREC)); // 8101
+    }
+    Ok(())
+}
+
+/// `qh_check_output(qh)` (poly2_r.c 346-359): with 'Tv' ('VERIFYoutput'), tracing or 'Tc', checks the polygon,
+/// the flipped facets and convexity. NOT PORTED (a panic): the arm without merging that first asks qh_newstats
+/// whether a precision statistic was counted (qhull-min keeps no statistics); qh_initqhull_globals sets merging
+/// for "Qt" (the engine's options), so that arm needs 'Q0', 'QJ' or 'Qx' in more than 4-d.
+pub fn qh_check_output(qh: &mut QhT, coords: &[crate::libqhull_r::RealT]) -> Result<(), crate::libqhull_r::QhRestart> {
+    if qh.STOPcone != 0 {
+        return Ok(());
+    }
+    if qh.VERIFYoutput || qh.IStracing != 0 || qh.CHECKfrequently {
+        let fl = qh.facet_list;
+        qh_checkpolygon(qh, fl);
+        qh_checkflipped_all(qh, fl)?;
+        qh_checkconvex(qh, coords, fl, QH_ALGORITHMFAULT)?;
+    } else if !qh.MERGING {
+        panic!("qhull-min: qh_check_output without merging needs qh_newstats (statistics are not ported)");
+    }
+    Ok(())
 }

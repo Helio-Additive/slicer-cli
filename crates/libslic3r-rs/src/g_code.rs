@@ -2946,6 +2946,36 @@ thread_local! {
     /// R1033 SKIRT_CLIP_PRINT_FRAME: the translation (scaled) from the frame of the loops `extrude_loop` is
     /// handed to the print coordinates the pin clips them in; (0, 0) clips in the frame they come in.
     static LOOP_CLIP_FRAME_SHIFT: std::cell::Cell<(i64, i64)> = const { std::cell::Cell::new((0, 0)) };
+    /// R1050 PATH_TOUCHES_BED_PIN: `m_layer->print_z` of the object layer being written, for `path_touches_bed`
+    /// (GCode.hpp:716-718); None outside an object layer (the skirt, the brim, the tower before the objects).
+    static LIVE_LAYER_PRINT_Z: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// R1050 PATH_TOUCHES_BED_PIN: sets the print_z `path_touches_bed` reads (the export's layer loop, print.rs).
+pub fn set_live_layer_print_z(print_z: Option<f64>) {
+    LIVE_LAYER_PRINT_Z.with(|c| c.set(print_z));
+}
+
+/// R1050 PATH_TOUCHES_BED_PIN (faithful): GCode.hpp:716-718 `bool path_touches_bed(const ExtrusionPath &path) const
+/// { return m_layer != nullptr && m_layer->print_z - path.height <= EPSILON; }`. `_extrude` takes the first layer's
+/// speed (GCode.cpp:7823-7828), acceleration (:7641-7642), flow ratio (:7686-7689) and keeps the acceleration after the
+/// path (:6948-6953, :6820, :6905) by it, not by `on_first_layer()`: an ironing path on the first layer (height
+/// `ironing_flow` % of the layer, Fill.cpp:1086, 1194) does not touch the bed and prints at the ironing speed and the
+/// default acceleration. `on_first_layer` is the caller's first-layer flag; a collection is decided per child by the
+/// recursion. Only a first-layer path is tested (above it the port's paths never reach the bed: infill combination
+/// starts above layer 0, PrintObject.cpp:5763-5766). `=0`, or with no object layer set: `on_first_layer`.
+fn entity_touches_bed(entity: &crate::extrusion_entity::ExtrusionEntityType, on_first_layer: bool) -> bool {
+    use crate::extrusion_entity::ExtrusionEntityType as T;
+    if !on_first_layer || matches!(entity, T::Collection(_)) || !crate::faithful_gate("PATH_TOUCHES_BED_PIN") {
+        return on_first_layer;
+    }
+    let Some(print_z) = LIVE_LAYER_PRINT_Z.with(|c| c.get()) else {
+        return on_first_layer;
+    };
+    match first_extrusion_path(entity) {
+        Some(path) => print_z - path.height <= crate::libslic3r::EPSILON,
+        None => on_first_layer,
+    }
 }
 
 /// GCode.cpp:6684 `loop.split_at(last_pos, false)` (the default epsilon of ExtrusionEntity.hpp,
@@ -3027,6 +3057,9 @@ pub fn extrude_collection(
         if loop_prints_nothing(entity, writer, config) {
             continue;
         }
+        // R1050 PATH_TOUCHES_BED_PIN: the entity's speed, acceleration and flow take the first layer's values only
+        // when its path touches the bed (GCode.hpp:716-718), see `entity_touches_bed`.
+        let is_first_layer = entity_touches_bed(entity, is_first_layer);
         /// Get entity role for feature tracking
         /// GCode.cpp:2862-2863
         let entity_role = get_entity_role(entity);

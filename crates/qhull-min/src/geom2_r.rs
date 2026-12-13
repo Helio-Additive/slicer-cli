@@ -384,17 +384,14 @@ pub fn qh_maxsimplex(
         sizinit = qh_setsize(simplex.as_ref());
         if sizinit < 2 {
             qh_joggle_restart(qh, "input has same x coordinate")?;
+            // R1050: qh_errexit (geom2_r.c 1278-1286) is the error value, not a panic: Qhull::runQhull throws.
             if qh.zsetplane > qh.hull_dim + 1 {
-                panic!(
-                    "qhull precision error (qh_maxsimplex for voronoi_center): {} points with the same x coordinate {}",
-                    qh_setsize(maxpoints) + numpoints as i32,
-                    mincoord
-                );
+                // QH6012 "qhull precision error (qh_maxsimplex for voronoi_center): %d points with the same x coordinate"
+                let _ = (maxpoints, numpoints, mincoord);
+                return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRPREC));
             } else {
-                panic!(
-                    "qhull input error: input is less than {}-dimensional since all points have the same x coordinate {}",
-                    qh.hull_dim, mincoord
-                );
+                // QH6013 "qhull input error: input is less than %d-dimensional since all points have the same x coordinate"
+                return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRINPUT));
             }
         }
     }
@@ -443,7 +440,8 @@ pub fn qh_maxsimplex(
             }
         }
         if maxpoint == 0 {
-            panic!("qhull internal error (qh_maxsimplex): not enough points available");
+            // QH6014 "qhull internal error (qh_maxsimplex): not enough points available" (geom2_r.c 1342-1345)
+            return Err(crate::libqhull_r::qh_errexit(qh, crate::libqhull_r::QH_ERRQHULL));
         }
         qh_setappend(&mut qh.qhmem, simplex, maxpoint);
     }

@@ -2654,6 +2654,8 @@ impl Print {
                 Some((_, tools)) if !tools.is_empty() => tools.iter().map(|&t| Some(t)).collect(),
                 _ => vec![None],
             };
+            // R1050 PATH_TOUCHES_BED_PIN: no object layer yet on this print layer (set per object layer below).
+            crate::gcode::exporter::set_live_layer_print_z(None);
             for &pass_tool in &several_passes {
             let mut pass_tower_pending = true;
             // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS (faithful): GCode.cpp 5822-5830, with overridden extrusions on
@@ -2717,6 +2719,8 @@ impl Print {
                     && crate::faithful_gate("RAFT_OBJECT_BASE_SPEEDS")
                     && (is_object_layer || !crate::faithful_gate("RAFT_BASE_LAYER_FIRST"));
                 let is_first_layer = ltp.layer_idx == 0 && !raft_object_base;
+                // R1050 PATH_TOUCHES_BED_PIN: `m_layer->print_z` for path_touches_bed (GCode.hpp:716-718).
+                crate::gcode::exporter::set_live_layer_print_z(Some(ltp.layer.print_z));
                 writer.object_base_over_raft_gap = raft_object_base && object.raft_gap_object > 0.;
 
                 // GCode.cpp:4589-4602 -- M624 label object start

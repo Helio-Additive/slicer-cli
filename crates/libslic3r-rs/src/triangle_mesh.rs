@@ -4416,11 +4416,10 @@ impl ModelMesh {
         from_bb(&self.bounding_box().center())
     }
 
-    /// TriangleMesh.cpp:560-566 `convex_hull_3d()`: `TriangleMesh(its_convex_hull(this->its))`.
-    ///
-    /// FIDELITY-NOTE: `its_convex_hull` runs qhull ("Qt"), which the crate has no port of. This
-    /// returns the hull of the same extreme vertices (quickhull, [`its_convex_hull`]); the vertex
-    /// order and the triangulation of the hull faces are not qhull's.
+    /// TriangleMesh.cpp:560-566 `convex_hull_3d()`: `TriangleMesh(its_convex_hull(this->its))`
+    /// (TriangleMesh.hpp:358, the overload on the vertices). With `ITS_CONVEX_HULL_QHULL` (faithful, R1050)
+    /// [`its_convex_hull`] is the pin's qhull "Qt" hull ([`its_convex_hull_qhull`]); with it =0 it is the hull of
+    /// the same extreme vertices whose vertex order and face triangulation are not qhull's.
     pub fn convex_hull_3d(&self) -> ModelMesh {
         ModelMesh::from_its(its_convex_hull(&self.its.vertices))
     }
@@ -4458,13 +4457,18 @@ impl ModelMesh {
     }
 }
 
-/// The convex hull of a point set as a triangle set: the extreme points (those not inside the
-/// hull nor on one of its faces or edges) and a triangulation of the hull surface. Stands in for
-/// TriangleMesh.cpp:1737 `its_convex_hull` (qhull "Qt", see [`ModelMesh::convex_hull_3d`]).
-///
-/// Quickhull over `f64` copies of the `float` points; the orientation test is exact for the
-/// differences of `float` coordinates up to the rounding of the final products.
+/// TriangleMesh.cpp:1737-1818 `its_convex_hull` (qhull "Qt", see [`ModelMesh::convex_hull_3d`]): with
+/// `ITS_CONVEX_HULL_QHULL` (faithful, R1050) the pin's own body on qhull 2020.2 ([`its_convex_hull_qhull`]).
+/// With it =0, the stand-ins of R934 / R1024: the extreme points (those not inside the hull nor on one of
+/// its faces or edges) and a triangulation of the hull surface, by quickhull over `f64` copies of the
+/// `float` points (the orientation test is exact for the differences of `float` coordinates up to the
+/// rounding of the final products).
 pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
+    // ITS_CONVEX_HULL_QHULL (faithful, R1050): TriangleMesh.cpp:1737-1818 on qhull 2020.2 "Qt" (crates/qhull-min),
+    // the pin's vertices, faces and their order (its_convex_hull_native_parity); =0 keeps the stand-ins below.
+    if crate::faithful_gate("ITS_CONVEX_HULL_QHULL") {
+        return its_convex_hull_qhull(pts);
+    }
     // ITS_CONVEX_HULL_QUICKHULL (faithful): the conflict-list quickhull below, which ends in seconds on
     // meshes of hundreds of thousands of points; =0 keeps the incremental insertion that follows, which
     // tests every point against every live face in x order (the R933 / R1023 runaway on Benchy).
@@ -4472,6 +4476,88 @@ pub fn its_convex_hull(pts: &[Vec3f]) -> indexed_triangle_set {
         return its_convex_hull_quickhull(pts);
     }
     its_convex_hull_incremental(pts)
+}
+
+/// TriangleMesh.cpp:1737-1818 `its_convex_hull(const std::vector<Vec3f> &pts)` on qhull 2020.2 as the engine
+/// links it (crates/qhull-min): the points as doubles (`REALfloat` 0, :1755-1758), `runQhull("", 3, n, .., "Qt")`
+/// (an error exit returns an empty set, :1760-1763), then for each facet of `facetList()` its three vertices in
+/// set order, each qhull vertex id mapped to a new output vertex on first use (`map_dst_vertices`, grown to the
+/// next power of two, :1779-1781), and the face turned when `(v1 - v0).cross(v2 - v1)` points against qhull's
+/// facet normal (:1799-1812). A fourth vertex (a facet qhull left non-simplicial) still allocates its output
+/// vertex, then the facet is dropped (`if (cnt ++ == 3) break;`, :1792-1797).
+pub fn its_convex_hull_qhull(pts: &[Vec3f]) -> indexed_triangle_set {
+    let mut dst_vertices: Vec<Vec3f> = Vec::new();
+    let mut dst_facets: Vec<crate::normal_utils::StlTriangleVertexIndices> = Vec::new();
+    if !pts.is_empty() {
+        // The qhull call:
+        let mut qhull = qhull_min::qhull::Qhull::new();
+        qhull.disable_output_stream(); // we want qhull to be quiet
+        let mut src_vertices: Vec<f64> = Vec::with_capacity(pts.len() * 3);
+        for v in pts {
+            for i in 0..3 {
+                src_vertices.push(v[i] as f64);
+            }
+        }
+        if qhull.run_qhull("", 3, (src_vertices.len() / 3) as i32, &src_vertices, "Qt").is_err() {
+            // BOOST_LOG_TRIVIAL(error) << "Unable to create convex hull";
+            return indexed_triangle_set::default();
+        }
+        // Map of QHull's vertex ID to our own vertex ID (pointing to dst_vertices).
+        let mut map_dst_vertices: Vec<i32> = Vec::new();
+        for facet in qhull.facet_list() {
+            // Collect face vertices first, allocate unique vertices in dst_vertices based on QHull's vertex ID.
+            let mut indices = [0i32; 4]; // Vec3i; index 3 only takes the write of a fourth vertex
+            let mut cnt = 0usize;
+            for vertex in facet.vertices() {
+                let id = vertex.id();
+                debug_assert!(id >= 0);
+                if id as usize >= map_dst_vertices.len() {
+                    map_dst_vertices.resize((id as usize + 1).next_power_of_two(), -1); // next_highest_power_of_2
+                }
+                let i = map_dst_vertices[id as usize];
+                if i == -1 {
+                    // Allocate a new vertex.
+                    let i = dst_vertices.len() as i32;
+                    map_dst_vertices[id as usize] = i;
+                    let pt = vertex.point();
+                    dst_vertices.push(Vec3f::new(pt[0] as f32, pt[1] as f32, pt[2] as f32));
+                    indices[cnt] = i;
+                } else {
+                    // Reuse existing vertex.
+                    indices[cnt] = i;
+                }
+                let c = cnt;
+                cnt += 1;
+                if c == 3 {
+                    break;
+                }
+            }
+            if cnt == 3 {
+                // QHull sorts vertices of a face lexicographically by their IDs, not by face normals.
+                // Calculate face normal based on the order of vertices: Eigen's cross, each component one
+                // contracted expression (fma(a, b, -(c * d))).
+                let v0 = dst_vertices[indices[0] as usize];
+                let v1 = dst_vertices[indices[1] as usize];
+                let v2 = dst_vertices[indices[2] as usize];
+                let a = v1 - v0;
+                let b = v2 - v1;
+                let n = Vec3f::new(a.y.mul_add(b.z, -(a.z * b.y)), a.z.mul_add(b.x, -(a.x * b.z)), a.x.mul_add(b.y, -(a.y * b.x)));
+                let n2 = &facet.get_base_t().normal;
+                // auto d = n.x() * n2[0] + n.y() * n2[1] + n.z() * n2[2]: double, contracted from the left
+                let d = (n.z as f64).mul_add(n2[2], (n.x as f64).mul_add(n2[0], n.y as f64 * n2[1]));
+                // Get the face normal from QHull.
+                if d < 0.0 {
+                    // Fix face orientation.
+                    indices.swap(1, 2);
+                }
+                dst_facets.push(crate::normal_utils::StlTriangleVertexIndices::new(indices[0], indices[1], indices[2]));
+            }
+        }
+    }
+    let mut out = indexed_triangle_set::default();
+    out.indices = dst_facets;
+    out.vertices = dst_vertices;
+    out
 }
 
 /// The arm `ITS_CONVEX_HULL_QUICKHULL=0` of [`its_convex_hull`]: incremental insertion of the points in

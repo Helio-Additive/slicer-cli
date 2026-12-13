@@ -668,6 +668,10 @@ pub struct preproc_state_t {
     pub perturbation: Vec3,
     /// how many times the kernel ran (`kernel_invocation_counter + 1` of the last pass)
     pub kernel_invocations: i32,
+    /// preproc.cpp 1679-1680, "Mesh BVHs do not overlap.": `preproc` returned from inside its
+    /// loop, before the output conversion, so the context gets no connected component (not the
+    /// input ones either)
+    pub mesh_bvhs_do_not_overlap: bool,
 }
 
 /// The context values `preproc` reads (frontend.h 520-521: the defaults of a new context)
@@ -922,6 +926,7 @@ pub fn preproc(
                         source_hmesh_face_count_prev,
                         perturbation,
                         kernel_invocations: kernel_invocation_counter,
+                        mesh_bvhs_do_not_overlap: true,
                     });
                 }
             }
@@ -977,6 +982,7 @@ pub fn preproc(
         source_hmesh_face_count_prev,
         perturbation,
         kernel_invocations: kernel_invocation_counter + 1,
+        mesh_bvhs_do_not_overlap: false,
     })
 }
 
@@ -1018,6 +1024,10 @@ pub fn store_connected_components(state: &preproc_state_t, dispatch_flags: u32, 
     use crate::kernel::{cm_patch_winding_order_t, output_mesh_data_maps_t, output_mesh_info_t};
     use crate::libcxx_hash_table::libcxx_hash_table;
     use crate::mcut::*;
+    if state.mesh_bvhs_do_not_overlap {
+        // preproc.cpp 1680, `return; // we are done`: lines 1720-2254 never run
+        return Vec::new();
+    }
     use std::rc::Rc;
     // "create face partition maps" (1720-1734): the cut mesh's maps offset past the source mesh
     let sv0 = state.source_hmesh.number_of_vertices() as u32;
