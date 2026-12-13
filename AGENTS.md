@@ -140,6 +140,8 @@ The slice driver owns one `RunState`. Loading fills `LoadedProject` (model, proj
 | `cli_plate_scope.hpp` | Scoped plate membership and coordinate restoration |
 | `cli_run_steps.cpp` | Run ordered transforms and model actions and validate their arguments |
 | `cli_run_steps.hpp` | Action phases, step outcomes and slice cache paths |
+| `cli_orient_report.cpp` | Read the orientations the engine's Auto Orient weighs from its log lines, as one event |
+| `cli_orient_report.hpp` | Orientation report entry point |
 | `cli_simplify.cpp` | Reduce meshes and report simplification warnings |
 | `cli_simplify.hpp` | Mesh simplification entry points |
 | `cli_repetitions.cpp` | Duplicate and arrange the requested plate copies |

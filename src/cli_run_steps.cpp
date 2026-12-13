@@ -22,6 +22,7 @@
 #include "libslic3r_version.h"
 
 #include "cli_events.hpp"
+#include "cli_orient_report.hpp"
 
 namespace slicer_cli {
 namespace {
@@ -364,9 +365,13 @@ StepResult apply_transforms(const CliOptions& o, Slic3r::Model& model,
         const bool temporary_instance = obj->instances.empty();
         if (temporary_instance)
             obj->add_instance();
-        Slic3r::orientation::orient(obj);
+        // The turn is the engine's own call; what the engine weighed on the
+        // way goes out as an event too (cli_orient_report.hpp).
+        const nlohmann::json weighed = orientations_weighed(obj->name, [obj] { Slic3r::orientation::orient(obj); });
         if (temporary_instance)
             obj->clear_instances();
+        if (!weighed.is_null())
+            emit(weighed);
         emit({{"event", "model_loaded"}, {"tag", "ObjectOriented"}, {"object", obj->name},
               {"message", "--orient: '" + obj->name + "' was turned to its best printing orientation"}});
     }

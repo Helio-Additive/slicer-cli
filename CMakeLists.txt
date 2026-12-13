@@ -1002,6 +1002,7 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_assemble.cpp src/cli_layer_ranges.cpp src/cli_pipe.cpp src/cli_failure_reason.cpp src/cli_snapmaker.cpp
     src/cli_nozzle_diameter.cpp src/cli_gcode_timing.cpp src/cli_filament_map.cpp src/cli_nozzle_options.cpp
     src/cli_engine_events.cpp
+    src/cli_orient_report.cpp
     src/cli_legacy_gcode.cpp
     src/cli_json_config.cpp
     src/cli_filament_config.cpp
