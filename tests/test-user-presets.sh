@@ -13,7 +13,13 @@
 #     engine defaults;
 #   - a user preset with a system preset's name: the system preset is used and
 #     an event names both;
-#   - a --load-settings file that inherits a user preset is read over it.
+#   - a --load-settings file that inherits a user preset is read over it;
+#   - a --config file without "type" is the kind of the one preset id it holds,
+#     so an unknown parent is refused there too;
+#   - a preset name the desktop app does not allow (a path in it) is refused;
+#   - a duplicate in an archive is not imported over the preset kept;
+#   - --layout-plan writes the same one JSON document with --user-presets;
+#   - an OrcaSlicer bundle's preset is picked by its own name.
 # Usage: tests/test-user-presets.sh /path/to/slicer_cli[.exe] /path/to/slicer_cli-orcaslicer[.exe] /path/to/slicer_cli-snapmaker[.exe]
 set -euo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
@@ -112,6 +118,20 @@ write("clash/process.json", preset("process", proc, proc, wall_loops="7"))
 write("files/process-over-user.json", dict(preset("process", "Over My Base", "My Base Process", sparse_infill_density="44%"), type="process"))
 write("files/process-orphan.json", dict(preset("process", "File Orphan", "Nobody's Process", wall_loops="3"), type="process"))
 write("files/machine.json", {"type": "machine", "name": "My A1 mini", "from": "User", "inherits": printer, "version": "2.0.0.0"})
+# A --config file without "type": a process by its print_settings_id.
+write("files/typeless-orphan.json", preset("process", "Typeless Orphan", "Nobody's Process", wall_loops="3"))
+# A name with a path in it: the import would save it outside its folder.
+write("badname/process.json", preset("process", "../../../escaped-preset", proc, wall_loops="3"))
+# The same process given loose and in an archive that also holds its parent:
+# the loose one is kept (given first), the archive's is not imported over it.
+write("dup/x.json", preset("process", "Dup Child", "Dup Base", sparse_infill_density="22%"))
+with zipfile.ZipFile("dup.zip", "w") as z:
+    z.writestr("process/base.json", json.dumps(preset("process", "Dup Base", proc, wall_loops="5")))
+    z.writestr("process/x.json", json.dumps(preset("process", "Dup Child", "Dup Base", sparse_infill_density="55%")))
+# An OrcaSlicer bundle: its presets load as "<_local>/<bundle id>/<name>".
+with zipfile.ZipFile("mine.orca_bundle", "w") as z:
+    z.writestr("bundle_structure.json", json.dumps({"id": "bundleA", "name": "My Bundle", "version": "1.0"}))
+    z.writestr("process/p.json", json.dumps(preset("process", "My Bundle Process", proc, wall_loops="6")))
 PYEOF
 
 MINE="$(native "$WORKDIR/mine")"
@@ -168,7 +188,39 @@ PYEOF
     check $e-ls-over 'rc == 0 and g.get("wall_loops") == "5" and g.get("sparse_infill_density") == "44%"' \
         "$e: a --load-settings file that inherits a user preset is read over it"
 
-    # 7. A path that is not there.
+    # 7. A --config file without "type" whose parent is known nowhere.
+    run $e-config-orphan "$bin" cube.stl --printer-preset "$A1M" --config "$(native "$WORKDIR/files/typeless-orphan.json")"
+    check $e-config-orphan 'rc == -5 and "Typeless Orphan" in err and "Nobody\x27s Process" in err' \
+        "$e: a --config process file without \"type\" with an unknown parent is refused"
+
+    # 8. A preset name with a path in it is refused.
+    run $e-badname "$bin" cube.stl --user-presets "$(native "$WORKDIR/badname")" --printer-preset "$A1M"
+    check $e-badname 'rc == -5 and "escaped-preset" in err and "Rename the preset" in err' \
+        "$e: a preset name with a path in it is refused"
+
+    # 9. A loose preset kept over its duplicate in an archive that holds its parent.
+    run $e-dup "$bin" cube.stl --user-presets "$(native "$WORKDIR/dup/x.json")" --user-presets "$(native "$WORKDIR/dup.zip")" \
+        --printer-preset "$A1M" --process-preset "Dup Child"
+    check $e-dup 'rc == 0 and g.get("sparse_infill_density") == "22%" and g.get("wall_loops") == "5" and "UserPresetDuplicate" in ev' \
+        "$e: the duplicate in an archive is not imported over the preset kept"
+
+    # 10. --layout-plan: the same stdout with --user-presets as without.
+    mkdir -p $e-layout
+    echo '{}' > $e-layout/problem.json
+    "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" > $e-layout/plain.out 2> /dev/null || true
+    "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" --user-presets "$MINE" > $e-layout/with.out 2> /dev/null || true
+    if cmp -s $e-layout/plain.out $e-layout/with.out; then pass "$e: --layout-plan writes the same stdout with --user-presets"
+    else fail "$e: --layout-plan stdout changes with --user-presets: $(head -c 300 $e-layout/with.out)"; fi
+
+    # 11. OrcaSlicer: a bundle's preset by its own name.
+    if [ "$e" = slicer_cli-orcaslicer ]; then
+        run $e-bundle "$bin" cube.stl --user-presets "$(native "$WORKDIR/mine.orca_bundle")" --printer-preset "$A1M" \
+            --process-preset "My Bundle Process"
+        check $e-bundle 'rc == 0 and g.get("wall_loops") == "6"' \
+            "$e: an OrcaSlicer bundle's preset is picked by its own name"
+    fi
+
+    # 12. A path that is not there.
     run $e-missing "$bin" cube.stl --user-presets "$(native "$WORKDIR/nothing-here")" --printer-preset "$A1M"
     check $e-missing 'rc == -3 and "--user-presets" in err and "nothing-here" in err' \
         "$e: a --user-presets path that does not exist is refused, naming it"

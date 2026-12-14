@@ -50,6 +50,14 @@ bool check_user_presets(int& code, std::string& error);
 /// gave. False when the engine knows no such preset.
 bool preset_full_config(const std::string& type, const std::string& name, Slic3r::DynamicPrintConfig& out);
 
+/// The names a run gives (--printer-preset, --process-preset,
+/// --filament-preset) as the user presets the import loaded: OrcaSlicer loads a
+/// bundle's preset under "<_local>/<bundle id>/<name>" (get_preset_canonical_name,
+/// Preset.cpp 134-145 at f92a7c0), and the name the file states picks it. A
+/// name a preset has as it is stays.
+void user_preset_canonical_names(Slic3r::PresetBundle& bundle, std::string& printer, std::string& process,
+                                 std::vector<std::string>& filaments);
+
 /// The refusal for a settings file whose "inherits" names `parent`, a preset
 /// that is neither in this engine's profiles nor among the --user-presets.
 std::string missing_parent_sentence(const std::string& file, const std::string& preset, const std::string& parent);

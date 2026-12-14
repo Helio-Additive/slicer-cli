@@ -56,28 +56,42 @@ boost::filesystem::path this_engine_profiles_dir(const std::string& argv0) {
 /// not ship keeps its own keys: these flags accept a person's own file, and
 /// the desktop reads one over its system parent only when its tree holds it
 /// (PresetCollection::load_external_preset, OrcaSlicer Preset.cpp 2445-2456).
+/// The kind of a settings file: its own "type" first (a shipped preset says
+/// which kind it is), then the flag's kind (--machine, --process,
+/// --filament). --config's "bundle" is no kind: a file without "type" there
+/// is the kind of the one id it holds of printer_settings_id,
+/// print_settings_id, filament_settings_id, the key the engine's import reads
+/// it by (import_json_presets, BambuStudio PresetBundle.cpp 1139-1146 at
+/// 56a57d0); a whole settings file holds several and has no kind.
+static std::string settings_file_kind(const json& j, const char* kind) {
+    const std::string stated = j.value("type", std::string());
+    if (stated == "machine" || stated == "process" || stated == "filament")
+        return stated;
+    if (const std::string given = kind; given != "bundle")
+        return given == "machine" || given == "process" || given == "filament" ? given : std::string();
+    std::string found;
+    int ids = 0;
+    for (const auto& [key, type] : {std::pair<const char*, const char*>{"printer_settings_id", "machine"},
+                                    {"print_settings_id", "process"}, {"filament_settings_id", "filament"}})
+        if (j.contains(key)) { found = type; ++ids; }
+    return ids == 1 ? found : std::string();
+}
+
 void apply_file_inherits(const std::string& argv0, const std::string& file, const char* kind,
                                 Slic3r::DynamicPrintConfig& config, bool verbose) {
-    std::string from, parent, stated_type;
+    std::string from, parent, type;
     try {
         boost::nowide::ifstream f(file);
         if (!f.is_open())
             return;
         const json j = json::parse(f);
-        from        = j.value("from", std::string());
-        parent      = j.value("inherits", std::string());
-        stated_type = j.value("type", std::string());
+        from   = j.value("from", std::string());
+        parent = j.value("inherits", std::string());
+        type   = settings_file_kind(j, kind);
     } catch (...) {
         return;   // load_json_config reports a file that cannot be read
     }
-    // The file's own "type" first: --config takes a whole settings file, and a
-    // shipped preset says which kind it is. The flag's own kind is the fallback
-    // (--machine, --process, --filament), and --config's "bundle" is no kind at
-    // all, so a bundle file without a "type" is left as it is.
-    std::string type = stated_type;
-    if (type != "machine" && type != "process" && type != "filament")
-        type = std::string(kind) == "bundle" ? std::string() : std::string(kind);
-    if (type != "machine" && type != "process" && type != "filament")
+    if (type.empty())
         return;
     if (parent.empty())
         return;
@@ -141,12 +155,10 @@ std::string refuse_unknown_parent(const std::string& argv0, const std::string& f
         const json j = json::parse(f);
         name   = j.value("name", std::string());
         parent = j.value("inherits", std::string());
-        type   = j.value("type", std::string());
+        type   = settings_file_kind(j, kind);
     } catch (...) {
         return {};   // the loader reports a file that cannot be read
     }
-    if (type != "machine" && type != "process" && type != "filament")
-        type = std::string(kind) == "bundle" ? std::string() : std::string(kind);
     if (parent.empty() || type.empty())
         return {};
     Slic3r::DynamicPrintConfig ignored;
@@ -466,6 +478,7 @@ bool stage_named_presets_for_project(CliOptions& o, const std::string& dir, int&
     }
 #ifdef ENGINE_ORCA
     slicer_cli::apply_preset_renames(o.printer_preset, o.process_preset, o.filament_presets, bundle);
+    slicer_cli::user_preset_canonical_names(bundle, o.printer_preset, o.process_preset, o.filament_presets);
     const std::string app = "OrcaSlicer";
 #else
     const std::string app = "BambuStudio";
@@ -691,6 +704,7 @@ bool resolve_named_presets(CliRunContext& context, const CliOptions& o, Slic3r::
     {
         CliOptions& named = const_cast<CliOptions&>(o);
         slicer_cli::apply_preset_renames(named.printer_preset, named.process_preset, named.filament_presets, bundle);
+        slicer_cli::user_preset_canonical_names(bundle, named.printer_preset, named.process_preset, named.filament_presets);
     }
     const std::string app = "OrcaSlicer";
 #else

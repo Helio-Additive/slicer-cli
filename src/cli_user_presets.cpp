@@ -131,6 +131,17 @@ bool read_entry(const std::string& text, Entry& e, std::string& error) {
         error = e.source + " has no \"name\": a user preset is picked by its name. Add \"name\" to the file.";
         return false;
     }
+    // The import saves the preset as "<name>.json" in the user folder
+    // (path_from_name, BambuStudio Preset.cpp 3598-3607 at 56a57d0), so a
+    // name with a path in it writes outside that folder. The desktop app
+    // never saves such a name: its save dialog refuses these characters
+    // (SavePresetDialog.cpp unusable_symbols: 192 at 56a57d0, 206 at
+    // f92a7c0, 133 in Snapmaker Orca at bac6fd5).
+    if (const size_t bad = e.name.find_first_of("<>[]:/\\|?*\""); bad != std::string::npos) {
+        error = e.source + ": preset name '" + e.name + "' holds '" + e.name.substr(bad, 1) + "', which the desktop "
+                "app does not allow in a preset name (none of <>[]:/\\|?*\" may appear). Rename the preset.";
+        return false;
+    }
     const std::string version = text_of("version");
     if (!Slic3r::Semver::parse(version)) {
         error = e.source + " (preset '" + e.name + "') has no \"version\" " + kApp + " reads" +
@@ -313,6 +324,58 @@ bool import_user_presets(Slic3r::PresetBundle& bundle, Slic3r::AppConfig& app_co
         return refuse(CLI_CONFIG_FILE_ERROR, missing_parent_sentence(e->source, e->name, e->inherits));
     }
 
+    // An archive whose members are not all wanted (a clash or a duplicate
+    // above) is imported from a copy without them: the engine imports an
+    // archive whole, so a dropped duplicate would load while the preset kept
+    // still waits for its parent, and replace it. The copy keeps every other
+    // member (OrcaSlicer's bundle_structure.json and bed assets) as it is.
+    {
+        std::set<std::string> kept_sources;
+        for (const Entry* e : wanted) kept_sources.insert(e->source);
+        for (std::string& file : files) {
+            if (!is_archive(file)) continue;
+            const std::string prefix = file + "!";
+            bool all_kept = true;
+            for (const Entry& e : entries)
+                if (e.input == file && !kept_sources.count(e.source)) all_kept = false;
+            if (all_kept) continue;
+            const fs::path dir = fs::path(Slic3r::data_dir()) / "user_preset_archives" / std::to_string(&file - files.data());
+            boost::system::error_code ec;
+            fs::create_directories(dir, ec);
+            const std::string copy = (dir / fs::path(file).filename()).string();
+            mz_zip_archive in, out;
+            mz_zip_zero_struct(&in);
+            mz_zip_zero_struct(&out);
+            bool ok = Slic3r::open_zip_reader(&in, file);
+            if (ok && !Slic3r::open_zip_writer(&out, copy)) {
+                Slic3r::close_zip_reader(&in);
+                ok = false;
+            }
+            if (ok) {
+                const mz_uint count = mz_zip_reader_get_num_files(&in);
+                for (mz_uint i = 0; i < count && ok; ++i) {
+                    mz_zip_archive_file_stat stat;
+                    if (!mz_zip_reader_file_stat(&in, i, &stat)) continue;
+                    if (!stat.m_is_directory && !kept_sources.count(prefix + stat.m_filename) &&
+                        std::any_of(entries.begin(), entries.end(),
+                                    [&](const Entry& e) { return e.source == prefix + stat.m_filename; }))
+                        continue;   // a preset the rules above dropped
+                    ok = mz_zip_writer_add_from_zip_reader(&out, &in, i) != MZ_FALSE;
+                }
+                ok = mz_zip_writer_finalize_archive(&out) != MZ_FALSE && ok;
+                Slic3r::close_zip_writer(&out);
+                Slic3r::close_zip_reader(&in);
+            }
+            if (!ok)
+                return refuse(CLI_ENVIRONMENT_ERROR, "--user-presets: a copy of " + file + " without its skipped "
+                              "presets could not be written to " + copy + ". Check the free space of the temp folder, "
+                              "or give the presets without the duplicates.");
+            for (Entry& e : entries)
+                if (e.input == file) e.input = copy;
+            file = copy;
+        }
+    }
+
     // The import: the engine's own, a preset at a time over the presets loaded
     // so far, so a parent has to be in before its child (import_json_presets
     // finds the parent in the collection). Loose files go parents first; an
@@ -417,24 +480,48 @@ bool check_user_presets(int& code, std::string& error) {
 
 bool preset_full_config(const std::string& type, const std::string& name, Slic3r::DynamicPrintConfig& out) {
     if (g_argv0.empty() || (type != "machine" && type != "process" && type != "filament")) return false;
-    const std::string data_dir_before = Slic3r::data_dir();
-    struct Cleanup {
-        fs::path dir; std::string restore;
-        ~Cleanup() { remove_owned_temp_dir(dir); Slic3r::set_data_dir(restore); }
-    } cleanup;
-    cleanup.restore = data_dir_before;
-    Slic3r::PresetBundle bundle;
-    std::string error;
-    try {
-        cleanup.dir = make_owned_temp_dir("slicer_cli_user-");
-        if (!load_system_presets(g_argv0, bundle, cleanup.dir, error)) return false;
-    } catch (const std::exception&) {
-        return false;
+    // The presets are loaded once per run, on the first lookup, and kept: a
+    // run looks up a parent from its startup check and again when it applies
+    // the file. Never freed, as its bundle points at the loader's app config
+    // (load_system_presets), which lives to the program's end.
+    static Slic3r::PresetBundle* bundle = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        const std::string data_dir_before = Slic3r::data_dir();
+        struct Cleanup {
+            fs::path dir; std::string restore;
+            ~Cleanup() { remove_owned_temp_dir(dir); Slic3r::set_data_dir(restore); }
+        } cleanup;
+        cleanup.restore = data_dir_before;
+        auto* loaded = new Slic3r::PresetBundle();
+        std::string error;
+        try {
+            cleanup.dir = make_owned_temp_dir("slicer_cli_user-");
+            if (load_system_presets(g_argv0, *loaded, cleanup.dir, error)) bundle = loaded;
+        } catch (const std::exception&) {
+        }
+        if (bundle == nullptr) delete loaded;
     }
-    const Slic3r::Preset* p = engine_parent(collection_of(bundle, type), name);
+    if (bundle == nullptr) return false;
+    Slic3r::PresetCollection& collection = collection_of(*bundle, type);
+    const Slic3r::Preset* p = engine_parent(collection, name);
+    if (p == nullptr) p = loaded_user_preset(collection, name);   // an OrcaSlicer bundle's preset by its own name
     if (p == nullptr || p->is_default) return false;
     out = p->config;
     return true;
+}
+
+void user_preset_canonical_names(Slic3r::PresetBundle& bundle, std::string& printer, std::string& process,
+                                 std::vector<std::string>& filaments) {
+    const auto canonical = [](Slic3r::PresetCollection& collection, std::string& name) {
+        if (name.empty()) return;
+        if (const Slic3r::Preset* own = collection.find_preset(name, false); own != nullptr && own->name == name) return;
+        if (const Slic3r::Preset* p = loaded_user_preset(collection, name)) name = p->name;
+    };
+    canonical(bundle.printers, printer);
+    canonical(bundle.prints, process);
+    for (std::string& name : filaments) canonical(bundle.filaments, name);
 }
 
 } // namespace slicer_cli

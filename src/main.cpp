@@ -67,9 +67,12 @@ int main(int argc, char** argv) {
         return *result;
     if (auto result = slicer_cli::check_assemble_input(context, o))
         return *result;
-    if (auto result = slicer_cli::prepare_input_presets(context, o))
-        return *result;
+    // The layout commands read no presets and write one JSON document on
+    // stdout, so they run before the preset steps, whose events and the
+    // engine's import log would go to stdout before it.
     if (auto result = slicer_cli::run_layout_commands(context, argv, o, mode_args))
+        return *result;
+    if (auto result = slicer_cli::prepare_input_presets(context, o))
         return *result;
     // ── Structured-diagnostics install point ───────────────────────────────
     // Install only on the slicing path. Capabilities and --layout-plan require

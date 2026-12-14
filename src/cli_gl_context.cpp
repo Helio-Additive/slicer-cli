@@ -188,11 +188,24 @@ bool make_gl_context_current(std::string& why) {
     static std::string first_why;
     if (state == 0) {
         state = make_current(first_why) ? 1 : -1;
-        if (state > 0 && !GLAD_GL_VERSION_3_0 && !GLAD_GL_ARB_framebuffer_object && !GLAD_GL_EXT_framebuffer_object) {
-            // Framebuffers: the copied renderers draw into one
-            // (OpenGLManager::init_gl picks its framebuffer type from these).
-            first_why = "The OpenGL driver offers " + gl_context_description() +
-                        "; plate pictures need OpenGL 3.0 or framebuffer objects. Install or update the graphics driver." + kTurnOff;
+#if defined(__APPLE__) && defined(ENGINE_SNAPMAKER)
+        // Snapmaker Orca's legacy macOS context (above): framebuffers from
+        // OpenGL 3.0 or an extension (OpenGLManager::init_gl picks its
+        // framebuffer type from these), and its draw takes no vertex arrays.
+        const bool usable = GLAD_GL_VERSION_3_0 || GLAD_GL_ARB_framebuffer_object || GLAD_GL_EXT_framebuffer_object;
+        const char* const needs = "OpenGL 3.0 or framebuffer objects";
+#else
+        // OpenGL 3.0: the copied renderers draw into a framebuffer with vertex
+        // array objects, and OrcaSlicer's manager takes a context without
+        // GL_ARB_compatibility for a core profile (OpenGLManager.cpp 147 at
+        // f92a7c0), whose draw calls glGenVertexArrays, which an older
+        // context does not load.
+        const bool usable = GLAD_GL_VERSION_3_0;
+        const char* const needs = "OpenGL 3.0";
+#endif
+        if (state > 0 && !usable) {
+            first_why = "The OpenGL driver offers " + gl_context_description() + "; plate pictures need " + needs +
+                        ". Install or update the graphics driver." + kTurnOff;
             state = -1;
         }
         if (state > 0)
