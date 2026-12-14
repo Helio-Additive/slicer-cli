@@ -988,6 +988,7 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_plate_plan.cpp
     src/cli_file_info.cpp
     src/cli_slice_export.cpp
+    src/cli_plate_pictures.cpp
     src/cli_plate_scope.cpp
     src/cli_load_slice_inputs.cpp
     src/cli_load_project_archive.cpp
@@ -1016,6 +1017,74 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_percent_widths.cpp
     src/cli_project_settings.cpp src/cli_project_load.cpp src/cli_bed_fit.cpp)
 target_link_libraries(slicer_cli PRIVATE libslic3r_core)
+
+# ─── Plate pictures ─────────────────────────────────────────────────────────
+# The official command lines draw a sliced project's plate pictures with their
+# GUI renderer (GLCanvas3D::render_thumbnail_framebuffer). Each engine's
+# renderer is copied, without its wxWidgets parts, into
+# src/plate_pictures/<engine>/ (each file names its upstream lines); headers
+# come from the engine's own slic3r/GUI in place. OpenGL is loaded with
+# OrcaSlicer's glad (references/OrcaSlicer/src/glad) for every engine, through
+# the GL/glew.h shim in src/plate_pictures/include. The context
+# (src/cli_gl_context.cpp) is a hidden GLFW window on macOS and Windows and an
+# EGL surfaceless context on Linux, where libEGL is opened at run time: the
+# Linux program links no GL library.
+set(_pictures_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/plate_pictures")
+set(_glad_dir "${CMAKE_CURRENT_SOURCE_DIR}/references/OrcaSlicer/src/glad")
+if(ENGINE STREQUAL "bambu")
+  set(_pictures_engine "${_pictures_dir}/bambu")
+  set(_pictures_sources
+      "${_pictures_engine}/plate_pictures.cpp"
+      "${_pictures_engine}/thumbnail_render.cpp"
+      "${_pictures_engine}/3DScene_volumes.cpp"
+      "${_pictures_engine}/Camera.cpp"
+      "${_pictures_engine}/OpenGLManager.cpp"
+      "${_pictures_engine}/GLShadersManager.cpp"
+      "${REF_SRC}/slic3r/GUI/GLShader.cpp")
+elseif(ENGINE STREQUAL "orca")
+  set(_pictures_engine "${_pictures_dir}/orca")
+  file(GLOB _pictures_sources "${_pictures_engine}/*.cpp")
+  list(APPEND _pictures_sources "${REF_SRC}/slic3r/GUI/GLShader.cpp")
+else()
+  set(_pictures_engine "${_pictures_dir}/snapmaker")
+  file(GLOB _pictures_sources "${_pictures_engine}/*.cpp")
+  # Snapmaker's Camera culls with its own frustum planes (slic3r/Utils/Frustum.cpp).
+  list(APPEND _pictures_sources "${REF_SRC}/slic3r/GUI/GLShader.cpp" "${REF_SRC}/slic3r/Utils/Frustum.cpp")
+endif()
+add_library(slicer_cli_pictures STATIC
+    ${_pictures_sources}
+    src/cli_gl_context.cpp
+    "${_glad_dir}/src/gl.c")
+target_include_directories(slicer_cli_pictures BEFORE PRIVATE
+    "${_pictures_dir}/include"
+    "${_glad_dir}/include"
+    "${_pictures_engine}"
+    "${REF_SRC}/slic3r/GUI"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(slicer_cli_pictures PRIVATE
+    "${VENDOR}"
+    "${REF_SRC}"
+    "${LIBSLIC3R_DIR}"
+    "${LIBSLIC3R_REF_DIR}"
+    "${SUBLIB_DIR}/miniz"
+    "${OpenCASCADE_INCLUDE_DIR}")
+target_link_libraries(slicer_cli_pictures PRIVATE libslic3r_core)
+# The engines' GUI files lean on their forced precompiled header, as
+# libslic3r_core's do (pchheader.hpp above).
+target_precompile_headers(slicer_cli_pictures PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${_pch}>
+    $<$<COMPILE_LANGUAGE:CXX>:${COMPAT_HEADER}>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # EGL headers only: libEGL.so.1 is opened with dlopen (cli_gl_context.cpp).
+  find_path(EGL_INCLUDE_DIR EGL/egl.h REQUIRED)
+  target_include_directories(slicer_cli_pictures PRIVATE "${EGL_INCLUDE_DIR}")
+  target_link_libraries(slicer_cli_pictures PRIVATE ${CMAKE_DL_LIBS})
+else()
+  find_package(glfw3 CONFIG REQUIRED)
+  target_link_libraries(slicer_cli_pictures PRIVATE glfw)
+endif()
+target_link_libraries(slicer_cli PRIVATE slicer_cli_pictures)
+target_include_directories(slicer_cli PRIVATE "${_pictures_dir}")
 
 # Cache the engine headers shared by the front end. Boost.Log declarations must
 # be visible before Bambu Studio's Log.hpp installs its logging macro.

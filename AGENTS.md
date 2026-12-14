@@ -164,6 +164,13 @@ The slice driver owns one `RunState`. Loading fills `LoadedProject` (model, proj
 | `cli_plate_report.hpp` | Plate statistics and export capture interface |
 | `cli_slice_export.cpp` | Check output path conflicts and write the sliced project archive |
 | `cli_slice_export.hpp` | Output reservation and sliced project export interface |
+| `cli_plate_pictures.cpp` | Decide which plates of an exported project get pictures, draw them, and the G-code thumbnails |
+| `cli_plate_pictures.hpp` | Plate pictures for the 3MF writer and the G-code thumbnail callback |
+| `cli_gl_context.cpp` | The OpenGL context: a hidden GLFW window on macOS and Windows, EGL surfaceless (libEGL opened at run time) on Linux |
+| `cli_gl_context.hpp` | GL context entry points |
+| `plate_pictures/plate_pictures_port.hpp` | What each engine's picture port gives the front end |
+| `plate_pictures/bambu/`, `plate_pictures/orca/`, `plate_pictures/snapmaker/` | Each engine's own picture code, copied from its GUI (`GLCanvas3D` thumbnail functions, `3DScene` volumes, `Camera`, `OpenGLManager`, `GLShadersManager`, `GLModel`) without wxWidgets, and its CLI's picture steps (`plate_pictures.cpp`); every block names its upstream lines. Compiled only for its own `ENGINE`. Headers come from the engine's `slic3r/GUI` in place |
+| `plate_pictures/include/GL/glew.h` | Maps the GLEW names the copied Bambu Studio and Snapmaker Orca files use onto glad (OrcaSlicer's loader, used by all three) |
 | `cli_result_json.cpp` | Serialize run and plate outcomes and protect the result path |
 | `cli_result_json.hpp` | Plate outcome, result codes and result writer interface |
 | `cli_run_cleanup.cpp` | Create and detach model backup paths and sweep stale staging folders |
@@ -238,6 +245,13 @@ compiles about 1,500 engine files.
 
 ## Rules
 
+- **Plate pictures are the engines' own renderers.** A change to how a
+  picture is drawn goes into the copy in `src/plate_pictures/<engine>/`, as
+  an edit marked `slicer-cli:` against its upstream lines; an engine bump
+  copies the files again from the new pin with `scripts/plate_pictures/`
+  (run from the repository root; they assert every range and edit still
+  matches), and by hand for the Bambu Studio files they do not make. No
+  renderer of slicer-cli's own.
 - **Never edit anything under `references/`.** The pinned engine sources stay
   byte-identical upstream so an engine bump stays easy. A `libslic3r` fix goes
   in the override layer — a file at the same relative path under

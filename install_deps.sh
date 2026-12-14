@@ -340,6 +340,7 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
         opencascade
         freetype
         jpeg-turbo     # ENGINE=orca: OrcaSlicer's GCode/Thumbnails.cpp needs libjpeg (find_package(JPEG))
+        glfw           # the plate pictures' hidden OpenGL window (src/cli_gl_context.cpp)
     )
 
     # Purge kegs that brew lists as installed but whose Cellar directory is
@@ -574,6 +575,9 @@ elif [[ -f /etc/debian_version ]]; then
         libfreetype6-dev
         libfontconfig1-dev
         libjpeg-dev    # ENGINE=orca: OrcaSlicer's GCode/Thumbnails.cpp needs libjpeg (find_package(JPEG))
+        libegl-dev     # the plate pictures' EGL headers (libEGL.so.1 is opened at run time)
+        libegl-mesa0   # Mesa's EGL and llvmpipe: pictures with no display and no GPU
+        libgl1-mesa-dri
     )
 
     echo "  apt update"

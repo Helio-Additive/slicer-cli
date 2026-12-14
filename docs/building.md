@@ -55,6 +55,7 @@ platform allows it:
 | libnoise | bambulab/libnoise `7e7c98c0` | SoftFever/Orca-deps-libnoise `f25d5331` | as OrcaSlicer |
 | Boost | 1.84.0 static on Linux, with Bambu's process patch | the same | the same |
 | Assimp | required (model import) | not used | not used |
+| OpenGL (plate pictures) | GLFW 3 on macOS (Homebrew) and Windows (vcpkg `glfw3`); EGL headers on Linux (`libegl-dev`) | the same | the same |
 
 The CGAL 5.4 headers need one Boost MPL include that newer Boost no longer
 pulls in; `libslic3r/bambustudio/cgal_54_compat.hpp` adds it without changing
@@ -63,6 +64,13 @@ port in `ci/vcpkg-overlays/cgal`. OrcaSlicer 2.5 needs CGAL 6.2
 (`MeshBoolean.cpp` includes `CGAL/boost/graph/border.h`); the pinned vcpkg
 baseline has 6.1.1, so the Windows OrcaSlicer build takes 6.2.1 from the
 overlay port in `ci/vcpkg-overlays-orca/cgal`, the same archive upstream pins.
+
+The plate pictures load OpenGL with OrcaSlicer's own glad
+(`references/OrcaSlicer/src/glad`, compiled into every engine's build). The
+Linux program links no OpenGL library: it opens `libEGL.so.1` when it draws,
+and a machine without it slices and says the pictures were not drawn. To draw
+there, install libEGL with Mesa's EGL and DRI drivers (Ubuntu: `libegl1
+libegl-mesa0 libgl1-mesa-dri`).
 
 ### Linux (Ubuntu 22.04) and macOS
 
@@ -107,7 +115,7 @@ Dependencies come from vcpkg at the commit the workflow pins
 
 ```powershell
 vcpkg install tbb eigen3 boost cgal "opencv[core]" assimp opencascade qhull cereal nlopt `
-  openssl libpng zlib expat freetype libjpeg-turbo --triplet x64-windows
+  openssl libpng zlib expat freetype libjpeg-turbo glfw3 --triplet x64-windows
 # Bambu Studio and Snapmaker Orca engines: add --overlay-ports=ci/vcpkg-overlays for CGAL 5.4
 # OrcaSlicer engine: add --overlay-ports=ci/vcpkg-overlays-orca for CGAL 6.2.1 and
 #   OpenCASCADE 8.0.1 with OrcaSlicer's patch, and --overlay-triplets=ci/vcpkg-triplets-orca
@@ -177,7 +185,9 @@ engine library (about 1,500 files) and takes a while.
 `scripts/bundle-linux.sh` and `scripts/bundle-macos.sh` put a program, its
 libraries and the engine's `resources` (profiles and engine data) into the
 layout the release archives use. The program looks for its profiles in
-`resources` beside it (`../resources` on Linux, where it sits in `bin/`).
+`resources` beside it (`../resources` on Linux, where it sits in `bin/`). The
+plate pictures need each engine's `resources/shaders` there too (the
+workflow's package steps copy them).
 `scripts/smoke-clean-host.sh` checks a package on a machine without the build
 tools.
 

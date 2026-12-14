@@ -14,6 +14,7 @@
 #include "cli_options.hpp"
 #include "cli_pipe.hpp"
 #include "cli_plate_arrange.hpp"
+#include "cli_plate_pictures.hpp"
 #include "cli_plate_report.hpp"
 #include "cli_plate_scope.hpp"
 #include "cli_project_load.hpp"
@@ -1243,7 +1244,27 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
         // 1793-1797 at 5873b5f): the current folder is named for it.
         const std::string export_path = boost::filesystem::path(output_file).has_parent_path()
                                             ? output_file : (boost::filesystem::path(".") / output_file).string();
-        print.export_gcode(export_path, &gcode_result, nullptr);
+        // Bambu Studio's command line draws the printer's G-code thumbnails
+        // for a printer that is not a Bambu Lab one (BambuStudio.cpp
+        // 7738-7746 at 56a57d0); OrcaSlicer's and Snapmaker Orca's pass none
+        // (OrcaSlicer.cpp 7214, Snapmaker_Orca.cpp 5189).
+        Slic3r::ThumbnailsGeneratorCallback thumbnail_cb = nullptr;
+#ifdef ENGINE_BAMBU
+        {
+            std::vector<Slic3r::Vec2d> plate_origins(size_t(std::max(0, print.get_plate_index())) + 1, Slic3r::Vec2d::Zero());
+            plate_origins.back() = plate_origin;
+            std::string why;
+            thumbnail_cb = slicer_cli::gcode_thumbnail_callback(o, model, base, plate_origins, print.is_BBL_Printer(), why);
+            if (!why.empty()) {
+                static bool said = false;   // once per run, as the GL start is tried once
+                if (!said)
+                    emit_event({{"event","export_note"}, {"tag","GcodeThumbnailNotDrawn"}, {"reason", why},
+                                {"message", "The G-code has no thumbnail: " + why}});
+                said = true;
+            }
+        }
+#endif
+        print.export_gcode(export_path, &gcode_result, thumbnail_cb);
 #ifdef ENGINE_BAMBU
         correct_filament_volume_line(export_path);
 #endif
