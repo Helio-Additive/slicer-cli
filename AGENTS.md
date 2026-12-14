@@ -243,8 +243,10 @@ compiles about 1,500 engine files.
 - **Plate pictures are the engines' own renderers.** A change to how a
   picture is drawn goes into the copy in `src/plate_pictures/<engine>/`, as
   an edit marked `slicer-cli:` against its upstream lines; an engine bump
-  copies the files again from the new pin (the GUI code there is not compiled
-  any other way). No renderer of slicer-cli's own.
+  copies the files again from the new pin with `scripts/plate_pictures/`
+  (run from the repository root; they assert every range and edit still
+  matches), and by hand for the Bambu Studio files they do not make. No
+  renderer of slicer-cli's own.
 - **Never edit anything under `references/`.** The pinned engine sources stay
   byte-identical upstream so an engine bump stays easy. A `libslic3r` fix goes
   in the override layer — a file at the same relative path under
