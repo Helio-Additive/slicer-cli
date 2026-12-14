@@ -975,6 +975,13 @@ int run_list_presets(const CliOptions& o, const std::string& printer_name) {
             !old.empty())
             out["renamed_from"] = old;
 #endif
+        // A user printer by the name a slice takes (an OrcaSlicer bundle's
+        // printer loads as "<_local>/<bundle id>/<name>"), as resolve_named_presets does.
+        {
+            std::string no_process;
+            std::vector<std::string> no_filaments;
+            slicer_cli::user_preset_canonical_names(bundle, const_cast<std::string&>(printer_name), no_process, no_filaments);
+        }
         const Slic3r::Preset* printer = bundle.printers.find_preset(printer_name, false);
         if (!printer || printer->name != printer_name || !is_listed_preset(*printer)) {
             out["error"] = "No printer preset named '" + printer_name + "'.";

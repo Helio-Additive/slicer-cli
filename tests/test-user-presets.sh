@@ -135,6 +135,7 @@ with zipfile.ZipFile("dup.zip", "w") as z:
 with zipfile.ZipFile("mine.orca_bundle", "w") as z:
     z.writestr("bundle_structure.json", json.dumps({"id": "bundleA", "name": "My Bundle", "version": "1.0"}))
     z.writestr("process/p.json", json.dumps(preset("process", "My Bundle Process", proc, wall_loops="6")))
+    z.writestr("printer/m.json", json.dumps(preset("machine", "My Bundle Printer", printer)))
 # A round bed of 36 points on the A1 mini's 180 mm square, from (180, 90)
 # anticlockwise. Points 0 and 2 bound a sliver at the right edge; the cube
 # stands at the left edge.
@@ -264,6 +265,14 @@ PYEOF
             --process-preset "My Bundle Process"
         check $e-bundle 'rc == 0 and g.get("wall_loops") == "6"' \
             "$e: an OrcaSlicer bundle's preset is picked by its own name"
+        # --list-presets takes the bundle's printer by the same name.
+        set +e
+        "$bin" --list-presets --printer "My Bundle Printer" --user-presets "$(native "$WORKDIR/mine.orca_bundle")" > $e-bundle/list.json 2> $e-bundle/list.err
+        lrc=$?
+        set -e
+        if [ $lrc -eq 0 ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "error" not in d and d.get("printer") else 1)' $e-bundle/list.json; then
+            pass "$e: --list-presets takes an OrcaSlicer bundle's printer by its own name"
+        else fail "$e: --list-presets refuses an OrcaSlicer bundle's printer by its own name (rc $lrc): $(head -c 300 $e-bundle/list.json)"; fi
     fi
 
     # 12. A path that is not there.
