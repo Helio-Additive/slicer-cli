@@ -2337,38 +2337,50 @@ fn cli_model_files_arranged_offsets(
     // reports its unknown keys.
     cli_emit_config_unknown_keys(settings_json);
     let mut config = crate::g_code::full_print_config_from_settings(settings);
-    // R1053 (gate PLATE_SCOPE_ARRANGED_OFFSETS): main.cpp 11339-11345 arranges inside a `PlateScope` of the
-    // plate (origin (0, 0) for the plate of model files).
-    // The scope's scene offsets are where `desktop_place_on_bed` put the files on load (main.cpp 11028-11036,
-    // cli_model_load.cpp 348-373: the first at the bed centre, the others at free cells).
-    // FIDELITY-NOTE: the pin arranges the model so placed; the port's arrangement has run on the model as
-    // loaded since R1032, so the instances get their offsets of before the placement back for it.
-    let plate_scope = crate::faithful_gate("PLATE_SCOPE_ARRANGED_OFFSETS").then(|| {
-        let as_loaded: Vec<Vec<crate::geometry::geometry::Vec3d>> =
-            model.objects.iter().map(|o| o.instances.iter().map(|i| i.get_offset()).collect()).collect();
-        cli_model_files_desktop_cells(&mut model, settings);
-        let scope = cli_plate_scope_enter(&mut model, (0.0, 0.0));
-        for (object, offsets) in model.objects.iter_mut().zip(&as_loaded) {
-            for (inst, offset) in object.instances.iter_mut().zip(offsets) {
-                inst.set_offset(offset);
+    // R1055 (gate CLI_ONE_MODEL_FILE_NOT_ARRANGED, faithful): main.cpp 11205-11209 and 11339, the slice mode
+    // arranges model files only when more than one printable instance was loaded
+    // (`auto_arrange_model_files`). One keeps the desktop's placement on load (11028-11036, the bed centre): no
+    // PlateScope, no arrangement, no `arranged` event. With `=0` one file is arranged as several are.
+    let model_file_instances = model.objects.iter().flat_map(|o| o.instances.iter()).filter(|i| i.printable).count();
+    let auto_arrange_model_files =
+        model_file_instances > 1 || !crate::faithful_gate("CLI_ONE_MODEL_FILE_NOT_ARRANGED");
+    if auto_arrange_model_files {
+        // R1053 (gate PLATE_SCOPE_ARRANGED_OFFSETS): main.cpp 11339-11345 arranges inside a `PlateScope` of the
+        // plate (origin (0, 0) for the plate of model files).
+        // The scope's scene offsets are where `desktop_place_on_bed` put the files on load (main.cpp 11028-11036,
+        // cli_model_load.cpp 348-373: the first at the bed centre, the others at free cells).
+        // FIDELITY-NOTE: the pin arranges the model so placed; the port's arrangement has run on the model as
+        // loaded since R1032, so the instances get their offsets of before the placement back for it.
+        let plate_scope = crate::faithful_gate("PLATE_SCOPE_ARRANGED_OFFSETS").then(|| {
+            let as_loaded: Vec<Vec<crate::geometry::geometry::Vec3d>> =
+                model.objects.iter().map(|o| o.instances.iter().map(|i| i.get_offset()).collect()).collect();
+            cli_model_files_desktop_cells(&mut model, settings);
+            let scope = cli_plate_scope_enter(&mut model, (0.0, 0.0));
+            for (object, offsets) in model.objects.iter_mut().zip(&as_loaded) {
+                for (inst, offset) in object.instances.iter_mut().zip(offsets) {
+                    inst.set_offset(offset);
+                }
+                object.invalidate_bounding_box();
             }
-            object.invalidate_bounding_box();
+            scope
+        });
+        let placed = match cli_arrange_model_files(&mut model, &mut config, false, "") {
+            Ok(placed) => placed,
+            // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
+            // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
+            // R1055 (gate CLI_OBJECT_LARGER_THAN_BED_REFUSAL): main.cpp 4501-4509, an object larger than the bed.
+            Err(refusal) if refusal.larger_than_bed.is_some() || crate::faithful_gate("CLI_ARRANGE_FAILED_REFUSAL") => {
+                return Err(anyhow::Error::new(refusal));
+            }
+            Err(_) => anyhow::bail!("Arranging failed: not all objects fit on the plate"),
+        };
+        // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre (emitted inside the scope).
+        cli_emit_arranged_event(&placed, &config);
+        if let Some(scope) = plate_scope {
+            cli_plate_scope_leave(&mut model, (0.0, 0.0), &scope);
         }
-        scope
-    });
-    let placed = match cli_arrange_model_files(&mut model, &mut config, false, "") {
-        Ok(placed) => placed,
-        // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
-        // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
-        Err(detail) if crate::faithful_gate("CLI_ARRANGE_FAILED_REFUSAL") => {
-            return Err(anyhow::Error::new(ArrangeRefusal { detail }));
-        }
-        Err(_) => anyhow::bail!("Arranging failed: not all objects fit on the plate"),
-    };
-    // R1033: main.cpp 4764-4776, the `arranged` event with each object's centre (emitted inside the scope).
-    cli_emit_arranged_event(&placed, &config);
-    if let Some(scope) = plate_scope {
-        cli_plate_scope_leave(&mut model, (0.0, 0.0), &scope);
+    } else {
+        cli_model_files_desktop_cells(&mut model, settings);
     }
     let offsets = model
         .objects
@@ -5830,6 +5842,10 @@ impl GcodePathConflictRefusal {
 #[derive(Debug)]
 pub struct ArrangeRefusal {
     pub detail: String,
+    /// R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL (faithful): the object larger than the bed (main.cpp 4493-4511),
+    /// refused before the arrangement with CLI_NO_SUITABLE_OBJECTS and the event `ObjectLargerThanBed`; `None`
+    /// for the arrangement's own refusal (4731-4759).
+    pub larger_than_bed: Option<String>,
 }
 
 impl std::fmt::Display for ArrangeRefusal {
@@ -5843,15 +5859,27 @@ impl std::error::Error for ArrangeRefusal {}
 impl ArrangeRefusal {
     /// main.cpp 3189-3196 `set_outcome_failure`: the code's sentence, then " " and the detail.
     pub fn error_string(&self) -> String {
-        format!("{} {}", cli_error_sentence(crate::utils::CLI_OBJECT_ARRANGE_FAILED), self.detail)
+        format!("{} {}", cli_error_sentence(self.code()), self.detail)
     }
 
-    /// main.cpp 4758 `emit_event`: the record on stdout, keys in nlohmann's (sorted) order.
+    /// main.cpp 4506 CLI_NO_SUITABLE_OBJECTS for an object larger than the bed, 4757 CLI_OBJECT_ARRANGE_FAILED.
+    pub fn code(&self) -> i32 {
+        if self.larger_than_bed.is_some() {
+            crate::utils::CLI_NO_SUITABLE_OBJECTS
+        } else {
+            crate::utils::CLI_OBJECT_ARRANGE_FAILED
+        }
+    }
+
+    /// main.cpp 4507-4508 and 4758 `emit_event`: the record on stdout, keys in nlohmann's (sorted) order.
     pub fn event_record(&self) -> String {
         let mut m = serde_json::Map::new();
         m.insert("event".into(), "plate_error".into());
         m.insert("message".into(), self.detail.clone().into());
-        m.insert("tag".into(), "ArrangeFailed".into());
+        if let Some(object) = &self.larger_than_bed {
+            m.insert("object".into(), object.clone().into());
+        }
+        m.insert("tag".into(), if self.larger_than_bed.is_some() { "ObjectLargerThanBed" } else { "ArrangeFailed" }.into());
         format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m))
     }
 }
@@ -9058,9 +9086,47 @@ pub(crate) fn cli_arrange_model_files(
     config: &mut DynamicPrintConfig,
     enable_timelapse: bool,
     printer_model_id: &str,
-) -> std::result::Result<Vec<(String, f64, f64)>, String> {
-    for object in model.objects.iter_mut() {
-        object.ensure_on_bed(false);
+) -> std::result::Result<Vec<(String, f64, f64)>, ArrangeRefusal> {
+    // R1055 (gate CLI_OBJECT_LARGER_THAN_BED_REFUSAL, faithful): main.cpp 4481-4511, each instance on its own
+    // against the bed before anything is arranged. One that fits in neither orientation, or is taller than the
+    // printable height, ends the plate with CLI_NO_SUITABLE_OBJECTS and the `plate_error` event
+    // `ObjectLargerThanBed`. With `=0` the objects are only put on the bed, as before.
+    if crate::faithful_gate("CLI_OBJECT_LARGER_THAN_BED_REFUSAL") {
+        use crate::config::ConfigOptionResolver;
+        // 4481-4483
+        let mut bed = crate::bounding_box::BoundingBoxf::new();
+        for pt in &cli_arrange_points(config, "printable_area") {
+            bed.merge_point(*pt);
+        }
+        let bed_height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.0);
+        let epsilon = crate::libslic3r::EPSILON;
+        // 4493-4511
+        for object in model.objects.iter_mut() {
+            object.ensure_on_bed(false);
+            for i in 0..object.instances.len() {
+                let size = object.instance_bounding_box(i, false).size();
+                let fits_as_is = size.x <= bed.size().x + epsilon && size.y <= bed.size().y + epsilon;
+                let fits_turned = size.y <= bed.size().x + epsilon && size.x <= bed.size().y + epsilon;
+                let too_wide = !fits_as_is && !fits_turned;
+                let too_tall = bed_height > 0.0 && size.z > bed_height + epsilon;
+                if too_wide || too_tall {
+                    // 3549-3552 `object_size_text`
+                    let detail = format!(
+                        "Object '{}' is {} x {} x {} mm; the bed is {}. Scale the object down, split it across plates, or use a bigger printer.",
+                        object.name,
+                        cli_mm_text(size.x),
+                        cli_mm_text(size.y),
+                        cli_mm_text(size.z),
+                        cli_bed_size_text(config)
+                    );
+                    return Err(ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) });
+                }
+            }
+        }
+    } else {
+        for object in model.objects.iter_mut() {
+            object.ensure_on_bed(false);
+        }
     }
     let mut selected = crate::arrange::ArrangePolygons::new();
     let mut unprintable = crate::arrange::ArrangePolygons::new();
@@ -9132,7 +9198,7 @@ pub(crate) fn cli_arrange_model_files(
                 if only_turned.contains(',') { "" } else { "s" }
             );
         }
-        return Err(detail);
+        return Err(ArrangeRefusal { detail, larger_than_bed: None });
     }
     for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
         for (ap, &(oi, ii)) in aps.iter().zip(owners.iter()) {

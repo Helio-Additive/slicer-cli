@@ -11,6 +11,7 @@ pub mod product_evaluators;
 pub mod products;
 pub mod redux;
 pub mod stable_norm;
+pub mod transpose;
 pub mod util;
 pub mod vectorwise_op;
 pub mod visitor;

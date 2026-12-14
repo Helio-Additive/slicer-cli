@@ -283,9 +283,173 @@ The Rust engine as it came from R808, against the kept oracle files:
 | R1052 | `is_infill_first` from the settings, with ironing after the walls and the tower's flush order; the travels to and from the prime tower through AvoidCrossingPerimeters; several model files by object refused when too close; the first layer's box with the scaled shift; Rotfinder's two rotation searches; the CGAL arm of the CSG booleans; mcut's .off dumps; CGAL's AABB tree ray count; thirty-six jobs joined the identical list. | GCode, GCodeWriter, Print, PrintObject, ToolOrdering, SLA/Rotfinder, Optimize/BruteforceOptimizer, CSGMesh/PerformCSGMeshBooleans, Utils, qhull, mcut, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1053 | A pass of an extruder with nothing binned for the object walks no instance; AvoidCrossingPerimeters' `init_layer` for every pass; the offsets of arranged model files through the front end's PlateScope; Rotfinder's `find_least_supports_rotation`, `is_on_floor` and scores; the brute-force optimizer; CutSurface's ray counts on cgal-min's AABB tree; `mcDebugOutput`; clipper's enumerators paired; twenty-five jobs joined the identical list. | GCode, Print, GCode/AvoidCrossingPerimeters, main.cpp (PlateScope), SLA/Rotfinder, Optimize/BruteforceOptimizer, Optimize/Optimizer, CutSurface, MeshBoolean, CGAL, clipper | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 | R1054 | `is_obj_overriddable` with the object's flush flags; an arrangement that does not fit refused as `slicer_cli` refuses it; Eigen's constants and index type in eigen-min; `StopCriteria::stop_condition` under the pin's name; six CGAL names paired; two jobs joined the identical list. | ToolOrdering, Print, main.cpp (the arrangement's refusal), Optimize/Optimizer, Eigen, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
+| R1055 | A several-object pass starts its first instance with new travel boundaries after the tower; several objects with one support filament set change tools; a file larger than the bed refused as `slicer_cli` refuses it; one model file not arranged; Eigen's dynamic float and integer types and `adjoint`; CGAL's SDF cone, box and segment test and segment traversal; fourteen jobs joined the identical list; a study of the multi-threaded `slicer_cli`. | GCode, AvoidCrossingPerimeters, Print, main.cpp (`arrange_on_bed`), Orient, Eigen, CGAL | 190,680 (same bytes) | 243,167 (same bytes) | 2,867,951 against the one-worker run (same bytes, byte-identical); 2,863,693 against the kept multi-threaded run |
 
 ## Findings
 
+- R1055 (a round of half an hour with a hard deadline, closed the same
+  morning). The fixtures keep R1054's bytes with the round's five new
+  faithful gates on and =0: Majora and the H2D job byte-identical to the
+  one-worker `slicer_cli`, and at 2,863,693 and 4,614,210 / 4,615,158
+  against the kept multi-threaded runs. The three hundred and eleven
+  identical jobs keep their bytes and fourteen join them, three hundred
+  and twenty-five in all.
+  - `ACP_INIT_LAYER_AFTER_PASS_TOWER` (GCode.cpp 5700-5790, 5837-5840;
+    AvoidCrossingPerimeters.cpp 1452-1455): the pin changes the tool and
+    visits the tower before a pass's instance loop, and then runs
+    `init_layer` for the first instance, which clears the planner's inner
+    and outer boundaries. The port's walk of several objects ran the
+    entry's `init_layer` first and wrote the tower visit inside the first
+    instance's walk, so the boundaries a tower travel had built from the
+    object layer (spacing 0.40708) served the support travels that
+    followed (the pin's are built from the support layer, 0.4). Two tees
+    with `--slice 1`, a tower, `reduce_crossing_wall` and supports go
+    from 99.70% to byte-identical; three tees, two tees and a cube, tree
+    supports, a skirt and brim, and infill first are byte-identical too.
+    Found with the travel probe, which prints five more fields.
+  - `SEVERAL_OBJECTS_MIXED_SUPPORTS` (GCode.cpp 5367-5401): several
+    objects with one support filament set and the other left to the
+    engine (`support_filament` 2 with the interface's 0, or the reverse)
+    were written object by object with one tool: no tool change (`M620`
+    2 for the pin's 58) and no tower. Four jobs go from 86.51%, 91.44%,
+    88.64% and 87.96% to byte-identical; one object was byte-identical
+    before.
+  - Open, against the one-worker `slicer_cli`: two tees with a tower that
+    flushes into infill, 52.43% (15,862 of 30,251; the pin writes 8
+    `M620`, the port 54: for several objects the port keeps asking for
+    the infill's extruder on layers whose infill is all overridable,
+    ToolOrdering.cpp 1002-1012; the one-tee job is byte-identical). Two
+    tees with tree supports on the second filament, 99.83% (48,677 of
+    48,759: 78 lines, all points of the first travel of a pass into an
+    object after the tower; the pin plans a pass's tower travels with the
+    layer of the instance printed last). Measured: with
+    `flush_into_objects` 1 in the settings both programs write a one-tool
+    print, three such jobs byte-identical, so the marks of
+    ToolOrdering.cpp 950 and 1006 with a tool change need a second object
+    without the flag (not measured).
+  - `CLI_OBJECT_LARGER_THAN_BED_REFUSAL` (main.cpp 4481-4511, 3549-3552):
+    before it arranges, `arrange_on_bed` refuses an instance that fits
+    the bed in neither orientation or is taller than `printable_height`:
+    exit code 206, the `plate_error` event `ObjectLargerThanBed` with the
+    object's name, and the sentence with the object's size and the
+    bed's. A cube with a box of 300 x 20 x 20 mm, and with one of 20 x 20
+    x 300 mm: the event, both `Error:` lines and result.json's
+    `error_string` and `return_code` equal to `slicer_cli`'s. The port
+    exited 235 for the wide box and 1 after an `arranged` event for the
+    tall one.
+  - `CLI_ONE_MODEL_FILE_NOT_ARRANGED` (main.cpp 11205-11209, 11339): the
+    slice mode arranges model files only when more than one printable
+    instance was loaded. The port arranged one file as it arranges
+    several: an `arranged` event the pin does not write, and a box in
+    result.json whose `y` and `depth` differ from the pin's in the last
+    digits. The G-code was byte-identical before and is.
+  - Open in the front end: one file larger than the bed alone (the pin's
+    inside check, main.cpp 3558-3630: exit 204, `ObjectPartlyOutsideBed`;
+    the port slices and exits 152); `--repetitions`, which the port
+    refuses by name, so main.cpp 4720-4730 and 11324-11337 cannot be
+    reached; one `engine_log` event of the pin for one cube with
+    `--slice 1`. Settled: main.cpp 3404-3408 writes
+    `settings_replaced_by_presets` in every result document, as the port
+    does; the oracle binary in use was built from a front end older than
+    that key, so where the port and that binary differ in a front-end
+    sentence, key or event, main.cpp in the tree decides.
+  - eigen-min: `MatrixXf`, `MatrixXi`, `VectorXf`, `VectorXi` and
+    `VectorXd` over one `Scalar` trait, with the packet redux of
+    `minCoeff` / `maxCoeff` (Redux.h 275-324), and `MatrixBase::adjoint`
+    with `transpose` for real scalars (Transpose.h): 1,586 rows over the
+    sizes 0 to 41 against Eigen 5.0.1, none differs. `cwiseMin(scalar)`
+    is not one function of its operands: the whole packets take FMIN (-0
+    wins over +0), the coefficients after the last whole packet take
+    `std::min` (the first operand wins).
+    `ORIENT_MIN_COEFF_PACKET_REDUX` (Orient.cpp 439): `get_features`
+    takes `z_projected.minCoeff()` through that redux; the fold it had
+    differs in the sign of a zero minimum and on a NaN.
+    `orient_features_native_parity` is 200 of 200 with the gate on and
+    =0, so its vectors do not tell the arms apart; the type's own rows
+    with both zeros do. Open: orient.rs stores its matrices in
+    nalgebra's types (storage only), and the dense product behind
+    ColorUtils.cpp 1190.
+  - cgal-min, the SDF ray casting, first part (no engine caller yet):
+    `calculate_sdf_value_of_facet` and `calculate_sdf_value_of_point`
+    (SDF_calculation.h 372-394, 273-354, the `use_diagonal` arm) with
+    the cast as a closure: 400 meshes, 2,196 facets, 51,965 segments
+    equal bit for bit to those CGAL 5.4's own function is about to cast.
+    `SDF_calculation::new` and `Tree::bbox` (134-179; AABB_tree.h
+    205-212): `max_diagonal` equal for the 400 meshes.
+    `bbox_3_segment_3_do_intersect.rs` (Bbox_3_Segment_3_do_intersect.h
+    130-448, in doubles without the static filters): 120,000 answers for
+    a segment, a ray and a line equal. `Tree::traversal_segment_sdf`:
+    3,200 segments over 80 height fields reach the same 20,689 faces in
+    the same order. The pin's build merges `cos(x)` and `sin(x)` of one
+    argument into one call whose sine is one ulp from `sin`'s for some
+    arguments (1 of the 400 test angles; the default angle, the only one
+    libslic3r passes, agrees). Open: `cast_and_return_minimum` (it needs
+    the point of `intersection(Segment_3, Triangle_3)`), then
+    `calculate_sdf_values`, `sdf_values` and
+    `segmentation_from_sdf_values`.
+  - The multi-threaded `slicer_cli` against itself (a study; nothing in
+    the tree changed for it). The program does not write the same bytes
+    twice. Thirteen multi-threaded runs of Majora: 656 layers, of which
+    566 have one body in every run and 90 have two to four (68, 15 and 7
+    layers); the header (time, filament use) and the `M73` lines differ
+    in every run. The port, which is the one-worker run byte for byte,
+    has the unanimous body on 566 of 566 layers and one of the runs'
+    bodies on 89 of the other 90 (layer 462 is 24 lines from the nearest
+    run). Six runs of the H2D job: 983 layers, 707 unanimous; the port
+    has the unanimous body on 705 (layer 346: one width 0.474069 against
+    0.474071; layer 809: one `M104` with S114 against S116) and one of
+    the runs' bodies on 257 of the other 276. With `TMS_CHAIN_LIBCXX_SORT`,
+    `ARACHNE_UQM_LIBCXX_SORT` and `SEAM_NEW_SCALE_NARROW` =0: Majora 565
+    of 566 and 85 of 90, the H2D job 706 of 707 and 268 of 276. The
+    count of unanimous layers shrinks as runs are added (607 to 621 with
+    two, 570 with nine, 566 with thirteen), and two layers that differed
+    from all of nine runs had the one-worker body in the eleventh: a
+    difference seen over few runs is not yet systematic.
+    The first stage that differs between two multi-threaded runs is the
+    segmentation by painting. Proven by intervention:
+    `painted_lines[layer]` is filled in arrival order
+    (MultiMaterialSegmentation.cpp 570-571 under one of 64 mutexes; the
+    nested `parallel_for` of 2294 and 2306) and the comparator of the
+    sort at 704 (694-703) does not compare the colour; a twin that first
+    orders each layer's painted lines by volume, colour and facet gives
+    the same `segmented_regions` in every run, and the one-worker result
+    on 656 of 656 layers. The second cause, found after the round's
+    deadline the same morning: `top_raw` / `bottom_raw` of
+    `mmu_segmentation_top_and_bottom_layers` (1356 on) differ on 8 of 9
+    colours, because the slab lines of `slice_slabs_make_lines`
+    (TriangleMeshSlicer.cpp 914 on) are appended in arrival order (622,
+    658, 777, under mutexes, from the `parallel_for` of 943-975): the
+    same set of lines in another order on 11,633 of 13,513 vectors, and
+    `chain_lines_by_triangle_connectivity` (1063 on) sorts them on one
+    key (1080-1081) and seeds every loop on the first spare line in
+    vector order (1083-1091), so the loops of `make_slab_loops` differ
+    on 318 of 3,137 bottom and 341 of 3,700 top slab layers. In the
+    one-worker run the arrival order is the facet order on every vector.
+    The slicer's own line arrival order (497-506) is real and harmless:
+    `make_expolygons` gives the same result.
+    A test copy of the multi-threaded program with both orders restored
+    (a stable sort of each layer's painted lines by volume, colour and
+    facet, and of each vector of slab lines by facet: 58 added lines in
+    two files, none of them in the tree) wrote the one-worker run's
+    bytes, header and `M73` lines included, on 20 of 20 runs of Majora
+    and 10 of 10 of the H2D job, kept both Benchys' bytes, and linked
+    with one worker still wrote the one-worker bytes; the program as it
+    is wrote four different files in four runs made beside them, and no
+    cost in time shows over four alternating pairs (19 to 21 s each).
+    That is a count of runs, not a proof that no third place depends on
+    the scheduling. Three multi-threaded runs of the unpainted Benchy by
+    the program as it is are equal to each other and to the reference,
+    and the port writes the same Majora bytes with one worker thread,
+    with three and with the default.
+    Open: the owner's decision whether `slicer_cli` gets the two
+    overrides, which changes what a painted job prints (the one-worker
+    bytes on every run, where today no two runs agree); the same two
+    places in the OrcaSlicer and Snapmaker engines; painted supports
+    (PrintObject.cpp 6744 reaches `slice_mesh_slabs`); Linux and
+    Windows; a test that compares two runs of a painted job. Until then
+    the measure against a multi-threaded run is membership (the
+    unanimous body, or one of the runs' bodies), which can never include
+    the header or the `M73` lines.
 - R1054 (a round of a quarter of an hour with a hard deadline, closed the
   same evening). The fixtures keep R1053's bytes with the round's two new
   faithful gates on and =0: Majora and the H2D job byte-identical to the

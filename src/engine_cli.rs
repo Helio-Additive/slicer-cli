@@ -120,7 +120,7 @@ where
             let _ = out.write_all(refusal.event_record().as_bytes());
             let _ = out.flush();
             let sentence = refusal.error_string();
-            return (format!("Error: {sentence}\nError: {sentence}"), slicer::utils::CLI_OBJECT_ARRANGE_FAILED);
+            return (format!("Error: {sentence}\nError: {sentence}"), refusal.code());
         }
         if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PostSliceRefusal>() {
             // main.cpp 11080 / 11290: "Error: " and the outcome's string on stderr, the code's exit status.

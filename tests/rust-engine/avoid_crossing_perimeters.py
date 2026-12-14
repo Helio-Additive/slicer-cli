@@ -30,6 +30,17 @@ make a layer overridable when the object flushes into neither its infill nor its
 and a base-only support layer of a set filament does not either (3886-3900), so only the layers with an interface
 run the `print_wipe_extrusions` round (GCode.cpp 5826-5828). It fails with that gate `=0`.
 
+`tees-tower-supports-slice` (R1055 ACP_INIT_LAYER_AFTER_PASS_TOWER): the tee twice (`--slice 1`, two model files)
+with the tower and normal(auto) supports. An extruder's tool change and tower visit come before its pass's instance
+loop (GCode.cpp 5700-5790), and the planner is initialised for the pass's first instance after them (5837-5840), so
+the boundaries a tower travel built are cleared and the instance's supports build theirs from the support layer. It
+fails with that gate `=0`.
+
+`tees-tower-supports-filament-2-slice` (R1055 SEVERAL_OBJECTS_MIXED_SUPPORTS): that job with `support_filament` 2
+and the interface on any filament. Several objects whose supports have one filament set and the other "don't care"
+share the tool loop as one object's do (GCode.cpp 5367-5401); without it the print was written with one tool. It
+fails with that gate `=0`, and with ACP_INIT_LAYER_AFTER_PASS_TOWER `=0`.
+
 Usage: python3 avoid_crossing_perimeters.py <slicer_cli-rust>
 """
 import hashlib
@@ -77,6 +88,21 @@ CASES = {
                                                        "enable_support": "1", "support_type": "normal(auto)",
                                                        "support_filament": "2"},
                                       ("1aa6e0b65363df588c8f7e512e66271d5e4a89455c753ecf0ee104b6e03651a4", 25146)),
+    # a tuple of names: the model once per name, `--slice 1`
+    "tees-tower-supports-slice": (TEE, ("tee.stl", "tee2.stl"), {"filament_colour": ["#00AE42", "#E28C00"],
+                                                                 "filament_map": ["1", "1"],
+                                                                 "sparse_infill_filament": "2",
+                                                                 "wipe_tower_x": ["200"], "wipe_tower_y": ["200"],
+                                                                 "enable_support": "1",
+                                                                 "support_type": "normal(auto)"},
+                                  ("225b52ad92dca9c3025142ad826a33eb4a4bd183d6b94c0bd5524ba4ea50ca30", 32909)),
+    "tees-tower-supports-filament-2-slice": (TEE, ("tee.stl", "tee2.stl"),
+                                             {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
+                                              "sparse_infill_filament": "2", "wipe_tower_x": ["200"],
+                                              "wipe_tower_y": ["200"], "enable_support": "1",
+                                              "support_type": "normal(auto)", "support_filament": "2"},
+                                             ("313e2e76c19b21741d7db058ba963065ca859de12dd70d244e9f7e3d9a60e05e",
+                                              33636)),
 }
 
 
@@ -92,10 +118,15 @@ def main():
             job.update(over)
             with open(os.path.join(tmp, "settings.json"), "w") as fh:
                 json.dump(job, fh)
-            shutil.copyfile(model, os.path.join(tmp, model_name))
-            run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", model_name], cwd=tmp,
-                                 capture_output=True, text=True)
-            out = os.path.join(tmp, "out.gcode")
+            if isinstance(model_name, tuple):
+                for one in model_name:
+                    shutil.copyfile(model, os.path.join(tmp, one))
+                args, out_name = ["--config", "settings.json", "--slice", "1", *model_name], "plate_1.gcode"
+            else:
+                shutil.copyfile(model, os.path.join(tmp, model_name))
+                args, out_name = ["--config", "settings.json", "-o", "out.gcode", model_name], "out.gcode"
+            run = subprocess.run([binary, *args], cwd=tmp, capture_output=True, text=True)
+            out = os.path.join(tmp, out_name)
             if run.returncode != 0 or not os.path.exists(out):
                 print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")
                 failures += 1

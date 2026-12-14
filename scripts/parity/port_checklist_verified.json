@@ -9084,5 +9084,25 @@
   "functions": [
    "CGAL::Simple_cartesian"
   ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1055,
+  "evidence": "crates/eigen-min/tests/eigen_dynamic_native_parity.rs (eigen_dynamic_objects_match_the_pin) against crates/eigen-min/tests/data/eigen_dynamic/gen.cpp (built with -O3 -DNDEBUG against the headers of Eigen 5.0.1 alone, run twice with the same output; the generator prints the version and the test requires 5.0.1): for every size 0 to 41 the test fills eigen-min's core/matrix.rs MatrixXf (n x 3), VectorXf, MatrixXi (n x 3), VectorXi and VectorXd from the generator's inputs (multiples of 1/1024 with both zeros among them) and compares, bit for bit, rows / cols / size, sum, minCoeff and maxCoeff of each type (core/redux.rs redux_sum, redux_sum_f64 and the new redux_packet: two packet accumulators, the lanes' reduction, the scalar tail), and for the float types Zero, Ones, row(i), cwiseProduct, cwiseAbs and cwiseMin with 0, -0.0 and 1.5 (the packets' FMIN against numext::mini in the tail: the -0.0 rows tell the two apart), MatrixXi::Zero, and VectorXi::LinSpaced over four ranges (Orient.cpp 407's 0 to n-1 among them): MatrixXf 334 rows, VectorXf 460, MatrixXi 208, VectorXi 334, VectorXd 166, 1,502 rows, 0 differ. No NaN among the inputs: the NaN order of a reduction is not compared. The types are compared in eigen-min; orient.rs still stores its matrices in nalgebra's DMatrix<f32> / DVector<f32> (storage only). Default build and CARGO_INCREMENTAL=0: test result ok, 1 passed, 0 failed.",
+  "functions": [
+   "Eigen::MatrixXf",
+   "Eigen::MatrixXi",
+   "Eigen::VectorXd",
+   "Eigen::VectorXf",
+   "Eigen::VectorXi"
+  ]
+ },
+ {
+  "unit": "third-party/Eigen",
+  "round": 1055,
+  "evidence": "crates/eigen-min/tests/eigen_dynamic_native_parity.rs (eigen_dynamic_objects_match_the_pin) against crates/eigen-min/tests/data/eigen_dynamic/gen.cpp (built with -O3 -DNDEBUG against the headers of Eigen 5.0.1 alone, run twice with the same output): for every row count 0 to 41 a MatrixXd of n x 3 doubles (both zeros among them) is transposed by `transpose()` and by `adjoint()` and evaluated into a MatrixXd on both sides; the dimensions (3 x n) and every coefficient's bits in storage order equal those of eigen-min's core/transpose.rs MatrixXd::transpose / MatrixXd::adjoint: 84 rows, 0 differ. Real scalars only (Eigen's adjoint of a real matrix is its Transpose expression; libslic3r's one use, ColorUtils.cpp 1190, is on a MatrixXd); the product that follows there is not ported and not compared. Default build and CARGO_INCREMENTAL=0: test result ok, 1 passed, 0 failed.",
+  "functions": [
+   "MatrixBase::adjoint"
+  ]
  }
 ]

@@ -329,7 +329,7 @@
   "library": "Eigen",
   "symbol": "MatrixBase::minCoeff",
   "rust": "crates/eigen-min/src/core/redux.rs:min_coeff3",
-  "note": "as maxCoeff with FMIN and numext::mini (min_coeff2, min_coeff_i64, core/visitor.rs min_coeff_index); the fixed-size vectors only (Orient.cpp 439's VectorXf is not ported)"
+  "note": "as maxCoeff with FMIN and numext::mini (min_coeff2, min_coeff_i64, core/visitor.rs min_coeff_index); the fixed-size vectors; a dynamic object's is core/matrix.rs min_coeff / max_coeff over core/redux.rs redux_packet (R1055; orient.rs 1075 still folds Orient.cpp 439's minimum by hand)"
  },
  {
   "library": "Eigen",
@@ -996,5 +996,53 @@
   "symbol": "Eigen::Vector3d",
   "rust": "crates/eigen-min/src/scalar.rs:V3",
   "note": "`Matrix<double, 3, 1>`: eigen-min's `[f64; 3]` (x, y, z in order), the argument and result type of its 3-vector functions; size 24 and alignment 8 compared with Eigen 5.0.1 (with and without DontAlign), R1054"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::face_color_map",
+  "rust": "",
+  "note": "debug output only: the named parameter of the debug `CGAL::IO::write_OFF` (CutSurface.cpp 3701, `store` of a mesh with face colours), not ported, like `CGAL::Color` and `write_OFF`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::vertex_color_map",
+  "rust": "",
+  "note": "debug output only: the named parameter of the debug `CGAL::IO::write_OFF` (CutSurface.cpp 3728, `store` of a mesh with vertex colours), not ported, like `CGAL::Color` and `write_OFF`"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXf",
+  "rust": "crates/eigen-min/src/core/matrix.rs:MatrixXf",
+  "note": "`Matrix<float, Dynamic, Dynamic>` (Orient.cpp 66): the alias of `MatrixX<f32>`, column major, with Zero, Ones, rows, cols, size, operator(), row, col, sum, minCoeff, maxCoeff, cwiseProduct, cwiseAbs and cwiseMin as Orient.cpp reads them; compared with Eigen 5.0.1 bit for bit by crates/eigen-min/tests/eigen_dynamic_native_parity.rs, R1055. orient.rs still stores nalgebra's DMatrix<f32> (storage only)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXf",
+  "note": "`Matrix<float, Dynamic, 1>` (Orient.cpp 42): the alias of `VectorX<f32>`; the same members; compared with Eigen 5.0.1 bit for bit, R1055. orient.rs still stores nalgebra's DVector<f32> (storage only)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXi",
+  "rust": "crates/eigen-min/src/core/matrix.rs:MatrixXi",
+  "note": "`Matrix<int, Dynamic, Dynamic>` (MeshBoolean.cpp 74): the alias of `MatrixX<i32>`; Zero, dimensions, operator(), sum, minCoeff, maxCoeff compared with Eigen 5.0.1, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXi",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXi",
+  "note": "`Matrix<int, Dynamic, 1>` (Orient.cpp 405): the alias of `VectorX<i32>`; dimensions, operator(), sum, minCoeff, maxCoeff and LinSpaced (core/cwise_nullary_op.rs vector_xi_lin_spaced through the type) compared with Eigen 5.0.1, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXd",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXd",
+  "note": "`Matrix<double, Dynamic, 1>` (Measure.cpp 811): the alias of `VectorX<f64>`; dimensions, operator(), sum, minCoeff, maxCoeff compared with Eigen 5.0.1 bit for bit, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::adjoint",
+  "rust": "crates/eigen-min/src/core/transpose.rs:adjoint",
+  "note": "Transpose.h: for a real scalar the `Transpose` expression itself (no conjugate), evaluated into a plain MatrixXd, `dst(i, j) = src(j, i)`; ColorUtils.cpp 1190 `centered.adjoint() * centered` in sort_colors_by_pca (called by nothing, not ported in texture_to_color/color_utils.rs): the product after it is Eigen's GEMM from 14 rows on (rows + depth + cols >= 20), which eigen-min does not port; compared with Eigen 5.0.1 by crates/eigen-min/tests/eigen_dynamic_native_parity.rs, R1055"
  }
 ]

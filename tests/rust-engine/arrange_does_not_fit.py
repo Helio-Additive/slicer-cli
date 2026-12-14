@@ -9,6 +9,14 @@ with that string and code. The port reported `Arranging failed: not all objects 
 event, the stderr lines, result.json's two values and the exit status must be the ones recorded from a slicer_cli
 build limited to one worker (data/arrange_does_not_fit.json). With CLI_ARRANGE_FAILED_REFUSAL=0 the port exits 156.
 
+R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL: before it arranges, the command line checks each instance against the bed
+(main.cpp 4481-4511): one that fits in neither orientation, or is taller than the printable height, ends the plate
+with CLI_NO_SUITABLE_OBJECTS (-50, exit status 206), the `plate_error` event `ObjectLargerThanBed` with the object's
+name, and the sentence with the object's size and the bed's. The port arranged such a file and reported
+`ArrangeFailed` (exit status 235) for a box 300 mm wide, and failed in the slice (exit status 1) for one 300 mm tall.
+Cube_25.6.stl with each box, the same settings: the values recorded from the one-worker slicer_cli (the key
+`larger_than_bed` of the data file). With CLI_OBJECT_LARGER_THAN_BED_REFUSAL=0 the port exits 235 and 1.
+
 Usage: python3 arrange_does_not_fit.py <slicer_cli-rust>
 """
 import json
@@ -22,17 +30,32 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def main():
-    binary = os.path.abspath(sys.argv[1])
-    data = json.load(open(os.path.join(ROOT, "tests/rust-engine/data/arrange_does_not_fit.json")))
+def write_box(path, sx, sy, sz):
+    """An ASCII STL of a box with one corner at the origin."""
+    v = [(0, 0, 0), (sx, 0, 0), (sx, sy, 0), (0, sy, 0), (0, 0, sz), (sx, 0, sz), (sx, sy, sz), (0, sy, sz)]
+    faces = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7),
+             (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+    with open(path, "w") as out:
+        out.write("solid box\n")
+        for face in faces:
+            out.write(" facet normal 0 0 0\n  outer loop\n")
+            for i in face:
+                out.write("   vertex %g %g %g\n" % v[i])
+            out.write("  endloop\n endfacet\n")
+        out.write("endsolid box\n")
+
+
+def check(binary, settings, data, label, boxes):
+    """Run the files of `data` with --slice 1 and compare what the callers read; returns the problems."""
+    cube = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
     with tempfile.TemporaryDirectory() as tmp:
-        with zipfile.ZipFile(os.path.join(ROOT, "tests/fixtures/calib_base.3mf")) as archive:
-            settings = json.loads(archive.read("Metadata/project_settings.config"))
-        settings["print_sequence"] = "by object"
         with open(os.path.join(tmp, "settings.json"), "w") as out:
             json.dump(settings, out)
         for name in data["files"]:
-            shutil.copyfile(os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl"), os.path.join(tmp, name))
+            if name in boxes:
+                write_box(os.path.join(tmp, name), *boxes[name])
+            else:
+                shutil.copyfile(cube, os.path.join(tmp, name))
         run = subprocess.run([binary, "--config", "settings.json", "--slice", "1"] + data["files"], cwd=tmp,
                              capture_output=True, text=True)
         events = [json.loads(line.split("[[SLICER_EVENT]] ", 1)[1]) for line in run.stdout.splitlines()
@@ -55,10 +78,30 @@ def main():
         for key in ("error_string", "return_code"):
             if result.get(key) != data[key]:
                 problems.append(f"result.json {key} {str(result.get(key))[:200]}")
-        if problems:
-            print("FAIL twelve cubes by object with --slice 1: " + "; ".join(problems))
-            return 1
-    print("ok twelve cubes by object with --slice 1: refused as slicer_cli refuses them (plate_error ArrangeFailed, exit 235)")
+    if problems:
+        print(f"FAIL {label}: " + "; ".join(problems))
+    return problems
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    data = json.load(open(os.path.join(ROOT, "tests/rust-engine/data/arrange_does_not_fit.json")))
+    with zipfile.ZipFile(os.path.join(ROOT, "tests/fixtures/calib_base.3mf")) as archive:
+        settings = json.loads(archive.read("Metadata/project_settings.config"))
+    settings["print_sequence"] = "by object"
+    failed = 0
+    if check(binary, settings, data, "twelve cubes by object with --slice 1", {}):
+        failed += 1
+    for case in data["larger_than_bed"]:
+        size = " x ".join(str(v) for v in case["box_size_mm"])
+        if check(binary, settings, case, f"a cube and a box of {size} mm with --slice 1",
+                 {case["box"]: case["box_size_mm"]}):
+            failed += 1
+    if failed:
+        return 1
+    print("ok twelve cubes by object with --slice 1: refused as slicer_cli refuses them (plate_error ArrangeFailed, "
+          "exit 235); a cube with a box larger than the bed, wider and taller: refused as slicer_cli refuses them "
+          "(plate_error ObjectLargerThanBed, exit 206)")
     return 0
 
 

@@ -315,7 +315,7 @@ status is [`../parity/PORT_CHECKLIST.md`](../parity/PORT_CHECKLIST.md); work is 
 behind the shims, what the port does differently by construction and what it lacks is listed in
 [`parity/not-ported.md`](parity/not-ported.md).
 
-| Fixture | As brought over (R808) | Now (R1054) |
+| Fixture | As brought over (R808) | Now (R1055) |
 |-|-|-|
 | Benchy classic | 30,486 (15.72%) | 190,680 (100.00%) |
 | Benchy arachne | 32,769 (13.68%) | 243,167 (100.00%) |
@@ -326,12 +326,12 @@ behind the shims, what the port does differently by construction and what it lac
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
 counts every line of the body as written; with `n` it lists the line shapes
-missing most often. Lines of the oracle's body the port has verbatim, at R1054:
+missing most often. Lines of the oracle's body the port has verbatim, at R1055:
 Benchy classic 196,495 of 196,495 (100.0%), Benchy arachne 248,190 of 248,190
 (100.0%), Majora 3,024,694 of 3,024,694 (100.0%) against the one-worker run
 and 3,022,685 of 3,024,752 (99.9%) against the kept multi-threaded run.
 
-On the H2D Majora job, R1054 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
+On the H2D Majora job, R1055 is byte-identical to the one-worker `slicer_cli` (4,616,014 of
 4,616,014 in order) and matches 4,614,210 and 4,615,158 motion lines in order against the
 two saved multi-threaded C++ runs (99.96% and 99.98% of the Rust body). The R960 short-wipe fix added
 809 and 458 matches. Preserving the native vertical-shell polygon order in R961 adds one
@@ -873,6 +873,26 @@ byte-identical list, three hundred and eleven in all. Majora and the H2D
 job stay byte-identical to the one-worker `slicer_cli`; the fixtures keep
 their bytes.
 
+R1055 was a round of half an hour. A pass of several objects that visits
+the prime tower first starts its first instance with new travel
+boundaries, as the pin's instance loop does (GCode.cpp 5700-5790,
+5837-5840), and several objects with one support filament set and the
+other left to the engine change tools (5367-5401): two and three tees
+with a tower, supports and `reduce_crossing_wall` are byte-identical. A
+model file larger than the bed is refused before the arrangement, with
+exit code 206 and the `plate_error` event `ObjectLargerThanBed` (main.cpp
+4481-4511), and one model file with `--slice` is not arranged
+(11205-11209). Eigen's dynamic float, integer and double matrices and
+vectors, their packet minimum and maximum, and `adjoint` are in
+eigen-min; CGAL's cone of rays for one facet, its box and segment test
+and the segment traversal of the SDF tree are in cgal-min. Fourteen jobs
+joined the byte-identical list, three hundred and twenty-five in all.
+Majora and the H2D job stay byte-identical to the one-worker
+`slicer_cli`; the fixtures keep their bytes. The round also measured the
+multi-threaded `slicer_cli` against itself and found the two places that
+make a painted job's G-code depend on thread scheduling (the rounds log,
+R1055).
+
 R853 removed 3,339 repeated width tags after prime tower visits on Majora. R967
 removes another 71 where more than one part of the exporter prepares the first path.
 Excluding M73 progress, that brought the match from 517 to 575 of the 586 layers
@@ -1128,8 +1148,12 @@ object per build item, and the arrangement's settings read as doubles
   `PlateScope` since R1053 (main.cpp 7942-7994). An arrangement that
   does not fit the bed is refused as `slicer_cli` refuses it since R1054:
   exit code 235, the `plate_error` event and its sentence (main.cpp
-  4731-4758). Not ported: the check for a file larger than the bed before
-  the arrangement (main.cpp 4483-4545). With
+  4731-4758). A file larger than the bed is refused before the
+  arrangement since R1055 (exit code 206, the event `ObjectLargerThanBed`;
+  main.cpp 4481-4511), and one file alone is not arranged (11205-11209).
+  Not ported: the inside check that refuses one oversized file alone
+  (main.cpp 3558-3630; `slicer_cli` exits 204, the port 152 after the
+  slice), and `--repetitions` (4720-4730, 11324-11337). With
   `--slice`, `slicer_cli`
   arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
   engine has the no-fit polygon of two convex shapes and the placer's bed and
@@ -1205,20 +1229,23 @@ object per build item, and the arrangement's settings read as doubles
   five layers). `reduce_crossing_wall` is live since R1051 and
   `is_infill_first` since R1052, also together and with a prime tower;
   with supports as well, and with a tower that flushes into infill,
-  since R1053, and with supports on the second filament since R1054.
-  Open: two tees with a tower, supports and `reduce_crossing_wall`
-  (99.70% in order: 45 pairs of travel points 0.011 mm off under the
-  supports of the second tool's pass). The Hilbert curve
+  since R1053, with supports on the second filament since R1054, and
+  for two and three objects with a tower and supports since R1055.
+  Open: two tees with a tower that flushes into infill (52.43% in order:
+  the port changes tools on 54 layers, the pin on 8), and two tees with
+  tree supports on the second filament (99.83%: points of the first
+  travel of a pass into an object after the tower). The Hilbert curve
   is at 99.94% (its clip is an approximation).
 - Nozzle statistics when a machine settings file over a project names another
   printer (#56; cli_load_settings.cpp 686-691, 1158-1180).
 - Third-party code (the checklist's own section): the owner's decision of
-  R1041 is that only mathematics for slicing is ported. 76.3% of the
-  symbols libslic3r uses from those libraries are ported or verified (312
+  R1041 is that only mathematics for slicing is ported. 77.8% of the
+  symbols libslic3r uses from those libraries are ported or verified (318
   of 409; 35 of them mcut.h's enumerators and typedefs, 42 clipper's
   and boost::polygon's enumerators and types, which were ported and are
-  paired by name since R1053, and thirteen of Eigen's and CGAL's
-  constants, types and namespaces since R1054), and 25
+  paired by name since R1053, thirteen of Eigen's and CGAL's
+  constants, types and namespaces since R1054, and Eigen's five dynamic
+  float, integer and double types and `adjoint` since R1055), and 25
   engine call sites still use a crates.io stand-in (nalgebra, earcutr and
   boostvoronoi: twenty-two in the off arms of faithful gates, and
   boostvoronoi's other three called only from such arms). Threads, JSON, serialization, archives, XML, number

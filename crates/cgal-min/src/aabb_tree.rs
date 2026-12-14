@@ -89,6 +89,85 @@ impl Tree {
         self.m_primitives.is_empty()
     }
 
+    /// CGAL/AABB_tree.h, `AABB_tree::traversal(query, traits)` for the segment from `source` to
+    /// `target` with the traversal traits of Surface_mesh_segmentation
+    /// (internal/AABB_traversal_traits.h, `Listing_intersection_traits_ray_or_segment_triangle`):
+    /// a node is entered when `AABB_traits_SDF::Do_intersect(segment, node.bbox())` says so
+    /// (`do_intersect_bbox_segment_aux` in doubles), `go_further()` is always true, and
+    /// `intersection` is the traits' `intersection(query, primitive)`, called for every face
+    /// reached, in the order of the traversal. The tree is built at the first query.
+    pub fn traversal_segment_sdf(&mut self, mesh: &Surface_mesh, source: &Point_3, target: &Point_3, intersection: &mut dyn FnMut(SM_Face_index)) {
+        match self.m_primitives.len() {
+            0 => {}
+            1 => intersection(self.m_primitives[0]),
+            n => {
+                // root_node() builds the tree when it is needed
+                if self.m_need_build {
+                    self.build(mesh);
+                }
+                self.segment_sdf_traversal(0, source, target, intersection, n);
+            }
+        }
+    }
+
+    /// CGAL/AABB_tree/internal/AABB_node.h, `AABB_node::traversal(query, traits, nb_primitives)`
+    /// with those traits
+    fn segment_sdf_traversal(&self, node: usize, source: &Point_3, target: &Point_3, intersection: &mut dyn FnMut(SM_Face_index), nb_primitives: usize) {
+        use crate::intersections_3::bbox_3_segment_3_do_intersect::do_intersect_bbox_segment_aux;
+        let (left, right) = (self.m_nodes[node].m_p_left_child, self.m_nodes[node].m_p_right_child);
+        let data = |c: AABB_child| -> SM_Face_index {
+            match c {
+                AABB_child::Primitive(f) => f,
+                AABB_child::Node(_) => unreachable!("a face is expected here"),
+            }
+        };
+        let child = |c: AABB_child| -> usize {
+            match c {
+                AABB_child::Node(n) => n,
+                AABB_child::Primitive(_) => unreachable!("a node is expected here"),
+            }
+        };
+        let do_intersect = |n: usize| -> bool { do_intersect_bbox_segment_aux(source, target, &self.m_nodes[n].m_bbox, true, true) };
+        // Recursive traversal
+        match nb_primitives {
+            2 => {
+                intersection(data(left));
+                intersection(data(right));
+            }
+            3 => {
+                intersection(data(left));
+                if do_intersect(child(right)) {
+                    self.segment_sdf_traversal(child(right), source, target, intersection, 2);
+                }
+            }
+            _ => {
+                if do_intersect(child(left)) {
+                    self.segment_sdf_traversal(child(left), source, target, intersection, nb_primitives / 2);
+                    if do_intersect(child(right)) {
+                        self.segment_sdf_traversal(child(right), source, target, intersection, nb_primitives - nb_primitives / 2);
+                    }
+                } else if do_intersect(child(right)) {
+                    self.segment_sdf_traversal(child(right), source, target, intersection, nb_primitives - nb_primitives / 2);
+                }
+            }
+        }
+    }
+
+    /// CGAL/AABB_tree.h 205-212, `AABB_tree::bbox()`: the box of the whole tree, the root's when
+    /// there is more than one primitive (`root_node()` builds the tree when it is needed), else
+    /// the one primitive's. The tree must not be empty (`CGAL_precondition(!empty())`).
+    pub fn bbox(&mut self, mesh: &Surface_mesh) -> Bbox_3 {
+        assert!(!self.empty());
+        if self.m_primitives.len() > 1 {
+            if self.m_need_build {
+                self.build(mesh);
+            }
+            self.m_nodes[0].m_bbox
+        } else {
+            self.compute_bbox(mesh, 0, self.m_primitives.len())
+        }
+    }
+
     /// `One_point_from_face_descriptor_map` (CGAL/boost/graph/property_maps.h): the reference
     /// point of a face
     fn reference_point(mesh: &Surface_mesh, f: SM_Face_index) -> Point_3 {

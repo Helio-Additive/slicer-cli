@@ -302,8 +302,15 @@ expect_exit several-files-clearance 0 -- python3 "$ROOT/tests/rust-engine/severa
 
 # R1054 CLI_ARRANGE_FAILED_REFUSAL: twelve cubes by object with --slice 1 do not all land on the bed; the plate is
 # refused as slicer_cli refuses it (main.cpp 4731-4759, 11339-11343): the plate_error event ArrangeFailed, the
-# outcome's string on stderr and in result.json, exit status 235.
+# outcome's string on stderr and in result.json, exit status 235. R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL: a cube
+# with a box larger than the bed, wider and then taller, is refused before the arrangement (main.cpp 4481-4511):
+# the plate_error event ObjectLargerThanBed, exit status 206.
 expect_exit arrange-does-not-fit 0 -- python3 "$ROOT/tests/rust-engine/arrange_does_not_fit.py" "$BIN"
+
+# R1055 CLI_ONE_MODEL_FILE_NOT_ARRANGED: one model file with --slice 1 is not arranged (main.cpp 11205-11209:
+# only more than one printable instance is); no arranged event, and result.json's object entry carries the box of
+# the placement on load, every digit as slicer_cli's.
+expect_exit one-model-file-not-arranged 0 -- python3 "$ROOT/tests/rust-engine/one_model_file_not_arranged.py" "$BIN"
 
 # The seam placer's visibility search radius in double (SeamPlacer.cpp 624, PI is libslic3r.h's double): the tee at
 # layer height 0.12 with aligned seams, without and with a prime tower.

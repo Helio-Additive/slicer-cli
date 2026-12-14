@@ -3,3 +3,4 @@
 pub mod ray_3_triangle_3_do_intersect;
 pub mod segment_3_triangle_3_do_intersect;
 pub mod triangle_3_triangle_3_do_intersect;
+pub mod bbox_3_segment_3_do_intersect;

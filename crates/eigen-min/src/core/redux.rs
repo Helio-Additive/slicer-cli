@@ -207,3 +207,54 @@ pub fn redux_sum_f64_from(size: usize, aligned_start: usize, coeff: impl Fn(usiz
         res
     }
 }
+
+/// `redux_impl<Func, Evaluator, LinearVectorizedTraversal, NoUnrolling>::run` (Redux.h 275-324) for a binary
+/// functor with a packet form over a plain dynamic object (`first_default_aligned` 0): two packet accumulators of
+/// `PS` lanes joined by `packet_op` lane by lane, the functor's `predux` (the lanes reduced pairwise, as
+/// `vminvq_f32` / `vmaxvq_f32` and their 64-bit and integer forms reduce them), then the coefficients after the
+/// last whole packet one `scalar_op` at a time. Fewer than `PS` coefficients: `scalar_op` from the first on.
+/// `size` 0 is `eigen_assert(size > 0 && "you are using an empty matrix")` in Eigen.
+pub fn redux_packet<T: Copy, const PS: usize>(
+    size: usize,
+    coeff: impl Fn(usize) -> T,
+    packet_op: impl Fn(T, T) -> T,
+    scalar_op: impl Fn(T, T) -> T,
+) -> T {
+    assert!(size > 0, "you are using an empty matrix");
+    let packet = |index: usize| -> [T; PS] { std::array::from_fn(|k| coeff(index + k)) };
+    let pop = |a: [T; PS], b: [T; PS]| -> [T; PS] { std::array::from_fn(|k| packet_op(a[k], b[k])) };
+    let aligned_size2 = (size / (2 * PS)) * (2 * PS);
+    let aligned_size = (size / PS) * PS;
+    if aligned_size > 0 {
+        let mut packet_res0 = packet(0);
+        if aligned_size > PS {
+            let mut packet_res1 = packet(PS);
+            let mut index = 2 * PS;
+            while index < aligned_size2 {
+                packet_res0 = pop(packet_res0, packet(index));
+                packet_res1 = pop(packet_res1, packet(index + PS));
+                index += 2 * PS;
+            }
+            packet_res0 = pop(packet_res0, packet_res1);
+            if aligned_size > aligned_size2 {
+                packet_res0 = pop(packet_res0, packet(aligned_size2));
+            }
+        }
+        // predux: the lanes pairwise
+        let mut lanes: Vec<T> = packet_res0.to_vec();
+        while lanes.len() > 1 {
+            lanes = lanes.chunks(2).map(|c| if c.len() == 2 { packet_op(c[0], c[1]) } else { c[0] }).collect();
+        }
+        let mut res = lanes[0];
+        for index in aligned_size..size {
+            res = scalar_op(res, coeff(index));
+        }
+        res
+    } else {
+        let mut res = coeff(0);
+        for index in 1..size {
+            res = scalar_op(res, coeff(index));
+        }
+        res
+    }
+}

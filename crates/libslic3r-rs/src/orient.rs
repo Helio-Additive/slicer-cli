@@ -1072,10 +1072,19 @@ impl AutoOrienter {
         costs.radius = bbox_radius as f32;
         costs.volume = volume;
 
+        // Orient.cpp 439: `float total_min_z = z_projected.minCoeff();` is Redux.h's linear vectorized redux over the
+        // matrix's storage (column major): FMIN lanes in the packets, `numext::mini` in the tail (eigen-min's
+        // `VectorXf::min_coeff` over the same linear storage), so the sign of a zero minimum is Eigen's. An empty
+        // matrix is an assertion in Eigen (undefined with NDEBUG): +inf here in both arms.
+        // ORIENT_MIN_COEFF_PACKET_REDUX=0: the fold from +inf (before R1055; `+0` before `-0` keeps `+0`).
         let mut total_min_z = f32::INFINITY;
-        for v in self.z_projected.iter() {
-            if *v < total_min_z {
-                total_min_z = *v;
+        if crate::faithful_gate("ORIENT_MIN_COEFF_PACKET_REDUX") && !self.z_projected.is_empty() {
+            total_min_z = eigen_min::core::matrix::VectorXf::from_vec(self.z_projected.as_slice().to_vec()).min_coeff();
+        } else {
+            for v in self.z_projected.iter() {
+                if *v < total_min_z {
+                    total_min_z = *v;
+                }
             }
         }
         let eps = crate::libslic3r::EPSILON;

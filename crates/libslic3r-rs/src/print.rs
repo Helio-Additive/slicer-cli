@@ -8830,6 +8830,8 @@ fn emit_layer_by_island(
     } else {
         None
     };
+    // R1055 ACP_INIT_LAYER_AFTER_PASS_TOWER: the several-object walk (one extruder's pass over an instance).
+    let acp_init_after_pass_tower = pass_filter.is_some() && crate::faithful_gate("ACP_INIT_LAYER_AFTER_PASS_TOWER");
     for &tool in &tool_order {
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: one extruder's pass; its tower visit with the pass's first instance.
         let tower_here = match pass_filter {
@@ -9051,6 +9053,12 @@ fn emit_layer_by_island(
             if pass_has_instance {
                 crate::gcode::exporter::avoid_crossing_init_layer_pass();
             }
+            // R1055 ACP_INIT_LAYER_AFTER_PASS_TOWER (faithful): GCode.cpp 5837-5840 comes after the pass's tool
+            // change and tower visit (5700-5790), which the several-object walk writes inside the first
+            // instance's walk, after the entry's `init_layer`. `=0`: the boundaries a tower travel built stay.
+            if acp_init_after_pass_tower && tower_here && pass_has_instance {
+                crate::gcode::exporter::avoid_crossing_init_layer_after_pass_tower();
+            }
             if let Some(id) = object_id_per_pass.filter(|_| pass_has_instance) {
                 writer.write_raw(&format!("; OBJECT_ID: {}", id));
             }
@@ -9083,6 +9091,10 @@ fn emit_layer_by_island(
         // R1053 ACP_INIT_LAYER_EVERY_PASS: GCode.cpp 5837-5840, `init_layer` for the pass's instance.
         if pass_has_instance {
             crate::gcode::exporter::avoid_crossing_init_layer_pass();
+        }
+        // R1055 ACP_INIT_LAYER_AFTER_PASS_TOWER: see the wipe round above.
+        if acp_init_after_pass_tower && tower_here && pass_has_instance {
+            crate::gcode::exporter::avoid_crossing_init_layer_after_pass_tower();
         }
         if let Some(id) = object_id_per_pass.filter(|_| pass_has_instance) {
             writer.write_raw(&format!("; OBJECT_ID: {}", id));
@@ -10401,8 +10413,16 @@ impl Print {
         // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS (faithful): also both support filaments "don't care": the layer's
         // pick prints each instance's supports (GCode.cpp 5367-5401) and a tool change flushes into the objects'
         // supports in their order (ToolOrdering.cpp 4045-4090, WipingExtrusions per object). `=0`: both set only.
+        // R1055 SEVERAL_OBJECTS_MIXED_SUPPORTS (faithful): also one support filament set and the other "don't
+        // care" (GCode.cpp 5367-5401: the set one keeps its extruder, the other takes `dontcare_extruder`, per
+        // instance as for one object, SUPPORT_DONTCARE_PASSES). Without it such a print of several objects left
+        // the tool loop and was written with one tool. `=0`: both set or both "don't care" only.
         let several = self.objects.len() > 1
-            && ((s != 0 && i != 0) || (s == 0 && i == 0 && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS")))
+            && ((s != 0 && i != 0)
+                || (s == 0 && i == 0 && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS"))
+                || ((s == 0) != (i == 0)
+                    && crate::faithful_gate("SEVERAL_OBJECTS_DONTCARE_SUPPORTS")
+                    && crate::faithful_gate("SEVERAL_OBJECTS_MIXED_SUPPORTS")))
             && crate::faithful_gate("SEVERAL_OBJECTS_SUPPORTS")
             && !self.print_regions.is_empty()
             && self.print_regions.iter().all(|r| {

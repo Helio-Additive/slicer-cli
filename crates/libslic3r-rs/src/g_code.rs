@@ -5955,6 +5955,34 @@ pub fn avoid_crossing_init_layer_pass() {
     });
 }
 
+/// R1055 ACP_INIT_LAYER_AFTER_PASS_TOWER (faithful, the gate is asked by the caller): GCode.cpp 5837-5840 once
+/// more for the instance the several-object walk is on. The pin changes the tool and visits the wipe tower
+/// (5700-5790) BEFORE the pass's instance loop, with `m_layer` still the layer of the instance printed last, and
+/// then runs `m_layer = layer_to_print.layer(); init_layer(*m_layer)` for the pass's first instance, which clears
+/// `m_internal` and `m_external` (AvoidCrossingPerimeters.cpp 1452-1455). The port's walk initialises the entry
+/// first ([`avoid_crossing_init_layer`]) and writes the pass's tower visit inside the first instance's walk, so a
+/// tower travel planned with the internal planner left boundaries built from the object layer, and the instance's
+/// supports, whose `m_layer` is the support layer (5875; default spacing, cpp 1130-1133, 503-506), kept them.
+/// Called after the tower visit, before the pass's `; OBJECT_ID` line.
+pub fn avoid_crossing_init_layer_after_pass_tower() {
+    LIVE_AVOID_CROSSING.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            // 5837 `m_layer = layer_to_print.layer()`
+            if st.on_support_layer && st.other_inputs.is_some() {
+                std::mem::swap(&mut st.inputs, &mut st.other_inputs);
+                st.on_support_layer = false;
+            }
+            match st.init_layer_args.take() {
+                Some((lslices, width)) => {
+                    st.acp.init_layer_from(&lslices, &|| width);
+                    st.init_layer_args = Some((lslices, width));
+                }
+                None => st.acp.init_layer_from(&[], &|| 0.0),
+            }
+        }
+    });
+}
+
 /// `m_layer` changes without `init_layer` (GCode.cpp 5875 `m_layer = layers[..].support_layer` before the
 /// supports of an instance, 5917 `m_layer = layer_to_print.layer()` after them): the planner keeps the boundaries
 /// it has, and builds the ones it has not from the layer that is `m_layer` at that travel
@@ -6087,9 +6115,11 @@ fn avoid_crossing_travel_state(
                 };
                 if crate::probe_enabled("AVOID_CROSSING_PROBE") {
                     eprintln!(
-                        "ACP z={:.3} role={:?} from=({},{}) to=({},{}) points={} straight={} planned={} wipe_disabled={}",
+                        "ACP z={:.3} role={:?} from=({},{}) to=({},{}) points={} straight={} planned={} wipe_disabled={} support_layer={} spacing={} on_support={} other={} ext_once={}",
                         writer.nominal_z, role, from.x, from.y, to.x, to.y, travel.points.len(),
-                        straight_needs_retraction, needs_retraction, could_be_wipe_disabled
+                        straight_needs_retraction, needs_retraction, could_be_wipe_disabled,
+                        inputs.is_support_layer, inputs.perimeter_spacing, st.on_support_layer, st.other_inputs.is_some(),
+                        used_external_mp_once
                     );
                 }
             }
