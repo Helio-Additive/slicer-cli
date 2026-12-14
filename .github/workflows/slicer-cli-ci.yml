@@ -436,7 +436,12 @@ jobs:
             libexpat1-dev libssl-dev libcgal-dev unzip \
             libgmp-dev libmpfr-dev libopencv-dev libassimp-dev \
             libqhull-dev libcereal-dev libfreetype-dev libfontconfig-dev \
-            libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev
+            libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev \
+            libegl-dev libegl1 libegl-mesa0 libgl1-mesa-dri
+          # libegl-dev: the EGL headers the plate pictures build with (the
+          # program opens libEGL.so.1 at run time, src/cli_gl_context.cpp);
+          # libegl1, libegl-mesa0, libgl1-mesa-dri: Mesa's surfaceless EGL and
+          # llvmpipe, so the tests draw pictures with no display and no GPU.
           # Each engine's own pinned OpenCASCADE (CMakeLists.txt): OrcaSlicer 8.0.1
           # with its patch, Bambu Studio and Snapmaker Orca 7.6.0.
           if [[ "${{ matrix.engine }}" == orca ]]; then
@@ -594,7 +599,7 @@ jobs:
               cgal:x64-windows "opencv[core]:x64-windows" assimp:x64-windows opencascade:x64-windows \
               qhull:x64-windows cereal:x64-windows nlopt:x64-windows \
               openssl:x64-windows libpng:x64-windows zlib:x64-windows \
-              expat:x64-windows freetype:x64-windows libjpeg-turbo:x64-windows; then
+              expat:x64-windows freetype:x64-windows libjpeg-turbo:x64-windows glfw3:x64-windows; then
               break
             fi
             if [[ "$attempt" == 3 ]]; then
@@ -1171,7 +1176,12 @@ jobs:
             libexpat1-dev libssl-dev libcgal-dev unzip \
             libgmp-dev libmpfr-dev libopencv-dev libassimp-dev \
             libqhull-dev libcereal-dev libfreetype-dev libfontconfig-dev \
-            libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev
+            libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev \
+            libegl-dev libegl1 libegl-mesa0 libgl1-mesa-dri
+          # libegl-dev: the EGL headers the plate pictures build with (the
+          # program opens libEGL.so.1 at run time, src/cli_gl_context.cpp);
+          # libegl1, libegl-mesa0, libgl1-mesa-dri: Mesa's surfaceless EGL and
+          # llvmpipe, so the tests draw pictures with no display and no GPU.
           if [[ "${{ matrix.engine }}" == orca ]]; then
             test -f /opt/slicer-cli/occt-8.0/lib/cmake/opencascade/OpenCASCADEConfig.cmake
           else
@@ -1336,7 +1346,7 @@ jobs:
               cgal:x64-windows "opencv[core]:x64-windows" assimp:x64-windows opencascade:x64-windows \
               qhull:x64-windows cereal:x64-windows nlopt:x64-windows \
               openssl:x64-windows libpng:x64-windows zlib:x64-windows \
-              expat:x64-windows freetype:x64-windows libjpeg-turbo:x64-windows; then
+              expat:x64-windows freetype:x64-windows libjpeg-turbo:x64-windows glfw3:x64-windows; then
               break
             fi
             if [[ "$attempt" == 5 ]]; then
@@ -1838,6 +1848,12 @@ jobs:
           cp -R references/BambuStudio/resources/info "$P/resources/info"
           cp -R references/BambuStudio/resources/flush "$P/resources/flush"
           cp -R references/BambuStudio/resources/filament_mixing "$P/resources/filament_mixing"
+          # The engines' shaders, which the plate pictures load from
+          # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
+          cp -R references/BambuStudio/resources/shaders "$P/resources/shaders"
+          mkdir -p "$P/resources/orca" "$P/resources/snapmaker"
+          cp -R references/OrcaSlicer/resources/shaders "$P/resources/orca/shaders"
+          cp -R references/SnapmakerOrca/resources/shaders "$P/resources/snapmaker/shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -1908,6 +1924,9 @@ jobs:
           test -f dist/verify/slicer-cli/resources/orca/flush/flush_data_standard.txt
           test -f dist/verify/slicer-cli/resources/orca/filament_mixing/standard_color_recipes.json
           test -f dist/verify/slicer-cli/resources/orca/printers/bambu_filament_ids.json
+          test -f dist/verify/slicer-cli/resources/shaders/140/thumbnail.fs
+          test -f dist/verify/slicer-cli/resources/orca/shaders/140/thumbnail.fs
+          test -f dist/verify/slicer-cli/resources/snapmaker/shaders/140/thumbnail.fs
           test -f dist/verify/slicer-cli/resources/profiles/BBL.json
           dist/verify/slicer-cli/slicer_cli --help >/dev/null
           dist/verify/slicer-cli/slicer_cli-orcaslicer --help >/dev/null
@@ -2026,6 +2045,12 @@ jobs:
           Copy-Item -Recurse references\BambuStudio\resources\info "$P\resources\info"
           Copy-Item -Recurse references\BambuStudio\resources\flush "$P\resources\flush"
           Copy-Item -Recurse references\BambuStudio\resources\filament_mixing "$P\resources\filament_mixing"
+          # The engines' shaders, which the plate pictures load from
+          # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
+          Copy-Item -Recurse references\BambuStudio\resources\shaders "$P\resources\shaders"
+          New-Item -ItemType Directory -Force "$P\resources\orca", "$P\resources\snapmaker" | Out-Null
+          Copy-Item -Recurse references\OrcaSlicer\resources\shaders "$P\resources\orca\shaders"
+          Copy-Item -Recurse references\SnapmakerOrca\resources\shaders "$P\resources\snapmaker\shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -2088,6 +2113,9 @@ jobs:
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\flush\flush_data_standard.txt)) { throw "missing orca flush_data_standard.txt" }
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\filament_mixing\standard_color_recipes.json)) { throw "missing orca standard_color_recipes.json" }
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\printers\bambu_filament_ids.json)) { throw "missing orca bambu_filament_ids.json" }
+          foreach ($shader in @("resources\shaders", "resources\orca\shaders", "resources\snapmaker\shaders")) {
+            if (-not (Test-Path "dist\verify\slicer-cli\$shader\140\thumbnail.fs")) { throw "missing $shader\140\thumbnail.fs" }
+          }
           if (-not (Test-Path dist\verify\slicer-cli\resources\profiles\BBL.json)) { throw "missing BBL.json vendor index" }
           & dist\verify\slicer-cli\slicer_cli.exe --help
           & dist\verify\slicer-cli\slicer_cli-orcaslicer.exe --help
@@ -2157,7 +2185,10 @@ jobs:
             libpng16-16 \
             libqhullcpp8.0 \
             libtbb12 \
-            libuuid1
+            libuuid1 \
+            libegl1 \
+            libegl-mesa0 \
+            libgl1-mesa-dri
 
       - name: Download Bambu engine binary
         uses: actions/download-artifact@v4
@@ -2205,6 +2236,12 @@ jobs:
           cp -R references/BambuStudio/resources/info "$P/resources/info"
           cp -R references/BambuStudio/resources/flush "$P/resources/flush"
           cp -R references/BambuStudio/resources/filament_mixing "$P/resources/filament_mixing"
+          # The engines' shaders, which the plate pictures load from
+          # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
+          cp -R references/BambuStudio/resources/shaders "$P/resources/shaders"
+          mkdir -p "$P/resources/orca" "$P/resources/snapmaker"
+          cp -R references/OrcaSlicer/resources/shaders "$P/resources/orca/shaders"
+          cp -R references/SnapmakerOrca/resources/shaders "$P/resources/snapmaker/shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -2319,6 +2356,9 @@ jobs:
           test -f dist/verify/slicer-cli/resources/orca/flush/flush_data_standard.txt
           test -f dist/verify/slicer-cli/resources/orca/filament_mixing/standard_color_recipes.json
           test -f dist/verify/slicer-cli/resources/orca/printers/bambu_filament_ids.json
+          test -f dist/verify/slicer-cli/resources/shaders/140/thumbnail.fs
+          test -f dist/verify/slicer-cli/resources/orca/shaders/140/thumbnail.fs
+          test -f dist/verify/slicer-cli/resources/snapmaker/shaders/140/thumbnail.fs
           test -n "$(find dist/verify/slicer-cli/THIRD_PARTY_LICENSES -type f -print -quit)"
           dist/verify/slicer-cli/bin/slicer_cli --help >/dev/null
           dist/verify/slicer-cli/bin/slicer_cli-orcaslicer --help >/dev/null

@@ -113,7 +113,14 @@
       "items": {
         "type": "integer"
       },
-      "description": "Only when a project 3MF was exported: every plate it holds that has no main plate picture (thumbnail_file, the one the apps show), by number, including plates a --slice N export did not slice and a thumbnail_file whose PNG the input 3MF did not hold. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
+      "description": "Only when a project 3MF was exported: every plate it holds that has no main plate picture (thumbnail_file, the one the apps show), by number: a plate the run did not slice (including plates a --slice N export does not hold), and every plate when OpenGL did not start or --no-plate-pictures turned drawing off. A caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
+    },
+    "plates_with_drawn_pictures": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "Only when a project 3MF was exported: the plates whose main picture (Metadata/plate_N.png) this run drew with the engine's own renderer, by number."
     },
     "downward_compatible_machine": {
       "type": "array",

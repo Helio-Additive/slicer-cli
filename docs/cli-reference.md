@@ -229,8 +229,8 @@ nobody reads within 1 second is left unused). One JSON object per line:
 A slicing warning comes as `"warning"` in place of `"message"`. As in the
 official command lines, the pipe carries the latest step each time its writer
 wakes, so a fast slice can skip steps; the run ends with `"All done, Success"`
-at 100. slicer-cli writes no "Generate thumbnails"
-line, as it makes no pictures.
+at 100. Before "Exporting 3mf" (97) comes "Generate thumbnails" (94), as in
+the official ones.
 
 ## Plate type
 
@@ -290,6 +290,7 @@ flag takes its value as the next word or after `=`.
 | `--allow-newer-file` | `=0` or `=1` | Slice a 3MF saved by a newer app version | all binaries |
 | `--allow-substitution` | | With `--slice`: slice a 3MF whose values this engine has to substitute | all binaries |
 | `--project-settings-as-saved` | | Slice a project with the values saved in the file | all binaries |
+| `--no-plate-pictures` | | Draw no plate pictures and no G-code thumbnail (see "Plate pictures" below); the official command lines have no such switch and always draw them | all binaries |
 | `--datadir` | folder | Accepted; no effect (slicer-cli keeps no settings between runs) | all binaries |
 
 **A project loads the way the desktop app loads it.** A project
@@ -775,28 +776,52 @@ for s in json.load(sys.stdin)["settings"]:
         print([v["value"] for v in s["enum"]])'
 ```
 
-slicer-cli makes no pictures, and the G-code has no thumbnail block. A
-project keeps the plate pictures it came with only where they still show the
-plate (`export_note` event `PlatePicturesKept`). They are left out after an
-arrange, a filament colour change or a move to another printer, and for
-every plate a `--slice N` export does not hold; the official tools redraw
-them there. A project with none says so (`NoPlatePictures`).
+#### Plate pictures
 
-Both events and `result.json` list the plates of the written 3MF left without
-their main picture (`thumbnail_file`, the one the apps show) in
-`plates_without_pictures`: every plate the 3MF holds, also the ones a
-`--slice N` export did not slice, and a plate whose `thumbnail_file` names a
-PNG the input 3MF did not hold. The events' message says how to add one. A caller
-that wants pictures draws its own and puts each one where all three engines
-read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
-entry of `Metadata/model_settings.config` by
+A sliced project carries the pictures the official command line draws for
+it, drawn with that engine's own renderer (its `GLCanvas3D` thumbnail code,
+copied without the app into `src/plate_pictures/<engine>/`): for each sliced
+plate `Metadata/plate_N.png` (with `plate_N_small.png`),
+`plate_no_light_N.png`, `top_N.png` and `pick_N.png`, 512 x 512, from each
+engine's own view (Bambu Studio's `Iso_3`, OrcaSlicer's and Snapmaker Orca's
+`Iso`; top and pick from above). `--skip-useless-pick` leaves the top and pick
+pictures out of a plate with one object or more than 64, as Bambu Studio's
+does. A plate draws only what it lacks: a project keeps the pictures it came
+with where they still show the plate (`export_note` event
+`PlatePicturesKept`), and loses them after an arrange, a transform, a
+filament colour change or a move to another printer, and on every plate a
+`--slice N` export does not hold; a sliced plate then gets new ones
+(`PlatePicturesDrawn`, with the plates, the OpenGL renderer and the seconds it
+took). On the Bambu Studio build a printer that is not a Bambu Lab one also
+gets the G-code thumbnails its `thumbnail_size` asks for, as Bambu Studio's
+command line writes them; Bambu Lab printers, OrcaSlicer and Snapmaker Orca
+write none, as theirs do.
+
+The pictures need OpenGL 3.0 or newer. On macOS and Windows that is the
+system's (a hidden window, as the official command lines make it). On Linux
+the program opens `libEGL.so.1` when it draws and asks Mesa's surfaceless
+platform for a context, so it needs no display and no GPU (llvmpipe draws on
+the CPU). Install libEGL with Mesa's EGL and DRI drivers (Debian and Ubuntu:
+`libegl1 libegl-mesa0 libgl1-mesa-dri`; Fedora: `mesa-libEGL
+mesa-dri-drivers`). The program starts and slices without them. When OpenGL
+cannot start, nothing is drawn, the export says why (`PlatePicturesNotDrawn`
+with `reason`; `GcodeThumbnailNotDrawn` for the G-code), and the plates
+without a picture are listed. `--no-plate-pictures` turns the drawing off.
+
+Both picture events, `NoPlatePictures` and `result.json` list the plates of
+the written 3MF left without their main picture (`thumbnail_file`, the one the
+apps show) in `plates_without_pictures`: a plate the run did not slice, and
+every plate when OpenGL did not start or drawing was off. `result.json` lists
+the plates it drew in `plates_with_drawn_pictures`. A caller can still put its
+own picture where all three engines read it: a PNG at `Metadata/plate_N.png`
+in the 3MF, named in that plate's entry of `Metadata/model_settings.config` by
 `<metadata key="thumbnail_file" value="Metadata/plate_N.png"/>`.
 
 ### Flags that are refused
 
 | Flag | Works in | Why |
 |-|-|-|
-| `--export-png`, `--camera-view` | slicer_cli only (Bambu Studio engine) | slicer-cli makes no pictures |
+| `--export-png`, `--camera-view` | slicer_cli only (Bambu Studio engine) | slicer-cli draws the plate pictures into the sliced project only (`--export-3mf`) |
 | `--inspect-mesh`, `--inspect-paint` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 makes these reports with app code that slicer-cli does not build |
 | `--export-settings -` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 writes the settings to stdout for `-`; this binary's stdout carries its event lines, so give a file name |
 | `--pipe` on macOS and Windows | all binaries | the official pipe exists on Linux only; progress goes to stdout as events on every system (`--progress`) |
@@ -957,7 +982,8 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a printer's per-nozzle-variant lists are compared after the print narrows them to the plate's own variant. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
-| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Output schemas" above for how to add one) |
+| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Plate pictures" above for why and how to add one) |
+| `plates_with_drawn_pictures` | Only when a project 3MF was exported: the plates whose main picture this run drew, by number |
 | `sliced_plates[]` | One entry per sliced plate |
 | `sliced_plates[].id` | The plate number |
 | `sliced_plates[].sliced_time` | Milliseconds |
