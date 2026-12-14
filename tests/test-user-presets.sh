@@ -22,7 +22,9 @@
 #   - an OrcaSlicer bundle's preset is picked by its own name;
 #   - a user printer preset with a round bed: a model near its edge is in the
 #     exported 3MF's plate picture (the plate's box is every point's, not the
-#     box of points 0 and 2 that a rectangle's corners give).
+#     box of points 0 and 2 that a rectangle's corners give);
+#   - a user preset at <outputdir>/result.json, as a file or in a folder, is
+#     not written over by the run's result.json.
 # Usage: tests/test-user-presets.sh /path/to/slicer_cli[.exe] /path/to/slicer_cli-orcaslicer[.exe] /path/to/slicer_cli-snapmaker[.exe]
 set -euo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
@@ -309,6 +311,19 @@ assert drawn > 0.01 * w * h, "Metadata/plate_1.png is %dx%d with %d drawn pixels
 PYEOF
     then pass "$e: a round bed's plate picture shows the model at its edge"
     else show $e-round; fail "$e: a round bed's plate picture does not show the model at its edge"; fi
+
+    # 14. A user preset at <outputdir>/result.json, given as a file and inside a
+    # folder: the run reads it, so result.json is not written over it.
+    for how in file folder; do
+        d=$e-keep-$how
+        mkdir -p $d/out
+        cp "$WORKDIR/mine/process/B base.json" $d/out/result.json
+        if [ $how = file ]; then given="$(native "$WORKDIR/$d/out/result.json")"; else given="$(native "$WORKDIR/$d/out")"; fi
+        run $d "$bin" cube.stl --user-presets "$given" --printer-preset "$A1M" --process-preset "My Base Process"
+        if cmp -s "$WORKDIR/mine/process/B base.json" $d/out/result.json && grep -q "result.json is not written over it" $d/stderr; then
+            pass "$e: a user preset ($how) at <outputdir>/result.json is not written over"
+        else show $d; fail "$e: a user preset ($how) at <outputdir>/result.json was written over"; fi
+    done
 done
 
 echo "test-user-presets: $FAILS failed"

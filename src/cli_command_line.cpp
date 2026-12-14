@@ -323,6 +323,7 @@ FileRole legacy_file_role(Legacy id) {
     case Legacy::Process:
     case Legacy::Config:
     case Legacy::Layout:
+    case Legacy::UserPresets:
     case Legacy::EngineInfo: return FileRole::Named;
     default:                 return FileRole::None;
     }

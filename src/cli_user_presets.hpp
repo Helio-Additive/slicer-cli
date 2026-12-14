@@ -14,6 +14,11 @@ namespace slicer_cli {
 void set_user_preset_inputs(const std::string& argv0, const std::vector<std::string>& paths);
 bool user_presets_given();
 
+/// The files the --user-presets inputs name: each file, and the preset files
+/// inside each folder. The run reads them, so no output may be written over
+/// one (named_input_files, cli_result_json.cpp).
+std::vector<std::string> user_preset_files();
+
 /// What an import found. `loaded` holds {name, type, inherits, source} for each
 /// user preset the engine loaded; `clashes` the user presets a system preset of
 /// the same name kept out (the engine's rule: the system preset wins);

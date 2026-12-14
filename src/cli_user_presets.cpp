@@ -246,6 +246,17 @@ void set_user_preset_inputs(const std::string& argv0, const std::vector<std::str
 
 bool user_presets_given() { return !g_inputs.empty(); }
 
+std::vector<std::string> user_preset_files() {
+    // A refused input stops the run at its start (check_user_presets); the
+    // inputs as given are still named here, so nothing is written over them.
+    std::vector<std::string> files;
+    int code = 0;
+    std::string error;
+    if (!collect_files(files, code, error))
+        files.insert(files.end(), g_inputs.begin(), g_inputs.end());
+    return files;
+}
+
 const UserPresetReport& last_user_preset_report() { return g_last_report; }
 
 std::string missing_parent_sentence(const std::string& file, const std::string& preset, const std::string& parent) {

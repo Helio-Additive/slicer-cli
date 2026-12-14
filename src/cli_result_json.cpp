@@ -1,4 +1,5 @@
 #include "cli_result_json.hpp"
+#include "cli_user_presets.hpp"
 #include "cli_engine_events.hpp"
 
 #include "cli_run_context.hpp"
@@ -176,6 +177,8 @@ std::vector<std::string> named_input_files(CliRunContext& context, const CliOpti
     if (const std::vector<std::string>* sources = assemble_sources(context))
         for (const std::string& file : *sources)
             inputs.push_back(file);
+    for (std::string& file : slicer_cli::user_preset_files())
+        inputs.push_back(std::move(file));
     return inputs;
 }
 
