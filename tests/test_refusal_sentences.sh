@@ -475,7 +475,7 @@ both assemble-no-fit          "*Give the plate fewer objects or smaller copies, 
 for e in bambu orca; do
     p="proj-$e.3mf"          # a 20 mm cube on the A1 mini
     x="x1c-proj-$e.3mf"      # the same cube on the X1 Carbon
-    check mtcpp-limit              "$e" "*raise --mtcpp above 12, or split the plate*" \
+    check mtcpp-limit              "$e" "*Raise mtcpp (--mtcpp) to 12 or more, reduce the triangles (--simplify*" \
           "$p" --slice 1 --mtcpp 1
     check settings-two-machines    "$e" "*give one machine file*" \
           "$p" --slice 1 --load-settings "a1m-$e-machine.json;a1m-$e-machine.json"

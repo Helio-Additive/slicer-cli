@@ -63,7 +63,7 @@ json official_entry(const std::string& key, const Slic3r::ConfigOptionDef& def) 
     const std::string refusal = official_flag_refusal(key);
     entry["supported"] = refusal.empty();
     if (!refusal.empty()) entry["refusal"] = refusal;
-    if (key == "datadir") entry["note"] = "accepted; no effect: slicer-cli keeps no settings between runs";
+    if (key == "datadir") entry["note"] = "accepted; no effect: slicer-cli keeps no settings between runs; a person's presets are given with --user-presets";
     return entry;
 }
 

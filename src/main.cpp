@@ -8,6 +8,7 @@
 #include "cli_run_context.hpp"
 #include "cli_events.hpp"
 #include "cli_pipe.hpp"
+#include "cli_user_presets.hpp"
 
 #include "libslic3r/Thread.hpp"
 #include <boost/nowide/args.hpp>
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
     slicer_cli::ModeArgs mode_args;
     if (auto result = slicer_cli::parse_startup_options(context, argc, argv, o, mode_args))
         return *result;
+    slicer_cli::set_user_preset_inputs(o.argv0, o.user_presets);
 
     slicer_cli::configure_command_logging(o);
     slicer_cli::read_arrange_switches(context, o);

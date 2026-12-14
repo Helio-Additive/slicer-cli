@@ -1268,8 +1268,10 @@ void warn_newer_project_schema(const Slic3r::DynamicPrintConfig& config) {
           {"tag","NewerProjectSchema"},
           {"file_schema", Slic3r::ProjectSchemaRegistry::version_from(config)},
           {"supported_schema", Slic3r::ProjectSchemaRegistry::definition().current_version},
-          {"message","The current version of Snapmaker Orca cannot fully load this 3MF file."
-                     " Please update to the latest version and try again."}});
+          {"message","The current version of Snapmaker Orca cannot fully load this 3MF file: its project schema " +
+                     std::to_string(Slic3r::ProjectSchemaRegistry::version_from(config)) + " is newer than the " +
+                     std::to_string(Slic3r::ProjectSchemaRegistry::definition().current_version) +
+                     " this engine reads, so settings it does not know are left out."}});
 }
 
 size_t snapmaker_filament_id_total(const Slic3r::DynamicPrintConfig& config) {

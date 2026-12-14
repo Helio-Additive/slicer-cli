@@ -61,7 +61,7 @@ enum class Legacy {
     PrinterPreset, ProcessPreset, FilamentPreset, ListPresets, ListSettings, Printer,
     AllowSubstitution, EngineInfo, LayerHeight, SingleInstance, ListFlags,
     Simplify, SimplifyRatio, SimplifyTriangles, SimplifyObjects, SimplifyKeepPaint,
-    ProjectSettingsAsSaved, ReplaceFilament,
+    ProjectSettingsAsSaved, ReplaceFilament, UserPresets,
 };
 
 struct LegacyFlag {
@@ -100,10 +100,11 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"layout",                    Legacy::Layout,            true,  "FILE",    "Headless arrange from an older JSON form"},
         {"layout-plan",               Legacy::LayoutPlan,        false, "",        "Headless arrange, versioned JSON contract (stdin or --input)"},
         {"progress",                  Legacy::Progress,          false, "",        "Progress events; on with --slice"},
-        {"printer-preset",            Legacy::PrinterPreset,     true,  "NAME",    "Printer system preset by name, every parent applied"},
-        {"process-preset",            Legacy::ProcessPreset,     true,  "NAME",    "Process system preset by name (default: the printer's)"},
-        {"filament-preset",           Legacy::FilamentPreset,    true,  "NAME",    "Filament system preset by name; repeat for more filaments"},
-        {"list-presets",              Legacy::ListPresets,       false, "",        "This engine's system presets as JSON"},
+        {"printer-preset",            Legacy::PrinterPreset,     true,  "NAME",    "Printer preset by name (system, or one --user-presets gives), every parent applied"},
+        {"process-preset",            Legacy::ProcessPreset,     true,  "NAME",    "Process preset by name (system or user; default: the printer's)"},
+        {"filament-preset",           Legacy::FilamentPreset,    true,  "NAME",    "Filament preset by name (system or user); repeat for more filaments"},
+        {"user-presets",              Legacy::UserPresets,       true,  "PATH",    "User presets: a preset file, a desktop export archive or a folder of them; repeat for more. Picked by name with the *-preset flags"},
+        {"list-presets",              Legacy::ListPresets,       false, "",        "This engine's system presets, and the --user-presets ones, as JSON"},
         {"list-settings",             Legacy::ListSettings,      false, "",        "This engine's settings as JSON"},
         {"list-flags",                Legacy::ListFlags,         false, "",        "This program's flags as JSON: what each does, what value it takes, which binaries take it"},
         {"printer",                   Legacy::Printer,           true,  "NAME",    "With --list-presets: only this printer's presets"},
@@ -529,6 +530,7 @@ static bool apply_legacy_flag(CliOptions& o, ModeArgs& m, ParseRefusal& refusal,
     case Legacy::PrinterPreset:  o.printer_preset = value; break;
     case Legacy::ProcessPreset:  o.process_preset = value; break;
     case Legacy::FilamentPreset: o.filament_presets.push_back(value); break;
+    case Legacy::UserPresets:    o.user_presets.push_back(value); break;
     case Legacy::ListPresets:    m.list_presets = true; break;
     case Legacy::ListSettings:   m.list_settings = true; break;
     case Legacy::ListFlags:      m.list_flags = true; break;

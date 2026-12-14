@@ -983,6 +983,7 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_plate_report.cpp
     src/cli_plate_arrange.cpp
     src/cli_named_presets.cpp
+    src/cli_user_presets.cpp
     src/cli_project_values.cpp
     src/cli_plate_plan.cpp
     src/cli_file_info.cpp

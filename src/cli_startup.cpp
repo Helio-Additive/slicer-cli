@@ -38,6 +38,7 @@
 #include "cli_list_settings.hpp"
 #include "cli_project_archive.hpp"
 #include "cli_events.hpp"
+#include "cli_user_presets.hpp"
 
 namespace slicer_cli {
 
@@ -342,6 +343,28 @@ std::optional<int> check_assemble_input(CliRunContext& context, CliOptions& o) {
 }
 
 std::optional<int> prepare_input_presets(CliRunContext& context, CliOptions& o) {
+    // --user-presets: every input imported once over this engine's system
+    // presets before anything reads them; a file that cannot be used is
+    // refused here, naming the file, the preset and what to change.
+    if (slicer_cli::user_presets_given()) {
+        int code = 0;
+        std::string error;
+        if (!slicer_cli::check_user_presets(code, error)) {
+            emit_event({{"event","preset_error"}, {"tag","UserPresetRefused"}, {"message", error}});
+            return refuse_run(context, o, code, error);
+        }
+    }
+    // A settings file whose parent is known nowhere: refused before slicing,
+    // as the --load-settings merge refuses it (load_settings_file).
+    for (const auto& [file, kind] : {std::pair<std::string, const char*>{o.machine_config, "machine"},
+                                     {o.process_config, "process"}, {o.filament_config, "filament"},
+                                     {o.bundle_config, "bundle"}}) {
+        if (file.empty()) continue;
+        if (const std::string why = slicer_cli::refuse_unknown_parent(o.argv0, file, kind); !why.empty()) {
+            emit_event({{"event","preset_error"}, {"tag","PresetParentUnknown"}, {"message", why}});
+            return refuse_run(context, o, CLI_CONFIG_FILE_ERROR, why);
+        }
+    }
     const std::string& input_file = o.input_file;
     int& plate_id = o.plate_id;  // 0 = all plates (default); >0 = slice only that plate
     // What the input is, in one answer: only a .3mf that OPENS and carries

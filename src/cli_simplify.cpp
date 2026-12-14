@@ -257,7 +257,8 @@ void warn_large_meshes(const Slic3r::Model& model) {
         emit({{"event", "warning"}, {"tag", "LargeMesh"}, {"object", obj->name}, {"triangle_count", triangles},
               {"message", "Processing model '" + obj->name + "' with more than 1M triangles could be slow. It is "
                           "highly recommended to simplify the model: pass --simplify medium, or --simplify-ratio or "
-                          "--simplify-triangles for a chosen size"}});
+                          "--simplify-triangles for a chosen size"},
+              {"remedy_flags", {"--simplify", "--simplify-ratio", "--simplify-triangles"}}});
     }
 }
 

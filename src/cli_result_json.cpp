@@ -7,6 +7,7 @@
 #include "cli_command_line.hpp"
 #include "cli_model_load.hpp"
 #include "cli_events.hpp"
+#include "cli_failure_reason.hpp"
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/algorithm/string.hpp>
@@ -26,17 +27,15 @@ std::string assemble_list_file(const CliOptions& o) {
 // ── Official CLI result codes and sentences ─────────────────────────────────
 // The codes are libslic3r's own (Utils.hpp:21-75 in both engines); OrcaSlicer's
 // Utils.hpp stops at -102, so the three later Bambu codes are defined here with
-// the Bambu values. The sentences are the official CLIs' cli_errors tables
-// (BambuStudio.cpp 117-170 at 5873b5f, OrcaSlicer.cpp 111-159 at 31f6803):
-// each build reports the sentences of the app it is built from.
+// the Bambu values. The sentences start from the official CLIs' cli_errors
+// tables (BambuStudio.cpp 117-170 at 5873b5f, OrcaSlicer.cpp 111-159 at
+// 31f6803), each build with its own app's. Those tables were written for an
+// upload service: they tell the caller to check the file in the desktop app
+// "before uploading", or blame "the 3mf" for a value that may come from the
+// command line. Here each says what failed and names the setting or flag that
+// changes it; the specific sentence of the run (which object, which value)
+// follows it (set_outcome_failure).
 std::string cli_error_sentence(int code) {
-#ifdef ENGINE_SNAPMAKER
-#define SLICER_APP "Snapmaker Orca"
-#elif defined(ENGINE_ORCA)
-#define SLICER_APP "Orca Slicer"
-#else
-#define SLICER_APP "Bambu Studio"
-#endif
     static const std::map<int, std::string> sentences = {
         {CLI_SUCCESS, "Success."},
         {CLI_ENVIRONMENT_ERROR, "Failed setting up server environment."},
@@ -46,39 +45,38 @@ std::string cli_error_sentence(int code) {
         {CLI_DATA_FILE_ERROR, "The input model file to the slicer can not be parsed."},
         {CLI_UNSUPPORTED_OPERATION, "Unsupported CLI instruction."},
         {CLI_EXPORT_3MF_ERROR, "Failed exporting 3mf files."},
-        {CLI_OUT_OF_MEMORY, "Out of memory during slicing. Please upload a model with lower geometry resolution and try again."},
+        {CLI_OUT_OF_MEMORY, "Out of memory during slicing. Give the model fewer triangles (--simplify), or slice fewer objects on the plate."},
         {CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE, "The selected printer is not supported."},
         {CLI_3MF_NEW_MACHINE_NOT_SUPPORTED, "The selected printer is not compatible with the 3mf."},
-        {CLI_PROCESS_NOT_COMPATIBLE, "The selected printer is not compatible with the process preset in the 3mf."},
-        {CLI_INVALID_VALUES_IN_3MF, "Invalid parameter value(s) included in the 3mf file."},
+        {CLI_PROCESS_NOT_COMPATIBLE, "The selected printer is not compatible with the process preset."},
+        {CLI_INVALID_VALUES_IN_3MF, "Invalid setting value(s)."},
         {CLI_OBJECT_ARRANGE_FAILED, "An error occurred when auto-arranging object(s)."},
-        {CLI_FILE_VERSION_NOT_SUPPORTED, "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version."},
+        {CLI_FILE_VERSION_NOT_SUPPORTED, "Unsupported 3MF version: the file was saved by a newer or a beta app version. --allow-newer-file slices it anyway."},
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
-        // OrcaSlicer reworded it in 2.5 and added the statistics code (OrcaSlicer.cpp 219-220 at f92a7c0).
+        // The statistics code is OrcaSlicer's from 2.5 (OrcaSlicer.cpp 219-220 at f92a7c0).
         {CLI_EXPORT_STATISTICS_ERROR, "Failed exporting the G-code statistics."},
-        {CLI_NO_SUITABLE_OBJECTS, "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume."},
-#else
-        {CLI_NO_SUITABLE_OBJECTS, "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in " SLICER_APP " before uploading."},
 #endif
-        {CLI_VALIDATE_ERROR, "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in " SLICER_APP " before uploading."},
+        // OrcaSlicer 2.5's words (OrcaSlicer.cpp 220 at f92a7c0) on every build.
+        {CLI_NO_SUITABLE_OBJECTS, "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume."},
+        {CLI_VALIDATE_ERROR, "Invalid slicing settings:"},
         {CLI_OBJECTS_PARTLY_INSIDE, "Some objects are located over the boundary of the heated bed."},
-        {CLI_FILAMENT_NOT_MATCH_BED_TYPE, "Filaments are not compatible with the plate type. Please verify the slicing of all plates in " SLICER_APP " before uploading."},
-        {CLI_FILAMENTS_DIFFERENT_TEMP, "The temperature difference of the filaments used is too large. Please verify the slicing of all plates in " SLICER_APP " before uploading."},
-        {CLI_OBJECT_COLLISION_IN_SEQ_PRINT, "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in " SLICER_APP " before uploading."},
-        {CLI_OBJECT_COLLISION_IN_LAYER_PRINT, "Object conflicts were detected. Please verify the slicing of all plates in " SLICER_APP " before uploading."},
-        {CLI_SLICING_ERROR, "Failed slicing the model. Please verify the slicing of all plates on " SLICER_APP " before uploading."},
-        {CLI_GCODE_PATH_CONFLICTS, " G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the latest " SLICER_APP ". If the file slices normally in " SLICER_APP ", try moving the wipe tower further from other models, as we use more conservative parameters for it during upload."},
+        {CLI_FILAMENT_NOT_MATCH_BED_TYPE, "Filaments are not compatible with the plate type (curr_bed_type)."},
+        {CLI_FILAMENTS_DIFFERENT_TEMP, "The temperature difference of the filaments used is too large to print them on one plate."},
+        {CLI_OBJECT_COLLISION_IN_SEQ_PRINT, "Object conflicts were detected when using print-by-object mode (print_sequence = by object)."},
+        {CLI_OBJECT_COLLISION_IN_LAYER_PRINT, "Object conflicts were detected."},
+        {CLI_SLICING_ERROR, "Failed slicing the model."},
+        {CLI_GCODE_PATH_CONFLICTS, "G-code conflicts detected after slicing."},
 #ifndef ENGINE_SNAPMAKER
         // Not in the Snapmaker fork's CLIResultCode enum (PrintConfig.hpp at
         // bac6fd5): its CLI has no post-slice unprintable-area code.
-        {CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, "Found G-code in unprintable area of multi-extruder printers after slicing. Please make sure the 3mf file can be successfully sliced in the latest " SLICER_APP "."},
+        {CLI_GCODE_PATH_IN_UNPRINTABLE_AREA, "Found G-code in unprintable area of multi-extruder printers after slicing."},
 #endif
-        {CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER, "Found some filament unprintable at first layer on current Plate. Please make sure the 3mf file can be successfully sliced with the same Plate type in the latest " SLICER_APP "."},
-        {CLI_GCODE_PATH_OUTSIDE, "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt. If the file slices normally in " SLICER_APP ", try moving the wipe tower further inside the build plate, as we use more conservative parameters for it during upload."},
-        {CLI_GCODE_IN_WRAPPING_DETECT_AREA, "Found G-code in the wrapping detect area. Please make sure the 3mf file can be successfully sliced in the latest " SLICER_APP "."},
+        {CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER, "Found some filament unprintable at first layer on the plate type (curr_bed_type)."},
+        {CLI_GCODE_PATH_OUTSIDE, "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt."},
+        {CLI_GCODE_IN_WRAPPING_DETECT_AREA, "Found G-code in the wrapping detect area."},
         // The codes the official flags can end with (BambuStudio.cpp 115-160;
         // OrcaSlicer.cpp 113-156), in the official words.
-        {CLI_FILELIST_INVALID_ORDER, "File list order to the slicer is invalid. Please make sure the 3mf in the first place."},
+        {CLI_FILELIST_INVALID_ORDER, "File list order to the slicer is invalid: give the 3MF first."},
         {CLI_INVALID_PRINTER_TECH, "Unsupported printer technology (not FDM)."},
         {CLI_COPY_OBJECTS_ERROR, "Failed copying objects."},
         {CLI_SCALE_TO_FIT_ERROR, "Failed scaling an object to fit the plate."},
@@ -88,20 +86,20 @@ std::string cli_error_sentence(int code) {
         {CLI_PRINTABLE_SIZE_REDUCED, "The selected printer's bed size is smaller than the bed size used in the print profile."},
         {CLI_OBJECT_ORIENT_FAILED, "An error occurred when auto-orienting object(s)."},
 #ifdef ENGINE_ORCA
-        {CLI_MODIFIED_PARAMS_TO_PRINTER, "Found modified parameter in printer preset in the 3mf file, which should not be changed."},
+        {CLI_MODIFIED_PARAMS_TO_PRINTER, "The printer settings printable_area, printable_height and bed_exclude_area were changed from the printer preset, which they must not be."},
 #else
-        {CLI_MODIFIED_PARAMS_TO_PRINTER, "You cannot change the Printable Area, Printable Height, and Exclude Area in Printer Settings."},
-        {CLI_3MF_FEATURE_NOT_SUPPORTED, "Unsupported features were found in this 3MF file. These features are still in an experimental stage. Please wait until MakerWorld supports them before uploading."},
+        {CLI_MODIFIED_PARAMS_TO_PRINTER, "The printer settings printable_area, printable_height and bed_exclude_area were changed from the printer preset, which they must not be."},
+        {CLI_3MF_FEATURE_NOT_SUPPORTED, "Unsupported features were found in this 3MF file: features this engine does not slice yet."},
 #endif
         {CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED, "Failed creating directory when exporting cache data."},
         {CLI_EXPORT_CACHE_WRITE_FAILED, "Failed exporting cache data."},
         {CLI_IMPORT_CACHE_NOT_FOUND, "Cache data not found."},
         {CLI_IMPORT_CACHE_DATA_CAN_NOT_USE, "Cache data can not be parsed."},
         {CLI_IMPORT_CACHE_LOAD_FAILED, "Failed importing cache data."},
-        {CLI_SLICING_TIME_EXCEEDS_LIMIT, "Slicing time of a certain plate exceeds the limit. Please simplify the model or use a larger slicing layer height."},
-        {CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT, "Triangle count of single plate exceeds the limit. Please simplify the model and try to upload again."},
+        {CLI_SLICING_TIME_EXCEEDS_LIMIT, "Slicing time of a certain plate exceeds the limit (--mstpp). Raise the limit, simplify the model (--simplify) or use a larger layer_height."},
+        {CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT, "Triangle count of single plate exceeds the limit (--mtcpp)."},
         {CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP, "No printable objects to slice after skipping."},
-        {CLI_SPIRAL_MODE_INVALID_PARAMS, "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in " SLICER_APP " before uploading."},
+        {CLI_SPIRAL_MODE_INVALID_PARAMS, "Some slicing parameters cannot work with Spiral Vase mode (spiral_mode)."},
 #ifndef ENGINE_SNAPMAKER
         // Not in the Snapmaker fork's CLIResultCode enum (PrintConfig.hpp at
         // bac6fd5): its CLI has neither code.
@@ -115,11 +113,10 @@ std::string cli_error_sentence(int code) {
 #endif
 #ifdef ENGINE_BAMBU
         // Bambu Studio 2.9.1 (Utils.hpp 77 at v02.09.01.70): mixed nozzle diameters.
-        {CLI_MULTI_NOZZLE_DIAMETER_INVALID, "Multi-nozzle diameter mode is enabled, but one or more plates use only a single nozzle diameter. Please turn off multi-diameter mode, or use more than one nozzle diameter on every plate, in Bambu Studio before uploading."},
+        {CLI_MULTI_NOZZLE_DIAMETER_INVALID, "Multi-nozzle diameter mode is enabled, but one or more plates use only a single nozzle diameter. Turn off multi-diameter mode, or use more than one nozzle diameter on every plate."},
 #endif
 #endif
     };
-#undef SLICER_APP
     const auto it = sentences.find(code);
     return it == sentences.end() ? std::string("Failed slicing the model.") : it->second;
 }
@@ -131,6 +128,11 @@ void set_outcome_failure(PlateOutcome& outcome, int code, const std::string& det
     outcome.error_string = cli_error_sentence(code);
     if (!detail.empty())
         outcome.error_string += " " + detail;
+    // A warning the run stops on (--strict, the critical slicing warnings)
+    // carries the engine's words only; add what changes it, once.
+    if (const std::string remedy = engine_reason_remedy(detail);
+        !remedy.empty() && outcome.error_string.find(remedy) == std::string::npos)
+        outcome.error_string += " " + remedy;
     if (!outcome.refusal_note.empty())
         outcome.error_string += " " + outcome.refusal_note;
 }

@@ -36,6 +36,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
@@ -1025,6 +1026,40 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
                 message += ".";
             }
         }
+        // A layer height over the nozzle (Print.cpp 1779-1785 at 56a57d0; the
+        // same check in OrcaSlicer and Snapmaker Orca): the engine's sentence
+        // names neither number. State the setting, its value and the nozzle,
+        // so the caller knows what to give.
+        if (message.find("Layer height cannot exceed nozzle diameter") != std::string::npos) {
+            const auto num = [](double v) {   // 0.12, 0.4, 1.2: up to 3 decimals, no trailing zeros
+                std::string t = Slic3r::float_to_string_decimal_point(v, 3);
+                while (t.find('.') != std::string::npos && (t.back() == '0' || t.back() == '.')) {
+                    const bool dot = t.back() == '.';
+                    t.pop_back();
+                    if (dot) break;
+                }
+                return t;
+            };
+            const std::string key = validation_result.opt_key.empty() ? std::string("layer_height") : validation_result.opt_key;
+            double value = config.has(key) ? config.opt_float(key) : 0.;
+            if (key == "layer_height")
+                if (const auto* object = dynamic_cast<const Slic3r::PrintObject*>(validation_result.object))
+                    value = object->config().layer_height.value;
+            std::string nozzles;
+            if (const auto* d = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter"))
+                for (double v : d->values)
+                    nozzles += (nozzles.empty() ? "" : ", ") + num(v);
+            while (!message.empty() && (message.back() == '\n' || message.back() == ' ' || message.back() == '.'))
+                message.pop_back();
+            message += ": " + key + " is " + num(value) + " mm and nozzle_diameter is " +
+                       (nozzles.empty() ? std::string("unknown") : nozzles + " mm") + ". Set " + key +
+                       " to the nozzle diameter or less" +
+                       (key == "layer_height" ? " (--layer-height)" : " (--initial-layer-print-height)") + ".";
+        }
+        // The setting the engine's check names (StringObjectException::opt_key,
+        // PrintBase.hpp 34 in every engine), when its sentence does not.
+        if (!validation_result.opt_key.empty() && message.find(validation_result.opt_key) == std::string::npos)
+            message += " (setting: " + validation_result.opt_key + ")";
         set_outcome_failure(outcome, validate_error, message);
         return 1;
     }

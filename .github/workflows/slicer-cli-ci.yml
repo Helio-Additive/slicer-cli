@@ -1957,6 +1957,10 @@ jobs:
           bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           # What a run reads from its input and reports about it.
           bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # A person's own presets (--user-presets), by name, on every engine.
+          bash tests/test-user-presets.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # Refusals carry the engine's reason and the setting to change.
+          bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           kill "$HANG_WATCHDOG" 2>/dev/null || true
 
       - name: Upload hang samples (macOS)
@@ -2104,6 +2108,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "printer change assertion failed" }
           bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
           if ($LASTEXITCODE -ne 0) { throw "project inputs assertion failed" }
+          bash tests/test-user-presets.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "user presets assertion failed" }
+          bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "error messages assertion failed" }
 
       - name: Upload engine release package artifact
         uses: actions/upload-artifact@v4
@@ -2336,6 +2344,10 @@ jobs:
           bash tests/test-printer-change.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
           # What a run reads from its input and reports about it.
           bash tests/test-project-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # A person's own presets (--user-presets), by name, on every engine.
+          bash tests/test-user-presets.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # Refusals carry the engine's reason and the setting to change.
+          bash tests/test-error-messages.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
 
       - name: Backtraces of crashed slicer runs (Linux)
         if: failure()

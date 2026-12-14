@@ -78,6 +78,8 @@ struct CliOptions {
     std::string printer_preset;
     std::string process_preset;
     std::vector<std::string> filament_presets;
+    // --user-presets PATH...: preset files, export archives, folders (cli_user_presets.cpp).
+    std::vector<std::string> user_presets;
     // --printer-preset ... on a project 3MF: the named presets are staged as
     // settings files, so the official merge runs for them exactly as it does
     // for --load-settings.

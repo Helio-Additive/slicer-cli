@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# A person's own presets (--user-presets), on every packaged engine:
+#   - a folder of preset files: a process that inherits a system process, a
+#     process that inherits that user process (the child sorts first), a
+#     filament that inherits a system filament; all three picked by name and
+#     sliced with every parent's values;
+#   - a desktop export archive (.zip) of a filament preset;
+#   - --list-presets lists them, marked as user presets;
+#   - a preset whose parent is in neither the engine's profiles nor the
+#     --user-presets is refused (-5) with a sentence naming the preset, the
+#     parent and --user-presets; so is such a file given with --process or
+#     --load-settings, which used to slice with the parent's keys at the
+#     engine defaults;
+#   - a user preset with a system preset's name: the system preset is used and
+#     an event names both;
+#   - a --load-settings file that inherits a user preset is read over it.
+# Usage: tests/test-user-presets.sh /path/to/slicer_cli[.exe] /path/to/slicer_cli-orcaslicer[.exe] /path/to/slicer_cli-snapmaker[.exe]
+set -euo pipefail
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
+
+abs() { echo "$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"; }
+BINS=()
+for b in "${@:?usage: $0 slicer_cli slicer_cli-orcaslicer slicer_cli-snapmaker}"; do BINS+=("$(abs "$b")"); done
+WORKDIR="$(mktemp -d)"
+[ -n "${KEEP_WORKDIR:-}" ] && echo "work directory: $WORKDIR" || trap 'rm -rf "$WORKDIR"' EXIT
+cd "$WORKDIR"
+# On Windows the binaries read native paths in ';' lists: give them D:/... form.
+native() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) cygpath -m "$1";; *) echo "$1";; esac; }
+
+FAILS=0
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+pass() { echo "PASS: $*"; }
+run() {   # run NAME BINARY ARGS... : a --slice 1 run into NAME/out
+    local name=$1; shift
+    mkdir -p "$name"
+    set +e
+    "$@" --slice 1 --outputdir "$name/out" > "$name/stdout" 2> "$name/stderr"
+    echo $? > "$name/rc"
+    set -e
+}
+show() { tail -n 6 "$1/stderr"; grep '^\[\[SLICER_EVENT\]\]' "$1/stdout" | grep -v -e engine_log -e '"progress"' | tail -n 4 || true; }
+
+# check NAME 'python expression over r (result.json), g (G-code settings), ev (events by tag)' MESSAGE
+cat > check.py <<'PYEOF'
+import json, os, re, sys
+name, expr = sys.argv[1], sys.argv[2]
+r = {}
+if os.path.exists(name + "/out/result.json"):
+    r = json.load(open(name + "/out/result.json", encoding="utf-8"))
+g = {}
+if os.path.exists(name + "/out/plate_1.gcode"):
+    for line in open(name + "/out/plate_1.gcode", encoding="utf-8", errors="replace"):
+        m = re.match(r"^; ([a-z0-9_]+) = (.*)$", line.rstrip("\r\n"))
+        if m:
+            g[m.group(1)] = m.group(2).strip().strip('"')
+ev = {}
+for line in open(name + "/stdout", encoding="utf-8", errors="replace"):
+    if line.startswith("[[SLICER_EVENT]] "):
+        e = json.loads(line[len("[[SLICER_EVENT]] "):])
+        ev.setdefault(e.get("tag"), []).append(e)
+rc = r.get("return_code")
+err = r.get("error_string") or ""
+if not eval(expr):
+    print("  %s: not true: %s" % (name, expr))
+    print("  rc=%r error=%r" % (rc, err[:400]))
+    print("  tags=%s" % sorted(t for t in ev if t))
+    sys.exit(1)
+PYEOF
+check() { if python3 check.py "$1" "$2"; then pass "$3"; else show "$1"; fail "$3"; fi; }
+
+A1M="Bambu Lab A1 mini 0.4 nozzle"
+PROC="0.20mm Standard @BBL A1M"
+FIL="Bambu PLA Basic @BBL A1M"
+
+python3 - "$PROC" "$FIL" "$A1M" <<'PYEOF'
+import json, os, sys, zipfile
+proc, fil, printer = sys.argv[1:4]
+def box(path, s, h):
+    v = [(x, y, z) for z in (0, h) for y in (0, s) for x in (0, s)]
+    f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for a, b, c in f:
+            o.write("facet normal 0 0 0\nouter loop\n")
+            for i in (a, b, c): o.write("vertex %g %g %g\n" % v[i])
+            o.write("endloop\nendfacet\n")
+        o.write("endsolid t\n")
+box("cube.stl", 20, 20)
+def preset(kind, name, inherits, **keys):
+    d = {"name": name, "from": "User", "inherits": inherits, "version": "2.0.0.0"}
+    d[{"process": "print_settings_id", "filament": "filament_settings_id", "machine": "printer_settings_id"}[kind]] = \
+        [name] if kind == "filament" else name
+    d.update(keys)
+    return d
+def write(path, d):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    json.dump(d, open(path, "w"), indent=1)
+# The folder, as the desktop keeps a user's presets (user/default/<kind>/).
+# The child's file sorts before its parent's: the import must take the parent first.
+write("mine/process/A child.json", preset("process", "My Child Process", "My Base Process", sparse_infill_density="33%"))
+write("mine/process/B base.json", preset("process", "My Base Process", proc, wall_loops="5"))
+write("mine/filament/my pla.json", preset("filament", "My PLA 215", fil, nozzle_temperature=["215"], filament_id="GFA00"))
+write("mine/notes.txt", {"not": "a preset"})
+# A desktop export of one filament preset.
+with zipfile.ZipFile("export.zip", "w") as z:
+    z.writestr("filament/My PETG 245.json", json.dumps(preset("filament", "My PETG 245", fil, nozzle_temperature=["245"], filament_id="GFA00")))
+# A preset whose parent exists nowhere.
+write("orphan/process.json", preset("process", "Orphan Process", "Nobody's Process", wall_loops="3"))
+# A user preset with a system preset's name.
+write("clash/process.json", preset("process", proc, proc, wall_loops="7"))
+# Settings files that name a user preset as their parent.
+write("files/process-over-user.json", dict(preset("process", "Over My Base", "My Base Process", sparse_infill_density="44%"), type="process"))
+write("files/process-orphan.json", dict(preset("process", "File Orphan", "Nobody's Process", wall_loops="3"), type="process"))
+write("files/machine.json", {"type": "machine", "name": "My A1 mini", "from": "User", "inherits": printer, "version": "2.0.0.0"})
+PYEOF
+
+MINE="$(native "$WORKDIR/mine")"
+for bin in "${BINS[@]}"; do
+    e=$(basename "$bin" .exe)
+    # 1. A folder: user presets by name, a user parent before its child.
+    run $e-folder "$bin" cube.stl --user-presets "$MINE" --printer-preset "$A1M" \
+        --process-preset "My Child Process" --filament-preset "My PLA 215"
+    check $e-folder 'rc == 0 and g.get("print_settings_id") == "My Child Process" and g.get("wall_loops") == "5" and g.get("sparse_infill_density") == "33%" and g.get("nozzle_temperature", "").split(",")[0] == "215"' \
+        "$e: a user process over a user process over a system one, and a user filament, slice by name with every parent's values"
+    check $e-folder '"UserPresetsLoaded" in ev and {"My Child Process", "My Base Process", "My PLA 215"} <= {p["name"] for p in ev["UserPresetsLoaded"][0]["presets"]}' \
+        "$e: the run says which user presets it loaded"
+
+    # 2. A desktop export archive, with the folder: both inputs count.
+    run $e-zip "$bin" cube.stl --user-presets "$MINE" --user-presets "$(native "$WORKDIR/export.zip")" \
+        --printer-preset "$A1M" --process-preset "My Base Process" --filament-preset "My PETG 245"
+    check $e-zip 'rc == 0 and g.get("nozzle_temperature", "").split(",")[0] == "245" and g.get("wall_loops") == "5"' \
+        "$e: a filament from a desktop export archive slices by name"
+
+    # 3. --list-presets lists them, marked as user presets.
+    mkdir -p $e-list
+    "$bin" --list-presets --printer "$A1M" --user-presets "$MINE" > $e-list/out.json 2> $e-list/stderr || true
+    if python3 - $e-list/out.json <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert "My Child Process" in d["processes"] and "My Base Process" in d["processes"], d.get("processes", [])[:5]
+assert "My PLA 215" in d["filaments"]
+assert {p["name"] for p in d["user_presets"]} == {"My Child Process", "My Base Process", "My PLA 215"}, d["user_presets"]
+PYEOF
+    then pass "$e: --list-presets lists the user presets"; else fail "$e: --list-presets does not list the user presets"; fi
+
+    # 4. A parent known nowhere is refused, naming the preset, the parent and the flag.
+    run $e-orphan "$bin" cube.stl --user-presets "$(native "$WORKDIR/orphan")" --printer-preset "$A1M"
+    check $e-orphan 'rc == -5 and "Orphan Process" in err and "Nobody\x27s Process" in err and "--user-presets" in err and "verify" not in err' \
+        "$e: a user preset with an unknown parent is refused, naming it, its parent and --user-presets"
+    run $e-file-orphan "$bin" cube.stl --printer-preset "$A1M" --process "$(native "$WORKDIR/files/process-orphan.json")"
+    check $e-file-orphan 'rc == -5 and "File Orphan" in err and "Nobody\x27s Process" in err' \
+        "$e: a --process file with an unknown parent is refused, not sliced at the engine defaults"
+    run $e-ls-orphan "$bin" cube.stl --load-settings "$(native "$WORKDIR/files/machine.json");$(native "$WORKDIR/files/process-orphan.json")"
+    check $e-ls-orphan 'rc == -5 and "Nobody\x27s Process" in err' \
+        "$e: a --load-settings file with an unknown parent is refused"
+
+    # 5. A user preset with a system preset's name: the system preset is used, and said.
+    run $e-clash "$bin" cube.stl --user-presets "$(native "$WORKDIR/clash")" --printer-preset "$A1M" --process-preset "$PROC"
+    check $e-clash 'rc == 0 and g.get("wall_loops") != "7" and "UserPresetNameClash" in ev and ev["UserPresetNameClash"][0]["name"] == "'"$PROC"'"' \
+        "$e: a user preset with a system preset's name gives way to it, with an event"
+
+    # 6. Settings files over a user preset.
+    run $e-file-over "$bin" cube.stl --user-presets "$MINE" --printer-preset "$A1M" --process "$(native "$WORKDIR/files/process-over-user.json")"
+    check $e-file-over 'rc == 0 and g.get("wall_loops") == "5" and g.get("sparse_infill_density") == "44%"' \
+        "$e: a --process file that inherits a user preset is read over it"
+    run $e-ls-over "$bin" cube.stl --user-presets "$MINE" \
+        --load-settings "$(native "$WORKDIR/files/machine.json");$(native "$WORKDIR/files/process-over-user.json")"
+    check $e-ls-over 'rc == 0 and g.get("wall_loops") == "5" and g.get("sparse_infill_density") == "44%"' \
+        "$e: a --load-settings file that inherits a user preset is read over it"
+
+    # 7. A path that is not there.
+    run $e-missing "$bin" cube.stl --user-presets "$(native "$WORKDIR/nothing-here")" --printer-preset "$A1M"
+    check $e-missing 'rc == -3 and "--user-presets" in err and "nothing-here" in err' \
+        "$e: a --user-presets path that does not exist is refused, naming it"
+done
+
+echo "test-user-presets: $FAILS failed"
+[ "$FAILS" -eq 0 ]

@@ -268,9 +268,10 @@ flag takes its value as the next word or after `=`.
 |-|-|-|-|
 | `-o`, `--output` | file | G-code file of the default call (default `output.gcode`) | all binaries |
 | `--plate` | N | Default call: the plate of a 3MF to slice (1-based) | all binaries |
-| `--printer-preset` | name | A printer system preset by name, every parent applied; on a project 3MF, the printer the project moves to | all binaries |
-| `--process-preset` | name | A process system preset by name (default: the printer's) | all binaries |
-| `--filament-preset` | name | A filament system preset by name; repeat for more filaments | all binaries |
+| `--printer-preset` | name | A printer preset by name (a system preset, or one `--user-presets` gives), every parent applied; on a project 3MF, the printer the project moves to | all binaries |
+| `--process-preset` | name | A process preset by name, system or user (default: the printer's) | all binaries |
+| `--filament-preset` | name | A filament preset by name, system or user; repeat for more filaments | all binaries |
+| `--user-presets` | file or folder | A person's own presets: a preset file, a desktop export archive, or a folder of them; repeat for more. They are picked by name with the three flags above (see "User presets") | all binaries |
 | `--filament-map` | "1[,2...]" | Printers with a left and a right extruder (H2D, H2D Pro, H2C, X2D): the one each filament prints with, one value per filament (1 = left, 2 = right); sets `filament_map_mode` to `Manual` (see "Every print setting") | slicer_cli and slicer_cli-orcaslicer |
 | `--machine` | file | A printer settings file (JSON) | all binaries |
 | `--process` | file | A process settings file (JSON) | all binaries |
@@ -290,7 +291,35 @@ flag takes its value as the next word or after `=`.
 | `--allow-newer-file` | `=0` or `=1` | Slice a 3MF saved by a newer app version | all binaries |
 | `--allow-substitution` | | With `--slice`: slice a 3MF whose values this engine has to substitute | all binaries |
 | `--project-settings-as-saved` | | Slice a project with the values saved in the file | all binaries |
-| `--datadir` | folder | Accepted; no effect (slicer-cli keeps no settings between runs) | all binaries |
+| `--datadir` | folder | Accepted; no effect (slicer-cli keeps no settings between runs; a person's presets are given with `--user-presets`) | all binaries |
+
+**User presets.** `--user-presets PATH` takes the presets a person made in the
+desktop app, the way its import takes them (`PresetBundle::import_presets`,
+BambuStudio `PresetBundle.cpp` 1024 at 56a57d0, OrcaSlicer 2355 at f92a7c0,
+Snapmaker Orca 935 at bac6fd5), over this engine's system presets:
+
+- a preset file (`.json`) as the app saves or exports it: its `name`, a
+  `version`, its parent in `inherits` (or none), and the key that tells its
+  kind (`printer_settings_id`, `print_settings_id` or `filament_settings_id`);
+- an export archive: `.bbscfg`, `.bbsflmt`, `.zip` (slicer_cli);
+  `.orca_printer`, `.orca_filament`, `.orca_bundle`, `.zip`
+  (slicer_cli-orcaslicer); `.orca_printer`, `.orca_filament`, `.zip`
+  (slicer_cli-snapmaker);
+- a folder: every file of those kinds in it and below it, so a desktop
+  app's user folder (`<data folder>/user/default`) works as it is.
+
+A preset is picked by its `name` with `--printer-preset`, `--process-preset` and
+`--filament-preset`, and `--list-presets` lists it (`user_presets`; a user printer
+has `"user": true`). Its parent is a system preset or another user preset of the
+same run, in any order: parents are imported first. The run refuses (-5), naming
+the file, the preset, its parent and `--user-presets`, a preset whose parent is
+neither; it refuses a file it cannot import (no `version`, no kind key, not JSON)
+the same way, and a path that does not exist with -3. A user preset with a
+system preset's name is not loaded and the system preset is used, as the import
+does (`UserPresetNameClash`). A settings file given with `--machine`, `--process`,
+`--filament`, `--config` or `--load-settings` may name a user preset as its parent;
+one whose parent is known nowhere is refused (-5) instead of sliced with the
+parent's settings at the engine defaults.
 
 **A project loads the way the desktop app loads it.** A project
 file holds a full copy of its printer, process and filament settings from the
@@ -682,7 +711,7 @@ lowest candidate. The engine writes the lines at log level info, so a run with
 | `--info` | | Print each object's size, volume and facets, and stop | all binaries |
 | `--engine-info` | file | What a file is (printer, plates, the app that made it), which of the package's programs fit it and which to use (`recommended`), as JSON. For a project 3MF, its placed objects (`objects`: the id `--skip-objects` and `--simplify-objects` take, the file's object id, instance, plate and name). For every file, what the official `--info` prints about each object (`models`: `size_x/y/z` and the box's corners in the file's own units, `number_of_facets`, `manifold`, `open_edges`, `repaired` counts, `number_of_parts` (separate bodies), `volume`, and `looks_like`: `meters` or `inches` when the object is very small for millimeters) | all binaries |
 | `--gcode-timing` | `ORIGINAL OPTIMIZED` | Import two existing G-code files with this binary's native processor and print their normal-mode estimates as one JSON document. It never slices or rewrites either input, and it cannot be combined with any slicing, output, or probe flag. Orca and Snapmaker also require the printer vendor context described below | all binaries |
-| `--list-presets` | | This engine's system presets as JSON | all binaries |
+| `--list-presets` | | This engine's system presets, and the `--user-presets` ones, as JSON | all binaries |
 | `--list-settings` | | This engine's settings table as JSON: every key with its type and edit mode (`simple`/`advanced`/`develop`, plus `expert` on the OrcaSlicer build), and where the engine has them, its label, tooltip, category, default, bounds (`min`/`max`), unit, the preset that holds it (`scope`: `process`, `filament` or `printer`; left out for a setting in none of them) and, for enums, the values it takes. A field the engine has no value for is left out | all binaries |
 | `--list-flags` | | This program's flags as JSON: every flag with what it does, what value it takes, whether this binary takes it and which binaries of the package do; the official flags with their keys, types and defaults. Print settings are not in it (`--list-settings`) | all binaries |
 | `--printer` | name | With `--list-presets`: only this printer's presets, with its defaults and plate type | all binaries |
@@ -1000,7 +1029,7 @@ The `event` kinds:
 | Kind | When |
 |-|-|
 | `progress` | Progress of the run (`--progress`, on with `--slice`) |
-| `presets_resolved`, `preset_resolution_failed`, `preset_error`, `preset_warning` | Named presets and system preset files: `ProjectPrinterSwitch` when `--printer-preset` moves a project 3MF, `ProcessSwitched` / `ProcessKept` when the new printer takes another process or keeps the project's |
+| `presets_resolved`, `preset_resolution_failed`, `preset_error`, `preset_warning` | Named presets and system preset files: `ProjectPrinterSwitch` when `--printer-preset` moves a project 3MF, `ProcessSwitched` / `ProcessKept` when the new printer takes another process or keeps the project's. `--user-presets`: `UserPresetsLoaded` (`presets`: name, type, inherits, source of each), `UserPresetNameClash` (a system preset has the name and is used), `UserPresetDuplicate` (an earlier input gave the name: `kept`), `UserPresetRefused` (the refusal); `PresetParentUnknown` refuses a settings file whose parent is known nowhere |
 | `model_loaded`, `model_warning`, `load_error`, `mesh_repaired` | Reading the model files |
 | `orientation` | `--orient 1`: `OrientationsWeighed` per object, with every orientation the engine weighed (`candidates`) and its pick (`best`), each with its direction and the engine's seven numbers for it |
 | `mesh_simplified` | `--simplify`: `MeshSimplified` per reduced part (`triangles_before`, `triangles_after`), `SimplifySkipped` for a part left as it is: already at or under the asked count, or nothing to collapse at the asked detail level. A `warning` / `LargeMesh` is the desktop's suggestion for a single-part object of a million triangles or more |
