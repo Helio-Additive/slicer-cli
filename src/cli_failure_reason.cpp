@@ -21,6 +21,12 @@ std::string engine_reason_remedy(const std::string& text) {
         icontains(text, "without supports") || icontains(text, "floating regions") ||
         icontains(text, "enable support generation"))
         return "Turn supports on (enable_support = 1, --enable-support=1), or cut the object's bottom flat.";
+    // Layers with nothing to print between two heights (GCode.cpp 1747 at
+    // 56a57d0, Snapmaker Orca GCode.cpp 1937 at bac6fd5): a part too thin for
+    // the line width there, or one that starts in the air (a tip at 0).
+    if (icontains(text, "empty layer between"))
+        return "Turn supports on (enable_support = 1, --enable-support=1) for a part that starts in the air, "
+               "or thicken the parts too thin to print at those heights.";
     // Nothing left to print after slicing: the model is too small, often a
     // model drawn in inches or metres read as millimetres.
     if (icontains(text, "No object can be printed") || icontains(text, "No layers were detected"))
