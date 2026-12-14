@@ -270,8 +270,13 @@ bool load_system_presets(const std::string& argv0, Slic3r::PresetBundle& bundle,
 /// (the desktop lists a user's presets beside the system ones). Templates
 /// (instantiation "false") never become presets at all
 /// (load_vendor_configs_from_json keeps them only as parents), and the
-/// built-in "Default" presets are neither.
+/// built-in "Default" presets are neither. OrcaSlicer's is_user() leaves out a
+/// bundle's presets (Preset.hpp 283 at f92a7c0), which --user-presets also
+/// gives.
 static bool is_listed_preset(const Slic3r::Preset& preset) {
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+    if (!preset.is_default && preset.is_from_bundle()) return true;
+#endif
     return !preset.is_default && (preset.is_system || preset.is_user());
 }
 
