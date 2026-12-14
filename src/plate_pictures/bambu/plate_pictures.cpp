@@ -60,10 +60,19 @@ BoundingBoxf3 plate_build_volume(const Vec2d& origin, const DynamicPrintConfig& 
     const ConfigOptionFloat*  height_opt = config.option<ConfigOptionFloat>("printable_height");
     Vec2d raw0 = Vec2d::Zero();
     double width = 0., depth = 0.;
-    if (area != nullptr && area->values.size() >= 4) {
-        raw0  = area->values[0];
-        width = area->values[2].x() - area->values[0].x();
-        depth = area->values[2].y() - area->values[0].y();
+    // slicer-cli: the box of every point. For the 4-point rectangles the
+    // shipped profiles hold, starting at their low corner, this is the same as
+    // upstream's points 0 and 2; a user printer preset (--user-presets) can
+    // have a round or other shaped bed, which points 0 and 2 would cut short.
+    if (area != nullptr && area->values.size() >= 3) {
+        Vec2d lo = area->values[0], hi = area->values[0];
+        for (const Vec2d& p : area->values) {
+            lo = lo.cwiseMin(p);
+            hi = hi.cwiseMax(p);
+        }
+        raw0  = lo;
+        width = hi.x() - lo.x();
+        depth = hi.y() - lo.y();
     }
     const double height = height_opt != nullptr ? height_opt->value : 0.;
     const Vec3d m_origin(origin.x(), origin.y(), 0.);

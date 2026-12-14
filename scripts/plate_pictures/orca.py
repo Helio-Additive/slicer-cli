@@ -96,6 +96,12 @@ body+='''// slicer-cli: GLVolume::is_sinking (3DScene.cpp 818-824) left out: it 
 
 } // namespace Slic3r
 '''
+body=sub(body,'''                mmuseg_models[idx].init_from(its_per_color[idx]);''','''                // slicer-cli: a paint state no facet uses gives an empty set;
+                // leave its model uninitialised (the draw loop skips those)
+                // instead of hitting init_from's assert on empty geometry.
+                if (its_per_color[idx].indices.empty())
+                    continue;
+                mmuseg_models[idx].init_from(its_per_color[idx]);''')
 out=f'''// Parts of references/OrcaSlicer/src/slic3r/GUI/3DScene.cpp at {PIN}, for
 // the plate pictures: the GLVolumes the official command line loads
 // (GLVolumeCollection::load_object_volume, OrcaSlicer.cpp 7632) and draws
