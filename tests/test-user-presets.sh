@@ -213,13 +213,50 @@ PYEOF
     check $e-dup 'rc == 0 and g.get("sparse_infill_density") == "22%" and g.get("wall_loops") == "5" and "UserPresetDuplicate" in ev' \
         "$e: the duplicate in an archive is not imported over the preset kept"
 
-    # 10. --layout-plan: the same stdout with --user-presets as without.
+    # 10. --layout-plan: the same one JSON document with --user-presets as
+    # without. A valid request (schemaVersion, engine, profilesDir,
+    # profiles.machine, models), so both runs must succeed: an event printed
+    # before the document, or a refusal, fails here.
+    case "$e" in
+        slicer_cli) eng=bambu; cands="references/BambuStudio/resources/profiles resources/profiles" ;;
+        slicer_cli-orcaslicer) eng=orca; cands="references/OrcaSlicer/resources/profiles resources/profiles-orca" ;;
+        *) eng=snapmaker; cands="resources/snapmaker/profiles references/SnapmakerOrca/resources/profiles" ;;
+    esac
+    # The engine's profiles folder, where the binary looks for it: a package
+    # (beside the binary, or one level up from bin/) or a build tree (one or
+    # two levels below the checkout's references/).
+    prof=
+    for c in $cands; do
+        for up in "" ".." "../.."; do
+            d="$(dirname "$bin")${up:+/$up}/$c"
+            [ -z "$prof" ] && [ -d "$d/BBL/machine" ] && prof="$(cd "$d" && pwd -P)"
+        done
+    done
     mkdir -p $e-layout
-    echo '{}' > $e-layout/problem.json
-    "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" > $e-layout/plain.out 2> /dev/null || true
-    "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" --user-presets "$MINE" > $e-layout/with.out 2> /dev/null || true
-    if cmp -s $e-layout/plain.out $e-layout/with.out; then pass "$e: --layout-plan writes the same stdout with --user-presets"
-    else fail "$e: --layout-plan stdout changes with --user-presets: $(head -c 300 $e-layout/with.out)"; fi
+    if [ -z "$prof" ]; then fail "$e: no profiles folder found for --layout-plan beside $bin"; else
+        python3 - "$eng" "$(native "$prof")" "$(native "$WORKDIR/cube.stl")" > $e-layout/problem.json <<'PYEOF'
+import json, sys
+print(json.dumps({"schemaVersion": 1, "engine": sys.argv[1], "profilesDir": sys.argv[2],
+                  "profiles": {"machine": "BBL/machine/Bambu Lab A1 mini 0.4 nozzle.json"},
+                  "spacing": {"minObjectDistanceMm": 10.0}, "models": [{"id": "a", "path": sys.argv[3]}]}))
+PYEOF
+        set +e
+        "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" > $e-layout/plain.out 2> $e-layout/plain.err
+        rc1=$?
+        "$bin" --layout-plan --input "$(native "$WORKDIR/$e-layout/problem.json")" --user-presets "$MINE" > $e-layout/with.out 2> $e-layout/with.err
+        rc2=$?
+        set -e
+        if [ $rc1 != 0 ] || [ $rc2 != 0 ]; then
+            fail "$e: --layout-plan exit $rc1 without --user-presets, $rc2 with: $(head -c 300 $e-layout/plain.out) $(tail -n 3 $e-layout/with.err)"
+        elif python3 - $e-layout/plain.out $e-layout/with.out <<'PYEOF'
+import json, sys
+a, b = (json.loads(open(f, encoding="utf-8").read()) for f in sys.argv[1:3])   # each stdout is exactly one JSON document
+assert a.get("placements"), a
+sys.exit(a != b)
+PYEOF
+        then pass "$e: --layout-plan writes the same one JSON document with --user-presets"
+        else fail "$e: --layout-plan stdout with --user-presets is not the one document it is without: $(head -c 300 $e-layout/with.out)"; fi
+    fi
 
     # 11. OrcaSlicer: a bundle's preset by its own name.
     if [ "$e" = slicer_cli-orcaslicer ]; then

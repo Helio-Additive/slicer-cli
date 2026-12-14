@@ -4,8 +4,9 @@
 // 5617-5629, 5669-5681, 5753-5770) and render_thumbnail_internal. They are
 // free functions here, as GLCanvas3D.hpp needs the app. Edit, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
-// asks the PartPlateList (slicer-cli has no PartPlate). Everything else is the
-// upstream text.
+// asks the PartPlateList (slicer-cli has no PartPlate); the _ext function
+// attaches its texture with glFramebufferTexture2DEXT, as OrcaSlicer does.
+// Everything else is the upstream text.
 #include "thumbnail_render.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
@@ -420,7 +421,7 @@ void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned in
         glsafe(::glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
         glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
         glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-        glsafe(::glFramebufferTexture2D(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0));
+        glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7430 at f92a7c0
     }
 
     GLuint render_depth;

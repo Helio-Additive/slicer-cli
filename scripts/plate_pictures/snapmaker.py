@@ -22,6 +22,8 @@ fe=rng(src,7455,7557)
 fe=sub(fe,'void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 fe=sub(fe,'render_thumbnail_internal(thumbnail_data, thumbnail_params, partplate_list,','render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes,')
+fe=sub(fe,'glsafe(::glFramebufferTexture2D(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0));',
+       'glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7430 at f92a7c0')
 for t in (it,fb,fe):
     assert 'partplate_list' not in t.replace('was PartPlateList& partplate_list',''), t[:200]
     assert 'wxGetApp()' not in t.replace('//GLShaderProgram* shader = wxGetApp()','')
@@ -31,8 +33,9 @@ out=f'''// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at {P
 // 5617-5629, 5669-5681, 5753-5770) and render_thumbnail_internal. They are
 // free functions here, as GLCanvas3D.hpp needs the app. Edit, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
-// asks the PartPlateList (slicer-cli has no PartPlate). Everything else is the
-// upstream text.
+// asks the PartPlateList (slicer-cli has no PartPlate); the _ext function
+// attaches its texture with glFramebufferTexture2DEXT, as OrcaSlicer does.
+// Everything else is the upstream text.
 #include "thumbnail_render.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
