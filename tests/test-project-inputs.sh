@@ -26,7 +26,9 @@
 #   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
 #   - --convert-unit says when it converted nothing;
 #   - an exported project keeps the plate pictures that still show its plates,
-#     and gets the official command line's pictures where it has none.
+#     and gets the official command line's pictures where it has none;
+#   - each plate's picture, and each plate's G-code thumbnail, shows that
+#     plate's objects.
 # Usage: tests/test-project-inputs.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
 set -euo pipefail
 # Python prints file and object names as UTF-8 on every system (Windows defaults to cp1252).
@@ -686,13 +688,14 @@ def rgba(data):
             line[x] = (line[x] + (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]) & 255
         out.append(bytes(line)); prev = line
     return w, h, out
-z = zipfile.ZipFile(sys.argv[1])
-for name in sys.argv[2:]:
-    if name not in z.namelist():
-        print(name + ":missing"); continue
-    w, h, rows = rgba(z.read(name))
-    drawn = sum(1 for row in rows for i in range(3, len(row), 4) if row[i])
-    print("%s:%d:%d:%.3f" % (name, w, h, drawn / float(w * h)))
+if __name__ == "__main__":
+    z = zipfile.ZipFile(sys.argv[1])
+    for name in sys.argv[2:]:
+        if name not in z.namelist():
+            print(name + ":missing"); continue
+        w, h, rows = rgba(z.read(name))
+        drawn = sum(1 for row in rows for i in range(3, len(row), 4) if row[i])
+        print("%s:%d:%d:%.3f" % (name, w, h, drawn / float(w * h)))
 PYEOF
 # picture_files NAME: the run's 3MF picture report, one line per file.
 picture_files() {
@@ -802,6 +805,112 @@ PYEOF
 pictures_case bambu "$B" "$X1C"
 [ -z "$O" ] || pictures_case orca "$O" "$X1C"
 [ -z "$S" ] || pictures_case snapmaker "$S" "$U1"
+
+# --- 16. each plate's picture shows that plate's objects -------------------
+# Two plates from an assemble list: a 15 x 15 x 80 mm tower on plate 1, an
+# 80 x 80 x 4 mm slab on plate 2. In the plate pictures, and in the G-code
+# thumbnails BambuStudio's command line draws for a printer that is not a
+# Bambu Lab one (BambuStudio.cpp 7738-7746 at 56a57d0), plate 1's drawn part
+# is taller than wide and plate 2's wider than tall. A plate past the first
+# once got its G-code thumbnail from plate 1's area, so it showed the tower.
+# shape.py FILE [NAME]: the drawn part of FILE's picture as "w:h:share:aspect"
+# (aspect = drawn width / drawn height); FILE is a G-code (its largest
+# thumbnail) or a 3MF (its picture NAME). "none": no picture; "blank": empty.
+cat > shape.py <<'PYEOF'
+import base64, re, sys, zipfile
+from pictures import rgba
+def png():
+    if len(sys.argv) > 2:
+        z = zipfile.ZipFile(sys.argv[1])
+        return z.read(sys.argv[2]) if sys.argv[2] in z.namelist() else None
+    text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+    blocks = re.findall(r"^; thumbnail begin \d+x\d+ \d+\n(.*?)^; thumbnail end", text, re.M | re.S)
+    data = [base64.b64decode("".join(l[2:].strip() for l in b.splitlines())) for b in blocks]
+    return max(data, key=len) if data else None
+data = png()
+if data is None:
+    print("none"); sys.exit(0)
+w, h, rows = rgba(data)
+pts = [(i // 4, y) for y, row in enumerate(rows) for i in range(3, len(row), 4) if row[i]]
+if not pts:
+    print("blank"); sys.exit(0)
+xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+print("%d:%d:%.3f:%.2f" % (w, h, len(pts) / float(w * h), (max(xs) - min(xs) + 1) / float(max(ys) - min(ys) + 1)))
+PYEOF
+python3 - <<'PYEOF'
+import json
+def box(path, sx, sy, h):
+    v = [(x, y, z) for z in (0, h) for y in (0, sy) for x in (0, sx)]
+    f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for a, b, c in f:
+            o.write("facet normal 0 0 0\nouter loop\n")
+            for i in (a, b, c): o.write("vertex %g %g %g\n" % v[i])
+            o.write("endloop\nendfacet\n")
+        o.write("endsolid t\n")
+box("tower.stl", 15, 15, 80)
+box("slab.stl", 80, 80, 4)
+json.dump({"plates": [
+    {"plate_name": "tower", "need_arrange": True, "objects": [{"path": "tower.stl", "count": 1, "filaments": [1]}]},
+    {"plate_name": "slab", "need_arrange": True, "objects": [{"path": "slab.stl", "count": 1, "filaments": [1]}]}]},
+    open("tower-slab.json", "w"))
+PYEOF
+# The Creality K1C, a printer of another maker, for the BambuStudio build:
+# its OrcaSlicer presets in the package, flattened over their parents. The
+# filament's start and end G-code are OrcaSlicer's syntax, so they are left
+# out. The package's resources: beside the binary or one level up.
+RES="$(cd "$(dirname "$B")" && pwd -P)/resources"
+[ -d "$RES/profiles-orca" ] || RES="$(cd "$(dirname "$B")/.." && pwd -P)/resources"
+python3 - "$RES/profiles-orca/Creality" <<'PYEOF'
+import json, os, sys
+vendor = sys.argv[1]
+def flat(kind, fname, out, drop=()):
+    by_name = {}
+    for root, _, files in os.walk(os.path.join(vendor, kind)):
+        for f in files:
+            if f.endswith(".json"):
+                d = json.load(open(os.path.join(root, f), encoding="utf-8")); by_name[d.get("name", f[:-5])] = d
+    def resolve(d):
+        r = resolve(by_name[d["inherits"]]) if d.get("inherits") else {}
+        r.update(d); r.pop("inherits", None); return r
+    d = resolve(json.load(open(os.path.join(vendor, kind, fname), encoding="utf-8")))
+    for k in drop: d.pop(k, None)
+    d.update({"type": kind, "from": "system", "instantiation": "true"})
+    json.dump(d, open(out, "w", encoding="utf-8"), indent=1)
+flat("machine", "Creality K1C 0.4 nozzle.json", "k1c-machine.json")
+flat("process", "0.20mm Standard @Creality K1C 0.4 nozzle.json", "k1c-process.json")
+flat("filament", "CR-PLA @K1C-all.json", "k1c-filament.json", ("filament_start_gcode", "filament_end_gcode"))
+PYEOF
+# shape_ok NAME WHAT FILE [PICTURE]: plate 1's picture tall, plate 2's wide.
+# FILE and PICTURE hold "N" for the plate number.
+shape_ok() {
+    local name=$1 what=$2 file=$3 pic=${4:-} s1 s2
+    s1=$(python3 shape.py "$name/out/${file//N/1}" ${pic:+"${pic//N/1}"})
+    s2=$(python3 shape.py "$name/out/${file//N/2}" ${pic:+"${pic//N/2}"})
+    python3 - "$s1" "$s2" <<'PYEOF' || fail "$name: $what: plate 1 is \"$s1\" (a tower: aspect below 0.8), plate 2 is \"$s2\" (a slab: aspect above 1.1)"
+import sys
+a = [s.split(":") for s in sys.argv[1:3]]
+assert all(len(x) == 4 for x in a) and float(a[0][3]) < 0.8 and float(a[1][3]) > 1.1, a
+PYEOF
+}
+plate_shapes_case() {   # ENGINE BINARY PRINTER-ARGS...
+    local e=$1 bin=$2 before=$FAILS; shift 2
+    run $e-shapes "$bin" --load-assemble-list tower-slab.json "$@" --export-3mf p.3mf
+    check $e-shapes 'rc == 0' "$e: the two-plate assemble list did not slice"
+    if grep -q '"tag":"PlatePicturesNotDrawn"' $e-shapes/stdout; then
+        echo "  $e-shapes: no OpenGL here, the pictures are not checked"; return
+    fi
+    shape_ok $e-shapes "the 3MF plate pictures" p.3mf Metadata/plate_N.png
+    if [ $e = bambu ]; then
+        check $e-shapes '"GcodeThumbnailNotDrawn" not in tags' "$e: OpenGL drew the plate pictures but not the G-code thumbnails"
+        shape_ok $e-shapes "the G-code thumbnails" plate_N.gcode
+    fi
+    [ "$FAILS" != "$before" ] || pass "$e: each plate's picture shows that plate's objects"
+}
+plate_shapes_case bambu "$B" --load-settings "k1c-machine.json;k1c-process.json" --load-filaments k1c-filament.json
+[ -z "$O" ] || plate_shapes_case orca "$O" --printer-preset "$X1C"
+[ -z "$S" ] || plate_shapes_case snapmaker "$S" --printer-preset "$U1"
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: project inputs"

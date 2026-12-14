@@ -1251,8 +1251,15 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
         Slic3r::ThumbnailsGeneratorCallback thumbnail_cb = nullptr;
 #ifdef ENGINE_BAMBU
         {
-            std::vector<Slic3r::Vec2d> plate_origins(size_t(std::max(0, print.get_plate_index())) + 1, Slic3r::Vec2d::Zero());
-            plate_origins.back() = plate_origin;
+            // The drawer draws the run's model, which is back in the scene
+            // here (the PlateScope of apply_plate_to_print has ended), and
+            // picks the volumes inside plate get_plate_index()'s box
+            // (GCode.cpp 2728 at 56a57d0). So it takes the plates' places in
+            // the scene, as the official's partplate_list holds them
+            // (BambuStudio.cpp 7709-7726), not the Print's origin, which is 0.
+            std::vector<Slic3r::Vec2d> plate_origins;
+            for (int k = 0; k <= std::max(0, print.get_plate_index()); ++k)
+                plate_origins.push_back(actions.plate_plan.plate(k + 1).origin);
             std::string why;
             thumbnail_cb = slicer_cli::gcode_thumbnail_callback(o, model, base, plate_origins, print.is_BBL_Printer(), why);
             if (!why.empty()) {
