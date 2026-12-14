@@ -27,6 +27,7 @@
 //!    `TREE_MODEL_VOLUMES_CLIPPER` and `TREE_MODEL_VOLUMES_OFFSET`, each on unless `=0`).
 //!  * `BOOST_LOG_TRIVIAL`, `SLIC3R_TREESUPPORTS_PROGRESS`, and the `#if 0` blocks are left out.
 
+use crate::libslic3r::PointRound;
 use crate::build_volume::BuildVolume;
 use crate::clipper_utils::{self, OffsetJoinType};
 use crate::geometry::{to_polygons, ExPolygon, ExPolygons, Point, Polygon};
@@ -310,8 +311,8 @@ fn polygon_centroid(poly: &Polygon) -> Point {
         }
     }
     Point::new(
-        (c.0 / (3.0 * area_sum)).round_ties_even() as Coord,
-        (c.1 / (3.0 * area_sum)).round_ties_even() as Coord,
+        (c.0 / (3.0 * area_sum)).point_round() as Coord,
+        (c.1 / (3.0 * area_sum)).point_round() as Coord,
     )
 }
 
@@ -924,8 +925,8 @@ impl TreeModelVolumes {
                     // Point(scale_(pt.x()), scale_(pt.y())) - print_object.instances().front().shift
                     // `Point(double, double)` rounds with lrint (Point.hpp:179).
                     wrapping_poly.points.push(Point::new(
-                        (pt.0 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord - shift.x,
-                        (pt.1 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord - shift.y,
+                        (pt.0 / crate::libslic3r::scaling_factor()).point_round() as Coord - shift.x,
+                        (pt.1 / crate::libslic3r::scaling_factor()).point_round() as Coord - shift.y,
                     ));
                 }
                 // outlines = union_ex(outlines, {wrapping_poly});

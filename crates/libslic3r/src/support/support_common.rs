@@ -20,6 +20,7 @@
 //! - `LoopInterfaceProcessor`              — needs `Flow`, `ClosestPointInRadiusLookup`, `ExtrusionEntityCollection`.
 //! - `modulate_extrusion_by_overlapping_layers` — needs `ExtrusionPath`/`ExtrusionMultiPath`, `Flow`.
 
+use crate::libslic3r::PointRound;
 use crate::clipper_utils::{
     self, clip_clipper_polygons_with_subject_bbox_expolygon, offset_expolygons_round,
     offset_polygons, offset_polygons_round, offset_polyline_miter, OffsetJoinType,
@@ -2731,8 +2732,8 @@ impl LoopInterfaceProcessor {
             let (sin, cos) = crate::clipper::sin_cos(angle);
             // Point(double, double): lrint
             this.circle.points.push(Point::new(
-                (this.circle_radius * cos).round_ties_even() as i32 as Coord,
-                (this.circle_radius * sin).round_ties_even() as i32 as Coord,
+                (this.circle_radius * cos).point_round() as i32 as Coord,
+                (this.circle_radius * sin).point_round() as i32 as Coord,
             ));
         }
         this
@@ -3062,7 +3063,7 @@ impl BBox {
     }
     /// BoundingBox.cpp:212-218 `offset(coordf_t delta)`: `PointClass v(delta, delta)` rounds (Point.hpp:181).
     pub fn offset(&mut self, delta: f64) {
-        let v = delta.round_ties_even() as i32;
+        let v = delta.point_round() as i32;
         self.min = Point::new((self.min.x as i32).wrapping_sub(v) as Coord, (self.min.y as i32).wrapping_sub(v) as Coord);
         self.max = Point::new((self.max.x as i32).wrapping_add(v) as Coord, (self.max.y as i32).wrapping_add(v) as Coord);
     }
@@ -3694,8 +3695,8 @@ pub fn generate_support_toolpaths(
 
     // BoundingBox bbox_object(Point(-scale_(1.), -scale_(1.0)), Point(scale_(1.), scale_(1.)));
     let bbox_object = crate::geometry::BoundingBox::from_points_minmax(
-        Point::new((-scale_(1.)).round_ties_even() as Coord, (-scale_(1.)).round_ties_even() as Coord),
-        Point::new(scale_(1.).round_ties_even() as Coord, scale_(1.).round_ties_even() as Coord),
+        Point::new((-scale_(1.)).point_round() as Coord, (-scale_(1.)).point_round() as Coord),
+        Point::new(scale_(1.).point_round() as Coord, scale_(1.).point_round() as Coord),
     );
 
     //    const coordf_t link_max_length_factor = 3.;

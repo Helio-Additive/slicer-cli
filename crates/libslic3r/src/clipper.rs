@@ -35,7 +35,14 @@
 // here `IntPoint::new`) and `ZFillCallback` (clipper.hpp:125-127) are what the two builds of
 // this file differ in: they come from the build, `clipper_build_xy.rs` or `clipper_build_xyz.rs`.
 pub use super::clipperlib_build::{cInt, IntPoint, ZFillCallback, CLIPPERLIB_USE_XYZ};
-use super::clipperlib_build::{point_set_z, point_z};
+use super::clipperlib_build::{point_eq, point_set_z, point_z};
+use crate::engine::{clipper_lib, ClipperLib};
+
+/// Whether the engine builds ClipperLib 6.4.2 (see [`ClipperLib`]); the code below is 6.2.9's where nothing asks.
+#[inline(always)]
+fn v6_4_2() -> bool {
+    clipper_lib() == ClipperLib::V6_4_2
+}
 
 /// clipper.hpp:113 `typedef std::vector<IntPoint> Path;`
 pub type Path = Vec<IntPoint>;
@@ -217,7 +224,7 @@ pub fn int_point2d(x: cInt, y: cInt) -> IntPoint {
 pub fn point_is_vertex(pt: &IntPoint, out_pts: &[OutPt], pp: usize) -> bool {
     let mut pp2 = pp;
     loop {
-        if out_pts[pp2].pt == *pt {
+        if point_eq(&out_pts[pp2].pt, pt) {
             return true;
         }
         pp2 = out_pts[pp2].next;
@@ -525,7 +532,24 @@ pub struct TEdge {
 /// saturates here.
 #[inline]
 pub fn round(val: f64) -> cInt {
+    if v6_4_2() {
+        return f_round(val) as cInt;
+    }
     (if val < 0.0 { val - 0.5 } else { val + 0.5 }) as cInt
+}
+
+/// ClipperLib 6.4.2, clipper.cpp:88-93
+/// C++: inline double FRound(double a)
+/// Fast rounding upwards.
+#[inline]
+pub fn f_round(a: f64) -> f64 {
+    // Why does Java Math.round(0.49999999999999994) return 1?
+    // https://stackoverflow.com/questions/9902968/why-does-math-round0-49999999999999994-return-1
+    if a == 0.49999999999999994 {
+        0.0
+    } else {
+        (a + 0.5).floor()
+    }
 }
 
 /// clipper.cpp:317-319 (the `CLIPPERLIB_INT32` arm)
@@ -567,6 +591,17 @@ pub fn slopes_equal_4(pt1: &IntPoint, pt2: &IntPoint, pt3: &IntPoint, pt4: &IntP
     )
 }
 
+/// The test of two edges at the top of a scanbeam (ProcessEdgesAtTopOfScanbeam): of the whole edges in 6.2.9
+/// (clipper.cpp:2663), of what is left of them above `Curr` in 6.4.2 (clipper.cpp:2673).
+#[inline]
+fn slopes_equal_at_top(e1: &TEdge, e2: &TEdge) -> bool {
+    if v6_4_2() {
+        slopes_equal_4(&e1.curr, &e1.top, &e2.curr, &e2.top)
+    } else {
+        slopes_equal_edges(e1, e2)
+    }
+}
+
 /// clipper.cpp:341-344
 /// C++: inline bool IsHorizontal(TEdge &e)
 #[inline]
@@ -599,6 +634,9 @@ pub fn top_x(edge: &TEdge, current_y: cInt) -> cInt {
 /// clipper.cpp:362-427
 /// C++: void IntersectPoint(TEdge &Edge1, TEdge &Edge2, IntPoint &ip)
 pub fn intersect_point(edge1: &TEdge, edge2: &TEdge, ip: &mut IntPoint) {
+    if v6_4_2() {
+        return intersect_point_6_4_2(edge1, edge2, ip);
+    }
     // clipper.cpp:364-366
     if CLIPPERLIB_USE_XYZ {
         point_set_z(ip, 0);
@@ -659,6 +697,62 @@ pub fn intersect_point(edge1: &TEdge, edge2: &TEdge, ip: &mut IntPoint) {
         } else {
             ip.x = top_x(edge1, ip.y);
         }
+    }
+}
+
+/// ClipperLib 6.4.2, clipper.cpp:357-411
+/// C++: void IntersectPoint(TEdge &Edge1, TEdge &Edge2, IntPoint &ip)
+/// `y` is an int64_t: what is out of cInt's range is clamped below, not cut.
+fn intersect_point_6_4_2(edge1: &TEdge, edge2: &TEdge, ip: &mut IntPoint) {
+    if CLIPPERLIB_USE_XYZ {
+        point_set_z(ip, 0);
+    }
+
+    if edge1.dx == edge2.dx {
+        ip.y = edge1.curr.y;
+        ip.x = top_x(edge1, ip.y);
+        return;
+    }
+
+    let mut y: i64;
+    if edge1.dx == 0.0 {
+        ip.x = edge1.bot.x;
+        y = if is_horizontal(edge2) {
+            edge2.bot.y as i64
+        } else {
+            f_round(ip.x as f64 / edge2.dx + edge2.bot.y as f64 - (edge2.bot.x as f64 / edge2.dx)) as i64
+        };
+    } else if edge2.dx == 0.0 {
+        ip.x = edge2.bot.x;
+        y = if is_horizontal(edge1) {
+            edge1.bot.y as i64
+        } else {
+            f_round(ip.x as f64 / edge1.dx + edge1.bot.y as f64 - (edge1.bot.x as f64 / edge1.dx)) as i64
+        };
+    } else {
+        // `a - b * c` and `a * b + c` are each one expression, contracted by the C++ build.
+        let b1 = (-(edge1.bot.y as f64)).mul_add(edge1.dx, edge1.bot.x as f64);
+        let b2 = (-(edge2.bot.y as f64)).mul_add(edge2.dx, edge2.bot.x as f64);
+        let q = (b2 - b1) / (edge1.dx - edge2.dx);
+        y = f_round(q) as i64;
+        ip.x = if edge1.dx.abs() < edge2.dx.abs() {
+            round(edge1.dx.mul_add(q, b1))
+        } else {
+            round(edge2.dx.mul_add(q, b2))
+        };
+    }
+
+    ip.y = y as cInt;
+    if y < edge1.top.y as i64 || y < edge2.top.y as i64 {
+        ip.y = (if edge1.top.y > edge2.top.y { edge1 } else { edge2 }).top.y;
+        y = ip.y as i64;
+        ip.x = top_x(if edge1.dx.abs() < edge2.dx.abs() { edge1 } else { edge2 }, ip.y);
+    }
+    // finally, don't allow 'ip' to be BELOW curr.y() (ie bottom of scanbeam) ...
+    if y > edge1.curr.y as i64 {
+        ip.y = edge1.curr.y;
+        // use the more vertical edge to derive X ...
+        ip.x = top_x(if edge1.dx.abs() > edge2.dx.abs() { edge2 } else { edge1 }, ip.y);
     }
 }
 
@@ -786,27 +880,44 @@ pub fn get_overlap_segment(
 /// C++: bool FirstIsBottomPt(const OutPt* btmPt1, const OutPt* btmPt2)
 pub fn first_is_bottom_pt(out_pts: &[OutPt], btm_pt1: usize, btm_pt2: usize) -> bool {
     let mut p = out_pts[btm_pt1].prev;
-    while out_pts[p].pt == out_pts[btm_pt1].pt && p != btm_pt1 {
+    while point_eq(&out_pts[p].pt, &out_pts[btm_pt1].pt) && p != btm_pt1 {
         p = out_pts[p].prev;
     }
     let dx1p = get_dx(&out_pts[btm_pt1].pt, &out_pts[p].pt).abs();
     p = out_pts[btm_pt1].next;
-    while out_pts[p].pt == out_pts[btm_pt1].pt && p != btm_pt1 {
+    while point_eq(&out_pts[p].pt, &out_pts[btm_pt1].pt) && p != btm_pt1 {
         p = out_pts[p].next;
     }
     let dx1n = get_dx(&out_pts[btm_pt1].pt, &out_pts[p].pt).abs();
 
     p = out_pts[btm_pt2].prev;
-    while out_pts[p].pt == out_pts[btm_pt2].pt && p != btm_pt2 {
+    while point_eq(&out_pts[p].pt, &out_pts[btm_pt2].pt) && p != btm_pt2 {
         p = out_pts[p].prev;
     }
     let dx2p = get_dx(&out_pts[btm_pt2].pt, &out_pts[p].pt).abs();
     p = out_pts[btm_pt2].next;
-    while out_pts[p].pt == out_pts[btm_pt2].pt && p != btm_pt2 {
+    while point_eq(&out_pts[p].pt, &out_pts[btm_pt2].pt) && p != btm_pt2 {
         p = out_pts[p].next;
     }
     let dx2n = get_dx(&out_pts[btm_pt2].pt, &out_pts[p].pt).abs();
+
+    // ClipperLib 6.4.2, clipper.cpp:521-523: if otherwise identical use orientation
+    if v6_4_2() && cpp_max(dx1p, dx1n) == cpp_max(dx2p, dx2n) && cpp_min(dx1p, dx1n) == cpp_min(dx2p, dx2n) {
+        return area_out_pt(out_pts, Some(btm_pt1)) > 0.0;
+    }
     (dx1p >= dx2p && dx1p >= dx2n) || (dx1n >= dx2p && dx1n >= dx2n)
+}
+
+/// `std::max(a, b)`
+#[inline]
+fn cpp_max(a: f64, b: f64) -> f64 {
+    if a < b { b } else { a }
+}
+
+/// `std::min(a, b)`
+#[inline]
+fn cpp_min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
 }
 
 /// clipper.cpp:544-579
@@ -836,7 +947,7 @@ pub fn get_bottom_pt(out_pts: &[OutPt], mut pp: usize) -> usize {
                 pp = dups;
             }
             dups = out_pts[dups].next;
-            while out_pts[dups].pt != out_pts[pp].pt {
+            while !point_eq(&out_pts[dups].pt, &out_pts[pp].pt) {
                 dups = out_pts[dups].next;
             }
         }
@@ -847,7 +958,7 @@ pub fn get_bottom_pt(out_pts: &[OutPt], mut pp: usize) -> usize {
 /// clipper.cpp:582-591
 /// C++: bool Pt2IsBetweenPt1AndPt3(const IntPoint &pt1, const IntPoint &pt2, const IntPoint &pt3)
 pub fn pt2_is_between_pt1_and_pt3(pt1: &IntPoint, pt2: &IntPoint, pt3: &IntPoint) -> bool {
-    if pt1 == pt3 || pt1 == pt2 || pt3 == pt2 {
+    if point_eq(pt1, pt3) || point_eq(pt1, pt2) || point_eq(pt3, pt2) {
         false
     } else if pt1.x != pt3.x {
         (pt2.x > pt1.x) == (pt2.x < pt3.x)
@@ -877,7 +988,7 @@ pub fn find_next_loc_min(edges: &[TEdge], mut e: usize) -> usize {
     let prev = |i: usize| edges[i].prev.expect("an edge in the list has a Prev");
     let next = |i: usize| edges[i].next.expect("an edge in the list has a Next");
     loop {
-        while edges[e].bot != edges[prev(e)].bot || edges[e].curr == edges[e].top {
+        while !point_eq(&edges[e].bot, &edges[prev(e)].bot) || point_eq(&edges[e].curr, &edges[e].top) {
             e = next(e);
         }
         if !is_horizontal(&edges[e]) && !is_horizontal(&edges[prev(e)]) {
@@ -940,11 +1051,11 @@ impl ClipperBase {
         // Remove duplicate points from the end of the input path.
         let mut high_i = pg.len() as i32 - 1;
         if closed {
-            while high_i > 0 && pg[high_i as usize] == pg[0] {
+            while high_i > 0 && point_eq(&pg[high_i as usize], &pg[0]) {
                 high_i -= 1;
             }
         }
-        while high_i > 0 && pg[high_i as usize] == pg[high_i as usize - 1] {
+        while high_i > 0 && point_eq(&pg[high_i as usize], &pg[high_i as usize - 1]) {
             high_i -= 1;
         }
         if (closed && high_i < 2) || (!closed && high_i < 1) {
@@ -1060,7 +1171,7 @@ impl ClipperBase {
         loop {
             // nb: allows matching start and end points when not Closed ...
             let en = next(&self.m_edges, e);
-            if self.m_edges[e].curr == self.m_edges[en].curr && (closed || en != e_start) {
+            if point_eq(&self.m_edges[e].curr, &self.m_edges[en].curr) && (closed || en != e_start) {
                 if e == en {
                     break;
                 }
@@ -1159,7 +1270,7 @@ impl ClipperBase {
         // open paths have matching start and end points ...
         {
             let ep = prev(&self.m_edges, e);
-            if self.m_edges[ep].bot == self.m_edges[ep].top {
+            if point_eq(&self.m_edges[ep].bot, &self.m_edges[ep].top) {
                 e = next(&self.m_edges, e);
             }
         }
@@ -1728,7 +1839,14 @@ impl PolyTree {
 /// clipper.cpp:192-202
 /// C++: double Area(const OutRec &outRec)
 pub fn area_out_rec(out_pts: &[OutPt], out_rec: &OutRec) -> f64 {
-    let Some(pts) = out_rec.pts else { return 0.0 };
+    area_out_pt(out_pts, out_rec.pts)
+}
+
+/// ClipperLib 6.4.2, clipper.cpp:182-192
+/// C++: double Area(const OutPt *op)
+/// The loop is the one `Area(const OutRec &outRec)` has in 6.2.9.
+pub fn area_out_pt(out_pts: &[OutPt], pts: Option<usize>) -> f64 {
+    let Some(pts) = pts else { return 0.0 };
     let mut op = pts;
     let mut a = 0.0f64;
     loop {
@@ -1890,16 +2008,37 @@ pub fn is_intermediate(edges: &[TEdge], e: usize, y: cInt) -> bool {
 
 /// clipper.cpp:2078-2091
 /// C++: inline TEdge *GetMaximaPair(TEdge *e)
+/// ClipperLib 6.4.2 (clipper.cpp:2075-2082) ends where the pair is found and leaves the test of the pair to
+/// `GetMaximaPairEx`.
 #[inline]
 pub fn get_maxima_pair(edges: &[TEdge], e: usize) -> Option<usize> {
-    let mut result: Option<usize> = None;
+    if v6_4_2() {
+        return maxima_pair_of(edges, e);
+    }
+    get_maxima_pair_ex(edges, e)
+}
+
+/// The first half of `GetMaximaPair`: the neighbour that ends at the same point.
+#[inline]
+fn maxima_pair_of(edges: &[TEdge], e: usize) -> Option<usize> {
     let next = edges[e].next.expect("an edge in the list has a Next");
     let prev = edges[e].prev.expect("an edge in the list has a Prev");
-    if edges[next].top == edges[e].top && edges[next].next_in_lml.is_none() {
-        result = Some(next);
-    } else if edges[prev].top == edges[e].top && edges[prev].next_in_lml.is_none() {
-        result = Some(prev);
+    if point_eq(&edges[next].top, &edges[e].top) && edges[next].next_in_lml.is_none() {
+        Some(next)
+    } else if point_eq(&edges[prev].top, &edges[e].top) && edges[prev].next_in_lml.is_none() {
+        Some(prev)
+    } else {
+        None
     }
+}
+
+/// ClipperLib 6.4.2, clipper.cpp:2085-2092
+/// C++: inline TEdge *GetMaximaPairEx(TEdge *e)
+/// As `GetMaximaPair()` but returns 0 if MaxPair isn't in AEL (unless it's horizontal). In 6.2.9 this is what
+/// `GetMaximaPair` itself does.
+#[inline]
+pub fn get_maxima_pair_ex(edges: &[TEdge], e: usize) -> Option<usize> {
+    let result = maxima_pair_of(edges, e);
 
     if let Some(r) = result {
         if edges[r].out_idx == SKIP
@@ -2401,7 +2540,16 @@ impl Clipper {
         match e {
             None => {
                 let wd = self.e(edge).wind_delta;
-                self.em(edge).wind_cnt = if wd == 0 { 1 } else { wd };
+                self.em(edge).wind_cnt = if wd != 0 {
+                    wd
+                } else if v6_4_2() {
+                    // ClipperLib 6.4.2, clipper.cpp:1203-1207
+                    let subject = self.e(edge).poly_typ == PolyType::ptSubject;
+                    let pft = if subject { self.m_subj_fill_type } else { self.m_clip_fill_type };
+                    if pft == PolyFillType::pftNegative { -1 } else { 1 }
+                } else {
+                    1
+                };
                 self.em(edge).wind_cnt2 = 0;
                 e = self.m_active_edges; // ie get ready to calc WindCnt2
             }
@@ -2598,12 +2746,29 @@ impl Clipper {
         }
 
         if let Some(prev_e) = prev_e {
-            if self.e(prev_e).out_idx >= 0
-                && top_x(self.e(prev_e), pt.y) == top_x(self.e(e), pt.y)
-                && slopes_equal_edges(self.e(e), self.e(prev_e))
-                && self.e(e).wind_delta != 0
-                && self.e(prev_e).wind_delta != 0
-            {
+            let joins = if v6_4_2() {
+                // ClipperLib 6.4.2, clipper.cpp:1426-1431
+                self.e(prev_e).out_idx >= 0 && self.e(prev_e).top.y < pt.y && self.e(e).top.y < pt.y && {
+                    let x_prev = top_x(self.e(prev_e), pt.y);
+                    let x_e = top_x(self.e(e), pt.y);
+                    x_prev == x_e
+                        && self.e(e).wind_delta != 0
+                        && self.e(prev_e).wind_delta != 0
+                        && slopes_equal_4(
+                            &IntPoint::new(x_prev, pt.y),
+                            &self.e(prev_e).top,
+                            &IntPoint::new(x_e, pt.y),
+                            &self.e(e).top,
+                        )
+                }
+            } else {
+                self.e(prev_e).out_idx >= 0
+                    && top_x(self.e(prev_e), pt.y) == top_x(self.e(e), pt.y)
+                    && slopes_equal_edges(self.e(e), self.e(prev_e))
+                    && self.e(e).wind_delta != 0
+                    && self.e(prev_e).wind_delta != 0
+            };
+            if joins {
                 let out_pt = self.add_out_pt(prev_e, pt);
                 let off_pt = self.e(e).top;
                 self.m_joins.push(Join { out_pt1: Some(result), out_pt2: Some(out_pt), off_pt });
@@ -2711,6 +2876,12 @@ impl Clipper {
             if let Some(rb) = rb {
                 if is_horizontal(self.e(rb)) {
                     self.add_edge_to_sel(rb);
+                    // ClipperLib 6.4.2, clipper.cpp:1533-1534
+                    if v6_4_2() {
+                        if let Some(next_in_lml) = self.e(rb).next_in_lml {
+                            self.m_scanbeam.push(self.e(next_in_lml).top.y);
+                        }
+                    }
                 } else {
                     self.m_scanbeam.push(self.e(rb).top.y);
                 }
@@ -2735,7 +2906,12 @@ impl Clipper {
                 if let Some(lb_prev) = self.e(lb).prev_in_ael {
                     if self.e(lb_prev).curr.x == self.e(lb).bot.x
                         && self.e(lb_prev).out_idx >= 0
-                        && slopes_equal_edges(self.e(lb_prev), self.e(lb))
+                        && if v6_4_2() {
+                            // ClipperLib 6.4.2, clipper.cpp:1556
+                            slopes_equal_4(&self.e(lb_prev).bot, &self.e(lb_prev).top, &self.e(lb).curr, &self.e(lb).top)
+                        } else {
+                            slopes_equal_edges(self.e(lb_prev), self.e(lb))
+                        }
                         && self.e(lb).wind_delta != 0
                         && self.e(lb_prev).wind_delta != 0
                     {
@@ -2751,7 +2927,12 @@ impl Clipper {
                 if self.e(rb).out_idx >= 0 {
                     let rb_prev = self.e(rb).prev_in_ael.expect("InsertLocalMinimaIntoAEL reads rb->PrevInAEL");
                     if self.e(rb_prev).out_idx >= 0
-                        && slopes_equal_edges(self.e(rb_prev), self.e(rb))
+                        && if v6_4_2() {
+                            // ClipperLib 6.4.2, clipper.cpp:1567
+                            slopes_equal_4(&self.e(rb_prev).curr, &self.e(rb_prev).top, &self.e(rb).curr, &self.e(rb).top)
+                        } else {
+                            slopes_equal_edges(self.e(rb_prev), self.e(rb))
+                        }
                         && self.e(rb).wind_delta != 0
                         && self.e(rb_prev).wind_delta != 0
                     {
@@ -2832,13 +3013,13 @@ impl Clipper {
             return;
         }
         let (e1, e2) = (self.e(e1), self.e(e2));
-        if *pt == e1.bot {
+        if point_eq(pt, &e1.bot) {
             point_set_z(pt, point_z(&e1.bot));
-        } else if *pt == e1.top {
+        } else if point_eq(pt, &e1.top) {
             point_set_z(pt, point_z(&e1.top));
-        } else if *pt == e2.bot {
+        } else if point_eq(pt, &e2.bot) {
             point_set_z(pt, point_z(&e2.bot));
-        } else if *pt == e2.top {
+        } else if point_eq(pt, &e2.top) {
             point_set_z(pt, point_z(&e2.top));
         } else {
             self.m_z_fill.call(&e1.bot, &e1.top, &e2.bot, &e2.top, pt);
@@ -3041,6 +3222,9 @@ impl Clipper {
     /// clipper.cpp:1832-1847
     /// C++: void Clipper::SetHoleState(TEdge *e, OutRec *outrec) const
     pub fn set_hole_state(&mut self, e: usize, outrec: usize) {
+        if v6_4_2() {
+            return self.set_hole_state_6_4_2(e, outrec);
+        }
         let mut is_hole = false;
         let mut e2 = self.e(e).prev_in_ael;
         while let Some(e2i) = e2 {
@@ -3054,6 +3238,34 @@ impl Clipper {
         }
         if is_hole {
             self.m_poly_outs[outrec].is_hole = true;
+        }
+    }
+
+    /// ClipperLib 6.4.2, clipper.cpp:1825-1848
+    /// C++: void Clipper::SetHoleState(TEdge *e, OutRec *outrec)
+    fn set_hole_state_6_4_2(&mut self, e: usize, outrec: usize) {
+        let mut e2 = self.e(e).prev_in_ael;
+        let mut e_tmp: Option<usize> = None;
+        while let Some(e2i) = e2 {
+            if self.e(e2i).out_idx >= 0 && self.e(e2i).wind_delta != 0 {
+                match e_tmp {
+                    None => e_tmp = Some(e2i),
+                    Some(t) if self.e(t).out_idx == self.e(e2i).out_idx => e_tmp = None,
+                    Some(_) => {}
+                }
+            }
+            e2 = self.e(e2i).prev_in_ael;
+        }
+        match e_tmp {
+            None => {
+                self.m_poly_outs[outrec].first_left = None;
+                self.m_poly_outs[outrec].is_hole = false;
+            }
+            Some(t) => {
+                let first_left = self.e(t).out_idx as usize;
+                self.m_poly_outs[outrec].first_left = Some(first_left);
+                self.m_poly_outs[outrec].is_hole = !self.m_poly_outs[first_left].is_hole;
+            }
         }
     }
 
@@ -3199,9 +3411,9 @@ impl Clipper {
             let op = self.m_poly_outs[out_rec].pts.expect("AddOutPt reads outRec->Pts");
 
             let to_front = self.e(e).side == EdgeSide::esLeft;
-            if to_front && *pt == self.pt(op) {
+            if to_front && point_eq(pt, &self.pt(op)) {
                 return op;
-            } else if !to_front && *pt == self.pt(self.pv(op)) {
+            } else if !to_front && point_eq(pt, &self.pt(self.pv(op))) {
                 return self.pv(op);
             }
 
@@ -3383,7 +3595,12 @@ impl Clipper {
     /// processed, intermediate HEs then 'promote' the Edge above (NextInLML) into
     /// the AEL. These 'promoted' edges may in turn intersect [%] with other HEs.
     pub fn process_horizontal(&mut self, mut horz_edge: usize) -> Result<(), ClipperException> {
-        let is_open = self.e(horz_edge).out_idx >= 0 && self.m_poly_outs[self.e(horz_edge).out_idx as usize].is_open;
+        let is_open = if v6_4_2() {
+            // ClipperLib 6.4.2, clipper.cpp:2218
+            self.e(horz_edge).wind_delta == 0
+        } else {
+            self.e(horz_edge).out_idx >= 0 && self.m_poly_outs[self.e(horz_edge).out_idx as usize].is_open
+        };
 
         let (mut dir, mut horz_left, mut horz_right) = get_horz_direction(self.e(horz_edge));
 
@@ -3486,7 +3703,16 @@ impl Clipper {
 
                 if self.e(horz_edge).out_idx >= 0 && !is_open {
                     // note: may be done multiple times
-                    let curr = self.e(ei).curr;
+                    let mut curr = self.e(ei).curr;
+                    // ClipperLib 6.4.2, clipper.cpp:2294-2299
+                    if CLIPPERLIB_USE_XYZ && v6_4_2() {
+                        if dir == Direction::dLeftToRight {
+                            self.set_z(&mut curr, horz_edge, ei);
+                        } else {
+                            self.set_z(&mut curr, ei, horz_edge);
+                        }
+                        self.em(ei).curr = curr;
+                    }
                     op1 = Some(self.add_out_pt(horz_edge, &curr));
                     let mut e_next_horz = self.m_sorted_edges;
                     while let Some(enh) = e_next_horz {
@@ -3719,6 +3945,10 @@ impl Clipper {
                 if self.e(e).curr.x > self.e(e_next).curr.x {
                     let mut pt = IntPoint::default();
                     intersect_point(self.e(e), self.e(e_next), &mut pt);
+                    // ClipperLib 6.4.2, clipper.cpp:2487
+                    if v6_4_2() && pt.y < top_y {
+                        pt = IntPoint::new(top_x(self.e(e), top_y), top_y);
+                    }
                     self.m_intersect_list.push(IntersectNode { edge1: e, edge2: e_next, pt });
                     self.swap_positions_in_sel(e, e_next);
                     is_modified = true;
@@ -3770,7 +4000,7 @@ impl Clipper {
     /// clipper.cpp:2527-2576
     /// C++: void Clipper::DoMaxima(TEdge *e)
     pub fn do_maxima(&mut self, e: usize) -> Result<(), ClipperException> {
-        let Some(e_max_pair) = get_maxima_pair(&self.base.m_edges, e) else {
+        let Some(e_max_pair) = get_maxima_pair_ex(&self.base.m_edges, e) else {
             if self.e(e).out_idx >= 0 {
                 let top = self.e(e).top;
                 self.add_out_pt(e, &top);
@@ -3835,7 +4065,7 @@ impl Clipper {
             let mut is_maxima_edge = is_maxima(&self.base.m_edges, Some(ei), top_y);
 
             if is_maxima_edge {
-                let e_max_pair = get_maxima_pair(&self.base.m_edges, ei);
+                let e_max_pair = get_maxima_pair_ex(&self.base.m_edges, ei);
                 is_maxima_edge = match e_max_pair {
                     None => true,
                     Some(mp) => !is_horizontal(self.e(mp)),
@@ -3867,6 +4097,18 @@ impl Clipper {
                     let x = top_x(self.e(ei), top_y);
                     self.em(ei).curr.x = x;
                     self.em(ei).curr.y = top_y;
+                    // ClipperLib 6.4.2, clipper.cpp:2624-2626
+                    if CLIPPERLIB_USE_XYZ && v6_4_2() {
+                        let ed = *self.e(ei);
+                        let z = if top_y == ed.top.y {
+                            point_z(&ed.top)
+                        } else if top_y == ed.bot.y {
+                            point_z(&ed.bot)
+                        } else {
+                            0
+                        };
+                        point_set_z(&mut self.em(ei).curr, z);
+                    }
                 }
 
                 // When StrictlySimple and 'e' is being touched by another edge, then
@@ -3925,7 +4167,7 @@ impl Clipper {
                             && op.is_some()
                             && p.out_idx >= 0
                             && p.curr.y > p.top.y
-                            && slopes_equal_edges(&ed, p)
+                            && slopes_equal_at_top(&ed, p)
                             && ed.wind_delta != 0
                             && p.wind_delta != 0
                     }
@@ -3939,7 +4181,7 @@ impl Clipper {
                             && op.is_some()
                             && n.out_idx >= 0
                             && n.curr.y > n.top.y
-                            && slopes_equal_edges(&ed, n)
+                            && slopes_equal_at_top(&ed, n)
                             && ed.wind_delta != 0
                             && n.wind_delta != 0
                     }
@@ -3965,7 +4207,7 @@ impl Clipper {
         let mut last_pp = self.pv(pp);
         while pp != last_pp {
             pp = self.nx(pp);
-            if self.pt(pp) == self.pt(self.pv(pp)) {
+            if point_eq(&self.pt(pp), &self.pt(self.pv(pp))) {
                 if pp == last_pp {
                     last_pp = self.pv(pp);
                 }
@@ -4004,8 +4246,8 @@ impl Clipper {
 
             // test for duplicate points and collinear edges ...
             let (prev_pt, pp_pt, next_pt) = (self.pt(self.pv(pp)), self.pt(pp), self.pt(self.nx(pp)));
-            if pp_pt == next_pt
-                || pp_pt == prev_pt
+            if point_eq(&pp_pt, &next_pt)
+                || point_eq(&pp_pt, &prev_pt)
                 || (slopes_equal_3(&prev_pt, &pp_pt, &next_pt)
                     && (!preserve_col || !pt2_is_between_pt1_and_pt3(&prev_pt, &pp_pt, &next_pt)))
             {
@@ -4199,7 +4441,7 @@ impl Clipper {
                 op1 = self.nx(op1);
             }
             op1b = self.dup_out_pt(op1, !discard_left);
-            if self.pt(op1b) != *pt {
+            if !point_eq(&self.pt(op1b), pt) {
                 op1 = op1b;
                 self.m_out_pts[op1].pt = *pt;
                 op1b = self.dup_out_pt(op1, !discard_left);
@@ -4215,7 +4457,7 @@ impl Clipper {
                 op1 = self.nx(op1);
             }
             op1b = self.dup_out_pt(op1, discard_left);
-            if self.pt(op1b) != *pt {
+            if !point_eq(&self.pt(op1b), pt) {
                 op1 = op1b;
                 self.m_out_pts[op1].pt = *pt;
                 op1b = self.dup_out_pt(op1, discard_left);
@@ -4233,7 +4475,7 @@ impl Clipper {
                 op2 = self.nx(op2);
             }
             op2b = self.dup_out_pt(op2, !discard_left);
-            if self.pt(op2b) != *pt {
+            if !point_eq(&self.pt(op2b), pt) {
                 op2 = op2b;
                 self.m_out_pts[op2].pt = *pt;
                 op2b = self.dup_out_pt(op2, !discard_left);
@@ -4249,7 +4491,7 @@ impl Clipper {
                 op2 = self.nx(op2);
             }
             op2b = self.dup_out_pt(op2, discard_left);
-            if self.pt(op2b) != *pt {
+            if !point_eq(&self.pt(op2b), pt) {
                 op2 = op2b;
                 self.m_out_pts[op2].pt = *pt;
                 op2b = self.dup_out_pt(op2, discard_left);
@@ -4291,18 +4533,18 @@ impl Clipper {
         // Join.OutPt1, Join.OutPt2 & Join.OffPt all share the same point.
         let is_horizontal = self.pt(j_out_pt1).y == off_pt.y;
 
-        if is_horizontal && off_pt == self.pt(j_out_pt1) && off_pt == self.pt(j_out_pt2) {
+        if is_horizontal && point_eq(&off_pt, &self.pt(j_out_pt1)) && point_eq(&off_pt, &self.pt(j_out_pt2)) {
             // Strictly Simple join ...
             if out_rec1 != out_rec2 {
                 return false;
             }
             op1b = self.nx(j_out_pt1);
-            while op1b != op1 && self.pt(op1b) == off_pt {
+            while op1b != op1 && point_eq(&self.pt(op1b), &off_pt) {
                 op1b = self.nx(op1b);
             }
             let reverse1 = self.pt(op1b).y > off_pt.y;
             op2b = self.nx(j_out_pt2);
-            while op2b != op2 && self.pt(op2b) == off_pt {
+            while op2b != op2 && point_eq(&self.pt(op2b), &off_pt) {
                 op2b = self.nx(op2b);
             }
             let reverse2 = self.pt(op2b).y > off_pt.y;
@@ -4390,13 +4632,13 @@ impl Clipper {
 
             // make sure the polygons are correctly oriented ...
             op1b = self.nx(op1);
-            while self.pt(op1b) == self.pt(op1) && op1b != op1 {
+            while point_eq(&self.pt(op1b), &self.pt(op1)) && op1b != op1 {
                 op1b = self.nx(op1b);
             }
             let reverse1 = self.pt(op1b).y > self.pt(op1).y || !slopes_equal_3(&self.pt(op1), &self.pt(op1b), &off_pt);
             if reverse1 {
                 op1b = self.pv(op1);
-                while self.pt(op1b) == self.pt(op1) && op1b != op1 {
+                while point_eq(&self.pt(op1b), &self.pt(op1)) && op1b != op1 {
                     op1b = self.pv(op1b);
                 }
                 if self.pt(op1b).y > self.pt(op1).y || !slopes_equal_3(&self.pt(op1), &self.pt(op1b), &off_pt) {
@@ -4404,13 +4646,13 @@ impl Clipper {
                 }
             }
             op2b = self.nx(op2);
-            while self.pt(op2b) == self.pt(op2) && op2b != op2 {
+            while point_eq(&self.pt(op2b), &self.pt(op2)) && op2b != op2 {
                 op2b = self.nx(op2b);
             }
             let reverse2 = self.pt(op2b).y > self.pt(op2).y || !slopes_equal_3(&self.pt(op2), &self.pt(op2b), &off_pt);
             if reverse2 {
                 op2b = self.pv(op2);
-                while self.pt(op2b) == self.pt(op2) && op2b != op2 {
+                while point_eq(&self.pt(op2b), &self.pt(op2)) && op2b != op2 {
                     op2b = self.pv(op2b);
                 }
                 if self.pt(op2b).y > self.pt(op2).y || !slopes_equal_3(&self.pt(op2), &self.pt(op2b), &off_pt) {
@@ -4479,11 +4721,70 @@ impl Clipper {
 
     /// clipper.cpp:3203-3208
     /// C++: void Clipper::FixupFirstLefts2(OutRec* OldOutRec, OutRec* NewOutRec) const
+    /// ClipperLib 6.4.2 has another function of this name, [`Self::fixup_first_lefts2_6_4_2`].
     pub fn fixup_first_lefts2(&mut self, old_out_rec: usize, new_out_rec: usize) {
+        if v6_4_2() {
+            return self.fixup_first_lefts2_6_4_2(old_out_rec, new_out_rec);
+        }
         // reassigns FirstLeft WITHOUT testing if NewOutRec contains the polygon
         for out_rec in self.m_poly_outs.iter_mut() {
             if out_rec.first_left == Some(old_out_rec) {
                 out_rec.first_left = Some(new_out_rec);
+            }
+        }
+    }
+
+    /// ClipperLib 6.4.2, clipper.cpp:3196-3201
+    /// C++: inline OutRec* ParseFirstLeft(OutRec* FirstLeft)
+    fn parse_first_left(&self, mut first_left: Option<usize>) -> Option<usize> {
+        while let Some(fl) = first_left {
+            if self.m_poly_outs[fl].pts.is_some() {
+                break;
+            }
+            first_left = self.m_poly_outs[fl].first_left;
+        }
+        first_left
+    }
+
+    /// ClipperLib 6.4.2, clipper.cpp:3217-3238
+    /// C++: void Clipper::FixupFirstLefts2(OutRec* InnerOutRec, OutRec* OuterOutRec)
+    fn fixup_first_lefts2_6_4_2(&mut self, inner_out_rec: usize, outer_out_rec: usize) {
+        // A polygon has split into two such that one is now the inner of the other.
+        // It's possible that these polygons now wrap around other polygons, so check
+        // every polygon that's also contained by OuterOutRec's FirstLeft container
+        // (including 0) to see if they've become inner to the new inner polygon ...
+        let orfl = self.m_poly_outs[outer_out_rec].first_left;
+        for i in 0..self.m_poly_outs.len() {
+            let out_rec = self.m_poly_outs[i];
+            let Some(pts) = out_rec.pts else { continue };
+            if i == outer_out_rec || i == inner_out_rec {
+                continue;
+            }
+            let first_left = self.parse_first_left(out_rec.first_left);
+            if first_left != orfl && first_left != Some(inner_out_rec) && first_left != Some(outer_out_rec) {
+                continue;
+            }
+            let inner_pts = self.m_poly_outs[inner_out_rec].pts.expect("FixupFirstLefts2 reads InnerOutRec->Pts");
+            let outer_pts = self.m_poly_outs[outer_out_rec].pts.expect("FixupFirstLefts2 reads OuterOutRec->Pts");
+            if poly2_contains_poly1(&self.m_out_pts, pts, inner_pts) {
+                self.m_poly_outs[i].first_left = Some(inner_out_rec);
+            } else if poly2_contains_poly1(&self.m_out_pts, pts, outer_pts) {
+                self.m_poly_outs[i].first_left = Some(outer_out_rec);
+            } else if out_rec.first_left == Some(inner_out_rec) || out_rec.first_left == Some(outer_out_rec) {
+                self.m_poly_outs[i].first_left = orfl;
+            }
+        }
+    }
+
+    /// ClipperLib 6.4.2, clipper.cpp:3240-3249
+    /// C++: void Clipper::FixupFirstLefts3(OutRec* OldOutRec, OutRec* NewOutRec)
+    fn fixup_first_lefts3(&mut self, old_out_rec: usize, new_out_rec: usize) {
+        // reassigns FirstLeft WITHOUT testing if NewOutRec contains the polygon
+        for i in 0..self.m_poly_outs.len() {
+            let out_rec = self.m_poly_outs[i];
+            let first_left = self.parse_first_left(out_rec.first_left);
+            if out_rec.pts.is_some() && first_left == Some(old_out_rec) {
+                self.m_poly_outs[i].first_left = Some(new_out_rec);
             }
         }
     }
@@ -4535,7 +4836,8 @@ impl Clipper {
 
                 // We now need to check every OutRec.FirstLeft pointer. If it points
                 // to OutRec1 it may need to point to OutRec2 instead ...
-                if self.m_using_poly_tree {
+                // (ClipperLib 6.4.2 leaves this to FixupFirstLefts1 and 2 below.)
+                if self.m_using_poly_tree && !v6_4_2() {
                     for j in 0..self.m_poly_outs.len() - 1 {
                         let o_rec = self.m_poly_outs[j];
                         let mut first_left = o_rec.first_left;
@@ -4619,7 +4921,11 @@ impl Clipper {
 
                 // For each m_PolyOuts, replace FirstLeft from outRec2 to outRec1.
                 if self.m_using_poly_tree {
-                    self.fixup_first_lefts2(out_rec2, out_rec1);
+                    if v6_4_2() {
+                        self.fixup_first_lefts3(out_rec2, out_rec1);
+                    } else {
+                        self.fixup_first_lefts2(out_rec2, out_rec1);
+                    }
                 }
             }
         }
@@ -4644,7 +4950,7 @@ impl Clipper {
                 // for each Pt in Polygon until duplicate found do ...
                 let mut op2 = self.nx(op);
                 while Some(op2) != self.m_poly_outs[outrec].pts {
-                    if self.pt(op) == self.pt(op2) && self.nx(op2) != op && self.pv(op2) != op {
+                    if point_eq(&self.pt(op), &self.pt(op2)) && self.nx(op2) != op && self.pv(op2) != op {
                         // split the polygon into two ...
                         let op3 = self.pv(op);
                         let op4 = self.pv(op2);
@@ -4871,7 +5177,7 @@ impl ClipperOffset {
                     // same = dx*dx + dy*dy < shortest_edge_length2;
                     same = dx.mul_add(dx, dy * dy) < shortest_edge_length2;
                 } else {
-                    same = path[0] == path[high_i as usize];
+                    same = point_eq(&path[0], &path[high_i as usize]);
                 }
                 if !same {
                     break;
@@ -4890,7 +5196,7 @@ impl ClipperOffset {
                 // same = dx*dx + dy*dy < shortest_edge_length2;
                 same = dx.mul_add(dx, dy * dy) < shortest_edge_length2;
             } else {
-                same = new_node.contour[j as usize] == path[i];
+                same = point_eq(&new_node.contour[j as usize], &path[i]);
             }
             if same {
                 continue;

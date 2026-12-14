@@ -169,6 +169,8 @@ pub mod elephant_foot_compensation;
 pub mod emboss;
 pub mod emboss_shape;
 pub mod engine;
+/// The crate this one logs with, for the engine crates ([`log`] is the port of Log.hpp).
+pub use ::log as log_crate;
 pub mod engine_options;
 pub mod enum_bitmask;
 pub mod ex_polygon;

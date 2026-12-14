@@ -24,6 +24,7 @@
 //! NOTE: no live code path calls into this file yet; the slicing pipeline still
 //! runs `support/mod.rs` (`PrintObject::generate_support_material`).
 
+use crate::libslic3r::PointRound;
 use crate::clipper_utils::OffsetJoinType;
 use crate::geometry::{
     get_extents_expoly, turn90_ccw, BoundingBox, ExPolygon, ExPolygons, Line, Lines, Point, Polygon,
@@ -251,7 +252,7 @@ fn scale_(val: f64) -> f64 {
 // the member chosen for a non-const Point: Point(double, double) rounds with lrint.
 #[inline]
 fn point_mul(pt: Point, r: f64) -> Point {
-    Point::new((pt.x as f64 * r).round_ties_even() as Coord, (pt.y as f64 * r).round_ties_even() as Coord)
+    Point::new((pt.x as f64 * r).point_round() as Coord, (pt.y as f64 * r).point_round() as Coord)
 }
 
 // The pin's `coord_t` is a 32 bit integer (libslic3r.h:39 `using coord_t = int32_t`); this port keeps coordinates
@@ -274,7 +275,7 @@ fn point_of_rounded_pair(x: f64, y: f64) -> Point {
 // Point.hpp:179 `Point(double x, double y) : Vec2crd(coord_t(lrint(x)), coord_t(lrint(y)))`
 #[inline]
 fn point_from_f64(x: f64, y: f64) -> Point {
-    Point::new(x.round_ties_even() as Coord, y.round_ties_even() as Coord)
+    Point::new(x.point_round() as Coord, y.point_round() as Coord)
 }
 
 // Point.cpp:157-180 `Point Point::projection_onto(const Line &line) const`. A local copy:
@@ -354,6 +355,7 @@ pub fn projection_onto(polygons: &[ExPolygon], from: &Point) -> Point {
 // `offset_ex({expolygon}, delta)` is the overload of one ExPolygon, not the one of ExPolygons.
 // ============================================================================
 mod cx {
+    use crate::libslic3r::PointRound;
     use crate::clipper::{ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyTree};
     use crate::clipper_utils as u;
     use crate::clipper_utils::ApplySafetyOffset;
@@ -488,7 +490,7 @@ mod cx {
     pub fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
         let mut bbox = super::get_extents_expolygons(subject);
         // inflated(coordf_t): `Point v(delta, delta)` rounds
-        let eps = (crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()).round_ties_even() as i64;
+        let eps = (crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()).point_round() as i64;
         bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
         bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
         diff_ex_polygons(subject, &clip_clipper_polygons_with_subject_bbox(clip, &bbox))
@@ -9053,7 +9055,7 @@ impl<'a> TreeSupport<'a> {
                 // boolean across the whole layer. Clipping first keeps that off the parts of the layer that are too
                 // far away to matter: on a plate full of small parts the rest of it is pure overhead.
                 // `layer_bbox.offset(scale_(carry_slack) + SCALED_EPSILON)`: `PointClass v(delta, delta)` rounds
-                let delta = (scale_(carry_slack) + scale_(EPSILON)).round_ties_even() as Coord;
+                let delta = (scale_(carry_slack) + scale_(EPSILON)).point_round() as Coord;
                 layer_bbox.min = Point::new(layer_bbox.min.x - delta, layer_bbox.min.y - delta);
                 layer_bbox.max = Point::new(layer_bbox.max.x + delta, layer_bbox.max.y + delta);
                 let clip_bbox = BoundingBox::from_points_minmax(layer_bbox.min, layer_bbox.max);

@@ -16,6 +16,7 @@
 //   #include <algorithm>
 //   #include <iostream>
 //   #include "FillGyroid.hpp"
+use crate::libslic3r::PointRound;
 use super::{connect_infill_expolygon, multiline_fill, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{align_to_grid_point, BoundingBox, ExPolygon, Point, Polyline};
@@ -462,8 +463,8 @@ impl FillGyroid {
         let gyroid_bbox_cpp = crate::faithful_gate("GYROID_BBOX_CPP");
         let grid = if gyroid_bbox_cpp {
             Point::new(
-                (2.0 * PI * distance as f64).round_ties_even() as Coord,
-                (2.0 * PI * distance as f64).round_ties_even() as Coord,
+                (2.0 * PI * distance as f64).point_round() as Coord,
+                (2.0 * PI * distance as f64).point_round() as Coord,
             )
         } else {
             Point::new(

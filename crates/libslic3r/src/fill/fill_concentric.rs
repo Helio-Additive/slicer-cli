@@ -530,7 +530,7 @@ impl<'a> FillConcentric<'a> {
 ///     }
 ///     return out;
 /// }
-fn to_thick_polylines(polylines: Polylines, width: f64) -> ThickPolylines {
+pub fn to_thick_polylines(polylines: Polylines, width: f64) -> ThickPolylines {
     // Polyline.hpp:278  ThickPolylines out; out.reserve(polylines.size());
     let mut out: ThickPolylines = ThickPolylines::with_capacity(polylines.len());
     // Polyline.hpp:280  for (Polyline& polyline : polylines) {

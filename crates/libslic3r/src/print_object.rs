@@ -216,7 +216,7 @@ pub struct PrintObject {
     /// (PrintBase.hpp:632 + Print.hpp:885). Stamped wholesale at sync points
     /// (Print::add_object, top of Print::process) — NEVER mutated in place
     /// (no Arc::make_mut/get_mut), which would fork the share.
-    print_config: Arc<PrintConfig>,
+    pub print_config: Arc<PrintConfig>,
 
     /// R85 slice-frame XY center_offset (mm) applied in the fused f32 slice
     /// transform (= C++ m_center_offset unscaled). Consumed by Print to set the
@@ -238,7 +238,7 @@ pub struct PrintObject {
     state: u32,
 
     /// Cancellation flag shared with Print
-    canceled: Arc<AtomicBool>,
+    pub canceled: Arc<AtomicBool>,
 
     /// Triangle mesh to slice
     /// PrintObject.hpp:380
@@ -265,7 +265,7 @@ pub struct PrintObject {
 
     /// Whether slices have been typed (top/bottom/internal)
     /// PrintObject.hpp:613
-    typed_slices: bool,
+    pub typed_slices: bool,
 
     /// Painted multi-material sub-meshes: (extruder slot 1-based, painted
     /// facets), mesh coords in mm — extracted by the loader from the 3MF
@@ -355,13 +355,13 @@ pub struct PrintObject {
     /// The generator's trees are not shared between threads and this object is: it keeps the infill outlines
     /// the generator is built from (`Generator::infill_outlines_of_object` at that point) and the generator is
     /// built from them where it is read.
-    lightning_infill_outlines: Option<Vec<Vec<crate::geometry::Polygon>>>,
+    pub lightning_infill_outlines: Option<Vec<Vec<crate::geometry::Polygon>>>,
 
     /// Print.hpp `std::pair<FillAdaptive::OctreePtr, FillAdaptive::OctreePtr> m_adaptive_fill_octrees`: the adaptive
     /// cubic and the support cubic octree, built by bridge_over_infill (PrintObject.cpp 2966,
     /// `prepare_adaptive_infill_data`), read by the anchors (2981-2983) and make_fills (1231). R1034
     /// FILL_ADAPTIVE_OCTREE_PIN.
-    adaptive_fill_octrees: (
+    pub adaptive_fill_octrees: (
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
     ),
@@ -537,7 +537,7 @@ impl PrintObject {
 
     /// Mark step as done
     /// PrintObject.cpp:50
-    fn set_step_done(&mut self, step: PrintObjectStep) {
+    pub fn set_step_done(&mut self, step: PrintObjectStep) {
         let step_bit = 1 << (step as u32);
         self.state |= step_bit;
     }
@@ -964,8 +964,10 @@ impl PrintObject {
         // first layer's lslices are its compensated slices before the Elephant foot, :2295-2307). The Elephant foot
         // follows: in make_perimeters for one region, in the L0_EFC_MULTI_REGION step below for several (which also
         // shrinks its trimming, :2370-2373). `=0`: no XY compensation (the earlier arm).
-        let xy_live = self.xy_compensation_live_scaled();
-        let l0_efc_multi_region = self.l0_efc_multi_region_applies();
+        // An engine with a tail of slice_volumes() of its own compensates in it, below: none of the steps here are its.
+        let make_slices_compensated = crate::engine::engine().make_slices_compensated();
+        let xy_live = if make_slices_compensated.is_some() { None } else { self.xy_compensation_live_scaled() };
+        let l0_efc_multi_region = make_slices_compensated.is_none() && self.l0_efc_multi_region_applies();
         if let Some((xy_contour_scaled, xy_hole_scaled)) = xy_live {
             self.wire_layer_hierarchy();
             for (li, layer) in self.layers.iter_mut().enumerate() {
@@ -1184,7 +1186,11 @@ impl PrintObject {
         // branch: the merged layer is compensated once and every region is
         // trimmed by the result. =0 compensates each region's slices by
         // themselves in make_perimeters (the single-region branch, :2295-2313).
-        if self.l0_efc_multi_region_applies() {
+        if let Some(make_slices_compensated) = make_slices_compensated {
+            let mm_painted = !self.painted_submeshes.is_empty();
+            make_slices_compensated(self, mm_painted)?;
+            self.l0_efc_done_in_slice = true;
+        } else if self.l0_efc_multi_region_applies() {
             use crate::clipper_utils::OffsetJoinType;
             // :2277-2279 `float(scale_(elefant_foot_compensation))`, :2368 `unscale<double>(elfoot)`.
             let elfoot = crate::scaled_f(self.config.elephant_foot_compensation) as f32;
@@ -2044,6 +2050,20 @@ impl PrintObject {
         Ok(())
     }
 
+    /// `tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), ...)` over the layers of the object; what each
+    /// call returns, in the order of the layers.
+    pub fn parallel_for_layers<T: Send>(&mut self, f: impl Fn(usize, &mut Layer) -> Result<T> + Sync) -> Result<Vec<T>> {
+        use rayon::prelude::*;
+        self.layers.par_iter_mut().enumerate().map(|(layer_id, layer)| f(layer_id, layer)).collect()
+    }
+
+    /// `tbb::parallel_for(tbb::blocked_range<size_t>(0, count), ...)` whose calls only read; what each call returns, in
+    /// the order of the calls.
+    pub fn parallel_for<T: Send>(count: usize, f: impl Fn(usize) -> Result<T> + Sync + Send) -> Result<Vec<T>> {
+        use rayon::prelude::*;
+        (0..count).into_par_iter().map(f).collect()
+    }
+
     pub fn wire_layer_hierarchy(&mut self) {
         let object_config = Arc::new(self.config.clone());
         let print_config = self.print_config.clone();
@@ -2303,6 +2323,8 @@ impl PrintObject {
                     efc_step(0, layer0);
                 }
                 Some(self.layers.clone())
+            } else if crate::engine::engine().make_perimeters_reads_object_layers(&self.config) {
+                Some(self.layers.clone())
             } else {
                 None
             };
@@ -2423,10 +2445,14 @@ impl PrintObject {
         Ok(())
     }
 
-    /// Prepare infill - detect surface types and prepare fill surfaces
-    /// PrintObject.cpp:623-750
-    /// C++: detect_surfaces_type(), prepare_fill_surfaces(), discover_vertical_shells(), etc.
+    /// `PrintObject::prepare_infill()`: detects the types of the surfaces and prepares the fill surfaces.
     pub fn prepare_infill(&mut self) -> Result<()> {
+        crate::engine::engine().print_object_prepare_infill(self)
+    }
+
+    /// Bambu Studio's `prepare_infill`, PrintObject.cpp:623-750
+    /// C++: detect_surfaces_type(), prepare_fill_surfaces(), discover_vertical_shells(), etc.
+    pub fn prepare_infill_bambu(&mut self) -> Result<()> {
         /// PrintObject.cpp:624
         if self.is_step_done(PrintObjectStep::PrepareInfill) {
             return Ok(());
@@ -2784,7 +2810,7 @@ impl PrintObject {
     /// PrintObject.cpp 1467-1477 — `FillLightning::GeneratorPtr PrintObject::prepare_lightning_infill_data()`:
     /// the object's lightning generator when a printing region has a lightning sparse infill of some density.
     /// The cancel callback (`this->throw_if_canceled()`) has nothing to do on the CLI path.
-    fn prepare_lightning_infill_data(&self) -> Option<Box<crate::fill::lightning::generator::Generator>> {
+    pub fn prepare_lightning_infill_data(&self) -> Option<Box<crate::fill::lightning::generator::Generator>> {
         let mut has_lightning_infill = false;
         for region_id in 0..self.num_printing_regions() {
             let config = self.printing_region(region_id).unwrap().config();
@@ -2872,7 +2898,7 @@ impl PrintObject {
     /// mesh rotated into the octree's frame and on the triangulated internal bridges. The tbb loop over the
     /// surfaces writes one output vector per surface and gathers them in order, as this serial loop does. None
     /// for both when the object keeps no mesh (`raw_indexed_triangle_set_and_trafo_centered`).
-    fn prepare_adaptive_infill_data(
+    pub fn prepare_adaptive_infill_data(
         &self,
         surfaces_w_bottom_z: &[(&crate::geometry::ExPolygon, f32)],
     ) -> (Option<crate::fill::fill_adaptive::Octree>, Option<crate::fill::fill_adaptive::Octree>) {
@@ -10695,7 +10721,7 @@ impl PrintObject {
     }
 
     fn apply_circle_compensation_live_all_layers(&mut self) {
-        if !circle_compensation_live_gate() || !self.config.enable_circle_compensation {
+        if crate::engine::engine().make_slices_compensated().is_some() || !circle_compensation_live_gate() || !self.config.enable_circle_compensation {
             return;
         }
         // The first layer is compensated after its Elephant foot step: by the multi-region branch of

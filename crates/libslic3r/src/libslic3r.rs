@@ -64,6 +64,24 @@ pub fn unscale(coord: i64) -> f64 {
     coord as f64 * crate::libslic3r::scaling_factor()
 }
 
+/// A coordinate of `Point(double x, double y)` (Point.hpp): the double rounded as the engine's constructor rounds it,
+/// `coord_t(lrint(x))` in Bambu Studio and `coord_t(std::round(x))` in OrcaSlicer and Snapmaker Orca
+/// ([`crate::engine::Engine::point_rounds_half_away`]).
+pub trait PointRound {
+    fn point_round(self) -> f64;
+}
+
+impl PointRound for f64 {
+    #[inline(always)]
+    fn point_round(self) -> f64 {
+        if crate::engine::point_rounds_half_away() {
+            self.round()
+        } else {
+            self.round_ties_even()
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The free templates of libslic3r.h:130-400
 // ---------------------------------------------------------------------------

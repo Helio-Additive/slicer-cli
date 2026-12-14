@@ -12,6 +12,7 @@
 //! - `cross2(Vec2d, Vec2d)` (float) == `crate::geometry::cross2f`;
 //!   `cross2(<int64>, <int64>)` == `crate::geometry::cross2`.
 
+use crate::libslic3r::PointRound;
 use super::{cross2, cross2f, BoundingBox, Line, Point, PointF, Polyline};
 use crate::{Coord, CoordF};
 use serde::{Deserialize, Serialize};
@@ -530,7 +531,7 @@ impl Polygon {
             }
             // Polygon.cpp:185 — return Point(Vec2d(c / (3. * area_sum)));
             let d = 3.0 * area_sum;
-            return Point::new((c.0 / d).round_ties_even() as Coord, (c.1 / d).round_ties_even() as Coord);
+            return Point::new((c.0 / d).point_round() as Coord, (c.1 / d).point_round() as Coord);
         }
         // Polygon.cpp:173-174
         let mut area_sum = 0.0_f64;
@@ -814,8 +815,8 @@ impl Polygon {
                 let new_pt = if polygon_rest_pin() {
                     self.points[j - 1]
                         + Point::new(
-                            ((r * diff.x as f32) as f64).round_ties_even() as Coord,
-                            ((r * diff.y as f32) as f64).round_ties_even() as Coord,
+                            ((r * diff.x as f32) as f64).point_round() as Coord,
+                            ((r * diff.y as f32) as f64).point_round() as Coord,
                         )
                 } else {
                     self.points[j - 1] + Point::new((r * diff.x as f32) as Coord, (r * diff.y as f32) as Coord)
@@ -851,7 +852,7 @@ impl Polygon {
         for i in 0..vertices_count {
             // Polygon.cpp:405-406 — dstpoly.points[i] = { dst(0,i), dst(1,i) }: Point(double x, double y), which is
             // Vec2crd(coord_t(lrint(x)), coord_t(lrint(y))) (Point.hpp 179; coord_t is int32_t)
-            let lrint = |v: CoordF| (v.round_ties_even() as i64) as i32 as Coord;
+            let lrint = |v: CoordF| (v.point_round() as i64) as i32 as Coord;
             dstpoly.points[i] = Point::new(lrint(dst[i][0]), lrint(dst[i][1]));
         }
         // Polygon.cpp:408

@@ -29,6 +29,7 @@
 //   #include "../../Layer.hpp"
 //   #include "../../Print.hpp"
 //   #include "ExPolygon.hpp"
+use crate::libslic3r::PointRound;
 use super::layer::Layer;
 use crate::bounding_box::BoundingBox;
 use crate::geometry::Polygon;
@@ -445,7 +446,7 @@ impl Generator {
         // The bounding boxes of the locator are those of `crate::geometry` (what EdgeGrid and the tree nodes take).
         // `bbox.inflated(SCALED_EPSILON)` (BoundingBox.hpp:48, BoundingBox.cpp `offset(coordf_t delta)`: `PointClass
         // v(delta, delta)`, a Point made of doubles, lrint): `scale_(1e-4)` rounds to 10.
-        let scaled_epsilon: Coord = crate::scaled_f(1e-4).round_ties_even() as Coord;
+        let scaled_epsilon: Coord = crate::scaled_f(1e-4).point_round() as Coord;
         type GeoBoundingBox = crate::geometry::BoundingBox;
         // Generator.cpp:240
         if contours.is_empty() {

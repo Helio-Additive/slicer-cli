@@ -11,6 +11,7 @@
 //! Faithful 1:1 port of BambuStudio's Circle.cpp / Circle.hpp. Same fn names
 //! (snake_case), same order, same control flow, same constants and edge cases.
 
+use crate::libslic3r::PointRound;
 use crate::geometry::{Line, Point};
 use crate::libslic3r::{EPSILON, scaled_epsilon};
 use nalgebra::Vector2;
@@ -226,7 +227,7 @@ impl Circle {
         // ties-away-from-zero). Gated F1_UNION so the byte-locked default path is unchanged.
         Some(Circle {
             center: if f1_union_center_round() {
-                Point::new(center_x.round_ties_even() as i64, center_y.round_ties_even() as i64)
+                Point::new(center_x.point_round() as i64, center_y.point_round() as i64)
             } else {
                 Point::new(center_x as i64, center_y as i64)
             },

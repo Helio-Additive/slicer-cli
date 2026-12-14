@@ -71,12 +71,19 @@ pub enum SurfaceType {
     Perimeter,
     // Number of SurfaceType enums.
     // Surface.hpp:29 stCount
+
+    /// OrcaSlicer's and Snapmaker Orca's `stInternalAfterExternalBridge` (Surface.hpp:17 there, after
+    /// stBottomBridge): the second bridge surface above a bottom bridge. Bambu Studio has no such type.
+    InternalAfterExternalBridge,
+    /// OrcaSlicer's and Snapmaker Orca's `stSecondInternalBridge` (Surface.hpp:25 there, after stInternalBridge):
+    /// the second layer of dense infill over sparse infill, printed with a bridging extrusion flow.
+    SecondInternalBridge,
 }
 
 impl SurfaceType {
     /// Number of SurfaceType enums (C++ stCount).
     /// Surface.hpp:29
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 12;
 
     /// Convert from u8 index (for array indexing from C++).
     /// Inverse of `self as u8`; ordering matches Surface.hpp:9-30.
@@ -92,6 +99,8 @@ impl SurfaceType {
             7 => SurfaceType::InternalBridge,
             8 => SurfaceType::InternalVoid,
             9 => SurfaceType::Perimeter,
+            10 => SurfaceType::InternalAfterExternalBridge,
+            11 => SurfaceType::SecondInternalBridge,
             _ => SurfaceType::Internal, // Default fallback
         }
     }
@@ -186,6 +195,8 @@ impl SurfaceType {
             SurfaceType::InternalBridge => "internal bridge",
             SurfaceType::InternalVoid => "internal void",
             SurfaceType::Perimeter => "perimeter",
+            SurfaceType::InternalAfterExternalBridge => "internal after external bridge",
+            SurfaceType::SecondInternalBridge => "second internal bridge",
         }
     }
 }

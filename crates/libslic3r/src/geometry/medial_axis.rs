@@ -29,6 +29,7 @@
 //! - `ExPolygon.cpp` lines 263–380
 //! - `Geometry/Voronoi.hpp` / `Voronoi.cpp`
 
+use crate::libslic3r::PointRound;
 use crate::geometry::{
     ExPolygon, Line, Point, Polygon, Polyline, ThickPolyline, ThickPolylines,
 };
@@ -72,7 +73,7 @@ pub(crate) fn medial_axis_eigen_pin() -> bool {
 #[inline]
 fn vd_coord(x: f64) -> Coord {
     if f1_union_vd_round() {
-        x.round_ties_even() as Coord
+        x.point_round() as Coord
     } else {
         x as Coord
     }
@@ -1084,7 +1085,7 @@ impl MedialAxisThickPolyline {
 /// ties to even.
 #[inline]
 fn point_from_doubles(x: f64, y: f64) -> Point {
-    Point::new(x.round_ties_even() as Coord, y.round_ties_even() as Coord)
+    Point::new(x.point_round() as Coord, y.point_round() as Coord)
 }
 
 /// Geometry/MedialAxis.hpp:9-41 `class MedialAxis`.

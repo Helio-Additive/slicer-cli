@@ -2005,7 +2005,7 @@ impl GCodeWriterSetFanFlavor for GCodeWriter {
 // which is `printf("%.*g", precision, v)`: at most `precision` significant digits, scientific
 // notation when the decimal exponent is < -4 or >= precision, trailing zeros (and a bare decimal
 // point) trimmed.
-fn format_g(v: f64, precision: usize) -> String {
+pub fn format_g(v: f64, precision: usize) -> String {
     if !v.is_finite() {
         // %g prints "inf"/"nan"; not expected here but keep it total.
         return format!("{}", v);
@@ -2041,7 +2041,7 @@ fn format_g(v: f64, precision: usize) -> String {
 // `std::ostringstream << double` at the default precision of 6 (`%.6g`): set_jerk_xy
 // (GCodeWriter.cpp:362/364), set_fan (GCodeWriter.cpp:1005/1007), set_acceleration_impl
 // (GCodeWriter.cpp:316).
-pub(crate) fn ostream_double(v: f64) -> String {
+pub fn ostream_double(v: f64) -> String {
     format_g(v, 6)
 }
 
@@ -2270,6 +2270,9 @@ impl GCodeG1Formatter {
         // GCodeWriter.hpp:296  this->ptr_err.ptr = this->buf + 2;
         inner.ptr = 2;
         GCodeG1Formatter { inner }
+    }
+    pub fn emit_axis(&mut self, axis: u8, v: f64, digits: usize) {
+        self.inner.emit_axis(axis, v, digits)
     }
     pub fn emit_xy(&mut self, point: Vec2d) {
         self.inner.emit_xy(point)

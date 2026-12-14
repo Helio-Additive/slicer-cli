@@ -39,6 +39,12 @@ pub(crate) fn point_z(_pt: &IntPoint) -> cInt {
 #[inline(always)]
 pub(crate) fn point_set_z(_pt: &mut IntPoint, _z: cInt) {}
 
+/// `==` of two points in clipper.cpp.
+#[inline(always)]
+pub(crate) fn point_eq(l: &IntPoint, r: &IntPoint) -> bool {
+    l == r
+}
+
 /// clipper.hpp:448-450 `ZFillCallback m_ZFill;` is a member under `CLIPPERLIB_USE_XYZ`
 /// only: this build's `Clipper` holds nothing for it.
 #[derive(Debug, Clone, Default)]

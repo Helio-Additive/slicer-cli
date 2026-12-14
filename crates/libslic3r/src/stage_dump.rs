@@ -189,6 +189,8 @@ pub fn pp_infill(layers: &[crate::layer::Layer]) {
                     T::InternalBridge => "prep_internalbridge",
                     T::InternalVoid => "prep_internalvoid",
                     T::Perimeter => "prep_perimeter",
+                    T::InternalAfterExternalBridge => "prep_afterextbridge",
+                    T::SecondInternalBridge => "prep_secondinternalbridge",
                     #[allow(unreachable_patterns)]
                     _ => "prep_other",
                 };
@@ -199,7 +201,7 @@ pub fn pp_infill(layers: &[crate::layer::Layer]) {
         for name in [
             "prep_top", "prep_bottom", "prep_bottombridge", "prep_internal", "prep_fvs",
             "prep_internalsolid", "prep_subtop", "prep_internalbridge", "prep_internalvoid",
-            "prep_perimeter", "prep_other",
+            "prep_perimeter", "prep_afterextbridge", "prep_secondinternalbridge", "prep_other",
         ] {
             if let Some(acc) = by_type.get(name) {
                 acc.print(name, i);
@@ -291,6 +293,8 @@ pub fn pp_typed(stage: &str, layers: &[crate::layer::Layer]) {
         T::InternalBridge => "internalbridge",
         T::InternalVoid => "internalvoid",
         T::Perimeter => "perimeter",
+        T::InternalAfterExternalBridge => "afterextbridge",
+        T::SecondInternalBridge => "secondinternalbridge",
         #[allow(unreachable_patterns)]
         _ => "other",
     };

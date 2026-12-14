@@ -61,6 +61,9 @@ pub enum PlaceholderParserException {
     RuntimeError(String),
     /// `Slic3r::ConfigurationError` family, thrown by the ConfigOption accessors.
     ConfigurationError(String),
+    /// `std::length_error`, thrown by `std::string` from `process_error_message` when the error has no place in the
+    /// template. No `std::runtime_error`: the G-code export does not catch it. Only Snapmaker Orca's grammar gets there.
+    LengthError(String),
 }
 
 impl PlaceholderParserException {
@@ -70,7 +73,8 @@ impl PlaceholderParserException {
             PlaceholderParserException::PlaceholderParserError(s)
             | PlaceholderParserException::FlowErrorMissingVariable(s)
             | PlaceholderParserException::RuntimeError(s)
-            | PlaceholderParserException::ConfigurationError(s) => s,
+            | PlaceholderParserException::ConfigurationError(s)
+            | PlaceholderParserException::LengthError(s) => s,
         }
     }
 }
@@ -100,13 +104,13 @@ pub enum Throw {
     Exception(PlaceholderParserException),
 }
 
-type TResult<T> = std::result::Result<T, Throw>;
+pub type TResult<T> = std::result::Result<T, Throw>;
 
-fn expectation_failure(first: usize, last: usize, tag: &str) -> Throw {
+pub fn expectation_failure(first: usize, last: usize, tag: &str) -> Throw {
     Throw::ExpectationFailure { first, last, tag: tag.to_string() }
 }
 
-fn cfg_err(e: ConfigurationError) -> Throw {
+pub fn cfg_err(e: ConfigurationError) -> Throw {
     Throw::Exception(PlaceholderParserException::ConfigurationError(e.what().to_string()))
 }
 
@@ -805,7 +809,7 @@ enum Function2ParamsType {
 }
 
 /// printf `"%0*.*lf"` / `"%*.*lf"` (PlaceholderParser.cpp:629).
-fn format_printf_f(value: f64, width: i32, prec: i32, leading_zeros: bool) -> String {
+pub fn format_printf_f(value: f64, width: i32, prec: i32, leading_zeros: bool) -> String {
     if !value.is_finite() {
         // printf prints "nan" / "inf" / "-inf" and ignores the 0 flag for them.
         // The BSD printf of Apple's libc prints "nan" whatever the sign bit.
@@ -824,7 +828,7 @@ fn format_printf_f(value: f64, width: i32, prec: i32, leading_zeros: bool) -> St
 }
 
 /// printf `"%0*d"` / `"%*d"` (PlaceholderParser.cpp:632).
-fn format_printf_d(value: i32, width: i32, leading_zeros: bool) -> String {
+pub fn format_printf_d(value: i32, width: i32, leading_zeros: bool) -> String {
     let body = value.to_string();
     pad_to_width(body, width, leading_zeros, value < 0)
 }
@@ -905,7 +909,7 @@ impl Default for Mt19937 {
 ///
 /// FIDELITY-NOTE: the distributions are implementation-defined; this is libc++ (macOS).
 /// libstdc++ and MSVC map the engine output differently.
-fn uniform_int_distribution(a: i32, b: i32, g: &mut Mt19937) -> i32 {
+pub fn uniform_int_distribution(a: i32, b: i32, g: &mut Mt19937) -> i32 {
     let rp: u32 = (b as u32).wrapping_sub(a as u32).wrapping_add(1);
     if rp == 1 {
         return a;
@@ -940,7 +944,7 @@ fn generate_canonical_53(g: &mut Mt19937) -> f64 {
 
 /// libc++ `uniform_real_distribution<double>::operator()`:
 /// `(b - a) * generate_canonical(g) + a`, one contracted expression.
-fn uniform_real_distribution(a: f64, b: f64, g: &mut Mt19937) -> f64 {
+pub fn uniform_real_distribution(a: f64, b: f64, g: &mut Mt19937) -> f64 {
     (b - a).mul_add(generate_canonical_53(g), a)
 }
 
@@ -1107,12 +1111,12 @@ fn is_space(c: u8) -> bool {
 }
 
 /// `iso8859_1::isalpha`: the ASCII letters.
-fn is_alpha(c: u8) -> bool {
+pub fn is_alpha(c: u8) -> bool {
     c.is_ascii_alphabetic()
 }
 
 /// `iso8859_1::isalnum`: the ASCII letters and digits.
-fn is_alnum(c: u8) -> bool {
+pub fn is_alnum(c: u8) -> bool {
     c.is_ascii_alphanumeric()
 }
 
@@ -1190,13 +1194,13 @@ impl<'a> ConfigOptionResolver for MyContext<'a> {
 }
 
 /// `std::string(it_range.begin(), it_range.end())`
-fn range_string(src: &[u8], r: (usize, usize)) -> String {
+pub fn range_string(src: &[u8], r: (usize, usize)) -> String {
     String::from_utf8_lossy(&src[r.0..r.1]).into_owned()
 }
 
 /// `strtol(str, &endptr, 10)` on a byte string: the value (saturated at LONG_MIN / LONG_MAX)
 /// and the number of bytes consumed (0 when no conversion was performed).
-fn strtol10(s: &[u8]) -> (i64, usize) {
+pub fn strtol10(s: &[u8]) -> (i64, usize) {
     let mut i = 0usize;
     while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
         i += 1;
@@ -1222,18 +1226,6 @@ fn strtol10(s: &[u8]) -> (i64, usize) {
 }
 
 impl<'a> MyContext<'a> {
-    fn new_empty() -> Self {
-        MyContext {
-            external_config: None,
-            config: None,
-            config_override: None,
-            current_extruder_id: Cell::new(0),
-            context_data: None,
-            just_boolean_expression: false,
-            error_message: RefCell::new(String::new()),
-        }
-    }
-
     // PlaceholderParser.cpp:739-745  size_t get_extruder_id() const
     pub fn get_extruder_id(&self) -> usize {
         // FIDELITY-NOTE: the C++ dereferences `external_config` unchecked (a null pointer in
@@ -1661,7 +1653,7 @@ impl<'a> MyContext<'a> {
 }
 
 /// `ConfigOptionFloatOrPercent::percent` of a coFloatOrPercent option.
-fn float_or_percent_is_percent(opt: &dyn ConfigOption) -> bool {
+pub fn float_or_percent_is_percent(opt: &dyn ConfigOption) -> bool {
     opt.single_value_any()
         .and_then(|v| v.downcast_ref::<FloatOrPercent>())
         .map(|v| v.percent)
@@ -1672,7 +1664,7 @@ fn float_or_percent_is_percent(opt: &dyn ConfigOption) -> bool {
 /// `boost::nowide::narrow(boost::nowide::widen(s))`: `boost::locale::conv::utf_to_utf` with the
 /// `skip` method both ways, i.e. the valid UTF-8 sequences of `s` with every illegal or
 /// incomplete one dropped (boost/locale/utf.hpp `utf_traits<char>::decode`).
-fn nowide_narrow_widen(s: &[u8]) -> String {
+pub fn nowide_narrow_widen(s: &[u8]) -> String {
     fn trail_length(c: u8) -> i32 {
         if c < 128 {
             return 0;
@@ -1860,7 +1852,7 @@ impl StrictRealPoliciesWithoutNanInf {
 
 /// `Ok(Some(v))`: the component matched; `Ok(None)`: it did not (the C++ `return false`);
 /// `Err(..)`: an exception.
-type PResult<T> = TResult<Option<T>>;
+pub type PResult<T> = TResult<Option<T>>;
 
 /// PlaceholderParser.cpp:1183-1513 `template <typename Iterator> struct macro_processor`.
 ///
@@ -2958,7 +2950,7 @@ fn parse_frac_n(s: &[u8], first: &mut usize, acc: &mut u64, frac_digits: &mut i3
 }
 
 /// `extract_int<int, 10, 1, -1>::call`: optional sign, digits, `false` on overflow (the iterator restored).
-fn extract_int_i32(s: &[u8], first: &mut usize) -> Option<i32> {
+pub fn extract_int_i32(s: &[u8], first: &mut usize) -> Option<i32> {
     if *first == s.len() {
         return None;
     }
@@ -3015,7 +3007,7 @@ fn scale(exp: i32, n: &mut f64, acc_n: u64) -> bool {
 }
 
 /// `real_impl<double, strict_real_policies_without_nan_inf>::parse` (real_impl.hpp).
-fn real_impl_parse(s: &[u8], first: &mut usize) -> Option<f64> {
+pub fn real_impl_parse(s: &[u8], first: &mut usize) -> Option<f64> {
     if *first == s.len() {
         return None;
     }
@@ -3108,8 +3100,35 @@ fn real_impl_parse(s: &[u8], first: &mut usize) -> Option<f64> {
 // process_macro, PlaceholderParser  (PlaceholderParser.hpp:13-70, PlaceholderParser.cpp:73-162, 1516-1562)
 // =====================================================================
 
+/// What `PlaceholderParser::process()` and `evaluate_boolean_expression()` fill of a `client::MyContext` before
+/// `process_macro()` runs the engine's grammar over it.
+///
+/// FIDELITY-NOTE: `config_outputs` and `global_config` are Snapmaker Orca's (and OrcaSlicer's); Bambu Studio's
+/// parser has neither. There `global_config` is a member of `ContextData` beside the random generator
+/// (PlaceholderParser.hpp:29); it is handed over on its own here.
+pub struct MacroContext<'a> {
+    pub external_config: Option<&'a DynamicConfig>,
+    pub config: &'a DynamicConfig,
+    pub config_override: Option<&'a DynamicConfig>,
+    pub config_outputs: Option<&'a mut DynamicConfig>,
+    pub global_config: Option<&'a mut DynamicConfig>,
+    pub current_extruder_id: usize,
+    pub context_data: Option<&'a mut ContextData>,
+    pub just_boolean_expression: bool,
+}
+
 /// PlaceholderParser.cpp:1516-1539 `static std::string process_macro(const std::string &templ, client::MyContext &context)`
-fn process_macro(templ: &str, context: &MyContext) -> Result<String, PlaceholderParserException> {
+pub fn process_macro(templ: &str, ctx: MacroContext<'_>) -> Result<String, PlaceholderParserException> {
+    let context = MyContext {
+        external_config: ctx.external_config,
+        config: Some(ctx.config),
+        config_override: ctx.config_override,
+        current_extruder_id: Cell::new(ctx.current_extruder_id),
+        context_data: ctx.context_data.map(RefCell::new),
+        just_boolean_expression: ctx.just_boolean_expression,
+        error_message: RefCell::new(String::new()),
+    };
+    let context = &context;
     let src = templ.as_bytes();
     let macro_processor_instance = MacroProcessor::new(src, context);
     // Iterators over the source template.
@@ -3136,8 +3155,15 @@ fn process_macro(templ: &str, context: &MyContext) -> Result<String, Placeholder
     Ok(output)
 }
 
+/// PlaceholderParser.cpp:73-78 the body of `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
+pub fn placeholder_parser(this: &mut PlaceholderParser<'_>) {
+    this.set("version", crate::semver::slic3r_version().to_string());
+    this.apply_env_variables();
+    this.update_timestamp();
+}
+
 /// PlaceholderParser.cpp:105-111 `static inline bool opts_equal(const DynamicConfig &config_old, const DynamicConfig &config_new, const std::string &opt_key)`
-fn opts_equal(config_old: &DynamicConfig, config_new: &DynamicConfig, opt_key: &str) -> Result<bool, ConfigurationError> {
+pub fn opts_equal(config_old: &DynamicConfig, config_new: &DynamicConfig, opt_key: &str) -> Result<bool, ConfigurationError> {
     let opt_old = config_old.option(opt_key);
     let opt_new = config_new.option(opt_key).expect("opts_equal: opt_new != nullptr");
     match opt_old {
@@ -3220,9 +3246,7 @@ impl<'a> PlaceholderParser<'a> {
     /// PlaceholderParser.cpp:73-78 `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
     pub fn new(external_config: Option<&'a DynamicConfig>) -> Self {
         let mut pp = PlaceholderParser { m_config: DynamicConfig::new(), m_external_config: external_config };
-        pp.set("version", crate::semver::slic3r_version().to_string());
-        pp.apply_env_variables();
-        pp.update_timestamp();
+        crate::engine::engine().placeholder_parser(&mut pp);
         pp
     }
 
@@ -3235,7 +3259,7 @@ impl<'a> PlaceholderParser<'a> {
     pub fn config_diff(&self, rhs: &DynamicPrintConfig) -> Result<Vec<String>, ConfigurationError> {
         let mut diff_keys = Vec::new();
         for opt_key in crate::config::ConfigBase::keys(rhs) {
-            if !opts_equal(&self.m_config, &rhs.base, &opt_key)? {
+            if !crate::engine::engine().placeholder_parser_opts_equal(&self.m_config, &rhs.base, &opt_key)? {
                 diff_keys.push(opt_key);
             }
         }
@@ -3251,7 +3275,7 @@ impl<'a> PlaceholderParser<'a> {
     pub fn apply_config(&mut self, rhs: &DynamicPrintConfig) -> Result<bool, ConfigurationError> {
         let mut modified = false;
         for opt_key in crate::config::ConfigBase::keys(rhs) {
-            if !opts_equal(&self.m_config, &rhs.base, &opt_key)? {
+            if !crate::engine::engine().placeholder_parser_opts_equal(&self.m_config, &rhs.base, &opt_key)? {
                 let opt = ConfigOption::clone(rhs.option(&opt_key).expect("rhs.option(opt_key)"));
                 self.set(&opt_key, opt);
                 modified = true;
@@ -3324,13 +3348,32 @@ impl<'a> PlaceholderParser<'a> {
         config_override: Option<&DynamicConfig>,
         context_data: Option<&mut ContextData>,
     ) -> Result<String, PlaceholderParserException> {
-        let mut context = MyContext::new_empty();
-        context.external_config = self.external_config();
-        context.config = Some(self.config());
-        context.config_override = config_override;
-        context.current_extruder_id = Cell::new(current_extruder_id as usize);
-        context.context_data = context_data.map(RefCell::new);
-        process_macro(templ, &context)
+        self.process_outputs(templ, current_extruder_id, config_override, None, None, context_data)
+    }
+
+    /// Snapmaker Orca's PlaceholderParser.cpp:2354-2364 `std::string PlaceholderParser::process(const std::string
+    /// &templ, unsigned int current_extruder_id, const DynamicConfig *config_override, DynamicConfig
+    /// *config_outputs, ContextData *context_data) const`, with `context_data->global_config` as `global_config`.
+    pub fn process_outputs(
+        &self,
+        templ: &str,
+        current_extruder_id: u32,
+        config_override: Option<&DynamicConfig>,
+        config_outputs: Option<&mut DynamicConfig>,
+        global_config: Option<&mut DynamicConfig>,
+        context_data: Option<&mut ContextData>,
+    ) -> Result<String, PlaceholderParserException> {
+        let context = MacroContext {
+            external_config: self.external_config(),
+            config: self.config(),
+            config_override,
+            config_outputs,
+            global_config,
+            current_extruder_id: current_extruder_id as usize,
+            context_data,
+            just_boolean_expression: false,
+        };
+        crate::engine::engine().process_macro(templ, context)
     }
 
     /// PlaceholderParser.cpp:1552-1562 `bool PlaceholderParser::evaluate_boolean_expression(const std::string &templ,
@@ -3343,12 +3386,18 @@ impl<'a> PlaceholderParser<'a> {
         config: &DynamicConfig,
         config_override: Option<&DynamicConfig>,
     ) -> Result<bool, PlaceholderParserException> {
-        let mut context = MyContext::new_empty();
-        context.config = Some(config);
-        context.config_override = config_override;
-        // Let the macro processor parse just a boolean expression, not the full macro language.
-        context.just_boolean_expression = true;
-        Ok(process_macro(templ, &context)? == "true")
+        let context = MacroContext {
+            external_config: None,
+            config,
+            config_override,
+            config_outputs: None,
+            global_config: None,
+            current_extruder_id: 0,
+            context_data: None,
+            // Let the macro processor parse just a boolean expression, not the full macro language.
+            just_boolean_expression: true,
+        };
+        Ok(crate::engine::engine().process_macro(templ, context)? == "true")
     }
 
     /// PlaceholderParser.cpp:80-103 `void PlaceholderParser::update_timestamp(DynamicConfig &config)`
@@ -3385,7 +3434,7 @@ impl<'a> PlaceholderParser<'a> {
 /// basic_regex_parser.hpp for the errors it detects (unmatched parentheses and brackets,
 /// a leading or misplaced repeat, an incomplete escape, a bad back reference); other
 /// Boost.Regex syntax is reported as an invalid regular expression.
-mod boost_regex {
+pub mod boost_regex {
     #[derive(Clone, Debug)]
     enum Node {
         Literal(u8),

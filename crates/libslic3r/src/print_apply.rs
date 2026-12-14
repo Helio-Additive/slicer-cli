@@ -1389,6 +1389,9 @@ pub fn verify_update_print_object_regions(
     // Verify and / or update PrintRegions produced by color painting.
     for layer_range in &print_object_regions.layer_ranges {
         for region in &layer_range.painted_regions {
+            if !crate::engine::engine().mm_paint_applies_to_parent_region(layer_range, region.parent, model_object) {
+                return false;
+            }
             let parent_region = &layer_range.volume_regions[region.parent as usize];
             let mut cfg = parent_region.region.as_ref().unwrap().borrow().config().clone();
             *cfg.opt_int_mut("wall_filament") = region.extruder_id as i32;
@@ -1566,8 +1569,19 @@ fn clamp_exturder_to_default_protect0(config: &mut DynamicPrintConfig, key: &str
 
 /// PrintObject.cpp:3627-3639 `PrintObjectConfig PrintObject::object_config_from_model_object(const
 /// PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders,
-/// std::vector<int>& variant_index)`, which Print::apply calls.
+/// std::vector<int>& variant_index)`, which Print::apply calls: the engine's. Only Bambu Studio and OrcaSlicer take
+/// `variant_index`.
 pub fn object_config_from_model_object(
+    default_object_config: &DynamicPrintConfig,
+    object: &ModelObject,
+    num_extruders: usize,
+    variant_index: &mut Vec<i32>,
+) -> DynamicPrintConfig {
+    crate::engine::engine().object_config_from_model_object(default_object_config, object, num_extruders, variant_index)
+}
+
+/// PrintObject.cpp:3627-3639, Bambu Studio's [`object_config_from_model_object`].
+pub fn object_config_from_model_object_bambu(
     default_object_config: &DynamicPrintConfig,
     object: &ModelObject,
     num_extruders: usize,
@@ -1710,9 +1724,30 @@ fn restore_parent_internal_infill(config: &mut DynamicPrintConfig, parent: &Dyna
 /// PrintObject.cpp:3742-3818 `PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig
 /// &default_or_parent_region_config, const DynamicPrintConfig *layer_range_config, const ModelVolume
 /// &volume, size_t num_extruders, std::vector<int>& variant_index)`, which PrintApply.cpp declares
-/// (PrintApply.cpp:733) and calls. `object` is `volume.get_object()`, `model` its model (for the
-/// volume's material).
+/// (PrintApply.cpp:733) and calls: the engine's. `object` is `volume.get_object()`, `model` its model (for the
+/// volume's material). Only Bambu Studio and OrcaSlicer take `variant_index`.
 pub fn region_config_from_model_volume(
+    default_or_parent_region_config: &PrintRegionConfig,
+    layer_range_config: Option<&DynamicPrintConfig>,
+    volume: &ModelVolume,
+    object: &ModelObject,
+    model: Option<&Model>,
+    num_extruders: usize,
+    variant_index: &mut Vec<i32>,
+) -> PrintRegionConfig {
+    crate::engine::engine().region_config_from_model_volume(
+        default_or_parent_region_config,
+        layer_range_config,
+        volume,
+        object,
+        model,
+        num_extruders,
+        variant_index,
+    )
+}
+
+/// PrintObject.cpp:3742-3818, Bambu Studio's [`region_config_from_model_volume`].
+pub fn region_config_from_model_volume_bambu(
     default_or_parent_region_config: &PrintRegionConfig,
     layer_range_config: Option<&DynamicPrintConfig>,
     volume: &ModelVolume,
@@ -2090,7 +2125,9 @@ pub fn generate_print_object_regions(
                     let pv = &model_object.volumes[pr.model_volume.unwrap()];
                     (pv.is_model_part() || pv.is_modifier(), pr.region.clone())
                 };
-                if is_part_or_modifier {
+                if is_part_or_modifier
+                    && crate::engine::engine().mm_paint_applies_to_parent_region(&out.layer_ranges[ilr], parent_region_id as i32, model_object)
+                {
                     let mut cfg = parent_region.as_ref().unwrap().borrow().config().clone();
                     *cfg.opt_int_mut("wall_filament") = painted_extruder_id as i32;
                     *cfg.opt_int_mut("solid_infill_filament") = painted_extruder_id as i32;

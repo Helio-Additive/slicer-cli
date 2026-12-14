@@ -190,6 +190,8 @@ pub struct Print {
     export_limit_filament_maps: std::sync::Mutex<Option<(crate::gcode::g_code_processor::GCodeCheckResult, Vec<i32>, Option<(Vec<i32>, String)>)>>,
     /// R1038 SLICE_WARNINGS_PIN: the last export's `GCodeProcessorResult::warnings` (GCodeProcessor.cpp 6509-6563).
     export_slice_warnings: std::sync::Mutex<Option<Vec<crate::gcode::g_code_processor::SliceWarning>>>,
+    /// `timelapse_warning_code` of the last export, set by the engines whose export says it.
+    export_timelapse_warning_code: std::sync::Mutex<Option<i32>>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -577,6 +579,31 @@ impl Print {
     /// R1033: ShortestPath.cpp:1981-2008 `chain_print_object_instances(print)` over the live objects (one
     /// instance each, its shift the object's instance shift or, on the STL path, its slice centre), with several
     /// objects under the gate CLI_SEVERAL_MODEL_FILES; the index order otherwise.
+    /// What an export leaves of its `GCodeProcessorResult` for the command line: the statistics, the filament densities,
+    /// the warnings and `timelapse_warning_code`.
+    pub fn set_export_result(
+        &self,
+        statistics: crate::gcode::g_code_processor::PrintEstimatedStatistics,
+        filament_densities: Vec<f32>,
+        warnings: Vec<crate::gcode::g_code_processor::SliceWarning>,
+        timelapse_warning_code: i32,
+    ) {
+        if let Ok(mut slot) = self.export_statistics.lock() {
+            *slot = Some((statistics, filament_densities));
+        }
+        if let Ok(mut slot) = self.export_slice_warnings.lock() {
+            *slot = Some(warnings);
+        }
+        if let Ok(mut slot) = self.export_timelapse_warning_code.lock() {
+            *slot = Some(timelapse_warning_code);
+        }
+    }
+
+    /// `GCodeProcessorResult::timelapse_warning_code` of the last export, where the export says it.
+    pub fn export_timelapse_warning_code(&self) -> Option<i32> {
+        self.export_timelapse_warning_code.lock().ok().and_then(|code| *code)
+    }
+
     /// R1034: the last export's processor statistics and filament densities (see `export_statistics`).
     pub fn export_statistics(&self) -> Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)> {
         self.export_statistics.lock().ok().and_then(|s| s.clone())
@@ -604,7 +631,7 @@ impl Print {
         self.export_limit_filament_maps.lock().ok().and_then(|s| s.as_ref().and_then(|(_, _, printable)| printable.clone()))
     }
 
-    pub(crate) fn print_object_instances_ordering(&self) -> Vec<usize> {
+    pub fn print_object_instances_ordering(&self) -> Vec<usize> {
         if self.objects.len() <= 1 || !crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") {
             return (0..self.objects.len()).collect();
         }
@@ -682,6 +709,7 @@ impl Print {
             export_statistics: std::sync::Mutex::new(None),
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
+            export_timelapse_warning_code: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             live_ooze_standby_points: None,
@@ -736,6 +764,12 @@ impl Print {
     /// that [`Print::extruders`] reads, as the pin's Print reads `m_model`.
     pub fn set_extruders_model(&mut self, model: Model) {
         self.extruders_model = Some(model);
+    }
+
+    /// Print.hpp `const Model& model() const` of the live print: the project's model with its paint and its plates'
+    /// custom G-code, as handed to [`Print::set_extruders_model`].
+    pub fn extruders_model(&self) -> Option<&Model> {
+        self.extruders_model.as_ref()
     }
 
     /// Print.cpp:481-521 `Print::object_extruders()` (the `#else` branch) on the live print: the
@@ -1134,6 +1168,21 @@ impl Print {
         &self.skirt
     }
 
+    /// `Print::m_brimMap` of the object at `object_idx`, in the object's own frame.
+    pub fn object_brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
+        self.live_object_brims.get(object_idx).unwrap_or(&self.brim)
+    }
+
+    /// `Print::m_supportBrimMap`.
+    pub fn support_brim(&self) -> &ExtrusionEntityCollection {
+        &self.live_support_brim
+    }
+
+    /// The `islands_area` `make_brim` gave back (Print.cpp 2752-2760), in print coordinates.
+    pub fn brim_islands_area(&self) -> &[crate::geometry::Polygon] {
+        &self.live_brim_islands_area
+    }
+
     /// Get reference to config
     pub fn config(&self) -> &PrintConfig {
         &self.config
@@ -1185,6 +1234,11 @@ impl Print {
     ///    f. Wipe tower integration (stub)
     ///    g. End-of-layer retraction and progress
     pub fn export_gcode(&self, output_path: &std::path::Path) -> Result<()> {
+        crate::engine::engine().export_gcode(self, output_path)
+    }
+
+    /// [`Self::export_gcode`] of Bambu Studio.
+    pub fn export_gcode_bambu(&self, output_path: &std::path::Path) -> Result<()> {
         let export_t0 = std::time::Instant::now();
         // R1035: Print.cpp 2845-2852, with a processor result (the command line's): "Generating G-code".
         self.set_status(80, "Generating G-code");
@@ -7974,7 +8028,7 @@ impl Print {
 
     /// Set status message
     /// Print.cpp:91
-    fn set_status(&self, progress: usize, message: &str) {
+    pub fn set_status(&self, progress: usize, message: &str) {
         if let Some(ref callback) = self.status_callback {
             callback(progress, message);
         }
@@ -9966,7 +10020,7 @@ fn live_print_region(config: crate::region_config::PrintRegionConfig, print_obje
 /// not know is left out, as the loader leaves it. Every option the settings do
 /// not give keeps its default (`DynamicPrintConfig::full_print_config()`,
 /// PrintConfig.cpp:8667-8670), as the PrintConfig of the print does.
-pub(crate) fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::print_config::config_def::DynamicPrintConfig {
+pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::print_config::config_def::DynamicPrintConfig {
     use crate::config::{
         ConfigBase, ConfigOptionResolver, ConfigOptionType, ConfigSubstitutionContext,
         ForwardCompatibilitySubstitutionRule,

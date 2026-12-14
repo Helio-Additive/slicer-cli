@@ -2,10 +2,20 @@
 
 pub mod classes;
 pub mod enums;
+pub mod flow_variant;
 pub mod options;
+pub mod slicing_states;
 
+use crate::config_access::ConfigAccess;
+use crate::gcode::thumbnails::{get_error_string, make_and_check_thumbnail_list};
 use crate::libslic3r::MAX_LINE_WIDTH_MULTIPLIER;
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOptionDef, ConfigOptionResolver, ConfigOptionType, PrinterTechnology};
+use libslic3r::config::{
+    ostream_double, BadOptionTypeException, BadOptionValueException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionDef,
+    ConfigOptionFloat, ConfigOptionInt, ConfigOptionPercent, ConfigOptionResolver, ConfigOptionString, ConfigOptionType, PrinterTechnology,
+    UnknownOptionException,
+};
+use libslic3r::libslic3r::is_approx;
+use libslic3r::print_config::enums::{PrintSequence, TimelapseType};
 use libslic3r::print_config::config_def::{
     self, full_print_config_of, std_to_string_f64, validate_emplace, validate_serialize, validate_single, validate_vector, DynamicPrintConfig, PrintConfigDef, L,
 };
@@ -180,6 +190,217 @@ const IGNORED_KEYS: [&str; 43] = [
     "reduce_wall_solid_infill", "filament_load_time", "filament_unload_time", "smooth_coefficient",
     "overhang_totally_speed", "silent_mode",
 ];
+
+/// PrintConfig.cpp:7773-7825 `void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)`: called after a
+/// config is loaded as a whole, to perform composite conversions, for example merging multiple keys into one key. Single
+/// options are converted in [`handle_legacy`].
+pub fn handle_legacy_composite(config: &mut DynamicPrintConfig) -> CfgResult<()> {
+    if config.has("thumbnails") {
+        let mut extention = String::new();
+        if let Some(thumbnails_format) = config.option("thumbnails_format") {
+            if let Some(opt) = config.def().and_then(|def| def.get("thumbnails_format")) {
+                extention = opt.enum_values[thumbnails_format.get_int()? as usize].clone();
+            }
+        }
+
+        let mut thumbnails_str = config.opt_string("thumbnails").clone();
+        let (thumbnails_list, errors) = make_and_check_thumbnail_list(&thumbnails_str, &extention);
+
+        if !errors.is_empty() {
+            let mut error_str = format!("\nInvalid value provided for parameter thumbnails: {thumbnails_str}");
+            error_str += &get_error_string(&errors);
+            return Err(BadOptionValueException::with_message(error_str));
+        }
+
+        if !thumbnails_list.is_empty() {
+            let extentions = <enums::GCodeThumbnailsFormat as ConfigEnum>::get_enum_names();
+            thumbnails_str.clear();
+            for (ext, size) in &thumbnails_list {
+                thumbnails_str += &format!("{}x{}/{}, ", ostream_double(size[0]), ostream_double(size[1]), extentions[ext.to_int() as usize]);
+            }
+            thumbnails_str.truncate(thumbnails_str.len() - 2);
+
+            config.set_key_value("thumbnails", Box::new(ConfigOptionString::with_value(thumbnails_str)));
+        }
+    }
+
+    if config.has("wiping_volumes_matrix") && !config.has("wiping_volumes_use_custom_matrix") {
+        // This is apparently some pre-2.7.3 config, where the wiping_volumes_matrix was always used.
+        // The 2.7.3 introduced an option to use defaults derived from config. In case the matrix
+        // contains only default values, switch it to default behaviour. The default values
+        // were zeros on the diagonal and 140 otherwise.
+        let matrix = config.floats("wiping_volumes_matrix").to_vec();
+        let num_of_extruders = ((matrix.len() as f64).sqrt() + 0.5) as i32;
+        let mut i = -1;
+        let mut custom = false;
+        for (j, &volume) in matrix.iter().enumerate() {
+            let j = j as i32;
+            if j % num_of_extruders == 0 {
+                i += 1;
+            }
+            if i != j % num_of_extruders && !is_approx(volume, 140.0, None) {
+                custom = true;
+                break;
+            }
+        }
+        config.set_key_value("wiping_volumes_use_custom_matrix", Box::new(ConfigOptionBool::with_value(custom)));
+    }
+    Ok(())
+}
+
+/// The first block of `normalize_fdm` and `normalize_fdm_1`: the filament of an object or a part, as that of its walls and its
+/// infill.
+fn normalize_extruder(this: &mut DynamicPrintConfig) -> CfgResult<()> {
+    let Some(extruder) = this.option("extruder") else { return Ok(()) };
+    let extruder = extruder.get_int()?;
+    this.erase("extruder");
+    if extruder != 0 {
+        // Don't propagate the current extruder to support.
+        // For non-soluble supports, the default "0" extruder means to use the active extruder,
+        // for soluble supports one certainly does not want to set the extruder to non-soluble.
+        for key in ["sparse_infill_filament", "wall_filament"] {
+            if !this.has(key) {
+                created(this, key)?.set_int(extruder)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `this->option(key, true)`: the option, with the default of its definition if it was not there.
+fn created<'a>(this: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut dyn ConfigOption> {
+    this.option_mut(key, true)?.ok_or_else(|| UnknownOptionException::with_key(key))
+}
+
+/// `this->opt<T>(key, true)->value`
+fn created_value<'a, T: ConfigOption>(this: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut T> {
+    created(this, key)?.as_any_mut().downcast_mut::<T>().ok_or_else(|| BadOptionTypeException::with_message(format!("{key}: conversion to a wrong type")))
+}
+
+/// The blocks of `normalize_fdm` and `normalize_fdm_1` that follow that of `extruder` (and of `wipe_tower_filament`).
+fn normalize_infill_spiral_resolution(this: &mut DynamicPrintConfig) -> CfgResult<()> {
+    if !this.has("solid_infill_filament") {
+        if let Some(sparse) = this.option("sparse_infill_filament") {
+            let sparse = sparse.get_int()?;
+            created(this, "solid_infill_filament")?.set_int(sparse)?;
+        }
+    }
+
+    if this.has("spiral_mode") && created_value::<ConfigOptionBool>(this, "spiral_mode")?.value {
+        // this should be actually done only on the spiral layers instead of all
+        // Disable retract on layer change also for filament overrides.
+        for key in ["retract_when_changing_layer", "filament_retract_when_changing_layer"] {
+            let values = created(this, key)?.vector_values_any_mut().and_then(|values| values.downcast_mut::<Vec<u8>>());
+            values.ok_or_else(|| BadOptionTypeException::with_message(format!("{key}: conversion to a wrong type")))?.fill(0);
+        }
+        created_value::<ConfigOptionInt>(this, "wall_loops")?.value = 1;
+        created_value::<ConfigOptionBool>(this, "alternate_extra_wall")?.value = false;
+        created_value::<ConfigOptionInt>(this, "top_shell_layers")?.value = 0;
+        created_value::<ConfigOptionPercent>(this, "sparse_infill_density")?.value = 0.0;
+    }
+
+    if let Some(resolution) = this.option_mut("resolution", false)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionFloat>()) {
+        // Resolution will be above 1um.
+        if resolution.value < 0.001 {
+            resolution.value = 0.001;
+        }
+    }
+    Ok(())
+}
+
+/// The last block of `normalize_fdm`, which is `normalize_fdm_2`: no prime tower where it has nothing to do, no independent
+/// support layers beside one. `by_object`: whether a print of one object after the other has no tower. Returns the keys it
+/// changed.
+fn normalize_prime_tower(this: &mut DynamicPrintConfig, used_filaments: i32, by_object: bool) -> CfgResult<Vec<String>> {
+    let mut changed_keys = Vec::new();
+    let is_on = |this: &DynamicPrintConfig, key: &str| this.option(key).filter(|opt| opt.r#type() == ConfigOptionType::CoBool).map(|opt| opt.get_bool());
+    let Some(ept_opt) = is_on(this, "enable_prime_tower").filter(|_| used_filaments > 0) else { return Ok(changed_keys) };
+    let mut ept_opt = ept_opt?;
+    created(this, "independent_support_layer_height")?;
+
+    let enum_value = |this: &DynamicPrintConfig, key: &str| this.option(key).filter(|opt| opt.r#type() == ConfigOptionType::CoEnum).map(|opt| opt.get_int());
+    let is_smooth_timelapse = enum_value(this, "timelapse_type").transpose()? == Some(TimelapseType::TlSmooth as i32);
+    let prints_by_object = || -> CfgResult<bool> {
+        Ok(enum_value(this, "print_sequence").ok_or_else(|| UnknownOptionException::with_key("print_sequence"))?? == PrintSequence::ByObject as i32)
+    };
+    if !is_smooth_timelapse && (used_filaments == 1 || (prints_by_object()? && by_object)) && ept_opt {
+        ept_opt = false;
+        created_value::<ConfigOptionBool>(this, "enable_prime_tower")?.value = false;
+        changed_keys.push("enable_prime_tower".to_string());
+    }
+
+    if ept_opt && is_on(this, "independent_support_layer_height").transpose()? == Some(true) {
+        created_value::<ConfigOptionBool>(this, "independent_support_layer_height")?.value = false;
+        changed_keys.push("independent_support_layer_height".to_string());
+    }
+    Ok(changed_keys)
+}
+
+/// PrintConfig.cpp:7872-7950 `void DynamicPrintConfig::normalize_fdm(int used_filaments)`
+pub fn normalize_fdm(this: &mut DynamicPrintConfig, used_filaments: i32) -> CfgResult<()> {
+    normalize_extruder(this)?;
+
+    if let Some(extruder) = this.option("wipe_tower_filament") {
+        // If invalid, replace with 0.
+        let extruder = extruder.get_int()?;
+        // The C++ reads a null pointer without `nozzle_diameter`.
+        let nozzle_diameter = this.option("nozzle_diameter").and_then(|opt| opt.as_vector_base());
+        let num_extruders = nozzle_diameter.ok_or_else(|| UnknownOptionException::with_key("nozzle_diameter"))?.size() as i32;
+        if extruder < 0 || extruder > num_extruders {
+            created(this, "wipe_tower_filament")?.set_int(0)?;
+        }
+    }
+
+    normalize_infill_spiral_resolution(this)?;
+    normalize_prime_tower(this, used_filaments, true)?;
+    Ok(())
+}
+
+/// PrintConfig.cpp:7953-7998 `void DynamicPrintConfig::normalize_fdm_1()`
+//BBS:divide normalize_fdm to 2 steps and call them one by one in Print::Apply
+pub fn normalize_fdm_1(this: &mut DynamicPrintConfig) -> CfgResult<()> {
+    normalize_extruder(this)?;
+    normalize_infill_spiral_resolution(this)
+}
+
+/// PrintConfig.cpp:8000-8049 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)`
+pub fn normalize_fdm_2(this: &mut DynamicPrintConfig, num_objects: i32, used_filaments: i32) -> CfgResult<Vec<String>> {
+    normalize_prime_tower(this, used_filaments, num_objects > 1)
+}
+
+/// PrintConfig.cpp:8073-8087 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
+pub fn set_num_extruders(this: &mut DynamicPrintConfig, num_extruders: u32) -> CfgResult<()> {
+    let defaults = config_def::static_print_config_defaults("FullPrintConfig");
+    for key in config_def::print_config_def().extruder_option_keys() {
+        if key == "default_filament_profile" {
+            // Don't resize this field, as it is presented to the user at the "Dependencies" page of the Printer profile and we don't want to present
+            // empty fields there, if not defined by the system profile.
+            continue;
+        }
+        if let Some(opt) = this.option_mut(key, false)?.and_then(|opt| opt.as_vector_base_mut()) {
+            opt.resize(num_extruders as usize, defaults.option(key))?;
+        }
+    }
+    Ok(())
+}
+
+/// PrintConfig.cpp:8090-8105 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)`
+pub fn set_num_filaments(this: &mut DynamicPrintConfig, num_filaments: u32) -> CfgResult<()> {
+    let defaults = config_def::static_print_config_defaults("FullPrintConfig");
+    for key in config_def::print_config_def().filament_option_keys() {
+        if matches!(key.as_str(), "default_filament_profile" | "filament_flow_support" | "filament_flow_step_size")
+            || flow_variant::is_filament_flow_variant_option(key)
+        {
+            // Flow-variant options use declaration-driven segmented storage and are
+            // normalized separately by Preset::normalize().
+            continue;
+        }
+        if let Some(opt) = this.option_mut(key, false)?.and_then(|opt| opt.as_vector_base_mut()) {
+            opt.resize(num_filaments as usize, defaults.option(key))?;
+        }
+    }
+    Ok(())
+}
 
 /// PrintConfig.cpp:8107-8125 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`
 pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {

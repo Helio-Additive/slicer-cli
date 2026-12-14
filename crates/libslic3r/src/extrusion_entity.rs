@@ -110,6 +110,9 @@ pub enum ExtrusionRole {
     Flush,
     /// Extrusion role for a collection with multiple extrusion roles.
     Mixed,
+    /// OrcaSlicer's and Snapmaker Orca's `erInternalBridgeInfill`: a bridge over sparse infill. Bambu Studio has no such role,
+    /// so it comes last here and the numbers of the others stay as they are.
+    InternalBridgeInfill,
     // erCount is the sentinel and is not represented as a variant.
 }
 
@@ -180,6 +183,7 @@ pub fn is_perimeter(role: ExtrusionRole) -> bool {
 // ExtrusionEntity.hpp:99-108 `inline bool is_infill(ExtrusionRole role)`
 pub fn is_infill(role: ExtrusionRole) -> bool {
     role == ExtrusionRole::BridgeInfill
+        || role == ExtrusionRole::InternalBridgeInfill
         || role == ExtrusionRole::InternalInfill
         || role == ExtrusionRole::SolidInfill
         || role == ExtrusionRole::FloatingVerticalShell
@@ -196,6 +200,7 @@ pub fn is_top_surface(role: ExtrusionRole) -> bool {
 // ExtrusionEntity.hpp:115-123 `inline bool is_solid_infill(ExtrusionRole role)`
 pub fn is_solid_infill(role: ExtrusionRole) -> bool {
     role == ExtrusionRole::BridgeInfill
+        || role == ExtrusionRole::InternalBridgeInfill
         || role == ExtrusionRole::SolidInfill
         || role == ExtrusionRole::FloatingVerticalShell
         || role == ExtrusionRole::TopSolidInfill
@@ -205,7 +210,7 @@ pub fn is_solid_infill(role: ExtrusionRole) -> bool {
 
 // ExtrusionEntity.hpp:125-128 `inline bool is_bridge(ExtrusionRole role)`
 pub fn is_bridge(role: ExtrusionRole) -> bool {
-    role == ExtrusionRole::BridgeInfill || role == ExtrusionRole::OverhangPerimeter
+    role == ExtrusionRole::BridgeInfill || role == ExtrusionRole::InternalBridgeInfill || role == ExtrusionRole::OverhangPerimeter
 }
 
 // ExtrusionEntity.hpp:131-136 `inline bool is_support(ExtrusionRole role)`
@@ -1913,6 +1918,7 @@ pub fn role_to_string(role: ExtrusionRole) -> &'static str {
         ExtrusionRole::Ironing => "Ironing",
         ExtrusionRole::SupportIroning => "Support ironing",
         ExtrusionRole::BridgeInfill => "Bridge",
+        ExtrusionRole::InternalBridgeInfill => "Internal Bridge",
         ExtrusionRole::GapFill => "Gap infill",
         ExtrusionRole::Skirt => "Skirt",
         ExtrusionRole::Brim => "Brim",

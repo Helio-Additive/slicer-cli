@@ -748,15 +748,7 @@ impl LayerRegion {
             .object_config
             .as_deref()
             .expect("config hierarchy not wired — call wire_layer_hierarchy");
-        crate::print_region::flow_from_configs(
-            role,
-            layer_height,
-            self.layer_id == 0,
-            print_config.initial_layer_line_width,
-            object_config.line_width,
-            print_config.nozzle_diameter,
-            self.region().config(),
-        )
+        crate::print_region::print_region_flow(print_config, object_config, self.region().config(), role, layer_height, self.layer_id == 0)
         .map_err(crate::Error::Config)
     }
 
@@ -768,6 +760,21 @@ impl LayerRegion {
     /// `m_layer->height`; `layer_height` is threaded by the caller for the
     /// same reason as in [`LayerRegion::flow`].
     pub fn bridging_flow(&self, role: FlowRole, thick_bridge: bool, layer_height: f64) -> Result<Flow> {
+        crate::engine::engine().layer_region_bridging_flow(self, role, thick_bridge, layer_height)
+    }
+
+    /// `this->layer()->object()->print()->config()`
+    pub fn print_config(&self) -> &crate::print_config::PrintConfig {
+        self.print_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy")
+    }
+
+    /// `this->layer()->object()->config()`
+    pub fn object_config(&self) -> &crate::print_config::PrintObjectConfig {
+        self.object_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy")
+    }
+
+    /// Bambu Studio's `LayerRegion::bridging_flow` (LayerRegion.cpp:31-46).
+    pub fn bridging_flow_bambu(&self, role: FlowRole, thick_bridge: bool, layer_height: f64) -> Result<Flow> {
         // LayerRegion.cpp:33
         // C++: const PrintRegion &region = this->region();
         let region = self.region();
@@ -1114,15 +1121,7 @@ impl LayerRegion {
         let wall_layer_height = if args.perimeter_layer_height > 0. { args.perimeter_layer_height } else { layer_height };
         let first_object_layer = self.layer_id == 0 || args.starts_at_object_base;
         let wall_flow = |role: FlowRole| -> Result<Flow> {
-            crate::print_region::flow_from_configs(
-                role,
-                wall_layer_height,
-                first_object_layer,
-                print_config.initial_layer_line_width,
-                object_config.line_width,
-                print_config.nozzle_diameter,
-                config,
-            )
+            crate::print_region::print_region_flow(&print_config, &object_config, config, role, wall_layer_height, first_object_layer)
             .map_err(crate::Error::Config)
         };
         let perimeter_flow = wall_flow(FlowRole::Perimeter)?;
@@ -2683,6 +2682,11 @@ impl Layer {
     /// and LAYER_GENERATE_REGION_PERIMETERS (:284-361, 366, 386); with either off (=0) that part is the R934
     /// code. Both change nothing while no region carries adaptive merge patches.
     pub fn make_perimeters_in_object(&mut self, object_layers: Option<&[Layer]>) -> Result<()> {
+        crate::engine::engine().layer_make_perimeters(self, object_layers)
+    }
+
+    /// Bambu Studio's `Layer::make_perimeters` (Layer.cpp:201-400), described at `make_perimeters_in_object`.
+    pub fn make_perimeters_in_object_bambu(&mut self, object_layers: Option<&[Layer]>) -> Result<()> {
         let print_z = self.print_z;
         let height = self.height;
         let id = self.id;

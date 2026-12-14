@@ -553,7 +553,7 @@ fn bytes_to_string(b: &[u8]) -> String {
 }
 
 /// `std::ostringstream << double` with the default flags: `%g`, precision 6.
-pub(crate) fn ostream_double(v: f64) -> String {
+pub fn ostream_double(v: f64) -> String {
     if v.is_nan() {
         // The BSD printf of Apple's libc prints "nan" whatever the sign bit (glibc: "-nan").
         return "nan".to_string();
@@ -995,6 +995,25 @@ pub(crate) fn valid_float_prefix(text: &str) -> bool {
 struct IstreamResult<T> {
     value: Option<T>,
     fail: bool,
+}
+
+/// A `nil` in the text of a vector that cannot hold one (Config.hpp, `deserialize` of the vector classes): an error, or an
+/// item that is left out.
+fn nil_in_a_non_nullable_vector() -> CfgResult<()> {
+    if crate::engine::engine().config_option_vector_skips_nil() {
+        log::warn!("deserialize: skipping nil item in non-nullable vector");
+        return Ok(());
+    }
+    Err(ConfigurationError::new("Deserializing nil into a non-nullable object"))
+}
+
+/// `std::istringstream(str) >> value;` for `double`; returns `!iss.fail()`.
+pub fn istringstream_double(str: &[u8], value: &mut f64) -> bool {
+    let r = istream_double(str);
+    if let Some(v) = r.value {
+        *value = v;
+    }
+    !r.fail
 }
 
 /// `std::istringstream iss(str); iss >> value;` for `double`, libc++
@@ -2892,6 +2911,10 @@ impl<const NULLABLE: bool> ConfigOptionFloatsTempl<NULLABLE> {
         if !append {
             values.clear();
         }
+        if str.is_empty() && crate::engine::engine().config_option_floats_reads_empty_as_zero() {
+            values.push(0.0);
+            return Ok(true);
+        }
         // FIDELITY-NOTE: `double value; iss >> value;` leaves `value` uninitialized when the item
         // is empty (the stream sentry fails on an empty string). The C++ then pushes whatever the
         // stack slot holds; here that slot starts at 0 and keeps the value of the previous item.
@@ -2902,7 +2925,8 @@ impl<const NULLABLE: bool> ConfigOptionFloatsTempl<NULLABLE> {
                 if NULLABLE {
                     values.push(Self::nil_value());
                 } else {
-                    return Err(ConfigurationError::new("Deserializing nil into a non-nullable object"));
+                    nil_in_a_non_nullable_vector()?;
+                    continue;
                 }
             } else {
                 if let Some(v) = istream_double(item_str).value {
@@ -3236,7 +3260,8 @@ impl<const NULLABLE: bool> ConfigOption for ConfigOptionIntsTempl<NULLABLE> {
                 if NULLABLE {
                     self.values.push(Self::nil_value());
                 } else {
-                    return Err(ConfigurationError::new("Deserializing nil into a non-nullable object"));
+                    nil_in_a_non_nullable_vector()?;
+                    continue;
                 }
             } else {
                 if let Some(v) = istream_int(item_str).value {
@@ -3907,7 +3932,8 @@ impl<const NULLABLE: bool> ConfigOption for ConfigOptionFloatsOrPercentsTempl<NU
                 if NULLABLE {
                     self.values.push(Self::nil_value());
                 } else {
-                    return Err(ConfigurationError::new("Deserializing nil into a non-nullable object"));
+                    nil_in_a_non_nullable_vector()?;
+                    continue;
                 }
             } else {
                 let percent = item_str.contains(&b'%');
@@ -4619,7 +4645,8 @@ impl<const NULLABLE: bool> ConfigOptionBoolsTempl<NULLABLE> {
                 if NULLABLE {
                     new_value = Self::nil_value();
                 } else {
-                    return Err(ConfigurationError::new("Deserializing nil into a non-nullable object"));
+                    nil_in_a_non_nullable_vector()?;
+                    continue;
                 }
             } else if item_str == b"1" {
                 new_value = 1;
@@ -5116,7 +5143,8 @@ impl<const NULLABLE: bool> ConfigOption for ConfigOptionEnumsGenericTempl<NULLAB
                 if NULLABLE {
                     self.values.push(Self::nil_value());
                 } else {
-                    return Err(ConfigurationError::new("Deserializing nil into a non-nullable object"));
+                    nil_in_a_non_nullable_vector()?;
+                    continue;
                 }
             } else {
                 let keys_map = self.keys_map.expect("ConfigOptionEnumsGenericTempl::keys_map is null");
@@ -6693,6 +6721,68 @@ fn json_to_string(v: &serde_json::Value) -> Result<String, String> {
     }
 }
 
+/// `nlohmann::json`, a value of a settings file.
+pub type JsonValue = serde_json::Value;
+
+/// What `ConfigBase::load_from_json` (Config.cpp) does with an array of a settings file.
+pub enum JsonArray {
+    /// The text that is deserialized.
+    Value(String),
+    /// Not an array of a setting: it is left out.
+    Invalid,
+    /// Not an array of a setting: the rest of the file is not read.
+    InvalidStops,
+}
+
+/// What `ConfigBase::load_from_json` (Config.cpp) does with a key of a settings file that not every engine takes the same.
+pub enum JsonKey {
+    /// A setting.
+    Setting,
+    Skipped,
+    /// Handed back to the caller under this name.
+    KeyValue(&'static str),
+    /// Handed back to the caller under this name as the JSON of the value, unless the caller reads what it inherits too.
+    Dumped(&'static str),
+}
+
+/// Config.cpp:1055-1083 of Bambu Studio, its answer to `Engine::load_from_json_array`.
+pub fn load_from_json_array(optdef: Option<&ConfigOptionDef>, values: &[JsonValue]) -> JsonArray {
+    let mut single_sep = ',';
+    let array_sep = '#'; // currenty not used
+    let mut escape_string_type = false;
+    if let Some(optdef) = optdef {
+        match optdef.r#type {
+            ConfigOptionType::CoStrings => {
+                escape_string_type = true;
+                single_sep = ';';
+            }
+            ConfigOptionType::CoPointsGroups => {
+                single_sep = '#';
+            }
+            _ => {}
+        }
+    }
+
+    // BBS: we only support 2 depth array
+    let mut value_str = String::new();
+    if parse_str_arr(values, single_sep, array_sep, escape_string_type, &mut value_str) {
+        JsonArray::Value(value_str)
+    } else {
+        JsonArray::InvalidStops
+    }
+}
+
+/// Config.cpp:958-993 of Bambu Studio, its answer to `Engine::load_from_json_key`.
+pub fn load_from_json_key(key: &str) -> JsonKey {
+    if iequals(key, BBL_JSON_KEY_IS_CUSTOM) {
+        JsonKey::Skipped
+    } else if iequals(key, BBL_JSON_KEY_INCLUDES) {
+        JsonKey::Dumped(BBL_JSON_KEY_INCLUDES)
+    } else {
+        JsonKey::Setting
+    }
+}
+
 /// Config.cpp:900-942 `parse_str_arr`: BBS: we only support 2 depth array.
 fn parse_str_arr(
     value: &[serde_json::Value],
@@ -6920,6 +7010,12 @@ pub trait ConfigBase: ConfigOptionResolver {
     /// this version of Slic3r, opt_key is cleared by handle_legacy(). handle_legacy() is called
     /// internally by set_deserialize().
     fn handle_legacy(&self, _opt_key: &mut t_config_option_key, _value: &mut String) {}
+    /// Config.hpp `virtual void handle_legacy_composite()` of OrcaSlicer and Snapmaker Orca: called after a config is
+    /// loaded as a whole, to perform composite conversions, for example merging multiple keys into one key. Bambu Studio
+    /// has no such method, see [`crate::engine::Engine::handle_legacy_composite`].
+    fn handle_legacy_composite(&mut self) -> CfgResult<()> {
+        Ok(())
+    }
 
     // Non-virtual methods:
 
@@ -7409,6 +7505,9 @@ pub trait ConfigBase: ConfigOptionResolver {
                 Err(e) => return Err(e),
             }
         }
+        if !crate::engine::engine().config_base_converts_fan_settings() {
+            return Ok(substitutions_ctxt.substitutions);
+        }
         if self.has("close_fan_the_first_x_layers") && !self.has("close_additional_fan_first_x_layers") {
             if let Some(src) = self.option("close_fan_the_first_x_layers").map(|o| o.clone()) {
                 if let Some(dst) = self.optptr_mut("close_additional_fan_first_x_layers", true)? {
@@ -7520,6 +7619,8 @@ pub trait ConfigBase: ConfigOptionResolver {
             let mut is_infill_first = String::new();
             let mut get_wall_sequence = String::new();
             let mut is_project_settings = false;
+            let engine = crate::engine::engine();
+            let converts_fans = engine.config_base_converts_fan_settings();
 
             // parse the json elements: an object iterates its members in key order, null has
             // nothing to iterate, anything else has no key().
@@ -7544,8 +7645,6 @@ pub trait ConfigBase: ConfigOptionResolver {
                 };
                 if iequals(it_key, BBL_JSON_KEY_VERSION) {
                     emplace(key_values, BBL_JSON_KEY_VERSION)?;
-                } else if iequals(it_key, BBL_JSON_KEY_IS_CUSTOM) {
-                    // skip it
                 } else if iequals(it_key, BBL_JSON_KEY_NAME) {
                     emplace(key_values, BBL_JSON_KEY_NAME)?;
                     if it_value.as_str() == Some("project_settings") {
@@ -7567,15 +7666,25 @@ pub trait ConfigBase: ConfigOptionResolver {
                     emplace(key_values, BBL_JSON_KEY_INSTANTIATION)?;
                 } else if !load_inherits_to_config && iequals(it_key, BBL_JSON_KEY_INHERITS) {
                     emplace(key_values, BBL_JSON_KEY_INHERITS)?;
-                } else if !load_inherits_to_config && iequals(it_key, BBL_JSON_KEY_INCLUDES) {
-                    let dumped = serde_json::to_string(it_value).unwrap_or_default();
-                    key_values.entry(BBL_JSON_KEY_INCLUDES.to_string()).or_insert(dumped);
                 } else {
+                    match engine.load_from_json_key(it_key) {
+                        JsonKey::Skipped => continue,
+                        JsonKey::KeyValue(key) => {
+                            emplace(key_values, key)?;
+                            continue;
+                        }
+                        JsonKey::Dumped(key) if !load_inherits_to_config => {
+                            let dumped = serde_json::to_string(it_value).unwrap_or_default();
+                            key_values.entry(key.to_string()).or_insert(dumped);
+                            continue;
+                        }
+                        JsonKey::Dumped(_) | JsonKey::Setting => {}
+                    }
                     let mut opt_key: t_config_option_key = it_key.to_string();
                     let mut value_str = String::new();
 
                     if let serde_json::Value::String(it_str) = it_value {
-                        if opt_key == "reduce_infill_retraction" {
+                        if converts_fans && opt_key == "reduce_infill_retraction" {
                             // Legacy bool: false(0) -> Disabled, true(1) bypass
                             // New profiles that don't set this will get the default "Auto"
                             if it_str == "0" || it_str == "false" {
@@ -7630,30 +7739,14 @@ pub trait ConfigBase: ConfigOptionResolver {
                             }
                         }
 
-                        let mut single_sep = ',';
-                        let array_sep = '#'; // currenty not used
-                        let mut escape_string_type = false;
-                        if let Some(optdef) = optdef {
-                            match optdef.r#type {
-                                ConfigOptionType::CoStrings => {
-                                    escape_string_type = true;
-                                    single_sep = ';';
+                        match crate::engine::engine().load_from_json_array(optdef, it_arr) {
+                            JsonArray::Value(value_str) => self.set_deserialize(&opt_key, &value_str, substitution_context, false)?,
+                            invalid => {
+                                log::error!("parse {} error, invalid json array for {}", file, it_key);
+                                if matches!(invalid, JsonArray::InvalidStops) {
+                                    break;
                                 }
-                                ConfigOptionType::CoPointsGroups => {
-                                    single_sep = '#';
-                                }
-                                _ => {}
                             }
-                        }
-
-                        // BBS: we only support 2 depth array
-                        let valid = parse_str_arr(it_arr, single_sep, array_sep, escape_string_type, &mut value_str);
-                        if !valid {
-                            log::error!("parse {} error, invalid json array for {}", file, it_key);
-                            break;
-                        }
-                        if valid {
-                            self.set_deserialize(&opt_key, &value_str, substitution_context, false)?;
                         }
                     } else {
                         // should not happen
@@ -7664,7 +7757,7 @@ pub trait ConfigBase: ConfigOptionResolver {
 
             // Migrate: when opening old 3MF that has close_fan_the_first_x_layers but not
             // close_additional_fan_first_x_layers, copy the value to the new key as well.
-            if self.has("close_fan_the_first_x_layers") && !self.has("close_additional_fan_first_x_layers") {
+            if converts_fans && self.has("close_fan_the_first_x_layers") && !self.has("close_additional_fan_first_x_layers") {
                 if let Some(src) = self.option("close_fan_the_first_x_layers").map(|o| o.clone()) {
                     if let Some(dst) = self.optptr_mut("close_additional_fan_first_x_layers", true)? {
                         dst.set(&*src)?;
@@ -7687,7 +7780,7 @@ pub trait ConfigBase: ConfigOptionResolver {
             // does not set it explicitly, so both fans keep running at the same speed for
             // every preset and 3MF written before the optional fan became configurable.
             for keys in S_AUX_FAN_STANDARD_TO_OPTIONAL_KEYS.iter() {
-                if !self.has(keys.0) || self.has(keys.1) {
+                if !converts_fans || !self.has(keys.0) || self.has(keys.1) {
                     continue;
                 }
                 let src = match self.option(keys.0).map(|o| o.clone()) {
@@ -7698,7 +7791,7 @@ pub trait ConfigBase: ConfigOptionResolver {
                     dst.set(&*src)?;
                 }
             }
-            if self.has("different_settings_to_system") {
+            if converts_fans && self.has("different_settings_to_system") {
                 if let Some(diff_opt) = different_settings_to_system_mut(self, false)? {
                     for diff_str in diff_opt.iter_mut() {
                         for keys in S_AUX_FAN_STANDARD_TO_OPTIONAL_KEYS.iter() {
@@ -7811,6 +7904,8 @@ pub trait ConfigBase: ConfigOptionResolver {
                     }
                 }
             }
+            // Do legacy conversion on a completely loaded dictionary.
+            self.handle_legacy_composite().map_err(Thrown::Config)?;
             Ok(0)
         };
         match body() {
@@ -7923,6 +8018,8 @@ pub trait ConfigBase: ConfigOptionResolver {
                 Err(e) => return Err(e),
             }
         }
+        // Do legacy conversion on a completely loaded dictionary.
+        self.handle_legacy_composite()?;
         Ok(substitutions_ctxt.substitutions)
     }
 
@@ -8039,6 +8136,8 @@ pub trait ConfigBase: ConfigOptionResolver {
             end = start;
         }
 
+        // Do legacy conversion on a completely loaded dictionary.
+        self.handle_legacy_composite()?;
         Ok(num_key_value_pairs)
     }
 
@@ -8058,7 +8157,7 @@ pub trait ConfigBase: ConfigOptionResolver {
         let mut header_end_pos = 0usize;
         {
             // BBS
-            let bambuslicer_gcode_header = format!("; {}", crate::utils::slic3r_app_name());
+            let gcode_headers = crate::engine::engine().gcode_file_headers();
 
             let mut header_found = false;
             while line_idx < lines.len() {
@@ -8073,7 +8172,7 @@ pub trait ConfigBase: ConfigOptionResolver {
                 }
                 line_c = skip_whitespaces(header, line_c);
                 // BBS
-                if header[line_c..].starts_with(bambuslicer_gcode_header.as_bytes()) {
+                if gcode_headers.iter().any(|h| header[line_c..].starts_with(h.as_bytes())) {
                     header_found = true;
                     break;
                 }
@@ -8096,6 +8195,17 @@ pub trait ConfigBase: ConfigOptionResolver {
             // ; CONFIG_BLOCK_END
             let mut begin_found = false;
             let mut end_found = false;
+            if let Some(thumbnails) = crate::engine::engine().gcode_file_thumbnails(&lines[line_idx..]) {
+                for (thumb_key, thumb_content) in &thumbnails {
+                    if self.has(thumb_key) {
+                        self.set_deserialize(thumb_key, thumb_content, &mut substitutions_ctxt, false)?;
+                    } else {
+                        log::warn!("load_from_gcode_file: no config option for thumbnail block {}, skipping", thumb_key);
+                    }
+                }
+                // ifs.seekg(0)
+                line_idx = 0;
+            }
             while line_idx < lines.len() {
                 let line = lines[line_idx];
                 line_idx += 1;
@@ -8150,6 +8260,9 @@ pub trait ConfigBase: ConfigOptionResolver {
             log::error!("{}", m);
             return Err(runtime_error(m));
         }
+
+        // Do legacy conversion on a completely loaded dictionary.
+        self.handle_legacy_composite()?;
 
         log::info!("finished to parse_file {}", file);
         Ok(substitutions_ctxt.substitutions)

@@ -66,6 +66,19 @@ default-members = ["."]
 debug-assertions = false
 opt-level = 3
 
+# The engines' own crates hold engine code too.
+[profile.dev.package.libslic3r-bambu]
+debug-assertions = false
+opt-level = 3
+
+[profile.dev.package.libslic3r-orca]
+debug-assertions = false
+opt-level = 3
+
+[profile.dev.package.libslic3r-snapmaker]
+debug-assertions = false
+opt-level = 3
+
 # The affine kernels formerly compiled inside the engine crate with this optimization level.
 [profile.dev.package.eigen-transform]
 opt-level = 3
@@ -107,6 +120,14 @@ opt-level = 3
 # limits (the i32 ClipperLib path, for one) that a release build would pass
 # over silently. See crates/libslic3r/HANDOFF.md, "Test status".
 [profile.test.package.libslic3r]
+debug-assertions = true
+opt-level = 3
+
+[profile.test.package.libslic3r-snapmaker]
+debug-assertions = true
+opt-level = 3
+
+[profile.test.package.libslic3r-orca]
 debug-assertions = true
 opt-level = 3
 

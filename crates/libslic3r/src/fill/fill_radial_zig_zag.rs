@@ -23,6 +23,7 @@
 //   #include "../Line.hpp"
 //   #include "../Point.hpp"
 //   #include "../Polygon.hpp"
+use crate::libslic3r::PointRound;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::Mutex;
@@ -164,7 +165,7 @@ pub(crate) fn polygon_centroid(poly: &Polygon) -> Point {
         }
     }
     let d = 3.0 * area_sum;
-    Point::new((c.0 / d).round_ties_even() as Coord, (c.1 / d).round_ties_even() as Coord)
+    Point::new((c.0 / d).point_round() as Coord, (c.1 / d).point_round() as Coord)
 }
 
 /// FillRadialZigZag.hpp:16-26 — `struct RadialRay`

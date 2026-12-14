@@ -329,7 +329,7 @@ impl GCodeLine {
     /// GCodeReader.hpp:39: float dist_X(const GCodeReader &reader) const
     pub fn dist_x(&self, reader: &GCodeReader) -> f32 {
         if self.has(Axis::X) {
-            self.x() - reader.x()
+            reader.distance_to(Axis::X, self.x())
         } else {
             0.0
         }
@@ -337,7 +337,7 @@ impl GCodeLine {
     /// GCodeReader.hpp:40
     pub fn dist_y(&self, reader: &GCodeReader) -> f32 {
         if self.has(Axis::Y) {
-            self.y() - reader.y()
+            reader.distance_to(Axis::Y, self.y())
         } else {
             0.0
         }
@@ -345,7 +345,7 @@ impl GCodeLine {
     /// GCodeReader.hpp:41
     pub fn dist_z(&self, reader: &GCodeReader) -> f32 {
         if self.has(Axis::Z) {
-            self.z() - reader.z()
+            reader.distance_to(Axis::Z, self.z())
         } else {
             0.0
         }
@@ -367,12 +367,12 @@ impl GCodeLine {
     /// }
     pub fn dist_xy(&self, reader: &GCodeReader) -> f32 {
         let x = if self.has(Axis::X) {
-            self.x() - reader.x()
+            reader.distance_to(Axis::X, self.x())
         } else {
             0.0
         };
         let y = if self.has(Axis::Y) {
-            self.y() - reader.y()
+            reader.distance_to(Axis::Y, self.y())
         } else {
             0.0
         };
@@ -573,6 +573,13 @@ impl GCodeLine {
         }
         true
     }
+
+    /// Snapmaker Orca's GCodeReader.hpp:86-91 `static std::string extract_cmd(const std::string& gcode_line)`
+    pub fn extract_cmd(gcode_line: &str) -> String {
+        let buf = gcode_line.as_bytes();
+        let cmd = skip_whitespaces(buf, 0);
+        gcode_line[cmd..skip_word(buf, cmd)].to_string()
+    }
 }
 
 impl Default for GCodeLine {
@@ -606,6 +613,9 @@ pub struct GCodeReader {
     m_verbose: bool,
     /// GCodeReader.hpp:191: bool m_parsing{ false };
     m_parsing: bool,
+    /// Snapmaker Orca's GCodeReader.hpp:192 `bool m_relative_xyz{ false };`: G91 is in effect. Always false for an
+    /// engine whose reader does not follow it.
+    m_relative_xyz: bool,
 }
 
 impl GCodeReader {
@@ -616,6 +626,7 @@ impl GCodeReader {
             m_position: [0.0; NUM_AXES],
             m_verbose: false,
             m_parsing: false,
+            m_relative_xyz: false,
         };
         r.reset();
         r
@@ -624,6 +635,22 @@ impl GCodeReader {
     /// GCodeReader.hpp:98: void reset() { memset(m_position, 0, sizeof(m_position)); }
     pub fn reset(&mut self) {
         self.m_position = [0.0; NUM_AXES];
+        self.m_relative_xyz = false;
+    }
+
+    /// Snapmaker Orca's GCodeReader.hpp:104-105. True while G91 (relative XYZ mode) is in effect; G90 restores absolute
+    /// mode.
+    pub fn relative_xyz(&self) -> bool {
+        self.m_relative_xyz
+    }
+
+    /// The way to the value a line gives for the X, Y or Z axis: in relative mode it is the way itself.
+    fn distance_to(&self, axis: Axis, value: f32) -> f32 {
+        if self.m_relative_xyz {
+            value
+        } else {
+            value - self.m_position[axis.index()]
+        }
     }
 
     /// GCodeReader.cpp:19-22: void GCodeReader::apply_config(const GCodeConfig &config)
@@ -765,6 +792,12 @@ impl GCodeReader {
         if at(buf, command.0) == b'G' {
             // int cmd_len = int(command.second - command.first);
             let cmd_len = command.1 - command.0;
+            if cmd_len == 3 && at(buf, command.0 + 1) == b'9' && matches!(at(buf, command.0 + 2), b'0' | b'1') {
+                // G90: absolute XYZ mode, G91: relative XYZ mode
+                self.m_relative_xyz = at(buf, command.0 + 2) == b'1' && crate::engine::engine().g_code_reader_follows_relative_xyz();
+                return;
+            }
+            let is_g92 = cmd_len == 3;
             // BBS: add support of G2 and G3
             // if ((cmd_len == 2 && (command.first[1] == '0'||'1'||'2'||'3')) ||
             //     (cmd_len == 3 && command.first[1] == '9' && command.first[2] == '2'))
@@ -780,7 +813,12 @@ impl GCodeReader {
                     let ax = axis_from_index(i);
                     // if (gline.has(Axis(i))) m_position[i] = gline.value(Axis(i));
                     if gline.has(ax) {
-                        self.m_position[i] = gline.value(ax);
+                        // In G91 mode G0/G1/G2/G3 X/Y/Z values are increments; G92 always sets the position.
+                        if self.m_relative_xyz && !is_g92 && i <= Axis::Z.index() {
+                            self.m_position[i] += gline.value(ax);
+                        } else {
+                            self.m_position[i] = gline.value(ax);
+                        }
                     }
                 }
             }

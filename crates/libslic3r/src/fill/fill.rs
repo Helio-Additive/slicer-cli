@@ -724,14 +724,13 @@ fn group_fills_lower(
                 // surface_height, layer.id() == 0 || starts_at_object_base) (PrintRegion.cpp:21-50,
                 // the config-level core over the wired hierarchy)
                 let region_flow = || {
-                    crate::print_region::flow_from_configs(
+                    crate::print_region::print_region_flow(
+                        object.print().config(),
+                        object_config,
+                        region_config,
                         extrusion_role,
                         surface_thickness,
                         layer.id() == 0 || starts_at_object_base,
-                        object.print().config().initial_layer_line_width,
-                        object_config.line_width,
-                        object.print().config().nozzle_diameter,
-                        region_config,
                     )
                     .map_err(crate::Error::Config)
                 };
@@ -815,14 +814,13 @@ fn group_fills_lower(
                     // C++: layerm.region().flow(*layer.object(), frInfill, layer.object()->config().layer_height, false).spacing()
                     // (the shared config-level core of PrintRegion::flow, over
                     // the wired Arc hierarchy)
-                    params.spacing = crate::print_region::flow_from_configs(
+                    params.spacing = crate::print_region::print_region_flow(
+                        object.print().config(),
+                        object_config,
+                        region_config,
                         FlowRole::Infill,
                         object_config.layer_height,
                         false,
-                        object.print().config().initial_layer_line_width,
-                        object_config.line_width,
-                        object.print().config().nozzle_diameter,
-                        region_config,
                     )
                     .map_err(crate::Error::Config)?
                     .spacing();

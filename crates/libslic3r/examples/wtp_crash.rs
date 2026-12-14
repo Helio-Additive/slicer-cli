@@ -43,6 +43,7 @@ fn main() {
         wall_transition_angle: 10.0,
         wall_transition_filter_deviation: 0.1,
         wall_distribution_count: 1,
+        ..Default::default()
     };
     let mut wtp = WallToolPaths::new(outline, bw0, bwx, ic, w0i, lh, params);
     let paths = wtp.generate();

@@ -131,18 +131,7 @@ impl PrintRegion {
     ) -> Result<Flow, String> {
         // PrintRegion.cpp:23
         // C++: const PrintConfig &print_config = object.print()->config();
-        let print_config = object.print().config();
-        // PrintRegion.cpp:24-49 — shared with LayerRegion::flow/bridging_flow,
-        // which reach the same configs through their stored Arc snapshots.
-        flow_from_configs(
-            role,
-            layer_height,
-            first_layer,
-            print_config.initial_layer_line_width,
-            object.config().line_width,
-            print_config.nozzle_diameter,
-            &self.config,
-        )
+        print_region_flow(object.print().config(), object.config(), &self.config, role, layer_height, first_layer)
     }
 
     // PrintRegion.cpp:52
@@ -291,6 +280,39 @@ pub(crate) fn region_extruder(
     }
     // PrintRegion.cpp:18
     Ok(extruder as u32)
+}
+
+/// `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer) const`
+/// (PrintRegion.cpp) of the region `region_config`, as the installed engine has it.
+pub fn print_region_flow(
+    print_config: &crate::print_config::PrintConfig,
+    object_config: &crate::print_config::PrintObjectConfig,
+    region_config: &PrintRegionConfig,
+    role: FlowRole,
+    layer_height: CoordF,
+    first_layer: bool,
+) -> Result<Flow, String> {
+    crate::engine::engine().print_region_flow(print_config, object_config, region_config, role, layer_height, first_layer)
+}
+
+/// Bambu Studio's `PrintRegion::flow` (PrintRegion.cpp:21-50).
+pub fn print_region_flow_bambu(
+    print_config: &crate::print_config::PrintConfig,
+    object_config: &crate::print_config::PrintObjectConfig,
+    region_config: &PrintRegionConfig,
+    role: FlowRole,
+    layer_height: CoordF,
+    first_layer: bool,
+) -> Result<Flow, String> {
+    flow_from_configs(
+        role,
+        layer_height,
+        first_layer,
+        print_config.initial_layer_line_width,
+        object_config.line_width,
+        print_config.nozzle_diameter,
+        region_config,
+    )
 }
 
 // PrintRegion.cpp:24-49 — the config-level body of `PrintRegion::flow`,

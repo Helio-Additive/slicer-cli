@@ -345,6 +345,18 @@ impl BridgeDetector {
     // because the inner side of the ring hangs over the hole and never lands on an anchor.
     // The defaults of the C++ are `angle = -1, precise = false`.
     pub fn coverage(&self, angle: CoordF, precise: bool) -> Polygons {
+        let mut covered = self.coverage_unclipped(angle, precise);
+        if angle != -1. || self.angle != -1. {
+            // Intersect trapezoids with actual bridge area to remove extra margins and append it to result.
+            // intersection(const ExPolygons &, const Polygons &): ClipperUtils.cpp
+            covered = cu::clipper_paths(ClipType::ctIntersection, &cu::expolygons_provider(&self.expolygons), &cu::polygons_provider(&covered), ApplySafetyOffset::No);
+        }
+        covered
+    }
+
+    /// [`Self::coverage`] before its last step, the intersection with the bridge area: Snapmaker Orca
+    /// (BridgeDetector.cpp:402 there) and OrcaSlicer leave that step out.
+    pub fn coverage_unclipped(&self, angle: CoordF, precise: bool) -> Polygons {
         let mut angle = angle;
         if angle == -1. {
             angle = self.angle;
@@ -436,10 +448,7 @@ impl BridgeDetector {
             // Unite the trapezoids before rotation, as the rotation creates tiny gaps and intersections between the trapezoids
             // instead of exact overlaps.
             covered = cu::union_(&covered);
-            // Intersect trapezoids with actual bridge area to remove extra margins and append it to result.
             polygons_rotate(&mut covered, -(PI / 2.0 - angle));
-            // intersection(const ExPolygons &, const Polygons &): ClipperUtils.cpp
-            covered = cu::clipper_paths(ClipType::ctIntersection, &cu::expolygons_provider(&self.expolygons), &cu::polygons_provider(&covered), ApplySafetyOffset::No);
             // (#if 0: the SVG dump)
         }
         covered

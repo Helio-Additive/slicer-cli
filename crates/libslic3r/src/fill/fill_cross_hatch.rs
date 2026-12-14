@@ -12,6 +12,7 @@
 //   #include "../Surface.hpp"
 //   #include <cmath>
 //   #include "FillCrossHatch.hpp"
+use crate::libslic3r::PointRound;
 use super::{connect_infill_expolygon, multiline_fill, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{align_to_grid_point, BoundingBox, ExPolygon, Point, PointF, Polyline};
@@ -37,7 +38,7 @@ fn scale_(val: f64) -> f64 {
 /// `f64::round_ties_even`.
 #[inline]
 fn point_round(x: f64, y: f64) -> Point {
-    Point::new(x.round_ties_even() as Coord, y.round_ties_even() as Coord)
+    Point::new(x.point_round() as Coord, y.point_round() as Coord)
 }
 
 /// `Point(const Vec2d &rhs)` — Point.hpp:181

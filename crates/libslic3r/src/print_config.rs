@@ -17760,6 +17760,10 @@ pub mod config_def {
         fn handle_legacy(&self, opt_key: &mut t_config_option_key, value: &mut String) {
             PrintConfigDef::handle_legacy(opt_key, value);
         }
+        /// PrintConfig.hpp `void handle_legacy_composite() override` of OrcaSlicer and Snapmaker Orca.
+        fn handle_legacy_composite(&mut self) -> CfgResult<()> {
+            crate::engine::engine().handle_legacy_composite(self)
+        }
     }
 
     impl DynamicPrintConfig {
@@ -17779,8 +17783,25 @@ pub mod config_def {
             c
         }
 
-        /// PrintConfig.cpp:8710-8757 `void DynamicPrintConfig::normalize_fdm()`
+        /// `void DynamicPrintConfig::normalize_fdm()` (PrintConfig.cpp), the engine's.
         pub fn normalize_fdm(&mut self) -> CfgResult<()> {
+            crate::engine::engine().normalize_fdm(self)
+        }
+
+        /// `void DynamicPrintConfig::normalize_fdm_1()` (PrintConfig.cpp), the engine's: normalize_fdm divided into 2 steps
+        /// called one by one in Print::Apply.
+        pub fn normalize_fdm_1(&mut self) -> CfgResult<()> {
+            crate::engine::engine().normalize_fdm_1(self)
+        }
+
+        /// `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, ...)`
+        /// (PrintConfig.cpp), the engine's. Only Bambu Studio's takes `ori_values`.
+        pub fn normalize_fdm_2(&mut self, num_objects: i32, used_filaments: i32, ori_values: Option<&mut DynamicConfig>) -> CfgResult<t_config_option_keys> {
+            crate::engine::engine().normalize_fdm_2(self, num_objects, used_filaments, ori_values)
+        }
+
+        /// PrintConfig.cpp:8710-8757, Bambu Studio's [`Self::normalize_fdm`].
+        pub fn normalize_fdm_bambu(&mut self) -> CfgResult<()> {
             if self.has("extruder") {
                 let extruder = self.option("extruder").unwrap().get_int()?;
                 self.erase("extruder");
@@ -17834,9 +17855,8 @@ pub mod config_def {
             Ok(())
         }
 
-        /// PrintConfig.cpp:8758-8811 `void DynamicPrintConfig::normalize_fdm_1()`: normalize_fdm
-        /// divided into 2 steps called one by one in Print::Apply.
-        pub fn normalize_fdm_1(&mut self) -> CfgResult<()> {
+        /// PrintConfig.cpp:8758-8811, Bambu Studio's [`Self::normalize_fdm_1`].
+        pub fn normalize_fdm_1_bambu(&mut self) -> CfgResult<()> {
             if self.has("extruder") {
                 let extruder = self.option("extruder").unwrap().get_int()?;
                 self.erase("extruder");
@@ -17894,13 +17914,14 @@ pub mod config_def {
             Ok(())
         }
 
-        /// PrintConfig.cpp:8813-8882 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, DynamicConfig *ori_values)`
+        /// PrintConfig.cpp:8813-8882 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, DynamicConfig *ori_values)`,
+        /// Bambu Studio's [`Self::normalize_fdm_2`].
         ///
         /// FIDELITY-NOTE: the C++ holds pointers to "enable_prime_tower" and
         /// "independent_support_layer_height" at once; here each is looked up where it is used
         /// (the second is created at the same point as in the C++). "print_sequence" and
         /// "timelapse_type" are read with getInt(), see min_object_distance.
-        pub fn normalize_fdm_2(&mut self, num_objects: i32, used_filaments: i32, mut ori_values: Option<&mut DynamicConfig>) -> CfgResult<t_config_option_keys> {
+        pub fn normalize_fdm_2_bambu(&mut self, num_objects: i32, used_filaments: i32, mut ori_values: Option<&mut DynamicConfig>) -> CfgResult<t_config_option_keys> {
             let mut changed_keys: t_config_option_keys = Vec::new();
             let ept_exists = opt_value::<bool>(&*self, "enable_prime_tower", ConfigOptionType::CoBool).is_some();
             if used_filaments > 0 && ept_exists {
@@ -19238,8 +19259,18 @@ pub mod config_def {
             Ok(out)
         }
 
-        /// PrintConfig.cpp:8935-8951 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
+        /// `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)` (PrintConfig.cpp), the engine's.
         pub fn set_num_extruders(&mut self, num_extruders: u32) -> CfgResult<()> {
+            crate::engine::engine().set_num_extruders(self, num_extruders)
+        }
+
+        /// `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)` (PrintConfig.cpp), the engine's.
+        pub fn set_num_filaments(&mut self, num_filaments: u32) -> CfgResult<()> {
+            crate::engine::engine().set_num_filaments(self, num_filaments)
+        }
+
+        /// PrintConfig.cpp:8935-8951, Bambu Studio's [`Self::set_num_extruders`].
+        pub fn set_num_extruders_bambu(&mut self, num_extruders: u32) -> CfgResult<()> {
             let defaults = static_print_config_defaults("FullPrintConfig");
             for key in print_config_def().extruder_option_keys() {
                 if key == "default_filament_profile" {
@@ -19258,8 +19289,8 @@ pub mod config_def {
             Ok(())
         }
 
-        /// PrintConfig.cpp:8953-8968 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)` (BBS)
-        pub fn set_num_filaments(&mut self, num_filaments: u32) -> CfgResult<()> {
+        /// PrintConfig.cpp:8953-8968 (BBS), Bambu Studio's [`Self::set_num_filaments`].
+        pub fn set_num_filaments_bambu(&mut self, num_filaments: u32) -> CfgResult<()> {
             let defaults = static_print_config_defaults("FullPrintConfig");
             for key in print_config_def().filament_option_keys() {
                 if key == "default_filament_profile" {

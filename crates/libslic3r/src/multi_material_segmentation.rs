@@ -16,6 +16,7 @@
 //! annotations are not stored on the Rust ModelVolume) and `slice_mesh_slabs` (not
 //! ported); those are documented as BLOCKED below and not faked.
 
+use crate::libslic3r::PointRound;
 use boostvoronoi::prelude as bv;
 
 use crate::clipper_utils::{
@@ -5078,8 +5079,8 @@ pub fn multi_material_segmentation_by_painting_tier1(
                 let pin_lrint = crate::faithful_gate("MMS_PAINT_LRINT");
                 let lrint_pt = |v: Vec3f| -> Point {
                     Point::new(
-                        (v.x as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord,
-                        (v.y as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord,
+                        (v.x as f64 / crate::libslic3r::scaling_factor()).point_round() as Coord,
+                        (v.y as f64 / crate::libslic3r::scaling_factor()).point_round() as Coord,
                     )
                 };
                 let mut line_to_test = if pin_lrint {

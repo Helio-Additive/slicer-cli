@@ -3,6 +3,7 @@
 //! This module provides axis-aligned bounding box (AABB) types,
 //! mirroring BambuStudio's BoundingBox classes.
 
+use crate::libslic3r::PointRound;
 use super::{Point, Point3, Point3F, PointF};
 use crate::{unscale, Coord, CoordF};
 use serde::{Deserialize, Serialize};
@@ -317,7 +318,7 @@ impl BoundingBox {
     ///
     /// BoundingBox.cpp:211-217
     pub fn offset(&mut self, delta: CoordF) {
-        let v = delta.round_ties_even() as Coord;
+        let v = delta.point_round() as Coord;
         self.min.x -= v;
         self.min.y -= v;
         self.max.x += v;

@@ -87,6 +87,7 @@ fn class_of(e: &PlaceholderParserException) -> &'static str {
         PlaceholderParserException::FlowErrorMissingVariable(_) => "FEMV",
         PlaceholderParserException::RuntimeError(_) => "RE",
         PlaceholderParserException::ConfigurationError(_) => "CE",
+        PlaceholderParserException::LengthError(_) => "EX",
     }
 }
 

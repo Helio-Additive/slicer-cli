@@ -62,6 +62,7 @@
 //!   - `sample_in_expolygons`                   (RegionExpansion.cpp:253-276)
 //!   - `merge_expansions_into_expolygons`       (RegionExpansion.cpp:564-615)
 
+use crate::libslic3r::PointRound;
 use crate::clipper_utils::{
     closing, diff_pl, difference, expolygons_to_polylines, grow, intersection, offset2_ex_clib,
     offset_expolygons, union_ex, union_safety_offset_ex_expolygons, OffsetJoinType,
@@ -82,7 +83,7 @@ use std::f64::consts::PI;
 use crate::aabb_tree_lines::tree2d;
 
 /// RegionExpansion.cpp:240 — `static AABBTreeBBoxes build_aabb_tree_over_expolygons(const ExPolygons &expolygons)`
-fn build_aabb_tree_over_expolygons(expolygons: &[ExPolygon]) -> tree2d::Tree {
+pub fn build_aabb_tree_over_expolygons(expolygons: &[ExPolygon]) -> tree2d::Tree {
     // RegionExpansion.cpp:242-243 — Calculate bounding boxes of internal slices.
     let mut bboxes: Vec<tree2d::BoundingBoxWrapper> = Vec::with_capacity(expolygons.len());
     // RegionExpansion.cpp:245-246 — `bboxes.emplace_back(i, get_extents(expolygons[i].contour));`
@@ -100,7 +101,7 @@ fn build_aabb_tree_over_expolygons(expolygons: &[ExPolygon]) -> tree2d::Tree {
 /// RegionExpansion.cpp:253-276 — `static int sample_in_expolygons(...)`
 ///
 /// Returns the index of the boundary expolygon that contains `sample`, or `-1`.
-fn sample_in_expolygons(aabb_tree: &tree2d::Tree, expolygons: &[ExPolygon], sample: &Point) -> i32 {
+pub fn sample_in_expolygons(aabb_tree: &tree2d::Tree, expolygons: &[ExPolygon], sample: &Point) -> i32 {
     // RegionExpansion.cpp:259
     let mut out: i32 = -1;
     // RegionExpansion.cpp:260-274
@@ -749,7 +750,7 @@ fn propagate_waves_faithful(
                             bbox.merge_point(Point::new(pt.x as i64, pt.y as i64));
                         }
                     }
-                    let inflate = params.scaled.max_inflation.round_ties_even() as crate::Coord;
+                    let inflate = params.scaled.max_inflation.point_round() as crate::Coord;
                     let trimmed = crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_expolygon(
                         bnd,
                         &bbox.expanded(inflate),
@@ -2083,7 +2084,7 @@ fn get_grouped_bridges(
 /// perpendicular to the bridge direction. If there are no floating edges
 /// (fully anchored), uses principal component analysis to find the shortest
 /// bridge span direction.
-fn detect_bridging_direction_from_lines(
+pub fn detect_bridging_direction_from_lines(
     floating_edges: &[Line],
     overhang_polygons: &[Polygon],
 ) -> (PointF, f64) {
@@ -2999,7 +3000,7 @@ fn partition_bridge_anchors(
     for istep in 1..=max_steps {
         let dist: f32 = step * istep as f32;
         // BoundingBox::inflated(coordf_t) offsets by Point(delta, delta), lrint.
-        let inflate = ((dist + step) as f64).round_ties_even() as crate::Coord;
+        let inflate = ((dist + step) as f64).point_round() as crate::Coord;
         let clip_box = vec![contested_bbox.expanded(inflate).polygon()];
         // Reached before this step or by a lower group in this step.
         let mut taken = reached_before.clone();

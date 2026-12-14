@@ -65,6 +65,7 @@
 //!   - compSecondMoment(ExPolygons, double, double) Brim.cpp:684
 //!   - optimize_polylines_by_reversing(Polylines*)  Brim.cpp:1146
 
+use crate::libslic3r::PointRound;
 use crate::clipper_utils::{closing, OffsetJoinType};
 use crate::geometry::{cross2f, ExPolygon, ExPolygons, PointF, Polygon, Polylines};
 use crate::libslic3r::EPSILON;
@@ -190,7 +191,7 @@ fn pin_centroid(poly: &Polygon) -> (f64, f64) {
     // Point(Vec2d(c / (3. * area_sum))): Point.hpp:181 `explicit Point(const Vec2d&)` rounds
     // (`coord_t(lrint(...))`). (`geometry::Polygon::centroid` truncates here.)
     let d = 3.0 * area_sum;
-    ((cx / d).round_ties_even() as i32 as f64, (cy / d).round_ties_even() as i32 as f64)
+    ((cx / d).point_round() as i32 as f64, (cy / d).point_round() as i32 as f64)
 }
 
 // BBS: second moment of area of a polygon
@@ -1387,6 +1388,7 @@ pub mod comp_second_moment_of_expolygons {
 
 /// Brim.cpp:560-883 over `print::faithful::Print`.
 pub mod auto_width {
+    use crate::libslic3r::PointRound;
     use super::comp_second_moment_expolygons;
     use crate::config::ConfigOptionResolver;
     use crate::flow::{Flow, FlowRole};
@@ -1690,8 +1692,8 @@ pub mod auto_width {
                 let angle = (2.0 * std::f64::consts::PI * i as f64) / POLY_SIDE_COUNT as f64;
                 // Point(double, double) rounds (lrint)
                 point_round.points.push(Point::new(
-                    (size_ear as f64 * angle.cos()).round_ties_even() as i64,
-                    (size_ear as f64 * angle.sin()).round_ties_even() as i64,
+                    (size_ear as f64 * angle.cos()).point_round() as i64,
+                    (size_ear as f64 * angle.sin()).point_round() as i64,
                 ));
             }
             // Brim.cpp:852-857
@@ -1751,6 +1753,7 @@ pub mod auto_width {
 /// them take them as `extruder_params` and `print_speed_map`. Nothing of the engine's slicing path calls this
 /// module: the live path prints its brim through the earlier code of print.rs.
 pub mod loops {
+    use crate::libslic3r::PointRound;
     use super::areas::{
         append_and_translate, append_and_translate_map, append_and_translate_polygons, diff_ex_ee, expolygon_of_contour, first_support_layer_contours,
         get_object, get_print_bottom_layers_expolygons, get_top_level_objects_with_brim, inner_brim_area, inner_brim_area_map, object_config_float,
@@ -2153,7 +2156,7 @@ pub mod loops {
                 expoly_from_lines
                     .last_mut()
                     .unwrap()
-                    .translate(Point::new(scale_(tower.pos[0] as f64).round_ties_even() as i64, scale_(tower.pos[1] as f64).round_ties_even() as i64));
+                    .translate(Point::new(scale_(tower.pos[0] as f64).point_round() as i64, scale_(tower.pos[1] as f64).point_round() as i64));
             }
             no_brim_area.extend(expoly_from_lines);
         }
@@ -2163,7 +2166,7 @@ pub mod loops {
             let excl_pts = print_config_points(print, "bed_exclude_area");
             let mut exclude_poly = Polygon::default();
             for i in 0..excl_pts.len() {
-                exclude_poly.points.push(Point::new(scale_(excl_pts[i].x).round_ties_even() as i64, scale_(excl_pts[i].y).round_ties_even() as i64));
+                exclude_poly.points.push(Point::new(scale_(excl_pts[i].x).point_round() as i64, scale_(excl_pts[i].y).point_round() as i64));
                 if i % 4 == 3 {
                     // exclude areas are always rectangles (4 points each)
                     no_brim_area.push(ExPolygon { contour: std::mem::take(&mut exclude_poly), holes: Vec::new() });

@@ -253,8 +253,23 @@ impl ExtrusionLine {
     /// * `allowed_error_distance_squared` - Maximum deviation from original path (squared)
     /// * `maximum_extrusion_area_deviation` - Maximum extrusion area deviation allowed
     ///
-    /// ExtrusionLine.cpp:43-192
+    /// The engine's answer: `Engine::extrusion_line_simplify`.
     pub fn simplify(
+        &mut self,
+        smallest_line_segment_squared: Coord,
+        allowed_error_distance_squared: Coord,
+        maximum_extrusion_area_deviation: Coord,
+    ) {
+        crate::engine::engine().extrusion_line_simplify(
+            self,
+            smallest_line_segment_squared,
+            allowed_error_distance_squared,
+            maximum_extrusion_area_deviation,
+        )
+    }
+
+    /// Bambu Studio's `ExtrusionLine::simplify()`, ExtrusionLine.cpp:43-192.
+    pub fn simplify_bambu(
         &mut self,
         smallest_line_segment_squared: Coord,
         allowed_error_distance_squared: Coord,

@@ -2092,6 +2092,7 @@ fn cli_emit_timelapse_warning(print: &Print) {
     if config.timelapse_type == 1 && !config.enable_prime_tower {
         code += 1 << 2;
     }
+    let code = print.export_timelapse_warning_code().unwrap_or(code);
     if code == 0 {
         return;
     }

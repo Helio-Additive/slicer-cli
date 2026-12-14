@@ -49,7 +49,7 @@ impl BeadingStrategyFactory {
         // Arachne/BeadingStrategy/BeadingStrategyFactory.cpp:34
         // C++: BeadingStrategyPtr ret = std::make_unique<DistributedBeadingStrategy>(preferred_bead_width_inner, preferred_transition_length, transitioning_angle, wall_split_middle_threshold, wall_add_middle_threshold, inward_distributed_center_wall_count);
         let mut ret: BeadingStrategyPtr = Arc::new(DistributedBeadingStrategy::new(
-            preferred_bead_width_inner,
+            crate::engine::engine().beading_strategy_optimal_width(preferred_bead_width_outer, preferred_bead_width_inner, max_bead_count),
             preferred_transition_length,
             transitioning_angle,
             wall_split_middle_threshold,

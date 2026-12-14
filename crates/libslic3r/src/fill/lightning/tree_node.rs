@@ -13,6 +13,7 @@
 // TreeNode.cpp:4 #include "TreeNode.hpp"
 // TreeNode.cpp:6 #include "../../Geometry.hpp"
 
+use crate::libslic3r::PointRound;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -407,8 +408,8 @@ pub fn line_segment_polygons_intersection(
         // TreeNode.cpp:184 — result = Point(visitor.intersection_pt);
         // Point(const Vec2d&) constructs via lrint (round-half-to-even). Point.hpp:181.
         *result = Point::new(
-            visitor.intersection_pt.x.round_ties_even() as Coord,
-            visitor.intersection_pt.y.round_ties_even() as Coord,
+            visitor.intersection_pt.x.point_round() as Coord,
+            visitor.intersection_pt.y.point_round() as Coord,
         );
         // TreeNode.cpp:185 — return true;
         return true;

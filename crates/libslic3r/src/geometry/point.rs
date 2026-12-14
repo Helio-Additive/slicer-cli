@@ -3,6 +3,7 @@
 //! This module provides point types that mirror BambuStudio's Point class,
 //! using scaled integer coordinates for precision.
 
+use crate::libslic3r::PointRound;
 use crate::{scale, unscale, Coord, CoordF};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -132,10 +133,13 @@ impl Point {
 
     /// Calculate the distance to another point.
     ///
-    /// Point.hpp:268-269 (derived from squared distance)
+    /// `(other - *this).cast<double>().norm()`: the squares are doubles, which round above 2^53 (a segment
+    /// longer than 95 mm where a coordinate is a nanometre).
     #[inline]
     pub fn distance(&self, other: &Point) -> CoordF {
-        (self.distance_squared(other) as CoordF).sqrt()
+        let dx = (other.x - self.x) as CoordF;
+        let dy = (other.y - self.y) as CoordF;
+        (dx * dx + dy * dy).sqrt()
     }
 
     /// Alias for distance() - used in some contexts for consistency with C++
@@ -160,10 +164,12 @@ impl Point {
 
     /// Calculate the length (magnitude) of this point as a vector.
     ///
-    /// Point.hpp:144 (derived from length_squared)
+    /// `this->cast<double>().norm()`
     #[inline]
     pub fn length(&self) -> CoordF {
-        (self.length_squared() as CoordF).sqrt()
+        let x = self.x as CoordF;
+        let y = self.y as CoordF;
+        (x * x + y * y).sqrt()
     }
 
     /// Rotate this point by the given angle (in radians) around the origin.
@@ -784,8 +790,8 @@ impl Mul<CoordF> for Point {
     #[inline]
     fn mul(self, scalar: CoordF) -> Self {
         Self {
-            x: (self.x as CoordF * scalar).round_ties_even() as Coord,
-            y: (self.y as CoordF * scalar).round_ties_even() as Coord,
+            x: (self.x as CoordF * scalar).point_round() as Coord,
+            y: (self.y as CoordF * scalar).point_round() as Coord,
         }
     }
 }

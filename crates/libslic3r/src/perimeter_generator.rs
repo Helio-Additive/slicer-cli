@@ -5,6 +5,7 @@
 //! This is a LINE-BY-LINE translation of BambuStudio's perimeter generation.
 //! NO improvements, NO optimizations, EXACT algorithm only.
 
+use crate::libslic3r::PointRound;
 use crate::{
     arachne::utils::extrusion_line::{ExtrusionLine as ArachneExtrusionLine, VariableWidthLines},
     arachne::wall_tool_paths::{WallToolPaths, WallToolPathsParams},
@@ -2723,7 +2724,7 @@ fn thick_polyline_to_extrusion_paths(
 /// the reversal flag returned by `chain_extrusion_entities` for thin walls
 /// (PerimeterGenerator.cpp:487-488). Loops intentionally do nothing
 /// (ExtrusionEntityCollection.cpp:67-75 semantics: reversing a loop is a no-op).
-fn entity_reverse_inplace(entity: &mut ExtrusionEntityType) {
+pub fn entity_reverse_inplace(entity: &mut ExtrusionEntityType) {
     match entity {
         ExtrusionEntityType::Path(p) => p.reverse(),
         ExtrusionEntityType::MultiPath(m) => m.reverse(),
@@ -5406,7 +5407,7 @@ impl PerimeterGenerator {
 /// The value is `(occurrence, is_overhang)`. The container is the one
 /// `region_expansion.rs` emulates for `double` keys; `PointHash`
 /// (Point.hpp:368-372) is `coord_t((89 * 31 + int64_t(x)) * 31 + y)`.
-struct LibcxxUnorderedPointMap {
+pub struct LibcxxUnorderedPointMap {
     /// (hash, key, value, next)
     nodes: Vec<(u64, Point, (usize, bool), Option<usize>)>,
     /// First node of the list (`__p1_.first().__next_`).
@@ -5417,7 +5418,7 @@ struct LibcxxUnorderedPointMap {
 }
 
 impl LibcxxUnorderedPointMap {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { nodes: Vec::new(), head: None, buckets: Vec::new() }
     }
 
@@ -5511,7 +5512,7 @@ impl LibcxxUnorderedPointMap {
     }
 
     /// `operator[]`: the value under `key`, default-constructed if new.
-    fn entry(&mut self, key: Point) -> &mut (usize, bool) {
+    pub fn entry(&mut self, key: Point) -> &mut (usize, bool) {
         let hash = Self::hash(&key);
         let mut bc = self.buckets.len();
         let mut chash = 0usize;
@@ -5562,7 +5563,7 @@ impl LibcxxUnorderedPointMap {
         &mut self.nodes[new_idx].2
     }
 
-    fn in_order(&self) -> Vec<(Point, (usize, bool))> {
+    pub fn in_order(&self) -> Vec<(Point, (usize, bool))> {
         let mut out = Vec::with_capacity(self.nodes.len());
         let mut cur = self.head;
         while let Some(i) = cur {
@@ -6347,7 +6348,7 @@ pub fn traverse_extrusions(
                 nozzle_diameter,
                 perimeter_generator.multi_nozzle_diameter_mode,
             ) / 2.;
-            let v: Coord = delta.round_ties_even() as Coord;
+            let v: Coord = delta.point_round() as Coord;
             bbox.min.x -= v;
             bbox.min.y -= v;
             bbox.max.x += v;
@@ -6566,7 +6567,7 @@ pub fn traverse_extrusions(
 
 /// The ClipperUtils.cpp overloads process_classic calls, with the default join type and miter limit
 /// (ClipperUtils.hpp:31, 37). `delta` is the `const float` of the C++.
-mod pgcu {
+pub mod pgcu {
     use crate::clipper::{ClipType, PolyFillType};
     use crate::clipper_utils as u;
     use crate::clipper_utils::ApplySafetyOffset;
@@ -6933,7 +6934,7 @@ impl PerimeterGenerator {
                         //BBS: get boungding box of last
                         // `last_box.offset(SCALED_EPSILON)`: a Point of doubles, rounded (BoundingBox.hpp:42-47).
                         let mut last_box = crate::geometry::get_extents(&last);
-                        let eps = pg_scale_(crate::libslic3r::EPSILON).round_ties_even() as Coord;
+                        let eps = pg_scale_(crate::libslic3r::EPSILON).point_round() as Coord;
                         last_box.min = Point::new(last_box.min.x - eps, last_box.min.y - eps);
                         last_box.max = Point::new(last_box.max.x + eps, last_box.max.y + eps);
 
@@ -7103,7 +7104,7 @@ impl PerimeterGenerator {
                     let node_of = |node_id: usize, loop_id: usize, contour: &crate::layer::NodeContour| {
                         // `node.bbox = get_extents(node.node_contour.pts); node.bbox.offset(SCALED_EPSILON);`
                         let mut bbox = crate::geometry::BoundingBox::from_points(&contour.pts);
-                        let eps = pg_scale_(crate::libslic3r::EPSILON).round_ties_even() as Coord;
+                        let eps = pg_scale_(crate::libslic3r::EPSILON).point_round() as Coord;
                         bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
                         bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
                         let mut node = crate::layer::LoopNode::new(node_id, loop_id, bbox);
@@ -7264,7 +7265,7 @@ impl PerimeterGenerator {
 /// A polyline of the medial axis as a `ThickPolyline` in the pin's layout (Polyline.hpp:245-285): `widths` is
 /// the C++ `width`, two per segment, in scaled units (not the one per point in millimetres of the legacy
 /// body); `edge_widths` holds the same pairs, which `thicklines()` reads first.
-fn pg_thick_polyline(pl: &crate::geometry::MedialAxisThickPolyline) -> Option<ThickPolyline> {
+pub fn pg_thick_polyline(pl: &crate::geometry::MedialAxisThickPolyline) -> Option<ThickPolyline> {
     if pl.points.len() < 2 || pl.width.is_empty() {
         return None;
     }
@@ -7361,7 +7362,7 @@ fn traverse_loops(
     let overhang_flow = cfg.overhang_flow.as_ref().unwrap_or(&cfg.perimeter_flow);
     let empty: crate::geometry::Polygons = Vec::new();
     // `bbox.offset(SCALED_EPSILON)`: a Point of doubles, rounded (BoundingBox.hpp:42-47).
-    let eps = pg_scale_(crate::libslic3r::EPSILON).round_ties_even() as Coord;
+    let eps = pg_scale_(crate::libslic3r::EPSILON).point_round() as Coord;
 
     // loops is an arrayref of ::Loop objects
     // turn each one into an ExtrusionLoop object
@@ -7849,6 +7850,7 @@ impl PerimeterGenerator {
                     wall_transition_angle: 0.,
                     wall_transition_filter_deviation: 0.,
                     wall_distribution_count: 0,
+                    ..Default::default()
                 };
                 {
                     if cfg.arachne_min_feature_size != 0. {

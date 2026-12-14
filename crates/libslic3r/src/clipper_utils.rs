@@ -3176,7 +3176,7 @@ fn clip_clipper_polygon_with_subject_bbox_points(
 }
 
 // ClipperUtils.cpp:137-142 `Polygon clip_clipper_polygon_with_subject_bbox(const Polygon &src, const BoundingBox &bbox, const bool get_entire_polygons)`
-pub(crate) fn clip_clipper_polygon_with_subject_bbox(
+pub fn clip_clipper_polygon_with_subject_bbox(
     src: &Polygon,
     bbox: &BoundingBox,
     get_entire_polygons: bool,
@@ -4429,6 +4429,7 @@ mod tests {
 /// points of the crate; they stay as they are.
 #[allow(non_snake_case, non_camel_case_types, clippy::too_many_arguments, clippy::type_complexity)]
 pub mod cpp {
+    use crate::libslic3r::PointRound;
     use super::ApplySafetyOffset;
     use crate::clipper::{ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyTree};
     use crate::geometry::{ExPolygon, ExPolygons, Line, Lines, Point, Points, Polygon, Polygons, Polyline, Polylines};
@@ -6331,7 +6332,7 @@ pub mod cpp {
         // BoundingBox.hpp:48 `inflated(coordf_t delta)` over BoundingBox.cpp `offset(coordf_t delta)`: `PointClass v(delta,
         // delta)`, a Point of two doubles (lrint), whether the box is defined or not.
         fn inflated(&self, delta: f64) -> BoundingBox {
-            let v = delta.round_ties_even() as i64;
+            let v = delta.point_round() as i64;
             let mut out = BoundingBox::from_points_minmax(Point::new(self.min.x - v, self.min.y - v), Point::new(self.max.x + v, self.max.y + v));
             // the corners are all the clipping reads
             out.min = Point::new(self.min.x - v, self.min.y - v);

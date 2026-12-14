@@ -80,7 +80,7 @@ impl Mt19937Like {
 
 // FuzzySkin.cpp:19-25
 // Produces a random value between 0 and 1. Thread-safe.
-fn random_value() -> f64 {
+pub fn random_value() -> f64 {
     FUZZY_RNG.with(|rng| rng.borrow_mut().next_f64())
 }
 

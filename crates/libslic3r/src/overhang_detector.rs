@@ -28,6 +28,7 @@
 //! emit a body that calls a faked `clip_extrusion`. These two symbols stay NOT
 //! PORTED and are documented below.
 
+use crate::libslic3r::PointRound;
 use crate::aabb_tree_lines::{
     build_aabb_tree_over_indexed_lines, squared_distance_to_indexed_lines, tree2d, LinesDistancer,
 };
@@ -105,8 +106,8 @@ fn point_mul_f64(l: Point, r: f64) -> Point {
     // split point by up to 1 unit (the 82-layer coords-only entity divergence).
     if faithful_round() {
         return Point::new(
-            (l.x() as f64 * r).round_ties_even() as i64,
-            (l.y() as f64 * r).round_ties_even() as i64,
+            (l.x() as f64 * r).point_round() as i64,
+            (l.y() as f64 * r).point_round() as i64,
         );
     }
     // Legacy default-path behavior (byte-locked): truncate.

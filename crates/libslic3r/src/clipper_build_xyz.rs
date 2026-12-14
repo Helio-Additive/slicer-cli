@@ -46,6 +46,18 @@ pub(crate) fn point_set_z(pt: &mut IntPoint, z: cInt) {
     pt.z = z;
 }
 
+/// `==` of two points in clipper.cpp: Eigen's, of all three coefficients, in ClipperLib 6.2.9 as Bambu Studio has it;
+/// in 6.4.2 clipper.cpp:108-110 defines its own, "because we don't want to compare Z coordinate if IntPoint is 3
+/// dimensional". (`AddPaths` is in the header, before that definition, and keeps Eigen's.)
+#[inline(always)]
+pub(crate) fn point_eq(l: &IntPoint, r: &IntPoint) -> bool {
+    if crate::engine::clipper_lib() == crate::engine::ClipperLib::V6_4_2 {
+        l.x == r.x && l.y == r.y
+    } else {
+        l == r
+    }
+}
+
 /// clipper.hpp:125-127
 /// C++: typedef std::function<void(const IntPoint& e1bot, const IntPoint& e1top, const IntPoint& e2bot, const IntPoint& e2top, IntPoint& pt)> ZFillCallback;
 /// A `std::function` is copied by value and may be empty; here it is a shared pointer

@@ -13,3 +13,5 @@ pub const SLIC3R_APP_FULL_NAME: &str = "Snapmaker Orca";
 pub const GCODEVIEWER_APP_NAME: &str = "Snapmaker_Orca G-code Viewer";
 // libslic3r.h:7  #define GCODEVIEWER_APP_KEY  "Snapmaker_OrcaGcodeViewer"
 pub const GCODEVIEWER_APP_KEY: &str = "Snapmaker_OrcaGcodeViewer";
+// version.inc:13  set(Snapmaker_VERSION "2.4.1"); src/common_func/common_func.hpp
+pub const SNAPMAKER_VERSION: &str = "2.4.1";

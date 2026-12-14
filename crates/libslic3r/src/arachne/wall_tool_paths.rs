@@ -108,6 +108,12 @@ pub struct WallToolPathsParams {
     pub wall_transition_filter_deviation: f32,
     // WallToolPaths.hpp:31
     pub wall_distribution_count: i32,
+    /// OrcaSlicer's: an odd open line shorter than its least width times this is removed. Read only where
+    /// `is_top_or_bottom_layer` is false.
+    pub min_length_factor: f32,
+    /// OrcaSlicer's: the limit is half the least width, whatever `min_length_factor` says. That is Bambu Studio's
+    /// limit, so it is true there always.
+    pub is_top_or_bottom_layer: bool,
 }
 
 impl Default for WallToolPathsParams {
@@ -131,6 +137,8 @@ impl Default for WallToolPathsParams {
             },
             wall_transition_filter_deviation: 0.025,
             wall_distribution_count: 1,
+            min_length_factor: 0.5,
+            is_top_or_bottom_layer: true,
         }
     }
 }
@@ -1689,7 +1697,7 @@ impl WallToolPaths {
         agen_dump_tp("stitch", agen_orig, &self.toolpaths, agen_ic);
 
         // WallToolPaths.cpp:536
-        Self::remove_small_lines(&mut self.toolpaths);
+        Self::remove_small_lines(&mut self.toolpaths, &self.m_params);
         stageprobe("2 after remove_small_lines", &self.toolpaths);
         pa_wc("pa_wc2", &self.toolpaths);
         awst_dump("2", awst, &self.toolpaths);
@@ -1846,7 +1854,9 @@ impl WallToolPaths {
     }
 
     /// WallToolPaths.cpp:663-678  void WallToolPaths::removeSmallLines(std::vector<VariableWidthLines> &toolpaths)
-    pub fn remove_small_lines(toolpaths: &mut Vec<VariableWidthLines>) {
+    ///
+    /// The limit of OrcaSlicer's `m_params.min_length_factor` is a product of floats, truncated.
+    pub fn remove_small_lines(toolpaths: &mut Vec<VariableWidthLines>, m_params: &WallToolPathsParams) {
         // WallToolPaths.cpp:665
         for inset in toolpaths.iter_mut() {
             // WallToolPaths.cpp:666
@@ -1859,7 +1869,9 @@ impl WallToolPaths {
                 }
                 // WallToolPaths.cpp:671
                 let line = &inset[line_idx];
-                if line.is_odd && !line.is_closed && shorter_than(line, min_width / 2) {
+                let check_length =
+                    if m_params.is_top_or_bottom_layer { min_width / 2 } else { (min_width as f32 * m_params.min_length_factor) as Coord };
+                if line.is_odd && !line.is_closed && shorter_than(line, check_length) {
                     // remove line — WallToolPaths.cpp:672-674
                     let last = inset.len() - 1;
                     inset[line_idx] = inset[last].clone();

@@ -6554,7 +6554,7 @@ pub struct DrawArea {
 // `Point(double x, double y)` (Point.hpp:179): `lrint` of the coordinates.
 #[inline]
 fn point_lrint(x: f64, y: f64) -> Point {
-    Point::new(x.round_ties_even() as Coord, y.round_ties_even() as Coord)
+    Point::new(crate::libslic3r::PointRound::point_round(x) as Coord, crate::libslic3r::PointRound::point_round(y) as Coord)
 }
 
 /// TreeSupport3D.cpp:2819-2957 `static void generate_branch_areas(const TreeModelVolumes &volumes, const

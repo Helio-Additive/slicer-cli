@@ -7542,7 +7542,7 @@ fn normalized3(v: [f32; 3]) -> [f32; 3] {
 /// `std::regex_search(raw, matches, std::regex("\\s<KEY>\\s*=\\s*([0-9]*\\.*[0-9]*)"))` then
 /// `std::stof(matches[1])` (GCodeProcessor.cpp:5713-5759): None when nothing matches, the value when
 /// it does, 0 when `stof` throws on the group.
-fn klipper_regex_value(raw: &str, key: &str) -> Option<f32> {
+pub fn klipper_regex_value(raw: &str, key: &str) -> Option<f32> {
     let s = raw.as_bytes();
     let is_space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
     for i in 0..s.len() {

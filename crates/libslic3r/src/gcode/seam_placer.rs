@@ -653,6 +653,24 @@ pub fn raycast_visibility(
     samples: &TriangleSetSamples,
     negative_volumes_start_index: usize,
 ) -> Vec<f32> {
+    raycast_visibility_from(raycasting_tree, triangles, verts_f64, faces_usize, samples, negative_volumes_start_index, &|_| 1.0)
+}
+
+/// The visibility a sample with the given normal has before the rays that hit something are taken
+/// off it: 1 in Bambu Studio; Snapmaker Orca adds to it for the seam position "aligned back".
+pub type InitialVisibility<'a> = &'a (dyn Fn(&Vec3f) -> f32 + Sync);
+
+/// [`raycast_visibility`] with another start value.
+#[allow(clippy::too_many_arguments)]
+pub fn raycast_visibility_from(
+    raycasting_tree: &Tree3F,
+    triangles: &indexed_triangle_set,
+    verts_f64: &[crate::geometry::Point3F],
+    faces_usize: &[[usize; 3]],
+    samples: &TriangleSetSamples,
+    negative_volumes_start_index: usize,
+    initial_visibility: InitialVisibility<'_>,
+) -> Vec<f32> {
     use crate::geometry::Point3F;
     // tests/raycast_visibility_native_parity.rs holds the result equal to the C++
     // on the Benchy's 30,000 samples. Until R882 a model without negative volumes
@@ -687,8 +705,6 @@ pub fn raycast_visibility(
             .par_iter_mut()
             .enumerate()
             .for_each(|(s_idx, out)| {
-                // SeamPlacer.cpp:162
-                *out = 1.0_f32;
                 // SeamPlacer.cpp:163
                 let decrease_step = 1.0_f32
                     / (SQR_RAYS_PER_SAMPLE_POINT * SQR_RAYS_PER_SAMPLE_POINT) as f32;
@@ -696,6 +712,8 @@ pub fn raycast_visibility(
                 // SeamPlacer.cpp:165-166
                 let center = samples.positions[s_idx];
                 let normal = samples.normals[s_idx];
+                // SeamPlacer.cpp:162
+                *out = initial_visibility(&normal);
                 // SeamPlacer.cpp:168-169 — apply the local direction via Frame.
                 let mut f = Frame::new();
                 f.set_from_z(&normal);
@@ -1215,8 +1233,13 @@ where
 /// this pipeline, so `negative_volumes_start_index == indices.len()` (the
 /// model-contains-negative-parts branch never triggers, matching Benchy).
 pub fn compute_global_occlusion(po: &PrintObject) -> GlobalModelInfo {
+    compute_global_occlusion_from(po, &|_| 1.0)
+}
+
+/// [`compute_global_occlusion`] with another start value of the samples' visibility.
+pub fn compute_global_occlusion_from(po: &PrintObject, initial_visibility: InitialVisibility<'_>) -> GlobalModelInfo {
     if let Some((triangle_set, negative_volumes_start_index)) = occlusion_set_from_volumes(po) {
-        return finish_global_occlusion(GlobalModelInfo::default(), triangle_set, negative_volumes_start_index);
+        return finish_global_occlusion(GlobalModelInfo::default(), triangle_set, negative_volumes_start_index, initial_visibility);
     }
     let mut result = GlobalModelInfo::default();
 
@@ -1381,7 +1404,7 @@ pub fn compute_global_occlusion(po: &PrintObject) -> GlobalModelInfo {
     // full triangle count (the negative-volume raycast branch never triggers).
     let negative_volumes_start_index = triangle_set.indices.len();
 
-    finish_global_occlusion(result, triangle_set, negative_volumes_start_index)
+    finish_global_occlusion(result, triangle_set, negative_volumes_start_index, initial_visibility)
 }
 
 /// SEAM_PAINTING (on): `gather_enforcers_blockers` (SeamPlacer.cpp:645-668).
@@ -1437,6 +1460,7 @@ fn finish_global_occlusion(
     mut result: GlobalModelInfo,
     triangle_set: indexed_triangle_set,
     negative_volumes_start_index: usize,
+    initial_visibility: InitialVisibility<'_>,
 ) -> GlobalModelInfo {
     if std::env::var("OCCDBG").is_ok() {
         let mut h: u64 = 1469598103934665603;
@@ -1509,13 +1533,14 @@ fn finish_global_occlusion(
 
     // SeamPlacer.cpp:637 — raycast per-sample visibility.
     let __t = std::time::Instant::now();
-    result.mesh_samples_visibility = raycast_visibility(
+    result.mesh_samples_visibility = raycast_visibility_from(
         &raycasting_tree,
         &triangle_set,
         &verts_f64,
         &faces_usize,
         &result.mesh_samples,
         negative_volumes_start_index,
+        initial_visibility,
     );
     SPPROF_RAYCAST.fetch_add(__t.elapsed().as_nanos() as usize, std::sync::atomic::Ordering::Relaxed);
 

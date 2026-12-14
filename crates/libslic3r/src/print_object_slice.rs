@@ -20,6 +20,7 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
+use crate::libslic3r::PointRound;
 use crate::clipper as cl;
 use crate::clipper_utils as cu;
 use crate::config::{ConfigOptionFloat, ConfigOptionResolver};
@@ -2729,7 +2730,7 @@ impl PrintObject {
 
 /// The body of `PrintObject::_shrink_contour_holes` (PrintObjectSlice.cpp:2415-2447; the member reads nothing of the
 /// object), callable from the live slicing path (print_object.rs, XY_CONTOUR_HOLE_COMPENSATION_LIVE).
-pub(crate) fn shrink_contour_holes(contour_delta: f64, hole_delta: f64, polys: &ExPolygons) -> ExPolygons {
+pub fn shrink_contour_holes(contour_delta: f64, hole_delta: f64, polys: &ExPolygons) -> ExPolygons {
     {
         let mut new_ex_polys = ExPolygons::new();
         for ex_poly in polys {
@@ -3424,7 +3425,7 @@ pub fn normalize_mm_segmentation_to_layer_bands(
             // get_extents(piece).inflated(SCALED_EPSILON): BoundingBox.cpp `offset(coordf_t delta)` makes
             // the Point(delta, delta), which rounds.
             let mut piece_bbox = get_extents_expolygon(piece);
-            piece_bbox.expand((EPSILON / crate::libslic3r::scaling_factor()).round_ties_even() as i64);
+            piece_bbox.expand((EPSILON / crate::libslic3r::scaling_factor()).point_round() as i64);
             let mut owner = extruder_count;
             let mut held: f64 = 0.;
             for extruder_id in 0..extruder_count {

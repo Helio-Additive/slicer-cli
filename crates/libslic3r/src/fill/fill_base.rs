@@ -21,6 +21,7 @@
 // Likewise `scale_(v)` in a `double` context is `v * SCALING_FACTOR` without
 // rounding; `scale_` producing a `coord_t` rounds via `crate::scale`.
 
+use crate::libslic3r::PointRound;
 use crate::edge_grid::EdgeGrid;
 use crate::geometry::{
     liang_barsky_line_clipping_interval, perp, ray_circle_intersections_r2_lv2_c,
@@ -854,7 +855,7 @@ fn mark_boundary_segments_touching_infill(
     // Make sure that the the grid is big enough for queries against the thick segment.
     // BoundingBox::inflated(coordf_t) constructs Point(delta, delta) which rounds via
     // lrint (Point.hpp:179), so round here rather than truncate.
-    grid.set_bbox(boundary_bbox.expanded((distance_colliding * 1.43).round_ties_even() as Coord));
+    grid.set_bbox(boundary_bbox.expanded((distance_colliding * 1.43).point_round() as Coord));
     // Inflate the bounding box by a thick line width.
     {
         let polylines: Vec<Polyline> = boundary

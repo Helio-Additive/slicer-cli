@@ -31,6 +31,7 @@
 //! generation, plus `separate_pointy_quad_end_nodes`) operates purely on the
 //! already-built `graph` + `beading_strategy`.
 
+use crate::libslic3r::PointRound;
 use crate::arachne::beading_strategy::beading_strategy::{Beading, BeadingStrategy};
 use crate::arachne::skeletal_trapezoidation_edge::{
     EdgeType, TransitionEnd, TransitionMiddle,
@@ -3988,8 +3989,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
                                 // (Point.hpp:179). =0 truncates them.
                                 + if crate::faithful_gate("SINGLE_BEAD_CIRCLE_LRINT") {
                                     Point::new(
-                                        ((r as f32 * a.cos()) as f64).round_ties_even() as Coord,
-                                        ((r as f32 * a.sin()) as f64).round_ties_even() as Coord,
+                                        ((r as f32 * a.cos()) as f64).point_round() as Coord,
+                                        ((r as f32 * a.sin()) as f64).point_round() as Coord,
                                     )
                                 } else {
                                     Point::new(

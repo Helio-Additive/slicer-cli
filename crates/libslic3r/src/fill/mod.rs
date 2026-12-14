@@ -967,14 +967,13 @@ pub fn group_fills(
                 // here (nozzle 0.4 / height 0.2).
                 // PrintRegion::flow() inlined against the ObjectRef's config snapshots
                 // (PrintRegion.cpp:21-50) so first_layer can be forced false.
-                crate::print_region::flow_from_configs(
+                crate::print_region::print_region_flow(
+                    layer.object().print().config(),
+                    layer.object().config(),
+                    region_config,
                     crate::flow::FlowRole::Infill,
                     layer.object().config().layer_height,
                     false,
-                    layer.object().print().config().initial_layer_line_width,
-                    layer.object().config().line_width,
-                    layer.object().print().config().nozzle_diameter,
-                    region_config,
                 )
                 .map_err(crate::Error::Slicing)?
                 .spacing()

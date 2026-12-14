@@ -5619,7 +5619,7 @@ fn fill_monotonic_pin() -> bool {
 
 /// MultiPoint.cpp:27-35 — `void MultiPoint::rotate(double cos_angle, double sin_angle)`; the same body as
 /// `Point::rotate(double cos_a, double sin_a)` (Point.hpp:227-232). One fused product per coordinate.
-fn point_rotate_cos_sin(pt: &mut Point, cos_angle: f64, sin_angle: f64) {
+pub fn point_rotate_cos_sin(pt: &mut Point, cos_angle: f64, sin_angle: f64) {
     let cur_x = pt.x as f64;
     let cur_y = pt.y as f64;
     pt.x = cos_angle.mul_add(cur_x, -(sin_angle * cur_y)).round() as Coord;
@@ -5628,7 +5628,7 @@ fn point_rotate_cos_sin(pt: &mut Point, cos_angle: f64, sin_angle: f64) {
 
 /// MultiPoint.hpp:42 — `void rotate(double angle) { this->rotate(cos(angle), sin(angle)); }`: the cosine and
 /// the sine of one argument, one `__sincos_stret` call.
-fn multi_point_rotate(points: &mut [Point], angle: f64) {
+pub fn multi_point_rotate(points: &mut [Point], angle: f64) {
     let (sin_angle, cos_angle) = crate::clipper::sin_cos(angle);
     for pt in points.iter_mut() {
         point_rotate_cos_sin(pt, cos_angle, sin_angle);
@@ -5642,7 +5642,7 @@ fn multi_point_rotate(points: &mut [Point], angle: f64) {
 /// FIDELITY-NOTE: on the other targets this is `x.sin()` and `x.cos()`; whether the Linux and Windows
 /// builds of the C++ get the same bits there has not been tested.
 #[inline]
-fn sin_cos_f32(x: f32) -> (f32, f32) {
+pub fn sin_cos_f32(x: f32) -> (f32, f32) {
     #[cfg(target_vendor = "apple")]
     {
         #[repr(C)]
@@ -5664,7 +5664,7 @@ fn sin_cos_f32(x: f32) -> (f32, f32) {
 }
 
 /// Point.hpp:233 — `Point rotated(double angle) const`.
-fn point_rotated(pt: Point, angle: f64) -> Point {
+pub fn point_rotated(pt: Point, angle: f64) -> Point {
     let (sin_angle, cos_angle) = crate::clipper::sin_cos(angle);
     let mut res = pt;
     point_rotate_cos_sin(&mut res, cos_angle, sin_angle);
@@ -5682,7 +5682,7 @@ fn align_to_grid_coord(coord: Coord, spacing: Coord) -> Coord {
         (coord / spacing) * spacing
     }
 }
-fn align_to_grid_base(coord: Point, spacing: Point, base: Point) -> Point {
+pub fn align_to_grid_base(coord: Point, spacing: Point, base: Point) -> Point {
     Point::new(
         base.x + align_to_grid_coord(coord.x - base.x, spacing.x),
         base.y + align_to_grid_coord(coord.y - base.y, spacing.y),
@@ -5835,6 +5835,22 @@ pub fn make_fill_lines(
                 }
             }
         }
+    }
+}
+
+/// FillRectilinear.cpp:2929-2951 — the branch of `fill_surface_by_lines` for a monotonic infill: the lines of `segs`,
+/// connected, from left to right.
+pub fn fill_monotonic_polylines(poly_with_offset: &ExPolygonWithOffset, segs: &mut Vec<SegmentedIntersectionLine>, polylines_out: &mut Vec<Polyline>) {
+    // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
+    // This situation is not handled correctly by generate_montonous_regions().
+    // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.
+    pinch_contours_insert_phony_outer_intersections(segs);
+    let mut regions = generate_monotonous_regions(segs);
+    connect_monotonic_regions(&mut regions, poly_with_offset, segs);
+    if !regions.is_empty() {
+        // std::mt19937_64 rng; (seeded in chain_monotonic_regions)
+        let path = chain_monotonic_regions(&mut regions, poly_with_offset, segs);
+        polylines_from_paths(&path, &regions, poly_with_offset, segs, polylines_out);
     }
 }
 
@@ -6026,17 +6042,7 @@ impl FillRectilinear {
         //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
         let monotonic_infill = params.monotonic; // || params.density > 0.99;
         if monotonic_infill {
-            // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
-            // This situation is not handled correctly by generate_montonous_regions().
-            // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.
-            pinch_contours_insert_phony_outer_intersections(&mut segs);
-            let mut regions = generate_monotonous_regions(&mut segs);
-            connect_monotonic_regions(&mut regions, &poly_with_offset, &segs);
-            if !regions.is_empty() {
-                // std::mt19937_64 rng; (seeded in chain_monotonic_regions)
-                let path = chain_monotonic_regions(&mut regions, &poly_with_offset, &segs);
-                polylines_from_paths(&path, &regions, &poly_with_offset, &segs, polylines_out);
-            }
+            fill_monotonic_polylines(&poly_with_offset, &mut segs, polylines_out);
         } else {
             traverse_graph_generate_polylines(&poly_with_offset, &rparams, &mut segs, polylines_out);
         }

@@ -845,7 +845,7 @@ fn get_default_perimeter_spacing(print_object: &crate::print_object::ObjectRef<'
 
 // AvoidCrossingPerimeters.cpp:491-507 — get_perimeter_spacing
 // called by get_boundary() / avoid_perimeters_inner()
-fn get_perimeter_spacing(layer: &Layer) -> f32 {
+pub fn get_perimeter_spacing(layer: &Layer) -> f32 {
     let mut regions_count: usize = 0;
     let mut perimeter_spacing: f32 = 0.0;
     // AvoidCrossingPerimeters.cpp:496-500
@@ -912,7 +912,7 @@ impl PrintObjectsLayers for Print {
 //
 // C++ reaches the Print through the parent pointer chain
 // `layer.object()->print()->objects()`; here the owning print is an argument.
-fn get_perimeter_spacing_external<P: PrintObjectsLayers + ?Sized>(layer: &Layer, print: &P) -> f32 {
+pub fn get_perimeter_spacing_external<P: PrintObjectsLayers + ?Sized>(layer: &Layer, print: &P) -> f32 {
     let mut regions_count: usize = 0;
     let mut perimeter_spacing: f32 = 0.0;
     // AvoidCrossingPerimeters.cpp:515-521
@@ -946,7 +946,7 @@ fn get_perimeter_spacing_external<P: PrintObjectsLayers + ?Sized>(layer: &Layer,
 }
 
 // AvoidCrossingPerimeters.cpp:531-547 — get_external_perimeter_width
-pub(crate) fn get_external_perimeter_width(layer: &Layer) -> f32 {
+pub fn get_external_perimeter_width(layer: &Layer) -> f32 {
     let mut regions_count: usize = 0;
     let mut perimeter_width: f32 = 0.0;
     // AvoidCrossingPerimeters.cpp:536-540
@@ -1764,7 +1764,7 @@ fn remove_too_small_holes(ex_poly: &mut ExPolygon) {
 // AvoidCrossingPerimeters.cpp:1014-1091 — inner_offset
 // Polygon offset which ensures that if a polygon breaks up into several separate parts, the original polygon will be used in these places.
 // ExPolygons are handled one by one so returned ExPolygons could intersect.
-fn inner_offset(ex_polygons: &[ExPolygon], offset_dis: f64) -> Vec<ExPolygon> {
+pub fn inner_offset(ex_polygons: &[ExPolygon], offset_dis: f64) -> Vec<ExPolygon> {
     // try different offset_dis distances
     let min_contour_width_values: Vec<f64> = vec![offset_dis / 2.0, offset_dis, 2.0f64.mul_add(offset_dis, scaled_epsilon_d())];
     let mut ex_poly_result: Vec<ExPolygon> = ex_polygons.to_vec();

@@ -414,6 +414,7 @@ pub use material::*;
 /// SupportMaterial.cpp:74-169, the SVG exports of `#ifdef SLIC3R_DEBUG`: the engine does not compile them, so
 /// they are ported and not compared.
 pub mod debug {
+    use crate::libslic3r::PointRound;
     use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType};
     use crate::geometry::{Point, Polygons};
     
@@ -448,7 +449,7 @@ pub mod debug {
     /// C++: `Point export_support_surface_type_legend_to_svg_box_size()`
     pub fn export_support_surface_type_legend_to_svg_box_size() -> Point {
         // `Point(double, double)` rounds (Point.hpp:181)
-        Point::new(scale_(1. + 10. * 8.).round_ties_even() as i64, scale_(3.).round_ties_even() as i64)
+        Point::new(scale_(1. + 10. * 8.).point_round() as i64, scale_(3.).point_round() as i64)
     }
 
     /// SupportMaterial.cpp:95-121
@@ -562,6 +563,7 @@ pub mod debug {
 
 /// SupportMaterial.cpp:334-632, 1173-3263
 pub mod material {
+    use crate::libslic3r::PointRound;
     use super::grid::{SupportGridParams, SupportGridPattern, SMS_SNUG};
     use super::{merge_contact_layers, SUPPORT_MATERIAL_MARGIN};
     use crate::clipper::JoinType;
@@ -2177,7 +2179,7 @@ pub mod material {
                             let b = bbox_size(&get_extents_expolygons(&lower_layer_sharptails));
                             let size_diff = Point::new(a.x - b.x, a.y - b.y);
                             // `Point(scale_(5), scale_(5))` rounds (Point.hpp:181)
-                            let five = scale_(5.).round_ties_even() as i64;
+                            let five = scale_(5.).point_round() as i64;
                             if (size_diff.x > five && size_diff.y > five)
                                 || !cu::offset_ex_expolygons(
                                     &new_overhang_expolys,
@@ -3524,6 +3526,7 @@ pub use grid::{contours_simplified, rasterize_polygons, SupportGridParams, Suppo
 
 /// SupportMaterial.cpp:171-332, 664-1171
 pub mod grid {
+    use crate::libslic3r::PointRound;
     use crate::clipper::JoinType;
     use crate::config::ConfigOptionResolver;
     use crate::flow::Flow;
@@ -4112,7 +4115,7 @@ pub mod grid {
             }
             let coef: f64 = 20. / l2.sqrt();
             // Point(p2(0) + coef * v(0), p2(1) + coef * v(1)): `Point(double, double)` rounds (Point.hpp:181)
-            Point::new(coef.mul_add(v.0 as f64, p2.x as f64).round_ties_even() as i64, coef.mul_add(v.1 as f64, p2.y as f64).round_ties_even() as i64)
+            Point::new(coef.mul_add(v.0 as f64, p2.x as f64).point_round() as i64, coef.mul_add(v.1 as f64, p2.y as f64).point_round() as i64)
         }
 
         /// SupportMaterial.cpp:1115-1141
