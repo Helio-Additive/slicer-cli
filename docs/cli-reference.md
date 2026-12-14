@@ -797,8 +797,11 @@ gets the G-code thumbnails its `thumbnail_size` asks for, as Bambu Studio's
 command line writes them; Bambu Lab printers, OrcaSlicer and Snapmaker Orca
 write none, as theirs do.
 
-The pictures need OpenGL 3.0 or newer. On macOS and Windows that is the
-system's (a hidden window, as the official command lines make it). On Linux
+The pictures need OpenGL 3.0 or newer (framebuffer objects). On macOS and
+Windows that is the system's (a hidden window, as the official command lines
+make it). On macOS `slicer_cli-snapmaker` draws in the legacy OpenGL 2.1
+context Snapmaker Orca's own app draws in: its shaders do not compile in the
+macOS core profile its command line asks for. On Linux
 the program opens `libEGL.so.1` when it draws and asks Mesa's surfaceless
 platform for a context, so it needs no display and no GPU (llvmpipe draws on
 the CPU). Install libEGL with Mesa's EGL and DRI drivers (Debian and Ubuntu:

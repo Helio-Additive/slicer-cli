@@ -128,14 +128,26 @@ bool make_current(std::string& why) {
         why = std::string("GLFW could not start (") + (msg ? msg : "no reason given") + ")." + kTurnOff;
         return false;
     }
+#if defined(__APPLE__) && defined(ENGINE_SNAPMAKER)
+    // slicer-cli: Snapmaker Orca's 140 shaders write gl_FragColor
+    // (resources/shaders/140/thumbnail.fs 17-19), which a macOS core profile
+    // refuses, so the core 3.x context Snapmaker_Orca.cpp 5482-5493 asks for
+    // compiles none of them. Its desktop app draws on macOS in the legacy
+    // context its canvas gets (OpenGLManager.cpp 348-361 ask no core profile),
+    // where its OpenGLManager takes the 110 shaders and draws without vertex
+    // array objects (VertexArraysSupported). The pictures do the same here.
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, kGlMajor);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, kGlMinor);
+#endif
     glfwWindowHint(GLFW_RED_BITS, 8);
     glfwWindowHint(GLFW_GREEN_BITS, 8);
     glfwWindowHint(GLFW_BLUE_BITS, 8);
     glfwWindowHint(GLFW_ALPHA_BITS, 8);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-#ifdef __APPLE__
+#if defined(__APPLE__) && defined(ENGINE_SNAPMAKER)
+    // (the legacy context: no profile asked)
+#elif defined(__APPLE__)
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #else
@@ -176,11 +188,11 @@ bool make_gl_context_current(std::string& why) {
     static std::string first_why;
     if (state == 0) {
         state = make_current(first_why) ? 1 : -1;
-        if (state > 0 && !GLAD_GL_VERSION_3_0) {
-            // Framebuffers and vertex array objects: the copied renderers need
-            // them (OpenGLManager::init_gl picks its framebuffer type from them).
+        if (state > 0 && !GLAD_GL_VERSION_3_0 && !GLAD_GL_ARB_framebuffer_object && !GLAD_GL_EXT_framebuffer_object) {
+            // Framebuffers: the copied renderers draw into one
+            // (OpenGLManager::init_gl picks its framebuffer type from these).
             first_why = "The OpenGL driver offers " + gl_context_description() +
-                        "; plate pictures need OpenGL 3.0 or newer. Install or update the graphics driver." + kTurnOff;
+                        "; plate pictures need OpenGL 3.0 or framebuffer objects. Install or update the graphics driver." + kTurnOff;
             state = -1;
         }
         if (state > 0)
