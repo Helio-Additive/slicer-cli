@@ -91,6 +91,7 @@
             "mesh_simplified",
             "model_loaded",
             "model_warning",
+            "orientation",
             "output_error",
             "override_rejected",
             "plate_error",

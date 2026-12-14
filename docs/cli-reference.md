@@ -593,7 +593,7 @@ Transforms run in the order given, before the objects are placed.
 | `--rotate` | degrees | Rotate every object around Z | all binaries |
 | `--rotate-x` | degrees | Rotate every object around X | all binaries |
 | `--rotate-y` | degrees | Rotate every object around Y | all binaries |
-| `--orient` | 0 or 1 | Turn each object to its best printing face | all binaries |
+| `--orient` | 0 or 1 | Turn each object to its best printing face (event `OrientationsWeighed`: what the engine weighed, see below) | all binaries |
 | `--assemble` | | Merge the model files into one object | all binaries |
 | `--convert-unit` | | Convert a model saved in meters or inches to mm | all binaries |
 | `--ensure-on-bed` | | Lift an object that is partly below the bed | all binaries |
@@ -633,6 +633,36 @@ file an Orca printer can take, `slicer_cli` for a Bambu Studio project.
 A single-part object that still has a million triangles or more after this
 step gets the desktop's suggestion as a `warning` / `LargeMesh` event; the
 run goes on.
+
+`--orient 1` is the desktop's Auto Orient: the engine scores a set of
+orientations of each object and turns the object to the one it scores lowest.
+What it weighed is one `orientation` event per object:
+
+```
+[[SLICER_EVENT]] {"best":{"area_laf":73.6,"area_projected":0.0,"bottom":585.0,"bottom_hull":1245.0,"contour":96.7,"orientation":[0.0,-1.0,0.0],"overhang":80.7,"unprintability":0.1},"candidates":[{"area_laf":0.0,"area_projected":0.0,"bottom":3262.5,"bottom_hull":2800.0,"contour":228.5,"orientation":[0.0,0.0,1.0],"overhang":625.0,"unprintability":0.1}, ...],"event":"orientation","message":"--orient: the engine weighed 34 orientations of 'bracket.stl'","object":"bracket.stl","tag":"OrientationsWeighed"}
+```
+
+`candidates` is every orientation the engine weighed, in the engine's order,
+and `best` is its pick. `orientation` is the direction of the object, as it
+stood before the turn, that points up (+Z) in that orientation. The other
+seven are the numbers the engine scores an orientation by:
+
+| Field | What the engine measures |
+|-|-|
+| `overhang` | Area of the faces that need support: within 30 degrees of straight down, or within the process's `support_threshold_angle` on `slicer_cli` when the run has a process |
+| `bottom` | Faces within the first layer's height (0.2 mm) of the lowest point: half their area, plus the whole area of those within half that height |
+| `bottom_hull` | Area of the convex hull's faces within the first layer's height of the lowest point |
+| `contour` | Four times the square root of `bottom` |
+| `area_laf` | Area of the faces a little off level (about 3 to 14 degrees), above the first layer |
+| `area_projected` | 0: no engine at these pins computes it |
+| `unprintability` | The score from the six above; the engine picks the lowest |
+
+The numbers are the ones the engine writes in its own log lines for the
+orientations, read from those lines: directions to four decimals (six for
+`best`), the rest to one. An object that already stands as well as the lowest
+score stays as it stands: `best` then has `[0,0,1]` beside the numbers of the
+lowest candidate. The engine writes the lines at log level info, so a run with
+`--debug` below 3 has no `orientation` event; the object is turned the same.
 
 ### Exports and reports
 
@@ -972,6 +1002,7 @@ The `event` kinds:
 | `progress` | Progress of the run (`--progress`, on with `--slice`) |
 | `presets_resolved`, `preset_resolution_failed`, `preset_error`, `preset_warning` | Named presets and system preset files: `ProjectPrinterSwitch` when `--printer-preset` moves a project 3MF, `ProcessSwitched` / `ProcessKept` when the new printer takes another process or keeps the project's |
 | `model_loaded`, `model_warning`, `load_error`, `mesh_repaired` | Reading the model files |
+| `orientation` | `--orient 1`: `OrientationsWeighed` per object, with every orientation the engine weighed (`candidates`) and its pick (`best`), each with its direction and the engine's seven numbers for it |
 | `mesh_simplified` | `--simplify`: `MeshSimplified` per reduced part (`triangles_before`, `triangles_after`), `SimplifySkipped` for a part left as it is: already at or under the asked count, or nothing to collapse at the asked detail level. A `warning` / `LargeMesh` is the desktop's suggestion for a single-part object of a million triangles or more |
 | `config_normalized`, `config_substituted`, `config_unknown_keys`, `config_value_rejected`, `config_load_failed`, `config_refused`, `override_rejected` | Reading and merging settings |
 | `engine_mismatch` | A file made for the other engine |
