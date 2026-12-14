@@ -124,8 +124,8 @@ fn geometry_options_match_native_parse_state() {
             continue;
         }
         let Ok(Request::Slice(slice)) = result else { panic!("{row}: {result:?}") };
-        use slicer::config::ConfigBase;
-        let mut typed = slicer::print_config::config_def::DynamicPrintConfig::new();
+        use libslic3r::config::ConfigBase;
+        let mut typed = libslic3r::print_config::config_def::DynamicPrintConfig::new();
         let mut published = BTreeMap::new();
         for (key, value) in &slice.geometry.extra_config {
             typed.set_deserialize_strict(key, value, false).unwrap();

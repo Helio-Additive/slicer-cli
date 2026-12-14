@@ -1,5 +1,5 @@
 // PP probe, C++ side: checksums per layer and stage (sums that do not depend on the order,
-// and an order-sensitive hash `h=`), the twin of crates/libslic3r-rs/src/stage_dump.rs (pp_*).
+// and an order-sensitive hash `h=`), the twin of crates/libslic3r/src/stage_dump.rs (pp_*).
 // `PPL=<layer>` with `PPS=<stage>` prints that layer's fill-surface points as `PPT` lines.
 // For local diagnosis builds only: see docs/rust-engine/README.md, "Finding the first stage
 // that differs". Never commit a probed engine file.

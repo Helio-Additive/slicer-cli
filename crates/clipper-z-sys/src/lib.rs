@@ -4,7 +4,7 @@
 //! ClipperLib here is built with `CLIPPERLIB_INT32`, so the engine's coordinate
 //! type (`cInt`) and the Z tag are `i32`. Callers must scale libslic3r `i64`
 //! coordinates into the `i32` range before calling. The safe Rust wrapper that
-//! does this marshalling lives in `libslic3r-rs/src/clipper_z.rs`.
+//! does this marshalling lives in `crates/libslic3r/src/clipper_z.rs`.
 //!
 //! The only runtime dependency is the C++ standard library (statically resolved
 //! C++ otherwise); no system/dynamic clipper library is required.

@@ -1,7 +1,7 @@
 """Record or check a painted cube that slicer_cli slices in two colours.
 
 The job is a 20 mm cube whose -X face is painted with the second filament
-(`paint_color` attributes, the geometry of crates/libslic3r-rs/tests/data/painted_cube.3mf),
+(`paint_color` attributes, the geometry of crates/libslic3r/tests/data/painted_cube.3mf),
 written as a BambuStudio project (the `Application` metadata the importer asks
 for before it reads the project settings, bbs_3mf.cpp 2261-2271, 4576-4581)
 with the eight-filament X1 Carbon settings of the Majora fixture, placed at
@@ -22,7 +22,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
-GEOMETRY = ROOT / "crates/libslic3r-rs/tests/data/painted_cube.3mf"
+GEOMETRY = ROOT / "crates/libslic3r/tests/data/painted_cube.3mf"
 SETTINGS = ROOT / "tests/rust-engine/fixtures/28_MAJORASMASK_FULLCOLOUR_Makerworld_1plate_multicol.3mf"
 VECTORS = Path(__file__).with_name("data") / "painted_cube_two_colours.json"
 

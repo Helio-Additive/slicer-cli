@@ -1,7 +1,7 @@
 //! Printer selection in the Bambu root CLI (main.cpp 2258–2272, 2439–2499, 9696–9790).
-use slicer::app_slice::NozzleVariantRefusal;
-use slicer::config::ConfigOptionResolver;
-use slicer::print_config::config_def::DynamicPrintConfig;
+use libslic3r::app_slice::NozzleVariantRefusal;
+use libslic3r::config::ConfigOptionResolver;
+use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -75,7 +75,7 @@ pub(super) fn check_nozzle_variant(
     config: &DynamicPrintConfig,
     given: &str,
 ) -> Option<NozzleVariantRefusal> {
-    let wanted = slicer::config::complete_finite_double(given)?;
+    let wanted = libslic3r::config::complete_finite_double(given)?;
     let current = config
         .option("nozzle_diameter")?
         .vector_values_any()?
@@ -105,7 +105,7 @@ pub(super) fn check_nozzle_variant(
     if !shipped.iter().any(|p| p.name == preset) {
         preset = by_variant(variant).unwrap_or(preset);
     }
-    let format_mm = |v| slicer::locales_utils::float_to_string_decimal_point(v, -1);
+    let format_mm = |v| libslic3r::locales_utils::float_to_string_decimal_point(v, -1);
     let requested = format_mm(wanted);
     let instead = if let Some(name) = by_variant(&requested) {
         format!("--printer-preset \"{name}\"")
@@ -191,7 +191,7 @@ fn read_json(path: &Path) -> Option<serde_json::Value> {
 fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(text) = value.and_then(|v| v.as_str()) else { return out; };
-    if !slicer::config::unescape_strings_cstyle(text, &mut out) {
+    if !libslic3r::config::unescape_strings_cstyle(text, &mut out) {
         return Vec::new();
     }
     out.sort();

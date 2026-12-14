@@ -4,7 +4,7 @@ The pin's Print holds a PrintObject only for a ModelObject with a printable inst
 `print_objects_from_model_object`). On a Print without objects `has_brim()` is false (Print.cpp 752-755, an `any_of`
 over no objects), so make_brim is not called (Print.cpp 2753), and `_make_skirt` collects fewer than three points and
 returns (Print.cpp 2881-2930). The port reaches such a Print when THREEMF_UNPRINTABLE_ITEMS=0 keeps the live object of a
-build whose only item is unprintable (one_object_unprintable.3mf in crates/libslic3r-rs/tests/data/threemf_build_items,
+build whose only item is unprintable (one_object_unprintable.3mf in crates/libslic3r/tests/data/threemf_build_items,
 brim_width 3 and skirt_loops 2): the brim's and the skirt's faithful Print has no objects. With EMPTY_PRINT_PIN=0 the
 brim indexes the empty region list (`brim_flow`, `m_print_regions.front()`) and the program panics (exit 101).
 
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 NAME = "one_object_unprintable.3mf"
 
 

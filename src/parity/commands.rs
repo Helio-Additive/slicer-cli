@@ -15,7 +15,7 @@ use super::{
 pub enum Engine {
     /// The C++ Bambu Studio engine: `slicer_cli`, run as a subprocess.
     Bambu,
-    /// The Rust port (`crates/libslic3r-rs`), run in-process.
+    /// The Rust port (`crates/libslic3r`), run in-process.
     Rust,
 }
 
@@ -109,9 +109,9 @@ fn run_rust_slice(resolved: &ResolvedJob, output: &Path) -> Result<(), String> {
             let config_path = resolved
                 .config_path()
                 .ok_or_else(|| "rust engine requires a resolved slicer config".to_owned())?;
-            slicer::app_slice::slice_to_gcode(&resolved.input_path, config_path, output)
+            libslic3r::app_slice::slice_to_gcode(&resolved.input_path, config_path, output)
         }
-        _ => slicer::app_slice::slice_3mf_to_gcode(
+        _ => libslic3r::app_slice::slice_3mf_to_gcode(
             &resolved.input_path,
             resolved.config_path(),
             output,

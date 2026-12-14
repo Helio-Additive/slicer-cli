@@ -10,7 +10,7 @@ Jobs on tests/fixtures/calib_base.3mf's settings with no skirt and no brim: the 
 (tests/rust-engine/data/single_diameter_map_tee.stl) with contour +0.05 mm, and with contour -0.05 mm plus an
 Elephant foot of 0.15 mm; the Benchy (tests/rust-engine/fixtures/3DBenchy.stl) with hole -0.1 mm, and with contour
 +0.04 mm and hole -0.06 mm; Cube_25.6 with a modifier part of four walls
-(crates/libslic3r-rs/tests/data/threemf_build_items/cube_modifier.3mf, two regions) with contour -0.05 mm, hole
+(crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf, two regions) with contour -0.05 mm, hole
 +0.05 mm and the Elephant foot. The whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
 one worker (run twice with the same bytes). Every case fails with XY_CONTOUR_HOLE_COMPENSATION_LIVE=0.
 
@@ -28,7 +28,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 BENCHY = os.path.join(ROOT, "tests/rust-engine/fixtures/3DBenchy.stl")
-MODIFIER = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items/cube_modifier.3mf")
+MODIFIER = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
 BASE = {
     "skirt_loops": "0",

@@ -1,6 +1,6 @@
 """Record or check some kinds of G-code lines of a job on the full print config's defaults.
 
-The job is crates/libslic3r-rs/tests/data/painted_cube.3mf as slicer_cli slices
+The job is crates/libslic3r/tests/data/painted_cube.3mf as slicer_cli slices
 it: another program's 3MF, so the settings are the defaults (no machine G-code,
 no layer change G-code, deretraction_speed 0).
 Compared:
@@ -53,7 +53,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT / "crates/libslic3r-rs/tests/data/painted_cube.3mf"
+MODEL = ROOT / "crates/libslic3r/tests/data/painted_cube.3mf"
 VECTORS = Path(__file__).with_name("data") / "foreign_3mf_gcode_lines.json"
 
 UNRETRACT = re.compile(r"G1 E\.?\d[\d.]* F([\d.]+)\s*$")

@@ -7,7 +7,7 @@ set -uo pipefail
 
 BIN="${1:?usage: $0 <slicer_cli-rust>}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-DATA="$ROOT/crates/libslic3r-rs/tests/data"
+DATA="$ROOT/crates/libslic3r/tests/data"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 

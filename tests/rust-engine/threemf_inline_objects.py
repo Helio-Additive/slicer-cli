@@ -5,7 +5,7 @@ bbs_3mf.cpp `_create_object_instance` (4696-4735) makes one ModelObject per buil
 in model parts, so three cubes 45 mm apart printed by object are a sequential print, which Print::validate refuses
 (Print.cpp 1435-1440, `sequential_print_clearance_valid`): slicer_cli writes the `clearance_violation` event with the
 collision hulls (main.cpp 11997-12033) and the `validation_error` event, and exits 1 without G-code. The port merged
-inline items into one object and sliced the plate. Project: crates/libslic3r-rs/tests/data/threemf_build_items/
+inline items into one object and sliced the plate. Project: crates/libslic3r/tests/data/threemf_build_items/
 three_cubes_by_object_inline.3mf; the expected events and exit status were recorded from a slicer_cli build limited to
 one worker (data/threemf_inline_objects.json). With THREEMF_SEVERAL_INLINE_OBJECTS=0 the port slices the plate; with
 CLI_CLEARANCE_VIOLATION_EVENT=0 the hulls are missing.
@@ -26,7 +26,7 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     want = json.load(open(os.path.join(ROOT, "tests/rust-engine/data/threemf_inline_objects.json")))
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copyfile(os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items", NAME), os.path.join(tmp, NAME))
+        shutil.copyfile(os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items", NAME), os.path.join(tmp, NAME))
         run = subprocess.run([binary, "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True)
         events = [json.loads(l.split("[[SLICER_EVENT]] ", 1)[1]) for l in run.stdout.splitlines()
                   if "[[SLICER_EVENT]] " in l and ('"clearance_violation"' in l or '"validation_error"' in l)]

@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests/fixtures/calib_base.3mf"
-PROFILE = ROOT / "crates/libslic3r-rs/tests/data/cube_arachne_settings.json"
+PROFILE = ROOT / "crates/libslic3r/tests/data/cube_arachne_settings.json"
 VECTORS = Path(__file__).parent / "data/plate_filament_routing.json"
 VARIANTS = ["Direct Drive Standard", "Direct Drive High Flow"]
 HARDWARE = {

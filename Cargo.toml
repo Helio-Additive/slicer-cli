@@ -18,7 +18,7 @@ name = "slicer-parity"
 path = "src/bin/slicer-parity.rs"
 
 [dependencies]
-slicer = { path = "crates/libslic3r-rs" }
+libslic3r = { path = "crates/libslic3r" }
 base64 = "0.22.1"
 env_logger = "0.10"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -33,7 +33,7 @@ unsafe_code = "forbid"
 [workspace]
 resolver = "2"
 members = [
-    "crates/libslic3r-rs",
+    "crates/libslic3r",
     "crates/clipper-z-sys",
     "crates/clipper2-z-sys",
     "crates/eigen-transform",
@@ -56,11 +56,11 @@ default-members = ["."]
 # the degenerate slice-line assert in triangle_mesh_slicer.rs fires on Benchy).
 # opt-level 3 on this one package keeps a dev build usable: an unoptimized
 # Benchy slice takes minutes.
-[profile.dev.package.slicer]
+[profile.dev.package.libslic3r]
 debug-assertions = false
 opt-level = 3
 
-# The affine kernels formerly compiled inside slicer with this optimization level.
+# The affine kernels formerly compiled inside the engine crate with this optimization level.
 [profile.dev.package.eigen-transform]
 opt-level = 3
 
@@ -99,8 +99,8 @@ opt-level = 3
 
 # Tests keep the engine's debug assertions on: several of them guard real
 # limits (the i32 ClipperLib path, for one) that a release build would pass
-# over silently. See crates/libslic3r-rs/HANDOFF.md, "Test status".
-[profile.test.package.slicer]
+# over silently. See crates/libslic3r/HANDOFF.md, "Test status".
+[profile.test.package.libslic3r]
 debug-assertions = true
 opt-level = 3
 

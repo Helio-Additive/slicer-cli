@@ -1,7 +1,7 @@
 //! Bambu's read-only timing command, cli_gcode_timing.cpp 188–246, 276–338.
 use serde_json::{json, Value};
-use slicer::gcode::g_code_processor::{ETimeMode, GCodeProcessor};
-use slicer::multi_nozzle_utils::LayeredNozzleGroupResult;
+use libslic3r::gcode::g_code_processor::{ETimeMode, GCodeProcessor};
+use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 fn readable_input(path: &str) -> bool {

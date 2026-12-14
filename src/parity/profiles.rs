@@ -168,7 +168,7 @@ pub fn load_profile(path: &Path) -> Result<Value, String> {
 fn finalize_resolved_config(config: &mut Map<String, Value>) {
     normalize_single_filament_stl_config(config);
     // Gate FRONT_END_MASTER_EXTRUDER_CLAMP_PIN.
-    if slicer::faithful_gate("FRONT_END_MASTER_EXTRUDER_CLAMP_PIN") {
+    if libslic3r::faithful_gate("FRONT_END_MASTER_EXTRUDER_CLAMP_PIN") {
         clamp_master_extruder_id(config);
     }
 }
@@ -442,7 +442,7 @@ impl ProfilesIndex {
             return Ok(());
         };
         // Gate PROFILE_AUX_FAN_FALLBACK_PIN (Config.cpp:1114-1123, per loaded file).
-        if slicer::faithful_gate("PROFILE_AUX_FAN_FALLBACK_PIN") {
+        if libslic3r::faithful_gate("PROFILE_AUX_FAN_FALLBACK_PIN") {
             aux_fan_standard_to_optional(&mut obj);
         }
 

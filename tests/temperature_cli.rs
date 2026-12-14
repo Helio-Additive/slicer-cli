@@ -36,7 +36,7 @@ fn setting<'a>(gcode: &'a str, key: &str) -> Option<&'a str> {
 fn overrides_use_the_selected_plate_and_keep_initial_nozzle_temperature() {
     let dir = tempfile::tempdir().unwrap();
     let original =
-        fs::read(root().join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap();
+        fs::read(root().join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap();
     for (plate, key) in [
         ("Cool Plate", "cool_plate_temp"),
         ("Engineering Plate", "eng_plate_temp"),

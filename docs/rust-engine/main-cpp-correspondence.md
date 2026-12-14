@@ -5,7 +5,7 @@
 | Native source | Rust implementation | Verified behavior |
 |---|---|---|
 | `cli_command_line.cpp` 227–252, 496–516, 705–716 | `src/cli_command_line.rs::parse` | R1007. The official nozzle diameter option replaces the default vector on first use, appends repeated rows and validates before model loading. |
-| `main.cpp` 9687–9688, 10676–10681 | `src/engine_cli.rs::slice`, `crates/libslic3r-rs/src/app_slice.rs::checked_job_config` | R1007. Both the STL and Bambu 3MF entry points pass all typed diameters to the profile loader. |
+| `main.cpp` 9687–9688, 10676–10681 | `src/engine_cli.rs::slice`, `crates/libslic3r/src/app_slice.rs::checked_job_config` | R1007. Both the STL and Bambu 3MF entry points pass all typed diameters to the profile loader. |
 | `main.cpp` 735–756, 770–850, 883, 9550–9596 | `app_slice.rs::external_printer_config` and `resolve_project_printer` | R1008. A partial external bundle overlays the printer model, variant, preset ID and nozzle diameter of the Bambu project. |
 | `cli_command_line.cpp` 561, `main.cpp` 7244–7257, 9696–9790 | `src/cli_command_line.rs`, `src/engine_cli/printer.rs` and `app_slice.rs::apply_command_line_nozzle` | R1009. The raw nozzle option checks every physical diameter after the official option is applied. |
 | `desktop_presets.cpp` 75–152, 197–319, 356–424 and `main.cpp` 2258–2272, 2439–2499, 5459–5517 | `src/desktop_presets.rs` and `src/engine_cli/printer.rs` | R1009. For a nozzle request, resolve the settings file's bundled parent before validation and list this engine's shipped printer variants. |
@@ -18,8 +18,8 @@ BambuStudio-embedding entry point this project wraps) lives in the Rust rewrite.
 Maintainers used to the C++ file can use this to find the equivalent Rust code.
 
 The Rust driver is deliberately **split** across the thin `slicer-cli` binary
-(`src/*.rs`, argument handling + job/config resolution) and the `libslic3r-rs`
-library (`crates/libslic3r-rs/src/*.rs`, the actual slice). `main.cpp` keeps all
+(`src/*.rs`, argument handling + job/config resolution) and the engine
+library (`crates/libslic3r/src/*.rs`, the actual slice). `main.cpp` keeps all
 of that in one 84 KB translation unit; the split is the main structural
 divergence, so this table is the bridge.
 
@@ -46,15 +46,15 @@ and the three deliberate omissions are listed there.
 | `load_json_config` | 171 | `src/config.rs` (`JobConfig::load` / `load_arg` / `input_config`), `src/profiles.rs` (`resolve_config_refs`) | reshaped |
 | `apply_explicit_nozzle_mapping` | 211 | `src/profiles.rs::normalize_single_filament_stl_config` (see note) | **divergent — but PROVABLY INERT for every fixture (R527)** |
 | `reassign_objects_to_master_nozzle` | 285 | — | **GAP — but PROVABLY INERT for every fixture (R527)** |
-| `set_default_config` | 337 | `crates/libslic3r-rs/src/preset_bundle.rs` (`FullPrintConfig::defaults` / `full_fff_config`), `print_config.rs` | mirrored (library) |
+| `set_default_config` | 337 | `crates/libslic3r/src/preset_bundle.rs` (`FullPrintConfig::defaults` / `full_fff_config`), `print_config.rs` | mirrored (library) |
 | `ensure_vector_config_sizes` | 605 | — (partly subsumed by `normalize_single_filament_stl_config`) | **GAP** |
-| `main` | 818 | `src/main.rs` → `src/commands.rs::slice` / `compare` → `crates/libslic3r-rs/src/app_slice.rs::slice_to_gcode` (STL) / `slice_3mf_to_gcode` / `load_3mf` (3MF) | reshaped |
+| `main` | 818 | `src/main.rs` → `src/commands.rs::slice` / `compare` → `crates/libslic3r/src/app_slice.rs::slice_to_gcode` (STL) / `slice_3mf_to_gcode` / `load_3mf` (3MF) | reshaped |
 
 ## `main()` pipeline stages → Rust (the slicing pipeline itself)
 
 `main()` (main.cpp:818-1590) is the slicing pipeline. The Rust side runs a
 **streamlined, structurally divergent** version: `src/commands.rs::slice` →
-`crates/libslic3r-rs/src/app_slice.rs::slice_to_gcode` / `slice_3mf_to_gcode`.
+`crates/libslic3r/src/app_slice.rs::slice_to_gcode` / `slice_3mf_to_gcode`.
 It produces correct G-code for valid single-material input (Benchy is byte- and
 semantically-equivalent to C++), but it skips several of main()'s front-end
 stages rather than mirroring them. Stage-by-stage (in main() order):
@@ -215,17 +215,17 @@ in the Rust port:
 
 | C++ source | Rust home | Notes |
 |---|---|---|
-| `GCode/WipeTower.cpp` (generator) | `crates/libslic3r-rs/src/gcode/wipe_tower.rs` | `WipeTower::new` / `plan_toolchange` / `plan_tower` / `generate` -> `Vec<Vec<ToolChangeResult>>`. Tower gcode is emitted in tower-LOCAL coordinates. |
-| `GCode.cpp::WipeTowerIntegration` (export side) | `crates/libslic3r-rs/src/gcode/wipe_tower_integration.rs` | `transform_gcode` (GCode.cpp:298) rewrites tower-local `G1` moves into bed coordinates; `substitute_change_filament` injects the evaluated tool-change block into the tower's `[change_filament_gcode]` placeholder (WipeTower.cpp:2466). |
-| `PlaceholderParser.cpp` (expression engine) | `crates/libslic3r-rs/src/gcode/gcode_template.rs` | Expression-capable template evaluator: `[var]`/`{expr}`, nestable `{if}/{elsif}/{else}/{endif}`, arithmetic, comparisons, `&&`/`\|\|`, string equality, array indexing. (`gcode/placeholder_parser.rs` is the older fixed-string stub.) |
-| `Print.cpp::_make_wipe_tower` variable prep (3313-3330) | `crates/libslic3r-rs/src/gcode/change_filament.rs` | `build_context()` fills the ~29 `change_filament_gcode` variables (temps, retract lengths, `flush_length_1..4` split, per-filament arrays). |
-| `GCode/ToolOrderUtils.cpp` (flush optimizer) | `crates/libslic3r-rs/src/gcode/tool_order_utils.rs` | `reorder_filaments_for_minimum_flush_volume` — wired into the psWipeTower pre-pass in `print.rs`, which stores the result on `Print::optimized_layer_tools` so BOTH the tower plan and `emit_layer_by_island` follow one order. |
-| `GCode/ToolOrdering.cpp::WipingExtrusions` | `crates/libslic3r-rs/src/gcode/tool_ordering.rs` | Override bookkeeping plus the `is_overriddable` / `is_obj_overriddable` / `is_support_overriddable` predicates. `mark_wiping_extrusions` itself is NOT ported (measured to divert only ~0.7% of Majora's purge, so it was not the tower gap). |
-| `MultiMaterialSegmentation.cpp` | `crates/libslic3r-rs/src/multi_material_segmentation.rs` | Painted-region segmentation. `MMS_DEBUG=1` prints frames, per-slot segment bboxes and per-colour painted-line counts. |
-| `EdgeGrid.cpp` | `crates/libslic3r-rs/src/edge_grid.rs` | NOTE (R447): `create_from_contours` MERGES contour points into the pre-set bbox (EdgeGrid.cpp:145-151) — it must NOT reset it, because MMS calls `set_bbox()` first with the merged adjacent-layer bbox. |
-| `VariableWidth.cpp` | `crates/libslic3r-rs/src/perimeter_generator.rs` | NOTE (R444): an Arachne junction width is a SPACING; convert with `unscale(w) + height*(1-PI/4)` before building the flow (VariableWidth.cpp:66). |
-| `PrintObject.cpp::discover_vertical_shells` (1739-2110) | `crates/libslic3r-rs/src/print_object.rs` | NOTE (R450): there are TWO cache paths and both are ported. When `num_printing_regions() > 1 && !interface_shells` (cpp:1759) the per-layer cache is built ONCE over ALL regions — top/bottom unioned across regions, plus the merged perimeter shadow `offset2(lslices, +0.3*min_spacing, -(perimeter_offset + 0.3*min_spacing))` — and shared by every `region_id`. Otherwise it is rebuilt per region (holes collected only once). C++ `offset2(a, +d1, -d2)` is GROW-then-SHRINK, the OPPOSITE of `clipper_utils::offset2`. |
-| `Fill/Fill.cpp::_fill_surfaces` (235-295) | `crates/libslic3r-rs/src/fill/mod.rs` | NOTE (R451): infill flow height is `(surface.thickness == -1) ? layer.height : surface.thickness` (cpp:255) — `-1` is a SENTINEL and every `Surface` is constructed with it, so the fallback is taken almost always and MUST be the layer's own height. Sparse-infill *spacing* is separately computed at the OBJECT's configured layer height with `first_layer = false` (cpp:281), deliberately independent of the current layer, so sparse infill stays aligned across a region. |
+| `GCode/WipeTower.cpp` (generator) | `crates/libslic3r/src/gcode/wipe_tower.rs` | `WipeTower::new` / `plan_toolchange` / `plan_tower` / `generate` -> `Vec<Vec<ToolChangeResult>>`. Tower gcode is emitted in tower-LOCAL coordinates. |
+| `GCode.cpp::WipeTowerIntegration` (export side) | `crates/libslic3r/src/gcode/wipe_tower_integration.rs` | `transform_gcode` (GCode.cpp:298) rewrites tower-local `G1` moves into bed coordinates; `substitute_change_filament` injects the evaluated tool-change block into the tower's `[change_filament_gcode]` placeholder (WipeTower.cpp:2466). |
+| `PlaceholderParser.cpp` (expression engine) | `crates/libslic3r/src/gcode/gcode_template.rs` | Expression-capable template evaluator: `[var]`/`{expr}`, nestable `{if}/{elsif}/{else}/{endif}`, arithmetic, comparisons, `&&`/`\|\|`, string equality, array indexing. (`gcode/placeholder_parser.rs` is the older fixed-string stub.) |
+| `Print.cpp::_make_wipe_tower` variable prep (3313-3330) | `crates/libslic3r/src/gcode/change_filament.rs` | `build_context()` fills the ~29 `change_filament_gcode` variables (temps, retract lengths, `flush_length_1..4` split, per-filament arrays). |
+| `GCode/ToolOrderUtils.cpp` (flush optimizer) | `crates/libslic3r/src/gcode/tool_order_utils.rs` | `reorder_filaments_for_minimum_flush_volume` — wired into the psWipeTower pre-pass in `print.rs`, which stores the result on `Print::optimized_layer_tools` so BOTH the tower plan and `emit_layer_by_island` follow one order. |
+| `GCode/ToolOrdering.cpp::WipingExtrusions` | `crates/libslic3r/src/gcode/tool_ordering.rs` | Override bookkeeping plus the `is_overriddable` / `is_obj_overriddable` / `is_support_overriddable` predicates. `mark_wiping_extrusions` itself is NOT ported (measured to divert only ~0.7% of Majora's purge, so it was not the tower gap). |
+| `MultiMaterialSegmentation.cpp` | `crates/libslic3r/src/multi_material_segmentation.rs` | Painted-region segmentation. `MMS_DEBUG=1` prints frames, per-slot segment bboxes and per-colour painted-line counts. |
+| `EdgeGrid.cpp` | `crates/libslic3r/src/edge_grid.rs` | NOTE (R447): `create_from_contours` MERGES contour points into the pre-set bbox (EdgeGrid.cpp:145-151) — it must NOT reset it, because MMS calls `set_bbox()` first with the merged adjacent-layer bbox. |
+| `VariableWidth.cpp` | `crates/libslic3r/src/perimeter_generator.rs` | NOTE (R444): an Arachne junction width is a SPACING; convert with `unscale(w) + height*(1-PI/4)` before building the flow (VariableWidth.cpp:66). |
+| `PrintObject.cpp::discover_vertical_shells` (1739-2110) | `crates/libslic3r/src/print_object.rs` | NOTE (R450): there are TWO cache paths and both are ported. When `num_printing_regions() > 1 && !interface_shells` (cpp:1759) the per-layer cache is built ONCE over ALL regions — top/bottom unioned across regions, plus the merged perimeter shadow `offset2(lslices, +0.3*min_spacing, -(perimeter_offset + 0.3*min_spacing))` — and shared by every `region_id`. Otherwise it is rebuilt per region (holes collected only once). C++ `offset2(a, +d1, -d2)` is GROW-then-SHRINK, the OPPOSITE of `clipper_utils::offset2`. |
+| `Fill/Fill.cpp::_fill_surfaces` (235-295) | `crates/libslic3r/src/fill/mod.rs` | NOTE (R451): infill flow height is `(surface.thickness == -1) ? layer.height : surface.thickness` (cpp:255) — `-1` is a SENTINEL and every `Surface` is constructed with it, so the fallback is taken almost always and MUST be the layer's own height. Sparse-infill *spacing* is separately computed at the OBJECT's configured layer height with `first_layer = false` (cpp:281), deliberately independent of the current layer, so sparse infill stays aligned across a region. |
 
 ### Fixtures, and why a 0.2mm-only fixture set hides flow bugs
 

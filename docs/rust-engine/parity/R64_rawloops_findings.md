@@ -3,7 +3,7 @@
 Branch: f2-rawloops (off the parity branch alex/libslic3r-parity-engine — has 6529a52, unlike L74-reclass).
 Both engines instrumented to dump the RAW LOOPS (`layers_p[layer_id]`, the slice_facet→make_loops output)
 BEFORE `make_expolygons`/union, at the Benchy cabin-floor layers (z<0.55). Env-gated `F2RAW=1`.
-- rust: crates/libslic3r-rs/src/triangle_mesh_slicer.rs slice_mesh_ex_its, before make_expolygons.
+- rust: crates/libslic3r/src/triangle_mesh_slicer.rs slice_mesh_ex_its, before make_expolygons.
 - C++ : references .../TriangleMeshSlicer.cpp slice_mesh_ex, before Slic3r::make_expolygons (REVERTED after).
 
 ## THE DECISIVE NUMBERS (F2RAW compare, deterministic)

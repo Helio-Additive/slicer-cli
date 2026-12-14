@@ -1,8 +1,8 @@
-# libslic3r-rs parity rounds R472–R808
+# libslic3r parity rounds R472–R808
 
 This file continues [`PARITY_STATUS.md`](../../PARITY_STATUS.md), which stops at round R471.
 It is a round log for R472–R808 of the Rust port of BambuStudio's libslic3r
-(`crates/libslic3r-rs`), **reconstructed from commit messages** (commit range `29e21e3..2439d16`,
+(`crates/libslic3r`), **reconstructed from commit messages** (commit range `29e21e3..2439d16`,
 329 commits, 2026-08-03 to 2026-09-05). Nothing here was re-measured: every number is copied from
 the commit that reported it, and where two commits disagree both are kept and the disagreement is
 listed under [Inconsistencies in the record](#inconsistencies-in-the-record).

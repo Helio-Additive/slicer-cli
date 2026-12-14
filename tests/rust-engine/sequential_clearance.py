@@ -5,7 +5,7 @@ sequential_print_clearance_valid 777-1122: each instance's hull offset by the ex
 and the command line refuses the plate with that sentence (main.cpp 11483-11494, 11546-11560: the validation_error
 event, `Validation error: ...` on stderr, exit 1). The port's live validation did not make the check (its FIDELITY-NOTE:
 no instance hulls on the live path); now it runs the pin's check (verified in print_clearance_native_parity) on the
-job's Model as the pin applies it. Project (crates/libslic3r-rs/tests/data/threemf_build_items): three copies of the
+job's Model as the pin applies it. Project (crates/libslic3r/tests/data/threemf_build_items): three copies of the
 tagged painted cube at X 40, 105 and 170, print by object (loaded as three objects with worker B's
 THREEMF_SEVERAL_PAINTED_OBJECTS, faithful since R1048). The expected event and exit status were recorded from a
 slicer_cli build limited to one worker (run twice). With SEQUENTIAL_CLEARANCE_LIVE=0 the port slices the plate.
@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 NAME = "three_painted_cubes_by_object_close.3mf"
 MESSAGE = ("painted_cube_2 is too close to others, and collisions may be caused.\n"
            "painted_cube_3 is too close to others, and collisions may be caused.")

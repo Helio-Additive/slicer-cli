@@ -9,13 +9,13 @@ maps the CLI driver `main.cpp` symbol-by-symbol. This file maps the *library*.
 
 Measured R526 (2026-08-04) against
 `libslic3r/bambustudio/references/BambuStudio/src/libslic3r` (the pinned
-submodule) and `crates/libslic3r-rs/src`.
+submodule) and `crates/libslic3r/src`.
 
 ## The rule
 
 ```
 BambuStudio/src/libslic3r/<Dir>/<CamelCaseName>.{cpp,hpp}
-        ->  crates/libslic3r-rs/src/<dir>/<snake_case_name>.rs
+        ->  crates/libslic3r/src/<dir>/<snake_case_name>.rs
 ```
 
 `CamelCase` → `snake_case`, directories lowercased. A C++ `.cpp`/`.hpp` **pair**

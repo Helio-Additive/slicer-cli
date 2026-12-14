@@ -1,6 +1,6 @@
 # The Rust engine
 
-`crates/libslic3r-rs` (crate `slicer`) is a line-by-line Rust port of Bambu
+`crates/libslic3r` (crate `libslic3r`) is a line-by-line Rust port of Bambu
 Studio's C++ `libslic3r`. The aim is G-code byte-identical to `slicer_cli` for
 the same job. It is not there: the scores are below. `slicer_cli-rust` is the
 program built from it; it is not packaged.
@@ -9,7 +9,7 @@ program built from it; it is not packaged.
 
 | Path | What it is |
 |-|-|
-| `crates/libslic3r-rs/` | The port. `src/` mirrors libslic3r's file layout. `HANDOFF.md` has the test status |
+| `crates/libslic3r/` | The port. `src/` mirrors libslic3r's file layout. `HANDOFF.md` has the test status |
 | `docs/rust-engine/FILE_MAP.md` | Every libslic3r source file and its Rust file, function by function: what is missing, what exists only in Rust, and an estimate of how closely each body follows. Written by `scripts/parity/file_map.py` |
 | `crates/eigen-transform/` | Safe Rust port of the affine Eigen operations used to transform mesh vertices and compose transforms during slicing |
 | `crates/boost-polygon-voronoi/` | Safe Rust port of the Boost.Polygon point and segment Voronoi builder. The engine uses it for Arachne and medial-axis geometry |
@@ -271,7 +271,7 @@ the program, in `build-bambu/` and in `build/`. `COMPARE_KEEP_DIR=<dir>` keeps
 | Benchy arachne | `benchy-016-arachne.jsonnet` | the same |
 | Majora | `nu3mf.jsonnet` | a painted eight-colour MakerWorld 3MF with a prime tower, not redistributable; put it at `tests/rust-engine/fixtures/28_MAJORASMASK_FULLCOLOUR_Makerworld_1plate_multicol.3mf` |
 | Cube | `stl-cube-config.jsonnet` | `tests/rust-engine/fixtures/Cube_25.6.stl` |
-| Painted cube | `painted-cube.jsonnet` | `crates/libslic3r-rs/tests/data/painted_cube.3mf` |
+| Painted cube | `painted-cube.jsonnet` | `crates/libslic3r/tests/data/painted_cube.3mf` |
 
 The STL job configs take their profiles from `references/BambuStudio`, so the
 settings move with the engine pin.
@@ -293,7 +293,7 @@ settings move with the engine pin.
 3. Find the first stage where the two engines differ before changing anything:
    dump the same intermediate from both.
 4. Land the change behind an env gate (`faithful_gate`, `opt_in_gate` in
-   `crates/libslic3r-rs/src/lib.rs`), state every fixture's score before and
+   `crates/libslic3r/src/lib.rs`), state every fixture's score before and
    after in the commit, and log the round.
 
 `slicer_cli` is not reproducible run to run to the line: two runs of the same
@@ -987,7 +987,7 @@ that are used by two Rust files. Regenerate it in every round and commit it with
 ## Finding the first stage that differs
 
 `PP=1` makes the Rust engine print one checksum line per layer and stage
-(`crates/libslic3r-rs/src/stage_dump.rs`): after `slice()`, after
+(`crates/libslic3r/src/stage_dump.rs`): after `slice()`, after
 `make_perimeters()`, after each step of `prepare_infill()` and after `infill()`.
 `PPL=<layer>` adds every perimeter entity and fill-surface point of one layer.
 
@@ -1290,7 +1290,7 @@ the command line are refused by `slicer_cli-rust` by name until ported.
 ```sh
 cargo test -p slicer-cli-rust
 bash tests/rust-engine/test_slicer_cli_rust.sh target/debug/slicer_cli-rust
-cargo test --workspace --no-run      # compiles; crates/libslic3r-rs/HANDOFF.md lists what fails
+cargo test --workspace --no-run      # compiles; crates/libslic3r/HANDOFF.md lists what fails
 bash tests/rust-engine/test_semantic_parity.sh   # needs slicer_cli, numpy, jsonnet, Benchy
 ```
 
@@ -1298,6 +1298,6 @@ bash tests/rust-engine/test_semantic_parity.sh   # needs slicer_cli, numpy, json
 
 The working notes brought from the branch (`PARITY_STATUS.md`,
 `semantic-parity.md`, `main-cpp-correspondence.md`, `parity/R*.md`,
-`crates/libslic3r-rs/PARITY.md`) and a few comments and probe paths under
-`crates/libslic3r-rs/src` still name temporary files and private notes of the
+`crates/libslic3r/PARITY.md`) and a few comments and probe paths under
+`crates/libslic3r/src` still name temporary files and private notes of the
 machine they were written on. They need the same scrub `HANDOFF.md` had.

@@ -22,7 +22,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = Path(__file__).with_name("data") / "foreign_3mf_defaults.json"
-PAINTED = ROOT / "crates/libslic3r-rs/tests/data/painted_cube.3mf"
+PAINTED = ROOT / "crates/libslic3r/tests/data/painted_cube.3mf"
 CALIB = ROOT / "tests/fixtures/calib_base.3mf"
 KEYS = ["filament_colour", "printer_model", "wall_generator", "skirt_loops", "curr_bed_type", "layer_height",
         "initial_layer_print_height", "sparse_infill_density", "wall_loops", "nozzle_diameter"]

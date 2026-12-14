@@ -1616,7 +1616,7 @@ extern "C" CzZPaths cz_union_flat(const int32_t *xy, const int32_t *lens, int32_
 }
 
 // ---------------------------------------------------------------------------
-// R885 — reference exports for the Rust port of clipper.cpp (crates/libslic3r-rs/
+// R885 — reference exports for the Rust port of clipper.cpp (crates/libslic3r/
 // src/clipper.rs). Not called by the engine: tests/clipper_native_parity.rs
 // compares the port with the library through them.
 // ---------------------------------------------------------------------------
@@ -1835,7 +1835,7 @@ extern "C" CzZPaths cz_ref_simplify_polygons(const int32_t *xy, const int32_t *l
 
 // ---------------------------------------------------------------------------
 // Reference exports for the Rust port of the CLIPPERLIB_USE_XYZ build of
-// clipper.cpp, namespace ClipperLib_Z (crates/libslic3r-rs/src/clipper_lib_z.rs).
+// clipper.cpp, namespace ClipperLib_Z (crates/libslic3r/src/clipper_lib_z.rs).
 // Not called by the engine: tests/clipper_z_native_parity.rs compares the port
 // with the library through them.
 //

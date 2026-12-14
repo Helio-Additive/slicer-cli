@@ -280,7 +280,7 @@ def render(files, stale, shims, libs=()):
     w("in `scripts/parity/port_checklist_verified.json`.\n")
     w("C++ side: `references/BambuStudio/src/libslic3r` at the pin (an override-layer file is read in its place),")
     w("and the C++ the engine compiles from outside it: " + ", ".join("`src/%s`" % f for _, fs, _ in EXTRA_UNITS for f in fs) + ".")
-    w("Rust side: `crates/libslic3r-rs/src`. The parser, the pairing of files and the estimate of how closely a")
+    w("Rust side: `crates/libslic3r/src`. The parser, the pairing of files and the estimate of how closely a")
     w("body follows are those of [`../rust-engine/FILE_MAP.md`](../rust-engine/FILE_MAP.md).\n")
     w("## Overall\n")
     w("**%s of the named C++ functions are ported or verified (%d of %d); %s by size of body.**\n" % (
@@ -376,7 +376,7 @@ def render(files, stale, shims, libs=()):
     if libs:
         w(tp.render(libs, MARK, pct, ORDER))
     w("## C++ behind the FFI shims\n")
-    w("Functions of the shim crates called from `crates/libslic3r-rs/src`, with the number of call sites. What each")
+    w("Functions of the shim crates called from `crates/libslic3r/src`, with the number of call sites. What each")
     w("stands for is in [`../rust-engine/parity/not-ported.md`](../rust-engine/parity/not-ported.md).\n")
     w("| Shim crate | Function | Call sites |")
     w("|-|-|-|")

@@ -33,7 +33,7 @@ Read first, and change here rather than copy: [README.md](README.md),
 | `tests/` | The test scripts, run against built or packaged programs |
 | `docs/` | `cli-reference.md` (every flag, outputs, `result.json`, event lines, return codes), `building.md` |
 | `ci/` | vcpkg overlay port and patches the build applies |
-| `Cargo.toml`, `src/*.rs`, `crates/` | The root Rust CLI package builds `slicer_cli-rust` and `slicer-parity`; its `.rs` files sit in `src/` beside the C++ command-line sources. The engine lives in `crates/libslic3r-rs` (crate `slicer`). The four `*-sys` crates supply native test oracles. |
+| `Cargo.toml`, `src/*.rs`, `crates/` | The root Rust CLI package builds `slicer_cli-rust` and `slicer-parity`; its `.rs` files sit in `src/` beside the C++ command-line sources. The engine lives in `crates/libslic3r` (crate `libslic3r`). The four `*-sys` crates supply native test oracles. |
 | `scripts/parity/`, `tests/rust-engine/`, `docs/rust-engine/` | The Rust engine's scoring scripts, tests and job configs, and records |
 | `.github/workflows/slicer-cli-ci.yml` | Build, test, package, release |
 
@@ -296,7 +296,7 @@ compiles about 1,500 engine files.
 
 ## The Rust engine
 
-`crates/libslic3r-rs` is a line-by-line port of Bambu Studio's `libslic3r`; the
+`crates/libslic3r` is a line-by-line port of Bambu Studio's `libslic3r`; the
 aim is G-code byte-identical to `slicer_cli` for the same job. Nothing in the
 CMake build depends on it, and no flag, default, sentence or schema of the three
 C++ programs changes for it. Read
@@ -321,11 +321,11 @@ Rules for it, on top of the ones above:
   override layer carries a `libslic3r` file, that file is the one to follow:
   it is what `slicer_cli` compiles. Cite the
   upstream file and line in the code and the commit. No stubs: a unit that
-  cannot be finished is marked `partial` in `crates/libslic3r-rs/PORT_LEDGER.json`
+  cannot be finished is marked `partial` in `crates/libslic3r/PORT_LEDGER.json`
   with what blocks it. Read `docs/rust-engine/PORTING_PATTERNS.md` before
   touching geometry.
 - **Behaviour changes land behind an env gate**, so the earlier arm can be
-  reproduced byte for byte (`crates/libslic3r-rs/src/lib.rs`):
+  reproduced byte for byte (`crates/libslic3r/src/lib.rs`):
   `faithful_gate("NAME")` is on unless `NAME=0`; `opt_in_gate("NAME")` is off
   unless `NAME=1`, for work that is faithful but lowers a score until its
   counterpart lands; `probe_enabled("NAME")` is for diagnostics only and must

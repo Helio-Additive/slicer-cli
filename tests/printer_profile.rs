@@ -9,7 +9,7 @@ fn project_printer_fields_survive_a_partial_external_profile() {
     let settings = dir.path().join("settings.json");
     let output = dir.path().join("out.gcode");
     let mut profile: Value = serde_json::from_slice(
-        &fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap(),
+        &fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap(),
     )
     .unwrap();
     for key in [

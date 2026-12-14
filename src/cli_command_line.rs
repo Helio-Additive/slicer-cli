@@ -3,7 +3,7 @@ use crate::engine_cli::{CLI_INVALID_PARAMS, PROGRAM};
 use std::path::PathBuf;
 
 pub(crate) fn native_tokens() -> bool {
-    slicer::faithful_gate("CLI_OPTION_TOKENS")
+    libslic3r::faithful_gate("CLI_OPTION_TOKENS")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,38 +41,38 @@ pub struct GeometryOptions {
 }
 
 pub(crate) fn geometry_options_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_GEOMETRY_OPTIONS")
+    native_tokens() && libslic3r::faithful_gate("CLI_GEOMETRY_OPTIONS")
 }
 
 pub(crate) fn nozzle_diameter_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_NOZZLE_DIAMETER")
+    native_tokens() && libslic3r::faithful_gate("CLI_NOZZLE_DIAMETER")
 }
 
 pub(crate) fn nozzle_override_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_NOZZLE_OVERRIDE")
+    native_tokens() && libslic3r::faithful_gate("CLI_NOZZLE_OVERRIDE")
 }
 
 /// R1033/R1034 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1034): `--slice N` and `--outputdir DIR` with one or
 /// several model files: slicer_cli's G-code byte for byte in `<outputdir>/plate_1.gcode`, its result.json
 /// (main.cpp 3301-3497, 5097-5190), the refusal of a plate past the one plate (13178-13195). `=0` refuses them.
 pub(crate) fn several_model_files_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_SEVERAL_MODEL_FILES")
+    native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES")
 }
 
 /// R1050 (gate CLI_SEVERAL_MODEL_FILES_OUTPUT, faithful): several STL model files without `--slice`, sliced together
 /// to `-o` and placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180). `=0` refuses
 /// them as before.
 pub(crate) fn several_model_files_output_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT")
+    native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT")
 }
 
 pub(crate) fn temperature_options_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_TEMPERATURE_OPTIONS")
+    native_tokens() && libslic3r::faithful_gate("CLI_TEMPERATURE_OPTIONS")
 }
 
 /// R1047 CLI_NO_CHECK_FLAG: `--no-check` taken (main.cpp 11888-11894).
 pub(crate) fn no_check_flag_enabled() -> bool {
-    native_tokens() && slicer::faithful_gate("CLI_NO_CHECK_FLAG")
+    native_tokens() && libslic3r::faithful_gate("CLI_NO_CHECK_FLAG")
 }
 
 pub fn refusal(flag: &str) -> String {
@@ -81,12 +81,12 @@ pub fn refusal(flag: &str) -> String {
     } else {
         "--config, -o/--output, -v/--verbose and --input"
     };
-    let extra = if slicer::faithful_gate("CLI_LEGACY_GCODE") { ", plus --no-normalize-legacy-gcode" } else { "" };
+    let extra = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") { ", plus --no-normalize-legacy-gcode" } else { "" };
     let geometry = if geometry_options_enabled() { ", --layer-height, --wall-loops, --sparse-infill-density, --perimeters and --infill" } else { "" };
     let diameter = if nozzle_diameter_enabled() { ", --nozzle-diameter" } else { "" };
     let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
-    let timing = if slicer::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
+    let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
     let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
     let slice = if no_check_flag_enabled() { format!("{slice}, --no-check") } else { slice.to_owned() };
     format!(
@@ -99,8 +99,8 @@ pub fn refusal(flag: &str) -> String {
 /// 751–752 and 781–782. A parse refusal before slicing exits 1 (main.cpp
 /// 13580–13617). Unsupported Rust flags retain their named refusal.
 pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
-    use slicer::config::{ConfigBase, ConfigOptionResolver};
-    let mut official = slicer::print_config::config_def::DynamicPrintConfig::new();
+    use libslic3r::config::{ConfigBase, ConfigOptionResolver};
+    let mut official = libslic3r::print_config::config_def::DynamicPrintConfig::new();
     let mut geometry = GeometryOptions::default();
     let native = native_tokens();
     let mut inputs = Vec::new();
@@ -214,7 +214,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "nozzle-diameter" if nozzle_diameter_enabled() => {
                     // cli_command_line.cpp 227–252: clear defaults on the first
                     // occurrence, then append typed rows on each subsequent one.
-                    use slicer::config::ConfigOptionFloatsNullable;
+                    use libslic3r::config::ConfigOptionFloatsNullable;
                     let key = "nozzle_diameter";
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
@@ -275,7 +275,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     ))?);
                 }
                 // cli_command_line.cpp 572, cli_options.hpp 29.
-                "no-normalize-legacy-gcode" if slicer::faithful_gate("CLI_LEGACY_GCODE") => {
+                "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;
                 }
                 _ => return Err((refusal(spelling), CLI_INVALID_PARAMS)),
@@ -374,12 +374,12 @@ fn option_requested(args: &[String], flag: &str) -> bool {
 }
 
 fn timing_option_takes_value(name: &str) -> bool {
-    use slicer::config::ConfigOptionType::{CoBool, CoBools};
+    use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
     use std::{collections::HashMap, sync::OnceLock};
     static PROFILE_OPTIONS: OnceLock<HashMap<String, bool>> = OnceLock::new();
     let profile = PROFILE_OPTIONS.get_or_init(|| {
         let mut names = HashMap::new();
-        for (key, def) in &slicer::print_config::config_def::print_config_def().options {
+        for (key, def) in &libslic3r::print_config::config_def::print_config_def().options {
             for alias in def.cli_args(key) {
                 names.insert(alias, !matches!(def.r#type, CoBool | CoBools));
             }

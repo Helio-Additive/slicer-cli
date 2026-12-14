@@ -4,7 +4,7 @@ ToolOrdering::collect_extruders asks each object's regions for their own filamen
 557-603) and GCode::process_layer prints each extruder's pass over the instances that have extrusions of it
 (GCode.cpp 5479-5537), with the prime tower between the passes. The project is slicer_cli's own two-filament
 `--export-3mf` of two Cube_25.6 with the second object on filament 2
-(crates/libslic3r-rs/tests/data/threemf_build_items/two_objects_two_filaments.3mf). The port takes such a project with
+(crates/libslic3r/tests/data/threemf_build_items/two_objects_two_filaments.3mf). The port takes such a project with
 THREEMF_OBJECT_FILAMENT (faithful since R1045; =0 refuses it); the whole G-code's SHA-256 and line count are those of a
 slicer_cli build limited to one worker. With SEVERAL_OBJECTS_REGION_FILAMENTS=0 every object
 prints with one region configuration's filament and the check fails.
@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
     "two_objects_two_filaments.3mf": ("1e304bd8622cb0a88a39e228890dfee92aa435a7d82d8f183134d8b42ad88cf1", 61164),
 }

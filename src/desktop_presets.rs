@@ -1,7 +1,7 @@
 //! The Bambu root CLI's file inheritance path (desktop_presets.cpp 75–152,
 //! 197–319, 356–424 and main.cpp 5459–5517).
-use slicer::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
-use slicer::print_config::config_def::DynamicPrintConfig;
+use libslic3r::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::{
     collections::BTreeMap,
     fs,
@@ -162,7 +162,7 @@ pub(crate) fn inherited_settings(root: &Path, file: &Path) -> Option<DynamicPrin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slicer::config::ConfigOptionResolver;
+    use libslic3r::config::ConfigOptionResolver;
 
     #[test]
     fn external_files_resolve_the_native_machine_process_and_filament_parents() {

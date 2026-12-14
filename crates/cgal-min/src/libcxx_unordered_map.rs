@@ -1,6 +1,6 @@
 //! `std::unordered_map<std::size_t, V>` of libc++ (the pin's standard library), as far as the
 //! order of iteration goes, for the CGAL code that iterates one (repair_polygon_soup.h's
-//! `Duplicate_collector`, 734-753). The same port as libslic3r-rs's
+//! `Duplicate_collector`, 734-753). The same port as the engine crate's
 //! texture_to_color/color_utils.rs `LibcxxUnorderedMap` (libc++ `__hash_table`), which cannot be
 //! used from this crate.
 

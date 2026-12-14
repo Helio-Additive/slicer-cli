@@ -6,7 +6,7 @@ PrintObject.cpp 88), so a modifier part splits the regions in the frame the obje
 sliced a ModelGeometryRegions plan's volumes in the world frame less the slice centre, which differs by a scaled unit
 at an instance offset like 28.99999. Projects: slicer_cli's `--export-3mf` of Cube_25.6 with a modifier part moved to
 Y 28.99999 (cube_modifier_y29.3mf) and of that cube beside a plain cube (two_objects_one_with_modifier.3mf), in
-crates/libslic3r-rs/tests/data/threemf_build_items. The whole G-code's SHA-256 and line count are those of a
+crates/libslic3r/tests/data/threemf_build_items. The whole G-code's SHA-256 and line count are those of a
 slicer_cli build limited to one worker (run twice with the same bytes). With PLAN_OBJECT_FRAME=0 both differ.
 
 Usage: python3 plan_object_frame.py <slicer_cli-rust>
@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
     "cube_modifier_y29.3mf": ("426de84bafb281fa733dded8e85a9d86e8dd5ace6bbaa7abd283a57fdf408453", 23101),
     "two_objects_one_with_modifier.3mf": ("254e89076f81c11f1c50d6c86cef4754083be1dae415263f799054889479eba2", 34855),

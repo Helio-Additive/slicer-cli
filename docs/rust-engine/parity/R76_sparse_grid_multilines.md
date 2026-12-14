@@ -75,7 +75,7 @@ Port the EMITTER PAIR together as one lever:
    run ONCE on the combined set, + the layer-parity reverse.
 
 Material upside ~+55 (sparse → native 531). This ALSO retires the `connect_infill` stub
-(crates/libslic3r-rs/src/fill/mod.rs:1454 — a broad chaining/travel/seam debt affecting
+(crates/libslic3r/src/fill/mod.rs:1454 — a broad chaining/travel/seam debt affecting
 all infill, not just grid). Risk: the rectilinear emitter is shared-ish — verify
 SOLID/TOP/BOTTOM stay byte-identical (single-direction path untouched) and ISI/floating
 don't regress.

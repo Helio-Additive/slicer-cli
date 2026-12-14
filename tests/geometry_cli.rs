@@ -9,7 +9,7 @@ fn run(model: &Path, path: &Path, flags: &[&str]) -> Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     Command::new(env!("CARGO_BIN_EXE_slicer_cli-rust"))
         .args(["--config"])
-        .arg(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json"))
+        .arg(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json"))
         .args(flags)
         .arg("-o")
         .arg(path)
@@ -107,7 +107,7 @@ fn nozzle_diameter_vector_reaches_stl_and_bambu_project() {
     use serde_json::{json, Value};
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let defaults =
-        fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap();
+        fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let profile = dir.path().join("profile.json");
     let output = dir.path().join("out.gcode");

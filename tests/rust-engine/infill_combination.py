@@ -8,7 +8,7 @@ thickness, which Fill.cpp prints as one thicker layer. The live object never com
 Jobs on tests/fixtures/calib_base.3mf's settings with no skirt and no brim: the single-diameter tee
 (tests/rust-engine/data/single_diameter_map_tee.stl) with infill_combination; with layer height 0.12 mm (three
 layers a group); with gyroid sparse infill (the smaller clearance); Cube_25.6 with a modifier part of four walls and
-60% infill (crates/libslic3r-rs/tests/data/threemf_build_items/cube_modifier.3mf, two regions). The whole G-code's
+60% infill (crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf, two regions). The whole G-code's
 SHA-256 and line count are those of a slicer_cli build limited to one worker (run twice with the same bytes). Every
 case fails with COMBINE_INFILL_LIVE=0.
 
@@ -25,7 +25,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
-MODIFIER = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items/cube_modifier.3mf")
+MODIFIER = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
 BASE = {
     "skirt_loops": "0",

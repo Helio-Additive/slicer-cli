@@ -3,7 +3,7 @@
 // build.rs): clipper.rectclip.cpp, `ClipperD` and `PolyPathD`, `ReuseableDataContainer64`,
 // the `PathsD` interface of clipper.h, clipper.minkowski.h and the templates of
 // clipper.core.h on doubles, for the `clipper2_rectclip*_native_parity` and
-// `clipper2_d*_native_parity` tests of `crates/libslic3r-rs`. Nothing in the engine calls
+// `clipper2_d*_native_parity` tests of `crates/libslic3r`. Nothing in the engine calls
 // these.
 //
 // Compiled twice, as clipper2_ref_shim.cpp is: `cz2_ref_z_ext` (USINGZ) and `cz2_ref_xy_ext`.

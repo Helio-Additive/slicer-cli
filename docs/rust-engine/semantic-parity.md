@@ -1,6 +1,6 @@
 # Semantic-equivalence parity test
 
-Verifies that the Rust engine (`crates/libslic3r-rs`) produces G-code that is
+Verifies that the Rust engine (`crates/libslic3r`) produces G-code that is
 **physically equivalent** to C++ BambuStudio — the same printed object — rather
 than byte-identical text.
 
@@ -9344,7 +9344,7 @@ rather than folded together, and both directions are covered by tests.
 
 ### Note on the test harness
 
-The tests live in `crates/libslic3r-rs/tests/wall_gap_geometry.rs` rather than a
+The tests live in `crates/libslic3r/tests/wall_gap_geometry.rs` rather than a
 `#[cfg(test)]` module because **`cargo test --lib` does not compile in this crate** —
 pre-existing and unrelated (unresolved `print_object` imports, `CSGType`, `CoolingConfig`,
 `InfillPattern`). That is why all eight guard suites are integration tests; this is now the
@@ -10305,7 +10305,7 @@ Those sites pass `apply_instantly = true`, which is exactly what routes C++ to `
 dominant spiral mechanism, and **we call our equivalent from exactly one place**:
 
 ```
-crates/libslic3r-rs/src/print.rs:663:   writer.eager_spiral_lift();
+crates/libslic3r/src/print.rs:663:   writer.eager_spiral_lift();
 ```
 
 Everything else we emit goes through `lazy_lift_faithful` and only becomes a spiral if the next
@@ -12710,7 +12710,7 @@ this time:
   BASE         0        62           n=15,500  sum_in=9,057  sum_out=15,601
   COLLAPSED  101         0           none at all
 
-`exit=101` is a panic, at `crates/libslic3r-rs/src/gcode/tool_order_utils.rs:2133` -- `groups[0].insert(...)`
+`exit=101` is a panic, at `crates/libslic3r/src/gcode/tool_order_utils.rs:2133` -- `groups[0].insert(...)`
 on an empty `groups`, reached because an object with no walls produces no tool assignment. The same
 panic line appears in R672's own ON-arm log, which I did not read because the script reported a hash
 and I took the hash at face value.
@@ -12816,7 +12816,7 @@ R661's was.
 
 A PORTING GAP FOUND IN PASSING, AND IT IS NOT THIS BUG. We have no counterpart to
 `groupingVolumes`, `applyNegtiveVolumes` or `reGroupingLayerPolygons` at all -- the names do not
-appear anywhere in `crates/libslic3r-rs/src`. That is a genuine unported function group affecting
+appear anywhere in `crates/libslic3r/src`. That is a genuine unported function group affecting
 first-layer brim grouping on multi-volume objects. Worth its own round; it is NOT the 1.652x.
 
 THE BRACKET I RAN DOES NOT ANSWER THE QUESTION, AND HERE IS WHY. `SLICEPTS` counts
@@ -13315,7 +13315,7 @@ We have only the `else` arm (C++ `:1614-1631`). **The entire `seperate_wall_gene
 branch (C++ `:1565-1613`) — "only generate one wall around top areas" — is unported.**
 `seperate_wall_generation`, `should_enable_top_one_wall` (`PerimeterGenerator.cpp:1806`),
 `generate_one_wall_by_top`, `generate_one_wall_by_top_most` and
-`generate_one_wall_by_first_layer` appear **nowhere** in `crates/libslic3r-rs/src`. The
+`generate_one_wall_by_first_layer` appear **nowhere** in `crates/libslic3r/src`. The
 divergence is visible in one line:
 
 ```
@@ -14659,7 +14659,7 @@ boundary.
 
 ### The instrument: one square, one hole
 
-`crates/libslic3r-rs/tests/hole_preservation.rs` — a 10 mm square with a centred
+`crates/libslic3r/tests/hole_preservation.rs` — a 10 mm square with a centred
 2 mm hole, pushed through each primitive on its own. No fixture, no pipeline,
 0.00 s to run.
 
@@ -15441,7 +15441,7 @@ geometry**. R709 attacks the geometry half.
 
 R708 reported the `flush_pending_speed` move as a "byte-verified no-op on all three fixtures". **That
 was wrong.** The rebuild used
-`cargo build --release --manifest-path crates/libslic3r-rs/Cargo.toml`, which builds only the
+`cargo build --release --manifest-path crates/libslic3r/Cargo.toml`, which builds only the
 `slicer` *library*; the `slicer-cli` binary comes from the root package `helio-slicer-cli`, so it was
 never rebuilt and every arm ran the old code. Rebuilt properly with `cargo build --release` from the
 root:
@@ -15940,7 +15940,7 @@ read end-to-end rather than sample.
 ### The port is line-for-line faithful
 
 `FillConcentricInternal.cpp` was read in full against
-`crates/libslic3r-rs/src/fill/fill_concentric_internal.rs`. Every step corresponds, with the C++ line
+`crates/libslic3r/src/fill/fill_concentric_internal.rs`. Every step corresponds, with the C++ line
 number cited at each: the `no_overlap_expolygons` loop, `min_spacing = params.flow.scaled_spacing()`,
 `loops_count = max(bbox.x, bbox.y) / min_spacing + 1`, the six hardcoded
 `Arachne::WallToolPathsParams` fields, the `WallToolPaths` construction, the

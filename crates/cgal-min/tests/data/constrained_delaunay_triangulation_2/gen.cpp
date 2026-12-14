@@ -1,5 +1,5 @@
 // Native vectors for crates/cgal-min/tests/constrained_delaunay_triangulation_2_native_parity.rs
-// (mode "cdt") and crates/libslic3r-rs/tests/triangulation_native_parity.rs (mode "tri").
+// (mode "cdt") and crates/libslic3r/tests/triangulation_native_parity.rs (mode "tri").
 //
 // "cdt": CGAL 5.4's Constrained_Delaunay_triangulation_2<Epick, Tds, Exact_predicates_tag> built
 // exactly as Triangulation.cpp 102-134 builds it (spatial_sort of (point, index) pairs, insert with
@@ -15,7 +15,7 @@
 // Build with the engine's compile and link line (slicer_cli's flags from
 // build-bambu/CMakeFiles/slicer_cli.dir/flags.make, its link line in place of main.cpp.o; CGAL 5.4
 // headers), e.g. target/parity-tools/build.sh <this file> <out binary>.
-// Run: <binary> cdt | gzip -9n > vectors.txt.gz ; <binary> tri | gzip -9n > <libslic3r-rs>/tests/data/triangulation/vectors.txt.gz
+// Run: <binary> cdt | gzip -9n > vectors.txt.gz ; <binary> tri | gzip -9n > crates/libslic3r/tests/data/triangulation/vectors.txt.gz
 #include <boost/next_prior.hpp> // Triangulation.cpp:3 includes it before CGAL too
 #include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
 #include <CGAL/Constrained_Delaunay_triangulation_2.h>

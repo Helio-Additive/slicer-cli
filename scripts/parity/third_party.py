@@ -34,7 +34,7 @@ import file_map as fm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAP_JSON = os.path.join(HERE, "third_party_map.json")
-ENGINE_SRC = [os.path.join(fm.REPO, "crates", "libslic3r-rs", "src"), os.path.join(fm.REPO, "src")]
+ENGINE_SRC = [os.path.join(fm.REPO, "crates", "libslic3r", "src"), os.path.join(fm.REPO, "src")]
 
 Q = r"(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*"
 
@@ -60,29 +60,29 @@ LIBRARIES = [
                      r"solve_upper_triangular|solve_lower_triangular|solve_upper_triangular_mut|"
                      r"solve_lower_triangular_mut)\(")]),
     ("boost::geometry", [r"\bboost::geometry::" + Q, r"\bbg::" + Q, r"\bbgi::" + Q],
-     ["crates/libslic3r-rs/src/boost_rtree_rstar.rs"], []),
+     ["crates/libslic3r/src/boost_rtree_rstar.rs"], []),
     ("boost::polygon", [r"\bboost::polygon::" + Q], ["crates/boost-polygon-voronoi/src"], [
         # the construction of a diagram (where the stand-in computes); the reads of a built diagram follow it
         ("boostvoronoi", r"\b(?:bv|boostvoronoi::prelude|boostvoronoi::builder)::Builder\b")]),
     ("boost (maths)", [r"\bboost::(?:multiprecision|rational|graph_traits)\b(?:::" + Q + r")?"], [], []),
     ("boost (other)", [r"\bboost::(?!geometry::|polygon::|multiprecision\b|rational\b|graph_traits\b)" + Q], [], []),
-    ("libnest2d", [r"\blibnest2d::" + Q], ["crates/libslic3r-rs/src/arrange.rs"], []),
-    ("NLopt", [r"\bnlopt_\w+", r"\bnlopt::" + Q], ["crates/libslic3r-rs/src/nlopt"], []),
+    ("libnest2d", [r"\blibnest2d::" + Q], ["crates/libslic3r/src/arrange.rs"], []),
+    ("NLopt", [r"\bnlopt_\w+", r"\bnlopt::" + Q], ["crates/libslic3r/src/nlopt"], []),
     ("qhull", [r"\borgQhull::" + Q, r"\bqh_\w+"], ["crates/qhull-min/src"], []),
     ("libigl", [r"\bigl::" + Q], [], []),
     ("mcut", [r"\bmc[A-Z]\w+", r"\bMc[A-Z]\w+", r"\bMC_[A-Z0-9_]+"], ["crates/mcut-min/src"], []),
     ("glu-libtess", [r"\bglu[A-Z]\w+", r"\bGLUtesselator\b", r"\bGLU_TESS_\w+"],
-     ["crates/libslic3r-rs/src/glu_libtess"], [("earcutr", r"\bearcutr::")]),
-    ("admesh", [r"\bstl_[a-z]\w*"], ["crates/libslic3r-rs/src/stl.rs", "crates/libslic3r-rs/src/stl_repair.rs"], []),
+     ["crates/libslic3r/src/glu_libtess"], [("earcutr", r"\bearcutr::")]),
+    ("admesh", [r"\bstl_[a-z]\w*"], ["crates/libslic3r/src/stl.rs", "crates/libslic3r/src/stl_repair.rs"], []),
     ("clipper", [r"\bClipperLib::" + Q, r"\bClipperLib_Z::" + Q],
-     ["crates/libslic3r-rs/src/clipper.rs", "crates/libslic3r-rs/src/clipper"], []),
-    ("clipper2", [r"\bClipper2Lib::" + Q], ["crates/libslic3r-rs/src/clipper2"], []),
+     ["crates/libslic3r/src/clipper.rs", "crates/libslic3r/src/clipper"], []),
+    ("clipper2", [r"\bClipper2Lib::" + Q], ["crates/libslic3r/src/clipper2"], []),
     ("miniz", [r"\bmz_\w+", r"\btdefl_\w+", r"\btinfl_\w+"], [], []),
     ("expat", [r"\bXML_[A-Z]\w*"], [], []),
     ("fast_float", [r"\bfast_float::" + Q], [], []),
     ("nlohmann", [r"\bnlohmann::" + Q], [], []),
     ("cereal", [r"\bcereal::" + Q], [], []),
-    ("semver", [r"\bsemver_\w+"], ["crates/libslic3r-rs/src/semver.rs"], []),
+    ("semver", [r"\bsemver_\w+"], ["crates/libslic3r/src/semver.rs"], []),
     ("ankerl", [r"\bankerl::" + Q], [], []),
     ("TBB", [r"\btbb::" + Q], [], []),
 ]

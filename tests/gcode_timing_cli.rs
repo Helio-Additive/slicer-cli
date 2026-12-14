@@ -5,7 +5,7 @@ use std::process::Command;
 fn times_both_inputs_with_the_original_nozzle_group() {
     let dir = tempfile::tempdir().unwrap();
     let single =
-        include_str!("../crates/libslic3r-rs/tests/data/g_code_processor/import_profile.gcode");
+        include_str!("../crates/libslic3r/tests/data/g_code_processor/import_profile.gcode");
     let dual = single.replace("; filament_map = 1,1,1,1", "; filament_map = 1,2,2,1");
     let a = dir.path().join("original.gcode");
     let b = dir.path().join("优化.gcode");

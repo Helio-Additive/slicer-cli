@@ -2,7 +2,7 @@
 // of clipper.core.h and clipper.h of the Clipper2 the engine pins
 // (`references/BambuStudio/src/clipper2/Clipper2Lib`, see build.rs) for the
 // `clipper2_engine*_native_parity` and `clipper2_offset*_native_parity` tests of
-// `crates/libslic3r-rs`. Nothing in the engine calls these.
+// `crates/libslic3r`. Nothing in the engine calls these.
 //
 // This file is compiled twice (build.rs), each time with the pin's clipper.engine.cpp and
 // clipper.offset.cpp:
@@ -531,7 +531,7 @@ static void SimplifyPolyTree(const PolyPath64 &polytree, double epsilon, PolyPat
 }
 
 // What the functions of libslic3r's Clipper2Utils.cpp call, on the pin, for
-// `clipper2_utils_native_parity` of `crates/libslic3r-rs`:
+// `clipper2_utils_native_parity` of `crates/libslic3r`:
 // op 0: union_ex_2 (Clipper2Utils.cpp:143-156 and 158-172): the tree of
 //       Clipper64::Execute(Union, NonZero, tree) of the paths as subjects;
 //    1: offset_ex_2 (:174-184): the tree of ClipperOffset::Execute(delta1, tree) of the

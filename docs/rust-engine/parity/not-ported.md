@@ -10,7 +10,7 @@ has a documented reason; until then the Rust arm sits behind an opt-in gate.
 
 ## 1. C++ behind the shim crates
 
-Counted in `crates/libslic3r-rs/src` at R862; a number in brackets is the count of call sites when it is not one.
+Counted in `crates/libslic3r/src` at R862; a number in brackets is the count of call sites when it is not one.
 "Stands for" is read off the function's name and the comment at its call site, and is not otherwise checked.
 
 ### `clipper-z-sys` (ClipperLib, ClipperLib_Z, boost::polygon Voronoi)
@@ -80,7 +80,7 @@ reaches those functions.
 
 ### `eigen-transform-sys` (Eigen, AABB tree)
 
-Since R883 the engine does not depend on this crate: it is a dev-dependency of `libslic3r-rs`, and the
+Since R883 the engine does not depend on this crate: it is a dev-dependency of `crates/libslic3r`, and the
 functions below are the C++ reference of the `*_native_parity` tests. The table is kept for what each stood for.
 
 | Shim function | Called from | Stands for |
@@ -143,7 +143,7 @@ Found while localizing; each one is a place where the score can agree today and 
 ## 4. Library not ported
 
 From the file map at R862: 33 C++ units have no Rust file (668 functions), and 1,929 functions of 25 tokens or
-more are missing from a paired Rust file and from every other. `crates/libslic3r-rs/PORT_LEDGER.json` marks
+more are missing from a paired Rust file and from every other. `crates/libslic3r/PORT_LEDGER.json` marks
 105 units `partial` and 4 `deferred`. The ones a slicing job can reach:
 
 | Unit | Reached by | State |

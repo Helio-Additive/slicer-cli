@@ -6,7 +6,7 @@ fn profile_axis_mode_reaches_startup_and_model_moves() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().unwrap();
     let bytes =
-        fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap();
+        fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap();
     let mut config: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let profile = dir.path().join("settings.json");
     let output = dir.path().join("model.gcode");

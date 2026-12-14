@@ -6,7 +6,7 @@ filament_settings_id, printer_settings_id), printer_technology and the filament 
 it initialises when they are missing (the filament retraction overrides take their
 definition's default, PrintConfig.cpp filament_extruder_override_keys). A 3MF from
 another program is read without its settings (bbs_3mf.cpp 2261-2271), so its CONFIG_BLOCK
-is that base. Job: crates/libslic3r-rs/tests/data/painted_cube.3mf with no settings.
+is that base. Job: crates/libslic3r/tests/data/painted_cube.3mf with no settings.
 Compared: the exit status, the CONFIG_BLOCK's line count and SHA-256, and its lines of
 the keys set_default_config adds. Pass the CLI executable and --record to regenerate the
 vectors from the pinned Bambu CLI.
@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT / "crates/libslic3r-rs/tests/data/painted_cube.3mf"
+MODEL = ROOT / "crates/libslic3r/tests/data/painted_cube.3mf"
 VECTORS = Path(__file__).with_name("data") / "default_config_keys.json"
 ADDED = re.compile(r"^; (filament_(deretraction_speed|long_retractions_when_cut|retract_before_wipe|retract_restart_extra|"
                    r"retract_when_changing_layer|retraction_distances_when_cut|retraction_length|retraction_minimum_travel|"

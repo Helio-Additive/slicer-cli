@@ -3,7 +3,7 @@
 GCode::process_layer prints an island with `extrude_perimeters(print, by_region_specific)`, the walls of every region,
 and then `extrude_infill(print, by_region_specific, false)`, the infill of every region (GCode.cpp 5973-6000,
 6959-7008). The project is slicer_cli's own `--export-3mf` of a Cube_25.6 with a modifier part (wall_loops 4, 60 %
-sparse infill; crates/libslic3r-rs/tests/data/threemf_build_items/cube_modifier.3mf); the sequence of `; CHANGE_LAYER`
+sparse infill; crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf); the sequence of `; CHANGE_LAYER`
 and `; FEATURE:` lines must be that of a slicer_cli build limited to one worker (tests/rust-engine/data/
 island_walls_before_infill.json). With ISLAND_WALLS_BEFORE_INFILL=0 the port prints walls and infill region by region
 and the check fails.
@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 WANT = os.path.join(ROOT, "tests/rust-engine/data/island_walls_before_infill.json")
 
 

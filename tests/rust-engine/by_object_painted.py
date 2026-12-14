@@ -23,7 +23,7 @@ one object only (PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL=0). With the time-laps
 that takes the head back after the time-lapse block is part of the block the layer's object labels wrap (GCode.cpp
 4793-4802, 4834-4837); the port wrote it after the end label (TIMELAPSE_Z_RESTORE_IN_LABELS=0).
 
-Projects (crates/libslic3r-rs/tests/data/threemf_build_items): two copies of the tagged painted cube (two filaments
+Projects (crates/libslic3r/tests/data/threemf_build_items): two copies of the tagged painted cube (two filaments
 painted of eight) at X 40 and 170, print by object, without and with enable_prime_tower (a sequential print has no
 tower); they load as two objects with worker B's THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048). And
 one painted cube at X 40 without a tower (by layer), and two at X 70 and 130 by layer without a tower, without and with
@@ -40,7 +40,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
     "two_painted_cubes_by_object.3mf": ("d0d19666c191e332a1e7cf25174d70a9be7c6465349525a4f97b60dcbfda2157", 44420),
     "two_painted_cubes_by_object_tower.3mf": ("9277317b9bdb4f3a381da520f7dc79ec67148848ad13e18b26d8d8f3aa3da4ce", 44420),

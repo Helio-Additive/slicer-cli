@@ -35,7 +35,7 @@ Usage:  python3 scripts/parity/audit-config-defaults.py
 """
 import re, json
 CPP='references/BambuStudio/src/libslic3r/PrintConfig.cpp'
-RS ='crates/libslic3r-rs/src/print_config.rs'
+RS ='crates/libslic3r/src/print_config.rs'
 
 # --- C++: key -> (type, default)
 src=open(CPP,errors='replace').read()

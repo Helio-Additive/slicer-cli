@@ -4,7 +4,7 @@ bbs_3mf.cpp `_load_model_from_file` makes one ModelObject per build item, so sli
 objects as several PrintObjects (labelled, ordered and sliced each in its own frame). The port slices such a project
 the same way when its meshes are in model parts (the production extension) and every object is a plain one (R1041
 THREEMF_SEVERAL_OBJECTS; before, it refused the project). The projects are slicer_cli's own `--slice 1 --export-3mf`
-of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r-rs/tests/data/threemf_build_items),
+of two Cube_25.6 and of a cube and the support pillar under a slab (crates/libslic3r/tests/data/threemf_build_items),
 sliced with their own settings; the whole G-code's SHA-256 and line count are those of a slicer_cli build limited to
 one worker. Objects with settings
 of their own slice with them (#55 step 3, R1043 THREEMF_OBJECT_OWN_SETTINGS), and so does a part with settings of
@@ -25,7 +25,7 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "crates/libslic3r-rs/tests/data/threemf_build_items")
+DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
     "cubes.3mf": ("448bff8f428d057c58dd9b9c9ca9670846fdf152cf52b196f75757d6f332cd55", 26718),
     "cube_tee.3mf": ("3357ad53c433c6f646e8b439305fcab3a69d2078cdcd3f8ae1668b328a328bd8", 20507),

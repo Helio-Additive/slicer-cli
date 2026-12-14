@@ -48,7 +48,7 @@ fn main() {
 
     // The references of `clipper2_engine_native_parity`, `clipper2_engine_z_native_parity`,
     // `clipper2_offset_native_parity` and `clipper2_offset_z_native_parity`
-    // of `crates/libslic3r-rs` (test-only; `cz2_ref_xy_*` and `cz2_ref_z_*`, see
+    // of `crates/libslic3r` (test-only; `cz2_ref_xy_*` and `cz2_ref_z_*`, see
     // shim/clipper2_ref_shim.cpp): clipper.engine.cpp and clipper.offset.cpp of the ENGINE'S PIN,
     // `references/BambuStudio/src/clipper2/Clipper2Lib`, compiled twice as the engine does
     // (CMakeLists.txt of that directory: clipper.engine.cpp without `USINGZ`, and

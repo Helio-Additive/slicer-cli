@@ -9,7 +9,7 @@ fn nozzle_diameter_checks_the_printer_and_keeps_the_native_rows() {
     let settings = dir.path().join("settings.json");
     let out = dir.path().join("model.gcode");
     let defaults =
-        fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap();
+        fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap();
     for model in [
         "tests/rust-engine/fixtures/Cube_25.6.stl",
         "tests/fixtures/calib_base.3mf",
@@ -126,7 +126,7 @@ fn nozzle_guard_reads_the_bundled_parent_and_names_the_shipped_variant() {
     }
     let profile = dir.path().join("settings.json");
     let mut input: Value = serde_json::from_slice(
-        &fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap(),
+        &fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap(),
     )
     .unwrap();
     for key in [

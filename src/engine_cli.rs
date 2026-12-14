@@ -71,7 +71,7 @@ where
 {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e.as_ref());
     while let Some(err) = source {
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ValidationRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ValidationRefusal>() {
             // main.cpp:11536 emit_validation_event, on stdout, then the sentence on stderr and exit 1.
             use std::io::Write;
             let mut out = std::io::stdout();
@@ -79,17 +79,17 @@ where
             let _ = out.flush();
             return (refusal.stderr_text(), refusal.exit_code());
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ManualMapRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ManualMapRefusal>() {
             return (format!("Error: {refusal}"), 1);
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::NozzleVariantRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::NozzleVariantRefusal>() {
             let event = serde_json::json!({"event": "config_refused", "tag": "NozzleFlagNotAPrinterVariant",
                 "message": refusal.message, "nozzle": refusal.given, "printer_variant": refusal.printer_variant,
                 "printer_preset": refusal.printer_preset});
             println!("\n[[SLICER_EVENT]] {event}");
             return (format!("Error: {}", refusal.message), 1);
         }
-        if let Some(slicer::Error::ProcessRuntime(e)) = err.downcast_ref::<slicer::Error>() {
+        if let Some(libslic3r::Error::ProcessRuntime(e)) = err.downcast_ref::<libslic3r::Error>() {
             // main.cpp 12324-12330: the slicing_error event of phase process on stdout, then
             // the sentence and the hint on stderr, exit 1.
             let event = serde_json::json!({"event": "slicing_error", "kind": "RuntimeError",
@@ -104,15 +104,15 @@ where
                 1,
             );
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::GcodePathConflictRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>() {
             // main.cpp 12183-12185: the plate_error event on stdout, the sentence and the conflict on stderr, -101.
             use std::io::Write;
             let mut out = std::io::stdout();
             let _ = out.write_all(refusal.event_record().as_bytes());
             let _ = out.flush();
-            return (format!("Error: {}", refusal.error_string()), slicer::utils::CLI_GCODE_PATH_CONFLICTS);
+            return (format!("Error: {}", refusal.error_string()), libslic3r::utils::CLI_GCODE_PATH_CONFLICTS);
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ArrangeRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ArrangeRefusal>() {
             // R1054 CLI_ARRANGE_FAILED_REFUSAL: main.cpp 4758 the plate_error event on stdout, 11342 and 13410 the
             // outcome's string on stderr (twice), CLI_OBJECT_ARRANGE_FAILED's exit status.
             use std::io::Write;
@@ -122,11 +122,11 @@ where
             let sentence = refusal.error_string();
             return (format!("Error: {sentence}\nError: {sentence}"), refusal.code());
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PostSliceRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>() {
             // main.cpp 11080 / 11290: "Error: " and the outcome's string on stderr, the code's exit status.
             return (format!("Error: {}", refusal.error_string()), refusal.code);
         }
-        if let Some(e) = err.downcast_ref::<slicer::app_slice::ExportSlicingError>() {
+        if let Some(e) = err.downcast_ref::<libslic3r::app_slice::ExportSlicingError>() {
             // main.cpp 12304-12309: the slicing_error event of phase export_gcode on stdout, then the sentence and
             // the hint on stderr, exit 1.
             let event = serde_json::json!({"event": "slicing_error", "kind": e.kind, "message": e.message,
@@ -140,7 +140,7 @@ where
                 1,
             );
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::PlateNozzleDiameterRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::PlateNozzleDiameterRefusal>() {
             // main.cpp 11960-11967: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;
             let mut out = std::io::stdout();
@@ -148,7 +148,7 @@ where
             let _ = out.flush();
             return (refusal.stderr_text(), 1);
         }
-        if let Some(refusal) = err.downcast_ref::<slicer::app_slice::ConfigRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ConfigRefusal>() {
             // main.cpp:9583-9590: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;
             let mut out = std::io::stdout();
@@ -163,7 +163,7 @@ where
 
 /// main.cpp 597–608 and diagnostic_output.hpp 14–18.
 fn legacy_alias_record(keys: &[&str], count: usize) -> String {
-    use slicer::app_slice::{BOUND_EXTRUDER_TOKEN as to, LEGACY_FILAMENT_TOKEN as from};
+    use libslic3r::app_slice::{BOUND_EXTRUDER_TOKEN as to, LEGACY_FILAMENT_TOKEN as from};
     let message = format!(
         "Aliased unbound placeholder '{from}' -> '{to}' in {} custom-gcode key(s); {count} occurrence(s) rewritten",
         keys.len()
@@ -191,7 +191,7 @@ fn slice_mode_outdir(request: &SliceRequest) -> std::path::PathBuf {
 /// folder is made, every model file is there, and `--slice` names no plate past the one plate model files make.
 /// A refusal writes result.json, as the official run does.
 fn slice_mode_checks(request: &SliceRequest) -> Result<(), (String, i32)> {
-    use slicer::app_slice::{cli_error_sentence, write_result_json};
+    use libslic3r::app_slice::{cli_error_sentence, write_result_json};
     let outdir = slice_mode_outdir(request);
     let slice_plate = request.slice_plate.unwrap_or(0);
     // 13066-13070
@@ -253,10 +253,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         }
     }
 
-    use slicer::app_slice::LegacyGcode;
+    use libslic3r::app_slice::LegacyGcode;
     let legacy_gcode = if !request.normalize_legacy_gcode {
         LegacyGcode::Preserve
-    } else if slicer::faithful_gate("CLI_LEGACY_GCODE") {
+    } else if libslic3r::faithful_gate("CLI_LEGACY_GCODE") {
         LegacyGcode::NormalizeAndReport(&report_legacy_alias)
     } else {
         LegacyGcode::Normalize
@@ -271,7 +271,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     let reject_nozzle = || nozzle_rejected.set(true);
     // main.cpp 9554–9568 applies the file's bundled parent before the
     // physical check. A flat settings file does not require a catalogue.
-    let file_inherits = slicer::faithful_gate("CLI_FILE_INHERITS");
+    let file_inherits = libslic3r::faithful_gate("CLI_FILE_INHERITS");
     let load_parent = |path: &std::path::Path, doc: &serde_json::Value| {
         let name = doc.get("inherits")?.as_str()?;
         if name.is_empty() { return None; }
@@ -282,7 +282,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         }
         Some(settings)
     };
-    let nozzle = request.geometry.overrides.get("nozzle_diameter").map(|raw| slicer::app_slice::NozzleOverride {
+    let nozzle = request.geometry.overrides.get("nozzle_diameter").map(|raw| libslic3r::app_slice::NozzleOverride {
         given: raw.as_str(), inherited: None, check_variant: &printer::check_nozzle_variant, rejected: &reject_nozzle,
     });
     for (key, raw) in &request.geometry.overrides {
@@ -291,7 +291,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             rejected.push((key, raw));
             continue;
         }
-        match slicer::preset_bundle::std_stoi(raw) {
+        match libslic3r::preset_bundle::std_stoi(raw) {
             Ok(value) if key == "fill_density" => {
                 values.insert("sparse_infill_density".into(), format!("{value}%"));
                 fill_density = Some(value);
@@ -311,7 +311,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             eprintln!("Warning: Invalid value for {key}: {value}");
         }
     };
-    let overrides = slicer::app_slice::SliceOverrides { values: &values, fill_density, report_rejections: &report };
+    let overrides = libslic3r::app_slice::SliceOverrides { values: &values, fill_density, report_rejections: &report };
     let overrides = (!values.is_empty() || !rejected.is_empty()).then_some(&overrides);
     // main.cpp 9806-9821: the plate the printer preset selects, reported as
     // slicer_cli reports it.
@@ -327,7 +327,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         println!("[[SLICER_EVENT]] {event}");
         Some(choice.bed.to_owned())
     };
-    let job = slicer::app_slice::CliJobSettings {
+    let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
         load_parent: (file_inherits || nozzle.is_some()).then_some(&load_parent),
@@ -355,7 +355,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 // result.json; `--slice 0` slices every plate, and model files make one.
                 let outdir = slice_mode_outdir(request);
                 let slice_plate = request.slice_plate.unwrap_or(1);
-                match slicer::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose) {
+                match libslic3r::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose) {
                     Ok(true) => Ok(()),
                     // main.cpp 13414-13415: no result document is a failed run.
                     Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
@@ -363,15 +363,15 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         // main.cpp 13403-13409 writes the outcome's string: a toolpath conflict's carries the conflict
                         // (12183).
                         let conflict = e
-                            .downcast_ref::<slicer::app_slice::GcodePathConflictRefusal>()
+                            .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
                             .map(|r| r.error_string())
-                            .or_else(|| e.downcast_ref::<slicer::app_slice::PostSliceRefusal>().map(|r| r.error_string()))
-                            .or_else(|| e.downcast_ref::<slicer::app_slice::ArrangeRefusal>().map(|r| r.error_string()));
+                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().map(|r| r.error_string()))
+                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::ArrangeRefusal>().map(|r| r.error_string()));
                         let (sentence, code) = failed(e);
                         // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
                         // FIDELITY-NOTE: the official sentence alone, without the engine's detail.
-                        let error_string = conflict.unwrap_or_else(|| slicer::app_slice::cli_error_sentence(code).to_owned());
-                        let _ = slicer::app_slice::write_result_json(&outdir, code, 1, &error_string, &[], 0, 0);
+                        let error_string = conflict.unwrap_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned());
+                        let _ = libslic3r::app_slice::write_result_json(&outdir, code, 1, &error_string, &[], 0, 0);
                         Err((sentence, code))
                     }
                 }
@@ -380,10 +380,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 // `-o`, placed as on load, not arranged (main.cpp 11028-11036, 11180).
                 let mut inputs = vec![request.input.clone()];
                 inputs.extend(request.more_inputs.iter().cloned());
-                slicer::app_slice::slice_model_files_to_gcode_for_cli(&inputs, config, &request.output, legacy_gcode, job, request.verbose)
+                libslic3r::app_slice::slice_model_files_to_gcode_for_cli(&inputs, config, &request.output, legacy_gcode, job, request.verbose)
                     .map_err(failed)
             } else {
-                slicer::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
+                libslic3r::app_slice::slice_to_gcode_for_cli(&request.input, config, &request.output, legacy_gcode, job, request.verbose)
                     .map_err(failed)
             }
         }
@@ -392,8 +392,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             // config and says so; another vendor's 3MF names no preset, its settings unread
             // (bbs_3mf.cpp 2261-2271, 2322-2325; app_slice.rs THREEMF_FOREIGN_VENDOR_DEFAULTS).
             if request.config.is_none()
-                && slicer::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
-                && slicer::app_slice::threemf_is_foreign_project(&request.input)
+                && libslic3r::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
+                && libslic3r::app_slice::threemf_is_foreign_project(&request.input)
             {
                 let exe_dir = std::env::current_exe()
                     .ok()
@@ -409,7 +409,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     "profiles_dir": profiles, "tag": "FlatThreeMfConfigFallback"});
                 println!("[[SLICER_EVENT]] {event}");
             }
-            slicer::app_slice::slice_3mf_to_gcode_for_cli(
+            libslic3r::app_slice::slice_3mf_to_gcode_for_cli(
             &request.input,
             request.config.as_deref(),
             &request.output,
@@ -440,7 +440,7 @@ fn engine_resources_line() -> String {
         .ok()
         .and_then(|exe| exe.canonicalize().ok())
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-        .and_then(|exe_dir| slicer::model_arrange::engine_resources_root(&exe_dir));
+        .and_then(|exe_dir| libslic3r::model_arrange::engine_resources_root(&exe_dir));
     match root {
         // boost::filesystem::canonical gives a drive path; std's canonicalize gives Windows'
         // verbatim form (`\\?\C:\...`), whose prefix is dropped here.
@@ -463,13 +463,13 @@ fn engine_resources_line() -> String {
 /// Run the program; the return value is the process exit status.
 pub fn run(args: &[String]) -> u8 {
     // main.cpp 13486-13498. The timing mode returns before logging and slicing.
-    if slicer::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
+    if libslic3r::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
         return crate::cli_gcode_timing::run(args);
     }
     // main.cpp 13579-13590 and 2951-2961 `configure_engine_resources`: before the command line is
     // read, the resources root this engine reads at slice time goes to stderr, or `<not found>`;
     // `--layout-plan` keeps it off (that mode's streams are JSON documents).
-    if slicer::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !crate::cli_command_line::layout_plan_requested(args) {
+    if libslic3r::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !crate::cli_command_line::layout_plan_requested(args) {
         eprintln!("  Engine resources: {}", engine_resources_line());
     }
     let request = match parse(args) {
@@ -486,12 +486,12 @@ pub fn run(args: &[String]) -> u8 {
             } else {
                 ""
             };
-            let legacy = if slicer::faithful_gate("CLI_LEGACY_GCODE") {
+            let legacy = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") {
                 "      --no-normalize-legacy-gcode  Keep legacy placeholders in custom G-code templates\n"
             } else {
                 ""
             };
-            let timing = if slicer::faithful_gate("CLI_GCODE_TIMING") {
+            let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") {
                 "      --gcode-timing ORIGINAL OPTIMIZED  Report both G-code print times as JSON\n"
             } else {
                 ""
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn legacy_gcode_normalization_matches_native_records() {
-        use slicer::app_slice::LegacyGcode;
+        use libslic3r::app_slice::LegacyGcode;
         use std::cell::Cell;
         use std::fmt::Write;
         let mut actual = String::new();
@@ -616,8 +616,8 @@ mod tests {
 
     #[test]
     fn a_validation_error_is_refused_as_slicer_cli_refuses_it() {
-        use slicer::print_base::{StringExceptionType, StringObjectException};
-        let refusal = slicer::app_slice::ValidationRefusal {
+        use libslic3r::print_base::{StringExceptionType, StringObjectException};
+        let refusal = libslic3r::app_slice::ValidationRefusal {
             exception: StringObjectException {
                 string: "Layer height cannot exceed nozzle diameter".to_string(),
                 ..Default::default()
@@ -650,7 +650,7 @@ mod tests {
         // main.cpp:9554-9590, as slicer_cli printed it for a spiral-vase job with two walls.
         let mut settings = std::collections::BTreeMap::new();
         settings.insert("wall_loops".to_string(), "Invalid value when spiral vase mode is enabled: 2".to_string());
-        let refusal = slicer::app_slice::ConfigRefusal::new(settings);
+        let refusal = libslic3r::app_slice::ConfigRefusal::new(settings);
         let sentence = "BambuStudio cannot print this file as it is: wall_loops: Invalid value when spiral vase mode is \
                         enabled: 2. Give --wall-loops a value in range to override it. --allow-substitution lets the \
                         engine use its own default for a value it does not know instead.";

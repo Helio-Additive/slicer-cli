@@ -117,10 +117,10 @@ It emits **none**.
 Tracing why:
 
 - `FillConcentricInternal::fill_surface_extrusion`
-  (`crates/libslic3r-rs/src/fill/fill_concentric_internal.rs:136`) calls
+  (`crates/libslic3r/src/fill/fill_concentric_internal.rs:136`) calls
   `WallToolPaths::get_tool_paths()` → `WallToolPaths::generate()`.
 - `WallToolPaths::generate()`
-  (`crates/libslic3r-rs/src/arachne/wall_tool_paths.rs:1010-1018`) reaches the wall-maker
+  (`crates/libslic3r/src/arachne/wall_tool_paths.rs:1010-1018`) reaches the wall-maker
   step (C++ WallToolPaths.cpp:520-532) and **stubs it out**:
 
   ```rust
@@ -138,7 +138,7 @@ Tracing why:
 ### Why the wall-maker is stubbed: the unported Voronoi graph builder
 
 `SkeletalTrapezoidation::generate_toolpaths` **IS** ported and functional
-(`crates/libslic3r-rs/src/arachne/skeletal_trapezoidation.rs:224`), as are its consumers
+(`crates/libslic3r/src/arachne/skeletal_trapezoidation.rs:224`), as are its consumers
 `generate_segments` (:1770), `graph.make_rib`, `graph.collapse_small_edges`. The wall-maker
 comment in wall_tool_paths.rs:14 ("it has no `generate_toolpaths`") is **inaccurate** — it
 does. What is missing is the **graph that `generate_toolpaths` consumes**.
@@ -179,15 +179,15 @@ The "blocked on a boost VD pointer-traversal layer the crate doesn't expose" not
 that `construct_from_polygons` needs is already used elsewhere in the crate, so the
 primitives exist:
 
-- `crates/libslic3r-rs/src/geometry/voronoi_diagram.rs` — `VoronoiDiagram::construct_voronoi`
+- `crates/libslic3r/src/geometry/voronoi_diagram.rs` — `VoronoiDiagram::construct_voronoi`
   over segment inputs; `diagram.edges()/.vertices()/.cells()`.
-- `crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:264-268` — already navigates
+- `crates/libslic3r/src/geometry/voronoi_utils_cgal.rs:264-268` — already navigates
   `diagram.edge_get_vertex0/1(edge_id)`, `diagram.vertices()[..]` via `bv::EdgeIndex`.
-- `crates/libslic3r-rs/src/geometry/voronoi_utils.rs` — `SegmentCellRange`,
+- `crates/libslic3r/src/geometry/voronoi_utils.rs` — `SegmentCellRange`,
   `discretize_parabola`, `to_point`, `is_finite`, `make_rotated_vertex` ported; the
   `bv::Cell`/`bv::Diagram` `get_source_segment` / `get_source_point` /
   `compute_segment_cell_range` ports live in `voronoi_utils_cgal.rs`.
-- `crates/libslic3r-rs/src/arachne/utils/polygons_segment_index.rs` /
+- `crates/libslic3r/src/arachne/utils/polygons_segment_index.rs` /
   `polygons_point_index.rs` — the `Segment`/`PolygonsPointIndex` source-index types
   `constructFromPolygons` builds and passes through.
 
@@ -209,7 +209,7 @@ Concrete plan:
 
 ## PART A — the wiring (faithful; reverted only because Arachne is a no-op today)
 
-Re-apply once the graph builder lands. In `Layer::make_fills` (`crates/libslic3r-rs/src/layer.rs`),
+Re-apply once the graph builder lands. In `Layer::make_fills` (`crates/libslic3r/src/layer.rs`),
 immediately after `let fill_pattern = surface_fill.params.pattern;` (~:1843), add a branch for
 `InfillPattern::Concentric | InfillPattern::FloatingConcentric` that BYPASSES the polyline
 path and `continue`s. Per C++ Fill.cpp:695,706,738-749, per expoly:
@@ -251,12 +251,12 @@ purely the empty-Arachne no-op, not a tagging loss.
 
 ## Files
 
-- `crates/libslic3r-rs/src/arachne/wall_tool_paths.rs:1010-1018` — the wall-maker stub (the bug).
-- `crates/libslic3r-rs/src/arachne/skeletal_trapezoidation.rs:22-31, 122-159, 224` — graph
+- `crates/libslic3r/src/arachne/wall_tool_paths.rs:1010-1018` — the wall-maker stub (the bug).
+- `crates/libslic3r/src/arachne/skeletal_trapezoidation.rs:22-31, 122-159, 224` — graph
   builder BLOCKED note, ctor (graph left empty), and the ported `generate_toolpaths`.
-- `crates/libslic3r-rs/src/fill/fill_concentric_internal.rs` — faithful FillConcentricInternal (ready).
-- `crates/libslic3r-rs/src/fill/fill_floating_concentric.rs` — helpers ported,
+- `crates/libslic3r/src/fill/fill_concentric_internal.rs` — faithful FillConcentricInternal (ready).
+- `crates/libslic3r/src/fill/fill_floating_concentric.rs` — helpers ported,
   `fill_surface_extrusion` blocked on Z-clipper.
-- `crates/libslic3r-rs/src/layer.rs:1803` — `make_fills` (PART A insertion point ~:1843).
+- `crates/libslic3r/src/layer.rs:1803` — `make_fills` (PART A insertion point ~:1843).
 - C++: `Fill/FillConcentricInternal.cpp`, `Fill/FillFloatingConcentric.cpp`,
   `Arachne/WallToolPaths.cpp:520-532`, `Arachne/SkeletalTrapezoidation.cpp:391-504`.

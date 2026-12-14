@@ -29,7 +29,7 @@ fn external_process_settings_inherit_before_official_overrides() {
     let settings = temp.path().join("profile.json");
     let output = temp.path().join("model.gcode");
     let mut base: Value = serde_json::from_slice(
-        &fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap(),
+        &fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap(),
     ).unwrap();
     for key in ["wall_loops", "layer_height", "top_shell_layers"] {
         base.as_object_mut().unwrap().remove(key);

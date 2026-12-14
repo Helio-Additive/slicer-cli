@@ -84,7 +84,7 @@
  {
   "library": "CGAL",
   "symbol": "CGAL::Filtered_predicate",
-  "rust": "crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:parabolic_tangent_to_segment_orientation",
+  "rust": "crates/libslic3r/src/geometry/voronoi_utils_cgal.rs:parabolic_tangent_to_segment_orientation",
   "note": "interval stage then exact stage; Epick's own filter chain is exact_predicates_inexact_constructions_kernel.rs"
  },
  {
@@ -664,241 +664,241 @@
  {
   "library": "mcut",
   "symbol": "mcDebugOutput",
-  "rust": "crates/libslic3r-rs/src/mesh_boolean.rs:mc_debug_output",
+  "rust": "crates/libslic3r/src/mesh_boolean.rs:mc_debug_output",
   "note": "not a symbol of the library: MeshBoolean.cpp's own callback (604-649), which MeshBoolean.cpp 660 registers with mcDebugMessageCallback; its signature is mcut.h's pfn_mcDebugOutput_CALLBACK (crates/mcut-min/src/frontend.rs)"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ctDifference",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ctIntersection",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ctUnion",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ctXor",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ptClip",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
   "note": "an enumerator of `enum PolyType { ptSubject, ptClip }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::ptSubject",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
   "note": "an enumerator of `enum PolyType { ptSubject, ptClip }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::pftEvenOdd",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::pftNegative",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::pftNonZero",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::pftPositive",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::PolyFillType::pftEvenOdd",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::jtMiter",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::jtRound",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::jtSquare",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::JoinType::jtMiter",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::JoinType::jtRound",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::JoinType::jtSquare",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:JoinType",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
   "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::etClosedLine",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::etClosedPolygon",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::etOpenButt",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::etOpenRound",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::etOpenSquare",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::EndType::etOpenButt",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::EndType::etOpenRound",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::EndType::etOpenSquare",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:EndType",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
   "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::IntPoint",
-  "rust": "crates/libslic3r-rs/src/clipper_build_xy.rs:IntPoint",
+  "rust": "crates/libslic3r/src/clipper_build_xy.rs:IntPoint",
   "note": "the XY build's point (clipper.hpp `struct IntPoint` without CLIPPERLIB_USE_XYZ); clipper.rs takes it from `clipperlib_build`"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::cInt",
-  "rust": "crates/libslic3r-rs/src/clipper_build_xy.rs:cInt",
+  "rust": "crates/libslic3r/src/clipper_build_xy.rs:cInt",
   "note": "clipper.hpp `typedef int32_t cInt` / `int64_t` (CLIPPERLIB_INT32): the XY build's alias"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::PolyNodes",
-  "rust": "crates/libslic3r-rs/src/clipper_utils.rs:PolyNodes",
+  "rust": "crates/libslic3r/src/clipper_utils.rs:PolyNodes",
   "note": "clipper.hpp `typedef std::vector<PolyNode*> PolyNodes`: the nodes are indices into the PolyTree's arena here (`Vec<usize>`)"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::Path::const_iterator",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:Path",
+  "rust": "crates/libslic3r/src/clipper.rs:Path",
   "note": "std::vector<IntPoint>'s iterator (`typedef std::vector<IntPoint> Path`): a slice iterator of the `Vec<IntPoint>`; no symbol of the library's own"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib::Paths::const_iterator",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:Paths",
+  "rust": "crates/libslic3r/src/clipper.rs:Paths",
   "note": "std::vector<Path>'s iterator (`typedef std::vector<Path> Paths`): a slice iterator of the `Vec<Path>`; no symbol of the library's own"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::IntPoint",
-  "rust": "crates/libslic3r-rs/src/clipper_build_xyz.rs:IntPoint",
+  "rust": "crates/libslic3r/src/clipper_build_xyz.rs:IntPoint",
   "note": "the XYZ build's point (clipper.hpp `struct IntPoint` with CLIPPERLIB_USE_XYZ, namespace ClipperLib_Z by clipper_z.hpp); clipper_lib_z.rs compiles clipper.rs with it"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ZFillCallback",
-  "rust": "crates/libslic3r-rs/src/clipper_build_xyz.rs:ZFillCallback",
+  "rust": "crates/libslic3r/src/clipper_build_xyz.rs:ZFillCallback",
   "note": "clipper.hpp `typedef std::function<void(const IntPoint& e1bot, ...)> ZFillCallback` of the XYZ build"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ctDifference",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ctIntersection",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ctUnion",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:ClipType",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
   "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::pftEvenOdd",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "the XYZ build of clipper.hpp's `enum PolyFillType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::pftNonZero",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyFillType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
   "note": "the XYZ build of clipper.hpp's `enum PolyFillType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ptClip",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
   "note": "the XYZ build of clipper.hpp's `enum PolyType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
   "library": "clipper",
   "symbol": "ClipperLib_Z::ptSubject",
-  "rust": "crates/libslic3r-rs/src/clipper.rs:PolyType",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
   "note": "the XYZ build of clipper.hpp's `enum PolyType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
  },
  {
@@ -922,7 +922,7 @@
  {
   "library": "CGAL",
   "symbol": "CGAL::Simple_cartesian",
-  "rust": "crates/libslic3r-rs/src/geometry/voronoi_utils_cgal.rs:CgalPoint",
+  "rust": "crates/libslic3r/src/geometry/voronoi_utils_cgal.rs:CgalPoint",
   "note": "VoronoiUtilsCgal.cpp 32-34: `K = Simple_cartesian<double>`, whose `Point_2` / `Vector_2` are plain doubles (`CgalPoint`, `CgalVector`); `FK = Simple_cartesian<Interval_nt_advanced>` and `EK = Simple_cartesian<MP_Float>` are the same points with cgal-min's `Interval_nt` and `Mpzf` coordinates, the two stages the filtered predicates run"
  },
  {

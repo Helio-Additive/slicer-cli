@@ -10,7 +10,7 @@ fn terminal_filament_and_machine_templates_match_the_native_export() {
     let cfg = dir.path().join("settings.json");
     let out = dir.path().join("out.gcode");
     let base: Value = serde_json::from_slice(
-        &fs::read(root.join("crates/libslic3r-rs/tests/data/cube_arachne_settings.json")).unwrap(),
+        &fs::read(root.join("crates/libslic3r/tests/data/cube_arachne_settings.json")).unwrap(),
     )
     .unwrap();
     let fields = "f{current_filament_id} e{current_extruder_id} n{current_nozzle_id} l{layer_num} g{current_extruder} d{nozzle_diameter_at_nozzle_id[current_nozzle_id]} type{nozzle_volume_types[current_nozzle_id]}";
