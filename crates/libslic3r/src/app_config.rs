@@ -41,11 +41,6 @@ pub const ENV_PRE_HOST: &str = "2";
 #[allow(dead_code)]
 pub const ENV_PRODUCT_HOST: &str = "3";
 
-// libslic3r.h / version.inc
-// SLIC3R_APP_KEY = "BambuStudio"; GCODEVIEWER_APP_KEY = "BambuStudioGcodeViewer".
-const SLIC3R_APP_KEY: &str = "BambuStudio";
-const GCODEVIEWER_APP_KEY: &str = "BambuStudioGcodeViewer";
-
 // AppConfig.cpp:42-43
 static VERSION_CHECK_URL: &str = "";
 static MODELS_STR: &str = "models";
@@ -1872,9 +1867,9 @@ impl AppConfig {
         // AppConfig.cpp:1476-1484  #ifdef USE_JSON_CONFIG ".conf" #else ".ini"
         // USE_JSON_CONFIG is defined: use ".conf".
         let app_key = if mode == EAppMode::Editor {
-            SLIC3R_APP_KEY
+            crate::utils::slic3r_app_key()
         } else {
-            GCODEVIEWER_APP_KEY
+            crate::utils::gcodeviewer_app_key()
         };
         // (boost::filesystem::path(data_dir()) / (app_key ".conf")).make_preferred().string()
         let mut path = std::path::PathBuf::from(data_dir());

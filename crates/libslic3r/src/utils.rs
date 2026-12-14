@@ -1968,21 +1968,39 @@ pub fn string_printf_bytes(formatted: &[u8]) -> Vec<u8> {
     buffer
 }
 
-// libslic3r_version.h:4  #define SLIC3R_APP_NAME "BambuStudio"  (from version.inc)
-pub const SLIC3R_APP_NAME: &str = "BambuStudio";
-// libslic3r.h:6  #define GCODEVIEWER_APP_NAME "BambuStudio G-code Viewer"
-pub const GCODEVIEWER_APP_NAME: &str = "BambuStudio G-code Viewer";
+// The engine's names are the installed engine's (crate::engine); each engine's version.inc and
+// libslic3r.h define them.
+// libslic3r_version.h.in:4  #define SLIC3R_APP_NAME "@SLIC3R_APP_NAME@"
+pub fn slic3r_app_name() -> &'static str {
+    crate::engine::engine().slic3r_app_name()
+}
+// libslic3r_version.h.in:5  #define SLIC3R_APP_KEY "@SLIC3R_APP_KEY@"
+pub fn slic3r_app_key() -> &'static str {
+    crate::engine::engine().slic3r_app_key()
+}
+// libslic3r.h  #define SLIC3R_APP_FULL_NAME
+pub fn slic3r_app_full_name() -> &'static str {
+    crate::engine::engine().slic3r_app_full_name()
+}
+// libslic3r.h  #define GCODEVIEWER_APP_NAME
+pub fn gcodeviewer_app_name() -> &'static str {
+    crate::engine::engine().gcodeviewer_app_name()
+}
+// libslic3r.h  #define GCODEVIEWER_APP_KEY
+pub fn gcodeviewer_app_key() -> &'static str {
+    crate::engine::engine().gcodeviewer_app_key()
+}
 
 // Utils.cpp:1169  std::string header_slic3r_generated()
 pub fn header_slic3r_generated() -> String {
     // Utils.cpp:1171  return SLIC3R_APP_NAME " " SLIC3R_VERSION;
-    format!("{} {}", SLIC3R_APP_NAME, crate::semver::SLIC3R_VERSION)
+    format!("{} {}", slic3r_app_name(), crate::semver::slic3r_version())
 }
 
 // Utils.cpp:1174  std::string header_gcodeviewer_generated()
 pub fn header_gcodeviewer_generated() -> String {
     // Utils.cpp:1176  return GCODEVIEWER_APP_NAME " " SLIC3R_VERSION;
-    format!("{} {}", GCODEVIEWER_APP_NAME, crate::semver::SLIC3R_VERSION)
+    format!("{} {}", gcodeviewer_app_name(), crate::semver::slic3r_version())
 }
 
 // Utils.cpp:1179  unsigned get_current_pid()

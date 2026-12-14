@@ -38,3 +38,6 @@ tests/rust-engine/fixtures/*.3mf
 tests/rust-engine/fixtures/3DBenchy.stl
 scripts/parity/__pycache__/
 tests/rust-engine/__pycache__/
+
+# Bambu Studio's C++ libslic3r against another engine's: written by `bun run diff` in the crate
+crates/libslic3r-*/libslic3r.diff

@@ -41,7 +41,7 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of those, same letters but other word breaks | 1 |
 | of those, in another directory than the C++ file | 7 |
 | C++ units with no Rust file | 3 |
-| Rust files with no C++ file of that name | 78 (plus 25 `mod.rs`/`lib.rs`/`main.rs`) |
+| Rust files with no C++ file of that name | 79 (plus 25 `mod.rs`/`lib.rs`/`main.rs`) |
 | Rust files that share a C++ unit's name with another Rust file | 6 |
 | C++ functions (named, with a body) | 9052 |
 | matched to a Rust function in the paired file | 7900 (87%) |
@@ -55,7 +55,7 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 64 |
 | of the rest, 25 tokens or more | 194 |
 | in a C++ unit with no Rust file | 22 |
-| Rust functions with no C++ function of that name in the pair | 9308 |
+| Rust functions with no C++ function of that name in the pair | 9319 |
 
 By tier:
 
@@ -201,6 +201,7 @@ their function names come from, when there is one.
 | `debug/mod.rs` | module | 0 |  |
 | `debug/topdbg.rs` | no C++ file of this name | 7 |  |
 | `debug/validation.rs` | no C++ file of this name | 34 |  |
+| `engine.rs` | no C++ file of this name | 11 |  |
 | `execution/mod.rs` | module | 0 |  |
 | `fill/lightning/mod.rs` | module | 0 |  |
 | `fill/mod.rs` | module | 18 | `Fill/FillBase` |
@@ -561,15 +562,15 @@ Tier 1. C++ functions 72 (plus 1 constructors, 0 destructors, 0 operators), Rust
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `AppConfig::get_language_code` :48 and `AppConfig::get_language_code` :155 (33%, 1.06x)
-- divergent: `AppConfig::get_hms_host` :65 and `AppConfig::get_hms_host` :179 (14%, 0.24x)
-- partial: `AppConfig::get` :70 and `AppConfig::get` :1279 (33%, 0.27x)
-- divergent: `AppConfig::set_defaults` :91 and `AppConfig::set_defaults` :199 (27%, 0.89x)
-- partial: `appconfig_md5_hash_line` :561 and `appconfig_md5_hash_line` :2131 (36%, 0.69x)
-- divergent: `verify_config_file_checksum` :582 and `verify_config_file_checksum` :2146 (20%, 0.42x)
-- partial: `AppConfig::load` :609 and `AppConfig::load` :724 (54%, 0.73x)
-- partial: `AppConfig::get_recent_projects` :1268 and `AppConfig::get_recent_projects` :1527 (50%, 0.83x)
-- stub: `AppConfig::config_path` :1517 and `AppConfig::config_path` :2235 (11%, 0.05x)
+- partial: `AppConfig::get_language_code` :48 and `AppConfig::get_language_code` :150 (33%, 1.06x)
+- divergent: `AppConfig::get_hms_host` :65 and `AppConfig::get_hms_host` :174 (14%, 0.24x)
+- partial: `AppConfig::get` :70 and `AppConfig::get` :1274 (33%, 0.27x)
+- divergent: `AppConfig::set_defaults` :91 and `AppConfig::set_defaults` :194 (27%, 0.89x)
+- partial: `appconfig_md5_hash_line` :561 and `appconfig_md5_hash_line` :2126 (36%, 0.69x)
+- divergent: `verify_config_file_checksum` :582 and `verify_config_file_checksum` :2141 (20%, 0.42x)
+- partial: `AppConfig::load` :609 and `AppConfig::load` :719 (54%, 0.73x)
+- partial: `AppConfig::get_recent_projects` :1268 and `AppConfig::get_recent_projects` :1522 (50%, 0.83x)
+- stub: `AppConfig::config_path` :1517 and `AppConfig::config_path` :2230 (11%, 0.05x)
 
 Missing in the Rust file:
 
@@ -580,38 +581,38 @@ Missing in the Rust file:
 
 Rust only:
 
-- `AppConfig::default` :119
-- `AppConfig::new` :133
-- `AppConfig::get_opt` :1273
-- `AppConfig::get_key` :1284
-- `AppConfig::set_app` :1333
-- `AppConfig::set_app_bool` :1338
-- `AppConfig::has_key` :1353
-- `AppConfig::get_section` :1371
-- `AppConfig::set_vendors_from` :1432
-- `AppConfig::vendors` :1445
-- `AppConfig::get_filament_presets` :1450
-- `AppConfig::get_filament_colors` :1461
-- `AppConfig::get_printer_cali_infos` :1472
-- `AppConfig::config_path_mode` :1871
-- `is_filament_preset_key` :1938
-- `json_get_str` :1953
-- `json_get_i64` :1957
-- `json_get_f64` :1961
-- `json_as_i64` :1965
-- `json_as_f64` :1975
-- `json_string_vec` :1979
-- `str_vec_to_json` :1989
-- `json_f32` :1993
-- `nozzle_volume_type_from_int` :2013
-- `nozzle_volume_type_to_int` :2021
-- `bed_type_from_int` :2028
-- `bed_type_to_int` :2041
-- `flow_ratio_calibration_type_from_int` :2050
-- `flow_ratio_calibration_type_to_int` :2058
-- `random_uuid_string` :2075
-- `_faithful_keepalive` :2107
-- `AppConfig::get` :2213 — C++ has it in `AnyPtr`, `Arachne/utils/PolygonsSegmentIndex`, `Config`
+- `AppConfig::default` :114
+- `AppConfig::new` :128
+- `AppConfig::get_opt` :1268
+- `AppConfig::get_key` :1279
+- `AppConfig::set_app` :1328
+- `AppConfig::set_app_bool` :1333
+- `AppConfig::has_key` :1348
+- `AppConfig::get_section` :1366
+- `AppConfig::set_vendors_from` :1427
+- `AppConfig::vendors` :1440
+- `AppConfig::get_filament_presets` :1445
+- `AppConfig::get_filament_colors` :1456
+- `AppConfig::get_printer_cali_infos` :1467
+- `AppConfig::config_path_mode` :1866
+- `is_filament_preset_key` :1933
+- `json_get_str` :1948
+- `json_get_i64` :1952
+- `json_get_f64` :1956
+- `json_as_i64` :1960
+- `json_as_f64` :1970
+- `json_string_vec` :1974
+- `str_vec_to_json` :1984
+- `json_f32` :1988
+- `nozzle_volume_type_from_int` :2008
+- `nozzle_volume_type_to_int` :2016
+- `bed_type_from_int` :2023
+- `bed_type_to_int` :2036
+- `flow_ratio_calibration_type_from_int` :2045
+- `flow_ratio_calibration_type_to_int` :2053
+- `random_uuid_string` :2070
+- `_faithful_keepalive` :2102
+- `AppConfig::get` :2208 — C++ has it in `AnyPtr`, `Arachne/utils/PolygonsSegmentIndex`, `Config`
 
 ### `Arachne/BeadingStrategy/BeadingStrategy` (.cpp+.hpp) and `arachne/beading_strategy/beading_strategy.rs`
 
@@ -2082,9 +2083,9 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `ConfigOption::overriden_by` :291 and `ConfigOption::overriden_by` :1758 (33%, 0.31x)
 - partial: `ConfigOptionSingle::set` :315 and `ConfigOptionFloatOrPercent::set` :3712 (50%, 1.25x)
 - partial: `ConfigOptionVector::set` :400 and `ConfigOptionEnumsGenericTempl::set` :5083 (50%, 1.24x)
-- divergent: `ConfigBase::get_abs_value` :792 and `ConfigBaseOverloads::get_abs_value` :9071 (22%, 0.18x)
+- divergent: `ConfigBase::get_abs_value` :792 and `ConfigBaseOverloads::get_abs_value` :9068 (22%, 0.18x)
 - partial: `ConfigOptionFloat::deserialize` :842 and `ConfigOptionFloat::deserialize` :2828 (40%, 1.34x)
-- divergent: `ConfigBase::load_from_json` :885 and `ConfigBaseOverloads::load_from_json` :9074 (5%, 0.01x)
+- divergent: `ConfigBase::load_from_json` :885 and `ConfigBaseOverloads::load_from_json` :9071 (5%, 0.01x)
 - partial: `ConfigOptionFloatsTempl::set_at_to_nil` :889 and `ConfigOptionPercentsTempl::set_at_to_nil` :3625 (50%, 0.47x)
 - partial: `ConfigOptionFloatsTempl::deserialize` :918 and `ConfigOptionFloatsOrPercentsTempl::deserialize` :3895 (64%, 1.19x)
 - partial: `ConfigOptionInt::deserialize` :1013 and `ConfigOptionInt::deserialize` :3107 (40%, 1.34x)
@@ -2092,33 +2093,33 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `ConfigOptionIntsTempl::deserialize` :1084 and `ConfigOptionIntsTempl::deserialize` :3224 (64%, 1.05x)
 - partial: `ConfigOptionPercent::serialize` :1218 and `ConfigOptionPercent::serialize` :3481 (50%, 0.71x)
 - partial: `ConfigOptionPercent::deserialize` :1227 and `ConfigOptionPercent::deserialize` :3487 (40%, 1.34x)
-- partial: `ConfigBase::load_from_ini_string` :1257 and `ConfigBase::load_from_ini_string` :7830 (40%, 0.63x)
-- partial: `ConfigBase::load_from_ini_string_commented` :1267 and `ConfigBase::load_from_ini_string_commented` :7838 (50%, 0.96x)
+- partial: `ConfigBase::load_from_ini_string` :1257 and `ConfigBase::load_from_ini_string` :7827 (40%, 0.63x)
+- partial: `ConfigBase::load_from_ini_string_commented` :1267 and `ConfigBase::load_from_ini_string_commented` :7835 (50%, 0.96x)
 - partial: `ConfigOptionFloatOrPercent::set` :1325 and `ConfigOptionSingle::set` :2030 (40%, 0.78x)
 - partial: `ConfigOptionFloatOrPercent::deserialize` :1341 and `ConfigOptionFloatOrPercent::deserialize` :3733 (44%, 1.15x)
 - partial: `ConfigOptionFloatsOrPercentsTempl::set_at_to_nil` :1384 and `ConfigOptionBoolsTempl::set_at_to_nil` :4721 (50%, 0.47x)
 - divergent: `ConfigOptionFloatsOrPercentsTempl::deserialize` :1413 and `ConfigOptionFloatsTempl::deserialize` :3017 (14%, 0.12x)
-- partial: `ReverseLineReader::getline` :1421 and `ReverseLineReader::getline` :9010 (53%, 1.33x)
+- partial: `ReverseLineReader::getline` :1421 and `ReverseLineReader::getline` :9007 (53%, 1.33x)
 - divergent: `ConfigOptionPoint::deserialize` :1512 and `ConfigOptionPoint::deserialize` :4026 (28%, 1.05x)
 - partial: `ConfigOptionPoints::deserialize` :1569 and `ConfigOptionPoints::deserialize` :4109 (30%, 0.33x)
-- partial: `ConfigBase::save_to_json` :1583 and `ConfigBase::save_to_json` :8144 (55%, 1.87x)
+- partial: `ConfigBase::save_to_json` :1583 and `ConfigBase::save_to_json` :8141 (55%, 1.87x)
 - partial: `ConfigOptionPoint3::deserialize` :1630 and `ConfigOptionPoint3::deserialize` :4200 (38%, 1.05x)
-- partial: `ConfigBase::save` :1638 and `ConfigBase::save` :8228 (46%, 1.81x)
+- partial: `ConfigBase::save` :1638 and `ConfigBase::save` :8225 (46%, 1.81x)
 - partial: `ConfigOptionPointsGroups::deserialize` :1688 and `ConfigOptionPointsGroups::deserialize` :4301 (42%, 0.42x)
 - partial: `ConfigOptionPointsGroups::vserialize_single` :1714 and `ConfigOptionIntsGroups::vserialize_single` :4377 (50%, 0.39x)
 - divergent: `ConfigOptionIntsGroups::deserialize` :1801 and `ConfigOptionPercentsTempl::deserialize` :3600 (20%, 0.17x)
 - partial: `ConfigOptionBool::deserialize` :1866 and `ConfigOptionIntsGroups::deserialize` :4437 (75%, 2.15x)
-- partial: `dynamic_config_iterate` :1883 and `dynamic_config_iterate` :8910 (50%, 0.98x)
+- partial: `dynamic_config_iterate` :1883 and `dynamic_config_iterate` :8907 (50%, 0.98x)
 - partial: `ConfigOptionBoolsTempl::set_at_to_nil` :1909 and `ConfigOptionEnumsGenericTempl::set_at_to_nil` :5148 (50%, 0.47x)
-- divergent: `DynamicConfig::opt_bool` :1967 and `DynamicConfig::opt_bool` :8699 (28%, 0.51x)
+- divergent: `DynamicConfig::opt_bool` :1967 and `DynamicConfig::opt_bool` :8696 (28%, 0.51x)
 - partial: `ConfigOptionEnumGeneric::deserialize` :2113 and `ConfigOptionEnumGeneric::deserialize` :4943 (50%, 1.0x)
 - divergent: `ConfigOptionEnumsGenericTempl::serialize_single_value` :2210 and `ConfigOptionPointsGroups::serialize_single_value` :4250 (28%, 0.67x)
 - partial: `ConfigDef::get` :2456 and `ConfigDef::get` :5429 (50%, 0.23x)
-- divergent: `ConfigOptionResolver::option_throw` :2510 and `ConfigOptionResolverOptionThrowTyped::option_throw` :9091 (17%, 0.26x)
-- partial: `ConfigBase::option_throw` :2564 and `ConfigBaseOptionThrowTypedMut::option_throw` :9111 (40%, 0.47x)
-- divergent: `ConfigBase::option_throw` :2573 and `ConfigBaseOptionThrowMut::option_throw` :9101 (28%, 0.21x)
-- partial: `DynamicConfig::erase` :2755 and `DynamicConfig::erase` :8438 (50%, 0.34x)
-- partial: `DynamicConfig::set_key_value` :2785 and `DynamicConfig::set_key_value` :8477 (60%, 0.34x)
+- divergent: `ConfigOptionResolver::option_throw` :2510 and `ConfigOptionResolverOptionThrowTyped::option_throw` :9088 (17%, 0.26x)
+- partial: `ConfigBase::option_throw` :2564 and `ConfigBaseOptionThrowTypedMut::option_throw` :9108 (40%, 0.47x)
+- divergent: `ConfigBase::option_throw` :2573 and `ConfigBaseOptionThrowMut::option_throw` :9098 (28%, 0.21x)
+- partial: `DynamicConfig::erase` :2755 and `DynamicConfig::erase` :8435 (50%, 0.34x)
+- partial: `DynamicConfig::set_key_value` :2785 and `DynamicConfig::set_key_value` :8474 (60%, 0.34x)
 
 Missing in the Rust file:
 
@@ -2443,95 +2444,95 @@ Rust only:
 - `ConfigDef::print_cli_help` :5462
 - `ConfigOptionResolverTyped::option_typed` :5619
 - `ConfigOptionResolverTyped::option_throw_typed` :5627
-- `c_atoi` :5720
-- `iequals` :5739
-- `token_type_name` :5773
-- `Lexer::new` :5828
-- `Lexer::get_character` :5845
-- `Lexer::get_codepoint` :5855
-- `Lexer::next_byte_in_range` :5874
-- `Lexer::scan_string` :5891
-- `Lexer::scan_number` :6059
-- `Lexer::scan_literal` :6217
-- `Lexer::reset` :6229 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
-- `Lexer::get` :6236 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `Lexer::unget` :6256
-- `Lexer::add` :6273 — C++ has it in `GCode/SpiralVase`, `PrintApply`, `SLA/Pad`
-- `Lexer::get_token_string` :6278
-- `Lexer::skip_bom` :6291
-- `Lexer::skip_whitespace` :6302
-- `Lexer::scan` :6313
-- `Parser::new` :6357
-- `Parser::get_token` :6364
-- `Parser::exception_message` :6370
-- `Parser::parse_error` :6392 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
-- `Parser::handle_value` :6404
-- `Parser::sax_parse_internal` :6416
-- `parse` :6563 — C++ has it in `PlaceholderParser`, `Semver`
-- `parse_strict` :6572
-- `json_type_name` :6584
-- `nlohmann_json_parse` :6598
-- `nlohmann_json_parse_strict` :6609
-- `nlohmann_type_name` :6617
-- `c_atoi_str` :6622
-- `json_to_string` :6629
-- `parse_str_arr` :6640
-- `property_tree_read_ini` :6693
-- `json_dump_string` :6773
-- `SetDeserializeItem::new` :6801
-- `SetDeserializeItem::from_bool` :6805
-- `SetDeserializeItem::from_int` :6809
-- `SetDeserializeItem::from_float` :6813
-- `SetDeserializeItem::from_double` :6821
-- `option_throw_typed_mut` :6831
-- `ConfigBase::option_mut` :6870
-- `ConfigBase::option_throw_mut` :6875
-- `ConfigBase::set_bool` :7022 — C++ has it in `AppConfig`
-- `ConfigBase::set_int` :7028
-- `ConfigBase::set_double` :7056
-- `ConfigBase::set_string` :7081
-- `ConfigBase::set_deserialize_items` :7135
-- `ConfigBase::set_deserialize_strict_items` :7143
-- `ConfigBase::get_abs_value_over` :7338
-- `ConfigBase::load_from_json_with_context` :7451
-- `ConfigBase::load_tree` :7898
-- `different_settings_to_system_mut` :8275
-- `ConfigBaseTyped::option_typed_mut` :8288
-- `ConfigBaseTyped::option_throw_typed_mut` :8296
-- `DynamicConfig::default` :8321
-- `DynamicConfig::clone` :8328 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Fill/Fill3DHoneycomb`
-- `DynamicConfig::new` :8337
-- `DynamicConfig::with_def` :8343
-- `DynamicConfig::from_config` :8349 — C++ has it in `Model`
-- `DynamicConfig::assign` :8360 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
-- `DynamicConfig::assign_move` :8368
-- `DynamicConfig::operator_add_assign` :8379
-- `DynamicConfig::operator_add_assign_move` :8398
-- `DynamicConfig::operator_eq` :8405
-- `DynamicConfig::operator_ne` :8423
-- `DynamicConfig::opt_mut` :8460
-- `DynamicConfig::opt_expect` :8525
-- `DynamicConfig::opt_expect_mut` :8529
-- `DynamicConfig::opt_string_mut` :8536
-- `DynamicConfig::opt_string` :8543
-- `DynamicConfig::opt_string_at_mut` :8550
-- `DynamicConfig::opt_string_at` :8557
-- `DynamicConfig::opt_float_mut` :8564
-- `DynamicConfig::opt_float` :8573
-- `DynamicConfig::opt_float_at_mut` :8587
-- `DynamicConfig::opt_float_at` :8597
-- `DynamicConfig::opt_float_nullable_mut` :8604
-- `DynamicConfig::opt_float_nullable` :8611
-- `DynamicConfig::opt_int_mut` :8621
-- `DynamicConfig::opt_int_at_mut` :8637
-- `DynamicConfig::opt_int_at` :8646
-- `DynamicConfig::opt_int_nullable_mut` :8658
-- `DynamicConfig::opt_int_nullable` :8665
-- `DynamicConfig::opt_enum_at` :8679
-- `DynamicConfig::opt_bool_at` :8706
-- `DynamicConfig::optptr_mut` :8868
-- `DynamicConfig::handle_legacy` :8901 — C++ has it in `PrintConfig`
-- `ReverseLineReader::new` :9003
+- `c_atoi` :5717
+- `iequals` :5736
+- `token_type_name` :5770
+- `Lexer::new` :5825
+- `Lexer::get_character` :5842
+- `Lexer::get_codepoint` :5852
+- `Lexer::next_byte_in_range` :5871
+- `Lexer::scan_string` :5888
+- `Lexer::scan_number` :6056
+- `Lexer::scan_literal` :6214
+- `Lexer::reset` :6226 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
+- `Lexer::get` :6233 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `Lexer::unget` :6253
+- `Lexer::add` :6270 — C++ has it in `GCode/SpiralVase`, `PrintApply`, `SLA/Pad`
+- `Lexer::get_token_string` :6275
+- `Lexer::skip_bom` :6288
+- `Lexer::skip_whitespace` :6299
+- `Lexer::scan` :6310
+- `Parser::new` :6354
+- `Parser::get_token` :6361
+- `Parser::exception_message` :6367
+- `Parser::parse_error` :6389 — C++ has it in `Format/3mf`, `Format/bbs_3mf`
+- `Parser::handle_value` :6401
+- `Parser::sax_parse_internal` :6413
+- `parse` :6560 — C++ has it in `PlaceholderParser`, `Semver`
+- `parse_strict` :6569
+- `json_type_name` :6581
+- `nlohmann_json_parse` :6595
+- `nlohmann_json_parse_strict` :6606
+- `nlohmann_type_name` :6614
+- `c_atoi_str` :6619
+- `json_to_string` :6626
+- `parse_str_arr` :6637
+- `property_tree_read_ini` :6690
+- `json_dump_string` :6770
+- `SetDeserializeItem::new` :6798
+- `SetDeserializeItem::from_bool` :6802
+- `SetDeserializeItem::from_int` :6806
+- `SetDeserializeItem::from_float` :6810
+- `SetDeserializeItem::from_double` :6818
+- `option_throw_typed_mut` :6828
+- `ConfigBase::option_mut` :6867
+- `ConfigBase::option_throw_mut` :6872
+- `ConfigBase::set_bool` :7019 — C++ has it in `AppConfig`
+- `ConfigBase::set_int` :7025
+- `ConfigBase::set_double` :7053
+- `ConfigBase::set_string` :7078
+- `ConfigBase::set_deserialize_items` :7132
+- `ConfigBase::set_deserialize_strict_items` :7140
+- `ConfigBase::get_abs_value_over` :7335
+- `ConfigBase::load_from_json_with_context` :7448
+- `ConfigBase::load_tree` :7895
+- `different_settings_to_system_mut` :8272
+- `ConfigBaseTyped::option_typed_mut` :8285
+- `ConfigBaseTyped::option_throw_typed_mut` :8293
+- `DynamicConfig::default` :8318
+- `DynamicConfig::clone` :8325 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Fill/Fill3DHoneycomb`
+- `DynamicConfig::new` :8334
+- `DynamicConfig::with_def` :8340
+- `DynamicConfig::from_config` :8346 — C++ has it in `Model`
+- `DynamicConfig::assign` :8357 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
+- `DynamicConfig::assign_move` :8365
+- `DynamicConfig::operator_add_assign` :8376
+- `DynamicConfig::operator_add_assign_move` :8395
+- `DynamicConfig::operator_eq` :8402
+- `DynamicConfig::operator_ne` :8420
+- `DynamicConfig::opt_mut` :8457
+- `DynamicConfig::opt_expect` :8522
+- `DynamicConfig::opt_expect_mut` :8526
+- `DynamicConfig::opt_string_mut` :8533
+- `DynamicConfig::opt_string` :8540
+- `DynamicConfig::opt_string_at_mut` :8547
+- `DynamicConfig::opt_string_at` :8554
+- `DynamicConfig::opt_float_mut` :8561
+- `DynamicConfig::opt_float` :8570
+- `DynamicConfig::opt_float_at_mut` :8584
+- `DynamicConfig::opt_float_at` :8594
+- `DynamicConfig::opt_float_nullable_mut` :8601
+- `DynamicConfig::opt_float_nullable` :8608
+- `DynamicConfig::opt_int_mut` :8618
+- `DynamicConfig::opt_int_at_mut` :8634
+- `DynamicConfig::opt_int_at` :8643
+- `DynamicConfig::opt_int_nullable_mut` :8655
+- `DynamicConfig::opt_int_nullable` :8662
+- `DynamicConfig::opt_enum_at` :8676
+- `DynamicConfig::opt_bool_at` :8703
+- `DynamicConfig::optptr_mut` :8865
+- `DynamicConfig::handle_legacy` :8898 — C++ has it in `PrintConfig`
+- `ReverseLineReader::new` :9000
 
 ### `CustomGCode` (.cpp+.hpp) and `custom_g_code.rs`
 
@@ -4007,11 +4008,11 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `_BBS_3MF_Importer::_generate_volumes_new` :5619 and `_BBS_3MF_Importer::_generate_volumes_new` :7653 (85%, 1.01x)
 - partial: `_BBS_3MF_Importer::_generate_volumes` :5876 and `_BBS_3MF_Importer::_generate_volumes` :7915 (87%, 0.97x)
 - partial: `_BBS_3MF_Importer::ObjectImporter::_extract_object_from_archive` :6508 and `ObjectImporter::_extract_object_from_archive` :3735 (41%, 0.57x)
-- partial: `_BBS_3MF_Exporter::_add_file_to_archive` :7316 and `_BBS_3MF_Exporter::_add_file_to_archive` :9141 (46%, 0.53x)
-- partial: `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :7338 and `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :9159 (43%, 0.96x)
-- partial: `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :7446 and `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :9280 (53%, 0.86x)
-- divergent: `reset_stream` :7537 and `reset_stream` :8434 (25%, 0.28x)
-- divergent: `_BBS_3MF_Exporter::_add_model_file_to_archive` :7553 and `_BBS_3MF_Exporter::_add_model_file_to_archive` :9391 (15%, 0.12x)
+- partial: `_BBS_3MF_Exporter::_add_file_to_archive` :7316 and `_BBS_3MF_Exporter::_add_file_to_archive` :9139 (46%, 0.53x)
+- partial: `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :7338 and `_BBS_3MF_Exporter::_add_content_types_file_to_archive` :9157 (43%, 0.96x)
+- partial: `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :7446 and `_BBS_3MF_Exporter::_add_bbox_file_to_archive` :9278 (53%, 0.86x)
+- divergent: `reset_stream` :7537 and `reset_stream` :8432 (25%, 0.28x)
+- divergent: `_BBS_3MF_Exporter::_add_model_file_to_archive` :7553 and `_BBS_3MF_Exporter::_add_model_file_to_archive` :9389 (15%, 0.12x)
 
 Missing in the Rust file:
 
@@ -4122,44 +4123,44 @@ Rust only:
 - `read_emboss_shape` :8337
 - `cut_connector_type_from_int` :8380
 - `std_stoi` :8393
-- `ObjectData::new` :8466
-- `_BBS_3MF_Exporter::default` :8515
-- `_BBS_3MF_Exporter::new` :8521
-- `_BBS_3MF_Exporter::add_error` :8543 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::log_errors` :8548 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::errors` :8553
-- `_BBS_3MF_Exporter::write_image_to_png_in_memory` :9183
-- `_BBS_3MF_Exporter::_add_object_to_model_stream` :9722 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_object_components_to_stream` :9744
-- `_BBS_3MF_Exporter::_add_mesh_to_object_stream` :9803 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::add_transformation` :9952
-- `_BBS_3MF_Exporter::_add_build_to_model_stream` :9964 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_layer_height_profile_file_to_archive` :9997 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :10030 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_brim_ear_points_file_to_archive` :10085
-- `_BBS_3MF_Exporter::_add_print_config_file_to_archive` :10126 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_project_config_file_to_archive` :10147
-- `_BBS_3MF_Exporter::_add_project_embedded_presets_to_archive` :10159
-- `_BBS_3MF_Exporter::_add_model_config_file_to_archive` :10195 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_cut_information_file_to_archive` :10704
-- `_BBS_3MF_Exporter::_add_slice_info_config_file_to_archive` :10761
-- `_BBS_3MF_Exporter::_add_gcode_file_to_archive` :11149
-- `_BBS_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive` :11197 — C++ has it in `Format/3mf`
-- `_BBS_3MF_Exporter::_add_auxiliary_dir_to_archive` :11265
-- `_BBS_3MF_Exporter::_add_filament_sequence_file_to_archive` :11321
-- `_BBS_3MF_Exporter::_add_assembly_tree_file_to_archive` :11354
-- `_BBS_3MF_Exporter::_add_assembly_stpes_json_file_to_archive` :11371
-- `_BBS_3MF_Exporter::_add_assembly_model_file_to_archive` :11386
-- `std_clamp` :11404
-- `_add_text_info_to_archive` :11415
-- `get_dealed_platform_path` :11484
-- `handle_legacy_project_loaded` :11499 — C++ has it in `Format/3mf`
-- `load_bbs_3mf` :11526
-- `bbs_3mf_get_thumbnail` :11592
-- `is_bbs_project_3mf` :11604
-- `load_gcode_3mf_from_stream` :11618
-- `store_bbs_3mf` :11632
-- `release_plate_data_list` :11650
+- `ObjectData::new` :8464
+- `_BBS_3MF_Exporter::default` :8513
+- `_BBS_3MF_Exporter::new` :8519
+- `_BBS_3MF_Exporter::add_error` :8541 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::log_errors` :8546 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::errors` :8551
+- `_BBS_3MF_Exporter::write_image_to_png_in_memory` :9181
+- `_BBS_3MF_Exporter::_add_object_to_model_stream` :9720 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_object_components_to_stream` :9742
+- `_BBS_3MF_Exporter::_add_mesh_to_object_stream` :9801 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::add_transformation` :9950
+- `_BBS_3MF_Exporter::_add_build_to_model_stream` :9962 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_layer_height_profile_file_to_archive` :9995 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :10028 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_brim_ear_points_file_to_archive` :10083
+- `_BBS_3MF_Exporter::_add_print_config_file_to_archive` :10124 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_project_config_file_to_archive` :10145
+- `_BBS_3MF_Exporter::_add_project_embedded_presets_to_archive` :10157
+- `_BBS_3MF_Exporter::_add_model_config_file_to_archive` :10193 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_cut_information_file_to_archive` :10702
+- `_BBS_3MF_Exporter::_add_slice_info_config_file_to_archive` :10759
+- `_BBS_3MF_Exporter::_add_gcode_file_to_archive` :11147
+- `_BBS_3MF_Exporter::_add_custom_gcode_per_print_z_file_to_archive` :11195 — C++ has it in `Format/3mf`
+- `_BBS_3MF_Exporter::_add_auxiliary_dir_to_archive` :11263
+- `_BBS_3MF_Exporter::_add_filament_sequence_file_to_archive` :11319
+- `_BBS_3MF_Exporter::_add_assembly_tree_file_to_archive` :11352
+- `_BBS_3MF_Exporter::_add_assembly_stpes_json_file_to_archive` :11369
+- `_BBS_3MF_Exporter::_add_assembly_model_file_to_archive` :11384
+- `std_clamp` :11402
+- `_add_text_info_to_archive` :11413
+- `get_dealed_platform_path` :11482
+- `handle_legacy_project_loaded` :11497 — C++ has it in `Format/3mf`
+- `load_bbs_3mf` :11524
+- `bbs_3mf_get_thumbnail` :11590
+- `is_bbs_project_3mf` :11602
+- `load_gcode_3mf_from_stream` :11616
+- `store_bbs_3mf` :11630
+- `release_plate_data_list` :11648
 
 ### `GCode` (.cpp+.hpp) and `g_code.rs`
 
@@ -9538,7 +9539,7 @@ Rust only:
 
 ### `Semver` (.cpp+.hpp) and `semver.rs`
 
-Tier 1. C++ functions 21 (plus 10 constructors, 1 destructors, 14 operators), Rust functions 88. Matched 19: faithful 19, partial 0, divergent 0, stub 0.
+Tier 1. C++ functions 21 (plus 10 constructors, 1 destructors, 14 operators), Rust functions 89. Matched 19: faithful 19, partial 0, divergent 0, stub 0.
 
 Missing in the Rust file:
 
@@ -9547,75 +9548,76 @@ Missing in the Rust file:
 
 Rust only:
 
-- `valid_chars` :55
-- `contains` :64 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
-- `has_valid_chars` :75
-- `binary_comparison` :86
-- `parse_int` :97 — C++ has it in `GCode/PressureEqualizer`
-- `strtol_full` :113
-- `strtol_endptr` :139
-- `semver_parse` :166
-- `parse_slice` :189
-- `semver_parse_version` :202
-- `compare_prerelease` :271
-- `strncmp` :368
-- `semver_compare_prerelease` :383
-- `semver_compare_version` :388
-- `semver_compare` :407
-- `semver_gt` :416
-- `semver_lt` :421
-- `semver_eq` :426
-- `semver_neq` :431
-- `semver_gte` :436
-- `semver_lte` :441
-- `semver_satisfies_caret` :446
-- `semver_satisfies_patch` :457
-- `semver_satisfies` :469
-- `semver_free` :507
-- `concat_num` :517
-- `concat_char` :526
-- `semver_render` :531
-- `semver_bump` :550
-- `semver_bump_minor` :555
-- `semver_bump_patch` :560
-- `has_valid_length` :565
-- `semver_is_valid` :570
-- `char_to_int` :575
-- `semver_numeric` :587
-- `semver_copy` :620
-- `Major::new` :641
-- `Minor::new` :652
-- `Patch::new` :663
-- `Semver::new` :670
-- `Semver::with_parts` :678
-- `Semver::from_str` :700
-- `Semver::from_str_or_panic` :717
-- `Semver::satisfies_patch` :832
-- `Semver::satisfies_caret` :837
-- `Semver::from_semver_t` :896
-- `Semver::default` :902
-- `Semver::clone` :909 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
-- `Semver::eq` :918
-- `Semver::partial_cmp` :925
-- `Semver::lt` :930
-- `Semver::le` :934
-- `Semver::ge` :938
-- `Semver::gt` :942
-- `Semver::cmp` :948
-- `Semver::add_assign` :962
-- `Semver::add_assign` :968
-- `Semver::add_assign` :974
-- `Semver::sub_assign` :980
-- `Semver::sub_assign` :986
-- `Semver::sub_assign` :992
-- `Semver::add` :1000 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `Semver::add` :1009 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `Semver::add` :1018 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
-- `Semver::sub` :1027 — C++ has it in `CutUtils`
-- `Semver::sub` :1036 — C++ has it in `CutUtils`
-- `Semver::sub` :1045 — C++ has it in `CutUtils`
-- `Semver::fmt` :1054
-- `semver` :1065
+- `slic3r_version` :19
+- `valid_chars` :57
+- `contains` :66 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
+- `has_valid_chars` :77
+- `binary_comparison` :88
+- `parse_int` :99 — C++ has it in `GCode/PressureEqualizer`
+- `strtol_full` :115
+- `strtol_endptr` :141
+- `semver_parse` :168
+- `parse_slice` :191
+- `semver_parse_version` :204
+- `compare_prerelease` :273
+- `strncmp` :370
+- `semver_compare_prerelease` :385
+- `semver_compare_version` :390
+- `semver_compare` :409
+- `semver_gt` :418
+- `semver_lt` :423
+- `semver_eq` :428
+- `semver_neq` :433
+- `semver_gte` :438
+- `semver_lte` :443
+- `semver_satisfies_caret` :448
+- `semver_satisfies_patch` :459
+- `semver_satisfies` :471
+- `semver_free` :509
+- `concat_num` :519
+- `concat_char` :528
+- `semver_render` :533
+- `semver_bump` :552
+- `semver_bump_minor` :557
+- `semver_bump_patch` :562
+- `has_valid_length` :567
+- `semver_is_valid` :572
+- `char_to_int` :577
+- `semver_numeric` :589
+- `semver_copy` :622
+- `Major::new` :643
+- `Minor::new` :654
+- `Patch::new` :665
+- `Semver::new` :672
+- `Semver::with_parts` :680
+- `Semver::from_str` :702
+- `Semver::from_str_or_panic` :719
+- `Semver::satisfies_patch` :834
+- `Semver::satisfies_caret` :839
+- `Semver::from_semver_t` :898
+- `Semver::default` :904
+- `Semver::clone` :911 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
+- `Semver::eq` :920
+- `Semver::partial_cmp` :927
+- `Semver::lt` :932
+- `Semver::le` :936
+- `Semver::ge` :940
+- `Semver::gt` :944
+- `Semver::cmp` :950
+- `Semver::add_assign` :964
+- `Semver::add_assign` :970
+- `Semver::add_assign` :976
+- `Semver::sub_assign` :982
+- `Semver::sub_assign` :988
+- `Semver::sub_assign` :994
+- `Semver::add` :1002 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `Semver::add` :1011 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `Semver::add` :1020 — C++ has it in `Config`, `GCode/SpiralVase`, `PrintApply`
+- `Semver::sub` :1029 — C++ has it in `CutUtils`
+- `Semver::sub` :1038 — C++ has it in `CutUtils`
+- `Semver::sub` :1047 — C++ has it in `CutUtils`
+- `Semver::fmt` :1056
+- `semver` :1067
 
 ### `ShortestPath` (.cpp+.hpp) and `shortest_path.rs`
 
@@ -10289,7 +10291,7 @@ Rust only:
 
 ### `Utils` (.hpp) and `utils.rs`
 
-Tier 1. C++ functions 36 (plus 5 constructors, 2 destructors, 0 operators), Rust functions 146. Matched 33: faithful 28, partial 3, divergent 2, stub 0.
+Tier 1. C++ functions 36 (plus 5 constructors, 2 destructors, 0 operators), Rust functions 151. Matched 33: faithful 28, partial 3, divergent 2, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
@@ -10392,34 +10394,39 @@ Rust only:
 - `path_to_parent_path` :1937 — C++ has it in `utils`
 - `string_printf` :1946 — C++ has it in `utils`
 - `string_printf_bytes` :1958
-- `header_slic3r_generated` :1977 — C++ has it in `utils`
-- `header_gcodeviewer_generated` :1983 — C++ has it in `utils`
-- `get_current_pid` :1989 — C++ has it in `utils`
-- `get_process_name` :2004 — C++ has it in `utils`
-- `xml_escape` :2082 — C++ has it in `utils`
-- `xml_escape_default` :2138
-- `xml_escape_double_quotes_attribute_value` :2143 — C++ has it in `utils`
-- `xml_unescape` :2188 — C++ has it in `utils`
-- `format_memsize_mb` :2233 — C++ has it in `utils`
-- `format_diameter_to_str` :2263 — C++ has it in `utils`
-- `format_diameter_to_str_default` :2282
-- `log_memory_info` :2291 — C++ has it in `utils`
-- `get_peak_rss_mb` :2307 — C++ has it in `utils`
-- `total_physical_memory` :2357 — C++ has it in `utils`
-- `makedir` :2363 — C++ has it in `utils`
-- `Md5Ctx::new` :2383
-- `Md5Ctx::block` :2387
-- `Md5Ctx::update` :2419 — C++ has it in `Fill/Lightning/DistanceField`, `GCode/GCodeProcessor`, `GCode/PressureEqualizer`
-- `Md5Ctx::finalize` :2429 — C++ has it in `CutUtils`, `GCode`, `GCode/GCodeProcessor`
-- `md5_digest` :2449
-- `bbl_calc_md5` :2457 — C++ has it in `utils`
-- `save_string_file` :2493 — C++ has it in `utils`
-- `load_string_file` :2499 — C++ has it in `utils`
-- `strcasecmp` :2512
-- `dir_entry_extension` :2531
-- `iends_with` :2543
-- `sscanf_ints` :2558
-- `sscanf_first_float` :2589
+- `slic3r_app_name` :1974
+- `slic3r_app_key` :1978
+- `slic3r_app_full_name` :1982
+- `gcodeviewer_app_name` :1986
+- `gcodeviewer_app_key` :1990
+- `header_slic3r_generated` :1995 — C++ has it in `utils`
+- `header_gcodeviewer_generated` :2001 — C++ has it in `utils`
+- `get_current_pid` :2007 — C++ has it in `utils`
+- `get_process_name` :2022 — C++ has it in `utils`
+- `xml_escape` :2100 — C++ has it in `utils`
+- `xml_escape_default` :2156
+- `xml_escape_double_quotes_attribute_value` :2161 — C++ has it in `utils`
+- `xml_unescape` :2206 — C++ has it in `utils`
+- `format_memsize_mb` :2251 — C++ has it in `utils`
+- `format_diameter_to_str` :2281 — C++ has it in `utils`
+- `format_diameter_to_str_default` :2300
+- `log_memory_info` :2309 — C++ has it in `utils`
+- `get_peak_rss_mb` :2325 — C++ has it in `utils`
+- `total_physical_memory` :2375 — C++ has it in `utils`
+- `makedir` :2381 — C++ has it in `utils`
+- `Md5Ctx::new` :2401
+- `Md5Ctx::block` :2405
+- `Md5Ctx::update` :2437 — C++ has it in `Fill/Lightning/DistanceField`, `GCode/GCodeProcessor`, `GCode/PressureEqualizer`
+- `Md5Ctx::finalize` :2447 — C++ has it in `CutUtils`, `GCode`, `GCode/GCodeProcessor`
+- `md5_digest` :2467
+- `bbl_calc_md5` :2475 — C++ has it in `utils`
+- `save_string_file` :2511 — C++ has it in `utils`
+- `load_string_file` :2517 — C++ has it in `utils`
+- `strcasecmp` :2530
+- `dir_entry_extension` :2549
+- `iends_with` :2561
+- `sscanf_ints` :2576
+- `sscanf_first_float` :2607
 
 ### `VariableWidth` (.cpp+.hpp) and `variable_width.rs`
 
@@ -10629,7 +10636,7 @@ Rust only:
 
 ### `utils` (.cpp) and `utils.rs`
 
-Tier 1. C++ functions 66 (plus 2 constructors, 2 destructors, 0 operators), Rust functions 146. Matched 54: faithful 30, partial 9, divergent 12, stub 3.
+Tier 1. C++ functions 66 (plus 2 constructors, 2 destructors, 0 operators), Rust functions 151. Matched 54: faithful 30, partial 9, divergent 12, stub 3.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
@@ -10650,13 +10657,13 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - stub: `decode_path` :1079 and `decode_path` :1564 (10%, 0.07x)
 - divergent: `normalize_utf8_nfc` :1096 and `normalize_utf8_nfc` :1577 (17%, 1.05x)
 - divergent: `string_printf` :1126 and `string_printf` :1946 (0%, 0.36x)
-- partial: `xml_escape_double_quotes_attribute_value` :1238 and `xml_escape_double_quotes_attribute_value` :2143 (50%, 1.35x)
-- divergent: `log_memory_info` :1339 and `log_memory_info` :2291 (2%, 0.03x)
-- stub: `total_physical_memory` :1428 and `total_physical_memory` :2357 (0%, 0.01x)
-- divergent: `makedir` :1497 and `makedir` :2363 (12%, 0.57x)
-- partial: `bbl_calc_md5` :1511 and `bbl_calc_md5` :2457 (45%, 1.15x)
-- divergent: `save_string_file` :1532 and `save_string_file` :2493 (10%, 0.27x)
-- divergent: `load_string_file` :1540 and `load_string_file` :2499 (8%, 0.39x)
+- partial: `xml_escape_double_quotes_attribute_value` :1238 and `xml_escape_double_quotes_attribute_value` :2161 (50%, 1.35x)
+- divergent: `log_memory_info` :1339 and `log_memory_info` :2309 (2%, 0.03x)
+- stub: `total_physical_memory` :1428 and `total_physical_memory` :2375 (0%, 0.01x)
+- divergent: `makedir` :1497 and `makedir` :2381 (12%, 0.57x)
+- partial: `bbl_calc_md5` :1511 and `bbl_calc_md5` :2475 (45%, 1.15x)
+- divergent: `save_string_file` :1532 and `save_string_file` :2511 (10%, 0.27x)
+- divergent: `load_string_file` :1540 and `load_string_file` :2517 (8%, 0.39x)
 
 Missing in the Rust file:
 
@@ -10755,18 +10762,23 @@ Rust only:
 - `parent_path` :1890
 - `to_string` :1917 — C++ has it in `Arachne/BeadingStrategy/BeadingStrategy`, `Arachne/BeadingStrategy/LimitedBeadingStrategy`, `Arachne/BeadingStrategy/OuterWallContourStrategy`
 - `string_printf_bytes` :1958
-- `xml_escape_default` :2138
-- `format_diameter_to_str_default` :2282
-- `Md5Ctx::new` :2383
-- `Md5Ctx::block` :2387
-- `Md5Ctx::update` :2419 — C++ has it in `Fill/Lightning/DistanceField`, `GCode/GCodeProcessor`, `GCode/PressureEqualizer`
-- `Md5Ctx::finalize` :2429 — C++ has it in `CutUtils`, `GCode`, `GCode/GCodeProcessor`
-- `md5_digest` :2449
-- `strcasecmp` :2512
-- `dir_entry_extension` :2531
-- `iends_with` :2543
-- `sscanf_ints` :2558
-- `sscanf_first_float` :2589
+- `slic3r_app_name` :1974
+- `slic3r_app_key` :1978
+- `slic3r_app_full_name` :1982
+- `gcodeviewer_app_name` :1986
+- `gcodeviewer_app_key` :1990
+- `xml_escape_default` :2156
+- `format_diameter_to_str_default` :2300
+- `Md5Ctx::new` :2401
+- `Md5Ctx::block` :2405
+- `Md5Ctx::update` :2437 — C++ has it in `Fill/Lightning/DistanceField`, `GCode/GCodeProcessor`, `GCode/PressureEqualizer`
+- `Md5Ctx::finalize` :2447 — C++ has it in `CutUtils`, `GCode`, `GCode/GCodeProcessor`
+- `md5_digest` :2467
+- `strcasecmp` :2530
+- `dir_entry_extension` :2549
+- `iends_with` :2561
+- `sscanf_ints` :2576
+- `sscanf_first_float` :2607
 
 ### `Brim` (.cpp+.hpp) and `brim.rs`
 
@@ -12461,11 +12473,11 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - partial: `_3MF_Importer::_extract_layer_config_ranges_from_archive` :1108 and `_3MF_Importer::_extract_layer_config_ranges_from_archive` :1887 (36%, 2.23x)
 - divergent: `_3MF_Importer::_extract_model_config_from_archive` :1332 and `_3MF_Importer::_extract_model_config_from_archive` :2274 (25%, 1.91x)
 - partial: `_3MF_Importer::_generate_volumes` :2077 and `_3MF_Importer::_generate_volumes` :3264 (87%, 1.0x)
-- partial: `_3MF_Exporter::_add_content_types_file_to_archive` :2453 and `_3MF_Exporter::_add_content_types_file_to_archive` :3756 (55%, 1.0x)
-- divergent: `reset_stream` :2509 and `reset_stream` :3579 (25%, 0.25x)
-- partial: `_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :2913 and `_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :4346 (53%, 1.23x)
-- partial: `_3MF_Exporter::_add_sla_support_points_file_to_archive` :2971 and `_3MF_Exporter::_add_sla_support_points_file_to_archive` :4428 (48%, 0.38x)
-- partial: `_3MF_Exporter::_add_sla_drain_holes_file_to_archive` :3006 and `_3MF_Exporter::_add_sla_drain_holes_file_to_archive` :4470 (41%, 0.32x)
+- partial: `_3MF_Exporter::_add_content_types_file_to_archive` :2453 and `_3MF_Exporter::_add_content_types_file_to_archive` :3752 (55%, 1.0x)
+- divergent: `reset_stream` :2509 and `reset_stream` :3575 (25%, 0.25x)
+- partial: `_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :2913 and `_3MF_Exporter::_add_layer_config_ranges_file_to_archive` :4342 (53%, 1.23x)
+- partial: `_3MF_Exporter::_add_sla_support_points_file_to_archive` :2971 and `_3MF_Exporter::_add_sla_support_points_file_to_archive` :4424 (48%, 0.38x)
+- partial: `_3MF_Exporter::_add_sla_drain_holes_file_to_archive` :3006 and `_3MF_Exporter::_add_sla_drain_holes_file_to_archive` :4466 (41%, 0.32x)
 
 Rust only:
 
@@ -12496,11 +12508,11 @@ Rust only:
 - `BuildItem::new` :3503
 - `Offsets::new` :3526
 - `ObjectData::new` :3550
-- `_3MF_Exporter::new` :3595
-- `_3MF_Exporter::log_errors` :3604 — C++ has it in `Format/bbs_3mf`
-- `_3MF_Exporter::default` :4757
-- `coordinate_policy_fixed::precision` :4881
-- `coordinate_policy_scientific::trailing_zeros` :4905
+- `_3MF_Exporter::new` :3591
+- `_3MF_Exporter::log_errors` :3600 — C++ has it in `Format/bbs_3mf`
+- `_3MF_Exporter::default` :4753
+- `coordinate_policy_fixed::precision` :4877
+- `coordinate_policy_scientific::trailing_zeros` :4901
 
 ### `Format/AMF` (.cpp+.hpp) and `format/amf.rs`
 

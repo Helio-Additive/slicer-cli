@@ -776,6 +776,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "libcxx-sort",
+ "libslic3r",
  "log",
  "mcut-min",
  "nalgebra",
@@ -793,6 +794,27 @@ dependencies = [
  "thiserror 1.0.69",
  "winapi",
  "zip",
+]
+
+[[package]]
+name = "libslic3r-bambu"
+version = "0.1.0"
+dependencies = [
+ "libslic3r",
+]
+
+[[package]]
+name = "libslic3r-orca"
+version = "0.1.0"
+dependencies = [
+ "libslic3r",
+]
+
+[[package]]
+name = "libslic3r-snapmaker"
+version = "0.1.0"
+dependencies = [
+ "libslic3r",
 ]
 
 [[package]]
@@ -1362,6 +1384,7 @@ dependencies = [
  "base64",
  "env_logger",
  "libslic3r",
+ "libslic3r-bambu",
  "serde",
  "serde_json",
  "sha2",

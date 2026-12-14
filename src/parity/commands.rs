@@ -104,6 +104,7 @@ fn resolve_job(config: &str, bambu_binary: Option<PathBuf>) -> Result<ResolvedJo
 /// Slice with the Rust engine. An STL takes the resolved settings bundle; a
 /// Bambu Studio 3MF carries its own, which a resolved bundle overrides.
 fn run_rust_slice(resolved: &ResolvedJob, output: &Path) -> Result<(), String> {
+    libslic3r_bambu::install().map_err(|refused| refused.to_string())?;
     match resolved.input_kind.as_str() {
         "stl" => {
             let config_path = resolved

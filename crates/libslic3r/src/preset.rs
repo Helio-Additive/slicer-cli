@@ -39,7 +39,7 @@ use crate::print_config::config_def::{
     static_print_config_defaults, DynamicPrintConfig,
 };
 use crate::print_config::enums::BedType;
-use crate::semver::{Semver, SLIC3R_VERSION};
+use crate::semver::{Semver, slic3r_version};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -3013,7 +3013,7 @@ impl PresetCollection {
             None => return Ok(false),
             Some(v) => v,
         };
-        let app_version = Semver::parse(SLIC3R_VERSION).expect("Semver::parse(SLIC3R_VERSION)");
+        let app_version = Semver::parse(slic3r_version()).expect("Semver::parse(SLIC3R_VERSION)");
         if version.maj() > app_version.maj() {
             return Ok(false);
         }
@@ -3521,7 +3521,7 @@ impl PresetCollection {
             None => return Ok(false),
             Some(v) => v,
         };
-        let app_version = Semver::parse(SLIC3R_VERSION).expect("Semver::parse(SLIC3R_VERSION)");
+        let app_version = Semver::parse(slic3r_version()).expect("Semver::parse(SLIC3R_VERSION)");
         if cloud_version.maj() > app_version.maj() {
             return Ok(false);
         }
@@ -5701,7 +5701,7 @@ impl PhysicalPrinter {
 
     /// Preset.hpp:935 `void save(DynamicPrintConfig* parent_config)` (BBS: change to json format)
     pub fn save(&self, _parent_config: Option<&DynamicPrintConfig>) -> CfgResult<()> {
-        self.config.save_to_json(&self.file, "Physical_Printer", "User", SLIC3R_VERSION)
+        self.config.save_to_json(&self.file, "Physical_Printer", "User", slic3r_version())
     }
 
     /// Preset.cpp:3747-3756 `void PhysicalPrinter::save(const std::string& file_name_from, const std::string& file_name_to)`:
@@ -5712,7 +5712,7 @@ impl PhysicalPrinter {
         self.file = file_name_to.to_string();
         // save configuration
         //BBS: change to save
-        self.config.save_to_json(&self.file, "Physical_Printer", "User", SLIC3R_VERSION)
+        self.config.save_to_json(&self.file, "Physical_Printer", "User", slic3r_version())
     }
 
     /// Preset.cpp:3758-3764 `void PhysicalPrinter::update_from_preset(const Preset& preset)`

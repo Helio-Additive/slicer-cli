@@ -32,7 +32,8 @@ still contains unsafe Rust on each target, as recorded by the locked audit. How 
 
 ## Operating loop
 
-1. Build: `cargo build --workspace` from the repository root — lib and bins must exit 0.
+1. Build: `cargo build --workspace` from the repository root, then this crate's developer programs,
+   `cargo build -p libslic3r --bins --features bambu-pin-engine`. Both must exit 0.
 2. When a config struct grows (for example `PrintRegionConfig`), update the struct literals in
    `src/bin/slicer-cli.rs` (`create_default_region_config`).
 3. Parity check, which must not regress: run with debug assertions off, which is what the C++

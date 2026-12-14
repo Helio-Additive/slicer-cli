@@ -33,7 +33,7 @@ Read first, and change here rather than copy: [README.md](README.md),
 | `tests/` | The test scripts, run against built or packaged programs |
 | `docs/` | `cli-reference.md` (every flag, outputs, `result.json`, event lines, return codes), `building.md` |
 | `ci/` | vcpkg overlay port and patches the build applies |
-| `Cargo.toml`, `src/*.rs`, `crates/` | The root Rust CLI package builds `slicer_cli-rust` and `slicer-parity`; its `.rs` files sit in `src/` beside the C++ command-line sources. The engine lives in `crates/libslic3r` (crate `libslic3r`). The four `*-sys` crates supply native test oracles. |
+| `Cargo.toml`, `src/*.rs`, `crates/` | The root Rust CLI package builds `slicer_cli-rust` and `slicer-parity`; its `.rs` files sit in `src/` beside the C++ command-line sources. The engine lives in `crates/libslic3r` (crate `libslic3r`); `crates/libslic3r-bambu`, `-orca` and `-snapmaker` hold only what each engine does differently. The four `*-sys` crates supply native test oracles. |
 | `scripts/parity/`, `tests/rust-engine/`, `docs/rust-engine/` | The Rust engine's scoring scripts, tests and job configs, and records |
 | `.github/workflows/slicer-cli-ci.yml` | Build, test, package, release |
 
@@ -308,6 +308,7 @@ catch up with.
 cargo build -p slicer-cli-rust        # target/debug/slicer_cli-rust and slicer-parity
 cargo test -p slicer-cli-rust
 bash tests/rust-engine/test_slicer_cli_rust.sh target/debug/slicer_cli-rust
+cargo test -p libslic3r-bambu -p libslic3r-orca -p libslic3r-snapmaker
 cargo test --workspace --no-run       # the engine's tests compile; their status is in HANDOFF.md
 # one job through slicer_cli and the Rust engine, then the score
 COMPARE_KEEP_DIR=<dir> target/debug/slicer-parity compare --config tests/rust-engine/configs/<job>.jsonnet
@@ -324,6 +325,13 @@ Rules for it, on top of the ones above:
   cannot be finished is marked `partial` in `crates/libslic3r/PORT_LEDGER.json`
   with what blocks it. Read `docs/rust-engine/PORTING_PATTERNS.md` before
   touching geometry.
+- **Where the three engines differ, the shared code asks**: `crates/libslic3r`
+  calls the trait `Engine` (`src/engine.rs`), and `crates/libslic3r-bambu`,
+  `-orca` and `-snapmaker` answer from their own source at the pin. Nothing
+  shared goes in those three, and no `if` on an engine's name goes in the
+  shared crate. Their READMEs give the steps. `bun run diff` in
+  `crates/libslic3r-orca` or `-snapmaker` writes the C++ difference,
+  `libslic3r.diff`; run it again after a pin moves.
 - **Behaviour changes land behind an env gate**, so the earlier arm can be
   reproduced byte for byte (`crates/libslic3r/src/lib.rs`):
   `faithful_gate("NAME")` is on unless `NAME=0`; `opt_in_gate("NAME")` is off

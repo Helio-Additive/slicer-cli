@@ -13,13 +13,21 @@ categories = ["graphics", "rendering"]
 name = "libslic3r"
 path = "src/lib.rs"
 
+[features]
+# Answer as Bambu Studio's pin when no engine is installed (src/engine.rs). For this crate's own
+# tests and developer programs, which compare with that pin; a program installs an engine crate.
+bambu-pin-engine = []
+
+# Developer programs, not shipped: cargo builds them with --features bambu-pin-engine.
 [[bin]]
 name = "slicer-cli"
 path = "src/bin/slicer-cli.rs"
+required-features = ["bambu-pin-engine"]
 
 [[bin]]
 name = "generate-test-meshes"
 path = "src/bin/generate-test-meshes.rs"
+required-features = ["bambu-pin-engine"]
 
 [dependencies]
 # Geometry & Math
@@ -76,6 +84,8 @@ flate2 = "1.0"
 winapi = { version = "0.3", features = ["processthreadsapi", "psapi", "winnt"] }
 
 [dev-dependencies]
+# This crate itself, for the feature its tests, examples and benches need.
+libslic3r = { path = ".", features = ["bambu-pin-engine"] }
 # Called by examples/voronoi_ab.rs only (a second opinion on the Voronoi diagram).
 boost-voronoi-sys = { path = "../boost-voronoi-sys" }
 # The C++ the port replaced, kept as the reference of the *_native_parity tests.

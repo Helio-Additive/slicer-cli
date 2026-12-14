@@ -52,7 +52,7 @@ use crate::print_config::config_def::{
     DynamicPrintConfig,
 };
 use crate::print_config::enums::{NozzleVolumeType, PrimeVolumeMode};
-use crate::semver::{Semver, SLIC3R_VERSION};
+use crate::semver::{Semver, slic3r_version};
 use crate::utils::format_diameter_to_str_default as format_diameter_to_str;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1787,7 +1787,7 @@ impl PresetBundle {
             Some(v) => v,
             None => return Ok(Some(false)),
         };
-        let _app_version = Semver::parse(SLIC3R_VERSION);
+        let _app_version = Semver::parse(slic3r_version());
         /*if (version->maj() > app_version.maj()) { ... }*/
 
         let collection_type = if config.has("printer_settings_id") {

@@ -3220,7 +3220,7 @@ impl<'a> PlaceholderParser<'a> {
     /// PlaceholderParser.cpp:73-78 `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
     pub fn new(external_config: Option<&'a DynamicConfig>) -> Self {
         let mut pp = PlaceholderParser { m_config: DynamicConfig::new(), m_external_config: external_config };
-        pp.set("version", crate::semver::SLIC3R_VERSION.to_string());
+        pp.set("version", crate::semver::slic3r_version().to_string());
         pp.apply_env_variables();
         pp.update_timestamp();
         pp

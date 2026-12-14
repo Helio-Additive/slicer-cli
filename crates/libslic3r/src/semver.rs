@@ -14,9 +14,11 @@
 
 use crate::{Error, Result};
 
-// SLIC3R_VERSION, configured by version.inc:16 -> set(SLIC3R_VERSION "02.09.01.70")
-// libslic3r_version.h.in:6 : #define SLIC3R_VERSION "@SLIC3R_VERSION@"
-pub const SLIC3R_VERSION: &str = "02.09.01.70";
+// libslic3r_version.h.in:6 : #define SLIC3R_VERSION "@SLIC3R_VERSION@", which each engine's
+// version.inc fills: the installed engine's (crate::engine).
+pub fn slic3r_version() -> &'static str {
+    crate::engine::engine().slic3r_version()
+}
 
 /// Faithful port of the bundled C `semver` library (`src/semver/semver.{h,c}`).
 ///
@@ -1065,5 +1067,5 @@ impl std::fmt::Display for Semver {
 pub fn semver() -> &'static Semver {
     use std::sync::OnceLock;
     static SEMVER: OnceLock<Semver> = OnceLock::new();
-    SEMVER.get_or_init(|| Semver::from_str_or_panic(SLIC3R_VERSION))
+    SEMVER.get_or_init(|| Semver::from_str_or_panic(slic3r_version()))
 }

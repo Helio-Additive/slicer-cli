@@ -1,0 +1,13 @@
+{
+  "name": "libslic3r-snapmaker-tools",
+  "private": true,
+  "type": "module",
+  "description": "Writes libslic3r.diff: Bambu Studio's C++ libslic3r against this engine's, at the pinned commits. Bun only.",
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "scripts": {
+    "diff": "bun ../../scripts/parity/libslic3r_diff.ts snapmaker",
+    "diff:compiled": "bun ../../scripts/parity/libslic3r_diff.ts snapmaker --with-overrides"
+  }
+}

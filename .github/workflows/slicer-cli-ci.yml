@@ -2417,6 +2417,9 @@ jobs:
       - name: Test the command line and the parity harness
         run: cargo test --release --locked -p slicer-cli-rust
 
+      - name: Test the three engine crates
+        run: cargo test --release --locked -p libslic3r-bambu -p libslic3r-orca -p libslic3r-snapmaker
+
       - name: Compile the engine's tests
         run: cargo test --locked --workspace --no-run
 

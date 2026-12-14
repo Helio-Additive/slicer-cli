@@ -8417,8 +8417,6 @@ fn std_stoi(s: &str) -> Result<i32, String> {
     Ok(v as i32)
 }
 
-/// libslic3r_version.h `SLIC3R_APP_KEY` (version.inc `set(SLIC3R_APP_KEY "BambuStudio")`).
-const SLIC3R_APP_KEY: &str = "BambuStudio";
 /// `std::numeric_limits<float>::max_digits10`
 const FLOAT_MAX_DIGITS10: usize = 9;
 /// `std::numeric_limits<double>::max_digits10`
@@ -9492,7 +9490,7 @@ impl _BBS_3MF_Exporter {
                 let date = date[..date.len().min(10)].to_string();
                 metadata_item_map.insert(BBL_CREATION_DATE_TAG.to_string(), date.clone());
                 metadata_item_map.insert(BBL_MODIFICATION_TAG.to_string(), date);
-                metadata_item_map.insert(BBL_APPLICATION_TAG.to_string(), format!("{}-{}", SLIC3R_APP_KEY, crate::semver::SLIC3R_VERSION));
+                metadata_item_map.insert(BBL_APPLICATION_TAG.to_string(), format!("{}-{}", crate::utils::slic3r_app_key(), crate::semver::slic3r_version()));
             }
             metadata_item_map.insert(BBS_3MF_VERSION.to_string(), VERSION_BBS_3MF.to_string());
 
@@ -10150,7 +10148,7 @@ impl _BBS_3MF_Exporter {
         let temp_file = format!("{}/{}", temp_path, "_temp_1.config");
         let mut export_config = config.clone();
         crate::print_config::config_def::split_nozzle_stats_for_export(&mut export_config);
-        let _ = export_config.save_to_json(&temp_file, "project_settings", "project", crate::semver::SLIC3R_VERSION);
+        let _ = export_config.save_to_json(&temp_file, "project_settings", "project", crate::semver::slic3r_version());
         self._add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, &temp_file)
     }
 
@@ -10787,7 +10785,7 @@ impl _BBS_3MF_Exporter {
             KEY_ATTR,
             "X-BBL-Client-Version",
             VALUE_ATTR,
-            crate::utils::convert_to_full_version(crate::semver::SLIC3R_VERSION)
+            crate::utils::convert_to_full_version(crate::semver::slic3r_version())
         ));
         stream.push_str(&format!("  </{}>\n", SLICE_HEADER_TAG));
 

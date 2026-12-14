@@ -9,7 +9,8 @@ program built from it; it is not packaged.
 
 | Path | What it is |
 |-|-|
-| `crates/libslic3r/` | The port. `src/` mirrors libslic3r's file layout. `HANDOFF.md` has the test status |
+| `crates/libslic3r/` | The port, and the code the three engines share. `src/` mirrors libslic3r's file layout. `src/engine.rs` has the trait `Engine`, which it asks wherever the engines differ. `HANDOFF.md` has the test status |
+| `crates/libslic3r-bambu/`, `libslic3r-orca/`, `libslic3r-snapmaker/` | Only what each engine does differently: one implementation of `Engine` each. Today that is the engine's identity (names and version); what else is specific to Bambu Studio is still in `crates/libslic3r`. OrcaSlicer and Snapmaker Orca do not slice yet. `bun run diff` in the last two writes `libslic3r.diff`, Bambu Studio's C++ against that engine's |
 | `docs/rust-engine/FILE_MAP.md` | Every libslic3r source file and its Rust file, function by function: what is missing, what exists only in Rust, and an estimate of how closely each body follows. Written by `scripts/parity/file_map.py` |
 | `crates/eigen-transform/` | Safe Rust port of the affine Eigen operations used to transform mesh vertices and compose transforms during slicing |
 | `crates/boost-polygon-voronoi/` | Safe Rust port of the Boost.Polygon point and segment Voronoi builder. The engine uses it for Arachne and medial-axis geometry |

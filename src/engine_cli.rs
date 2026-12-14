@@ -462,6 +462,11 @@ fn engine_resources_line() -> String {
 
 /// Run the program; the return value is the process exit status.
 pub fn run(args: &[String]) -> u8 {
+    // The one line that makes this program Bambu Studio's.
+    if let Err(refused) = libslic3r_bambu::install() {
+        eprintln!("{refused}");
+        return 1;
+    }
     // main.cpp 13486-13498. The timing mode returns before logging and slicing.
     if libslic3r::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
         return crate::cli_gcode_timing::run(args);

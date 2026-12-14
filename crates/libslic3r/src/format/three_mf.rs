@@ -36,10 +36,10 @@ use crate::locales_utils::{general_format, is_decimal_separator_point, CNumericL
 use crate::model::{Model, ModelObject, ModelVolumeType};
 use crate::normal_utils::{indexed_triangle_set, Vec3crd, Vec3f};
 use crate::png_read_write::{encode_png, PNG_COLOR_TYPE_RGB_ALPHA};
-use crate::semver::{Semver, SLIC3R_VERSION};
+use crate::semver::{Semver, slic3r_version};
 use crate::time::{get_current_time_utc, utc_timestamp};
 use crate::triangle_mesh::{its_compactify_vertices, RepairedMeshErrors, Triangle, TriangleMesh};
-use crate::utils::{header_slic3r_generated, xml_escape, SLIC3R_APP_NAME};
+use crate::utils::{header_slic3r_generated, xml_escape, slic3r_app_key, slic3r_app_name};
 use crate::{Error, Result};
 
 // libslic3r.h EPSILON (1e-4), used at 3mf.cpp:1234.
@@ -2926,7 +2926,7 @@ impl<'a> _3MF_Importer<'a> {
                 // 3mf.cpp:1848-1849
                 let msg = format!(
                     "The selected 3mf file has been saved with a newer version of {} and is not compatible.",
-                    SLIC3R_APP_NAME
+                    slic3r_app_name()
                 );
                 return Err(VersionError(msg));
             }
@@ -3560,10 +3560,6 @@ type BuildItemsList = Vec<BuildItem>;
 // 3mf.cpp:2294 — typedef std::map<int, ObjectData> IdToObjectDataMap;
 type IdToObjectDataMap = BTreeMap<i32, ObjectData>;
 
-// SLIC3R_APP_KEY (libslic3r_version.h / version.inc) — "BambuStudio", used in
-// the "Application" metadata at 3mf.cpp:2558.
-const SLIC3R_APP_KEY: &str = "BambuStudio";
-
 /// 3mf.cpp:2503-2512
 /// C++: `static void reset_stream(std::stringstream &stream)` — clears the
 /// stream and sets `std::setprecision(std::numeric_limits<float>::max_digits10)`.
@@ -3947,7 +3943,7 @@ impl _3MF_Exporter {
             // 3mf.cpp:2558
             stream.push_str(&format!(
                 " <{} name=\"Application\">{}-{}</{}>\n",
-                METADATA_TAG, SLIC3R_APP_KEY, SLIC3R_VERSION, METADATA_TAG
+                METADATA_TAG, slic3r_app_key(), slic3r_version(), METADATA_TAG
             ));
             // 3mf.cpp:2559
             stream.push_str(&format!(" <{}>\n", RESOURCES_TAG));

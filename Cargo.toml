@@ -19,6 +19,7 @@ path = "src/bin/slicer-parity.rs"
 
 [dependencies]
 libslic3r = { path = "crates/libslic3r" }
+libslic3r-bambu = { path = "crates/libslic3r-bambu" }
 base64 = "0.22.1"
 env_logger = "0.10"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -34,6 +35,9 @@ unsafe_code = "forbid"
 resolver = "2"
 members = [
     "crates/libslic3r",
+    "crates/libslic3r-bambu",
+    "crates/libslic3r-orca",
+    "crates/libslic3r-snapmaker",
     "crates/clipper-z-sys",
     "crates/clipper2-z-sys",
     "crates/eigen-transform",
