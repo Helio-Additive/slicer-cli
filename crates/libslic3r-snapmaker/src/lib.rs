@@ -6,13 +6,17 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
+pub mod config;
 pub mod libslic3r;
 pub mod libslic3r_version;
+pub mod print_apply;
 pub mod print_config;
+pub mod shared_settings;
 
-use ::libslic3r::config::{ConfigOption, ConfigOptionDef};
-use ::libslic3r::engine::{AlreadyInstalled, Engine};
-use ::libslic3r::print_config::config_def::{self, PrintConfigDef, StaticPrintConfigClass};
+use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
+use ::libslic3r::engine::{AlreadyInstalled, Engine, OptionOf};
+use ::libslic3r::print_config::config_def::{self, DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass};
+use std::collections::BTreeMap;
 
 /// Snapmaker Orca's answers to what the shared code asks its engine.
 pub struct SnapmakerOrca;
@@ -60,6 +64,30 @@ impl Engine for SnapmakerOrca {
 
     fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef) {
         config_def::set_static_default(opt, def)
+    }
+
+    fn get_abs_value(&self, option: &OptionOf<'_>, def: Option<&'static ConfigDef>, opt_key: &str) -> CfgResult<f64> {
+        config::get_abs_value(option, def, opt_key)
+    }
+
+    fn handle_legacy(&self, opt_key: &mut String, value: &mut String) {
+        print_config::handle_legacy(opt_key, value)
+    }
+
+    fn validate(&self, config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
+        print_config::validate_dynamic_print_config(config, under_cli)
+    }
+
+    fn model_uses_scarf_seam(&self, model: &::libslic3r::model::Model, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        print_apply::model_uses_scarf_seam(model, config)
+    }
+
+    fn keeps_own_options(&self) -> bool {
+        true
+    }
+
+    fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
+        shared_settings::shared_settings(config)
     }
 }
 

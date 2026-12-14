@@ -90,6 +90,10 @@ fn is_ams_filament_time(key: &str) -> bool {
 /// bed size, general print speeds, and global parameters.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrintConfig {
+    /// The installed engine's whole `PrintConfig`, for an engine whose options are not the fields below.
+    #[serde(skip)]
+    pub engine_options: crate::engine_options::EngineOptions,
+
     // === Bed Configuration ===
     /// Bed size X (mm).
     pub bed_size_x: CoordF,
@@ -1385,6 +1389,7 @@ impl Default for PrintConfig {
         let native_bed = crate::faithful_gate("PROCESSOR_PRINTABLE_GEOMETRY");
         let bed_side = if native_bed { 200.0 } else { 256.0 };
         Self {
+            engine_options: Default::default(),
             // Bed
             bed_size_x: 256.0,
             bed_size_y: 256.0,
@@ -1776,6 +1781,10 @@ impl fmt::Display for PrintConfig {
 /// These settings can be applied per-object to override global settings.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrintObjectConfig {
+    /// The installed engine's whole `PrintObjectConfig`, for an engine whose options are not the fields below.
+    #[serde(skip)]
+    pub engine_options: crate::engine_options::EngineOptions,
+
     /// Layer height for this object (mm).
     pub layer_height: CoordF,
 
@@ -2753,6 +2762,7 @@ impl PrintConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        self.engine_options.set_deserialize(key, value);
         // R1040 SET_DESERIALIZE_ALL_KEYS (faithful): every key of the pin's print, object and region configs that
         // this struct holds reaches it as load_from_json + PrintConfig::apply set it (Config.cpp 885-1243): the
         // keys this function left out of the struct (no arm, or an arm that knew only some values) go to
@@ -3781,6 +3791,7 @@ impl PrintObjectConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        self.engine_options.set_deserialize(key, value);
         // R1051 OBJECT_CONFIG_XY_COMPENSATION_PIN (faithful): the two XY compensation keys go to the fields of
         // their own names, read as the pin's ConfigOptionFloat reads them. `=0`: `xy_hole_compensation` is kept
         // only under the legacy `xy_size_compensation` and `xy_contour_compensation` goes through
@@ -4477,6 +4488,7 @@ impl PrintObjectConfig {
 impl Default for PrintObjectConfig {
     fn default() -> Self {
         Self {
+            engine_options: Default::default(),
             layer_height: 0.2,
             first_layer_height: 0.4,
             perimeters: 2,
@@ -8916,7 +8928,7 @@ pub mod config_def {
 
     /// PrintConfig.cpp:65 `#define L(s) (s)`: marks a text for translation and returns it.
     #[inline]
-    pub(crate) fn L(s: &str) -> String {
+    pub fn L(s: &str) -> String {
         s.to_string()
     }
 
@@ -9039,6 +9051,14 @@ pub mod config_def {
         /// FIDELITY-NOTE: init_filament_option_keys() is not called by the C++ constructor, so
         /// filament_option_keys() and filament_retract_keys() are empty, here as there.
         pub fn new() -> Self {
+            let mut this = Self::bambu();
+            // The table above is Bambu Studio's. The installed engine makes it its own.
+            crate::engine::engine().print_config_def(&mut this);
+            this
+        }
+
+        /// Bambu Studio's table, PrintConfig.cpp:1507-1516.
+        pub fn bambu() -> Self {
             let mut this = PrintConfigDef {
                 base: ConfigDef::new(),
                 m_extruder_option_keys: Vec::new(),
@@ -9053,8 +9073,6 @@ pub mod config_def {
             assign_printer_technology_to_unknown(&mut this.base.options, PrinterTechnology::PtFFF);
             this.init_sla_params();
             assign_printer_technology_to_unknown(&mut this.base.options, PrinterTechnology::PtSLA);
-            // The table above is Bambu Studio's. The installed engine makes it its own.
-            crate::engine::engine().print_config_def(&mut this);
             this
         }
 
@@ -15961,11 +15979,15 @@ pub mod config_def {
             // assert(std::is_sorted(m_filament_retract_keys.begin(), m_filament_retract_keys.end())): compiled out (-DNDEBUG).
         }
 
-        /// PrintConfig.cpp:8306-8494 `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)`:
-        /// verify whether the opt_key has not been obsoleted or renamed. Both opt_key and value may
-        /// be modified by handle_legacy(). If the opt_key is no more valid in this version of
-        /// Slic3r, opt_key is cleared by handle_legacy().
+        /// `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)` (PrintConfig.cpp), the
+        /// engine's: verify whether the opt_key has not been obsoleted or renamed. Both opt_key and value may be
+        /// modified by handle_legacy(). If the opt_key is no more valid in this version of Slic3r, opt_key is cleared.
         pub fn handle_legacy(opt_key: &mut t_config_option_key, value: &mut String) {
+            crate::engine::engine().handle_legacy(opt_key, value)
+        }
+
+        /// PrintConfig.cpp:8306-8494, Bambu Studio's [`Self::handle_legacy`].
+        fn handle_legacy_bambu(opt_key: &mut t_config_option_key, value: &mut String) {
             //BBS: handle legacy options
             if *opt_key == "enable_wipe_tower" {
                 *opt_key = "enable_prime_tower".to_string();
@@ -16049,7 +16071,7 @@ pub mod config_def {
                 for split_key in split_keys {
                     let mut copy_key = split_key.clone();
                     let mut copy_value = String::new();
-                    Self::handle_legacy(&mut copy_key, &mut copy_value);
+                    Self::handle_legacy_bambu(&mut copy_key, &mut copy_value);
                     if copy_key != split_key {
                         replace_string(value, &split_key, &copy_key);
                     }
@@ -20940,7 +20962,7 @@ pub mod config_def {
     }
 
     /// `std::to_string(double)`: `%f` (six decimals; `nan` / `inf` as printf writes them).
-    fn std_to_string_f64(v: f64) -> String {
+    pub fn std_to_string_f64(v: f64) -> String {
         if v.is_nan() {
             return if v.is_sign_negative() { "-nan".to_string() } else { "nan".to_string() };
         }
@@ -20951,12 +20973,12 @@ pub mod config_def {
     }
 
     /// `std::map<std::string, std::string>::emplace`: keeps the first value of a key.
-    fn validate_emplace(error_message: &mut BTreeMap<String, String>, key: &str, value: String) {
+    pub fn validate_emplace(error_message: &mut BTreeMap<String, String>, key: &str, value: String) {
         error_message.entry(key.to_string()).or_insert(value);
     }
 
     /// `cfg.<key>.value` of a scalar option of the FullPrintConfig (`ConfigOptionSingle<T>::value`).
-    fn validate_single<T: 'static + Clone>(cfg: &DynamicPrintConfig, key: &str) -> T {
+    pub fn validate_single<T: 'static + Clone>(cfg: &DynamicPrintConfig, key: &str) -> T {
         cfg.option(key)
             .and_then(|o| o.single_value_any())
             .and_then(|a| a.downcast_ref::<T>())
@@ -20965,7 +20987,7 @@ pub mod config_def {
     }
 
     /// `cfg.<key>.values` of a vector option of the FullPrintConfig (`ConfigOptionVector<T>::values`).
-    fn validate_vector<T: 'static + Clone>(cfg: &DynamicPrintConfig, key: &str) -> Vec<T> {
+    pub fn validate_vector<T: 'static + Clone>(cfg: &DynamicPrintConfig, key: &str) -> Vec<T> {
         cfg.option(key)
             .and_then(|o| o.vector_values_any())
             .and_then(|a| a.downcast_ref::<Vec<T>>())
@@ -20974,7 +20996,7 @@ pub mod config_def {
     }
 
     /// `cfg.<key>.serialize()`.
-    fn validate_serialize(cfg: &DynamicPrintConfig, key: &str) -> String {
+    pub fn validate_serialize(cfg: &DynamicPrintConfig, key: &str) -> String {
         cfg.option(key).and_then(|o| o.serialize().ok()).unwrap_or_default()
     }
 
@@ -21241,8 +21263,14 @@ pub mod config_def {
     }
 
     impl DynamicPrintConfig {
-        /// PrintConfig.cpp:8969-9007 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`.
+        /// `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp),
+        /// the engine's.
         pub fn validate(&self, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
+            crate::engine::engine().validate(self, under_cli)
+        }
+
+        /// PrintConfig.cpp:8969-9007, Bambu Studio's [`Self::validate`].
+        fn validate_bambu(&self, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
             // Full print config is initialized from the defaults.
             let printer_technology = match self.option("printer_technology") {
                 None => PrinterTechnology::PtFFF,
@@ -21277,6 +21305,16 @@ pub mod config_def {
                 _ => Ok(BTreeMap::new()),
             }
         }
+    }
+
+    /// Bambu Studio's answer to `Engine::handle_legacy`.
+    pub fn handle_legacy(opt_key: &mut t_config_option_key, value: &mut String) {
+        PrintConfigDef::handle_legacy_bambu(opt_key, value)
+    }
+
+    /// Bambu Studio's answer to `Engine::validate`.
+    pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
+        config.validate_bambu(under_cli)
     }
 
     /// FilamentMixer.cpp:535-842: the strict mixed-filament checks `validate` and `DynamicPrintConfig::validate`

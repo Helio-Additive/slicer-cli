@@ -9,5 +9,8 @@ publish = false
 [dependencies]
 libslic3r = { path = "../libslic3r" }
 
+[dev-dependencies]
+libslic3r-orca = { path = "../libslic3r-orca" }
+
 [lints.rust]
 unsafe_code = "forbid"

@@ -327,8 +327,18 @@ pub fn gcode_flavor_from_int(v: i32) -> crate::print_config::GCodeFlavor {
     }
 }
 
+/// The value of an option that is one value in Bambu Studio and may be a row of values in another engine, one per flow
+/// variant or extruder: the first of them.
+fn first_of_row<T: Clone + 'static>(opt: &dyn crate::config::ConfigOption) -> Option<T> {
+    opt.vector_values_any()?.downcast_ref::<Vec<T>>()?.first().cloned()
+}
+
 /// The value of a vector option, as the `std::vector<T>` it holds.
+/// An option that is one value in another engine is a row of one.
 fn option_vector_values<T: Clone + 'static>(opt: &dyn crate::config::ConfigOption) -> Vec<T> {
+    if let Some(value) = opt.single_value_any().and_then(|a| a.downcast_ref::<T>()) {
+        return vec![value.clone()];
+    }
     opt.vector_values_any()
         .and_then(|a| a.downcast_ref::<Vec<T>>())
         .cloned()
@@ -367,8 +377,8 @@ macro_rules! gcode_config_store_impl {
             /// model does not hold that member.
             fn store_member(&mut self, opt_key: &str, opt: &dyn crate::config::ConfigOption) -> crate::print_config::config_def::CfgResult<bool> {
                 match opt_key {
-                    $(stringify!($b) => self.$b = opt.get_bool()?,)*
-                    $(stringify!($f) => self.$f = opt.get_float()?,)*
+                    $(stringify!($b) => self.$b = match first_of_row::<u8>(opt) { Some(v) => v != 0, None => opt.get_bool()? },)*
+                    $(stringify!($f) => self.$f = match first_of_row::<f64>(opt) { Some(v) => v, None => opt.get_float()? },)*
                     $(stringify!($e) => self.$e = gcode_flavor_from_int(opt.get_int()?),)*
                     $(stringify!($vi) => self.$vi.values = option_vector_values::<i32>(opt),)*
                     $(stringify!($vs) => self.$vs.values = option_vector_values::<String>(opt),)*

@@ -1,7 +1,4 @@
 //! This crate's identity against the pin's own files, and the rules of installing an engine.
-use libslic3r::config::{ConfigOption, ConfigOptionDef};
-use libslic3r::engine::Engine;
-use libslic3r::print_config::config_def::{PrintConfigDef, StaticPrintConfigClass};
 use libslic3r_bambu::libslic3r_version as version;
 use std::path::{Path, PathBuf};
 
@@ -38,42 +35,6 @@ fn identity_is_the_pins() {
     assert_eq!(version::GCODEVIEWER_APP_KEY, quoted(&libslic3r_h, "GCODEVIEWER_APP_KEY"));
 }
 
-struct Other;
-
-impl Engine for Other {
-    fn slic3r_app_name(&self) -> &'static str {
-        "Other"
-    }
-    fn slic3r_app_key(&self) -> &'static str {
-        "Other"
-    }
-    fn slic3r_version(&self) -> &'static str {
-        "01.00.00.00"
-    }
-    fn slic3r_app_full_name(&self) -> &'static str {
-        "Other"
-    }
-    fn gcodeviewer_app_name(&self) -> &'static str {
-        "Other G-code Viewer"
-    }
-    fn gcodeviewer_app_key(&self) -> &'static str {
-        "OtherGcodeViewer"
-    }
-    fn scaling_factor(&self) -> f64 {
-        0.0001
-    }
-    fn print_config_def(&self, _def: &mut PrintConfigDef) {}
-    fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
-        &[]
-    }
-    fn new_static_member(&self, _cls: &str) -> Option<Box<dyn ConfigOption>> {
-        None
-    }
-    fn set_static_default(&self, _opt: &mut dyn ConfigOption, _def: &ConfigOptionDef) {}
-}
-
-static OTHER: Other = Other;
-
 #[test]
 fn the_installed_engine_answers_the_shared_code() {
     libslic3r_bambu::install().expect("the first engine installs");
@@ -83,10 +44,10 @@ fn the_installed_engine_answers_the_shared_code() {
     assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "BambuStudio G-code Viewer 02.09.01.70");
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
 
-    let refused = libslic3r::engine::install(&OTHER).expect_err("a second engine is refused");
+    let refused = libslic3r_orca::install().expect_err("a second engine is refused");
     assert_eq!(
         refused.to_string(),
-        "libslic3r already slices as BambuStudio 02.09.01.70; one process cannot also slice as Other 01.00.00.00."
+        "libslic3r already slices as BambuStudio 02.09.01.70; one process cannot also slice as OrcaSlicer 02.08.01.55."
     );
     assert_eq!(libslic3r::engine::engine().slic3r_app_name(), "BambuStudio");
 }

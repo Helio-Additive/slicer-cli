@@ -1230,9 +1230,10 @@ pub(crate) fn cfg_float(config: &WipeTowerPrintConfig, key: &str) -> f64 {
 }
 
 /// `config.<key>.values` of a float vector option (nullable or not).
+#[track_caller]
 pub(crate) fn cfg_floats(config: &WipeTowerPrintConfig, key: &str) -> Vec<f64> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionFloats>() {
         return o.values.clone();
     }
@@ -1249,9 +1250,10 @@ pub(crate) fn cfg_floats(config: &WipeTowerPrintConfig, key: &str) -> Vec<f64> {
 }
 
 /// `config.<key>.values` of an int vector option (nullable or not).
+#[track_caller]
 pub(crate) fn cfg_ints(config: &WipeTowerPrintConfig, key: &str) -> Vec<i32> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionInts>() {
         return o.values.clone();
     }
@@ -1268,9 +1270,10 @@ pub(crate) fn cfg_ints(config: &WipeTowerPrintConfig, key: &str) -> Vec<i32> {
 }
 
 /// `config.<key>.values` of a bool vector option (as the C++ unsigned chars).
+#[track_caller]
 pub(crate) fn cfg_bools(config: &WipeTowerPrintConfig, key: &str) -> Vec<bool> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionBools>() {
         return o.values.iter().map(|&v| v != 0).collect();
     }
@@ -1281,9 +1284,10 @@ pub(crate) fn cfg_bools(config: &WipeTowerPrintConfig, key: &str) -> Vec<bool> {
 }
 
 /// `config.<key>.values` of a string vector option.
+#[track_caller]
 pub(crate) fn cfg_strings(config: &WipeTowerPrintConfig, key: &str) -> Vec<String> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     opt.as_any()
         .downcast_ref::<crate::config::ConfigOptionStrings>()
         .unwrap_or_else(|| panic!("option {key} is not a string vector"))

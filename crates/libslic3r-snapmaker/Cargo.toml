@@ -10,6 +10,7 @@ publish = false
 libslic3r = { path = "../libslic3r" }
 
 [dev-dependencies]
+libslic3r-bambu = { path = "../libslic3r-bambu" }
 flate2 = "1.0"
 
 [lints.rust]

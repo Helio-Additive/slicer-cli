@@ -5,9 +5,10 @@
 pub mod libslic3r;
 pub mod libslic3r_version;
 
-use ::libslic3r::config::{ConfigOption, ConfigOptionDef};
-use ::libslic3r::engine::{AlreadyInstalled, Engine};
-use ::libslic3r::print_config::config_def::{self, PrintConfigDef, StaticPrintConfigClass};
+use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
+use ::libslic3r::engine::{AlreadyInstalled, Engine, OptionOf};
+use ::libslic3r::print_config::config_def::{self, DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass};
+use std::collections::BTreeMap;
 
 /// Bambu Studio's answers to what the shared code asks its engine.
 pub struct BambuStudio;
@@ -55,6 +56,31 @@ impl Engine for BambuStudio {
 
     fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef) {
         config_def::set_static_default(opt, def)
+    }
+
+    fn get_abs_value(&self, option: &OptionOf<'_>, def: Option<&'static ConfigDef>, opt_key: &str) -> CfgResult<f64> {
+        ::libslic3r::config::get_abs_value(option, def, opt_key)
+    }
+
+    fn handle_legacy(&self, opt_key: &mut String, value: &mut String) {
+        config_def::handle_legacy(opt_key, value)
+    }
+
+    fn validate(&self, config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
+        config_def::validate_dynamic_print_config(config, under_cli)
+    }
+
+    fn model_uses_scarf_seam(&self, model: &::libslic3r::model::Model, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        ::libslic3r::print_apply::model_uses_scarf_seam(model, config)
+    }
+
+    fn keeps_own_options(&self) -> bool {
+        false
+    }
+
+    fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
+        let _ = config;
+        Vec::new()
     }
 }
 

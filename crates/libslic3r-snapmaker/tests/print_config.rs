@@ -24,3 +24,37 @@ fn every_option_and_static_class_is_the_cpp_engines() {
     assert_eq!(expected.len(), 11);
     compare("static classes", &expected, &static_class_lines());
 }
+
+/// `DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp:8107-8435) against the engine's own:
+/// tests/data/print_config_validate/vectors.txt is what
+/// crates/libslic3r/tests/data/print_config_validate/gen.cpp, linked with the engine at the pin, wrote for
+/// scenarios.txt beside it (its log line left out).
+#[test]
+fn validate_is_the_cpp_engines() {
+    use libslic3r::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+    use libslic3r::print_config::config_def::DynamicPrintConfig;
+    libslic3r_snapmaker::install().expect("install");
+    let mut got = Vec::new();
+    let mut cases = 0;
+    let mut under_cli = false;
+    let mut config = DynamicPrintConfig::new();
+    for line in include_str!("data/print_config_validate/scenarios.txt").lines() {
+        if let Some(rest) = line.strip_prefix("CASE ") {
+            config = DynamicPrintConfig::new();
+            under_cli = rest == "1";
+        } else if let Some(rest) = line.strip_prefix("SET ") {
+            let (key, value) = rest.split_once('\t').expect("SET <key>\\t<value>");
+            let mut ctxt = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
+            config.set_deserialize(key, value, &mut ctxt, false).unwrap_or_else(|e| panic!("{key}={value}: {e:?}"));
+        } else if line == "END" {
+            let found = config.validate(under_cli).expect("DynamicPrintConfig::validate");
+            got.push(format!("CASE {cases}"));
+            got.extend(found.iter().map(|(key, why)| format!("E {key}\t{why}")));
+            got.push(format!("N {}", found.len()));
+            cases += 1;
+        }
+    }
+    let want: Vec<String> = include_str!("data/print_config_validate/vectors.txt").lines().map(str::to_string).collect();
+    compare("validate", &want, &got);
+    assert_eq!(cases, 26);
+}

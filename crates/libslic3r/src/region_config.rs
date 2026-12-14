@@ -14,6 +14,10 @@ use std::fmt;
 /// Configuration for a specific print region
 /// PrintConfig.hpp:939-1050
 pub struct PrintRegionConfig {
+    /// The installed engine's whole `PrintRegionConfig`, for an engine whose options are not the fields below.
+    #[serde(skip)]
+    pub engine_options: crate::engine_options::EngineOptions,
+
     // === Perimeters ===
     /// Number of perimeters/shells
     /// PrintConfig.hpp:998
@@ -622,6 +626,7 @@ impl PrintRegionConfig {
     /// Apply a key-value pair from BambuStudio project_settings JSON.
     /// Returns true if the key was recognized and applied.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {
+        self.engine_options.set_deserialize(key, value);
         use crate::print_config::{
             parse_bool, parse_f64, parse_float_or_percent, parse_pct, parse_u32,
         };
@@ -1254,6 +1259,7 @@ impl Default for PrintRegionConfig {
     fn default() -> Self {
         // PrintConfig.hpp:939-1050
         Self {
+            engine_options: Default::default(),
             // Perimeters
             perimeters: 3,
             outer_wall_line_width: 0.4,

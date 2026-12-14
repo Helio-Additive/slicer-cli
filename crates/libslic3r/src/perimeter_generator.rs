@@ -5826,9 +5826,10 @@ fn scaling_factor_pin() -> f64 {
     crate::libslic3r::scaling_factor()
 }
 
+#[track_caller]
 fn pg_cfg_int(config: &crate::print_config::config_def::DynamicPrintConfig, key: &str) -> i32 {
     use crate::config::ConfigOptionResolver;
-    config.option(key).and_then(|o| o.get_int().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_int().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
 
 /// PerimeterGenerator.cpp:147-230 `static void lowpass_filter_by_paths_overhang_degree(ExtrusionPaths& paths)`
@@ -5933,7 +5934,7 @@ pub fn is_enable_overhang_speed(print: &crate::print::faithful::Print, config: &
     use crate::config::{ConfigOptionBools, ConfigOptionBoolsNullable, ConfigOptionResolver};
     // ConfigOptionVector::get_at: the first value past the end.
     fn bools_get_at(config: &crate::print_config::config_def::DynamicPrintConfig, key: &str, i: i32) -> bool {
-        let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+        let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
         let values: Vec<bool> = if let Some(o) = opt.as_any().downcast_ref::<ConfigOptionBools>() {
             o.values.iter().map(|v| *v != 0).collect()
         } else if let Some(o) = opt.as_any().downcast_ref::<ConfigOptionBoolsNullable>() {
@@ -6113,8 +6114,8 @@ impl PerimeterRegion {
     ) -> bool {
         use crate::config::ConfigOptionResolver;
         let eq = |key: &str| -> bool {
-            let l = config.option(key).unwrap_or_else(|| panic!("option {key}"));
-            let r = other_config.option(key).unwrap_or_else(|| panic!("option {key}"));
+            let l = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+            let r = other_config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
             l.operator_eq(r).unwrap_or(false)
         };
         eq("fuzzy_skin")
@@ -6200,9 +6201,10 @@ pub fn detect_brigde_wall_arachne(paths: &mut Vec<ExtrusionPath>, path_overhang:
     }
 }
 
+#[track_caller]
 fn pg_cfg_bool(config: &crate::print_config::config_def::DynamicPrintConfig, key: &str) -> bool {
     use crate::config::ConfigOptionResolver;
-    config.option(key).and_then(|o| o.get_bool().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_bool().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
 
 /// PerimeterGenerator.cpp:504-511 `struct PerimeterGeneratorArachneExtrusion`

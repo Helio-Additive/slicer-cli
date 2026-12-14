@@ -1519,7 +1519,7 @@ impl std::fmt::Display for ConfigurationError {
 
 impl std::error::Error for ConfigurationError {}
 
-type CfgResult<T> = Result<T, ConfigurationError>;
+pub type CfgResult<T> = Result<T, ConfigurationError>;
 
 /// Config.hpp:125-132: an unknown config option has been encountered.
 pub struct UnknownOptionException;
@@ -5613,6 +5613,57 @@ pub trait ConfigOptionResolver {
     }
 }
 
+/// Config.cpp:747-788 `ConfigBase::get_abs_value` as Bambu Studio has it: return an absolute value of a possibly relative config variable.
+/// For example, return absolute infill extrusion width, either from an absolute value, or
+/// relative to the layer height.
+pub fn get_abs_value(option: &crate::engine::OptionOf<'_>, def: Option<&'static ConfigDef>, opt_key: &str) -> CfgResult<f64> {
+    // Get stored option value.
+    let raw_opt = option(opt_key).expect("ConfigBase::get_abs_value(): raw_opt != nullptr");
+    if raw_opt.r#type() == ConfigOptionType::CoFloat {
+        return Ok(*single_ref::<f64>(raw_opt));
+    }
+    if raw_opt.r#type() == ConfigOptionType::CoFloatOrPercent {
+        // Get option definition.
+        let opt_def = match def {
+            None => return Err(NoDefinitionException::with_key(opt_key)),
+            Some(def) => def,
+        };
+        let opt_def = opt_def.get(opt_key).expect("ConfigBase::get_abs_value(): opt_def != nullptr");
+        // Compute absolute value over the absolute value of the base option.
+        // FIXME there are some ratio_over chains, which end with empty ratio_with.
+        // For example, XXX_extrusion_width parameters are not handled by get_abs_value correctly.
+        if opt_def.ratio_over.is_empty() {
+            return Ok(0.0);
+        }
+        let opt = raw_opt
+            .as_any()
+            .downcast_ref::<ConfigOptionFloatOrPercent>()
+            .expect("static_cast<const ConfigOptionFloatOrPercent*>");
+        // The "ratio_over" reference may point to a per-extruder vector option (e.g. line width
+        // expressed as a percentage of nozzle_diameter); resolve it over the first value in that case.
+        let ratio_opt = match option(&opt_def.ratio_over) {
+            None => return Ok(if opt.percent { 0.0 } else { opt.value }),
+            Some(ratio_opt) => ratio_opt,
+        };
+
+        let ratio_over_value;
+        if ratio_opt.r#type() == ConfigOptionType::CoFloats {
+            let vec = vector_ref::<f64>(ratio_opt);
+            if vec.is_empty() || vec[0].is_nan() {
+                return Ok(if opt.percent { 0.0 } else { opt.value });
+            }
+            ratio_over_value = vec[0];
+        } else {
+            ratio_over_value = get_abs_value(option, def, &opt_def.ratio_over)?;
+        }
+        return Ok(opt.get_abs_value(ratio_over_value));
+    }
+    Err(ConfigurationError::new(format!(
+        "ConfigBase::get_abs_value(): Not a valid option type for get_abs_value(), parameter : {}",
+        opt_key
+    )))
+}
+
 /// The template members of ConfigOptionResolver and ConfigBase (`option<TYPE>()`,
 /// `option_throw<TYPE>()`), available on every resolver / config store.
 ///
@@ -7003,8 +7054,12 @@ pub trait ConfigBase: ConfigOptionResolver {
     }
 
     /// Config.cpp:565-581 `std::string ConfigBase::opt_serialize(const t_config_option_key &opt_key) const`
+    #[track_caller]
     fn opt_serialize(&self, opt_key: &str) -> CfgResult<String> {
-        let opt = self.option(opt_key).expect("ConfigBase::opt_serialize(): opt != nullptr");
+        let opt = match self.option(opt_key) {
+            Some(opt) => opt,
+            None => crate::engine_options::missing_option(opt_key),
+        };
         match opt.serialize() {
             Ok(s) => Ok(s),
             Err(err) if err.is_configuration_error() => {
@@ -7287,55 +7342,11 @@ pub trait ConfigBase: ConfigOptionResolver {
         Err(ConfigurationError::new("ConfigBase::get_abs_value_at(): Not a valid option type for get_abs_value_at()"))
     }
 
-    /// Config.cpp:747-788: return an absolute value of a possibly relative config variable.
-    /// For example, return absolute infill extrusion width, either from an absolute value, or
-    /// relative to the layer height.
+    /// `double ConfigBase::get_abs_value(const t_config_option_key &opt_key) const` (Config.cpp), the engine's:
+    /// return an absolute value of a possibly relative config variable. For example, return absolute infill
+    /// extrusion width, either from an absolute value, or relative to the layer height.
     fn get_abs_value(&self, opt_key: &str) -> CfgResult<f64> {
-        // Get stored option value.
-        let raw_opt = self.option(opt_key).expect("ConfigBase::get_abs_value(): raw_opt != nullptr");
-        if raw_opt.r#type() == ConfigOptionType::CoFloat {
-            return Ok(*single_ref::<f64>(raw_opt));
-        }
-        if raw_opt.r#type() == ConfigOptionType::CoFloatOrPercent {
-            // Get option definition.
-            let def = match self.def() {
-                None => return Err(NoDefinitionException::with_key(opt_key)),
-                Some(def) => def,
-            };
-            let opt_def = def.get(opt_key).expect("ConfigBase::get_abs_value(): opt_def != nullptr");
-            // Compute absolute value over the absolute value of the base option.
-            // FIXME there are some ratio_over chains, which end with empty ratio_with.
-            // For example, XXX_extrusion_width parameters are not handled by get_abs_value correctly.
-            if opt_def.ratio_over.is_empty() {
-                return Ok(0.0);
-            }
-            let opt = raw_opt
-                .as_any()
-                .downcast_ref::<ConfigOptionFloatOrPercent>()
-                .expect("static_cast<const ConfigOptionFloatOrPercent*>");
-            // The "ratio_over" reference may point to a per-extruder vector option (e.g. line width
-            // expressed as a percentage of nozzle_diameter); resolve it over the first value in that case.
-            let ratio_opt = match self.option(&opt_def.ratio_over) {
-                None => return Ok(if opt.percent { 0.0 } else { opt.value }),
-                Some(ratio_opt) => ratio_opt,
-            };
-
-            let ratio_over_value;
-            if ratio_opt.r#type() == ConfigOptionType::CoFloats {
-                let vec = vector_ref::<f64>(ratio_opt);
-                if vec.is_empty() || vec[0].is_nan() {
-                    return Ok(if opt.percent { 0.0 } else { opt.value });
-                }
-                ratio_over_value = vec[0];
-            } else {
-                ratio_over_value = self.get_abs_value(&opt_def.ratio_over)?;
-            }
-            return Ok(opt.get_abs_value(ratio_over_value));
-        }
-        Err(ConfigurationError::new(format!(
-            "ConfigBase::get_abs_value(): Not a valid option type for get_abs_value(), parameter : {}",
-            opt_key
-        )))
+        crate::engine::engine().get_abs_value(&|key: &str| self.option(key), self.def(), opt_key)
     }
 
     /// Config.cpp:790-801: return an absolute value of a possibly relative config variable.
@@ -8528,8 +8539,13 @@ impl DynamicConfig {
         Ok(equal)
     }
 
+    /// The option; one that does not exist is a null pointer in the C++.
+    #[track_caller]
     fn opt_expect(&self, opt_key: &str) -> &dyn ConfigOption {
-        self.optptr(opt_key).expect("DynamicConfig: the option does not exist (null pointer in C++)")
+        match self.optptr(opt_key) {
+            Some(opt) => opt,
+            None => crate::engine_options::missing_option(opt_key),
+        }
     }
 
     fn opt_expect_mut(&mut self, opt_key: &str, create: bool) -> &mut dyn ConfigOption {
@@ -8546,6 +8562,7 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2806 `const std::string& opt_string(const t_config_option_key &opt_key) const`
+    #[track_caller]
     pub fn opt_string(&self, opt_key: &str) -> &String {
         let opt = self.opt_expect(opt_key);
         assert!(opt.r#type() == ConfigOptionType::CoString, "option<ConfigOptionString>() is null");
@@ -8560,6 +8577,7 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2808 `const std::string& opt_string(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_string_at(&self, opt_key: &str, idx: u32) -> &String {
         let opt = self.opt_expect(opt_key);
         assert!(opt.r#type() == ConfigOptionType::CoStrings, "option<ConfigOptionStrings>() is null");
@@ -8576,6 +8594,7 @@ impl DynamicConfig {
     /// Config.hpp:2811 `const double& opt_float(const t_config_option_key &opt_key) const`:
     /// `dynamic_cast<const ConfigOptionFloat*>`, which a ConfigOptionPercent and a
     /// ConfigOptionFloatOrPercent pass as well.
+    #[track_caller]
     pub fn opt_float(&self, opt_key: &str) -> &f64 {
         let opt = self.opt_expect(opt_key);
         assert!(
@@ -8600,6 +8619,7 @@ impl DynamicConfig {
     }
 
     /// Config.cpp:1955-1965 `const double& DynamicConfig::opt_float(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_float_at(&self, opt_key: &str, idx: u32) -> &f64 {
         let opt = self.opt_expect(opt_key);
         assert!(matches!(opt.r#type(), ConfigOptionType::CoFloats | ConfigOptionType::CoPercents), "assert(false)");
@@ -8614,10 +8634,11 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2815 `const double & opt_float_nullable(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_float_nullable(&self, opt_key: &str, idx: u32) -> &f64 {
         let opt = self.opt_expect(opt_key);
         assert!(
-            opt.nullable() && matches!(opt.r#type(), ConfigOptionType::CoFloats | ConfigOptionType::CoPercents),
+            matches!(opt.r#type(), ConfigOptionType::CoFloats | ConfigOptionType::CoPercents),
             "dynamic_cast<const ConfigOptionFloatsNullable *>() is null"
         );
         ConfigOptionVector::<f64>::get_at(vector_ref::<f64>(opt), idx as usize)
@@ -8632,6 +8653,7 @@ impl DynamicConfig {
 
     /// Config.hpp:2818 `int opt_int(const t_config_option_key &opt_key) const`:
     /// `dynamic_cast<const ConfigOptionInt*>`, which a ConfigOptionEnumGeneric passes as well.
+    #[track_caller]
     pub fn opt_int(&self, opt_key: &str) -> i32 {
         let opt = self.opt_expect(opt_key);
         *opt.single_value_any()
@@ -8649,6 +8671,7 @@ impl DynamicConfig {
     /// Config.hpp:2820 `int opt_int(const t_config_option_key &opt_key, unsigned int idx) const`:
     /// `dynamic_cast<const ConfigOptionInts*>`: a ConfigOptionInts or one of the enum vectors,
     /// not a ConfigOptionIntsNullable.
+    #[track_caller]
     pub fn opt_int_at(&self, opt_key: &str, idx: u32) -> i32 {
         let opt = self.opt_expect(opt_key);
         assert!(
@@ -8668,20 +8691,24 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2822 `const int & opt_int_nullable(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_int_nullable(&self, opt_key: &str, idx: u32) -> &i32 {
         let opt = self.opt_expect(opt_key);
-        assert!(opt.as_any().is::<ConfigOptionIntsNullable>(), "dynamic_cast<const ConfigOptionIntsNullable*>() is null");
+        // Nullable or not: the engines declare the same option either way, and each reads its own.
+        assert!(opt.r#type() == ConfigOptionType::CoInts, "dynamic_cast<const ConfigOptionIntsNullable*>() is null");
         ConfigOptionVector::<i32>::get_at(vector_ref::<i32>(opt), idx as usize)
     }
 
     /// Config.hpp:2826-2827 `template<typename ENUM> ENUM opt_enum(const t_config_option_key &opt_key) const`:
     /// it is called on option with type ConfigOptionEnumGeneric* and also ConfigOptionEnum*.
     /// Thus the virtual method getInt() is used to retrieve the enum value.
+    #[track_caller]
     pub fn opt_enum<E: ConfigEnum>(&self, opt_key: &str) -> CfgResult<E> {
         Ok(E::from_int(self.opt_expect(opt_key).get_int()?))
     }
 
     /// Config.hpp:2829 `int opt_enum(const t_config_option_key &opt_key, unsigned int idx) const` (BBS)
+    #[track_caller]
     pub fn opt_enum_at(&self, opt_key: &str, idx: u32) -> i32 {
         let opt = self
             .opt_expect(opt_key)
@@ -8692,6 +8719,7 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2830 `int opt_enum_nullable(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_enum_nullable(&self, opt_key: &str, idx: u32) -> i32 {
         let opt = self
             .opt_expect(opt_key)
@@ -8702,6 +8730,7 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2833 `bool opt_bool(const t_config_option_key &opt_key) const`
+    #[track_caller]
     pub fn opt_bool(&self, opt_key: &str) -> bool {
         let opt = self.opt_expect(opt_key);
         assert!(opt.r#type() == ConfigOptionType::CoBool, "option<ConfigOptionBool>() is null");
@@ -8709,6 +8738,7 @@ impl DynamicConfig {
     }
 
     /// Config.cpp:1967-1976 `bool DynamicConfig::opt_bool(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_bool_at(&self, opt_key: &str, idx: u32) -> bool {
         let opt = self.opt_expect(opt_key);
         assert!(opt.r#type() == ConfigOptionType::CoBools, "opt_s != nullptr");
@@ -8717,6 +8747,7 @@ impl DynamicConfig {
     }
 
     /// Config.hpp:2835 `bool opt_bool_nullable(const t_config_option_key &opt_key, unsigned int idx) const`
+    #[track_caller]
     pub fn opt_bool_nullable(&self, opt_key: &str, idx: u32) -> bool {
         let opt = self
             .opt_expect(opt_key)

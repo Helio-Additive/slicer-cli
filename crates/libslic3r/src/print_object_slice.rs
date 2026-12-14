@@ -308,14 +308,17 @@ impl SliceVolumesCores for NoSliceVolumesCores {
 // Configuration reads
 // ---------------------------------------------------------------------------------------------
 
+#[track_caller]
 fn cfg_int(config: &DynamicPrintConfig, key: &str) -> i32 {
-    config.option(key).and_then(|o| o.get_int().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_int().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
+#[track_caller]
 fn cfg_float(config: &DynamicPrintConfig, key: &str) -> f64 {
-    config.option(key).and_then(|o| o.get_float().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_float().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
+#[track_caller]
 fn cfg_bool(config: &DynamicPrintConfig, key: &str) -> bool {
-    config.option(key).and_then(|o| o.get_bool().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_bool().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
 fn cfg_floats(config: &DynamicPrintConfig, key: &str) -> Vec<f64> {
     crate::gcode::wipe_tower::cfg_floats(config, key)

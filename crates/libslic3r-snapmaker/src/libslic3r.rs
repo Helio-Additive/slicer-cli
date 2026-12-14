@@ -4,3 +4,6 @@
 /// than Bambu Studio's. The C++ holds it in a variable that only the desktop app changes, to 0.00001 for
 /// a large printer; the command-line program never does.
 pub const SCALING_FACTOR: f64 = 0.000001;
+
+/// libslic3r.h:71: maximum line width is 5 times the nozzle diameter.
+pub const MAX_LINE_WIDTH_MULTIPLIER: f32 = 5.0;

@@ -391,9 +391,9 @@ use crate::geometry::{Point, Polygon};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// BambuStudio 56a57d0, PrintApply.cpp:1339-1435. The caller only raises
+/// Bambu Studio's answer to `Engine::model_uses_scarf_seam`, PrintApply.cpp:1339-1435. The caller only raises
 /// has_scarf_joint_seam, preserving an explicit true in the incoming config.
-pub(crate) fn model_uses_scarf_seam(model: &Model, config: &DynamicPrintConfig) -> bool {
+pub fn model_uses_scarf_seam(model: &Model, config: &DynamicPrintConfig) -> bool {
     use crate::config::ConfigOptionEnumsGeneric;
     use crate::model::{GlobalFeatureFilaments, ModelConfig};
 

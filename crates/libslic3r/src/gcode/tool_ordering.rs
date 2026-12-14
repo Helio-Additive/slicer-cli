@@ -2430,9 +2430,10 @@ use crate::libslic3r::EPSILON;
 pub type ToolOrderingPrintConfig = crate::print_config::config_def::DynamicPrintConfig;
 
 /// `config.<key>.values` of a float vector option (nullable or not).
+#[track_caller]
 fn cfg_floats(config: &ToolOrderingPrintConfig, key: &str) -> Vec<f64> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionFloats>() {
         return o.values.clone();
     }
@@ -2449,9 +2450,10 @@ fn cfg_floats(config: &ToolOrderingPrintConfig, key: &str) -> Vec<f64> {
 }
 
 /// `config.<key>.values` of an int vector option (nullable or not, or an enum vector).
+#[track_caller]
 fn cfg_ints(config: &ToolOrderingPrintConfig, key: &str) -> Vec<i32> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionInts>() {
         return o.values.clone();
     }
@@ -2468,9 +2470,10 @@ fn cfg_ints(config: &ToolOrderingPrintConfig, key: &str) -> Vec<i32> {
 }
 
 /// `config.<key>.values` of a bool vector option, as the C++ `unsigned char`s.
+#[track_caller]
 fn cfg_bools(config: &ToolOrderingPrintConfig, key: &str) -> Vec<u8> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionBools>() {
         return o.values.iter().map(|&v| v as u8).collect();
     }
@@ -2481,9 +2484,10 @@ fn cfg_bools(config: &ToolOrderingPrintConfig, key: &str) -> Vec<u8> {
 }
 
 /// `config.<key>.values` of a string vector option.
+#[track_caller]
 fn cfg_strings(config: &ToolOrderingPrintConfig, key: &str) -> Vec<String> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| panic!("option {key}"));
+    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     opt.as_any()
         .downcast_ref::<crate::config::ConfigOptionStrings>()
         .unwrap_or_else(|| panic!("option {key} is not a string vector"))
@@ -2497,9 +2501,10 @@ fn cfg_bool(config: &ToolOrderingPrintConfig, key: &str) -> bool {
 }
 
 /// `config.<key>.value` of an int or enum option.
+#[track_caller]
 fn cfg_int(config: &ToolOrderingPrintConfig, key: &str) -> i32 {
     use crate::config::ConfigOptionResolver;
-    config.option(key).and_then(|o| o.get_int().ok()).unwrap_or_else(|| panic!("option {key}"))
+    config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key)).get_int().unwrap_or_else(|e| panic!("option {key}: {e}"))
 }
 
 /// `config.<key>.value` of a float option.

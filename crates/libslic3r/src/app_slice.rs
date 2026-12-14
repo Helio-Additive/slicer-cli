@@ -25,10 +25,11 @@ use crate::stl::read_stl_file as load_stl;
 use crate::triangle_mesh::{Triangle, TriangleMesh};
 
 /// PrintApply.cpp:1339-1435. Only these global options can raise the flag
-/// without an override in a model object, part or layer range.
+/// without an override in a model object, part or layer range. Not every engine has all of them.
 fn profile_can_enable_scarf(config: &DynamicPrintConfig) -> bool {
     use crate::config::{ConfigOptionEnumsGeneric, ConfigOptionResolver};
-    (config.opt_bool("enable_circle_compensation") && config.opt_bool("apply_scarf_seam_on_circles"))
+    let on = |key: &str| config.option(key).and_then(|opt| opt.get_bool().ok()) == Some(true);
+    (on("enable_circle_compensation") && on("apply_scarf_seam_on_circles"))
         || config.option("seam_slope_type").and_then(|opt| opt.get_int().ok()).is_some_and(|kind| kind != 0)
         || config.option("filament_scarf_seam_type")
             .and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionEnumsGeneric>())
@@ -49,7 +50,7 @@ fn apply_model_scarf_flag(
     config: &DynamicPrintConfig,
     model: &crate::model::Model,
 ) {
-    let has_scarf = config.opt_bool("has_scarf_joint_seam") || crate::print_apply::model_uses_scarf_seam(model, config);
+    let has_scarf = config.opt_bool("has_scarf_joint_seam") || crate::engine::engine().model_uses_scarf_seam(model, config);
     if has_scarf || settings.get("has_scarf_joint_seam").is_some() {
         settings["has_scarf_joint_seam"] = serde_json::Value::String(u8::from(has_scarf).to_string());
     }
@@ -7253,6 +7254,19 @@ fn load_bambustudio_settings(
 
     // === Extruder offset: "extruder_offset": ["XxY"] e.g. "0x2" ===
     apply_extruder_offset(&mut print_config, json);
+
+    // An engine whose options are not the structs' fields: the fields that stand for its options, then its classes.
+    if crate::engine::engine().keeps_own_options() {
+        let full = crate::print::full_print_config_from_settings(json);
+        for (key, value) in crate::engine::engine().shared_settings(&full) {
+            print_config.set_deserialize(key, &value);
+            object_config.set_deserialize(key, &value);
+            region_config.set_deserialize(key, &value);
+        }
+        print_config.engine_options = crate::engine_options::EngineOptions::new("PrintConfig", &full);
+        object_config.engine_options = crate::engine_options::EngineOptions::new("PrintObjectConfig", &full);
+        region_config.engine_options = crate::engine_options::EngineOptions::new("PrintRegionConfig", &full);
+    }
 
     info!(
         "Settings loaded: layer_height={}, perimeters={}, infill={:.0}%, pattern={:?}",

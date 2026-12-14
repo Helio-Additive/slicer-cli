@@ -13,8 +13,9 @@
 //! One engine per process, as one program is one engine in C++. A program installs its engine
 //! before it uses this crate: `libslic3r_bambu::install()`.
 
-use crate::config::{ConfigOption, ConfigOptionDef};
-use crate::print_config::config_def::{PrintConfigDef, StaticPrintConfigClass};
+use crate::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
+use crate::print_config::config_def::{DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -55,7 +56,32 @@ pub trait Engine: Send + Sync {
     /// `StaticPrintConfig::StaticCache::finalize()` (PrintConfig.hpp), for one member: its value from the
     /// default of its definition.
     fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef);
+
+    /// `double ConfigBase::get_abs_value(const t_config_option_key &opt_key) const` (Config.cpp): the
+    /// configuration is given as its `option()` and its `def()`.
+    fn get_abs_value(&self, option: &OptionOf<'_>, def: Option<&'static ConfigDef>, opt_key: &str) -> CfgResult<f64>;
+
+    /// `PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)` (PrintConfig.cpp).
+    fn handle_legacy(&self, opt_key: &mut String, value: &mut String);
+
+    /// `DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp): every invalid value, by its key.
+    fn validate(&self, config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>>;
+
+    /// `Print::apply()` (PrintApply.cpp), the part that raises `has_scarf_joint_seam`: whether an object, a part, a
+    /// layer range or a filament of the model asks for a scarf seam.
+    fn model_uses_scarf_seam(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// Whether `PrintConfig`, `PrintObjectConfig` and `PrintRegionConfig` of this crate keep the engine's static
+    /// classes beside their fields ([`crate::engine_options::EngineOptions`]): its options are not the fields.
+    fn keeps_own_options(&self) -> bool;
+
+    /// The fields of those three structs for which the engine has the option in another form, or under another name: the
+    /// key of the field and the value it reads as. `config` is the whole configuration.
+    fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
 }
+
+/// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
+pub type OptionOf<'a> = dyn Fn(&str) -> Option<&'a dyn ConfigOption> + 'a;
 
 // The installed engine's scale, as bits: read in every geometry loop, so kept beside the engine
 // and not asked of it. Before an engine is installed it is the base's, Bambu Studio's
@@ -178,6 +204,25 @@ mod bambu_pin {
         }
         fn set_static_default(&self, opt: &mut dyn super::ConfigOption, def: &super::ConfigOptionDef) {
             crate::print_config::config_def::set_static_default(opt, def)
+        }
+        fn get_abs_value(&self, option: &super::OptionOf<'_>, def: Option<&'static super::ConfigDef>, opt_key: &str) -> super::CfgResult<f64> {
+            crate::config::get_abs_value(option, def, opt_key)
+        }
+        fn handle_legacy(&self, opt_key: &mut String, value: &mut String) {
+            crate::print_config::config_def::handle_legacy(opt_key, value)
+        }
+        fn validate(&self, config: &super::DynamicPrintConfig, under_cli: bool) -> super::CfgResult<super::BTreeMap<String, String>> {
+            crate::print_config::config_def::validate_dynamic_print_config(config, under_cli)
+        }
+        fn model_uses_scarf_seam(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            crate::print_apply::model_uses_scarf_seam(model, config)
+        }
+        fn keeps_own_options(&self) -> bool {
+            false
+        }
+        fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
+            let _ = config;
+        Vec::new()
         }
     }
 }

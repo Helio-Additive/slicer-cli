@@ -801,6 +801,7 @@ name = "libslic3r-bambu"
 version = "0.1.0"
 dependencies = [
  "libslic3r",
+ "libslic3r-orca",
 ]
 
 [[package]]
@@ -809,6 +810,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "libslic3r",
+ "libslic3r-bambu",
 ]
 
 [[package]]
@@ -817,6 +819,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "libslic3r",
+ "libslic3r-bambu",
 ]
 
 [[package]]
