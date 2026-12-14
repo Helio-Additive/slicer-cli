@@ -74,7 +74,7 @@ pub const CONST_FILAMENTS: [&str; 33] = [
 /// libslic3r.h:52
 const EPSILON: f64 = 1e-4;
 /// libslic3r.h:58
-const SCALING_FACTOR: f64 = 0.00001;
+
 
 // =============================================================================================
 // Eigen arithmetic as the C++ build evaluates it
@@ -295,7 +295,7 @@ pub fn eigen_angle_axis_rotation_matrix(angle: f64, axis: &Vec3d) -> Matrix3d {
 /// `scale_(v)` then `coord_t(...)`: divide by SCALING_FACTOR and truncate.
 #[inline]
 fn coord_scale(v: f64) -> crate::Coord {
-    (v / SCALING_FACTOR) as crate::Coord
+    (v / crate::libslic3r::scaling_factor()) as crate::Coord
 }
 
 // =============================================================================================
@@ -3181,8 +3181,8 @@ impl ModelInstance {
         // write the transformation data into the model instance
         let m = eigen_angle_axis_matrix3(rotation, &Vec3d::new(0.0, 0.0, 1.0));
         this.rotate(&m);
-        this.set_offset_axis(Axis::X, offs.x * SCALING_FACTOR);
-        this.set_offset_axis(Axis::Y, offs.y * SCALING_FACTOR);
+        this.set_offset_axis(Axis::X, offs.x * crate::libslic3r::scaling_factor());
+        this.set_offset_axis(Axis::Y, offs.y * crate::libslic3r::scaling_factor());
         object.invalidate_bounding_box();
     }
 }
@@ -5211,7 +5211,7 @@ impl Model {
             let pt = excluse_area_points[i];
             // `emplace_back(scale_(x), scale_(y))` is Point(double, double), which rounds with
             // lrint (Point.hpp:179), not the truncating coord_t cast.
-            exclude_poly.points.push(crate::Point::new((pt.x / SCALING_FACTOR).round_ties_even() as crate::Coord, (pt.y / SCALING_FACTOR).round_ties_even() as crate::Coord));
+            exclude_poly.points.push(crate::Point::new((pt.x / crate::libslic3r::scaling_factor()).round_ties_even() as crate::Coord, (pt.y / crate::libslic3r::scaling_factor()).round_ties_even() as crate::Coord));
             if i % 4 == 3 {
                 // exclude areas are always rectangle
                 exclude_polys.push(exclude_poly.clone());

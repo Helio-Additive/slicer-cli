@@ -133,7 +133,7 @@ fn eigen_homogeneous_matches_the_pin() {
         }
         m4[3] = [0.0, 0.0, 0.0, 1.0];
         let mut t2 = m4;
-        let s = 1.0 / libslic3r::libslic3r::SCALING_FACTOR;
+        let s = 1.0 / libslic3r::libslic3r::scaling_factor();
         prescale(&mut t2, &[s, s, 1.0]);
         for r in 0..3 {
             for c in 0..4 {

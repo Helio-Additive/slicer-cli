@@ -91,7 +91,7 @@ impl FillLine {
     fn _can_connect(&self, dist_x: Coord, dist_y: Coord) -> bool {
         // FillLine.hpp:41
         // `coord_t(10 * SCALED_EPSILON)`, SCALED_EPSILON = scale_(EPSILON) = 10 (libslic3r.h) under FILL_LINE_PIN.
-        let tolerance: Coord = if fill_line_pin() { 10 * crate::libslic3r::SCALED_EPSILON as Coord } else { 10 * SCALED_EPSILON };
+        let tolerance: Coord = if fill_line_pin() { 10 * crate::libslic3r::scaled_epsilon() as Coord } else { 10 * SCALED_EPSILON };
         // FillLine.hpp:42-44
         (dist_x >= (self._line_spacing - self._line_oscillation) - tolerance)
             && (dist_x <= (self._line_spacing + self._line_oscillation) + tolerance)
@@ -117,7 +117,7 @@ impl FillLine {
         // product as the earlier port did).
         let pin = fill_line_pin();
         self._min_spacing = if pin {
-            (self.spacing / crate::libslic3r::SCALING_FACTOR) as Coord
+            (self.spacing / crate::libslic3r::scaling_factor()) as Coord
         } else {
             scale(self.spacing)
         };
@@ -150,7 +150,7 @@ impl FillLine {
             };
             // FillLine.cpp:30  unscale<double>: a multiplication by SCALING_FACTOR
             self.spacing = if pin {
-                self._line_spacing as CoordF * crate::libslic3r::SCALING_FACTOR
+                self._line_spacing as CoordF * crate::libslic3r::scaling_factor()
             } else {
                 unscale(self._line_spacing)
             };
@@ -176,7 +176,7 @@ impl FillLine {
         // FillLine.cpp:41
         // SCALED_EPSILON = scale_(EPSILON) = 10 (libslic3r.h); the earlier port used 1000.
         let x_max: Coord =
-            bounding_box.max.x + if pin { crate::libslic3r::SCALED_EPSILON as Coord } else { SCALED_EPSILON };
+            bounding_box.max.x + if pin { crate::libslic3r::scaled_epsilon() as Coord } else { SCALED_EPSILON };
         // FillLine.cpp:42
         let mut lines: Vec<Line> = Vec::new();
         // FillLine.cpp:43-44
@@ -214,7 +214,7 @@ impl FillLine {
         // and its open-path intersection (ClipperUtils.cpp). The region of `offset(ExPolygon)`
         // (Polygons) and of `offset_ex` is the same under pftNonZero.
         let mut polylines: Vec<Polyline> = if pin {
-            let delta = (0.02 / crate::libslic3r::SCALING_FACTOR) as f32;
+            let delta = (0.02 / crate::libslic3r::scaling_factor()) as f32;
             intersection_pl_clib(
                 &polylines_src,
                 &offset_ex_expolygon_clib(&expolygon, delta as f64, OffsetJoinType::Miter, 3.0),

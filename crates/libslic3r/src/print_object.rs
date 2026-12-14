@@ -610,7 +610,7 @@ impl PrintObject {
         // center applied by trafo_centered. new_scale truncates toward zero
         // (coord_t(x/SCALING_FACTOR)); replicate so the f64 mm value matches.
         let bb = mesh.compute_bounding_box();
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let bbcx = (bb.min.x as f64 + bb.max.x as f64) * 0.5;
         let bbcy = (bb.min.y as f64 + bb.max.y as f64) * 0.5;
         let cx_mm = (bbcx / sf).trunc() * sf; // unscale(new_scale(bbcx))
@@ -702,7 +702,7 @@ impl PrintObject {
             // object's own part takes. `=0`: the world frame less the slice centre. The offset is the pin's only with
             // THREEMF_FRAME_ALL_VOLUMES (app_slice.rs), so the frame is taken only with it (its `=0` keeps the earlier
             // arm whole).
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             let frame = self
                 .paint_frame_offset
                 .filter(|_| crate::faithful_gate("PLAN_OBJECT_FRAME") && crate::faithful_gate("THREEMF_FRAME_ALL_VOLUMES"))
@@ -906,7 +906,7 @@ impl PrintObject {
             // mirror of libslic3r.h:58) is 0.00001. They are RECIPROCALS and both
             // are in scope. `area()` returns scaled units^2, so mm^2 is a DIVISION
             // by the lib.rs constant — the same convention MMS_PARTITION uses.
-            let sf2 = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+            let sf2 = crate::units_per_mm() * crate::units_per_mm();
             for layer in self.layers.iter() {
                 for r in layer.regions() {
                     if r.slices.surfaces.is_empty() {
@@ -1132,7 +1132,7 @@ impl PrintObject {
         if crate::probe_enabled("SLICEPTS") {
             let (mut c, mut p, mut pairs, mut surfaces) = (0u64, 0u64, 0u64, 0u64);
             let mut area = 0.0f64;
-            let sf2 = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+            let sf2 = crate::units_per_mm() * crate::units_per_mm();
             for layer in self.layers.iter() {
                 for r in layer.regions() {
                     if r.slices.surfaces.is_empty() {
@@ -1232,7 +1232,7 @@ impl PrintObject {
                     crate::elephant_foot_compensation::elephant_foot_compensation_expolygons_with_flow(
                         &lslices_1st_layer,
                         &ext_flow,
-                        elfoot as f64 * crate::libslic3r::SCALING_FACTOR,
+                        elfoot as f64 * crate::libslic3r::scaling_factor(),
                     );
                 // :2370-2373 the negative XY compensation of the trimming (XY_CONTOUR_HOLE_COMPENSATION_LIVE).
                 let trimming = match xy_live {
@@ -1447,7 +1447,7 @@ impl PrintObject {
             let center_x = ((xlo + xhi) * 0.5) as f64;
             let center_y = ((ylo + yhi) * 0.5) as f64;
             let center_z = ((zlo + zhi) * 0.5) as f64;
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             let quantize = |v: f64| -> f64 { ((v / sf) as i64) as f64 * sf };
             let res_x = center_x - quantize(center_x);
             let res_y = center_y - quantize(center_y);
@@ -1639,7 +1639,7 @@ impl PrintObject {
             // parity metric reduces to. Total area claimed by each extruder slot over
             // all layers, against the total input slice area — the leftover is what
             // stays with the object's default filament.
-            let sf2 = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+            let sf2 = crate::units_per_mm() * crate::units_per_mm();
             let mut per_ext = vec![0.0f64; num_extruders + 1];
             for l in segmented.iter() {
                 for (e, eps) in l.iter().enumerate() {
@@ -2245,7 +2245,7 @@ impl PrintObject {
                             crate::elephant_foot_compensation::elephant_foot_compensation_expolygons_with_flow(
                                 &raw,
                                 &ext_flow,
-                                elfoot as f64 * crate::libslic3r::SCALING_FACTOR,
+                                elfoot as f64 * crate::libslic3r::scaling_factor(),
                             )
                         } else {
                             raw.iter()
@@ -2683,9 +2683,9 @@ impl PrintObject {
             }
 
             // PrintObject.cpp:5858-5872
-            let erosion: f32 = (SUB_TOP_MIN_TOP_EROSION_MM / crate::libslic3r::SCALING_FACTOR) as f32;
+            let erosion: f32 = (SUB_TOP_MIN_TOP_EROSION_MM / crate::libslic3r::scaling_factor()) as f32;
             let min_extent: crate::Coord =
-                (2.0 * SUB_TOP_MIN_TOP_EROSION_MM / crate::libslic3r::SCALING_FACTOR) as crate::Coord;
+                (2.0 * SUB_TOP_MIN_TOP_EROSION_MM / crate::libslic3r::scaling_factor()) as crate::Coord;
             let mut large_tops: ExPolygons = Vec::new();
             let top_polygons: Vec<Polygon> = top_mask.iter().flat_map(|e| e.to_polygons()).collect();
             for top in union_ex_clib(&top_polygons, 1) {
@@ -2724,7 +2724,7 @@ impl PrintObject {
                     // only grazes the mask: an island is claimed on real
                     // overlap, not on a shared edge.
                     let island_bbox = get_extents(&surface.expolygon)
-                        .expanded(crate::libslic3r::SCALED_EPSILON as crate::Coord);
+                        .expanded(crate::libslic3r::scaled_epsilon() as crate::Coord);
                     let mut local_mask: Vec<Polygon> = Vec::new();
                     for i in 0..top_mask.len() {
                         if top_extents[i].intersects(&island_bbox) {
@@ -2745,7 +2745,7 @@ impl PrintObject {
                         &local_mask,
                     );
                     // opening_ex(…, 0.5f * min_width) = offset2_ex(-d, +d).
-                    let d_mm = (0.5f32 * min_width) as f64 * crate::libslic3r::SCALING_FACTOR;
+                    let d_mm = (0.5f32 * min_width) as f64 * crate::libslic3r::scaling_factor();
                     if !overlap.is_empty()
                         && !offset2_ex_clib(&overlap, -d_mm, d_mm, OffsetJoinType::Miter).is_empty()
                     {
@@ -2957,7 +2957,7 @@ impl PrintObject {
             to_polygons as ex_to_polygons, to_polylines as ex_to_polylines, ExPolygon, Line, Point,
             Polygon, Polyline,
         };
-        use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+        use crate::libslic3r::{EPSILON, scaled_epsilon};
         use crate::print_config::InfillPattern;
         use crate::surface::{Surface, SurfaceType, Surfaces};
         use std::collections::BTreeMap;
@@ -3212,7 +3212,7 @@ impl PrintObject {
                 let region0 = &layers_ref[lidx].regions()[0];
                 let f = region0.flow(FlowRole::SolidInfill, layer_height)?;
                 if clib {
-                    f.scaled_spacing() as f64 / crate::SCALING_FACTOR
+                    f.scaled_spacing() as f64 / crate::units_per_mm()
                 } else {
                     f.spacing()
                 }
@@ -3234,7 +3234,7 @@ impl PrintObject {
                 }
             }
             // PrintObject.cpp:2227 — close unsupported.
-            unsupported_area = closing_p(&unsupported_area, crate::unscale(SCALED_EPSILON as i64));
+            unsupported_area = closing_p(&unsupported_area, crate::unscale(scaled_epsilon() as i64));
             // PrintObject.cpp:2230-2231 — opening of solids (remove thin, expand back +3).
             lower_layer_solids = shrink_p(&lower_layer_solids, 1.0 * spacing);
             lower_layer_solids = expand_p(&lower_layer_solids, (1.0 + 3.0) * spacing);
@@ -3299,7 +3299,7 @@ impl PrintObject {
                             }
                         }
                         // PrintObject.cpp:2252 — closing & clip to solid.
-                        let closed = closing_p(&worth_bridging, crate::unscale(SCALED_EPSILON as i64));
+                        let closed = closing_p(&worth_bridging, crate::unscale(scaled_epsilon() as i64));
                         worth_bridging = if clib {
                             // intersection(Polygons, ExPolygon) — raw paths out.
                             crate::clipper_utils::intersection_polygons_raw_clib(&closed, &s_polys)
@@ -4084,7 +4084,7 @@ impl PrintObject {
                 let _ = front_region_idx;
                 let spacing_scaled = bridging_flow.scaled_spacing();
                 let spacing_mm = if clib {
-                    spacing_scaled as f64 / crate::SCALING_FACTOR
+                    spacing_scaled as f64 / crate::units_per_mm()
                 } else {
                     bridging_flow.spacing()
                 };
@@ -4123,12 +4123,12 @@ impl PrintObject {
                             let u = crate::clipper_utils::union_ex_clib(&ex_to_polygons(exs), 1);
                             let grown = crate::clipper_utils::offset_polygons_clib(
                                 &ex_to_polygons(&u),
-                                SCALED_EPSILON as f32 as f64,
+                                scaled_epsilon() as f32 as f64,
                                 crate::clipper_utils::OffsetJoinType::Miter,
                             );
                             ex_to_polygons(&crate::clipper_utils::offset_ex_polygons_clib(
                                 &grown,
-                                -(SCALED_EPSILON as f32 as f64),
+                                -(scaled_epsilon() as f32 as f64),
                                 crate::clipper_utils::OffsetJoinType::Miter,
                             ))
                         };
@@ -4140,13 +4140,13 @@ impl PrintObject {
                     let sparse = crate::clipper_utils::union_ex(&layers_sparse_infill);
                     let sparse = crate::clipper_utils::closing(
                         &sparse,
-                        crate::unscale(SCALED_EPSILON as i64),
+                        crate::unscale(scaled_epsilon() as i64),
                         crate::clipper_utils::OffsetJoinType::Miter,
                     );
                     let not_sparse = crate::clipper_utils::union_ex(&not_sparse_infill);
                     let not_sparse = crate::clipper_utils::closing(
                         &not_sparse,
-                        crate::unscale(SCALED_EPSILON as i64),
+                        crate::unscale(scaled_epsilon() as i64),
                         crate::clipper_utils::OffsetJoinType::Miter,
                     );
                     crate::geometry::to_polygons(&crate::clipper_utils::difference(&sparse, &not_sparse))
@@ -4197,8 +4197,8 @@ impl PrintObject {
                     }
                 }
                 // PrintObject.cpp:2842-2846
-                total_fill_area = closing_p(&total_fill_area, crate::unscale(SCALED_EPSILON as i64));
-                expansion_area = closing_p(&expansion_area, crate::unscale(SCALED_EPSILON as i64));
+                total_fill_area = closing_p(&total_fill_area, crate::unscale(scaled_epsilon() as i64));
+                expansion_area = closing_p(&expansion_area, crate::unscale(scaled_epsilon() as i64));
                 expansion_area = intersect_polys(&expansion_area, &deep_infill_area);
                 // anchors empty (infill_lines empty); kept for fidelity.
                 let anchors: Vec<Polyline> = infill_lines
@@ -4237,7 +4237,7 @@ impl PrintObject {
                     };
                     let flow_scaled_spacing = flow.scaled_spacing();
                     let flow_spacing_mm = if clib {
-                        flow_scaled_spacing as f64 / crate::SCALING_FACTOR
+                        flow_scaled_spacing as f64 / crate::units_per_mm()
                     } else {
                         flow.spacing()
                     };
@@ -4465,7 +4465,7 @@ impl PrintObject {
                     // flow(frSolidInfill).scaled_spacing(), the truncated coord_t.
                     let f = self.layers[l].regions()[r].flow(FlowRole::SolidInfill, h)?;
                     row.push(if clib {
-                        f.scaled_spacing() as f64 / crate::SCALING_FACTOR
+                        f.scaled_spacing() as f64 / crate::units_per_mm()
                     } else {
                         f.spacing()
                     });
@@ -4785,7 +4785,7 @@ impl PrintObject {
                         // TRUNCATION comes first (41999 → 4199.8999f), then f32
                         // division; width()/10 skips the trunc (4199.9999) — a
                         // 0.1-unit delta error on every detect opening_ex.
-                        ((((w / 0.00001).trunc() as f32) / 10.0f32) as f64) / crate::SCALING_FACTOR
+                        ((((w / crate::libslic3r::scaling_factor()).trunc() as f32) / 10.0f32) as f64) / crate::units_per_mm()
                     } else {
                         w / 10.0
                     }
@@ -4805,10 +4805,10 @@ impl PrintObject {
                     let mut ha = 0.0f64;
                     let mut nh = 0usize;
                     for e in ls {
-                        a += e.contour.area().abs() / 1e10;
+                        a += e.contour.area().abs() / (crate::units_per_mm() * crate::units_per_mm());
                         nh += e.holes.len();
                         for h in &e.holes {
-                            ha += h.area().abs() / 1e10;
+                            ha += h.area().abs() / (crate::units_per_mm() * crate::units_per_mm());
                         }
                     }
                     let mut rnh = 0usize;
@@ -4817,7 +4817,7 @@ impl PrintObject {
                         for sf in &reg.slices.surfaces {
                             rnh += sf.expolygon.holes.len();
                             for h in &sf.expolygon.holes {
-                                rha += h.area().abs() / 1e10;
+                                rha += h.area().abs() / (crate::units_per_mm() * crate::units_per_mm());
                             }
                         }
                     }
@@ -4866,7 +4866,7 @@ impl PrintObject {
                         if std::env::var("TSDBG").is_ok()
                             && (layers[idx_layer].print_z - 4.80).abs() < 0.001
                         {
-                            let sc2 = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+                            let sc2 = crate::units_per_mm() * crate::units_per_mm();
                             let mut tiny = 0usize;
                             let mut atot = 0.0f64;
                             for sf in &layers[idx_layer].regions()[region_id].slices.surfaces {
@@ -4884,7 +4884,7 @@ impl PrintObject {
                         if std::env::var("TSDBG_FULL").is_ok()
                             && (layers[idx_layer].print_z - 4.80).abs() < 0.001
                         {
-                            let sc = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+                            let sc = crate::units_per_mm() * crate::units_per_mm();
                             for sf in &layers[idx_layer].regions()[region_id].slices.surfaces {
                                 eprintln!("TSDBG-R in_slice npts={} nholes={} a={:.4}", sf.expolygon.contour.points.len(), sf.expolygon.holes.len(), sf.expolygon.area().abs()/sc);
                             }
@@ -4971,7 +4971,7 @@ impl PrintObject {
                                 ln,
                                 lix,
                                 liy,
-                                offset * crate::SCALING_FACTOR
+                                offset * crate::units_per_mm()
                             );
                             for sf in bottom.iter() {
                                 let ix: i64 =
@@ -5611,7 +5611,7 @@ lines={} grown_polys={} grown_verts={}",
                                 }
                                 crate::clipper_utils::offset_expolygons_clib_scaled(
                                     &acc,
-                                    -(crate::libslic3r::SCALED_EPSILON as f32) as f64,
+                                    -(crate::libslic3r::scaled_epsilon() as f32) as f64,
                                     crate::clipper_utils::OffsetJoinType::Miter,
                                 )
                             })
@@ -6012,7 +6012,7 @@ lines={} grown_polys={} grown_verts={}",
                     opened.extend(offset2_ex_clib(&support_layer.lslices, -open_delta, open_delta, OffsetJoinType::Miter));
                 } else if let Some(support_fills) = support_layer.support_fills.as_ref() {
                     let mut covered: Vec<crate::geometry::Polygon> = Vec::new();
-                    support_fills.polygons_covered_by_spacing(&mut covered, crate::libslic3r::SCALED_EPSILON as f32);
+                    support_fills.polygons_covered_by_spacing(&mut covered, crate::libslic3r::scaled_epsilon() as f32);
                     let support_infill_polygons = crate::clipper_utils::union_ex_clib(&covered, 1);
                     opened.extend(offset2_ex_clib(&support_infill_polygons, -open_delta, open_delta, OffsetJoinType::Miter));
                 }
@@ -6025,7 +6025,7 @@ lines={} grown_polys={} grown_verts={}",
                 // count of 0 after the opening says nothing about how much
                 // overhang was there to begin with. Areas are in scaled units^2;
                 // divide by SCALING_FACTOR^2 for mm^2.
-                let sf = crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+                let sf = crate::units_per_mm() * crate::units_per_mm();
                 eprintln!(
                     "OHLIFT layer={} z={:.3} lslices={} lslices_area={:.4} lower_lslices={} raw={} raw_area={:.4} opened={} opened_area={:.4} lw={:.4}",
                     layer_id,
@@ -6692,7 +6692,7 @@ lines={} grown_polys={} grown_verts={}",
                 // (Class-5). Keep each output path as its own ExPolygon; the
                 // downstream union_/intersection consume them like native's
                 // appended Polygons. Delta mirrors the float param.
-                let d_sc = ((d / 0.00001) as f32) as f64;
+                let d_sc = ((d / crate::libslic3r::scaling_factor()) as f32) as f64;
                 crate::clipper_utils::offset_expolygons_clib_raw_scaled(e, d_sc, j)
                     .into_iter()
                     .map(crate::geometry::ExPolygon::new)
@@ -6769,7 +6769,7 @@ lines={} grown_polys={} grown_verts={}",
         use crate::surface::SurfaceType;
 
         const TOP_BOTTOM_EXPANSION_COEFF: f64 = 0.05; // PrintObject.cpp:1758
-        let sf = crate::SCALING_FACTOR; // mm -> scaled (100_000); area is scaled^2
+        let sf = crate::units_per_mm(); // mm -> scaled (100_000); area is scaled^2
         let eps_mm = crate::libslic3r::EPSILON; // 1e-4
 
         // PerimeterGenerator/Layer feed this; spiral mode clamps the layer count.
@@ -6815,7 +6815,7 @@ lines={} grown_polys={} grown_verts={}",
             // lslices. =0 computes them in double millimetres and offsets in two steps.
             let all_regions_f32 = faithful() && crate::faithful_gate("VSHELL_ALL_REGIONS_F32");
             // `Flow::scaled_width()` / `scaled_spacing()`: coord_t(scale_(v)).
-            let scaled_int = |v: f64| -> f32 { (v / 0.00001).trunc() as f32 };
+            let scaled_int = |v: f64| -> f32 { (v / crate::libslic3r::scaling_factor()).trunc() as f32 };
             // PrintObject.cpp:1777-1820 — per layer, over all regions.
             let mut out: Vec<Cache> = Vec::with_capacity(num_layers);
             for layer in self.layers.iter() {
@@ -6838,7 +6838,7 @@ lines={} grown_polys={} grown_verts={}",
                     let exp = if all_regions_f32 {
                         // :2355 float(scaled_spacing()) * top_bottom_expansion_coeff
                         ((scaled_int(lr.flow(FlowRole::SolidInfill, lh)?.spacing()) * 0.05f32) as f64)
-                            / crate::SCALING_FACTOR
+                            / crate::units_per_mm()
                     } else {
                         lr.flow(FlowRole::SolidInfill, lh)?.spacing() * TOP_BOTTOM_EXPANSION_COEFF
                     };
@@ -6908,8 +6908,8 @@ lines={} grown_polys={} grown_verts={}",
                         let d2 = -perimeter_offset_f - 0.3f32 * perimeter_min_spacing_f;
                         holes.extend(crate::clipper_utils::offset2_ex_clib(
                             &layer.lslices,
-                            d1 as f64 / crate::SCALING_FACTOR,
-                            d2 as f64 / crate::SCALING_FACTOR,
+                            d1 as f64 / crate::units_per_mm(),
+                            d2 as f64 / crate::units_per_mm(),
                             OffsetJoinType::Miter,
                         ));
                     }
@@ -6994,8 +6994,8 @@ lines={} grown_polys={} grown_verts={}",
                 // (PrintObject.cpp:1793/1850 top_bottom_expansion = f32(S)*0.05f;
                 // :1945 expand-by-ext = f32(S_ext)).
                 if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
-                    let e_int = (ext_flow.spacing() / 0.00001).trunc();
-                    ext_spacing_mm.push((e_int as f32 as f64) / crate::SCALING_FACTOR);
+                    let e_int = (ext_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
+                    ext_spacing_mm.push((e_int as f32 as f64) / crate::units_per_mm());
                 } else {
                     ext_spacing_mm.push(ext_flow.spacing());
                 }
@@ -7006,7 +7006,7 @@ lines={} grown_polys={} grown_verts={}",
                 }
                 // PrintObject.cpp:1850 — top_bottom_expansion = scaled_spacing * 0.05 (mm here).
                 let exp = if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
-                    (((sp / 0.00001).trunc() as f32 * 0.05f32) as f64) / crate::SCALING_FACTOR
+                    (((sp / crate::libslic3r::scaling_factor()).trunc() as f32 * 0.05f32) as f64) / crate::units_per_mm()
                 } else {
                     sp * TOP_BOTTOM_EXPANSION_COEFF
                 };
@@ -7069,9 +7069,9 @@ lines={} grown_polys={} grown_verts={}",
                 // Native: min_perimeter_infill_spacing = float(infill_line_spacing) * 1.05f
                 // (PrintObject.cpp:1905) — f32 on the scaled int; keep the f32 for the
                 // radius/threshold exprs below.
-                let min_pis_sc: f32 = ((solid_spacing_mm[idx] / 0.00001).trunc() as f32) * 1.05f32;
+                let min_pis_sc: f32 = ((solid_spacing_mm[idx] / crate::libslic3r::scaling_factor()).trunc() as f32) * 1.05f32;
                 let min_pis = if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
-                    (min_pis_sc as f64) / crate::SCALING_FACTOR
+                    (min_pis_sc as f64) / crate::units_per_mm()
                 } else {
                     solid_spacing_mm[idx] * 1.05 // min_perimeter_infill_spacing (mm)
                 };
@@ -7276,9 +7276,9 @@ lines={} grown_polys={} grown_verts={}",
                     && crate::faithful_gate("VSHELL_REG_QUANT")
                 {
                     (
-                        ((0.5f32 * 0.65f32 * min_pis_sc) as f64) / crate::SCALING_FACTOR,
-                        ((0.5f32 * 1.2f32 * min_pis_sc) as f64) / crate::SCALING_FACTOR,
-                        ((0.2f32 * min_pis_sc) as f64) / crate::SCALING_FACTOR,
+                        ((0.5f32 * 0.65f32 * min_pis_sc) as f64) / crate::units_per_mm(),
+                        ((0.5f32 * 1.2f32 * min_pis_sc) as f64) / crate::units_per_mm(),
+                        ((0.2f32 * min_pis_sc) as f64) / crate::units_per_mm(),
                     )
                 } else {
                     (0.5 * 0.65 * min_pis, 0.5 * 1.2 * min_pis, 0.2 * min_pis)
@@ -7307,8 +7307,8 @@ lines={} grown_polys={} grown_verts={}",
                     // delta times 0.00001 comes back to the same float.
                     let opened = crate::clipper_utils::offset2_ex_clib(
                         &shell_u,
-                        -((r1 as f64) * 0.00001),
-                        (d2 as f64) * 0.00001,
+                        -((r1 as f64) * crate::libslic3r::scaling_factor()),
+                        (d2 as f64) * crate::libslic3r::scaling_factor(),
                         OffsetJoinType::Square,
                     );
                     crate::clipper_utils::offset_expolygons_clib_scaled(
@@ -7325,7 +7325,7 @@ lines={} grown_polys={} grown_verts={}",
                     );
                     crate::clipper_utils::offset_expolygons_clib_scaled(
                         &opened,
-                        -(narrow_sparse_r - tiny_overlap_r) * crate::SCALING_FACTOR,
+                        -(narrow_sparse_r - tiny_overlap_r) * crate::units_per_mm(),
                         OffsetJoinType::Square,
                     )
                 } else {
@@ -7702,7 +7702,7 @@ lines={} grown_polys={} grown_verts={}",
                             let margin = self.layers[n_usize].regions()[region_id]
                                 .flow(crate::flow::FlowRole::ExternalPerimeter, neighbor_h)?
                                 .width();
-                            let _clipper_safety = crate::libslic3r::SCALED_EPSILON; // ClipperSafetyOffset (unused: symmetric opening)
+                            let _clipper_safety = crate::libslic3r::scaled_epsilon(); // ClipperSafetyOffset (unused: symmetric opening)
 
                             // Convert to ExPolygons for opening operation
                             let new_solid_expolys: Vec<ExPolygon> = new_internal_solid
@@ -7715,7 +7715,7 @@ lines={} grown_polys={} grown_verts={}",
                                 crate::clipper_utils::offset2_ex_clib_miter(
                                     &new_solid_expolys,
                                     -margin,
-                                    margin + 10.0 * crate::SCALING_FACTOR.recip(),
+                                    margin + 10.0 * crate::units_per_mm().recip(),
                                     OffsetJoinType::Miter,
                                     5.0,
                                 )
@@ -7775,7 +7775,7 @@ lines={} grown_polys={} grown_verts={}",
                                 crate::clipper_utils::offset2_ex_clib_miter(
                                     &new_solid_expolys,
                                     -margin,
-                                    margin + 10.0 * crate::SCALING_FACTOR.recip(),
+                                    margin + 10.0 * crate::units_per_mm().recip(),
                                     OffsetJoinType::Miter,
                                     5.0,
                                 )
@@ -8170,7 +8170,7 @@ impl Default for PrintObject {
 pub mod faithful {
     use crate::config::{ConfigBase, ConfigOptionResolver};
     use crate::geometry::{ExPolygon, Point};
-    use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON};
     use crate::model::{Model, ModelObject};
     use crate::print::faithful::{
         psCount, static_config_defaults, Print, PrintInstances, PrintObject, PrintObjectConfig, PrintObjectStep, PrintRegion, PrintRegionConfig,
@@ -8254,13 +8254,13 @@ pub mod faithful {
                 }
 
                 // Center of the transformed mesh (without translation): Point::new_scale, a truncation.
-                object.m_center_offset = Point::new((bbox_center.x / SCALING_FACTOR) as i64, (bbox_center.y / SCALING_FACTOR) as i64);
+                object.m_center_offset = Point::new((bbox_center.x / crate::libslic3r::scaling_factor()) as i64, (bbox_center.y / crate::libslic3r::scaling_factor()) as i64);
                 // Size of the transformed mesh. This bounding may not be snug in XY plane, but it is snug in Z.
                 let size = bbox.size();
-                let k = 1. / SCALING_FACTOR;
+                let k = 1. / crate::libslic3r::scaling_factor();
                 object.m_size = [(size.x * k) as i64, (size.y * k) as i64, (size.z * k) as i64];
                 // scaled<coord_t>(): a truncation, kept in the double member.
-                object.m_max_z = ((mo.instance_bounding_box(0, false).max.z / SCALING_FACTOR) as i64) as f64;
+                object.m_max_z = ((mo.instance_bounding_box(0, false).max.z / crate::libslic3r::scaling_factor()) as i64) as f64;
             }
             object.set_instances(&mut print.base, instances, usize::MAX);
             object
@@ -8907,7 +8907,7 @@ pub mod faithful {
 
     /// PrintObject.cpp:655 `const coord_t zero_gap_length_thresh = scale_(2);`
     pub fn zero_gap_length_thresh() -> i64 {
-        (2.0 / SCALING_FACTOR) as i64
+        (2.0 / crate::libslic3r::scaling_factor()) as i64
     }
 
     /// PrintObject.cpp:657-663 `double zero_gap_threshold_rad(const PrintObjectConfig &config)`: the
@@ -9068,7 +9068,7 @@ pub mod faithful {
         let config = object.config();
         let threshold_rad = zero_gap_threshold_rad(config);
         let angle_offset: f32 = if threshold_rad > 0. {
-            ((lower_layer.height / threshold_rad.tan()) / SCALING_FACTOR) as f32
+            ((lower_layer.height / threshold_rad.tan()) / crate::libslic3r::scaling_factor()) as f32
         } else {
             0.5 * extrusion_width_scaled
         };
@@ -9090,7 +9090,7 @@ pub mod faithful {
             let raw = difference_clib(&layer.lslices, &expolygons_of_polygons(&lower_expanded));
             if !raw.is_empty() {
                 // opening_ex(raw, guard_r) = offset2_ex(raw, -guard_r, guard_r)
-                let guard_mm = guard_r as f64 * SCALING_FACTOR;
+                let guard_mm = guard_r as f64 * crate::libslic3r::scaling_factor();
                 mask = intersection_clib(&offset2_ex_clib(&raw, -guard_mm, guard_mm, OffsetJoinType::Miter), &raw);
                 mask = filter_significant_contact_pieces(mask, guard_r);
             }
@@ -9124,7 +9124,7 @@ pub mod faithful {
             // expand(union_(blockers), float(1000. * SCALED_EPSILON)): jtMiter, miter limit 3.
             let blocker = offset_polygons_clib_ml(
                 &union_flat_clib(&blockers[layer_id]),
-                ((1000. * crate::libslic3r::SCALED_EPSILON) as f32) as f64,
+                ((1000. * crate::libslic3r::scaled_epsilon()) as f32) as f64,
                 OffsetJoinType::Miter,
                 3.,
             );
@@ -9135,8 +9135,8 @@ pub mod faithful {
         }
 
         // Negative support_expansion shrinks contacts in classic support; mirror that.
-        let xy_expansion = (cfg_float(config, "support_expansion") / SCALING_FACTOR) as f32;
-        if (xy_expansion as f64) < -crate::libslic3r::SCALED_EPSILON {
+        let xy_expansion = (cfg_float(config, "support_expansion") / crate::libslic3r::scaling_factor()) as f32;
+        if (xy_expansion as f64) < -crate::libslic3r::scaled_epsilon() {
             mask = offset_expolygons_clib_scaled(&mask, xy_expansion as f64, OffsetJoinType::Miter);
             if mask.is_empty() {
                 return result;
@@ -9145,8 +9145,8 @@ pub mod faithful {
 
         // Lateral gap between support and object wall is not covered by the opening;
         // erode so the unsupported rim stays Bridge.
-        let xy_gap = (cfg_float(config, "support_object_xy_distance") / SCALING_FACTOR) as f32;
-        if xy_gap as f64 > crate::libslic3r::SCALED_EPSILON {
+        let xy_gap = (cfg_float(config, "support_object_xy_distance") / crate::libslic3r::scaling_factor()) as f32;
+        if xy_gap as f64 > crate::libslic3r::scaled_epsilon() {
             mask = offset_expolygons_clib_scaled(&mask, -(xy_gap as f64), OffsetJoinType::Miter);
             if mask.is_empty() {
                 return result;
@@ -9572,7 +9572,7 @@ pub mod faithful {
                 }
                 // shrink(polys, float(SCALED_EPSILON)): the exclusion area shrunk slightly, so a slice only sharing an
                 // edge with it does not count as intersecting.
-                *polys = offset_polygons_clib(polys, -((crate::libslic3r::SCALED_EPSILON as f32) as f64), OffsetJoinType::Miter);
+                *polys = offset_polygons_clib(polys, -((crate::libslic3r::scaled_epsilon() as f32) as f64), OffsetJoinType::Miter);
                 unprintable_area_bbox.push(crate::geometry::BoundingBox::from_points(&polys.iter().flat_map(|p| p.points.iter().copied()).collect::<Vec<_>>()));
             }
             // BoundingBoxBase::overlap
@@ -9729,7 +9729,7 @@ pub mod faithful {
                 // Merge the new overhangs, find new internal infill.
                 upper_internal.extend(overhangs);
                 // static constexpr const auto closing_radius = scaled<float>(2.f);
-                let closing_radius = (2.0f32 as f64 / SCALING_FACTOR) as f32 as f64;
+                let closing_radius = (2.0f32 as f64 / crate::libslic3r::scaling_factor()) as f32 as f64;
                 // closing(upper_internal, closing_radius, jtSquare, 0.)
                 let closed = offset_polygons_clib_ml(
                     &offset_polygons_clib_ml(&upper_internal, closing_radius, OffsetJoinType::Square, 0.),
@@ -9739,7 +9739,7 @@ pub mod faithful {
                 );
                 upper_internal = intersection_polygons_raw_clib(
                     // Regularize the overhang regions, so that the infill areas will not become excessively jagged.
-                    &crate::mutable_polygon::smooth_outward_polygons(closed, (0.1 / SCALING_FACTOR) as i64),
+                    &crate::mutable_polygon::smooth_outward_polygons(closed, (0.1 / crate::libslic3r::scaling_factor()) as i64),
                     &lower_layer_internal_surfaces,
                 );
                 // Apply new internal infill to regions.
@@ -9846,7 +9846,7 @@ pub mod faithful {
                 for path in paths {
                     let speed_from_filament = limit(filament, eidx, path.width, path.height);
                     let speed_applied = speed_from_filament.min(speed_from_config);
-                    *time.entry(filament).or_default().entry(eidx).or_insert(0.0) += path.length() * SCALING_FACTOR / speed_applied;
+                    *time.entry(filament).or_default().entry(eidx).or_insert(0.0) += path.length() * crate::libslic3r::scaling_factor() / speed_applied;
                 }
             }
             fn process_entity(
@@ -9992,7 +9992,7 @@ pub mod faithful {
 
                     let mut new_perimeter_solid = intersection_clib(&perimeter_areas, &lower_layerm.fill_expolygons);
                     new_perimeter_solid.retain(|expoly| {
-                        !crate::ex_polygon::is_narrow_expolygon(expoly, 3.0 * max_line_width as f64, (1.0 / SCALING_FACTOR) * (1.0 / SCALING_FACTOR), 0.1)
+                        !crate::ex_polygon::is_narrow_expolygon(expoly, 3.0 * max_line_width as f64, (1.0 / crate::libslic3r::scaling_factor()) * (1.0 / crate::libslic3r::scaling_factor()), 0.1)
                     });
                     if new_perimeter_solid.is_empty() {
                         continue;
@@ -10477,7 +10477,7 @@ fn circle_compensation_live_params(
         print_config.circle_compensation_floats(key)
     });
     // libslic3r.h `scale_(v)` is `v / SCALING_FACTOR` (0.00001); the float parameter takes it as float.
-    let manual_offset = (config.circle_compensation_manual_offset / crate::libslic3r::SCALING_FACTOR) as f32;
+    let manual_offset = (config.circle_compensation_manual_offset / crate::libslic3r::scaling_factor()) as f32;
     (params, manual_offset)
 }
 
@@ -10676,7 +10676,7 @@ impl PrintObject {
         if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || !self.painted_submeshes.is_empty() {
             return None;
         }
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         // R1052: `m_config.xy_hole_compensation.value` (PrintObjectSlice.cpp:2273), the field of its own name, which
         // OBJECT_CONFIG_XY_COMPENSATION_PIN fills (PrintConfig.hpp 1106). With that gate `=0` the settings loader
         // keeps the value in `xy_size_compensation`, and the hole value is read from there when the field of its own

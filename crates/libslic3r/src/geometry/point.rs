@@ -74,8 +74,8 @@ impl Point {
         if point_new_scale_pin() {
             // Point.hpp:183
             return Self {
-                x: (x / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
-                y: (y / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
+                x: (x / crate::libslic3r::scaling_factor()) as i32 as Coord,
+                y: (y / crate::libslic3r::scaling_factor()) as i32 as Coord,
             };
         }
         Self {
@@ -623,7 +623,7 @@ impl Point {
                 line.distance_to_point(&check_point)
             };
             // Point.cpp:218
-            if distance.abs() < crate::libslic3r::SCALED_EPSILON {
+            if distance.abs() < crate::libslic3r::scaled_epsilon() {
                 return true;
             }
         }
@@ -2222,7 +2222,7 @@ pub trait Unscale {
 #[inline]
 fn unscale_double(v: f64) -> f64 {
     // libslic3r.h:112: T(v) * T(SCALING_FACTOR)
-    v * crate::libslic3r::SCALING_FACTOR
+    v * crate::libslic3r::scaling_factor()
 }
 
 impl Unscale for (Coord, Coord) {
@@ -2353,7 +2353,7 @@ impl Scaled<f64> for f64 {
     /// Point.hpp:524-530: `Tout(v / Tin(SCALING_FACTOR))` for double.
     #[inline]
     fn scaled(self) -> f64 {
-        self / crate::libslic3r::SCALING_FACTOR
+        self / crate::libslic3r::scaling_factor()
     }
 }
 
@@ -2361,7 +2361,7 @@ impl Scaled<f32> for f32 {
     /// Point.hpp:524-530 for float: the division is done in float (`Tin(SCALING_FACTOR)`).
     #[inline]
     fn scaled(self) -> f32 {
-        self / (crate::libslic3r::SCALING_FACTOR as f32)
+        self / (crate::libslic3r::scaling_factor() as f32)
     }
 }
 
@@ -2369,7 +2369,7 @@ impl Scaled<Coord> for f64 {
     /// Point.hpp:536-541: `Tout(v / Tin(SCALING_FACTOR))` with `Tout = coord_t`, truncating.
     #[inline]
     fn scaled(self) -> Coord {
-        (self / crate::libslic3r::SCALING_FACTOR) as i32 as Coord
+        (self / crate::libslic3r::scaling_factor()) as i32 as Coord
     }
 }
 
@@ -2378,8 +2378,8 @@ impl Scaled<Point> for PointF {
     #[inline]
     fn scaled(self) -> Point {
         Point::new(
-            (self.x / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
-            (self.y / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
+            (self.x / crate::libslic3r::scaling_factor()) as i32 as Coord,
+            (self.y / crate::libslic3r::scaling_factor()) as i32 as Coord,
         )
     }
 }
@@ -2393,7 +2393,7 @@ impl Unscaled<f64> for Coord {
     /// Point.hpp:555-563: `Tout(v) * Tout(SCALING_FACTOR)`.
     #[inline]
     fn unscaled(self) -> f64 {
-        (self as i32) as f64 * crate::libslic3r::SCALING_FACTOR
+        (self as i32) as f64 * crate::libslic3r::scaling_factor()
     }
 }
 
@@ -2401,7 +2401,7 @@ impl Unscaled<f32> for Coord {
     /// Point.hpp:555-563 with `Tout = float`: both factors are floats.
     #[inline]
     fn unscaled(self) -> f32 {
-        (self as i32) as f32 * (crate::libslic3r::SCALING_FACTOR as f32)
+        (self as i32) as f32 * (crate::libslic3r::scaling_factor() as f32)
     }
 }
 
@@ -2410,8 +2410,8 @@ impl Unscaled<PointF> for Point {
     #[inline]
     fn unscaled(self) -> PointF {
         PointF::new(
-            (self.x as i32) as f64 * crate::libslic3r::SCALING_FACTOR,
-            (self.y as i32) as f64 * crate::libslic3r::SCALING_FACTOR,
+            (self.x as i32) as f64 * crate::libslic3r::scaling_factor(),
+            (self.y as i32) as f64 * crate::libslic3r::scaling_factor(),
         )
     }
 }
@@ -2537,8 +2537,8 @@ impl NewScale<(CoordF, CoordF)> for Point {
     #[inline]
     fn new_scale((x, y): (CoordF, CoordF)) -> Point {
         Point::new(
-            (x / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
-            (y / crate::libslic3r::SCALING_FACTOR) as i32 as Coord,
+            (x / crate::libslic3r::scaling_factor()) as i32 as Coord,
+            (y / crate::libslic3r::scaling_factor()) as i32 as Coord,
         )
     }
 }
@@ -2807,7 +2807,7 @@ pub mod int128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SCALING_FACTOR;
+    
 
     #[test]
     fn test_point_new() {
@@ -2826,14 +2826,14 @@ mod tests {
             assert_eq!(p.x, 99999);
             assert_eq!(p.y, 199999);
         } else {
-            assert_eq!(p.x, SCALING_FACTOR as Coord);
-            assert_eq!(p.y, 2 * SCALING_FACTOR as Coord);
+            assert_eq!(p.x, crate::units_per_mm() as Coord);
+            assert_eq!(p.y, 2 * crate::units_per_mm() as Coord);
         }
     }
 
     #[test]
     fn test_point_to_f64() {
-        let p = Point::new(SCALING_FACTOR as Coord, 2 * SCALING_FACTOR as Coord);
+        let p = Point::new(crate::units_per_mm() as Coord, 2 * crate::units_per_mm() as Coord);
         let pf = p.to_f64();
         assert!((pf.x - 1.0).abs() < 1e-10);
         assert!((pf.y - 2.0).abs() < 1e-10);

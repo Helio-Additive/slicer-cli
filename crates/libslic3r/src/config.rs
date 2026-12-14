@@ -1636,6 +1636,8 @@ pub enum ConfigOptionMode {
     ComSimple = 0,
     ComAdvanced,
     ComDevelop,
+    /// OrcaSlicer only, between advanced and develop (its Config.hpp:221-226).
+    ComExpert,
 }
 
 /// Config.hpp:245-249: when parsing a configuration value, if the old_value is not understood
@@ -5170,7 +5172,14 @@ pub enum GUIType {
     Legend,
     /// Vector value, but edited as a single string.
     OneString,
+    /// Bambu Studio only.
     MultiVariant,
+    /// OrcaSlicer only (its Config.hpp:2334-2338): chooses a plugin.
+    PluginPicker,
+    /// OrcaSlicer only: raw JSON, edited in a dialog.
+    PluginConfig,
+    /// OrcaSlicer only: the printer agent.
+    PrinterAgentSelect,
 }
 
 /// Config.hpp:2232-2431: definition of a configuration value for the purpose of GUI

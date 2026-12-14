@@ -32,24 +32,24 @@ use crate::Coord;
 // FillConformalChart.cpp:20-21 — namespace Slic3r { namespace FillConformal {
 
 /// libslic3r.h:52 — `static constexpr double SCALING_FACTOR = 0.00001;`
-const SCALING_FACTOR: f64 = 0.00001;
+
 
 /// libslic3r.h:60 — `#define scale_(val) ((val) / SCALING_FACTOR)`: a double.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// Point.hpp:540 — `scaled<coord_t>(v)`: `coord_t(v / SCALING_FACTOR)`, truncating.
 #[inline]
 fn scaled_coord(v: f64) -> Coord {
-    (v / SCALING_FACTOR) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 /// libslic3r.h — `unscale<double>(v)`: `double(v) * double(SCALING_FACTOR)`.
 #[inline]
 fn unscale_d(v: f64) -> f64 {
-    v * SCALING_FACTOR
+    v * crate::libslic3r::scaling_factor()
 }
 
 /// Point.hpp:185 — `Point::new_scale(x, y)`: `Point(coord_t(scale_(x)), coord_t(scale_(y)))`.
@@ -1479,7 +1479,7 @@ mod tests {
     #[test]
     fn quantize_pt_aligns_down_to_the_tenth_of_a_millimetre() {
         // scaled<coord_t>(0.1) is the truncated quotient 0.1 / 0.00001.
-        let q = (0.1_f64 / 0.00001_f64) as Coord;
+        let q = (0.1_f64 / crate::libslic3r::scaling_factor()) as Coord;
         assert!(q == 10000 || q == 9999);
         let p = quantize_pt(&Point::new(25_000, -1));
         assert_eq!(p.x, (25_000 / q) * q);

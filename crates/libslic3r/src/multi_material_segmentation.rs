@@ -28,9 +28,9 @@ use crate::geometry::voronoi_utils::{VdColors, VoronoiSegment};
 use crate::geometry::{
     BoundingBox, BoundingBoxF, ExPolygon, ExPolygons, Line, LineF, Point, PointF, Polygon,
 };
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::normal_utils::{indexed_triangle_set, Vec3f};
-use crate::{scale, Coord, SCALING_FACTOR};
+use crate::{scale, Coord};
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -69,7 +69,7 @@ fn scale_(mm: f64) -> Coord {
 fn pin_min_area_0_1f() -> f64 {
     if crate::faithful_gate("MMS_MIN_AREA_PIN") {
         // libslic3r.h:58 SCALING_FACTOR = 0.00001 (the crate-root `SCALING_FACTOR` is 1e5).
-        sqr_f64((0.1f32 as f64) / crate::libslic3r::SCALING_FACTOR)
+        sqr_f64((0.1f32 as f64) / crate::libslic3r::scaling_factor())
     } else {
         sqr_f64(scale_(0.1) as f64)
     }
@@ -462,12 +462,12 @@ impl MmuGraph {
         mut bbox: BoundingBox,
     ) {
         // MultiMaterialSegmentation.cpp:206 — bbox.offset(SCALED_EPSILON).
-        bbox.expand(SCALED_EPSILON as Coord);
+        bbox.expand(scaled_epsilon() as Coord);
 
         // MultiMaterialSegmentation.cpp:232-235 — the two closest-point lookups plus the
         // seeding of every contour point into `closest_contour_point`.
-        let mut closest_voronoi_point = CPointLookup::new(SCALED_EPSILON as Coord);
-        let mut closest_contour_point = CPointLookup::new(3 * SCALED_EPSILON as Coord);
+        let mut closest_voronoi_point = CPointLookup::new(scaled_epsilon() as Coord);
+        let mut closest_contour_point = CPointLookup::new(3 * scaled_epsilon() as Coord);
         for (contour_idx, polygon) in color_poly_tmp.iter().enumerate() {
             for (point_idx, pt) in polygon.points.iter().enumerate() {
                 closest_contour_point.insert(CPoint::with_contour(
@@ -510,7 +510,7 @@ impl MmuGraph {
                 // MultiMaterialSegmentation.cpp:254-255 — snap to a contour point.
                 let (contour_pt, c_dist_sqr) = closest_contour_point.find(vertex_point);
                 if let Some(contour_pt) = contour_pt {
-                    if c_dist_sqr < sqr_f64(3.0 * SCALED_EPSILON) {
+                    if c_dist_sqr < sqr_f64(3.0 * scaled_epsilon()) {
                         diagram.set_vertex_color(
                             vertex_id,
                             self.get_global_index(contour_pt.contour_idx, contour_pt.point_idx),
@@ -522,7 +522,7 @@ impl MmuGraph {
                 // MultiMaterialSegmentation.cpp:256-259 — otherwise a fresh Voronoi node,
                 // unless a previous node is within SCALED_EPSILON/10 of it.
                 let (voronoi_pt, v_dist_sqr) = closest_voronoi_point.find(vertex_point);
-                if voronoi_pt.is_none() || v_dist_sqr >= sqr_f64(SCALED_EPSILON / 10.0) {
+                if voronoi_pt.is_none() || v_dist_sqr >= sqr_f64(scaled_epsilon() / 10.0) {
                     let new_idx = self.nodes_count();
                     closest_voronoi_point.insert(CPoint::new(vertex_point_double, new_idx));
                     diagram.set_vertex_color(vertex_id, new_idx);
@@ -1124,7 +1124,7 @@ fn cos_threshold2() -> f64 {
 
 #[inline]
 fn append_threshold() -> f64 {
-    50.0 * SCALED_EPSILON
+    50.0 * scaled_epsilon()
 }
 
 #[inline]
@@ -1692,7 +1692,7 @@ pub fn colorize_contours(
         for color_lines in &colorized_contours {
             for cl in color_lines {
                 let d = cl.line.a - cl.line.b;
-                let len = ((d.x as f64).hypot(d.y as f64)) / crate::SCALING_FACTOR;
+                let len = ((d.x as f64).hypot(d.y as f64)) / crate::units_per_mm();
                 let c = (cl.color.max(0) as usize).min(COLOR_LEN_BUCKETS - 1);
                 COLORIZED_LEN[c].fetch_add((len * 1000.0) as usize, Relaxed);
             }
@@ -1763,7 +1763,7 @@ pub type VD = crate::boost_polygon_voronoi::VoronoiDiagram;
 #[allow(dead_code)]
 fn export_graph_to_svg(path: &str, vd: &VD, colored_polygons: &[ColoredLines]) {
     // scaled<coordf_t>(0.05f): the division is in float (Point.hpp `scaled`).
-    let stroke_width: f64 = (0.05f32 / (crate::libslic3r::SCALING_FACTOR as f32)) as f64;
+    let stroke_width: f64 = (0.05f32 / (crate::libslic3r::scaling_factor() as f32)) as f64;
     let bbox: BoundingBox = get_extents(colored_polygons);
 
     let mut svg = crate::svg::SVG::new_bbox_default(path, &bbox);
@@ -2075,7 +2075,7 @@ fn line_intersection_with_epsilon(
     intersection: &mut Point,
 ) -> bool {
     let mut extended_line = *line_to_extend;
-    extended_line.extend(15.0 * SCALED_EPSILON);
+    extended_line.extend(15.0 * scaled_epsilon());
     match extended_line.intersection(other) {
         Some(p) => {
             *intersection = p;
@@ -3044,9 +3044,9 @@ pub fn remove_multiple_edges_in_vertices(graph: &mut MmuGraph, color_poly: &[Vec
 #[allow(dead_code)]
 fn export_regions_to_svg(path: &str, regions: &[ExPolygons], lslices: &ExPolygons) {
     let colors: Vec<&str> = vec!["blue", "cyan", "red", "orange", "magenta", "pink", "purple", "yellow"];
-    let stroke_width: f64 = 0.05 / crate::libslic3r::SCALING_FACTOR;
+    let stroke_width: f64 = 0.05 / crate::libslic3r::scaling_factor();
     let mut bbox: BoundingBox = crate::ex_polygon::get_extents(lslices);
-    bbox.expand((1.0 / crate::libslic3r::SCALING_FACTOR) as Coord);
+    bbox.expand((1.0 / crate::libslic3r::scaling_factor()) as Coord);
     let mut svg = crate::svg::SVG::new_bbox_default(path, &bbox);
 
     svg.draw_outline_expolygons(lslices, "green", "lime", stroke_width);
@@ -3063,10 +3063,10 @@ fn export_regions_to_svg(path: &str, regions: &[ExPolygons], lslices: &ExPolygon
 // void export_processed_input_expolygons_to_svg(const std::string &path, const LayerRegionPtrs &regions, const ExPolygons &processed_input_expolygons)
 #[allow(dead_code)]
 fn export_processed_input_expolygons_to_svg(path: &str, regions: &[crate::layer::LayerRegion], processed_input_expolygons: &ExPolygons) {
-    let stroke_width: f64 = 0.05 / crate::libslic3r::SCALING_FACTOR;
+    let stroke_width: f64 = 0.05 / crate::libslic3r::scaling_factor();
     let mut bbox: BoundingBox = crate::layer::get_extents_layer_regions(regions);
     bbox.merge(&crate::ex_polygon::get_extents(processed_input_expolygons));
-    bbox.expand((1.0 / crate::libslic3r::SCALING_FACTOR) as Coord);
+    bbox.expand((1.0 / crate::libslic3r::scaling_factor()) as Coord);
     let mut svg = crate::svg::SVG::new_bbox_default(path, &bbox);
 
     for region in regions {
@@ -3083,9 +3083,9 @@ fn export_processed_input_expolygons_to_svg(path: &str, regions: &[crate::layer:
 #[allow(dead_code)]
 fn export_painted_lines_to_svg(path: &str, all_painted_lines: &[Vec<PaintedLine>], lslices: &ExPolygons) {
     let colors: Vec<&str> = vec!["blue", "cyan", "red", "orange", "magenta", "pink", "purple", "yellow"];
-    let stroke_width: f64 = 0.05 / crate::libslic3r::SCALING_FACTOR;
+    let stroke_width: f64 = 0.05 / crate::libslic3r::scaling_factor();
     let mut bbox: BoundingBox = crate::ex_polygon::get_extents(lslices);
-    bbox.expand((1.0 / crate::libslic3r::SCALING_FACTOR) as Coord);
+    bbox.expand((1.0 / crate::libslic3r::scaling_factor()) as Coord);
     let mut svg = crate::svg::SVG::new_bbox_default(path, &bbox);
 
     for line in &crate::geometry::to_lines(lslices) {
@@ -3108,9 +3108,9 @@ fn export_painted_lines_to_svg(path: &str, all_painted_lines: &[Vec<PaintedLine>
 #[allow(dead_code)]
 fn export_colorized_polygons_to_svg(path: &str, colorized_polygons: &[ColoredLines], lslices: &ExPolygons) {
     let colors: Vec<&str> = vec!["blue", "cyan", "red", "orange", "magenta", "pink", "purple", "green", "yellow"];
-    let stroke_width: f64 = 0.05 / crate::libslic3r::SCALING_FACTOR;
+    let stroke_width: f64 = 0.05 / crate::libslic3r::scaling_factor();
     let mut bbox: BoundingBox = crate::ex_polygon::get_extents(lslices);
-    bbox.expand((1.0 / crate::libslic3r::SCALING_FACTOR) as Coord);
+    bbox.expand((1.0 / crate::libslic3r::scaling_factor()) as Coord);
     let mut svg = crate::svg::SVG::new_bbox_default(path, &bbox);
 
     for colorized_polygon in colorized_polygons {
@@ -3189,7 +3189,7 @@ fn cut_segmented_layers(
                             ex_polygons,
                             &crate::clipper_utils::offset_expolygons_clib(
                                 &input_expolygons[layer_idx],
-                                -(region_cut_width as f64) / SCALING_FACTOR,
+                                -(region_cut_width as f64) / crate::units_per_mm(),
                                 OffsetJoinType::Miter,
                             ),
                         )
@@ -3198,7 +3198,7 @@ fn cut_segmented_layers(
                             ex_polygons,
                             &offset_expolygons(
                                 &input_expolygons[layer_idx],
-                                -(region_cut_width as f64) / SCALING_FACTOR,
+                                -(region_cut_width as f64) / crate::units_per_mm(),
                                 OffsetJoinType::Miter,
                             ),
                         )
@@ -3271,14 +3271,14 @@ struct LayerColorStat {
 // `scaled<float>(v)` — f32 division by float(SCALING_FACTOR), no rounding
 // (Point.hpp:529; matches triangle_mesh_slicer::scaled_f32).
 fn tb_scaled_f32(v: f32) -> f32 {
-    v / (crate::libslic3r::SCALING_FACTOR as f32)
+    v / (crate::libslic3r::scaling_factor() as f32)
 }
 
 // Scaled-f32 delta -> the mm convention of the clib offset helpers (they
 // multiply by 1e5 internally, so this round-trips to the C++ double(f32) delta
 // up to f64 rounding).
 fn tb_mm(scaled: f32) -> f64 {
-    (scaled as f64) * crate::libslic3r::SCALING_FACTOR
+    (scaled as f64) * crate::libslic3r::scaling_factor()
 }
 
 // C++ `union_ex(const ExPolygons &)` via the vendored ClipperLib: flatten to
@@ -3469,7 +3469,7 @@ pub fn mmu_segmentation_top_and_bottom_layers_tier1(
             }
             let flat_out = crate::triangle_mesh_slicer::transform_verts_unified(
                 &ctx.trafo16,
-                crate::libslic3r::SCALING_FACTOR,
+                crate::libslic3r::scaling_factor(),
                 ctx.voff,
                 &flat_in,
             );
@@ -4403,7 +4403,7 @@ impl<'a> TopBottomCtxPrintObject<'a> {
         }
         let flat_out = crate::triangle_mesh_slicer::transform_verts_unified(
             &self.ctx.trafo16,
-            crate::libslic3r::SCALING_FACTOR,
+            crate::libslic3r::scaling_factor(),
             self.ctx.voff,
             &flat_in,
         );
@@ -4555,14 +4555,14 @@ pub fn merge_segmented_layers(
                                 ),
                                 1,
                             ),
-                            SCALED_EPSILON / SCALING_FACTOR,
-                            -(SCALED_EPSILON / SCALING_FACTOR),
+                            scaled_epsilon() / crate::units_per_mm(),
+                            -(scaled_epsilon() / crate::units_per_mm()),
                             OffsetJoinType::Miter,
                         )
                     } else {
                         closing(
                             &union_ex(&segmented_regions_merged[layer_idx][extruder_id - 1]),
-                            SCALED_EPSILON / SCALING_FACTOR,
+                            scaled_epsilon() / crate::units_per_mm(),
                             OffsetJoinType::Miter,
                         )
                     };
@@ -4719,7 +4719,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // C++ `for region: for surface: append(offset_ex(surface.expolygon, 10*SCALED_EPSILON))`.
     // `offset_ex` deltas are in mm here (the crate's `offset_expolygons` takes mm), so the
     // scaled `10 * SCALED_EPSILON` is converted via `/ SCALING_FACTOR`.
-    let grow_mm = (10.0 * SCALED_EPSILON) / SCALING_FACTOR;
+    let grow_mm = (10.0 * scaled_epsilon()) / crate::units_per_mm();
     // remove_small_and_small_holes(..., Slic3r::sqr(scale_(0.1f))). MultiMaterialSegmentation.cpp:2126.
     let min_area = pin_min_area_0_1f();
     let mut input_expolygons: Vec<ExPolygons> = Vec::with_capacity(num_layers);
@@ -4767,7 +4767,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
         let simplified = if crate::faithful_gate("MMSEG_SIMPLIFY_DP") {
             // simplify_p_dp_rings routes through geometry::douglas_peucker, which
             // takes MM and scales internally (units trap: check the helper).
-            let tol_mm = (5.0 * SCALED_EPSILON) / SCALING_FACTOR;
+            let tol_mm = (5.0 * scaled_epsilon()) / crate::units_per_mm();
             let mut out = ExPolygons::new();
             for e in &shrunk {
                 // ExPolygon::simplify_p (DP rings) + simplify_polygons + union_ex,
@@ -4778,7 +4778,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
             }
             out
         } else {
-            crate::clipper_utils::simplify(&shrunk, (5.0 * SCALED_EPSILON) / SCALING_FACTOR)
+            crate::clipper_utils::simplify(&shrunk, (5.0 * scaled_epsilon()) / crate::units_per_mm())
         };
         // remove_duplicates(…, scaled(0.01), PI/6)
         let mmsin_dbg = std::env::var("MMSIN_LID").ok().and_then(|w| w.parse::<usize>().ok()) == Some(layer_idx);
@@ -4887,7 +4887,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                 -grow_mm,
                 OffsetJoinType::Miter,
             );
-            let tol_mm = (5.0 * SCALED_EPSILON) / SCALING_FACTOR;
+            let tol_mm = (5.0 * scaled_epsilon()) / crate::units_per_mm();
             let mut simplified = ExPolygons::new();
             for e in &shrunk {
                 let rings = e.simplify_p_dp_rings(tol_mm);
@@ -4942,7 +4942,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
             bbox.merge(&layer_bboxes[layer_idx + 1]);
         }
         // cpp:2215 — bbox.offset(30 * SCALED_EPSILON).
-        bbox.expand((30.0 * SCALED_EPSILON) as Coord);
+        bbox.expand((30.0 * scaled_epsilon()) as Coord);
         // cpp:2216-2217 — set_bbox then create at resolution scale_(10.).
         // FIDELITY-NOTE (see doc-comment): the crate's create recomputes the bbox from contour
         // extents, so this set_bbox only mirrors the C++ order; the clip below reads back the
@@ -5078,8 +5078,8 @@ pub fn multi_material_segmentation_by_painting_tier1(
                 let pin_lrint = crate::faithful_gate("MMS_PAINT_LRINT");
                 let lrint_pt = |v: Vec3f| -> Point {
                     Point::new(
-                        (v.x as f64 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as Coord,
-                        (v.y as f64 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as Coord,
+                        (v.x as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord,
+                        (v.y as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord,
                     )
                 };
                 let mut line_to_test = if pin_lrint {
@@ -5092,16 +5092,16 @@ pub fn multi_material_segmentation_by_painting_tier1(
                     // lines (PLDUMP lid385: 296/2425 common).
                     if crate::opt_in_gate("MMS_PAINT_TRUNC") {
                         Point::new(
-                            (line_start_f.x as f64 / crate::libslic3r::SCALING_FACTOR) as Coord,
-                            (line_start_f.y as f64 / crate::libslic3r::SCALING_FACTOR) as Coord,
+                            (line_start_f.x as f64 / crate::libslic3r::scaling_factor()) as Coord,
+                            (line_start_f.y as f64 / crate::libslic3r::scaling_factor()) as Coord,
                         )
                     } else {
                         Point::new(scale_(line_start_f.x as f64), scale_(line_start_f.y as f64))
                     },
                     if crate::opt_in_gate("MMS_PAINT_TRUNC") {
                         Point::new(
-                            (line_end_f.x as f64 / crate::libslic3r::SCALING_FACTOR) as Coord,
-                            (line_end_f.y as f64 / crate::libslic3r::SCALING_FACTOR) as Coord,
+                            (line_end_f.x as f64 / crate::libslic3r::scaling_factor()) as Coord,
+                            (line_end_f.y as f64 / crate::libslic3r::scaling_factor()) as Coord,
                         )
                     } else {
                         Point::new(scale_(line_end_f.x as f64), scale_(line_end_f.y as f64))
@@ -5242,7 +5242,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                         v.iter()
                             .map(|p| {
                                 let d = p.projected_line.a - p.projected_line.b;
-                                (d.x as f64).hypot(d.y as f64) / crate::SCALING_FACTOR
+                                (d.x as f64).hypot(d.y as f64) / crate::units_per_mm()
                             })
                             .sum()
                     };
@@ -5252,7 +5252,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                     for c in contours.iter() {
                         for s in c.segments() {
                             let d = s.a - s.b;
-                            cl += (d.x as f64).hypot(d.y as f64) / crate::SCALING_FACTOR;
+                            cl += (d.x as f64).hypot(d.y as f64) / crate::units_per_mm();
                         }
                     }
                     CONTOUR_LEN_TOTAL.fetch_add((cl * 1000.0) as usize, Relaxed);
@@ -5298,7 +5298,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                         .flat_map(|v| v.iter())
                         .map(|p| {
                             let d = p.projected_line.a - p.projected_line.b;
-                            (d.x as f64).hypot(d.y as f64) / crate::SCALING_FACTOR
+                            (d.x as f64).hypot(d.y as f64) / crate::units_per_mm()
                         })
                         .sum();
                     PAINTED_LEN_POST.fetch_add((s * 1000.0) as usize, Relaxed);

@@ -59,7 +59,7 @@ fn offsets(out: &mut Vec<String>, tag: &str, m: &Model) {
 
 /// libslic3r.h `scaled<coord_t>(v)`: `coord_t(v / SCALING_FACTOR)`, truncated, as gen.cpp's `scaled(...)`.
 fn scaled(v: f64) -> i64 {
-    (v / libslic3r::libslic3r::SCALING_FACTOR) as i64
+    (v / libslic3r::libslic3r::scaling_factor()) as i64
 }
 
 fn bed() -> Points {

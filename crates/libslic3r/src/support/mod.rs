@@ -279,7 +279,7 @@ impl SupportLayer {
             .map(|p| {
                 let area_scaled = p.area().abs();
                 // area is in scaled² units, need to unscale twice
-                area_scaled / (crate::SCALING_FACTOR * crate::SCALING_FACTOR)
+                area_scaled / (crate::units_per_mm() * crate::units_per_mm())
             })
             .sum();
         let interface_area: CoordF = self
@@ -287,7 +287,7 @@ impl SupportLayer {
             .iter()
             .map(|p| {
                 let area_scaled = p.area().abs();
-                area_scaled / (crate::SCALING_FACTOR * crate::SCALING_FACTOR)
+                area_scaled / (crate::units_per_mm() * crate::units_per_mm())
             })
             .sum();
         support_area + interface_area
@@ -481,7 +481,7 @@ impl SupportGenerator {
 
             // Filter small overhangs (min_area is in mm²)
             let min_area_scaled =
-                self.config.min_area * crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+                self.config.min_area * crate::units_per_mm() * crate::units_per_mm();
             let layer_overhangs: ExPolygons = overhang_expolygons
                 .into_iter()
                 .filter(|p| p.area().abs() >= min_area_scaled)

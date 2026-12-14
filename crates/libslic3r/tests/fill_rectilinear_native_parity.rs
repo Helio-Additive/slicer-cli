@@ -125,7 +125,7 @@ fn run_fill_tag(r: &mut Run, tag: &str) {
             setup(&mut base);
             let mut f = FillLine { spacing: base.spacing, ..Default::default() };
             // FillBase.cpp:102 `offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)))`
-            let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / libslic3r::libslic3r::SCALING_FACTOR) as f32;
+            let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / libslic3r::libslic3r::scaling_factor()) as f32;
             let expp = libslic3r::clipper_utils::offset_ex_expolygon_clib(
                 &surface.expolygon,
                 delta as f64,

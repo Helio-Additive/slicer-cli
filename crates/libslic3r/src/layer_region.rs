@@ -54,12 +54,17 @@ pub use crate::region_expansion::{
 
 // LayerRegion.cpp:16
 // static const double max_deviation = scale_(0.5);
-pub const MAX_DEVIATION: f64 = 0.5 * crate::SCALING_FACTOR;
+#[inline]
+pub fn max_deviation() -> f64 {
+    0.5 * crate::units_per_mm()
+}
 
 // LayerRegion.cpp:17
 // static const double max_variance  = 5 * scale_(0.01) * scale_(0.01);
-pub const MAX_VARIANCE: f64 =
-    5.0 * (0.01 * crate::SCALING_FACTOR) * (0.01 * crate::SCALING_FACTOR);
+#[inline]
+pub fn max_variance() -> f64 {
+    5.0 * (0.01 * crate::units_per_mm()) * (0.01 * crate::units_per_mm())
+}
 
 /// Sparse-infill simplify resolution used by the arc-fitting branch of the
 /// `simplify_*` family. Kept here mirroring the C++ `SCALED_SPARSE_INFILL_RESOLUTION`
@@ -70,7 +75,10 @@ pub const MAX_VARIANCE: f64 =
 /// equals `0.04 / 0.00001 = 4000` scaled integer units. This crate inverts the constant
 /// (`SCALING_FACTOR = 100_000` and `scale = v * SCALING_FACTOR`), so the faithful value
 /// is `0.04 * crate::SCALING_FACTOR = 4000`.
-const SCALED_SPARSE_INFILL_RESOLUTION: f64 = 0.04 * crate::SCALING_FACTOR;
+#[inline]
+fn scaled_sparse_infill_resolution() -> f64 {
+    0.04 * crate::units_per_mm()
+}
 
 /// Print.hpp:369-405 `struct AutoContourHolesCompensationParams`: the per-filament coefficients of the
 /// automatic contour and hole compensation, as `PrintObject::get_auto_circle_compenstaion_params`
@@ -146,7 +154,7 @@ impl LayerRegion {
     ) {
         use crate::clipper_utils::cpp::{Offset, DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT};
         // `scale_(v)` is `v / SCALING_FACTOR` (libslic3r.h), a division by 0.00001.
-        let scale_ = |v: f64| v / crate::libslic3r::SCALING_FACTOR;
+        let scale_ = |v: f64| v / crate::libslic3r::scaling_factor();
         // LayerRegion.cpp:17-18 `static const double max_deviation = scale_(0.5);`,
         // `static const double max_variance = 5 * scale_(0.01) * scale_(0.01);`
         let max_deviation = scale_(0.5);
@@ -344,7 +352,7 @@ impl LayerRegion {
             // else
             //     path->simplify_by_fitting_arc(scaled_resolution);
             if path.role == ExtrusionRole::InternalInfill {
-                path.simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
+                path.simplify_by_fitting_arc(scaled_sparse_infill_resolution());
             } else {
                 path.simplify_by_fitting_arc(scaled_resolution);
             }
@@ -393,7 +401,7 @@ impl LayerRegion {
                 // else
                 //     loop->paths[i].simplify_by_fitting_arc(scaled_resolution);
                 if path.role == ExtrusionRole::InternalInfill {
-                    path.simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
+                    path.simplify_by_fitting_arc(scaled_sparse_infill_resolution());
                 } else {
                     path.simplify_by_fitting_arc(scaled_resolution);
                 }
@@ -431,7 +439,7 @@ impl LayerRegion {
                 // else
                 //     multipath->paths[i].simplify_by_fitting_arc(scaled_resolution);
                 if path.role == ExtrusionRole::InternalInfill {
-                    path.simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
+                    path.simplify_by_fitting_arc(scaled_sparse_infill_resolution());
                 } else {
                     path.simplify_by_fitting_arc(scaled_resolution);
                 }
@@ -454,7 +462,7 @@ impl LayerRegion {
         (
             print_config.spiral_vase,
             print_config.arc_fitting_enabled,
-            print_config.resolution * crate::SCALING_FACTOR,
+            print_config.resolution * crate::units_per_mm(),
         )
     }
 }

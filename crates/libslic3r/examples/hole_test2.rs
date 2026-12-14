@@ -45,7 +45,7 @@ fn main() {
     }
     stat("input", &exs);
 
-    let grow_mm = (10.0 * libslic3r::libslic3r::SCALED_EPSILON) / libslic3r::SCALING_FACTOR;
+    let grow_mm = (10.0 * libslic3r::libslic3r::scaled_epsilon()) / libslic3r::units_per_mm();
     let grown = libslic3r::clipper_utils::offset_expolygons_clib(
         &exs,
         grow_mm,
@@ -56,7 +56,7 @@ fn main() {
         libslic3r::clipper_utils::union_ex_clib(&libslic3r::geometry::to_polygons(&grown), 1);
     stat("unioned", &unioned);
     let min_area = {
-        let s = 0.1f64 / libslic3r::libslic3r::SCALING_FACTOR;
+        let s = 0.1f64 / libslic3r::libslic3r::scaling_factor();
         s * s
     };
     libslic3r::ex_polygon::remove_small_and_small_holes(&mut unioned, min_area);
@@ -68,7 +68,7 @@ fn main() {
     );
     stat("shrunk", &shrunk);
     let simplified = {
-        let tol_mm = 5.0 * libslic3r::libslic3r::SCALED_EPSILON / libslic3r::SCALING_FACTOR;
+        let tol_mm = 5.0 * libslic3r::libslic3r::scaled_epsilon() / libslic3r::units_per_mm();
         let mut out: Vec<ExPolygon> = Vec::new();
         for e in &shrunk {
             let rings = e.simplify_p_dp_rings(tol_mm);
@@ -84,7 +84,7 @@ fn main() {
     stat("simplified", &simplified);
     let deduped = libslic3r::mutable_polygon::remove_duplicates_expolygons(
         simplified,
-        (0.01f64 / libslic3r::libslic3r::SCALING_FACTOR) as i64,
+        (0.01f64 / libslic3r::libslic3r::scaling_factor()) as i64,
         std::f64::consts::PI / 6.0,
     );
     stat("deduped", &deduped);

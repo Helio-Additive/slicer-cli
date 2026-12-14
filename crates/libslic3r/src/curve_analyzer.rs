@@ -154,7 +154,7 @@ impl CurveAnalyzer {
             // C++ casts the float back() to double first. C++ SCALING_FACTOR == 0.00001,
             // and crate SCALING_FACTOR == 100000.0, so (scaled * 0.00001) == (scaled / 100000.0).
             let temp =
-                1000.0 * 2.0 * PI / (*paths_length.last().unwrap() as f64 / crate::SCALING_FACTOR);
+                1000.0 * 2.0 * PI / (*paths_length.last().unwrap() as f64 / crate::units_per_mm());
             for i in 0..point_num {
                 average_curvatures[i] = temp;
             }

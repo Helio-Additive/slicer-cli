@@ -46,6 +46,8 @@ Usage: slicer_cli-rust [--config FILE] [-o FILE] [-v] MODEL
       --config FILE     Settings bundle (JSON). Required for an STL; for a 3MF it
                         overrides the settings in the file
   -o, --output FILE     Output G-code file (default: output.gcode)
+      --engine NAME     Which engine to slice as: bambu (default), orca or snapmaker.
+                        orca and snapmaker are refused until the port slices as they do
   -v, --verbose         Verbose engine log
 ";
 
@@ -462,13 +464,24 @@ fn engine_resources_line() -> String {
 
 /// Run the program; the return value is the process exit status.
 pub fn run(args: &[String]) -> u8 {
-    // The one line that makes this program Bambu Studio's.
-    if let Err(refused) = libslic3r_bambu::install() {
+    // The engine first: the parse reads its option table.
+    let engine = match crate::engine_choice::chosen(args) {
+        Ok(engine) => engine,
+        Err((sentence, code)) => {
+            eprintln!("{sentence}");
+            return exit_status(code);
+        }
+    };
+    if let Err(refused) = engine.install() {
         eprintln!("{refused}");
         return 1;
     }
     // main.cpp 13486-13498. The timing mode returns before logging and slicing.
     if libslic3r::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
+        if let Err((sentence, code)) = engine.unfinished() {
+            eprintln!("{sentence}");
+            return exit_status(code);
+        }
         return crate::cli_gcode_timing::run(args);
     }
     // main.cpp 13579-13590 and 2951-2961 `configure_engine_resources`: before the command line is
@@ -521,6 +534,10 @@ pub fn run(args: &[String]) -> u8 {
         }
         Request::Slice(request) => request,
     };
+    if let Err((sentence, code)) = engine.unfinished() {
+        eprintln!("{sentence}");
+        return exit_status(code);
+    }
     if request.verbose {
         let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
             .try_init();
@@ -575,6 +592,7 @@ mod tests {
 
     #[test]
     fn default_call_parses() {
+        crate::engine_choice::install_default();
         let request = parse(&args(&["--config", "c.json", "-o", "out.gcode", "-v", "m.stl"]));
         assert_eq!(
             request,
@@ -595,6 +613,7 @@ mod tests {
 
     #[test]
     fn output_defaults_as_in_slicer_cli() {
+        crate::engine_choice::install_default();
         let Ok(Request::Slice(request)) = parse(&args(&["--input=m.3mf"])) else {
             panic!("expected a slice request");
         };
@@ -604,6 +623,7 @@ mod tests {
 
     #[test]
     fn a_flag_it_does_not_take_is_refused_by_name() {
+        crate::engine_choice::install_default();
         for flag in ["--slice", "--arrange", "--load-settings", "--simplify", "--plate"] {
             let (sentence, code) = parse(&args(&[flag, "1", "m.3mf"])).unwrap_err();
             assert_eq!(code, CLI_INVALID_PARAMS);
@@ -614,6 +634,7 @@ mod tests {
 
     #[test]
     fn refused_before_anything_loads() {
+        crate::engine_choice::install_default();
         // The model file does not exist; the flag is still what is reported.
         let (sentence, _) = parse(&args(&["no-such.stl", "--orient"])).unwrap_err();
         assert!(sentence.starts_with("--orient"), "{sentence}");

@@ -264,7 +264,7 @@ pub fn generate_path_to_wipe_tower(
     printer_bbx: (crate::Point, crate::Point),
 ) -> Vec<crate::Point> {
     use crate::Point;
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let mut res: Vec<Point> = Vec::new();
     // `coord_t alpha = scaled(2.f)`: float over float(SCALING_FACTOR), truncated.
     let alpha = (2.0_f32 / sf as f32) as crate::Coord;
@@ -1211,7 +1211,7 @@ pub(crate) fn append_tcr(
         }
         if is_nozzle_change {
             let (gox, goy) = writer.gcode_origin();
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             // wipe_tower_point_to_object_point(transform_wt_pt(p) + plate_origin_2d): the
             // tower-local point moved by the tower position, less the export origin.
             let to_bed = |p: crate::gcode::wipe_tower::Vec2f| -> (f64, f64) {
@@ -1262,7 +1262,7 @@ pub(crate) fn append_tcr(
             &toolchange_gcode_str,
         ));
         let (gox, goy) = writer.gcode_origin();
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         // wipe_tower_point_to_object_point (GCode.cpp:526-529): a bed point
         // less the export origin, `Point(scale_(..), scale_(..))`.
         let to_object = |x: f64, y: f64| {
@@ -1633,7 +1633,7 @@ pub(crate) fn append_tcr(
             // GCode.cpp 6446-6456 `set_origin(unscale(offset))` of the next object, from origin 0: the last
             // position and the wipe path move by `Point(scale_(0 - origin))` (Point(double, double) rounds
             // with lrint, Point.hpp 179); the writer keeps `-m_origin`.
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             let tx = ((0.0 - (-object_origin.0)) / sf).round_ties_even() as i64;
             let ty = ((0.0 - (-object_origin.1)) / sf).round_ties_even() as i64;
             let pos = writer.position();
@@ -4461,7 +4461,7 @@ pub fn extrude_path_with_arc_fitting(
                         // (on); =0 truncates it to whole units first, which made
                         // E one unit short in the last digit on ~3% of moves.
                         let line_length = if crate::faithful_gate("LINE_LENGTH_DOUBLE") {
-                            from.distance_to_f64(to) * crate::libslic3r::SCALING_FACTOR
+                            from.distance_to_f64(to) * crate::libslic3r::scaling_factor()
                         } else {
                             unscale(from.distance_to_f64(to) as i64)
                         };
@@ -4484,7 +4484,7 @@ pub fn extrude_path_with_arc_fitting(
                     // GCode.cpp:6722-6737
                     let arc = &seg.arc_data;
                     // arc_length = arc.length * SCALING_FACTOR (scaled length -> mm).
-                    let arc_length = arc.length * crate::libslic3r::SCALING_FACTOR;
+                    let arc_length = arc.length * crate::libslic3r::scaling_factor();
                     if arc_length < EPSILON {
                         continue;
                     }
@@ -4590,7 +4590,7 @@ pub fn extrude_path_with_arc_fitting(
             // line.length() in mm: `line.length() * SCALING_FACTOR`
             // (GCode.cpp:7987). LINE_LENGTH_DOUBLE (on); =0 truncates first.
             let line_length = if crate::faithful_gate("LINE_LENGTH_DOUBLE") {
-                from.distance_to_f64(to) * crate::libslic3r::SCALING_FACTOR
+                from.distance_to_f64(to) * crate::libslic3r::scaling_factor()
             } else {
                 unscale(from.distance_to_f64(to) as i64)
             };
@@ -4885,7 +4885,7 @@ pub fn extrude_entity(
                         let (dx, dy) = ((a.x() - b.x()) as f64, (a.y() - b.y()) as f64);
                         (dx * dx + dy * dy).sqrt()
                     };
-                    let limit = 0.2 / crate::libslic3r::SCALING_FACTOR;
+                    let limit = 0.2 / crate::libslic3r::scaling_factor();
                     if norm(first, last) > limit {
                         let mut min_dist = limit;
                         let mut i = 0usize;
@@ -6100,7 +6100,7 @@ fn avoid_crossing_travel_state(
         // Save state of use_external_mp_once for the case that will be needed to call twice m_avoid_crossing_perimeters.travel_to.
         let used_external_mp_once = st.acp.used_external_mp_once();
         let can_plan_detour = writer.is_current_position_clear();
-        let min_travel = writer.config_ref().retract_before_travel / crate::libslic3r::SCALING_FACTOR;
+        let min_travel = writer.config_ref().retract_before_travel / crate::libslic3r::scaling_factor();
         if can_plan_detour && !st.acp.disabled_once() && travel.length() > min_travel {
             if let Some(inputs) = st.inputs.as_ref() {
                 let ctx = avoid_crossing_context(inputs, writer, from, st.include_supports_in_boundary, st.max_travel_detour_distance);
@@ -6289,7 +6289,7 @@ pub fn extrude_support(
                 };
                 let f = get_entity_first_point(e).unwrap_or_default();
                 let l = crate::shortest_path::entity_last_point(e);
-                let sf = crate::libslic3r::SCALING_FACTOR;
+                let sf = crate::libslic3r::scaling_factor();
                 let degs: Vec<f64> = match e {
                     ExtrusionEntityType::Path(p) => vec![p.overhang_degree],
                     ExtrusionEntityType::Loop(lp) => lp.paths.iter().map(|q| q.overhang_degree).collect(),
@@ -7599,8 +7599,8 @@ pub(crate) fn set_extruder_multiple_extruders(writer: &mut GCodeWriter, new_fila
                 let (ex, ey) = (writer.config_ref().extruder_offset_x, writer.config_ref().extruder_offset_y);
                 let mark = writer.output_mark();
                 writer.travel_to(
-                    standby_point.x as f64 * crate::libslic3r::SCALING_FACTOR + ex + gx,
-                    standby_point.y as f64 * crate::libslic3r::SCALING_FACTOR + ey + gy,
+                    standby_point.x as f64 * crate::libslic3r::scaling_factor() + ex + gx,
+                    standby_point.y as f64 * crate::libslic3r::scaling_factor() + ey + gy,
                     None,
                 );
                 gcode += &writer.take_output_since(mark);
@@ -15244,12 +15244,12 @@ pub type ExtrusionPaths = Vec<ExtrusionPath>;
 /// `scale_` macro (double-valued): val / SCALING_FACTOR == val * 100000.0.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / 0.00001
+    val / crate::libslic3r::scaling_factor()
 }
 /// `unscale_` macro (double-valued): val * SCALING_FACTOR == val / 100000.0.
 #[inline]
 fn unscale_(val: f64) -> f64 {
-    val * 0.00001
+    val * crate::libslic3r::scaling_factor()
 }
 
 /// `Point operator*(const Point&, const double&)` — coord_t(double) truncates.
@@ -15801,19 +15801,19 @@ pub mod gcode_class {
     use crate::g_code_writer::{GCodeWriter, LiftType, TemperatureCommandType};
     use crate::geometry::{Point, Points, Polyline, Vec2d, Vec3d};
     use crate::gcode::g_code_processor::GCodeProcessor;
-    use crate::libslic3r::{EPSILON, SCALED_EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON, scaled_epsilon};
     use crate::print_config::config_def::DynamicPrintConfig;
 
     /// `scale_(val)` (libslic3r.h): `val / SCALING_FACTOR`, a double.
     #[inline]
     fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
 
     /// `unscale<double>(coord_t)` (libslic3r.h): `v * SCALING_FACTOR`.
     #[inline]
     fn unscale(v: crate::Coord) -> f64 {
-        v as f64 * SCALING_FACTOR
+        v as f64 * crate::libslic3r::scaling_factor()
     }
 
     /// `Point(double x, double y)` (Point.hpp:133): `coord_t(lrint(x))`, rounding to nearest, ties to
@@ -17569,7 +17569,7 @@ pub mod gcode_class {
             let fidx = self.filament_config_index(self.current_filament_id() as i32);
             let wipe_on = pp_get_at(&pp_ints(&self.m_config, "wipe"), fidx) != 0;
             let wipe_distance = pp_get_at(&pp_floats(&self.m_config, "wipe_distance"), fidx);
-            if wipe_on && self.m_wipe.has_path() && scale_(wipe_distance) > SCALED_EPSILON {
+            if wipe_on && self.m_wipe.has_path() && scale_(wipe_distance) > scaled_epsilon() {
                 gcode += &if toolchange { self.m_writer.retract_for_toolchange(true) } else { self.m_writer.retract(true) };
                 gcode += &Wipe::wipe(self, toolchange, is_last_retraction);
             }

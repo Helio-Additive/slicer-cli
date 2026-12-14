@@ -17,7 +17,7 @@ use super::{connect_infill_expolygon, multiline_fill, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{align_to_grid_point, BoundingBox, ExPolygon, Point, Polyline};
 use crate::shortest_path::chain_polylines;
-use crate::{Coord, CoordF, SCALING_FACTOR};
+use crate::{Coord, CoordF};
 
 // FillHoneycomb.cpp:7 — namespace Slic3r
 
@@ -170,9 +170,9 @@ impl FillHoneycomb {
             // Gate FILL_SCALE_DIV_PIN (faithful): scale_ as the pin's division by 0.00001
             // (libslic3r.h:58-84), which can differ from the multiplication by 1e5 by an ulp.
             let min_spacing: Coord = if crate::faithful_gate("FILL_SCALE_DIV_PIN") {
-                ((self.spacing / crate::libslic3r::SCALING_FACTOR) as Coord) * params.multiline as Coord
+                ((self.spacing / crate::libslic3r::scaling_factor()) as Coord) * params.multiline as Coord
             } else {
-                ((self.spacing * SCALING_FACTOR) as Coord) * params.multiline as Coord
+                ((self.spacing * crate::units_per_mm()) as Coord) * params.multiline as Coord
             };
             // FillHoneycomb.cpp:23 — m.distance = coord_t(min_spacing / params.density);
             // params.density is a `float` in C++ (FillBase.hpp:54), so `min_spacing / params.density`

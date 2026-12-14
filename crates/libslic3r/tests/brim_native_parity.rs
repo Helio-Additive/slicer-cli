@@ -442,7 +442,7 @@ mod print_level {
         }
         let top = areas::get_top_level_objects_with_brim(&print, &bottom);
         r.out(format!("{s} top {}", objs_s(&top)));
-        let scaled_resolution = print.config().opt_float("resolution") / libslic3r::libslic3r::SCALING_FACTOR;
+        let scaled_resolution = print.config().opt_float("resolution") / libslic3r::libslic3r::scaling_factor();
         if !top.is_empty() {
             r.out(format!("{s} islands {}", polys_s(&areas::top_level_outer_brim_islands(&print, &top, scaled_resolution))));
             {

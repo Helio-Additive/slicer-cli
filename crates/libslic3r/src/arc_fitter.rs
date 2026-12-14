@@ -12,7 +12,7 @@ use crate::circle::{
     ArcDirection, ArcSegment, DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE, DEFAULT_SCALED_MAX_RADIUS,
 };
 use crate::geometry::{Point, Polyline};
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::multi_point;
 use crate::Result;
 
@@ -344,7 +344,7 @@ impl ArcFitter {
         // C++:     ArcFitter::do_arc_fitting(points, result, tolerance);
         // C++: else
         // C++:     result.push_back(PathFittingData{ 0, points.size() - 1, EMovePathType::Linear_move, ArcSegment() });
-        if tolerance.abs() > SCALED_EPSILON {
+        if tolerance.abs() > scaled_epsilon() {
             Self::do_arc_fitting(points, result, tolerance)?;
         } else {
             result.push(PathFittingData::new(

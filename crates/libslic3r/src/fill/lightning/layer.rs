@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Weak;
 
-use super::tree_node::{self, NodeSPtr, Node, LOCATOR_CELL_SIZE};
+use super::tree_node::{self, NodeSPtr, Node, locator_cell_size};
 use crate::edge_grid::EdgeGrid;
 use crate::geometry::segments_intersect;
 use crate::geometry::{BoundingBox, Point, PointF, Polygon, Polyline};
@@ -77,7 +77,7 @@ pub fn get_weighted_distance(boundary_loc: &Point, unsupported_location: &Point)
 #[inline]
 fn to_grid_point(point: &Point, bbox: &BoundingBox) -> Point {
     // Layer.cpp:32 — return (point - bbox.min) / locator_cell_size;
-    (*point - bbox.min) / LOCATOR_CELL_SIZE
+    (*point - bbox.min) / locator_cell_size()
 }
 
 // line_alg::distance_to_squared (Line.hpp:42-68) for the integer `Line`
@@ -286,8 +286,8 @@ impl Layer {
                 *unsupported_location - Point::new(search_radius, search_radius),
                 *unsupported_location
                     + Point::new(
-                        search_radius + LOCATOR_CELL_SIZE,
-                        search_radius + LOCATOR_CELL_SIZE,
+                        search_radius + locator_cell_size(),
+                        search_radius + locator_cell_size(),
                     ),
             );
             // Layer.cpp:154-155 — region.min/max = to_grid_point(...)

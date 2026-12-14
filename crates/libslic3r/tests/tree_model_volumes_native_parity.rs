@@ -67,7 +67,7 @@ fn doubles_s(v: &[f64]) -> String {
 
 /// gen.cpp `rect(x0, y0, x1, y1)`: `Point(double, double)` of `scale_()`.
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polygon {
-    let s = |v: f64| (v / libslic3r::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+    let s = |v: f64| (v / libslic3r::libslic3r::scaling_factor()).round_ties_even() as i64;
     Polygon::from_points(vec![Point::new(s(x0), s(y0)), Point::new(s(x1), s(y0)), Point::new(s(x1), s(y1)), Point::new(s(x0), s(y1))])
 }
 
@@ -368,7 +368,7 @@ fn run_scenario(c: &mut Ctx, scenario: usize) {
     let bedptsf: Vec<libslic3r::geometry::PointF> = bed
         .points
         .iter()
-        .map(|p| libslic3r::geometry::PointF::new(p.x as f64 * libslic3r::libslic3r::SCALING_FACTOR, p.y as f64 * libslic3r::libslic3r::SCALING_FACTOR))
+        .map(|p| libslic3r::geometry::PointF::new(p.x as f64 * libslic3r::libslic3r::scaling_factor(), p.y as f64 * libslic3r::libslic3r::scaling_factor()))
         .collect();
     let build_volume = BuildVolume::new_from_config(bedptsf, printable_height, Vec::new(), Vec::new());
 

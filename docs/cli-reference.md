@@ -1042,7 +1042,7 @@ it is not in the packages, and its G-code does not match `slicer_cli`'s yet
 elsewhere in this document means the three packaged programs.
 
 ```sh
-slicer_cli-rust [--config FILE] [-o FILE] [-v] MODEL
+slicer_cli-rust [--engine NAME] [--config FILE] [-o FILE] [-v] MODEL
 ```
 
 | Flag | What it does |
@@ -1050,6 +1050,7 @@ slicer_cli-rust [--config FILE] [-o FILE] [-v] MODEL
 | `MODEL`, `--input FILE` | An STL, or a Bambu Studio 3MF with its settings inside. One file per call |
 | `--config FILE` | Settings bundle (JSON), as `slicer_cli --config` takes. Required for an STL; for a 3MF it overrides the settings in the file |
 | `-o FILE`, `--output FILE` | Output G-code file (default: `output.gcode`) |
+| `--engine NAME` | Which engine to slice as: `bambu` (the default), `orca` or `snapmaker`. The port slices as Bambu Studio only so far: the other two are refused, with the name of the program to use |
 | `-v`, `--verbose` | Verbose engine log |
 | `--layer-height MM` | Set the layer height in millimeters |
 | `--wall-loops N`, `--sparse-infill-density PERCENT` | Set the global wall count or sparse infill percentage |
@@ -1064,8 +1065,8 @@ that points at `slicer_cli`. It does not load presets, arrange, place a model
 on the plate, write `result.json` or print event lines.
 
 Return codes are the official ones, as for the other programs: `0`, `-2`
-(a flag it does not take, no model, an STL without `--config`, a file type it
-does not read), `-3` (a file that is not there) and `-100` (the engine could
+(a flag or an engine it does not take, no model, an STL without `--config`, a file
+type it does not read), `-3` (a file that is not there) and `-100` (the engine could
 not slice).
 
 ## Known upstream behaviour

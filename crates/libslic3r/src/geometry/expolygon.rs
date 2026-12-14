@@ -503,10 +503,10 @@ impl ExPolygon {
             let mut tp = super::thick_polyline::ThickPolyline::with_capacity(points.len());
             for (i, &(x, y)) in points.iter().enumerate() {
                 let w = if i == 0 { width[0] } else { width[2 * i - 1] };
-                tp.push(Point::new(x, y), w / crate::SCALING_FACTOR);
+                tp.push(Point::new(x, y), w / crate::units_per_mm());
             }
             tp.endpoints = [endpoints.0, endpoints.1];
-            tp.edge_widths = width.iter().map(|w| w / crate::SCALING_FACTOR).collect();
+            tp.edge_widths = width.iter().map(|w| w / crate::units_per_mm()).collect();
             polylines.push(tp);
         };
         // ExPolygon.cpp:263-371 in Rust, over the Rust port of boost's Voronoi builder.
@@ -569,7 +569,7 @@ impl ExPolygon {
             // call, so we keep the inner point until we perform the second intersection() as well
             let mut new_front = polyline.points[0];
             let mut new_back = *polyline.points.last().unwrap();
-            if polyline.endpoints.0 && !self.ma_on_boundary(new_front, MA_SCALED_EPSILON) {
+            if polyline.endpoints.0 && !self.ma_on_boundary(new_front, ma_scaled_epsilon()) {
                 let mut p1x = polyline.points[0].x as f64;
                 let mut p1y = polyline.points[0].y as f64;
                 let mut p2x = polyline.points[1].x as f64;
@@ -599,7 +599,7 @@ impl ExPolygon {
                     count(&MA_FRONT_EXTENDED);
                 }
             }
-            if polyline.endpoints.1 && !self.ma_on_boundary(new_back, MA_SCALED_EPSILON) {
+            if polyline.endpoints.1 && !self.ma_on_boundary(new_back, ma_scaled_epsilon()) {
                 let n = polyline.points.len();
                 let mut p1x = polyline.points[n - 2].x as f64;
                 let mut p1y = polyline.points[n - 2].y as f64;
@@ -733,8 +733,8 @@ impl ExPolygon {
         // width for vertex 0, then each segment's end width).
         if crate::faithful_gate("MEDIALAXIS_NATIVE") {
             self.medial_axis_scaled(
-                min_width * crate::SCALING_FACTOR,
-                max_width * crate::SCALING_FACTOR,
+                min_width * crate::units_per_mm(),
+                max_width * crate::units_per_mm(),
                 polylines,
             );
             return;
@@ -881,7 +881,10 @@ pub fn number_polygons(expolys: &[ExPolygon]) -> usize {
 // ---------------------------------------------------------------------------
 
 /// SCALED_EPSILON (libslic3r.h): `scale_(EPSILON)`, 10 in the shim (`kMaScaledEpsilon`).
-const MA_SCALED_EPSILON: f64 = 10.0;
+#[inline(always)]
+fn ma_scaled_epsilon() -> f64 {
+    crate::libslic3r::scaled_epsilon()
+}
 /// EPSILON (libslic3r.h), `kMaEpsilon` in the shim.
 const MA_EPSILON: f64 = 1e-4;
 

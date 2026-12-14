@@ -45,7 +45,7 @@ use crate::utils::{next_idx_modulo, prev_idx_modulo};
 use std::collections::HashSet;
 
 // AvoidCrossingPerimeters.cpp — `SCALED_EPSILON` (libslic3r.h, ported as f64 = 10.0).
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 
 // Vec2d in libslic3r maps to the crate's PointF (f64 2D vector).
 type Vec2d = PointF;
@@ -838,7 +838,7 @@ fn get_default_perimeter_spacing(print_object: &crate::print_object::ObjectRef<'
     // independent of which extruder ids `object_extruders()` would return.
     // C++ `scale_(val)` is the raw macro `((val) / SCALING_FACTOR)` (libslic3r.h:81).
     let avg_extruder =
-        (print_object.print().config().nozzle_diameter / crate::libslic3r::SCALING_FACTOR) as f32;
+        (print_object.print().config().nozzle_diameter / crate::libslic3r::scaling_factor()) as f32;
     // AvoidCrossingPerimeters.cpp:488
     avg_extruder
 }
@@ -1018,7 +1018,7 @@ fn avoid_perimeters_inner(
                 ));
                 let unit_direction = vec2d_normalized(dir);
                 // out-offset new_start_point/new_end_point epsilon along the Line(new_start_point, new_end_point) for right intersection!
-                let eps = SCALED_EPSILON as i64 as f64;
+                let eps = scaled_epsilon() as i64 as f64;
                 let new_start_point = Point::new(
                     new_start_point0.x - (unit_direction.x * eps) as i64,
                     new_start_point0.y - (unit_direction.y * eps) as i64,
@@ -1105,7 +1105,7 @@ fn avoid_perimeters_inner(
                 left_idx,
                 right_idx,
                 &intersection_first.point,
-                SCALED_EPSILON as i64,
+                scaled_epsilon() as i64,
             ),
             border_idx: intersection_first.border_idx as i32,
             do_not_remove: intersection_first.do_not_remove,
@@ -1131,7 +1131,7 @@ fn avoid_perimeters_inner(
                         point: get_polygon_vertex_offset(
                             &boundaries[intersection_first.border_idx],
                             vtx_idx,
-                            SCALED_EPSILON as i64,
+                            scaled_epsilon() as i64,
                         ),
                         border_idx: intersection_first.border_idx as i32,
                         do_not_remove: false,
@@ -1145,7 +1145,7 @@ fn avoid_perimeters_inner(
                         point: get_polygon_vertex_offset(
                             &boundaries[intersection_second.border_idx],
                             (line_idx + 0) as usize,
-                            SCALED_EPSILON as i64,
+                            scaled_epsilon() as i64,
                         ),
                         border_idx: intersection_first.border_idx as i32,
                         do_not_remove: false,
@@ -1168,7 +1168,7 @@ fn avoid_perimeters_inner(
                     left_idx,
                     right_idx,
                     &intersection_second.point,
-                    SCALED_EPSILON as i64,
+                    scaled_epsilon() as i64,
                 ),
                 border_idx: intersection_second.border_idx as i32,
                 do_not_remove: intersection_second.do_not_remove,
@@ -1429,7 +1429,10 @@ fn precompute_expolygon_distances(
 
 /// libslic3r.h:84 `#define SCALED_EPSILON scale_(EPSILON)` as the double the C++ computes with:
 /// 1e-4 / 0.00001.
-const SCALED_EPSILON_D: f64 = crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR;
+#[inline]
+fn scaled_epsilon_d() -> f64 {
+    crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()
+}
 
 /// `ClipperUtils::SinglePathProvider(polygon.points)`
 fn polygon_path(polygon: &Polygon) -> Path {
@@ -1565,12 +1568,12 @@ impl<'a> ContourDistanceVisitor<'a> {
                     if param_lo > param_hi {
                         std::mem::swap(&mut param_lo, &mut param_hi);
                     }
-                    debug_assert!(param_lo > -SCALED_EPSILON_D && param_lo <= param_end + SCALED_EPSILON_D);
-                    debug_assert!(param_hi > -SCALED_EPSILON_D && param_hi <= param_end + SCALED_EPSILON_D);
+                    debug_assert!(param_lo > -scaled_epsilon_d() && param_lo <= param_end + scaled_epsilon_d());
+                    debug_assert!(param_hi > -scaled_epsilon_d() && param_hi <= param_end + scaled_epsilon_d());
                     let dist_along_contour: f64 = (param_hi - param_lo).min(param_lo + param_end - param_hi);
                     if dist_along_contour < self.dist_same_contour_accept {
                         accept = false;
-                    } else if dist < self.dist_same_contour_reject + SCALED_EPSILON_D {
+                    } else if dist < self.dist_same_contour_reject + scaled_epsilon_d() {
                         // this->point is close to foot. This point will only be accepted if the path along the contour is significantly
                         // longer than the bisector. That is, the path shall not bulge away from the bisector too much.
                         // Bulge is estimated by 0.6 of the circle circumference drawn around the bisector.
@@ -1749,7 +1752,7 @@ fn offset_ex_poly_by_contour_widths(ex_poly: &mut ExPolygon, bbox: &BoundingBox,
 fn remove_too_small_holes(ex_poly: &mut ExPolygon) {
     let mut iter = 0usize;
     while iter < ex_poly.holes.len() {
-        let out_offset_holes = offset_polygon(&ex_poly.holes[iter], ((1.0f32 as f64) / crate::libslic3r::SCALING_FACTOR) as f32);
+        let out_offset_holes = offset_polygon(&ex_poly.holes[iter], ((1.0f32 as f64) / crate::libslic3r::scaling_factor()) as f32);
         if out_offset_holes.is_empty() {
             ex_poly.holes.remove(iter);
         } else {
@@ -1763,21 +1766,21 @@ fn remove_too_small_holes(ex_poly: &mut ExPolygon) {
 // ExPolygons are handled one by one so returned ExPolygons could intersect.
 fn inner_offset(ex_polygons: &[ExPolygon], offset_dis: f64) -> Vec<ExPolygon> {
     // try different offset_dis distances
-    let min_contour_width_values: Vec<f64> = vec![offset_dis / 2.0, offset_dis, 2.0f64.mul_add(offset_dis, SCALED_EPSILON_D)];
+    let min_contour_width_values: Vec<f64> = vec![offset_dis / 2.0, offset_dis, 2.0f64.mul_add(offset_dis, scaled_epsilon_d())];
     let mut ex_poly_result: Vec<ExPolygon> = ex_polygons.to_vec();
     // remove too small holes from the ex_poly
     for ex_poly in ex_poly_result.iter_mut() {
         remove_too_small_holes(ex_poly);
     }
-    resample_expolygons(&mut ex_poly_result, offset_dis / 2.0, 0.5 / crate::libslic3r::SCALING_FACTOR);
+    resample_expolygons(&mut ex_poly_result, offset_dis / 2.0, 0.5 / crate::libslic3r::scaling_factor());
 
     for ex_poly in ex_poly_result.iter_mut() {
         let mut bbox = crate::ex_polygon::get_extents_expoly(ex_poly);
-        bbox.expand(SCALED_EPSILON_D as i64);
+        bbox.expand(scaled_epsilon_d() as i64);
 
         // Filter out expolygons smaller than 0.1mm^2
         let bbox_size = cast_d(Point::new(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y));
-        let scaled_01 = (0.1f32 as f64) / crate::libslic3r::SCALING_FACTOR;
+        let scaled_01 = (0.1f32 as f64) / crate::libslic3r::scaling_factor();
         if bbox_size.x * bbox_size.y < scaled_01 * scaled_01 {
             continue;
         }
@@ -2004,13 +2007,13 @@ fn compute_object_boundary_local_from(
     }
 
     // compute offset_dis distances for each hole per_obj
-    resample_expolygons(&mut ex_polys_per_obj, offset_dis as f64 / 2.0, 0.5 / crate::libslic3r::SCALING_FACTOR);
+    resample_expolygons(&mut ex_polys_per_obj, offset_dis as f64 / 2.0, 0.5 / crate::libslic3r::scaling_factor());
 
     for ex_poly in ex_polys_per_obj.iter_mut() {
         let mut bbox = crate::ex_polygon::get_extents_expoly(ex_poly);
-        bbox.expand(SCALED_EPSILON_D as i64);
+        bbox.expand(scaled_epsilon_d() as i64);
         let bbox_size = cast_d(Point::new(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y));
-        let scaled_01 = (0.1f32 as f64) / crate::libslic3r::SCALING_FACTOR;
+        let scaled_01 = (0.1f32 as f64) / crate::libslic3r::scaling_factor();
         if bbox_size.x * bbox_size.y < scaled_01 * scaled_01 {
             continue;
         }
@@ -2089,7 +2092,7 @@ fn get_boundary_external(
     let offset_dis: f32 = (1.5 * perimeter_spacing as f64) as f32;
     // double      min_contour_width = {offset_dis / 2.};
     let min_contour_width_values: Vec<f64> =
-        vec![offset_dis as f64 / 2.0, offset_dis as f64, 2.0f64.mul_add(offset_dis as f64, SCALED_EPSILON_D)];
+        vec![offset_dis as f64 / 2.0, offset_dis as f64, 2.0f64.mul_add(offset_dis as f64, scaled_epsilon_d())];
     let mut offset_ex_polygons: Vec<ExPolygon> = Vec::new();
 
     // Collect all holes for all printed objects and their instances, which will be printed at the same time as passed "layer".
@@ -2137,7 +2140,7 @@ pub fn init_boundary(boundary: &mut Boundary, boundary_polygons: Vec<Polygon>) {
     boundary.boundaries = boundary_polygons;
 
     let mut bbox = get_extents(&boundary.boundaries);
-    bbox.expand(SCALED_EPSILON as i64); // BoundingBox::offset(SCALED_EPSILON)
+    bbox.expand(scaled_epsilon() as i64); // BoundingBox::offset(SCALED_EPSILON)
     boundary.bbox = BoundingBoxF::from_points_minmax(
         Vec2d { x: bbox.min.x as f64, y: bbox.min.y as f64 },
         Vec2d { x: bbox.max.x as f64, y: bbox.max.y as f64 },
@@ -2423,8 +2426,8 @@ impl AvoidCrossingPerimeters {
         // Point::new_scale(x, y): Point(coord_t(scale_(x)), coord_t(scale_(y)))
         let scaled_origin = if use_external {
             Point::new(
-                (ctx.origin().x / crate::libslic3r::SCALING_FACTOR) as i64,
-                (ctx.origin().y / crate::libslic3r::SCALING_FACTOR) as i64,
+                (ctx.origin().x / crate::libslic3r::scaling_factor()) as i64,
+                (ctx.origin().y / crate::libslic3r::scaling_factor()) as i64,
             )
         } else {
             Point::new(0, 0)
@@ -2498,7 +2501,7 @@ impl AvoidCrossingPerimeters {
             let direct_length: f64 = travel.length();
             let detour: f64 = result_pl.length() - direct_length;
             let max_detour_length: f64 =
-                if opt_max_detour.1 { direct_length * 0.01 * opt_max_detour.0 } else { opt_max_detour.0 / crate::libslic3r::SCALING_FACTOR };
+                if opt_max_detour.1 { direct_length * 0.01 * opt_max_detour.0 } else { opt_max_detour.0 / crate::libslic3r::scaling_factor() };
             if detour > max_detour_length {
                 result_pl = Polyline::from_points(vec![start, end]);
                 max_detour_length_exceeded = true;
@@ -2558,7 +2561,7 @@ impl AvoidCrossingPerimeters {
         }
 
         let mut bbox_slice = crate::ex_polygon::get_extents(lslices);
-        bbox_slice.expand(SCALED_EPSILON_D as i64);
+        bbox_slice.expand(scaled_epsilon_d() as i64);
 
         self.m_grid_lslice.set_bbox(bbox_slice);
         //FIXME 1mm grid?
@@ -2673,8 +2676,8 @@ impl LiveLayerInputs {
                 instance_shifts: vec![match o.instance_shift {
                     Some((x, y)) => Point::new(x, y),
                     None => Point::new(
-                        (o.slice_center_offset.0 / crate::libslic3r::SCALING_FACTOR).round() as i64,
-                        (o.slice_center_offset.1 / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                        (o.slice_center_offset.0 / crate::libslic3r::scaling_factor()).round() as i64,
+                        (o.slice_center_offset.1 / crate::libslic3r::scaling_factor()).round() as i64,
                     ),
                 }],
             });
@@ -2738,7 +2741,7 @@ impl TravelContext for LiveTravelContext<'_> {
         let perimeter_spacing: f32 = self.inputs.perimeter_spacing_external;
         let offset_dis: f32 = (1.5 * perimeter_spacing as f64) as f32;
         let min_contour_width_values: Vec<f64> =
-            vec![offset_dis as f64 / 2.0, offset_dis as f64, 2.0f64.mul_add(offset_dis as f64, SCALED_EPSILON_D)];
+            vec![offset_dis as f64 / 2.0, offset_dis as f64, 2.0f64.mul_add(offset_dis as f64, scaled_epsilon_d())];
         let mut offset_ex_polygons: Vec<ExPolygon> = Vec::new();
         if boundary_cache.built_for_print_z != self.inputs.print_z {
             boundary_cache.per_object.clear();
@@ -2840,7 +2843,7 @@ mod legacy {
                     left_idx,
                     right_idx,
                     &intersection_first.point,
-                    SCALED_EPSILON_D as i64,
+                    scaled_epsilon_d() as i64,
                 ),
                 border_idx: intersection_first.border_idx as i32,
                 do_not_remove: false,
@@ -2865,7 +2868,7 @@ mod legacy {
                             point: get_polygon_vertex_offset(
                                 &boundaries[intersection_first.border_idx],
                                 if line_idx + 1 == size { 0 } else { (line_idx + 1) as usize },
-                                SCALED_EPSILON_D as i64,
+                                scaled_epsilon_d() as i64,
                             ),
                             border_idx: intersection_first.border_idx as i32,
                             do_not_remove: false,
@@ -2876,7 +2879,7 @@ mod legacy {
                     let mut line_idx = intersection_first.line_idx as i32;
                     while line_idx != intersection_second.line_idx as i32 {
                         result.push(TravelPoint {
-                            point: get_polygon_vertex_offset(&boundaries[intersection_second.border_idx], (line_idx + 0) as usize, SCALED_EPSILON_D as i64),
+                            point: get_polygon_vertex_offset(&boundaries[intersection_second.border_idx], (line_idx + 0) as usize, scaled_epsilon_d() as i64),
                             border_idx: intersection_first.border_idx as i32,
                             do_not_remove: false,
                         });
@@ -2897,7 +2900,7 @@ mod legacy {
                         left_idx,
                         right_idx,
                         &intersection_second.point,
-                        SCALED_EPSILON_D as i64,
+                        scaled_epsilon_d() as i64,
                     ),
                     border_idx: intersection_second.border_idx as i32,
                     do_not_remove: false,
@@ -2958,7 +2961,7 @@ mod legacy {
 
                     path_length += norm(&possible_new_next.point, &travel[point_idx_2 - 1].point);
                     let shortcut_length: f64 = norm(&possible_new_next.point, &current.point);
-                    if (path_length - shortcut_length) <= 10.0 / crate::libslic3r::SCALING_FACTOR {
+                    if (path_length - shortcut_length) <= 10.0 / crate::libslic3r::scaling_factor() {
                         continue;
                     }
 
@@ -3086,8 +3089,8 @@ mod legacy {
             //FIXME ???
             // If any part of the polygon is missing after shrinking, then for misisng parts are is used the boundary of the slice.
             let missing_perimeter_boundary: Vec<ExPolygon> = offset_ex(
-                &diff_ex(&boundary, &offset_ex(&perimeter_boundary, perimeter_offset + (SCALED_EPSILON_D as f32) / 2.0f32)),
-                perimeter_offset + SCALED_EPSILON_D as f32,
+                &diff_ex(&boundary, &offset_ex(&perimeter_boundary, perimeter_offset + (scaled_epsilon_d() as f32) / 2.0f32)),
+                perimeter_offset + scaled_epsilon_d() as f32,
             );
             perimeter_boundary = offset_ex(&perimeter_boundary, perimeter_offset);
             perimeter_boundary.extend(missing_perimeter_boundary);
@@ -3194,11 +3197,11 @@ mod legacy {
             self.m_external.boundaries = to_polygons(&get_boundary_external(layer, owner));
 
             let mut bbox = get_extents(&self.m_internal.boundaries);
-            bbox.expand(SCALED_EPSILON_D as i64);
+            bbox.expand(scaled_epsilon_d() as i64);
             let mut bbox_external = get_extents(&self.m_external.boundaries);
-            bbox_external.expand(SCALED_EPSILON_D as i64);
+            bbox_external.expand(scaled_epsilon_d() as i64);
             let mut bbox_slice = crate::ex_polygon::get_extents(&layer.lslices);
-            bbox_slice.expand(SCALED_EPSILON_D as i64);
+            bbox_slice.expand(scaled_epsilon_d() as i64);
 
             self.m_internal.bbox = BoundingBoxF::from_points_minmax(
                 Vec2d { x: bbox.min.x as f64, y: bbox.min.y as f64 },
@@ -3290,7 +3293,7 @@ pub mod native_test_api {
     pub fn any_expolygon_contains(ex_polygons: &[ExPolygon], travel: &[Point]) -> bool {
         let bboxes: Vec<BoundingBox> = ex_polygons.iter().map(crate::ex_polygon::get_extents_expoly).collect();
         let mut bbox_slice = crate::ex_polygon::get_extents(ex_polygons);
-        bbox_slice.expand(SCALED_EPSILON_D as i64);
+        bbox_slice.expand(scaled_epsilon_d() as i64);
         let mut grid = EdgeGrid::new();
         grid.set_bbox(bbox_slice);
         grid.create_from_polygons(&to_polygons(ex_polygons), crate::scaled(1.0));

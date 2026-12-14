@@ -467,7 +467,7 @@ pub mod areas {
     use crate::clipper_utils::ApplySafetyOffset;
     use crate::config::ConfigOptionResolver;
     use crate::geometry::{polygons_reverse, ExPolygon, ExPolygons, Point, Polygon, Polygons};
-    use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON};
     use crate::object_id::ObjectID;
     use crate::print::faithful::{Print, PrintInstance, PrintObject};
     use crate::support::support_common::{cu, cu_expolygon};
@@ -482,12 +482,15 @@ pub mod areas {
     pub const BT_NO_BRIM: i32 = 5;
 
     /// libslic3r.h:62-64 `RESOLUTION = 0.0125`, `SCALED_RESOLUTION (RESOLUTION / SCALING_FACTOR)`.
-    pub const SCALED_RESOLUTION: f64 = 0.0125 / SCALING_FACTOR;
+    #[inline]
+    pub fn scaled_resolution() -> f64 {
+        0.0125 / crate::libslic3r::scaling_factor()
+    }
 
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
     pub(super) fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
 
     /// `object->config().<key>.value` of a float option.
@@ -808,7 +811,7 @@ pub mod areas {
     /// `flowWidth = print.brim_flow().scaled_spacing() * SCALING_FACTOR`.
     fn brim_width_auto(print: &Print, object: &PrintObject) -> f64 {
         let brim_width_auto = object_config_float(object, "brim_width");
-        let flow_width = print.brim_flow().expect("brim flow").scaled_spacing() as f64 * SCALING_FACTOR;
+        let flow_width = print.brim_flow().expect("brim flow").scaled_spacing() as f64 * crate::libslic3r::scaling_factor();
         (brim_width_auto / flow_width / 2.0).floor() * flow_width * 2.0
     }
 
@@ -824,7 +827,7 @@ pub mod areas {
         brim_width_map: &mut BTreeMap<ObjectID, f64>,
     ) -> ExPolygons {
         // Brim.cpp:204 — scaled<double>(print.config().resolution.value)
-        let scaled_resolution = print_config_float(print, "resolution") / SCALING_FACTOR;
+        let scaled_resolution = print_config_float(print, "resolution") / crate::libslic3r::scaling_factor();
 
         // Brim.cpp:206-210
         debug_assert!(print.objects().len() == bottom_layers_expolygons.len());
@@ -1005,7 +1008,7 @@ pub mod areas {
                         for ex_poly in &object.layers()[0].lslices {
                             if (brim_type == BT_OUTER_ONLY || brim_type == BT_OUTER_AND_INNER || brim_type == BT_AUTO_BRIM) && is_top_outer_brim {
                                 brim_area_object.extend(diff_ex_ee(
-                                    &offset_ex_polygon(&ex_poly.contour, brim_width + brim_offset, JoinType::jtRound, SCALED_RESOLUTION),
+                                    &offset_ex_polygon(&ex_poly.contour, brim_width + brim_offset, JoinType::jtRound, scaled_resolution()),
                                     &offset_ex_polygon(&ex_poly.contour, brim_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
                                 ));
                             }
@@ -1050,7 +1053,7 @@ pub mod areas {
                                 //BBS: no brim offset for supports
                                 if (brim_type == BT_OUTER_ONLY || brim_type == BT_OUTER_AND_INNER || brim_type == BT_AUTO_BRIM) && is_top_outer_brim {
                                     brim_area_support.extend(cu::diff_ex(
-                                        &cu::offset_polygon(support_contour, brim_width, JoinType::jtRound, SCALED_RESOLUTION),
+                                        &cu::offset_polygon(support_contour, brim_width, JoinType::jtRound, scaled_resolution()),
                                         &cu::offset_polygon(support_contour, 0.0, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
                                         ApplySafetyOffset::No,
                                     ));
@@ -1252,7 +1255,7 @@ pub mod areas {
                                     no_brim_area_object.push(ex_poly.clone());
                                 } else {
                                     brim_area_object.extend(diff_ex_ee(
-                                        &offset_ex_polygon(&ex_poly.contour, brim_width + brim_offset, JoinType::jtRound, SCALED_RESOLUTION),
+                                        &offset_ex_polygon(&ex_poly.contour, brim_width + brim_offset, JoinType::jtRound, scaled_resolution()),
                                         &offset_ex_polygon(&ex_poly.contour, brim_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
                                     ));
                                 }
@@ -1300,7 +1303,7 @@ pub mod areas {
                                 if brim_type == BT_OUTER_ONLY || brim_type == BT_OUTER_AND_INNER || brim_type == BT_AUTO_BRIM {
                                     if !top_outer_brim {
                                         brim_area_support.extend(diff_ex_ee(
-                                            &offset_ex_polygon(support_contour, brim_width + brim_offset, JoinType::jtRound, SCALED_RESOLUTION),
+                                            &offset_ex_polygon(support_contour, brim_width + brim_offset, JoinType::jtRound, scaled_resolution()),
                                             &offset_ex_polygon(support_contour, brim_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
                                         ));
                                     }
@@ -1389,7 +1392,7 @@ pub mod auto_width {
     use crate::flow::{Flow, FlowRole};
     use crate::geometry::geometry::eigen;
     use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon};
-    use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON};
     use crate::model::{ExtruderParams, Model, ModelObject, ModelVolume};
     use crate::print::faithful::{Print, PrintObject};
     use crate::support::support_common::cu;
@@ -1401,7 +1404,7 @@ pub mod auto_width {
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
     fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
 
     /// Brim.cpp:565-572, 592-600: the extruders of the external perimeters of the regions of the
@@ -1492,7 +1495,7 @@ pub mod auto_width {
         }
         let bbox_x = bbox2.size().x as i32 as f64;
         let bbox_y = bbox2.size().y as i32 as f64;
-        let thermal_length = bbox_x.mul_add(bbox_x, bbox_y * bbox_y).sqrt() * SCALING_FACTOR;
+        let thermal_length = bbox_x.mul_add(bbox_x, bbox_y * bbox_y).sqrt() * crate::libslic3r::scaling_factor();
         (bbox2, thermal_length)
     }
 
@@ -1527,16 +1530,16 @@ pub mod auto_width {
                 iyy = -1.0e30;
             }
         }
-        ixx = ixx * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR;
-        iyy = iyy * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR;
+        ixx = ixx * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor();
+        iyy = iyy * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor();
 
         // Brim.cpp:750-756 — bounding box of the expolygons of the first layer of the volume
         let (bbox2, thermal_length) = thermal_length_of(expolys);
         let thermal_length_ref = Model::get_thermal_length(model_volume_ptr, object, extruder_params);
 
         // Brim.cpp:758
-        let a = height / ixx * (bbox2.size().y as i32 as f64 * SCALING_FACTOR);
-        let b = height / iyy * (bbox2.size().x as i32 as f64 * SCALING_FACTOR);
+        let a = height / ixx * (bbox2.size().y as i32 as f64 * crate::libslic3r::scaling_factor());
+        let b = height / iyy * (bbox2.size().x as i32 as f64 * crate::libslic3r::scaling_factor());
         let height_to_area = if a < b { b } else { a };
         // Brim.cpp:759
         let h30 = if 30.0 < height { 30.0 } else { height };
@@ -1600,8 +1603,8 @@ pub mod auto_width {
                 iyy = -1.0e30;
             }
         }
-        ixx = ixx * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR;
-        iyy = iyy * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR * SCALING_FACTOR;
+        ixx = ixx * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor();
+        iyy = iyy * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor();
 
         // Brim.cpp:800-806 — bounding box of the expolygons of the first layer of the volume
         let (bbox2, thermal_length) = thermal_length_of(expolys);
@@ -1616,8 +1619,8 @@ pub mod auto_width {
         }
 
         // Brim.cpp:808
-        let a = height / ixx * (bbox2.size().y as i32 as f64 * SCALING_FACTOR);
-        let b = height / iyy * (bbox2.size().x as i32 as f64 * SCALING_FACTOR);
+        let a = height / ixx * (bbox2.size().y as i32 as f64 * crate::libslic3r::scaling_factor());
+        let b = height / iyy * (bbox2.size().x as i32 as f64 * crate::libslic3r::scaling_factor());
         let height_to_area = (if a < b { b } else { a }) * height / 1920.0;
         // Brim.cpp:809
         let h30 = if 30.0 < height { 30.0 } else { height };
@@ -1655,8 +1658,8 @@ pub mod auto_width {
         let mut model_trsf = trsf.get_matrix(true, false, false, false);
         let center_offset = object.center_offset();
         // `pretranslate` of an affine transform adds to its translation (Eigen Transform.h).
-        model_trsf[(0, 3)] += -(center_offset.x as f64 * SCALING_FACTOR);
-        model_trsf[(1, 3)] += -(center_offset.y as f64 * SCALING_FACTOR);
+        model_trsf[(0, 3)] += -(center_offset.x as f64 * crate::libslic3r::scaling_factor());
+        model_trsf[(1, 3)] += -(center_offset.y as f64 * crate::libslic3r::scaling_factor());
         model_trsf[(2, 3)] += 0.0;
         // Brim.cpp:831-858
         for pt in &brim_ear_points {
@@ -1677,7 +1680,7 @@ pub mod auto_width {
             let mut point_round = Polygon::default();
             let mut brim_width: f32 = ((scale_(pt.head_front_radius as f64) / flow_width / 2.0).floor() * flow_width * 2.0) as f32;
             if is_outer_brim {
-                let flow_width_scale = flow_width / SCALING_FACTOR;
+                let flow_width_scale = flow_width / crate::libslic3r::scaling_factor();
                 brim_width = ((brim_width as f64 / flow_width_scale / 2.0).floor() * flow_width_scale * 2.0) as f32;
             }
             // Brim.cpp:847 — `coord_t size_ear = (brim_width - brim_offset - flow.scaled_spacing())`, in float
@@ -1752,7 +1755,7 @@ pub mod loops {
         append_and_translate, append_and_translate_map, append_and_translate_polygons, diff_ex_ee, expolygon_of_contour, first_support_layer_contours,
         get_object, get_print_bottom_layers_expolygons, get_top_level_objects_with_brim, inner_brim_area, inner_brim_area_map, object_config_float,
         object_config_int, offset_ex_polygon, print_config_float, scale_, support_material_extruder_of, top_level_outer_brim_area,
-        top_level_outer_brim_islands, BrimWritten, BT_AUTO_BRIM, BT_BRIM_EARS, BT_INNER_ONLY, BT_NO_BRIM, BT_OUTER_AND_INNER, BT_OUTER_ONLY, SCALED_RESOLUTION,
+        top_level_outer_brim_islands, BrimWritten, BT_AUTO_BRIM, BT_BRIM_EARS, BT_INNER_ONLY, BT_NO_BRIM, BT_OUTER_AND_INNER, BT_OUTER_ONLY, scaled_resolution,
     };
     use super::auto_width::{bed_support_islands, config_brim_width_by_volume_groups, get_temperature_from_extruder, getadhesion_coeff, make_brim_ears};
     use super::optimize_polylines_by_reversing;
@@ -1763,7 +1766,7 @@ pub mod loops {
     use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
     use crate::flow::{Flow, FlowResult};
     use crate::geometry::{polygons_reverse, ExPolygon, ExPolygons, Line, Point, Polygon, Polygons, Polyline, Polylines};
-    use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON};
     use crate::model::{ExtruderParams, GlobalSpeedMap, Model, ModelVolume};
     use crate::object_id::ObjectID;
     use crate::print::faithful::{Print, PrintInstance};
@@ -1772,7 +1775,7 @@ pub mod loops {
 
     /// `scaled<double>(print.config().resolution.value)` (Point.hpp:524-530)
     fn scaled_resolution_of(print: &Print) -> f64 {
-        print_config_float(print, "resolution") / SCALING_FACTOR
+        print_config_float(print, "resolution") / crate::libslic3r::scaling_factor()
     }
 
     /// `print.config().<key>.value` of a bool option.
@@ -1942,7 +1945,7 @@ pub mod loops {
                 // the leftover opens a gap where the loops offset from both sides of the area meet.
                 let object_flow: Flow = print.multi_diameter_brim_flow(object, object_with_extruder.1)?;
                 let object_scaled_flow_width: f32 = object_flow.scaled_spacing() as f32;
-                let flow_width: f64 = object_flow.scaled_spacing() as f64 * SCALING_FACTOR;
+                let flow_width: f64 = object_flow.scaled_spacing() as f64 * crate::libslic3r::scaling_factor();
                 let mut brim_width: f32 = scale_((object_config_float(object, "brim_width") / flow_width / 2.0).floor() * flow_width * 2.0) as f32;
                 let _scaled_additional_brim_width: f32 = scale_((5.0 / flow_width / 2.0).floor() * flow_width * 2.0) as f32;
                 let _scaled_half_min_adh_length: f32 = scale_(1.1) as f32;
@@ -2036,12 +2039,12 @@ pub mod loops {
                                 let contour_hole_index = inner_island_hole_index(&holes_area, &ex_poly.contour);
 
                                 // BBS: inner and outer boundary are offset from the same polygon incase of round off error.
-                                let inner_expoly = offset_ex_polygon(&ex_poly.contour, brim_offset, JoinType::jtRound, SCALED_RESOLUTION);
+                                let inner_expoly = offset_ex_polygon(&ex_poly.contour, brim_offset, JoinType::jtRound, scaled_resolution());
                                 let outer_expoly: ExPolygons = if use_brim_ears {
                                     make_brim_ears(print, object, flow_width, brim_offset, &object_flow, true)
                                     //outerExpoly = offset_ex(outerExpoly, brim_width_mod, jtRound, SCALED_RESOLUTION);
                                 } else {
-                                    cu::offset_ex_expolygons(&inner_expoly, brim_width_mod, JoinType::jtRound, SCALED_RESOLUTION)
+                                    cu::offset_ex_expolygons(&inner_expoly, brim_width_mod, JoinType::jtRound, scaled_resolution())
                                 };
 
                                 if contour_hole_index < 0 {
@@ -2088,7 +2091,7 @@ pub mod loops {
                         }
                     }
                     // Brim.cpp:1052-1053
-                    let object_island = cu::offset_ex_expolygons(&object.layers()[0].lslices, brim_offset, JoinType::jtRound, SCALED_RESOLUTION);
+                    let object_island = cu::offset_ex_expolygons(&object.layers()[0].lslices, brim_offset, JoinType::jtRound, scaled_resolution());
                     no_brim_area_object.extend(object_island.iter().cloned());
 
                     // Brim.cpp:1055-1065
@@ -2196,7 +2199,7 @@ pub mod loops {
                 };
             if !printable_area.is_empty() {
                 outside_printable_area_by_extruder[physical_ext as usize] = cu::diff_ex(
-                    &cu::offset(printable_area, scale_(30.0) as f32, JoinType::jtRound, SCALED_RESOLUTION),
+                    &cu::offset(printable_area, scale_(30.0) as f32, JoinType::jtRound, scaled_resolution()),
                     printable_area,
                     ApplySafetyOffset::No,
                 );
@@ -2279,7 +2282,7 @@ pub mod loops {
                 // on one thread the indices come in ascending order, which is the order ported.
                 let mut retained: Vec<usize> = Vec::new();
                 for ia in 0..temp_areas.len() {
-                    let offseted_ta = cu_expolygon::offset_ex(&temp_areas[ia], (brim_flow_scaled_spacing * 2) as f32, JoinType::jtRound, SCALED_RESOLUTION);
+                    let offseted_ta = cu_expolygon::offset_ex(&temp_areas[ia], (brim_flow_scaled_spacing * 2) as f32, JoinType::jtRound, scaled_resolution());
                     if cu_expolygon::overlaps_expolygons(&offseted_ta, &object_islands) || cu_expolygon::overlaps_expolygons(&offseted_ta, &other_ex_polys) {
                         retained.push(ia);
                     }
@@ -2604,13 +2607,13 @@ pub mod loops {
                         let mut hole_island_pair: BTreeMap<usize, Polygons> = BTreeMap::new();
                         for ex_poly in &object.layers()[0].lslices {
                             let mut counter: Polygon = ex_poly.contour.clone();
-                            save_polygon_if_is_inner_island(&holes_area, &mut counter, &mut hole_island_pair, SCALED_RESOLUTION);
+                            save_polygon_if_is_inner_island(&holes_area, &mut counter, &mut hole_island_pair, scaled_resolution());
                         }
                         let mut hole_island_pair_supports: BTreeMap<usize, Polygons> = BTreeMap::new();
                         if !object.support_layers().is_empty() {
                             for support_contour in &first_support_layer_contours(object) {
                                 let mut counter: Polygon = support_contour.clone();
-                                save_polygon_if_is_inner_island(&holes_area, &mut counter, &mut hole_island_pair_supports, SCALED_RESOLUTION);
+                                save_polygon_if_is_inner_island(&holes_area, &mut counter, &mut hole_island_pair_supports, scaled_resolution());
                             }
                         }
 
@@ -2641,9 +2644,9 @@ pub mod loops {
                                     let inner_islands: Polygons = cu::offset(second, brim_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
                                     //offset to keep away from hole
                                     let brimable_area: Polygons = cu::offset_polygon(&holes_area[*first], -brim_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
-                                    let mut contour: Polygons = cu::offset(&inner_islands, brim_offset + brim_width, JoinType::jtRound, SCALED_RESOLUTION);
+                                    let mut contour: Polygons = cu::offset(&inner_islands, brim_offset + brim_width, JoinType::jtRound, scaled_resolution());
                                     for poly in &mut contour {
-                                        poly.douglas_peucker(SCALED_RESOLUTION);
+                                        poly.douglas_peucker(scaled_resolution());
                                     }
 
                                     //BBS: save all inner island and inner island brim area here, which is necesary if generate inner brim for holes
@@ -2684,9 +2687,9 @@ pub mod loops {
                                     //offset to keep away from hole
                                     let brimable_area: Polygons =
                                         cu::offset_polygon(&holes_area[*first], -(flow_scaled_spacing as f32), cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
-                                    let mut contour: Polygons = cu::offset(&inner_islands, brim_width, JoinType::jtRound, SCALED_RESOLUTION);
+                                    let mut contour: Polygons = cu::offset(&inner_islands, brim_width, JoinType::jtRound, scaled_resolution());
                                     for poly in &mut contour {
-                                        poly.douglas_peucker(SCALED_RESOLUTION);
+                                        poly.douglas_peucker(scaled_resolution());
                                     }
 
                                     //BBS: save all inner island and inner island brim area here, which is necesary if generate inner brim for holes
@@ -2840,7 +2843,7 @@ pub mod loops {
         let mut loops: Polygons = Vec::new();
 
         // Brim.cpp:1712-1716
-        let resolution: f64 = 0.0125 / SCALING_FACTOR;
+        let resolution: f64 = 0.0125 / crate::libslic3r::scaling_factor();
         let flow_scaled_spacing: f32 = flow.scaled_spacing() as f32;
         let mut islands_ex: ExPolygons = island_area_ex.clone();
         for poly_ex in &mut islands_ex {

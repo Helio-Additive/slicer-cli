@@ -13,6 +13,9 @@
 //! One engine per process, as one program is one engine in C++. A program installs its engine
 //! before it uses this crate: `libslic3r_bambu::install()`.
 
+use crate::config::{ConfigOption, ConfigOptionDef};
+use crate::print_config::config_def::{PrintConfigDef, StaticPrintConfigClass};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// What the shared code asks its engine. Implementations cite their engine's file and line.
@@ -35,6 +38,39 @@ pub trait Engine: Send + Sync {
 
     /// `GCODEVIEWER_APP_KEY` (libslic3r.h).
     fn gcodeviewer_app_key(&self) -> &'static str;
+
+    /// `SCALING_FACTOR` (libslic3r.h): the millimetres one coordinate unit stands for.
+    fn scaling_factor(&self) -> f64;
+
+    /// `PrintConfigDef::PrintConfigDef()` (PrintConfig.cpp): the engine's table of settings. `def` holds
+    /// Bambu Studio's; an engine whose table differs removes, changes and adds options.
+    fn print_config_def(&self, def: &mut PrintConfigDef);
+
+    /// PrintConfig.hpp, PRINT_CONFIG_CLASS_DEFINE: the engine's static configuration classes and their members.
+    fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass];
+
+    /// A member of those classes whose class is an enum, default-constructed; `None` for any other class.
+    fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>>;
+
+    /// `StaticPrintConfig::StaticCache::finalize()` (PrintConfig.hpp), for one member: its value from the
+    /// default of its definition.
+    fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef);
+}
+
+// The installed engine's scale, as bits: read in every geometry loop, so kept beside the engine
+// and not asked of it. Before an engine is installed it is the base's, Bambu Studio's
+// (libslic3r.h:58); nothing can be sliced before one is.
+static SCALING_FACTOR: AtomicU64 = AtomicU64::new(0.00001_f64.to_bits());
+static UNITS_PER_MM: AtomicU64 = AtomicU64::new(100_000.0_f64.to_bits());
+
+#[inline(always)]
+pub(crate) fn scaling_factor() -> f64 {
+    f64::from_bits(SCALING_FACTOR.load(Ordering::Relaxed))
+}
+
+#[inline(always)]
+pub(crate) fn units_per_mm() -> f64 {
+    f64::from_bits(UNITS_PER_MM.load(Ordering::Relaxed))
 }
 
 static INSTALLED: OnceLock<&'static dyn Engine> = OnceLock::new();
@@ -55,12 +91,22 @@ fn title(engine: &dyn Engine) -> String {
 
 /// Makes `engine` answer for this process. Installing the same engine again changes nothing.
 pub fn install(engine: &'static dyn Engine) -> Result<(), AlreadyInstalled> {
-    let installed = *INSTALLED.get_or_init(|| engine);
+    let installed = *INSTALLED.get_or_init(|| {
+        let scale = engine.scaling_factor();
+        SCALING_FACTOR.store(scale.to_bits(), Ordering::Relaxed);
+        UNITS_PER_MM.store((1.0 / scale).round().to_bits(), Ordering::Relaxed);
+        engine
+    });
     // The key is what tells the apps apart; two engine values without fields may share an address.
     if installed.slic3r_app_key() == engine.slic3r_app_key() && installed.slic3r_version() == engine.slic3r_version() {
         return Ok(());
     }
     Err(AlreadyInstalled { installed: title(installed), refused: title(engine) })
+}
+
+/// The installed engine, or `None` before a program has chosen one.
+pub fn installed() -> Option<&'static dyn Engine> {
+    INSTALLED.get().copied()
 }
 
 /// The installed engine.
@@ -119,6 +165,19 @@ mod bambu_pin {
         }
         fn gcodeviewer_app_key(&self) -> &'static str {
             bambu_version::GCODEVIEWER_APP_KEY
+        }
+        fn scaling_factor(&self) -> f64 {
+            0.00001 // libslic3r.h:58
+        }
+        fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
+        fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
+            crate::print_config::config_def::STATIC_PRINT_CONFIG_CLASSES
+        }
+        fn new_static_member(&self, cls: &str) -> Option<Box<dyn super::ConfigOption>> {
+            crate::print_config::config_def::new_static_enum_member(cls)
+        }
+        fn set_static_default(&self, opt: &mut dyn super::ConfigOption, def: &super::ConfigOptionDef) {
+            crate::print_config::config_def::set_static_default(opt, def)
         }
     }
 }

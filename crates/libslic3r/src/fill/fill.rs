@@ -43,7 +43,7 @@ use crate::geometry::{
     Polygon,
 };
 use crate::layer::{Layer, LayerRegion};
-use crate::libslic3r::{scale, EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{scale, EPSILON, scaled_epsilon};
 use crate::print_config::InfillPattern;
 use crate::surface::SurfaceType;
 use crate::Coord;
@@ -360,7 +360,7 @@ pub fn is_narrow_infill_area(expolygon: &ExPolygon) -> bool {
     if crate::faithful_gate("NARROW_BBOX_EARLYOUT") {
         let bb = expolygon.contour.bounding_box();
         let min_side = std::cmp::min(bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-        if (min_side as f64) < 2.0 * NARROW_INFILL_AREA_THRESHOLD * crate::SCALING_FACTOR {
+        if (min_side as f64) < 2.0 * NARROW_INFILL_AREA_THRESHOLD * crate::units_per_mm() {
             return true;
         }
     }
@@ -1088,7 +1088,7 @@ fn group_fills_lower(
                     &surfaces_polygons,
                     crate::unscale(distance_between_surfaces / 2),
                     crate::unscale(distance_between_surfaces / 2)
-                        + 10.0 / crate::SCALING_FACTOR,
+                        + 10.0 / crate::units_per_mm(),
                 ),
             );
             // FIXME why the voids are added to collapsed here? First it is expensive, second the result may lead to some unwanted regions being
@@ -1233,7 +1233,7 @@ fn group_fills_lower(
                         && !intersection_ex_expolygons_polygons(
                             &crate::clipper_utils::offset_expolygons_clib_scaled(
                                 std::slice::from_ref(&surface_fills[i].expolygons[j]),
-                                (SCALED_EPSILON as f32) as f64,
+                                (scaled_epsilon() as f32) as f64,
                                 OffsetJoinType::Miter,
                             ),
                             &clipped_internals,
@@ -1697,9 +1697,9 @@ impl Layer {
                 }
                 // Fill.cpp:1191-1196 Trim the top surfaces with half the nozzle diameter.
                 let ironing_areas_offset: f64 = if ironing_params.inset == 0. {
-                    ((0.5 * nozzle_dmr) / crate::libslic3r::SCALING_FACTOR) as f32 as f64
+                    ((0.5 * nozzle_dmr) / crate::libslic3r::scaling_factor()) as f32 as f64
                 } else {
-                    ironing_params.inset / crate::libslic3r::SCALING_FACTOR
+                    ironing_params.inset / crate::libslic3r::scaling_factor()
                 };
                 let trimmed: Vec<Polygon> = Offset::offset(self.lslices.as_slice(), (-ironing_areas_offset) as f32, DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT);
                 ironing_areas = IntersectionEx::intersection_ex(polys.as_slice(), trimmed.as_slice(), ApplySafetyOffset::No);
@@ -1714,7 +1714,7 @@ impl Layer {
                 let b = f.base_mut();
                 b.spacing = ironing_params.line_spacing;
                 b.angle = ironing_params.angle as f32;
-                b.link_max_length = ((3. * b.spacing) / crate::libslic3r::SCALING_FACTOR) as Coord;
+                b.link_max_length = ((3. * b.spacing) / crate::libslic3r::scaling_factor()) as Coord;
             }
             let spacing = ironing_params.line_spacing;
             let extrusion_height = ironing_params.height * spacing / nozzle_dmr;

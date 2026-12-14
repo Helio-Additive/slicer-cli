@@ -33,7 +33,7 @@ use crate::clipper_utils::{intersection_pl, offset_polyline};
 use crate::flow::Flow;
 use crate::geometry::{foot_pt, ExPolygon, Line, Point, Polygon, Polyline, Polylines};
 use crate::libslic3r::EPSILON;
-use crate::{scale, unscale, CoordF, SCALING_FACTOR};
+use crate::{scale, unscale, CoordF};
 
 // ExtrusionEntity.cpp:12
 // #define L(s) (s)
@@ -482,7 +482,7 @@ impl ExtrusionPath {
         // SCALING_FACTOR in double (no rounding to an integer), the result is cast
         // to float and the epsilon added in float.
         let delta = if crate::faithful_gate("COVERED_WIDTH_F32") {
-            (((self.width as f32 / 2.0f32) as f64 / crate::libslic3r::SCALING_FACTOR) as f32)
+            (((self.width as f32 / 2.0f32) as f64 / crate::libslic3r::scaling_factor()) as f32)
                 + scaled_epsilon
         } else {
             scale(self.width / 2.0) as f32 + scaled_epsilon
@@ -584,9 +584,9 @@ impl ExtrusionPath {
         // differs from a division by 1e5 by an ulp in 45% of the native cases); off = the
         // earlier division by the crate's 100000.
         if crate::faithful_gate("EXTRUSION_ENTITY_PIN") {
-            self.mm3_per_mm * (self.length() * crate::libslic3r::SCALING_FACTOR)
+            self.mm3_per_mm * (self.length() * crate::libslic3r::scaling_factor())
         } else {
-            self.mm3_per_mm * (self.length() / SCALING_FACTOR)
+            self.mm3_per_mm * (self.length() / crate::units_per_mm())
         }
     }
 
@@ -1694,7 +1694,7 @@ impl ExtrusionLoopSloped {
             // ExtrusionEntity.cpp:572
             // libslic3r.h:82 `unscale_(val)` is `(val) * SCALING_FACTOR` (0.00001), a multiplication; the crate's
             // SCALING_FACTOR is its inverse, and a division by it differs by an ulp (R1035 native test).
-            let path_len = original_paths[path_iter].length() * crate::libslic3r::SCALING_FACTOR;
+            let path_len = original_paths[path_iter].length() * crate::libslic3r::scaling_factor();
             // ExtrusionEntity.cpp:573
             if path_len > remaining_length {
                 // Split current path into slope and non-slope part
@@ -1706,7 +1706,7 @@ impl ExtrusionLoopSloped {
                 // Reproduce the unrounded multiply rather than `scale()` (which rounds to i64).
                 // libslic3r.h:81 `scale_(val)` is `(val) / SCALING_FACTOR`, a division by 0.00001.
                 original_paths[path_iter].polyline.split_at_length(
-                    remaining_length / crate::libslic3r::SCALING_FACTOR,
+                    remaining_length / crate::libslic3r::scaling_factor(),
                     &mut slope_path,
                     &mut flat_path,
                 );
@@ -1817,7 +1817,7 @@ impl ExtrusionLoopSloped {
         // C++ `scale_(val)` (libslic3r.h:81) is the unrounded `val / SCALING_FACTOR`
         // (= val * 100000), not the rounded integer `scale()`. Reproduce the raw multiply.
         if self.role() == ExtrusionRole::Perimeter {
-            clip_dist = self.slope_path_length() / crate::libslic3r::SCALING_FACTOR * SLOPE_INNER_OUTER_WALL_GAP;
+            clip_dist = self.slope_path_length() / crate::libslic3r::scaling_factor() * SLOPE_INNER_OUTER_WALL_GAP;
         }
 
         // ExtrusionEntity.cpp:358 — std::vector<ExtrusionPathSloped> &start_slope = this->starts;
@@ -1849,7 +1849,7 @@ impl ExtrusionLoopSloped {
         for start_ep in &self.starts {
             // libslic3r.h:82 `unscale_`: a multiplication by 0.00001; `total_length += x * S` is one expression,
             // fused by clang (fma).
-            total_length = start_ep.length().mul_add(crate::libslic3r::SCALING_FACTOR, total_length);
+            total_length = start_ep.length().mul_add(crate::libslic3r::scaling_factor(), total_length);
         }
         // ExtrusionEntity.cpp:381
         total_length
@@ -1870,7 +1870,7 @@ impl ExtrusionLoopSloped {
         // ExtrusionEntity.cpp:391-397
         for start_ep in &mut self.starts {
             start_ep.slope_begin.speed_record = speed_update;
-            count_length = start_ep.length().mul_add(crate::libslic3r::SCALING_FACTOR, count_length);
+            count_length = start_ep.length().mul_add(crate::libslic3r::scaling_factor(), count_length);
             // mapping speed for each path; clang contracts `speed_base + d * r` into fma(d, r, speed_base).
             start_ep.slope_end.speed_record =
                 (self.target_speed - speed_base).mul_add(count_length / total_length, speed_base);
@@ -2332,7 +2332,7 @@ pub fn extrusion_entities_append_paths_with_wipe(
     // (Point.hpp:536-541: Tin = float, a float division truncated), and the norms are Eigen's
     // `sqrt(x*x + y*y)` (`norm()`, `normalized()`); =0 rounds a double product and uses hypot.
     let scaled_pin = crate::faithful_gate("PATHS_WITH_WIPE_SCALED_PIN");
-    let scaled_f = |v: f32| -> i64 { (v / (crate::libslic3r::SCALING_FACTOR as f32)) as i64 };
+    let scaled_f = |v: f32| -> i64 { (v / (crate::libslic3r::scaling_factor() as f32)) as i64 };
     let norm2 = |x: f64, y: f64| -> f64 {
         if scaled_pin {
             (x * x + y * y).sqrt()

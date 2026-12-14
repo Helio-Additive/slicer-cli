@@ -78,7 +78,7 @@ fn slice_mesh_slabs_native_parity() {
         let want_bot = read_layers(&mut it, "bot", nz);
         // transform_mesh_vertices_for_slicing, identity (TriangleMeshSlicer.cpp:1964-1970):
         // v.x() *= float(1. / SCALING_FACTOR), v.y() likewise, z unscaled.
-        let s = (1.0 / libslic3r::libslic3r::SCALING_FACTOR) as f32;
+        let s = (1.0 / libslic3r::libslic3r::scaling_factor()) as f32;
         let tv: Vec<StlVertex> = its.vertices.iter().map(|v| StlVertex::new(v.x * s, v.y * s, v.z)).collect();
         let (top, bot) = slice_mesh_slabs(&its, &zs, &tv, false, true, true);
         for (tag, got, want) in [("top", &top, &want_top), ("bot", &bot, &want_bot)] {

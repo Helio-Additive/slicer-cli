@@ -882,7 +882,7 @@ impl BoundingBox3 {
     ///       The coordinate products are assigned into Polygon's integer points, which
     ///       truncate toward zero (Eigen int assignment).
     pub fn polygon(&self, is_scaled: bool) -> Polygon {
-        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::SCALING_FACTOR } else { 1.0 });
+        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::scaling_factor() } else { 1.0 });
         let mut points = Vec::with_capacity(4);
         points.push(Point::new(
             (self.min.x as f64 * scale_factor) as i64,
@@ -1449,7 +1449,7 @@ impl BoundingBoxf3 {
     /// BoundingBox.cpp:117-135 (template BoundingBox3Base<Vec3d>::polygon)
     /// See BoundingBox3::polygon for the scale_factor semantics.
     pub fn polygon(&self, is_scaled: bool) -> Polygon {
-        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::SCALING_FACTOR } else { 1.0 });
+        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::scaling_factor() } else { 1.0 });
         let mut points = Vec::with_capacity(4);
         points.push(Point::new(
             (self.min.x * scale_factor) as i64,
@@ -1664,13 +1664,13 @@ impl BoundingBoxEmpty for BoundingBoxf3 {
 /// `(v / SCALING_FACTOR).cast<coord_t>()` (Point.hpp:544-552): truncating to the pin's int32 coord_t.
 #[inline]
 fn scaled_coord(v: f64) -> crate::Coord {
-    (v / crate::libslic3r::SCALING_FACTOR) as i32 as crate::Coord
+    (v / crate::libslic3r::scaling_factor()) as i32 as crate::Coord
 }
 
 /// `v.cast<double>() * SCALING_FACTOR` (Point.hpp:567-577).
 #[inline]
 fn unscaled_coord(v: crate::Coord) -> f64 {
-    (v as i32) as f64 * crate::libslic3r::SCALING_FACTOR
+    (v as i32) as f64 * crate::libslic3r::scaling_factor()
 }
 
 /// `scaled(const BoundingBoxf&)` / `scaled(const BoundingBoxf3&)` (BoundingBox.hpp:260-261): the corners

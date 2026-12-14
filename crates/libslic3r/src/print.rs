@@ -370,7 +370,7 @@ impl Print {
         }
 
         use crate::extrusion_entity::ExtrusionRole as R;
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let (mut max_ext, mut far_ext, mut far_ext_id) = (-1i64, (0i64, 0i64), 0i32);
         let (mut max_fb, mut far_fb, mut far_fb_id) = (-1i64, (0i64, 0i64), 0i32);
         let update = |max: &mut i64, far: &mut (i64, i64), far_id: &mut i32, p: (i64, i64), shift: (i64, i64), eid: i32| {
@@ -616,7 +616,7 @@ impl Print {
     /// `objects` (one instance each; its shift the instance shift or, on the STL path, the slice centre), as
     /// object indices in the chained order.
     fn chain_print_object_instances_of(&self, objects: &[usize], start_near: Option<&crate::geometry::Point>) -> Vec<usize> {
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let points: Vec<crate::geometry::Point> = objects
             .iter()
             .map(|&i| {
@@ -842,7 +842,7 @@ impl Print {
     pub(crate) fn change_filament_object_bounding_boxes(&self) -> Option<Vec<(crate::geometry::Vec3d, crate::geometry::Vec3d)>> {
         use crate::geometry::geometry::eigen::transform_mul_vec;
         use crate::geometry::geometry::{Transform3d, Vec3d as EVec3d};
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let mut out = Vec::with_capacity(self.objects.len());
         // R1034 GCODE_TRAVEL_POINTS_LIVE_MODEL (faithful): a model file's print has no Model of its own here; the
         // live Model of the job (the one the brim and the skirt read, `live_brim_model`) is the pin's Print's
@@ -1264,7 +1264,7 @@ impl Print {
                 // of the placed mesh can sit one unit off. =0 keeps that.
                 if let Some((sx, sy)) = obj.instance_shift {
                     if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
-                        let sf = crate::libslic3r::SCALING_FACTOR;
+                        let sf = crate::libslic3r::scaling_factor();
                         gcode_origin = (-(sx as f64 * sf), -(sy as f64 * sf));
                     }
                 }
@@ -1975,7 +1975,7 @@ impl Print {
                 && crate::faithful_gate("SLICE_CENTER")
             {
                 // Each object's origin as make_brim_pin's `origin_of` takes it (the origin the export sets for it).
-                let sf = crate::libslic3r::SCALING_FACTOR;
+                let sf = crate::libslic3r::scaling_factor();
                 Some(
                     self.objects
                         .iter()
@@ -2527,8 +2527,8 @@ impl Print {
                     live_pos_picker.as_mut().map(|picker| {
                         picker.pick_pos_ctx(&crate::gcode::timelapse_pos_picker::LivePosPickCtx {
                             curr_pos: crate::geometry::Point::new(
-                                (p.x / crate::libslic3r::SCALING_FACTOR) as i64,
-                                (p.y / crate::libslic3r::SCALING_FACTOR) as i64,
+                                (p.x / crate::libslic3r::scaling_factor()) as i64,
+                                (p.y / crate::libslic3r::scaling_factor()) as i64,
                             ),
                             curr_print_z: all_layers[i].layer.print_z,
                             picture_extruder_id: most_used_extruder as i32,
@@ -2904,7 +2904,7 @@ impl Print {
                 // above), for this object.
                 let mut pass_origin: Option<(f64, f64)> = None;
                 if self.objects.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES") && crate::faithful_gate("SLICE_CENTER") {
-                    let sf = crate::libslic3r::SCALING_FACTOR;
+                    let sf = crate::libslic3r::scaling_factor();
                     let (cx, cy) = object.slice_center_offset;
                     let mut origin = (cx != 0.0 || cy != 0.0).then_some((cx, cy));
                     if let Some((sx, sy)) = object.instance_shift {
@@ -4123,7 +4123,7 @@ impl Print {
                         if !several_hull {
                             return (hull_dx, hull_dy);
                         }
-                        let sf = crate::libslic3r::SCALING_FACTOR;
+                        let sf = crate::libslic3r::scaling_factor();
                         let (cx, cy) = o.slice_center_offset;
                         let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
                         if let Some((sx, sy)) = o.instance_shift {
@@ -4144,8 +4144,8 @@ impl Print {
                     for print_obj in &self.objects {
                         let (hull_dx, hull_dy) = object_hull_shift(print_obj);
                         let scaled_shift = (
-                            (hull_dx / crate::libslic3r::SCALING_FACTOR).round() as i64,
-                            (hull_dy / crate::libslic3r::SCALING_FACTOR).round() as i64,
+                            (hull_dx / crate::libslic3r::scaling_factor()).round() as i64,
+                            (hull_dy / crate::libslic3r::scaling_factor()).round() as i64,
                         );
                         let first_print_z = print_obj.layers.first().map(|l| l.print_z);
                         let support = print_obj.support_layers.first().filter(|sl| first_print_z.is_some_and(|z| (sl.print_z - z).abs() < crate::libslic3r::EPSILON));
@@ -4181,7 +4181,7 @@ impl Print {
                         let points: &[crate::geometry::Point] = if brim_islands_pin && !polygon.points().is_empty() {
                             let mut pts = polygon.points().to_vec();
                             pts.push(pts[0]);
-                            let mut pts = crate::multi_point::douglas_peucker(&pts, 0.0125 / crate::libslic3r::SCALING_FACTOR);
+                            let mut pts = crate::multi_point::douglas_peucker(&pts, 0.0125 / crate::libslic3r::scaling_factor());
                             pts.pop();
                             simplified = pts;
                             &simplified
@@ -4225,8 +4225,8 @@ impl Print {
                         for pt in [pt0, (pt0.0 + width, pt0.1), (pt0.0 + width, pt0.1 + depth), (pt0.0, pt0.1 + depth)] {
                             let x = (-sin).mul_add(pt.1, cos * pt.0) + self.config.wipe_tower_x;
                             let y = cos.mul_add(pt.1, sin * pt.0) + self.config.wipe_tower_y;
-                            let x = crate::unscale((x / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64);
-                            let y = crate::unscale((y / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64);
+                            let x = crate::unscale((x / crate::libslic3r::scaling_factor()).round_ties_even() as i64);
+                            let y = crate::unscale((y / crate::libslic3r::scaling_factor()).round_ties_even() as i64);
                             min_x = min_x.min(x);
                             min_y = min_y.min(y);
                             max_x = max_x.max(x);
@@ -6975,7 +6975,7 @@ impl Print {
             None
         };
         if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !self.no_check && (self.objects.len() > 1 || tower_layers.is_some()) {
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             let shift_of = |o: &PrintObject| -> crate::geometry::Point {
                 let (cx, cy) = o.slice_center_offset;
                 let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
@@ -7190,7 +7190,7 @@ impl Print {
     /// The origin of the first object's frame in print coordinates (scaled), as `_make_skirt_pin` takes it for
     /// the brim's area: the slice centre, or the instance's shift of a placed 3MF object.
     fn live_object_frame_origin_scaled(&self) -> (i64, i64) {
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
         if crate::faithful_gate("SLICE_CENTER") {
             if let Some(obj) = self.objects.first() {
@@ -7299,8 +7299,8 @@ impl Print {
                     let x = x + (self.config.wipe_tower_x + 0.0);
                     let y = y + (self.config.wipe_tower_y + 0.0);
                     // Point(scale_(x), scale_(y)): Point(double, double) rounds.
-                    let px = (x / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
-                    let py = (y / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+                    let px = (x / crate::libslic3r::scaling_factor()).round_ties_even() as i64;
+                    let py = (y / crate::libslic3r::scaling_factor()).round_ties_even() as i64;
                     tower_corners.push(Point::new(px - ox, py - oy));
                 }
             }
@@ -7322,7 +7322,7 @@ impl Print {
         // (print coordinates); the live objects are each in their own frame, whose origin in print coordinates is
         // the instance's shift (or the slice centre), so an object's points move by its origin minus the first
         // object's (`live_object_frame_origin_scaled`) into the first object's frame the skirt is made in.
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let object_origin_scaled = |object: &PrintObject| -> (i64, i64) {
             let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
             if crate::faithful_gate("SLICE_CENTER") {
@@ -7383,7 +7383,7 @@ impl Print {
         if has_brim
             && crate::gcode::wipe_tower::cfg_enum(&cfg, "draft_shield") == crate::print_config::enums::DraftShield::DsDisabled as i32
         {
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             // The origin of the object's frame in print coordinates, as make_brim_pin takes it.
             let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
             if crate::faithful_gate("SLICE_CENTER") {
@@ -7453,7 +7453,7 @@ impl Print {
             n_skirts = 1;
         }
         // Print.cpp:2960: `auto distance = float(scale_(skirt_distance - spacing / 2.f));`
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let mut distance = ((self.config.skirt_distance - (spacing / 2.0) as f64) / sf) as f32;
         let mut loops_out: Vec<ExtrusionEntityType> = Vec::new();
         for _i in (1..=n_skirts).rev() {
@@ -7647,7 +7647,7 @@ impl Print {
         }
         // The origin the export adds (export_gcode: gcode_origin, SLICE_CENTER /
         // GCODE_ORIGIN_INSTANCE_SHIFT, from the first object), scaled.
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let mut origin = (-self.gcode_origin.0, -self.gcode_origin.1);
         if crate::faithful_gate("SLICE_CENTER") {
             if let Some(obj) = self.objects.first() {
@@ -12319,7 +12319,7 @@ pub mod faithful {
         /// Print.cpp:5847-5852 `Point PrintInstance::shift_without_plate_offset() const`
         pub fn shift_without_plate_offset(&self, print: &Print) -> Point {
             let plate_offset = print.get_plate_origin();
-            let s = |v: f64| (v / crate::libslic3r::SCALING_FACTOR) as i64;
+            let s = |v: f64| (v / crate::libslic3r::scaling_factor()) as i64;
             Point::new(self.shift.x - s(plate_offset[0]), self.shift.y - s(plate_offset[1]))
         }
 
@@ -12686,8 +12686,8 @@ pub mod faithful {
         pub fn trafo_centered(&self) -> crate::geometry::geometry::Transform3d {
             let mut t = self.m_trafo;
             // t.pretranslate(Vec3d(- unscale(m_center_offset.x()), - unscale(m_center_offset.y()), 0))
-            let dx = -(self.m_center_offset.x as f64 * crate::libslic3r::SCALING_FACTOR);
-            let dy = -(self.m_center_offset.y as f64 * crate::libslic3r::SCALING_FACTOR);
+            let dx = -(self.m_center_offset.x as f64 * crate::libslic3r::scaling_factor());
+            let dy = -(self.m_center_offset.y as f64 * crate::libslic3r::scaling_factor());
             t[(0, 3)] += dx;
             t[(1, 3)] += dy;
             t
@@ -12966,13 +12966,13 @@ pub mod faithful {
         pub fn getFakeExtrusionPathsFromWipeTower(&self) -> Vec<Vec<(crate::extrusion_entity::ExtrusionRole, f32, Vec<Point>)>> {
             use crate::extrusion_entity::ExtrusionRole;
             // `int d = scale_(depth)`: the float through double, truncated to int.
-            let scale_i = |v: f32| (v as f64 / crate::libslic3r::SCALING_FACTOR) as i32 as i64;
+            let scale_i = |v: f32| (v as f64 / crate::libslic3r::scaling_factor()) as i32 as i64;
             let d = scale_i(self.depth);
             let w = scale_i(self.width);
             let bd = scale_i(self.brim_width);
             let min_corner = Point::new(
-                (self.pos[0] as f64 / crate::libslic3r::SCALING_FACTOR) as i64,
-                (self.pos[1] as f64 / crate::libslic3r::SCALING_FACTOR) as i64,
+                (self.pos[0] as f64 / crate::libslic3r::scaling_factor()) as i64,
+                (self.pos[1] as f64 / crate::libslic3r::scaling_factor()) as i64,
             );
             let max_corner = Point::new(min_corner.x + w, min_corner.y + d);
 
@@ -13017,8 +13017,8 @@ pub mod faithful {
             }
             // Point trans = {scale_(pos.x()), scale_(pos.y())}: Point(double, double) rounds.
             let trans = Point::new(
-                (self.pos[0] as f64 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
-                (self.pos[1] as f64 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
+                (self.pos[0] as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
+                (self.pos[1] as f64 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
             );
             for (index, (key, polylines)) in self.outer_wall.iter().enumerate() {
                 let mut el = ExtrusionLayer::default();
@@ -13121,7 +13121,7 @@ pub mod faithful {
             }
             // scaled(Vec2f) = `(v / SCALING_FACTOR).cast<coord_t>()`: Eigen divides the float vector by the
             // scalar converted to float, then truncates.
-            let sf = crate::libslic3r::SCALING_FACTOR as f32;
+            let sf = crate::libslic3r::scaling_factor() as f32;
             let scaled_v2f = |x: f32, y: f32| Point::new((x / sf) as i64, (y / sf) as i64);
             let rib_offset = self.rib_offset;
             let data = self.wipe_tower_mesh_data.as_mut().unwrap();
@@ -13145,7 +13145,7 @@ pub mod faithful {
                 // offset(const Polygon&, float delta) of scaled(brim_width): jtMiter, miter limit 3.
                 let brim_bottom = crate::clipper_utils::offset_polygons_clib(
                     std::slice::from_ref(&data.bottom),
-                    ((brim_width as f64 / crate::libslic3r::SCALING_FACTOR) as f32) as f64,
+                    ((brim_width as f64 / crate::libslic3r::scaling_factor()) as f32) as f64,
                     crate::clipper_utils::OffsetJoinType::Miter,
                 );
                 if !brim_bottom.is_empty() {
@@ -14321,7 +14321,7 @@ pub mod faithful {
         /// Print.hpp:1192-1194 `bool is_all_objects_are_short() const`
         pub fn is_all_objects_are_short(&self) -> bool {
             let nozzle_height = cfg_float(self.config(), "nozzle_height");
-            self.m_objects.iter().all(|obj| (obj.height() as f64) < nozzle_height / crate::libslic3r::SCALING_FACTOR)
+            self.m_objects.iter().all(|obj| (obj.height() as f64) < nozzle_height / crate::libslic3r::scaling_factor())
         }
 
         /// Print.cpp:1306-1317 `bool Print::is_dynamic_group_reorder() const`
@@ -14485,8 +14485,8 @@ pub mod faithful {
         /// Print.cpp:3112-3114 `Vec2d Print::translate_to_print_space(const Point& point) const`
         pub fn translate_point_to_print_space(&self, point: &Point) -> crate::geometry::Vec2d {
             crate::geometry::Vec2d::new(
-                point.x as f64 * crate::libslic3r::SCALING_FACTOR - self.m_origin[0],
-                point.y as f64 * crate::libslic3r::SCALING_FACTOR - self.m_origin[1],
+                point.x as f64 * crate::libslic3r::scaling_factor() - self.m_origin[0],
+                point.y as f64 * crate::libslic3r::scaling_factor() - self.m_origin[1],
             )
         }
 
@@ -15154,8 +15154,8 @@ pub mod faithful {
                 let y = y + (wy + self.m_origin[1]);
                 // Point(scale_(x), scale_(y)): Point(double, double) rounds.
                 corners.push(Point::new(
-                    (x / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
-                    (y / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
+                    (x / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
+                    (y / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
                 ));
             }
             corners
@@ -15581,7 +15581,7 @@ pub mod faithful {
             }
 
             if extra > 0.0 {
-                bounding_box_offset(&mut bb, extra / crate::libslic3r::SCALING_FACTOR);
+                bounding_box_offset(&mut bb, extra / crate::libslic3r::scaling_factor());
             }
 
             Ok(bb)
@@ -15833,7 +15833,7 @@ pub mod faithful {
             let mut max_height: f64 = 0.0;
             for obj_idx in 0..self.m_objects.len() {
                 let object_z = self.m_objects[obj_idx].size()[2] as f64;
-                max_height = (object_z * crate::libslic3r::SCALING_FACTOR).max(max_height);
+                max_height = (object_z * crate::libslic3r::scaling_factor()).max(max_height);
             }
             if max_height < EPSILON {
                 return &self.m_wipe_tower_data;
@@ -15921,7 +15921,7 @@ pub mod faithful {
             mut height_polygons: Option<&mut Vec<(Polygon, f32)>>,
         ) -> crate::print_base::StringObjectException {
             use crate::clipper_utils::{intersection_polygons_raw_clib, offset_polygons_clib_ml, OffsetJoinType};
-            use crate::libslic3r::SCALING_FACTOR;
+            
             let mut single_object_exception = crate::print_base::StringObjectException::default();
             let print_ref: &Print = &*print;
             let print_config = print_ref.config();
@@ -15942,17 +15942,17 @@ pub mod faithful {
             // Print.cpp:815-823
             let all_objects_are_short = print_ref.is_all_objects_are_short();
             let mut obj_distance: f32 = if all_objects_are_short {
-                ((0.5 * MAX_OUTER_NOZZLE_RADIUS as f64 - 0.1) / SCALING_FACTOR) as f32
+                ((0.5 * MAX_OUTER_NOZZLE_RADIUS as f64 - 0.1) / crate::libslic3r::scaling_factor()) as f32
             } else {
-                (0.5f64.mul_add(cfg_float(print_config, "extruder_clearance_max_radius"), -0.1) / SCALING_FACTOR) as f32
+                (0.5f64.mul_add(cfg_float(print_config, "extruder_clearance_max_radius"), -0.1) / crate::libslic3r::scaling_factor()) as f32
             };
             // BBS: Add skirt expansion for sequential print collision detection.
             // Per side: max(0.5*clearance + 0.5*skirt_extra, skirt_extra), matching the arrange logic.
             if print_ref.is_sequential_print() {
                 let skirt_flow = print_ref.skirt_flow().expect("Print::skirt_flow");
                 let skirt_extra = crate::arrange::print_config_skirt::get_real_skirt_dist(print_config, &skirt_flow);
-                obj_distance = (obj_distance as f64 + (0.5f32 * skirt_extra) as f64 / SCALING_FACTOR) as f32;
-                obj_distance = obj_distance.max((skirt_extra as f64 / SCALING_FACTOR) as f32);
+                obj_distance = (obj_distance as f64 + (0.5f32 * skirt_extra) as f64 / crate::libslic3r::scaling_factor()) as f32;
+                obj_distance = obj_distance.max((skirt_extra as f64 / crate::libslic3r::scaling_factor()) as f32);
             }
             {
                 // sequential_print_horizontal_clearance_valid
@@ -15996,7 +15996,7 @@ pub mod faithful {
                             std::slice::from_ref(&convex_hull_no_offset),
                             obj_distance as f64,
                             OffsetJoinType::Round,
-                            0.1 / SCALING_FACTOR,
+                            0.1 / crate::libslic3r::scaling_factor(),
                         );
                         if !tmp.is_empty() {
                             // tmp may be empty due to clipper's bug, see STUDIO-2452
@@ -16070,9 +16070,9 @@ pub mod faithful {
             }
 
             // calc sort order
-            let hc1 = cfg_float(print_config, "extruder_clearance_height_to_lid") / SCALING_FACTOR; // height to lid
-            let hc2 = cfg_float(print_config, "extruder_clearance_height_to_rod") / SCALING_FACTOR; // height to rod
-            let printable_height = cfg_float(print_config, "printable_height") / SCALING_FACTOR;
+            let hc1 = cfg_float(print_config, "extruder_clearance_height_to_lid") / crate::libslic3r::scaling_factor(); // height to lid
+            let hc2 = cfg_float(print_config, "extruder_clearance_height_to_rod") / crate::libslic3r::scaling_factor(); // height to rod
+            let printable_height = cfg_float(print_config, "printable_height") / crate::libslic3r::scaling_factor();
 
             // Print.cpp:1018-1027 (the `#else` arm): sort the print instance by object_index; std::sort, so
             // the instances of one object (equal keys) keep libc++'s order.
@@ -16097,7 +16097,7 @@ pub mod faithful {
                     let bbox = &mut print_instance_with_bounding_box[k].bounding_box;
                     bounding_box_offset(
                         bbox,
-                        cfg_float(print_config, "extruder_clearance_dist_to_rod") * 0.5 / SCALING_FACTOR - obj_distance as f64,
+                        cfg_float(print_config, "extruder_clearance_dist_to_rod") * 0.5 / crate::libslic3r::scaling_factor() - obj_distance as f64,
                     );
                 }
                 for k in 0..print_instance_count {
@@ -16122,7 +16122,7 @@ pub mod faithful {
                     }
                     if height < print_ref.objects()[inst.0].max_z() {
                         too_tall_instances
-                            .insert(inst, (print_instance_with_bounding_box[k].hull_polygon.clone(), (height * SCALING_FACTOR) as f32));
+                            .insert(inst, (print_instance_with_bounding_box[k].hull_polygon.clone(), (height * crate::libslic3r::scaling_factor()) as f32));
                     }
                 }
 
@@ -16180,7 +16180,7 @@ pub mod faithful {
             let mut offenders: Vec<Polygon> = Vec::new();
             let mut body_tier_used = false;
             for object in print.objects() {
-                let object_top = object.max_z() * crate::libslic3r::SCALING_FACTOR;
+                let object_top = object.max_z() * crate::libslic3r::scaling_factor();
                 for instance in object.instances() {
                     let inst_hull = print_instance_hull(print, object, instance);
                     if inst_hull.points.is_empty() {
@@ -16281,8 +16281,8 @@ pub mod faithful {
                         let p = ((-sin).mul_add(q.1, cos * q.0) + wt_translate.0, cos.mul_add(q.1, sin * q.0) + wt_translate.1);
                         // emplace_back(scale_(x), scale_(y)): Point(double, double) rounds.
                         tower_pts.push(Point::new(
-                            (p.0 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
-                            (p.1 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
+                            (p.0 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
+                            (p.1 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
                         ));
                     }
                 }
@@ -16300,7 +16300,7 @@ pub mod faithful {
                 // offset(const Polygon&, float delta): jtMiter, miter limit 3.
                 let grown = crate::clipper_utils::offset_polygons_clib(
                     std::slice::from_ref(&tower_hull),
-                    ((side_scrape_margin / crate::libslic3r::SCALING_FACTOR) as f32) as f64,
+                    ((side_scrape_margin / crate::libslic3r::scaling_factor()) as f32) as f64,
                     crate::clipper_utils::OffsetJoinType::Miter,
                 );
                 if !grown.is_empty() {
@@ -16314,7 +16314,7 @@ pub mod faithful {
             }
 
             for object in &self.m_objects {
-                let object_top = object.max_z() * crate::libslic3r::SCALING_FACTOR;
+                let object_top = object.max_z() * crate::libslic3r::scaling_factor();
                 for instance in object.instances() {
                     let inst_hull = print_instance_hull(self, object, instance);
                     if inst_hull.points.is_empty() {
@@ -16425,7 +16425,7 @@ pub mod faithful {
         };
         scan(a, &b.points);
         scan(b, &a.points);
-        d2.sqrt() * crate::libslic3r::SCALING_FACTOR
+        d2.sqrt() * crate::libslic3r::scaling_factor()
     }
 
     /// Print.cpp:3763-3780 `double compacted_tower_footprint_padding(const PrintConfig &config, double brim_width)`
@@ -16474,9 +16474,9 @@ pub mod faithful {
     fn offset_round(polygon: &Polygon, delta_mm: f64, arc_tolerance_mm: f64) -> Vec<Polygon> {
         crate::clipper_utils::offset_polygons_clib_ml(
             std::slice::from_ref(polygon),
-            ((delta_mm / crate::libslic3r::SCALING_FACTOR) as f32) as f64,
+            ((delta_mm / crate::libslic3r::scaling_factor()) as f32) as f64,
             crate::clipper_utils::OffsetJoinType::Round,
-            arc_tolerance_mm / crate::libslic3r::SCALING_FACTOR,
+            arc_tolerance_mm / crate::libslic3r::scaling_factor(),
         )
     }
 
@@ -16517,7 +16517,7 @@ pub mod faithful {
 
         // Y margin matches the sequential print check: half the nozzle-to-rod offset per side.
         zone.bbox_rod = zone.hull.bounding_box();
-        bounding_box_offset(&mut zone.bbox_rod, cfg_float(config, "extruder_clearance_dist_to_rod") * 0.5 / crate::libslic3r::SCALING_FACTOR);
+        bounding_box_offset(&mut zone.bbox_rod, cfg_float(config, "extruder_clearance_dist_to_rod") * 0.5 / crate::libslic3r::scaling_factor());
 
         // Horizontal clearance, mirroring the sequential print check down to how the distance is split:
         // half on the tower, half on the instance in compacted_wipe_tower_clearance(). The smaller
@@ -16534,7 +16534,7 @@ pub mod faithful {
     /// rise above the compacted tower base before the toolhead hits it.
     pub fn compacted_wipe_tower_clearance(config: &PrintConfig, zone: &CompactedTowerZone, inst_hull: &Polygon, object_rise: f64) -> CompactedTowerClearance {
         let mut inst_bbox = inst_hull.bounding_box();
-        bounding_box_offset(&mut inst_bbox, cfg_float(config, "extruder_clearance_dist_to_rod") * 0.5 / crate::libslic3r::SCALING_FACTOR);
+        bounding_box_offset(&mut inst_bbox, cfg_float(config, "extruder_clearance_dist_to_rod") * 0.5 / crate::libslic3r::scaling_factor());
 
         // Only the Y span matters for the rod: it spans the whole X axis, so an object sharing the tower's
         // Y band passes under it however far apart the two are in X.
@@ -16596,8 +16596,8 @@ pub mod faithful {
         for i in 0..excluse_area_points.len() {
             let pt = excluse_area_points[i];
             exclude_poly.points.push(clearance_point_lrint(
-                (pt.x + print_origin[0]) / crate::libslic3r::SCALING_FACTOR,
-                (pt.y + print_origin[1]) / crate::libslic3r::SCALING_FACTOR,
+                (pt.x + print_origin[0]) / crate::libslic3r::scaling_factor(),
+                (pt.y + print_origin[1]) / crate::libslic3r::scaling_factor(),
             ));
             if i % 4 == 3 {
                 // exclude areas are always rectangle
@@ -17046,7 +17046,7 @@ pub mod faithful {
         warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
     ) -> crate::print_base::StringObjectException {
         use crate::clipper_utils::{intersection_polygons_raw_clib, offset_polygons_clib_ml, OffsetJoinType};
-        use crate::libslic3r::SCALING_FACTOR;
+        
         let print_instances_ordered = crate::g_code::gcode_class::sort_object_instances_by_model_order(print, true);
         if print_instances_ordered.is_empty() {
             return Default::default();
@@ -17059,7 +17059,7 @@ pub mod faithful {
         let wrapping_detection_area = cfg_points(print.config(), "wrapping_exclude_area");
         let mut wrapping_poly = Polygon::default();
         for pt in &wrapping_detection_area {
-            wrapping_poly.points.push(clearance_point_lrint((pt.x + print_origin[0]) / SCALING_FACTOR, (pt.y + print_origin[1]) / SCALING_FACTOR));
+            wrapping_poly.points.push(clearance_point_lrint((pt.x + print_origin[0]) / crate::libslic3r::scaling_factor(), (pt.y + print_origin[1]) / crate::libslic3r::scaling_factor()));
         }
         let enable_wrapping_detection = cfg_bool(print.config(), "enable_wrapping_detection");
 
@@ -17138,12 +17138,12 @@ pub mod faithful {
         if print.has_wipe_tower() {
             if !print.is_step_done(PrintStep::psWipeTower) {
                 let mut wipe_tower_convex_hull = Polygon::default();
-                wipe_tower_convex_hull.points.push(clearance_point_lrint(x as f64 / SCALING_FACTOR, y as f64 / SCALING_FACTOR));
-                wipe_tower_convex_hull.points.push(clearance_point_lrint((x + width) as f64 / SCALING_FACTOR, y as f64 / SCALING_FACTOR));
+                wipe_tower_convex_hull.points.push(clearance_point_lrint(x as f64 / crate::libslic3r::scaling_factor(), y as f64 / crate::libslic3r::scaling_factor()));
+                wipe_tower_convex_hull.points.push(clearance_point_lrint((x + width) as f64 / crate::libslic3r::scaling_factor(), y as f64 / crate::libslic3r::scaling_factor()));
                 wipe_tower_convex_hull
                     .points
-                    .push(clearance_point_lrint((x + width) as f64 / SCALING_FACTOR, (y + depth) as f64 / SCALING_FACTOR));
-                wipe_tower_convex_hull.points.push(clearance_point_lrint(x as f64 / SCALING_FACTOR, (y + depth) as f64 / SCALING_FACTOR));
+                    .push(clearance_point_lrint((x + width) as f64 / crate::libslic3r::scaling_factor(), (y + depth) as f64 / crate::libslic3r::scaling_factor()));
+                wipe_tower_convex_hull.points.push(clearance_point_lrint(x as f64 / crate::libslic3r::scaling_factor(), (y + depth) as f64 / crate::libslic3r::scaling_factor()));
                 wipe_tower_convex_hull.rotate(a as f64);
                 convex_hulls_temp.push(wipe_tower_convex_hull);
             } else {
@@ -17152,7 +17152,7 @@ pub mod faithful {
                 if let Some(d) = print.m_wipe_tower_data.wipe_tower_mesh_data.as_ref() {
                     wipe_tower_polygon = d.bottom.clone();
                 }
-                wipe_tower_polygon.translate(clearance_point_lrint(x as f64 / SCALING_FACTOR, y as f64 / SCALING_FACTOR));
+                wipe_tower_polygon.translate(clearance_point_lrint(x as f64 / crate::libslic3r::scaling_factor(), y as f64 / crate::libslic3r::scaling_factor()));
                 convex_hulls_temp.push(wipe_tower_polygon);
             }
             // The diagonal side scrape takes the nozzle outside the tower wall without depositing anything,
@@ -17163,7 +17163,7 @@ pub mod faithful {
             if side_scrape_margin > 0.0 {
                 convex_hulls_temp = offset_polygons_clib_ml(
                     &convex_hulls_temp,
-                    ((side_scrape_margin / SCALING_FACTOR) as f32) as f64,
+                    ((side_scrape_margin / crate::libslic3r::scaling_factor()) as f32) as f64,
                     OffsetJoinType::Miter,
                     3.0,
                 );
@@ -17297,8 +17297,8 @@ pub mod faithful {
             let p = ((-sin).mul_add(corner.1, cos * corner.0) + translate.0, cos.mul_add(corner.1, sin * corner.0) + translate.1);
             // emplace_back(scale_(x), scale_(y)): Point(double, double) rounds.
             footprint.points.push(Point::new(
-                (p.0 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
-                (p.1 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64,
+                (p.0 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
+                (p.1 / crate::libslic3r::scaling_factor()).round_ties_even() as i64,
             ));
         }
         footprint
@@ -17335,7 +17335,7 @@ pub mod faithful {
     fn polygon_new_scale(points: &[crate::geometry::Vec2d]) -> Polygon {
         let pts: Vec<Point> = points
             .iter()
-            .map(|p| Point::new((p.x / crate::libslic3r::SCALING_FACTOR) as i64, (p.y / crate::libslic3r::SCALING_FACTOR) as i64))
+            .map(|p| Point::new((p.x / crate::libslic3r::scaling_factor()) as i64, (p.y / crate::libslic3r::scaling_factor()) as i64))
             .collect();
         Polygon::from_points(pts)
     }
@@ -18637,7 +18637,7 @@ impl Print {
             return None;
         }
         let object = &self.objects[idx];
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let (cx, cy) = object.slice_center_offset;
         let mut origin = (cx != 0.0 || cy != 0.0).then_some((cx, cy));
         if let Some((sx, sy)) = object.instance_shift {
@@ -18802,7 +18802,7 @@ fn print_label_id(print: &Print, idx: usize) -> usize {
 fn gcode_set_origin_last_pos(writer: &mut crate::gcode::GCodeWriter, origin: (f64, f64)) {
     let pos = writer.position();
     if writer.is_position_known() || pos.x != 0.0 || pos.y != 0.0 {
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let (gox, goy) = writer.gcode_origin();
         let tx = ((-gox - origin.0) / sf).round() as i64;
         let ty = ((-goy - origin.1) / sf).round() as i64;
@@ -18816,7 +18816,7 @@ fn gcode_set_origin_last_pos(writer: &mut crate::gcode::GCodeWriter, origin: (f6
 }
 
 fn gcode_set_origin(writer: &mut crate::gcode::GCodeWriter, origin: (f64, f64)) {
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let (gox, goy) = writer.gcode_origin();
     let tx = ((-gox - origin.0) / sf).round() as i64;
     let ty = ((-goy - origin.1) / sf).round() as i64;
@@ -18846,7 +18846,7 @@ fn extrude_live_brim_at_origin0(
     // (`set_origin(0., 0.)`): the loop split and the clip truncate their points, and a
     // truncation in the live (centred, partly negative) frame is not one in the
     // absolute frame. The writer's position goes along; both come back after.
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let (gox, goy) = writer.gcode_origin();
     let to_abs = crate::geometry::Point::new((-gox / sf).round() as i64, (-goy / sf).round() as i64);
     let brim_abs = crate::brim::live::translated(brim, to_abs);

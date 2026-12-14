@@ -522,7 +522,7 @@ pub fn apply_fuzzy_skin_extrusion(
 /// (`100_000.0`), so `scaled<double>(v) == v * SCALING_FACTOR_rust`.
 #[inline]
 fn scaled_f(v: CoordF) -> CoordF {
-    v * crate::SCALING_FACTOR
+    v * crate::units_per_mm()
 }
 
 /// `Slic3r::append(dst, src)` — move-append `src` onto `dst`.

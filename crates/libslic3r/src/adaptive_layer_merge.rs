@@ -20,7 +20,7 @@ type ExPolygons = Vec<ExPolygon>;
 type Polygons = Vec<Polygon>;
 
 /// libslic3r.h:58 — `static constexpr double SCALING_FACTOR = 0.00001;`
-const SCALING_FACTOR: f64 = 0.00001;
+
 
 /// `ClipperLib::pftNonZero`, the default fill type of `union_ex(const Polygons &)`
 /// (ClipperUtils.hpp:554), in the numbering `union_ex_clib` takes.
@@ -143,9 +143,9 @@ pub fn adaptive_printable_pieces(mut pieces: ExPolygons, nozzle_diameter: f64) -
     let min_area: f64 = 0.25 * nozzle_diameter * nozzle_diameter;
     // `scale_` is the bare macro `((val) / SCALING_FACTOR)` here: a double, narrowed by `float()`,
     // with no `coord_t` in between.
-    let erosion: f32 = ((0.5 * nozzle_diameter) / SCALING_FACTOR) as f32;
+    let erosion: f32 = ((0.5 * nozzle_diameter) / crate::libslic3r::scaling_factor()) as f32;
     pieces.retain(|piece| {
-        !(piece.area() * SCALING_FACTOR * SCALING_FACTOR < min_area
+        !(piece.area() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor() < min_area
             || (erosion > 0.0 && shrink_ex(std::slice::from_ref(piece), erosion).is_empty()))
     });
     pieces
@@ -158,7 +158,7 @@ pub fn adaptive_printable_pieces(mut pieces: ExPolygons, nozzle_diameter: f64) -
 pub fn adaptive_printable_core(pieces: ExPolygons, nozzle_diameter: f64) -> ExPolygons {
     // The area / erosion test runs first, so degenerate slivers never reach the offset below.
     let pieces = adaptive_printable_pieces(pieces, nozzle_diameter);
-    let radius: f32 = ((0.5 * nozzle_diameter) / SCALING_FACTOR) as f32;
+    let radius: f32 = ((0.5 * nozzle_diameter) / crate::libslic3r::scaling_factor()) as f32;
     if pieces.is_empty() || radius <= 0.0 {
         return pieces;
     }
@@ -184,8 +184,8 @@ fn opening_ex(expolygons: &[ExPolygon], delta: f32) -> ExPolygons {
     // `offset2_ex_clib` takes millimetres and hands ClipperOffset `float(mm / SCALING_FACTOR)`.
     // A float times SCALING_FACTOR, divided by it again, is within a few double ulps of the float
     // and narrows back to it, so ClipperOffset receives `delta` exactly.
-    let delta_mm = f64::from(delta) * SCALING_FACTOR;
-    assert!((delta_mm / SCALING_FACTOR) as f32 == delta, "opening_ex: delta {delta} does not survive the millimetre round trip");
+    let delta_mm = f64::from(delta) * crate::libslic3r::scaling_factor();
+    assert!((delta_mm / crate::libslic3r::scaling_factor()) as f32 == delta, "opening_ex: delta {delta} does not survive the millimetre round trip");
     offset2_ex_clib(expolygons, -delta_mm, delta_mm, OffsetJoinType::Miter)
 }
 

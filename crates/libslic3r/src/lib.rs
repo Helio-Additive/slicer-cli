@@ -493,8 +493,8 @@ pub use support::{
 pub use support::tree_model_volumes::{
     find_nearest_safe_position, is_safe_position, point_inside_polygons, AvoidanceType,
     RadiusLayerKey, RadiusLayerPolygonCache, TreeModelVolumes, TreeModelVolumesConfig,
-    SUPPORT_TREE_COLLISION_RESOLUTION, SUPPORT_TREE_EXPONENTIAL_FACTOR,
-    SUPPORT_TREE_EXPONENTIAL_THRESHOLD,
+    support_tree_collision_resolution, SUPPORT_TREE_EXPONENTIAL_FACTOR,
+    support_tree_exponential_threshold,
 };
 pub use support::tree_support_3d::{
     LayerSupportElements, LineInformation, LineInformations, SupportElements, TreeSupport3D,
@@ -528,17 +528,20 @@ pub type Coord = i64;
 /// Floating-point coordinate type for unscaled values.
 pub type CoordF = f64;
 
-/// Scaling factor: coordinates are stored as integers scaled by this factor
-/// libslic3r.h:38-40
-/// 1 unit = 10 nanometers, so 1mm = 100_000 units.
-/// This matches BambuStudio/PrusaSlicer's internal scaling (SCALING_FACTOR = 0.00001).
-pub const SCALING_FACTOR: f64 = 100_000.0;
+/// Units per millimetre: the reciprocal of the engine's `SCALING_FACTOR`
+/// ([`engine::Engine::scaling_factor`]), 100,000 in Bambu Studio, 1,000,000 in OrcaSlicer and
+/// Snapmaker Orca. `v * units_per_mm()` is not `v / SCALING_FACTOR` in the last bit; where the C++
+/// divides, `v / libslic3r::scaling_factor()` is the port.
+#[inline(always)]
+pub fn units_per_mm() -> f64 {
+    engine::units_per_mm()
+}
 
 #[inline]
 /// Scale a floating-point coordinate to integer
 /// libslic3r.h:42-45
 pub fn scale(v: CoordF) -> Coord {
-    (v * SCALING_FACTOR).round() as Coord
+    (v * crate::units_per_mm()).round() as Coord
 }
 
 #[inline]
@@ -551,9 +554,9 @@ pub fn scale(v: CoordF) -> Coord {
 /// Cached: this is called on every hot path of the crate.
 pub fn unscale(v: Coord) -> CoordF {
     if unscale_mul() {
-        v as CoordF * 0.00001_f64
+        v as CoordF * crate::libslic3r::scaling_factor()
     } else {
-        v as CoordF / SCALING_FACTOR
+        v as CoordF / crate::units_per_mm()
     }
 }
 
@@ -570,9 +573,9 @@ pub fn unscale_mul() -> bool {
 #[inline]
 pub fn unscale_f64(v: CoordF) -> CoordF {
     if unscale_mul() {
-        v * 0.00001_f64
+        v * crate::libslic3r::scaling_factor()
     } else {
-        v / SCALING_FACTOR
+        v / crate::units_per_mm()
     }
 }
 
@@ -592,7 +595,7 @@ pub fn scaled(v: CoordF) -> Coord {
     // (faithful ON) runs the native arithmetic; cached because this is hot.
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *G.get_or_init(|| faithful_gate("SCALED_DIV_TRUNC")) {
-        (v / 0.00001_f64) as Coord
+        (v / crate::libslic3r::scaling_factor()) as Coord
     } else {
         scale(v)
     }
@@ -604,7 +607,7 @@ pub fn scaled(v: CoordF) -> Coord {
 /// `<=` thresholds.
 #[inline]
 pub fn scaled_f(v: CoordF) -> CoordF {
-    v / 0.00001_f64
+    v / crate::libslic3r::scaling_factor()
 }
 
 #[inline]

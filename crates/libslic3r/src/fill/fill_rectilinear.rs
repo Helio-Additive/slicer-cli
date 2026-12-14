@@ -40,7 +40,11 @@ use crate::{scale, unscale, Coord, CoordF};
 /// libslic3r.h:84 `#define SCALED_EPSILON scale_(EPSILON)`, with EPSILON=1e-4
 /// (libslic3r.h:52) and SCALING_FACTOR=1e-5 (libslic3r.h:58), so
 /// SCALED_EPSILON = 1e-4 / 1e-5 = 10 units at the crate's 1e5 scale.
-const SCALED_EPSILON: Coord = 10;
+/// `coord_t(SCALED_EPSILON)`.
+#[inline(always)]
+fn scaled_epsilon_coord() -> Coord {
+    crate::libslic3r::scaled_epsilon() as Coord
+}
 
 // ---------------------------------------------------------------------------
 // SegmentIntersectionType
@@ -665,7 +669,7 @@ impl ExPolygonWithOffset {
         } else {
             (aoffset1, aoffset2)
         };
-        let aoffset1_mm = aoffset1 / crate::SCALING_FACTOR;
+        let aoffset1_mm = aoffset1 / crate::units_per_mm();
         let polygons_outer = if aoffset1 == 0.0 {
             expolygon_to_polygons(&src)
         } else if rof {
@@ -691,7 +695,7 @@ impl ExPolygonWithOffset {
         // shrink() offsets by a negative amount; aoffset1 - aoffset2 > 0 here (aoffset2 more
         // negative than aoffset1), so we offset polygons_outer inward by (aoffset1 - aoffset2).
         let mut polygons_inner = if aoffset2 < 0.0 {
-            let shrink_amount = (aoffset1 - aoffset2) / crate::SCALING_FACTOR;
+            let shrink_amount = (aoffset1 - aoffset2) / crate::units_per_mm();
             if rof {
                 crate::clipper_utils::offset_polygons_clib(
                     &polygons_outer,
@@ -2415,8 +2419,8 @@ pub fn traverse_graph_generate_polylines(
             let pts = last_polyline.points();
             let should_remove = pts.len() <= 1
                 || (pts.len() == 2
-                    && (pts[0].x - pts[pts.len() - 1].x).abs() < SCALED_EPSILON
-                    && (pts[0].y - pts[pts.len() - 1].y).abs() < SCALED_EPSILON);
+                    && ((pts[0].x - pts[pts.len() - 1].x).abs() as f64) < crate::libslic3r::scaled_epsilon()
+                    && ((pts[0].y - pts[pts.len() - 1].y).abs() as f64) < crate::libslic3r::scaled_epsilon());
             if should_remove {
                 polylines_out.pop();
             }
@@ -2492,21 +2496,21 @@ pub fn fill_surface_by_lines_zag(
     // truncates them. INFILL_OVERLAP_OVER_SPACING is the float 0.45f.
     let rof = crate::faithful_gate("RECT_OFFSET_FAITHFUL");
     let line_spacing = if tf || rof {
-        ((spacing / 0.00001) / params.density) as Coord
+        ((spacing / crate::libslic3r::scaling_factor()) / params.density) as Coord
     } else {
-        (spacing * crate::SCALING_FACTOR / params.density) as Coord
+        (spacing * crate::units_per_mm() / params.density) as Coord
     };
     let (aoffset1, aoffset2): (CoordF, CoordF) = if rof {
         let c = 0.5 - (0.45f32 as f64);
         (
-            ((((-c).mul_add(spacing, overlap) / 0.00001) as f32) as Coord) as CoordF,
-            ((((-0.5f64).mul_add(spacing, overlap) / 0.00001) as f32) as Coord) as CoordF,
+            ((((-c).mul_add(spacing, overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord) as CoordF,
+            ((((-0.5f64).mul_add(spacing, overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord) as CoordF,
         )
     } else if tf {
         let c = 0.5 - (0.45f32 as f64);
         (
-            (((overlap - c * spacing) / 0.00001) as f32) as f64,
-            (((overlap - 0.5 * spacing) / 0.00001) as f32) as f64,
+            (((overlap - c * spacing) / crate::libslic3r::scaling_factor()) as f32) as f64,
+            (((overlap - 0.5 * spacing) / crate::libslic3r::scaling_factor()) as f32) as f64,
         )
     } else {
         (
@@ -2563,7 +2567,7 @@ pub fn fill_surface_by_lines_zag(
     let mut n_vlines = ((bbox.max.x - bbox.min.x + line_spacing - 1) / line_spacing).max(0) as usize;
     let mut x0 = bbox.min.x;
     if params.full_infill {
-        x0 += (line_spacing + SCALED_EPSILON) / 2;
+        x0 += (line_spacing + scaled_epsilon_coord()) / 2;
     }
     // RECT_HORIZ_MOVE (on unless =0) — FillRectilinear.cpp:2885-2891.
     rect_horiz_move(zag.horiz_move, line_spacing, &mut x0, &mut n_vlines);
@@ -3164,7 +3168,7 @@ pub fn generate_grid_raw_lines(
     // strict pairing make_fill_lines relies on). Passing a negative aoffset2 (as
     // fill_surface_by_lines does) would add INNER intersections that break it.
     let base_offset = scale(config.overlap - 0.5 * spacing);
-    let line_spacing = (spacing * crate::SCALING_FACTOR / pass_density) as Coord;
+    let line_spacing = (spacing * crate::units_per_mm() / pass_density) as Coord;
 
     // Build the offset base ONCE at angle 0 (C++ poly_with_offset_base), then for
     // each sweep ROTATE that base (copy-rotate ctor) and slice. The raw line
@@ -3179,7 +3183,7 @@ pub fn generate_grid_raw_lines(
         }
         // GRID_FILL_LINES_FAITHFUL (on): make_fill_lines (FillRectilinear.cpp
         // 2993-3030) works from the bounding box of the rotated SOURCE polygon
-        // and drops the lines within `x_margin` = scaled spacing + SCALED_EPSILON
+        // and drops the lines within `x_margin` = scaled spacing + scaled_epsilon_coord()
         // of its left and right side, "which fully overlap with the infill
         // perimeter". =0 takes the box of the offset contour and keeps them.
         if crate::faithful_gate("GRID_FILL_LINES_FAITHFUL") {
@@ -3197,8 +3201,8 @@ pub fn generate_grid_raw_lines(
             for h in &base.polygons_src.holes {
                 add(h);
             }
-            let x_margin = (spacing / crate::libslic3r::SCALING_FACTOR) as Coord
-                + crate::libslic3r::SCALED_EPSILON as Coord;
+            let x_margin = (spacing / crate::libslic3r::scaling_factor()) as Coord
+                + crate::libslic3r::scaled_epsilon() as Coord;
             make_fill_lines_raw_bbox(&pwo, a, line_spacing, Some((src_bbox, x_margin)), &mut out);
         } else {
             make_fill_lines_raw(&pwo, a, line_spacing, &mut out);
@@ -3896,9 +3900,9 @@ impl AntPathMatrix {
                                 // FillRectilinear.cpp:1753 `unscale<float>(coordf_t)`: libslic3r.h:112
                                 // `float(v) * float(SCALING_FACTOR)`. FILL_RECT_UNSCALE_MUL=0 divides.
                                 length = if fill_rect_unscale_mul() {
-                                    (m as f32) * (crate::libslic3r::SCALING_FACTOR as f32)
+                                    (m as f32) * (crate::libslic3r::scaling_factor() as f32)
                                 } else {
-                                    m as f32 / crate::SCALING_FACTOR as f32
+                                    m as f32 / crate::units_per_mm() as f32
                                 };
                             }
                         }
@@ -3932,12 +3936,12 @@ impl AntPathMatrix {
                                 let sq_x = dx * dx;
                                 let sq_y = dy * dy;
                                 let dist = (sq_x + sq_y).sqrt();
-                                length = dist * (crate::libslic3r::SCALING_FACTOR as f32);
+                                length = dist * (crate::libslic3r::scaling_factor() as f32);
                             } else {
                                 let dx = (p2.x - p1.x) as f64;
                                 let dy = (p2.y - p1.y) as f64;
                                 let dist = (dx * dx + dy * dy).sqrt() as f32;
-                                length = dist / crate::SCALING_FACTOR as f32;
+                                length = dist / crate::units_per_mm() as f32;
                             }
                         }
 
@@ -4415,9 +4419,9 @@ fn monotonous_region_path_length(
     // `T(v) * T(SCALING_FACTOR)`, a product with the float 0.00001f. FILL_RECTILINEAR_PIN=0
     // divides by 100000f, which is an ulp away for about every second length.
     if fill_rectilinear_pin() {
-        total_length * (crate::libslic3r::SCALING_FACTOR as f32)
+        total_length * (crate::libslic3r::scaling_factor() as f32)
     } else {
-        total_length / crate::SCALING_FACTOR as f32
+        total_length / crate::units_per_mm() as f32
     }
 }
 
@@ -4827,8 +4831,8 @@ fn polylines_from_paths(
                 let pts = polylines[i].points();
                 let should_remove = pts.len() <= 1
                     || (pts.len() == 2
-                        && (pts[0].x - pts[1].x).abs() < SCALED_EPSILON
-                        && (pts[0].y - pts[1].y).abs() < SCALED_EPSILON);
+                        && ((pts[0].x - pts[1].x).abs() as f64) < crate::libslic3r::scaled_epsilon()
+                        && ((pts[0].y - pts[1].y).abs() as f64) < crate::libslic3r::scaled_epsilon());
                 if should_remove {
                     polylines.remove(i);
                     return None;
@@ -4840,8 +4844,8 @@ fn polylines_from_paths(
                         *prev.points().last().unwrap()
                     };
                     let cur_start = polylines[i].points()[0];
-                    if (prev_end.x - cur_start.x).abs() < SCALED_EPSILON
-                        && (prev_end.y - cur_start.y).abs() < SCALED_EPSILON
+                    if ((prev_end.x - cur_start.x).abs() as f64) < crate::libslic3r::scaled_epsilon()
+                        && ((prev_end.y - cur_start.y).abs() as f64) < crate::libslic3r::scaled_epsilon()
                     {
                         // Merge current into previous
                         let cur_points: Vec<Point> = polylines[i].points()[1..].to_vec();
@@ -5241,21 +5245,21 @@ pub fn fill_surface_by_lines_monotonic(
     // truncates them. INFILL_OVERLAP_OVER_SPACING is the float 0.45f.
     let rof = crate::faithful_gate("RECT_OFFSET_FAITHFUL");
     let line_spacing = if tf || rof {
-        ((spacing / 0.00001) / params.density) as Coord
+        ((spacing / crate::libslic3r::scaling_factor()) / params.density) as Coord
     } else {
-        (spacing * crate::SCALING_FACTOR / params.density) as Coord
+        (spacing * crate::units_per_mm() / params.density) as Coord
     };
     let (aoffset1, aoffset2): (CoordF, CoordF) = if rof {
         let c = 0.5 - (0.45f32 as f64);
         (
-            ((((-c).mul_add(spacing, overlap) / 0.00001) as f32) as Coord) as CoordF,
-            ((((-0.5f64).mul_add(spacing, overlap) / 0.00001) as f32) as Coord) as CoordF,
+            ((((-c).mul_add(spacing, overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord) as CoordF,
+            ((((-0.5f64).mul_add(spacing, overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord) as CoordF,
         )
     } else if tf {
         let c = 0.5 - (0.45f32 as f64);
         (
-            (((overlap - c * spacing) / 0.00001) as f32) as f64,
-            (((overlap - 0.5 * spacing) / 0.00001) as f32) as f64,
+            (((overlap - c * spacing) / crate::libslic3r::scaling_factor()) as f32) as f64,
+            (((overlap - 0.5 * spacing) / crate::libslic3r::scaling_factor()) as f32) as f64,
         )
     } else {
         (
@@ -5301,7 +5305,7 @@ pub fn fill_surface_by_lines_monotonic(
         ((bbox_src.max.x - bbox_src.min.x + line_spacing - 1) / line_spacing).max(0) as usize;
     let mut x0 = bbox_src.min.x;
     if params.full_infill {
-        x0 += (line_spacing + SCALED_EPSILON) / 2;
+        x0 += (line_spacing + scaled_epsilon_coord()) / 2;
     }
     // RECT_HORIZ_MOVE (on unless =0) — FillRectilinear.cpp:2885-2891; the
     // monotonic fillers leave `params.horiz_move` at 0.
@@ -5600,9 +5604,9 @@ fn fill_rect_unscale_mul() -> bool {
 /// SCALING_FACTOR), under FILL_RECT_UNSCALE_MUL.
 fn fill_rect_unscale_double(v: Coord) -> f64 {
     if fill_rect_unscale_mul() {
-        v as f64 * crate::libslic3r::SCALING_FACTOR
+        v as f64 * crate::libslic3r::scaling_factor()
     } else {
-        v as f64 / crate::SCALING_FACTOR
+        v as f64 / crate::units_per_mm()
     }
 }
 
@@ -5951,15 +5955,15 @@ impl FillRectilinear {
 
         let density = (params.density as f32) as f64;
         // coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
-        let mut line_spacing = ((self.base.spacing / crate::libslic3r::SCALING_FACTOR) / density) as Coord;
+        let mut line_spacing = ((self.base.spacing / crate::libslic3r::scaling_factor()) / density) as Coord;
 
         // On the polygons of poly_with_offset, the infill lines will be connected.
         //     float(scale_(this->overlap - (0.5 - INFILL_OVERLAP_OVER_SPACING) * this->spacing)),
         //     float(scale_(this->overlap - 0.5f * this->spacing)));
         // two floats handed to `coord_t` parameters.
         let c = 0.5 - INFILL_OVERLAP_OVER_SPACING as f64;
-        let aoffset1 = (((-c).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
-        let aoffset2 = (((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
+        let aoffset1 = (((-c).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord;
+        let aoffset2 = (((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord;
         let poly_with_offset = ExPolygonWithOffset::new_pin(&surface.expolygon, -rotate_vector.0, aoffset1, aoffset2);
         if poly_with_offset.n_contours_inner == 0 {
             // Not a single infill line fits.
@@ -5976,14 +5980,14 @@ impl FillRectilinear {
         if params.full_infill() && !params.dont_adjust {
             line_spacing = Fill::_adjust_solid_spacing(bounding_box_src.max.x - bounding_box_src.min.x, line_spacing);
             // this->spacing = unscale<double>(line_spacing);
-            self.base.spacing = line_spacing as f64 * crate::libslic3r::SCALING_FACTOR;
+            self.base.spacing = line_spacing as f64 * crate::libslic3r::scaling_factor();
             spacing_written = true;
         } else {
             // extend bounding box so that our pattern will be aligned with other layers
             // Transform the reference point to the rotated coordinate system.
             let mut refpt = point_rotated(rotate_vector.1, (-rotate_vector.0) as f64);
             // align_to_grid will not work correctly with positive pattern_shift.
-            let pattern_shift_scaled = ((pattern_shift as f64 / crate::libslic3r::SCALING_FACTOR) as Coord) % line_spacing;
+            let pattern_shift_scaled = ((pattern_shift as f64 / crate::libslic3r::scaling_factor()) as Coord) % line_spacing;
             refpt.x -= if pattern_shift_scaled >= 0 { pattern_shift_scaled } else { line_spacing + pattern_shift_scaled };
             bounding_box.merge_point(align_to_grid_base(bounding_box.min, Point::new(line_spacing, line_spacing), refpt));
         }
@@ -5993,7 +5997,7 @@ impl FillRectilinear {
         let mut n_vlines = ((bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize;
         let mut x0 = bounding_box.min.x;
         if params.full_infill() {
-            x0 += (line_spacing + SCALED_EPSILON) / 2;
+            x0 += (line_spacing + scaled_epsilon_coord()) / 2;
         }
 
         // int gap_line = params.horiz_move / line_spacing;  (a float quotient, truncated)
@@ -6088,7 +6092,7 @@ impl FillRectilinear {
         let n_multilines = params.multiline;
 
         // ExPolygonWithOffset poly_with_offset_base(surface->expolygon, 0, float(scale_(this->overlap - 0.5 * this->spacing)));
-        let aoffset1 = (((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
+        let aoffset1 = (((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord;
         let poly_with_offset_base = ExPolygonWithOffset::new_pin(&surface.expolygon, 0., aoffset1, 0);
         if poly_with_offset_base.n_contours == 0 {
             // Not a single infill line fits.
@@ -6096,8 +6100,8 @@ impl FillRectilinear {
         }
 
         let mut fill_lines: Vec<Polyline> = Vec::new();
-        let line_width = (self.base.spacing / crate::libslic3r::SCALING_FACTOR) as Coord;
-        let line_spacing = ((self.base.spacing / crate::libslic3r::SCALING_FACTOR) * params.multiline as f64 / params.density) as Coord;
+        let line_width = (self.base.spacing / crate::libslic3r::scaling_factor()) as Coord;
+        let line_spacing = ((self.base.spacing / crate::libslic3r::scaling_factor()) * params.multiline as f64 / params.density) as Coord;
         let rotate_vector = self._infill_direction(surface);
         for sweep in sweep_params {
             // Rotate polygons so that we can work with vertical lines here
@@ -6110,13 +6114,13 @@ impl FillRectilinear {
                 let total_offset: Coord = group_offset + internal_offset;
                 // coord_t pattern_shift = scale_(sweep.pattern_shift + unscale_(total_offset));
                 let pattern_shift: Coord =
-                    ((total_offset as f64).mul_add(crate::libslic3r::SCALING_FACTOR, sweep.pattern_shift as f64) / crate::libslic3r::SCALING_FACTOR) as Coord;
+                    ((total_offset as f64).mul_add(crate::libslic3r::scaling_factor(), sweep.pattern_shift as f64) / crate::libslic3r::scaling_factor()) as Coord;
 
                 make_fill_lines(
                     &ExPolygonWithOffset::new_rotated(&poly_with_offset_base, -angle),
                     point_rotated(rotate_vector.1, (-angle) as f64),
                     angle as f64,
-                    line_width + SCALED_EPSILON,
+                    line_width + scaled_epsilon_coord(),
                     line_spacing,
                     pattern_shift,
                     &mut fill_lines,
@@ -6364,11 +6368,11 @@ impl FillSupportBase {
         let rotate_vector = self.0._infill_direction(surface);
         let spacing = self.0.base.spacing;
         // ExPolygonWithOffset poly_with_offset(surface->expolygon, - rotate_vector.first, float(scale_(this->overlap - 0.5 * this->spacing)));
-        let aoffset1 = (((-0.5f64).mul_add(spacing, self.0.base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
+        let aoffset1 = (((-0.5f64).mul_add(spacing, self.0.base.overlap) / crate::libslic3r::scaling_factor()) as f32) as Coord;
         let poly_with_offset = ExPolygonWithOffset::new_pin(&surface.expolygon, -rotate_vector.0, aoffset1, 0);
         if poly_with_offset.n_contours > 0 {
             let mut fill_lines: Vec<Polyline> = Vec::new();
-            let line_spacing = ((spacing / crate::libslic3r::SCALING_FACTOR) / ((params.density as f32) as f64)) as Coord;
+            let line_spacing = ((spacing / crate::libslic3r::scaling_factor()) / ((params.density as f32) as f64)) as Coord;
             // Create infill lines, keep them vertical.
             make_fill_lines(&poly_with_offset, point_rotated(rotate_vector.1, (-rotate_vector.0) as f64), 0., 0, line_spacing, 0, &mut fill_lines);
             // Both the poly_with_offset and polylines_out are rotated, so the infill lines are strictly vertical.
@@ -6494,7 +6498,7 @@ impl FillMonotonicLineWGapFill {
 
         let density = params.density as f32;
         // Flow.hpp:68 — `coord_t scaled_spacing() const { return coord_t(scale_(m_spacing)); }`
-        let scaled_spacing = (flow_spacing as f64 / crate::libslic3r::SCALING_FACTOR) as Coord;
+        let scaled_spacing = (flow_spacing as f64 / crate::libslic3r::scaling_factor()) as Coord;
         // if (params.density < (float) params.flow.spacing() / (float) INT32_MAX || params.density < EPSILON)
         //     line_spacing = INT32_MAX;
         // else
@@ -6509,9 +6513,9 @@ impl FillMonotonicLineWGapFill {
         //     float(scale_(0 - (0.5 - INFILL_OVERLAP_OVER_SPACING) * params.flow.spacing())),
         //     float(scale_(0 - 0.5f * params.flow.spacing())));
         let c = 0.5 - INFILL_OVERLAP_OVER_SPACING as f64;
-        let aoffset1 = (((-c).mul_add(flow_spacing as f64, 0.) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
+        let aoffset1 = (((-c).mul_add(flow_spacing as f64, 0.) / crate::libslic3r::scaling_factor()) as f32) as Coord;
         // 0.5f * float is a float product; the difference is an int minus that float, in float.
-        let aoffset2 = ((((0.0f32 - 0.5f32 * flow_spacing) as f64) / crate::libslic3r::SCALING_FACTOR) as f32) as Coord;
+        let aoffset2 = ((((0.0f32 - 0.5f32 * flow_spacing) as f64) / crate::libslic3r::scaling_factor()) as f32) as Coord;
         let poly_with_offset = ExPolygonWithOffset::new_pin(&surface.expolygon, -rotate_vector.0, aoffset1, aoffset2);
         if poly_with_offset.n_contours_inner == 0 {
             // Not a single infill line fits.
@@ -6524,7 +6528,7 @@ impl FillMonotonicLineWGapFill {
         // define flow spacing according to requested density
         if params.full_infill() && !params.dont_adjust {
             line_spacing = Fill::_adjust_solid_spacing(bounding_box.max.x - bounding_box.min.x, line_spacing);
-            self.base.spacing = line_spacing as f64 * crate::libslic3r::SCALING_FACTOR;
+            self.base.spacing = line_spacing as f64 * crate::libslic3r::scaling_factor();
         } else {
             // extend bounding box so that our pattern will be aligned with other layers
             // Transform the reference point to the rotated coordinate system.
@@ -6536,7 +6540,7 @@ impl FillMonotonicLineWGapFill {
         let n_vlines = ((bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize;
         let mut x0 = bounding_box.min.x;
         if params.full_infill() {
-            x0 += (line_spacing + SCALED_EPSILON) / 2;
+            x0 += (line_spacing + scaled_epsilon_coord()) / 2;
         }
 
         let mut segs = slice_region_by_vertical_lines(&poly_with_offset, n_vlines, x0, line_spacing);
@@ -6727,7 +6731,7 @@ pub fn generate_fill_line_pin(fill_area: &[ExPolygon], config: &InfillConfig, la
         let params = live_fill_params(config, false);
         let mut f = super::fill_line::FillLine { spacing: base.spacing, ..Default::default() };
         // FillBase.cpp:102 — `offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)))`
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -6795,7 +6799,7 @@ pub fn generate_fill_plane_path_pin(
         f.spacing = base.spacing;
         f.bounding_box = base.bounding_box.clone();
         // FillBase.cpp:102 — `offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)))`
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -6848,7 +6852,7 @@ pub fn generate_fill_honeycomb_pin(
         // Fill.cpp:844 — the spacing is reset for each expolygon.
         f.spacing = base.spacing;
         // FillBase.cpp:102
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -6905,7 +6909,7 @@ pub fn generate_fill_3d_honeycomb_pin(
         // Fill.cpp:844 — the spacing is reset for each expolygon.
         f.spacing = base.spacing;
         // FillBase.cpp:102
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -6963,7 +6967,7 @@ pub fn generate_fill_lightning_pin(
         // Fill.cpp:844 — the spacing is reset for each expolygon.
         f.spacing = base.spacing;
         // FillBase.cpp:102
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -7018,7 +7022,7 @@ pub fn generate_fill_adaptive_pin(
         // Fill.cpp:844 — the spacing is reset for each expolygon.
         f.spacing = base.spacing;
         // FillBase.cpp:102
-        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(f.spacing, base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp = crate::clipper_utils::offset_ex_expolygon_clib(
             &surface.expolygon,
             delta as f64,
@@ -7838,7 +7842,7 @@ mod tests {
         let line_spacing = scale(0.45);
         let n_vlines =
             ((bbox.max.x - bbox.min.x + line_spacing - 1) / line_spacing).max(0) as usize;
-        let x0 = bbox.min.x + (line_spacing + SCALED_EPSILON) / 2;
+        let x0 = bbox.min.x + (line_spacing + scaled_epsilon_coord()) / 2;
 
         if n_vlines == 0 {
             return;
@@ -8346,7 +8350,7 @@ pub fn append_monotonic_route(
     // FillRectilinear.cpp:3598-3600
     // `float(scale_(0.05))`: scale_ divides by SCALING_FACTOR = 0.00001 (libslic3r.h), the scaled
     // units of the ThickLine widths (as variable_width, VariableWidth.cpp:218).
-    let width_tolerance = (0.05_f64 / 0.00001) as f32;
+    let width_tolerance = (0.05_f64 / crate::libslic3r::scaling_factor()) as f32;
     dst.reserve(lines.len() + gaps.len());
     let mut pending_lines: Vec<Polyline> = Vec::new();
 

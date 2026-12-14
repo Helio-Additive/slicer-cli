@@ -48,16 +48,22 @@ use crate::libslic3r::EPSILON;
 // TreeModelVolumes.hpp:32  static constexpr const double SUPPORT_TREE_EXPONENTIAL_FACTOR = 1.5;
 pub const SUPPORT_TREE_EXPONENTIAL_FACTOR: CoordF = 1.5;
 // TreeModelVolumes.hpp:33  static constexpr const coord_t SUPPORT_TREE_EXPONENTIAL_THRESHOLD = scaled<coord_t>(1. * SUPPORT_TREE_EXPONENTIAL_FACTOR);
-pub const SUPPORT_TREE_EXPONENTIAL_THRESHOLD: Coord = scaled_coord(1.0 * SUPPORT_TREE_EXPONENTIAL_FACTOR);
+#[inline]
+pub fn support_tree_exponential_threshold() -> Coord {
+    scaled_coord(1.0 * SUPPORT_TREE_EXPONENTIAL_FACTOR)
+}
 // TreeModelVolumes.hpp:34  static constexpr const coord_t SUPPORT_TREE_COLLISION_RESOLUTION = scaled<coord_t>(0.5);
-pub const SUPPORT_TREE_COLLISION_RESOLUTION: Coord = scaled_coord(0.5);
+#[inline]
+pub fn support_tree_collision_resolution() -> Coord {
+    scaled_coord(0.5)
+}
 // TreeModelVolumes.hpp:35  static constexpr const bool SUPPORT_TREE_AVOID_SUPPORT_BLOCKER = true;
 pub const SUPPORT_TREE_AVOID_SUPPORT_BLOCKER: bool = true;
 
 // `scaled<coord_t>(v)` (Point.hpp): `coord_t(v / SCALING_FACTOR)`, a division by 0.00001 and a truncation
 // (0.5 comes out as 49999, 1.5 as 150000).
-const fn scaled_coord(v: CoordF) -> Coord {
-    (v / crate::libslic3r::SCALING_FACTOR) as Coord
+fn scaled_coord(v: CoordF) -> Coord {
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 // =============================================================================
@@ -903,12 +909,12 @@ impl TreeModelVolumes {
             hole.reverse();
             // ExPolygon machine_outline(offset(m_bed_area, scale_(1000))[0], hole);
             // `scale_(1000)` is a double, the delta of `offset()` a float.
-            let delta = (1000. / crate::libslic3r::SCALING_FACTOR) as f32;
+            let delta = (1000. / crate::libslic3r::scaling_factor()) as f32;
             let machine_outline = ExPolygon::with_holes(offset_polygon_raw(&this.m_bed_area, delta)[0].clone(), vec![hole]);
             // ExPolygons outlines = machine_outline.split_expoly_with_holes(scale_(1.), {});
             // `scale_(1.)` is 99999.99999999999, the `coord_t` parameter truncates it.
             let mut outlines =
-                split_expoly_with_holes_no_collision(&machine_outline, (1. / crate::libslic3r::SCALING_FACTOR) as Coord);
+                split_expoly_with_holes_no_collision(&machine_outline, (1. / crate::libslic3r::scaling_factor()) as Coord);
 
             if cfg_bool(print.config(), "enable_wrapping_detection") {
                 let wrapping_detection_area = cfg_points(print.config(), "wrapping_exclude_area");
@@ -918,8 +924,8 @@ impl TreeModelVolumes {
                     // Point(scale_(pt.x()), scale_(pt.y())) - print_object.instances().front().shift
                     // `Point(double, double)` rounds with lrint (Point.hpp:179).
                     wrapping_poly.points.push(Point::new(
-                        (pt.0 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as Coord - shift.x,
-                        (pt.1 / crate::libslic3r::SCALING_FACTOR).round_ties_even() as Coord - shift.y,
+                        (pt.0 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord - shift.x,
+                        (pt.1 / crate::libslic3r::scaling_factor()).round_ties_even() as Coord - shift.y,
                     ));
                 }
                 // outlines = union_ex(outlines, {wrapping_poly});
@@ -1708,7 +1714,7 @@ impl TreeModelVolumes {
             // product fused into the subtraction.
             let mut last_move_step: f32 = (-((move_steps - 1) as f32)).mul_add(move_step, max_move);
             // scaled<float>(0.05)
-            if last_move_step < (0.05 / crate::libslic3r::SCALING_FACTOR) as f32 {
+            if last_move_step < (0.05 / crate::libslic3r::scaling_factor()) as f32 {
                 //assert(move_steps > 1);
                 if move_steps > 1 {
                     // Avoid taking a very short last step, stretch the other steps a bit instead.
@@ -1878,11 +1884,11 @@ impl TreeModelVolumes {
         let mut out = self.m_radius_0;
         if radius > self.m_radius_0 {
             // generate SUPPORT_TREE_PRE_EXPONENTIAL_STEPS of radiis before starting to exponentially increase them.
-            let initial_radius_delta = SUPPORT_TREE_EXPONENTIAL_THRESHOLD - self.m_radius_0;
+            let initial_radius_delta = support_tree_exponential_threshold() - self.m_radius_0;
             let ignore = |r: Coord| self.m_ignorable_radii.binary_search(&r).is_ok();
-            if initial_radius_delta > SUPPORT_TREE_COLLISION_RESOLUTION {
+            if initial_radius_delta > support_tree_collision_resolution() {
                 // const int num_steps, const int stepsize
-                let num_steps = crate::utils::round_up_divide(initial_radius_delta, SUPPORT_TREE_EXPONENTIAL_THRESHOLD) as i32;
+                let num_steps = crate::utils::round_up_divide(initial_radius_delta, support_tree_exponential_threshold()) as i32;
                 let stepsize = (initial_radius_delta / num_steps as Coord) as i32;
                 out += stepsize as Coord;
                 for _step in 0..num_steps {
@@ -1892,11 +1898,11 @@ impl TreeModelVolumes {
                     out += stepsize as Coord;
                 }
             } else {
-                out += SUPPORT_TREE_COLLISION_RESOLUTION;
+                out += support_tree_collision_resolution();
             }
             while out < radius || ignore(out) {
                 debug_assert!(
-                    (out as CoordF * SUPPORT_TREE_EXPONENTIAL_FACTOR) > (out + SUPPORT_TREE_COLLISION_RESOLUTION) as CoordF
+                    (out as CoordF * SUPPORT_TREE_EXPONENTIAL_FACTOR) > (out + support_tree_collision_resolution()) as CoordF
                 );
                 out = (out as CoordF * SUPPORT_TREE_EXPONENTIAL_FACTOR) as Coord;
             }

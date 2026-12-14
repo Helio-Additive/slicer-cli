@@ -20,6 +20,8 @@ path = "src/bin/slicer-parity.rs"
 [dependencies]
 libslic3r = { path = "crates/libslic3r" }
 libslic3r-bambu = { path = "crates/libslic3r-bambu" }
+libslic3r-orca = { path = "crates/libslic3r-orca" }
+libslic3r-snapmaker = { path = "crates/libslic3r-snapmaker" }
 base64 = "0.22.1"
 env_logger = "0.10"
 serde = { version = "1.0.228", features = ["derive"] }

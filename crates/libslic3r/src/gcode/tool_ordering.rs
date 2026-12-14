@@ -6466,7 +6466,7 @@ fn config_option_float(v: f64) -> crate::config::ConfigOptionFloat {
 /// `!offset_ex(expoly, -0.2 * scale_(line_width)).empty()`: the island survives the shrink.
 fn survives_first_layer_shrink(expoly: &crate::geometry::ExPolygon, line_width: f64) -> bool {
     // `offset_ex(const ExPolygon&, const float delta)`: the double delta converted to float.
-    let delta = (-0.2 * (line_width / crate::libslic3r::SCALING_FACTOR)) as f32 as f64;
+    let delta = (-0.2 * (line_width / crate::libslic3r::scaling_factor())) as f32 as f64;
     !crate::clipper_utils::offset_expolygons_clib_scaled(std::slice::from_ref(expoly), delta, crate::clipper_utils::OffsetJoinType::Miter)
         .is_empty()
 }

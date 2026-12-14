@@ -229,7 +229,7 @@ pub fn has_boundary_point(points: &[Point], point: &Point) -> bool {
     let dy = (proj.y - point.y) as f64;
     let dist = (dx * dx + dy * dy).sqrt();
     // MultiPoint.cpp:86
-    dist < crate::libslic3r::SCALED_EPSILON
+    dist < crate::libslic3r::scaled_epsilon()
 }
 
 /// Bounding box of `points`. MultiPoint.cpp:89 `MultiPoint::bounding_box`.
@@ -296,7 +296,7 @@ pub fn remove_colinear_points(points: &mut Vec<Point>) -> bool {
     let mut i = 1usize;
     while i + 1 < points.len() {
         if Line::distance_to_infinite_squared(points[i], points[i - 1], points[i + 1])
-            < crate::libslic3r::SCALED_EPSILON
+            < crate::libslic3r::scaled_epsilon()
         {
             points.remove(i);
             changed = true;

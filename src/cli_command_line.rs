@@ -76,10 +76,16 @@ pub(crate) fn no_check_flag_enabled() -> bool {
 }
 
 pub fn refusal(flag: &str) -> String {
+    let engine = crate::engine_choice::current();
+    let program = engine.cpp_program;
+    let maker = match engine.name {
+        "bambu" => "the Bambu Studio engine".to_owned(),
+        _ => format!("the {} engine", engine.app),
+    };
     let flags = if native_tokens() {
-        "--config, -o/--output, -v/--verbose, --input and --single-instance"
+        "--config, -o/--output, -v/--verbose, --input, --engine and --single-instance"
     } else {
-        "--config, -o/--output, -v/--verbose and --input"
+        "--config, -o/--output, -v/--verbose, --input and --engine"
     };
     let extra = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") { ", plus --no-normalize-legacy-gcode" } else { "" };
     let geometry = if geometry_options_enabled() { ", --layer-height, --wall-loops, --sparse-infill-density, --perimeters and --infill" } else { "" };
@@ -91,7 +97,7 @@ pub fn refusal(flag: &str) -> String {
     let slice = if no_check_flag_enabled() { format!("{slice}, --no-check") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
-         Use slicer_cli (the Bambu Studio engine) for {flag}."
+         Use {program} ({maker}) for {flag}."
     )
 }
 
@@ -103,6 +109,8 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut official = libslic3r::print_config::config_def::DynamicPrintConfig::new();
     let mut geometry = GeometryOptions::default();
     let native = native_tokens();
+    // cli_command_line.cpp 37-46 kThisApp.
+    let app = crate::engine_choice::current().app;
     let mut inputs = Vec::new();
     let mut config = None;
     let mut output = None;
@@ -144,6 +152,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         | "--output"
                         | "--config"
                         | "--input"
+                        | "--engine"
                         | "--no-normalize-legacy-gcode"
                 )
             {
@@ -173,7 +182,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     // store_official validates the bool. given_flag("help") selects
                     // the action even for an explicit zero (cli_command_line.cpp 781).
                     if let Some(value) = inline.filter(|v| !matches!(*v, "" | "0" | "1")) {
-                        return Err((format!("Error: --{flag}: '{value}' is not a value BambuStudio takes for this flag; it takes 1 or 0"), 1));
+                        return Err((format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag; it takes 1 or 0"), 1));
                     }
                     help = true;
                 }
@@ -188,6 +197,8 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 }
                 "o" | "output" => output = Some(value()?),
                 "input" => inputs.push(value()?),
+                // Read before this parse: engine_choice::chosen.
+                "engine" => { value()?; }
                 "layer-height" | "wall-loops" | "sparse-infill-density" if geometry_options_enabled() => {
                     let (key, kind) = match flag {
                         "layer-height" => ("layer_height", "a number"),
@@ -197,7 +208,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
                     official.set_deserialize_strict(key, text, false).map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value BambuStudio takes for this flag; it takes {kind}"), 1,
+                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes {kind}"), 1,
                     ))?;
                     // Keep the typed value through slicing. ConfigOption::serialize
                     // deliberately rounds floats to six significant digits for output.
@@ -220,7 +231,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     let text = word.to_str().expect("arguments are UTF-8 strings");
                     let append = official.has(key);
                     official.set_deserialize_strict(key, text, append).map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value BambuStudio takes for this flag; it takes a numbers, comma separated"), 1,
+                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a numbers, comma separated"), 1,
                     ))?;
                     let rows = official.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionFloatsNullable>())
                         .expect("PrintConfig.cpp 5223–5230 defines a nullable float vector");
@@ -257,7 +268,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         Some("0") => false,
                         Some(other) => {
                             return Err((
-                                format!("Error: --{flag}: '{other}' is not a value BambuStudio takes for this flag; it takes 1 or 0"),
+                                format!("Error: --{flag}: '{other}' is not a value {app} takes for this flag; it takes 1 or 0"),
                                 1,
                             ))
                         }
@@ -271,7 +282,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
                     slice_plate = Some(text.trim().parse::<i32>().map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value BambuStudio takes for this flag; it takes a whole number"), 1,
+                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a whole number"), 1,
                     ))?);
                 }
                 // cli_command_line.cpp 572, cli_options.hpp 29.
@@ -412,6 +423,7 @@ mod timing_tests {
 
     #[test]
     fn timing_scan_matches_each_native_option() {
+        crate::engine_choice::install_default();
         let vectors = include_str!("../tests/rust-engine/data/cli_command_line/timing_options.txt");
         for row in vectors.lines() {
             let (name, selected) = row.split_once(' ').unwrap();

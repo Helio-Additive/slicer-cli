@@ -89,7 +89,7 @@ impl SupportFill for RecFill {
             hi = Point::new(hi.x.max(q.x), hi.y.max(q.y));
         }
         let d: f64 = if params.density as f32 > 0. { params.density as f32 as f64 } else { 1. };
-        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::SCALING_FACTOR) / d) as i32 as i64;
+        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::scaling_factor()) / d) as i32 as i64;
         if step < 20000 {
             step = 20000;
         }
@@ -216,7 +216,7 @@ fn tok_ents(t: &mut Tok) -> Vec<ExtrusionEntityType> {
     (0..n).map(|_| tok_ent(t)).collect()
 }
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polygon {
-    let sc = |v: f64| (v / libslic3r::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+    let sc = |v: f64| (v / libslic3r::libslic3r::scaling_factor()).round_ties_even() as i64;
     Polygon::from_points(vec![Point::new(sc(x0), sc(y0)), Point::new(sc(x1), sc(y0)), Point::new(sc(x1), sc(y1)), Point::new(sc(x0), sc(y1))])
 }
 

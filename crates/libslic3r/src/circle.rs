@@ -12,7 +12,7 @@
 //! (snake_case), same order, same control flow, same constants and edge cases.
 
 use crate::geometry::{Line, Point};
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use nalgebra::Vector2;
 
 use std::f64::consts::PI;
@@ -176,7 +176,7 @@ impl Circle {
         };
         // BBS: take out to figure out how we handle very small values
         // Circle.cpp:30-32
-        if a.abs() < SCALED_EPSILON {
+        if a.abs() < scaled_epsilon() {
             return None;
         }
 
@@ -528,7 +528,7 @@ impl Default for Circle {
 /// libslic3r.h:81
 #[inline]
 fn scale_f(v: f64) -> f64 {
-    v / crate::libslic3r::SCALING_FACTOR
+    v / crate::libslic3r::scaling_factor()
 }
 
 /// Arc segment representing a circular arc between two points
@@ -1041,7 +1041,7 @@ impl ArcSegment {
 
         // Circle.cpp:465-467
         let dot = v2[0] * v3[0] + v2[1] * v3[1];
-        if dot.abs() < SCALED_EPSILON {
+        if dot.abs() < scaled_epsilon() {
             return false;
         }
 

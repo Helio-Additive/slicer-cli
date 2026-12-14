@@ -404,7 +404,7 @@ pub mod aabb_tree_indirect_2d {
         // C++:     m_bbox(bbox.min - Point(SCALED_EPSILON, SCALED_EPSILON), bbox.max + Point(SCALED_EPSILON, SCALED_EPSILON)) {}
         pub fn new(idx: usize, bbox: &crate::geometry::BoundingBox) -> Self {
             // SCALED_EPSILON = 10.0; integer Point(delta, delta) truncates toward zero -> 10.
-            let eps = crate::libslic3r::SCALED_EPSILON as i64;
+            let eps = crate::libslic3r::scaled_epsilon() as i64;
             Self {
                 m_idx: idx,
                 m_bbox: BoundingBox {

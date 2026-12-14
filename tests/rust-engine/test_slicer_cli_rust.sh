@@ -42,6 +42,15 @@ grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && 
 expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --orient
 expect_exit missing-model 253 -- "$BIN" "$TMP/no-such.stl"
 expect_exit no-model 254 -- "$BIN" -o "$TMP/x.gcode"
+
+# --engine: one of three; an engine the port does not slice as yet is refused with the C++ program to use.
+expect_exit engine-unknown 254 -- "$BIN" --engine prusa "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
+for pair in orca:slicer_cli-orcaslicer snapmaker:slicer_cli-snapmaker; do
+    expect_exit "engine-${pair%%:*}-refused" 254 -- "$BIN" --engine "${pair%%:*}" --config "$DATA/cube_arachne_settings.json" -o "$TMP/engine.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
+    grep -q "use ${pair#*:}\$" "$TMP/err" && ok "engine-${pair%%:*}-sentence" || fail "engine-${pair%%:*}-sentence" "$(cat "$TMP/err")"
+done
+expect_exit engine-bambu 0 -- "$BIN" --engine bambu --config "$DATA/cube_arachne_settings.json" -o "$TMP/engine.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
+
 expect_exit stl-needs-config 254 -- "$BIN" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 expect_exit step-is-refused 254 -- "$BIN" "$ROOT/README.md"
 

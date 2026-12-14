@@ -320,7 +320,7 @@ pub fn offset_polygons_round(
         polygons,
         mm_to_scaled_f32(delta),
         OffsetJoinType::Round,
-        arc_tolerance_mm * crate::SCALING_FACTOR,
+        arc_tolerance_mm * crate::units_per_mm(),
     )
 }
 
@@ -338,7 +338,7 @@ pub fn offset_expolygons_round(
         expolygons,
         mm_to_scaled_f32(delta),
         OffsetJoinType::Round,
-        arc_tolerance_mm * crate::SCALING_FACTOR,
+        arc_tolerance_mm * crate::units_per_mm(),
     )
 }
 
@@ -370,7 +370,7 @@ pub fn grow(expolygons: &[ExPolygon], distance: CoordF, join_type: OffsetJoinTyp
 
 /// Native `coord_t(scale_(mm))` = `trunc(f32(mm) / 0.00001)`.
 pub fn scale_faithful(mm: CoordF) -> Coord {
-    ((mm as f32) as f64 / 0.00001_f64).trunc() as Coord
+    ((mm as f32) as f64 / crate::libslic3r::scaling_factor()).trunc() as Coord
 }
 
 /// The mm delta to hand `offset_expolygons_clib` (which multiplies by
@@ -379,7 +379,7 @@ pub fn scale_faithful(mm: CoordF) -> Coord {
 /// `offset(paths, const float delta)` applies (ClipperUtils.hpp:341). Used for the
 /// block offsets (bridge_offset = 1.5·max(scale_(eps),scale_(pw)); min_width_top).
 pub fn offset_delta_mm_from_scaled_f32(scaled_delta: CoordF) -> CoordF {
-    ((scaled_delta as f32) as f64) / crate::SCALING_FACTOR
+    ((scaled_delta as f32) as f64) / crate::units_per_mm()
 }
 
 // ============================================================================
@@ -1878,7 +1878,7 @@ fn clib_offset_expolygon_paths(
         }
     }
 
-    let delta_scaled = delta_mm * crate::SCALING_FACTOR;
+    let delta_scaled = delta_mm * crate::units_per_mm();
     clib_offset_expolygon_paths_scaled(expoly, delta_scaled, join_type, contour_xy, contour_n, holes_xy, hole_lens)
 }
 
@@ -2684,8 +2684,8 @@ pub fn offset2_ex_clib_miter(
     // previously passed the full-precision f64 4899.99987, shifting the negative
     // ClipperOffset points by ~1 scaled unit on ~43 layers. Reproduce the f32
     // truncation (scale_ divides by SCALING_FACTOR = 0.00001; libslic3r.h:81).
-    let delta1 = ((delta1_mm / 0.00001_f64) as f32) as f64;
-    let delta2 = ((delta2_mm / 0.00001_f64) as f32) as f64;
+    let delta1 = ((delta1_mm / crate::libslic3r::scaling_factor()) as f32) as f64;
+    let delta2 = ((delta2_mm / crate::libslic3r::scaling_factor()) as f32) as f64;
 
     return offset2_ex_paths(
         &xy,
@@ -3027,7 +3027,7 @@ fn clip_segment_to_expolygons(p1: Point, p2: Point, clip: &[ExPolygon]) -> Vec<V
     }
 
     let len = len_sq.sqrt();
-    let step = 100_000i64; // 1.0mm sampling step (SCALING_FACTOR=100_000/mm). FIDELITY-NOTE(F1): geo backend has no exact open-path clip; per-segment sampling approximates ClipperLib.
+    let step = crate::units_per_mm() as i64; // 1.0mm sampling step. FIDELITY-NOTE(F1): geo backend has no exact open-path clip; per-segment sampling approximates ClipperLib.
     let num_samples = ((len / step as f64).ceil() as usize).max(2);
 
     let mut result = Vec::new();
@@ -3539,7 +3539,7 @@ fn intersection_segment_with_expolygons(
                     if tv > 1e-12 && tv < 1.0 - 1e-12 {
                         // a genuine crossing parameter
                         crate::fill::SRC_CROSS_N.fetch_add(1, Relaxed);
-                        let d_um = dist_here(&pv) / crate::SCALING_FACTOR * 1000.0;
+                        let d_um = dist_here(&pv) / crate::units_per_mm() * 1000.0;
                         crate::fill::SRC_CROSS_SUM.fetch_add((d_um * 1000.0) as usize, Relaxed);
                         if d_um > 1.0 { crate::fill::SRC_CROSS_BAD.fetch_add(1, Relaxed); }
                     }
@@ -3630,7 +3630,7 @@ fn diff_segment_from_expolygons(p1: Point, p2: Point, clip: &[ExPolygon]) -> Vec
     }
 
     let len = len_sq.sqrt();
-    let step = 100_000i64; // 1.0mm sampling step (SCALING_FACTOR=100_000/mm). FIDELITY-NOTE(F1): geo backend has no exact open-path clip; per-segment sampling approximates ClipperLib.
+    let step = crate::units_per_mm() as i64; // 1.0mm sampling step. FIDELITY-NOTE(F1): geo backend has no exact open-path clip; per-segment sampling approximates ClipperLib.
     let num_samples = ((len / step as f64).ceil() as usize).max(2);
 
     let mut result = Vec::new();
@@ -3764,7 +3764,7 @@ pub fn polygons_ops_clib() -> bool {
 
 /// A millimetre delta as the scaled `float` a C++ offset call receives.
 pub fn mm_to_scaled_f32(delta_mm: CoordF) -> CoordF {
-    ((delta_mm * crate::SCALING_FACTOR) as f32) as f64
+    ((delta_mm * crate::units_per_mm()) as f32) as f64
 }
 
 /// Raw polygons as hole-less expolygons, for the helpers that take their
@@ -3965,7 +3965,7 @@ mod tests {
         let bo = 1.5 * scale_faithful(0.45) as f64;
         assert_eq!(bo, 67498.5);
         let dmm = offset_delta_mm_from_scaled_f32(bo);
-        assert_eq!(dmm * crate::SCALING_FACTOR, 67498.5);
+        assert_eq!(dmm * crate::units_per_mm(), 67498.5);
     }
 
     fn make_square(x: Coord, y: Coord, size: Coord) -> ExPolygon {
@@ -3988,7 +3988,7 @@ mod tests {
         assert_eq!(result[0].holes.len(), 1, "ring should have exactly one hole");
         let area_mm2: CoordF =
             result.iter().map(|e| e.area()).sum::<CoordF>()
-                / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+                / (crate::units_per_mm() * crate::units_per_mm());
         assert!(
             (area_mm2 - 300.0).abs() < 1.0,
             "ring area should be ~300 mm², got {area_mm2}"
@@ -4012,7 +4012,7 @@ mod tests {
         );
 
         // Original area: 10mm * 10mm = 100mm² (area() returns scaled² units as CoordF)
-        let original_area = square.area() / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+        let original_area = square.area() / (crate::units_per_mm() * crate::units_per_mm());
         assert!((original_area - 100.0).abs() < 1.0);
 
         // Grow by 1mm
@@ -4021,7 +4021,7 @@ mod tests {
 
         // New area should be larger (approximately 12mm * 12mm = 144mm² for square join)
         let grown_area: CoordF = grown.iter().map(|p| p.area()).sum();
-        let grown_area_mm2 = grown_area / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+        let grown_area_mm2 = grown_area / (crate::units_per_mm() * crate::units_per_mm());
         assert!(grown_area_mm2 > original_area);
     }
 
@@ -4037,9 +4037,9 @@ mod tests {
         assert!(!shrunk.is_empty());
 
         // New area should be smaller (approximately 16mm * 16mm = 256mm²)
-        let original_area = square.area() / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+        let original_area = square.area() / (crate::units_per_mm() * crate::units_per_mm());
         let shrunk_area: CoordF = shrunk.iter().map(|p| p.area()).sum();
-        let shrunk_area_mm2 = shrunk_area / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+        let shrunk_area_mm2 = shrunk_area / (crate::units_per_mm() * crate::units_per_mm());
         assert!(shrunk_area_mm2 < original_area);
     }
 
@@ -4171,7 +4171,7 @@ mod tests {
 
         let polys = vec![large.clone(), small];
         // area() returns scaled² units, so 1mm² = SCALING_FACTOR²
-        let min_area_scaled = 1.0 * crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+        let min_area_scaled = 1.0 * crate::units_per_mm() * crate::units_per_mm();
         let filtered = remove_small(&polys, min_area_scaled);
 
         assert_eq!(filtered.len(), 1);
@@ -4252,7 +4252,7 @@ mod tests {
         if !result.is_empty() {
             let result_area: CoordF = result.iter().map(|p| p.area()).sum();
             // Should be close to 100mm² (the main square)
-            let expected_area = 100.0 * crate::SCALING_FACTOR * crate::SCALING_FACTOR;
+            let expected_area = 100.0 * crate::units_per_mm() * crate::units_per_mm();
             assert!(result_area < expected_area * 1.1);
         }
     }
@@ -4457,7 +4457,10 @@ pub mod cpp {
     /// doing offset, multiplied by the offset distance.
     pub const CLIPPER_OFFSET_SHORTEST_EDGE_FACTOR: f64 = 0.005;
     /// libslic3r.h:58 `SCALED_EPSILON`: `scale_(1e-4)`
-    const SCALED_EPSILON: f64 = 1e-4 / 0.00001;
+    #[inline]
+    fn scaled_epsilon() -> f64 {
+        1e-4 / crate::libslic3r::scaling_factor()
+    }
 
     // `ClipperLib::Path` of a `Points`: the two are one type at the pin (clipper.hpp `typedef Slic3r::Points Path`).
     fn path_of_points(points: &[Point]) -> Path {
@@ -6376,7 +6379,7 @@ pub mod cpp {
         fn diff_clipped(&self, clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> Polygons {
             Diff::diff(
                 self,
-                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_polygons(self).inflated(SCALED_EPSILON), false).as_slice(),
+                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_polygons(self).inflated(scaled_epsilon()), false).as_slice(),
                 do_safety_offset,
             )
         }
@@ -6388,7 +6391,7 @@ pub mod cpp {
         fn diff_clipped(&self, clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> ExPolygons {
             DiffEx::diff_ex(
                 self,
-                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_expolygons(self).inflated(SCALED_EPSILON), false).as_slice(),
+                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_expolygons(self).inflated(scaled_epsilon()), false).as_slice(),
                 do_safety_offset,
             )
         }
@@ -6400,7 +6403,7 @@ pub mod cpp {
         fn diff_clipped(&self, clip: &[ExPolygon], do_safety_offset: ApplySafetyOffset) -> ExPolygons {
             DiffEx::diff_ex(
                 self,
-                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_expolygons(self).inflated(SCALED_EPSILON), false).as_slice(),
+                ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_expolygons(self).inflated(scaled_epsilon()), false).as_slice(),
                 do_safety_offset,
             )
         }
@@ -6413,7 +6416,7 @@ pub mod cpp {
     pub fn intersection_clipped(subject: &[Polygon], clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> Polygons {
         Intersection::intersection(
             subject,
-            ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_polygons(subject).inflated(SCALED_EPSILON), false).as_slice(),
+            ClipClipperPolygons::clip_clipper_polygons_with_subject_bbox(clip, &get_extents_polygons(subject).inflated(scaled_epsilon()), false).as_slice(),
             do_safety_offset,
         )
     }

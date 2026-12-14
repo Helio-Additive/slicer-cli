@@ -17,7 +17,7 @@ use crate::scaled;
 /// as a floating-point value (the double-typed counterpart of [`crate::scaled`]).
 #[inline]
 fn scaled_f(mm: f64) -> f64 {
-    mm * crate::SCALING_FACTOR
+    mm * crate::units_per_mm()
 }
 
 /// Represents a polyline (not just a line) that is to be extruded with variable line width.
@@ -678,7 +678,7 @@ pub fn extrusion_paths_append_list(
             role,
             flow,
             scaled_f(0.05) as f32,
-            crate::libslic3r::SCALED_EPSILON as f32,
+            crate::libslic3r::scaled_epsilon() as f32,
             overhang,
         )
         .paths;
@@ -705,7 +705,7 @@ pub fn extrusion_paths_append_zpaths(
             role,
             flow,
             scaled_f(0.05) as f32,
-            crate::libslic3r::SCALED_EPSILON as f32,
+            crate::libslic3r::scaled_epsilon() as f32,
             overhang,
         )
         .paths;
@@ -766,7 +766,7 @@ pub fn extrusion_paths_append_line(
         role,
         flow,
         scaled_f(0.05) as f32,
-        crate::libslic3r::SCALED_EPSILON as f32,
+        crate::libslic3r::scaled_epsilon() as f32,
         overhang,
     )
     .paths;
@@ -787,7 +787,7 @@ pub fn extrusion_path_append(
         role,
         flow,
         scaled_f(0.05) as f32,
-        crate::libslic3r::SCALED_EPSILON as f32,
+        crate::libslic3r::scaled_epsilon() as f32,
         overhang,
     )
     .paths;

@@ -1177,7 +1177,7 @@ pub fn contrust_gap_for_skip_points(
 fn scaled_vec2f(v: f32) -> crate::Coord {
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *G.get_or_init(|| crate::faithful_gate("TOWER_SCALED_VEC2F")) {
-        (v / crate::libslic3r::SCALING_FACTOR as f32) as crate::Coord
+        (v / crate::libslic3r::scaling_factor() as f32) as crate::Coord
     } else {
         crate::scaled(v as f64)
     }
@@ -1387,15 +1387,15 @@ pub fn parse_doubles(str: &str) -> Vec<f64> {
 /// `unscaled(Point)` as a double vector.
 #[inline]
 fn unscaled_pt(p: &Point) -> (f64, f64) {
-    (p.x as f64 * crate::libslic3r::SCALING_FACTOR, p.y as f64 * crate::libslic3r::SCALING_FACTOR)
+    (p.x as f64 * crate::libslic3r::scaling_factor(), p.y as f64 * crate::libslic3r::scaling_factor())
 }
 
 /// `scaled(Vec2d)`: `(v / SCALING_FACTOR).cast<coord_t>()`, truncating.
 #[inline]
 fn scaled_vec2d(x: f64, y: f64) -> Point {
     Point::new(
-        (x / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
-        (y / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
+        (x / crate::libslic3r::scaling_factor()) as crate::Coord,
+        (y / crate::libslic3r::scaling_factor()) as crate::Coord,
     )
 }
 
@@ -1410,7 +1410,7 @@ fn scaled_vec2f_pt(v: Vec2f) -> Point {
 /// scaling factor.
 #[inline]
 fn unscaled_f(p: &Point) -> Vec2f {
-    let sf = crate::libslic3r::SCALING_FACTOR as f32;
+    let sf = crate::libslic3r::scaling_factor() as f32;
     Vec2f::new(p.x as f32 * sf, p.y as f32 * sf)
 }
 
@@ -1426,7 +1426,7 @@ fn unscale_mul_gate() -> bool {
 #[inline]
 fn unscale_d(v: crate::Coord) -> f64 {
     if unscale_mul_gate() {
-        v as f64 * crate::libslic3r::SCALING_FACTOR
+        v as f64 * crate::libslic3r::scaling_factor()
     } else {
         crate::unscale(v)
     }
@@ -1536,7 +1536,7 @@ pub fn rounding_rectangle(polygon: &Polygon, rounding: f64, angle_tol: f64) -> P
             let radius = real_rounding_dis;
             let arc = crate::circle::ArcSegment::with_parameters(
                 scaled_vec2d(center.0, center.1),
-                (radius / crate::libslic3r::SCALING_FACTOR) as crate::Coord as f64,
+                (radius / crate::libslic3r::scaling_factor()) as crate::Coord as f64,
                 scaled_vec2d(left.0, left.1),
                 scaled_vec2d(right.0, right.1),
                 if is_ccw { crate::circle::ArcDirection::CounterClockwise } else { crate::circle::ArcDirection::Clockwise },
@@ -2877,7 +2877,7 @@ impl WipeTowerWriter {
         }
         let pl = to_polyline(wall_polygon);
         // unscaled<float>(p): the coordinate as float times float(SCALING_FACTOR).
-        let sf = crate::libslic3r::SCALING_FACTOR as f32;
+        let sf = crate::libslic3r::scaling_factor() as f32;
         let to_v = |p: &crate::geometry::Point| Vec2f::new(p.x as f32 * sf, p.y as f32 * sf);
         let segments: Vec<(Vec2f, Vec2f)> = pl
             .points
@@ -3399,12 +3399,12 @@ fn fitted_segments(pls: &[Polyline], skip_short: bool) -> Vec<WriterSegment> {
 /// WipeTower.cpp:28 `SCALED_WIPE_TOWER_RESOLUTION` = `WIPE_TOWER_RESOLUTION /
 /// SCALING_FACTOR` in double.
 fn scaled_wipe_tower_resolution() -> f64 {
-    0.1 / crate::libslic3r::SCALING_FACTOR
+    0.1 / crate::libslic3r::scaling_factor()
 }
 
 /// WipeTower.cpp:26 `WT_SIMPLIFY_TOLERANCE_SCALED` = `0.001 / SCALING_FACTOR`.
 fn wt_simplify_tolerance_scaled() -> f64 {
-    0.001 / crate::libslic3r::SCALING_FACTOR
+    0.001 / crate::libslic3r::scaling_factor()
 }
 
 impl WipeTowerWriter {
@@ -3558,10 +3558,10 @@ impl WipeTowerWriter {
     /// limit_flow)`.
     pub fn extrude_arc_explicit(&mut self, arc: &crate::circle::ArcSegment, f: f32, record_length: bool, limit_flow: LimitFlow) -> &mut Self {
         // (float)unscale(arc.end_point): the double product, then float.
-        let x = (arc.end_point.x as f64 * crate::libslic3r::SCALING_FACTOR) as f32;
-        let y = (arc.end_point.y as f64 * crate::libslic3r::SCALING_FACTOR) as f32;
+        let x = (arc.end_point.x as f64 * crate::libslic3r::scaling_factor()) as f32;
+        let y = (arc.end_point.y as f64 * crate::libslic3r::scaling_factor()) as f32;
         // unscaled<float>(arc.length): float(length) * float(SCALING_FACTOR)
-        let len = arc.length as f32 * crate::libslic3r::SCALING_FACTOR as f32;
+        let len = arc.length as f32 * crate::libslic3r::scaling_factor() as f32;
         let e = len * self.extrusion_flow;
         if len < crate::libslic3r::EPSILON as f32 && e == 0.0 && (f == 0.0 || f == self.current_feedrate) {
             return self;
@@ -5256,7 +5256,7 @@ impl WipeTower {
         // SCALING_FACTOR (Point.hpp:574-577); =0 divides by 1e5.
         static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if self.is_cpp_instance() || *G.get_or_init(|| crate::faithful_gate("TOWER_BBX_UNSCALE_CPP")) {
-            let u = |v: i64| v as f64 * crate::libslic3r::SCALING_FACTOR;
+            let u = |v: i64| v as f64 * crate::libslic3r::scaling_factor();
             return ((u(min.0), u(min.1)), (u(max.0), u(max.1)));
         }
         (
@@ -6877,7 +6877,7 @@ impl WipeTower {
                 if wipe_dist < crate::libslic3r::EPSILON {
                     break;
                 }
-                let sf = crate::libslic3r::SCALING_FACTOR as f32;
+                let sf = crate::libslic3r::scaling_factor() as f32;
                 writer.add_wipe_point(Vec2f::new(pts[i].x as f32 * sf, pts[i].y as f32 * sf));
                 if i != 0 {
                     let dx = unscale_d(pts[i].x) - unscale_d(pts[i - 1].x);
@@ -7321,7 +7321,7 @@ impl WipeTower {
             for i in 0..loops_num {
                 let step = if i == 0 { first_loop_step } else { spacing };
                 // scaled(float): float / float(SCALING_FACTOR), truncated.
-                let delta = (step / crate::libslic3r::SCALING_FACTOR as f32) as i64 as f64;
+                let delta = (step / crate::libslic3r::scaling_factor() as f32) as i64 as f64;
                 let expanded = crate::clipper_utils::offset_polygons_clib(
                     std::slice::from_ref(&*outer_wall),
                     delta,
@@ -7359,7 +7359,7 @@ impl WipeTower {
             if wipe_dist < crate::libslic3r::EPSILON {
                 break;
             }
-            let sf = crate::libslic3r::SCALING_FACTOR as f32;
+            let sf = crate::libslic3r::scaling_factor() as f32;
             writer.add_wipe_point(Vec2f::new(pts[i].x as f32 * sf, pts[i].y as f32 * sf));
             if i != 0 {
                 let dx = unscale_d(pts[i].x) - unscale_d(pts[i - 1].x);
@@ -8725,7 +8725,7 @@ impl WipeTower {
         if s1.x >= s2.x - 2 * off || s1.y >= s2.y - 2 * off {
             return res;
         }
-        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::SCALING_FACTOR as f32;
+        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::scaling_factor() as f32;
         if box1.max.x > box2.max.x - off {
             res.x = uf((box2.max.x - off) - box1.max.x);
         } else if box1.min.x < box2.min.x + off {
@@ -8772,7 +8772,7 @@ impl WipeTower {
                 let radius = ((left.0 - center.0) * (left.0 - center.0) + (left.1 - center.1) * (left.1 - center.1)).sqrt();
                 let arc = crate::circle::ArcSegment::with_parameters(
                     scaled_vec2d(center.0, center.1),
-                    (radius / crate::libslic3r::SCALING_FACTOR) as crate::Coord as f64,
+                    (radius / crate::libslic3r::scaling_factor()) as crate::Coord as f64,
                     scaled_vec2d(left.0, left.1),
                     scaled_vec2d(right.0, right.1),
                     if is_ccw { crate::circle::ArcDirection::CounterClockwise } else { crate::circle::ArcDirection::Clockwise },
@@ -8850,7 +8850,7 @@ impl WipeTower {
         for t in &faces_top {
             res.indices.push(crate::normal_utils::Vec3crd::new(t[0] + offset, t[1] + offset, t[2] + offset));
         }
-        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::SCALING_FACTOR as f32;
+        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::scaling_factor() as f32;
         for p in bottom.points() {
             res.vertices.push(crate::normal_utils::Vec3f::new(uf(p.x), uf(p.y), 0.0));
         }
@@ -8883,7 +8883,7 @@ impl WipeTower {
         for t in &faces {
             res.indices.push(crate::normal_utils::Vec3crd::new(t[0] + offset, t[1] + offset, t[2] + offset));
         }
-        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::SCALING_FACTOR as f32;
+        let uf = |v: crate::Coord| v as f32 * crate::libslic3r::scaling_factor() as f32;
         for p in brim.points() {
             res.vertices.push(crate::normal_utils::Vec3f::new(uf(p.x), uf(p.y), 0.0));
         }
@@ -9386,7 +9386,7 @@ impl WipeTower {
                     }
                 }
             }
-            let sf = crate::libslic3r::SCALING_FACTOR;
+            let sf = crate::libslic3r::scaling_factor();
             let shift = Vec2f::new(-self.pos.x - self.rib_offset.x, -self.pos.y - self.rib_offset.y);
             let bbx_min = min_x * sf + shift.x as f64;
             let bbx_max = max_x * sf + shift.x as f64;
@@ -11181,15 +11181,15 @@ fn extents_of_points<'a>(points: impl Iterator<Item = &'a Point>) -> (Point, Poi
 /// the scaling factor in double (`scale_`), then truncated.
 fn point_new_scale_vec2f(v: Vec2f) -> Point {
     Point::new(
-        (v.x as f64 / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
-        (v.y as f64 / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
+        (v.x as f64 / crate::libslic3r::scaling_factor()) as crate::Coord,
+        (v.y as f64 / crate::libslic3r::scaling_factor()) as crate::Coord,
     )
 }
 
 /// `scaled(float)` (Point.hpp:536-541): the float divided by the float scaling
 /// factor, truncated to coord_t.
 fn scaled_f32(v: f32) -> crate::Coord {
-    (v / crate::libslic3r::SCALING_FACTOR as f32) as crate::Coord
+    (v / crate::libslic3r::scaling_factor() as f32) as crate::Coord
 }
 
 impl WipeTower {
@@ -11645,7 +11645,7 @@ impl WipeTower {
             let purged_grown = if purged.is_empty() { Vec::new() } else { clipper_offset_polygons(&purged, scaled_step as f32) };
             let mut voids = clipper_diff_ex_polygons(&clipper_offset_polygon(&outer_wall, (-scaled_step) as f32), &purged_grown);
             // `scaled<double>(step)`: the float quotient as a double.
-            let scaled_step_d = (step / crate::libslic3r::SCALING_FACTOR as f32) as f64;
+            let scaled_step_d = (step / crate::libslic3r::scaling_factor() as f32) as f64;
             let min_island_area = scaled_step_d * scaled_step_d;
             crate::ex_polygon::remove_small_and_small_holes(&mut voids, min_island_area);
             let mut guard = 0;
@@ -11990,7 +11990,7 @@ impl WipeTower {
                 // :4614-4615 — unscaled(get_extents(m_shared_print_bed)), translated by
                 // (-m_wipe_tower_pos - m_rib_offset) cast to double.
                 let (bmin, bmax) = extents_of_points(self.shared_print_bed.iter().flat_map(|p| p.points().iter()));
-                let sf = crate::libslic3r::SCALING_FACTOR;
+                let sf = crate::libslic3r::scaling_factor();
                 let shift = Vec2f::new(-self.pos.x - self.rib_offset.x, -self.pos.y - self.rib_offset.y);
                 let bb_min_x = bmin.x as f64 * sf + shift.x as f64;
                 let bb_max_x = bmax.x as f64 * sf + shift.x as f64;
@@ -12145,7 +12145,7 @@ impl WipeTower {
         let b = self.depth;
         let mut line_1 = Line { a: point_new_scale_vec2f(Vec2f::new(0.0, 0.0)), b: point_new_scale_vec2f(Vec2f::new(a, b)) };
         let mut line_2 = Line { a: point_new_scale_vec2f(Vec2f::new(a, 0.0)), b: point_new_scale_vec2f(Vec2f::new(0.0, b)) };
-        let line_1_length = (line_1.length() * crate::libslic3r::SCALING_FACTOR) as f32;
+        let line_1_length = (line_1.length() * crate::libslic3r::scaling_factor()) as f32;
         let mut diagonal_extra_length = 0.0_f32.max(self.rib_length - line_1_length) / 2.0;
         diagonal_extra_length =
             scaled_f32(get_current_layer_rib_len(self.z_pos, self.wipe_tower_height, diagonal_extra_length)) as f32;
@@ -12232,7 +12232,7 @@ impl WipeTower {
         writer.generate_path_cpp(&mut result_wall, feedrate as f32, retract_length, retract_speed, self.used_fillet);
         if first_layer {
             let (bmin, _) = extents_of_points(result_wall.iter().flat_map(|pl| pl.points.iter()));
-            let sf = crate::libslic3r::SCALING_FACTOR as f32;
+            let sf = crate::libslic3r::scaling_factor() as f32;
             self.rib_offset = Vec2f::new(-(bmin.x as f32 * sf), -(bmin.y as f32 * sf));
         }
         insert_skip_polygon

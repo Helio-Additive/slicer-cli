@@ -176,8 +176,8 @@ def body_tokens(node, src, lang):
     return count, idents, nums
 
 
-def cpp_functions(path):
-    src = read(path)
+def cpp_functions(path, src=None):
+    src = read(path) if src is None else src
     tree = CPP.parse(src)
     out = []
 

@@ -439,7 +439,7 @@ impl Generator {
     /// Generator.cpp:238-278 — `void Generator::generateTreesforSupport(std::vector<Polygons>& contours,
     ///   const std::function<void()> &throw_on_cancel_callback)`
     pub fn generate_trees_for_support(&mut self, contours: &mut Vec<Vec<Polygon>>, throw_on_cancel_callback: &dyn Fn()) {
-        use super::tree_node::LOCATOR_CELL_SIZE;
+        use super::tree_node::locator_cell_size;
         use crate::edge_grid::EdgeGrid;
         use crate::geometry::polygon::get_extents_polygons;
         // The bounding boxes of the locator are those of `crate::geometry` (what EdgeGrid and the tree nodes take).
@@ -461,7 +461,7 @@ impl Generator {
         let top_layer_id: usize = contours.len() - 1;
         let mut outlines_locator = EdgeGrid::new();
         outlines_locator.set_bbox(get_extents_polygons(&contours[top_layer_id]).expanded(scaled_epsilon));
-        outlines_locator.create_from_polygons(&contours[top_layer_id], LOCATOR_CELL_SIZE);
+        outlines_locator.create_from_polygons(&contours[top_layer_id], locator_cell_size());
 
         // For-each layer from top to bottom:
         // Generator.cpp:251-277
@@ -515,7 +515,7 @@ impl Generator {
             }
 
             outlines_locator.set_bbox(below_outlines_bbox);
-            outlines_locator.create_from_polygons(below_outlines, LOCATOR_CELL_SIZE);
+            outlines_locator.create_from_polygons(below_outlines, locator_cell_size());
 
             let (lower, upper) = self.m_lightning_layers.split_at_mut(layer_id);
             let lower_trees: &mut Vec<super::tree_node::NodeSPtr> = &mut lower[layer_id - 1].tree_roots;
@@ -527,7 +527,7 @@ impl Generator {
                     &outlines_locator,
                     self.m_prune_length,
                     self.m_straightening_max_distance,
-                    LOCATOR_CELL_SIZE / 2,
+                    locator_cell_size() / 2,
                 );
             }
         }

@@ -157,7 +157,7 @@ impl FaceHash {
     /// of the first two sides moved to the triangle's centre (integer division by 3), then `hash`.
     pub fn facekey(face: &Vec3crd, vertices: &[Vec3f]) -> String {
         let scaled = |v: &Vec3f| -> [i64; 3] {
-            let sf = SCALING_FACTOR_F32;
+            let sf = scaling_factor_f32();
             [(v[0] / sf) as i64, (v[1] / sf) as i64, (v[2] / sf) as i64]
         };
         let pts = [
@@ -190,8 +190,11 @@ impl FaceHash {
     }
 }
 
-/// libslic3r.h 58 `SCALING_FACTOR` (0.00001) as the float Eigen divides a Vec3f by.
-const SCALING_FACTOR_F32: f32 = 0.00001;
+/// libslic3r.h 58 `SCALING_FACTOR` as the float Eigen divides a Vec3f by.
+#[inline(always)]
+fn scaling_factor_f32() -> f32 {
+    crate::libslic3r::scaling_factor() as f32
+}
 
 /// SLAPrintSteps.cpp 304-331 `remove_unconnected_vertices(const indexed_triangle_set &its)`: the vertices the
 /// faces use, in the order the faces first reach them, and the faces renumbered.

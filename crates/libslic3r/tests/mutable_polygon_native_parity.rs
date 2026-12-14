@@ -16,7 +16,7 @@
 //! - `so`, `sop`, `sops`, `soex`: the four overloads of `smooth_outward`.
 
 use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons};
-use libslic3r::libslic3r::{SCALED_EPSILON, SCALING_FACTOR};
+use libslic3r::libslic3r::{scaled_epsilon, scaling_factor};
 use libslic3r::mutable_polygon::{
     clip_narrow_corner, remove_duplicates, remove_duplicates_angle_overload, remove_duplicates_eps_overload,
     remove_duplicates_expolygons_overload, smooth_outward, smooth_outward_expolygons_overload, smooth_outward_polygon_overload,
@@ -318,7 +318,7 @@ fn mutable_polygon_matches_the_pin() {
         let mut t = Tok::new(lhs);
         let kind = t.s();
         let got = match kind {
-            "const" => hd(0.01 / SCALING_FACTOR) + &hd(SCALED_EPSILON) + &hd(SCALED_EPSILON * SCALED_EPSILON),
+            "const" => hd(0.01 / scaling_factor()) + &hd(scaled_epsilon()) + &hd(scaled_epsilon() * scaled_epsilon()),
             "ops" => {
                 let case = t.u();
                 if case != ops_case {

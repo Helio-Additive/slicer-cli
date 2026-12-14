@@ -30,7 +30,7 @@ use crate::geometry::{
 };
 // The ExPolygon-flavour `to_polylines(const ExPolygons&)`.
 use crate::geometry::to_polylines as expolygons_to_polylines;
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::{scaled, Coord, CoordF};
 
 // Slic3r::to_polylines(const Polygons&) -> Polylines (Polygon.hpp:235-239).
@@ -357,7 +357,7 @@ pub fn safe_offset_inc(
                     // SCALED_EPSILON is already a scaled coord_t (= scale_(EPSILON) = 10),
                     // so it must NOT be re-scaled. (libslic3r.h:84 #define SCALED_EPSILON scale_(EPSILON))
                     let bbox = get_extents_polygons(&ret)
-                        .expanded(std::cmp::max(0, distance) + SCALED_EPSILON as Coord);
+                        .expanded(std::cmp::max(0, distance) + scaled_epsilon() as Coord);
                     // ClipperUtils::clip_clipper_polygons_with_subject_bbox(collision, bbox)
                     let mut trimmed: Polygons = Vec::new();
                     for ex in polygons_to_expolygons(collision) {
@@ -439,7 +439,7 @@ pub fn safe_offset_inc(
     let last_offset = distance - (steps as Coord) * step_size;
     // C++: if (last_offset > SCALED_EPSILON). SCALED_EPSILON is already a scaled
     // coord_t (= scale_(EPSILON) = 10); compare directly, do not re-scale.
-    if last_offset > SCALED_EPSILON as Coord {
+    if last_offset > scaled_epsilon() as Coord {
         ret = offset_polygons_round_pp(
             &ret,
             (distance - (steps as Coord) * step_size) as CoordF,
@@ -491,7 +491,7 @@ pub fn safe_offset_inc_ex(
                     // SCALED_EPSILON is already a scaled coord_t (= scale_(EPSILON) = 10),
                     // so it must NOT be re-scaled. (libslic3r.h:84 #define SCALED_EPSILON scale_(EPSILON))
                     let bbox = get_extents_expolygons(&ret)
-                        .expanded(std::cmp::max(0, distance) + SCALED_EPSILON as Coord);
+                        .expanded(std::cmp::max(0, distance) + scaled_epsilon() as Coord);
                     let mut trimmed: Polygons = Vec::new();
                     for ex in polygons_to_expolygons(collision) {
                         trimmed.extend(clip_clipper_polygons_with_subject_bbox_expolygon(
@@ -570,7 +570,7 @@ pub fn safe_offset_inc_ex(
     let last_offset = distance - (steps as Coord) * step_size;
     // C++: if (last_offset > SCALED_EPSILON). SCALED_EPSILON is already a scaled
     // coord_t (= scale_(EPSILON) = 10); compare directly, do not re-scale.
-    if last_offset > SCALED_EPSILON as Coord {
+    if last_offset > scaled_epsilon() as Coord {
         // C++: offset_ex(ret, distance - steps * step_size, ClipperLib::jtRound, scaled<float>(0.01)).
         ret = offset_expolygons_round(
             &ret,
@@ -615,7 +615,7 @@ fn safe_union_offset_polylines(polylines: &Polylines) -> Polygons {
     } else {
         cu::offset_polylines(
             polylines,
-            (0.002 / crate::libslic3r::SCALING_FACTOR) as f32,
+            (0.002 / crate::libslic3r::scaling_factor()) as f32,
             crate::clipper::JoinType::jtMiter,
             1.2,
             crate::clipper::EndType::etOpenButt,
@@ -704,7 +704,7 @@ fn safe_offset_inc_steps(distance: i32, safe_step_size: i32, last_step_offset_wi
 // `get_extents(ret).inflated(std::max(0, distance) + SCALED_EPSILON)`: the sum is a double, truncated to the
 // coord_t inflated() takes.
 fn safe_offset_inc_bbox(mut bbox: crate::geometry::BoundingBox, distance: Coord) -> crate::geometry::BoundingBox {
-    let delta = (0.max(distance) as f64 + 1e-4 / crate::libslic3r::SCALING_FACTOR) as Coord;
+    let delta = (0.max(distance) as f64 + 1e-4 / crate::libslic3r::scaling_factor()) as Coord;
     bbox.min = crate::geometry::Point::new(bbox.min.x - delta, bbox.min.y - delta);
     bbox.max = crate::geometry::Point::new(bbox.max.x + delta, bbox.max.y + delta);
     bbox
@@ -737,9 +737,9 @@ fn safe_offset_inc_pin(
         }};
     }
     // scaled<float>(0.01), the arc tolerance of jtRound
-    let arc_tolerance = (0.01 / crate::libslic3r::SCALING_FACTOR) as f32 as f64;
+    let arc_tolerance = (0.01 / crate::libslic3r::scaling_factor()) as f32 as f64;
     // scaled<double>(0.015)
-    let simplify_tolerance = 0.015 / crate::libslic3r::SCALING_FACTOR;
+    let simplify_tolerance = 0.015 / crate::libslic3r::scaling_factor();
 
     if distance == 0 {
         return if do_final_difference { cu::diff(&ret, collision_trimmed!(), No) } else { cu::union_(&ret) };
@@ -762,7 +762,7 @@ fn safe_offset_inc_pin(
     }
     // offset the remainder
     let last_offset: f32 = (distance - steps * step_size) as f32;
-    if last_offset as f64 > 1e-4 / crate::libslic3r::SCALING_FACTOR {
+    if last_offset as f64 > 1e-4 / crate::libslic3r::scaling_factor() {
         ret = cu::offset(&ret, (distance - steps * step_size) as f32, JoinType::jtRound, arc_tolerance);
     }
     ret = polygons_simplify(&ret, simplify_tolerance);
@@ -801,9 +801,9 @@ fn safe_offset_inc_ex_pin(
         }};
     }
     // scaled<float>(0.01), the arc tolerance of jtRound
-    let arc_tolerance = (0.01 / crate::libslic3r::SCALING_FACTOR) as f32 as f64;
+    let arc_tolerance = (0.01 / crate::libslic3r::scaling_factor()) as f32 as f64;
     // scaled<double>(0.015)
-    let simplify_tolerance = 0.015 / crate::libslic3r::SCALING_FACTOR;
+    let simplify_tolerance = 0.015 / crate::libslic3r::scaling_factor();
 
     if distance == 0 {
         return if do_final_difference { cu::diff_ex_ep(&ret, collision_trimmed!(), No) } else { cu::union_ex_expolygons(&ret) };
@@ -826,7 +826,7 @@ fn safe_offset_inc_ex_pin(
     }
     // offset the remainder
     let last_offset: f32 = (distance - steps * step_size) as f32;
-    if last_offset as f64 > 1e-4 / crate::libslic3r::SCALING_FACTOR {
+    if last_offset as f64 > 1e-4 / crate::libslic3r::scaling_factor() {
         ret = cu::offset_ex_expolygons(&ret, (distance - steps * step_size) as f32, JoinType::jtRound, arc_tolerance);
     }
     ret = expolygons_simplify_pin(&ret, simplify_tolerance);
@@ -1196,7 +1196,7 @@ pub const NULL_LAYER: usize = usize::MAX;
 /// libslic3r.h `scale_(val)`: `val / SCALING_FACTOR`, a double.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / crate::libslic3r::SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// libslic3r.h `EPSILON`

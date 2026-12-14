@@ -27,7 +27,7 @@ use crate::flow::{Flow, FlowRole};
 use crate::geometry::geometry::{eigen, Transform3d};
 use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons};
 use crate::layer::{zs_from_layers, Layer, LayerRegion};
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::model::{ModelVolume, ModelVolumeType};
 use crate::normal_utils::indexed_triangle_set;
 use crate::object_id::ObjectID;
@@ -718,7 +718,7 @@ fn expolygons_simplify(expolys: &[ExPolygon], tolerance: f64) -> ExPolygons {
 /// Flow &external_perimeter_flow, const double compensation)`: the expolygons simplified by SCALED_EPSILON,
 /// each compensated with `min_contour_width = double(flow.width() + flow.spacing())` (a sum of floats).
 fn elephant_foot_compensation(input: &ExPolygons, external_perimeter_flow: &Flow, compensation: f64) -> ExPolygons {
-    let simplified_exps = expolygons_simplify(input, EPSILON / SCALING_FACTOR);
+    let simplified_exps = expolygons_simplify(input, EPSILON / crate::libslic3r::scaling_factor());
     let mut out = ExPolygons::with_capacity(simplified_exps.len());
     // The contour shall be wide enough to apply the external perimeter plus compensation on both sides.
     let min_contour_width = (external_perimeter_flow.width() as f32 + external_perimeter_flow.spacing() as f32) as f64;
@@ -1357,7 +1357,7 @@ pub fn slices_to_regions(
                         n_appended += 1;
                     }
                     if n_appended > 1 {
-                        parts = closing_ex(&parts, EPSILON / SCALING_FACTOR);
+                        parts = closing_ex(&parts, EPSILON / crate::libslic3r::scaling_factor());
                     }
                     slices_by_region[single_region_id as usize][z_idx] = parts;
                     throw_on_cancel_callback()?;
@@ -1489,7 +1489,7 @@ pub fn slices_to_regions(
                     // to handle region overlaps. Indeed, one may intentionally let the regions overlap to produce crossing perimeters
                     // for example.
                     if merged && clip_multipart_objects_ {
-                        expolygons = closing_ex(&expolygons, EPSILON / SCALING_FACTOR);
+                        expolygons = closing_ex(&expolygons, EPSILON / crate::libslic3r::scaling_factor());
                     }
                     slices_by_region[temp_slices[i].region_id as usize][z_idx] = expolygons;
                     i = j;
@@ -1520,7 +1520,7 @@ pub fn groupingVolumes(objSliceByVolume: Vec<VolumeSlices>, groups: &mut Vec<gro
     }
     let n = n as usize;
 
-    let offset_value: f64 = 0.05 / SCALING_FACTOR;
+    let offset_value: f64 = 0.05 / crate::libslic3r::scaling_factor();
     let layer_idx = firstLayerReplacedBy.min(0.max(objSliceByVolume[0].slices.len() as i32 - 1));
 
     // Grow every layer of every volume (Douglas-Peucker + 0.05mm offset) and record the full XY
@@ -1632,7 +1632,7 @@ pub fn groupingVolumes(objSliceByVolume: Vec<VolumeSlices>, groups: &mut Vec<gro
     };
 
     // Broad phase: spatial hash on full (all-layer) bboxes so we only narrow-test near pairs.
-    let cell_size: i64 = 1i64.max((5. / SCALING_FACTOR) as i64);
+    let cell_size: i64 = 1i64.max((5. / crate::libslic3r::scaling_factor()) as i64);
     // std::unordered_map<uint64_t, std::vector<int>> grid: the candidates it yields are sorted below,
     // the order of its iteration does not show.
     let mut grid: HashMap<u64, Vec<usize>> = HashMap::with_capacity(n * 2);
@@ -2002,7 +2002,7 @@ pub fn fix_slicing_errors(
 /// firstLayerReplacedBy)`. `layers` are `object.m_layers`.
 pub fn groupingVolumesForBrim(print: &Print, object: &mut PrintObject, firstLayerReplacedBy: i32) {
     // scaled<double>(object->print()->config().resolution.value)
-    let scaled_resolution = cfg_float(print.config(), "resolution") / SCALING_FACTOR;
+    let scaled_resolution = cfg_float(print.config(), "resolution") / crate::libslic3r::scaling_factor();
     let model_volumes = &object.model_object(print).volumes;
     let parts_obj_slice_by_volume = findPartVolumes(&object.firstLayerObjSliceByVolume, model_volumes);
     let mut groups = std::mem::take(&mut object.firstLayerObjSliceByGroups);
@@ -2140,7 +2140,7 @@ pub fn apply_mm_segmentation(
                 // layerm.region() could produce a huge number of small unprintable regions for the model's base extruder.
                 // This could, on some models, produce bulges with the model's base color (#7109).
                 if !mine.is_empty() {
-                    mine = opening(&union_ex(&mine), 5. * EPSILON / SCALING_FACTOR, 5. * EPSILON / SCALING_FACTOR);
+                    mine = opening(&union_ex(&mine), 5. * EPSILON / crate::libslic3r::scaling_factor(), 5. * EPSILON / crate::libslic3r::scaling_factor());
                 }
                 if !mine.is_empty() {
                     let dst = &mut by_region[layerm_region.borrow().print_object_region_id() as usize];
@@ -2158,7 +2158,7 @@ pub fn apply_mm_segmentation(
             let src = &mut by_region[region_id];
             if src.needs_merge {
                 // Multiple regions were merged into one.
-                src.expolygons = closing_ex(&src.expolygons, 10. * EPSILON / SCALING_FACTOR);
+                src.expolygons = closing_ex(&src.expolygons, 10. * EPSILON / crate::libslic3r::scaling_factor());
             }
             layer.regions_mut()[region_id].slices.set(&std::mem::take(&mut src.expolygons), SurfaceType::Internal);
         }
@@ -2259,7 +2259,7 @@ pub fn apply_fuzzy_skin_segmentation(
                 // Filter out unprintable polygons. Detailed explanation is inside apply_mm_segmentation.
                 if !layer_region_remaining_polygons.is_empty() {
                     layer_region_remaining_polygons =
-                        opening(&union_ex(&layer_region_remaining_polygons), 5. * EPSILON / SCALING_FACTOR, 5. * EPSILON / SCALING_FACTOR);
+                        opening(&union_ex(&layer_region_remaining_polygons), 5. * EPSILON / crate::libslic3r::scaling_factor(), 5. * EPSILON / crate::libslic3r::scaling_factor());
                 }
             }
 
@@ -2279,7 +2279,7 @@ pub fn apply_fuzzy_skin_segmentation(
             let src = &mut by_region[region_id];
             if src.needs_merge {
                 // Multiple regions were merged into one.
-                src.expolygons = closing_ex(&src.expolygons, 10. * EPSILON / SCALING_FACTOR);
+                src.expolygons = closing_ex(&src.expolygons, 10. * EPSILON / crate::libslic3r::scaling_factor());
             }
 
             layer.regions_mut()[region_id].slices.set(&std::mem::take(&mut src.expolygons), SurfaceType::Internal);
@@ -2562,11 +2562,11 @@ impl PrintObject {
             let num_extruders = cfg_floats(print.config(), "filament_diameter").len();
             let mm_painted = num_extruders > 1 && self.is_mm_painted(print);
             // scaled<float>(value) = float(value / SCALING_FACTOR)
-            let xy_hole_scaled: f32 = if mm_painted { 0. } else { (cfg_float(&self.m_config, "xy_hole_compensation") / SCALING_FACTOR) as f32 };
-            let xy_contour_scaled: f32 = if mm_painted { 0. } else { (cfg_float(&self.m_config, "xy_contour_compensation") / SCALING_FACTOR) as f32 };
+            let xy_hole_scaled: f32 = if mm_painted { 0. } else { (cfg_float(&self.m_config, "xy_hole_compensation") / crate::libslic3r::scaling_factor()) as f32 };
+            let xy_contour_scaled: f32 = if mm_painted { 0. } else { (cfg_float(&self.m_config, "xy_contour_compensation") / crate::libslic3r::scaling_factor()) as f32 };
             let elephant_foot_compensation_scaled: f32 = if cfg_int(&self.m_config, "raft_layers") == 0 {
                 // Only enable Elephant foot compensation if printing directly on the print bed.
-                (cfg_float(&self.m_config, "elefant_foot_compensation") / SCALING_FACTOR) as f32
+                (cfg_float(&self.m_config, "elefant_foot_compensation") / crate::libslic3r::scaling_factor()) as f32
             } else {
                 0.
             };
@@ -2592,7 +2592,7 @@ impl PrintObject {
                         }
                         let flow = layer_region_flow(print, self, &self.m_layers[layer_id], 0, FlowRole::ExternalPerimeter)?;
                         // unscale<double>(elfoot)
-                        let compensated = elephant_foot_compensation(&lslices_1st_layer, &flow, elfoot as f64 * SCALING_FACTOR);
+                        let compensated = elephant_foot_compensation(&lslices_1st_layer, &flow, elfoot as f64 * crate::libslic3r::scaling_factor());
                         self.m_layers[layer_id].regions_mut()[0].slices.set(&union_ex_expolygons(&compensated), SurfaceType::Internal);
                     } else {
                         // Apply the XY contour and hole size compensation.
@@ -2615,7 +2615,7 @@ impl PrintObject {
                     if max_growth > 0. {
                         //BBS: merge polygons because region can cut "holes".
                         //Then, cut them to give them again later to their region
-                        let mut merged_poly_for_holes_growing = layer_merged(self, &self.m_layers[layer_id], (EPSILON / SCALING_FACTOR) as f32);
+                        let mut merged_poly_for_holes_growing = layer_merged(self, &self.m_layers[layer_id], (EPSILON / crate::libslic3r::scaling_factor()) as f32);
                         merged_poly_for_holes_growing = self._shrink_contour_holes(
                             0f32.max(xy_contour_scaled) as f64,
                             0f32.min(xy_hole_scaled) as f64, // negetative offset expand expolygons
@@ -2648,13 +2648,13 @@ impl PrintObject {
                         let mut trimming;
                         // static const float eps = float(scale_(m_config.slice_closing_radius.value) * 1.5);
                         static EPS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-                        let eps = *EPS.get_or_init(|| (cfg_float(&self.m_config, "slice_closing_radius") / SCALING_FACTOR * 1.5) as f32);
+                        let eps = *EPS.get_or_init(|| (cfg_float(&self.m_config, "slice_closing_radius") / crate::libslic3r::scaling_factor() * 1.5) as f32);
                         if elfoot > 0. {
                             lslices_1st_layer = offset_ex(&layer_merged(self, &self.m_layers[layer_id], eps), -eps as f64);
                             let flow = layer_region_flow(print, self, &self.m_layers[layer_id], 0, FlowRole::ExternalPerimeter)?;
-                            trimming = elephant_foot_compensation(&lslices_1st_layer, &flow, elfoot as f64 * SCALING_FACTOR);
+                            trimming = elephant_foot_compensation(&lslices_1st_layer, &flow, elfoot as f64 * crate::libslic3r::scaling_factor());
                         } else {
-                            trimming = layer_merged(self, &self.m_layers[layer_id], (EPSILON / SCALING_FACTOR) as f32);
+                            trimming = layer_merged(self, &self.m_layers[layer_id], (EPSILON / crate::libslic3r::scaling_factor()) as f32);
                         }
                         if min_growth < 0.0 {
                             trimming = self._shrink_contour_holes(
@@ -2685,7 +2685,7 @@ impl PrintObject {
                         |key| cfg_floats(print.config(), key),
                     );
                     let manual_offset = (cfg_float(self.config(), "circle_compensation_manual_offset")
-                        / crate::libslic3r::SCALING_FACTOR) as f32;
+                        / crate::libslic3r::scaling_factor()) as f32;
                     self.m_layers[layer_id].apply_auto_circle_compensation_with(&params, manual_offset);
                 }
                 self.m_layers[layer_id].make_slices();
@@ -2795,7 +2795,7 @@ pub(crate) fn xy_contour_hole_compensation_live(
     if max_growth > 0. {
         // :2336-2342 BBS: merge polygons because region can cut "holes". Then, cut them to give them again later to
         // their region. `layer->merged(float(SCALED_EPSILON))` (Layer.cpp:150-170).
-        let merged = layer.merged_f32((EPSILON / SCALING_FACTOR) as f32);
+        let merged = layer.merged_f32((EPSILON / crate::libslic3r::scaling_factor()) as f32);
         let merged_poly_for_holes_growing = shrink_contour_holes(
             0f32.max(xy_contour_scaled) as f64,
             0f32.min(xy_hole_scaled) as f64, // negetative offset expand expolygons
@@ -2822,7 +2822,7 @@ pub(crate) fn xy_contour_hole_compensation_live(
     }
     // :2360-2382 without the Elephant foot: `trimming = layer->merged(float(SCALED_EPSILON))`.
     if min_growth < 0. && multi_region_trim {
-        let mut trimming = layer.merged_f32((EPSILON / SCALING_FACTOR) as f32);
+        let mut trimming = layer.merged_f32((EPSILON / crate::libslic3r::scaling_factor()) as f32);
         trimming = xy_compensation_trimming(trimming, xy_contour_scaled, xy_hole_scaled);
         //BBS: trim surfaces
         let trimming_p = to_polygons(&trimming);
@@ -2984,7 +2984,7 @@ pub fn normalize_mm_segmentation_to_layer_bands(
         for p in expolygons {
             s += p.area();
         }
-        s * SCALING_FACTOR * SCALING_FACTOR
+        s * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor()
     };
     let printable_pieces = |pieces: ExPolygons, diameter: f64| -> ExPolygons { adaptive_printable_pieces(pieces, diameter) };
 
@@ -3421,7 +3421,7 @@ pub fn normalize_mm_segmentation_to_layer_bands(
             // get_extents(piece).inflated(SCALED_EPSILON): BoundingBox.cpp `offset(coordf_t delta)` makes
             // the Point(delta, delta), which rounds.
             let mut piece_bbox = get_extents_expolygon(piece);
-            piece_bbox.expand((EPSILON / SCALING_FACTOR).round_ties_even() as i64);
+            piece_bbox.expand((EPSILON / crate::libslic3r::scaling_factor()).round_ties_even() as i64);
             let mut owner = extruder_count;
             let mut held: f64 = 0.;
             for extruder_id in 0..extruder_count {

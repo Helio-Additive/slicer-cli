@@ -25,7 +25,10 @@ use crate::Coord;
 // `scaled<coord_t>(4.)` == scale(4.0) == round(4.0 * SCALING_FACTOR) == 400_000.
 // (SCALING_FACTOR == 100_000; see lib.rs.) The lightning generator builds the
 // outline locator at this resolution.
-pub const LOCATOR_CELL_SIZE: Coord = 4 * (crate::SCALING_FACTOR as Coord);
+#[inline]
+pub fn locator_cell_size() -> Coord {
+    4 * (crate::units_per_mm() as Coord)
+}
 
 // TreeNode.hpp:23 class Node;
 // TreeNode.hpp:25 using NodeSPtr = std::shared_ptr<Node>;

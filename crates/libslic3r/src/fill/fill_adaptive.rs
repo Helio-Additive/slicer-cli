@@ -38,7 +38,7 @@ fn sqr(x: f64) -> f64 {
 
 // SCALED_EPSILON / EPSILON as used in the C++ (libslic3r.h). The Rust crate's
 // constants differ in scaling convention, so we use the BambuStudio values.
-const SCALED_EPSILON: f64 = crate::libslic3r::SCALED_EPSILON; // 10
+use crate::libslic3r::scaled_epsilon;
 const EPSILON: f64 = crate::libslic3r::EPSILON; // 1e-4
 
 // nalgebra Vector3<f64> is used for the octree quaternion math (mirrors Eigen Vec3d).
@@ -987,7 +987,7 @@ fn add_hook(
     rtree: &RTree,
 ) {
     // FillAdaptive.cpp:673
-    if hook_length < SCALED_EPSILON {
+    if hook_length < scaled_epsilon() {
         // Ignore open hooks.
         return;
     }
@@ -1116,7 +1116,7 @@ fn add_hook(
     // FillAdaptive.cpp:755
     let mut hook_backward_max_length = 0.0;
     // FillAdaptive.cpp:756
-    if hook_forward_max_length < hook_length - SCALED_EPSILON {
+    if hook_forward_max_length < hook_length - scaled_epsilon() {
         // Try the other side.
         // FillAdaptive.cpp:758
         hook_intersections.clear();
@@ -1359,13 +1359,13 @@ fn connect_lines_using_hooks(
         debug_assert!(scaled_offset > scaled_trim_distance);
         // FillAdaptive.cpp:887
         let line_len_threshold_drop_both_sides =
-            scaled_offset * (2.0 / (PI / 6.0).cos() + 0.5) + SCALED_EPSILON;
+            scaled_offset * (2.0 / (PI / 6.0).cos() + 0.5) + scaled_epsilon();
         // FillAdaptive.cpp:888
         let line_len_threshold_anchor_both_sides =
             line_len_threshold_drop_both_sides + scaled_offset;
         // FillAdaptive.cpp:889
         let line_len_threshold_drop_single_side =
-            scaled_offset * (1.0 / (PI / 6.0).cos() + 1.5) + SCALED_EPSILON;
+            scaled_offset * (1.0 / (PI / 6.0).cos() + 1.5) + scaled_epsilon();
         // FillAdaptive.cpp:890
         let line_len_threshold_anchor_single_side =
             line_len_threshold_drop_single_side + scaled_offset;
@@ -1395,7 +1395,7 @@ fn connect_lines_using_hooks(
                             let l2 = v.length_squared();
                             if l2 > 0.0 {
                                 let t = va.dot(&v);
-                                return t > SCALED_EPSILON && t < l2 - SCALED_EPSILON;
+                                return t > scaled_epsilon() && t < l2 - scaled_epsilon();
                             }
                         }
                         false
@@ -1924,7 +1924,7 @@ fn sub_sqnorm(a: Point, b: Point) -> f64 {
 // for these float thresholds we need the un-rounded scaled double, matching C++.
 #[inline]
 fn scaled_(v: f64) -> f64 {
-    v * crate::SCALING_FACTOR
+    v * crate::units_per_mm()
 }
 
 // FillAdaptive.cpp:1431
@@ -2460,8 +2460,8 @@ impl<'a> Filler<'a> {
 
         // FillAdaptive.cpp:1401-1402: `coordf_t(std::min<float>(std::numeric_limits<coord_t>::max(),
         // scale_(params.anchor_length)))`, both operands as floats.
-        let hook_length = (Coord::MAX as f32).min((params.anchor_length / crate::libslic3r::SCALING_FACTOR) as f32) as f64;
-        let hook_length_max = (Coord::MAX as f32).min((params.anchor_length_max / crate::libslic3r::SCALING_FACTOR) as f32) as f64;
+        let hook_length = (Coord::MAX as f32).min((params.anchor_length / crate::libslic3r::scaling_factor()) as f32) as f64;
+        let hook_length_max = (Coord::MAX as f32).min((params.anchor_length_max / crate::libslic3r::scaling_factor()) as f32) as f64;
 
         // FillAdaptive.cpp:1404
         let all_polylines_with_hooks = if all_polylines.len() > 1 {

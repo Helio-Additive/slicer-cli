@@ -30,7 +30,7 @@ use crate::Coord;
 fn scaled_coord(v: f64) -> Coord {
     // C++ literal SCALING_FACTOR = 0.00001 used directly (crate::SCALING_FACTOR
     // is its reciprocal 100_000.0).
-    (v / 0.00001) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 /// Limited beading strategy that caps the maximum number of beads.

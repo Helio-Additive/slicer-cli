@@ -24,7 +24,7 @@ use crate::clipper_utils;
 use crate::geometry::{BoundingBox, ExPolygon, Line, Point, Polyline};
 use crate::Coord;
 use crate::layer::Layer;
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 
 // RetractWhenCrossingPerimeters.cpp:12
 // #define RETRACT_WHEN_CROSSING_PERIMETERS_DEBUG
@@ -213,7 +213,7 @@ impl RetractWhenCrossingPerimeters {
         // `BoundingBox::offset(coordf_t)` adds Point(delta, delta) to each side
         // (delta = SCALED_EPSILON = 10.0, truncated to coord_t). `expand` is the
         // crate's faithful equivalent for the (defined) travel bounding box.
-        bbox_travel.expand(SCALED_EPSILON as i64);
+        bbox_travel.expand(scaled_epsilon() as i64);
         // RetractWhenCrossingPerimeters.cpp:95-109
         let islands = &self.m_internal_islands;
         tree2d::traverse(

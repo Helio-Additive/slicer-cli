@@ -198,7 +198,7 @@ impl SupportFill for RecFill {
             hi = Point::new(hi.x.max(q.x), hi.y.max(q.y));
         }
         let d: f64 = if params.density as f32 > 0. { params.density as f32 as f64 } else { 1. };
-        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::SCALING_FACTOR) / d) as i64;
+        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::scaling_factor()) / d) as i64;
         if step < 20000 {
             step = 20000;
         }
@@ -832,7 +832,7 @@ fn run_helpers(r: &mut Run) {
             line += &format!(" {}", hd(edge_cache.circumference_hole(h)));
         }
         for h in 0..edge_cache.hole_count() + 1 {
-            let step = (3.0 / libslic3r::libslic3r::SCALING_FACTOR) / (if h == 0 { edge_cache.circumference() } else { edge_cache.circumference_hole(h - 1) });
+            let step = (3.0 / libslic3r::libslic3r::scaling_factor()) / (if h == 0 { edge_cache.circumference() } else { edge_cache.circumference_hole(h - 1) });
             let mut distance = 0.0;
             while distance < 1.0 {
                 line += &format!(" {}", pt(&if h == 0 { edge_cache.coords(distance) } else { edge_cache.coords_hole(h - 1, distance) }));
@@ -1065,7 +1065,7 @@ fn run_scenario(r: &mut Run, scenario: usize) {
 
     // The top gap.
     let rect = |x0: f64, y0: f64, x1: f64, y1: f64| -> Polygon {
-        let sc = |v: f64| (v / libslic3r::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+        let sc = |v: f64| (v / libslic3r::libslic3r::scaling_factor()).round_ties_even() as i64;
         Polygon::from_points(vec![Point::new(sc(x0), sc(y0)), Point::new(sc(x1), sc(y0)), Point::new(sc(x1), sc(y1)), Point::new(sc(x0), sc(y1))])
     };
     for l in [0, 7, n_layers - 12] {

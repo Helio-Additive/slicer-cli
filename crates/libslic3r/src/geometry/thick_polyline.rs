@@ -277,7 +277,7 @@ impl ThickPolyline {
 
     /// Calculate the total length in mm (unscaled).
     pub fn length_mm(&self) -> CoordF {
-        self.length() / crate::SCALING_FACTOR
+        self.length() / crate::units_per_mm()
     }
 
     /// Check if this polyline is closed (first point == last point).
@@ -877,7 +877,7 @@ mod tests {
         // Extend start by 5mm (direction is from points[1] back toward points[0], then beyond)
         tp.extend_start(s(5.0) as CoordF);
         // The first point should have moved 5mm to the left of its original position
-        assert!((tp.points[0].x as CoordF / crate::SCALING_FACTOR - 0.0).abs() < 0.01);
+        assert!((tp.points[0].x as CoordF / crate::units_per_mm() - 0.0).abs() < 0.01);
     }
 
     #[test]
@@ -888,7 +888,7 @@ mod tests {
         );
         // Extend end by 5mm
         tp.extend_end(s(5.0) as CoordF);
-        assert!((tp.points[1].x as CoordF / crate::SCALING_FACTOR - 15.0).abs() < 0.01);
+        assert!((tp.points[1].x as CoordF / crate::units_per_mm() - 15.0).abs() < 0.01);
     }
 
     #[test]
@@ -907,7 +907,7 @@ mod tests {
         tp.clip_front(s(5.0) as CoordF);
 
         // Should now start at roughly (5, 0) with interpolated width
-        assert!((tp.points[0].x as CoordF / crate::SCALING_FACTOR - 5.0).abs() < 0.01);
+        assert!((tp.points[0].x as CoordF / crate::units_per_mm() - 5.0).abs() < 0.01);
         assert!((tp.widths[0] - 0.3).abs() < 0.01); // interpolated between 0.2 and 0.4
         assert_eq!(tp.len(), 3); // first point modified, second and third remain
     }
@@ -928,7 +928,7 @@ mod tests {
 
         // Should now end at roughly (15, 0)
         let last = tp.points.last().unwrap();
-        assert!((last.x as CoordF / crate::SCALING_FACTOR - 15.0).abs() < 0.01);
+        assert!((last.x as CoordF / crate::units_per_mm() - 15.0).abs() < 0.01);
     }
 
     #[test]
@@ -958,7 +958,7 @@ mod tests {
         );
 
         let mid = tp.point_at_fraction(0.5).unwrap();
-        assert!((mid.x as CoordF / crate::SCALING_FACTOR - 5.0).abs() < 0.01);
+        assert!((mid.x as CoordF / crate::units_per_mm() - 5.0).abs() < 0.01);
 
         let start = tp.point_at_fraction(0.0).unwrap();
         assert_eq!(start, Point::new(0, 0));

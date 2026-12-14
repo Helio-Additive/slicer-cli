@@ -1529,7 +1529,7 @@ impl RemoveShortBacktracks for Polygon {
 /// closing_radius)`. `scale_(v)` is `v / SCALING_FACTOR` in double, stored into the `int32_t` `coord_t` by
 /// truncation.
 fn remove_short_backtracks(expolygons: &mut ExPolygons, closing_radius: f32) -> bool {
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     // std::min<coord_t>(scale_(0.002), coord_t(scale_(closing_radius) * 0.05))
     let max_path_length: i32 = ((0.002_f64 / sf) as i32).min(((closing_radius as f64 / sf) * 0.05) as i32);
     if max_path_length <= 0 {
@@ -1670,7 +1670,7 @@ fn slice_mesh_its(
             }
             let flat_out = transform_verts_unified(
                 &t16,
-                crate::libslic3r::SCALING_FACTOR,
+                crate::libslic3r::scaling_factor(),
                 (0.0, 0.0, 0.0),
                 &flat_in,
             );
@@ -1721,7 +1721,7 @@ fn slice_mesh_its(
             // (libslic3r convention, so `mm / sf`, NOT `mm * sf`). (This ~8e-8 mm residue
             // is sub-grid but flips slice-plane rounding on boundary verts; dropping it
             // diverged benchy by 1273 lines.)
-            let sf = crate::libslic3r::SCALING_FACTOR; // 1e-5
+            let sf = crate::libslic3r::scaling_factor();
             let quantize = |v: f64| -> f64 { ((v / sf) as i64) as f64 * sf };
             let res_x = center_x - quantize(center_x);
             let res_y = center_y - quantize(center_y);
@@ -1740,7 +1740,7 @@ fn slice_mesh_its(
             }
             let flat_out = transform_verts_unified(
                 &trafo16,
-                crate::libslic3r::SCALING_FACTOR,
+                crate::libslic3r::scaling_factor(),
                 voff,
                 &flat_in,
             );
@@ -1757,7 +1757,7 @@ fn slice_mesh_its(
                 flat_in.push(p.z);
             }
             let flat_out = transform_verts_for_slicing(
-                crate::libslic3r::SCALING_FACTOR,
+                crate::libslic3r::scaling_factor(),
                 cx,
                 cy,
                 &flat_in,
@@ -1773,7 +1773,7 @@ fn slice_mesh_its(
             // `float(SCALING_FACTOR)` (`scaled<float>`, :2003). The two differ in the last bit of the float.
             // Same expression as `slice_mesh_its_identity` below, which the 'slice_mesh' lines of
             // tests/tree_support_3d_native_parity.rs compare with the pin. SLICER_SCALE_MUL=0: the division.
-            let s: f32 = (1. / crate::libslic3r::SCALING_FACTOR) as f32;
+            let s: f32 = (1. / crate::libslic3r::scaling_factor()) as f32;
             mesh.vertices
                 .iter()
                 .map(|p| StlVertex::new(p.x * s, p.y * s, p.z))
@@ -1818,7 +1818,7 @@ pub fn slice_facet_intersection_coord(a: f32, b: f32, t: f64) -> f64 {
 // division, NO floor/+0.5 rounding — rounding to coord_t happens later at the
 // i64 casts in slice_facet. SCALING_FACTOR = 1e-5 (libslic3r.h:58).
 fn scaled_f32(v: f32) -> f32 {
-    v / (crate::libslic3r::SCALING_FACTOR as f32)
+    v / (crate::libslic3r::scaling_factor() as f32)
 }
 
 /// TriangleMeshSlicer.cpp:1864-1938 `std::vector<Polygons> slice_mesh(const indexed_triangle_set &mesh, const
@@ -1836,7 +1836,7 @@ pub fn slice_mesh_its_identity(mesh: &indexed_triangle_set, zs: &[f32], params: 
     } else {
         // transform_mesh_vertices_for_slicing() with the identity: `v.x() *= float(s); v.y() *= float(s);` with
         // `s = 1. / SCALING_FACTOR`, a multiplication (the two differ in the last bit of the float).
-        let s: f32 = (1. / crate::libslic3r::SCALING_FACTOR) as f32;
+        let s: f32 = (1. / crate::libslic3r::scaling_factor()) as f32;
         mesh.vertices.iter().map(|p| StlVertex::new(p.x * s, p.y * s, p.z)).collect()
     };
     let mut lines = slice_make_lines(&scaled_vertices, &|p: &StlVertex| *p, &mesh.indices, &face_edge_ids, zs, throw_on_cancel);
@@ -1950,7 +1950,7 @@ fn slice_mesh_plane_its(
         // untouched (R65). The historic identity path stays the (0,0) default.
         let (cx, cy) = params.center_offset;
         let scaled_vertices: Vec<StlVertex> = if cx != 0.0 || cy != 0.0 {
-            let s = 1.0f64 / crate::libslic3r::SCALING_FACTOR;
+            let s = 1.0f64 / crate::libslic3r::scaling_factor();
             // tf matrix elements (f64 t = Scale(s)*Translate(-c)), cast to f32.
             let lin_x = s as f32; // tf.linear()(0,0)
             let lin_y = s as f32; // tf.linear()(1,1)
@@ -2176,7 +2176,7 @@ pub fn slice_mesh_ex_its(
         // at the Benchy cabin-floor layers (z<=0.55 = li 0/1/2). Decides whether the 8 spurious
         // li=1 holes are born here (F2 facet classification) or in the union (F1).
         if std::env::var("F2RAW").is_ok() && zs.get(layer_id).copied().unwrap_or(99.0) < 0.55 {
-            let sf = crate::SCALING_FACTOR as f64;
+            let sf = crate::units_per_mm() as f64;
             let sf2 = 1.0 / (sf * sf);
             let loops = &layers_p[layer_id];
             eprintln!(
@@ -3066,7 +3066,7 @@ impl<'a> SliceMesh<(&'a [f32], &'a MeshSlicingParams, &'a dyn Fn())> for indexed
                     );
                 } else {
                     // Transform the vertices, scale up in XY, not in Z. TriangleMeshSlicer.cpp:2006-2007
-                    let tf = make_trafo_for_slicing(&trafo, crate::libslic3r::SCALING_FACTOR);
+                    let tf = make_trafo_for_slicing(&trafo, crate::libslic3r::scaling_factor());
                     lines = slice_make_lines(
                         &mesh.vertices,
                         &|p: &StlVertex| {
@@ -3124,7 +3124,7 @@ impl<'a> SliceMesh<(f32, &'a MeshSlicingParams)> for indexed_triangle_set {
                         vertex_side[i] = s;
                     }
                 } else {
-                    tf = make_trafo_for_slicing(&trafo, crate::libslic3r::SCALING_FACTOR);
+                    tf = make_trafo_for_slicing(&trafo, crate::libslic3r::scaling_factor());
                     for i in 0..mesh.vertices.len() {
                         //FIXME don't need to transform x & y, just Z.
                         let v = &mesh.vertices[i];
@@ -3233,7 +3233,7 @@ impl<'a> SliceMeshEx<(&'a [f32], &'a MeshSlicingParamsEx, &'a dyn Fn())> for ind
                 crate::geometry::keep_largest_contour_only(expolygons);
             }
             // auto resolution = scaled<float>(params.resolution): the double division, then the cast to float.
-            let resolution: f32 = (params.resolution / crate::libslic3r::SCALING_FACTOR) as f32;
+            let resolution: f32 = (params.resolution / crate::libslic3r::scaling_factor()) as f32;
             if resolution != 0.0 {
                 let mut simplified = ExPolygons::with_capacity(expolygons.len());
                 for ex in expolygons.iter() {
@@ -3471,7 +3471,7 @@ pub fn transform_mesh_vertices_for_slicing(mesh: &indexed_triangle_set, trafo16:
     // Copy and scale vertices in XY, don't scale in Z.
     // Possibly apply the transformation.
     // libslic3r.h:58 SCALING_FACTOR = 0.00001 (the crate-root `SCALING_FACTOR` is 1e5).
-    let s: f64 = 1.0 / crate::libslic3r::SCALING_FACTOR;
+    let s: f64 = 1.0 / crate::libslic3r::scaling_factor();
     let mut out: Vec<StlVertex> = mesh.vertices.clone();
     if is_identity(trafo16) {
         // Identity.
@@ -3483,7 +3483,7 @@ pub fn transform_mesh_vertices_for_slicing(mesh: &indexed_triangle_set, trafo16:
     } else {
         // Transform the vertices, scale up in XY, not in Y.
         // auto t = trafo; t.prescale(Vec3d(s, s, 1.)); auto tf = t.cast<float>();
-        let tf = make_trafo_for_slicing(trafo16, crate::libslic3r::SCALING_FACTOR);
+        let tf = make_trafo_for_slicing(trafo16, crate::libslic3r::scaling_factor());
         for v in out.iter_mut() {
             let w = transform3f_mul_vec3f(&tf, [v.x, v.y, v.z]);
             *v = StlVertex::new(w[0], w[1], w[2]);
@@ -4105,8 +4105,8 @@ pub fn cut_mesh(
                 let src = &vertices[i];
                 let dst = &mut vertices_scaled[i];
                 // scale_(val) = ((val) / SCALING_FACTOR), stored as float
-                dst.x = (src.x as f64 / 0.00001) as f32;
-                dst.y = (src.y as f64 / 0.00001) as f32;
+                dst.x = (src.x as f64 / crate::libslic3r::scaling_factor()) as f32;
+                dst.y = (src.y as f64 / crate::libslic3r::scaling_factor()) as f32;
                 dst.z = src.z;
             }
             slice_type = slice_facet_for_cut_mesh(
@@ -4195,7 +4195,7 @@ pub fn cut_mesh(
             let mut v2v0 = StlVertex::zeros();
             // Unscale to doubles first, then to floats to reach the same accuracy as triangulate_expolygons_2d().
             let unscaled_3d = |p: &Point| -> StlVertex {
-                StlVertex::new((p.x as f64 * 0.00001) as f32, (p.y as f64 * 0.00001) as f32, z)
+                StlVertex::new((p.x as f64 * crate::libslic3r::scaling_factor()) as f32, (p.y as f64 * crate::libslic3r::scaling_factor()) as f32, z)
             };
             let mut calc_isolated_vertex = |iv: i32, is_find: &mut bool| {
                 debug_assert!(

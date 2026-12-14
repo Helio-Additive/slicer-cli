@@ -26,7 +26,7 @@ use crate::extrusion_entity::{
 use crate::geometry::{Line, Point};
 use crate::gcode::g_code_processor::{ConflictResult, ConflictResultOpt};
 use crate::layer::Layer;
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::print_object::PrintObject;
 use crate::{scaled, unscale, CoordF};
 
@@ -65,8 +65,8 @@ pub mod rasterization_impl {
     #[inline]
     #[allow(dead_code)]
     pub fn nearly_equal(p1: &Point, p2: &Point) -> bool {
-        (p1.x() - p2.x()).abs() < SCALED_EPSILON as i64
-            && (p1.y() - p2.y()).abs() < SCALED_EPSILON as i64
+        (p1.x() - p2.x()).abs() < scaled_epsilon() as i64
+            && (p1.y() - p2.y()).abs() < scaled_epsilon() as i64
     }
 
     // ConflictChecker.cpp:28 `inline Grids line_rasterization(const Line &line, int64_t xdist = RasteXDistance, int64_t ydist = RasteYDistance)`
@@ -852,7 +852,7 @@ pub fn true_extrusion_layers_from_wipe_tower(outer_wall: &[(f32, Vec<crate::geom
             layer_heights.push(*z - outer_wall[i - 1].0);
         }
     }
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let trans = Point::new(
         (pos.0 as f64 / sf).round_ties_even() as crate::Coord,
         (pos.1 as f64 / sf).round_ties_even() as crate::Coord,

@@ -2697,7 +2697,7 @@ impl PerimeterDistancer {
         }
         // The query is run in scaled space: scale the query point and compute
         // the squared distance against the scaled lines.
-        let scaled_p = PointF::new(p.x * crate::SCALING_FACTOR, p.y * crate::SCALING_FACTOR);
+        let scaled_p = PointF::new(p.x * crate::units_per_mm(), p.y * crate::units_per_mm());
         // SeamPlacer.cpp:908-910
         let mut hit_idx_out: usize = 0;
         let mut hit_point_out = PointF::new(0.0, 0.0);
@@ -2715,7 +2715,7 @@ impl PerimeterDistancer {
         }
 
         // SeamPlacer.cpp:913 — `distance = sqrt(distance);` then unscale to mm.
-        distance = distance.sqrt() / crate::SCALING_FACTOR;
+        distance = distance.sqrt() / crate::units_per_mm();
         // SeamPlacer.cpp:914-917
         let line = &self.lines[hit_idx_out];
         let v1 = Vec2d::new(line.b.x - line.a.x, line.b.y - line.a.y);
@@ -2736,8 +2736,8 @@ fn unscale_point(p: &Point) -> PointF {
     // =0 gives the earlier division.
     if crate::faithful_gate("SEAM_UNSCALE_MUL") {
         PointF::new(
-            p.x as f64 * crate::libslic3r::SCALING_FACTOR,
-            p.y as f64 * crate::libslic3r::SCALING_FACTOR,
+            p.x as f64 * crate::libslic3r::scaling_factor(),
+            p.y as f64 * crate::libslic3r::scaling_factor(),
         )
     } else {
         PointF::new(unscale(p.x), unscale(p.y))
@@ -4159,7 +4159,7 @@ impl SeamPlacer {
         // not the double product rounded to float (they can differ by an ulp).
         // R943 gate SEAM_QUERY_UNSCALED_F32 (faithful); =0 gives the earlier double arm.
         let query = if crate::faithful_gate("SEAM_QUERY_UNSCALED_F32") {
-            let sf = crate::libslic3r::SCALING_FACTOR as f32;
+            let sf = crate::libslic3r::scaling_factor() as f32;
             Vec3f::new(first.x as f32 * sf, first.y as f32 * sf, layer.points[0].position.z)
         } else {
             Vec3f::new(up.x as f32, up.y as f32, layer.points[0].position.z)
@@ -4193,7 +4193,7 @@ impl SeamPlacer {
             // `float(v) * float(SCALING_FACTOR)` (Point.hpp:574-577). =0 takes the
             // loop's first vertex for it.
             let preffered = if crate::faithful_gate("SEAM_NEAREST_LAST_POS") {
-                let sf = crate::libslic3r::SCALING_FACTOR as f32;
+                let sf = crate::libslic3r::scaling_factor() as f32;
                 Vec2f::new(
                     (last_pos.x - self.frame_offset_xy.0) as f32 * sf,
                     (last_pos.y - self.frame_offset_xy.1) as f32 * sf,
@@ -4256,7 +4256,7 @@ impl SeamPlacer {
                 if crate::faithful_gate("SEAM_NEW_SCALE_NARROW") {
                     return new_scale_narrowed(v);
                 }
-                (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64
+                (v as f64 / crate::libslic3r::scaling_factor()) as i64
             } else {
                 crate::scale(v as f64)
             }
@@ -4386,7 +4386,7 @@ impl SeamPlacer {
 /// in C++ outside the range; this is what the oracle's program does at these two sites, not a
 /// rule for other conversions (a scalar `fcvtzs w` saturates).
 fn new_scale_narrowed(v: f32) -> i64 {
-    let scaled = (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64;
+    let scaled = (v as f64 / crate::libslic3r::scaling_factor()) as i64;
     scaled as i32 as i64
 }
 
@@ -4573,7 +4573,7 @@ mod tests {
         assert_eq!(new_scale_narrowed(-72581.578125), 1331776780);
         assert_eq!(new_scale_narrowed(-161326.203125), 1047248872);
         for v in [0.0f32, 1.5, -1.5, 147.222, -155.889, 21474.83, -21474.83] {
-            assert_eq!(new_scale_narrowed(v), (v as f64 / crate::libslic3r::SCALING_FACTOR) as i64, "{}", v);
+            assert_eq!(new_scale_narrowed(v), (v as f64 / crate::libslic3r::scaling_factor()) as i64, "{}", v);
         }
     }
 

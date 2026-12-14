@@ -44,7 +44,7 @@ use crate::geometry::{Line, PointF};
 use crate::geometry::Point as IPoint;
 use crate::geometry::Polygons;
 use crate::svg::SVG;
-use crate::{Coord, SCALING_FACTOR};
+use crate::{Coord};
 
 // VoronoiVisualUtils.hpp:200-202
 //   typedef double coordinate_type;
@@ -754,7 +754,7 @@ pub fn dump_voronoi_to_svg(
         // scale *= SCALING_FACTOR;
         // C++ SCALING_FACTOR is 0.00001 (libslic3r.h:58); the crate constant is its
         // reciprocal 100_000.0 (lib.rs:418), so C++'s `*= 0.00001` is `/= SCALING_FACTOR` here.
-        scale /= SCALING_FACTOR;
+        scale /= crate::units_per_mm();
     }
 
     // VoronoiVisualUtils.hpp:326-344

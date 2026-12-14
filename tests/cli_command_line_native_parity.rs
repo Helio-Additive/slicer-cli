@@ -1,7 +1,13 @@
 //! The supported single-model calls through Bambu's actual parse_command_line.
 use serde::Deserialize;
-use slicer_cli_rust::engine_cli::{parse, Request};
+use slicer_cli_rust::engine_cli::{self, Request};
 use std::path::Path;
+
+// The parse reads the option table of the engine `run` installed before it.
+fn parse(args: &[String]) -> Result<Request, (String, i32)> {
+    slicer_cli_rust::engine_choice::chosen(args)?.install().unwrap();
+    engine_cli::parse(args)
+}
 
 #[derive(Deserialize)]
 struct Case {

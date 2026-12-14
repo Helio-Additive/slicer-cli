@@ -557,8 +557,8 @@ pub fn print_objects_from_model_object(model_object: &ModelObject) -> Vec<PrintO
             // trafo.data()[12], [13]: the X and Y translation (column-major)
             // Point::new_scale: `coord_t(scale_(x))`, truncated.
             let shift = Point::new(
-                (trafo[(0, 3)] / crate::libslic3r::SCALING_FACTOR) as i64,
-                (trafo[(1, 3)] / crate::libslic3r::SCALING_FACTOR) as i64,
+                (trafo[(0, 3)] / crate::libslic3r::scaling_factor()) as i64,
+                (trafo[(1, 3)] / crate::libslic3r::scaling_factor()) as i64,
             );
             // Reset the XY axes of the transformation.
             trafo[(0, 3)] = 0.0;
@@ -726,7 +726,7 @@ pub fn is_printable_filament_changed(new_full_config: &DynamicPrintConfig, old_p
             .unwrap_or_default();
         // Point(scale_(x), scale_(y)): the scaled double through Point(double, double), rounded.
         let pt = |p: &crate::geometry::Vec2d| {
-            Point::new((p.x / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64, (p.y / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64)
+            Point::new((p.x / crate::libslic3r::scaling_factor()).round_ties_even() as i64, (p.y / crate::libslic3r::scaling_factor()).round_ties_even() as i64)
         };
         let printable_poly = Polygon::from_points(printable_area.iter().map(pt).collect());
 

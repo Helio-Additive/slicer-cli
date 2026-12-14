@@ -37,10 +37,10 @@ use crate::extrusion_entity::ExtrusionPath;
 // result type is whatever `(val) / SCALING_FACTOR` yields (double here, since
 // SCALING_FACTOR is a double). Using the crate's integer `scale()` here would
 // be WRONG (it rounds and truncates to i64). libslic3r.h:58 SCALING_FACTOR.
-const SCALING_FACTOR: f64 = 0.00001;
+
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 // libslic3r.h: template<typename T> inline T sqr(T x) { return x * x; }

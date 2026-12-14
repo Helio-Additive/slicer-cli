@@ -62,18 +62,24 @@ const SKELETAL_TRAPEZOIDATION_BEAD_SEARCH_MAX: Coord = 1000;
 /// `scaled<coord_t>(mm)` — multiply by SCALING_FACTOR and round.
 /// `crate::scaled` is not a `const fn`, so the `static constexpr` members below are
 /// expressed as `const fn` for use in `const`-contexts.
-const fn scaled_c(mm: f64) -> Coord {
+fn scaled_c(mm: f64) -> Coord {
     // R803 — native `scaled<coord_t>(mm)` = `coord_t(mm / SCALING_FACTOR)`
     // (Point.hpp:540): DIVISION by the double 1e-5, then truncation. That is
     // one unit BELOW `mm * 1e5` for 0.5 (49999), 2.0 (199999), 0.02 (1999),
     // 0.005 (499), 0.01 (999) — see crate::scaled.
-    (mm / 0.00001_f64) as Coord
+    (mm / crate::libslic3r::scaling_factor()) as Coord
 }
 
 // SkeletalTrapezoidation.hpp:70 static constexpr coord_t central_filter_dist = scaled<coord_t>(0.02);
-const CENTRAL_FILTER_DIST: Coord = scaled_c(0.02);
+#[inline]
+fn central_filter_dist() -> Coord {
+    scaled_c(0.02)
+}
 // SkeletalTrapezoidation.hpp:71 static constexpr coord_t snap_dist = scaled<coord_t>(0.02);
-const SNAP_DIST: Coord = scaled_c(0.02);
+#[inline]
+fn snap_dist() -> Coord {
+    scaled_c(0.02)
+}
 
 // SkeletalTrapezoidation.hpp:145-153 struct TransitionMidRef
 //
@@ -787,7 +793,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         let collapse_snap_dist = if crate::faithful_gate("ARACHNE_COLLAPSE_SNAP_5") {
             5
         } else {
-            SNAP_DIST
+            snap_dist()
         };
         self.graph.collapse_small_edges(collapse_snap_dist);
         if Self::awst_on_inner() {
@@ -1073,7 +1079,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
         }
 
         // SkeletalTrapezoidation.cpp:559 filterCentral(central_filter_dist);
-        self.filter_central(CENTRAL_FILTER_DIST);
+        self.filter_central(central_filter_dist());
         self.central_census("1 after filterCentral");
 
         // SkeletalTrapezoidation.cpp:565 if (filter_outermost_central_edges)
@@ -2462,7 +2468,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1364 node_t* close_node = (end_pos < ab_size / 2)? from : to;
                     let close_node = if end_pos < ab_size / 2 { from } else { to };
                     // SkeletalTrapezoidation.cpp:1365 if ((end_pos < snap_dist || end_pos > ab_size - snap_dist) && close_node->data.bead_count == new_node_bead_count)
-                    if (end_pos < SNAP_DIST || end_pos > ab_size - SNAP_DIST)
+                    if (end_pos < snap_dist() || end_pos > ab_size - snap_dist())
                         && self.graph[close_node].data.bead_count == new_node_bead_count
                     {
                         // SkeletalTrapezoidation.cpp:1369 assert(end_pos <= ab_size);
@@ -2897,8 +2903,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         "[UQMDEPTH] raw dtb max={} mean={:.0} (crate scale 1e5/mm => {:.3}mm / {:.3}mm)\n  bucket = 0.2mm each, 0..9\n  mix ={}\n  rate={}",
                         DTB_MAX.load(Relaxed),
                         DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64,
-                        DTB_MAX.load(Relaxed) as f64 / 100_000.0,
-                        DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64 / 100_000.0,
+                        DTB_MAX.load(Relaxed) as f64 / crate::units_per_mm(),
+                        DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64 / crate::units_per_mm(),
                         mix.iter().map(|v| format!(" {:.4}", v)).collect::<String>(),
                         rate.iter().map(|v| format!(" {:.4}", v)).collect::<String>(),
                     );
@@ -4082,7 +4088,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     // SkeletalTrapezoidation.cpp:1449 node_t* close_node = (end_pos < ab_size / 2)? from : to;
                     let close_node = if end_pos < ab_size / 2 { from } else { to };
                     // SkeletalTrapezoidation.cpp:1450 if ((end_pos < snap_dist || end_pos > ab_size - snap_dist) && close_node->data.bead_count == new_node_bead_count)
-                    if (end_pos < SNAP_DIST || end_pos > ab_size - SNAP_DIST)
+                    if (end_pos < snap_dist() || end_pos > ab_size - snap_dist())
                         && self.graph[close_node].data.bead_count == new_node_bead_count
                     {
                         // SkeletalTrapezoidation.cpp:1454 assert(end_pos <= ab_size);
@@ -4768,8 +4774,8 @@ pub(crate) fn beadprobe(thickness: i64, bead_count: i64, widths: &[i64]) {
             eprintln!(
                 "[BEADPROBE] compute calls={n} | thickness distinct={} range={:.3}..{:.3}mm | \
                  bead_widths[0] distinct={} range={:.3}..{:.3}mm | multi-bead beadings with all-equal widths={}",
-                td.len(), tmin as f64 / 1e5, tmax as f64 / 1e5,
-                wd.len(), wmin as f64 / 1e5, wmax as f64 / 1e5,
+                td.len(), tmin as f64 / crate::units_per_mm(), tmax as f64 / crate::units_per_mm(),
+                wd.len(), wmin as f64 / crate::units_per_mm(), wmax as f64 / crate::units_per_mm(),
                 FLATW.load(Relaxed),
             );
         }
@@ -4971,7 +4977,7 @@ pub(crate) fn junctionprobe(w: i64, total_thickness: i64, idx: usize) {
             eprintln!(
                 "[JUNCPROBE] junctions={n} idx0={} | distinct_width={} distinct_thick={} distinct_pairs={} | w_range={:.3}..{:.3}mm t_range={:.3}..{:.3}mm | edges={} juncs/edge={:.4} distinct_w0={} w0_per_idx0={:.6}",
                 IDX0.load(Relaxed), d.len(), dt.len(), dp.len(),
-                mn as f64 / 1e5, mx as f64 / 1e5, tmn as f64 / 1e5, tmx as f64 / 1e5,
+                mn as f64 / crate::units_per_mm(), mx as f64 / crate::units_per_mm(), tmn as f64 / crate::units_per_mm(), tmx as f64 / crate::units_per_mm(),
                 EP_EDGES.load(Relaxed),
                 n as f64 / EP_EDGES.load(Relaxed).max(1) as f64,
                 d0len,
@@ -5043,7 +5049,7 @@ pub(crate) fn propprobe(ratio_of_top: f64, transition_dist: i64, total_dist: i64
             100.0 * COPY.load(Relaxed) as f64 / n as f64,
             CLAMPED.load(Relaxed),
             TDLT.load(Relaxed),
-            transition_dist as f64 / 1e5,
+            transition_dist as f64 / crate::units_per_mm(),
         );
     }
 }
@@ -5305,7 +5311,7 @@ fn iscprobe(branch: usize, central: bool, oefl: Coord, cap: f64) {
             TAKEN[2].load(Relaxed),
             TAKEN[3].load(Relaxed),
             YES[3].load(Relaxed),
-            oefl as f64 / 1e5,
+            oefl as f64 / crate::units_per_mm(),
             cap,
         );
     }

@@ -48,24 +48,24 @@ use crate::Coord;
 // FillConformal.cpp:20-21 — namespace Slic3r { namespace FillConformal {
 
 /// libslic3r.h:52 — `static constexpr double SCALING_FACTOR = 0.00001;`
-const SCALING_FACTOR: f64 = 0.00001;
+
 
 /// libslic3r.h:60 — `#define scale_(val) ((val) / SCALING_FACTOR)`: a double.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// Point.hpp:540 — `scaled<coord_t>(v)`: `coord_t(v / SCALING_FACTOR)`, truncating.
 #[inline]
 fn scaled_coord(v: f64) -> Coord {
-    (v / SCALING_FACTOR) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 /// libslic3r.h — `unscale<double>(v)`: `double(v) * double(SCALING_FACTOR)`.
 #[inline]
 fn unscale_d(v: f64) -> f64 {
-    v * SCALING_FACTOR
+    v * crate::libslic3r::scaling_factor()
 }
 
 /// `(a - b).cast<double>().norm()` — Eigen, not fused.

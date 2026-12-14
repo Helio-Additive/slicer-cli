@@ -36,7 +36,10 @@ use std::f64::consts::PI;
 /// equivalent scaled value for `EPSILON = 1e-4 mm` is `1e-4 * 100_000 == 10.0`.
 /// Lengths here are in this crate's scaled units, so the comparison threshold
 /// is `10.0` (matching C++ exactly), NOT `1.0`.
-const SCALED_EPSILON: f64 = 1e-4 * crate::SCALING_FACTOR;
+#[inline]
+fn scaled_epsilon() -> f64 {
+    1e-4 * crate::units_per_mm()
+}
 
 // VariableWidth.cpp:5-8
 // ExtrusionMultiPath thick_polyline_to_multi_path(const ThickPolyline& thick_polyline, ExtrusionRole role, const Flow& flow, const float tolerance, const float merge_tolerance, double overhang)
@@ -115,7 +118,7 @@ pub fn thick_polyline_to_multi_path(
         // const coordf_t line_len = line.length();
         let line_len: CoordF = line.length();
         // VariableWidth.cpp:16
-        if line_len < SCALED_EPSILON {
+        if line_len < scaled_epsilon() {
             // VariableWidth.cpp:17
             // The line is so tiny that we don't care about its width when we connect it to another line.
             // VariableWidth.cpp:18-19
@@ -377,7 +380,7 @@ pub fn thick_polyline_to_extrusion_paths_2(
 
         // VariableWidth.cpp:118-119
         let line_len: CoordF = line.length();
-        if line_len < SCALED_EPSILON {
+        if line_len < scaled_epsilon() {
             i += 1;
             continue;
         }
@@ -413,7 +416,7 @@ pub fn thick_polyline_to_extrusion_paths_2(
                 // VariableWidth.cpp:133
                 polyline_append(&mut path.polyline, lines[i as usize].a);
                 // VariableWidth.cpp:134
-                if length > SCALED_EPSILON {
+                if length > scaled_epsilon() {
                     // VariableWidth.cpp:135-136
                     let w: f64 = sum / length;
                     let new_flow: Flow = flow
@@ -525,7 +528,7 @@ pub fn thick_polyline_to_extrusion_paths_2(
         // VariableWidth.cpp:200
         polyline_append(&mut path.polyline, lines[final_size - 1].b);
         // VariableWidth.cpp:201
-        if length > SCALED_EPSILON {
+        if length > scaled_epsilon() {
             // VariableWidth.cpp:202-203
             let w: f64 = sum / length;
             let new_flow: Flow = flow
@@ -599,7 +602,7 @@ pub fn variable_width(
 /// stays C++-faithful and the divergence must be fixed at the producer.
 #[inline]
 fn unscale_f(scaled_val: f64) -> f64 {
-    scaled_val / crate::SCALING_FACTOR
+    scaled_val / crate::units_per_mm()
 }
 
 /// R231: native computes the spacing→width conversion in f32
@@ -620,7 +623,7 @@ pub fn spacing_to_width(w_unscaled: f64, height: f64) -> f64 {
 /// relative terms, and the product is rounded to `float`.
 #[inline]
 pub fn unscale_float(v: f64) -> f32 {
-    (v as f32) * (crate::libslic3r::SCALING_FACTOR as f32)
+    (v as f32) * (crate::libslic3r::scaling_factor() as f32)
 }
 
 /// `unscale<float>(w) + flow.height() * float(1. - 0.25 * PI)` for a scaled
@@ -650,7 +653,7 @@ pub fn spacing_to_width_scaled(w_scaled: f64, height: f64) -> f64 {
 /// here the crate's scaling convention multiplies by SCALING_FACTOR.
 #[inline]
 fn scaled_f(mm: f64) -> f64 {
-    mm * crate::SCALING_FACTOR
+    mm * crate::units_per_mm()
 }
 
 /// Normalize a 2D float vector (Eigen `.normalized()`).

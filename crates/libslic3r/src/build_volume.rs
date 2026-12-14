@@ -29,7 +29,7 @@ use crate::triangle_mesh::its_make_cube;
 use crate::clipper_utils::{self, OffsetJoinType};
 use crate::extrusion_entity::ExtrusionRole;
 use crate::gcode::g_code_processor::{EMoveType, GCodeProcessorResult, MoveVertex};
-use crate::{scale, unscale, SCALING_FACTOR};
+use crate::{scale, unscale};
 
 /// `scaled<double>(v)`: scale a floating point value but keep the result as a
 /// double (no truncation to integer), mirroring C++ `scaled<double>`.
@@ -37,7 +37,7 @@ use crate::{scale, unscale, SCALING_FACTOR};
 /// Here we follow the crate scaling convention: `scaled(v) = v * SCALING_FACTOR`.
 #[inline]
 fn scaled_f64(v: f64) -> f64 {
-    v * SCALING_FACTOR
+    v * crate::units_per_mm()
 }
 
 /// `unscaled<double>(v)`: unscale a double-precision coordinate.
@@ -51,9 +51,9 @@ fn scaled_f64(v: f64) -> f64 {
 fn unscaled_f64(v: f64) -> f64 {
     static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *G.get_or_init(|| crate::faithful_gate("BUILD_VOLUME_UNSCALE_MUL")) {
-        v * crate::libslic3r::SCALING_FACTOR
+        v * crate::libslic3r::scaling_factor()
     } else {
-        v / SCALING_FACTOR
+        v / crate::units_per_mm()
     }
 }
 
@@ -70,7 +70,10 @@ const EPSILON: f64 = 1e-4;
 /// Scaled epsilon for integer coordinate comparisons (kept as f64 since it is
 /// only ever used inside `sqr(SCALED_EPSILON)` floating-point comparisons).
 /// libslic3r.h: `#define SCALED_EPSILON scaled<double>(EPSILON)`
-const SCALED_EPSILON: f64 = EPSILON * SCALING_FACTOR;
+#[inline]
+fn scaled_epsilon() -> f64 {
+    EPSILON * crate::units_per_mm()
+}
 
 /// Epsilon for scene collision tests (plater UI)
 /// BuildVolume.hpp:107
@@ -382,7 +385,7 @@ impl BuildVolume {
         // C++: if (printable_area.size() >= 4 && std::abs((m_area - double(m_bbox.size().x()) * double(m_bbox.size().y()))) < sqr(SCALED_EPSILON)) {
         if printable_area.len() >= 4
             && (bv.area - (bv.bbox.size().x() as f64) * (bv.bbox.size().y() as f64)).abs()
-                < sqr(SCALED_EPSILON)
+                < sqr(scaled_epsilon())
         {
             // Square print bed, use the bounding box for collision detection.
             // BuildVolume.cpp:30
@@ -462,7 +465,7 @@ impl BuildVolume {
             bv.circle = crate::geometry::smallest_enclosing_circle_welzl(&bv.convex_hull.points);
             // BuildVolume.cpp:67
             // C++: m_type = (m_convex_hull.area() - m_area) < sqr(SCALED_EPSILON) ? Type::Convex : Type::Custom;
-            bv.volume_type = if (bv.convex_hull.area() - bv.area) < sqr(SCALED_EPSILON) {
+            bv.volume_type = if (bv.convex_hull.area() - bv.area) < sqr(scaled_epsilon()) {
                 Type::Convex
             } else {
                 Type::Custom
@@ -577,7 +580,7 @@ impl BuildVolume {
                             - (extruder_volume.bbox.size().x() as f64)
                                 * (extruder_volume.bbox.size().y() as f64))
                             .abs()
-                            < sqr(SCALED_EPSILON)
+                            < sqr(scaled_epsilon())
                     {
                         // BuildVolume.cpp:119
                         // C++: extruder_volume.type = Type::Rectangle;
@@ -1723,7 +1726,7 @@ fn expand(polygon: &Polygon, delta: f32) -> Vec<Polygon> {
     // (geo-clipper) at GEO_CLIPPER_SCALE and is not byte-identical.
     let ex = clipper_utils::offset_polygons(
         std::slice::from_ref(polygon),
-        delta as f64 / SCALING_FACTOR,
+        delta as f64 / crate::units_per_mm(),
         OffsetJoinType::Miter,
     );
     to_polygons(&ex)

@@ -9,7 +9,7 @@
 //! uses, so the monomorphised `Vec2d` flavour is ported directly.
 
 use crate::geometry::{Point, Vec2d};
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::CoordF;
 
 /// Vector of `Vec2d`, matching BambuStudio's `Vec2ds`.
@@ -578,7 +578,7 @@ pub fn smallest_enclosing_circle_welzl_eps(points: &[Point], epsilon: CoordF) ->
 // inline Circled smallest_enclosing_circle_welzl(const Points &points)
 pub fn smallest_enclosing_circle_welzl(points: &[Point]) -> Circle {
     // Circle.hpp:150
-    smallest_enclosing_circle_welzl_eps(points, SCALED_EPSILON)
+    smallest_enclosing_circle_welzl_eps(points, scaled_epsilon())
 }
 
 // Ugly named variant, that accepts the squared line
@@ -647,7 +647,7 @@ pub fn ray_circle_intersections(
     let fused = ray_circle_fma();
     let lv2 = if fused { a.mul_add(a, b * b) } else { a * a + b * b };
     // Circle.hpp:177-181
-    if lv2 < SCALED_EPSILON * SCALED_EPSILON {
+    if lv2 < scaled_epsilon() * scaled_epsilon() {
         //FIXME what is the correct epsilon?
         // What if the line touches the circle?
         return 0; // C++ `return false;` (0) — function is declared to return int

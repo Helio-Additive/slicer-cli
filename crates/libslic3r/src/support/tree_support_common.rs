@@ -76,19 +76,19 @@ impl SupportMaterialInterfacePattern {
 
 // libslic3r.h `static constexpr double SCALING_FACTOR = 0.00001;` as BambuStudio defines it, not the
 // crate's inverse `crate::SCALING_FACTOR`.
-const SCALING_FACTOR: f64 = crate::libslic3r::SCALING_FACTOR;
+
 
 // `scaled<coord_t>(v)` (Point.hpp): `coord_t(v / SCALING_FACTOR)`, a division by 0.00001 and a
 // truncation toward zero.
 #[inline]
 fn scaled_coord(v: CoordF) -> Coord {
-    (v / SCALING_FACTOR) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 // `scaled<double>(v)` (Point.hpp): `double(v / SCALING_FACTOR)`.
 #[inline]
 fn scaled_f64(v: CoordF) -> CoordF {
-    v / SCALING_FACTOR
+    v / crate::libslic3r::scaling_factor()
 }
 
 // `config.<key>.value` of a float or percent option.

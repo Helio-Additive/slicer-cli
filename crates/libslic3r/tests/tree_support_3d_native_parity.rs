@@ -201,7 +201,7 @@ impl SupportFill for RecFill {
             hi = Point::new(hi.x.max(q.x), hi.y.max(q.y));
         }
         let d: f64 = if params.density as f32 > 0. { params.density as f32 as f64 } else { 1. };
-        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::SCALING_FACTOR) / d) as i64;
+        let mut step: i64 = ((f.spacing / libslic3r::libslic3r::scaling_factor()) / d) as i64;
         if step < 20000 {
             step = 20000;
         }
@@ -627,7 +627,7 @@ fn run_scenario(c: &mut Ctx, scenario: usize, final_only: bool) {
     let bedptsf: Vec<libslic3r::geometry::PointF> = bed
         .points
         .iter()
-        .map(|p| libslic3r::geometry::PointF::new(p.x as f64 * libslic3r::libslic3r::SCALING_FACTOR, p.y as f64 * libslic3r::libslic3r::SCALING_FACTOR))
+        .map(|p| libslic3r::geometry::PointF::new(p.x as f64 * libslic3r::libslic3r::scaling_factor(), p.y as f64 * libslic3r::libslic3r::scaling_factor()))
         .collect();
     let build_volume = BuildVolume::new_from_config(bedptsf, printable_height, Vec::new(), Vec::new());
     let obj = &print.m_objects[0];

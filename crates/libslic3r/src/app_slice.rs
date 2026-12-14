@@ -1884,7 +1884,7 @@ fn cli_model_files_desktop_offsets(
 /// reads only the objects before it, so the order of the two loops gives the same offsets. FIDELITY-NOTE: the
 /// scale-down of an object 10000 times the bed (304-325) is not ported (as in `cli_model_files_place_on_bed`).
 fn cli_model_files_desktop_cells(model: &mut crate::model::Model, settings: &serde_json::Value) {
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     // 282-283: bed_box(config) (65-73) and its centre.
     let ((bed_min_x, bed_min_y), (bed_max_x, bed_max_y)) = bed_box(settings);
     let centre = bed_box_center(settings);
@@ -3070,7 +3070,7 @@ fn clearance_violation_event(model: Option<&crate::model::Model>, settings: Opti
     if polygons.is_empty() && height_polygons.is_empty() {
         return None;
     }
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let points = |poly: &crate::Polygon| -> serde_json::Value {
         serde_json::Value::Array(
             poly.points
@@ -3712,7 +3712,7 @@ fn desktop_place_stl(mesh: &TriangleMesh, settings: &serde_json::Value) -> Deskt
 /// [`desktop_place_stl`] with the instance's xy offset given: the bed centre for one model file, the
 /// arrangement's placement for several (R1032, gate CLI_SEVERAL_MODEL_FILES).
 fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> DesktopPlacement {
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     let verts = mesh.vertices();
 
     // 1. f32 bounding box of the file's vertices; its centre in f64.
@@ -4433,14 +4433,14 @@ pub fn slice_3mf_to_gcode_for_cli(
         let dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
         let (cx, cy) = ((bxl + bxh) * 0.5, (byl + byh) * 0.5);
         // Point::new_scale = coord_t(val / SCALING_FACTOR): TRUNCATION.
-        let ox = (cx / crate::libslic3r::SCALING_FACTOR) as i64;
-        let oy = (cy / crate::libslic3r::SCALING_FACTOR) as i64;
+        let ox = (cx / crate::libslic3r::scaling_factor()) as i64;
+        let oy = (cy / crate::libslic3r::scaling_factor()) as i64;
         paint_frame_offset = Some((ox, oy));
         // PrintApply.cpp:150 `shift = Point::new_scale(trafo[12], trafo[13])`,
         // then PrintObject.cpp:114 `shift += m_center_offset`.
         instance_shift = Some((
-            (b[9] / crate::libslic3r::SCALING_FACTOR) as i64 + ox,
-            (b[10] / crate::libslic3r::SCALING_FACTOR) as i64 + oy,
+            (b[9] / crate::libslic3r::scaling_factor()) as i64 + ox,
+            (b[10] / crate::libslic3r::scaling_factor()) as i64 + oy,
         ));
         if crate::probe_enabled("PFDBG") {
             eprintln!("PFDBG center_offset=({},{}) center=({:.6},{:.6}) dz={:.6}", ox, oy, cx, cy, dz);
@@ -4469,8 +4469,8 @@ pub fn slice_3mf_to_gcode_for_cli(
         // product; the slab shim then applies prescale ∘ trafo cast to f32
         // (make_trafo_for_slicing) over the LOCAL strict verts with voff 0.
         let mut tc = b0;
-        tc[9] -= ox as f64 * crate::libslic3r::SCALING_FACTOR;
-        tc[10] -= oy as f64 * crate::libslic3r::SCALING_FACTOR;
+        tc[9] -= ox as f64 * crate::libslic3r::scaling_factor();
+        tc[10] -= oy as f64 * crate::libslic3r::scaling_factor();
         paint_trafo_z = Some(tc[11]);
         tc[11] += dz;
         if crate::probe_enabled("OCCDBG") {
@@ -5503,17 +5503,17 @@ fn threemf_extra_print_object(
     }
     let dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
     let (cx, cy) = ((bxl + bxh) * 0.5, (byl + byh) * 0.5);
-    let ox = (cx / crate::libslic3r::SCALING_FACTOR) as i64;
-    let oy = (cy / crate::libslic3r::SCALING_FACTOR) as i64;
+    let ox = (cx / crate::libslic3r::scaling_factor()) as i64;
+    let oy = (cy / crate::libslic3r::scaling_factor()) as i64;
     print_object.paint_frame_offset = Some((ox, oy));
     print_object.instance_shift = Some((
-        (b[9] / crate::libslic3r::SCALING_FACTOR) as i64 + ox,
-        (b[10] / crate::libslic3r::SCALING_FACTOR) as i64 + oy,
+        (b[9] / crate::libslic3r::scaling_factor()) as i64 + ox,
+        (b[10] / crate::libslic3r::scaling_factor()) as i64 + oy,
     ));
     let c = &paint_segments[0].2;
     let mut tc = b0;
-    tc[9] -= ox as f64 * crate::libslic3r::SCALING_FACTOR;
-    tc[10] -= oy as f64 * crate::libslic3r::SCALING_FACTOR;
+    tc[9] -= ox as f64 * crate::libslic3r::scaling_factor();
+    tc[10] -= oy as f64 * crate::libslic3r::scaling_factor();
     let paint_trafo_z = tc[11];
     tc[11] += dz;
     let vt = compose12_rows(c, &tc);
@@ -8603,7 +8603,7 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
     for (index, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
         let s = |v: f64| -> crate::Coord {
             if trunc {
-                (v / crate::libslic3r::SCALING_FACTOR) as crate::Coord
+                (v / crate::libslic3r::scaling_factor()) as crate::Coord
             } else {
                 crate::scale(v)
             }
@@ -9054,7 +9054,7 @@ fn cli_arrange_add_wipe_tower_item(
     cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, y);
 
     // Point.hpp 536-541 `scaled<coord_t>(float)`: `coord_t(v / float(SCALING_FACTOR))`, in float.
-    let scaled_f = |v: f32| -> crate::Coord { (v / 0.00001f64 as f32) as crate::Coord };
+    let scaled_f = |v: f32| -> crate::Coord { (v / crate::libslic3r::scaling_factor() as f32) as crate::Coord };
     let mut wipe_tower_ap = crate::arrange::ArrangePolygon::default();
     wipe_tower_ap.bed_idx = 0;
     wipe_tower_ap.poly.contour = crate::geometry::Polygon::from_points(vec![
@@ -9698,7 +9698,7 @@ mod cli_plate_scope_tests {
     /// box at x 157.00039 and y 31.999089999999995, so its offset's y is one ulp below 46.99909.
     #[test]
     fn plate_scope_gives_scene_plus_the_move() {
-        let sf = crate::libslic3r::SCALING_FACTOR;
+        let sf = crate::libslic3r::scaling_factor();
         let mut model = crate::model::Model::new();
         model.add_object_new().add_instance().set_offset(&Vec3d::new(128.0, 128.0, 2.5));
         model.add_object_new().add_instance().set_offset(&Vec3d::new(98.0, 128.0, 10.0));

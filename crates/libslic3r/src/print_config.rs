@@ -1308,7 +1308,7 @@ impl PrintConfig {
             return Err(format!("invalid value {}", self.layer_height));
         }
         // PrintConfig.cpp:8984  else if (fabs(fmod(layer_height, SCALING_FACTOR)) > 1e-4) invalid
-        else if (self.layer_height % crate::libslic3r::SCALING_FACTOR).abs() > 1e-4 {
+        else if (self.layer_height % crate::libslic3r::scaling_factor()).abs() > 1e-4 {
             return Err(format!("invalid value {}", self.layer_height));
         }
         // PrintConfig.cpp:8989  --first-layer-height: initial_layer_print_height <= 0 invalid
@@ -4789,7 +4789,7 @@ impl PrintObjectConfig {
             return Err(format!("invalid value {}", self.layer_height));
         }
         // PrintConfig.cpp:8984  else if fabs(fmod(layer_height, SCALING_FACTOR)) > 1e-4 invalid
-        else if (self.layer_height % crate::libslic3r::SCALING_FACTOR).abs() > 1e-4 {
+        else if (self.layer_height % crate::libslic3r::scaling_factor()).abs() > 1e-4 {
             return Err(format!("invalid value {}", self.layer_height));
         }
         // PrintConfig.cpp:8989  --first-layer-height: initial_layer_print_height <= 0 invalid
@@ -7863,6 +7863,8 @@ pub mod enums {
     /// FIDELITY-NOTE: the C++ cast accepts any int; no code path of the port casts a value that is
     /// not an enumerator (a ConfigOptionEnum<T> only takes values from its key map), and a value
     /// that is not one panics here.
+    /// The engine crates declare their own enums with it too.
+    #[macro_export]
     macro_rules! cpp_enum {
         ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $var:ident = $val:expr),+ $(,)? }) => {
             $(#[$meta])*
@@ -8192,7 +8194,7 @@ pub mod enums {
 
     /// A `static t_config_enum_values s_keys_map_NAME { {key, value}, ... }` of PrintConfig.cpp:
     /// the std::map initializer-list constructor, which keeps the first of equal keys.
-    fn keys_map(pairs: &[(&str, i32)]) -> t_config_enum_values {
+    pub fn keys_map(pairs: &[(&str, i32)]) -> t_config_enum_values {
         let mut m = t_config_enum_values::new();
         for (k, v) in pairs {
             m.entry((*k).to_string()).or_insert(*v);
@@ -8203,15 +8205,18 @@ pub mod enums {
     /// PrintConfig.cpp:517-520 `#define CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(NAME)`: the names
     /// table `s_keys_names_NAME = enum_names_from_keys_map(s_keys_map_NAME)` and the two
     /// specializations `ConfigOptionEnum<NAME>::get_enum_values()` / `get_enum_names()`.
+    /// The engine crates use it for their own enums too.
+    #[macro_export]
     macro_rules! config_option_enum_define_static_maps {
         ($name:ty, $map:ident, $names:ident, |$v:ident| $from:expr) => {
-            pub static $names: LazyLock<t_config_enum_names> =
-                LazyLock::new(|| super::enum_names_from_keys_map(&$map));
-            impl ConfigEnum for $name {
-                fn get_enum_names() -> &'static t_config_enum_names {
+            #[allow(non_upper_case_globals)]
+            pub static $names: std::sync::LazyLock<$crate::config::t_config_enum_names> =
+                std::sync::LazyLock::new(|| $crate::print_config::enum_names_from_keys_map(&$map));
+            impl $crate::config::ConfigEnum for $name {
+                fn get_enum_names() -> &'static $crate::config::t_config_enum_names {
                     &$names
                 }
-                fn get_enum_values() -> &'static t_config_enum_values {
+                fn get_enum_values() -> &'static $crate::config::t_config_enum_values {
                     &$map
                 }
                 fn to_int(self) -> i32 {
@@ -8223,7 +8228,7 @@ pub mod enums {
             }
         };
         ($name:ident, $map:ident, $names:ident) => {
-            config_option_enum_define_static_maps!($name, $map, $names, |v| $name::from_i32(v));
+            $crate::config_option_enum_define_static_maps!($name, $map, $names, |v| $name::from_i32(v));
         };
     }
 
@@ -9048,7 +9053,30 @@ pub mod config_def {
             assign_printer_technology_to_unknown(&mut this.base.options, PrinterTechnology::PtFFF);
             this.init_sla_params();
             assign_printer_technology_to_unknown(&mut this.base.options, PrinterTechnology::PtSLA);
+            // The table above is Bambu Studio's. The installed engine makes it its own.
+            crate::engine::engine().print_config_def(&mut this);
             this
+        }
+
+        /// For an engine whose options are not Bambu Studio's: gives every option its place among
+        /// `keys`, the order in which the engine's C++ defines them. A key defined twice has two
+        /// places, the later one is the option's own, as `ConfigDef::add` leaves it.
+        pub fn set_serialization_order(&mut self, keys: &[&str]) {
+            self.base.by_serialization_key_ordinal.clear();
+            for (i, key) in keys.iter().enumerate() {
+                let def = self.base.options.get_mut(*key).unwrap_or_else(|| panic!("{key} is not an option"));
+                def.serialization_key_ordinal = i + 1;
+                self.base.by_serialization_key_ordinal.insert(i + 1, key.to_string());
+            }
+        }
+
+        /// For an engine whose per-extruder and per-filament options are not Bambu Studio's.
+        pub fn set_option_key_lists(&mut self, extruder: &[&str], extruder_retract: &[&str], filament: &[&str], filament_retract: &[&str]) {
+            let owned = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect();
+            self.m_extruder_option_keys = owned(extruder);
+            self.m_extruder_retract_keys = owned(extruder_retract);
+            self.m_filament_option_keys = owned(filament);
+            self.m_filament_retract_keys = owned(filament_retract);
         }
 
         /// PrintConfig.hpp:629: array options growing with the number of extruders.
@@ -18270,9 +18298,13 @@ pub mod config_def {
         Ok(())
     }
 
+    /// A static configuration class: name, parent classes, members (class of the member, key).
+    pub type StaticPrintConfigClass = (&'static str, &'static [&'static str], &'static [(&'static str, &'static str)]);
+
     /// PrintConfig.hpp: the static configuration classes (PRINT_CONFIG_CLASS_DEFINE and
     /// PRINT_CONFIG_CLASS_DERIVED_DEFINE): name, parent classes, members (class of the member, key).
-    pub static STATIC_PRINT_CONFIG_CLASSES: &[(&str, &[&str], &[(&str, &str)])] = &[
+    /// These are Bambu Studio's; [`crate::engine::Engine::static_print_config_classes`] has the engine's.
+    pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
         // PrintConfig.hpp:1039-1152
         (
             "PrintObjectConfig",
@@ -19037,6 +19069,9 @@ pub mod config_def {
 
     /// A member of a static configuration class, default-constructed (`T member;`).
     fn new_static_member(cls: &str) -> Box<dyn ConfigOption> {
+        if let Some(member) = crate::engine::engine().new_static_member(cls) {
+            return member;
+        }
         match cls {
             "ConfigOptionBool" => Box::new(ConfigOptionBool::new()),
             "ConfigOptionBools" => Box::new(ConfigOptionBools::new()),
@@ -19060,6 +19095,20 @@ pub mod config_def {
             "ConfigOptionPointsGroups" => Box::new(ConfigOptionPointsGroups::new()),
             "ConfigOptionString" => Box::new(ConfigOptionString::new()),
             "ConfigOptionStrings" => Box::new(ConfigOptionStrings::new()),
+            _ => panic!("no member class {}", cls),
+        }
+    }
+
+    /// PrintConfig.hpp:899-901, the step of `StaticCache::finalize()` that gives a member its default.
+    pub fn set_static_default(opt: &mut dyn ConfigOption, def: &ConfigOptionDef) {
+        if let Some(dv) = &def.default_value {
+            opt.set(&**dv).expect("StaticCache::finalize(): opt->set(def->default_value)");
+        }
+    }
+
+    /// The enum members of Bambu Studio's static configuration classes, default-constructed.
+    pub fn new_static_enum_member(cls: &str) -> Option<Box<dyn ConfigOption>> {
+        Some(match cls {
             "ConfigOptionEnum<BedTempFormula>" => Box::new(ConfigOptionEnum::<enums::BedTempFormula>::new()),
             "ConfigOptionEnum<BedType>" => Box::new(ConfigOptionEnum::<enums::BedType>::new()),
             "ConfigOptionEnum<BrimType>" => Box::new(ConfigOptionEnum::<enums::BrimType>::new()),
@@ -19096,15 +19145,16 @@ pub mod config_def {
             "ConfigOptionEnum<TimelapseType>" => Box::new(ConfigOptionEnum::<enums::TimelapseType>::new()),
             "ConfigOptionEnum<TopOneWallType>" => Box::new(ConfigOptionEnum::<enums::TopOneWallType>::new()),
             "ConfigOptionEnum<WallSequence>" => Box::new(ConfigOptionEnum::<enums::WallSequence>::new()),
-            _ => panic!("no member class {}", cls),
-        }
+            _ => return None,
+        })
     }
 
     /// The members of a static configuration class and of its parents, in the order the cache
     /// registers them (PrintConfig.hpp:1021-1025 `initialize()`: the parents first, then the own
     /// members): (class of the member, key).
     pub fn static_print_config_members(class_name: &str) -> Vec<(&'static str, &'static str)> {
-        let (_, parents, members) = STATIC_PRINT_CONFIG_CLASSES
+        let (_, parents, members) = crate::engine::engine()
+            .static_print_config_classes()
             .iter()
             .find(|(name, _, _)| *name == class_name)
             .unwrap_or_else(|| panic!("no static configuration class {}", class_name));
@@ -19130,7 +19180,7 @@ pub mod config_def {
     pub fn static_print_config_defaults(class_name: &str) -> &'static DynamicPrintConfig {
         static CACHE: LazyLock<BTreeMap<&'static str, DynamicPrintConfig>> = LazyLock::new(|| {
             let mut m = BTreeMap::new();
-            for (name, _, _) in STATIC_PRINT_CONFIG_CLASSES.iter() {
+            for (name, _, _) in crate::engine::engine().static_print_config_classes().iter() {
                 let members: BTreeMap<&str, &str> = static_print_config_members(name).into_iter().map(|(c, k)| (k, c)).collect();
                 let mut defaults = DynamicPrintConfig::new();
                 let defs = print_config_def();
@@ -19141,9 +19191,7 @@ pub mod config_def {
                         Some(c) => *c,
                     };
                     let mut opt = new_static_member(cls);
-                    if let Some(dv) = &def.default_value {
-                        opt.set(&**dv).expect("StaticCache::finalize(): opt->set(def->default_value)");
-                    }
+                    crate::engine::engine().set_static_default(&mut *opt, def);
                     defaults.base.set_key_value(key, opt);
                 }
                 m.insert(*name, defaults);
@@ -20504,15 +20552,12 @@ pub mod config_def {
         "multi"
     }
 
-    /// libslic3r.h:58 `SCALING_FACTOR` (the crate's `SCALING_FACTOR` is its inverse).
-    const LIBSLIC3R_SCALING_FACTOR: f64 = 0.00001;
-
     /// PrintConfig.cpp:11450-11456 `static Points to_points(const std::vector<Vec2d> &dpts)`:
     /// `coord_t(scale_(v))`, divide then truncate.
     fn to_points(dpts: &[Vec2d]) -> Vec<crate::Point> {
         let mut pts = Vec::with_capacity(dpts.len());
         for v in dpts {
-            pts.push(crate::Point::new((v.x / LIBSLIC3R_SCALING_FACTOR) as crate::Coord, (v.y / LIBSLIC3R_SCALING_FACTOR) as crate::Coord));
+            pts.push(crate::Point::new((v.x / crate::libslic3r::scaling_factor()) as crate::Coord, (v.y / crate::libslic3r::scaling_factor()) as crate::Coord));
         }
         pts
     }
@@ -20547,8 +20592,8 @@ pub mod config_def {
             if let Some(center_opt) = config.opt::<ConfigOptionPoint>("center") {
                 // libslic3r.h `scaled(const Eigen::MatrixBase&)`: `(v / SCALING_FACTOR).cast<coord_t>()`
                 return vec![crate::Point::new(
-                    (center_opt.value.x / LIBSLIC3R_SCALING_FACTOR) as crate::Coord,
-                    (center_opt.value.y / LIBSLIC3R_SCALING_FACTOR) as crate::Coord,
+                    (center_opt.value.x / crate::libslic3r::scaling_factor()) as crate::Coord,
+                    (center_opt.value.y / crate::libslic3r::scaling_factor()) as crate::Coord,
                 )];
             }
 
@@ -20639,8 +20684,8 @@ pub mod config_def {
                 let pt = wrapping_detection_area[i];
                 // Point(scale_(x), scale_(y)): Point(double, double) lrints (Point.hpp:179).
                 wrapping_poly.points.push(crate::Point::new(
-                    (pt.x / LIBSLIC3R_SCALING_FACTOR).round_ties_even() as crate::Coord,
-                    (pt.y / LIBSLIC3R_SCALING_FACTOR).round_ties_even() as crate::Coord,
+                    (pt.x / crate::libslic3r::scaling_factor()).round_ties_even() as crate::Coord,
+                    (pt.y / crate::libslic3r::scaling_factor()).round_ties_even() as crate::Coord,
                 ));
             }
             exclude_polys.push(wrapping_poly);
@@ -20954,7 +20999,7 @@ pub mod config_def {
         // --layer-height
         if abs("layer_height") <= 0.0 {
             validate_emplace(&mut error_message, "layer_height", L("invalid value ") + &std_to_string_f64(abs("layer_height")));
-        } else if (abs("layer_height") % crate::libslic3r::SCALING_FACTOR).abs() > 1e-4 {
+        } else if (abs("layer_height") % crate::libslic3r::scaling_factor()).abs() > 1e-4 {
             validate_emplace(&mut error_message, "layer_height", L("invalid value ") + &std_to_string_f64(abs("layer_height")));
         }
 

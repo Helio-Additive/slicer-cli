@@ -41,7 +41,7 @@ fn report(name: &str, out: &[ExPolygon]) -> usize {
         out.len(),
         h,
         out.iter().map(|e| e.area()).sum::<f64>()
-            / (libslic3r::SCALING_FACTOR * libslic3r::SCALING_FACTOR),
+            / (libslic3r::units_per_mm() * libslic3r::units_per_mm()),
     );
     h
 }

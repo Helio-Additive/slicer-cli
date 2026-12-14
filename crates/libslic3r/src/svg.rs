@@ -33,7 +33,7 @@ use crate::{scale, scaled, Coord, CoordF};
 fn to_svg_coord(x: f32) -> f32 {
     // libslic3r.h:112 `unscale<float>(v)`: `float(v) * float(SCALING_FACTOR)`, then `* 10.f`, all in float (the
     // argument is already a float: the coordinate difference converted at the call)
-    (x * crate::libslic3r::SCALING_FACTOR as f32) * 10.0f32
+    (x * crate::libslic3r::scaling_factor() as f32) * 10.0f32
 }
 
 // SVG.hpp:178   static float to_svg_x(float x) throw() { return to_svg_coord(x); }
@@ -232,7 +232,7 @@ impl SVG {
     /// SVG.hpp:26-28 `SVG(const char* afilename, const BoundingBox &bbox, const coord_t bbox_offset = scale_(1.), bool
     /// flipY = true)`: `scale_(1.)` is `1. / SCALING_FACTOR` = 99999.99999999999, truncated to coord_t: 99999.
     pub fn new_bbox_default(afilename: &str, bbox: &BoundingBox) -> Self {
-        Self::new_bbox(afilename, bbox, (1.0 / crate::libslic3r::SCALING_FACTOR) as Coord, true)
+        Self::new_bbox(afilename, bbox, (1.0 / crate::libslic3r::scaling_factor()) as Coord, true)
     }
 
     // SVG.hpp:43   bool is_opened() { return f != NULL; }
@@ -2096,5 +2096,5 @@ impl<'a, 'b> SvgExportExpolygons for (&'a String, &'b [(Vec<ExPolygon>, ExPolygo
 /// libslic3r.h `#define scale_(val) ((val) / SCALING_FACTOR)`: a double, not rounded (R1044).
 #[inline]
 fn scale_macro(val: CoordF) -> CoordF {
-    val / crate::libslic3r::SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }

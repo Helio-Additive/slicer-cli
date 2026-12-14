@@ -53,7 +53,7 @@ use crate::geometry::{Line, Point, PointF, Polygon, Polyline, Polylines};
 #[inline]
 fn scale_(val: f64) -> f64 {
     // libslic3r.h:58,81 — SCALING_FACTOR = 0.00001; scale_(val) = (val)/SCALING_FACTOR
-    val / 0.00001
+    val / crate::libslic3r::scaling_factor()
 }
 
 // OverhangDetector.hpp:13

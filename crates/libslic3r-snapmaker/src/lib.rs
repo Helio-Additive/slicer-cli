@@ -2,12 +2,17 @@
 //! What the three share is the `libslic3r` crate; this one answers its [`Engine`] trait from
 //! Snapmaker Orca's source at the pin (`references/SnapmakerOrca`). See README.md.
 //!
-//! Not a slicer yet: the identity is all of Snapmaker Orca that is ported. With this engine installed the
-//! shared code still slices as Bambu Studio everywhere else, so no program installs it.
+//! Not a slicer yet: the identity, the unit of a coordinate, the option table and the static
+//! configuration classes are what is ported. With this engine installed the shared code does what
+//! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
+pub mod libslic3r;
 pub mod libslic3r_version;
+pub mod print_config;
 
-use libslic3r::engine::{AlreadyInstalled, Engine};
+use ::libslic3r::config::{ConfigOption, ConfigOptionDef};
+use ::libslic3r::engine::{AlreadyInstalled, Engine};
+use ::libslic3r::print_config::config_def::{self, PrintConfigDef, StaticPrintConfigClass};
 
 /// Snapmaker Orca's answers to what the shared code asks its engine.
 pub struct SnapmakerOrca;
@@ -36,6 +41,26 @@ impl Engine for SnapmakerOrca {
     fn gcodeviewer_app_key(&self) -> &'static str {
         libslic3r_version::GCODEVIEWER_APP_KEY
     }
+
+    fn scaling_factor(&self) -> f64 {
+        libslic3r::SCALING_FACTOR
+    }
+
+    fn print_config_def(&self, def: &mut PrintConfigDef) {
+        print_config::print_config_def(def)
+    }
+
+    fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
+        print_config::classes::STATIC_PRINT_CONFIG_CLASSES
+    }
+
+    fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>> {
+        print_config::classes::new_static_member(cls)
+    }
+
+    fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef) {
+        config_def::set_static_default(opt, def)
+    }
 }
 
 /// The value a program installs.
@@ -43,5 +68,5 @@ pub static ENGINE: SnapmakerOrca = SnapmakerOrca;
 
 /// Makes this process slice as Snapmaker Orca. A program calls it once, before it uses `libslic3r`.
 pub fn install() -> Result<(), AlreadyInstalled> {
-    libslic3r::engine::install(&ENGINE)
+    ::libslic3r::engine::install(&ENGINE)
 }

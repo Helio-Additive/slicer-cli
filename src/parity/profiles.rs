@@ -162,7 +162,8 @@ pub fn load_profile(path: &Path) -> Result<Value, String> {
         fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?
     };
 
-    serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))
+    // Some Snapmaker profiles start with a byte order mark, which the C++ reader passes over too.
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
 fn finalize_resolved_config(config: &mut Map<String, Value>) {

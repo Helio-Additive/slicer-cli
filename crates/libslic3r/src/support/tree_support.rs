@@ -47,7 +47,7 @@ pub type NodeId = usize;
 
 // libslic3r.h:23 `static constexpr double SCALING_FACTOR = 0.000001;` as BambuStudio
 // defines it (0.00001), not the crate's inverse `crate::SCALING_FACTOR`.
-const SCALING_FACTOR: f64 = crate::libslic3r::SCALING_FACTOR;
+
 // libslic3r.h:24 `static constexpr double EPSILON = 1e-4;`
 const EPSILON: f64 = crate::libslic3r::EPSILON;
 // ClipperLib::pftNonZero
@@ -118,8 +118,8 @@ fn offset_polygon(polygon: &Polygon, delta: f32) -> Polygons {
 fn offset2_ex(expolygons: &[ExPolygon], delta1: f32, delta2: f32) -> ExPolygons {
     crate::clipper_utils::offset2_ex_clib(
         expolygons,
-        delta1 as f64 * SCALING_FACTOR,
-        delta2 as f64 * SCALING_FACTOR,
+        delta1 as f64 * crate::libslic3r::scaling_factor(),
+        delta2 as f64 * crate::libslic3r::scaling_factor(),
         OffsetJoinType::Miter,
     )
 }
@@ -237,14 +237,14 @@ const MIN_BRANCH_RADIUS_FIRST_LAYER: CoordF = 2.0;
 // #define unscale_(val) ((val) * SCALING_FACTOR)
 #[inline]
 fn unscale_(val: Coord) -> f64 {
-    val as f64 * SCALING_FACTOR
+    val as f64 * crate::libslic3r::scaling_factor()
 }
 
 // libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`: a double; the
 // call site converts it where the C++ does.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 // Point.hpp:200 `Point operator*(const double &rhs) { return Point(this->x() * rhs, this->y() * rhs); }`,
@@ -488,7 +488,7 @@ mod cx {
     pub fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
         let mut bbox = super::get_extents_expolygons(subject);
         // inflated(coordf_t): `Point v(delta, delta)` rounds
-        let eps = (crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR).round_ties_even() as i64;
+        let eps = (crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()).round_ties_even() as i64;
         bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
         bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
         diff_ex_polygons(subject, &clip_clipper_polygons_with_subject_bbox(clip, &bbox))
@@ -1784,7 +1784,7 @@ pub fn is_stable(height: f32, overhang: &ExPolygon, _strength_z: f32) -> bool {
     let _props =
         crate::brim::comp_second_moment_expolygons(&vec![overhang.clone()], &mut ixx, &mut iyy);
     // double moment = std::min(Ixx * pow(SCALING_FACTOR, 4), Iyy * pow(SCALING_FACTOR, 4));
-    let moment = (ixx * SCALING_FACTOR.powf(4.0)).min(iyy * SCALING_FACTOR.powf(4.0));
+    let moment = (ixx * crate::libslic3r::scaling_factor().powf(4.0)).min(iyy * crate::libslic3r::scaling_factor().powf(4.0));
     // return moment / stability > 3.;  (stability promoted float->double for the division)
     moment / stability as f64 > 3.0
 }
@@ -3160,7 +3160,7 @@ impl<'a> TreeSupport<'a> {
                                 b.radius = radii1[i];
                                 b.movement = point_div(Point::new(pts[i + 1].x - pts[i - 1].x, pts[i + 1].y - pts[i - 1].y), 2);
                                 b.is_processed = true;
-                                b.overhang_degree = (10.0_f64).min(point_norm(b.movement) * SCALING_FACTOR / support_lw * 10.0);
+                                b.overhang_degree = (10.0_f64).min(point_norm(b.movement) * crate::libslic3r::scaling_factor() / support_lw * 10.0);
                                 if (b.movement.x as f32 > max_move || b.movement.y as f32 > max_move)
                                     || (total_height > thresh_tall_branch && b.dist_mm_to_top < thresh_dist_to_top as f64)
                                 {
@@ -3476,7 +3476,7 @@ impl EdgeCache {
 fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
     let mut bbox = crate::geometry::get_extents(subject);
     // .inflated(SCALED_EPSILON)
-    let eps = crate::libslic3r::SCALED_EPSILON as Coord;
+    let eps = crate::libslic3r::scaled_epsilon() as Coord;
     bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
     bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
     let clipped = crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_expolygons(&clip.to_vec(), &bbox, false);
@@ -3520,7 +3520,7 @@ fn safe_union(first: &[ExPolygon], second: &[ExPolygon]) -> ExPolygons {
                 out
             };
             // scaled<float>(0.002)
-            let delta = (0.002 / SCALING_FACTOR) as f32;
+            let delta = (0.002 / crate::libslic3r::scaling_factor()) as f32;
             let offset = |src: &[ExPolygon]| -> Polygons {
                 let polylines = to_polylines(src);
                 // raw_offset() of no paths is no paths
@@ -3574,9 +3574,9 @@ fn safe_offset_inc(
         }};
     }
     // scaled<float>(0.01), the arc tolerance of jtRound
-    let arc_tolerance = (0.01 / SCALING_FACTOR) as f32 as f64;
+    let arc_tolerance = (0.01 / crate::libslic3r::scaling_factor()) as f32 as f64;
     // scaled<double>(0.015)
-    let simplify_tolerance = 0.015 / SCALING_FACTOR;
+    let simplify_tolerance = 0.015 / crate::libslic3r::scaling_factor();
 
     if distance == 0 {
         return if do_final_difference {
@@ -3845,7 +3845,7 @@ impl<'a> TreeSupport<'a> {
                     // on a float vector, the divisor as a float
                     vertical_enforcer_points_by_layers[layer_nr].push((
                         Point::new(pt[0] as Coord, pt[1] as Coord),
-                        Point::new((normal[0] / SCALING_FACTOR as f32) as Coord, (normal[1] / SCALING_FACTOR as f32) as Coord),
+                        Point::new((normal[0] / crate::libslic3r::scaling_factor() as f32) as Coord, (normal[1] / crate::libslic3r::scaling_factor() as f32) as Coord),
                     ));
                 }
             }
@@ -3941,7 +3941,7 @@ impl<'a> TreeSupport<'a> {
                             continue;
                         }
                         let overhang_bounds = get_extents_expoly(overhang);
-                        let radius = bbox_radius(&overhang_bounds) * SCALING_FACTOR;
+                        let radius = bbox_radius(&overhang_bounds) * crate::libslic3r::scaling_factor();
                         let candidate =
                             point_div(Point::new(overhang_bounds.min.x + overhang_bounds.max.x, overhang_bounds.min.y + overhang_bounds.max.y), 2);
                         let Some(contact_node) =
@@ -3951,7 +3951,7 @@ impl<'a> TreeSupport<'a> {
                         };
                         let n = &mut self.m_ts_data.contact_nodes[contact_node];
                         n.type_ = TreeNodeType::EPolygon;
-                        n.carried_mass = n.carried_mass.max((overhang.area() * SCALING_FACTOR * SCALING_FACTOR) as f32);
+                        n.carried_mass = n.carried_mass.max((overhang.area() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor()) as f32);
                         ctx.curr_nodes.push(contact_node);
                     }
                 } else {
@@ -3967,7 +3967,7 @@ impl<'a> TreeSupport<'a> {
                         add_interface = false;
                     }
                     let overhang_bounds = get_extents_expoly(overhang);
-                    let radius: f64 = std_clamp(bbox_radius(&overhang_bounds) * SCALING_FACTOR, self.tip_radius, self.base_radius);
+                    let radius: f64 = std_clamp(bbox_radius(&overhang_bounds) * crate::libslic3r::scaling_factor(), self.tip_radius, self.base_radius);
                     // add supports at corners for both auto and manual overhangs, github #2008
                     let points = &overhang.contour.points;
                     let n_size = points.len() as i32;
@@ -4030,7 +4030,7 @@ impl<'a> TreeSupport<'a> {
                     }
                     let nodes_added = ctx.curr_nodes.len() - nodes_before;
                     if nodes_added > 0 {
-                        let overhang_area_mm2 = (overhang.area() * SCALING_FACTOR * SCALING_FACTOR) as f32;
+                        let overhang_area_mm2 = (overhang.area() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor()) as f32;
                         let node_mass = (overhang_area_mm2 / nodes_added as f32).max((M_PI * sq(self.tip_radius)) as f32);
                         for idx in nodes_before..ctx.curr_nodes.len() {
                             self.m_ts_data.contact_nodes[ctx.curr_nodes[idx]].carried_mass = node_mass;
@@ -4080,8 +4080,8 @@ impl<'a> TreeSupport<'a> {
             //       k=tan(nodes_angle)=(n\sum{xy}-\sum{x}\sum{y})/(n\sum{x^2}-\sum{x}^2)
             let (mut mx, mut my, mut mxy, mut mx2) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
             for pt in &all_nodes {
-                let x: f32 = (pt[0] as f64 * SCALING_FACTOR) as f32;
-                let y: f32 = (pt[1] as f64 * SCALING_FACTOR) as f32;
+                let x: f32 = (pt[0] as f64 * crate::libslic3r::scaling_factor()) as f32;
+                let y: f32 = (pt[1] as f64 * crate::libslic3r::scaling_factor()) as f32;
                 mx += x;
                 my += y;
                 mxy = x.mul_add(y, mxy);
@@ -4959,7 +4959,7 @@ impl<'a> TreeSupport<'a> {
                     // don't increase radius if next node will collide partially with the object (STUDIO-7883)
                     to_outside = projection_onto(&next_collision, &n!(next_node).position);
                     direction_to_outer = Point::new(to_outside.x - node_position.x, to_outside.y - node_position.y);
-                    let dist_to_outer: f64 = point_norm(direction_to_outer) * SCALING_FACTOR;
+                    let dist_to_outer: f64 = point_norm(direction_to_outer) * crate::libslic3r::scaling_factor();
                     let node_radius = n!(p_node).radius;
                     let (next_print_z, next_height, next_radius_now) = (n!(next_node).print_z, n!(next_node).height, n!(next_node).radius);
                     n!(next_node).radius =
@@ -5090,7 +5090,7 @@ impl<'a> TreeSupport<'a> {
                     while let Some(nd) = node {
                         let ref_pos = n!(trunk_top).position;
                         let stable_radius: f64 =
-                            (point_dist(n!(nd).position, ref_pos).mul_add(SCALING_FACTOR, n!(nd).dist_mm_to_top) / radius_stable_threshold).sqrt();
+                            (point_dist(n!(nd).position, ref_pos).mul_add(crate::libslic3r::scaling_factor(), n!(nd).dist_mm_to_top) / radius_stable_threshold).sqrt();
                         if n!(nd).radius >= stable_radius {
                             break;
                         }
@@ -6033,7 +6033,7 @@ impl<'a> TreeSupport<'a> {
                                         &mut pt_on_expoly,
                                         &mut pt_far_on_poly,
                                         // `0.01 + unscale_(line_width_scaled) * (need_extra_wall ? 2. : 0.5)`: contracted, narrowed to float
-                                        (line_width_scaled * SCALING_FACTOR).mul_add(if area_group.need_extra_wall { 2.0 } else { 0.5 }, 0.01) as f32,
+                                        (line_width_scaled * crate::libslic3r::scaling_factor()).mul_add(if area_group.need_extra_wall { 2.0 } else { 0.5 }, 0.01) as f32,
                                     );
                             }
                             if contour_contains_front && !intersects {
@@ -7233,10 +7233,10 @@ impl<'a> TreeSupport<'a> {
                     ep.contour.points.len(),
                     ep.contour.points[0].x(),
                     ep.contour.points[0].y(),
-                    ep.contour.area() * 1e-10
+                    ep.contour.area() / (crate::units_per_mm() * crate::units_per_mm())
                 );
                 for h in &ep.holes {
-                    line.push_str(&format!(" h(n={} a={:.6})", h.points.len(), h.area() * 1e-10));
+                    line.push_str(&format!(" h(n={} a={:.6})", h.points.len(), h.area() / (crate::units_per_mm() * crate::units_per_mm())));
                 }
                 eprintln!("{}", line);
             }
@@ -8207,7 +8207,7 @@ impl<'a> TreeSupport<'a> {
         // fudge offset up to 10mm. Enforcers are unioned back in after blockers are subtracted below, so an
         // unclamped offset here would let a thick tip swallow nearby blockers.
         // `scaled<double>(tip_radius * 2)`
-        let enforcer_overhang_offset: f64 = (self.tip_radius * 2.) / SCALING_FACTOR;
+        let enforcer_overhang_offset: f64 = (self.tip_radius * 2.) / crate::libslic3r::scaling_factor();
         let thick_bridges = cfg_bool(config, "thick_bridges");
         let thresh_big_overhang: f64 = self.m_support_params.thresh_big_overhang;
 
@@ -8783,7 +8783,7 @@ impl<'a> TreeSupport<'a> {
                 // libslic3r.h:64 `SCALED_RESOLUTION (RESOLUTION / SCALING_FACTOR)`, RESOLUTION = 0.0125
                 let lower_layer_expanded: ExPolygons = cx::offset_ex(
                     &self.m_object.m_layers[lower_layer_nr].lslices_extrudable,
-                    (0.0125 / SCALING_FACTOR) as f32,
+                    (0.0125 / crate::libslic3r::scaling_factor()) as f32,
                     cx::DEFAULT_JOIN_TYPE,
                     cx::DEFAULT_MITER_LIMIT,
                 );
@@ -8991,7 +8991,7 @@ impl<'a> TreeSupport<'a> {
         // Footprint of the thinnest branch the tree will ever print, and hence the least support that can still be
         // standing under a region rather than touching it by accident.
         // `M_PI * SQ(scaled<double>(MIN_BRANCH_RADIUS))`
-        let min_anchor_area: f64 = M_PI * sq(MIN_BRANCH_RADIUS / SCALING_FACTOR);
+        let min_anchor_area: f64 = M_PI * sq(MIN_BRANCH_RADIUS / crate::libslic3r::scaling_factor());
 
         let obj_print_z: Vec<CoordF> = self.m_object.layers().iter().map(|object_layer| object_layer.print_z).collect();
 

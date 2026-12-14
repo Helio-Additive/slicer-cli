@@ -18,9 +18,9 @@
 use super::{connect_infill_expolygon, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{get_extents_expoly, BoundingBox, ExPolygon, Point, PointF, Polyline};
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::shortest_path::chain_polylines;
-use crate::{Coord, CoordF, SCALING_FACTOR};
+use crate::{Coord, CoordF};
 use std::f64::consts::PI;
 
 // FillPlanePath.cpp:7 — namespace Slic3r
@@ -302,7 +302,7 @@ impl FillPlanePath {
 
         // FillPlanePath.cpp:82 — get_extents(expolygon).inflated(SCALED_EPSILON)
         let mut snug_bounding_box: BoundingBox =
-            bbox_inflated(&get_extents_expoly(&expolygon), SCALED_EPSILON);
+            bbox_inflated(&get_extents_expoly(&expolygon), scaled_epsilon());
 
         // FillPlanePath.cpp:84-90
         // Rotated bounding box of the area to fill in with the pattern.
@@ -334,7 +334,7 @@ impl FillPlanePath {
             // FillPlanePath.cpp:100 — auto distance_between_lines = scaled<double>(this->spacing) / params.density;
             //   scaled<double>(v) = v / SCALING_FACTOR (a double, NOT rounded to coord_t);
             //   in crate terms = v * SCALING_FACTOR (= v * 1e5). Keep full float precision.
-            let distance_between_lines = (self.spacing * SCALING_FACTOR) / params.density as CoordF;
+            let distance_between_lines = (self.spacing * crate::units_per_mm()) / params.density as CoordF;
             // FillPlanePath.cpp:101
             let min_x =
                 (bounding_box.min.x() as CoordF / distance_between_lines).ceil() as Coord;
@@ -349,7 +349,7 @@ impl FillPlanePath {
                 (bounding_box.max.y() as CoordF / distance_between_lines).ceil() as Coord;
             // FillPlanePath.cpp:105 — auto resolution = scaled<double>(params.resolution) / distance_between_lines;
             //   scaled<double>(v) = v * SCALING_FACTOR (full float, not rounded).
-            let resolution = (params.resolution * SCALING_FACTOR) / distance_between_lines;
+            let resolution = (params.resolution * crate::units_per_mm()) / distance_between_lines;
             // FillPlanePath.cpp:106
             if align {
                 // FillPlanePath.cpp:107

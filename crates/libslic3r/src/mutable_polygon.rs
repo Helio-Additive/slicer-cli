@@ -33,7 +33,7 @@
 //! polygon on the bed are far inside that range.
 
 use crate::geometry::{ExPolygons, Point, Polygon, Polygons};
-use crate::libslic3r::{SCALED_EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{scaled_epsilon};
 use crate::Coord;
 
 // MutablePolygon.hpp:17 — using IndexType = int32_t;
@@ -869,9 +869,9 @@ pub fn clip_narrow_corner(
     }
 
     // SCALED_EPSILON is the double `scale_(EPSILON)`; `int64_t(SCALED_EPSILON)` is 10.
-    if (forward == Status::Blocked && backward == Status::Blocked) || dist2_current > sqr_i64(shortcut_length - SCALED_EPSILON as i64) {
+    if (forward == Status::Blocked && backward == Status::Blocked) || dist2_current > sqr_i64(shortcut_length - scaled_epsilon() as i64) {
         // The crack is filled, keep the last clipping edge.
-    } else if dist2_next < sqr_i64(shortcut_length - SCALED_EPSILON as i64) {
+    } else if dist2_next < sqr_i64(shortcut_length - scaled_epsilon() as i64) {
         // To avoid creating tiny edges.
         if forward == Status::Far {
             *it0 = unprocessed_range.remove_back(polygon, *it0).prev(polygon);
@@ -925,12 +925,12 @@ pub fn smooth_outward(polygon: &mut MutablePolygon, clip_dist_scaled: Coord) {
     let pin = mutable_polygon_pin();
 
     // remove_duplicates(polygon, scaled<double>(0.01)); the double 0.01 / SCALING_FACTOR (Point.hpp:536-541)
-    remove_duplicates_eps(polygon, if pin { 0.01 / SCALING_FACTOR } else { crate::scaled(0.01) as f64 });
+    remove_duplicates_eps(polygon, if pin { 0.01 / crate::libslic3r::scaling_factor() } else { crate::scaled(0.01) as f64 });
 
     let clip_dist_scaled2 = sqr_i64(clip_dist_scaled);
-    let clip_dist_scaled2eps = sqr_i64(clip_dist_scaled + SCALED_EPSILON as i64);
+    let clip_dist_scaled2eps = sqr_i64(clip_dist_scaled + scaled_epsilon() as i64);
     // sqr(SCALED_EPSILON): a double
-    let foot_dist_min2 = sqr_f64(SCALED_EPSILON);
+    let foot_dist_min2 = sqr_f64(scaled_epsilon());
 
     // Each source point will be visited exactly once.
     let mut unprocessed_range = Range::new(polygon);
@@ -983,7 +983,7 @@ pub fn smooth_outward(polygon: &mut MutablePolygon, clip_dist_scaled: Coord) {
                         let d2 = l2v1 - sqr_f64(v1d.dot(bisector)) / l2bisector;
                         if d2 < foot_dist_min2 {
                             // Height of the p1, p0, p2 triangle is tiny. Just remove p1.
-                        } else if d2 < 0.25 * clip_dist_scaled2 as f64 + SCALED_EPSILON {
+                        } else if d2 < 0.25 * clip_dist_scaled2 as f64 + scaled_epsilon() {
                             // The shorter vector is too close to the bisector. Trim the shorter vector fully,
                             // trim the longer vector partially.
                             // Intersection of a circle at p2 of radius = clip_dist_scaled

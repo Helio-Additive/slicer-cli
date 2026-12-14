@@ -396,10 +396,10 @@ pub mod boost_polygon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SCALING_FACTOR;
+    
 
     fn scale(mm: f64) -> Coord {
-        (mm * SCALING_FACTOR).round() as Coord
+        (mm * crate::units_per_mm()).round() as Coord
     }
 
     fn make_line(x1: f64, y1: f64, x2: f64, y2: f64) -> Line {

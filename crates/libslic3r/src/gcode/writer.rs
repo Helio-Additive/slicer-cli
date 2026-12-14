@@ -1107,8 +1107,8 @@ impl GCodeWriter {
         // `-gcode_origin` here, `Point::new_scale` truncates (the plate's xy offset is 0 on the CLI's plate).
         let subject = if self.overhangs_print_frame {
             let shift = crate::geometry::Point::new(
-                (-self.gcode_origin_x / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
-                (-self.gcode_origin_y / crate::libslic3r::SCALING_FACTOR) as crate::Coord,
+                (-self.gcode_origin_x / crate::libslic3r::scaling_factor()) as crate::Coord,
+                (-self.gcode_origin_y / crate::libslic3r::scaling_factor()) as crate::Coord,
             );
             let mut moved = travel.clone();
             moved.translate(shift);
@@ -1259,7 +1259,7 @@ impl GCodeWriter {
             return false;
         }
         // GCode.cpp:8365 `travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel))`
-        if travel.length() < self.config.retract_before_travel / crate::libslic3r::SCALING_FACTOR {
+        if travel.length() < self.config.retract_before_travel / crate::libslic3r::scaling_factor() {
             return false;
         }
         let (from, to) = (travel.points[0], travel.points[1]);
@@ -3095,7 +3095,7 @@ impl GCodeWriter {
         };
         let has_wipe = if short_wipes {
             !self.wipe_path.is_empty()
-                && filament_wipe_dist / crate::libslic3r::SCALING_FACTOR > crate::libslic3r::SCALED_EPSILON
+                && filament_wipe_dist / crate::libslic3r::scaling_factor() > crate::libslic3r::scaled_epsilon()
         } else {
             self.wipe_path.len() >= 2
         };
@@ -3153,7 +3153,7 @@ impl GCodeWriter {
                 // (E1.90001, and `G1 E-.09999` for the rest). =0 clips in mm.
                 let mut seg_ratios: Option<Vec<f64>> = None;
                 if crate::faithful_gate("WIPE_CLIP_SCALED") {
-                    let sf = crate::libslic3r::SCALING_FACTOR;
+                    let sf = crate::libslic3r::scaling_factor();
                     let mut ip: Vec<(i64, i64)> =
                         pts.iter().map(|p| (crate::scale(p.0), crate::scale(p.1))).collect();
                     let seg_len = |a: (i64, i64), b: (i64, i64)| {
@@ -3213,7 +3213,7 @@ impl GCodeWriter {
                     let head: Vec<String> = self.wipe_path.iter().take(3).map(|p| format!("({:.3},{:.3})", p.0, p.1)).collect();
                     eprintln!(
                         "[WIPE] n={n} src={} wp={} pts={} kept={} acc={acc:.3} wd={wipe_dist} prof={:?} cur=({:.3},{:.3}) cur_scaled=({:.4},{:.4}) head={}",
-                        self.wipe_path_src, self.wipe_path.len(), pts.len(), kept.len(), self.config.wipe_distance_profile, self.x, self.y, self.x / crate::libslic3r::SCALING_FACTOR, self.y / crate::libslic3r::SCALING_FACTOR, head.join(" ")
+                        self.wipe_path_src, self.wipe_path.len(), pts.len(), kept.len(), self.config.wipe_distance_profile, self.x, self.y, self.x / crate::libslic3r::scaling_factor(), self.y / crate::libslic3r::scaling_factor(), head.join(" ")
                     );
                 }
                 // R609: TOWER_ENTRY_WHY=1 also reports the post-guard decision, since
@@ -5001,7 +5001,7 @@ fn travel_near_wall_too_long(
     });
     let travel = crate::geometry::Polyline::from_points(vec![from, to]);
     // `scale_(..)` into a coord_t parameter truncates.
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     crate::gcode::retract_when_crossing_perimeters::travel_near_perimeters_too_long(
         distancer,
         &travel,
@@ -5064,7 +5064,7 @@ fn travel_polyline_near_wall_too_long(
         )
     });
     // `scale_(..)` into a coord_t parameter truncates.
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     crate::gcode::retract_when_crossing_perimeters::travel_near_perimeters_too_long(
         distancer,
         travel,

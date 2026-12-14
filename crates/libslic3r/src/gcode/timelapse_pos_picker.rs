@@ -20,7 +20,7 @@ use crate::config::ConfigOptionResolver;
 use crate::gcode::wipe_tower::{cfg_enum, cfg_float, cfg_floats};
 use crate::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polyline};
 use crate::layer::Layer;
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::print::faithful::{Print, PrintInstance};
 use crate::print_config::enums::{PrintSequence, TimelapseType};
 use crate::utils::next_idx_modulo;
@@ -39,13 +39,13 @@ const MAX_CANDIDATE_SIZE: usize = 5;
 /// libslic3r.h `scale_(val)`: `((val) / SCALING_FACTOR)`.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// libslic3r.h `unscale_(val)`: `((val) * SCALING_FACTOR)`.
 #[inline]
 fn unscale_(val: f64) -> f64 {
-    val * SCALING_FACTOR
+    val * crate::libslic3r::scaling_factor()
 }
 
 /// Point.hpp `Point(double x, double y)`: `coord_t(lrint(x)), coord_t(lrint(y))`.

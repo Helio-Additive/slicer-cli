@@ -2555,7 +2555,7 @@ pub fn sample_slice(slice: &TextLine, bbs: &[BoundingBox], scale: f64) -> Polygo
             let distance_mm = shape_distance as f64 * scale;
             // Emboss.cpp:2126
             // scale_(val) is `(val) / SCALING_FACTOR` (libslic3r.h:81), SCALING_FACTOR the double 0.00001
-            let distance_polygon = (distance_mm / 0.00001).round() as i32;
+            let distance_polygon = (distance_mm / crate::libslic3r::scaling_factor()).round() as i32;
             // Emboss.cpp:2127-2130
             if is_reverse {
                 by_distance::point_in_distance(distance_polygon, cursor, &slice.polygon);

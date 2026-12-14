@@ -1,5 +1,7 @@
 //! This crate's identity against the pin's own files, and the rules of installing an engine.
+use libslic3r::config::{ConfigOption, ConfigOptionDef};
 use libslic3r::engine::Engine;
+use libslic3r::print_config::config_def::{PrintConfigDef, StaticPrintConfigClass};
 use libslic3r_bambu::libslic3r_version as version;
 use std::path::{Path, PathBuf};
 
@@ -57,6 +59,17 @@ impl Engine for Other {
     fn gcodeviewer_app_key(&self) -> &'static str {
         "OtherGcodeViewer"
     }
+    fn scaling_factor(&self) -> f64 {
+        0.0001
+    }
+    fn print_config_def(&self, _def: &mut PrintConfigDef) {}
+    fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
+        &[]
+    }
+    fn new_static_member(&self, _cls: &str) -> Option<Box<dyn ConfigOption>> {
+        None
+    }
+    fn set_static_default(&self, _opt: &mut dyn ConfigOption, _def: &ConfigOptionDef) {}
 }
 
 static OTHER: Other = Other;

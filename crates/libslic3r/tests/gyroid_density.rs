@@ -54,7 +54,7 @@ fn gyroid_length_mm(side_mm: f64, z: f64) -> f64 {
         .filter(|pl| pl.length() >= minlength)
         .map(|pl| pl.length())
         .sum::<f64>()
-        / libslic3r::SCALING_FACTOR
+        / libslic3r::units_per_mm()
 }
 
 #[test]

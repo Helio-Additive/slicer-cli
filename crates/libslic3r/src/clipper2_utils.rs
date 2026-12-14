@@ -11,7 +11,7 @@
 //! Clipper2Utils.cpp made in C++ on the pin's Clipper2.
 
 use crate::geometry::{cross2f, ExPolygon, ExPolygons, Point, PointF, Polygon, Polygons, Polyline};
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 
 // ============================================================================
 // Type Aliases (matching C++ Clipper2 usage)
@@ -470,7 +470,7 @@ pub fn offset2_ex_2(expolygons: &ExPolygons, delta1: f64, delta2: f64) -> ExPoly
 
     // simplify the result
     let mut polytree2 = c2::PolyPath64::new();
-    simplify_poly_tree_c2(&polytree, SCALED_EPSILON, &mut polytree2);
+    simplify_poly_tree_c2(&polytree, scaled_epsilon(), &mut polytree2);
 
     // 2nd offset
     offsetter.clear();
@@ -750,7 +750,7 @@ fn mittered_offset_path_scaled(contour: &[Point], deltas: &[f32], mut miter_limi
                             {
                                 let vedge = (newpt1 + newpt2) * 0.5 - pt;
                                 let dist_norm = (vedge.x * vedge.x + vedge.y * vedge.y).sqrt();
-                                debug_assert!((dist_norm - delta.abs()).abs() < SCALED_EPSILON);
+                                debug_assert!((dist_norm - delta.abs()).abs() < scaled_epsilon());
                             }
                             add_offset_point(&mut out, newpt1);
                             add_offset_point(&mut out, newpt2);

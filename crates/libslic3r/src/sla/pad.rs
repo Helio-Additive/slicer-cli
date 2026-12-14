@@ -48,7 +48,7 @@ use crate::geometry::{
     to_expolygons_simple, to_polygons, ExPolygon, ExPolygons, Point, Point3F, Points, Polygon,
     Polygons, Vec2d,
 };
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::mt_utils::grid_f32;
 use crate::normal_utils::{indexed_triangle_set, StlTriangleVertexIndices, StlVertex};
 use crate::sla::concave_hull::{offset_waffle_style_ex, ConcaveHull};
@@ -75,7 +75,7 @@ pub type ThrowOnCancel<'a> = &'a dyn Fn();
 /// which rounds; Pad.cpp:78-82/141/366-367/396 rely on the C++ semantics.
 #[inline]
 fn scaled_trunc(v: f64) -> Coord {
-    (v / SCALING_FACTOR) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 /// `its_merge(indexed_triangle_set &, const Pointf3s &)` adapter: the crate's
@@ -570,10 +570,10 @@ fn _AroundPadSkeleton<I: IntersectorLike>(
     // `scaled<float>` keeps the C++ float narrowing of the scaled delta; the
     // crate clipper wrapper takes unscaled mm, hence the SCALING_FACTOR
     // round-trip.
-    let gap_scaled_f: f32 = (cfg.embed_object.object_gap_mm / SCALING_FACTOR) as f32;
+    let gap_scaled_f: f32 = (cfg.embed_object.object_gap_mm / crate::libslic3r::scaling_factor()) as f32;
     let model_bp_offs = offset_expolygons_miter_limit(
         model_blueprint,
-        gap_scaled_f as f64 * SCALING_FACTOR,
+        gap_scaled_f as f64 * crate::libslic3r::scaling_factor(),
         1.0,
     );
 
@@ -724,7 +724,7 @@ fn offset_contour_only(poly: &ExPolygon, delta: Coord) -> ExPolygon {
     // unscaled mm, hence the SCALING_FACTOR conversion of the narrowed value.
     let tmp: Polygons = to_polygons(&offset_polygon(
         &poly.contour,
-        (delta as f32) as f64 * SCALING_FACTOR,
+        (delta as f32) as f64 * crate::libslic3r::scaling_factor(),
         OffsetJoinType::Miter,
     ));
 

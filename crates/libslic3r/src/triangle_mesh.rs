@@ -31,7 +31,7 @@
 use crate::geometry::{convex_hull_points, BoundingBox3F, Point, Point3F, Polygon, Transform3D};
 pub use crate::normal_utils::indexed_triangle_set;
 use crate::normal_utils::{StlTriangleVertexIndices, StlVertex};
-use crate::{CoordF, Error, Result, SCALING_FACTOR};
+use crate::{CoordF, Error, Result};
 use nalgebra::{Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -59,10 +59,10 @@ fn scaled_coord_f32(v: f32) -> i64 {
     // Point.hpp:540: Tout(v / Tin(SCALING_FACTOR)) with Tin = float.
     if float_pin() {
         // libslic3r.h:58 `SCALING_FACTOR = 0.00001`, narrowed to float.
-        (v / (SCALING_FACTOR_PIN as f32)) as i64
+        (v / (scaling_factor_pin() as f32)) as i64
     } else {
         // The earlier arm: the crate's SCALING_FACTOR is the inverse (100000), so this divided by it.
-        (v / SCALING_FACTOR as f32) as i64
+        (v / crate::units_per_mm() as f32) as i64
     }
 }
 
@@ -3197,7 +3197,7 @@ impl crate::model::ModelMesh {
         let mut pp: Vec<Point> = Vec::with_capacity(self.its.vertices.len());
         // TriangleMesh.cpp:484-487 — Point::new_scale(v(0), v(1)): coord_t(double(v) / SCALING_FACTOR)
         for v in &self.its.vertices {
-            pp.push(Point::new((v[0] as f64 / SCALING_FACTOR_PIN) as i64, (v[1] as f64 / SCALING_FACTOR_PIN) as i64));
+            pp.push(Point::new((v[0] as f64 / scaling_factor_pin()) as i64, (v[1] as f64 / scaling_factor_pin()) as i64));
         }
         // TriangleMesh.cpp:488
         convex_hull_points(pp)
@@ -3259,8 +3259,11 @@ impl crate::model::ModelMesh {
     pub fn restore_optional(&mut self) {}
 }
 
-/// libslic3r.h:58 `static constexpr double SCALING_FACTOR = 0.00001;` (`scale_(v)` divides by it).
-const SCALING_FACTOR_PIN: f64 = 0.00001;
+/// libslic3r.h:58 `SCALING_FACTOR` (`scale_(v)` divides by it).
+#[inline(always)]
+fn scaling_factor_pin() -> f64 {
+    crate::libslic3r::scaling_factor()
+}
 
 // ============================================================================
 // DIVERGENCE: pre-existing application-wide TriangleMesh struct (see module doc).
@@ -3780,8 +3783,8 @@ impl TriangleMesh {
         // the f64 center to the coord_t grid with TRUNCATION (coord_t(scale_(x)) =
         // coord_t(x / SCALING_FACTOR), truncates toward zero), then unscales back.
         // rust's scale() uses round(), so do the truncation explicitly here.
-        let cx = (c.x / crate::libslic3r::SCALING_FACTOR).trunc() * crate::libslic3r::SCALING_FACTOR;
-        let cy = (c.y / crate::libslic3r::SCALING_FACTOR).trunc() * crate::libslic3r::SCALING_FACTOR;
+        let cx = (c.x / crate::libslic3r::scaling_factor()).trunc() * crate::libslic3r::scaling_factor();
+        let cy = (c.y / crate::libslic3r::scaling_factor()).trunc() * crate::libslic3r::scaling_factor();
         for v in &mut self.vertices {
             // Clean f64 subtract: verts are exact f32 values, center_offset is a
             // coord-grid multiple → the result stays exact f32 (bit-checked:

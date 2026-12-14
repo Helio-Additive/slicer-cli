@@ -233,11 +233,11 @@ impl RegionExpansionParameters {
         // is fused on arm64 (clang's default fp-contract), as in
         // principal_components2_d.rs. =0 computes in millimetres and double.
         if crate::faithful_gate("REGION_EXPANSION_PARAMS_F32") {
-            let sf = crate::SCALING_FACTOR;
+            let sf = crate::units_per_mm();
             let full: f32 = (full_expansion * sf) as f32;
             let step: f32 = (expansion_step * sf) as f32;
             // scaled<float>(0.05f)
-            let tiny_cap: f32 = ((0.05f32 as f64) / crate::libslic3r::SCALING_FACTOR) as f32;
+            let tiny_cap: f32 = ((0.05f32 as f64) / crate::libslic3r::scaling_factor()) as f32;
             let mut tiny: f32 = (0.25f32 * full).min(tiny_cap);
             let mut nsteps: usize = ((full - tiny) / step).ceil() as usize;
             if max_nr_expansion_steps > 0 {
@@ -256,7 +256,7 @@ impl RegionExpansionParameters {
             }
             let other = initial;
             let num_other_steps = nsteps - 1;
-            let arc_tolerance_scaled: f64 = 0.1f64 / crate::libslic3r::SCALING_FACTOR;
+            let arc_tolerance_scaled: f64 = 0.1f64 / crate::libslic3r::scaling_factor();
             let shortest_scaled: f64 = initial as f64 * CLIPPER_OFFSET_SHORTEST_EDGE_FACTOR;
             let max_inflation: f32 =
                 (((nsteps as f32).mul_add(initial, tiny)) as f64 * 1.1f64) as f32;
@@ -347,12 +347,12 @@ impl RegionExpansionParameters {
             arc_tolerance,
             shortest_edge_length,
             scaled: RegionExpansionParametersScaled {
-                tiny_expansion: tiny_expansion * crate::SCALING_FACTOR,
-                initial_step: initial_step * crate::SCALING_FACTOR,
-                other_step: other_step * crate::SCALING_FACTOR,
-                max_inflation: max_inflation * crate::SCALING_FACTOR,
-                arc_tolerance: arc_tolerance * crate::SCALING_FACTOR,
-                shortest_edge_length: shortest_edge_length * crate::SCALING_FACTOR,
+                tiny_expansion: tiny_expansion * crate::units_per_mm(),
+                initial_step: initial_step * crate::units_per_mm(),
+                other_step: other_step * crate::units_per_mm(),
+                max_inflation: max_inflation * crate::units_per_mm(),
+                arc_tolerance: arc_tolerance * crate::units_per_mm(),
+                shortest_edge_length: shortest_edge_length * crate::units_per_mm(),
             },
         }
     }
@@ -1326,14 +1326,14 @@ impl ExternalSurfaceConfig {
                 // R284: native computes on f32(coord_t scaled) values
                 // (LayerRegion.cpp:529-535): shell_width = 0.5f*f32(W_e) +
                 // f32(S_e), += f32(S_p_int*(n-1)); expansion_min = f32(S_p).
-                let w_e = (external_perimeter_width / 0.00001).trunc();
-                let s_e = (external_perimeter_spacing / 0.00001).trunc();
-                let s_p = (perimeter_spacing / 0.00001).trunc();
+                let w_e = (external_perimeter_width / crate::libslic3r::scaling_factor()).trunc();
+                let s_e = (external_perimeter_spacing / crate::libslic3r::scaling_factor()).trunc();
+                let s_p = (perimeter_spacing / crate::libslic3r::scaling_factor()).trunc();
                 let mut sw = 0.5f32 * (w_e as f32) + (s_e as f32);
                 sw += (s_p * (num_perimeters as f64 - 1.0)) as f32;
                 (
-                    (sw as f64) / crate::SCALING_FACTOR,
-                    ((s_p as f32) as f64) / crate::SCALING_FACTOR,
+                    (sw as f64) / crate::units_per_mm(),
+                    ((s_p as f32) as f64) / crate::units_per_mm(),
                 )
             } else {
                 let sw = 0.5 * external_perimeter_width
@@ -1364,8 +1364,8 @@ impl ExternalSurfaceConfig {
             // Native: float expansion_top = shell_width * sqrt(2.) — f32 shell
             // width times DOUBLE sqrt(2), rounded back to f32 at the store
             // (LayerRegion.cpp:542).
-            let sw_sc = (self.shell_width * crate::SCALING_FACTOR) as f32;
-            ((((sw_sc as f64) * std::f64::consts::SQRT_2) as f32) as f64) / crate::SCALING_FACTOR
+            let sw_sc = (self.shell_width * crate::units_per_mm()) as f32;
+            ((((sw_sc as f64) * std::f64::consts::SQRT_2) as f32) as f64) / crate::units_per_mm()
         } else {
             self.shell_width * std::f64::consts::SQRT_2
         }
@@ -1389,9 +1389,9 @@ impl ExternalSurfaceConfig {
         if crate::faithful_gate("REGION_EXPANSION_FAITHFUL") {
             // Native f32 chain: 0.55f*0.65f*1.05f*f32(scaled_spacing)
             // (LayerRegion.cpp:550), left-assoc const-folded in f32.
-            let s_si = (self.solid_infill_spacing / 0.00001).trunc();
+            let s_si = (self.solid_infill_spacing / crate::libslic3r::scaling_factor()).trunc();
             let r = ((0.55f32 * 0.65f32) * 1.05f32) * (s_si as f32);
-            (r as f64) / crate::SCALING_FACTOR
+            (r as f64) / crate::units_per_mm()
         } else {
             0.55 * 0.65 * 1.05 * self.solid_infill_spacing
         }
@@ -1550,7 +1550,7 @@ pub fn process_external_surfaces_wave(
             // LayerRegion.cpp:839 — this->flow(frSolidInfill).scaled_spacing(),
             // a coord_t passed as float.
             let solid_spacing =
-                ((config.solid_infill_spacing / crate::libslic3r::SCALING_FACTOR) as crate::Coord) as f32;
+                ((config.solid_infill_spacing / crate::libslic3r::scaling_factor()) as crate::Coord) as f32;
             expand_bridges_detect_orientations(
                 layer_surfaces,
                 &mut expansion_zones,
@@ -1619,12 +1619,12 @@ pub fn process_external_surfaces_wave(
         {
             // C++ LayerRegion.cpp:602 — min_area = scale_(scale_(minimum_sparse_infill_area)).
             // scale_(x) = x * 1e5 (SCALING_FACTOR = 1e-5), so mm² → scaled² is * 1e10, not 1e12.
-            let scale_factor = crate::SCALING_FACTOR; // 1e5 integer-per-mm
+            let scale_factor = crate::units_per_mm();
             // LayerRegion.cpp:869 — scale_(scale_(v)): two divisions by 0.00001
             // (libslic3r.h:58-84), a double.
             let min_area = if driver_pin {
-                (config.minimum_sparse_infill_area / crate::libslic3r::SCALING_FACTOR)
-                    / crate::libslic3r::SCALING_FACTOR
+                (config.minimum_sparse_infill_area / crate::libslic3r::scaling_factor())
+                    / crate::libslic3r::scaling_factor()
             } else {
                 config.minimum_sparse_infill_area * scale_factor * scale_factor
             };
@@ -2606,7 +2606,7 @@ fn detect_bridge_directions_impl(
         // therefore take the cost branch where C++ takes the fully-anchored PCA
         // branch (R596).
         let epsilon_mm: CoordF = if crate::faithful_gate("BRIDGE_ANCHOR_EPS_SCALED") {
-            10.0 // SCALED_EPSILON
+            crate::libslic3r::scaled_epsilon()
         } else {
             0.001
         };
@@ -2670,7 +2670,7 @@ fn detect_bridge_directions_impl(
                 None => {
                     let grown = crate::clipper_utils::offset_polygons_clib(
                         &anchor_areas,
-                        (crate::libslic3r::SCALED_EPSILON as f32) as f64,
+                        (crate::libslic3r::scaled_epsilon() as f32) as f64,
                         OffsetJoinType::Miter,
                     );
                     if grow_cache_on {
@@ -2961,7 +2961,7 @@ fn partition_bridge_anchors(
     // the step. Slivers of numeric noise are only dropped from the candidates
     // and from the area still unreached.
     let step: f32 = 0.25f32 * solid_spacing;
-    let arc_tol: f64 = 0.01 / crate::libslic3r::SCALING_FACTOR;
+    let arc_tol: f64 = 0.01 / crate::libslic3r::scaling_factor();
     let min_area: f64 = 0.01 * step as f64 * step as f64;
     let drop_noise = |mut expolygons: ExPolygons| -> Vec<Polygon> {
         expolygons.retain(|e| !(e.area() < min_area));
@@ -3064,7 +3064,7 @@ fn partition_bridge_anchors(
     }
     // LayerRegion.cpp:542-551 — pieces cut off from their own body follow a
     // touching group instead of becoming a separate bridge.
-    let touch: f32 = (0.01 / crate::libslic3r::SCALING_FACTOR) as f32;
+    let touch: f32 = (0.01 / crate::libslic3r::scaling_factor()) as f32;
     let mut orphans: Vec<ExPolygons> = vec![Vec::new(); n];
     for i in 0..n {
         let body_touch = offset_polygons_clib(
@@ -3171,7 +3171,7 @@ fn merge_bridges(
         // and offsets the expolygons, as before.
         if closing_radius > 0.0 && !acc.is_empty() && crate::faithful_gate("BRIDGE_CLOSING_FAITHFUL") {
             let polygons: Vec<Polygon> = acc.iter().flat_map(|e| e.to_polygons()).collect();
-            let delta = ((closing_radius * crate::SCALING_FACTOR) as f32) as f64;
+            let delta = ((closing_radius * crate::units_per_mm()) as f32) as f64;
             let expanded =
                 crate::clipper_utils::offset_polygons_clib(&polygons, delta, OffsetJoinType::Miter);
             return crate::clipper_utils::offset_ex_polygons_clib(

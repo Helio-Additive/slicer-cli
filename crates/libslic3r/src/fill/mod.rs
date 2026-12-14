@@ -109,7 +109,7 @@ use crate::flow::Flow;
 use crate::geometry::{
     get_extents_expoly, get_extents_polygons, ExPolygon, Point, Polygon, Polyline,
 };
-use crate::libslic3r::{scale, SCALED_EPSILON};
+use crate::libslic3r::{scale, scaled_epsilon};
 use crate::surface::{Surface, SurfaceType};
 use crate::{Coord, CoordF, Result};
 use std::collections::BTreeSet;
@@ -737,7 +737,7 @@ pub fn group_fills(
             let mut a_void = 0.0f64;
             let mut a_solid = 0.0f64;
             for s in region.fill_surfaces.surfaces.iter() {
-                let a = s.expolygon.area() / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+                let a = s.expolygon.area() / (crate::units_per_mm() * crate::units_per_mm());
                 match s.surface_type {
                     SurfaceType::Internal => a_int += a,
                     SurfaceType::InternalVoid => a_void += a,
@@ -1033,7 +1033,7 @@ pub fn group_fills(
                 crate::print_config::InfillPattern::CrossZag
                 | crate::print_config::InfillPattern::LockedZag => {
                     if crate::faithful_gate("FILL_CROSSZAG_SHIFT") {
-                        infill_shift_step = (region_config.infill_shift_step / 0.00001) as f32;
+                        infill_shift_step = (region_config.infill_shift_step / crate::libslic3r::scaling_factor()) as f32;
                     }
                     if crate::faithful_gate("FILL_ZAG_SYMMETRIC") {
                         symmetric_infill_y_axis = region_config.symmetric_infill_y_axis;
@@ -1173,12 +1173,12 @@ pub fn group_fills(
                 );
                 fill::append_density_param(
                     &mut lock_param.skin_depths_params,
-                    (region_config.skin_infill_depth / 0.00001) as f32,
+                    (region_config.skin_infill_depth / crate::libslic3r::scaling_factor()) as f32,
                     &surface.expolygon,
                 );
                 fill::append_density_param(
                     &mut lock_param.locked_depths_params,
-                    (region_config.infill_lock_depth / 0.00001) as f32,
+                    (region_config.infill_lock_depth / crate::libslic3r::scaling_factor()) as f32,
                     &surface.expolygon,
                 );
                 // Fill.cpp:400-401
@@ -1382,13 +1382,13 @@ pub fn group_fills(
                             &if crate::faithful_gate("FVS_DETECT_OFFSET_CLIB") {
                                 crate::clipper_utils::offset_expolygons_clib_scaled(
                                     std::slice::from_ref(&surface_fills[i].expolygons[j]),
-                                    (SCALED_EPSILON as f32) as f64,
+                                    (scaled_epsilon() as f32) as f64,
                                     OffsetJoinType::Miter,
                                 )
                             } else {
                                 offset_expolygon(
                                     &surface_fills[i].expolygons[j],
-                                    SCALED_EPSILON / crate::SCALING_FACTOR,
+                                    scaled_epsilon() / crate::units_per_mm(),
                                     OffsetJoinType::Miter,
                                 )
                             },
@@ -2135,7 +2135,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         CONN_IN.fetch_add(infill_ordered.len(), Relaxed);
         let l: f64 = infill_ordered.iter().map(|p| p.length()).sum();
-        CONN_LEN_IN.fetch_add((l / crate::SCALING_FACTOR * 1000.0) as usize, Relaxed);
+        CONN_LEN_IN.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
     }
 
     // Simplified connection: try to merge consecutive polylines whose
@@ -2197,7 +2197,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         CONN_OUT.fetch_add(polylines_out.len() - out_start, Relaxed);
         let l: f64 = polylines_out[out_start..].iter().map(|p| p.length()).sum();
-        CONN_LEN_OUT.fetch_add((l / crate::SCALING_FACTOR * 1000.0) as usize, Relaxed);
+        CONN_LEN_OUT.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
     }
 }
 

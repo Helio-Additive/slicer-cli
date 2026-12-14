@@ -9,5 +9,8 @@ publish = false
 [dependencies]
 libslic3r = { path = "../libslic3r" }
 
+[dev-dependencies]
+flate2 = "1.0"
+
 [lints.rust]
 unsafe_code = "forbid"

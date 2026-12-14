@@ -10,7 +10,7 @@ program built from it; it is not packaged.
 | Path | What it is |
 |-|-|
 | `crates/libslic3r/` | The port, and the code the three engines share. `src/` mirrors libslic3r's file layout. `src/engine.rs` has the trait `Engine`, which it asks wherever the engines differ. `HANDOFF.md` has the test status |
-| `crates/libslic3r-bambu/`, `libslic3r-orca/`, `libslic3r-snapmaker/` | Only what each engine does differently: one implementation of `Engine` each. Today that is the engine's identity (names and version); what else is specific to Bambu Studio is still in `crates/libslic3r`. OrcaSlicer and Snapmaker Orca do not slice yet. `bun run diff` in the last two writes `libslic3r.diff`, Bambu Studio's C++ against that engine's |
+| `crates/libslic3r-bambu/`, `libslic3r-orca/`, `libslic3r-snapmaker/` | Only what each engine does differently: one implementation of `Engine` each. Today that is the engine's names and version, its unit of a coordinate, its option table and its static configuration classes; what else is specific to Bambu Studio is still in `crates/libslic3r`. All three are in `slicer_cli-rust`; see "Choosing the engine". `bun run diff` in the last two writes `libslic3r.diff`, Bambu Studio's C++ against that engine's |
 | `docs/rust-engine/FILE_MAP.md` | Every libslic3r source file and its Rust file, function by function: what is missing, what exists only in Rust, and an estimate of how closely each body follows. Written by `scripts/parity/file_map.py` |
 | `crates/eigen-transform/` | Safe Rust port of the affine Eigen operations used to transform mesh vertices and compose transforms during slicing |
 | `crates/boost-polygon-voronoi/` | Safe Rust port of the Boost.Polygon point and segment Voronoi builder. The engine uses it for Arachne and medial-axis geometry |
@@ -21,6 +21,27 @@ program built from it; it is not packaged.
 | `scripts/parity/` | The scoring scripts |
 | `tests/rust-engine/` | `test_slicer_cli_rust.sh`, `test_semantic_parity.sh`, the job configs, the fixtures |
 | `docs/rust-engine/` | This file; the round log (`PARITY_STATUS.md` to R471, `parity/rounds-R472-R808.md` after); `PORTING_PATTERNS.md`; the working notes of the branch the port was developed on |
+
+## Choosing the engine
+
+`slicer_cli-rust --engine bambu|orca|snapmaker` says which libslic3r a run slices as; without it, Bambu
+Studio's. The C++ has one program per engine, this one carries all three. Cargo does not let
+`crates/libslic3r` depend on the three crates that are built on it, so it calls them through the trait
+`Engine`: `src/engine_choice.rs` has the table, and installs the one chosen before the command line is
+read, because the option table is the engine's too.
+
+Only Bambu Studio slices. A run with `--engine orca` or `--engine snapmaker` is refused (return code -2)
+with the name of the C++ program to use, until the port follows that engine: what it would write now is
+not that engine's G-code. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
+always does, for a job with `"engine": "orca"` or `"snapmaker"`.
+
+What is ported for the two is checked against their own C++: the option tables (881 settings of
+OrcaSlicer, 699 of Snapmaker Orca) and the static configuration classes line by line, written by
+`scripts/parity/engine_options.py` from what the C++ engines dump. What is not is
+[`docs/parity/ENGINE_DIFFERENCES.md`](../parity/ENGINE_DIFFERENCES.md), function by function, written by
+`scripts/parity/engine_functions.py`.
+
+## The command line
 
 The root CLI accepts the native single- and double-dash spellings of its
 supported flags. Use `--` before a model name that starts with a dash.
@@ -249,20 +270,21 @@ is 3.4.0, which is what the R808 scores against the 02.06.00.51 engine used.
 settings bundle) or a Bambu Studio 3MF. It refuses every other flag by name
 ([cli-reference.md](../cli-reference.md), "slicer_cli-rust").
 
-`slicer-parity` runs one job through both engines:
+`slicer-parity` runs one job through the C++ program of its engine and through the Rust engine:
 
 ```sh
 slicer-parity compare --config tests/rust-engine/configs/benchy-016.jsonnet
-slicer-parity slice --engine bambu|rust --config <job>
+slicer-parity slice --engine cpp|rust --config <job>
 ```
 
 A job config is JSON or Jsonnet (`jsonnet` on `PATH`): the model, and for an STL
 the machine, filament and process profiles, which are resolved through their
-`inherits` chains into one flat settings bundle. Both engines get that same
+`inherits` chains into one flat settings bundle. Both sides get that same
 bundle: `slicer_cli --config <bundle> --output <file> <model>` and the Rust
-engine in-process. `slicer_cli` is looked for in `$BAMBUSTUDIO_SLICER`, beside
-the program, in `build-bambu/` and in `build/`. `COMPARE_KEEP_DIR=<dir>` keeps
-`bambu.gcode` and `rust.gcode`.
+engine in-process. The job's field `engine` is `bambu` (the default), `orca` or
+`snapmaker`, and the C++ program is that engine's: `--cpp-binary`, or the one beside
+the program, in `build-<engine>/` or in `build/` (`$BAMBUSTUDIO_SLICER` for a Bambu
+Studio job). `COMPARE_KEEP_DIR=<dir>` keeps `<engine>.gcode` and `rust.gcode`.
 
 ## Fixtures
 
@@ -1001,8 +1023,8 @@ in `make_perimeters`, `pp::perimeters` before `set_done(posPerimeters)`,
 names `a_detect`, `b_prepfill`, `c_vshell`, `d_external`, `e_hshell`, `f_clip`,
 `g_bridge`, `h_combine`, `i_subtop`) and `pp::infill` before
 `set_done(posInfill)`. Configure and build that in a build tree of its own, not
-the one the oracle comes from, give it to `slicer-parity slice --engine bambu
---bambu-binary`, and delete the copied file afterwards: it must never be
+the one the oracle comes from, give it to `slicer-parity slice --engine cpp
+--cpp-binary`, and delete the copied file afterwards: it must never be
 committed, and a configure run of any other build tree would pick it up.
 
 `FBIS=1` prints the same kind of line for the stages inside the classic

@@ -6,10 +6,13 @@ use std::path::PathBuf;
 pub struct JobConfig {
     pub input: JobInput,
     pub output: JobOutput,
-    /// Path to the C++ BambuStudio slicer binary. (`native_binary` is accepted
-    /// as a deprecated alias.)
-    #[serde(alias = "native_binary")]
-    pub bambu_binary: Option<PathBuf>,
+    /// Which engine the job is for: `bambu` (the default), `orca` or `snapmaker`. Both sides
+    /// slice as it: the C++ program built from that engine, and the Rust engine set to it.
+    pub engine: Option<String>,
+    /// Path to the C++ program of that engine. (`bambu_binary` and `native_binary` are older
+    /// names of it.)
+    #[serde(alias = "native_binary", alias = "bambu_binary")]
+    pub cpp_binary: Option<PathBuf>,
     pub config: Option<ConfigSource>,
     pub callback: Option<Value>,
 }

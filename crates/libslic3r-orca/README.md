@@ -5,9 +5,20 @@ What the three engines share is in [`crates/libslic3r`](../libslic3r); nothing s
 
 ## Status
 
-Not a slicer yet. Here today is OrcaSlicer's identity, in `src/libslic3r_version.rs`, from the
-pin (`references/OrcaSlicer`, `f92a7c0`, OrcaSlicer 2.5.2). Nothing else of OrcaSlicer is ported: with this
-engine installed, `libslic3r` still slices as Bambu Studio everywhere else. No program installs it.
+Not a slicer yet. `slicer_cli-rust` carries this crate and picks it with `--engine orca`, and refuses to
+slice with it until the port follows OrcaSlicer; use `slicer_cli-orcaslicer` until then. `UNFINISHED_ENGINE=1` lets the
+run through, for work on the port.
+
+Here today, from the pin (`references/OrcaSlicer`, `f92a7c0`, OrcaSlicer 2.5.2), each checked against the C++:
+
+| File | What it is |
+|-|-|
+| `src/libslic3r_version.rs` | The names and the version |
+| `src/libslic3r.rs` | The unit of a coordinate, `SCALING_FACTOR` |
+| `src/print_config.rs`, `src/print_config/` | The option table, all 881 settings, and the static configuration classes. The files in the folder are written by `scripts/parity/engine_options.py orca` |
+
+What is left is the list in [`docs/parity/ENGINE_DIFFERENCES.md`](../../docs/parity/ENGINE_DIFFERENCES.md):
+2,111 changed and 2,535 added functions. Where this crate does not answer yet, `libslic3r` does what Bambu Studio does.
 
 ## How it plugs in
 
@@ -39,6 +50,8 @@ Write it again after either pin moves.
 
 ## Tests
 
-`cargo test -p libslic3r-orca` checks the identity against the pin's `version.inc` and
-`libslic3r.h`, when the submodule is checked out or `bun run diff` has fetched them, and the
-rules of installing an engine.
+`cargo test -p libslic3r-orca` checks the identity and the unit against the pin's `version.inc`,
+`libslic3r.h` and `libslic3r.cpp`, when the submodule is checked out or `bun run diff` has fetched them, the
+rules of installing an engine, and every line of the option table and of the static classes against
+`tests/data/print_config_def.txt.gz`, which OrcaSlicer's own C++ wrote
+(`crates/libslic3r/tests/data/engine_print_config/gen.cpp`).

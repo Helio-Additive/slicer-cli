@@ -32,7 +32,7 @@
 use crate::geometry::{
     ExPolygon, Line, Point, Polygon, Polyline, ThickPolyline, ThickPolylines,
 };
-use crate::{Coord, CoordF, SCALING_FACTOR};
+use crate::{Coord, CoordF};
 
 use boostvoronoi::prelude as bv;
 
@@ -121,7 +121,10 @@ impl MedialAxisConfig {
 // ---------------------------------------------------------------------------
 
 /// SCALED_EPSILON from libslic3r (used in validate_edge)
-const SCALED_EPSILON: f64 = SCALING_FACTOR * 1e-6; // 1 nm in scaled units = 1.0
+#[inline]
+fn scaled_epsilon() -> f64 {
+    crate::units_per_mm() * 1e-6
+} // 1 nm in scaled units = 1.0
 
 /// CLIPPER_MAX_COORD_UNSCALED from BambuStudio (clipper.hpp hiRange = 0x3FFFFFFFFFFFFFFF).
 /// Used by MedialAxis::validate_edge (MedialAxis.cpp:598-601) to reject almost-infinite
@@ -181,8 +184,8 @@ pub fn compute_medial_axis_thick(expoly: &ExPolygon, config: &MedialAxisConfig) 
     }
 
     // Convert width bounds to scaled coordinates (matching C++)
-    let min_width = config.min_width * SCALING_FACTOR;
-    let max_width = config.max_width * SCALING_FACTOR;
+    let min_width = config.min_width * crate::units_per_mm();
+    let max_width = config.max_width * crate::units_per_mm();
 
     // --- Step 1: Extract line segments from the ExPolygon ---
     // BambuStudio: m_lines = expolygon.lines();
@@ -408,7 +411,7 @@ pub fn compute_medial_axis_thick(expoly: &ExPolygon, config: &MedialAxisConfig) 
         let mut tp = ThickPolyline::new();
         for (i, pt) in points.iter().enumerate() {
             // Convert width from scaled to mm for the ThickPolyline output
-            tp.push(*pt, widths[i] / SCALING_FACTOR);
+            tp.push(*pt, widths[i] / crate::units_per_mm());
         }
         tp.endpoints = if is_loop {
             [false, false]
@@ -543,12 +546,12 @@ fn validate_edge(
         if std::f64::consts::PI - angle > std::f64::consts::PI / 8.0 {
             // Angle is not narrow enough
             let edge_len = point_dist(edge_a, edge_b);
-            if w0 < SCALED_EPSILON || w1 < SCALED_EPSILON || edge_len >= min_width {
+            if w0 < scaled_epsilon() || w1 < scaled_epsilon() || edge_len >= min_width {
                 return None;
             }
         }
     } else {
-        if w0 < SCALED_EPSILON || w1 < SCALED_EPSILON {
+        if w0 < scaled_epsilon() || w1 < scaled_epsilon() {
             return None;
         }
     }
@@ -677,7 +680,7 @@ fn postprocess_medial_axis(
 
     // max_w is in mm (our ThickPolyline stores mm widths)
     // max_width is in scaled coordinates; convert max_w to scaled for length comparison
-    let max_w_scaled = max_w * SCALING_FACTOR;
+    let max_w_scaled = max_w * crate::units_per_mm();
 
     // Extend endpoints to boundary and remove too-short polylines
     // BambuStudio lines 291–333
@@ -944,7 +947,7 @@ fn point_dist(a: Point, b: Point) -> f64 {
 
 /// Check if a point is on the ExPolygon boundary (within SCALED_EPSILON).
 fn is_on_boundary(expoly: &ExPolygon, point: Point) -> bool {
-    let eps = SCALED_EPSILON;
+    let eps = scaled_epsilon();
     for line in expolygon_lines(expoly) {
         if line_distance_to_point(&line, point) < eps {
             return true;
@@ -1014,7 +1017,7 @@ fn line_line_intersection(l1: Line, l2: Line) -> Option<Point> {
 fn nearest_boundary_distance_lines(point: Point, lines: &[Line]) -> CoordF {
     lines
         .iter()
-        .map(|l| line_distance_to_point(l, point) / SCALING_FACTOR)
+        .map(|l| line_distance_to_point(l, point) / crate::units_per_mm())
         .fold(CoordF::INFINITY, f64::min)
 }
 
@@ -1375,7 +1378,10 @@ impl MedialAxis {
         };
 
         // SCALED_EPSILON = scale_(EPSILON) = 1e-4 / 1e-5 (libslic3r.h), 10 as the shim has it.
-        const SCALED_EPSILON: f64 = 10.0;
+        #[inline]
+        fn scaled_epsilon() -> f64 {
+            10.0
+        }
         const PI: f64 = std::f64::consts::PI;
 
         if l_contains_segment && r_contains_segment {
@@ -1398,11 +1404,11 @@ impl MedialAxis {
                 // Line.hpp:163 `(b - a).cast<double>().norm()` at the pin: not fused.
                 let line_length =
                     if medial_axis_eigen_pin() { (dx * dx + dy * dy).sqrt() } else { dx.mul_add(dx, dy * dy).sqrt() };
-                if w0 < SCALED_EPSILON || w1 < SCALED_EPSILON || line_length >= self.m_min_width {
+                if w0 < scaled_epsilon() || w1 < scaled_epsilon() || line_length >= self.m_min_width {
                     return false;
                 }
             }
-        } else if w0 < SCALED_EPSILON || w1 < SCALED_EPSILON {
+        } else if w0 < scaled_epsilon() || w1 < scaled_epsilon() {
             return false;
         }
 
@@ -1426,7 +1432,7 @@ mod tests {
     use crate::geometry::{ExPolygon, Point, Polygon};
 
     fn s(mm: f64) -> Coord {
-        (mm * SCALING_FACTOR).round() as Coord
+        (mm * crate::units_per_mm()).round() as Coord
     }
 
     fn make_rect(x: f64, y: f64, w: f64, h: f64) -> ExPolygon {

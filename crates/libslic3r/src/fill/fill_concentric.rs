@@ -99,7 +99,7 @@ impl<'a> FillConcentric<'a> {
         // `crate::scale` rounds (0.4570796 mm: 45707 against 45708, and every loop of a concentric fill drifts by
         // a unit more). R1031 FILL_CONCENTRIC_MIN_SPACING_TRUNC (faithful); `=0`: rounded as before.
         let min_spacing: Coord = if crate::faithful_gate("FILL_CONCENTRIC_MIN_SPACING_TRUNC") {
-            (self.spacing / crate::libslic3r::SCALING_FACTOR) as Coord
+            (self.spacing / crate::libslic3r::scaling_factor()) as Coord
         } else {
             scale(self.spacing)
         };
@@ -223,7 +223,7 @@ impl<'a> FillConcentric<'a> {
         overlap: f64,
     ) -> Polylines {
         // FillBase.cpp:102  Slic3r::ExPolygons expp = offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)));
-        let delta = ((-0.5f64).mul_add(self.spacing, overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(self.spacing, overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp: ExPolygons = crate::clipper_utils::offset_expolygons_clib_scaled(
             std::slice::from_ref(&surface.expolygon),
             delta as f64,
@@ -254,7 +254,7 @@ impl<'a> FillConcentric<'a> {
         overlap: f64,
     ) -> ThickPolylines {
         // FillBase.cpp:118  Slic3r::ExPolygons expp = offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)));
-        let delta = ((-0.5f64).mul_add(self.spacing, overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(self.spacing, overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp: ExPolygons = crate::clipper_utils::offset_expolygons_clib_scaled(
             std::slice::from_ref(&surface.expolygon),
             delta as f64,

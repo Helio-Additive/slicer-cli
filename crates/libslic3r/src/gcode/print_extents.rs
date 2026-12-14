@@ -47,14 +47,14 @@ fn extrusion_polyline_extents(polyline: &Polyline, radius: Coord) -> BoundingBox
 // division by SCALING_FACTOR (libslic3r.h:58-84) and the cast truncates.
 #[inline]
 fn extrusion_path_radius(extrusion_path: &ExtrusionPath) -> Coord {
-    (0.5 * extrusion_path.width / crate::libslic3r::SCALING_FACTOR) as Coord
+    (0.5 * extrusion_path.width / crate::libslic3r::scaling_factor()) as Coord
 }
 
 // PrintExtents.cpp:35-39, 49-53, 63-67: `bboxf.min = unscale(bbox.min); bboxf.max = unscale(bbox.max);
 // bboxf.defined = true;` (unscale: the point cast to double times SCALING_FACTOR, Point.hpp).
 #[inline]
 fn unscaled_extents(bbox: &BoundingBox) -> BoundingBoxF {
-    let sf = crate::libslic3r::SCALING_FACTOR;
+    let sf = crate::libslic3r::scaling_factor();
     BoundingBoxF::from_coords(bbox.min.x as f64 * sf, bbox.min.y as f64 * sf, bbox.max.x as f64 * sf, bbox.max.y as f64 * sf)
 }
 

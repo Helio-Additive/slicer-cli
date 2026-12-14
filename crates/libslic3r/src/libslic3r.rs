@@ -11,22 +11,24 @@ use crate::Result;
 // Core Constants
 // ---------------------------------------------------------------------------
 
-/// Scaling factor for coordinate precision (1 mm = 100,000 scaled units)
-/// libslic3r.h:58
-/// C++: static constexpr double SCALING_FACTOR = 0.00001;
-/// NOTE: 0.000001 is the old PrusaSlicer value — BambuStudio uses 0.00001,
-/// matching the crate-wide convention (lib.rs SCALING_FACTOR = 100_000.0).
-pub const SCALING_FACTOR: f64 = 0.00001;
+/// `SCALING_FACTOR` (libslic3r.h): millimetres per coordinate unit. The engines differ: 0.00001 in
+/// Bambu Studio, 0.000001 in OrcaSlicer and Snapmaker Orca ([`crate::engine::Engine::scaling_factor`]).
+#[inline(always)]
+pub fn scaling_factor() -> f64 {
+    crate::engine::scaling_factor()
+}
 
 /// Epsilon for floating point comparisons
 /// libslic3r.h:45
 /// C++: constexpr double EPSILON = 1e-4;
 pub const EPSILON: f64 = 1e-4;
 
-/// Tolerance for geometric operations
-/// libslic3r.h:48
-/// C++: constexpr double SCALED_EPSILON = 10.0;
-pub const SCALED_EPSILON: f64 = 10.0;
+/// `SCALED_EPSILON` (libslic3r.h:84 `scale_(EPSILON)`): 10.0 units in Bambu Studio,
+/// 100.00000000000001 in OrcaSlicer and Snapmaker Orca, where a unit is ten times finer.
+#[inline(always)]
+pub fn scaled_epsilon() -> f64 {
+    EPSILON / scaling_factor()
+}
 
 /// libslic3r.h:63 `static constexpr double RESOLUTION = 0.0125;` (mm)
 pub const RESOLUTION: f64 = 0.0125;
@@ -51,7 +53,7 @@ pub const INSET_OVERLAP_TOLERANCE: f64 = 0.4;
 /// C++: inline coord_t scale_(coordf_t v) { return coord_t(floor(v / SCALING_FACTOR + 0.5)); }
 #[inline]
 pub fn scale(mm: f64) -> i64 {
-    (mm / SCALING_FACTOR + 0.5).floor() as i64
+    (mm / crate::libslic3r::scaling_factor() + 0.5).floor() as i64
 }
 
 /// Convert scaled internal coordinates to millimeters
@@ -59,7 +61,7 @@ pub fn scale(mm: f64) -> i64 {
 /// C++: inline coordf_t unscale(coord_t v) { return coordf_t(v) * SCALING_FACTOR; }
 #[inline]
 pub fn unscale(coord: i64) -> f64 {
-    coord as f64 * SCALING_FACTOR
+    coord as f64 * crate::libslic3r::scaling_factor()
 }
 
 // ---------------------------------------------------------------------------

@@ -4,25 +4,28 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use slicer_cli_rust::parity::commands::{compare, slice, CompareArgs, Engine, SliceArgs};
+use slicer_cli_rust::parity::commands::{compare, slice, CompareArgs, Side, SliceArgs};
 
 const USAGE: &str = "\
-slicer-parity: one job through slicer_cli (the C++ Bambu Studio engine) and the Rust engine.
+slicer-parity: one job through the C++ program of its engine and through the Rust engine.
 
 Usage:
-  slicer-parity compare --config JOB [--bambu-binary FILE] [-v]
-  slicer-parity slice   --config JOB --engine bambu|rust [--bambu-binary FILE] [-v] [--dry-run]
+  slicer-parity compare --config JOB [--cpp-binary FILE] [-v]
+  slicer-parity slice   --config JOB --engine cpp|rust [--cpp-binary FILE] [-v] [--dry-run]
 
   --config JOB          Job config: a JSON or Jsonnet file, or base64-encoded JSON
-                        (Jsonnet needs the `jsonnet` program on PATH)
-  --engine NAME         slice: which engine writes the job's output file
-  --bambu-binary FILE   slicer_cli to run (default: $BAMBUSTUDIO_SLICER, a slicer_cli beside
-                        this program, build-bambu/slicer_cli, then build/slicer_cli)
+                        (Jsonnet needs the `jsonnet` program on PATH). Its field `engine`
+                        is bambu (the default), orca or snapmaker, for both sides
+  --engine NAME         slice: which side writes the job's output file. `bambu` is an older
+                        name of `cpp`
+  --cpp-binary FILE     The C++ program to run (default: the engine's program beside this one,
+                        build-<engine>/, then build/; $BAMBUSTUDIO_SLICER for a bambu job).
+                        --bambu-binary is an older name of it
   -v, --verbose         Verbose engine log
   --dry-run             slice: print what would run
 
 compare slices with both engines and prints how the two G-codes differ; it returns 0 when
-they are byte-identical and 1 when they differ. COMPARE_KEEP_DIR=DIR keeps bambu.gcode and
+they are byte-identical and 1 when they differ. COMPARE_KEEP_DIR=DIR keeps <engine>.gcode and
 rust.gcode in DIR for the scripts in scripts/parity/.
 ";
 
@@ -35,8 +38,8 @@ fn run() -> Result<u8, String> {
     }
 
     let mut config = None;
-    let mut bambu_binary = std::env::var_os("BAMBUSTUDIO_SLICER").map(PathBuf::from);
-    let mut engine = None;
+    let mut cpp_binary = None;
+    let mut side = None;
     let mut verbose = false;
     let mut dry_run = false;
     while let Some(arg) = args.next() {
@@ -46,12 +49,12 @@ fn run() -> Result<u8, String> {
         };
         match arg.as_str() {
             "-c" | "--config" => config = Some(value("--config")?),
-            "--bambu-binary" => bambu_binary = Some(PathBuf::from(value("--bambu-binary")?)),
+            "--cpp-binary" | "--bambu-binary" => cpp_binary = Some(PathBuf::from(value("--cpp-binary")?)),
             "--engine" => {
-                engine = Some(match value("--engine")?.as_str() {
-                    "bambu" => Engine::Bambu,
-                    "rust" => Engine::Rust,
-                    other => return Err(format!("--engine is bambu or rust, not {other}.")),
+                side = Some(match value("--engine")?.as_str() {
+                    "cpp" | "bambu" => Side::Cpp,
+                    "rust" => Side::Rust,
+                    other => return Err(format!("--engine is cpp or rust, not {other}.")),
                 })
             }
             "-v" | "--verbose" => verbose = true,
@@ -72,15 +75,15 @@ fn run() -> Result<u8, String> {
     match command.as_str() {
         "compare" => compare(CompareArgs {
             config,
-            bambu_binary,
+            cpp_binary,
             verbose,
         }),
         "slice" => slice(SliceArgs {
             config,
-            bambu_binary,
+            cpp_binary,
             verbose,
             dry_run,
-            engine: engine.ok_or_else(|| "slice needs --engine bambu or --engine rust.".to_owned())?,
+            side: side.ok_or_else(|| "slice needs --engine cpp or --engine rust.".to_owned())?,
         }),
         other => Err(format!(
             "slicer-parity has the commands compare and slice, not {other}. See --help."

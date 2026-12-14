@@ -807,6 +807,7 @@ dependencies = [
 name = "libslic3r-orca"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "libslic3r",
 ]
 
@@ -814,6 +815,7 @@ dependencies = [
 name = "libslic3r-snapmaker"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "libslic3r",
 ]
 
@@ -1385,6 +1387,8 @@ dependencies = [
  "env_logger",
  "libslic3r",
  "libslic3r-bambu",
+ "libslic3r-orca",
+ "libslic3r-snapmaker",
  "serde",
  "serde_json",
  "sha2",

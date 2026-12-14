@@ -3774,7 +3774,7 @@ impl GCodeProcessor {
         }
         // Point(double, double): lrint of each coordinate (Point.hpp 179); scale_(v) = v / SCALING_FACTOR.
         let lrint = |v: f64| v.round_ties_even() as i64;
-        let scale = |v: f64| v / crate::libslic3r::SCALING_FACTOR;
+        let scale = |v: f64| v / crate::libslic3r::scaling_factor();
         let to_2d = |p: &[f32; 3]| (lrint(scale(p[0] as f64)), lrint(scale(p[1] as f64)));
 
         self.m_result.limit_filament_maps.clear();

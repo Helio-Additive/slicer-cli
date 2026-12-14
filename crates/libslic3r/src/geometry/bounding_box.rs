@@ -1229,7 +1229,7 @@ impl BoundingBox3F {
     /// BoundingBox.cpp:117-133 `BoundingBox3Base::polygon(bool is_scaled)`: the 2D footprint, each
     /// coordinate `double * scale_factor` assigned to a coord_t (truncation).
     pub fn polygon(&self, is_scaled: bool) -> super::Polygon {
-        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::SCALING_FACTOR } else { 1.0 });
+        let scale_factor = 1.0 / (if is_scaled { crate::libslic3r::scaling_factor() } else { 1.0 });
         super::Polygon::from_points(vec![
             Point::new((self.min.x * scale_factor) as Coord, (self.min.y * scale_factor) as Coord),
             Point::new((self.max.x * scale_factor) as Coord, (self.min.y * scale_factor) as Coord),

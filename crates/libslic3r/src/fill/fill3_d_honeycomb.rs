@@ -29,7 +29,7 @@
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{ExPolygon, Point, Polyline, Polylines};
 use crate::shortest_path::chain_polylines;
-use crate::{Coord, CoordF, SCALING_FACTOR};
+use crate::{Coord, CoordF};
 
 use super::{connect_infill_expolygon, multiline_fill, FillParams};
 
@@ -44,7 +44,7 @@ use super::{connect_infill_expolygon, multiline_fill, FillParams};
 // Callers truncate toward zero only when assigning into a `coord_t`/`Coord`.
 #[inline]
 fn scale_(val: CoordF) -> CoordF {
-    val * SCALING_FACTOR
+    val * crate::units_per_mm()
 }
 
 /// Fill3DHoneycomb.hpp:12-29  class Fill3DHoneycomb : public Fill

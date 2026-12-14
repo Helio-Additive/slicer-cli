@@ -14,7 +14,7 @@
 //                       "Point.hpp" (Transform3d) / "ExPolygon.hpp" /
 //                       "ExPolygonSerialize.hpp" / "nanosvg/nanosvg.h" (NSVGimage)
 use crate::geometry::{ExPolygons, Transform3D};
-use crate::SCALING_FACTOR;
+
 use serde::{Deserialize, Serialize};
 
 // EmbossShape.hpp:41-111  namespace Emboss { Glyph / Glyphs / FontFile / FontFileWithCache }
@@ -226,7 +226,7 @@ impl Default for EmbossShape {
             // FIDELITY-NOTE(F2): crate-wide SCALING_FACTOR uses the inverted (integer-per-mm)
             // convention vs C++ libslic3r.h:58 SCALING_FACTOR=0.00001 (mm-per-integer);
             // reproduce the C++ value locally as 1.0 / SCALING_FACTOR.
-            scale: 1.0 / SCALING_FACTOR,
+            scale: 1.0 / crate::units_per_mm(),
             projection: EmbossProjection::default(),
             fix_3mf_tr: None,
             svg_file: None,
@@ -382,7 +382,7 @@ mod tests {
         // The crate's SCALING_FACTOR is the inverted (100_000.0) convention; the C++ literal
         // value is its reciprocal. See FIDELITY-NOTE(F2) on the Default impl.
         let s = EmbossShape::default();
-        assert_eq!(s.scale, 1.0 / SCALING_FACTOR);
+        assert_eq!(s.scale, 1.0 / crate::units_per_mm());
         assert!(s.shapes_with_ids.is_empty());
         assert!(s.fix_3mf_tr.is_none());
         assert!(s.svg_file.is_none());

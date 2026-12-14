@@ -18,7 +18,7 @@
 use boostvoronoi::prelude as bv;
 
 use crate::geometry::{cross2f, lerpf, Line, Point, Polygon, Vec2d};
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::Coord;
 
 // VoronoiOffset.hpp: using VD = Slic3r::Geometry::VoronoiDiagram;
@@ -991,8 +991,8 @@ pub fn edge_offset_contour_intersections(
                         }
                     }
                     if found {
-                        debug_assert!(dmin_new < dmax + SCALED_EPSILON);
-                        debug_assert!(dmin_new < dmin + SCALED_EPSILON);
+                        debug_assert!(dmin_new < dmax + scaled_epsilon());
+                        debug_assert!(dmin_new < dmin + scaled_epsilon());
                         // VoronoiOffset.cpp:1230-1238
                         if dmin_new <= offset_distance {
                             dmin = dmin_new;

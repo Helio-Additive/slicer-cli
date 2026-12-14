@@ -269,7 +269,7 @@ fn bounding_box3_matches_the_pin() {
             // coord_t is int32_t at the pin (libslic3r.h:38-44) and the crate's Coord is i64: a footprint
             // beyond the int32 range is an out-of-range conversion (undefined) in the C++, reported only.
             let lim = |v: f64| {
-                let s = v * (1.0 / if scaled { libslic3r::libslic3r::SCALING_FACTOR } else { 1.0 });
+                let s = v * (1.0 / if scaled { libslic3r::libslic3r::scaling_factor() } else { 1.0 });
                 s >= -2147483648.0 && s < 2147483648.0
             };
             let in_range = lim(bb.min.x) && lim(bb.min.y) && lim(bb.max.x) && lim(bb.max.y);

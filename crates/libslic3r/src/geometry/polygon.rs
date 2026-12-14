@@ -1656,7 +1656,7 @@ fn remove_collinear_polygon(poly: &mut Polygon) {
                 // Polygon.cpp:638 — if (l.distance_to(p2) < SCALED_EPSILON)
                 // `Line::distance_to(const Point&)` is `line_alg::distance_to` in double (Line.hpp:43-68), not
                 // the distance to the integer projection (R931: 89 of 3,000 vectors differed; no live caller).
-                if l.distance_to(&p2) < crate::libslic3r::SCALED_EPSILON {
+                if l.distance_to(&p2) < crate::libslic3r::scaled_epsilon() {
                     // Polygon.cpp:639
                     k += 1;
                 } else {

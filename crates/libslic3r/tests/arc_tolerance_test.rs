@@ -26,7 +26,7 @@ fn test_arc_tolerance_units() {
 
     // Debug: Check actual coordinate values
     println!("\nDEBUG - Actual coordinates:");
-    println!("  SCALING_FACTOR = {}", libslic3r::SCALING_FACTOR);
+    println!("  SCALING_FACTOR = {}", libslic3r::units_per_mm());
     println!("  scale(1.0) = {}", scale(1.0));
     println!("  scale(10.0) = {}", scale(10.0));
     for (i, pt) in square.points().iter().enumerate() {
@@ -127,7 +127,7 @@ fn test_compare_join_types() {
 #[test]
 fn test_scaling_factor_verification() {
     println!("\n=== Scaling Factor Verification ===");
-    println!("Current Rust SCALING_FACTOR: {}", libslic3r::SCALING_FACTOR);
+    println!("Current Rust SCALING_FACTOR: {}", libslic3r::units_per_mm());
     println!("1mm scales to: {}", scale(1.0));
     println!("100,000 units unscales to: {:.6} mm", unscale(100_000));
     println!("1,000,000 units unscales to: {:.6} mm", unscale(1_000_000));

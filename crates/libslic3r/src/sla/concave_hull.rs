@@ -36,7 +36,7 @@ pub type ThrowOnCancel<'a> = &'a dyn Fn();
 /// which rounds; ConcaveHull.cpp:97/117 rely on the C++ semantics.
 #[inline]
 fn scaled_trunc(v: f64) -> Coord {
-    (v / crate::libslic3r::SCALING_FACTOR) as Coord
+    (v / crate::libslic3r::scaling_factor()) as Coord
 }
 
 // ConcaveHull.cpp:12 — `inline Vec3d to_vec3(const Vec2crd &v2) { return {double(v2(X)), double(v2(Y)), 0.}; }`
@@ -288,14 +288,14 @@ pub fn offset_waffle_style_ex(hull: &ConcaveHull, delta: Coord) -> ExPolygons {
 /// ConcaveHull.cpp:134-143 — `Polygons offset_waffle_style(const ConcaveHull &hull, coord_t delta)`
 pub fn offset_waffle_style(hull: &ConcaveHull, delta: Coord) -> Polygons {
     // ConcaveHull.cpp:136 — `auto arc_tolerance = scaled<double>(0.01);`
-    let arc_tolerance: f64 = 0.01 / crate::libslic3r::SCALING_FACTOR;
+    let arc_tolerance: f64 = 0.01 / crate::libslic3r::scaling_factor();
     // ConcaveHull.cpp:137 —
     // `Polygons res = closing(hull.polygons(), 2 * delta, delta, ClipperLib::jtRound, arc_tolerance);`
     // ClipperUtils.hpp `closing(polys, delta, delta2, jt, tol)` is
     // `offset2(polys, +delta, -delta2, jt, tol)`: grow by 2*delta, then shrink
     // by delta.  The crate's clipper wrappers operate in unscaled mm, hence
     // the unscale()/SCALING_FACTOR conversions of the scaled arguments.
-    let arc_tolerance_mm = arc_tolerance * crate::libslic3r::SCALING_FACTOR;
+    let arc_tolerance_mm = arc_tolerance * crate::libslic3r::scaling_factor();
     // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib —
     // C++ `closing()` runs a single ClipperOffset pipeline (expand_paths then
     // shrink_paths) at coord_t precision. Here the two offsets are separate

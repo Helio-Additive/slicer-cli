@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use crate::config::{ConfigOption, ConfigOptionResolver, ConfigOptionType};
 use crate::geometry::{BoundingBox, ExPolygon, Point, Points, Polygon};
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::print_config::config_def::{get_bed_shape, DynamicPrintConfig};
 use crate::Coord;
 
@@ -49,27 +49,27 @@ pub use crate::model_arrange::{ArrangePolygon, ArrangePolygons, CircleBed, Infin
 /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)` — a double.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// libslic3r.h:82 `#define unscale_(val) ((val) * SCALING_FACTOR)` — a double.
 #[inline]
 fn unscale_(val: f64) -> f64 {
-    val * SCALING_FACTOR
+    val * crate::libslic3r::scaling_factor()
 }
 
 /// Point.hpp:535-540 `scaled<coord_t>(const double &v)`: `coord_t(v / double(SCALING_FACTOR))`,
 /// a truncation to int32.
 #[inline]
 fn scaled_f64(v: f64) -> Coord {
-    (v / SCALING_FACTOR) as i32 as Coord
+    (v / crate::libslic3r::scaling_factor()) as i32 as Coord
 }
 
 /// Point.hpp:535-540 `scaled<coord_t>(const float &v)`: `coord_t(v / float(SCALING_FACTOR))`, the
 /// division in float, then a truncation to int32.
 #[inline]
 fn scaled_f32(v: f32) -> Coord {
-    (v / SCALING_FACTOR as f32) as i32 as Coord
+    (v / crate::libslic3r::scaling_factor() as f32) as i32 as Coord
 }
 
 /// libslic3r.h:84 `#define SCALED_EPSILON scale_(EPSILON)`.
@@ -88,7 +88,7 @@ fn scaled_epsilon() -> f64 {
 /// (Point.hpp:560). `ClipperLib::IntPoint` is `Slic3r::Point` in the libslic3r backend.
 #[inline]
 pub fn unscaled(v: &Point) -> crate::geometry::Vec2d {
-    crate::geometry::Vec2d::new(v.x() as f64 * SCALING_FACTOR, v.y() as f64 * SCALING_FACTOR)
+    crate::geometry::Vec2d::new(v.x() as f64 * crate::libslic3r::scaling_factor(), v.y() as f64 * crate::libslic3r::scaling_factor())
 }
 
 // ============================================================================
@@ -120,7 +120,7 @@ pub mod libnest2d {
     /// nester.hpp:15 `#define MIN_SEPARATION scale_(1.0)`: a double, `1.0 / SCALING_FACTOR`.
     #[inline]
     pub fn min_separation() -> f64 {
-        1.0 / crate::libslic3r::SCALING_FACTOR
+        1.0 / crate::libslic3r::scaling_factor()
     }
 
     // ------------------------------------------------------------------------
@@ -3030,7 +3030,7 @@ pub mod nfpplacer {
             }
             let lines = crate::clipper_utils::diff_pl_clib(&[Polyline::from_points(vec![min_corner, max_corner])], &clip);
             // `float(SCALED_EPSILON) / 10.f`, SCALED_EPSILON = scale_(EPSILON) (libslic3r.h:84)
-            let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR) as f32 / 10.0f32) as f64;
+            let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()) as f32 / 10.0f32) as f64;
             let mut out = Vec::with_capacity(lines.len());
             for line in &lines {
                 if line.points.len() < 2 {
@@ -3734,7 +3734,7 @@ pub mod nfpplacer {
                             clip.extend(e.holes.iter().cloned());
                         }
                         let lines = crate::clipper_utils::diff_pl_clib(&[Polyline::from_points(vec![min_corner, max_corner])], &clip);
-                        let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::SCALING_FACTOR) as f32 / 10.0f32) as f64;
+                        let band_delta = ((crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()) as f32 / 10.0f32) as f64;
                         let mut out = Vec::with_capacity(lines.len());
                         for line in &lines {
                             if line.points.len() < 2 || line.points[0] == line.points[line.points.len() - 1] {
@@ -5206,7 +5206,7 @@ pub fn _arrange_bin(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, nest_bin
     }
     // Per-item edge clamp for placer rounding drift (sequential printing only, box bins).
     if is_box && params.is_seq_print {
-        let k_edge_clamp_max: i32 = (0.05f64 / SCALING_FACTOR) as i32;
+        let k_edge_clamp_max: i32 = (0.05f64 / crate::libslic3r::scaling_factor()) as i32;
         let raw_min = Point::new((bin.min_corner().x as i32).wrapping_add(md as i32) as Coord, (bin.min_corner().y as i32).wrapping_add(md as i32) as Coord);
         let raw_max = Point::new((bin.max_corner().x as i32).wrapping_sub(md as i32) as Coord, (bin.max_corner().y as i32).wrapping_sub(md as i32) as Coord);
         for itm in inp.iter_mut() {

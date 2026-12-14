@@ -27,7 +27,7 @@ use crate::geometry::{
     BoundingBox, BoundingBoxF as BoundingBoxf, ExPolygon, Point, Polygon, Polyline, Vec2d,
 };
 use crate::utils::{next_idx_modulo, next_value_modulo, prev_idx_modulo, prev_value_modulo};
-use crate::{Coord, SCALING_FACTOR};
+use crate::{Coord};
 
 use super::FillParams;
 
@@ -46,7 +46,7 @@ fn lerp(a: Point, b: Point, t: f64) -> Point {
 }
 
 // libslic3r.h:84 — SCALED_EPSILON = scale_(EPSILON) = 1e-4 * 1e5 = 10.0
-const SCALED_EPSILON: f64 = crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 // libslic3r.h:52 — EPSILON = 1e-4
 const EPSILON: f64 = 1e-4;
 
@@ -59,9 +59,9 @@ const EPSILON: f64 = 1e-4;
 #[inline]
 fn scale_f(v: f64) -> f64 {
     if fill_base_pin() {
-        v / crate::libslic3r::SCALING_FACTOR
+        v / crate::libslic3r::scaling_factor()
     } else {
-        v * SCALING_FACTOR
+        v * crate::units_per_mm()
     }
 }
 
@@ -194,12 +194,12 @@ impl ContourIntersectionPoint {
     // The end point of an infill line connected to this T-joint was not processed yet and a piece of the contour could be extruded going backwards.
     // FillBase.cpp:282
     fn could_take_prev(&self) -> bool {
-        !self.consumed && self.contour_not_taken_length_prev > SCALED_EPSILON
+        !self.consumed && self.contour_not_taken_length_prev > scaled_epsilon()
     }
     // The end point of an infill line connected to this T-joint was not processed yet and a piece of the contour could be extruded going forward.
     // FillBase.cpp:284
     fn could_take_next(&self) -> bool {
-        !self.consumed && self.contour_not_taken_length_next > SCALED_EPSILON
+        !self.consumed && self.contour_not_taken_length_next > scaled_epsilon()
     }
 }
 
@@ -542,7 +542,7 @@ fn take_limited(
         });
         cps[cp_start].consume_prev();
         cps[cp_start].consume_next();
-        if length_to_go > SCALED_EPSILON {
+        if length_to_go > scaled_epsilon() {
             let p_idx = cps[cp_start].point_idx;
             if clockwise {
                 take_cw_limited(pl1, contour, params, p_idx, p_idx, length_to_go);
@@ -562,7 +562,7 @@ fn take_limited(
             length_to_go = (0.0_f64).max(length_to_go.min(l - line_half_width));
             cps[cp].consume_prev();
             if l >= length_to_go {
-                if length_to_go > SCALED_EPSILON {
+                if length_to_go > scaled_epsilon() {
                     cps[prev].trim_next(l - length_to_go);
                     take_cw_limited(
                         pl1,
@@ -592,7 +592,7 @@ fn take_limited(
             length_to_go = (0.0_f64).max(length_to_go.min(l - line_half_width));
             cps[cp].consume_next();
             if l >= length_to_go {
-                if length_to_go > SCALED_EPSILON {
+                if length_to_go > scaled_epsilon() {
                     cps[next].trim_prev(l - length_to_go);
                     take_ccw_limited(
                         pl1,
@@ -720,10 +720,10 @@ pub fn line_rounded_thick_segment_collision(
     let offset2 = offset * offset;
 
     let intersects;
-    if lv < SCALED_EPSILON * SCALED_EPSILON {
+    if lv < scaled_epsilon() * scaled_epsilon() {
         // FillBase.cpp:676-687 — Very short line vector. Just test whether the center point is inside the offset line.
         let lpt = Vec2d::new(0.5 * (line_a.x + line_b.x), 0.5 * (line_a.y + line_b.y));
-        if segment_l > SCALED_EPSILON {
+        if segment_l > scaled_epsilon() {
             intersects = linef_distance_to_squared(segment_a, segment_b, lpt) < offset2;
         } else {
             let mid = Vec2d::new(
@@ -743,7 +743,7 @@ pub fn line_rounded_thick_segment_collision(
 
         // Intersections with the inflated segment.
         // FillBase.cpp:716-732
-        if segment_l > SCALED_EPSILON {
+        if segment_l > scaled_epsilon() {
             ray_circle_intersection_interval_extend(
                 segment_a, offset2, line_a, line_v0, &mut tmin, &mut tmax,
             );
@@ -908,7 +908,7 @@ fn mark_boundary_segments_touching_infill(
                 let mut infill_bbox = BoundingBoxf::new();
                 infill_bbox.merge_point(pt1);
                 infill_bbox.merge_point(pt2);
-                infill_bbox.expand(radius + SCALED_EPSILON);
+                infill_bbox.expand(radius + scaled_epsilon());
 
                 // FillBase.cpp:1131-1143 — Simulate tracing of a thick line.
                 let vn = {
@@ -1229,7 +1229,7 @@ fn cyclic_interval_inside_interval(outer_low: f64, mut outer_high: f64, mut inne
         inner_low += length;
         inner_high += length;
     }
-    interval_inside_interval(outer_low, outer_high, inner_low, inner_high, SCALED_EPSILON)
+    interval_inside_interval(outer_low, outer_high, inner_low, inner_high, scaled_epsilon())
 }
 
 /// FillBase.cpp:909-918 — `bool validate_boundary_intersections(const std::vector<std::vector<ContourIntersectionPoint*>> &boundary_intersections)`:
@@ -1263,7 +1263,7 @@ fn mark_boundary_segments_overlapping_infill(
         let contour = &graph.boundary[contour_idx];
         let contour_params = &graph.boundary_params[contour_idx];
         let infill_polyline = &infill[cp_idx / 2];
-        let radius = 0.5 * (spacing + SCALED_EPSILON);
+        let radius = 0.5 * (spacing + scaled_epsilon());
         let infill_a = Vec2d::new(
             infill_polyline.points[0].x() as f64,
             infill_polyline.points[0].y() as f64,
@@ -1424,7 +1424,7 @@ pub fn create_boundary_infill_graph(
             Vec::with_capacity(infill_ordered.len() * 2);
         {
             let mut grid = EdgeGrid::new();
-            grid.set_bbox(bbox.expanded(SCALED_EPSILON as Coord));
+            grid.set_bbox(bbox.expanded(scaled_epsilon() as Coord));
             let polygons: Vec<Polygon> = boundary_src.iter().map(|p| (*p).clone()).collect();
             grid.create_from_polygons(&polygons, scale_f(10.0) as Coord);
             for (pl_idx, pl) in infill_ordered.iter().enumerate() {
@@ -1439,7 +1439,7 @@ pub fn create_boundary_infill_graph(
                         .ok()
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(1.0);
-                    let cp = grid.closest_point(&pt, (SCALED_EPSILON as f64 * eps_mult) as Coord);
+                    let cp = grid.closest_point(&pt, (scaled_epsilon() as f64 * eps_mult) as Coord);
                     if cp.is_valid() {
                         // The infill end point shall lie on the contour.
                         intersection_points.push((cp, pl_idx * 2 + which));
@@ -1681,7 +1681,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         FB_IN.fetch_add(infill_ordered.len(), Relaxed);
         let l: f64 = infill_ordered.iter().map(|p| p.length()).sum();
-        FB_LEN_IN.fetch_add((l / crate::SCALING_FACTOR * 1000.0) as usize, Relaxed);
+        FB_LEN_IN.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
         let unconn = graph
             .map_infill_end_point_to_boundary
             .iter()
@@ -1782,7 +1782,7 @@ pub fn connect_infill(
                             let d = infill_ordered[polyline_idx1].length() - l_before;
                             FB_ARC_JOIN_N.fetch_add(1, Relaxed);
                             FB_ARC_JOIN_LEN
-                                .fetch_add((d / crate::SCALING_FACTOR * 1000.0).max(0.0) as usize, Relaxed);
+                                .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
                         }
                     }
                     // Mark the second polygon as merged with the first one.
@@ -1795,7 +1795,7 @@ pub fn connect_infill(
                         infill_ordered[polyline_idx2].points.clear();
                         merged_with[polyline_idx2] = merged_with[polyline_idx1];
                     }
-                } else if anchor_length > SCALED_EPSILON {
+                } else if anchor_length > scaled_epsilon() {
                     // Move along the perimeter, but don't take the whole arc.
                     let contour = graph.boundary[contour_idx].clone();
                     let contour_params = graph.boundary_params[contour_idx].clone();
@@ -1830,7 +1830,7 @@ pub fn connect_infill(
                             - l_before;
                         FB_ARC_STUB_N.fetch_add(1, Relaxed);
                         FB_ARC_STUB_LEN
-                            .fetch_add((d / crate::SCALING_FACTOR * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
             }
@@ -1919,7 +1919,7 @@ pub fn connect_infill(
                         let d = infill_ordered[polyline_idx].length() - l_before;
                         FB_TAIL_JOIN_N.fetch_add(1, Relaxed);
                         FB_TAIL_JOIN_LEN
-                            .fetch_add((d / crate::SCALING_FACTOR * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
                 if polyline_idx < polyline_idx2 {
@@ -1936,11 +1936,11 @@ pub fn connect_infill(
                 connected = true;
                 break;
             }
-            if !connected && anchor_length > SCALED_EPSILON {
+            if !connected && anchor_length > scaled_epsilon() {
                 // Let's take the longer now, as this improves the chance of another hook to be placed on the other side of this contour point.
                 let cp = &graph.map_infill_end_point_to_boundary[contour_point];
                 let l = cp.contour_not_taken_length_prev.max(cp.contour_not_taken_length_next);
-                if l > SCALED_EPSILON {
+                if l > scaled_epsilon() {
                     let take_prev = cp.contour_not_taken_length_prev > cp.contour_not_taken_length_next;
                     let target = if take_prev {
                         graph.map_infill_end_point_to_boundary[contour_point].prev_on_contour
@@ -1966,7 +1966,7 @@ pub fn connect_infill(
                         let d = infill_ordered[polyline_idx].length() - l_before;
                         FB_TAIL_STUB_N.fetch_add(1, Relaxed);
                         FB_TAIL_STUB_LEN
-                            .fetch_add((d / crate::SCALING_FACTOR * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
             }
@@ -1984,7 +1984,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         FB_OUT.fetch_add(polylines_out.len() - fb_out_start, Relaxed);
         let l: f64 = polylines_out[fb_out_start..].iter().map(|p| p.length()).sum();
-        FB_LEN_OUT.fetch_add((l / crate::SCALING_FACTOR * 1000.0) as usize, Relaxed);
+        FB_LEN_OUT.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
     }
 }
 
@@ -2355,7 +2355,7 @@ impl<'a> EmitState<'a> {
                     back.points.last().unwrap().y() - self.m_polyline.points[0].y(),
                 );
                 (d.x() as i128 * d.x() as i128 + d.y() as i128 * d.y() as i128)
-                    < SCALED_EPSILON as i128
+                    < scaled_epsilon() as i128
             } {
                 let extra: Vec<Point> = self.m_polyline.points[1..].to_vec();
                 self.m_polylines_out.last_mut().unwrap().points.extend(extra);
@@ -2571,7 +2571,7 @@ fn evaluate_support_arches(graph: &BoundaryInfillGraph) -> Vec<SupportArcCost> {
         arches[infill_line_idx * 2 + 1].self_loop = next_on_contour == other_end;
         arches[infill_line_idx * 2 + 1].open = next_trimmed;
 
-        if not_taken_next > SCALED_EPSILON {
+        if not_taken_next > scaled_epsilon() {
             pl.clear();
             pl.points.push(cp_point);
             if next_trimmed {
@@ -2594,7 +2594,7 @@ fn evaluate_support_arches(graph: &BoundaryInfillGraph) -> Vec<SupportArcCost> {
             arches[infill_line_idx * 2 + 1].cost = evaluate_support_arch_cost(&pl);
         }
 
-        if not_taken_prev > SCALED_EPSILON {
+        if not_taken_prev > scaled_epsilon() {
             pl.clear();
             pl.points.push(cp_point);
             if prev_trimmed {
@@ -3009,7 +3009,7 @@ pub fn connect_base_support(
         let cost_prev = arches[cp_idx * 2];
         let cost_next = arches[cp_idx * 2 + 1];
         if graph.map_infill_end_point_to_boundary[cp_idx].contour_not_taken_length_prev
-            > SCALED_EPSILON
+            > scaled_epsilon()
             && (if cost_prev.self_loop {
                 cost_prev.cost > cap_cost
             } else {
@@ -3028,7 +3028,7 @@ pub fn connect_base_support(
                 graph.map_infill_end_point_to_boundary[prev_on_contour].trim_next(0.0);
             }
             if graph.map_infill_end_point_to_boundary[cp_idx].contour_not_taken_length_prev
-                > SCALED_EPSILON
+                > scaled_epsilon()
             {
                 let cp_point_idx = graph.map_infill_end_point_to_boundary[cp_idx].point_idx;
                 let prev_point_idx = graph.map_infill_end_point_to_boundary
@@ -3050,7 +3050,7 @@ pub fn connect_base_support(
             }
         }
         if graph.map_infill_end_point_to_boundary[cp_idx].contour_not_taken_length_next
-            > SCALED_EPSILON
+            > scaled_epsilon()
             && (if cost_next.self_loop {
                 cost_next.cost > cap_cost
             } else {
@@ -3069,7 +3069,7 @@ pub fn connect_base_support(
                 graph.map_infill_end_point_to_boundary[next_on_contour].trim_prev(0.0);
             }
             if graph.map_infill_end_point_to_boundary[cp_idx].contour_not_taken_length_next
-                > SCALED_EPSILON
+                > scaled_epsilon()
             {
                 let cp_point_idx = graph.map_infill_end_point_to_boundary[cp_idx].point_idx;
                 let next_point_idx = graph.map_infill_end_point_to_boundary
@@ -3173,12 +3173,12 @@ fn take_next(
             };
             if take_first {
                 graph.map_infill_end_point_to_boundary[cp1]
-                    .trim_next((0.0_f64).max(len - trim_length - SCALED_EPSILON));
+                    .trim_next((0.0_f64).max(len - trim_length - scaled_epsilon()));
                 graph.map_infill_end_point_to_boundary[cp2].trim_prev(0.0);
             } else {
                 graph.map_infill_end_point_to_boundary[cp1].trim_next(0.0);
                 graph.map_infill_end_point_to_boundary[cp2]
-                    .trim_prev((0.0_f64).max(len - trim_length - SCALED_EPSILON));
+                    .trim_prev((0.0_f64).max(len - trim_length - scaled_epsilon()));
             }
         }
     }

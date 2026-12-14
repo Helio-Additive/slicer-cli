@@ -30,7 +30,7 @@ use crate::bounding_box::BoundingBoxf3;
 use crate::print_config::config_def::DynamicPrintConfig;
 use crate::execution::{ExecutionPolicy, EX_TBB};
 use crate::geometry::geometry::Transformation;
-use crate::libslic3r::{unscale, SCALING_FACTOR};
+use crate::libslic3r::{unscale};
 use crate::normal_utils::{indexed_triangle_set, Vec3f};
 use crate::triangle_selector::Transform3f;
 use nalgebra::{Rotation3, Vector3, Vector4};
@@ -180,14 +180,14 @@ fn eigen_normalized(v: &Vec3f) -> Vec3f {
 /// truncating f32 division by `float(SCALING_FACTOR)` (libslic3r.h:58 = 1e-5).
 #[inline]
 fn scaled_int_fast64_from_f32(v: f32) -> i64 {
-    (v / (SCALING_FACTOR as f32)) as i64
+    (v / (crate::libslic3r::scaling_factor() as f32)) as i64
 }
 
 /// Point.hpp:536-542: `scaled<int_fast64_t>(const double &v)`
 /// C++: `return Tout(v / Tin(SCALING_FACTOR));` with `Tin = double`.
 #[inline]
 fn scaled_int_fast64_from_f64(v: f64) -> i64 {
-    (v / SCALING_FACTOR) as i64
+    (v / crate::libslic3r::scaling_factor()) as i64
 }
 
 // Get the vertices of a triangle directly in an array of 3 points
@@ -633,7 +633,7 @@ pub fn get_chull_rotations(mesh: &crate::triangle_mesh::ModelMesh, max_count: us
     let chull2d_area = chull.convex_hull().area();
     // Rotfinder.cpp:209 — `chull2d_area / (scaled<double>(1e3) * scaled(1.))`: Point.hpp 524-541, a double
     // `1e3 / SCALING_FACTOR` times the coord_t `coord_t(1. / SCALING_FACTOR)` (truncated)
-    let area_threshold = chull2d_area / ((1e3 / SCALING_FACTOR) * ((1.0 / SCALING_FACTOR) as i64) as f64);
+    let area_threshold = chull2d_area / ((1e3 / crate::libslic3r::scaling_factor()) * ((1.0 / crate::libslic3r::scaling_factor()) as i64) as f64);
 
     // Rotfinder.cpp:211
     let facecount = chull.its.indices.len();

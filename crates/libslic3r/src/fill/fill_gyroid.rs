@@ -20,7 +20,7 @@ use super::{connect_infill_expolygon, multiline_fill, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{align_to_grid_point, BoundingBox, ExPolygon, Point, Polyline};
 use crate::shortest_path::chain_polylines;
-use crate::{scale, Coord, CoordF, SCALING_FACTOR};
+use crate::{scale, Coord, CoordF};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 // FillGyroid.cpp:10 — namespace Slic3r
@@ -260,9 +260,9 @@ pub fn make_gyroid_waves(
     // scale_(v) is `v / SCALING_FACTOR` with libslic3r.h's SCALING_FACTOR 0.00001 (libslic3r.h:58-84);
     // =0 multiplies by this crate's 100000.
     let scale_factor = if pin {
-        (line_spacing / crate::libslic3r::SCALING_FACTOR) / density_adjusted
+        (line_spacing / crate::libslic3r::scaling_factor()) / density_adjusted
     } else {
-        (line_spacing * SCALING_FACTOR) / density_adjusted
+        (line_spacing * crate::units_per_mm()) / density_adjusted
     };
 
     // FillGyroid.cpp:109-111
@@ -273,9 +273,9 @@ pub fn make_gyroid_waves(
     // v / 100000 with this crate's SCALING_FACTOR == 100000; no truncation.
     let tolerance = if pin {
         // unscale<double>(v) == double(v) * SCALING_FACTOR (0.00001)
-        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor * crate::libslic3r::SCALING_FACTOR)
+        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor * crate::libslic3r::scaling_factor())
     } else {
-        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor / SCALING_FACTOR)
+        (line_spacing / 2.0).min(PATTERN_TOLERANCE) / (scale_factor / crate::units_per_mm())
     };
 
     // FillGyroid.cpp:113-114
@@ -451,7 +451,7 @@ impl FillGyroid {
         // FillGyroid.cpp:165-166 — Distance between the gyroid waves in scaled coordinates.
         //   coord_t distance = coord_t(scale_(this->spacing) / density_adjusted);
         // scale_(v) == v * SCALING_FACTOR; coord_t(...) truncates toward zero.
-        let distance: Coord = ((self.spacing * SCALING_FACTOR) / density_adjusted) as Coord;
+        let distance: Coord = ((self.spacing * crate::units_per_mm()) / density_adjusted) as Coord;
 
         // FillGyroid.cpp:168-169 — align bounding box to a multiple of our grid module
         //   bb.merge(align_to_grid(bb.min, Point(2*M_PI*distance, 2*M_PI*distance)));
@@ -485,14 +485,14 @@ impl FillGyroid {
             let bs = bb.size();
             eprintln!(
                 "GYRA z={:.3} gz={:e} da={:e} sp={:e} dist={} w={:.1} h={:.1} bbmin={},{} ang={:e} dens={:e}",
-                self.z, self.z * SCALING_FACTOR, density_adjusted, self.spacing, distance,
+                self.z, self.z * crate::units_per_mm(), density_adjusted, self.spacing, distance,
                 (bs.x as f64 / distance as f64).ceil() + 1.0, (bs.y as f64 / distance as f64).ceil() + 1.0,
                 bb.min.x, bb.min.y, infill_angle, params.density
             );
         }
         let bb_size = bb.size();
         let mut polylines = make_gyroid_waves(
-            (self.z * SCALING_FACTOR) as f64,
+            (self.z * crate::units_per_mm()) as f64,
             density_adjusted,
             self.spacing,
             if gyroid_bbox_cpp {
@@ -532,7 +532,7 @@ impl FillGyroid {
             //   Remove very small bits, but be careful to not remove infill lines connecting thin walls!
             //   The infill perimeter lines should be separated by around a single infill line width.
             //   const double minlength = scale_(0.8 * this->spacing);
-            let minlength = (0.8 * self.spacing) * SCALING_FACTOR;
+            let minlength = (0.8 * self.spacing) * crate::units_per_mm();
             // FillGyroid.cpp:191-193
             //   polylines.erase(
             //       std::remove_if(polylines.begin(), polylines.end(), [minlength](const Polyline &pl) { return pl.length() < minlength; }),
@@ -638,7 +638,7 @@ pub fn generate_gyroid_infill(
     // FillGyroid.cpp:164 — density adjusted (no multiline here)
     let density_adjusted = (config.density * DENSITY_ADJUST).max(f64::MIN_POSITIVE);
     // FillGyroid.cpp:166 — coord_t distance = coord_t(scale_(spacing) / density_adjusted);
-    let distance: Coord = ((config.spacing * SCALING_FACTOR) / density_adjusted) as Coord;
+    let distance: Coord = ((config.spacing * crate::units_per_mm()) / density_adjusted) as Coord;
 
     // FillGyroid.cpp:162/168-169 — build a bounding box and align it to the grid module.
     let mut bb = BoundingBox::from_points_minmax(bb_min, bb_max);

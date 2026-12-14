@@ -327,7 +327,11 @@ Rules for it, on top of the ones above:
   touching geometry.
 - **Where the three engines differ, the shared code asks**: `crates/libslic3r`
   calls the trait `Engine` (`src/engine.rs`), and `crates/libslic3r-bambu`,
-  `-orca` and `-snapmaker` answer from their own source at the pin. Nothing
+  `-orca` and `-snapmaker` answer from their own source at the pin. All three are in
+  `slicer_cli-rust`; `--engine bambu|orca|snapmaker` picks one (`src/engine_choice.rs`), and the two
+  the port does not follow yet are refused. What they still need is
+  `docs/parity/ENGINE_DIFFERENCES.md` (`python3 scripts/parity/engine_functions.py`; `--check`); their
+  option tables are written by `scripts/parity/engine_options.py`. Nothing
   shared goes in those three, and no `if` on an engine's name goes in the
   shared crate. Their READMEs give the steps. `bun run diff` in
   `crates/libslic3r-orca` or `-snapmaker` writes the C++ difference,

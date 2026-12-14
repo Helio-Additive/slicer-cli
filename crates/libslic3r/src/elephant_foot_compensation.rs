@@ -19,7 +19,7 @@ use crate::geometry::{
     cross2f, expolygons_simplify, get_extents_expoly, segments_intersect, BoundingBox, ExPolygon,
     ExPolygons, Point, PointF, Points, Polygon,
 };
-use crate::libslic3r::{EPSILON, SCALED_EPSILON};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::scale;
 use crate::utils::{next_idx_modulo, prev_idx_modulo};
 
@@ -116,7 +116,7 @@ fn contour_distance(
             // ElephantFootCompensation.cpp:57-79
             fn init(&mut self, aidx_point_start: usize, apt_start: Point, mut dir: PointF, radius: f64) {
                 self.idx_point_start = aidx_point_start;
-                self.pt = pt_to_d(apt_start) + dir * SCALED_EPSILON;
+                self.pt = pt_to_d(apt_start) + dir * scaled_epsilon();
                 dir = dir * radius;
                 self.pt_start = d_to_pt(self.pt);
                 // Trim the vector by the grid's bounding box.
@@ -130,9 +130,9 @@ fn contour_distance(
                     let dx = dir_axis.abs();
                     if dx >= EPSILON {
                         let tedge = if dir_axis > 0.0 {
-                            bbox_max_axis - SCALED_EPSILON - pt_axis
+                            bbox_max_axis - scaled_epsilon() - pt_axis
                         } else {
-                            pt_axis - bbox_min_axis - SCALED_EPSILON
+                            pt_axis - bbox_min_axis - scaled_epsilon()
                         };
                         if tedge < dx {
                             t = t.min(tedge / dx);
@@ -422,16 +422,16 @@ fn contour_distance2(
                                 std::mem::swap(&mut param_lo, &mut param_hi);
                             }
                             debug_assert!(
-                                param_lo > -SCALED_EPSILON && param_lo <= param_end + SCALED_EPSILON
+                                param_lo > -scaled_epsilon() && param_lo <= param_end + scaled_epsilon()
                             );
                             debug_assert!(
-                                param_hi > -SCALED_EPSILON && param_hi <= param_end + SCALED_EPSILON
+                                param_hi > -scaled_epsilon() && param_hi <= param_end + scaled_epsilon()
                             );
                             let dist_along_contour =
                                 (param_hi - param_lo).min(param_lo + param_end - param_hi);
                             if dist_along_contour < self.dist_same_contour_accept {
                                 accept = false;
-                            } else if dist < self.dist_same_contour_reject + SCALED_EPSILON {
+                            } else if dist < self.dist_same_contour_reject + scaled_epsilon() {
                                 // this->point is close to foot. This point will only be accepted if the path along the contour is significantly
                                 // longer than the bisector. That is, the path shall not bulge away from the bisector too much.
                                 // Bulge is estimated by 0.6 of the circle circumference drawn around the bisector.
@@ -741,8 +741,8 @@ pub fn elephant_foot_compensation_with_width(
     // Native scale_() DIVIDES by SCALING_FACTOR=1e-5 with NO rounding — the
     // scaled values stay fractional doubles (0.15 → 15000.000000000002); the
     // crate scale() rounds to integer, shifting every threshold by ulps.
-    let scaled_compensation = compensation / 0.00001_f64;
-    let min_contour_width = min_contour_width / 0.00001_f64;
+    let scaled_compensation = compensation / crate::libslic3r::scaling_factor();
+    let min_contour_width = min_contour_width / crate::libslic3r::scaling_factor();
     let min_contour_width_compensated = min_contour_width + 2.0 * scaled_compensation;
     // Make the search radius a bit larger for the averaging in contour_distance over a fan of rays to work.
     let search_radius = min_contour_width_compensated + min_contour_width * 0.5;
@@ -752,8 +752,8 @@ pub fn elephant_foot_compensation_with_width(
     let bbox_size = bbox.size();
     let out: ExPolygon;
     // ElephantFootCompensation.cpp:557-563
-    if (bbox_size.x as f64) < min_contour_width_compensated + SCALED_EPSILON
-        || (bbox_size.y as f64) < min_contour_width_compensated + SCALED_EPSILON
+    if (bbox_size.x as f64) < min_contour_width_compensated + scaled_epsilon()
+        || (bbox_size.y as f64) < min_contour_width_compensated + scaled_epsilon()
         || input_expoly.area() < min_contour_width_compensated * min_contour_width_compensated * 5.0
     {
         // The contour is tiny. Don't correct it.
@@ -766,7 +766,7 @@ pub fn elephant_foot_compensation_with_width(
         let mut bbox = get_extents_expoly_contour(&input_expoly.contour);
         // C++ bbox.offset(SCALED_EPSILON): PointClass(delta, delta) truncates the
         // f64 delta toward zero for the integer Point, so expand by 10.
-        bbox.expand(SCALED_EPSILON as i64);
+        bbox.expand(scaled_epsilon() as i64);
         grid.set_bbox(bbox);
         grid.create_from_expolygon(input_expoly, (0.7 * search_radius) as i64);
         // ElephantFootCompensation.cpp:572-573
@@ -774,7 +774,7 @@ pub fn elephant_foot_compensation_with_width(
         deltas.reserve(input_expoly.holes.len() + 1);
         // ElephantFootCompensation.cpp:574-575
         let mut resampled: ExPolygon = input_expoly.clone();
-        let resample_interval = 0.5_f64 / 0.00001_f64;
+        let resample_interval = 0.5_f64 / crate::libslic3r::scaling_factor();
         // ElephantFootCompensation.cpp:576-596
         for idx_contour in 0..=input_expoly.holes.len() {
             let poly: &mut Polygon = if idx_contour == 0 {
@@ -878,7 +878,7 @@ fn efc_expolygons_simplify(input: &ExPolygons) -> ExPolygons {
     }
     use crate::clipper as cl;
     // SCALED_EPSILON = scale_(EPSILON), a division by SCALING_FACTOR (libslic3r.h:58-84)
-    let tolerance = EPSILON / crate::libslic3r::SCALING_FACTOR;
+    let tolerance = EPSILON / crate::libslic3r::scaling_factor();
     let path_of = |points: &[Point]| -> cl::Path {
         points.iter().map(|p| cl::IntPoint::new(p.x as i32, p.y as i32)).collect()
     };

@@ -1058,7 +1058,7 @@ impl SupportParameters {
         // 129-134
         // Calculate a minimum support layer height as a minimum over all extruders, but not smaller than 10um.
         // scaled<coord_t>(0.01): coord_t(0.01 / SCALING_FACTOR)
-        this.support_layer_height_min = (0.01 / crate::libslic3r::SCALING_FACTOR) as i64 as f64;
+        this.support_layer_height_min = (0.01 / crate::libslic3r::scaling_factor()) as i64 as f64;
         for lh in cfg_floats(print_config, "min_layer_height") {
             this.support_layer_height_min = std_min(this.support_layer_height_min, std_max(0.01, lh));
         }
@@ -1286,7 +1286,7 @@ impl SupportParameters {
             tree_support_branch_diameter_double_wall = support_filament_strength as f64;
             // 0.25*sqr(scaled<double>(tree_support_branch_diameter_double_wall))*M_PI
             this.tree_branch_diameter_double_wall_area_scaled =
-                0.25 * sqr(tree_support_branch_diameter_double_wall / crate::libslic3r::SCALING_FACTOR) * std::f64::consts::PI;
+                0.25 * sqr(tree_support_branch_diameter_double_wall / crate::libslic3r::scaling_factor()) * std::f64::consts::PI;
         } else {
             // force double walls everywhere if wall count is larger than 1
             this.tree_branch_diameter_double_wall_area_scaled = if tree_support_wall_count > 1 { 0.1 } else { f64::MAX };
@@ -1296,7 +1296,7 @@ impl SupportParameters {
         this.independent_layer_height = cfg_bool(print_config, "independent_support_layer_height");
         // 370 `coordf_t support_expansion=0;`, 404 `const double thresh_big_overhang = scale_(10);`
         this.support_expansion = 0.;
-        this.thresh_big_overhang = 10. / crate::libslic3r::SCALING_FACTOR;
+        this.thresh_big_overhang = 10. / crate::libslic3r::scaling_factor();
         Ok(this)
     }
 
@@ -1402,7 +1402,7 @@ impl Default for SupportParameters {
             // (Point.hpp:527): `double(5.0 / SCALING_FACTOR)` — a plain float
             // division with NO flooring (unlike scale_()/scale()). Mirror that.
             tree_branch_diameter_double_wall_area_scaled: 0.25
-                * sqr(5.0 / crate::libslic3r::SCALING_FACTOR)
+                * sqr(5.0 / crate::libslic3r::scaling_factor())
                 * std::f64::consts::PI,
             raft_angle_1st_layer: 0.0,
             raft_angle_base: 0.0,

@@ -37,7 +37,7 @@ use crate::geometry::{
     convex_hull_expolygons, get_extents_polygons, to_polylines_expoly, BoundingBox, ExPolygon,
     ExPolygons, Polygon, Polygons,
 };
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::min_area_bounding_box::{MinAreaBoundigBox, PolygonLevel};
 use rayon::prelude::*;
 use crate::sla::indexed_mesh::{IndexedMesh, Vec3d};
@@ -736,7 +736,7 @@ impl<'a> SupportPointGenerator<'a> {
         // SupportPointGenerator.cpp:316
         // auto areafn = [](double sum, auto &p) { return sum + p.area() * SCALING_FACTOR * SCALING_FACTOR; };
         let areafn =
-            |sum: f64, p: &ExPolygon| sum + p.area() * SCALING_FACTOR * SCALING_FACTOR;
+            |sum: f64, p: &ExPolygon| sum + p.area() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor();
 
         // SupportPointGenerator.cpp:318
         current = s.supports_force_total();
@@ -793,8 +793,8 @@ impl<'a> SupportPointGenerator<'a> {
             // SupportPointGenerator.cpp:554
             let rotbox = MinAreaBoundigBox::from_polygon(&chull, PolygonLevel::PcConvex);
             // SupportPointGenerator.cpp:555 — Vec2d bbdim = {unscaled(rotbox.width()), unscaled(rotbox.height())};
-            let mut bbdim_x: f64 = rotbox.width() * SCALING_FACTOR;
-            let mut bbdim_y: f64 = rotbox.height() * SCALING_FACTOR;
+            let mut bbdim_x: f64 = rotbox.width() * crate::libslic3r::scaling_factor();
+            let mut bbdim_y: f64 = rotbox.height() * crate::libslic3r::scaling_factor();
 
             // SupportPointGenerator.cpp:557
             if bbdim_x > bbdim_y {
@@ -944,14 +944,14 @@ fn make_layers<'slc>(
         layer.islands.reserve(islands.len());
         // SupportPointGenerator.cpp:148-154
         for island in islands {
-            let area: f32 = (island.area() * SCALING_FACTOR * SCALING_FACTOR) as f32;
+            let area: f32 = (island.area() * crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor()) as f32;
             if area >= pixel_area {
                 // FIXME this is not a correct centroid of a polygon with holes.
                 let centroid_pt = island.contour.centroid();
                 // unscaled<float>(...) = v.cast<float>() * float(SCALING_FACTOR)
                 let centroid = Vec2f::new(
-                    centroid_pt.x as f32 * SCALING_FACTOR as f32,
-                    centroid_pt.y as f32 * SCALING_FACTOR as f32,
+                    centroid_pt.x as f32 * crate::libslic3r::scaling_factor() as f32,
+                    centroid_pt.y as f32 * crate::libslic3r::scaling_factor() as f32,
                 );
                 layer.islands.push(Structure::new(
                     layer.layer_id,
@@ -994,11 +994,11 @@ fn make_layers<'slc>(
         let safe_angle: f32 = 35. * (std::f32::consts::PI / 180.);
         // SupportPointGenerator.cpp:169 — scaled<float>(v) = v / float(SCALING_FACTOR)
         let between_layers_offset: f32 =
-            (layer_height * safe_angle.tan()) / SCALING_FACTOR as f32;
+            (layer_height * safe_angle.tan()) / crate::libslic3r::scaling_factor() as f32;
         // SupportPointGenerator.cpp:170 — smaller number - less supports
         let slope_angle: f32 = 75. * (std::f32::consts::PI / 180.);
         // SupportPointGenerator.cpp:171
-        let slope_offset: f32 = (layer_height * slope_angle.tan()) / SCALING_FACTOR as f32;
+        let slope_offset: f32 = (layer_height * slope_angle.tan()) / crate::libslic3r::scaling_factor() as f32;
         // SupportPointGenerator.cpp:172 — FIXME This has a quadratic time
         // complexity, it will be excessively slow for many tiny islands.
         for (top_idx, top) in layer_above.islands.iter_mut().enumerate() {
@@ -1033,12 +1033,12 @@ fn make_layers<'slc>(
                     // (geo-clipper uses fixed scale 1000, not coord_t precision)
                     let mut dangl_mask: ExPolygons = offset_polygons(
                         &bottom_polygons,
-                        between_layers_offset as f64 * SCALING_FACTOR,
+                        between_layers_offset as f64 * crate::libslic3r::scaling_factor(),
                         OffsetJoinType::Square,
                     );
                     let mut overh_mask: ExPolygons = offset_polygons(
                         &bottom_polygons,
-                        slope_offset as f64 * SCALING_FACTOR,
+                        slope_offset as f64 * crate::libslic3r::scaling_factor(),
                         OffsetJoinType::Square,
                     );
 
@@ -1077,7 +1077,7 @@ fn make_layers<'slc>(
                     }
                     top.overhangs = overhangs_sorted;
                     // SupportPointGenerator.cpp:218
-                    top.overhangs_area *= (SCALING_FACTOR * SCALING_FACTOR) as f32;
+                    top.overhangs_area *= (crate::libslic3r::scaling_factor() * crate::libslic3r::scaling_factor()) as f32;
                 }
             }
         }
@@ -1185,7 +1185,7 @@ pub fn sample_expolygon_boundary(
     _rng: &mut Mt19937,
 ) {
     // SupportPointGenerator.cpp:402 — double point_stepping_scaled = scale_(1.f) / samples_per_mm;
-    let point_stepping_scaled: f64 = (1.0f64 / SCALING_FACTOR) / samples_per_mm as f64;
+    let point_stepping_scaled: f64 = (1.0f64 / crate::libslic3r::scaling_factor()) / samples_per_mm as f64;
     // SupportPointGenerator.cpp:403-405
     for i_contour in 0..=expoly.holes.len() {
         let contour: &Polygon = if i_contour == 0 {
@@ -1199,8 +1199,8 @@ pub fn sample_expolygon_boundary(
         // SupportPointGenerator.cpp:408-410 — unscale<float>(v) = float(v) * float(SCALING_FACTOR)
         for pt in &pts {
             out.push(Vec2f::new(
-                pt.x as f32 * SCALING_FACTOR as f32,
-                pt.y as f32 * SCALING_FACTOR as f32,
+                pt.x as f32 * crate::libslic3r::scaling_factor() as f32,
+                pt.y as f32 * crate::libslic3r::scaling_factor() as f32,
             ));
         }
     }

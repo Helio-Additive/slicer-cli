@@ -12,7 +12,7 @@ use super::csg_mesh::{
     get_mesh, get_operation, get_stack_operation, get_transform, CSGPart, CSGStackOp, CSGType,
 };
 use crate::geometry::{ExPolygon, Transform3D};
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::triangle_mesh_slicer::{slice_mesh_ex, MeshSlicingParamsEx};
 
 /// Type alias for a vector of ExPolygons (one layer of sliced polygons).
@@ -231,7 +231,7 @@ pub fn slice_csgmesh_ex(
         // signed area (scaled coord_t units), matching the C++ `area()` units
         // so the SCALED_EPSILON^2 threshold compares like-for-like.
         slice.retain(|p: &ExPolygon| {
-            !(p.area() < (SCALED_EPSILON as f64) * (SCALED_EPSILON as f64))
+            !(p.area() < (scaled_epsilon() as f64) * (scaled_epsilon() as f64))
         });
         // SliceCSGMesh.hpp:123  slice = union_ex(slice);
         *slice = crate::clipper_utils::union_ex(slice);

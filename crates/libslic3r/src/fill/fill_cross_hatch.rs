@@ -16,7 +16,7 @@ use super::{connect_infill_expolygon, multiline_fill, FillParams};
 use crate::clipper_utils::intersection_pl;
 use crate::geometry::{align_to_grid_point, BoundingBox, ExPolygon, Point, PointF, Polyline};
 use crate::shortest_path::chain_polylines;
-use crate::{Coord, CoordF, SCALING_FACTOR};
+use crate::{Coord, CoordF};
 
 // FillCrossHatch.cpp:8 — namespace Slic3r
 
@@ -28,7 +28,7 @@ const EPSILON: f64 = 1e-4;
 /// `coord_t`.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / SCALING_FACTOR
+    val / crate::units_per_mm()
 }
 
 /// `Point(double x, double y)` — Point.hpp:179

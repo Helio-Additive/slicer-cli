@@ -166,6 +166,7 @@ mod tests {
 
     #[test]
     fn external_files_resolve_the_native_machine_process_and_filament_parents() {
+        crate::engine_choice::install_default();
         let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("references/BambuStudio/resources/profiles");
         let work = tempfile::tempdir().unwrap();
         let file = work.path().join("settings.json");

@@ -195,7 +195,7 @@ pub fn collect_slices_outer(layer: &crate::layer::Layer) -> Polygons {
 // static const double length_thresh_well_supported = scale_(6);  // min: 6mm
 pub fn length_thresh_well_supported() -> f64 {
     // libslic3r.h:81 `scale_(val)`: `val / SCALING_FACTOR`
-    6. / crate::libslic3r::SCALING_FACTOR
+    6. / crate::libslic3r::scaling_factor()
 }
 // SupportMaterial.cpp:1399
 // static const double area_thresh_well_supported = SQ(length_thresh_well_supported);  // min: 6x6=36mm^2
@@ -416,7 +416,7 @@ pub use material::*;
 pub mod debug {
     use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType};
     use crate::geometry::{Point, Polygons};
-    use crate::libslic3r::SCALING_FACTOR;
+    
     use crate::print::faithful as pf;
     use crate::support::support_common::{cu, cu_polygon, get_extents_polygons_bbox, BBox};
     use crate::support::support_layer::{SupporLayerType, SupportGeneratorLayerStorage};
@@ -425,7 +425,7 @@ pub mod debug {
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
     fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
 
     /// SupportMaterial.cpp:75-88
@@ -570,7 +570,7 @@ pub mod material {
     use crate::flow::{Flow, FlowRole};
     use crate::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline, Polylines};
     use crate::layer::{Layer, LayerRegion};
-    use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+    use crate::libslic3r::{EPSILON};
     use crate::print::faithful as pf;
     use crate::print_config::config_def::DynamicPrintConfig;
     use crate::print_config::enums::SupportType;
@@ -593,7 +593,7 @@ pub mod material {
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
     fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
     /// libslic3r.h `SCALED_EPSILON`: `scale_(EPSILON)`
     #[inline]
@@ -3528,7 +3528,7 @@ pub mod grid {
     use crate::config::ConfigOptionResolver;
     use crate::flow::Flow;
     use crate::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons};
-    use crate::libslic3r::SCALING_FACTOR;
+    
     use crate::print_config::config_def::DynamicPrintConfig;
     use crate::sla::agg::color_gray::Gray8;
     use crate::sla::agg::path_storage::PathStorage;
@@ -3556,7 +3556,7 @@ pub mod grid {
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
     fn scale_(val: f64) -> f64 {
-        val / SCALING_FACTOR
+        val / crate::libslic3r::scaling_factor()
     }
 
     /// `Vec2i`

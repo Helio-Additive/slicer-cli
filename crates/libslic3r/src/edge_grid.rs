@@ -518,7 +518,7 @@ impl EdgeGrid {
         let iyb = q2.y / res;
 
         // EdgeGrid.hpp:326 — const double eps = scale_(10 * EPSILON).
-        let eps = (10.0 * crate::libslic3r::EPSILON * crate::SCALING_FACTOR) as i64;
+        let eps = (10.0 * crate::libslic3r::EPSILON * crate::units_per_mm()) as i64;
 
         // (cell_x, cell_y, point) triples. C++ pushes the unmodified endpoint first.
         let mut start_pos: Vec<(i64, i64, Point)> = vec![(ix, iy, q1)];

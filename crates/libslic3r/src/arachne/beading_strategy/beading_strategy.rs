@@ -160,7 +160,7 @@ pub trait BeadingStrategy: Send + Sync {
             // value (999) is well within int32 range, so width does not affect this.
             // libslic3r.h:58 -> C++ SCALING_FACTOR = 0.00001 (crate::SCALING_FACTOR
             // is its reciprocal 100_000.0, so we use the C++ literal directly).
-            return (0.01 / 0.00001) as Coord;
+            return (0.01 / crate::libslic3r::scaling_factor()) as Coord;
         }
         // BeadingStrategy.cpp:35
         // C++:     return default_transition_length;

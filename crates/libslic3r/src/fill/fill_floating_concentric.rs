@@ -39,7 +39,7 @@ use crate::flow::Flow;
 use crate::geometry::{
     get_extents, BoundingBox, ExPolygons, Point, Polygon, Polygons, ThickPolyline,
 };
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::utils::prev_idx_modulo;
 
 /// FFC_OVERRIDE (on): `slicer_cli` compiles
@@ -416,7 +416,7 @@ pub fn floating_thick_polyline_to_extrusion_paths(
         let unscaled_w = if crate::faithful_gate("UNSCALE_FLOAT") {
             crate::variable_width::unscale_float(width)
         } else {
-            (width as f32) / (crate::SCALING_FACTOR as f32)
+            (width as f32) / (crate::units_per_mm() as f32)
         };
         // C++ `float(1. - 0.25 * PI)`: the inner expression is evaluated in double,
         // then cast to float.
@@ -460,7 +460,7 @@ pub fn floating_thick_polyline_to_extrusion_paths(
         // FillFloatingConcentric.cpp:91
         let line_len: CoordF = line.length();
         // FillFloatingConcentric.cpp:92
-        if line_len < SCALED_EPSILON {
+        if line_len < scaled_epsilon() {
             i += 1;
             continue;
         }
@@ -513,7 +513,7 @@ pub fn floating_thick_polyline_to_extrusion_paths(
                 // FillFloatingConcentric.cpp:118
                 path.polyline.append_point(lines[i as usize].a);
                 // FillFloatingConcentric.cpp:119
-                if length > SCALED_EPSILON {
+                if length > scaled_epsilon() {
                     // FillFloatingConcentric.cpp:120-121
                     if if ffc_override() {
                         is_floating
@@ -666,7 +666,7 @@ pub fn floating_thick_polyline_to_extrusion_paths(
         // FillFloatingConcentric.cpp:193
         path.polyline.append_point(lines[final_size - 1].b);
         // FillFloatingConcentric.cpp:194
-        if length > SCALED_EPSILON {
+        if length > scaled_epsilon() {
             // FillFloatingConcentric.cpp:195-196
             if if ffc_override() {
                 is_floating

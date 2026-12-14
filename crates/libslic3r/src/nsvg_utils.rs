@@ -123,7 +123,7 @@ impl NSVGLineParams {
             // constant) precisely so that `crate::scale(v) == C++ scale_(v) ==
             // v * 100000`. Hence the faithful numeric value here is
             // `crate::SCALING_FACTOR`, NOT `1. / crate::SCALING_FACTOR`.
-            scale: crate::SCALING_FACTOR,
+            scale: crate::units_per_mm(),
             // NSVGUtils.hpp:32  bool is_y_negative = true;
             is_y_negative: true,
             // NSVGUtils.hpp:42  arc_tolerance(std::pow(tesselation_tolerance, 1/3.))
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(p.max_level, 10);
         // NSVGUtils.hpp:29  scale = 1. / SCALING_FACTOR; with C++ SCALING_FACTOR =
         // 0.00001 this is the literal value 100000.0 == crate::SCALING_FACTOR.
-        assert_eq!(p.scale, crate::SCALING_FACTOR);
+        assert_eq!(p.scale, crate::units_per_mm());
         assert!(p.is_y_negative);
         assert_eq!(p.arc_tolerance, 10.0_f64.powf(1.0 / 3.0));
         assert_eq!(p.max_heal_iteration, 10);

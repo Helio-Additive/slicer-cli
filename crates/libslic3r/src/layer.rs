@@ -201,7 +201,7 @@ pub(crate) fn print_object_bounding_box(
     mesh: &crate::triangle_mesh::TriangleMesh,
 ) -> Option<crate::geometry::BoundingBox> {
     let bbox = mesh.compute_bounding_box();
-    let inv_scaling_factor = 1.0f64 / 0.00001f64;
+    let inv_scaling_factor = 1.0f64 / crate::libslic3r::scaling_factor();
     let size_x = ((bbox.max.x as f64 - bbox.min.x as f64) * inv_scaling_factor) as crate::Coord;
     let size_y = ((bbox.max.y as f64 - bbox.min.y as f64) * inv_scaling_factor) as crate::Coord;
     let mut out = crate::geometry::BoundingBox::empty();
@@ -917,12 +917,12 @@ impl LayerRegion {
                 .as_deref()
                 .expect("config hierarchy not wired — call wire_layer_hierarchy")
                 .minimum_sparse_infill_area;
-            let scale_factor = crate::SCALING_FACTOR as f64;
+            let scale_factor = crate::units_per_mm() as f64;
             // LayerRegion.cpp:943 — double min_area = scale_(scale_(minimum_sparse_infill_area.value));
             // scale_(v) is v / SCALING_FACTOR, a division by 0.00001
             // (libslic3r.h:58-84), and min_area stays a double.
             let min_area: f64 = if prepare_pin {
-                (minimum_sparse_infill_area / 0.00001) / 0.00001
+                (minimum_sparse_infill_area / crate::libslic3r::scaling_factor()) / crate::libslic3r::scaling_factor()
             } else {
                 (minimum_sparse_infill_area * scale_factor * scale_factor) as i64 as f64
             };
@@ -1506,11 +1506,11 @@ impl LayerRegion {
             // (PG.cpp:1329-1334); halving in DOUBLE, +ClipperSafetyOffset(10)
             // in the scaled expr before the f32 boundary.
             let (bmin, bmax) = if crate::faithful_gate("F1_UNION") {
-                let w_sc = (perimeter_width / 0.00001).trunc();
-                let s_sc = (perimeter_spacing / 0.00001).trunc();
+                let w_sc = (perimeter_width / crate::libslic3r::scaling_factor()).trunc();
+                let s_sc = (perimeter_spacing / crate::libslic3r::scaling_factor()).trunc();
                 (
-                    0.2 * w_sc * (1.0 - 0.4) / crate::SCALING_FACTOR,
-                    2.0 * s_sc / crate::SCALING_FACTOR,
+                    0.2 * w_sc * (1.0 - 0.4) / crate::units_per_mm(),
+                    2.0 * s_sc / crate::units_per_mm(),
                 )
             } else {
                 (min, max)
@@ -1520,9 +1520,9 @@ impl LayerRegion {
                 eprintln!(
                     "GFPARAM lid={} min={:.6} max={:.6} half_min={:.6}",
                     self.layer_id,
-                    bmin / crate::SCALING_FACTOR.recip(),
-                    bmax / crate::SCALING_FACTOR.recip(),
-                    (bmin / 2.0) / crate::SCALING_FACTOR.recip()
+                    bmin / crate::units_per_mm().recip(),
+                    bmax / crate::units_per_mm().recip(),
+                    (bmin / 2.0) / crate::units_per_mm().recip()
                 );
             }
             let gfdump = |tag: &str, v: &ExPolygons| {
@@ -1590,8 +1590,8 @@ impl LayerRegion {
                     // (PG.cpp:864-865 scaled_width/scaled_spacing = trunc(v/1e-5),
                     // :1329-1330 min = 0.2*W*(1-0.4), max = 2.*S) — recompute here
                     // instead of the mm×1e5 roundtrip which drifts ulps.
-                    let w_sc = (perimeter_width / 0.00001).trunc();
-                    let s_sc = (perimeter_spacing / 0.00001).trunc();
+                    let w_sc = (perimeter_width / crate::libslic3r::scaling_factor()).trunc();
+                    let s_sc = (perimeter_spacing / crate::libslic3r::scaling_factor()).trunc();
                     ex.medial_axis_scaled(0.2 * w_sc * (1.0 - 0.4), 2.0 * s_sc, &mut polylines);
                 } else {
                     ex.medial_axis(min, max, &mut polylines);
@@ -3861,7 +3861,7 @@ impl Layer {
                 let region_id = surface_fill.region_id;
                 // Fill.cpp:787  f->loop_clipping = coord_t(scale_(nozzle_diameter) * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER)
                 let loop_clipping = ((surface_fill.params.flow.nozzle_diameter()
-                    / crate::libslic3r::SCALING_FACTOR)
+                    / crate::libslic3r::scaling_factor())
                     * 0.15) as crate::Coord;
                 // Fill.cpp:789-803
                 let mut fp = crate::fill::FillParams::new();
@@ -3972,7 +3972,7 @@ impl Layer {
                     let unioned = crate::clipper_utils::union_ex(lower_internal_areas);
                     crate::clipper_utils::shrink(
                         &unioned,
-                        crate::libslic3r::SCALED_EPSILON / crate::SCALING_FACTOR,
+                        crate::libslic3r::scaled_epsilon() / crate::units_per_mm(),
                         crate::clipper_utils::OffsetJoinType::Miter,
                     )
                 } else {
@@ -4276,9 +4276,9 @@ impl Layer {
                 // never sets f->overlap): the division by 0.00001 and the float, behind faithful_gate
                 // FILL_SCALE_DIV_PIN; off: the multiplication by 1e5 in double.
                 let delta = if crate::faithful_gate("FILL_SCALE_DIV_PIN") {
-                    (((-0.5f64).mul_add(gyroid_spacing, 0.0) / crate::libslic3r::SCALING_FACTOR) as f32) as f64
+                    (((-0.5f64).mul_add(gyroid_spacing, 0.0) / crate::libslic3r::scaling_factor()) as f32) as f64
                 } else {
-                    -0.5 * gyroid_spacing * crate::SCALING_FACTOR
+                    -0.5 * gyroid_spacing * crate::units_per_mm()
                 };
                 // Fill.cpp:835-847 calls fill_surface_extrusion once per original surface.
                 // FillBase.cpp:99-110, 127-170 gathers its offset islands into one collection.
@@ -4297,7 +4297,7 @@ impl Layer {
             };
             for expoly in surface_expolygons {
                 let dbg_area = if fsdbg {
-                    expoly.area() / (crate::SCALING_FACTOR * crate::SCALING_FACTOR)
+                    expoly.area() / (crate::units_per_mm() * crate::units_per_mm())
                 } else {
                     0.0
                 };
@@ -4536,7 +4536,7 @@ impl Layer {
                                         let pts: Vec<String> = pl
                                             .points
                                             .iter()
-                                            .map(|p| format!("({:.2},{:.2})", p.x as f64 * crate::libslic3r::SCALING_FACTOR, p.y as f64 * crate::libslic3r::SCALING_FACTOR))
+                                            .map(|p| format!("({:.2},{:.2})", p.x as f64 * crate::libslic3r::scaling_factor(), p.y as f64 * crate::libslic3r::scaling_factor()))
                                             .collect();
                                         eprintln!("FSSOUT z={} pl={} n={} {}", zq, pi, pl.points.len(), pts.join(" "));
                                     }
@@ -4876,7 +4876,7 @@ impl Layer {
                                             std::sync::atomic::Ordering::Relaxed,
                                         );
                                     }
-                                    let d_um = dist_to_edges(&p) / crate::SCALING_FACTOR * 1000.0;
+                                    let d_um = dist_to_edges(&p) / crate::units_per_mm() * 1000.0;
                                     crate::fill::GEP_N.fetch_add(1, Relaxed);
                                     crate::fill::GEP_SUM_UM.fetch_add(d_um as usize, Relaxed);
                                     // R470: split the distance by CLASS. A clip CROSSING
@@ -4899,11 +4899,11 @@ impl Layer {
                                             let (d, ea, eb) = nearest_edge(&p);
                                             eprintln!(
                                                 "GEP_BAD pt=({},{}) dist={:.2}um nearest_edge=({},{})->({},{}) on_ring_vertex={} edge_len={:.1}um",
-                                                p.x, p.y, d / crate::SCALING_FACTOR * 1000.0,
+                                                p.x, p.y, d / crate::units_per_mm() * 1000.0,
                                                 ea.0, ea.1, eb.0, eb.1,
                                                 ring_pts.contains(&(p.x, p.y)),
                                                 (((eb.0-ea.0) as f64).hypot((eb.1-ea.1) as f64))
-                                                    / crate::SCALING_FACTOR * 1000.0,
+                                                    / crate::units_per_mm() * 1000.0,
                                             );
                                         }
                                     }
@@ -5076,7 +5076,7 @@ impl Layer {
                 if fsdbg {
                     use std::sync::atomic::Ordering::Relaxed;
                     let l: f64 =
-                        polylines.iter().map(|p| p.length()).sum::<f64>() / crate::SCALING_FACTOR;
+                        polylines.iter().map(|p| p.length()).sum::<f64>() / crate::units_per_mm();
                     crate::fill::SPARSE_OK_N.fetch_add(1, Relaxed);
                     crate::fill::SPARSE_OK_AREA.fetch_add((dbg_area * 1000.0) as usize, Relaxed);
                     crate::fill::SPARSE_OK_LEN.fetch_add((l * 1000.0) as usize, Relaxed);
@@ -5383,7 +5383,7 @@ impl Layer {
             // G2/G3 on the top surface (native: 113 arcs; without this Rust got 4).
             if is_monotonic_line && std::env::var("NOOVDBG").is_ok() {
                 let a_no: f64 = mono_no_overlap.iter().map(|e| e.area().abs()).sum::<f64>()
-                    / (crate::SCALING_FACTOR * crate::SCALING_FACTOR);
+                    / (crate::units_per_mm() * crate::units_per_mm());
                 eprintln!(
                     "NOOVDBG-R z={:.2} n_no={} a_no={:.4}",
                     self.print_z,
@@ -5465,10 +5465,10 @@ impl Layer {
                     // R278: same native band-delta quantization as the perimeter
                     // gap block (doubles from trunc(spacing/1e-5)).
                     let (bmin, bmax) = if crate::faithful_gate("F1_UNION") {
-                        let s_sc = (new_flow.spacing() / 0.00001).trunc();
+                        let s_sc = (new_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
                         (
-                            0.2 * s_sc * (1.0 - 0.4) / crate::SCALING_FACTOR,
-                            2.0 * s_sc / crate::SCALING_FACTOR,
+                            0.2 * s_sc * (1.0 - 0.4) / crate::units_per_mm(),
+                            2.0 * s_sc / crate::units_per_mm(),
                         )
                     } else {
                         (min, max)
@@ -5494,7 +5494,7 @@ impl Layer {
                             if crate::faithful_gate("MEDIALAXIS_NATIVE") {
                                 // Same scaled-domain recipe as the perimeter gap
                                 // block: doubles from trunc(spacing/1e-5).
-                                let s_sc = (new_flow.spacing() / 0.00001).trunc();
+                                let s_sc = (new_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
                                 ex.medial_axis_scaled(
                                     0.2 * s_sc * (1.0 - 0.4),
                                     2.0 * s_sc,
@@ -5636,7 +5636,7 @@ impl Layer {
         if !gapfill_areas.is_empty() && density >= 1.0 {
             // FillRectilinear.cpp:3703-3707, min / max from new_flow.scaled_spacing()
             // (the doubles of trunc(spacing / 1e-5)).
-            let s_sc = (new_flow.spacing() / 0.00001).trunc();
+            let s_sc = (new_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
             let min_sc = 0.2 * s_sc * (1.0 - 0.4);
             let max_sc = 2.0 * s_sc;
             let half_min = min_sc / 2.0;
@@ -5653,8 +5653,8 @@ impl Layer {
                 (offset2(-opening, opening), offset2(-(half_max as f32), wide_outer))
             } else {
                 let offset2 = |shrink, grow| offset2_clib(&gapfill_areas, shrink, grow, OffsetJoinType::Miter);
-                let min_mm = half_min / crate::SCALING_FACTOR;
-                let max_mm = half_max / crate::SCALING_FACTOR;
+                let min_mm = half_min / crate::units_per_mm();
+                let max_mm = half_max / crate::units_per_mm();
                 (offset2(min_mm, min_mm), offset2(max_mm, max_mm + 0.0001))
             };
             let mut gaps_ex = difference_clib(&opened_min, &wide_part);
@@ -5672,7 +5672,7 @@ impl Layer {
             // RESOLUTION / SCALING_FACTOR = 1250, so 125), not the print's `resolution`
             // (0.012 on the Benchy jobs gave 120). =0 keeps the earlier tolerance.
             let simplify_resolution = if crate::faithful_gate("GAP_DP_SCALED_RESOLUTION") {
-                (0.0125 / crate::libslic3r::SCALING_FACTOR) * 0.1
+                (0.0125 / crate::libslic3r::scaling_factor()) * 0.1
             } else {
                 crate::scale(resolution) as f64 * 0.1
             };
@@ -5726,7 +5726,7 @@ impl Layer {
             // set by Fill.cpp: 0), none for a bridge.
             if !gap_polylines.is_empty() && !crate::extrusion_entity::is_bridge(extrusion_role) {
                 // libslic3r.h SCALED_EPSILON = scale_(EPSILON), EPSILON = 1e-4.
-                let scaled_epsilon = 1e-4 / 0.00001;
+                let scaled_epsilon = 1e-4 / crate::libslic3r::scaling_factor();
                 gap_polylines.retain(|p| !(p.length() <= scaled_epsilon || p.length() < 0.0));
             } else {
                 gap_polylines.clear();
@@ -5736,7 +5736,7 @@ impl Layer {
         if !gap_polylines.is_empty() {
             collection.entities.clear();
             let flow_width = new_flow.width();
-            let link_max = 3.0 * (((flow_width as f32) as f64 / 0.00001) as i64) as f64;
+            let link_max = 3.0 * (((flow_width as f32) as f64 / crate::libslic3r::scaling_factor()) as i64) as f64;
             let island_end: Vec<usize> = if route_island_end.last() == Some(&route_lines.len()) {
                 route_island_end.to_vec()
             } else {
@@ -6134,9 +6134,9 @@ impl Layer {
                         surface_fill.params.flow.spacing()
                     };
                     let delta = if anchor_gyroid_pin {
-                        (((-0.5f64).mul_add(spacing, 0.0) / crate::libslic3r::SCALING_FACTOR) as f32) as f64
+                        (((-0.5f64).mul_add(spacing, 0.0) / crate::libslic3r::scaling_factor()) as f32) as f64
                     } else {
-                        -0.5 * spacing * crate::SCALING_FACTOR
+                        -0.5 * spacing * crate::units_per_mm()
                     };
                     let islands = crate::clipper_utils::offset_expolygons_clib_scaled(
                         std::slice::from_ref(&expoly),
@@ -6219,7 +6219,7 @@ impl Layer {
                         rect_connected = true;
                         // Fill.cpp:943 `f->loop_clipping = coord_t(scale_(nozzle_diameter) * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER)`
                         let loop_clipping = ((surface_fill.params.flow.nozzle_diameter()
-                            / crate::libslic3r::SCALING_FACTOR)
+                            / crate::libslic3r::scaling_factor())
                             * 0.15) as crate::Coord;
                         // Fill.cpp:948-958
                         let mut fp = crate::fill::FillParams::new();
@@ -6536,7 +6536,10 @@ impl LayerRegion {
 
 // Layer.cpp:11 `static const int Continuitious_length = scale_(0.01);`: 0.01 / 0.00001 is
 // 999.9999999999999 in double, 999 as an int.
-const CONTINUITIOUS_LENGTH_PIN: i32 = (0.01 / crate::libslic3r::SCALING_FACTOR) as i32;
+#[inline]
+fn continuitious_length_pin() -> i32 {
+    (0.01 / crate::libslic3r::scaling_factor()) as i32
+}
 // Layer.cpp:12 `static const int dist_scale_threshold = 1.2;`: 1 as an int.
 #[allow(non_upper_case_globals)]
 const dist_scale_threshold: i32 = 1.2 as i32;
@@ -6788,7 +6791,7 @@ impl Layer {
                 //if the countor is loop
                 if prev_node.node_contour.is_loop {
                     while end >= 0 {
-                        if polyline_length(&continuitious_pl) >= CONTINUITIOUS_LENGTH_PIN as f64 {
+                        if polyline_length(&continuitious_pl) >= continuitious_length_pin() as f64 {
                             node.lower_node_ids.push(prev_node.node_id);
                             prev_node.upper_node_ids.push(node.node_id);
                             conntiouitious_flag = true;
@@ -6832,7 +6835,7 @@ impl Layer {
                         continue;
                     }
 
-                    if continuitious_pl.is_empty() || polyline_length(&continuitious_pl) < CONTINUITIOUS_LENGTH_PIN as f64 {
+                    if continuitious_pl.is_empty() || polyline_length(&continuitious_pl) < continuitious_length_pin() as f64 {
                         continuitious_pl.clear();
                         start += 1;
                         continue;
@@ -6844,7 +6847,7 @@ impl Layer {
                     break;
                 }
 
-                if polyline_length(&continuitious_pl) >= CONTINUITIOUS_LENGTH_PIN as f64 {
+                if polyline_length(&continuitious_pl) >= continuitious_length_pin() as f64 {
                     node.lower_node_ids.push(prev_node.node_id);
                     prev_node.upper_node_ids.push(node.node_id);
                 }
@@ -6910,7 +6913,7 @@ impl Layer {
     /// `spiral_mode`, `enable_arc_fitting`, `scaled<double>(resolution)`.
     fn simplify_support_print_params(&self) -> (bool, bool, f64) {
         let print_config = self.print_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy");
-        (print_config.spiral_vase, print_config.arc_fitting_enabled, print_config.resolution / crate::libslic3r::SCALING_FACTOR)
+        (print_config.spiral_vase, print_config.arc_fitting_enabled, print_config.resolution / crate::libslic3r::scaling_factor())
     }
 
     /// Layer.cpp:622-636 `void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection)`
@@ -6933,7 +6936,7 @@ impl Layer {
         let (spiral_mode, enable_arc_fitting, scaled_resolution) = self.simplify_support_print_params();
 
         if enable_arc_fitting && !spiral_mode {
-            path.simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
+            path.simplify_by_fitting_arc(scaled_support_resolution());
         } else {
             path.simplify(scaled_resolution);
         }
@@ -6946,7 +6949,7 @@ impl Layer {
 
         for i in 0..multipath.paths.len() {
             if enable_arc_fitting && !spiral_mode {
-                multipath.paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
+                multipath.paths[i].simplify_by_fitting_arc(scaled_support_resolution());
             } else {
                 multipath.paths[i].simplify(scaled_resolution);
             }
@@ -6960,7 +6963,7 @@ impl Layer {
 
         for i in 0..loop_.paths.len() {
             if enable_arc_fitting && !spiral_mode {
-                loop_.paths[i].simplify_by_fitting_arc(SCALED_SUPPORT_RESOLUTION);
+                loop_.paths[i].simplify_by_fitting_arc(scaled_support_resolution());
             } else {
                 loop_.paths[i].simplify(scaled_resolution);
             }
@@ -6978,7 +6981,10 @@ impl Layer {
 
 /// libslic3r.h:68-69 `#define SCALED_SUPPORT_RESOLUTION (SUPPORT_RESOLUTION / SCALING_FACTOR)`, with
 /// `SUPPORT_RESOLUTION = 0.0375`.
-const SCALED_SUPPORT_RESOLUTION: f64 = 0.0375 / crate::libslic3r::SCALING_FACTOR;
+#[inline]
+fn scaled_support_resolution() -> f64 {
+    0.0375 / crate::libslic3r::scaling_factor()
+}
 
 impl crate::print::faithful::SupportLayer {
     /// Layer.hpp:374 `void simplify_support_extrusion_path() { this->simplify_support_entity_collection(&support_fills); }`

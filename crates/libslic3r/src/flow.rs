@@ -343,7 +343,7 @@ impl Flow {
         // `last` inset by 0.5 units, which moved EVERY WallToolPaths input point
         // (AWIN median drift 1.00 unit/pt).
         if crate::faithful_gate("FLOW_SCALED_TRUNC") {
-            ((self.width as f32) as f64 / crate::libslic3r::SCALING_FACTOR) as Coord
+            ((self.width as f32) as f64 / crate::libslic3r::scaling_factor()) as Coord
         } else {
             scale(self.width)
         }
@@ -369,7 +369,7 @@ impl Flow {
     pub fn scaled_spacing(&self) -> Coord {
         // R775 — see scaled_width: native truncates double(f32 spacing)/1e-5.
         if crate::faithful_gate("FLOW_SCALED_TRUNC") {
-            ((self.spacing as f32) as f64 / crate::libslic3r::SCALING_FACTOR) as Coord
+            ((self.spacing as f32) as f64 / crate::libslic3r::scaling_factor()) as Coord
         } else {
             scale(self.spacing)
         }
@@ -1360,7 +1360,7 @@ mod tests {
         let spacing = flow.spacing();
         assert_eq!(
             flow.scaled_spacing(),
-            ((spacing as f32) as f64 / crate::libslic3r::SCALING_FACTOR) as Coord
+            ((spacing as f32) as f64 / crate::libslic3r::scaling_factor()) as Coord
         );
     }
 

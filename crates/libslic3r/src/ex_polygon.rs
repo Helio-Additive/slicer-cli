@@ -29,7 +29,7 @@ use crate::geometry::{
     remove_sticks_polygons as polygons_remove_sticks, to_polylines_expoly, BoundingBox, ExPolygon,
     ExPolygons, Line, Point, Polygon, Polyline,
 };
-use crate::libslic3r::{EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON};
 use crate::Coord;
 
 // ExPolygon.cpp:14  namespace Slic3r {
@@ -482,10 +482,10 @@ impl ExPolygon {
         );
         // ExPolygon.cpp:421
         // Ixx = Ixx * pow(SCALING_FACTOR, 4);
-        ixx *= SCALING_FACTOR.powi(4);
+        ixx *= crate::libslic3r::scaling_factor().powi(4);
         // ExPolygon.cpp:422
         // Iyy = Iyy * pow(SCALING_FACTOR, 4);
-        iyy *= SCALING_FACTOR.powi(4);
+        iyy *= crate::libslic3r::scaling_factor().powi(4);
 
         // ExPolygon.cpp:424
         // auto bbox = get_extents(*this);
@@ -498,8 +498,8 @@ impl ExPolygon {
         // ExPolygon.cpp:427
         // double height_to_area = std::max(height / Ixx * (bboxY * SCALING_FACTOR), height / Iyy * (bboxX * SCALING_FACTOR)) * height / 1920;
         let height_to_area = f64::max(
-            height / ixx * (bbox_y * SCALING_FACTOR),
-            height / iyy * (bbox_x * SCALING_FACTOR),
+            height / ixx * (bbox_y * crate::libslic3r::scaling_factor()),
+            height / iyy * (bbox_x * crate::libslic3r::scaling_factor()),
         ) * height
             / 1920.0;
 
@@ -1265,7 +1265,7 @@ impl ToPoints for Vec<ExPolygon> {
 /// (`unscaled(p)` = `p.cast<double>() * SCALING_FACTOR`, a multiplication).
 pub fn to_unscaled_linesf(src: &[ExPolygon]) -> Vec<crate::geometry::LineF> {
     use crate::geometry::{LineF, PointF};
-    let unscaled = |p: &Point| PointF::new(p.x as f64 * SCALING_FACTOR, p.y as f64 * SCALING_FACTOR);
+    let unscaled = |p: &Point| PointF::new(p.x as f64 * crate::libslic3r::scaling_factor(), p.y as f64 * crate::libslic3r::scaling_factor());
     let mut lines: Vec<LineF> = Vec::with_capacity(count_points(src));
     for it_expoly in src {
         for i in 0..=it_expoly.holes.len() {

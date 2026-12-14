@@ -29,7 +29,7 @@ const NULLPTR: usize = usize::MAX;
 // std::numeric_limits<size_t>::max()
 const SIZE_MAX: usize = usize::MAX;
 // libslic3r.h SCALED_EPSILON
-const SCALED_EPSILON: f64 = crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 
 // Convert a Point (scaled i64 coords) to a [f64; 2] (the C++ `.cast<double>()`).
 #[inline]
@@ -1092,7 +1092,7 @@ where
                         dist += chains.borrow_mut().chain_flip_penalty(end_point2_chain_id);
                     }
                     let dout = end_points.borrow()[end_point1].distance_out;
-                    if (dist - dout).abs() > SCALED_EPSILON {
+                    if (dist - dout).abs() > scaled_epsilon() {
                         // The distance changed due to flipping of one of the chains. Refresh this end point in the queue.
                         valid = false;
                     }

@@ -393,7 +393,7 @@ fn run_object(r: &mut Run, scenario: usize) -> bool {
         let layer = &obj.m_layers[i];
         let lr = &layer.regions()[0];
         let mut areas: Polygons = Vec::new();
-        collect_bridging_perimeter_areas(&lr.perimeters, (gap_xy / libslic3r::libslic3r::SCALING_FACTOR) as f32, &mut areas);
+        collect_bridging_perimeter_areas(&lr.perimeters, (gap_xy / libslic3r::libslic3r::scaling_factor()) as f32, &mut areas);
         r.out(format!(
             "{s} internal {i} {} {} {} {}",
             hb(has_bridging_extrusions(layer)),

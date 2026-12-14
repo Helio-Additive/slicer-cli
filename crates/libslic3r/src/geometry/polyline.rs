@@ -736,13 +736,13 @@ impl Polyline {
         }
 
         // Polyline.cpp:305-308
-        if length < crate::libslic3r::SCALED_EPSILON {
+        if length < crate::libslic3r::scaled_epsilon() {
             p1.clear();
             p1.append_point(self.first_point());
             *p2 = self.clone();
         // Polyline.cpp:309-312 — is_approx(length, this->length(), SCALED_EPSILON)
         // libslic3r.h:288 is_approx(a, b, precision) = fabs(a - b) < precision
-        } else if (length - self.length()).abs() < crate::libslic3r::SCALED_EPSILON {
+        } else if (length - self.length()).abs() < crate::libslic3r::scaled_epsilon() {
             p2.clear();
             p2.append_point(self.last_point());
             *p1 = self.clone();

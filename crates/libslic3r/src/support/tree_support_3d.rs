@@ -37,9 +37,9 @@ use crate::support::tree_support_settings::{
     AreaIncreaseSettings, AvoidanceTypeCompact as AvoidanceType, LineStatus, SupportElement,
     SupportElementState, TreeSupportSettings,
 };
-use crate::libslic3r::SCALED_EPSILON;
+use crate::libslic3r::scaled_epsilon;
 use crate::utils::round_up_divide;
-use crate::{scale, unscale, Coord, CoordF, SCALING_FACTOR};
+use crate::{scale, unscale, Coord, CoordF};
 
 // TreeSupport3D.cpp:67
 pub type LineInformation = Vec<(Point, LineStatus)>;
@@ -71,7 +71,7 @@ fn vol_avoidance(t: AvoidanceType) -> VolAvoidanceType {
 fn tiny_area_threshold() -> CoordF {
     // scaled<double>(0.001): FloatingOnly overload (Point.hpp:527) = v / SCALING_FACTOR
     // with no rounding, kept as double.
-    let s = 0.001 * SCALING_FACTOR; // == 100.0
+    let s = 0.001 * crate::units_per_mm(); // == 100.0
     s * s
 }
 
@@ -392,7 +392,7 @@ fn polyline_sample_next_point_at_distance(
     // TreeSupport3D.cpp:492-494
     let dist2 = dist * dist;
     let dist2i = dist2 as i64;
-    let eps = 0.01 * SCALING_FACTOR; // scaled<double>(0.01) == 1000.0 (no rounding)
+    let eps = 0.01 * crate::units_per_mm(); // scaled<double>(0.01) == 1000.0 (no rounding)
 
     // TreeSupport3D.cpp:496
     for i in (start_idx + 1)..polyline.len() {
@@ -433,7 +433,7 @@ fn polyline_sample_next_point_at_distance(
             let l2_from_line = xf.0 * xf.0 + xf.1 * xf.1;
             // TreeSupport3D.cpp:519
             let mut l2_intersection = dist2 - l2_from_line;
-            if l2_intersection > -(SCALED_EPSILON) {
+            if l2_intersection > -(scaled_epsilon()) {
                 // The ray (p0, p1) touches or intersects a circle centered at "start_pt" with radius "dist".
                 // TreeSupport3D.cpp:523
                 l2_intersection = l2_intersection.max(0.0);
@@ -477,7 +477,7 @@ pub fn ensure_maximum_distance_polyline(
         // TreeSupport3D.cpp:552
         let mut line: Vec<Point> = Vec::new();
         // TreeSupport3D.cpp:553
-        let mut current_distance = distance.max(0.1 * SCALING_FACTOR); // scaled<double>(0.1)
+        let mut current_distance = distance.max(0.1 * crate::units_per_mm()); // scaled<double>(0.1)
         // TreeSupport3D.cpp:554
         if len < 2.0 * distance && min_points <= 1 {
             // Insert the opposite point of the first one.
@@ -525,7 +525,7 @@ pub fn ensure_maximum_distance_polyline(
             }
 
             // TreeSupport3D.cpp:586
-            while line.len() < min_points && current_distance >= 0.1 * SCALING_FACTOR {
+            while line.len() < min_points && current_distance >= 0.1 * crate::units_per_mm() {
                 // TreeSupport3D.cpp:588
                 line.clear();
                 // TreeSupport3D.cpp:589
@@ -580,7 +580,7 @@ pub fn ensure_maximum_distance_polyline(
                         }
                         // TreeSupport3D.cpp:624
                         next_distance = (current_distance - min_distance_to_existing_point)
-                            .max(0.1 * SCALING_FACTOR); // scaled<double>(0.1)
+                            .max(0.1 * crate::units_per_mm()); // scaled<double>(0.1)
                         // TreeSupport3D.cpp:625-626
                         current_point = next_point.0;
                         current_index = next_point.1;
@@ -703,7 +703,7 @@ fn move_inside(polygons: &[Polygon], from: &mut Point, distance: i64, max_dist2:
                             let p1p2 = ((p1 - p0).x as f64, (p1 - p0).y as f64);
                             let lab = (abd.0 * abd.0 + abd.1 * abd.1).sqrt();
                             let lp1p2 = (p1p2.0 * p1p2.0 + p1p2.1 * p1p2.1).sqrt();
-                            let s10 = 10.0 * SCALING_FACTOR; // scaled<double>(10.0) == 1_000_000.0
+                            let s10 = 10.0 * crate::units_per_mm(); // scaled<double>(10.0) == 1_000_000.0
                             let sum = (abd.0 * (s10 / lab) + p1p2.0 * (s10 / lp1p2),
                                        abd.1 * (s10 / lab) + p1p2.1 * (s10 / lp1p2));
                             let inward_dir = (-sum.1, sum.0); // perp(v)
@@ -863,7 +863,7 @@ fn increase_single_area(
         if settings.no_error && settings.allow_move {
             // TreeSupport3D.cpp:1491
             // scaled<float>(0.025) == 2500.0f, exactly representable; promoted to double.
-            *increased = polygons_simplify(increased, 0.025 * SCALING_FACTOR);
+            *increased = polygons_simplify(increased, 0.025 * crate::units_per_mm());
         }
     } else {
         // TreeSupport3D.cpp:1494 — keep parent area as no move == offset(0)
@@ -1198,7 +1198,7 @@ impl SupportElementMerging {
     }
     // TreeSupport3D.cpp:1619 — set_bbox: inflate by SCALED_EPSILON.
     fn set_bbox(&mut self, abbox: &BoundingBox) {
-        let eps = Point::new(SCALED_EPSILON as Coord, SCALED_EPSILON as Coord);
+        let eps = Point::new(scaled_epsilon() as Coord, scaled_epsilon() as Coord);
         self.bbox_data = BoundingBox::from_points_minmax(abbox.min - eps, abbox.max + eps);
     }
 }
@@ -1673,7 +1673,7 @@ fn increase_areas_one_layer(
                 // not ClipperLib jtMiter(1.2). scaled<float>(0.005) == 500.0.
                 let lines_offset = offset_polylines_polygons(
                     &layer_elements[parent_idx].influence_area,
-                    0.005 * SCALING_FACTOR,
+                    0.005 * crate::units_per_mm(),
                 );
                 // TreeSupport3D.cpp:1833 — union_(parent.influence_area, lines_offset)
                 // Plain union_, NOT safe_union (no safety offset in the C++).
@@ -2011,7 +2011,7 @@ fn merge_influence_areas_two_elements(
     // TreeSupport3D.cpp:2049 — area(offset(intersect, scaled<float>(-0.025), jtMiter, 1.2))
     // FIDELITY-NOTE(F1): geo-clipper offset has no miter-limit parameter; C++ uses 1.2.
     // scaled<float>(-0.025) == -2500.0.
-    if area(&offset_polygons_miter(&intersect, -0.025 * SCALING_FACTOR)) <= tiny_area_threshold() {
+    if area(&offset_polygons_miter(&intersect, -0.025 * crate::units_per_mm())) <= tiny_area_threshold() {
         return false;
     }
 
@@ -2842,7 +2842,7 @@ pub use legacy::{LayerSupportElements, TreeSupport3D, TreeSupport3DConfig, TreeS
 // =============================================================================
 
 use crate::geometry::{ExPolygon, Point, Polygon, Polygons, Polyline, Polylines};
-use crate::libslic3r::{EPSILON, SCALED_EPSILON, SCALING_FACTOR};
+use crate::libslic3r::{EPSILON, scaled_epsilon};
 use crate::print::faithful as pf;
 use crate::support::support_common::{cu, InfillFailedException, SupportFillFactory};
 use crate::support::support_parameters::SupportParameters;
@@ -3115,7 +3115,7 @@ pub fn support_element_model_collision_radius(settings: &TreeSupportSettings, el
 // `scaled<double>(v)` (Point.hpp): `v / SCALING_FACTOR`.
 #[inline]
 fn scaled_f64(v: f64) -> f64 {
-    v / SCALING_FACTOR
+    v / crate::libslic3r::scaling_factor()
 }
 
 // `Vec2d` of Eigen as a pair. Its sums of products (`squaredNorm()`, `dot()`) are a packet of the two
@@ -3416,7 +3416,7 @@ pub fn generate_overhangs(
             multi_nozzle_diameter_mode_enabled(full_print_config),
         )
     };
-    let extrusion_width_scaled: CoordF = extrusion_width / SCALING_FACTOR;
+    let extrusion_width_scaled: CoordF = extrusion_width / crate::libslic3r::scaling_factor();
     // 258-267
     for layer_nr in 0..print_object.layer_count() {
         if canceled() {
@@ -3468,7 +3468,7 @@ pub fn generate_overhangs(
                 lower_layer_offset = (0.5 * f64::from(external_perimeter_width)) as f32;
             } else {
                 // 293 `scaled<float>(v)` is `float(v / SCALING_FACTOR)` (Point.hpp)
-                lower_layer_offset = ((lower_layer.height / tan_threshold) / SCALING_FACTOR) as f32;
+                lower_layer_offset = ((lower_layer.height / tan_threshold) / crate::libslic3r::scaling_factor()) as f32;
             }
             let lower_layer_offseted: Polygons =
                 cu::offset_expolygons(&lower_layer.lslices_extrudable, lower_layer_offset, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
@@ -3482,7 +3482,7 @@ pub fn generate_overhangs(
                     &overhangs,
                     &cu::offset_ex(
                         &cu::union_(&blockers_layers[layer_id as usize]),
-                        (radius_sample_resolution / SCALING_FACTOR) as f32,
+                        (radius_sample_resolution / crate::libslic3r::scaling_factor()) as f32,
                         cu::DEFAULT_JOIN_TYPE,
                         cu::DEFAULT_MITER_LIMIT,
                     ),
@@ -3820,7 +3820,7 @@ pub fn polyline_sample_next_point_at_distance(polyline: &[Point], start_pt: &Poi
             let l2_from_line = squared_norm2(xf);
             // Squared distance of an intersection point of a circle with center at the foot point.
             let mut l2_intersection = dist2 - l2_from_line;
-            if l2_intersection > -SCALED_EPSILON {
+            if l2_intersection > -scaled_epsilon() {
                 // The ray (p0, p1) touches or intersects a circle centered at "start_pt" with radius "dist".
                 // Distance of the circle intersection point from the foot point.
                 l2_intersection = if l2_intersection < 0. { 0. } else { l2_intersection };
@@ -3994,7 +3994,7 @@ pub fn generate_support_infill_lines(
     fill_params.density = (if roof {
         support_params.interface_density
     } else {
-        let scaled_spacing = (filler.fill().spacing / SCALING_FACTOR) as f32;
+        let scaled_spacing = (filler.fill().spacing / crate::libslic3r::scaling_factor()) as f32;
         (scaled_spacing / (scaled_spacing + support_infill_distance as f32)) as f64
     }) as f32 as f64;
     fill_params.dont_adjust = true;
@@ -4178,7 +4178,7 @@ pub struct RichInterfacePlacer<'a, 'b> {
 impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
     /// TreeSupport3D.cpp:925 `static constexpr const auto m_base_radius = scaled<int>(0.01);`
     pub fn m_base_radius() -> i32 {
-        (0.01 / SCALING_FACTOR) as i32
+        (0.01 / crate::libslic3r::scaling_factor()) as i32
     }
 
     /// TreeSupport3D.cpp:771-782 `RichInterfacePlacer(const InterfacePlacer &interface_placer, const TreeModelVolumes
@@ -4421,7 +4421,7 @@ pub fn generate_raft_contact(
         interface_placer.add_roof_unguarded(
             if expansion > 0. {
                 // `offset(lslices, scaled<float>(expansion))`
-                cu::offset_expolygons(lslices, (expansion / SCALING_FACTOR) as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT)
+                cu::offset_expolygons(lslices, (expansion / crate::libslic3r::scaling_factor()) as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT)
             } else {
                 crate::geometry::to_polygons(lslices)
             },
@@ -4459,14 +4459,14 @@ pub fn finalize_raft_contact(
             // EdgeGrid::Grid grid(get_extents(raft_polygons).inflated(SCALED_EPSILON));
             // grid.create(raft_polygons, Polylines{}, coord_t(scale_(10.)));
             let mut bbox = crate::geometry::get_extents_polygons(raft_polygons);
-            let eps = SCALED_EPSILON as Coord;
+            let eps = scaled_epsilon() as Coord;
             bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
             bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
             let mut grid = crate::edge_grid::EdgeGrid::new();
             grid.set_bbox(bbox);
-            grid.create_from_polygons(raft_polygons, (10. / SCALING_FACTOR) as Coord);
+            grid.create_from_polygons(raft_polygons, (10. / crate::libslic3r::scaling_factor()) as Coord);
             let first_layer_move_bounds = &mut move_bounds[first_tree_layer];
-            let threshold: f64 = (cfg_float(print_object.config(), "raft_expansion") / SCALING_FACTOR) * 2.;
+            let threshold: f64 = (cfg_float(print_object.config(), "raft_expansion") / crate::libslic3r::scaling_factor()) * 2.;
             first_layer_move_bounds.retain(|el| {
                 // `grid.signed_distance_edges(el.state.result_on_layer, threshold, dist)`: the search radius is a `coord_t`.
                 if let Some((dist, _)) = grid.signed_distance_edges(&el.state.result_on_layer, threshold as Coord) {
@@ -4551,7 +4551,7 @@ pub fn sample_overhang_area(
                 };
                 // prevent rounding errors down the line
                 //FIXME maybe use SafetyOffset::Yes at the following diff() instead?
-                forbidden_next = cu::offset_expolygons(&cu::union_ex(&forbidden_next_raw), (0.005 / SCALING_FACTOR) as f32, crate::clipper::JoinType::jtMiter, 1.2);
+                forbidden_next = cu::offset_expolygons(&cu::union_ex(&forbidden_next_raw), (0.005 / crate::libslic3r::scaling_factor()) as f32, crate::clipper::JoinType::jtMiter, 1.2);
             }
             let overhang_area_next: Polygons = cu::diff(&overhang_area, &forbidden_next, cu::ApplySafetyOffset::No);
             if crate::geometry::area_polygons(&overhang_area_next) < mesh_group_settings.minimum_roof_area {
@@ -4755,9 +4755,9 @@ pub fn generate_initial_areas(
         config.min_radius / 2
     } else {
         // scale_(sqrt(sqr(unscale<double>(config.min_radius)) - sqr(unscale<double>(config.min_radius - config.support_line_width / 2))))
-        let a = config.min_radius as f64 * SCALING_FACTOR;
-        let b = (config.min_radius - config.support_line_width / 2) as f64 * SCALING_FACTOR;
-        ((a * a - b * b).sqrt() / SCALING_FACTOR) as Coord
+        let a = config.min_radius as f64 * crate::libslic3r::scaling_factor();
+        let b = (config.min_radius - config.support_line_width / 2) as f64 * crate::libslic3r::scaling_factor();
+        ((a * a - b * b).sqrt() / crate::libslic3r::scaling_factor()) as Coord
     };
     // Extra support offset to compensate for larger tip radiis. Also outset a bit more when z overwrites xy, because supporting something with a part of a support line is better than not supporting it at all.
     //FIXME Vojtech: This is not sufficient for support enforcers to work.
@@ -4877,7 +4877,7 @@ pub fn generate_initial_areas(
                 };
                 // prevent rounding errors down the line, points placed directly on the line of the forbidden area may not be added otherwise.
                 relevant_forbidden =
-                    cu::offset_expolygons(&cu::union_ex(&relevant_forbidden_raw), (0.005 / SCALING_FACTOR) as f32, crate::clipper::JoinType::jtMiter, 1.2);
+                    cu::offset_expolygons(&cu::union_ex(&relevant_forbidden_raw), (0.005 / crate::libslic3r::scaling_factor()) as f32, crate::clipper::JoinType::jtMiter, 1.2);
             }
 
             // every overhang has saved if a roof should be generated for it. This can NOT be done in the for loop as an area may NOT have a roof
@@ -5028,7 +5028,7 @@ fn diff_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
         // The difference of nothing.
         return Vec::new();
     }
-    let eps = SCALED_EPSILON as Coord;
+    let eps = scaled_epsilon() as Coord;
     bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
     bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
     cu::diff(subject, &crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_polygons(clip, &bbox), cu::ApplySafetyOffset::No)
@@ -5295,7 +5295,7 @@ impl SupportElementMerging {
 
     /// TreeSupport3D.cpp:1725-1726 `void set_bbox(const BoundingBox& abbox)`
     pub fn set_bbox(&mut self, abbox: &crate::geometry::BoundingBox) {
-        let eps = Point::new(SCALED_EPSILON as Coord, SCALED_EPSILON as Coord);
+        let eps = Point::new(scaled_epsilon() as Coord, scaled_epsilon() as Coord);
         // A bounding box of nothing holds zeros (BoundingBox.hpp: `min`, `max` of `BoundingBoxBase()`).
         let (min, max) = if abbox.is_defined() { (abbox.min, abbox.max) } else { (Point::new(0, 0), Point::new(0, 0)) };
         self.bbox_data = (min - eps, max + eps);
@@ -5579,7 +5579,7 @@ pub fn increase_areas_one_layer(
                 // if the area becomes for whatever reason something that clipper sees as a line, offset would stop working, so ensure that even if it would be a line wrongly, it still actually has an area that can be increased
                 let lines_offset: Polygons = cu::offset_polylines(
                     &to_polylines(&parent.influence_area),
-                    (0.005 / SCALING_FACTOR) as f32,
+                    (0.005 / crate::libslic3r::scaling_factor()) as f32,
                     crate::clipper::JoinType::jtMiter,
                     1.2,
                     crate::clipper::EndType::etOpenButt,
@@ -5785,7 +5785,7 @@ pub fn merge_influence_areas_two_elements(
         // config that bypasses that bound (hand edited project, command line) can drive
         // maximum_move_distance close to the coord_t limit. Cap it before doubling to avoid overflow.
         // scaled<coord_t>(10.)
-        let max_sane_move_distance: Coord = (10. / SCALING_FACTOR) as Coord;
+        let max_sane_move_distance: Coord = (10. / crate::libslic3r::scaling_factor()) as Coord;
         let move_budget: Coord = std::cmp::min(config.maximum_move_distance, max_sane_move_distance);
         let mut merge_reach: Coord =
             std::cmp::min(2 * move_budget, (OVALISATION_SLOW_RATIO * support_element_radius(config, &bigger_rad.state) as f64) as Coord);
@@ -5888,7 +5888,7 @@ pub fn merge_influence_areas_two_elements(
         }
 
         // While 0.025 was guessed as enough, i did not have reason to change it.
-        if area(&cu::offset(&intersect, (-0.025 / SCALING_FACTOR) as f32, crate::clipper::JoinType::jtMiter, 1.2)) <= tiny_area_threshold() {
+        if area(&cu::offset(&intersect, (-0.025 / crate::libslic3r::scaling_factor()) as f32, crate::clipper::JoinType::jtMiter, 1.2)) <= tiny_area_threshold() {
             return false;
         }
 
@@ -6973,7 +6973,7 @@ pub fn finalize_interface_and_support_areas(
                 // Subtract the support floor from the normal support.
                 base_layer_polygons = diff_clipped(
                     &base_layer_polygons,
-                    &cu::offset(&layer_storage[support_bottom].polygons, (0.01 / SCALING_FACTOR) as f32, crate::clipper::JoinType::jtMiter, 1.2),
+                    &cu::offset(&layer_storage[support_bottom].polygons, (0.01 / crate::libslic3r::scaling_factor()) as f32, crate::clipper::JoinType::jtMiter, 1.2),
                 );
             }
         }
@@ -7362,19 +7362,19 @@ pub fn split_cap_use_mesh_hemispheres() -> bool {
 // `to_3d(unscaled<double>(p), z)`: Point.hpp:565-577, `p.cast<double>() * SCALING_FACTOR`.
 #[inline]
 fn unscaled_to_3d(p: &Point, z: f64) -> Vec3d {
-    Vec3d::new(p.x as f64 * crate::libslic3r::SCALING_FACTOR, p.y as f64 * crate::libslic3r::SCALING_FACTOR, z)
+    Vec3d::new(p.x as f64 * crate::libslic3r::scaling_factor(), p.y as f64 * crate::libslic3r::scaling_factor(), z)
 }
 
 // `unscaled<float>(v)` of a coordinate: Point.hpp:556-563, `float(v) * float(SCALING_FACTOR)`.
 #[inline]
 fn unscaled_f32(v: Coord) -> f32 {
-    v as f32 * crate::libslic3r::SCALING_FACTOR as f32
+    v as f32 * crate::libslic3r::scaling_factor() as f32
 }
 
 // `unscaled<double>(v)` of a coordinate: Point.hpp:556-563, `double(v) * SCALING_FACTOR`.
 #[inline]
 fn unscaled_f64(v: Coord) -> f64 {
-    v as f64 * crate::libslic3r::SCALING_FACTOR
+    v as f64 * crate::libslic3r::scaling_factor()
 }
 
 // `v.cast<float>()` of a `Vec3d`
@@ -8074,7 +8074,7 @@ pub fn organic_smooth_branches_avoid_collisions(
             // Lines alines = to_lines(res->second.get());
             l.lines.reserve(res.1.iter().map(|p| p.points.len()).sum());
             // unscaled<double>(line.a), unscaled<double>(line.b)
-            let un = |p: &Point| (p.x as f64 * SCALING_FACTOR, p.y as f64 * SCALING_FACTOR);
+            let un = |p: &Point| (p.x as f64 * crate::libslic3r::scaling_factor(), p.y as f64 * crate::libslic3r::scaling_factor());
             for poly in res.1.iter() {
                 let n = poly.points.len();
                 for k in 0..n.saturating_sub(1) {
@@ -8330,7 +8330,7 @@ pub fn organic_smooth_branches_avoid_collisions(
         let p = &collision_spheres[i].position;
         let e = elements_with_link_down[i].0;
         move_bounds[e.0][e.1].state.result_on_layer =
-            Point::new((p.x / SCALING_FACTOR as f32) as i32 as Coord, (p.y / SCALING_FACTOR as f32) as i32 as Coord);
+            Point::new((p.x / crate::libslic3r::scaling_factor() as f32) as i32 as Coord, (p.y / crate::libslic3r::scaling_factor() as f32) as i32 as Coord);
     }
 }
 
@@ -8443,7 +8443,7 @@ fn intersection_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
         // The intersection of nothing.
         return Vec::new();
     }
-    let eps = SCALED_EPSILON as Coord;
+    let eps = scaled_epsilon() as Coord;
     bbox.min = Point::new(bbox.min.x - eps, bbox.min.y - eps);
     bbox.max = Point::new(bbox.max.x + eps, bbox.max.y + eps);
     cu::intersection(subject, &crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_polygons(clip, &bbox), cu::ApplySafetyOffset::No)
@@ -8589,7 +8589,7 @@ pub fn append_organic_plate_foot_slices(path: &[&SupportElement], config: &TreeS
     const K_BRIM_MM: f64 = 1.2;
     const K_MEAN_FLARE_ANGLE_RAD: f64 = 12. * M_PI / 180.;
     // scaled<coord_t>(k_brim_mm)
-    let brim_extra: Coord = (K_BRIM_MM / SCALING_FACTOR) as i32 as Coord;
+    let brim_extra: Coord = (K_BRIM_MM / crate::libslic3r::scaling_factor()) as i32 as Coord;
     // config.layer_height is already scaled, matching bp_radius_increase_per_layer units.
     let mean_flare_per_layer: f64 = K_MEAN_FLARE_ANGLE_RAD.tan() * config.layer_height as f64;
     if mean_flare_per_layer <= 0. || brim_extra <= 0 {
@@ -8714,7 +8714,7 @@ pub fn make_oriented_disk_xy(center: &Vec3d, x2: &(f64, f64), y2: &(f64, f64), r
         let px: f64 = rho.mul_add(x2.0.mul_add(cos_a, y2.0 * sin_a), center.x);
         let py: f64 = rho.mul_add(x2.1.mul_add(cos_a, y2.1 * sin_a), center.y);
         // scaled<coord_t>(px), scaled<coord_t>(py)
-        poly.points.push(Point::new((px / SCALING_FACTOR) as i32 as Coord, (py / SCALING_FACTOR) as i32 as Coord));
+        poly.points.push(Point::new((px / crate::libslic3r::scaling_factor()) as i32 as Coord, (py / crate::libslic3r::scaling_factor()) as i32 as Coord));
     }
     poly
 }
@@ -8748,7 +8748,7 @@ pub fn clip_convex_polygon_halfplane(in_: &Polygon, ax: f64, ay: f64, c: f64) ->
         let x: f64 = t.mul_add(unscaled_f64(q.x) - unscaled_f64(p.x), unscaled_f64(p.x));
         let y: f64 = t.mul_add(unscaled_f64(q.y) - unscaled_f64(p.y), unscaled_f64(p.y));
         // Point(scaled<coord_t>(x), scaled<coord_t>(y))
-        Point::new((x / SCALING_FACTOR) as i32 as Coord, (y / SCALING_FACTOR) as i32 as Coord)
+        Point::new((x / crate::libslic3r::scaling_factor()) as i32 as Coord, (y / crate::libslic3r::scaling_factor()) as i32 as Coord)
     };
 
     let mut out = Polygon::new();
@@ -10571,7 +10571,7 @@ impl crate::support::support_common::SupportFill for EngineSupportFillHoneycomb 
     /// (FillBase.cpp:205-230). FillHoneycomb does not throw.
     fn fill_surface(&mut self, surface: &crate::surface::Surface, params: &crate::fill::FillParams) -> Result<Polylines, InfillFailedException> {
         // FillBase.cpp:102  Slic3r::ExPolygons expp = offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)));
-        let delta = ((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::SCALING_FACTOR) as f32;
+        let delta = ((-0.5f64).mul_add(self.base.spacing, self.base.overlap) / crate::libslic3r::scaling_factor()) as f32;
         let expp: Vec<crate::geometry::ExPolygon> = crate::clipper_utils::offset_expolygons_clib_scaled(
             std::slice::from_ref(&surface.expolygon),
             delta as f64,

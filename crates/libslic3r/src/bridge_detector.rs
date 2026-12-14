@@ -1065,7 +1065,7 @@ pub fn detect_bridging_direction_areas(to_cover: &Polygons, anchors_area: &Polyg
     // expand(anchors_area, float(SCALED_EPSILON))
     let floating_polylines: Polylines = cu::diff_pl(
         &cu_polygon::to_polylines(&overhang_area),
-        &cu::expand(anchors_area, crate::libslic3r::SCALED_EPSILON as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
+        &cu::expand(anchors_area, crate::libslic3r::scaled_epsilon() as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT),
     );
 
     if floating_polylines.is_empty() {

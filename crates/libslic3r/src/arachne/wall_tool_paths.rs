@@ -42,22 +42,31 @@ use crate::{scaled, unscale, unscaled, Coord, CoordF};
 pub const FILL_OUTLINE_GAPS: bool = true;
 
 // WallToolPaths.hpp:19  constexpr coord_t meshfix_maximum_resolution = scaled<coord_t>(0.5);
-pub const MESHFIX_MAXIMUM_RESOLUTION: Coord = scaled_c(0.5);
+#[inline]
+pub fn meshfix_maximum_resolution() -> Coord {
+    scaled_c(0.5)
+}
 
 // WallToolPaths.hpp:20  constexpr coord_t meshfix_maximum_deviation = scaled<coord_t>(0.025);
-pub const MESHFIX_MAXIMUM_DEVIATION: Coord = scaled_c(0.025);
+#[inline]
+pub fn meshfix_maximum_deviation() -> Coord {
+    scaled_c(0.025)
+}
 
 // WallToolPaths.hpp:21  constexpr coord_t meshfix_maximum_extrusion_area_deviation = scaled<coord_t>(2.);
-pub const MESHFIX_MAXIMUM_EXTRUSION_AREA_DEVIATION: Coord = scaled_c(2.0);
+#[inline]
+pub fn meshfix_maximum_extrusion_area_deviation() -> Coord {
+    scaled_c(2.0)
+}
 
 /// `const`-context `scaled<coord_t>(mm)` — multiply by `SCALING_FACTOR` (100_000) and round.
 /// Used for the `constexpr` constants above. `crate::scaled` is not `const fn`.
-const fn scaled_c(mm: f64) -> Coord {
+fn scaled_c(mm: f64) -> Coord {
     // R803 — native `scaled<coord_t>(mm)` = `coord_t(mm / SCALING_FACTOR)`
     // (Point.hpp:540): DIVISION by the double 1e-5, then truncation. That is
     // one unit BELOW `mm * 1e5` for 0.5 (49999), 2.0 (199999), 0.02 (1999),
     // 0.005 (499), 0.01 (999) — see crate::scaled.
-    (mm / 0.00001_f64) as Coord
+    (mm / crate::libslic3r::scaling_factor()) as Coord
 }
 
 /// `Slic3r::sqr(x)` — square helper.
@@ -78,7 +87,7 @@ fn sqr_f64(x: f64) -> f64 {
 /// double, as the port did.
 fn scaled_float(v: f32) -> Coord {
     if crate::faithful_gate("ARACHNE_SCALED_FLOAT") {
-        (v / (crate::libslic3r::SCALING_FACTOR as f32)) as Coord
+        (v / (crate::libslic3r::scaling_factor() as f32)) as Coord
     } else {
         scaled(v as f64)
     }
@@ -484,9 +493,12 @@ pub fn fix_self_intersections(epsilon: Coord, thiss: &mut Polygons) {
     // Points too close to line segments should be moved a little away from those line segments,
     // but less than epsilon, so at least half-epsilon distance between points can still be guaranteed.
     // WallToolPaths.cpp:234
-    const GRID_SIZE: Coord = scaled_c(2.0);
+    #[inline]
+    fn grid_size() -> Coord {
+        scaled_c(2.0)
+    }
     // WallToolPaths.cpp:235
-    let query_grid = create_loc_to_line_grid(thiss, GRID_SIZE);
+    let query_grid = create_loc_to_line_grid(thiss, grid_size());
 
     // WallToolPaths.cpp:237
     let move_dist: i64 = std::cmp::max(2i64, half_epsilon - 2);
@@ -1067,7 +1079,7 @@ fn offset_polygons(polygons: &Polygons, delta: Coord) -> Polygons {
     let ex = clipper_utils::union_polygons_ex(polygons);
     let off = clipper_utils::offset_expolygons(
         &ex,
-        delta as CoordF / crate::SCALING_FACTOR,
+        delta as CoordF / crate::units_per_mm(),
         clipper_utils::OffsetJoinType::Miter,
     );
     expolygons_to_polygons(&off)
@@ -1238,9 +1250,9 @@ impl WallToolPaths {
         // (inlined below where used)
 
         // WallToolPaths.cpp:453
-        let smallest_segment: Coord = MESHFIX_MAXIMUM_RESOLUTION;
+        let smallest_segment: Coord = meshfix_maximum_resolution();
         // WallToolPaths.cpp:454
-        let allowed_distance: Coord = MESHFIX_MAXIMUM_DEVIATION;
+        let allowed_distance: Coord = meshfix_maximum_deviation();
         // WallToolPaths.cpp:455
         let epsilon_offset: Coord = (allowed_distance / 2) - 1;
         // WallToolPaths.cpp:456
@@ -1279,7 +1291,10 @@ impl WallToolPaths {
             }
         }
         // WallToolPaths.cpp:457  (consumed by the blocked SkeletalTrapezoidation wall_maker)
-        const _DISCRETIZATION_STEP_SIZE: Coord = scaled_c(0.8);
+        #[inline]
+        fn _discretization_step_size() -> Coord {
+            scaled_c(0.8)
+        }
 
         // Simplify outline for boost::voronoi consumption. Absolutely no self intersections or near-self intersections allowed:
         // WallToolPaths.cpp:461
@@ -1557,7 +1572,7 @@ impl WallToolPaths {
                 // WallToolPaths.cpp:525 beading_strat->getTransitioningAngle()
                 beading_strat.get_transitioning_angle(),
                 // WallToolPaths.cpp:526 discretization_step_size
-                _DISCRETIZATION_STEP_SIZE,
+                _discretization_step_size(),
                 // WallToolPaths.cpp:527 transition_filter_dist
                 transition_filter_dist,
                 // WallToolPaths.cpp:528 allowed_filter_deviation
@@ -1592,7 +1607,7 @@ impl WallToolPaths {
                     max_bead_count,
                     self.wall_0_inset,
                     wall_distribution_count,
-                    _DISCRETIZATION_STEP_SIZE,
+                    _discretization_step_size(),
                     transition_filter_dist,
                     allowed_filter_deviation,
                     _apply_hole_compensation as i32,
@@ -1862,11 +1877,11 @@ impl WallToolPaths {
         // WallToolPaths.cpp:682
         for toolpaths_idx in 0..toolpaths.len() {
             // WallToolPaths.cpp:684
-            let maximum_resolution: i64 = MESHFIX_MAXIMUM_RESOLUTION;
+            let maximum_resolution: i64 = meshfix_maximum_resolution();
             // WallToolPaths.cpp:685
-            let maximum_deviation: i64 = MESHFIX_MAXIMUM_DEVIATION;
+            let maximum_deviation: i64 = meshfix_maximum_deviation();
             // WallToolPaths.cpp:686  unit: μm²
-            let maximum_extrusion_area_deviation: i64 = MESHFIX_MAXIMUM_EXTRUSION_AREA_DEVIATION;
+            let maximum_extrusion_area_deviation: i64 = meshfix_maximum_extrusion_area_deviation();
             // WallToolPaths.cpp:687
             for line in toolpaths[toolpaths_idx].iter_mut() {
                 // WallToolPaths.cpp:689
@@ -2149,10 +2164,10 @@ mod tests {
     fn test_meshfix_constants() {
         // WallToolPaths.hpp:19 `scaled<coord_t>(0.5)` is `coord_t(0.5 / 0.00001)`, and
         // the quotient is 49999.99999999999 in double: 49_999, not 50_000.
-        assert_eq!(MESHFIX_MAXIMUM_RESOLUTION, 49_999);
-        assert_eq!(MESHFIX_MAXIMUM_DEVIATION, 2_500);
+        assert_eq!(meshfix_maximum_resolution(), 49_999);
+        assert_eq!(meshfix_maximum_deviation(), 2_500);
         // WallToolPaths.hpp:21 `scaled<coord_t>(2.)`: 2. / 0.00001 is 199999.99999999997.
-        assert_eq!(MESHFIX_MAXIMUM_EXTRUSION_AREA_DEVIATION, 199_999);
+        assert_eq!(meshfix_maximum_extrusion_area_deviation(), 199_999);
     }
 
     #[test]

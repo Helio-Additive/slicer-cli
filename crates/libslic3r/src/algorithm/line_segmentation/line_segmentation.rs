@@ -74,10 +74,13 @@ fn lerp(a: &Point, b: &Point, t: CoordF) -> Point {
 //
 // scaled<coord_t>(EPSILON) == round(EPSILON * SCALING_FACTOR) == round(1e-4 * 100000.0) == 10.
 // Slic3r::sqr(10) == 100. (libslic3r.h:275-277 — sqr(x) == x * x.)
-const POINT_IS_ON_LINE_THRESHOLD_SQR: i64 = {
-    let s: i64 = (crate::libslic3r::EPSILON * crate::SCALING_FACTOR) as i64; // == 10
+#[inline]
+fn point_is_on_line_threshold_sqr() -> i64 {
+    {
+    let s: i64 = (crate::libslic3r::EPSILON * crate::units_per_mm()) as i64; // == 10
     s * s
-};
+}
+}
 
 // ---------------------------------------------------------------------------
 // LineSegmentation.hpp:26-57 — public segment types
@@ -534,7 +537,7 @@ pub fn find_closest_line_to_point(subject: &ZPath, query: &ZPoint) -> i32 {
         // if (distance_sqr <= POINT_IS_ON_LINE_THRESHOLD_SQR) {
         //     return int32_t(std::distance(subject.begin(), std::prev(it_curr)));
         // }
-        if distance_sqr <= POINT_IS_ON_LINE_THRESHOLD_SQR as f64 {
+        if distance_sqr <= point_is_on_line_threshold_sqr() as f64 {
             return (it_curr - 1) as i32;
         }
 

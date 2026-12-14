@@ -39,7 +39,7 @@ use crate::sla::raster_base::{
 // NOTE: the crate-level `crate::SCALING_FACTOR` is defined as the *reciprocal*
 // (100_000.0, units per mm); the C++ formulas below use the C++ constant
 // (mm per unit), reproduced here verbatim.
-const SCALING_FACTOR: f64 = 0.00001;
+
 
 // AGGRaster.hpp:22  inline const Polygon& contour(const ExPolygon& p) { return p.contour; }
 #[inline]
@@ -292,7 +292,7 @@ impl AGGRaster {
     ) -> Self {
         let mut this = Self {
             m_resolution: *res,
-            m_pxdim_scaled: PixelDim::new(SCALING_FACTOR, SCALING_FACTOR),
+            m_pxdim_scaled: PixelDim::new(crate::libslic3r::scaling_factor(), crate::libslic3r::scaling_factor()),
             m_buf: vec![0u8; res.pixels()],
             m_renderer_color: Gray8::default(),
             m_trafo: *trafo,
@@ -338,8 +338,8 @@ impl AGGRaster {
     // }
     pub fn pixel_dimensions(&self) -> PixelDim {
         PixelDim::new(
-            SCALING_FACTOR / self.m_pxdim_scaled.w_mm,
-            SCALING_FACTOR / self.m_pxdim_scaled.h_mm,
+            crate::libslic3r::scaling_factor() / self.m_pxdim_scaled.w_mm,
+            crate::libslic3r::scaling_factor() / self.m_pxdim_scaled.h_mm,
         )
     }
 
