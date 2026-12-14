@@ -26,7 +26,8 @@
 #   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
 #   - --convert-unit says when it converted nothing;
 #   - an exported project keeps the plate pictures that still show its plates,
-#     and gets the official command line's pictures where it has none;
+#     and gets the official command line's pictures where it has none (a
+#     painted part's too);
 #   - each plate's picture, and each plate's G-code thumbnail, shows that
 #     plate's objects.
 # Usage: tests/test-project-inputs.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
@@ -728,8 +729,8 @@ config = zipfile.ZipFile(name + "/out/p.3mf").read("Metadata/model_settings.conf
 assert 'key="thumbnail_file" value="Metadata/plate_1.png"' in config, config[:400]
 PYEOF
 }
-pictures_case() {   # NAME BINARY PRINTER
-    local e=$1 bin=$2 printer=$3
+pictures_case() {   # NAME BINARY PRINTER FILAMENT
+    local e=$1 bin=$2 printer=$3 filament=$4
     run $e-pictures-kept "$bin" "$FIXTURES/calib_base.3mf" --export-3mf p.3mf
     check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags and "PlatePicturesDrawn" not in tags and [x for x in events if x.get("tag") == "PlatePicturesKept"][0]["plates_without_pictures"] == [] and r["plates_without_pictures"] == []' \
         "$e: an unchanged project's export did not keep its plate pictures"
@@ -796,15 +797,20 @@ PYEOF
     check $e-pictures-stl 'rc == 0 and "NoPlatePictures" not in tags or "PlatePicturesNotDrawn" in tags' \
         "$e: an STL's export said it has no picture although OpenGL started"
     drawn_ok $e-pictures-stl || fail "$e: an STL's export has no plate pictures"
+    # A painted part whose paint uses one state of the many the engine keeps:
+    # the states no facet uses are skipped, the picture is still drawn.
+    run $e-pictures-paint "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --export-3mf p.3mf
+    check $e-pictures-paint 'rc == 0 and used == [1, 2]' "$e: a painted project did not slice with its paint"
+    drawn_ok $e-pictures-paint || fail "$e: a painted project's export has no plate pictures"
     # --no-plate-pictures: nothing drawn, and the run says how to add one.
     run $e-pictures-off "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf --no-plate-pictures
     check $e-pictures-off 'rc == 0 and "PlatePicturesDrawn" not in tags and r["plates_without_pictures"] == [1] and "plates_with_drawn_pictures" in r and r["plates_with_drawn_pictures"] == [] and "--no-plate-pictures" in msg["NoPlatePictures"] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
         "$e: --no-plate-pictures drew a picture, or did not say how to add one"
     pass "$e keeps plate pictures that show the plate and draws the others"
 }
-pictures_case bambu "$B" "$X1C"
-[ -z "$O" ] || pictures_case orca "$O" "$X1C"
-[ -z "$S" ] || pictures_case snapmaker "$S" "$U1"
+pictures_case bambu "$B" "$X1C" "$X1C_FIL"
+[ -z "$O" ] || pictures_case orca "$O" "$X1C" "$X1C_FIL"
+[ -z "$S" ] || pictures_case snapmaker "$S" "$U1" "$U1_FIL"
 
 # --- 16. each plate's picture shows that plate's objects -------------------
 # Two plates from an assemble list: a 15 x 15 x 80 mm tower on plate 1, an

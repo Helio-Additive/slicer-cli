@@ -19,7 +19,10 @@
 #   - a preset name the desktop app does not allow (a path in it) is refused;
 #   - a duplicate in an archive is not imported over the preset kept;
 #   - --layout-plan writes the same one JSON document with --user-presets;
-#   - an OrcaSlicer bundle's preset is picked by its own name.
+#   - an OrcaSlicer bundle's preset is picked by its own name;
+#   - a user printer preset with a round bed: a model near its edge is in the
+#     exported 3MF's plate picture (the plate's box is every point's, not the
+#     box of points 0 and 2 that a rectangle's corners give).
 # Usage: tests/test-user-presets.sh /path/to/slicer_cli[.exe] /path/to/slicer_cli-orcaslicer[.exe] /path/to/slicer_cli-snapmaker[.exe]
 set -euo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
@@ -79,10 +82,10 @@ PROC="0.20mm Standard @BBL A1M"
 FIL="Bambu PLA Basic @BBL A1M"
 
 python3 - "$PROC" "$FIL" "$A1M" <<'PYEOF'
-import json, os, sys, zipfile
+import json, math, os, sys, zipfile
 proc, fil, printer = sys.argv[1:4]
-def box(path, s, h):
-    v = [(x, y, z) for z in (0, h) for y in (0, s) for x in (0, s)]
+def box(path, s, h, x0=0, y0=0):
+    v = [(x0 + x, y0 + y, z) for z in (0, h) for y in (0, s) for x in (0, s)]
     f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
     with open(path, "w") as o:
         o.write("solid t\n")
@@ -132,6 +135,12 @@ with zipfile.ZipFile("dup.zip", "w") as z:
 with zipfile.ZipFile("mine.orca_bundle", "w") as z:
     z.writestr("bundle_structure.json", json.dumps({"id": "bundleA", "name": "My Bundle", "version": "1.0"}))
     z.writestr("process/p.json", json.dumps(preset("process", "My Bundle Process", proc, wall_loops="6")))
+# A round bed of 36 points on the A1 mini's 180 mm square, from (180, 90)
+# anticlockwise. Points 0 and 2 bound a sliver at the right edge; the cube
+# stands at the left edge.
+write("round/machine/round.json", preset("machine", "My Round A1 mini", printer, printable_area=[
+    "%gx%g" % (round(90 + 90 * math.cos(math.pi * i / 18), 3), round(90 + 90 * math.sin(math.pi * i / 18), 3)) for i in range(36)]))
+box("edge.stl", 20, 20, 15, 80)
 PYEOF
 
 MINE="$(native "$WORKDIR/mine")"
@@ -224,6 +233,36 @@ PYEOF
     run $e-missing "$bin" cube.stl --user-presets "$(native "$WORKDIR/nothing-here")" --printer-preset "$A1M"
     check $e-missing 'rc == -3 and "--user-presets" in err and "nothing-here" in err' \
         "$e: a --user-presets path that does not exist is refused, naming it"
+
+    # 13. A round bed: the plate picture shows a model near its edge.
+    run $e-round "$bin" edge.stl --user-presets "$(native "$WORKDIR/round")" --printer-preset "My Round A1 mini" \
+        --arrange 0 --export-3mf p.3mf
+    check $e-round 'rc == 0 and g.get("printer_settings_id") == "My Round A1 mini"' "$e: a user printer preset with a round bed slices"
+    if grep -q '"tag":"PlatePicturesNotDrawn"' $e-round/stdout; then
+        echo "  $e-round: no OpenGL here, the picture is not checked"
+    elif python3 - $e-round/out/p.3mf <<'PYEOF'
+import struct, sys, zipfile, zlib
+z = zipfile.ZipFile(sys.argv[1])
+data = z.read("Metadata/plate_1.png")
+pos, idat = 8, b""
+while pos < len(data):
+    n, kind = struct.unpack(">I4s", data[pos:pos + 8]); body = data[pos + 8:pos + 8 + n]; pos += 12 + n
+    if kind == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", body[:10]); assert (depth, ctype) == (8, 6), (depth, ctype)
+    elif kind == b"IDAT":
+        idat += body
+raw, stride, prev, drawn = zlib.decompress(idat), w * 4, bytearray(w * 4), 0
+for y in range(h):   # PNG filters undone row by row; a drawn pixel has alpha > 0
+    f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+    for x in range(stride):
+        a = line[x - 4] if x >= 4 else 0; b = prev[x]; c = prev[x - 4] if x >= 4 else 0
+        p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+        line[x] = (line[x] + (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]) & 255
+    drawn += sum(1 for i in range(3, stride, 4) if line[i]); prev = line
+assert drawn > 0.01 * w * h, "Metadata/plate_1.png is %dx%d with %d drawn pixels" % (w, h, drawn)
+PYEOF
+    then pass "$e: a round bed's plate picture shows the model at its edge"
+    else show $e-round; fail "$e: a round bed's plate picture does not show the model at its edge"; fi
 done
 
 echo "test-user-presets: $FAILS failed"
