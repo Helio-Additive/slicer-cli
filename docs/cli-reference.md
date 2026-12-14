@@ -57,7 +57,9 @@ OrcaSlicer or slicer-cli) comes first; other files are added to its plate.
 A project 3MF brings its printer, process, filaments and plates. Any other
 file needs a printer: name one with `--printer-preset`, or give settings files
 with `--load-settings`, `--machine` or `--config`. A 3MF that holds only
-geometry (no `Metadata/project_settings.config`) is treated like an STL. A
+geometry (no `Metadata/project_settings.config`, or one that names no
+printer, as OrcaSlicer saves its sample models) is treated like an STL: it
+takes the named presets in full and keeps its objects' own filaments. A
 member of the archive with a rooted path (`C:/slicer-created/x`,
 `//server/share/x`, `\server\share\x`, `/x`) is skipped: nothing is written for
 it, inside or outside the run's own folder, a `ThreeMfMemberSkipped` event names
@@ -68,6 +70,71 @@ such a member too.
 the desktop app's printer list does: the printer's process is the one the
 desktop selects for it (or the project's own, while the printer is one it
 suits), and the plate is moved onto the new bed.
+
+The settings the project's maker changed stay. A project lists the process
+settings its maker changed from the preset (`different_settings_to_system`):
+their supports, wall count, infill and so on. Those values are kept over the
+process the new printer or `--process-preset` brings, as the desktop keeps
+them when it asks to transfer the modified settings, and a setting flag
+(`--wall-loops 2`) still wins over both. The `presets_resolved` event
+`MakerSettingsKept` lists the kept settings (`kept`) and those not kept
+(`not_kept`, with the maker's value and the run's in `not_kept_values`): a setting the named process file itself changes, and the prime
+tower switch when the new printer has another number of nozzles. A setting
+not kept is also in `settings_replaced_by_presets`. The prime tower moves
+inside the new bed when its saved place is off it (`PrimeTowerMoved`), and a
+project whose filaments have more than one colour keeps its tower when the
+same filament preset is named for every slot: a different colour is a
+different filament. A project made for a printer this engine does not have
+is still moved to a printer it has (`ProjectPrinterNotInEngine`), where the
+engine reads the project's settings. `slicer_cli` reads the settings of a
+Bambu Studio project only (Bambu Studio imports the geometry of another app's
+project, without its plates), so it refuses an OrcaSlicer or Snapmaker Orca
+project for a printer it does not have and names the binary that reads it
+(-15, `engine_mismatch` event `PrinterModelNotInEngine`): `slicer_cli-orcaslicer`
+has the Bambu Lab printers too.
+
+A Bambu Studio project states `filament_notes` as one value; OrcaSlicer and
+Snapmaker Orca keep one per filament. Each filament takes the value
+(`config_normalized` event `FilamentSettingReadPerFilament`) and the project
+loads over its presets like any other.
+
+The filaments a model uses. Model files sliced with presets by name get a
+filament for every filament number their objects, parts or paint use, as the
+desktop apps give a loaded model: with one `--filament-preset` and a part in
+filament 3, the run has three filaments. Each added filament is a copy of the
+last one named. The filaments take the colours the 3MF's own settings file
+states; an added filament the file states no colour for takes the next colour
+of the app's list (`presets_resolved` event
+`FilamentsAddedForModel`). Name every filament to choose them. In the
+BambuStudio build the prime tower those filaments need is put inside the plate
+(`PrimeTowerMoved`), unless `--wipe-tower-x` / `--wipe-tower-y` or `--arrange 1`
+place it. With settings
+files in place of presets the run has the filaments the files bring, and a
+plate that uses a higher number draws a `warning` event
+`PlateFilamentNotDefined`.
+
+One filament per toolhead. On a printer with several nozzles that does not
+feed many filaments to one nozzle (the Snapmaker U1 has four toolheads), a
+plate that uses more filaments than the printer has toolheads is refused
+(-2, `plate_error` event `MoreFilamentsThanToolheads`, whose `filaments`
+list gives each one's number, colour and material); `--replace-filament`
+prints one filament's parts and paint with another. A job that defines
+more filaments than toolheads, each plate within them, slices with a
+`warning` event of the same tag.
+
+A plate within the count may use any filament numbers on a Snapmaker U1
+(filaments 1, 5 and 6): the engines write a filament's number as its tool
+(`T0`, `T4`, `T5`), and the U1 takes, when the print starts, which of its
+toolheads holds each tool of the file. Its firmware knows 32 tools for 4
+toolheads; with nothing set, every tool above `T3` prints from the first
+toolhead. Such a plate slices with a `warning` event `ToolheadMapNeeded`,
+whose `tools` list gives each filament's number, tool, colour and material,
+for whoever starts the print. On another printer of this kind a filament
+number above the toolhead count is refused, with the tool the G-code would
+call. A Bambu Lab printer is not checked this way: it maps filaments onto
+its nozzles. A Snapmaker
+Orca mixed filament (a number above the real filaments, printed by taking
+turns between two or more of them) counts as the real filaments it is made of.
 
 A settings file given to any of these flags is read the way the desktop reads
 a preset: if it states `inherits`, the file's parents are resolved out of this
@@ -88,7 +155,14 @@ files. With `--arrange 0` or `--arrange 1` a model file keeps its own
 coordinates instead of this placement (and `1` then arranges it). A model that looks like it was saved in
 meters or inches is reported (`model_warning` event `ModelUnitsLookWrong`,
 and in `result.json`'s `error_reason` when the plate then fails);
-`--convert-unit` converts it. An object larger than the bed is scaled down to
+`--convert-unit` converts it, and says so when it changed nothing
+(`ConvertUnitNotApplied`: the engine converts only a model its own test takes
+for meters or inches; `--scale 25.4` or `--scale 1000` converts any model). The test looks at the size the run slices: a
+model `--scale` brings to a normal size is not reported. The load also says
+what it did to a mesh and what the slice makes of it (`model_warning` events):
+`MeshRepaired` with the repair counts, `MeshNotClosed` with the open edges,
+and `ModelHasSeveralBodies` when one file holds several separate bodies,
+which are sliced as one object. An object larger than the bed is scaled down to
 fit when it is far too large, as the desktop does, and reported.
 
 ### Assemble lists
@@ -122,6 +196,13 @@ Every plate of the list is sliced, whatever plate `--slice` names. The list:
 - `count` copies of each part. Each per-copy list (`filaments`,
   `assemble_index`, `pos_x`, `pos_y`, `pos_z`) holds one value per copy or one
   value for all.
+- `filaments` are filament numbers of this run: 1 is the first filament
+  named with `--filament-preset` or `--load-filaments`, and 0 is the default
+  filament. A number the run has no filament for is refused (-2) on all
+  binaries; the sentence names the object, the number and the count. Without
+  this rule the engine prints the object with the first filament and says
+  nothing. The official command lines have the rule only for
+  `--load-filament-ids`.
 - Parts with the same `assemble_index` above 0 are merged into one object,
   `assemble_<n>`, whose settings come from `assembled_params`.
 - `need_arrange` arranges the plate; otherwise the objects stay at their
@@ -220,7 +301,7 @@ every other value from the preset it has today (`load_config_model`,
 the presets saved inside the project and the file's own nozzle rack are kept
 (`Plater.cpp` 11953-11958, 12160). OrcaSlicer and Snapmaker Orca load a
 project the same way, their own projects too (OrcaSlicer `Plater.cpp`
-6063-6110, 6415 and `Preset.cpp` 2516-2535 at 8500fcd; Snapmaker Orca
+9250-9440, 9626 and `Preset.cpp` 3028-3070 at f92a7c0; Snapmaker Orca
 `Plater.cpp` 12103 and `Preset.cpp` 2121-2148 at bac6fd5). All three programs
 do the same with the presets the package ships, and say so (event
 `config_normalized` / `ProjectRebasedOnSystemPresets`). So a project saved by an older version
@@ -229,7 +310,12 @@ printer or process preset the package does not ship keeps its saved values
 (`ProjectPresetRebaseSkipped`).
 
 `--project-settings-as-saved` turns this off: the run slices the values in
-the file, which is what the official command lines do.
+the file. That is what Bambu Studio's command line does. OrcaSlicer's own
+command line, from 2.5, also takes today's preset values for a project that
+lists changed settings (or with `--uptodate`), and only adds missing settings
+to a project that lists none (`OrcaSlicer.cpp` 2800-2843 and 3189-3225 at
+f92a7c0); `slicer_cli-orcaslicer` keeps the two readings above: the app's by
+default, the file's own with this flag.
 
 Bambu Studio also puts each plate's saved prime tower position back inside
 the plate when it opens a project, by the size the tower has for that plate's
@@ -241,7 +327,10 @@ no tower position for takes the first plate's in all three apps (Bambu Studio
 fills the list at load, `PartPlate.cpp` 5146-5148; OrcaSlicer and Snapmaker
 Orca read a missing entry as the first one, `ConfigOptionVector::get_at`), and
 in all three binaries. With `--project-settings-as-saved` such a plate keeps
-the official command line's reading, the option's default corner.
+the official command line's reading: the option's default corner in Bambu
+Studio, the first plate's position in OrcaSlicer from 2.5 (its command line
+fits every plate's tower before it slices, `OrcaSlicer.cpp` 6495-6526 at
+f92a7c0).
 
 The app can also download newer presets than the ones its installer ships,
 and slices with those. slicer-cli has the presets of its pinned engine
@@ -288,12 +377,14 @@ whose printer has other extruder clearances, is arranged again (`arranged` /
 `ClearanceArrange`); `--slice 0` is never re-arranged. Works in the BambuStudio
 build only after a printer change; in the OrcaSlicer build with or without one.
 
-In the BambuStudio build, a project moved to a printer with another nozzle
-diameter (an H2D project given the H2D 0.6 mm printer file) keeps the file's
-nozzles only on an extruder where they hold the new diameter, as the Bambu
-Studio app does; another extruder takes the new printer's default nozzles
-(event `config_normalized` / `ProjectNozzlesFitToPrinter`). On a printer with a
-nozzle rack, an extruder keeps its nozzles while any is installed.
+In the BambuStudio build, a project moved to another printer keeps the file's
+nozzles only on the same printer model (an H2D project given the H2D 0.6 mm
+printer), and there only on an extruder where they hold the new diameter, as
+the Bambu Studio app does; another extruder, and every extruder of another
+model, takes the new printer's default nozzles (event `config_normalized` /
+`ProjectNozzlesFitToPrinter`). On a printer with a nozzle rack, an extruder
+keeps its nozzles while any is installed. A plate's own filament map does not
+go to a printer with one extruder: every filament is on extruder 1 there.
 
 Which process settings such a change slices with differs between the two
 binaries. The BambuStudio build keeps the project's own process and only points
@@ -468,6 +559,7 @@ These older shortcuts set one setting each and keep working:
 | `--mtcpp` | count | Refuse a plate with more triangles (-59) | all binaries |
 | `--mstpp` | time | Refuse a plate that takes longer to slice (-58). Bambu Studio counts seconds, OrcaSlicer milliseconds | all binaries |
 | `--no-check` | | Skip some validity checks: a layer height over the printer's limit becomes a warning, and the G-code conflict check, the support-needed warning and the stop on empty-layer or overlap warnings are skipped. The bed refusals stay, as in the official CLI: an object over the bed's edge (-52) and a plate with nothing fully inside (-50) | all binaries |
+| `--strict` | | End the run when the slice gives a warning the engine otherwise only notes, for example an object that needs support while support is off: return code -100 with `--slice`, exit 1 on the default call. The plate's G-code is already written at that point and stays, as with the official command line. `result.json` lists these warnings (`warnings`). Not together with `--no-check` (-2) | slicer_cli-orcaslicer only (OrcaSlicer engine) |
 | `--allow-mix-temp` | `=0` or `=1` | Allow filaments with very different temperatures on one plate. `slicer_cli` accepts it and does nothing with it: Bambu Studio 2.9.1 dropped the plate-level temperature-mix check, so there is nothing to lift; the `slicer_cli` run says so once with a `warning` / `AllowMixTempIgnored` event. `slicer_cli-snapmaker` applies it to its own pre-slice temperature check | all binaries |
 | `--normative-check` | `=0` or `=1` | Refuse a project with post-processing scripts (-19). On by default with `--slice` | all binaries |
 | `--enable-timelapse` | | Arrange as for a smooth timelapse (keeps room for the prime tower) | all binaries |
@@ -505,15 +597,21 @@ Transforms run in the order given, before the objects are placed.
 | `--assemble` | | Merge the model files into one object | all binaries |
 | `--convert-unit` | | Convert a model saved in meters or inches to mm | all binaries |
 | `--ensure-on-bed` | | Lift an object that is partly below the bed | all binaries |
+| `--ground-largest-face` | | Lay each object on the largest face of its convex hull. `--orient 1` runs after all transforms and replaces this | slicer_cli-orcaslicer only (OrcaSlicer engine) |
+| `--ground-face-normal` | "NX,NY,NZ" | Lay each object on the hull face whose outward normal is closest to this direction (`1,0,0` stands it on its +X side) | slicer_cli-orcaslicer only (OrcaSlicer engine) |
+| `--ground-face-point` | "X,Y,Z" | Lay each object on the hull face that holds this point (object coordinates); the run ends (-2) when no object has such a face | slicer_cli-orcaslicer only (OrcaSlicer engine) |
+| `--repair` | | Repair each model's mesh as the app's Fix Model does: close holes, turn faces outward, remove self-intersections (events `MeshRepaired`, `MeshRepairFailed`) | slicer_cli-orcaslicer only (OrcaSlicer engine) |
 | `--repetitions` | count | Print the plate's objects this many times in all (count - 1 copies), as many as fit; needs `--slice N` | all binaries |
 | `--arrange` | 0, 1 or other | 0: keep the positions (a model file keeps its own coordinates); 1: arrange the plate (needs `--slice`); other or not given: with `--slice`, model files with more than one object are arranged | all binaries |
 | `--allow-rotations` | | Let the arrange turn objects (off by default) | all binaries |
+| `--align-to-y-axis` | | Let the arrange turn each object so its long side runs along Y. Not given: on for bed-slinger (i3) printers, off for the others, as in the app | slicer_cli-orcaslicer only (OrcaSlicer engine) |
 | `--allow-multicolor-oneplate` | | Let the arrange put several colours on one plate (on by default) | all binaries |
 | `--avoid-extrusion-cali-region` | | Keep the arrange off the extrusion calibration area | all binaries |
 | `--simplify` | `extra-high`, `high`, `medium`, `low` or `extra-low` | Reduce every part's triangles like the desktop Simplify tool, at that detail level (`medium` is the tool's default) | all binaries |
 | `--simplify-ratio` | percent | Simplify: remove this share of each part's triangles, the tool's decimate ratio; above 0 and below 100 | all binaries |
 | `--simplify-triangles` | count | Simplify: reduce each part to about this many triangles; a part already at or under it is left as it is | all binaries |
 | `--simplify-objects` | "3,5" | Simplify only these objects, by the ids `--engine-info` lists (what `--skip-objects` takes); an id the file has on no plate is refused naming the file's ids (-2); default: every object. A plain model file has no ids | all binaries |
+| `--replace-filament` | "5:2" | Print everything of filament 5 with filament 2, on every plate: objects, parts, painted colour, height ranges, their wall and infill filaments and the process's, and filament changes by height, as Bambu Studio's replace-filament does. The filament list stays as it is, so no other filament changes its number; support filaments stay. Several: "5:2,6:3" or repeat the flag. A number nothing prints with changes nothing (`warning` event `ReplaceFilamentNotUsed`); a replacement says so (`FilamentReplaced`). A project's filament that does not exist after the colon is refused (-2, `ReplaceFilamentNotDefined`). It is not a toolhead map: what it moves prints with the other filament's settings. It is how a plate with more filaments than the printer has toolheads is made to fit. A filament after the colon that the run does not have is refused the same way for a model file. | all binaries |
 | `--simplify-keep-paint` | | Simplify: carry painted colours, supports, seams and fuzzy skin onto the reduced mesh, as the desktop's "preserve painting" / "keep painting" setting does. Off, the paint is cleared, as the desktop clears it | `slicer_cli`, `slicer_cli-orcaslicer` |
 
 `--simplify`, `--simplify-ratio` and `--simplify-triangles` are the desktop
@@ -546,12 +644,13 @@ run goes on.
 | `--metadata-value` | "v1;v2" | Metadata values for the 3MF | all binaries |
 | `--makerlab-name` | name | MakerLab name in the 3MF | all binaries |
 | `--makerlab-version` | version | MakerLab version in the 3MF | all binaries |
+| `--export-statistics` | | With `--slice`: each plate's statistics as `plate_N.statistics.json` next to its G-code (in `--outputdir`, or the current folder without it), and inside the 3MF of `--export-3mf`. The name is checked like every other output of the run (time, filament and feature totals, also per layer and per object) | slicer_cli-orcaslicer only (OrcaSlicer engine) |
 | `--skip-useless-pick` | `=0` or `=1` | Leave pick pictures out of the 3MF | slicer_cli only (Bambu Studio engine) |
 | `--export-settings` | file | Write the project's settings as JSON (not a plate's own) and stop; with `--slice` the slice goes on | all binaries |
 | `--export-stl` | | Write the objects as one STL and stop | all binaries |
 | `--export-stls` | folder | Write each object as its own STL and stop | all binaries |
 | `--info` | | Print each object's size, volume and facets, and stop | all binaries |
-| `--engine-info` | file | What a file is (printer, plates, the app that made it), which of the package's programs fit it and which to use (`recommended`), as JSON. For a project 3MF, its placed objects (`objects`: the id `--skip-objects` and `--simplify-objects` take, the file's object id, instance, plate and name) | all binaries |
+| `--engine-info` | file | What a file is (printer, plates, the app that made it), which of the package's programs fit it and which to use (`recommended`), as JSON. For a project 3MF, its placed objects (`objects`: the id `--skip-objects` and `--simplify-objects` take, the file's object id, instance, plate and name). For every file, what the official `--info` prints about each object (`models`: `size_x/y/z` and the box's corners in the file's own units, `number_of_facets`, `manifold`, `open_edges`, `repaired` counts, `number_of_parts` (separate bodies), `volume`, and `looks_like`: `meters` or `inches` when the object is very small for millimeters) | all binaries |
 | `--gcode-timing` | `ORIGINAL OPTIMIZED` | Import two existing G-code files with this binary's native processor and print their normal-mode estimates as one JSON document. It never slices or rewrites either input, and it cannot be combined with any slicing, output, or probe flag. Orca and Snapmaker also require the printer vendor context described below | all binaries |
 | `--list-presets` | | This engine's system presets as JSON | all binaries |
 | `--list-settings` | | This engine's settings table as JSON: every key with its type and edit mode (`simple`/`advanced`/`develop`, plus `expert` on the OrcaSlicer build), and where the engine has them, its label, tooltip, category, default, bounds (`min`/`max`), unit, the preset that holds it (`scope`: `process`, `filament` or `printer`; left out for a setting in none of them) and, for enums, the values it takes. A field the engine has no value for is left out | all binaries |
@@ -646,20 +745,37 @@ for s in json.load(sys.stdin)["settings"]:
         print([v["value"] for v in s["enum"]])'
 ```
 
-slicer-cli makes no pictures: the exported 3MF has no plate thumbnails (the
-`export_note` event `NoPlatePictures` says so) and the G-code has no
-thumbnail block.
+slicer-cli makes no pictures, and the G-code has no thumbnail block. A
+project keeps the plate pictures it came with only where they still show the
+plate (`export_note` event `PlatePicturesKept`). They are left out after an
+arrange, a filament colour change or a move to another printer, and for
+every plate a `--slice N` export does not hold; the official tools redraw
+them there. A project with none says so (`NoPlatePictures`).
+
+Both events and `result.json` list the plates of the written 3MF left without
+their main picture (`thumbnail_file`, the one the apps show) in
+`plates_without_pictures`: every plate the 3MF holds, also the ones a
+`--slice N` export did not slice, and a plate whose `thumbnail_file` names a
+PNG the input 3MF did not hold. The events' message says how to add one. A caller
+that wants pictures draws its own and puts each one where all three engines
+read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
+entry of `Metadata/model_settings.config` by
+`<metadata key="thumbnail_file" value="Metadata/plate_N.png"/>`.
 
 ### Flags that are refused
 
 | Flag | Works in | Why |
 |-|-|-|
 | `--export-png`, `--camera-view` | slicer_cli only (Bambu Studio engine) | slicer-cli makes no pictures |
+| `--inspect-mesh`, `--inspect-paint` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 makes these reports with app code that slicer-cli does not build |
+| `--export-settings -` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 writes the settings to stdout for `-`; this binary's stdout carries its event lines, so give a file name |
 | `--pipe` on macOS and Windows | all binaries | the official pipe exists on Linux only; progress goes to stdout as events on every system (`--progress`) |
 
 Names that both official command lines only mention in comments (such as
-`--cut`, `--export-obj`, `--center`, `--repair`) are refused as not being flags
-of either.
+`--cut`, `--export-obj`, `--center`) are refused as not being flags of either.
+A flag only one engine's command line has (the OrcaSlicer 2.5 flags above, or
+`--estimate-mode` of Bambu Studio) is refused by the other binaries with the
+name of the binary that runs it.
 
 ### Other flags
 
@@ -681,7 +797,7 @@ of either.
 
 ### `--layout-plan` request, schemaVersion 3
 
-The request and answer types are in `layout_plan.hpp`. `layout capabilities --json`
+The request and answer types are in `src/layout_plan.hpp`. `layout capabilities --json`
 reports the schema versions a binary takes. Version 3 adds, all binaries:
 
 - `"beds": "all"`: every bed the arrange fills is a placement. A model's `bed_idx`
@@ -710,6 +826,10 @@ worse; the tower belongs in `primeTower`. A version 1 or 2 request that holds
 ## Outputs
 
 ### G-code
+
+On `slicer_cli`, the header line `total filament volume [cm^3]` is in cm³.
+Bambu Studio writes mm³ under that label (1000 times the volume); OrcaSlicer
+and Snapmaker Orca state cm³ in their own line (`filament used [cm3]`).
 
 The default call writes the file named by `-o`. `--slice` writes
 `plate_N.gcode` for each plate into `--outputdir`. With `--export-3mf` the
@@ -775,6 +895,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
                     "triangle_count": 12
                 }
             ],
+            "prepare_predication": 358.5657958984375,
             "sliced_time": 58,
             "sliced_time_with_cache": 0,
             "total_predication": 1133.287353515625,
@@ -802,22 +923,25 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `engine` | `bambustudio` or `orcaslicer` |
 | `printer_preset`, `process_preset`, `filament_presets` | Optional catalog-validated names of the printer, process, and filament presets a model-file run with `--printer-preset` used. A process or filament not named is the printer's default, and every name is the preset's current one (an old name from its `renamed_from` is reported as the current name). They are captured before raw `--machine`/`--process`/`--filament` settings files can supply arbitrary ids, once the model reaches per-plate slicing; they are absent for 3MF projects, settings-file-only runs, project printer switches, and failures before that capture point. |
 | `layer_height`, `wall_loops`, `sparse_infill_density` | The first sliced plate's values |
-| `unknown_settings` | Settings in the file this engine does not have |
+| `unknown_settings` | Settings in the file this engine does not have, by name. A name is never empty |
+| `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
+| `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a printer's per-nozzle-variant lists are compared after the print narrows them to the plate's own variant. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
+| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Output schemas" above for how to add one) |
 | `sliced_plates[]` | One entry per sliced plate |
 | `sliced_plates[].id` | The plate number |
 | `sliced_plates[].sliced_time` | Milliseconds |
 | `sliced_plates[].triangle_count` | Triangles on the plate |
-| `sliced_plates[].total_predication`, `main_predication` | Estimated print time, seconds |
+| `sliced_plates[].total_predication`, `main_predication`, `prepare_predication` | Estimated time, seconds. `total_predication` is the whole job as the engine estimates it. `prepare_predication` is the start routine inside it (heating, homing, bed probing: the engine's estimate of the printer's start G-code, which is long on some printers; the G-code header calls it the first layer's printing time on the OrcaSlicer engines). `main_predication` is the total without the start routine and, on slicer_cli, without the prime tower and flush times, as the official result states it. Compare printers on `main_predication` |
 | `sliced_plates[].filament_change_times` | Filament changes |
-| `sliced_plates[].feature_type_times` | Seconds per feature (walls, infill, ...) |
-| `sliced_plates[].objects[]` | `id`, `name`, `triangle_count`, `bbox` (`x`, `y`, `z`, `width`, `depth`, `height`). The box is in the project's scene, as the official result file states it: an object on plate 2 or later sits at that plate's place in the plate grid, not at the bed's origin |
+| `sliced_plates[].feature_type_times` | Seconds per feature (walls, infill, ...), on every engine. `Travel` is also inside the features it happens in, so the entries add up to more than the print time by that much. OrcaSlicer from 2.5 keeps no such table; the entries are its preview's sums of each move's time by feature |
+| `sliced_plates[].warnings[]` | Every slicing warning of the plate: `message`, `level`, `tag`. The engine's "needs support" warning (`SlicingNeedSupportOn`) also states where, its `message` unchanged: `first_layer`, `last_layer`, `z_from`, `z_to` of the regions without support, and `unsupported_regions`, the same in words (the `warning` event `UnsupportedRegions` carries the same). `ExcessivePurgeWaste` is this command line's own: purging takes 30% or more of the plate's filament or of its print time. It carries `waste_g`, `waste_share`, `flush_time_s`, `flush_time_share` and `filament_changes` |
+| `sliced_plates[].objects[]` | `id`, `name`, `triangle_count`, `bbox` (`x`, `y`, `z`, `width`, `depth`, `height`). The box is on the plate's own bed, in mm from the bed's origin, on every plate. (The official result file states it in the project's scene, where plate 2 and later sit at their place in the plate grid.) |
 | `sliced_plates[].filaments[]` | `id`, `filament_id`, `total_used_g`, `main_used_g`; on a printer with more than one nozzle also `extruder`, the nozzle the filament printed with (1 = left, 2 = right) |
 | `sliced_plates[].filament_maps` | Printers with more than one nozzle (slicer_cli and slicer_cli-orcaslicer): the nozzle each of the project's filaments printed with, in filament order (1 = left, 2 = right), the plate's `slice_info.config` `filament_maps`. Set by `--filament-map`, else by the engine's own grouping |
 | `sliced_plates[].filament_nozzle_map` | Printers with a nozzle rack (slicer_cli): the rack nozzle each of the project's filaments printed with, in filament order, 0-based, as the G-code's `filament_nozzle_map` states it |
 | `sliced_plates[].filament_map_mode` | With `filament_maps` or `filament_nozzle_map`: the mode that chose it (`Manual` with `--filament-map`, `Auto For Flush` by default) |
 | `sliced_plates[].warning_message` | The last slicing warning |
-| `sliced_plates[].warnings` | Every slicing warning |
 | `sliced_plates[].gcode_file` | The plate's G-code file |
 | `downward_compatible_machine` | With `--downward-check`: the printers every plate fits |
 | `upward_compatible_machine` | slicer_cli, after a settings merge: the newer printers the project suits |
@@ -854,7 +978,7 @@ The `event` kinds:
 | `arranged` | Placement, arrange and `--repetitions` |
 | `plate_error`, `input_error`, `output_error` | A plate or a file that cannot be used |
 | `validation_error`, `validation_warning` | The engine's checks before slicing |
-| `slicing_error`, `slice_warning`, `warning`, `timelapse_warning`, `filament_map_limited` | Slicing |
+| `slicing_error`, `slice_warning`, `warning`, `timelapse_warning`, `filament_map_limited` | Slicing. A `slice_warning` is one of the engine's G-code warnings: `tag` and `message` are the engine's key, `sentence` the sentence the desktop app shows for it. The bed temperature warning names the bed's temperature and each filament that softens at or under it. The traditional-timelapse warning is a `tip` on a run that did not ask for timelapse (`--enable-timelapse`); the engine raises it for every plate. A `slicing_error` of kind `SlicingErrors` words the engine's errors one line per object, and a failed slice (-100) carries that reason in `error_string` |
 | `toolpath_conflict`, `toolpath_outside_bed`, `clearance_violation`, `filament_unprintable`, `gcode_check` | The checks on the finished G-code |
 | `export`, `exported_3mf`, `export_note` | Files written by actions and exports |
 | `engine_log` | Engine log lines (`--verbose`) |
@@ -864,7 +988,8 @@ not the message.
 
 ### Return codes
 
-The default call exits 0 when the G-code is written and 1 when it is not.
+The default call exits 0 when the G-code is written and 1 when it is not
+(or when `--strict` ends the run on a warning).
 `--slice` exits with the return code also written to `result.json`
 (on Linux and macOS the shell shows it as 256 plus the code, for example 254
 for -2):
@@ -885,7 +1010,7 @@ for -2):
 | -19 | The project names post-processing scripts |
 | -21 | Arrange failed |
 | -24 | The 3MF is from a newer app version |
-| -25 | Unsupported feature in the 3MF (the official code; no slicer-cli check gives it since Bambu Studio 2.9.1 slices a mixed filament) |
+| -25 | Bambu Studio: unsupported feature in the 3MF (the official code; no slicer-cli check gives it since Bambu Studio 2.9.1 slices a mixed filament). OrcaSlicer from 2.5: the statistics of `--export-statistics` could not be written |
 | -50 | A plate is empty, or an object is larger than the bed |
 | -51 | Invalid slicing settings |
 | -52 | An object is partly outside the bed |
@@ -896,9 +1021,11 @@ for -2):
 | -61 | Filaments do not suit the plate type |
 | -62 | Filament temperatures too far apart |
 | -63, -64 | Objects collide (by object, by layer) |
+| -68 | A filament cannot print on the extruder its map names |
+| -69 | A mixed filament is not valid: its components are different material types, or its slot has no filament of its own (`slicer_cli-orcaslicer`) |
 | -100 | Slicing failed |
-| -101 | G-code path conflicts |
-| -102 | G-code in an area a multi-extruder printer cannot reach |
+| -101 | G-code path conflicts. Between two objects, `--arrange 1` spaces the plate again. Between the prime tower and an object, `--wipe-tower-x` and `--wipe-tower-y` move the tower and `--arrange 1` places objects and tower again; the message names them |
+| -102 | G-code in an area a multi-extruder printer cannot reach: each nozzle reaches only a part of the bed. `--arrange 1` places the plate's objects again; the message names it |
 | -103 | A filament cannot print on the first layer of this plate type |
 | -104 | G-code outside the printable area |
 | -105 | G-code in the wrapping detection area |
@@ -949,49 +1076,99 @@ them as they are.
 
 - **`--load-slicedata` returns -57 and the plate is sliced normally.**
   OrcaSlicer's `Print.cpp` writes each extrusion path's polyline as a
-  `Polyline3` (`[[x, y, z]]`, line 3861; `ExtrusionEntity.hpp` 153) and reads it
-  back as a 2D `Polyline` (lines 4116 and 4137), so the read stops with a JSON
-  type error 305 and the load returns -57 (lines 4902-4904). The official
-  OrcaSlicer alpha gives the same -57. slicer_cli-orcaslicer then slices the
-  plate normally and reports `SliceDataNotLoaded`. Bambu Studio's paths hold a
-  plain `Polyline` (`ExtrusionEntity.hpp` 215), so slicer_cli round-trips.
-- **`--arrange 1` cannot place even a small part on some printers.** The
-  official OrcaSlicer v2.4.0-alpha CLI, given the printer's own shipped
-  profiles, fails the same way (its arrange leaves the part off the plate and the run ends with
-  -50, "nothing to be sliced"; slicer_cli-orcaslicer stops at the arrange with
-  -21). Without `--arrange 1` these printers slice. Three causes:
-  - A skirt with a first-layer line width given as a percentage (Construct 1,
-    iQ TiQ8; any printer with `skirt_loops` above 0 and, for example,
-    `initial_layer_line_width = 120%`): `get_real_skirt_dist` reads the
-    percentage as mm (`PrintConfig.cpp` 11314-11338), and `update_arrange_params`
-    shrinks the bed by that much on each side (`Arrange.cpp` 87-92). Avoid it
-    with `--initial-layer-line-width` in mm (for example 0.48) or `--skirt-loops 0`.
-  - Anycubic Kobra 3 (all nozzles): its `bed_exclude_area` lists the whole bed
-    square and then an inner square; the engine makes one exclusion box from
-    every 4 points (`PartPlate.cpp` 418-435), so the first box covers the
-    whole bed. Avoid it with `--bed-exclude-area 0x0`.
-  - Folgertech i3 0.6: its `printable_area` is not a rectangle
-    (0x0, 20x0, 200x200, 0x200). No flag avoids it; without `--arrange 1` the
-    part is refused as over the bed edge (-52).
+  `Polyline3` (`[[x, y, z]]`, line 6133; `ExtrusionEntity.hpp` 177) and reads it
+  back as a 2D `Polyline` (line 6409), so the read stops with a JSON
+  type error and the load returns -57 (lines 7174-7177; all at `f92a7c0`). The
+  official OrcaSlicer v2.4.0-alpha gave the same -57. slicer_cli-orcaslicer
+  then slices the plate normally and reports `SliceDataNotLoaded`. Bambu
+  Studio's paths hold a plain `Polyline` (`ExtrusionEntity.hpp` 215), so
+  slicer_cli round-trips.
+- **`--arrange 1` cannot place a part on the Anycubic Kobra 3.** Its
+  `bed_exclude_area` (all four nozzle sizes) lists the whole bed square and
+  then an inner square; the engine makes one exclusion box from every 4 points
+  (`PartPlate.cpp` 627-644 at `f92a7c0`), so the first box covers the whole
+  bed. slicer_cli-orcaslicer stops at the arrange with -21; the official
+  OrcaSlicer v2.4.0-alpha CLI left the part off the plate and ended with -50,
+  "nothing to be sliced". Without `--arrange 1` the printer slices. Avoid it
+  with `--bed-exclude-area 0x0`. The two other printers this note named for
+  OrcaSlicer 2.4 (Construct 1, Folgertech i3 0.6) arrange and slice on 2.5.2.
+- **Snapmaker Orca prints an object's infill in the object's own filament.**
+  A project-level `sparse_infill_filament` does not reach an object that has
+  its own filament: Snapmaker Orca 2.4.1 gives that filament to the object's
+  walls and infill (`PrintObject.cpp` 3238-3247 at `bac6fd5`). Bambu Studio
+  (3644 at v02.09.01.70) and OrcaSlicer 2.5 (4323 at `f92a7c0`) let the
+  feature's own filament win, so the same project uses one more filament
+  there.
 - **The prime volume of a Bambu project is kept as the file has it.** The
   official Bambu Studio command line sets `filament_prime_volume` to 45 for
   every filament of a Bambu project it slices without `--load-filaments`
   (`BambuStudio.cpp` 7422-7431 at v02.09.01.70); the desktop app slices with
   the file's value, and so does slicer-cli. For the official command line's
   G-code, pass `--filament-prime-volume` with 45 for each filament.
-- **A deep prime tower can be refused -104 at the desktop's own tower spot.**
-  On a plate with a fixed layout (`--load-assemble-list` with
-  `need_arrange: false`) and two or more filaments, slicer_cli-orcaslicer puts
-  the prime tower where the desktop puts it for a new plate
-  (`set_default_wipe_tower_pos_for_plate`, `PartPlate.cpp` 4115-4190). That
-  spot comes from an estimate of the tower's size. Some filament pairs make a
-  deeper tower, for example Bambu PLA Basic with Bambu PETG HF on the X1 Carbon:
-  the tower then runs past the back of the bed by a few mm. The engine's
-  G-code check after slicing allows only 2 mm (`GCodeProcessor.cpp` 1861-1883),
-  and the official OrcaSlicer CLI runs the same check, so the plate is refused
-  -104 and the error names the prime tower. Move the tower with
-  `--wipe-tower-x` and `--wipe-tower-y`, or turn it off with
-  `--enable-prime-tower=0`.
+- **Preset names change between OrcaSlicer releases.** From 2.4.2 to 2.5.2,
+  789 filament names, 22 process names and one printer name no longer exist.
+  The profiles state a successor for most (`renamed_from`), and a name with a
+  successor still works: `--filament-preset "Prusa Generic PLA @MK4"` slices
+  and reports `Generic PLA @Prusa MK4`. 41 filament names and one process
+  name have no successor and are refused with the close names. Read the
+  current names with `--list-presets --printer NAME`.
+- **A printer's default filament may not be its own.** In OrcaSlicer's
+  shipped profiles some printers name a default filament that does not list
+  them as compatible. `--printer-preset` with no `--filament-preset` then
+  takes the first compatible filament, the app's own rule for a newly picked
+  printer (`PresetBundle::load_selections`), and says so
+  (`presets_resolved`, `defaults_replaced`). At 2.5.2 the Creality K2 Plus
+  0.4 gets `Generic ABS @K2 Plus-all` this way; at 2.4.2 it got a PLA. A read
+  of the profile files finds this on 191 printer presets at 2.5.2 (172 at
+  2.4.2). Name the filament with `--filament-preset`.
+- **A Bambu Lab H2D with no filament named starts with one filament.**
+  OrcaSlicer 2.5 gives a printer one filament when it is
+  `single_extruder_multi_material`, else one per extruder
+  (`PresetBundle::min_filament_count`, `PresetBundle.cpp` 5419-5424 at
+  `f92a7c0`); 2.4.2 gave one per extruder. Give `--filament-preset` once per
+  filament the plate uses.
+- **OrcaSlicer 2.5 names filaments with ids of its own.** The filament
+  presets OrcaSlicer ships, the Bambu Lab ones too, carry ids such as
+  `OFoiVqVM` where 2.4 had Bambu's `GFA00`. A Bambu Lab printer knows only
+  Bambu's ids, so the app and the official command line write those into the
+  sliced file's `slice_info.config` for a Bambu Lab printer, from the engine's
+  table `resources/printers/bambu_filament_ids.json`
+  (`BBLPrinterAgent.cpp` 56-84, `OrcaSlicer.cpp` 7407-7447 at f92a7c0), and so
+  does slicer_cli-orcaslicer. The project's settings (`filament_ids`),
+  `--export-settings` and `result.json` keep OrcaSlicer's ids, and another
+  maker's printer gets them unchanged.
+- **The Snapmaker U1 refuses 42 of its 93 filaments on its default plate.**
+  OrcaSlicer 2.5.2's U1 profile turns on plate types
+  (`support_multi_bed_types`) and names "Textured PEI Plate" as the default
+  (`fdm_U1.json`), and the app now reads that name
+  (`Preset::get_default_bed_type`, `Preset.cpp` 1140-1171 at f92a7c0). 42
+  filaments of the U1, "Snapmaker PLA @U1" among them, state no temperature
+  for that plate, so the engine refuses the plate (-61) before it slices;
+  2.4.2 sliced them. The refusal names the flag that slices:
+  `--curr-bed-type "High Temp Plate"`.
+- **A setting value the engine does not know.** OrcaSlicer 2.5's own command
+  line replaces the value, says so on stderr and in `result.json`
+  (`warnings`, class `config_value_substituted`), and slices on.
+  slicer_cli-orcaslicer reports it the same way and then refuses the project
+  (-18) as before; `--allow-substitution` slices it.
+- **Filament files without colours on a model file.** OrcaSlicer 2.5's command
+  line gives every filament loaded with `--load-filaments` the colour white
+  and builds the flush volumes for them (`OrcaSlicer.cpp` 3874-3886 and
+  3973-4047 at f92a7c0); 2.4 kept the option's default table for one filament
+  and failed for two. slicer_cli-orcaslicer does the same as 2.5. Give
+  `--filament-colour` for the real colours: the flush volumes follow them.
+- **"Nozzle Manual" needs the nozzle rack from a project.** OrcaSlicer rebuilds
+  its nozzle grouping from `--filament-map`, `--filament-volume-map`,
+  `--filament-nozzle-map` and the rack the settings describe
+  (`extruder_nozzle_stats`, `ToolOrdering.cpp` 1822-1838 at f92a7c0). Its
+  command line has no flag for the rack, so it comes from a project the app
+  saved after a device sync. Without it slicer_cli-orcaslicer refuses the run
+  (-2) and says so; the official command line goes on and fails at export.
+- **Mixed filaments.** A list flag takes its value with `=`:
+  `--filament-is-mixed=0,0,1 --filament-mixed-components=";;1,2"`. A mixed
+  filament whose components are different material types, or a mixed slot
+  with no filament of its own, is refused (-69) as in the official command
+  line.
 
 In both engines on Windows, an STL or OBJ object is named from the text after
 the last `\` of its path only (`DIR_SEPARATOR` in `Format/STL.cpp` lines 10-12

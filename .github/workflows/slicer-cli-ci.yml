@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   linux-occt:
-    name: Provision Linux OpenCASCADE 7.6.0 (${{ matrix.arch }})
+    name: Provision Linux OpenCASCADE 7.6.0 and 8.0.1 (${{ matrix.arch }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -59,9 +59,9 @@ jobs:
       - name: Install OCCT build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends build-essential cmake curl ninja-build
-          sudo mkdir -p /opt/slicer-cli/occt-7.6
-          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6
+          sudo apt-get install -y --no-install-recommends build-essential cmake curl ninja-build unzip patch
+          sudo mkdir -p /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
+          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
 
       - name: Cache OpenCASCADE 7.6.0
         id: cache-linux-occt
@@ -73,6 +73,25 @@ jobs:
       - name: Build OpenCASCADE 7.6.0
         if: steps.cache-linux-occt.outputs.cache-hit != 'true'
         run: SLICER_CLI_OCCT_ONLY=1 ./install_deps.sh
+
+      # OrcaSlicer v2.5.2 pins OpenCASCADE 8.0.1 with one patch of its own
+      # (references/OrcaSlicer/deps/OCCT at f92a7c0). The key names the archive's
+      # and the patch's SHA-256; the build jobs check the patch hash again
+      # against the file in their checkout.
+      - name: Cache OpenCASCADE 8.0.1 (OrcaSlicer)
+        id: cache-linux-occt-orca
+        uses: actions/cache@v4
+        with:
+          path: /opt/slicer-cli/occt-8.0
+          key: linux-${{ matrix.arch }}-occt-8.0.1-static-7c033d917ee8f040-patch-652d13689016f44b-v1
+
+      - name: Fetch the OrcaSlicer source (its OpenCASCADE patch)
+        if: steps.cache-linux-occt-orca.outputs.cache-hit != 'true'
+        run: git submodule update --init --depth 1 references/OrcaSlicer
+
+      - name: Build OpenCASCADE 8.0.1 (OrcaSlicer)
+        if: steps.cache-linux-occt-orca.outputs.cache-hit != 'true'
+        run: ENGINE=orca SLICER_CLI_OCCT_ONLY=1 ./install_deps.sh
 
       - name: Build pinned libnoise prefix
         shell: bash
@@ -350,21 +369,28 @@ jobs:
       - name: Prepare Linux OpenCASCADE prefix
         if: runner.os == 'Linux'
         run: |
-          sudo mkdir -p /opt/slicer-cli/occt-7.6
-          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6
+          sudo mkdir -p /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
+          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
 
       - name: Restore OpenCASCADE 7.6.0 (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.engine != 'orca'
         uses: actions/cache@v4
         with:
           path: /opt/slicer-cli/occt-7.6
           key: linux-${{ matrix.arch }}-occt-7.6.0-static-73f8f71be02c1d9a-v2
 
+      - name: Restore OpenCASCADE 8.0.1 (Linux, OrcaSlicer)
+        if: runner.os == 'Linux' && matrix.engine == 'orca'
+        uses: actions/cache@v4
+        with:
+          path: /opt/slicer-cli/occt-8.0
+          key: linux-${{ matrix.arch }}-occt-8.0.1-static-7c033d917ee8f040-patch-652d13689016f44b-v1
+
       - name: Prepare Linux pinned CGAL prefixes
         if: runner.os == 'Linux'
         run: |
-          sudo mkdir -p /opt/slicer-cli/cgal-5.4 /opt/slicer-cli/cgal-5.6.3
-          sudo chown -R "$USER" /opt/slicer-cli/cgal-5.4 /opt/slicer-cli/cgal-5.6.3
+          sudo mkdir -p /opt/slicer-cli/cgal-5.4 /opt/slicer-cli/cgal-6.2.1
+          sudo chown -R "$USER" /opt/slicer-cli/cgal-5.4 /opt/slicer-cli/cgal-6.2.1
 
       - name: Restore Linux pinned CGAL (bambu)
         if: runner.os == 'Linux' && (matrix.engine == 'bambu' || matrix.engine == 'snapmaker')
@@ -377,8 +403,8 @@ jobs:
         if: runner.os == 'Linux' && matrix.engine == 'orca'
         uses: actions/cache@v4
         with:
-          path: /opt/slicer-cli/cgal-5.6.3
-          key: linux-${{ matrix.arch }}-cgal-5.6.3-orca-v2
+          path: /opt/slicer-cli/cgal-6.2.1
+          key: linux-${{ matrix.arch }}-cgal-6.2.1-orca-v1
 
       - name: Prepare Linux Boost prefix
         if: runner.os == 'Linux'
@@ -411,21 +437,27 @@ jobs:
             libgmp-dev libmpfr-dev libopencv-dev libassimp-dev \
             libqhull-dev libcereal-dev libfreetype-dev libfontconfig-dev \
             libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev
-          test -f /opt/slicer-cli/occt-7.6/lib/cmake/opencascade/OpenCASCADEConfig.cmake
-          test -r /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'version=7.6.0' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'source_sha256=73f8f71be02c1d9a977e854bcc9202502184d339f1f212c19797a5f23baefabe' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'library_type=static' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          test -f /opt/slicer-cli/occt-7.6/lib/cmake/opencascade/OpenCASCADEConfigVersion.cmake
-          test -f /opt/slicer-cli/occt-7.6/lib/libTKernel.a
-          test -f /opt/slicer-cli/occt-7.6/lib/libTKBRep.a
-          test -r /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'version=7.6.0' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'source_sha256=73f8f71be02c1d9a977e854bcc9202502184d339f1f212c19797a5f23baefabe' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          grep -qx 'library_type=static' /opt/slicer-cli/occt-7.6/.slicer-cli-occt-7.6.0-static-complete
-          test -f /opt/slicer-cli/occt-7.6/lib/cmake/opencascade/OpenCASCADEConfigVersion.cmake
-          test -f /opt/slicer-cli/occt-7.6/lib/libTKernel.a
-          test -f /opt/slicer-cli/occt-7.6/lib/libTKBRep.a
+          # Each engine's own pinned OpenCASCADE (CMakeLists.txt): OrcaSlicer 8.0.1
+          # with its patch, Bambu Studio and Snapmaker Orca 7.6.0.
+          if [[ "${{ matrix.engine }}" == orca ]]; then
+            OCCT_ROOT=/opt/slicer-cli/occt-8.0
+            OCCT_MARKER="$OCCT_ROOT/.slicer-cli-occt-8.0.1-static-complete"
+            test -r "$OCCT_MARKER"
+            grep -qx 'version=8.0.1' "$OCCT_MARKER"
+            grep -qx 'source_sha256=7c033d917ee8f040c0512d289dcc5f02c148889d5bac17c3e25639accb44f0da' "$OCCT_MARKER"
+            grep -qx "patch_sha256=$(sha256sum references/OrcaSlicer/deps/OCCT/0001-BRepMesh-seam-pcurve-selection.patch | awk '{print $1}')" "$OCCT_MARKER"
+          else
+            OCCT_ROOT=/opt/slicer-cli/occt-7.6
+            OCCT_MARKER="$OCCT_ROOT/.slicer-cli-occt-7.6.0-static-complete"
+            test -r "$OCCT_MARKER"
+            grep -qx 'version=7.6.0' "$OCCT_MARKER"
+            grep -qx 'source_sha256=73f8f71be02c1d9a977e854bcc9202502184d339f1f212c19797a5f23baefabe' "$OCCT_MARKER"
+          fi
+          grep -qx 'library_type=static' "$OCCT_MARKER"
+          test -f "$OCCT_ROOT/lib/cmake/opencascade/OpenCASCADEConfig.cmake"
+          test -f "$OCCT_ROOT/lib/cmake/opencascade/OpenCASCADEConfigVersion.cmake"
+          test -f "$OCCT_ROOT/lib/libTKernel.a"
+          test -f "$OCCT_ROOT/lib/libTKBRep.a"
           LIBNOISE_PREFIX="$RUNNER_TEMP/libnoise-prefix/${{ matrix.engine }}"
           LIBNOISE_MARKER="$LIBNOISE_PREFIX/.slicer-cli-libnoise-complete"
           test -r "$LIBNOISE_MARKER"
@@ -472,16 +504,16 @@ jobs:
               sudo mv "$MARKER_TMP" "$CGAL_MARKER"
             fi
           else
-            CGAL_VERSION=5.6.3
+            CGAL_VERSION=6.2.1
             CGAL_ROOT=/opt/slicer-cli/cgal-${CGAL_VERSION}
-            CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.tar.xz"
-            CGAL_ARCHIVE_SHA256=15c743cb395d1a0855b9062525f3ae0cd40486489acfe7ce1457c3710ab34111
-            CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete"
+            CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.zip"
+            CGAL_ARCHIVE_SHA256=eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe
+            CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete"
             if ! { test -r "$CGAL_MARKER" && grep -qx "version=$CGAL_VERSION" "$CGAL_MARKER" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake" && test -f "$CGAL_ROOT/include/CGAL/version.h"; }; then
               sudo rm -rf "$CGAL_ROOT"
-              curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.tar.xz
-              echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.tar.xz" | sha256sum -c -
-              tar -xJf /tmp/cgal-${CGAL_VERSION}.tar.xz -C /tmp
+              curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.zip
+              echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.zip" | sha256sum -c -
+              unzip -q /tmp/cgal-${CGAL_VERSION}.zip -d /tmp
               cmake -S /tmp/CGAL-${CGAL_VERSION} -B /tmp/cgal-build \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DCMAKE_INSTALL_PREFIX="$CGAL_ROOT" \
@@ -492,7 +524,7 @@ jobs:
               test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake"
               test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake"
               test -f "$CGAL_ROOT/include/CGAL/version.h"
-              MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete.XXXXXX")"
+              MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete.XXXXXX")"
               printf 'version=%s\n' "$CGAL_VERSION" | sudo tee "$MARKER_TMP" >/dev/null
               sudo chmod 0644 "$MARKER_TMP"
               sudo mv "$MARKER_TMP" "$CGAL_MARKER"
@@ -507,10 +539,14 @@ jobs:
           # Key includes the pinned vcpkg baseline (OCCT 7.9.3). Bumped from -v2
           # so the previous cache (OCCT 8.0.0, which fails to compile against the
           # pinned BambuStudio source) is NOT restored — it would shadow the pin.
-          # Bambu requires the project CGAL 5.4 overlay; Orca builds against the
-          # baseline CGAL 6 port. Keep their caches disjoint.
-          key: vcpkg-x64-windows-occt793-cgal-${{ matrix.engine }}-v7
-          restore-keys: vcpkg-x64-windows-occt793-cgal-${{ matrix.engine }}-v7
+          # Bambu requires the project CGAL 5.4 overlay; Orca the CGAL 6.2.1
+          # overlay (ci/vcpkg-overlays-orca). Keep their caches disjoint. Bumped
+          # to -v8 so an OrcaSlicer cache holding the baseline CGAL 6.1.1 is not restored.
+          # OrcaSlicer has its own key: OpenCASCADE 8.0.1 with OrcaSlicer's patch, as
+          # static libraries (ci/vcpkg-overlays-orca/opencascade, ci/vcpkg-triplets-orca).
+          # The key names the patch; the install step checks the patch against it.
+          key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
+          restore-keys: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
@@ -539,6 +575,17 @@ jobs:
           VCPKG_ARGS=()
           if [[ "${{ matrix.engine }}" == "bambu" || "${{ matrix.engine }}" == "snapmaker" ]]; then
             VCPKG_ARGS+=(--overlay-ports="$GITHUB_WORKSPACE/ci/vcpkg-overlays")
+          else
+            # OrcaSlicer v2.5.2 pins CGAL 6.2.1; the baseline port is 6.1.1.
+            # It pins OpenCASCADE 8.0.1 with one patch; the baseline port is 7.9.3.
+            VCPKG_ARGS+=(--overlay-ports="$GITHUB_WORKSPACE/ci/vcpkg-overlays-orca")
+            # OpenCASCADE is a static library for OrcaSlicer: the package holds one
+            # set of TK*.dll, the 7.9.3 of Bambu Studio and Snapmaker Orca.
+            VCPKG_ARGS+=(--overlay-triplets="$GITHUB_WORKSPACE/ci/vcpkg-triplets-orca")
+            OCCT_PATCH=references/OrcaSlicer/deps/OCCT/0001-BRepMesh-seam-pcurve-selection.patch
+            # The hash is of the file with LF line ends: a Windows checkout gives it CRLF.
+            [[ "$(tr -d '\r' < "$OCCT_PATCH" | sha256sum | cut -c1-16)" == 652d13689016f44b ]] \
+              || { echo "OrcaSlicer's OpenCASCADE patch changed: give the vcpkg cache key the new hash"; exit 1; }
           fi
           for attempt in 1 2 3; do
             if vcpkg install "${VCPKG_ARGS[@]}" \
@@ -630,8 +677,12 @@ jobs:
               EXTRA+=(-DCGAL_DIR="$CGAL5_DIR")
             fi
           else
-            OCCT_DIR=/opt/slicer-cli/occt-7.6/lib/cmake/opencascade
-            [[ -f "$OCCT_DIR/OpenCASCADEConfig.cmake" ]] || { echo "missing pinned OpenCASCADE 7.6.0 package"; exit 1; }
+            if [[ "${{ matrix.engine }}" == orca ]]; then
+              OCCT_DIR=/opt/slicer-cli/occt-8.0/lib/cmake/opencascade
+            else
+              OCCT_DIR=/opt/slicer-cli/occt-7.6/lib/cmake/opencascade
+            fi
+            [[ -f "$OCCT_DIR/OpenCASCADEConfig.cmake" ]] || { echo "missing the pinned OpenCASCADE package for ${{ matrix.engine }}"; exit 1; }
             ENGINE_LIBNOISE_PREFIX="$RUNNER_TEMP/libnoise-prefix/${{ matrix.engine }}"
             # Boost 1.84.0 is the version both vendored engines pin
             # (references/*/deps/Boost/Boost.cmake). The prefix job installs it;
@@ -663,9 +714,9 @@ jobs:
               [[ -f "$CGAL5_DIR/CGALConfig.cmake" ]] || { echo "missing Bambu-patched CGAL 5.4 package"; exit 1; }
               EXTRA+=(-DCGAL_DIR="$CGAL5_DIR")
             else
-              CGAL63_DIR=/opt/slicer-cli/cgal-5.6.3/lib/cmake/CGAL
-              [[ -f "$CGAL63_DIR/CGALConfig.cmake" ]] || { echo "missing Orca-pinned CGAL 5.6.3 package"; exit 1; }
-              EXTRA+=(-DCGAL_DIR="$CGAL63_DIR")
+              CGAL_ORCA_DIR=/opt/slicer-cli/cgal-6.2.1/lib/cmake/CGAL
+              [[ -f "$CGAL_ORCA_DIR/CGALConfig.cmake" ]] || { echo "missing the CGAL 6.2.1 package OrcaSlicer pins"; exit 1; }
+              EXTRA+=(-DCGAL_DIR="$CGAL_ORCA_DIR")
             fi
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -722,8 +773,8 @@ jobs:
         run: cmake --build build --config Release --parallel 16
 
       - name: Test existing G-code timing (${{ matrix.engine }})
-        # Like the other build-tree tests: Windows is proven on the local
-        # Windows box, and its legs here run only for release tags.
+        # Like the other build-tree tests: Windows runs this on the local
+        # Windows box; its legs here build and run the Windows smoke test.
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -737,8 +788,8 @@ jobs:
           bash tests/test_gcode_timing.sh --engine "${{ matrix.engine }}" "$TIMING_BINARY"
 
       - name: Test mesh simplify (${{ matrix.engine }})
-        # Like the other build-tree tests: Windows is proven on the local
-        # Windows box, and its legs here run only for release tags.
+        # Like the other build-tree tests: Windows runs this on the local
+        # Windows box; its legs here build and run the Windows smoke test.
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -879,6 +930,9 @@ jobs:
           }
           # Carry runtime DLLs beside the binary; package job unions both engines'.
           $binDir = Split-Path $bin
+          if ("${{ matrix.engine }}" -eq "orca" -and (Get-ChildItem $binDir -Filter TK*.dll -File -ErrorAction SilentlyContinue)) {
+            throw "OrcaSlicer must hold OpenCASCADE 8.0.1 statically: the package's TK*.dll are 7.9.3"
+          }
           Get-ChildItem $binDir -Filter *.dll -File -ErrorAction SilentlyContinue |
             Copy-Item -Destination staged\
           $licenseRoot = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed"
@@ -914,11 +968,16 @@ jobs:
         # Engine is a compile-time choice (-DENGINE=bambu|orca → mutually-exclusive
         # #ifdef paths against two libslic3r forks). Build both; the package job
         # fans them into one package and the app routes per printer at slice time.
-        # Windows legs (paid Blacksmith 16-core runner) run only for release
-        # tags: Windows is built and checked on a local Windows box, so CI is
-        # not its trial (owner, CI spend cut). macOS (Apple Silicon, primary
-        # dev target) runs on every event.
-        include: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/slicer-cli/v')) && '[{"engine":"bambu","os":"macOS-arm64","runner":"macos-15","cmake_preset":""},{"engine":"orca","os":"macOS-arm64","runner":"macos-15","cmake_preset":""},{"engine":"snapmaker","os":"macOS-arm64","runner":"macos-15","cmake_preset":""},{"engine":"bambu","os":"Windows-x86_64","runner":"blacksmith-16vcpu-windows-2025","cmake_preset":"-G Ninja -DCMAKE_BUILD_TYPE=Release"},{"engine":"orca","os":"Windows-x86_64","runner":"blacksmith-16vcpu-windows-2025","cmake_preset":"-G Ninja -DCMAKE_BUILD_TYPE=Release"},{"engine":"snapmaker","os":"Windows-x86_64","runner":"blacksmith-16vcpu-windows-2025","cmake_preset":"-G Ninja -DCMAKE_BUILD_TYPE=Release"}]' || '[{"engine":"bambu","os":"macOS-arm64","runner":"macos-15","cmake_preset":""},{"engine":"orca","os":"macOS-arm64","runner":"macos-15","cmake_preset":""},{"engine":"snapmaker","os":"macOS-arm64","runner":"macos-15","cmake_preset":""}]') }}
+        # Windows legs run on the standard GitHub Windows runner (4 cores) on
+        # every event, like macOS. A change is first built and tested on a
+        # local Windows box, so a failure here is not the first Windows trial.
+        include:
+          - { engine: bambu, os: macOS-arm64, runner: macos-15, cmake_preset: "" }
+          - { engine: orca, os: macOS-arm64, runner: macos-15, cmake_preset: "" }
+          - { engine: snapmaker, os: macOS-arm64, runner: macos-15, cmake_preset: "" }
+          - { engine: bambu, os: Windows-x86_64, runner: windows-2022, cmake_preset: "-G Ninja -DCMAKE_BUILD_TYPE=Release" }
+          - { engine: orca, os: Windows-x86_64, runner: windows-2022, cmake_preset: "-G Ninja -DCMAKE_BUILD_TYPE=Release" }
+          - { engine: snapmaker, os: Windows-x86_64, runner: windows-2022, cmake_preset: "-G Ninja -DCMAKE_BUILD_TYPE=Release" }
           # - os: macOS-x86_64
           #   runner: macos-13
           #   cmake_preset: ""
@@ -984,6 +1043,21 @@ jobs:
             brew install openssl@3
           fi
 
+      # OrcaSlicer's pinned OpenCASCADE 8.0.1 with its patch, built by
+      # install_deps.sh when this cache has no complete copy.
+      - name: Prepare OpenCASCADE 8.0.1 prefix (macOS, OrcaSlicer)
+        if: runner.os == 'macOS' && matrix.engine == 'orca'
+        run: |
+          sudo mkdir -p /opt/slicer-cli/occt-8.0
+          sudo chown -R "$USER" /opt/slicer-cli/occt-8.0
+
+      - name: Cache OpenCASCADE 8.0.1 (macOS, OrcaSlicer)
+        if: runner.os == 'macOS' && matrix.engine == 'orca'
+        uses: actions/cache@v4
+        with:
+          path: /opt/slicer-cli/occt-8.0
+          key: macos-${{ runner.arch }}-occt-8.0.1-static-7c033d917ee8f040-patch-652d13689016f44b-v1
+
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         # Use /bin/bash (macOS system bash 3.2) to avoid PATH resolution
@@ -995,31 +1069,31 @@ jobs:
       - name: Prepare macOS pinned CGAL prefix (Orca)
         if: runner.os == 'macOS' && matrix.engine == 'orca'
         run: |
-          sudo mkdir -p /opt/slicer-cli/cgal-5.6.3
-          sudo chown -R "$USER" /opt/slicer-cli/cgal-5.6.3
+          sudo mkdir -p /opt/slicer-cli/cgal-6.2.1
+          sudo chown -R "$USER" /opt/slicer-cli/cgal-6.2.1
 
       - name: Restore macOS pinned CGAL (Orca)
         if: runner.os == 'macOS' && matrix.engine == 'orca'
         uses: actions/cache@v4
         with:
-          path: /opt/slicer-cli/cgal-5.6.3
-          key: macos-${{ runner.arch }}-cgal-5.6.3-orca-v1
-          restore-keys: macos-${{ runner.arch }}-cgal-5.6.3-orca-v1
+          path: /opt/slicer-cli/cgal-6.2.1
+          key: macos-${{ runner.arch }}-cgal-6.2.1-orca-v1
+          restore-keys: macos-${{ runner.arch }}-cgal-6.2.1-orca-v1
 
       - name: Build macOS pinned CGAL (Orca)
         if: runner.os == 'macOS' && matrix.engine == 'orca'
         shell: /bin/bash -e {0}
         run: |
-          CGAL_VERSION=5.6.3
+          CGAL_VERSION=6.2.1
           CGAL_ROOT=/opt/slicer-cli/cgal-${CGAL_VERSION}
-          CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.tar.xz"
-          CGAL_ARCHIVE_SHA256=15c743cb395d1a0855b9062525f3ae0cd40486489acfe7ce1457c3710ab34111
-          CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete"
+          CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.zip"
+          CGAL_ARCHIVE_SHA256=eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe
+          CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete"
           if ! { test -r "$CGAL_MARKER" && grep -qx "version=$CGAL_VERSION" "$CGAL_MARKER" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake" && test -f "$CGAL_ROOT/include/CGAL/version.h"; }; then
             sudo rm -rf "$CGAL_ROOT"
-            curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.tar.xz
-            echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.tar.xz" | shasum -a 256 -c -
-            tar -xJf /tmp/cgal-${CGAL_VERSION}.tar.xz -C /tmp
+            curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.zip
+            echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.zip" | shasum -a 256 -c -
+            unzip -q /tmp/cgal-${CGAL_VERSION}.zip -d /tmp
             cmake -S /tmp/CGAL-${CGAL_VERSION} -B /tmp/cgal-build \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_INSTALL_PREFIX="$CGAL_ROOT" \
@@ -1030,7 +1104,7 @@ jobs:
             test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake"
             test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake"
             test -f "$CGAL_ROOT/include/CGAL/version.h"
-            MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete.XXXXXX")"
+            MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete.XXXXXX")"
             printf 'version=%s\n' "$CGAL_VERSION" | sudo tee "$MARKER_TMP" >/dev/null
             sudo chmod 0644 "$MARKER_TMP"
             sudo mv "$MARKER_TMP" "$CGAL_MARKER"
@@ -1040,15 +1114,22 @@ jobs:
       - name: Prepare Linux OpenCASCADE prefix
         if: runner.os == 'Linux'
         run: |
-          sudo mkdir -p /opt/slicer-cli/occt-7.6
-          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6
+          sudo mkdir -p /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
+          sudo chown -R "$USER" /opt/slicer-cli/occt-7.6 /opt/slicer-cli/occt-8.0
 
       - name: Restore OpenCASCADE 7.6.0 (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.engine != 'orca'
         uses: actions/cache@v4
         with:
           path: /opt/slicer-cli/occt-7.6
           key: linux-x86_64-occt-7.6.0-static-73f8f71be02c1d9a-v2
+
+      - name: Restore OpenCASCADE 8.0.1 (Linux, OrcaSlicer)
+        if: runner.os == 'Linux' && matrix.engine == 'orca'
+        uses: actions/cache@v4
+        with:
+          path: /opt/slicer-cli/occt-8.0
+          key: linux-x86_64-occt-8.0.1-static-7c033d917ee8f040-patch-652d13689016f44b-v1
 
       - name: Restore Linux pinned CGAL (bambu)
         if: runner.os == 'Linux' && (matrix.engine == 'bambu' || matrix.engine == 'snapmaker')
@@ -1061,8 +1142,8 @@ jobs:
         if: runner.os == 'Linux' && matrix.engine == 'orca'
         uses: actions/cache@v4
         with:
-          path: /opt/slicer-cli/cgal-5.6.3
-          key: linux-x86_64-cgal-5.6.3-orca-v2
+          path: /opt/slicer-cli/cgal-6.2.1
+          key: linux-x86_64-cgal-6.2.1-orca-v1
 
       # The Linux rows below are currently commented out of the matrix; if one
       # is re-enabled, add `linux-boost` to this job's `needs:` so the pinned
@@ -1091,7 +1172,11 @@ jobs:
             libgmp-dev libmpfr-dev libopencv-dev libassimp-dev \
             libqhull-dev libcereal-dev libfreetype-dev libfontconfig-dev \
             libnlopt-dev libnlopt-cxx-dev libicu-dev libjpeg-dev
-          test -f /opt/slicer-cli/occt-7.6/lib/cmake/opencascade/OpenCASCADEConfig.cmake
+          if [[ "${{ matrix.engine }}" == orca ]]; then
+            test -f /opt/slicer-cli/occt-8.0/lib/cmake/opencascade/OpenCASCADEConfig.cmake
+          else
+            test -f /opt/slicer-cli/occt-7.6/lib/cmake/opencascade/OpenCASCADEConfig.cmake
+          fi
           # libnoise — Bambu's fork, not in apt
           if [[ "${{ matrix.engine }}" == bambu ]]; then
             LIBNOISE_REPOSITORY=https://github.com/bambulab/libnoise.git
@@ -1129,16 +1214,16 @@ jobs:
               sudo cmake --install /tmp/cgal-build
             fi
           else
-            CGAL_VERSION=5.6.3
+            CGAL_VERSION=6.2.1
             CGAL_ROOT=/opt/slicer-cli/cgal-${CGAL_VERSION}
-            CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.tar.xz"
-            CGAL_ARCHIVE_SHA256=15c743cb395d1a0855b9062525f3ae0cd40486489acfe7ce1457c3710ab34111
-            CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete"
+            CGAL_ARCHIVE_URL="https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.zip"
+            CGAL_ARCHIVE_SHA256=eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe
+            CGAL_MARKER="$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete"
             if ! { test -r "$CGAL_MARKER" && grep -qx "version=$CGAL_VERSION" "$CGAL_MARKER" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake" && test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake" && test -f "$CGAL_ROOT/include/CGAL/version.h"; }; then
               sudo rm -rf "$CGAL_ROOT"
-              curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.tar.xz
-              echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.tar.xz" | sha256sum -c -
-              tar -xJf /tmp/cgal-${CGAL_VERSION}.tar.xz -C /tmp
+              curl -fsSL "$CGAL_ARCHIVE_URL" -o /tmp/cgal-${CGAL_VERSION}.zip
+              echo "$CGAL_ARCHIVE_SHA256  /tmp/cgal-${CGAL_VERSION}.zip" | sha256sum -c -
+              unzip -q /tmp/cgal-${CGAL_VERSION}.zip -d /tmp
               cmake -S /tmp/CGAL-${CGAL_VERSION} -B /tmp/cgal-build \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DCMAKE_INSTALL_PREFIX="$CGAL_ROOT" \
@@ -1149,7 +1234,7 @@ jobs:
               test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfig.cmake"
               test -f "$CGAL_ROOT/lib/cmake/CGAL/CGALConfigVersion.cmake"
               test -f "$CGAL_ROOT/include/CGAL/version.h"
-              MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-5.6.3-complete.XXXXXX")"
+              MARKER_TMP="$(sudo mktemp "$CGAL_ROOT/.slicer-cli-cgal-6.2.1-complete.XXXXXX")"
               printf 'version=%s\n' "$CGAL_VERSION" | sudo tee "$MARKER_TMP" >/dev/null
               sudo chmod 0644 "$MARKER_TMP"
               sudo mv "$MARKER_TMP" "$CGAL_MARKER"
@@ -1157,19 +1242,32 @@ jobs:
           fi
 
       - name: Cache vcpkg packages (Windows)
+        id: vcpkg-cache
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\vcpkg\installed
           # Key includes the pinned vcpkg baseline (OCCT 7.9.3). Bumped from -v2
           # so the previous cache (OCCT 8.0.0, which fails to compile against the
           # pinned BambuStudio source) is NOT restored — it would shadow the pin.
-          # Bambu requires the project CGAL 5.4 overlay; Orca builds against the
-          # baseline CGAL 6 port. Keep their caches disjoint.
-          key: vcpkg-x64-windows-occt793-cgal-${{ matrix.engine }}-v7
-          restore-keys: vcpkg-x64-windows-occt793-cgal-${{ matrix.engine }}-v7
+          # Bambu requires the project CGAL 5.4 overlay; Orca the CGAL 6.2.1
+          # overlay (ci/vcpkg-overlays-orca). Keep their caches disjoint.
+          # OrcaSlicer has its own key: OpenCASCADE 8.0.1 with OrcaSlicer's patch, as
+          # static libraries (ci/vcpkg-overlays-orca/opencascade, ci/vcpkg-triplets-orca).
+          # The key names the patch; the install step checks the patch against it.
+          key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
+          # Then: this engine's ports from a run that failed part-way or from
+          # the older key, then BambuStudio's set (Snapmaker Orca installs the
+          # same ports). OrcaSlicer takes no other engine's set: vcpkg would
+          # keep that set's OpenCASCADE 7.9.3.
+          restore-keys: |
+            ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
+            ${{ matrix.engine != 'orca' && format('vcpkg-x64-windows-occt793-cgal-{0}-v7', matrix.engine) || '' }}
+            ${{ matrix.engine != 'orca' && 'vcpkg-x64-windows-occt793-cgal-bambu-v8' || '' }}
+            ${{ matrix.engine != 'orca' && 'vcpkg-x64-windows-occt793-cgal-bambu-v7' || '' }}
 
       - name: Install dependencies (Windows)
+        id: vcpkg-install
         if: runner.os == 'Windows'
         shell: bash
         env:
@@ -1189,6 +1287,19 @@ jobs:
           grep -Fq "$GMP_URL_OLD" "$GMP_PORT" && grep -Fq "$GMP_SHA_OLD" "$GMP_PORT" || { echo "Expected GMP archive pin not found"; exit 1; }
           sed -i -e "s#${GMP_URL_OLD}#${GMP_URL_NEW}#" -e "s#${GMP_SHA_OLD}#${GMP_SHA_NEW}#" "$GMP_PORT"
           grep -Fq "$GMP_URL_NEW" "$GMP_PORT" && grep -Fq "$GMP_SHA_NEW" "$GMP_PORT" || { echo "GMP archive pin update failed"; exit 1; }
+          # GitHub regenerated the kuba--/zip v0.3.7 archive (2026-11-20, vcpkg
+          # issue 55200): other bytes, the same files as the tag (commit
+          # e65a860b368c0f1e6852acc7aa902b2c62024d3a, compared file by file).
+          KUBAZIP_PORT="$VCPKG_INSTALLATION_ROOT/ports/kubazip/portfile.cmake"
+          KUBAZIP_SHA_OLD="fb5841f11fa5a7f6f1457952d57b61349ad2bcdda0b2b7b0045655a03bd6c743ad3b68cc510147b3b9bbd1962f753d46f66d251df82bf6dc65c117dd23b8e743"
+          KUBAZIP_SHA_NEW="287bcb5c5441523c874c2bedd77fb63247a428fc9284affb3630c0490cef413b45af1ac512785b913072c24ead65c6437f1120064927f25ab57fbe8696608e3e"
+          # A runner image whose vcpkg already has another pin is left alone:
+          # vcpkg itself stops on an archive that does not match its pin.
+          if grep -Fq "$KUBAZIP_SHA_OLD" "$KUBAZIP_PORT"; then
+            sed -i -e "s#${KUBAZIP_SHA_OLD}#${KUBAZIP_SHA_NEW}#" "$KUBAZIP_PORT"
+          else
+            echo "kubazip: the old archive pin is not in this vcpkg; port left as it is"
+          fi
           "$VCPKG_INSTALLATION_ROOT/bootstrap-vcpkg.bat" -disableMetrics
           # Use vcpkg meta-package "boost" instead of individual components:
           # BBS source pulls in boost/assign, boost/beast, boost/dll, etc.
@@ -1196,9 +1307,30 @@ jobs:
           VCPKG_ARGS=()
           if [[ "${{ matrix.engine }}" == "bambu" || "${{ matrix.engine }}" == "snapmaker" ]]; then
             VCPKG_ARGS+=(--overlay-ports="$GITHUB_WORKSPACE/ci/vcpkg-overlays")
+          else
+            # OrcaSlicer v2.5.2 pins CGAL 6.2.1; the baseline port is 6.1.1.
+            # It pins OpenCASCADE 8.0.1 with one patch; the baseline port is 7.9.3.
+            VCPKG_ARGS+=(--overlay-ports="$GITHUB_WORKSPACE/ci/vcpkg-overlays-orca")
+            # OpenCASCADE is a static library for OrcaSlicer: the package holds one
+            # set of TK*.dll, the 7.9.3 of Bambu Studio and Snapmaker Orca.
+            VCPKG_ARGS+=(--overlay-triplets="$GITHUB_WORKSPACE/ci/vcpkg-triplets-orca")
+            OCCT_PATCH=references/OrcaSlicer/deps/OCCT/0001-BRepMesh-seam-pcurve-selection.patch
+            # The hash is of the file with LF line ends: a Windows checkout gives it CRLF.
+            [[ "$(tr -d '\r' < "$OCCT_PATCH" | sha256sum | cut -c1-16)" == 652d13689016f44b ]] \
+              || { echo "OrcaSlicer's OpenCASCADE patch changed: give the vcpkg cache key the new hash"; exit 1; }
           fi
-          for attempt in 1 2 3; do
-            if vcpkg install "${VCPKG_ARGS[@]}" \
+          # Restored ports can hold another CGAL (5.4 from BambuStudio's set,
+          # 6.1.1 from an older OrcaSlicer cache), and vcpkg keeps an installed
+          # port whatever its version. OrcaSlicer needs 6.2.1: remove any other
+          # one so the overlay port is built.
+          if [[ "${{ matrix.engine }}" == "orca" ]]; then
+            CGAL_INSTALLED="$(vcpkg list cgal:x64-windows | grep "^cgal:x64-windows " || true)"
+            if [[ -n "$CGAL_INSTALLED" ]] && ! grep -q "^cgal:x64-windows *6\.2\.1" <<<"$CGAL_INSTALLED"; then
+              vcpkg remove --recurse cgal:x64-windows
+            fi
+          fi
+          for attempt in 1 2 3 4 5; do
+            if vcpkg install --clean-buildtrees-after-build --clean-packages-after-build "${VCPKG_ARGS[@]}" \
               tbb:x64-windows eigen3:x64-windows \
               boost:x64-windows \
               cgal:x64-windows "opencv[core]:x64-windows" assimp:x64-windows opencascade:x64-windows \
@@ -1207,10 +1339,10 @@ jobs:
               expat:x64-windows freetype:x64-windows libjpeg-turbo:x64-windows; then
               break
             fi
-            if [[ "$attempt" == 3 ]]; then
+            if [[ "$attempt" == 5 ]]; then
               exit 1
             fi
-            sleep 10
+            sleep 120
           done
           # libnoise (Bambu fork) — not in vcpkg, build from source.
           # Previous run failed at install with "cmake_install.cmake:39 file
@@ -1249,6 +1381,24 @@ jobs:
           echo "LIBNOISE_ROOT=${RUNNER_TEMP}/libnoise-prefix" >> $GITHUB_ENV
 
 
+      # Saved as soon as the ports are built: a cold engine compile after a cold
+      # vcpkg build can pass the job's time limit, and a rerun then starts warm.
+      - name: Save vcpkg packages (Windows)
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg\installed
+          key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
+
+      # A download that fails after hours of port builds keeps the ports that
+      # did build: the next run restores them by the key prefix.
+      - name: Save the vcpkg packages built before a failure (Windows)
+        if: failure() && runner.os == 'Windows' && steps.vcpkg-install.outcome == 'failure' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg\installed
+          key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+
       # Cache compiled objects across runs. sccache intercepts compiler
       # invocations (MSVC, Clang, GCC) via CMAKE_C(XX)_COMPILER_LAUNCHER
       # and stores results in the GitHub Actions cache.  A warm-cache
@@ -1286,13 +1436,24 @@ jobs:
               [[ -f "$CGAL5_DIR/CGALConfig.cmake" ]] || { echo "missing Bambu-patched CGAL 5.4 package"; exit 1; }
               EXTRA+=(-DCGAL_DIR="$CGAL5_DIR")
             else
-              CGAL63_DIR=/opt/slicer-cli/cgal-5.6.3/lib/cmake/CGAL
-              [[ -f "$CGAL63_DIR/CGALConfig.cmake" ]] || { echo "missing Orca-pinned CGAL 5.6.3 package"; exit 1; }
-              EXTRA+=(-DCGAL_DIR="$CGAL63_DIR")
+              CGAL_ORCA_DIR=/opt/slicer-cli/cgal-6.2.1/lib/cmake/CGAL
+              [[ -f "$CGAL_ORCA_DIR/CGALConfig.cmake" ]] || { echo "missing the CGAL 6.2.1 package OrcaSlicer pins"; exit 1; }
+              EXTRA+=(-DCGAL_DIR="$CGAL_ORCA_DIR")
+              # OrcaSlicer's pinned OpenCASCADE 8.0.1 with its patch (install_deps.sh), not Homebrew's.
+              OCCT_ROOT=/opt/slicer-cli/occt-8.0
+              OCCT_MARKER="$OCCT_ROOT/.slicer-cli-occt-8.0.1-static-complete"
+              OCCT_PATCH=references/OrcaSlicer/deps/OCCT/0001-BRepMesh-seam-pcurve-selection.patch
+              { grep -qx "patch_sha256=$(shasum -a 256 "$OCCT_PATCH" | awk '{print $1}')" "$OCCT_MARKER" && test -f "$OCCT_ROOT/lib/libTKernel.a"; } \
+                || { echo "missing or stale pinned OpenCASCADE 8.0.1 at $OCCT_ROOT"; exit 1; }
+              EXTRA+=(-DOpenCASCADE_DIR="$OCCT_ROOT/lib/cmake/opencascade")
             fi
           else
-            OCCT_DIR=/opt/slicer-cli/occt-7.6/lib/cmake/opencascade
-            [[ -f "$OCCT_DIR/OpenCASCADEConfig.cmake" ]] || { echo "missing pinned OpenCASCADE 7.6.0 package"; exit 1; }
+            if [[ "${{ matrix.engine }}" == orca ]]; then
+              OCCT_DIR=/opt/slicer-cli/occt-8.0/lib/cmake/opencascade
+            else
+              OCCT_DIR=/opt/slicer-cli/occt-7.6/lib/cmake/opencascade
+            fi
+            [[ -f "$OCCT_DIR/OpenCASCADEConfig.cmake" ]] || { echo "missing the pinned OpenCASCADE package for ${{ matrix.engine }}"; exit 1; }
             BOOST_PREFIX=/opt/slicer-cli/boost-1.84.0
             BOOST_MARKER="$BOOST_PREFIX/.slicer-cli-boost-1.84.0-complete"
             # The marker must match this checkout's Boost inputs, not only the
@@ -1316,9 +1477,9 @@ jobs:
               [[ -f "$CGAL5_DIR/CGALConfig.cmake" ]] || { echo "missing Bambu-patched CGAL 5.4 package"; exit 1; }
               EXTRA+=(-DCGAL_DIR="$CGAL5_DIR")
             else
-              CGAL63_DIR=/opt/slicer-cli/cgal-5.6.3/lib/cmake/CGAL
-              [[ -f "$CGAL63_DIR/CGALConfig.cmake" ]] || { echo "missing Orca-pinned CGAL 5.6.3 package"; exit 1; }
-              EXTRA+=(-DCGAL_DIR="$CGAL63_DIR")
+              CGAL_ORCA_DIR=/opt/slicer-cli/cgal-6.2.1/lib/cmake/CGAL
+              [[ -f "$CGAL_ORCA_DIR/CGALConfig.cmake" ]] || { echo "missing the CGAL 6.2.1 package OrcaSlicer pins"; exit 1; }
+              EXTRA+=(-DCGAL_DIR="$CGAL_ORCA_DIR")
             fi
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -1372,11 +1533,11 @@ jobs:
         run: cmake --build build --config Release --parallel 4
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: cmake --build build --config Release --parallel 16
+        run: cmake --build build --config Release --parallel 4
 
       - name: Test existing G-code timing (${{ matrix.engine }})
-        # Like the other build-tree tests: Windows is proven on the local
-        # Windows box, and its legs here run only for release tags.
+        # Like the other build-tree tests: Windows runs this on the local
+        # Windows box; its legs here build and run the Windows smoke test.
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -1390,8 +1551,8 @@ jobs:
           bash tests/test_gcode_timing.sh --engine "${{ matrix.engine }}" "$TIMING_BINARY"
 
       - name: Test mesh simplify (${{ matrix.engine }})
-        # Like the other build-tree tests: Windows is proven on the local
-        # Windows box, and its legs here run only for release tags.
+        # Like the other build-tree tests: Windows runs this on the local
+        # Windows box; its legs here build and run the Windows smoke test.
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -1534,6 +1695,9 @@ jobs:
           }
           # Carry runtime DLLs beside the binary; package job unions both engines'.
           $binDir = Split-Path $bin
+          if ("${{ matrix.engine }}" -eq "orca" -and (Get-ChildItem $binDir -Filter TK*.dll -File -ErrorAction SilentlyContinue)) {
+            throw "OrcaSlicer must hold OpenCASCADE 8.0.1 statically: the package's TK*.dll are 7.9.3"
+          }
           Get-ChildItem $binDir -Filter *.dll -File -ErrorAction SilentlyContinue |
             Copy-Item -Destination staged\
           $licenseRoot = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed"
@@ -1568,12 +1732,15 @@ jobs:
     needs: build-nonlinux
     runs-on: ${{ matrix.runner }}
     # Backstop: a hung test fails the job instead of holding it for hours.
-    timeout-minutes: 90
+    # The Windows package tests take about an hour on the 4-core runner.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        # Windows packages only for release tags, like build-nonlinux.
-        include: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/slicer-cli/v')) && '[{"os":"macOS-arm64","runner":"macos-15","platform":"macos-arm64"},{"os":"Windows-x86_64","runner":"blacksmith-16vcpu-windows-2025","platform":"windows-x86_64"}]' || '[{"os":"macOS-arm64","runner":"macos-15","platform":"macos-arm64"}]') }}
+        # Windows packages on every event, like build-nonlinux.
+        include:
+          - { os: macOS-arm64, runner: macos-15, platform: macos-arm64 }
+          - { os: Windows-x86_64, runner: windows-2022, platform: windows-x86_64 }
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
@@ -1646,13 +1813,13 @@ jobs:
           test -n "$(find "$P/THIRD_PARTY_LICENSES" -type f -print -quit)"
           cp -R references/BambuStudio/resources/profiles/BBL "$P/resources/profiles/BBL"
           # The vendor index: the PresetBundle rebuild loads vendors from the
-          # profiles directory's *.json entries only (main.cpp, load_vendor_configs_from_json).
+          # profiles directory's *.json entries only (src/cli_named_presets.cpp, load_vendor_configs_from_json).
           cp references/BambuStudio/resources/profiles/BBL.json "$P/resources/profiles/BBL.json"
           # Full OrcaSlicer profile tree (~67 MB): all 64 vendors, every one
           # slice-resolvable by name via the orca engine. The browse listing is
           # gated server-side to Snapmaker by default (orca_browse_vendors).
           cp -R references/OrcaSlicer/resources/profiles "$P/resources/profiles-orca"
-          # The Snapmaker engine's own tree (main.cpp snapmaker_profiles_dir /
+          # The Snapmaker engine's own tree (src/cli_snapmaker.cpp snapmaker_profiles_dir /
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
           # Snapmaker's profiles ship once, under the engine's own resources root:
@@ -1667,16 +1834,22 @@ jobs:
           # Print.cpp:2687/2722/2755 (info/*.json),
           # FlushVolPredictor.cpp:413 and :320 (flush/), ColorDecomposeRecipe.cpp:103
           # (filament_mixing/). resources_dir() is the parent of the resolved
-          # profiles directory (main.cpp configure_engine_resources()), i.e. resources/ here.
+          # profiles directory (src/cli_preset_staging.cpp configure_engine_resources()), i.e. resources/ here.
           cp -R references/BambuStudio/resources/info "$P/resources/info"
           cp -R references/BambuStudio/resources/flush "$P/resources/flush"
           cp -R references/BambuStudio/resources/filament_mixing "$P/resources/filament_mixing"
-          # The Orca engine's own root (main.cpp engine_resources_root(), ENGINE_ORCA):
+          # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
           mkdir -p "$P/resources/orca"
           cp -R references/OrcaSlicer/resources/info "$P/resources/orca/info"
           cp -R references/OrcaSlicer/resources/flush "$P/resources/orca/flush"
+          # OrcaSlicer from 2.5: the colour recipes of mixed filaments, and the table
+          # that gives a Bambu Lab printer Bambu's filament ids in the sliced file
+          # (src/cli_plate_report.cpp bambu_catalog_filament_id()).
+          cp -R references/OrcaSlicer/resources/filament_mixing "$P/resources/orca/filament_mixing"
+          mkdir -p "$P/resources/orca/printers"
+          cp references/OrcaSlicer/resources/printers/bambu_filament_ids.json "$P/resources/orca/printers/"
           cp LICENSE NOTICE README.md "$P/"
           # The JSON Schemas for the documents a caller reads (docs/cli-reference.md,
           # "Output schemas"), so a caller can check them against this exact build.
@@ -1733,6 +1906,8 @@ jobs:
           test -f dist/verify/slicer-cli/resources/orca/info/nozzle_info.json
           test -f dist/verify/slicer-cli/resources/orca/info/nozzle_incompatibles.json
           test -f dist/verify/slicer-cli/resources/orca/flush/flush_data_standard.txt
+          test -f dist/verify/slicer-cli/resources/orca/filament_mixing/standard_color_recipes.json
+          test -f dist/verify/slicer-cli/resources/orca/printers/bambu_filament_ids.json
           test -f dist/verify/slicer-cli/resources/profiles/BBL.json
           dist/verify/slicer-cli/slicer_cli --help >/dev/null
           dist/verify/slicer-cli/slicer_cli-orcaslicer --help >/dev/null
@@ -1766,6 +1941,8 @@ jobs:
           # resource folders without a swallowed parse error (libslic3r logs
           # "parse info/…" and continues on its hardcoded tables).
           bash tests/test-packaged-slice.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # A project line with no key is never reported as an unknown setting.
+          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           # The complete slice path (--slice, --arrange, presets by name, --export-3mf,
           # --info, --list-presets) and the default-path checks, on both engines.
           bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
@@ -1776,6 +1953,10 @@ jobs:
           bash tests/test_list_settings.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
           # --list-flags: the flags of every binary as JSON.
           bash tests/test_list_flags.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # A project sliced for another printer keeps its maker's settings.
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # What a run reads from its input and reports about it.
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           kill "$HANG_WATCHDOG" 2>/dev/null || true
 
       - name: Upload hang samples (macOS)
@@ -1826,7 +2007,7 @@ jobs:
           if (-not (Get-ChildItem "$P\THIRD_PARTY_LICENSES" -Recurse -File)) { throw "missing third-party dependency records" }
           Copy-Item -Recurse references\BambuStudio\resources\profiles\BBL "$P\resources\profiles\BBL"
           # The vendor index: the PresetBundle rebuild loads vendors from the
-          # profiles directory's *.json entries only (main.cpp, load_vendor_configs_from_json).
+          # profiles directory's *.json entries only (src/cli_named_presets.cpp, load_vendor_configs_from_json).
           Copy-Item references\BambuStudio\resources\profiles\BBL.json "$P\resources\profiles\BBL.json"
           # Full OrcaSlicer profile tree (~67 MB): all 64 vendors, every one
           # slice-resolvable by name via the orca engine. Browse listing is
@@ -1841,16 +2022,22 @@ jobs:
           # Print.cpp:2687/2722/2755 (info/*.json),
           # FlushVolPredictor.cpp:413 and :320 (flush/), ColorDecomposeRecipe.cpp:103
           # (filament_mixing/). resources_dir() is the parent of the resolved
-          # profiles directory (main.cpp configure_engine_resources()), i.e. resources\ here.
+          # profiles directory (src/cli_preset_staging.cpp configure_engine_resources()), i.e. resources\ here.
           Copy-Item -Recurse references\BambuStudio\resources\info "$P\resources\info"
           Copy-Item -Recurse references\BambuStudio\resources\flush "$P\resources\flush"
           Copy-Item -Recurse references\BambuStudio\resources\filament_mixing "$P\resources\filament_mixing"
-          # The Orca engine's own root (main.cpp engine_resources_root(), ENGINE_ORCA):
+          # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
           New-Item -ItemType Directory -Force "$P\resources\orca" | Out-Null
           Copy-Item -Recurse references\OrcaSlicer\resources\info "$P\resources\orca\info"
           Copy-Item -Recurse references\OrcaSlicer\resources\flush "$P\resources\orca\flush"
+          # OrcaSlicer from 2.5: the colour recipes of mixed filaments, and the table
+          # that gives a Bambu Lab printer Bambu's filament ids in the sliced file
+          # (src/cli_plate_report.cpp bambu_catalog_filament_id()).
+          Copy-Item -Recurse references\OrcaSlicer\resources\filament_mixing "$P\resources\orca\filament_mixing"
+          New-Item -ItemType Directory -Force "$P\resources\orca\printers" | Out-Null
+          Copy-Item references\OrcaSlicer\resources\printers\bambu_filament_ids.json "$P\resources\orca\printers\"
           Copy-Item LICENSE, NOTICE, README.md "$P\"
           # The JSON Schemas for the documents a caller reads (docs/cli-reference.md,
           # "Output schemas"), so a caller can check them against this exact build.
@@ -1899,6 +2086,8 @@ jobs:
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\info\nozzle_info.json)) { throw "missing orca nozzle_info.json" }
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\info\nozzle_incompatibles.json)) { throw "missing orca nozzle_incompatibles.json" }
           if (-not (Test-Path dist\verify\slicer-cli\resources\orca\flush\flush_data_standard.txt)) { throw "missing orca flush_data_standard.txt" }
+          if (-not (Test-Path dist\verify\slicer-cli\resources\orca\filament_mixing\standard_color_recipes.json)) { throw "missing orca standard_color_recipes.json" }
+          if (-not (Test-Path dist\verify\slicer-cli\resources\orca\printers\bambu_filament_ids.json)) { throw "missing orca bambu_filament_ids.json" }
           if (-not (Test-Path dist\verify\slicer-cli\resources\profiles\BBL.json)) { throw "missing BBL.json vendor index" }
           & dist\verify\slicer-cli\slicer_cli.exe --help
           & dist\verify\slicer-cli\slicer_cli-orcaslicer.exe --help
@@ -1907,8 +2096,14 @@ jobs:
           # resource folders without a swallowed parse error.
           bash tests/test-packaged-slice.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
           if ($LASTEXITCODE -ne 0) { throw "packaged slice assertion failed" }
+          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "unknown setting names assertion failed" }
           bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe
           if ($LASTEXITCODE -ne 0) { throw "complete slice path assertion failed" }
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "printer change assertion failed" }
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "project inputs assertion failed" }
 
       - name: Upload engine release package artifact
         uses: actions/upload-artifact@v4
@@ -2010,14 +2205,20 @@ jobs:
           cp -R references/BambuStudio/resources/info "$P/resources/info"
           cp -R references/BambuStudio/resources/flush "$P/resources/flush"
           cp -R references/BambuStudio/resources/filament_mixing "$P/resources/filament_mixing"
-          # The Orca engine's own root (main.cpp engine_resources_root(), ENGINE_ORCA):
+          # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
           mkdir -p "$P/resources/orca"
           cp -R references/OrcaSlicer/resources/info "$P/resources/orca/info"
           cp -R references/OrcaSlicer/resources/flush "$P/resources/orca/flush"
+          # OrcaSlicer from 2.5: the colour recipes of mixed filaments, and the table
+          # that gives a Bambu Lab printer Bambu's filament ids in the sliced file
+          # (src/cli_plate_report.cpp bambu_catalog_filament_id()).
+          cp -R references/OrcaSlicer/resources/filament_mixing "$P/resources/orca/filament_mixing"
+          mkdir -p "$P/resources/orca/printers"
+          cp references/OrcaSlicer/resources/printers/bambu_filament_ids.json "$P/resources/orca/printers/"
           cp -R references/OrcaSlicer/resources/profiles "$P/resources/profiles-orca"
-          # The Snapmaker engine's own tree (main.cpp snapmaker_profiles_dir /
+          # The Snapmaker engine's own tree (src/cli_snapmaker.cpp snapmaker_profiles_dir /
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
           # Snapmaker's profiles ship once, under the engine's own resources root:
@@ -2116,6 +2317,8 @@ jobs:
           test -f dist/verify/slicer-cli/resources/orca/info/nozzle_info.json
           test -f dist/verify/slicer-cli/resources/orca/info/nozzle_incompatibles.json
           test -f dist/verify/slicer-cli/resources/orca/flush/flush_data_standard.txt
+          test -f dist/verify/slicer-cli/resources/orca/filament_mixing/standard_color_recipes.json
+          test -f dist/verify/slicer-cli/resources/orca/printers/bambu_filament_ids.json
           test -n "$(find dist/verify/slicer-cli/THIRD_PARTY_LICENSES -type f -print -quit)"
           dist/verify/slicer-cli/bin/slicer_cli --help >/dev/null
           dist/verify/slicer-cli/bin/slicer_cli-orcaslicer --help >/dev/null
@@ -2127,6 +2330,12 @@ jobs:
           sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/cores/core.%e.%p" || echo "core_pattern not settable; no cores this run"
           bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer
           bash tests/test-inherits-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer
+          # A project line with no key is never reported as an unknown setting.
+          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # A project sliced for another printer keeps its maker's settings.
+          bash tests/test-printer-change.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # What a run reads from its input and reports about it.
+          bash tests/test-project-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
 
       - name: Backtraces of crashed slicer runs (Linux)
         if: failure()

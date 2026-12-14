@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Helio-Additive/slicer-cli/blob/main/schemas/result.schema.json",
   "title": "slicer-cli result.json",
-  "description": "The result.json a --slice run writes into --outputdir (write_result_json in main.cpp): the official CLI's record_exit_reson keys (BambuStudio.cpp 476-593 at 5873b5f), plus engine, error_reason, unknown_settings and, per plate, warnings, gcode_file, objects and filaments. tests/test-complete-slice-path.sh checks the documents it makes against this schema, so a change to the output must change this file too.",
+  "description": "The result.json a --slice run writes into --outputdir (write_result_json in src/cli_result_json.cpp): the official CLI's record_exit_reson keys (BambuStudio.cpp 476-593 at 5873b5f), plus engine, error_reason, unknown_settings and, per plate, warnings, gcode_file, objects and filaments. tests/test-complete-slice-path.sh checks the documents it makes against this schema, so a change to the output must change this file too.",
   "type": "object",
   "required": [
     "plate_index",
@@ -84,12 +84,36 @@
       },
       "description": "Settings the file states that this engine has no definition for; the engine ignores them."
     },
+    "strict_mode": {
+      "type": "boolean",
+      "description": "slicer_cli-orcaslicer only (OrcaSlicer from 2.5): whether --strict was on. Under --strict a non-critical slicing warning ends the run with return_code -100."
+    },
+    "warnings": {
+      "type": "array",
+      "description": "slicer_cli-orcaslicer only (OrcaSlicer from 2.5): the non-critical slicing warnings of the run, each with a stable class. An entry here does not by itself mean the run failed. The per-plate lists are in sliced_plates[].warnings.",
+      "items": {
+        "type": "object",
+        "required": ["class"],
+        "properties": {
+          "class": {"type": "string", "description": "slicing_warning_non_critical: the engine raised a warning it only logs, such as a model that needs support while support is off."},
+          "plate_id": {"type": "integer"},
+          "text": {"type": "string"}
+        }
+      }
+    },
     "settings_replaced_by_presets": {
       "type": "array",
       "items": {
         "type": "string"
       },
       "description": "Settings the project file states and that printed with the preset's value instead, because the file does not list them as changed by its maker (different_settings_to_system); the desktop app loads the project the same way. Only settings the app shows, not set by a flag, whose printed value differs from the file's. Empty with --project-settings-as-saved and for model files."
+    },
+    "plates_without_pictures": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "Only when a project 3MF was exported: every plate it holds that has no main plate picture (thumbnail_file, the one the apps show), by number, including plates a --slice N export did not slice and a thumbnail_file whose PNG the input 3MF did not hold. slicer-cli draws none; a caller adds its own as a PNG at Metadata/plate_N.png named by that plate's thumbnail_file entry in Metadata/model_settings.config."
     },
     "downward_compatible_machine": {
       "type": "array",
@@ -164,6 +188,11 @@
         "main_predication": {
           "type": "number",
           "description": "The estimated time of the model's own extrusions in seconds."
+        },
+        "prepare_predication": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds of the start routine inside total_predication: the engine's estimate of the printer's start G-code."
         },
         "filament_change_times": {
           "type": "integer",
@@ -343,6 +372,75 @@
         },
         "tag": {
           "type": "string"
+        },
+        "first_layer": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "SlicingNeedSupportOn: the first layer with a region without support."
+        },
+        "last_layer": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "SlicingNeedSupportOn: the last such layer."
+        },
+        "z_from": {
+          "type": "number",
+          "description": "SlicingNeedSupportOn: the height of first_layer in mm."
+        },
+        "z_to": {
+          "type": "number",
+          "description": "SlicingNeedSupportOn: the height of last_layer in mm."
+        },
+        "unsupported_regions": {
+          "type": "string",
+          "description": "SlicingNeedSupportOn: where the regions without support are, in words (layers, heights and count). The message stays the engine's own."
+        },
+        "waste_g": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: grams of filament that do not end up in the model or its supports."
+        },
+        "waste_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "ExcessivePurgeWaste: waste_g as a share of all the filament used."
+        },
+        "flush_time_s": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: seconds spent flushing and on the prime tower."
+        },
+        "flush_time_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "ExcessivePurgeWaste: flush_time_s as a share of the print time."
+        },
+        "filament_changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "ExcessivePurgeWaste: the number of filament changes."
+        },
+        "toolheads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "ToolheadMapNeeded: the printer's number of toolheads."
+        },
+        "tools": {
+          "type": "array",
+          "description": "ToolheadMapNeeded: each filament the plate prints with, and the tool the G-code calls for it. A Snapmaker U1 takes, when the print starts, which of its toolheads holds each tool.",
+          "items": {
+            "type": "object",
+            "required": ["filament", "tool"],
+            "additionalProperties": false,
+            "properties": {
+              "filament": {"type": "integer", "minimum": 1, "description": "The filament's number in the job, from 1."},
+              "tool": {"type": "string", "description": "The tool the G-code calls for it, such as T4."},
+              "colour": {"type": "string"},
+              "type": {"type": "string", "description": "The filament's material, such as PETG."}
+            }
+          }
         }
       }
     }
