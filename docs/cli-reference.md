@@ -1093,6 +1093,30 @@ for -2):
 
 `result.json` gives the sentence for each code.
 
+**What the messages say (issue #78).** The official sentences were written
+for an upload service: they sent the caller to the desktop app "before
+uploading", or blamed "the 3mf" for a value the command line gave. Each
+message a caller reads now carries the engine's reason, names the setting
+(and the flag) to change and the number it has, and gives no desktop advice.
+The paths changed:
+
+| Where | Code / event | Before | Now |
+|-|-|-|-|
+| `error_string` sentences (`cli_result_json.cpp`) | out of memory, process not compatible, invalid values, newer 3MF, -50, -51, -58, -59, -61 to -64, -100 to -105, file order, spiral vase, changed printer area, Bambu -25 and -108 | "Please verify the slicing of all plates in Bambu Studio / Orca Slicer / Snapmaker Orca before uploading", "try to upload again", "in the 3mf", "wait until MakerWorld supports them" | What failed, with the setting or flag: `curr_bed_type`, `print_sequence`, `spiral_mode`, `--mstpp`, `--mtcpp`, `--simplify`, `--allow-newer-file`, `printable_area` / `printable_height` / `bed_exclude_area`; -50 takes OrcaSlicer 2.5's words on every build |
+| Engine exception text in `error_reason` and `error_string` (`cli_failure_reason.cpp`) | -100 | The engine's words only ("cut the bottom or enable supports") | Its words, then the setting: `enable_support = 1, --enable-support=1` for an empty first layer or floating regions; `--scale` / `--convert-unit` for "No object can be printed" or "No layers were detected"; `--wipe-tower-x`, `--wipe-tower-y`, `--enable-prime-tower=0` for a prime tower check |
+| Critical slicing warning the run stops on, and `--strict` (`cli_plate_report.cpp`) | -100 | The warning's words in `error_string`; `error_reason` empty | The words go to `error_reason` too, after them what the load noted (`--convert-unit`), and the remedy: "empty layer between" names `enable_support` and thin parts |
+| `--convert-unit` that changes nothing (`cli_run_steps.cpp`) | `model_warning` / `ConvertUnitNotApplied`, then -100 | The event only | The same sentence in the failure's `error_reason` and `error_string`: the engine's inch/meter test (volume under 8 mm3 / 0.008 mm3) and `--scale 25.4` / `--scale 1000` |
+| Layer height over the nozzle (`cli_plate_print.cpp`) | -51 | "Layer height cannot exceed nozzle diameter" | Adds `layer_height is V mm and nozzle_diameter is D mm`, and `--layer-height` (or `initial_layer_print_height`, `--initial-layer-print-height`) |
+| Any settings check that names a key (`cli_plate_print.cpp`) | -51 | The engine's sentence | Adds `(setting: KEY)` when the sentence does not name it (`StringObjectException::opt_key`) |
+| Triangle limit (`cli_run_steps.cpp`) | -59 | Stopped at the first part over the limit: "raise --mtcpp above N, or split the plate" | The plate's whole count, `mtcpp (--mtcpp)`, and `--simplify` / `--simplify-triangles` |
+| Post-processing scripts (`cli_run_steps.cpp`) | -19 | "or slice it in the desktop app" | `post_process = []`, or `--normative-check=0` |
+| Slice warnings the desktop shows a sentence for (`cli_engine_events.cpp`) | `slicing_warning` | The desktop sentence | Adds the setting: `nozzle_type` / `required_nozzle_HRC`, `timelapse_type = 1`, `enable_prime_tower = 1 (--enable-prime-tower=1)` |
+| Slice warnings with no desktop sentence | `slicing_warning` | The bare key (`bed_temperature_too_high_than_filament`) | The key in words, with the key kept |
+| Snapmaker project schema newer than the engine (`cli_snapmaker.cpp`) | `NewerProjectSchema` | "Please update to the latest version and try again" | The file's schema number, the engine's, and that unknown settings are left out |
+| Large mesh (`cli_simplify.cpp`) | `warning` / `LargeMesh` | The sentence | Adds `remedy_flags`: `--simplify`, `--simplify-ratio`, `--simplify-triangles` |
+| Unknown preset name (`cli_named_presets.cpp`) | -5 | "See --list-presets." | Adds that a person's own preset is given with `--user-presets` |
+| User preset or settings file whose parent is known nowhere (`cli_user_presets.cpp`, `cli_load_settings.cpp`) | -5, `UserPresetRefused` / `PresetParentUnknown` | Sliced with the parent's keys at the engine defaults, silently | Refused, naming the file, the preset, the missing parent, `inherits` and `--user-presets` |
+
 ## Known upstream behaviour
 
 These OrcaSlicer behaviours come from the OrcaSlicer engine or the printer

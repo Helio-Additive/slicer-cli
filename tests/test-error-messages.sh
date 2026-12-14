@@ -65,8 +65,8 @@ s, h = 20, 20
 solid("cube.stl", [(x, y, z) for z in (0, h) for y in (0, s) for x in (0, s)],
       [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)])
 # A sharp pyramid on its tip: a 4 mm square top, the tip 40 mm below it. Its
-# first 2 mm are thinner than a line, so nothing prints there without
-# supports. Its volume (213 mm3) is over the engine's inch test (8 mm3), so
+# lowest millimetres are thinner than a line (Snapmaker Orca finds nothing to
+# print from 0 to 4 mm), so its first layer prints nothing. Its volume (213 mm3) is over the engine's inch test (8 mm3), so
 # --convert-unit leaves it as it is.
 solid("tip.stl", [(0, 0, 40), (4, 0, 40), (4, 4, 40), (0, 4, 40), (2, 2, 0)],
       [(0, 1, 2), (0, 2, 3), (4, 1, 0), (4, 2, 1), (4, 3, 2), (4, 0, 3)])
