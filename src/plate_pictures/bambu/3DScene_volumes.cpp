@@ -8,6 +8,7 @@
 
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/GLShader.hpp"
+#include "slic3r/GUI/GLModel.hpp"
 // slicer-cli: GUI_App.hpp, GUI_Colors.hpp, Camera.hpp, Plater.hpp and BitmapCache.hpp left out (wxWidgets).
 
 #include "libslic3r/BuildVolume.hpp"
@@ -913,3 +914,34 @@ void GLVolumeCollection::release_volume (GLVolume* volume)
 }
 
 } // namespace Slic3r
+
+// GLVolume holds a GUI::GLModel (3DScene.hpp 353), which the pictures never
+// fill; its destructor still has to be there.
+namespace Slic3r { namespace GUI {
+// GLModel.cpp 504-508
+GLModel::~GLModel()
+{
+    reset();
+    if (mesh) { delete mesh; }
+}
+
+// GLModel.cpp 845-862
+void GLModel::reset()
+{
+    for (RenderData& data : m_render_data) {
+        // release gpu memory
+        if (data.ibo_id > 0) {
+            glsafe(::glDeleteBuffers(1, &data.ibo_id));
+            data.ibo_id = 0;
+        }
+        if (data.vbo_id > 0) {
+            glsafe(::glDeleteBuffers(1, &data.vbo_id));
+            data.vbo_id = 0;
+        }
+    }
+
+    m_render_data.clear();
+    m_bounding_box = BoundingBoxf3();
+    m_filename = std::string();
+}
+} } // namespace Slic3r::GUI

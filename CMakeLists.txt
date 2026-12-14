@@ -1047,7 +1047,8 @@ elseif(ENGINE STREQUAL "orca")
 else()
   set(_pictures_engine "${_pictures_dir}/snapmaker")
   file(GLOB _pictures_sources "${_pictures_engine}/*.cpp")
-  list(APPEND _pictures_sources "${REF_SRC}/slic3r/GUI/GLShader.cpp")
+  # Snapmaker's Camera culls with its own frustum planes (slic3r/Utils/Frustum.cpp).
+  list(APPEND _pictures_sources "${REF_SRC}/slic3r/GUI/GLShader.cpp" "${REF_SRC}/slic3r/Utils/Frustum.cpp")
 endif()
 add_library(slicer_cli_pictures STATIC
     ${_pictures_sources}
