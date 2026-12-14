@@ -47,17 +47,20 @@ def quantise(s, dec):
 
 
 def groups(path):
-    """{(layer_idx, feature): [lines]} — same segmentation as the aligners."""
+    """{(layer_idx, feature): [lines]} — same segmentation as the aligners.
+
+    Bambu Studio's tags, and those OrcaSlicer and Snapmaker Orca write for a printer that is not
+    Bambu Lab's (GCodeProcessor::Reserved_Tags_compatible)."""
     out = defaultdict(list)
     layer, feat = 0, '(pre-feature)'
     with open(path, errors='replace') as fh:
         for raw in fh:
             line = raw.rstrip('\n').rstrip()
-            if line.startswith('; CHANGE_LAYER'):
+            if line.startswith(('; CHANGE_LAYER', ';LAYER_CHANGE')):
                 layer += 1
                 feat = '(pre-feature)'
                 continue
-            if line.startswith('; FEATURE:'):
+            if line.startswith(('; FEATURE:', ';TYPE:')):
                 feat = line.split(':', 1)[1].strip() or '(unnamed)'
                 continue
             if line:

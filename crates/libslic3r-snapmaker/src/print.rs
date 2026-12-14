@@ -31,15 +31,9 @@ pub const TL_SMOOTH: i32 = 1;
 /// `LongRectrationLevel::EnableFilament` (PrintConfig.hpp:151-156)
 const LONG_RETRACTION_ENABLE_FILAMENT: i32 = 2;
 
-#[cfg(snap_e)]
-#[path = "../../../target/snap-e/replay.rs"]
-mod replay;
-
 /// Print.cpp:2780-2809 `Print::export_gcode`. The output path is the command line's, not a template.
 pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Path) -> libslic3r::Result<()> {
     live.set_status(80, "Generating G-code");
-    #[cfg(snap_e)]
-    replay::apply(live);
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
     let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
     let exported = crate::g_code::GCode::do_export(&print).map_err(libslic3r::Error::GCode)?;
@@ -557,13 +551,6 @@ impl<'a> Print<'a> {
                 translate_collection(&mut support_brim, instance.shift);
             }
             self.m_support_brim = support_brim;
-            #[cfg(snap_e)]
-            if let Some(brims) = replay::brims() {
-                self.m_brim_map.iter_mut().for_each(|brim| brim.entities.clear());
-                for (object_idx, brim) in brims {
-                    self.m_brim_map[object_idx] = brim;
-                }
-            }
             let mut islands = self.first_layer_islands();
             for poly_ex in self.live.brim_islands_area() {
                 let mut poly_ex = poly_ex.clone();

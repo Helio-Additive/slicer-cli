@@ -6,24 +6,16 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
-#[allow(unexpected_cfgs)]
-#[cfg(snap_e)]
 pub mod aabb_tree_lines;
-#[allow(unexpected_cfgs)]
-#[cfg(snap_e)]
 pub mod c_str;
 pub mod clipper_utils;
 pub mod config;
 pub mod config_access;
 pub mod extruder;
-#[allow(unexpected_cfgs)]
-#[cfg(snap_e)]
 pub mod extrusion_entity;
 pub mod extrusion_line;
 pub mod flow;
 pub mod fuzzy_skin;
-#[allow(unexpected_cfgs)]
-#[cfg(snap_e)]
 pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
@@ -38,8 +30,6 @@ pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_extra;
 pub mod placeholder_parser;
-#[allow(unexpected_cfgs)]
-#[cfg(snap_e)]
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
@@ -303,11 +293,7 @@ impl Engine for SnapmakerOrca {
     }
 
     /// Print.cpp:2736-2779.
-    #[allow(unexpected_cfgs)]
-    fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
-        #[cfg(not(snap_e))]
-        return print.export_gcode_bambu(output_path);
-        #[cfg(snap_e)]
+        fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
         print::export_gcode(print, output_path)
     }
 
