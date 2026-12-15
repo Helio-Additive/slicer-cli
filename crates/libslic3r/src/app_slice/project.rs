@@ -163,6 +163,13 @@ fn seam_facets(object: &ModelObject, trafo_centered: &Transform3d) -> Option<(in
     out
 }
 
+/// Diagnostic only (PROJECT_SETTINGS_PROBE=1): a setting of an object or a region that the typed configs have no field for.
+fn not_read(scope: &str, key: &str) {
+    if crate::probe_enabled("PROJECT_SETTINGS_PROBE") {
+        eprintln!("PROJECT_SETTINGS {scope} setting {key} is not read by the live print");
+    }
+}
+
 /// The live form of a region's config: the print's, with the keys in which the region differs from the print's
 /// default region config (PrintObject.cpp:3742-3818 resolves a region over it).
 fn live_region_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig, base: &PrintRegionConfig) -> Result<PrintRegionConfig> {
@@ -174,7 +181,7 @@ fn live_region_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig
             "sparse_infill_density" => live.fill_density = option.get_float()? / 100.,
             _ => {
                 if !live.set_deserialize(&key, &native.opt_serialize(&key)?) {
-                    log::warn!("The region setting {key} is not read by the live print.");
+                    not_read("region", &key);
                 }
             }
         }
@@ -187,7 +194,7 @@ fn live_object_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig
     let mut live = base.clone();
     for key in native.diff(defaults)? {
         if !live.set_deserialize(&key, &native.opt_serialize(&key)?) {
-            log::warn!("The object setting {key} is not read by the live print.");
+            not_read("object", &key);
         }
     }
     Ok(live)
@@ -256,7 +263,13 @@ fn sliced_objects(
                 live.raft_lift = Some((params.raft_layers(), params.object_print_z_min));
                 live.raft_gap_object = params.gap_raft_object;
             }
-            out.push(SlicedObject { object: live, regions: regions.clone(), layers: layers.clone(), bounding_box: object.bounding_box() });
+            out.push(SlicedObject {
+                object: live,
+                applied: k,
+                regions: regions.clone(),
+                layers: layers.clone(),
+                bounding_box: object.bounding_box(),
+            });
         }
         print.m_objects.insert(k, object);
     }
@@ -287,6 +300,8 @@ struct ProjectSettings {
     value: serde_json::Value,
     config_block: Option<serde_json::Value>,
     print_variant_index: Vec<i32>,
+    /// `m_ori_full_print_config` (PrintApply.cpp:1453)
+    ori_full_print_config: Option<DynamicPrintConfig>,
 }
 
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
@@ -335,7 +350,7 @@ fn project_settings(
     }
     let config_block = config_block_settings_before_patch(&value);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
-    let print_variant_index = settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
         &mut value,
         &crate::engine::FrontEndJob {
             model: Some(plate),
@@ -346,7 +361,7 @@ fn project_settings(
             plate_index,
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config })
 }
 
 /// Slice plate `plate_index` of a project (src/cli_plate_print.cpp `print_plate`: PlateScope, the height ranges, one
@@ -380,6 +395,12 @@ pub(super) fn slice_project(
     let full = crate::print::full_print_config_from_settings(&settings.value);
     let mut applied =
         crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index);
+    if let Some(mut ori) = settings.ori_full_print_config {
+        // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
+        let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
+        ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
+        applied.base.base.m_ori_full_print_config = ori;
+    }
     if applied.m_objects.is_empty() {
         // GCode.cpp 2812-2814, 2828-2830.
         return Err(anyhow::Error::new(ExportSlicingError {
@@ -402,7 +423,6 @@ pub(super) fn slice_project(
     print.set_extruders_model(plate);
     print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}"));
     print.set_sliced_objects(sliced_objects(&mut applied, &object_config, &region_config, filaments)?);
-    drop(applied);
 
     if let Some(event) = clearance_event.as_deref() {
         use std::io::Write;
@@ -418,7 +438,7 @@ pub(super) fn slice_project(
         print.no_check = no_check;
     }
     info!("Running Print::process() pipeline...");
-    print.process(None, false).context("Failed to process print")?;
+    print.process_applied(&mut applied).context("Failed to process print")?;
     info!("Exporting G-code...");
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;

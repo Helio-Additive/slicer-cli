@@ -59,6 +59,8 @@
 //! 3. Verify line count closer to 132,672 C++ reference
 //! 4. Fix any remaining E-value accumulation issues
 
+mod tool_plan;
+
 use crate::{
     clipper_utils,
     extrusion_entity::{ExtrusionEntityCollection, ExtrusionPath, ExtrusionRole},
@@ -268,6 +270,12 @@ pub struct Print {
     /// R1042 BY_OBJECT_SEVERAL_FILAMENTS: per object of a sequential print, its own ToolOrdering's layers
     /// (`ByObjectPrintData::object_tool_ordering_map`, Print::by_object_layer_tools_build); empty otherwise.
     pub(crate) by_object_layer_tools: Vec<Vec<(f64, Vec<usize>)>>,
+    /// For the objects of [`Print::set_sliced_objects`]: the print object of `Print::apply` each live object is an
+    /// instance of. Empty for every other print.
+    applied_objects: Vec<usize>,
+    /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
+    /// `ByObjectPrintData::object_tool_ordering_map`).
+    planned_tools: Vec<crate::gcode::tool_ordering::ToolOrdering>,
     // Physical tools for a single region with distinct feature assignments.
     // The first entry is the wall tool; fill collections carry their own slot.
     feature_tools: Vec<usize>,
@@ -318,6 +326,8 @@ pub struct Print {
 pub(crate) struct SlicedObject {
     /// The live object, with everything but its regions and layers.
     pub object: PrintObject,
+    /// Its print object in `print::faithful::Print::m_objects`.
+    pub applied: usize,
     /// The configs of its regions, in the order of `PrintObjectRegions::all_regions`.
     pub regions: Vec<crate::region_config::PrintRegionConfig>,
     pub layers: Vec<crate::layer::Layer>,
@@ -746,6 +756,8 @@ impl Print {
             wipe_tower_bbx: None,
             optimized_layer_tools: Vec::new(),
             by_object_layer_tools: Vec::new(),
+            applied_objects: Vec::new(),
+            planned_tools: Vec::new(),
             feature_tools: Vec::new(),
             region_filaments_resolved: true,
             wiping_layer_overrides: Vec::new(),
@@ -1069,7 +1081,9 @@ impl Print {
     pub(crate) fn set_sliced_objects(&mut self, objects: Vec<SlicedObject>) {
         self.print_regions.clear();
         self.region_filaments_resolved = true;
-        for SlicedObject { mut object, regions: configs, layers, bounding_box } in objects {
+        self.applied_objects.clear();
+        for SlicedObject { mut object, applied, regions: configs, layers, bounding_box } in objects {
+            self.applied_objects.push(applied);
             object.set_canceled(self.canceled.clone());
             object.set_print_config(Arc::new(self.config.clone()));
             let base = self.print_regions.len();
@@ -5465,8 +5479,23 @@ impl Print {
     /// Print.cpp:1784-2100 (317 lines)
     pub fn process(
         &mut self,
+        slice_time: Option<&mut std::collections::HashMap<String, i64>>,
+        use_cache: bool,
+    ) -> Result<()> {
+        self.process_steps(slice_time, use_cache, None)
+    }
+
+    /// [`Print::process`] for the objects of [`Print::set_sliced_objects`]: `applied` is the `Print` that
+    /// `Print::apply` made, which the tool ordering asks for what the Model holds.
+    pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print) -> Result<()> {
+        self.process_steps(None, false, Some(applied))
+    }
+
+    fn process_steps(
+        &mut self,
         _slice_time: Option<&mut std::collections::HashMap<String, i64>>,
         use_cache: bool,
+        mut applied: Option<&mut faithful::Print>,
     ) -> Result<()> {
         // Print.cpp:1786
         let _start_time: i64 = 0;
@@ -5879,1119 +5908,17 @@ impl Print {
         self.wipe_tower_layers_with_tower = Vec::new();
         self.wipe_tower_bbx = None;
         self.wipe_tower_cpp_results = false;
-        let num_filaments = self.config.num_filaments();
         if !self.feature_tools.is_empty() {
             self.optimized_layer_tools.clear();
             self.wiping_layer_overrides.clear();
         }
         self.wiping_support_overrides_several.clear();
         self.wiping_layer_overrides_several.clear();
-        self.feature_tools = self.physical_region_tools();
-        let by_feature = !self.feature_tools.is_empty();
-        let is_multicolour = self
-            .objects
-            .first()
-            .map(|o| o.num_printing_regions() > 1)
-            .unwrap_or(false);
-        if crate::probe_enabled("SLICE_PHASE_TIMING") {
-            eprintln!(
-                "      wipe tower gate: enable_prime_tower={} num_filaments={} is_multicolour={}",
-                self.config.enable_prime_tower, num_filaments, is_multicolour
-            );
-        }
-        // ToolOrdering.cpp 3536-3543,3601-3614. Even a single filament
-        // needs a nozzle assignment on a printer with two physical heads.
-        // LIVE_GROUPING_USED_FILAMENTS (on): the grouping takes the filaments the print uses
-        // (ToolOrdering.cpp 2789-2812 collect_layer_and_unprintable_data -> used_filaments,
-        // 3530-3543), so a job that declares several filaments and prints with one (every
-        // region's wall, sparse and solid infill filament the same) is grouped as one and its
-        // maps published (Print.cpp 3241-3290); =0, one declared filament only.
-        let prints_one_filament = if crate::faithful_gate("LIVE_GROUPING_USED_FILAMENTS") {
-            let mut slots = self.print_regions.iter().flat_map(|r| {
-                let c = r.config();
-                [c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament]
-            });
-            match slots.next() {
-                Some(first) => slots.all(|s| s == first),
-                None => num_filaments == 1,
-            }
+        if let Some(applied) = applied.as_deref_mut() {
+            self.feature_tools.clear();
+            self.plan_tools(applied)?;
         } else {
-            num_filaments == 1
-        };
-        let single_filament_grouping = crate::faithful_gate("PLATE_FILAMENT_ROUTING")
-            && crate::faithful_gate("H2D_GROUP_ORDER")
-            && prints_one_filament
-            && self.objects.len() == 1
-            && self.objects[0].support_layers.is_empty()
-            && self.full_print_config_from_raw_settings().is_some_and(Self::uses_static_extruder_groups);
-        // R1047 PAINTED_NO_TOWER_FLUSH_ORDER (faithful): ToolOrdering orders every layer's filaments for the minimum
-        // flush whether the print has a tower or not (ToolOrdering.cpp 478-497 sort_and_build_data ->
-        // reorder_extruders_for_minimum_flush_volume, 3510-3608), so one painted object without a tower takes the
-        // planned order too (no tower is made below: `enable_prime_tower` is off). `=0`: such a print keeps the
-        // regions' first-appearance order on every layer.
-        // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP (faithful): several painted objects laid on the same layers, printed
-        // layer by layer without a tower: ToolOrdering's constructor for a print collects every object's extruders into
-        // the LayerTools of its print_z (ToolOrdering.cpp 305-347, 557-603, 939-1017) and orders them once per layer;
-        // GCode::process_layer prints one extruder's pass over every instance after the other (GCode.cpp 5698-6010).
-        // `=0`: each object's layer on its own, from the first object's regions only.
-        let painted_several = self.painted_several_objects_same_layers();
-        let painted_no_tower = !self.config.enable_prime_tower
-            && num_filaments > 1
-            && is_multicolour
-            && (self.objects.len() == 1 || painted_several)
-            && self.objects[0].is_mm_painted()
-            && crate::faithful_gate("PAINTED_NO_TOWER_FLUSH_ORDER");
-        if single_filament_grouping
-            || by_feature
-            || (self.config.enable_prime_tower && num_filaments > 1 && is_multicolour)
-            || painted_no_tower
-        {
-            use crate::gcode::wipe_tower::{WipeTower, WipeTowerConfig};
-            let object = &self.objects[0];
-            // Per-layer (print_z, height, tool-sequence), rotated for cross-layer
-            // continuity (matches the R416 export order so tower changes align).
-            // This pre-pass MUST reproduce the exact per-layer tool sequence that
-            // `emit_layer_by_island` walks — same dedup, same multi_tool rule,
-            // same R416 boundary rotation, same has_work skip, and prev_last taken
-            // from the last EMITTED tool — otherwise the tower plan's tool changes
-            // drift out of step with the export and the interleave both
-            // double-emits and leaves object toolchanges un-replaced.
-            // R807: ToolOrdering.cpp:522-528 + 539-603. With first_extruder == -1
-            // (Print.cpp:3202) native fixes the FIRST layer's tool order by the largest
-            // MINIMAL contour area per extruder (raw_slices surviving a
-            // -0.2*initial_layer_line_width shrink), pins it through the custom-seq
-            // callback, and only flush-orders later layers. Rust flush-ordered layer 0
-            // from its first-appearance order, so Majora ran the extruder cycle one
-            // layer ahead of native for layers 1-76 (76/657 layers' T sequences).
-            // `FIRST_LAYER_TOOL_ORDER=0` restores the old path.
-            let flo_gate = crate::faithful_gate("FIRST_LAYER_TOOL_ORDER");
-            let first_layer_order: Vec<usize> = if flo_gate {
-                use crate::clipper_utils::{offset_ex_polygons_clib, OffsetJoinType};
-                // offset_ex(expoly, float delta): the scaled double is narrowed to f32.
-                let shrink = (-0.2 * crate::scaled_f(self.config.initial_layer_line_width)) as f32 as f64;
-                let survives = |ex: &crate::geometry::ExPolygon| -> bool {
-                    !offset_ex_polygons_clib(&ex.to_polygons(), shrink, OffsetJoinType::Miter).is_empty()
-                };
-                let mut min_areas: std::collections::BTreeMap<usize, f64> = Default::default();
-                let mut all_found = true;
-                for object in &self.objects {
-                    let target = object.layers().iter().find(|layer| {
-                        layer
-                            .regions()
-                            .iter()
-                            .any(|r| r.raw_slices.surfaces.iter().any(|s| survives(&s.expolygon)))
-                    });
-                    let Some(target) = target else {
-                        all_found = false;
-                        break;
-                    };
-                    for r in target.regions() {
-                        let ext = r
-                            .region
-                            .as_ref()
-                            .map(|pr| pr.config().wall_filament)
-                            .unwrap_or(1)
-                            .max(1)
-                            - 1;
-                        for s in &r.raw_slices.surfaces {
-                            if !survives(&s.expolygon) {
-                                continue;
-                            }
-                            let a = s.expolygon.contour.area();
-                            if crate::probe_enabled("FLOPROBE") {
-                                let bb = crate::geometry::BoundingBox::from_points(&s.expolygon.contour.points);
-                                eprintln!(
-                                    "[FLO] z={:.3} ext={} area={:.1} pts={} bbox=({},{})-({},{})",
-                                    target.print_z, ext, a, s.expolygon.contour.points.len(),
-                                    bb.min.x, bb.min.y, bb.max.x, bb.max.y
-                                );
-                            }
-                            let e = min_areas.entry(ext).or_insert(a);
-                            if a < *e {
-                                *e = a;
-                            }
-                        }
-                    }
-                }
-                let mut order: Vec<usize> = Vec::new();
-                if all_found {
-                    // std::map ascending by extruder; insert before the first entry
-                    // with a SMALLER minimal area (descending area, ties ascending id).
-                    for (&ext, &a) in &min_areas {
-                        let pos = order
-                            .iter()
-                            .position(|e| min_areas[e] < a)
-                            .unwrap_or(order.len());
-                        order.insert(pos, ext);
-                    }
-                }
-                if crate::probe_enabled("FLOPROBE") {
-                    eprintln!("[FLO] all_found={all_found} min_areas={min_areas:?} order={order:?}");
-                }
-                order
-            } else {
-                Vec::new()
-            };
-            let mut prev_last: Option<usize> = None;
-            let mut layer_seqs: Vec<(f32, f32, Vec<usize>)> = Vec::new();
-            // The print_z of each entry of layer_seqs, as the tool ordering keeps it.
-            let mut layer_print_z: Vec<f64> = Vec::new();
-            // WIPE_INTO_INFILL (on): wipe into infill, the port of
-            // WipingExtrusions::mark_wiping_extrusions and
-            // ensure_perimeters_infills_order (ToolOrdering.cpp:3906-4117) as
-            // Print::_make_wipe_tower drives them (Print.cpp:4266-4329). =0 purges
-            // the whole flush volume on the tower and prints every fill with its
-            // region's tool. Taken for one object (the port prints one copy) and
-            // flush_into_infill without flush_into_objects; the other cases keep
-            // the =0 arm (PORT_LEDGER).
-            // R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL (faithful): several painted objects on the same layers
-            // too: `WipingExtrusions::mark_wiping_extrusions` walks every object of the print in id order
-            // (ToolOrdering.cpp 3919-3929, 3937-3998) and `ensure_perimeters_infills_order` every object
-            // (4053-4108); collect_extruders asks each object's region for its filament only for what cannot be
-            // overridden (939-1017). `=0`: several objects keep the =0 arm (no wiping, every fill its region's tool).
-            let wipe_gate = crate::faithful_gate("WIPE_INTO_INFILL")
-                && (self.objects.len() == 1
-                    || (painted_several && !by_feature && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL")))
-                && self.config.flush_into_infill
-                && !self.config.flush_into_objects
-                && !self.config.filament_soluble;
-            if crate::probe_enabled("WIPEPROBE") {
-                eprintln!(
-                    "WIPEPROBE gate={} objects={} infill={} objects_flush={} soluble={}",
-                    wipe_gate,
-                    self.objects.len(),
-                    self.config.flush_into_infill,
-                    self.config.flush_into_objects,
-                    self.config.filament_soluble
-                );
-            }
-            // WipingExtrusions::is_obj_overriddable (ToolOrdering.cpp:3874-3883)
-            let fill_role_volume = |ent: &crate::extrusion_entity::ExtrusionEntityType| {
-                use crate::extrusion_entity::ExtrusionEntityType as T;
-                match ent {
-                    T::Path(p) => (p.role, p.total_volume()),
-                    T::MultiPath(m) => (m.role(), m.total_volume()),
-                    T::Loop(l) => (l.role(), l.total_volume()),
-                    T::Collection(c) => (c.role(), c.total_volume()),
-                }
-            };
-            let is_obj_overriddable = |ent: &crate::extrusion_entity::ExtrusionEntityType| {
-                wipe_gate
-                    && fill_role_volume(ent).0
-                        == crate::extrusion_entity::ExtrusionRole::InternalInfill
-            };
-            let support_own_layers = by_feature && self.support_own_layers_passes();
-            let mut planned_features = if by_feature {
-                // R1038 SEVERAL_OBJECTS_TOOL_LOOP: every object (one object otherwise).
-                // R1039 SEVERAL_OBJECTS_HEIGHTS: the object of the most layers leads (physical_feature_order walks
-                // its layers; the others' layers are its first ones).
-                let feature_objects: Vec<&PrintObject> = if self.objects.len() > 1 && self.several_objects_tool_loop() {
-                    let lead = self.several_objects_layers_object();
-                    std::iter::once(&self.objects[lead])
-                        .chain(self.objects.iter().enumerate().filter(|&(idx, _)| idx != lead).map(|(_, o)| o))
-                        .collect()
-                } else {
-                    vec![object]
-                };
-                physical_feature_order(&feature_objects, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
-                    self.support_filament_passes(), self.config.flush_into_support, support_own_layers)
-            } else {
-                Vec::new()
-            }.into_iter();
-            // R1038 SUPPORT_OWN_LAYERS_PASSES: the support's own layers are tool layers too, in print_z order.
-            if support_own_layers {
-                for (print_z, height, tools) in planned_features.by_ref() {
-                    layer_seqs.push((print_z as f32, height as f32, tools));
-                    layer_print_z.push(print_z);
-                }
-            }
-            // R1039 SEVERAL_OBJECTS_HEIGHTS: the layers of the object of the most layers (the planned features' list).
-            let layers_object = if by_feature && self.objects.len() > 1 && self.several_objects_tool_loop() {
-                &self.objects[self.several_objects_layers_object()]
-            } else {
-                object
-            };
-            for (layer_index, layer) in layers_object.layers().iter().enumerate() {
-                if support_own_layers {
-                    break;
-                }
-                if let Some((_, _, tools)) = planned_features.next() {
-                    layer_seqs.push((layer.print_z as f32, layer.height as f32, tools));
-                    layer_print_z.push(layer.print_z);
-                    continue;
-                }
-                // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: every object's regions at this layer.
-                let regions: Vec<&crate::layer::LayerRegion> = if painted_several && !by_feature {
-                    self.objects.iter().filter_map(|o| o.layers().get(layer_index)).flat_map(|l| l.regions().iter()).collect()
-                } else {
-                    layer.regions().iter().collect()
-                };
-                let region_tools: Vec<usize> = regions
-                    .iter()
-                    .map(|r| {
-                        r.region
-                            .as_ref()
-                            .map(|pr| pr.config().wall_filament)
-                            .unwrap_or(1)
-                            .max(1)
-                            - 1
-                    })
-                    .collect();
-                if region_tools.is_empty() {
-                    continue;
-                }
-                // has_work per region — mirrors emit's island-bucket check (a
-                // region contributes iff it has any perimeter/fill/thin entity).
-                let region_work: Vec<bool> = regions
-                    .iter()
-                    .map(|r| {
-                        // ToolOrdering.cpp:939-1017 (collect_extruders): a region
-                        // asks for its filament when it has perimeters, or a fill
-                        // that cannot be overridden.
-                        !r.perimeters.entities.is_empty()
-                            || (if wipe_gate {
-                                r.fills.entities.iter().any(|e| !is_obj_overriddable(e))
-                            } else {
-                                !r.fills.entities.is_empty()
-                            })
-                            // ToolOrdering.cpp collect_extruders reads `fills`
-                            // only; the thin fills are cloned into them
-                            // (THIN_FILLS_CLONE, Fill.cpp:856-859).
-                            || (!crate::faithful_gate("THIN_FILLS_CLONE")
-                                && !r.thin_fills.entities.is_empty())
-                    })
-                    .collect();
-                let multi_tool = region_tools.iter().any(|&t| t != region_tools[0]);
-                let mut tool_order: Vec<usize> = Vec::new();
-                for &t in &region_tools {
-                    if !tool_order.contains(&t) {
-                        tool_order.push(t);
-                    }
-                }
-                // Rotation only for multi-tool layers (matches emit).
-                if multi_tool {
-                    if let Some(last) = prev_last {
-                        if let Some(pos) = tool_order.iter().position(|&t| t == last) {
-                            if flo_gate {
-                                // ToolOrdering.cpp:300-318: the previous layer's last extruder
-                                // is MOVED to the front (memmove), the others keep their order.
-                                let t = tool_order.remove(pos);
-                                tool_order.insert(0, t);
-                            } else {
-                                tool_order.rotate_left(pos);
-                            }
-                        }
-                    }
-                }
-                let tool_has_work = |tool: usize| -> bool {
-                    region_tools
-                        .iter()
-                        .zip(&region_work)
-                        .any(|(&t, &w)| t == tool && w)
-                };
-                // Emitted sequence: multi-tool layers skip no-work tools (emit's
-                // has_work `continue`); single-tool layers always print their tool.
-                let mut emitted: Vec<usize> = if multi_tool {
-                    tool_order.into_iter().filter(|&t| tool_has_work(t)).collect()
-                } else {
-                    tool_order
-                };
-                // prev_last carries the last EMITTED tool; unchanged if the layer
-                // printed nothing (emit only updates last_emitted_tool when set).
-                // ToolOrdering.cpp:260-284 handle_dontcare_extruder(tool_order_layer0):
-                // the generated order first, then the rest in their original order.
-                if flo_gate && layer_seqs.is_empty() && !first_layer_order.is_empty() {
-                    let mut rest = emitted.clone();
-                    let mut out: Vec<usize> = Vec::new();
-                    for &e in &first_layer_order {
-                        if let Some(p) = rest.iter().position(|&x| x == e) {
-                            out.push(e);
-                            rest[p] = usize::MAX;
-                        }
-                    }
-                    out.extend(rest.into_iter().filter(|&e| e != usize::MAX));
-                    if out.is_empty() {
-                        out.push(first_layer_order[0]);
-                    }
-                    emitted = out;
-                }
-                if let Some(&last) = emitted.last() {
-                    prev_last = Some(last);
-                }
-                layer_seqs.push((layer.print_z as f32, layer.height as f32, emitted));
-                layer_print_z.push(layer.print_z);
-            }
-
-            // H2D_GROUP_ORDER (on): a printer with more than one extruder and one
-            // nozzle per extruder (H2D), without dynamic regrouping: the filaments
-            // are grouped onto the extruders (ToolOrdering.cpp:3536-3543,
-            // get_recommended_filament_maps :2511-2690) and each extruder's group is
-            // ordered on its own flush matrix, the groups concatenated by the last
-            // group printed (execute_filament_ordering :2844-2873,
-            // ToolOrderUtils.cpp:1120-1297). =0, or on one extruder, the single-matrix
-            // order below. LayerTools' extruders are sorted (sort_remove_duplicates)
-            // except layer 0, which carries the first-layer order.
-            let mut multi_extruder_ordered = false;
-            let mut pending_filament_maps: Option<(
-                crate::print_config::config_def::DynamicPrintConfig,
-                crate::gcode::tool_ordering::FilamentMapsToConfig,
-            )> = None;
-            if crate::faithful_gate("H2D_GROUP_ORDER") && (num_filaments > 1 || single_filament_grouping) {
-                let live_cfg = self
-                    .full_print_config
-                    .clone()
-                    .or_else(|| self.raw_settings.as_ref().map(full_print_config_from_settings));
-                if let Some(cfg) = live_cfg {
-                    if Self::uses_static_extruder_groups(&cfg) {
-                        let layer_filaments: Vec<Vec<u32>> = layer_seqs
-                            .iter()
-                            .enumerate()
-                            .map(|(i, (_, _, t))| {
-                                let mut v: Vec<u32> = t.iter().map(|&x| x as u32).collect();
-                                if i > 0 || !flo_gate {
-                                    v.sort_unstable();
-                                    v.dedup();
-                                }
-                                v
-                            })
-                            .collect();
-                        // LIVE_GROUPING_RUNTIME_ERROR (on): the grouping's RuntimeError leaves Print::process
-                        // (ToolOrdering.cpp:3536-3543; FilamentGroup.cpp:1029 `No valid nozzle found. Please
-                        // check nozzle count.`); =0, the single-matrix order below as before.
-                        let grouped = if crate::faithful_gate("LIVE_GROUPING_RUNTIME_ERROR") {
-                            match crate::gcode::tool_ordering::try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
-                                &cfg,
-                                &layer_filaments,
-                                !flo_gate,
-                            ) {
-                                Ok(grouped) => Some(grouped),
-                                Err(crate::filament_group::FilamentGroupError::Runtime(e)) => {
-                                    return Err(crate::Error::ProcessRuntime(e));
-                                }
-                                Err(_) => None,
-                            }
-                        } else {
-                            crate::gcode::tool_ordering::reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
-                                &cfg,
-                                &layer_filaments,
-                                !flo_gate,
-                            )
-                        };
-                        if let Some((seqs, maps, maps_to_config)) = grouped
-                        {
-                            pending_filament_maps = maps_to_config.map(|m| (cfg.clone(), m));
-                            if crate::probe_enabled("H2DPROBE") {
-                                eprintln!("H2DPROBE maps={maps:?} first={:?}", &seqs[..seqs.len().min(6)]);
-                                // diagnostic only: the inputs of the ordering (configuration and
-                                // layer filaments) for tests/tool_ordering_h2d_order.rs
-                                if let Ok(path) = std::env::var("H2DPROBE_DUMP") {
-                                    use crate::config::ConfigBase;
-                                    let mut s = String::new();
-                                    for k in cfg.keys() {
-                                        if let Ok(v) = cfg.opt_serialize(&k) {
-                                            if !v.contains('\n') && !v.contains('\t') {
-                                                s.push_str(&format!("C\t{k}\t{v}\n"));
-                                            }
-                                        }
-                                    }
-                                    for (i, l) in layer_filaments.iter().enumerate() {
-                                        let v: Vec<String> = l.iter().map(|x| x.to_string()).collect();
-                                        s.push_str(&format!("L\t{i}\t{}\n", v.join(" ")));
-                                    }
-                                    let _ = std::fs::write(path, s);
-                                }
-                            }
-                            let ok = seqs.len() == layer_filaments.len()
-                                && seqs.iter().zip(&layer_filaments).all(|(o, c)| {
-                                    let (mut a, mut b) = (o.clone(), c.clone());
-                                    a.sort_unstable();
-                                    b.sort_unstable();
-                                    a == b
-                                });
-                            if ok {
-                                for (slot, seq) in layer_seqs.iter_mut().zip(&seqs) {
-                                    slot.2 = seq.iter().map(|&x| x as usize).collect();
-                                }
-                                multi_extruder_ordered = true;
-                            }
-                        }
-                    }
-                }
-            }
-            // H2D_FILAMENT_MAPS_TO_CONFIG (on): ToolOrdering.cpp:3601-3614 hands the grouping
-            // to `Print::update_filament_maps_to_config` (Print.cpp:3241-3320), so the export
-            // reads each filament's extruder (`filament_map`, GCode::get_extruder_id
-            // GCode.cpp:3793-3800, Extruder::extruder_id / retracted_slot_id Extruder.cpp:22-46,
-            // the CONFIG_BLOCK). =0 leaves the job's maps.
-            if multi_extruder_ordered && crate::faithful_gate("H2D_FILAMENT_MAPS_TO_CONFIG") {
-                if let Some((cfg, maps)) = pending_filament_maps.take() {
-                    self.update_filament_maps_to_config_live(&cfg, &maps);
-                    // H2D_CPP_TOWER (on): the grouping is the print's nozzle group result
-                    // (ToolOrdering.cpp:3602), which Print::_make_wipe_tower reads (:4213-4214).
-                    if crate::faithful_gate("H2D_CPP_TOWER") {
-                        if let Some(group) = maps.nozzle_group_result.clone() {
-                            self.set_nozzle_group_result(group);
-                        }
-                    }
-                }
-            }
-
-            // R439: reorder each layer's filament sequence for MINIMUM FLUSH —
-            // the port of C++ `ToolOrdering::reorder_extruders_for_minimum_flush_volume`
-            // (ToolOrdering.cpp:2334). Our fixed first-appearance order repeats the
-            // same expensive (old,new) transitions every layer; C++ picks cheaper
-            // ones, which is the whole of the tower's 1.42x over-extrusion (R437).
-            // The solver itself was already ported (tool_order_utils.rs); this just
-            // feeds it. Measured on Majora: order cost 1,079,692 -> 801,471 mm3
-            // (0.742x), solve time ~0s.
-            //
-            // Gated (FLUSH_OPT=1) because it changes the emitted tool order, and
-            // BOTH the tower plan below and `emit_layer_by_island` must consume the
-            // same sequence — R424 showed a mismatch double-emits tool changes.
-            // R445: minimum-flush ordering is now DEFAULT-ON (opt out with
-            // FLUSH_OPT=0). Validated in R439: tool changes 2726 -> 2723 (C++
-            // 2723), per-change flush 166.67 -> 124.37 E (C++ 120.14).
-            if !multi_extruder_ordered && crate::faithful_gate("FLUSH_OPT") && num_filaments > 1 {
-                use crate::gcode::tool_order_utils as tou;
-                let n = num_filaments;
-                let flush = &self.config.flush_volumes_matrix;
-                let mut matrix: tou::FlushMatrix = vec![vec![0.0f32; n]; n];
-                for i in 0..n {
-                    for j in 0..n {
-                        matrix[i][j] =
-                            flush.get(i * n + j).copied().unwrap_or(0.0) as f32;
-                    }
-                }
-                let layer_filaments: Vec<Vec<u32>> = layer_seqs
-                    .iter()
-                    .map(|(_, _, t)| t.iter().map(|&x| x as u32).collect())
-                    .collect();
-                let mut used: Vec<u32> = layer_filaments.iter().flatten().copied().collect();
-                used.sort_unstable();
-                used.dedup();
-                let first_tool = layer_seqs
-                    .first()
-                    .and_then(|(_, _, t)| t.first().copied())
-                    .unwrap_or(0);
-                let mut nozzle_status: std::collections::HashMap<i32, i32> =
-                    std::collections::HashMap::new();
-                nozzle_status.insert(0, first_tool as i32);
-                let mut opt_seqs: Vec<Vec<u32>> = Vec::new();
-                // R807: pin layer 0 (ToolOrdering.cpp:1916 create_custom_seq_function with
-                // include_first_layer = !reorder_first_layer = true; :1162 returns the
-                // first layer's filaments +1). The solver then only orders later layers.
-                let layer0_seq: Vec<i32> = layer_seqs
-                    .first()
-                    .map(|(_, _, t)| t.iter().map(|&x| x as i32 + 1).collect())
-                    .unwrap_or_default();
-                let layer0_pin = move |layer: i32, out: &mut Vec<i32>| -> bool {
-                    if layer == 0 && !layer0_seq.is_empty() {
-                        *out = layer0_seq.clone();
-                        true
-                    } else {
-                        false
-                    }
-                };
-                let layer0_custom: Option<&dyn Fn(i32, &mut Vec<i32>) -> bool> =
-                    if flo_gate { Some(&layer0_pin) } else { None };
-                // R1024 FLUSH_ORDER_FILAMENT_LISTS_PIN (faithful): the pin hands the solver every
-                // filament of the print, `filament_lists` = 0 .. filament_colour.size() - 1
-                // (ToolOrdering::prepare_ordering_context, ToolOrdering.cpp:2815-2823), beside a map of
-                // the same length (`grouping_result.get_extruder_map(true)`, :2863), and the solver
-                // reads `filament_lists[i]` for every entry of the map (ToolOrderUtils.cpp:1141-1146).
-                // The port handed it the filaments in use beside a map of all filaments, which
-                // read past the list on a job that uses fewer filaments than it has (a cube
-                // painted with 2 of 8). The groups only select each layer's own filaments, so
-                // the order found is the same wherever both arms run. `=0`: the list in use.
-                let all_filaments: Vec<u32> = (0..n as u32).collect();
-                let lists_pin = crate::faithful_gate("FLUSH_ORDER_FILAMENT_LISTS_PIN");
-                let _ = tou::reorder_filaments_for_minimum_flush_volume(
-                    if lists_pin { &all_filaments } else { &used },
-                    // ToolOrdering.cpp 2863, ToolOrderUtils.cpp 1120-1145:
-                    // the solver indexes this map by position in used_filaments.
-                    &vec![0i32; if by_feature && !lists_pin { used.len() } else { n }],
-                    &layer_filaments,
-                    &[matrix],
-                    layer0_custom,
-                    Some(&mut opt_seqs),
-                    &nozzle_status,
-                );
-                // Only adopt if the solver returned a well-formed answer: one
-                // sequence per layer, each a permutation of that layer's own tool
-                // set (never invent or drop work).
-                let ok = opt_seqs.len() == layer_seqs.len()
-                    && opt_seqs.iter().zip(&layer_filaments).all(|(o, c)| {
-                        let (mut a, mut b): (Vec<u32>, Vec<u32>) = (o.clone(), c.clone());
-                        a.sort_unstable();
-                        b.sort_unstable();
-                        a == b
-                    });
-                if ok {
-                    for (slot, seq) in layer_seqs.iter_mut().zip(&opt_seqs) {
-                        slot.2 = seq.iter().map(|&x| x as usize).collect();
-                    }
-                } else {
-                    eprintln!(
-                        "FLUSH_OPT: solver returned {} sequences for {} layers (or a non-permutation) — keeping the original order",
-                        opt_seqs.len(),
-                        layer_seqs.len()
-                    );
-                }
-            }
-            // Per-layer tool order that EMISSION must follow (matched by print_z),
-            // so the tower plan and the emitted tool changes stay in lock-step.
-            let optimized_layer_tools: Vec<(f64, Vec<usize>)> = layer_seqs
-                .iter()
-                .map(|(z, _, t)| (*z as f64, t.clone()))
-                .collect();
-
-            // Only worth a tower if there is at least one tool change.
-            let has_changes = layer_seqs.iter().any(|(_, _, t)| t.len() > 1)
-                || layer_seqs
-                    .windows(2)
-                    .any(|w| w[0].2.last() != w[1].2.first());
-            // WIPE_TOWER_CPP_DRIVER (on): the tower as Print::_make_wipe_tower
-            // builds it (Print.cpp:4157-4400): the C++ WipeTower from the full
-            // configuration, set_extruder per filament, the nozzle group result,
-            // plan_toolchange per tower layer and tool change, generate_new.
-            // Taken where `_make_wipe_tower` takes it (one object without
-            // support layers, one extruder and one nozzle); =0, or elsewhere,
-            // the reduced driver below (`WipeTower::new` + `generate`).
-            let cpp_driver = self.config.enable_prime_tower && crate::faithful_gate("WIPE_TOWER_CPP_DRIVER")
-                && self._make_wipe_tower(&layer_seqs, &layer_print_z, wipe_gate);
-            // MAKE_WIPE_TOWER_PROBE (diagnostic only): why a tower is or is not built.
-            if crate::probe_enabled("MAKE_WIPE_TOWER_PROBE") {
-                eprintln!(
-                    "MWT enable_prime_tower {} cpp_driver {cpp_driver} has_changes {has_changes} by_feature {by_feature} layers {} group {} results {} objects {} support_layers {}",
-                    self.config.enable_prime_tower,
-                    layer_seqs.len(),
-                    self.nozzle_group_result.is_some(),
-                    self.wipe_tower_results.len(),
-                    self.objects.len(),
-                    self.objects.first().map_or(0, |o| o.support_layers.len())
-                );
-            }
-            if cpp_driver || !self.config.enable_prime_tower || (by_feature && !has_changes) {
-                self.optimized_layer_tools = optimized_layer_tools;
-            } else if has_changes {
-                let object = &self.objects[0];
-                let mut cfg = WipeTowerConfig::default();
-                cfg.pos_x = self.config.wipe_tower_x as f32;
-                cfg.pos_y = self.config.wipe_tower_y as f32;
-                cfg.width = self.config.prime_tower_width as f32;
-                // WipeTower.cpp:1739 — `m_travel_speed(config.travel_speed.get_at(...))`.
-                // R646: this was never assigned, so the tower kept
-                // `WipeTowerConfig::default()`'s hardcoded 150 mm/s and emitted
-                // `G1 F9000` where C++ emits `G1 F30000` (Majora's travel_speed is
-                // 500). FOURTH instance of the R632 class — a config value that
-                // exists, is resolved, and is never read at the point of use
-                // (after `z_hop_type`, `retract_when_changing_layer`, `timelapse_type`).
-                cfg.travel_speed = self.config.travel_speed as f32;
-                // WipeTower.cpp:1747 — `m_use_gap_wall(config.prime_tower_skip_points)`.
-                // The key had no PrintConfig field at all until R499, so this was
-                // permanently false and the tower emitted none of the ironing
-                // geometry that opens each toolchange wipe (:4079-4116).
-                cfg.use_gap_wall = self.config.prime_tower_skip_points;
-                // WipeTower.cpp:1886 — m_wipe_tower_brim_width(config.prime_tower_brim_width).
-                // The key had no field until R835; the tower kept its default 2.
-                if crate::faithful_gate("TOWER_BRIM_CHAMFER_CPP") {
-                    cfg.brim_width = self.config.prime_tower_brim_width as f32;
-                }
-                cfg.timelapse_smooth = self.config.timelapse_type == 1;
-                cfg.enable_arc_fitting = self.config.arc_fitting_enabled;
-                if crate::faithful_gate("TOWER_SPEEDS_CPP") {
-                    // WipeTower.cpp:1754 m_max_speed = prime_tower_max_speed*60;
-                    // :1795 m_first_layer_speed = initial_layer_speed (default/2 if 0).
-                    cfg.max_speed = self.config.prime_tower_max_speed as f32;
-                    let fls = self.config.first_layer_speed as f32;
-                    cfg.first_layer_speed = if fls == 0.0 { cfg.max_speed / 2.0 } else { fls };
-                }
-                // WipeTower.cpp:1742 —
-                //   m_enable_timelapse_print(config.timelapse_type.value == TimelapseType::tlSmooth)
-                // with `tlSmooth = 1` (PrintConfig.hpp:216-219). Majora's config sets
-                // `timelapse_type = 1`, so C++ has this ON; we never assigned it, so
-                // ours was permanently false. It is NOT cosmetic (as (A6) assumed):
-                // `update_all_layer_depth` forces EVERY plan layer's depth to
-                // `m_wipe_tower_depth` when it is set, which is why C++'s
-                // `m_layer_info->depth` is 39.0 on every layer of the z177.6-182 band
-                // while ours collapsed to 11.0 or 0.0 and skipped the fill entirely
-                // (R509).
-                // OPT-IN (`TOWER_TIMELAPSE_DEPTH=1`) until the two depths are
-                // separated. Enabling it alone REGRESSES the tower 0.9947 -> 1.0394
-                // and takes layers with tower IoU below 50% from 64 to 184, because
-                // C++ keeps TWO per-layer depths and we keep one:
-                //   * `block.layer_depths[cur]` (11.0 / 0.0 in the z177.6-182 band)
-                //     drives finish_block's box AND its block-full skip;
-                //   * `m_layer_info->depth` (39.0 everywhere, forced by
-                //     `update_all_layer_depth` under timelapse) drives
-                //     finish_layer_new's box.
-                // Setting our single `plan[i].depth` to 38.5 fixes the second and
-                // breaks the first: our fill count goes 207 -> 498 against C++'s 206.
-                // Separating them is the next step (R509).
-                cfg.enable_timelapse_print = self.config.timelapse_type == 1
-                    && crate::probe_enabled("TOWER_TIMELAPSE_DEPTH");
-                // TOWER_TIMELAPSE_WALL (on): with smooth timelapse
-                // (`m_enable_timelapse_print`) `generate_new` draws the outer wall
-                // as the layer's first result (`only_generate_out_wall`,
-                // WipeTower.cpp:7818, 7854-7856, 8072-8073), and
-                // WipeTowerIntegration::tool_change prints it before anything else
-                // of the layer (GCode.cpp:1508-1512). =0 draws the wall with the
-                // finish of the layer, after the last object of the layer.
-                cfg.only_generate_wall = self.config.timelapse_type == 1
-                    && crate::faithful_gate("TOWER_TIMELAPSE_WALL");
-                // WipeTower.cpp:2907 — `min_wipe_tower_depth =
-                // get_limit_depth_by_height(m_wipe_tower_height)`, which feeds the
-                // `extra_spacing = min_wipe_tower_depth / max_depth` decision in
-                // plan_tower. We left `height` at its 0 default, so the lookup took
-                // the "shorter than the first table entry" branch and returned 5.0
-                // instead of interpolating the real height (R478).
-                // INERT on Majora and stated as such: at 196.8mm the table
-                // {5:5, 100:20, 250:40, 350:60} interpolates to 32.91, which is still
-                // below this plate's max toolchange depth of 38.50, so both the wrong
-                // 5.0 and the right 32.91 leave extra_spacing at 1.0. It matters for a
-                // short tower, where the real limit would exceed max_depth and make
-                // the fill correctly sparser.
-                cfg.height = layer_seqs
-                    .iter()
-                    .map(|(z, _, _)| *z)
-                    .fold(0.0_f32, f32::max);
-                // Single-extruder multi-material (Majora: one physical nozzle,
-                // nozzle_diameter has 1 entry). Without this, is_same_nozzle and
-                // is_same_extruder are false, so plan_toolchange adds a spurious
-                // nozzle-change (ramming) depth on every change — doubling the
-                // reserved tower depth (77mm vs C++ ~38mm).
-                cfg.semm = true;
-                // WipeTower.cpp:1850 — per-filament adhesiveness category; the
-                // tower groups itself into one block per DISTINCT value. R617.
-                // Majora's 3MF sets all eight to 100, so it resolves to ONE block
-                // (measured R615), but the plumbing is what `finish_block` needs.
-                if crate::faithful_gate("TOWER_BLOCKS_CPP") {
-                    cfg.filament_categories =
-                        self.config.filament_adhesiveness_categories.clone();
-                }
-                // WipeTower.cpp:1769-1789 — the tower loads four acceleration lists
-                // and a max from the print config, and WipeTowerWriter emits M204
-                // from inside its move emitters (:760-763 for G1, :839-842 for arcs)
-                // whenever the value differs from the last one written.
-                // R615: all five fields already existed on WipeTowerConfig and were
-                // never assigned, so the writer's lists stayed empty, both
-                // `set_normal_acceleration()` / `set_travel_acceleration()` hit their
-                // `accels.is_empty()` early-return, and the tower emitted no M204 at
-                // all. Measured on Majora: C++ writes 954 M204 inside finish-layer
-                // tower blocks and 10,899 inside toolchange blocks; we wrote 0 and
-                // 5,562 (the latter come from the object-level writer, not this one).
-                // C++ keeps per-extruder vectors; our PrintConfig keeps scalars, so
-                // each list reduces to a single entry — consistent with this port
-                // having no multi-nozzle group result (wipe_tower.rs:1299-1303).
-                if crate::faithful_gate("TOWER_ACCEL_CPP") {
-                    // WipeTower.cpp:1771 — `(unsigned int) floor(value + 0.5)`.
-                    let round = |v: f64| (v + 0.5).floor().max(0.0) as u32;
-                    cfg.normal_accels = vec![round(self.config.default_acceleration)];
-                    cfg.first_layer_normal_accels =
-                        vec![round(self.config.initial_layer_acceleration)];
-                    cfg.travel_accels = vec![round(self.config.travel_acceleration)];
-                    cfg.first_layer_travel_accels =
-                        vec![round(self.config.initial_layer_travel_acceleration)];
-                    // WipeTower.cpp:1789 — `values.front()`, not a per-extruder list.
-                    cfg.max_accel = round(self.config.machine_max_acceleration_extruding);
-                }
-                let initial = layer_seqs
-                    .first()
-                    .and_then(|(_, _, t)| t.first().copied())
-                    .unwrap_or(0);
-                let mut wt = WipeTower::new(cfg, initial, num_filaments);
-                // WipeTower.cpp:1807 — C++ Print calls set_extruder() once per
-                // filament, and that is what recomputes BOTH widths from the nozzle
-                // diameter (:1900-1901). We never called it, so the tower kept the
-                // member-initialiser defaults and the nozzle-change block ran at the
-                // 0.5mm perimeter width instead of its own 1.0mm (R475).
-                // Only nozzle_diameter is set here: the remaining FilamentParameters
-                // fields (material, is_soluble, is_support) are per-filament in C++
-                // but scalar in this config, and material drives the TPU paths, so
-                // feeding one value to every filament would change tower behaviour
-                // beyond what this fixture can validate. C++ comment at :1900 notes
-                // all extruders are assumed to share a diameter.
-                for idx in 0..num_filaments {
-                    // WipeTower.cpp:1793-1800 — m_filpar[idx].retract_length and
-                    // .retract_speed come from the filament config. R625: only
-                    // nozzle_diameter was being passed, so both sat at
-                    // FilamentParameters::default() — retract_length 0.8 (which
-                    // happens to match Majora) and retract_speed 35, against the
-                    // 3MF's "retraction_speed": 30. The wipe tower's gap-wall
-                    // retracts therefore came out `F2100` where C++ writes
-                    // `F1800`, which is 5,283 retracts plus 5,283 unretracts that
-                    // could never match on the feedrate alone.
-                    let mut params = crate::gcode::wipe_tower::FilamentParameters {
-                        nozzle_diameter: self.config.nozzle_diameter as f32,
-                        retract_length: self.config.retract_length as f32,
-                        retract_speed: self.config.retract_speed as f32,
-                        ..Default::default()
-                    };
-                    // WipeTower.cpp:2047 — float((M_PI/4.f) * pow(filament_diameter, 2)).
-                    if crate::faithful_gate("TOWER_FILAMENT_AREA_CPP") {
-                        let d = self
-                            .config
-                            .filament_diameters
-                            .get(idx)
-                            .copied()
-                            .unwrap_or(self.config.filament_diameter);
-                        params.filament_area = (std::f64::consts::PI / 4.0 * d.powi(2)) as f32;
-                    }
-                    wt.set_extruder(idx, params);
-                }
-                // All filaments share physical extruder 0 (Tier-1 single nozzle).
-                // WipeTower::new defaults filament_map to [0,1,2,…] (each filament
-                // its own extruder), which makes is_same_extruder always false.
-                wt.set_filament_map(vec![0; num_filaments]);
-                let flush = &self.config.flush_volumes_matrix;
-                let purge_of = |old: usize, new: usize| -> f32 {
-                    flush.get(old * num_filaments + new).copied().unwrap_or(0.0) as f32
-                };
-                // The wipe-tower reserved DEPTH is driven by filament_prime_volume
-                // (Print.cpp:3320 wipe_volume_ec / _nc), NOT the flush volume — the
-                // flush mostly goes into the object; only the prime is on the
-                // tower. Passing 0 here made every tool change reserve 0 depth, so
-                // the tower fell back to the height-based min-depth floor (~63mm vs
-                // C++ ~38mm). Default to BambuStudio's fallbacks (45 / 60 mm³).
-                let prime = &self.config.filament_prime_volumes;
-                let prime_nc = &self.config.filament_prime_volumes_nc;
-                let prime_ec_of =
-                    |t: usize| -> f32 { prime.get(t).copied().unwrap_or(45.0) as f32 };
-                let prime_nc_of =
-                    |t: usize| -> f32 { prime_nc.get(t).copied().unwrap_or(60.0) as f32 };
-                let mut old_tool = initial;
-                // Print.cpp:3290-3330 — plan a (no-change) entry per layer to
-                // reserve it, then one per real tool change: prime volume (ec/nc)
-                // reserves the tower depth, the flush is stored as purge_volume.
-                let mut wiping_layer_overrides: Vec<(
-                    f64,
-                    std::collections::HashMap<(usize, usize), usize>,
-                )> = Vec::new();
-                for (z, h, tools) in &layer_seqs {
-                    wt.plan_toolchange(*z, *h, old_tool, old_tool, 0.0, 0.0, 0.0);
-                    // The view of this layer WipingExtrusions reads (Print.cpp:4308,
-                    // :4329; ToolOrdering.cpp:3906-4117).
-                    let wiping_objects: Vec<crate::gcode::tool_ordering::WipingObject> = if wipe_gate {
-                        wiping_objects_for_layer(
-                            object,
-                            *z,
-                            self.config.flush_into_objects,
-                            self.config.flush_into_infill,
-                            None,
-                            by_feature,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    let extruders: Vec<u32> = tools.iter().map(|&t| t as u32).collect();
-                    // R1038 FILAMENT_FLAGS_LIST_PIN (faithful): `filament_soluble.get_at(f)` / `filament_is_support.get_at(f)`
-                    // (ToolOrdering.cpp WipingExtrusions); =0: filament 1's flag for every filament.
-                    let flags_list = crate::faithful_gate("FILAMENT_FLAGS_LIST_PIN");
-                    let filament_soluble =
-                        |f: u32| if flags_list { self.config.filament_soluble_at(f as usize) } else { self.config.filament_soluble };
-                    let filament_is_support =
-                        |f: u32| if flags_list { self.config.filament_is_support_at(f as usize) } else { self.config.filament_is_support };
-                    let wiping_layer = crate::gcode::tool_ordering::WipingLayer {
-                        objects: &wiping_objects,
-                        extruders: &extruders,
-                        filament_soluble: &filament_soluble,
-                        filament_is_support: &filament_is_support,
-                        // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first`
-                        // (ToolOrdering.cpp 3961, 4078), the setting the export reads too (GCode.cpp 5946).
-                        // `=0`: false, the walls first.
-                        is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
-                            && self.objects.first().map_or(false, |o| o.config.is_infill_first),
-                    };
-                    let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
-                    // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
-                    if wiping_objects.iter().any(|o| {
-                        o.regions.as_ref().is_some_and(|rs| {
-                            rs.iter().any(|r| {
-                                r.fills.iter().any(|f| {
-                                    f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill
-                                })
-                            })
-                        })
-                    }) {
-                        wiping_extrusions.mark_overridable();
-                    }
-                    for &tool in tools {
-                        if tool == old_tool {
-                            continue;
-                        }
-                        let mut volume_to_purge = purge_of(old_tool, tool);
-                        if wipe_gate {
-                            let before = volume_to_purge;
-                            // Print.cpp:4308
-                            volume_to_purge = wiping_extrusions.mark_wiping_extrusions(
-                                &wiping_layer,
-                                old_tool as u32,
-                                tool as u32,
-                                volume_to_purge,
-                            );
-                            if crate::probe_enabled("WIPEPROBE") {
-                                let fills: Vec<(u32, usize, f64)> = wiping_objects
-                                    .iter()
-                                    .flat_map(|o| o.regions.iter().flatten())
-                                    .map(|r| {
-                                        (
-                                            r.wall_filament,
-                                            r.fills.iter().filter(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill).count(),
-                                            r.fills.iter().filter(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill).map(|f| f.total_volume).sum::<f64>(),
-                                        )
-                                    })
-                                    .collect();
-                                eprintln!(
-                                    "WIPEPROBE z={:.3} tools={:?} {}->{} purge {:.3} -> {:.3} regions(tool, sparse n, volume)={:?}",
-                                    z, tools, old_tool, tool, before, volume_to_purge, fills
-                                );
-                            }
-                        }
-                        wt.plan_toolchange(
-                            *z,
-                            *h,
-                            old_tool,
-                            tool,
-                            prime_ec_of(tool),
-                            prime_nc_of(tool),
-                            volume_to_purge,
-                        );
-                        old_tool = tool;
-                    }
-                    if wipe_gate {
-                        // Print.cpp:4329
-                        wiping_extrusions.ensure_perimeters_infills_order(&wiping_layer);
-                        let map = wiping_overrides_of(&wiping_extrusions, &wiping_objects);
-                        if !map.is_empty() {
-                            wiping_layer_overrides.push((*z as f64, map));
-                        }
-                    }
-                }
-                // Print.cpp:4331-4335 — with smooth timelapse every layer is
-                // planned, and one whose `wipe_tower_partitions` is 0 gets no
-                // fill. The partitions are propagated down from the layers above
-                // (ToolOrdering.cpp:1226-1228), so that is a layer with no tool
-                // change at or above it.
-                if crate::faithful_gate("TOWER_EXTRUDER_FILL_CPP") && self.config.timelapse_type == 1 {
-                    wt.clear_extruder_fill_above_tool_changes();
-                }
-                self.wiping_layer_overrides = wiping_layer_overrides;
-                // R436 sizing probe: how much purge is demanded vs how much
-                // eligible (InternalInfill) object volume could absorb it under
-                // C++'s flush_into_infill routing.
-                if crate::probe_enabled("FLUSH_PROBE") {
-                    let mut purge_total = 0.0f64;
-                    let mut ot = initial;
-                    for (_, _, tools) in &layer_seqs {
-                        for &t in tools {
-                            if t != ot {
-                                purge_total += purge_of(ot, t) as f64;
-                                ot = t;
-                            }
-                        }
-                    }
-                    let soluble = self.config.filament_soluble;
-                    let mut eligible = 0.0f64;
-                    let mut all_fill = 0.0f64;
-                    for layer in object.layers() {
-                        for region in layer.regions() {
-                            for ent in &region.fills.entities {
-                                use crate::extrusion_entity::ExtrusionEntityType as T;
-                                let (role, v) = match ent {
-                                    T::Path(p) => (p.role, p.total_volume()),
-                                    T::MultiPath(m) => (m.role(), m.total_volume()),
-                                    T::Loop(l) => (l.role(), l.total_volume()),
-                                    T::Collection(c) => (c.role(), c.total_volume()),
-                                };
-                                all_fill += v;
-                                if crate::gcode::tool_ordering::is_overriddable(
-                                    role,
-                                    soluble,
-                                    self.config.flush_into_objects,
-                                    self.config.flush_into_infill,
-                                ) {
-                                    eligible += v;
-                                }
-                            }
-                        }
-                    }
-                    eprintln!(
-                        "FLUSH_PROBE: purge_demanded={:.0}mm3 eligible_infill={:.0}mm3 all_fill={:.0}mm3 flush_into_infill={} flush_into_objects={} (InternalInfill role only)",
-                        purge_total, eligible, all_fill,
-                        self.config.flush_into_infill, self.config.flush_into_objects,
-                    );
-
-                    // R438: does C++'s flush-minimising ORDER optimizer actually
-                    // beat our fixed first-appearance order on this data? Compare
-                    // the total flush cost of our current per-layer sequences
-                    // against the one the (already-ported) optimizer returns.
-                    // Cost model matches the optimizer's own: sum flush[prev][next]
-                    // walking each layer's sequence, carrying the last tool across
-                    // layers (ToolOrderUtils.cpp:1081).
-                    {
-                        use crate::gcode::tool_order_utils as tou;
-                        let n = num_filaments;
-                        let mut matrix: tou::FlushMatrix = vec![vec![0.0f32; n]; n];
-                        for i in 0..n {
-                            for j in 0..n {
-                                matrix[i][j] = purge_of(i, j);
-                            }
-                        }
-                        let flush_matrices = vec![matrix.clone()];
-                        let layer_filaments: Vec<Vec<u32>> = layer_seqs
-                            .iter()
-                            .map(|(_, _, t)| t.iter().map(|&x| x as u32).collect())
-                            .collect();
-                        let mut used: Vec<u32> =
-                            layer_filaments.iter().flatten().copied().collect();
-                        used.sort_unstable();
-                        used.dedup();
-                        let filament_maps: Vec<i32> = vec![0; n];
-                        let mut nozzle_status: std::collections::HashMap<i32, i32> =
-                            std::collections::HashMap::new();
-                        nozzle_status.insert(0, initial as i32);
-
-                        let cost_of = |seqs: &[Vec<u32>]| -> f64 {
-                            let mut c = 0.0f64;
-                            let mut prev: Option<u32> = Some(initial as u32);
-                            for seq in seqs {
-                                for &f in seq {
-                                    if let Some(p) = prev {
-                                        if p != f {
-                                            c += matrix[p as usize][f as usize] as f64;
-                                        }
-                                    }
-                                    prev = Some(f);
-                                }
-                            }
-                            c
-                        };
-                        let cur_cost = cost_of(&layer_filaments);
-                        let mut opt_seqs: Vec<Vec<u32>> = Vec::new();
-                        let t0 = std::time::Instant::now();
-                        let _ = tou::reorder_filaments_for_minimum_flush_volume(
-                            &used,
-                            &filament_maps,
-                            &layer_filaments,
-                            &flush_matrices,
-                            None,
-                            Some(&mut opt_seqs),
-                            &nozzle_status,
-                        );
-                        let opt_cost = cost_of(&opt_seqs);
-                        eprintln!(
-                            "FLUSH_PROBE: order cost current={:.0}mm3 optimized={:.0}mm3 ratio={:.3} (layers={} opt_layers={} solve={:.2}s)",
-                            cur_cost, opt_cost,
-                            if cur_cost > 0.0 { opt_cost / cur_cost } else { 0.0 },
-                            layer_filaments.len(), opt_seqs.len(),
-                            t0.elapsed().as_secs_f64(),
-                        );
-                    }
-                }
-                self.wipe_tower_results = wt.generate();
-                self.wipe_tower_bbx = Some(wt.get_bbx());
-                if crate::probe_enabled("WTSUM") {
-                    // Writer-only totals, matching the C++ probe at Print.cpp
-                    // (after `generate_new`): `tcr.gcode` is the tower writer's
-                    // own output in tower-local coordinates, BEFORE the
-                    // filament-end / change-filament / filament-start blocks are
-                    // substituted, so change-filament material is excluded.
-                    let (mut tot_e, mut tot_len) = (0.0_f64, 0.0_f64);
-                    let (mut n_tcr, mut n_seg) = (0usize, 0usize);
-                    // R501: split purge (tool-change tcrs) from fill (finish-layer
-                    // tcrs) so each can be compared against C++'s own totals.
-                    let (mut purge_len, mut fill_len) = (0.0_f64, 0.0_f64);
-                    for layer in &self.wipe_tower_results {
-                        for tcr in layer {
-                            n_tcr += 1;
-                            let (mut x, mut y) = (tcr.start_pos.x as f64, tcr.start_pos.y as f64);
-                            let tcr_start_len = tot_len;
-                            for line in tcr.gcode.lines() {
-                                if !(line.starts_with("G1") || line.starts_with("G0")) {
-                                    continue;
-                                }
-                                let (mut nx, mut ny, mut e) = (x, y, 0.0_f64);
-                                let mut has_e = false;
-                                for tok in line[2..].split_whitespace() {
-                                    let (c, rest) = tok.split_at(1);
-                                    let v: f64 = match rest
-                                        .trim_end_matches(|ch: char| {
-                                            !(ch.is_ascii_digit() || ch == '.' || ch == '-')
-                                        })
-                                        .parse()
-                                    {
-                                        Ok(v) => v,
-                                        Err(_) => continue,
-                                    };
-                                    match c {
-                                        "X" => nx = v,
-                                        "Y" => ny = v,
-                                        "E" => {
-                                            e = v;
-                                            has_e = true;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                                if has_e && e > 0.0 {
-                                    let d = ((nx - x).powi(2) + (ny - y).powi(2)).sqrt();
-                                    if d > 1e-9 {
-                                        tot_len += d;
-                                        n_seg += 1;
-                                    }
-                                    tot_e += e;
-                                }
-                                x = nx;
-                                y = ny;
-                            }
-                            let d = tot_len - tcr_start_len;
-                            if tcr.is_tool_change {
-                                purge_len += d;
-                            } else {
-                                fill_len += d;
-                            }
-                        }
-                    }
-                    eprintln!(
-                        "[WTSUM] tcrs={} segs={} writer_E={:.1} writer_len={:.1} E_per_mm={:.5} purge={:.1} fill={:.1}",
-                        n_tcr,
-                        n_seg,
-                        tot_e,
-                        tot_len,
-                        if tot_len > 0.0 { tot_e / tot_len } else { 0.0 },
-                        purge_len,
-                        fill_len
-                    );
-                }
-                self.optimized_layer_tools = optimized_layer_tools;
-                if crate::probe_enabled("SLICE_PHASE_TIMING") {
-                    let blocks: usize =
-                        self.wipe_tower_results.iter().map(|l| l.len()).sum();
-                    eprintln!(
-                        "      wipe tower: generated {} layers, {} tool-change blocks (stored, export pending)",
-                        self.wipe_tower_results.len(),
-                        blocks
-                    );
-                }
-            }
-        }
-
-        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: Print.cpp 2638 `m_sequential_print_data = ByObjectPrintData::build(this)`,
-        // each object's own ToolOrdering, which the sequential export prints (GCode.cpp 3372-3438).
-        match self.by_object_layer_tools_build_with_maps() {
-            Some((tools, maps)) => {
-                self.by_object_layer_tools = tools;
-                // R1043 BY_OBJECT_EXTRUDER_GROUPS: ByObjectPrintData.cpp 139-140 `print->set_nozzle_group_result(..)`
-                // and 192-203 `update_filament_maps_to_config(..)`, as the layer-by-layer grouping hands them over
-                // (H2D_FILAMENT_MAPS_TO_CONFIG, H2D_CPP_TOWER).
-                if let Some((cfg, maps)) = maps {
-                    self.update_filament_maps_to_config_live(&cfg, &maps);
-                    if let Some(group) = maps.nozzle_group_result.clone() {
-                        self.set_nozzle_group_result(group);
-                    }
-                }
-            }
-            None => self.by_object_layer_tools = Vec::new(),
+            self.plan_live_tools()?;
         }
 
         // Print.cpp:2100-2102
@@ -9398,6 +8325,202 @@ struct WipeTowerLayerTools {
     wipe_tower_layer_height: f64,
 }
 
+/// What `Print::_make_wipe_tower` reads of the tool ordering and of the print beside the configuration.
+struct TowerPlan {
+    layer_tools: Vec<WipeTowerLayerTools>,
+    first_extruder: u32,
+    all_extruders: Vec<u32>,
+    foundation_required: bool,
+    first_layer_flow_ratio: f32,
+    multi_diameter_print: bool,
+    single_diameter_layering_nozzle: f64,
+    /// `m_objects.front()->slicing_parameters().layer_height`
+    grid_layer_height: f64,
+    /// `m_objects.front()->config().layer_height`
+    layer_height: f64,
+}
+
+/// `layer_tools.wiping_extrusions()` of each tower layer as `Print::_make_wipe_tower` calls it (Print.cpp:4308, 4329).
+trait TowerWiping {
+    /// Before the tool changes of the tower layer `li`.
+    fn begin_layer(&mut self, li: usize, layer_tools: &WipeTowerLayerTools);
+    /// `mark_wiping_extrusions(*this, old_filament_id, filament_id, volume_to_purge)`: the volume left for the tower.
+    fn mark_wiping_extrusions(&mut self, old_filament_id: u32, filament_id: u32, volume_to_purge: f32) -> f32;
+    /// `ensure_perimeters_infills_order(*this)`, after the tool changes.
+    fn end_layer(&mut self, li: usize);
+}
+
+/// The wiping of the prints whose layer tools the export plans by itself (`wiping_objects_for_layer`), and the
+/// overrides of each layer as the export reads them.
+struct FlushIntoLayers<'a> {
+    objects: &'a [PrintObject],
+    print_z: Vec<f64>,
+    flush_into_objects: bool,
+    flush_into_infill: bool,
+    support: Option<WipingSupport>,
+    by_feature: bool,
+    wipe_gate: bool,
+    several_dontcare_wiping: bool,
+    several_painted_wiping: bool,
+    filament_soluble: Vec<bool>,
+    filament_is_support: Vec<bool>,
+    // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first` (ToolOrdering.cpp 3961, 4078). `=0`:
+    // false, the walls first.
+    is_infill_first: bool,
+    wiping_objects: Vec<crate::gcode::tool_ordering::WipingObject>,
+    extruders: Vec<u32>,
+    wiping_extrusions: crate::gcode::tool_ordering::WipingExtrusions,
+    layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)>,
+    support_overrides: Vec<(f64, (i32, i32))>,
+    support_overrides_several: Vec<(f64, Vec<(i32, i32)>)>,
+    layer_overrides_several: Vec<(f64, Vec<std::collections::HashMap<(usize, usize), usize>>)>,
+}
+
+impl FlushIntoLayers<'_> {
+    /// The wiping extrusions of the layer beside what they read of the print and the layer tools.
+    fn with_layer<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::gcode::tool_ordering::WipingExtrusions, &crate::gcode::tool_ordering::WipingLayer) -> R,
+    ) -> R {
+        use crate::gcode::wipe_tower::get_at;
+        let (soluble, is_support) = (&self.filament_soluble, &self.filament_is_support);
+        let filament_soluble = |f: u32| get_at(soluble, f as usize);
+        let filament_is_support = |f: u32| get_at(is_support, f as usize);
+        let layer = crate::gcode::tool_ordering::WipingLayer {
+            objects: &self.wiping_objects,
+            extruders: &self.extruders,
+            filament_soluble: &filament_soluble,
+            filament_is_support: &filament_is_support,
+            is_infill_first: self.is_infill_first,
+        };
+        f(&mut self.wiping_extrusions, &layer)
+    }
+}
+
+impl TowerWiping for FlushIntoLayers<'_> {
+    fn begin_layer(&mut self, _li: usize, layer_tools: &WipeTowerLayerTools) {
+        let print_z = layer_tools.print_z as f32;
+        let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
+        // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: every object of the layer, each its own WipingObject (its
+        // index as the id, the order mark_wiping_extrusions walks them in, ToolOrdering.cpp 4045-4090).
+        let wiping_objects = if self.wipe_gate && (self.several_dontcare_wiping || self.several_painted_wiping) {
+            self.objects
+                .iter()
+                .enumerate()
+                .flat_map(|(k, o)| {
+                    let mut objects = wiping_objects_for_layer(o, print_z, self.flush_into_objects,
+                        self.flush_into_infill, self.support, self.by_feature);
+                    for w in &mut objects {
+                        w.id = k as u64;
+                    }
+                    objects
+                })
+                .collect()
+        } else if self.wipe_gate {
+            wiping_objects_for_layer(&self.objects[0], print_z, self.flush_into_objects, self.flush_into_infill,
+                self.support, self.by_feature)
+        } else {
+            Vec::new()
+        };
+        // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
+        // R1054 IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS (faithful): WipingExtrusions::is_obj_overriddable
+        // (ToolOrdering.cpp 3874-3883, called per fill at 1006) is false for an object with neither
+        // flush_into_objects nor flush_into_infill, so its sparse infill does not make the layer
+        // `something_overridable` (3911): a layer whose supports are not overridable either (a set
+        // support_filament, ToolOrdering.cpp 3886-3900) marks nothing. `=0`: any sparse infill marks the layer.
+        let obj_flush_flags = crate::faithful_gate("IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS");
+        if wiping_objects.iter().any(|o| {
+            (!obj_flush_flags || o.flush_into_objects || o.flush_into_infill)
+                && o.regions.as_ref().is_some_and(|rs| {
+                rs.iter().any(|r| r.fills.iter().any(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill))
+            })
+        }) {
+            wiping_extrusions.mark_overridable();
+        }
+        // R1035 SUPPORT_DONTCARE_PASSES: is_support_overriddable_and_mark (ToolOrdering.cpp 1191-1193) with
+        // the support layer's role (ExtrusionEntityCollection::role).
+        for o in &wiping_objects {
+            if let Some(sl) = o.support_layer.as_ref().filter(|sl| !sl.entities.is_empty()) {
+                let mut role = crate::extrusion_entity::ExtrusionRole::None;
+                for &(er, _) in &sl.entities {
+                    role = if role == crate::extrusion_entity::ExtrusionRole::None || role == er {
+                        er
+                    } else {
+                        crate::extrusion_entity::ExtrusionRole::Mixed
+                    };
+                }
+                wiping_extrusions.is_support_overriddable_and_mark(
+                    role,
+                    o.flush_into_support,
+                    o.support_filament as u32,
+                    o.support_interface_filament as u32,
+                );
+            }
+        }
+        self.wiping_objects = wiping_objects;
+        self.extruders.clone_from(&layer_tools.extruders);
+        self.wiping_extrusions = wiping_extrusions;
+    }
+
+    fn mark_wiping_extrusions(&mut self, old_filament_id: u32, filament_id: u32, volume_to_purge: f32) -> f32 {
+        if !self.wipe_gate {
+            return volume_to_purge;
+        }
+        self.with_layer(|wiping_extrusions, layer| {
+            wiping_extrusions.mark_wiping_extrusions(layer, old_filament_id, filament_id, volume_to_purge)
+        })
+    }
+
+    fn end_layer(&mut self, li: usize) {
+        if !self.wipe_gate {
+            return;
+        }
+        self.with_layer(|wiping_extrusions, layer| wiping_extrusions.ensure_perimeters_infills_order(layer));
+        let (wiping_extrusions, wiping_objects) = (&self.wiping_extrusions, &self.wiping_objects);
+        let print_z = self.print_z[li];
+        let map = wiping_overrides_of(wiping_extrusions, wiping_objects);
+        // R1035 SUPPORT_DONTCARE_PASSES: GCode.cpp 5822 `is_anything_overridden()` also counts the
+        // supports a tool change flushed into: the layer gets its wipe passes then.
+        let support_overrides = (
+            wiping_extrusions.get_support_extruder_overrides(0),
+            wiping_extrusions.get_support_interface_extruder_overrides(0),
+        );
+        let mut support_overridden = self.support.is_some() && support_overrides != (-1, -1);
+        // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: each object's overrides (GCode.cpp 5900-5902
+        // `is_support_overridden(layer_to_print.original_object)`).
+        if self.several_dontcare_wiping {
+            let per_object: Vec<(i32, i32)> = (0..self.objects.len() as u64)
+                .map(|k| {
+                    (
+                        wiping_extrusions.get_support_extruder_overrides(k),
+                        wiping_extrusions.get_support_interface_extruder_overrides(k),
+                    )
+                })
+                .collect();
+            support_overridden = per_object.iter().any(|o| *o != (-1, -1));
+            if support_overridden {
+                self.support_overrides_several.push((print_z, per_object));
+            }
+        }
+        if self.several_painted_wiping && !map.is_empty() {
+            let per_object: Vec<std::collections::HashMap<(usize, usize), usize>> = (0..self.objects.len())
+                .map(|k| {
+                    let own: Vec<crate::gcode::tool_ordering::WipingObject> =
+                        wiping_objects.iter().filter(|o| o.id == k as u64).cloned().collect();
+                    wiping_overrides_of(wiping_extrusions, &own)
+                })
+                .collect();
+            self.layer_overrides_several.push((print_z, per_object));
+        }
+        if !map.is_empty() || support_overridden {
+            self.layer_overrides.push((print_z, map));
+        }
+        if support_overridden {
+            self.support_overrides.push((print_z, support_overrides));
+        }
+    }
+}
+
 /// What `ToolOrdering::fill_wipe_tower_partitions` (ToolOrdering.cpp:1208-1391)
 /// sets on the layers `ToolOrdering::sort_and_build_data` (:447-476) hands it:
 /// the partitions, `has_wipe_tower` and `wipe_tower_layer_height`. The layers
@@ -11272,6 +10395,1120 @@ impl Print {
         shared_printable_polys
     }
 
+    /// The tool ordering and the wipe tower of the prints whose objects carry one common set of filaments: the steps of
+    /// `Print::process` (Print.cpp:2543-2590, 2637-2638) over the live objects alone.
+    fn plan_live_tools(&mut self) -> Result<()> {
+        let num_filaments = self.config.num_filaments();
+        self.feature_tools = self.physical_region_tools();
+        let by_feature = !self.feature_tools.is_empty();
+        let is_multicolour = self
+            .objects
+            .first()
+            .map(|o| o.num_printing_regions() > 1)
+            .unwrap_or(false);
+        if crate::probe_enabled("SLICE_PHASE_TIMING") {
+            eprintln!(
+                "      wipe tower gate: enable_prime_tower={} num_filaments={} is_multicolour={}",
+                self.config.enable_prime_tower, num_filaments, is_multicolour
+            );
+        }
+        // ToolOrdering.cpp 3536-3543,3601-3614. Even a single filament
+        // needs a nozzle assignment on a printer with two physical heads.
+        // LIVE_GROUPING_USED_FILAMENTS (on): the grouping takes the filaments the print uses
+        // (ToolOrdering.cpp 2789-2812 collect_layer_and_unprintable_data -> used_filaments,
+        // 3530-3543), so a job that declares several filaments and prints with one (every
+        // region's wall, sparse and solid infill filament the same) is grouped as one and its
+        // maps published (Print.cpp 3241-3290); =0, one declared filament only.
+        let prints_one_filament = if crate::faithful_gate("LIVE_GROUPING_USED_FILAMENTS") {
+            let mut slots = self.print_regions.iter().flat_map(|r| {
+                let c = r.config();
+                [c.wall_filament, c.sparse_infill_filament, c.solid_infill_filament]
+            });
+            match slots.next() {
+                Some(first) => slots.all(|s| s == first),
+                None => num_filaments == 1,
+            }
+        } else {
+            num_filaments == 1
+        };
+        let single_filament_grouping = crate::faithful_gate("PLATE_FILAMENT_ROUTING")
+            && crate::faithful_gate("H2D_GROUP_ORDER")
+            && prints_one_filament
+            && self.objects.len() == 1
+            && self.objects[0].support_layers.is_empty()
+            && self.full_print_config_from_raw_settings().is_some_and(Self::uses_static_extruder_groups);
+        // R1047 PAINTED_NO_TOWER_FLUSH_ORDER (faithful): ToolOrdering orders every layer's filaments for the minimum
+        // flush whether the print has a tower or not (ToolOrdering.cpp 478-497 sort_and_build_data ->
+        // reorder_extruders_for_minimum_flush_volume, 3510-3608), so one painted object without a tower takes the
+        // planned order too (no tower is made below: `enable_prime_tower` is off). `=0`: such a print keeps the
+        // regions' first-appearance order on every layer.
+        // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP (faithful): several painted objects laid on the same layers, printed
+        // layer by layer without a tower: ToolOrdering's constructor for a print collects every object's extruders into
+        // the LayerTools of its print_z (ToolOrdering.cpp 305-347, 557-603, 939-1017) and orders them once per layer;
+        // GCode::process_layer prints one extruder's pass over every instance after the other (GCode.cpp 5698-6010).
+        // `=0`: each object's layer on its own, from the first object's regions only.
+        let painted_several = self.painted_several_objects_same_layers();
+        let painted_no_tower = !self.config.enable_prime_tower
+            && num_filaments > 1
+            && is_multicolour
+            && (self.objects.len() == 1 || painted_several)
+            && self.objects[0].is_mm_painted()
+            && crate::faithful_gate("PAINTED_NO_TOWER_FLUSH_ORDER");
+        if single_filament_grouping
+            || by_feature
+            || (self.config.enable_prime_tower && num_filaments > 1 && is_multicolour)
+            || painted_no_tower
+        {
+            use crate::gcode::wipe_tower::{WipeTower, WipeTowerConfig};
+            let object = &self.objects[0];
+            // Per-layer (print_z, height, tool-sequence), rotated for cross-layer
+            // continuity (matches the R416 export order so tower changes align).
+            // This pre-pass MUST reproduce the exact per-layer tool sequence that
+            // `emit_layer_by_island` walks — same dedup, same multi_tool rule,
+            // same R416 boundary rotation, same has_work skip, and prev_last taken
+            // from the last EMITTED tool — otherwise the tower plan's tool changes
+            // drift out of step with the export and the interleave both
+            // double-emits and leaves object toolchanges un-replaced.
+            // R807: ToolOrdering.cpp:522-528 + 539-603. With first_extruder == -1
+            // (Print.cpp:3202) native fixes the FIRST layer's tool order by the largest
+            // MINIMAL contour area per extruder (raw_slices surviving a
+            // -0.2*initial_layer_line_width shrink), pins it through the custom-seq
+            // callback, and only flush-orders later layers. Rust flush-ordered layer 0
+            // from its first-appearance order, so Majora ran the extruder cycle one
+            // layer ahead of native for layers 1-76 (76/657 layers' T sequences).
+            // `FIRST_LAYER_TOOL_ORDER=0` restores the old path.
+            let flo_gate = crate::faithful_gate("FIRST_LAYER_TOOL_ORDER");
+            let first_layer_order: Vec<usize> = if flo_gate {
+                use crate::clipper_utils::{offset_ex_polygons_clib, OffsetJoinType};
+                // offset_ex(expoly, float delta): the scaled double is narrowed to f32.
+                let shrink = (-0.2 * crate::scaled_f(self.config.initial_layer_line_width)) as f32 as f64;
+                let survives = |ex: &crate::geometry::ExPolygon| -> bool {
+                    !offset_ex_polygons_clib(&ex.to_polygons(), shrink, OffsetJoinType::Miter).is_empty()
+                };
+                let mut min_areas: std::collections::BTreeMap<usize, f64> = Default::default();
+                let mut all_found = true;
+                for object in &self.objects {
+                    let target = object.layers().iter().find(|layer| {
+                        layer
+                            .regions()
+                            .iter()
+                            .any(|r| r.raw_slices.surfaces.iter().any(|s| survives(&s.expolygon)))
+                    });
+                    let Some(target) = target else {
+                        all_found = false;
+                        break;
+                    };
+                    for r in target.regions() {
+                        let ext = r
+                            .region
+                            .as_ref()
+                            .map(|pr| pr.config().wall_filament)
+                            .unwrap_or(1)
+                            .max(1)
+                            - 1;
+                        for s in &r.raw_slices.surfaces {
+                            if !survives(&s.expolygon) {
+                                continue;
+                            }
+                            let a = s.expolygon.contour.area();
+                            if crate::probe_enabled("FLOPROBE") {
+                                let bb = crate::geometry::BoundingBox::from_points(&s.expolygon.contour.points);
+                                eprintln!(
+                                    "[FLO] z={:.3} ext={} area={:.1} pts={} bbox=({},{})-({},{})",
+                                    target.print_z, ext, a, s.expolygon.contour.points.len(),
+                                    bb.min.x, bb.min.y, bb.max.x, bb.max.y
+                                );
+                            }
+                            let e = min_areas.entry(ext).or_insert(a);
+                            if a < *e {
+                                *e = a;
+                            }
+                        }
+                    }
+                }
+                let mut order: Vec<usize> = Vec::new();
+                if all_found {
+                    // std::map ascending by extruder; insert before the first entry
+                    // with a SMALLER minimal area (descending area, ties ascending id).
+                    for (&ext, &a) in &min_areas {
+                        let pos = order
+                            .iter()
+                            .position(|e| min_areas[e] < a)
+                            .unwrap_or(order.len());
+                        order.insert(pos, ext);
+                    }
+                }
+                if crate::probe_enabled("FLOPROBE") {
+                    eprintln!("[FLO] all_found={all_found} min_areas={min_areas:?} order={order:?}");
+                }
+                order
+            } else {
+                Vec::new()
+            };
+            let mut prev_last: Option<usize> = None;
+            let mut layer_seqs: Vec<(f32, f32, Vec<usize>)> = Vec::new();
+            // The print_z of each entry of layer_seqs, as the tool ordering keeps it.
+            let mut layer_print_z: Vec<f64> = Vec::new();
+            // WIPE_INTO_INFILL (on): wipe into infill, the port of
+            // WipingExtrusions::mark_wiping_extrusions and
+            // ensure_perimeters_infills_order (ToolOrdering.cpp:3906-4117) as
+            // Print::_make_wipe_tower drives them (Print.cpp:4266-4329). =0 purges
+            // the whole flush volume on the tower and prints every fill with its
+            // region's tool. Taken for one object (the port prints one copy) and
+            // flush_into_infill without flush_into_objects; the other cases keep
+            // the =0 arm (PORT_LEDGER).
+            // R1048 PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL (faithful): several painted objects on the same layers
+            // too: `WipingExtrusions::mark_wiping_extrusions` walks every object of the print in id order
+            // (ToolOrdering.cpp 3919-3929, 3937-3998) and `ensure_perimeters_infills_order` every object
+            // (4053-4108); collect_extruders asks each object's region for its filament only for what cannot be
+            // overridden (939-1017). `=0`: several objects keep the =0 arm (no wiping, every fill its region's tool).
+            let wipe_gate = crate::faithful_gate("WIPE_INTO_INFILL")
+                && (self.objects.len() == 1
+                    || (painted_several && !by_feature && crate::faithful_gate("PAINTED_SEVERAL_OBJECTS_WIPE_INTO_INFILL")))
+                && self.config.flush_into_infill
+                && !self.config.flush_into_objects
+                && !self.config.filament_soluble;
+            if crate::probe_enabled("WIPEPROBE") {
+                eprintln!(
+                    "WIPEPROBE gate={} objects={} infill={} objects_flush={} soluble={}",
+                    wipe_gate,
+                    self.objects.len(),
+                    self.config.flush_into_infill,
+                    self.config.flush_into_objects,
+                    self.config.filament_soluble
+                );
+            }
+            // WipingExtrusions::is_obj_overriddable (ToolOrdering.cpp:3874-3883)
+            let fill_role_volume = |ent: &crate::extrusion_entity::ExtrusionEntityType| {
+                use crate::extrusion_entity::ExtrusionEntityType as T;
+                match ent {
+                    T::Path(p) => (p.role, p.total_volume()),
+                    T::MultiPath(m) => (m.role(), m.total_volume()),
+                    T::Loop(l) => (l.role(), l.total_volume()),
+                    T::Collection(c) => (c.role(), c.total_volume()),
+                }
+            };
+            let is_obj_overriddable = |ent: &crate::extrusion_entity::ExtrusionEntityType| {
+                wipe_gate
+                    && fill_role_volume(ent).0
+                        == crate::extrusion_entity::ExtrusionRole::InternalInfill
+            };
+            let support_own_layers = by_feature && self.support_own_layers_passes();
+            let mut planned_features = if by_feature {
+                // R1038 SEVERAL_OBJECTS_TOOL_LOOP: every object (one object otherwise).
+                // R1039 SEVERAL_OBJECTS_HEIGHTS: the object of the most layers leads (physical_feature_order walks
+                // its layers; the others' layers are its first ones).
+                let feature_objects: Vec<&PrintObject> = if self.objects.len() > 1 && self.several_objects_tool_loop() {
+                    let lead = self.several_objects_layers_object();
+                    std::iter::once(&self.objects[lead])
+                        .chain(self.objects.iter().enumerate().filter(|&(idx, _)| idx != lead).map(|(_, o)| o))
+                        .collect()
+                } else {
+                    vec![object]
+                };
+                physical_feature_order(&feature_objects, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
+                    self.support_filament_passes(), self.config.flush_into_support, support_own_layers)
+            } else {
+                Vec::new()
+            }.into_iter();
+            // R1038 SUPPORT_OWN_LAYERS_PASSES: the support's own layers are tool layers too, in print_z order.
+            if support_own_layers {
+                for (print_z, height, tools) in planned_features.by_ref() {
+                    layer_seqs.push((print_z as f32, height as f32, tools));
+                    layer_print_z.push(print_z);
+                }
+            }
+            // R1039 SEVERAL_OBJECTS_HEIGHTS: the layers of the object of the most layers (the planned features' list).
+            let layers_object = if by_feature && self.objects.len() > 1 && self.several_objects_tool_loop() {
+                &self.objects[self.several_objects_layers_object()]
+            } else {
+                object
+            };
+            for (layer_index, layer) in layers_object.layers().iter().enumerate() {
+                if support_own_layers {
+                    break;
+                }
+                if let Some((_, _, tools)) = planned_features.next() {
+                    layer_seqs.push((layer.print_z as f32, layer.height as f32, tools));
+                    layer_print_z.push(layer.print_z);
+                    continue;
+                }
+                // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: every object's regions at this layer.
+                let regions: Vec<&crate::layer::LayerRegion> = if painted_several && !by_feature {
+                    self.objects.iter().filter_map(|o| o.layers().get(layer_index)).flat_map(|l| l.regions().iter()).collect()
+                } else {
+                    layer.regions().iter().collect()
+                };
+                let region_tools: Vec<usize> = regions
+                    .iter()
+                    .map(|r| {
+                        r.region
+                            .as_ref()
+                            .map(|pr| pr.config().wall_filament)
+                            .unwrap_or(1)
+                            .max(1)
+                            - 1
+                    })
+                    .collect();
+                if region_tools.is_empty() {
+                    continue;
+                }
+                // has_work per region — mirrors emit's island-bucket check (a
+                // region contributes iff it has any perimeter/fill/thin entity).
+                let region_work: Vec<bool> = regions
+                    .iter()
+                    .map(|r| {
+                        // ToolOrdering.cpp:939-1017 (collect_extruders): a region
+                        // asks for its filament when it has perimeters, or a fill
+                        // that cannot be overridden.
+                        !r.perimeters.entities.is_empty()
+                            || (if wipe_gate {
+                                r.fills.entities.iter().any(|e| !is_obj_overriddable(e))
+                            } else {
+                                !r.fills.entities.is_empty()
+                            })
+                            // ToolOrdering.cpp collect_extruders reads `fills`
+                            // only; the thin fills are cloned into them
+                            // (THIN_FILLS_CLONE, Fill.cpp:856-859).
+                            || (!crate::faithful_gate("THIN_FILLS_CLONE")
+                                && !r.thin_fills.entities.is_empty())
+                    })
+                    .collect();
+                let multi_tool = region_tools.iter().any(|&t| t != region_tools[0]);
+                let mut tool_order: Vec<usize> = Vec::new();
+                for &t in &region_tools {
+                    if !tool_order.contains(&t) {
+                        tool_order.push(t);
+                    }
+                }
+                // Rotation only for multi-tool layers (matches emit).
+                if multi_tool {
+                    if let Some(last) = prev_last {
+                        if let Some(pos) = tool_order.iter().position(|&t| t == last) {
+                            if flo_gate {
+                                // ToolOrdering.cpp:300-318: the previous layer's last extruder
+                                // is MOVED to the front (memmove), the others keep their order.
+                                let t = tool_order.remove(pos);
+                                tool_order.insert(0, t);
+                            } else {
+                                tool_order.rotate_left(pos);
+                            }
+                        }
+                    }
+                }
+                let tool_has_work = |tool: usize| -> bool {
+                    region_tools
+                        .iter()
+                        .zip(&region_work)
+                        .any(|(&t, &w)| t == tool && w)
+                };
+                // Emitted sequence: multi-tool layers skip no-work tools (emit's
+                // has_work `continue`); single-tool layers always print their tool.
+                let mut emitted: Vec<usize> = if multi_tool {
+                    tool_order.into_iter().filter(|&t| tool_has_work(t)).collect()
+                } else {
+                    tool_order
+                };
+                // prev_last carries the last EMITTED tool; unchanged if the layer
+                // printed nothing (emit only updates last_emitted_tool when set).
+                // ToolOrdering.cpp:260-284 handle_dontcare_extruder(tool_order_layer0):
+                // the generated order first, then the rest in their original order.
+                if flo_gate && layer_seqs.is_empty() && !first_layer_order.is_empty() {
+                    let mut rest = emitted.clone();
+                    let mut out: Vec<usize> = Vec::new();
+                    for &e in &first_layer_order {
+                        if let Some(p) = rest.iter().position(|&x| x == e) {
+                            out.push(e);
+                            rest[p] = usize::MAX;
+                        }
+                    }
+                    out.extend(rest.into_iter().filter(|&e| e != usize::MAX));
+                    if out.is_empty() {
+                        out.push(first_layer_order[0]);
+                    }
+                    emitted = out;
+                }
+                if let Some(&last) = emitted.last() {
+                    prev_last = Some(last);
+                }
+                layer_seqs.push((layer.print_z as f32, layer.height as f32, emitted));
+                layer_print_z.push(layer.print_z);
+            }
+
+            // H2D_GROUP_ORDER (on): a printer with more than one extruder and one
+            // nozzle per extruder (H2D), without dynamic regrouping: the filaments
+            // are grouped onto the extruders (ToolOrdering.cpp:3536-3543,
+            // get_recommended_filament_maps :2511-2690) and each extruder's group is
+            // ordered on its own flush matrix, the groups concatenated by the last
+            // group printed (execute_filament_ordering :2844-2873,
+            // ToolOrderUtils.cpp:1120-1297). =0, or on one extruder, the single-matrix
+            // order below. LayerTools' extruders are sorted (sort_remove_duplicates)
+            // except layer 0, which carries the first-layer order.
+            let mut multi_extruder_ordered = false;
+            let mut pending_filament_maps: Option<(
+                crate::print_config::config_def::DynamicPrintConfig,
+                crate::gcode::tool_ordering::FilamentMapsToConfig,
+            )> = None;
+            if crate::faithful_gate("H2D_GROUP_ORDER") && (num_filaments > 1 || single_filament_grouping) {
+                let live_cfg = self
+                    .full_print_config
+                    .clone()
+                    .or_else(|| self.raw_settings.as_ref().map(full_print_config_from_settings));
+                if let Some(cfg) = live_cfg {
+                    if Self::uses_static_extruder_groups(&cfg) {
+                        let layer_filaments: Vec<Vec<u32>> = layer_seqs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (_, _, t))| {
+                                let mut v: Vec<u32> = t.iter().map(|&x| x as u32).collect();
+                                if i > 0 || !flo_gate {
+                                    v.sort_unstable();
+                                    v.dedup();
+                                }
+                                v
+                            })
+                            .collect();
+                        // LIVE_GROUPING_RUNTIME_ERROR (on): the grouping's RuntimeError leaves Print::process
+                        // (ToolOrdering.cpp:3536-3543; FilamentGroup.cpp:1029 `No valid nozzle found. Please
+                        // check nozzle count.`); =0, the single-matrix order below as before.
+                        let grouped = if crate::faithful_gate("LIVE_GROUPING_RUNTIME_ERROR") {
+                            match crate::gcode::tool_ordering::try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
+                                &cfg,
+                                &layer_filaments,
+                                !flo_gate,
+                            ) {
+                                Ok(grouped) => Some(grouped),
+                                Err(crate::filament_group::FilamentGroupError::Runtime(e)) => {
+                                    return Err(crate::Error::ProcessRuntime(e));
+                                }
+                                Err(_) => None,
+                            }
+                        } else {
+                            crate::gcode::tool_ordering::reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
+                                &cfg,
+                                &layer_filaments,
+                                !flo_gate,
+                            )
+                        };
+                        if let Some((seqs, maps, maps_to_config)) = grouped
+                        {
+                            pending_filament_maps = maps_to_config.map(|m| (cfg.clone(), m));
+                            if crate::probe_enabled("H2DPROBE") {
+                                eprintln!("H2DPROBE maps={maps:?} first={:?}", &seqs[..seqs.len().min(6)]);
+                                // diagnostic only: the inputs of the ordering (configuration and
+                                // layer filaments) for tests/tool_ordering_h2d_order.rs
+                                if let Ok(path) = std::env::var("H2DPROBE_DUMP") {
+                                    use crate::config::ConfigBase;
+                                    let mut s = String::new();
+                                    for k in cfg.keys() {
+                                        if let Ok(v) = cfg.opt_serialize(&k) {
+                                            if !v.contains('\n') && !v.contains('\t') {
+                                                s.push_str(&format!("C\t{k}\t{v}\n"));
+                                            }
+                                        }
+                                    }
+                                    for (i, l) in layer_filaments.iter().enumerate() {
+                                        let v: Vec<String> = l.iter().map(|x| x.to_string()).collect();
+                                        s.push_str(&format!("L\t{i}\t{}\n", v.join(" ")));
+                                    }
+                                    let _ = std::fs::write(path, s);
+                                }
+                            }
+                            let ok = seqs.len() == layer_filaments.len()
+                                && seqs.iter().zip(&layer_filaments).all(|(o, c)| {
+                                    let (mut a, mut b) = (o.clone(), c.clone());
+                                    a.sort_unstable();
+                                    b.sort_unstable();
+                                    a == b
+                                });
+                            if ok {
+                                for (slot, seq) in layer_seqs.iter_mut().zip(&seqs) {
+                                    slot.2 = seq.iter().map(|&x| x as usize).collect();
+                                }
+                                multi_extruder_ordered = true;
+                            }
+                        }
+                    }
+                }
+            }
+            // H2D_FILAMENT_MAPS_TO_CONFIG (on): ToolOrdering.cpp:3601-3614 hands the grouping
+            // to `Print::update_filament_maps_to_config` (Print.cpp:3241-3320), so the export
+            // reads each filament's extruder (`filament_map`, GCode::get_extruder_id
+            // GCode.cpp:3793-3800, Extruder::extruder_id / retracted_slot_id Extruder.cpp:22-46,
+            // the CONFIG_BLOCK). =0 leaves the job's maps.
+            if multi_extruder_ordered && crate::faithful_gate("H2D_FILAMENT_MAPS_TO_CONFIG") {
+                if let Some((cfg, maps)) = pending_filament_maps.take() {
+                    self.update_filament_maps_to_config_live(&cfg, &maps);
+                    // H2D_CPP_TOWER (on): the grouping is the print's nozzle group result
+                    // (ToolOrdering.cpp:3602), which Print::_make_wipe_tower reads (:4213-4214).
+                    if crate::faithful_gate("H2D_CPP_TOWER") {
+                        if let Some(group) = maps.nozzle_group_result.clone() {
+                            self.set_nozzle_group_result(group);
+                        }
+                    }
+                }
+            }
+
+            // R439: reorder each layer's filament sequence for MINIMUM FLUSH —
+            // the port of C++ `ToolOrdering::reorder_extruders_for_minimum_flush_volume`
+            // (ToolOrdering.cpp:2334). Our fixed first-appearance order repeats the
+            // same expensive (old,new) transitions every layer; C++ picks cheaper
+            // ones, which is the whole of the tower's 1.42x over-extrusion (R437).
+            // The solver itself was already ported (tool_order_utils.rs); this just
+            // feeds it. Measured on Majora: order cost 1,079,692 -> 801,471 mm3
+            // (0.742x), solve time ~0s.
+            //
+            // Gated (FLUSH_OPT=1) because it changes the emitted tool order, and
+            // BOTH the tower plan below and `emit_layer_by_island` must consume the
+            // same sequence — R424 showed a mismatch double-emits tool changes.
+            // R445: minimum-flush ordering is now DEFAULT-ON (opt out with
+            // FLUSH_OPT=0). Validated in R439: tool changes 2726 -> 2723 (C++
+            // 2723), per-change flush 166.67 -> 124.37 E (C++ 120.14).
+            if !multi_extruder_ordered && crate::faithful_gate("FLUSH_OPT") && num_filaments > 1 {
+                use crate::gcode::tool_order_utils as tou;
+                let n = num_filaments;
+                let flush = &self.config.flush_volumes_matrix;
+                let mut matrix: tou::FlushMatrix = vec![vec![0.0f32; n]; n];
+                for i in 0..n {
+                    for j in 0..n {
+                        matrix[i][j] =
+                            flush.get(i * n + j).copied().unwrap_or(0.0) as f32;
+                    }
+                }
+                let layer_filaments: Vec<Vec<u32>> = layer_seqs
+                    .iter()
+                    .map(|(_, _, t)| t.iter().map(|&x| x as u32).collect())
+                    .collect();
+                let mut used: Vec<u32> = layer_filaments.iter().flatten().copied().collect();
+                used.sort_unstable();
+                used.dedup();
+                let first_tool = layer_seqs
+                    .first()
+                    .and_then(|(_, _, t)| t.first().copied())
+                    .unwrap_or(0);
+                let mut nozzle_status: std::collections::HashMap<i32, i32> =
+                    std::collections::HashMap::new();
+                nozzle_status.insert(0, first_tool as i32);
+                let mut opt_seqs: Vec<Vec<u32>> = Vec::new();
+                // R807: pin layer 0 (ToolOrdering.cpp:1916 create_custom_seq_function with
+                // include_first_layer = !reorder_first_layer = true; :1162 returns the
+                // first layer's filaments +1). The solver then only orders later layers.
+                let layer0_seq: Vec<i32> = layer_seqs
+                    .first()
+                    .map(|(_, _, t)| t.iter().map(|&x| x as i32 + 1).collect())
+                    .unwrap_or_default();
+                let layer0_pin = move |layer: i32, out: &mut Vec<i32>| -> bool {
+                    if layer == 0 && !layer0_seq.is_empty() {
+                        *out = layer0_seq.clone();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let layer0_custom: Option<&dyn Fn(i32, &mut Vec<i32>) -> bool> =
+                    if flo_gate { Some(&layer0_pin) } else { None };
+                // R1024 FLUSH_ORDER_FILAMENT_LISTS_PIN (faithful): the pin hands the solver every
+                // filament of the print, `filament_lists` = 0 .. filament_colour.size() - 1
+                // (ToolOrdering::prepare_ordering_context, ToolOrdering.cpp:2815-2823), beside a map of
+                // the same length (`grouping_result.get_extruder_map(true)`, :2863), and the solver
+                // reads `filament_lists[i]` for every entry of the map (ToolOrderUtils.cpp:1141-1146).
+                // The port handed it the filaments in use beside a map of all filaments, which
+                // read past the list on a job that uses fewer filaments than it has (a cube
+                // painted with 2 of 8). The groups only select each layer's own filaments, so
+                // the order found is the same wherever both arms run. `=0`: the list in use.
+                let all_filaments: Vec<u32> = (0..n as u32).collect();
+                let lists_pin = crate::faithful_gate("FLUSH_ORDER_FILAMENT_LISTS_PIN");
+                let _ = tou::reorder_filaments_for_minimum_flush_volume(
+                    if lists_pin { &all_filaments } else { &used },
+                    // ToolOrdering.cpp 2863, ToolOrderUtils.cpp 1120-1145:
+                    // the solver indexes this map by position in used_filaments.
+                    &vec![0i32; if by_feature && !lists_pin { used.len() } else { n }],
+                    &layer_filaments,
+                    &[matrix],
+                    layer0_custom,
+                    Some(&mut opt_seqs),
+                    &nozzle_status,
+                );
+                // Only adopt if the solver returned a well-formed answer: one
+                // sequence per layer, each a permutation of that layer's own tool
+                // set (never invent or drop work).
+                let ok = opt_seqs.len() == layer_seqs.len()
+                    && opt_seqs.iter().zip(&layer_filaments).all(|(o, c)| {
+                        let (mut a, mut b): (Vec<u32>, Vec<u32>) = (o.clone(), c.clone());
+                        a.sort_unstable();
+                        b.sort_unstable();
+                        a == b
+                    });
+                if ok {
+                    for (slot, seq) in layer_seqs.iter_mut().zip(&opt_seqs) {
+                        slot.2 = seq.iter().map(|&x| x as usize).collect();
+                    }
+                } else {
+                    eprintln!(
+                        "FLUSH_OPT: solver returned {} sequences for {} layers (or a non-permutation) — keeping the original order",
+                        opt_seqs.len(),
+                        layer_seqs.len()
+                    );
+                }
+            }
+            // Per-layer tool order that EMISSION must follow (matched by print_z),
+            // so the tower plan and the emitted tool changes stay in lock-step.
+            let optimized_layer_tools: Vec<(f64, Vec<usize>)> = layer_seqs
+                .iter()
+                .map(|(z, _, t)| (*z as f64, t.clone()))
+                .collect();
+
+            // Only worth a tower if there is at least one tool change.
+            let has_changes = layer_seqs.iter().any(|(_, _, t)| t.len() > 1)
+                || layer_seqs
+                    .windows(2)
+                    .any(|w| w[0].2.last() != w[1].2.first());
+            // WIPE_TOWER_CPP_DRIVER (on): the tower as Print::_make_wipe_tower
+            // builds it (Print.cpp:4157-4400): the C++ WipeTower from the full
+            // configuration, set_extruder per filament, the nozzle group result,
+            // plan_toolchange per tower layer and tool change, generate_new.
+            // Taken where `_make_wipe_tower` takes it (one object without
+            // support layers, one extruder and one nozzle); =0, or elsewhere,
+            // the reduced driver below (`WipeTower::new` + `generate`).
+            let cpp_driver = self.config.enable_prime_tower && crate::faithful_gate("WIPE_TOWER_CPP_DRIVER")
+                && self._make_wipe_tower(&layer_seqs, &layer_print_z, wipe_gate);
+            // MAKE_WIPE_TOWER_PROBE (diagnostic only): why a tower is or is not built.
+            if crate::probe_enabled("MAKE_WIPE_TOWER_PROBE") {
+                eprintln!(
+                    "MWT enable_prime_tower {} cpp_driver {cpp_driver} has_changes {has_changes} by_feature {by_feature} layers {} group {} results {} objects {} support_layers {}",
+                    self.config.enable_prime_tower,
+                    layer_seqs.len(),
+                    self.nozzle_group_result.is_some(),
+                    self.wipe_tower_results.len(),
+                    self.objects.len(),
+                    self.objects.first().map_or(0, |o| o.support_layers.len())
+                );
+            }
+            if cpp_driver || !self.config.enable_prime_tower || (by_feature && !has_changes) {
+                self.optimized_layer_tools = optimized_layer_tools;
+            } else if has_changes {
+                let object = &self.objects[0];
+                let mut cfg = WipeTowerConfig::default();
+                cfg.pos_x = self.config.wipe_tower_x as f32;
+                cfg.pos_y = self.config.wipe_tower_y as f32;
+                cfg.width = self.config.prime_tower_width as f32;
+                // WipeTower.cpp:1739 — `m_travel_speed(config.travel_speed.get_at(...))`.
+                // R646: this was never assigned, so the tower kept
+                // `WipeTowerConfig::default()`'s hardcoded 150 mm/s and emitted
+                // `G1 F9000` where C++ emits `G1 F30000` (Majora's travel_speed is
+                // 500). FOURTH instance of the R632 class — a config value that
+                // exists, is resolved, and is never read at the point of use
+                // (after `z_hop_type`, `retract_when_changing_layer`, `timelapse_type`).
+                cfg.travel_speed = self.config.travel_speed as f32;
+                // WipeTower.cpp:1747 — `m_use_gap_wall(config.prime_tower_skip_points)`.
+                // The key had no PrintConfig field at all until R499, so this was
+                // permanently false and the tower emitted none of the ironing
+                // geometry that opens each toolchange wipe (:4079-4116).
+                cfg.use_gap_wall = self.config.prime_tower_skip_points;
+                // WipeTower.cpp:1886 — m_wipe_tower_brim_width(config.prime_tower_brim_width).
+                // The key had no field until R835; the tower kept its default 2.
+                if crate::faithful_gate("TOWER_BRIM_CHAMFER_CPP") {
+                    cfg.brim_width = self.config.prime_tower_brim_width as f32;
+                }
+                cfg.timelapse_smooth = self.config.timelapse_type == 1;
+                cfg.enable_arc_fitting = self.config.arc_fitting_enabled;
+                if crate::faithful_gate("TOWER_SPEEDS_CPP") {
+                    // WipeTower.cpp:1754 m_max_speed = prime_tower_max_speed*60;
+                    // :1795 m_first_layer_speed = initial_layer_speed (default/2 if 0).
+                    cfg.max_speed = self.config.prime_tower_max_speed as f32;
+                    let fls = self.config.first_layer_speed as f32;
+                    cfg.first_layer_speed = if fls == 0.0 { cfg.max_speed / 2.0 } else { fls };
+                }
+                // WipeTower.cpp:1742 —
+                //   m_enable_timelapse_print(config.timelapse_type.value == TimelapseType::tlSmooth)
+                // with `tlSmooth = 1` (PrintConfig.hpp:216-219). Majora's config sets
+                // `timelapse_type = 1`, so C++ has this ON; we never assigned it, so
+                // ours was permanently false. It is NOT cosmetic (as (A6) assumed):
+                // `update_all_layer_depth` forces EVERY plan layer's depth to
+                // `m_wipe_tower_depth` when it is set, which is why C++'s
+                // `m_layer_info->depth` is 39.0 on every layer of the z177.6-182 band
+                // while ours collapsed to 11.0 or 0.0 and skipped the fill entirely
+                // (R509).
+                // OPT-IN (`TOWER_TIMELAPSE_DEPTH=1`) until the two depths are
+                // separated. Enabling it alone REGRESSES the tower 0.9947 -> 1.0394
+                // and takes layers with tower IoU below 50% from 64 to 184, because
+                // C++ keeps TWO per-layer depths and we keep one:
+                //   * `block.layer_depths[cur]` (11.0 / 0.0 in the z177.6-182 band)
+                //     drives finish_block's box AND its block-full skip;
+                //   * `m_layer_info->depth` (39.0 everywhere, forced by
+                //     `update_all_layer_depth` under timelapse) drives
+                //     finish_layer_new's box.
+                // Setting our single `plan[i].depth` to 38.5 fixes the second and
+                // breaks the first: our fill count goes 207 -> 498 against C++'s 206.
+                // Separating them is the next step (R509).
+                cfg.enable_timelapse_print = self.config.timelapse_type == 1
+                    && crate::probe_enabled("TOWER_TIMELAPSE_DEPTH");
+                // TOWER_TIMELAPSE_WALL (on): with smooth timelapse
+                // (`m_enable_timelapse_print`) `generate_new` draws the outer wall
+                // as the layer's first result (`only_generate_out_wall`,
+                // WipeTower.cpp:7818, 7854-7856, 8072-8073), and
+                // WipeTowerIntegration::tool_change prints it before anything else
+                // of the layer (GCode.cpp:1508-1512). =0 draws the wall with the
+                // finish of the layer, after the last object of the layer.
+                cfg.only_generate_wall = self.config.timelapse_type == 1
+                    && crate::faithful_gate("TOWER_TIMELAPSE_WALL");
+                // WipeTower.cpp:2907 — `min_wipe_tower_depth =
+                // get_limit_depth_by_height(m_wipe_tower_height)`, which feeds the
+                // `extra_spacing = min_wipe_tower_depth / max_depth` decision in
+                // plan_tower. We left `height` at its 0 default, so the lookup took
+                // the "shorter than the first table entry" branch and returned 5.0
+                // instead of interpolating the real height (R478).
+                // INERT on Majora and stated as such: at 196.8mm the table
+                // {5:5, 100:20, 250:40, 350:60} interpolates to 32.91, which is still
+                // below this plate's max toolchange depth of 38.50, so both the wrong
+                // 5.0 and the right 32.91 leave extra_spacing at 1.0. It matters for a
+                // short tower, where the real limit would exceed max_depth and make
+                // the fill correctly sparser.
+                cfg.height = layer_seqs
+                    .iter()
+                    .map(|(z, _, _)| *z)
+                    .fold(0.0_f32, f32::max);
+                // Single-extruder multi-material (Majora: one physical nozzle,
+                // nozzle_diameter has 1 entry). Without this, is_same_nozzle and
+                // is_same_extruder are false, so plan_toolchange adds a spurious
+                // nozzle-change (ramming) depth on every change — doubling the
+                // reserved tower depth (77mm vs C++ ~38mm).
+                cfg.semm = true;
+                // WipeTower.cpp:1850 — per-filament adhesiveness category; the
+                // tower groups itself into one block per DISTINCT value. R617.
+                // Majora's 3MF sets all eight to 100, so it resolves to ONE block
+                // (measured R615), but the plumbing is what `finish_block` needs.
+                if crate::faithful_gate("TOWER_BLOCKS_CPP") {
+                    cfg.filament_categories =
+                        self.config.filament_adhesiveness_categories.clone();
+                }
+                // WipeTower.cpp:1769-1789 — the tower loads four acceleration lists
+                // and a max from the print config, and WipeTowerWriter emits M204
+                // from inside its move emitters (:760-763 for G1, :839-842 for arcs)
+                // whenever the value differs from the last one written.
+                // R615: all five fields already existed on WipeTowerConfig and were
+                // never assigned, so the writer's lists stayed empty, both
+                // `set_normal_acceleration()` / `set_travel_acceleration()` hit their
+                // `accels.is_empty()` early-return, and the tower emitted no M204 at
+                // all. Measured on Majora: C++ writes 954 M204 inside finish-layer
+                // tower blocks and 10,899 inside toolchange blocks; we wrote 0 and
+                // 5,562 (the latter come from the object-level writer, not this one).
+                // C++ keeps per-extruder vectors; our PrintConfig keeps scalars, so
+                // each list reduces to a single entry — consistent with this port
+                // having no multi-nozzle group result (wipe_tower.rs:1299-1303).
+                if crate::faithful_gate("TOWER_ACCEL_CPP") {
+                    // WipeTower.cpp:1771 — `(unsigned int) floor(value + 0.5)`.
+                    let round = |v: f64| (v + 0.5).floor().max(0.0) as u32;
+                    cfg.normal_accels = vec![round(self.config.default_acceleration)];
+                    cfg.first_layer_normal_accels =
+                        vec![round(self.config.initial_layer_acceleration)];
+                    cfg.travel_accels = vec![round(self.config.travel_acceleration)];
+                    cfg.first_layer_travel_accels =
+                        vec![round(self.config.initial_layer_travel_acceleration)];
+                    // WipeTower.cpp:1789 — `values.front()`, not a per-extruder list.
+                    cfg.max_accel = round(self.config.machine_max_acceleration_extruding);
+                }
+                let initial = layer_seqs
+                    .first()
+                    .and_then(|(_, _, t)| t.first().copied())
+                    .unwrap_or(0);
+                let mut wt = WipeTower::new(cfg, initial, num_filaments);
+                // WipeTower.cpp:1807 — C++ Print calls set_extruder() once per
+                // filament, and that is what recomputes BOTH widths from the nozzle
+                // diameter (:1900-1901). We never called it, so the tower kept the
+                // member-initialiser defaults and the nozzle-change block ran at the
+                // 0.5mm perimeter width instead of its own 1.0mm (R475).
+                // Only nozzle_diameter is set here: the remaining FilamentParameters
+                // fields (material, is_soluble, is_support) are per-filament in C++
+                // but scalar in this config, and material drives the TPU paths, so
+                // feeding one value to every filament would change tower behaviour
+                // beyond what this fixture can validate. C++ comment at :1900 notes
+                // all extruders are assumed to share a diameter.
+                for idx in 0..num_filaments {
+                    // WipeTower.cpp:1793-1800 — m_filpar[idx].retract_length and
+                    // .retract_speed come from the filament config. R625: only
+                    // nozzle_diameter was being passed, so both sat at
+                    // FilamentParameters::default() — retract_length 0.8 (which
+                    // happens to match Majora) and retract_speed 35, against the
+                    // 3MF's "retraction_speed": 30. The wipe tower's gap-wall
+                    // retracts therefore came out `F2100` where C++ writes
+                    // `F1800`, which is 5,283 retracts plus 5,283 unretracts that
+                    // could never match on the feedrate alone.
+                    let mut params = crate::gcode::wipe_tower::FilamentParameters {
+                        nozzle_diameter: self.config.nozzle_diameter as f32,
+                        retract_length: self.config.retract_length as f32,
+                        retract_speed: self.config.retract_speed as f32,
+                        ..Default::default()
+                    };
+                    // WipeTower.cpp:2047 — float((M_PI/4.f) * pow(filament_diameter, 2)).
+                    if crate::faithful_gate("TOWER_FILAMENT_AREA_CPP") {
+                        let d = self
+                            .config
+                            .filament_diameters
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(self.config.filament_diameter);
+                        params.filament_area = (std::f64::consts::PI / 4.0 * d.powi(2)) as f32;
+                    }
+                    wt.set_extruder(idx, params);
+                }
+                // All filaments share physical extruder 0 (Tier-1 single nozzle).
+                // WipeTower::new defaults filament_map to [0,1,2,…] (each filament
+                // its own extruder), which makes is_same_extruder always false.
+                wt.set_filament_map(vec![0; num_filaments]);
+                let flush = &self.config.flush_volumes_matrix;
+                let purge_of = |old: usize, new: usize| -> f32 {
+                    flush.get(old * num_filaments + new).copied().unwrap_or(0.0) as f32
+                };
+                // The wipe-tower reserved DEPTH is driven by filament_prime_volume
+                // (Print.cpp:3320 wipe_volume_ec / _nc), NOT the flush volume — the
+                // flush mostly goes into the object; only the prime is on the
+                // tower. Passing 0 here made every tool change reserve 0 depth, so
+                // the tower fell back to the height-based min-depth floor (~63mm vs
+                // C++ ~38mm). Default to BambuStudio's fallbacks (45 / 60 mm³).
+                let prime = &self.config.filament_prime_volumes;
+                let prime_nc = &self.config.filament_prime_volumes_nc;
+                let prime_ec_of =
+                    |t: usize| -> f32 { prime.get(t).copied().unwrap_or(45.0) as f32 };
+                let prime_nc_of =
+                    |t: usize| -> f32 { prime_nc.get(t).copied().unwrap_or(60.0) as f32 };
+                let mut old_tool = initial;
+                // Print.cpp:3290-3330 — plan a (no-change) entry per layer to
+                // reserve it, then one per real tool change: prime volume (ec/nc)
+                // reserves the tower depth, the flush is stored as purge_volume.
+                let mut wiping_layer_overrides: Vec<(
+                    f64,
+                    std::collections::HashMap<(usize, usize), usize>,
+                )> = Vec::new();
+                for (z, h, tools) in &layer_seqs {
+                    wt.plan_toolchange(*z, *h, old_tool, old_tool, 0.0, 0.0, 0.0);
+                    // The view of this layer WipingExtrusions reads (Print.cpp:4308,
+                    // :4329; ToolOrdering.cpp:3906-4117).
+                    let wiping_objects: Vec<crate::gcode::tool_ordering::WipingObject> = if wipe_gate {
+                        wiping_objects_for_layer(
+                            object,
+                            *z,
+                            self.config.flush_into_objects,
+                            self.config.flush_into_infill,
+                            None,
+                            by_feature,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                    let extruders: Vec<u32> = tools.iter().map(|&t| t as u32).collect();
+                    // R1038 FILAMENT_FLAGS_LIST_PIN (faithful): `filament_soluble.get_at(f)` / `filament_is_support.get_at(f)`
+                    // (ToolOrdering.cpp WipingExtrusions); =0: filament 1's flag for every filament.
+                    let flags_list = crate::faithful_gate("FILAMENT_FLAGS_LIST_PIN");
+                    let filament_soluble =
+                        |f: u32| if flags_list { self.config.filament_soluble_at(f as usize) } else { self.config.filament_soluble };
+                    let filament_is_support =
+                        |f: u32| if flags_list { self.config.filament_is_support_at(f as usize) } else { self.config.filament_is_support };
+                    let wiping_layer = crate::gcode::tool_ordering::WipingLayer {
+                        objects: &wiping_objects,
+                        extruders: &extruders,
+                        filament_soluble: &filament_soluble,
+                        filament_is_support: &filament_is_support,
+                        // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first`
+                        // (ToolOrdering.cpp 3961, 4078), the setting the export reads too (GCode.cpp 5946).
+                        // `=0`: false, the walls first.
+                        is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
+                            && self.objects.first().map_or(false, |o| o.config.is_infill_first),
+                    };
+                    let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
+                    // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
+                    if wiping_objects.iter().any(|o| {
+                        o.regions.as_ref().is_some_and(|rs| {
+                            rs.iter().any(|r| {
+                                r.fills.iter().any(|f| {
+                                    f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill
+                                })
+                            })
+                        })
+                    }) {
+                        wiping_extrusions.mark_overridable();
+                    }
+                    for &tool in tools {
+                        if tool == old_tool {
+                            continue;
+                        }
+                        let mut volume_to_purge = purge_of(old_tool, tool);
+                        if wipe_gate {
+                            let before = volume_to_purge;
+                            // Print.cpp:4308
+                            volume_to_purge = wiping_extrusions.mark_wiping_extrusions(
+                                &wiping_layer,
+                                old_tool as u32,
+                                tool as u32,
+                                volume_to_purge,
+                            );
+                            if crate::probe_enabled("WIPEPROBE") {
+                                let fills: Vec<(u32, usize, f64)> = wiping_objects
+                                    .iter()
+                                    .flat_map(|o| o.regions.iter().flatten())
+                                    .map(|r| {
+                                        (
+                                            r.wall_filament,
+                                            r.fills.iter().filter(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill).count(),
+                                            r.fills.iter().filter(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill).map(|f| f.total_volume).sum::<f64>(),
+                                        )
+                                    })
+                                    .collect();
+                                eprintln!(
+                                    "WIPEPROBE z={:.3} tools={:?} {}->{} purge {:.3} -> {:.3} regions(tool, sparse n, volume)={:?}",
+                                    z, tools, old_tool, tool, before, volume_to_purge, fills
+                                );
+                            }
+                        }
+                        wt.plan_toolchange(
+                            *z,
+                            *h,
+                            old_tool,
+                            tool,
+                            prime_ec_of(tool),
+                            prime_nc_of(tool),
+                            volume_to_purge,
+                        );
+                        old_tool = tool;
+                    }
+                    if wipe_gate {
+                        // Print.cpp:4329
+                        wiping_extrusions.ensure_perimeters_infills_order(&wiping_layer);
+                        let map = wiping_overrides_of(&wiping_extrusions, &wiping_objects);
+                        if !map.is_empty() {
+                            wiping_layer_overrides.push((*z as f64, map));
+                        }
+                    }
+                }
+                // Print.cpp:4331-4335 — with smooth timelapse every layer is
+                // planned, and one whose `wipe_tower_partitions` is 0 gets no
+                // fill. The partitions are propagated down from the layers above
+                // (ToolOrdering.cpp:1226-1228), so that is a layer with no tool
+                // change at or above it.
+                if crate::faithful_gate("TOWER_EXTRUDER_FILL_CPP") && self.config.timelapse_type == 1 {
+                    wt.clear_extruder_fill_above_tool_changes();
+                }
+                self.wiping_layer_overrides = wiping_layer_overrides;
+                // R436 sizing probe: how much purge is demanded vs how much
+                // eligible (InternalInfill) object volume could absorb it under
+                // C++'s flush_into_infill routing.
+                if crate::probe_enabled("FLUSH_PROBE") {
+                    let mut purge_total = 0.0f64;
+                    let mut ot = initial;
+                    for (_, _, tools) in &layer_seqs {
+                        for &t in tools {
+                            if t != ot {
+                                purge_total += purge_of(ot, t) as f64;
+                                ot = t;
+                            }
+                        }
+                    }
+                    let soluble = self.config.filament_soluble;
+                    let mut eligible = 0.0f64;
+                    let mut all_fill = 0.0f64;
+                    for layer in object.layers() {
+                        for region in layer.regions() {
+                            for ent in &region.fills.entities {
+                                use crate::extrusion_entity::ExtrusionEntityType as T;
+                                let (role, v) = match ent {
+                                    T::Path(p) => (p.role, p.total_volume()),
+                                    T::MultiPath(m) => (m.role(), m.total_volume()),
+                                    T::Loop(l) => (l.role(), l.total_volume()),
+                                    T::Collection(c) => (c.role(), c.total_volume()),
+                                };
+                                all_fill += v;
+                                if crate::gcode::tool_ordering::is_overriddable(
+                                    role,
+                                    soluble,
+                                    self.config.flush_into_objects,
+                                    self.config.flush_into_infill,
+                                ) {
+                                    eligible += v;
+                                }
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "FLUSH_PROBE: purge_demanded={:.0}mm3 eligible_infill={:.0}mm3 all_fill={:.0}mm3 flush_into_infill={} flush_into_objects={} (InternalInfill role only)",
+                        purge_total, eligible, all_fill,
+                        self.config.flush_into_infill, self.config.flush_into_objects,
+                    );
+
+                    // R438: does C++'s flush-minimising ORDER optimizer actually
+                    // beat our fixed first-appearance order on this data? Compare
+                    // the total flush cost of our current per-layer sequences
+                    // against the one the (already-ported) optimizer returns.
+                    // Cost model matches the optimizer's own: sum flush[prev][next]
+                    // walking each layer's sequence, carrying the last tool across
+                    // layers (ToolOrderUtils.cpp:1081).
+                    {
+                        use crate::gcode::tool_order_utils as tou;
+                        let n = num_filaments;
+                        let mut matrix: tou::FlushMatrix = vec![vec![0.0f32; n]; n];
+                        for i in 0..n {
+                            for j in 0..n {
+                                matrix[i][j] = purge_of(i, j);
+                            }
+                        }
+                        let flush_matrices = vec![matrix.clone()];
+                        let layer_filaments: Vec<Vec<u32>> = layer_seqs
+                            .iter()
+                            .map(|(_, _, t)| t.iter().map(|&x| x as u32).collect())
+                            .collect();
+                        let mut used: Vec<u32> =
+                            layer_filaments.iter().flatten().copied().collect();
+                        used.sort_unstable();
+                        used.dedup();
+                        let filament_maps: Vec<i32> = vec![0; n];
+                        let mut nozzle_status: std::collections::HashMap<i32, i32> =
+                            std::collections::HashMap::new();
+                        nozzle_status.insert(0, initial as i32);
+
+                        let cost_of = |seqs: &[Vec<u32>]| -> f64 {
+                            let mut c = 0.0f64;
+                            let mut prev: Option<u32> = Some(initial as u32);
+                            for seq in seqs {
+                                for &f in seq {
+                                    if let Some(p) = prev {
+                                        if p != f {
+                                            c += matrix[p as usize][f as usize] as f64;
+                                        }
+                                    }
+                                    prev = Some(f);
+                                }
+                            }
+                            c
+                        };
+                        let cur_cost = cost_of(&layer_filaments);
+                        let mut opt_seqs: Vec<Vec<u32>> = Vec::new();
+                        let t0 = std::time::Instant::now();
+                        let _ = tou::reorder_filaments_for_minimum_flush_volume(
+                            &used,
+                            &filament_maps,
+                            &layer_filaments,
+                            &flush_matrices,
+                            None,
+                            Some(&mut opt_seqs),
+                            &nozzle_status,
+                        );
+                        let opt_cost = cost_of(&opt_seqs);
+                        eprintln!(
+                            "FLUSH_PROBE: order cost current={:.0}mm3 optimized={:.0}mm3 ratio={:.3} (layers={} opt_layers={} solve={:.2}s)",
+                            cur_cost, opt_cost,
+                            if cur_cost > 0.0 { opt_cost / cur_cost } else { 0.0 },
+                            layer_filaments.len(), opt_seqs.len(),
+                            t0.elapsed().as_secs_f64(),
+                        );
+                    }
+                }
+                self.wipe_tower_results = wt.generate();
+                self.wipe_tower_bbx = Some(wt.get_bbx());
+                if crate::probe_enabled("WTSUM") {
+                    // Writer-only totals, matching the C++ probe at Print.cpp
+                    // (after `generate_new`): `tcr.gcode` is the tower writer's
+                    // own output in tower-local coordinates, BEFORE the
+                    // filament-end / change-filament / filament-start blocks are
+                    // substituted, so change-filament material is excluded.
+                    let (mut tot_e, mut tot_len) = (0.0_f64, 0.0_f64);
+                    let (mut n_tcr, mut n_seg) = (0usize, 0usize);
+                    // R501: split purge (tool-change tcrs) from fill (finish-layer
+                    // tcrs) so each can be compared against C++'s own totals.
+                    let (mut purge_len, mut fill_len) = (0.0_f64, 0.0_f64);
+                    for layer in &self.wipe_tower_results {
+                        for tcr in layer {
+                            n_tcr += 1;
+                            let (mut x, mut y) = (tcr.start_pos.x as f64, tcr.start_pos.y as f64);
+                            let tcr_start_len = tot_len;
+                            for line in tcr.gcode.lines() {
+                                if !(line.starts_with("G1") || line.starts_with("G0")) {
+                                    continue;
+                                }
+                                let (mut nx, mut ny, mut e) = (x, y, 0.0_f64);
+                                let mut has_e = false;
+                                for tok in line[2..].split_whitespace() {
+                                    let (c, rest) = tok.split_at(1);
+                                    let v: f64 = match rest
+                                        .trim_end_matches(|ch: char| {
+                                            !(ch.is_ascii_digit() || ch == '.' || ch == '-')
+                                        })
+                                        .parse()
+                                    {
+                                        Ok(v) => v,
+                                        Err(_) => continue,
+                                    };
+                                    match c {
+                                        "X" => nx = v,
+                                        "Y" => ny = v,
+                                        "E" => {
+                                            e = v;
+                                            has_e = true;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if has_e && e > 0.0 {
+                                    let d = ((nx - x).powi(2) + (ny - y).powi(2)).sqrt();
+                                    if d > 1e-9 {
+                                        tot_len += d;
+                                        n_seg += 1;
+                                    }
+                                    tot_e += e;
+                                }
+                                x = nx;
+                                y = ny;
+                            }
+                            let d = tot_len - tcr_start_len;
+                            if tcr.is_tool_change {
+                                purge_len += d;
+                            } else {
+                                fill_len += d;
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "[WTSUM] tcrs={} segs={} writer_E={:.1} writer_len={:.1} E_per_mm={:.5} purge={:.1} fill={:.1}",
+                        n_tcr,
+                        n_seg,
+                        tot_e,
+                        tot_len,
+                        if tot_len > 0.0 { tot_e / tot_len } else { 0.0 },
+                        purge_len,
+                        fill_len
+                    );
+                }
+                self.optimized_layer_tools = optimized_layer_tools;
+                if crate::probe_enabled("SLICE_PHASE_TIMING") {
+                    let blocks: usize =
+                        self.wipe_tower_results.iter().map(|l| l.len()).sum();
+                    eprintln!(
+                        "      wipe tower: generated {} layers, {} tool-change blocks (stored, export pending)",
+                        self.wipe_tower_results.len(),
+                        blocks
+                    );
+                }
+            }
+        }
+
+        // R1042 BY_OBJECT_SEVERAL_FILAMENTS: Print.cpp 2638 `m_sequential_print_data = ByObjectPrintData::build(this)`,
+        // each object's own ToolOrdering, which the sequential export prints (GCode.cpp 3372-3438).
+        match self.by_object_layer_tools_build_with_maps() {
+            Some((tools, maps)) => {
+                self.by_object_layer_tools = tools;
+                // R1043 BY_OBJECT_EXTRUDER_GROUPS: ByObjectPrintData.cpp 139-140 `print->set_nozzle_group_result(..)`
+                // and 192-203 `update_filament_maps_to_config(..)`, as the layer-by-layer grouping hands them over
+                // (H2D_FILAMENT_MAPS_TO_CONFIG, H2D_CPP_TOWER).
+                if let Some((cfg, maps)) = maps {
+                    self.update_filament_maps_to_config_live(&cfg, &maps);
+                    if let Some(group) = maps.nozzle_group_result.clone() {
+                        self.set_nozzle_group_result(group);
+                    }
+                }
+            }
+            None => self.by_object_layer_tools = Vec::new(),
+        }
+        Ok(())
+    }
+
     /// Print.cpp:4157-4400 `Print::_make_wipe_tower` on the C++ WipeTower: the
     /// tower built from the full configuration (WipeTower.cpp:1879-2013),
     /// `set_extruder` per filament (:2017-2170), the nozzle group result, one
@@ -11497,55 +11734,112 @@ impl Print {
             self.set_nozzle_group_result(Arc::new(group));
         }
 
+        let front = self.objects[0].slicing_parameters().layer_height;
+        let plan = TowerPlan {
+            first_extruder,
+            all_extruders,
+            foundation_required,
+            first_layer_flow_ratio: cfg_float(&config, "initial_layer_flow_ratio") as f32,
+            // :4222 uses_multiple_nozzle_diameters() (Print.cpp:606-608: false without the mode).
+            multi_diameter_print: false,
+            // :4231-4232 m_single_diameter_layering_nozzle is 0 without the mode (Print.cpp:648-649).
+            single_diameter_layering_nozzle: 0.0,
+            grid_layer_height: front,
+            layer_height: self.objects[0].config().layer_height,
+            layer_tools,
+        };
+        let mut wiping = FlushIntoLayers {
+            objects: &self.objects,
+            print_z: layer_seqs.iter().map(|(z, _, _)| *z as f64).collect(),
+            flush_into_objects: self.config.flush_into_objects,
+            flush_into_infill: self.config.flush_into_infill,
+            support: wipe_support_passes,
+            by_feature: !self.feature_tools.is_empty(),
+            wipe_gate,
+            several_dontcare_wiping,
+            several_painted_wiping,
+            filament_soluble: cfg_bools(&config, "filament_soluble"),
+            filament_is_support: cfg_bools(&config, "filament_is_support"),
+            is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
+                && self.objects.first().map_or(false, |o| o.config.is_infill_first),
+            wiping_objects: Vec::new(),
+            extruders: Vec::new(),
+            wiping_extrusions: crate::gcode::tool_ordering::WipingExtrusions::new(),
+            layer_overrides: Vec::new(),
+            support_overrides: Vec::new(),
+            support_overrides_several: Vec::new(),
+            layer_overrides_several: Vec::new(),
+        };
+        let wipe_tower = self.plan_wipe_tower(&config, &config, &plan, &mut wiping);
+        let FlushIntoLayers { layer_overrides, support_overrides, support_overrides_several, layer_overrides_several, .. } = wiping;
+        self.wiping_layer_overrides = layer_overrides;
+        self.wiping_support_overrides = support_overrides;
+        self.wiping_support_overrides_several = support_overrides_several;
+        self.wiping_layer_overrides_several = layer_overrides_several;
+        self.generate_wipe_tower(&config, plan, wipe_tower);
+        true
+    }
+
+    /// The wipe tower of `plan`, with the tool changes of every layer planned (Print.cpp:4213-4350). `config` is
+    /// `m_config`, `full_config` `m_full_print_config`.
+    fn plan_wipe_tower(
+        &self,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+        full_config: &crate::print_config::config_def::DynamicPrintConfig,
+        plan: &TowerPlan,
+        wiping: &mut dyn TowerWiping,
+    ) -> crate::gcode::wipe_tower::WipeTower {
+        use crate::gcode::wipe_tower::{cfg_enum, cfg_floats, cfg_get_filament_config_idx, cfg_ints, cfg_strings, get_at, WipeTower};
+        // :4162 — BBS
+        let number_of_extruders = cfg_strings(config, "filament_colour").len();
         // :4213-4214
         let group_result = self.get_layered_nozzle_group_result().expect("m_nozzle_group_result");
-        let object = &self.objects[0];
         // :4215-4218 — Initialize the wipe tower.
-        let wipe_tower_height = if layer_tools.is_empty() { 0.0 } else { layer_tools.last().unwrap().print_z as f32 };
+        let wipe_tower_height = plan.layer_tools.last().map_or(0.0, |lt| lt.print_z as f32);
         let mut wipe_tower = WipeTower::new_from_config(
-            &config,
+            config,
             0,
             (0.0, 0.0, 0.0),
-            first_extruder as usize,
+            plan.first_extruder as usize,
             wipe_tower_height,
-            &all_extruders,
+            &plan.all_extruders,
         );
         // :4219
-        wipe_tower.set_foundation_required(foundation_required);
+        wipe_tower.set_foundation_required(plan.foundation_required);
         // :4220 — m_default_region_config.initial_layer_flow_ratio
-        wipe_tower.set_first_layer_flow_ratio(cfg_float(&config, "initial_layer_flow_ratio") as f32);
+        wipe_tower.set_first_layer_flow_ratio(plan.first_layer_flow_ratio);
         // :4221 — Print.cpp:74-83 has_tpu_filament()
-        let filament_type = cfg_strings(&config, "filament_type");
-        wipe_tower.set_has_tpu_filament(all_extruders.iter().any(|&f| get_at(&filament_type, f as usize) == "TPU"));
-        // :4222 — uses_multiple_nozzle_diameters() (Print.cpp:606-608: false without the mode).
-        wipe_tower.set_multi_diameter_print(false);
+        let filament_type = cfg_strings(config, "filament_type");
+        wipe_tower.set_has_tpu_filament(plan.all_extruders.iter().any(|&f| get_at(&filament_type, f as usize) == "TPU"));
+        // :4222
+        wipe_tower.set_multi_diameter_print(plan.multi_diameter_print);
         // :4223
-        wipe_tower.set_tower_grid_reference_nozzle(crate::print_config::config_def::layer_grid_nozzle_diameter(&config) as f32);
+        wipe_tower.set_tower_grid_reference_nozzle(crate::print_config::config_def::layer_grid_nozzle_diameter(full_config) as f32);
         // :4224
-        wipe_tower.set_tower_grid_layer_height(object.slicing_parameters().layer_height as f32);
+        wipe_tower.set_tower_grid_layer_height(plan.grid_layer_height as f32);
         // :4225
-        wipe_tower.set_per_nozzle_tower_params(multi_diameter_mode);
+        wipe_tower.set_per_nozzle_tower_params(crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(full_config));
         // :4226
         wipe_tower.set_nozzle_group_result((*group_result).clone());
         // :4227
         wipe_tower.set_shared_print_bed(self.get_extruder_shared_printable_polygon());
         // :4229-4230 — the extruder & material properties.
         for i in 0..number_of_extruders {
-            wipe_tower.set_extruder_config(i, &config, cfg_get_filament_config_idx(&config, i as u32));
+            wipe_tower.set_extruder_config(i, config, cfg_get_filament_config_idx(config, i as u32));
         }
-        // :4231-4232 — m_single_diameter_layering_nozzle is 0 without the mode
-        // (Print.cpp:648-649).
+        // :4231-4232
+        if plan.single_diameter_layering_nozzle > crate::libslic3r::EPSILON {
+            if let Err(error) = wipe_tower.set_single_diameter_parameters(plan.single_diameter_layering_nozzle as f32) {
+                log::warn!("{error}");
+            }
+        }
 
         let mut used_filament_ids: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
-        let mut wiping_layer_overrides: Vec<(f64, std::collections::HashMap<(usize, usize), usize>)> = Vec::new();
-        let mut wiping_support_overrides: Vec<(f64, (i32, i32))> = Vec::new();
-        let mut wiping_support_overrides_several: Vec<(f64, Vec<(i32, i32)>)> = Vec::new();
-        let mut wiping_layer_overrides_several: Vec<(f64, Vec<std::collections::HashMap<(usize, usize), usize>>)> =
-            Vec::new();
         // :4241-4342
         {
-            let nozzle_nums = nozzle_diameter.len();
-            let flush_volumes_matrix = cfg_floats(&config, "flush_volumes_matrix");
+            let layer_tools = &plan.layer_tools;
+            let nozzle_nums = cfg_floats(config, "nozzle_diameter").len();
+            let flush_volumes_matrix = cfg_floats(config, "flush_volumes_matrix");
             let mut multi_extruder_flush: Vec<Vec<Vec<f32>>> = Vec::new();
             for nozzle_id in 0..nozzle_nums {
                 let flush_matrix: Vec<f32> = get_flush_volumes_matrix(&flush_volumes_matrix, nozzle_id, nozzle_nums)
@@ -11561,20 +11855,18 @@ impl Print {
 
             let mut nozzle_recorder = crate::multi_nozzle_utils::NozzleStatusRecorder::new();
             let mut layer_idx: i32 = -1;
-            let mut old_filament_id = first_extruder;
+            let mut old_filament_id = plan.first_extruder;
             if let Some(first_nozzle_info) = group_result.get_nozzle_for_filament(old_filament_id as i32, layer_idx) {
                 nozzle_recorder.set_nozzle_status(first_nozzle_info.group_id, old_filament_id as i32, -1);
             }
             // PrimeVolumeMode (PrintConfig.hpp:333-337): pvmSaving = 1, pvmFast = 2.
-            let prime_volume_mode = cfg_enum(&config, "prime_volume_mode");
-            let flush_multiplier = cfg_floats(&config, "flush_multiplier");
-            let flush_multiplier_fast = cfg_floats(&config, "flush_multiplier_fast");
-            let filament_diameter = cfg_floats(&config, "filament_diameter");
-            let grab_length = cfg_floats(&config, "grab_length");
-            let filament_prime_volume = cfg_floats(&config, "filament_prime_volume");
-            let filament_prime_volume_nc = cfg_floats(&config, "filament_prime_volume_nc");
-            let filament_soluble_list = cfg_bools(&config, "filament_soluble");
-            let filament_is_support_list = cfg_bools(&config, "filament_is_support");
+            let prime_volume_mode = cfg_enum(config, "prime_volume_mode");
+            let flush_multiplier = cfg_floats(config, "flush_multiplier");
+            let flush_multiplier_fast = cfg_floats(config, "flush_multiplier_fast");
+            let filament_diameter = cfg_floats(config, "filament_diameter");
+            let grab_length = cfg_floats(config, "grab_length");
+            let filament_prime_volume = cfg_floats(config, "filament_prime_volume");
+            let filament_prime_volume_nc = cfg_floats(config, "filament_prime_volume_nc");
             let wrapping_or_timelapse = config.opt_bool("enable_wrapping_detection") || self.enable_timelapse_print();
 
             for li in 0..layer_tools.len() {
@@ -11600,75 +11892,7 @@ impl Print {
                 used_filament_ids.extend(layer_tools_cur.extruders.iter().map(|&e| e as i32));
 
                 // layer_tools.wiping_extrusions() (Print.cpp:4308, 4329).
-                // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: every object of the layer, each its own WipingObject (its
-                // index as the id, the order mark_wiping_extrusions walks them in, ToolOrdering.cpp 4045-4090).
-                let wiping_objects = if wipe_gate && (several_dontcare_wiping || several_painted_wiping) {
-                    self.objects
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(k, o)| {
-                            let mut objects = wiping_objects_for_layer(o, print_z, self.config.flush_into_objects,
-                                self.config.flush_into_infill, wipe_support_passes, !self.feature_tools.is_empty());
-                            for w in &mut objects {
-                                w.id = k as u64;
-                            }
-                            objects
-                        })
-                        .collect()
-                } else if wipe_gate {
-                    wiping_objects_for_layer(object, print_z, self.config.flush_into_objects, self.config.flush_into_infill,
-                        wipe_support_passes, !self.feature_tools.is_empty())
-                } else {
-                    Vec::new()
-                };
-                let filament_soluble = |f: u32| get_at(&filament_soluble_list, f as usize);
-                let filament_is_support = |f: u32| get_at(&filament_is_support_list, f as usize);
-                let wiping_layer = crate::gcode::tool_ordering::WipingLayer {
-                    objects: &wiping_objects,
-                    extruders: &layer_tools_cur.extruders,
-                    filament_soluble: &filament_soluble,
-                    filament_is_support: &filament_is_support,
-                    // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first`
-                    // (ToolOrdering.cpp 3961, 4078). `=0`: false, the walls first.
-                    is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
-                        && self.objects.first().map_or(false, |o| o.config.is_infill_first),
-                };
-                let mut wiping_extrusions = crate::gcode::tool_ordering::WipingExtrusions::new();
-                // is_obj_overriddable_and_mark (ToolOrdering.hpp:60-65)
-                // R1054 IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS (faithful): WipingExtrusions::is_obj_overriddable
-                // (ToolOrdering.cpp 3874-3883, called per fill at 1006) is false for an object with neither
-                // flush_into_objects nor flush_into_infill, so its sparse infill does not make the layer
-                // `something_overridable` (3911): a layer whose supports are not overridable either (a set
-                // support_filament, ToolOrdering.cpp 3886-3900) marks nothing. `=0`: any sparse infill marks the layer.
-                let obj_flush_flags = crate::faithful_gate("IS_OBJ_OVERRIDDABLE_FLUSH_FLAGS");
-                if wiping_objects.iter().any(|o| {
-                    (!obj_flush_flags || o.flush_into_objects || o.flush_into_infill)
-                        && o.regions.as_ref().is_some_and(|rs| {
-                        rs.iter().any(|r| r.fills.iter().any(|f| f.role == crate::extrusion_entity::ExtrusionRole::InternalInfill))
-                    })
-                }) {
-                    wiping_extrusions.mark_overridable();
-                }
-                // R1035 SUPPORT_DONTCARE_PASSES: is_support_overriddable_and_mark (ToolOrdering.cpp 1191-1193) with
-                // the support layer's role (ExtrusionEntityCollection::role).
-                for o in &wiping_objects {
-                    if let Some(sl) = o.support_layer.as_ref().filter(|sl| !sl.entities.is_empty()) {
-                        let mut role = crate::extrusion_entity::ExtrusionRole::None;
-                        for &(er, _) in &sl.entities {
-                            role = if role == crate::extrusion_entity::ExtrusionRole::None || role == er {
-                                er
-                            } else {
-                                crate::extrusion_entity::ExtrusionRole::Mixed
-                            };
-                        }
-                        wiping_extrusions.is_support_overriddable_and_mark(
-                            role,
-                            o.flush_into_support,
-                            o.support_filament as u32,
-                            o.support_interface_filament as u32,
-                        );
-                    }
-                }
+                wiping.begin_layer(li, layer_tools_cur);
 
                 for &filament_id in &layer_tools_cur.extruders {
                     if filament_id == old_filament_id {
@@ -11695,14 +11919,7 @@ impl Print {
                             get_at(&flush_multiplier, extruder_id) as f32
                         };
                         volume_to_purge *= multiplier;
-                        if wipe_gate {
-                            volume_to_purge = wiping_extrusions.mark_wiping_extrusions(
-                                &wiping_layer,
-                                old_filament_id,
-                                filament_id,
-                                volume_to_purge,
-                            );
-                        }
+                        volume_to_purge = wiping.mark_wiping_extrusions(old_filament_id, filament_id, volume_to_purge);
                     }
 
                     // During the filament change, the extruder will extrude an extra length of grab_length for the
@@ -11734,49 +11951,7 @@ impl Print {
 
                     nozzle_recorder.set_nozzle_status(nozzle_id, filament_id as i32, -1);
                 }
-                if wipe_gate {
-                    wiping_extrusions.ensure_perimeters_infills_order(&wiping_layer);
-                    let map = wiping_overrides_of(&wiping_extrusions, &wiping_objects);
-                    // R1035 SUPPORT_DONTCARE_PASSES: GCode.cpp 5822 `is_anything_overridden()` also counts the
-                    // supports a tool change flushed into: the layer gets its wipe passes then.
-                    let support_overrides = (
-                        wiping_extrusions.get_support_extruder_overrides(0),
-                        wiping_extrusions.get_support_interface_extruder_overrides(0),
-                    );
-                    let mut support_overridden = wipe_support_passes.is_some() && support_overrides != (-1, -1);
-                    // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: each object's overrides (GCode.cpp 5900-5902
-                    // `is_support_overridden(layer_to_print.original_object)`).
-                    if several_dontcare_wiping {
-                        let per_object: Vec<(i32, i32)> = (0..self.objects.len() as u64)
-                            .map(|k| {
-                                (
-                                    wiping_extrusions.get_support_extruder_overrides(k),
-                                    wiping_extrusions.get_support_interface_extruder_overrides(k),
-                                )
-                            })
-                            .collect();
-                        support_overridden = per_object.iter().any(|o| *o != (-1, -1));
-                        if support_overridden {
-                            wiping_support_overrides_several.push((layer_seqs[li].0 as f64, per_object));
-                        }
-                    }
-                    if several_painted_wiping && !map.is_empty() {
-                        let per_object: Vec<std::collections::HashMap<(usize, usize), usize>> = (0..self.objects.len())
-                            .map(|k| {
-                                let own: Vec<crate::gcode::tool_ordering::WipingObject> =
-                                    wiping_objects.iter().filter(|o| o.id == k as u64).cloned().collect();
-                                wiping_overrides_of(&wiping_extrusions, &own)
-                            })
-                            .collect();
-                        wiping_layer_overrides_several.push((layer_seqs[li].0 as f64, per_object));
-                    }
-                    if !map.is_empty() || support_overridden {
-                        wiping_layer_overrides.push((layer_seqs[li].0 as f64, map));
-                    }
-                    if support_overridden {
-                        wiping_support_overrides.push((layer_seqs[li].0 as f64, support_overrides));
-                    }
-                }
+                wiping.end_layer(li);
 
                 // if enable timelapse, slice all layer
                 if wrapping_or_timelapse {
@@ -11795,12 +11970,24 @@ impl Print {
         wipe_tower.set_used_filament_ids(used_filament_ids.into_iter().collect());
 
         // :4348-4352
-        let categories: Vec<i32> = cfg_ints(&config, "filament_adhesiveness_category");
+        let categories: Vec<i32> = cfg_ints(config, "filament_adhesiveness_category");
         wipe_tower.set_filament_categories(categories);
+        wipe_tower
+    }
+
+    /// The tower's layers and its data (Print.cpp:4351-4396). Returns the layer tools, the first of them with the filament
+    /// its foundation is printed with.
+    fn generate_wipe_tower(
+        &mut self,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+        mut plan: TowerPlan,
+        mut wipe_tower: crate::gcode::wipe_tower::WipeTower,
+    ) -> Vec<WipeTowerLayerTools> {
+        use crate::gcode::wipe_tower::{cfg_float, cfg_floats, get_at, wipe_tower_sparse_layers_skipped, ToolChangeResult, Vec2f};
         // :4353-4354 — Generate the wipe tower layers.
-        let mut tool_changes: Vec<Vec<ToolChangeResult>> = Vec::with_capacity(layer_tools.len());
+        let mut tool_changes: Vec<Vec<ToolChangeResult>> = Vec::with_capacity(plan.layer_tools.len());
         wipe_tower.generate_new(&mut tool_changes);
-        seed_emitted_tower_foundation(&tool_changes, &mut layer_tools, wipe_tower_sparse_layers_skipped(&config));
+        seed_emitted_tower_foundation(&tool_changes, &mut plan.layer_tools, wipe_tower_sparse_layers_skipped(config));
         // :4355-4359 — a tower with no content at all leaves tool_changes empty.
         if tool_changes.iter().all(|layer| layer.is_empty()) {
             tool_changes.clear();
@@ -11811,10 +11998,10 @@ impl Print {
         self.wipe_tower_bbx = Some(wipe_tower.get_bbx());
         self.wipe_tower_rib_offset = wipe_tower.get_rib_offset();
 
-        // :4365-4385 — the final purge, at the sliced layer height (no
-        // single-diameter layering nozzle here).
-        let layer_height = object.config().layer_height;
-        let back = layer_tools.last().unwrap();
+        // :4365-4385 — the final purge, at the sliced layer height for direct single-diameter layering.
+        let layer_height =
+            if plan.single_diameter_layering_nozzle > crate::libslic3r::EPSILON { plan.grid_layer_height } else { plan.layer_height };
+        let back = plan.layer_tools.last().unwrap();
         if back.wipe_tower_partitions > 0 {
             // The wipe tower goes up to the last layer of the print.
             if wipe_tower.layer_finished() {
@@ -11839,10 +12026,10 @@ impl Print {
         // `Rotation2Df(alpha) * pt + m_wipe_tower_pos + m_rib_offset`, with
         // m_wipe_tower_pos (GCode.hpp:81) the tower position of the plate.
         let wipe_tower_pos = Vec2f::new(
-            get_at(&cfg_floats(&config, "wipe_tower_x"), 0) as f32,
-            get_at(&cfg_floats(&config, "wipe_tower_y"), 0) as f32,
+            get_at(&cfg_floats(config, "wipe_tower_x"), 0) as f32,
+            get_at(&cfg_floats(config, "wipe_tower_y"), 0) as f32,
         );
-        let alpha = cfg_float(&config, "wipe_tower_rotation_angle") as f32 / 180.0 * std::f32::consts::PI;
+        let alpha = cfg_float(config, "wipe_tower_rotation_angle") as f32 / 180.0 * std::f32::consts::PI;
         let offset = wipe_tower_pos + self.wipe_tower_rib_offset;
         // Rotation2D::toRotationMatrix (cos, -sin; sin, cos) times the point, a
         // row being `m(i,0) * x + m(i,1) * y`, contracted.
@@ -11923,11 +12110,7 @@ impl Print {
         }
         self.wipe_tower_results = tool_changes;
         self.wipe_tower_cpp_results = true;
-        self.wiping_layer_overrides = wiping_layer_overrides;
-        self.wiping_support_overrides = wiping_support_overrides;
-        self.wiping_support_overrides_several = wiping_support_overrides_several;
-        self.wiping_layer_overrides_several = wiping_layer_overrides_several;
-        true
+        plan.layer_tools
     }
 }
 

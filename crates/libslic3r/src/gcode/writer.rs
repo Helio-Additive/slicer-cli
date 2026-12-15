@@ -148,6 +148,13 @@ impl Extruder {
         }
     }
 
+    /// The diameter and flow ratio of another filament, with the extruder's E as it is.
+    fn set_filament(&mut self, filament_diameter: CoordF, filament_flow_ratio: CoordF) {
+        self.m_e_per_mm3 = filament_flow_ratio / (filament_diameter * filament_diameter * 0.25 * PI);
+        self.filament_diameter = filament_diameter;
+        self.filament_flow_ratio = filament_flow_ratio;
+    }
+
     /// Reset extruder state
     /// Extruder.hpp:24-32
     /// C++: void reset() {
@@ -544,6 +551,12 @@ pub struct GCodeWriter {
     /// so consecutive same-role entities across separate extrude calls do not
     /// re-emit the FEATURE marker. None == erNone (always emit on first).
     last_extrusion_role: Option<crate::extrusion_entity::ExtrusionRole>,
+
+    /// The values `FILAMENT_CONFIG(OPT)` and `NOZZLE_CONFIG(OPT)` (GCode.cpp:1570, 1572) read for each filament, by
+    /// filament id; `config` is the one of the filament in the nozzle. Empty: one configuration for every filament.
+    filament_configs: std::rc::Rc<Vec<PrintConfig>>,
+    /// `m_travel_accelerations` not set yet (`before_travel_accelerations`).
+    travel_accelerations_unset: bool,
 }
 
 impl GCodeWriter {
@@ -654,8 +667,30 @@ impl GCodeWriter {
             gcode_label_objects_start: String::new(),
             gcode_label_objects_end: String::new(),
             last_extrusion_role: None,
+            filament_configs: Default::default(),
+            travel_accelerations_unset: false,
             config,
         }
+    }
+
+    /// The configuration of each filament of the print, by filament id.
+    pub(crate) fn set_filament_configs(&mut self, configs: Vec<PrintConfig>) {
+        self.filament_configs = std::rc::Rc::new(configs);
+        self.take_filament_config();
+    }
+
+    /// The values of the filament now in the nozzle: the options `m_config.OPT.get_at(..)` reads for it, and its
+    /// `Extruder` (GCodeWriter.cpp:78-83: diameter and flow ratio of the filament's own).
+    fn take_filament_config(&mut self) {
+        let configs = self.filament_configs.clone();
+        let Some(config) = configs.get(self.extruder_index) else { return };
+        self.config = config.clone();
+        if self.travel_accelerations_unset {
+            self.config.travel_acceleration = 0.0;
+        }
+        self.extruder.set_filament(config.filament_diameter, config.filament_flow_ratio);
+        self.retraction_length = config.retract_length;
+        self.retract_lift = config.retract_lift;
     }
 
     /// Set the G-code export origin (mm) subtracted from absolute XY emits
@@ -840,8 +875,11 @@ impl GCodeWriter {
         let saved_f = self.last_emitted_f;
         let saved_travel = self.config.travel_acceleration;
         self.config.travel_acceleration = 0.0;
+        self.travel_accelerations_unset = true;
         let r = f(self);
-        self.config.travel_acceleration = saved_travel;
+        self.travel_accelerations_unset = false;
+        self.config.travel_acceleration =
+            self.filament_configs.get(self.extruder_index).map_or(saved_travel, |config| config.travel_acceleration);
         self.last_emitted_f = saved_f;
         r
     }
@@ -4155,6 +4193,7 @@ impl GCodeWriter {
         self.current_physical_extruder = Some(
             self.config.filament_map.get(extruder).map_or(0, |id| id.saturating_sub(1)),
         );
+        self.take_filament_config();
     }
 
     /// GCodeWriter.cpp 1081–1090. The first filament's current physical
@@ -4163,6 +4202,7 @@ impl GCodeWriter {
         if self.current_physical_extruder.is_none() && filament != u32::MAX {
             self.extruder_index = filament as usize;
             self.current_physical_extruder = Some(i32::from(nozzle > 0));
+            self.take_filament_config();
         }
     }
 

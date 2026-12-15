@@ -1284,9 +1284,10 @@ impl LayerRegion {
                 self.bridging_flow(FlowRole::Perimeter, object_config.thick_bridges, layer_height).ok()
             },
             // What `PerimeterGenerator::process_classic` of the pin reads beside the above (R921).
-            // `precise_outer_wall` and `alternate_extra_wall` are not among the options this crate's
-            // region config holds: the defaults of PrintConfig.cpp.
-            precise_outer_wall: false,
+            // `alternate_extra_wall` is not among the options this crate's region config holds: the default of
+            // PrintConfig.cpp. R1060 PRECISE_OUTER_WALL_LIVE (faithful): `config->precise_outer_wall`
+            // (PerimeterGenerator.cpp:872, 1525), which the object config of this crate holds. `=0`: its default.
+            precise_outer_wall: object_config.precise_outer_wall && crate::faithful_gate("PRECISE_OUTER_WALL_LIVE"),
             alternate_extra_wall: false,
             // PerimeterGenerator.cpp:938, 1131 `object_config->top_one_wall_type`
             top_one_wall_type: object_config.top_one_wall_type,

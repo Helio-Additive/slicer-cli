@@ -7185,7 +7185,7 @@ mod config_struct_defaults_tests {
     }
 }
 
-fn load_bambustudio_settings(
+pub(crate) fn load_bambustudio_settings(
     json: &serde_json::Value,
 ) -> Result<(PrintConfig, PrintObjectConfig, PrintRegionConfig)> {
     // R1036 CONFIG_STRUCT_DEFAULTS_PIN (faithful): a key the settings file does not state keeps the def table's
@@ -7551,7 +7551,7 @@ fn config_block_settings_before_patch(settings: &serde_json::Value) -> Option<se
 /// FIDELITY-NOTE: `front_end_set_default_temps` (main.cpp:1355-1366) is not applied: it writes
 /// removed options the pin's engine has no definition for. Runs before
 /// `patch_filament_overrides_in_json`, whose overrides the pin applies on the reduced config.
-fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> Vec<i32> {
+fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> (Vec<i32>, Option<DynamicPrintConfig>) {
     use crate::g_code::{
         front_end_align_per_filament_config_vectors, front_end_clamp_master_extruder_id,
         front_end_pad_vectors_to_extruder_count, front_end_project_filament_count,
@@ -7565,7 +7565,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> Vec<i32
     let filaments = extruders && crate::faithful_gate("ENGINE_PRINT_APPLY_FILAMENTS_PIN");
     let mut print_variant_index = vec![0];
     if !(pad || clamp || align || extruders) {
-        return print_variant_index;
+        return (print_variant_index, None);
     }
     let loaded = full_print_config_from_settings(settings);
     let mut cfg = loaded.clone();
@@ -7580,6 +7580,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> Vec<i32
     if align {
         front_end_align_per_filament_config_vectors(&mut cfg.base, project_filaments);
     }
+    let mut ori_full_print_config = None;
     if extruders {
         print_variant_index = print_apply_update_values_to_printer_extruders(&mut cfg);
         // PrintApply.cpp:1453 `m_ori_full_print_config = new_full_config;`
@@ -7587,33 +7588,37 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> Vec<i32
         if filaments {
             print_apply_update_filament_values_to_printer_extruders(&mut cfg, &ori);
         }
+        ori_full_print_config = Some(ori);
     }
     write_changed_settings(settings, &loaded, &cfg);
-    print_variant_index
+    (print_variant_index, ori_full_print_config)
 }
 
 /// What `Print::apply` sets the engine's classes from: the steps of the command line and of `Print::apply` on the settings
 /// as they were loaded. An engine with steps of its own runs them on the configuration. Returns `print_variant_index`
-/// (PrintApply.cpp:1438-1451).
-fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<Vec<i32>> {
+/// (PrintApply.cpp:1438-1451) and, where the filaments' values were reduced to the extruders', the configuration before
+/// that (PrintApply.cpp:1453 `m_ori_full_print_config`).
+fn settings_before_print_apply(
+    settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>,
+) -> Result<(Vec<i32>, Option<DynamicPrintConfig>)> {
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
-        let print_variant_index = engine_settings_as_the_pin_reads(settings);
+        let before = engine_settings_as_the_pin_reads(settings);
         if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
             apply_filament_overrides_in_json(settings);
         } else {
             patch_filament_overrides_in_json(settings);
         }
-        return Ok(print_variant_index);
+        return Ok(before);
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
     config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
-    Ok(vec![0])
+    Ok((vec![0], None))
 }
 
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.
-fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
+pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
     use crate::config::{ConfigBase, ConfigOptionResolver};
     let Some(map) = settings.as_object_mut() else {
         return;
