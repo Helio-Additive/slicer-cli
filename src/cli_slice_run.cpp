@@ -300,8 +300,12 @@ static void export_slice_mode_project(CliRunContext& context, const CliOptions& 
         const auto export_started = std::chrono::steady_clock::now();
         if (o.progress) {
             PlateOutcome last = outcomes.empty() ? PlateOutcome() : outcomes.back();
+            emit_run_progress(last, 94, "Generate thumbnails");
             emit_run_progress(last, 97, "Exporting 3mf");
         }
+        // The thumbnails step comes first (BambuStudio.cpp 8078-8083 at 56a57d0;
+        // OrcaSlicer.cpp 7394-7399 at f92a7c0; Snapmaker_Orca.cpp 5341-5346 at bac6fd5).
+        slicer_cli::pipe_update(94, "Generate thumbnails");
         slicer_cli::pipe_update(97, "Exporting 3mf");   // BambuStudio.cpp 8128-8133
         std::string export_error;
         try {

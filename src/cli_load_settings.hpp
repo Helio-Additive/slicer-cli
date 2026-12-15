@@ -93,9 +93,9 @@ struct SettingsMerge {
     // The maker's value of each setting that was not kept, as the project held it.
     std::map<std::string, std::string> maker_values_not_kept;
     bool disable_wipe_tower_after_mapping = false;
-    // Kept for parity: the official reads it only to clear the plate
-    // thumbnails (BambuStudio.cpp 5297-5322; OrcaSlicer.cpp
-    // 4553-4578), and slicer-cli makes no pictures.
+    // The official reads it only to clear the plate thumbnails
+    // (BambuStudio.cpp 5297-5322; OrcaSlicer.cpp 4553-4578), as the export
+    // here does (export_sliced_3mf), which then draws new ones.
     bool filament_color_changed = false;
     int  filament_count = 0;
     int  new_extruder_count = 1;

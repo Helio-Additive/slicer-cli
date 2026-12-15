@@ -16,8 +16,12 @@ namespace slicer_cli {
 /// Adds `sentence` after the reasons already in `reasons`.
 void add_failure_reason(std::string& reasons, const std::string& sentence);
 
-/// Puts an engine exception's text first: it is what failed, and the load's
-/// notes after it say why.
+/// What changes the outcome of an engine failure whose text is `text`: the
+/// setting or flag to give, empty when the text names it or none is known.
+std::string engine_reason_remedy(const std::string& text);
+
+/// Puts an engine exception's text first, with its remedy: it is what
+/// failed, and the load's notes after it say why.
 void add_engine_reason(std::string& reasons, const char* what);
 
 } // namespace slicer_cli

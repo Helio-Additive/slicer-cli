@@ -9,6 +9,7 @@
 // its validate(true) and its defaults follow (BambuStudio.cpp 8338-8367,
 // OrcaSlicer.cpp 7109-7138).
 #include "cli_command_line.hpp"
+#include "cli_user_presets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,7 +62,7 @@ enum class Legacy {
     PrinterPreset, ProcessPreset, FilamentPreset, ListPresets, ListSettings, Printer,
     AllowSubstitution, EngineInfo, LayerHeight, SingleInstance, ListFlags,
     Simplify, SimplifyRatio, SimplifyTriangles, SimplifyObjects, SimplifyKeepPaint,
-    ProjectSettingsAsSaved, ReplaceFilament,
+    ProjectSettingsAsSaved, ReplaceFilament, UserPresets, NoPlatePictures,
 };
 
 struct LegacyFlag {
@@ -100,10 +101,11 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"layout",                    Legacy::Layout,            true,  "FILE",    "Headless arrange from an older JSON form"},
         {"layout-plan",               Legacy::LayoutPlan,        false, "",        "Headless arrange, versioned JSON contract (stdin or --input)"},
         {"progress",                  Legacy::Progress,          false, "",        "Progress events; on with --slice"},
-        {"printer-preset",            Legacy::PrinterPreset,     true,  "NAME",    "Printer system preset by name, every parent applied"},
-        {"process-preset",            Legacy::ProcessPreset,     true,  "NAME",    "Process system preset by name (default: the printer's)"},
-        {"filament-preset",           Legacy::FilamentPreset,    true,  "NAME",    "Filament system preset by name; repeat for more filaments"},
-        {"list-presets",              Legacy::ListPresets,       false, "",        "This engine's system presets as JSON"},
+        {"printer-preset",            Legacy::PrinterPreset,     true,  "NAME",    "Printer preset by name (system, or one --user-presets gives), every parent applied"},
+        {"process-preset",            Legacy::ProcessPreset,     true,  "NAME",    "Process preset by name (system or user; default: the printer's)"},
+        {"filament-preset",           Legacy::FilamentPreset,    true,  "NAME",    "Filament preset by name (system or user); repeat for more filaments"},
+        {"user-presets",              Legacy::UserPresets,       true,  "PATH",    "User presets: a preset file, a desktop export archive or a folder of them; repeat for more. Picked by name with the *-preset flags"},
+        {"list-presets",              Legacy::ListPresets,       false, "",        "This engine's system presets, and the --user-presets ones, as JSON"},
         {"list-settings",             Legacy::ListSettings,      false, "",        "This engine's settings as JSON"},
         {"list-flags",                Legacy::ListFlags,         false, "",        "This program's flags as JSON: what each does, what value it takes, which binaries take it"},
         {"printer",                   Legacy::Printer,           true,  "NAME",    "With --list-presets: only this printer's presets"},
@@ -117,6 +119,7 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"simplify-keep-paint",       Legacy::SimplifyKeepPaint, false, "",        "Simplify: carry painted colours, supports and seams onto the reduced mesh (slicer_cli, slicer_cli-orcaslicer)"},
         {"project-settings-as-saved", Legacy::ProjectSettingsAsSaved, false, "",   "Slice a project with the values saved in the file, as the official command line does; default: values the maker did not change come from this engine's presets, as the desktop app loads it"},
         {"replace-filament",          Legacy::ReplaceFilament,   true,  "FROM:TO", "Print the parts and paint of filament FROM with filament TO on every plate, as Bambu Studio's replace-filament does (numbers from 1); several as 5:2,6:3 or by repeating the flag"},
+        {"no-plate-pictures",         Legacy::NoPlatePictures,   false, "",        "Draw no plate pictures: an exported project keeps only the pictures it came with that still show their plates, and the G-code has no thumbnail block (the official command lines always draw them)"},
 #ifdef ENGINE_SNAPMAKER
         // Snapmaker Orca's engine has no allow_mix_temp setting (PrintConfig.cpp
         // at bac6fd5), so this build takes the desktop's temperature rule as its
@@ -321,6 +324,7 @@ FileRole legacy_file_role(Legacy id) {
     case Legacy::Process:
     case Legacy::Config:
     case Legacy::Layout:
+    case Legacy::UserPresets:
     case Legacy::EngineInfo: return FileRole::Named;
     default:                 return FileRole::None;
     }
@@ -354,6 +358,7 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
         FileRole role = FileRole::None;
         bool takes_value = false;
         bool file_list = false;
+        bool user_presets = false;
         if (const auto it = names.find(token); it != names.end()) {
             const FileOption* option = file_option(it->second);
             role = option != nullptr ? FileRole::Named : FileRole::None;
@@ -363,6 +368,7 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
         } else if (const LegacyFlag* lf = find_legacy(token)) {
             role = legacy_file_role(lf->id);
             takes_value = lf->takes_value;
+            user_presets = lf->id == Legacy::UserPresets;
         }
         if (!takes_value)
             continue;
@@ -382,6 +388,10 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
             files.deserialize(value);
             for (const std::string& file : files.values)
                 if (!file.empty()) out.named.push_back(file);
+        } else if (user_presets) {
+            // A folder's preset files too: the run reads them.
+            for (std::string& file : user_preset_files({value}))
+                out.named.push_back(std::move(file));
         } else if (role == FileRole::Named) {
             out.named.push_back(value);
         }
@@ -529,6 +539,7 @@ static bool apply_legacy_flag(CliOptions& o, ModeArgs& m, ParseRefusal& refusal,
     case Legacy::PrinterPreset:  o.printer_preset = value; break;
     case Legacy::ProcessPreset:  o.process_preset = value; break;
     case Legacy::FilamentPreset: o.filament_presets.push_back(value); break;
+    case Legacy::UserPresets:    o.user_presets.push_back(value); break;
     case Legacy::ListPresets:    m.list_presets = true; break;
     case Legacy::ListSettings:   m.list_settings = true; break;
     case Legacy::ListFlags:      m.list_flags = true; break;
@@ -599,6 +610,7 @@ static bool apply_legacy_flag(CliOptions& o, ModeArgs& m, ParseRefusal& refusal,
     }
     case Legacy::SimplifyKeepPaint: o.simplify.keep_paint = true; break;
     case Legacy::ProjectSettingsAsSaved: o.project_settings_as_saved = true; break;
+    case Legacy::NoPlatePictures: o.no_plate_pictures = true; break;
     case Legacy::ReplaceFilament: {
         // "5:2" or "5:2,6:3".
         std::stringstream list(value);

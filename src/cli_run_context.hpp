@@ -45,6 +45,8 @@ struct CliRunContext {
     // (export_sliced_3mf); result.json states them. Unset when no project
     // was exported.
     std::optional<std::vector<int>> plates_without_pictures;
+    // The plates whose main picture this run drew (export_sliced_3mf).
+    std::optional<std::vector<int>> plates_with_drawn_pictures;
 
     // The settings the named presets resolve to, computed once per run (loading a
     // profiles tree takes seconds) and applied to every plate.
