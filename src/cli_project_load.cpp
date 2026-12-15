@@ -68,11 +68,77 @@ static bool same_value_repeated(const Slic3r::ConfigOption* a, const Slic3r::Con
     return all_are(sa, sa.front()) && all_are(sb, sa.front());
 }
 
+#if !defined(ENGINE_SNAPMAKER)
+// A file's per-variant value, narrowed to the variants the print used, holds
+// the printed value. The print keeps, for each extruder (each filament for a
+// filament setting), the value at the position whose variant name and, where
+// the list has one, extruder or filament number match the extruder's
+// (DynamicPrintConfig::get_index_for_extruder, BambuStudio PrintConfig.cpp
+// 9133-9165 at 56a57d0, OrcaSlicer PrintConfig.cpp 10832 at f92a7c0; a
+// printer_options_with_variant_2 setting holds two values per variant, the
+// call's stride 2, PresetBundle.cpp 170 at 56a57d0, 270 at f92a7c0). The
+// printed configuration states the variant and number of each value it holds,
+// so the file's value is narrowed by the same match.
+static bool narrowed_file_value_printed(const std::string& key, const Slic3r::ConfigOption& stated,
+                                        const Slic3r::ConfigOption& used,
+                                        const std::map<std::string, std::vector<std::string>>& file_index,
+                                        const Slic3r::DynamicPrintConfig& printed) {
+    using namespace Slic3r;
+    const char* id_key      = nullptr;
+    const char* variant_key = nullptr;
+    if (print_options_with_variant.count(key) != 0) {
+        id_key = "print_extruder_id";
+        variant_key = "print_extruder_variant";
+    } else if (filament_options_with_variant.count(key) != 0) {
+        id_key = "filament_self_index";
+        variant_key = "filament_extruder_variant";
+    } else if (printer_options_with_variant_1.count(key) != 0 || printer_options_with_variant_2.count(key) != 0) {
+        id_key = "printer_extruder_id";
+        variant_key = "printer_extruder_variant";
+    } else
+        return false;
+    const auto* file_vector = dynamic_cast<const ConfigOptionVectorBase*>(&stated);
+    const auto* used_vector = dynamic_cast<const ConfigOptionVectorBase*>(&used);
+    const auto  file_variants = file_index.find(variant_key);
+    const auto* printed_variants = dynamic_cast<const ConfigOptionVectorBase*>(printed.option(variant_key));
+    if (file_vector == nullptr || used_vector == nullptr || file_variants == file_index.end() ||
+        file_variants->second.empty() || printed_variants == nullptr || printed_variants->size() == 0)
+        return false;
+    const std::vector<std::string> file_values = file_vector->vserialize(), used_values = used_vector->vserialize();
+    const std::vector<std::string> printed_variant_names = printed_variants->vserialize();
+    const size_t stride = file_values.size() / file_variants->second.size();
+    if (stride == 0 || file_values.size() != stride * file_variants->second.size() ||
+        used_values.size() != stride * printed_variant_names.size())
+        return false;
+    // The numbers, where both lists hold one per variant.
+    const auto  file_ids = file_index.find(id_key);
+    const auto* printed_id_option = dynamic_cast<const ConfigOptionVectorBase*>(printed.option(id_key));
+    const std::vector<std::string> printed_ids =
+        printed_id_option != nullptr ? printed_id_option->vserialize() : std::vector<std::string>();
+    const bool match_ids = file_ids != file_index.end() && file_ids->second.size() == file_variants->second.size() &&
+                           printed_ids.size() == printed_variant_names.size();
+    for (size_t p = 0; p < printed_variant_names.size(); ++p) {
+        size_t j = 0;
+        while (j < file_variants->second.size() &&
+               (file_variants->second[j] != printed_variant_names[p] || (match_ids && file_ids->second[j] != printed_ids[p])))
+            ++j;
+        if (j == file_variants->second.size())
+            return false;
+        for (size_t s = 0; s < stride; ++s)
+            if (file_values[j * stride + s] != used_values[p * stride + s])
+                return false;
+    }
+    return true;
+}
+#endif
+
 void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                        const std::map<std::string, std::vector<std::string>>& file_values,
+                                       const std::map<std::string, std::vector<std::string>>& file_variant_index,
                                        const Slic3r::DynamicPrintConfig& printed,
                                        const std::set<std::string>& command_line) {
     using namespace Slic3r;
+    (void)file_variant_index;   // Snapmaker Orca has no per-variant settings
     // The keys that index each preset type's per-variant lists, not settings
     // of the print: Preset::get_extruder_names_and_keysets (BambuStudio
     // Preset.cpp 957-980 at v02.09.01.70), and filament_self_index, which the
@@ -127,6 +193,10 @@ void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                           }
                                           if (*stated == *used || same_value_repeated(stated.get(), used))
                                               return true;
+#if !defined(ENGINE_SNAPMAKER)
+                                          if (narrowed_file_value_printed(key, *stated, *used, file_variant_index, printed))
+                                              return true;
+#endif
                                       }
                                       return false;
                                   }),

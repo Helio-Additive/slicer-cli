@@ -468,6 +468,7 @@ static void apply_plate_to_print(const CliOptions& o, RunPlatePlan& plate_plan, 
                 command_line.insert(override_value.first);
             slicer_cli::keep_replaced_printed_differently(outcome.settings_replaced_by_presets,
                                                           outcome.replaced_file_values,
+                                                          outcome.file_variant_index,
                                                           print.full_print_config(), command_line);
         }
     }

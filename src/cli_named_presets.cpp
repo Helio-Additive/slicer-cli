@@ -10,10 +10,12 @@
 #include <boost/filesystem/fstream.hpp>
 #include <boost/algorithm/string.hpp>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <iostream>
 #include "cli_events.hpp"
 #include "cli_preset_staging.hpp"
 #include "cli_project_archive.hpp"
+#include "cli_model_load.hpp"
 #include "cli_printer_catalog.hpp"
 #include "cli_snapmaker.hpp"
 #include "desktop_presets.hpp"
@@ -364,6 +366,18 @@ static std::string desktop_default_process(const Slic3r::PresetCollection& print
 /// collection order: on the Snapmaker U1 "Generic ABS @System", as the
 /// OrcaSlicer 2.4.2 app selects. (update_compatible's PLA preference sets
 /// only the editor's preset, which this step overrides.)
+///
+/// Snapmaker Orca has no placeholder. A stated default it does not ship (the
+/// J1's "Snapmaker J1 PLA") leaves the selection empty
+/// (select_preset_by_name_strict, Preset.cpp 3281-3299 at bac6fd5; load_selections,
+/// PresetBundle.cpp 1993 and 2001), and update_compatible fills it with its
+/// own pick, which load_selections keeps (2035; 4263-4270): the first preset
+/// with the best PreferedFilamentsProfileMatch, where a stated default scores
+/// 2 and any other 1, times 10 for a PLA ("BBS: default choose PLA",
+/// 4216-4243). The app's setup guide ticks only the printer model's
+/// default_materials and asks the person to choose when there are none (the
+/// J1 states none; resources/web/guide/22/22.js 410-471 and 503-509); here,
+/// as above, every listed filament is installed.
 static std::string desktop_default_filament(const Slic3r::PresetCollection& filaments,
                                             const std::vector<std::string>& declared) {
     if (!declared.empty() && preset_usable(filaments, declared.front()))
@@ -372,8 +386,16 @@ static std::string desktop_default_filament(const Slic3r::PresetCollection& fila
     if (const std::string material = slicer_cli::snapmaker_default_material(filaments, declared, is_listed_preset);
         !material.empty())
         return material;
-#endif
+    return first_compatible_name(filaments, [&declared](const Slic3r::Preset& p) {
+        int quality = (std::find(declared.begin(), declared.end(), p.name) != declared.end()) + 1;
+        const auto* types = p.config.option<Slic3r::ConfigOptionStrings>("filament_type");
+        if (types != nullptr && !types->values.empty() && types->values.front() == "PLA")
+            quality *= 10;
+        return quality;
+    });
+#else
     return first_compatible_name(filaments, [](const Slic3r::Preset&) { return 0; });
+#endif
 }
 
 /// Why the desktop's pick is not the printer's first stated default, or
@@ -885,8 +907,10 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
                                               "#000000", "#007FFF", "#8B00FF", "#66FF00", "#FFD700", "#002364",
                                               "#FF00FF", "#082567", "#7FFFD4", "#FFBF00"};
 #endif
+    // Another app's project on the Bambu Studio engine: the app does not read
+    // its settings file (slicer_cli::other_app_project), so not its colours.
     std::vector<std::string> stated;
-    if (std::string text; boost::algorithm::iends_with(input_file, ".3mf") &&
+    if (std::string text; boost::algorithm::iends_with(input_file, ".3mf") && slicer_cli::other_app_project(input_file).empty() &&
                           slicer_cli::read_zip_member(input_file, "Metadata/project_settings.config", text)) {
         try {
             const nlohmann::json settings = nlohmann::json::parse(text);

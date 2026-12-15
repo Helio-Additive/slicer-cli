@@ -15,6 +15,13 @@
 #     stays on; one colour in every slot turns it off, as the official does;
 #   - a maker's "prime tower off" does not carry to a printer with another
 #     number of extruders;
+#   - a per-variant list that the print only narrowed to the plate's own
+#     variants is not reported as replaced by the presets;
+#   - another app's project is sliced by the BambuStudio engine for the
+#     printer the run names, with its objects' filaments, and the run names
+#     what of the project it does not keep;
+#   - an OrcaSlicer project on the Snapmaker Orca engine and a Snapmaker Orca
+#     project on the OrcaSlicer engine are sliced for the printer the run names;
 #   - no run slices on engine defaults (no preset_resolution_failed event, a
 #     printer name in the G-code).
 # Usage: tests/test-printer-change.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
@@ -231,6 +238,37 @@ check h2c-h2d 'rc == 0 and g.get("extruder_nozzle_count") == "1,1"' \
 check h2c-h2d '"ProjectNozzlesFitToPrinter" in tags' "the change of nozzles was not reported"
 pass "an H2C project takes the H2D's nozzles"
 
+# A project the desktop saved keeps one value per nozzle variant (Standard and
+# High Flow on each extruder), where this engine's H2C preset may hold more
+# variants. The print keeps each extruder's own variant, so a list that only
+# lost the other variants printed the file's value and is not reported as
+# replaced. A value the presets did replace still is.
+python3 - <<'PYEOF'
+import json, zipfile
+with zipfile.ZipFile("h2c-make/out/h2c.3mf") as zin, zipfile.ZipFile("h2c-variants.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/slice_info.config":
+            continue
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            std = d["outer_wall_speed"][0]
+            d.update({"print_extruder_id": ["1", "1", "2", "2"],
+                      "print_extruder_variant": ["Direct Drive Standard", "Direct Drive High Flow"] * 2,
+                      "outer_wall_speed": [std, "321", std, "321"],
+                      "gap_infill_speed": ["77", "150", "77", "150"]})
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+run h2c-variants "$B" h2c-variants.3mf
+check h2c-variants 'rc == 0 and g.get("outer_wall_speed") == "200,200" and g.get("gap_infill_speed") != "77,77"' \
+    "the H2C project with per-variant values did not print each extruder's Standard value"
+check h2c-variants '"outer_wall_speed" not in r["settings_replaced_by_presets"]' \
+    "a per-variant list that only lost its other variants was reported as replaced by the presets"
+check h2c-variants '"gap_infill_speed" in r["settings_replaced_by_presets"]' \
+    "a per-variant value the presets replaced was not reported"
+pass "a per-variant list is compared with what printed after it is narrowed to the printed variants"
+
 # A plate saved in Manual with both filaments on extruder 2, sliced for a
 # printer with one extruder: every filament goes to extruder 1 and the plate's
 # own map is dropped, as the app does (PartPlate::on_extruder_count_changed,
@@ -280,18 +318,59 @@ if [ -n "$S" ]; then
 fi
 
 # The other way round: a Snapmaker Orca project for the U1, sent to the
-# BambuStudio engine for a Bambu Lab printer. The Bambu Studio loader reads the
-# settings of a Bambu Studio project only; of this one it takes the geometry,
-# and the app's geometry import drops the plates too. The run is refused with
-# the binary that reads the project, not sliced in one unnamed filament.
+# BambuStudio engine for a Bambu Lab printer. Bambu Studio reads the settings
+# of a Bambu Studio project only; of another app's project it takes the
+# geometry, the colours and each object's own settings and filament, and slices
+# with the presets selected, as this run does with the presets it names. What
+# the project's settings held is named (ProjectSettingsNotRead). The object
+# prints in filament 2, so the run has a second filament for it. With no
+# printer named the run is refused and names the binary that reads the
+# project.
 if [ -n "$S" ]; then
     run u1-make "$S" cube.stl --printer-preset "$U1" --filament-preset "Snapmaker PLA Basic @U1" \
-        --filament-preset "Snapmaker PLA Basic @U1" --export-3mf u1.3mf
+        --filament-preset "Snapmaker PLA Basic @U1" --load-filament-ids 2 --export-3mf u1.3mf
     [ "$(cat u1-make/rc)" = 0 ] || { show u1-make; fail "the U1 project was not made"; }
     run u1-on-bambu "$B" u1-make/out/u1.3mf --printer-preset "$A1M" --process-preset "0.20mm Standard @BBL A1M"
-    check u1-on-bambu 'rc not in (0, None) and "PrinterModelNotInEngine" in tags and "slicer_cli-orcaslicer" in r["error_string"]' \
-        "a Snapmaker Orca project was sliced by the BambuStudio engine without its settings"
-    pass "bambu refuses a project it cannot read, with the binary that reads it"
+    check u1-on-bambu "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$A1M\"" \
+        "a Snapmaker Orca project was not sliced for the A1 mini on the BambuStudio engine"
+    check u1-on-bambu '"ProjectSettingsNotRead" in tags and "PrinterModelNotInEngine" not in tags and ev["ProjectSettingsNotRead"][0]["printer_settings_id"] == "Snapmaker U1 (0.4 nozzle)"' \
+        "the run did not name the U1 project's settings it does not keep"
+    check u1-on-bambu 'used() == [2] and "FilamentsAddedForModel" in tags' \
+        "the U1 project's object did not keep its filament 2 on the BambuStudio engine"
+    run u1-on-bambu-default "$B" u1-make/out/u1.3mf --printer-preset "$A1M"
+    check u1-on-bambu-default "$with_presets" "a Snapmaker Orca project with only a printer named was not sliced on the BambuStudio engine"
+    run u1-on-bambu-asis "$B" u1-make/out/u1.3mf
+    check u1-on-bambu-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"] and "--printer-preset" in r["error_string"]' \
+        "a Snapmaker Orca project with no printer named was not refused with the binary that reads it"
+    pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
+fi
+
+# The two Orca apps load each other's projects as projects, settings and
+# plates: OrcaSlicer reads a Snapmaker Orca project, and Snapmaker Orca an
+# OrcaSlicer one. Each loader flags only its own app's files, so such a
+# project used to lose the printer change and was refused. The Snapmaker
+# project states nozzle_volume_type "standard", a value OrcaSlicer does not
+# have, so that run names --allow-substitution, as for any such value.
+if [ -n "$S" ] && [ -n "$O" ]; then
+    run u1-on-orca "$O" u1-make/out/u1.3mf --printer-preset "$A1M" --allow-substitution
+    check u1-on-orca "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$A1M\" and used() == [2]" \
+        "a Snapmaker Orca project was not sliced for the A1 mini on the OrcaSlicer engine"
+    K1="Creality K1 (0.4 nozzle)"
+    run k1-make "$O" cube.stl --printer-preset "$K1" --export-3mf k1.3mf
+    [ "$(cat k1-make/rc)" = 0 ] || { show k1-make; fail "the K1 project was not made"; }
+    python3 - <<'PYEOF'
+import re, zipfile
+with zipfile.ZipFile("k1-make/out/k1.3mf") as zin, zipfile.ZipFile("k1-orca.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            data = re.sub(rb'(<metadata name="Application">)[^<]*', rb"\g<1>OrcaSlicer-2.3.0", data)
+        zout.writestr(item, data)
+PYEOF
+    run k1-on-snap "$S" k1-orca.3mf --printer-preset "$U1"
+    check k1-on-snap "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$U1\"" \
+        "an OrcaSlicer project was not sliced for the U1 on the Snapmaker Orca engine"
+    pass "the OrcaSlicer and Snapmaker Orca engines slice each other's projects for the printer the run names"
 fi
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }

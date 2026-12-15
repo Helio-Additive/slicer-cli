@@ -67,6 +67,9 @@ struct PlateOutcome {
     // the project was loaded the way its desktop app loads it.
     std::vector<std::string> settings_replaced_by_presets;
     std::map<std::string, std::vector<std::string>> replaced_file_values;  // each one's value in the file
+    // The file's lists that index its per-variant values (print_extruder_id,
+    // print_extruder_variant and the like), one entry per list value.
+    std::map<std::string, std::vector<std::string>> file_variant_index;
     // sliced_info_t print summary (BambuStudio.cpp 221-231)
     float       layer_height = 0.f;
     int         wall_loops   = 0;

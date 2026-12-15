@@ -84,6 +84,7 @@ std::string file_name(const std::string& path) {
 } // namespace
 
 static void note_mesh_state(const Slic3r::ModelObject& object, const std::string& file);
+static void note_other_app_project(const std::string& file, const std::string& app);
 static void note_unread_colours(const std::string& file);
 
 ThreeMfKind classify_3mf(const std::string& path) {
@@ -122,7 +123,33 @@ ThreeMfKind classify_3mf(const std::string& path) {
             // Not JSON: the loader's to report.
         }
     }
+    if (!other_app_project(path).empty())
+        return ThreeMfKind::GeometryOnly;
     return ThreeMfKind::Project;
+}
+
+std::string other_app_project(const std::string& path) {
+#ifdef ENGINE_BAMBU
+    // Bambu Studio reads the settings of a 3MF only when its Application
+    // starts "BambuStudio-" (m_is_bbl_3mf, bbs_3mf.cpp 4575-4580 at 56a57d0;
+    // without it the importer skips project_settings.config, 2261-2271), and
+    // the app then loads "geometry data and color data only" (Plater.cpp
+    // 11880-11890). A project another app saved is therefore geometry here.
+    if (!boost::algorithm::iends_with(path, ".3mf") || !zip_member_readable(path, "Metadata/project_settings.config"))
+        return {};
+    std::string model_xml;
+    if (!read_zip_member(path, "3D/3dmodel.model", model_xml))
+        return {};
+    const auto meta = model_metadata(model_xml);
+    const auto app  = meta.find("Application");
+    const std::string name = app != meta.end() ? app->second : std::string();
+    if (boost::algorithm::starts_with(name, "BambuStudio-"))
+        return {};
+    return name.empty() ? std::string("an app that does not name itself") : name;
+#else
+    (void)path;
+    return {};
+#endif
 }
 
 bool is_loadable_model_file(const std::string& path) {
@@ -224,6 +251,8 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
                 } else
                 loaded = Slic3r::Model::read_from_file(file, &file_config, &subst, strategy, &plates, &presets,
                                                        &is_bbl_3mf);
+                if (const std::string app = other_app_project(file); !app.empty())
+                    note_other_app_project(file, app);
                 Slic3r::release_PlateData_list(plates);
                 for (Slic3r::Preset* p : presets)
                     delete p;
@@ -450,6 +479,45 @@ void desktop_place_on_bed(Slic3r::Model& model, const Slic3r::DynamicPrintConfig
         for (const Slic3r::ModelInstance* inst : object->instances)
             placed.push_back(object->convex_hull_2d(inst->get_matrix()));
     }
+}
+
+// What another app's project loses on the Bambu Studio engine, which reads
+// its geometry and colours as the app does (other_app_project): the
+// settings file, with the printer, process and filaments it names, and the
+// plates, which the app makes only from a project's settings (Plater.cpp
+// 11919-11948 at 56a57d0: without them it puts the objects on the plates it
+// has, PartPlateList::reload_all_objects). Each object's own settings and
+// filament stay (the importer reads Metadata/model_settings.config whatever
+// made the file, bbs_3mf.cpp 2351-2358).
+static void note_other_app_project(const std::string& file, const std::string& app) {
+    nlohmann::json settings = nlohmann::json::object();
+    if (std::string text; read_zip_member(file, "Metadata/project_settings.config", text)) {
+        try {
+            settings = nlohmann::json::parse(text);
+        } catch (...) {
+        }
+    }
+    const auto stated = [&settings](const char* key) {
+        const auto it = settings.is_object() ? settings.find(key) : settings.end();
+        return it != settings.end() ? *it : nlohmann::json(nullptr);
+    };
+    const int plates = count_3mf_plates(file);
+    std::vector<std::string> parts;
+    if (stated("printer_settings_id").is_string())
+        parts.push_back("printer '" + stated("printer_settings_id").get<std::string>() + "'");
+    if (stated("print_settings_id").is_string())
+        parts.push_back("process '" + stated("print_settings_id").get<std::string>() + "'");
+    if (stated("filament_settings_id").is_array() && !stated("filament_settings_id").empty())
+        parts.push_back(std::to_string(stated("filament_settings_id").size()) + " filament(s) and their colours");
+    if (plates > 1)
+        parts.push_back(std::to_string(plates) + " plates");
+    std::string dropped = parts.empty() ? std::string("its settings") : "its " + boost::algorithm::join(parts, ", ");
+    emit({{"event", "model_loaded"}, {"tag", "ProjectSettingsNotRead"}, {"path", file}, {"application", app},
+          {"printer_settings_id", stated("printer_settings_id")}, {"print_settings_id", stated("print_settings_id")},
+          {"filament_settings_id", stated("filament_settings_id")}, {"plates", plates},
+          {"message", file_name(file) + " is a project saved by " + app + ". Bambu Studio reads only the geometry, colours "
+                      "and each object's own settings and filament of another app's project, so this run slices it with "
+                      "the presets the run names. Not kept: " + dropped + "."}});
 }
 
 void desktop_center_geometry_3mf(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config) {
