@@ -24,7 +24,8 @@
 #     exported 3MF's plate picture (the plate's box is every point's, not the
 #     box of points 0 and 2 that a rectangle's corners give);
 #   - a user preset at <outputdir>/result.json, as a file or in a folder, is
-#     not written over by the run's result.json.
+#     not written over by the run's result.json, also when an earlier
+#     --user-presets input or the command line is refused.
 # Usage: tests/test-user-presets.sh /path/to/slicer_cli[.exe] /path/to/slicer_cli-orcaslicer[.exe] /path/to/slicer_cli-snapmaker[.exe]
 set -euo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
@@ -313,13 +314,28 @@ PYEOF
     else show $e-round; fail "$e: a round bed's plate picture does not show the model at its edge"; fi
 
     # 14. A user preset at <outputdir>/result.json, given as a file and inside a
-    # folder: the run reads it, so result.json is not written over it.
-    for how in file folder; do
+    # folder: the run reads it, so result.json is not written over it. Also
+    # when an earlier --user-presets input is refused, and when the command
+    # line is refused before it is all read.
+    for how in file folder after-missing bad-flag; do
         d=$e-keep-$how
         mkdir -p $d/out
         cp "$WORKDIR/mine/process/B base.json" $d/out/result.json
-        if [ $how = file ]; then given="$(native "$WORKDIR/$d/out/result.json")"; else given="$(native "$WORKDIR/$d/out")"; fi
-        run $d "$bin" cube.stl --user-presets "$given" --printer-preset "$A1M" --process-preset "My Base Process"
+        out="$(native "$WORKDIR/$d/out")"
+        case $how in
+            file)          args=(--user-presets "$out/result.json") ;;
+            folder)        args=(--user-presets "$out") ;;
+            after-missing) args=(--user-presets "$(native "$WORKDIR/nothing-here")" --user-presets "$out") ;;
+            bad-flag)      args=() ;;
+        esac
+        if [ $how = bad-flag ]; then
+            # --slice and --outputdir first: the refusal knows where result.json goes.
+            set +e
+            "$bin" --slice 1 --outputdir "$d/out" cube.stl --user-presets "$out" --not-a-real-flag > $d/stdout 2> $d/stderr
+            set -e
+        else
+            run $d "$bin" cube.stl "${args[@]}" --printer-preset "$A1M" --process-preset "My Base Process"
+        fi
         if cmp -s "$WORKDIR/mine/process/B base.json" $d/out/result.json && grep -q "result.json is not written over it" $d/stderr; then
             pass "$e: a user preset ($how) at <outputdir>/result.json is not written over"
         else show $d; fail "$e: a user preset ($how) at <outputdir>/result.json was written over"; fi

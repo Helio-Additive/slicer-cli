@@ -9,6 +9,7 @@
 // its validate(true) and its defaults follow (BambuStudio.cpp 8338-8367,
 // OrcaSlicer.cpp 7109-7138).
 #include "cli_command_line.hpp"
+#include "cli_user_presets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -357,6 +358,7 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
         FileRole role = FileRole::None;
         bool takes_value = false;
         bool file_list = false;
+        bool user_presets = false;
         if (const auto it = names.find(token); it != names.end()) {
             const FileOption* option = file_option(it->second);
             role = option != nullptr ? FileRole::Named : FileRole::None;
@@ -366,6 +368,7 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
         } else if (const LegacyFlag* lf = find_legacy(token)) {
             role = legacy_file_role(lf->id);
             takes_value = lf->takes_value;
+            user_presets = lf->id == Legacy::UserPresets;
         }
         if (!takes_value)
             continue;
@@ -385,6 +388,10 @@ CommandLineFiles command_line_files(const std::vector<std::string>& words) {
             files.deserialize(value);
             for (const std::string& file : files.values)
                 if (!file.empty()) out.named.push_back(file);
+        } else if (user_presets) {
+            // A folder's preset files too: the run reads them.
+            for (std::string& file : user_preset_files({value}))
+                out.named.push_back(std::move(file));
         } else if (role == FileRole::Named) {
             out.named.push_back(value);
         }

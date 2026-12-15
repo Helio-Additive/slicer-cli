@@ -14,9 +14,11 @@ namespace slicer_cli {
 void set_user_preset_inputs(const std::string& argv0, const std::vector<std::string>& paths);
 bool user_presets_given();
 
-/// The files the --user-presets inputs name: each file, and the preset files
-/// inside each folder. The run reads them, so no output may be written over
-/// one (named_input_files, cli_result_json.cpp).
+/// The files the --user-presets inputs name: each path, and the preset files
+/// inside each folder, every input on its own (one that cannot be used does
+/// not hide the next). The run reads them, so no output may be written over
+/// one (named_input_files and command_line_files).
+std::vector<std::string> user_preset_files(const std::vector<std::string>& paths);
 std::vector<std::string> user_preset_files();
 
 /// What an import found. `loaded` holds {name, type, inherits, source} for each

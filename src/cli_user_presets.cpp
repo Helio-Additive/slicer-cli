@@ -246,16 +246,23 @@ void set_user_preset_inputs(const std::string& argv0, const std::vector<std::str
 
 bool user_presets_given() { return !g_inputs.empty(); }
 
-std::vector<std::string> user_preset_files() {
-    // A refused input stops the run at its start (check_user_presets); the
-    // inputs as given are still named here, so nothing is written over them.
+std::vector<std::string> user_preset_files(const std::vector<std::string>& paths) {
     std::vector<std::string> files;
-    int code = 0;
-    std::string error;
-    if (!collect_files(files, code, error))
-        files.insert(files.end(), g_inputs.begin(), g_inputs.end());
+    for (const std::string& input : paths) {
+        files.push_back(input);
+        boost::system::error_code ec;
+        if (!fs::is_directory(input, ec))
+            continue;
+        for (fs::recursive_directory_iterator it(input, ec), end; it != end && !ec; it.increment(ec)) {
+            const std::string p = it->path().string();
+            if (fs::is_regular_file(it->path(), ec) && (is_json(p) || is_archive(p)))
+                files.push_back(p);
+        }
+    }
     return files;
 }
+
+std::vector<std::string> user_preset_files() { return user_preset_files(g_inputs); }
 
 const UserPresetReport& last_user_preset_report() { return g_last_report; }
 
