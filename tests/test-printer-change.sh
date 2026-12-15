@@ -345,6 +345,23 @@ if [ -n "$S" ]; then
     pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
 fi
 
+# A Bambu Studio project is one by its Application as an XML reader reads it:
+# single quotes and spaces around "=" are the same attribute.
+python3 - <<'PYEOF'
+import re, zipfile
+with zipfile.ZipFile("maker.3mf") as zin, zipfile.ZipFile("quoted.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            data, n = re.subn(rb'<metadata name="Application">', rb"<metadata name = 'Application'>", data)
+            assert n == 1
+        zout.writestr(item, data)
+PYEOF
+run quoted "$B" quoted.3mf --printer-preset "$A1M"
+check quoted "$with_presets and \"ProjectSettingsNotRead\" not in tags and $kept" \
+    "a Bambu Studio project with a single-quoted Application was taken for another app's project"
+pass "bambu reads its own project whatever quotes its Application uses"
+
 # The two Orca apps load each other's projects as projects, settings and
 # plates: OrcaSlicer reads a Snapmaker Orca project, and Snapmaker Orca one
 # whose Application is "OrcaSlicer-...". Each loader flags only the

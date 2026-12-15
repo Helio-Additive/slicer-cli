@@ -23,6 +23,7 @@
 #include "libslic3r/Format/objparser.hpp"
 #ifdef ENGINE_BAMBU
 #include <boost/algorithm/string.hpp>
+#include <boost/regex.hpp>
 #include <boost/locale.hpp>
 #include <assimp/DefaultIOSystem.h>
 #include <assimp/Importer.hpp>
@@ -140,9 +141,15 @@ std::string other_app_project(const std::string& path) {
     std::string model_xml;
     if (!read_zip_member(path, "3D/3dmodel.model", model_xml))
         return {};
-    const auto meta = model_metadata(model_xml);
-    const auto app  = meta.find("Application");
-    const std::string name = app != meta.end() ? app->second : std::string();
+    // The <metadata name="Application"> element as an XML reader sees it:
+    // either quote, spaces around "=", other attributes. The model's
+    // metadata come before its <resources>, so only that head is searched.
+    const size_t head_end = model_xml.find("<resources");
+    const std::string head = model_xml.substr(0, head_end == std::string::npos ? std::min<size_t>(model_xml.size(), 1 << 20) : head_end);
+    static const boost::regex application(
+        R"(<metadata\b[^>]*\bname\s*=\s*(["'])Application\1[^>]*>\s*([^<]*?)\s*</metadata>)");
+    boost::smatch found;
+    const std::string name = boost::regex_search(head, found, application) ? found[2].str() : std::string();
     if (boost::algorithm::starts_with(name, "BambuStudio-"))
         return {};
     return name.empty() ? std::string("an app that does not name itself") : name;
