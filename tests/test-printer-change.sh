@@ -346,9 +346,11 @@ if [ -n "$S" ]; then
 fi
 
 # The two Orca apps load each other's projects as projects, settings and
-# plates: OrcaSlicer reads a Snapmaker Orca project, and Snapmaker Orca an
-# OrcaSlicer one. Each loader flags only its own app's files, so such a
-# project used to lose the printer change and was refused. The Snapmaker
+# plates: OrcaSlicer reads a Snapmaker Orca project, and Snapmaker Orca one
+# whose Application is "OrcaSlicer-...". Each loader flags only the
+# Application names it knows, so such a project used to lose the printer
+# change and was refused. (OrcaSlicer itself writes "BambuStudio-...", which
+# both loaders know.) The Snapmaker
 # project states nozzle_volume_type "standard", a value OrcaSlicer does not
 # have, so that run names --allow-substitution, as for any such value.
 if [ -n "$S" ] && [ -n "$O" ]; then

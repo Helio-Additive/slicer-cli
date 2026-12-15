@@ -87,17 +87,19 @@ same filament preset is named for every slot: a different colour is a
 different filament. A project made for a printer this engine does not have
 is still moved to a printer it has (`ProjectPrinterNotInEngine`), where the
 engine reads the project's settings. `slicer_cli` reads the settings of a
-Bambu Studio project only. Of an OrcaSlicer or Snapmaker Orca project it takes
-what Bambu Studio takes: the geometry, the colours and each object's own
-settings and filament, on one plate. It slices them with the presets the run
-names, whatever printer the project was saved for, and the `model_loaded`
-event `ProjectSettingsNotRead` names what the project held that is not kept:
-its printer, process and filaments, and its plates. With no printer named
-such a project is refused (-2), and the message names the binary that reads
-its settings: `slicer_cli-orcaslicer` has the Bambu Lab printers too. The
-filaments added for its objects take the app's colours, not the file's.
-`slicer_cli-orcaslicer` and `slicer_cli-snapmaker` read each other's projects
-as projects, settings and plates, as their apps do.
+project whose `Application` is Bambu Studio's (`BambuStudio-...`) only, as
+Bambu Studio does. OrcaSlicer writes that name too, so an OrcaSlicer project is
+read as a Bambu Studio one. Of any other project, such as a Snapmaker Orca one
+(`Snapmaker_Orca-...`), it takes what Bambu Studio takes: the geometry, the
+colours and each object's own settings and filament, on one plate. It slices
+them with the presets the run names, whatever printer the project was saved
+for, and the `model_loaded` event `ProjectSettingsNotRead` names what the
+project held that is not kept: its printer, process and filaments, and its
+plates. With no printer named such a project is refused (-2), and the message
+names the binary that reads its settings. The filaments added for its objects
+take the app's colours, not the file's. `slicer_cli-orcaslicer` reads a
+Snapmaker Orca project, and `slicer_cli-snapmaker` a project that names itself
+`OrcaSlicer-...`, as a project, settings and plates, as their apps do.
 
 A Bambu Studio project states `filament_notes` as one value; OrcaSlicer and
 Snapmaker Orca keep one per filament. Each filament takes the value
