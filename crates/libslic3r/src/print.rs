@@ -176,6 +176,11 @@ pub struct Print {
     /// paint included); kept apart from `model` and `live_brim_model`, which other live code reads.
     extruders_model: Option<Model>,
 
+    /// `print_variant_index` of Print::apply (PrintApply.cpp:1438-1451): where each of the printer's extruder variants
+    /// stands in an object's or part's own values. The steps that make a faithful Print again read the Model's configs
+    /// through it.
+    pub(crate) print_variant_index: Vec<i32>,
+
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
     /// R1032 (several model files, gate CLI_SEVERAL_MODEL_FILES): each live object's brim, in its own
@@ -307,6 +312,17 @@ pub struct Print {
     /// Print.hpp `std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>
     /// m_nozzle_group_result` (the layered result, the only kind made here).
     nozzle_group_result: Option<Arc<crate::multi_nozzle_utils::LayeredNozzleGroupResult>>,
+}
+
+/// A print object `print::faithful::PrintObject::slice` has sliced, for [`Print::set_sliced_objects`].
+pub(crate) struct SlicedObject {
+    /// The live object, with everything but its regions and layers.
+    pub object: PrintObject,
+    /// The configs of its regions, in the order of `PrintObjectRegions::all_regions`.
+    pub regions: Vec<crate::region_config::PrintRegionConfig>,
+    pub layers: Vec<crate::layer::Layer>,
+    /// `PrintObject::bounding_box()` (Print.hpp:442).
+    pub bounding_box: crate::geometry::BoundingBox,
 }
 
 impl Print {
@@ -704,6 +720,7 @@ impl Print {
             fake_wipe_tower_outer_wall: None,
             no_check: false,
             extruders_model: None,
+            print_variant_index: vec![0],
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
@@ -1044,6 +1061,32 @@ impl Print {
             object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
         }
         self.objects.push(object);
+    }
+
+    /// The PrintObjects of the loaded Model with the configs of their own regions (`PrintObjectRegions::all_regions`),
+    /// numbered over the whole print in the order of the objects (PrintApply.cpp:2283-2286
+    /// `update_print_regions_from_objects`). No region of the print's defaults stands before them.
+    pub(crate) fn set_sliced_objects(&mut self, objects: Vec<SlicedObject>) {
+        self.print_regions.clear();
+        self.region_filaments_resolved = true;
+        for SlicedObject { mut object, regions: configs, layers, bounding_box } in objects {
+            object.set_canceled(self.canceled.clone());
+            object.set_print_config(Arc::new(self.config.clone()));
+            let base = self.print_regions.len();
+            let regions: Vec<Arc<PrintRegion>> = configs
+                .into_iter()
+                .enumerate()
+                .map(|(i, config)| {
+                    let mut region = live_print_region(config, i as i32);
+                    region.set_print_region_id((base + i) as i32);
+                    Arc::new(region)
+                })
+                .collect();
+            self.print_regions.extend(regions.iter().cloned());
+            object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
+            object.take_sliced_layers(layers, bounding_box);
+            self.objects.push(object);
+        }
     }
 
     /// Ensure at least one default region exists
@@ -1492,7 +1535,7 @@ impl Print {
         let painted_by_object_passes = by_object_export
             && self.feature_tools.is_empty()
             && !self.by_object_layer_tools.is_empty()
-            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && self.objects.iter().any(|o| o.is_mm_painted())
             && crate::faithful_gate("BY_OBJECT_PAINTED");
         // R1047 PAINTED_SEVERAL_OBJECTS_TOOL_LOOP: several painted objects layer by layer, each layer's planned tools
         // (`optimized_layer_tools`) one pass after the other over every instance (GCode.cpp 5698-6010).
@@ -5194,7 +5237,7 @@ impl Print {
             }
             if crate::faithful_gate("SEQUENTIAL_CLEARANCE_LIVE") {
                 if let (Some(model), Some(full)) = (clearance_model, full) {
-                    let mut fp = crate::support::tree_support_3d::assemble_faithful_print(model, full);
+                    let mut fp = crate::support::tree_support_3d::assemble_faithful_print_with_variants(model, full, &self.print_variant_index);
                     if crate::probe_enabled("SEQ_CLEARANCE_PROBE") {
                         eprintln!("SEQ_CLEARANCE_PROBE faithful objects {}", fp.m_objects.len());
                     }
@@ -5699,7 +5742,7 @@ impl Print {
                     })
                 {
                     if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
-                        tree_pin = Some(crate::support::tree_support_3d::assemble_faithful_print(&self.model, &cfg));
+                        tree_pin = Some(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&self.model, &cfg, &self.print_variant_index));
                     }
                 }
                 let tree_pin_probe = crate::probe_enabled("TREE_SUPPORT_ORGANIC_PIN_PROBE");
@@ -5726,7 +5769,7 @@ impl Print {
                     if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
                         let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
                         if let Some(model) = model {
-                            normal_pin = Some(crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
+                            normal_pin = Some(crate::support::tree_support_3d::assemble_faithful_print_with_variants(model, &cfg, &self.print_variant_index));
                         }
                     }
                 }
@@ -5896,7 +5939,7 @@ impl Print {
             && num_filaments > 1
             && is_multicolour
             && (self.objects.len() == 1 || painted_several)
-            && !self.objects[0].painted_submeshes.is_empty()
+            && self.objects[0].is_mm_painted()
             && crate::faithful_gate("PAINTED_NO_TOWER_FLUSH_ORDER");
         if single_filament_grouping
             || by_feature
@@ -7313,7 +7356,7 @@ impl Print {
             }
             return Ok(false);
         }
-        let fp = crate::support::tree_support_3d::assemble_faithful_print(model, &cfg);
+        let fp = crate::support::tree_support_3d::assemble_faithful_print_with_variants(model, &cfg, &self.print_variant_index);
         // Print.cpp 2881-2930 on a Print without objects (THREEMF_UNPRINTABLE_ITEMS=0 keeps a live object the pin's
         // Print does not have): no object points, no tower corners (3082-3104: a tower without tool changes) and no
         // brim hull (2753: no brim), so fewer than three points and no skirt (2928-2930). R1047 EMPTY_PRINT_PIN
@@ -9999,7 +10042,7 @@ fn tcr_gcode_for_append_tcr(gcode: &mut String) {
 /// object's regions after the first's; the live path shares one region list between its objects.)
 /// Gate PRINT_REGION_PRINT_ID_PIN (faithful, R950); off, -1 (read as `usize::MAX` by tree_support_3d.rs's
 /// split of the overhangs by region, TreeSupport3D.cpp:1253-1262, which then skipped every region).
-fn live_print_region(config: crate::region_config::PrintRegionConfig, print_object_region_id: i32) -> PrintRegion {
+pub(crate) fn live_print_region(config: crate::region_config::PrintRegionConfig, print_object_region_id: i32) -> PrintRegion {
     let mut region = PrintRegion::new(config);
     if crate::faithful_gate("PRINT_REGION_IDS_PIN") {
         let config_hash = region.config_hash();
@@ -10164,7 +10207,7 @@ impl Print {
         let eps = crate::libslic3r::EPSILON;
         self.objects.len() > 1
             && self.config.print_sequence != crate::print_config::PrintSequence::ByObject
-            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && self.objects.iter().any(|o| o.is_mm_painted())
             && self.objects.iter().all(|o| o.support_layers.is_empty() && o.raft_lift.is_none())
             && {
                 let lead: Vec<f64> = self.objects[0].layers().iter().map(|l| l.print_z).collect();
@@ -10202,7 +10245,7 @@ impl Print {
                 || self.several_objects_region_filaments())
             && self.objects.iter().all(|o| {
                 (o.support_layers.is_empty() || supports_in_loop)
-                    && o.painted_submeshes.is_empty()
+                    && !o.is_mm_painted()
                     && (o.raft_lift.is_none() || by_object_raft)
                     && (o.layers().len() == zs.len() || (heights && !o.layers().is_empty() && o.layers().len() < zs.len()))
                     && o.layers().iter().zip(&zs).all(|(l, z)| (l.print_z - z).abs() < crate::libslic3r::EPSILON)
@@ -10298,7 +10341,7 @@ impl Print {
             || (self.objects.len() != 1 && !several)
             || (self.print_regions.len() != 1 && !several)
             || (self.objects.iter().any(|o| !o.support_layers.is_empty()) && support_passes.is_none())
-            || !self.objects[0].painted_submeshes.is_empty()
+            || self.objects[0].is_mm_painted()
         {
             return Vec::new();
         }
@@ -10352,7 +10395,7 @@ impl Print {
     /// path, no `M73 E` countdown.
     fn no_tower_tool_changes(&self, initial: Option<usize>) -> i64 {
         let painted = self.feature_tools.is_empty()
-            && self.objects.iter().any(|o| !o.painted_submeshes.is_empty())
+            && self.objects.iter().any(|o| o.is_mm_painted())
             && crate::faithful_gate("PAINTED_NO_TOWER_TOOL_CHANGES");
         if self.config.enable_prime_tower
             || (self.feature_tools.is_empty() && !painted)
@@ -10538,14 +10581,14 @@ impl Print {
         let sequential = self.config.print_sequence == crate::print_config::PrintSequence::ByObject && self.objects.len() > 1;
         // R1047 BY_OBJECT_PAINTED: painted objects too (their layers' tools come from the painted regions' filaments,
         // ToolOrdering.cpp 939-1017 over the object's own regions); the feature path is not theirs.
-        let painted = crate::faithful_gate("BY_OBJECT_PAINTED") && self.objects.iter().any(|o| !o.painted_submeshes.is_empty());
+        let painted = crate::faithful_gate("BY_OBJECT_PAINTED") && self.objects.iter().any(|o| o.is_mm_painted());
         if !sequential
             || (self.feature_tools.is_empty() && !painted)
             || !crate::faithful_gate("BY_OBJECT_SEVERAL_FILAMENTS")
             || !crate::faithful_gate("FIRST_LAYER_TOOL_ORDER")
             || !crate::faithful_gate("FLUSH_OPT")
             || self.objects.iter().any(|o| {
-                (!o.painted_submeshes.is_empty() && !painted)
+                (o.is_mm_painted() && !painted)
                     // R1045 BY_OBJECT_RAFT_SEVERAL_FILAMENTS: objects on rafts too. `=0`: refused.
                     || (o.raft_lift.is_some() && !crate::faithful_gate("BY_OBJECT_RAFT_SEVERAL_FILAMENTS"))
             })
@@ -10773,7 +10816,7 @@ impl Print {
             && crate::faithful_gate("SEVERAL_OBJECTS_OWN_SUPPORT_LAYERS")
             && crate::faithful_gate("SEVERAL_OBJECTS_TOOL_LOOP")
             // (not several_objects_tool_loop itself: it asks support_filament_passes, which asks this)
-            && self.objects.iter().all(|o| o.painted_submeshes.is_empty() && o.raft_lift.is_none())
+            && self.objects.iter().all(|o| !o.is_mm_painted() && o.raft_lift.is_none())
             && {
                 let lead = &self.objects[0];
                 let lead_layers: Vec<f64> = lead.layers().iter().map(|l| l.print_z).collect();

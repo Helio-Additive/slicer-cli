@@ -10728,6 +10728,17 @@ pub fn faithful_layers_from_live(obj: &mut pf::PrintObject, layers: &[crate::lay
 /// (`Print::full_print_config_from_raw_settings`), not handed over by the GUI's PresetBundle; the used filaments
 /// of the old Print (:1323-1325) are none, as on a fresh Print.
 pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> pf::Print {
+    assemble_faithful_print_with_variants(model, config, &[0])
+}
+
+/// [`assemble_faithful_print`] for a printer of several extruder variants: `config` is the full config after
+/// `update_values_to_printer_extruders`, and `print_variant_index` what that returned (PrintApply.cpp:1438-1451),
+/// which the variant options of an object, a part or a height range are read through.
+pub fn assemble_faithful_print_with_variants(
+    model: &crate::model::Model,
+    config: &crate::print_config::config_def::DynamicPrintConfig,
+    print_variant_index: &[i32],
+) -> pf::Print {
     use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver};
     use crate::print_apply::{
         full_print_config_diffs, generate_print_object_regions, object_config_from_model_object, print_config_diffs,
@@ -10747,8 +10758,7 @@ pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::prin
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && crate::print_apply::model_uses_scarf_seam(model, &new_full_config) {
         new_full_config.set_bool("has_scarf_joint_seam", true, true).unwrap();
     }
-    // PrintApply.cpp:1438-1456: one extruder.
-    let mut print_variant_index: Vec<i32> = vec![0];
+    let mut print_variant_index: Vec<i32> = print_variant_index.to_vec();
     print.base.base.m_ori_full_print_config = new_full_config.clone();
     let filament_maps: Vec<i32> = new_full_config
         .option("filament_map")
@@ -10806,6 +10816,12 @@ pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::prin
         let model_object = &print.m_model.objects[mo_idx];
         let trafo = statuses.iter().find(|s| s.0 == mo_idx).unwrap().1[0].trafo;
         let xy = *print.m_objects[i].m_config.opt_float("xy_contour_compensation") as f32;
+        // PrintApply.cpp:2131-2139: with more than one filament and a painted part, a region of every filament.
+        let painting_extruders: Vec<u32> = if num_extruders > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty()) {
+            (1..=num_extruders as u32).collect()
+        } else {
+            Vec::new()
+        };
         let regions = generate_print_object_regions(
             None,
             model_object,
@@ -10815,9 +10831,9 @@ pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::prin
             &trafo,
             num_extruders,
             if model_object.is_mm_painted() { 0.0 } else { xy },
-            &[],
+            &painting_extruders,
             &mut print_variant_index,
-            false,
+            model_object.is_fuzzy_skin_painted(),
             &[],
         );
         for k in i..end {

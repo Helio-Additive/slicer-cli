@@ -274,6 +274,10 @@ pub struct PrintObject {
     /// index i maps to painted print region `1 + i` (install_painted_regions).
     pub painted_submeshes: Vec<(u8, crate::normal_utils::indexed_triangle_set)>,
 
+    /// `PrintObject::is_mm_painted()` (Print.hpp:530) of an object sliced on the loaded Model, which keeps no painted
+    /// sub-meshes. Read it through [`PrintObject::is_mm_painted`].
+    pub(crate) mm_painted: bool,
+
     /// The first layer took the multi-region Elephant foot branch in `slice()`
     /// (PrintObjectSlice.cpp:2331-2378), so `make_perimeters` must not
     /// compensate it again.
@@ -329,6 +333,9 @@ pub struct PrintObject {
     /// translation) and whether it is a negative volume; then `trafo_centered()`
     /// in the same layout.
     pub occlusion_volumes: Option<(Vec<(crate::triangle_mesh::TriangleMesh, [f64; 12], bool)>, [f64; 12])>,
+    /// `PrintObject::bounding_box()` (Print.hpp:442) where the object has no merged `mesh`: an object sliced on the
+    /// loaded Model ([`PrintObject::take_sliced_layers`]).
+    pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
     /// The painted seam facets (`ModelVolume::seam_facets`), ENFORCER then
     /// BLOCKER, already through `trafo_centered() * volume matrix`
     /// (SeamPlacer.cpp:652-663).
@@ -391,6 +398,7 @@ impl PrintObject {
             shared_regions: None,
             typed_slices: false,
             painted_submeshes: Vec::new(),
+            mm_painted: false,
             l0_efc_done_in_slice: false,
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
@@ -404,6 +412,7 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            object_bounding_box: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
@@ -434,6 +443,7 @@ impl PrintObject {
             shared_regions: None,
             typed_slices: false,
             painted_submeshes: Vec::new(),
+            mm_painted: false,
             l0_efc_done_in_slice: false,
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
@@ -447,12 +457,18 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            object_bounding_box: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
         }
+    }
+
+    /// Print.hpp:530 `bool is_mm_painted() const`
+    pub fn is_mm_painted(&self) -> bool {
+        self.mm_painted || !self.painted_submeshes.is_empty()
     }
 
     /// Set shared regions
@@ -552,6 +568,19 @@ impl PrintObject {
     /// PrintObjectSlice.cpp:791-843
     pub fn slice(&mut self) -> Result<()> {
         self.slice_with_model_regions(None)
+    }
+
+    /// The layers `PrintObject::slice()` (PrintObjectSlice.cpp:1098-1200) made on the loaded Model
+    /// (`print::faithful::PrintObject::slice`), for the steps that follow it. `bounding_box` is the object's own
+    /// (Print.hpp:442). The regions have to be set before: the layers are wired to them here, as at the end of
+    /// [`PrintObject::slice`].
+    pub(crate) fn take_sliced_layers(&mut self, layers: Vec<Layer>, bounding_box: crate::geometry::BoundingBox) {
+        self.layers = layers;
+        self.object_bounding_box = Some(bounding_box);
+        // The Elephant foot and the circle compensation are part of slice_volumes (PrintObjectSlice.cpp:2280-2408).
+        self.l0_efc_done_in_slice = true;
+        self.wire_layer_hierarchy();
+        self.set_step_done(PrintObjectStep::Slice);
     }
 
     pub(crate) fn slice_with_model_regions(&mut self, model_regions: Option<&crate::print_object_slice::ModelGeometryRegions>) -> Result<()> {
@@ -1533,7 +1562,7 @@ impl PrintObject {
             0.0,
             0.0,
             mms_center_offset,
-            tb_ctx.as_ref(),
+            tb_ctx.as_ref().map(crate::multi_material_segmentation::TopBottomSource::Merged),
             if let Some(ns) = mms_neg_pin.as_ref() {
                 Some(ns.as_slice())
             } else if self.mm_negative_layer_slices.is_empty() {
@@ -2075,9 +2104,8 @@ impl PrintObject {
         // Print.hpp:442 — `bounding_box()`, which Layer::make_fills hands its
         // fillers (Fill.cpp:599, 699).
         let object_bounding_box = self
-            .mesh
-            .as_ref()
-            .and_then(crate::layer::print_object_bounding_box);
+            .object_bounding_box
+            .or_else(|| self.mesh.as_ref().and_then(crate::layer::print_object_bounding_box));
         for layer in &mut self.layers {
             layer.wire_config_hierarchy(&object_config, &print_config, &all_regions);
             layer.object_bounding_box = object_bounding_box;
@@ -10732,7 +10760,7 @@ impl PrintObject {
     /// object with several filaments. None with the gate off, with both values 0, or for a painted object: the pin
     /// compensates a painted object after its segmentation, which the live slice runs after make_slices (not ported).
     fn xy_compensation_live_scaled(&self) -> Option<(f32, f32)> {
-        if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || !self.painted_submeshes.is_empty() {
+        if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || self.is_mm_painted() {
             return None;
         }
         let sf = crate::libslic3r::scaling_factor();

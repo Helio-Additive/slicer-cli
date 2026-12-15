@@ -295,6 +295,11 @@ pub trait Engine: Send + Sync {
     /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
 
+    /// Whether the filament switcher and the smart filament assignment that needs it are off unless a flag states them, whatever
+    /// the project or its plate saved (cli_load_slice_inputs.cpp `apply_slice_setting_flags`; BambuStudio.cpp 4436-4439,
+    /// OrcaSlicer.cpp 1374-1380).
+    fn front_end_filament_switcher_off(&self) -> bool;
+
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
@@ -817,6 +822,9 @@ mod bambu_pin {
         }
         fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
             None
+        }
+        fn front_end_filament_switcher_off(&self) -> bool {
+            true
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
             true

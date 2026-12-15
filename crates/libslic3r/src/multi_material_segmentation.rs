@@ -3308,8 +3308,7 @@ fn tb_opening_ex(ex: &[ExPolygon], delta_scaled: f32) -> ExPolygons {
 // `trafo_f * vertex` is Eigen's `Transform<float, 3, Affine> * Vector3f`: the translation, plus the
 // product of the linear part and the vertex, whose row is summed as `a0*b0 + (a1*b1 + a2*b2)` (the
 // unrolled reduction of three coefficients) in float.
-#[allow(dead_code)]
-fn is_volume_sinking(its: &indexed_triangle_set, trafo: &crate::geometry::geometry::Transform3d) -> bool {
+pub(crate) fn is_volume_sinking(its: &indexed_triangle_set, trafo: &crate::geometry::geometry::Transform3d) -> bool {
     let trafo_f: [f32; 4] = [trafo[(2, 0)] as f32, trafo[(2, 1)] as f32, trafo[(2, 2)] as f32, trafo[(2, 3)] as f32];
     for vertex in &its.vertices {
         let z: f32 = trafo_f[3] + (trafo_f[0] * vertex.x + (trafo_f[1] * vertex.y + trafo_f[2] * vertex.z));
@@ -4393,6 +4392,13 @@ pub struct TopBottomCtxPrintObject<'a> {
     pub num_filaments: usize,
 }
 
+/// What the segmentation reads the painted tops and bottoms from: the live object's one merged volume, or a print
+/// object with its volumes (MMS.cpp:1356 `const PrintObject &print_object`).
+pub enum TopBottomSource<'a> {
+    Merged(&'a TopBottomCtx<'a>),
+    PrintObject(&'a dyn MmuTopBottomPrintObject),
+}
+
 impl<'a> TopBottomCtxPrintObject<'a> {
     // transform_mesh_vertices_for_slicing(painted, volume_trafo) through the FRAME_UNIFY trafo (XY scaled, Z mm).
     fn vertices_for_slicing(&self, painted: &indexed_triangle_set) -> Vec<Vec3f> {
@@ -4694,7 +4700,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     center_offset: Point,
     // R768 — inputs for `mmu_segmentation_top_and_bottom_layers` (MMS.cpp:2393);
     // `None` reproduces the pre-R768 empty stub.
-    topbot_ctx: Option<&TopBottomCtx>,
+    topbot_ctx: Option<TopBottomSource<'_>>,
     // R770 — raw per-layer negative-volume slices (cpp `neg_slices`,
     // MMS.cpp:2217): with negative volumes the side chain segments FILLED
     // geometry (holes filled back so painted lines can match all contour
@@ -5495,12 +5501,15 @@ pub fn multi_material_segmentation_by_painting_tier1(
     let top_and_bottom_layers: Vec<Vec<ExPolygons>> = match topbot_ctx {
         // Gate MMS_TOP_BOTTOM_PIN (faithful): the C++-named port (MMS.cpp:1356-1636) over the
         // context's print-object view; `=0` keeps the Tier-1 function.
-        Some(ctx) if crate::faithful_gate("MMS_TOP_BOTTOM_PIN") => mmu_segmentation_top_and_bottom_layers(
+        Some(TopBottomSource::PrintObject(print_object)) => {
+            mmu_segmentation_top_and_bottom_layers(print_object, &input_expolygons, &|| {})
+        }
+        Some(TopBottomSource::Merged(ctx)) if crate::faithful_gate("MMS_TOP_BOTTOM_PIN") => mmu_segmentation_top_and_bottom_layers(
             &TopBottomCtxPrintObject { ctx, num_filaments: num_extruders },
             &input_expolygons,
             &|| {},
         ),
-        Some(ctx) => {
+        Some(TopBottomSource::Merged(ctx)) => {
             mmu_segmentation_top_and_bottom_layers_tier1(&input_expolygons, ctx, num_extruders)
         }
         None => vec![vec![ExPolygons::new(); num_layers]; num_extruders + 1],

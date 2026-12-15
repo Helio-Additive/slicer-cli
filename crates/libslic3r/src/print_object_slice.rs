@@ -612,7 +612,7 @@ fn to_expolygons(surfaces: &[Surface]) -> ExPolygons {
 
 /// PrintRegion.cpp:21-59 `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double
 /// layer_height, bool first_layer) const`, over the faithful Print.
-fn print_region_flow(
+pub(crate) fn print_region_flow(
     print: &Print,
     object: &PrintObject,
     region: &PrintRegion,

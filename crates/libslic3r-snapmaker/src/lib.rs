@@ -389,6 +389,10 @@ impl Engine for SnapmakerOrca {
         Some(front_end::config_before_print_apply)
     }
 
+    fn front_end_filament_switcher_off(&self) -> bool {
+        false
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }

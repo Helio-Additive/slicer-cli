@@ -1173,7 +1173,7 @@ impl ModelFacetsAnnotation {
     }
 
     /// `TriangleSelector selector(mv.mesh()); selector.deserialize(m_data, false);`
-    fn selector_of(&self, mesh: &ModelMesh) -> crate::triangle_selector::TriangleSelector {
+    pub(crate) fn selector_of(&self, mesh: &ModelMesh) -> crate::triangle_selector::TriangleSelector {
         let mut selector = crate::triangle_selector::TriangleSelector::new(mesh.to_triangle_mesh(), 0.6);
         // Reset of TriangleSelector is done inside TriangleSelector's constructor, so we don't need it to perform it again in deserialize().
         selector.deserialize(&self.facets.data, false, EnforcerBlockerType::EXTRUDER_MAX, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);

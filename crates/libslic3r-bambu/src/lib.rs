@@ -329,6 +329,10 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn front_end_filament_switcher_off(&self) -> bool {
+        true
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
     }

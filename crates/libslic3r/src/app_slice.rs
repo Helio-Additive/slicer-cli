@@ -145,12 +145,16 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 
 mod plate_filament_map;
+mod project;
+mod project_slice;
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
     model: crate::model::Model,
     config: DynamicPrintConfig,
     plates: crate::format::bbs_3mf::PlateDataPtrs,
+    /// The version of the program that wrote the file.
+    file_version: crate::semver::Semver,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -523,14 +527,15 @@ fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy)
     let mut config = DynamicPrintConfig::new();
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
     let mut plates = Vec::new();
+    let mut file_version = crate::semver::Semver::new();
     let loaded = load_bbs_3mf(
         path.to_str().context("3MF model path is not UTF-8")?, &mut config, &mut substitutions,
-        &mut model, &mut plates, &mut Vec::new(), None, &mut crate::semver::Semver::new(), None,
+        &mut model, &mut plates, &mut Vec::new(), None, &mut file_version, None,
         strategy, None, 0, None, None, None, None,
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
-    Ok(ImportedProject { model, config, plates })
+    Ok(ImportedProject { model, config, plates, file_version })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -3907,6 +3912,9 @@ pub fn slice_3mf_to_gcode_for_cli(
             kind: "N6Slic3r12SlicingErrorE",
             message: "No object can be printed. Maybe too small".to_owned(),
         }));
+    }
+    if project::takes(input, settings_override, &job)? {
+        return project::slice_project(input, output, legacy_gcode, job, verbose);
     }
 
     // Load the merged mesh + embedded settings + per-instance identify_ids.
@@ -7543,7 +7551,7 @@ fn config_block_settings_before_patch(settings: &serde_json::Value) -> Option<se
 /// FIDELITY-NOTE: `front_end_set_default_temps` (main.cpp:1355-1366) is not applied: it writes
 /// removed options the pin's engine has no definition for. Runs before
 /// `patch_filament_overrides_in_json`, whose overrides the pin applies on the reduced config.
-fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
+fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> Vec<i32> {
     use crate::g_code::{
         front_end_align_per_filament_config_vectors, front_end_clamp_master_extruder_id,
         front_end_pad_vectors_to_extruder_count, front_end_project_filament_count,
@@ -7555,8 +7563,9 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
     let align = crate::faithful_gate("ENGINE_FRONT_END_ALIGN_PIN");
     let extruders = crate::faithful_gate("ENGINE_PRINT_APPLY_EXTRUDERS_PIN");
     let filaments = extruders && crate::faithful_gate("ENGINE_PRINT_APPLY_FILAMENTS_PIN");
+    let mut print_variant_index = vec![0];
     if !(pad || clamp || align || extruders) {
-        return;
+        return print_variant_index;
     }
     let loaded = full_print_config_from_settings(settings);
     let mut cfg = loaded.clone();
@@ -7572,7 +7581,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
         front_end_align_per_filament_config_vectors(&mut cfg.base, project_filaments);
     }
     if extruders {
-        print_apply_update_values_to_printer_extruders(&mut cfg);
+        print_variant_index = print_apply_update_values_to_printer_extruders(&mut cfg);
         // PrintApply.cpp:1453 `m_ori_full_print_config = new_full_config;`
         let ori = cfg.clone();
         if filaments {
@@ -7580,25 +7589,27 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
         }
     }
     write_changed_settings(settings, &loaded, &cfg);
+    print_variant_index
 }
 
 /// What `Print::apply` sets the engine's classes from: the steps of the command line and of `Print::apply` on the settings
-/// as they were loaded. An engine with steps of its own runs them on the configuration.
-fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<()> {
+/// as they were loaded. An engine with steps of its own runs them on the configuration. Returns `print_variant_index`
+/// (PrintApply.cpp:1438-1451).
+fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<Vec<i32>> {
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
-        engine_settings_as_the_pin_reads(settings);
+        let print_variant_index = engine_settings_as_the_pin_reads(settings);
         if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
             apply_filament_overrides_in_json(settings);
         } else {
             patch_filament_overrides_in_json(settings);
         }
-        return Ok(());
+        return Ok(print_variant_index);
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
     config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
-    Ok(())
+    Ok(vec![0])
 }
 
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.

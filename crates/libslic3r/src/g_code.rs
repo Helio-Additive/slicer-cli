@@ -11333,9 +11333,12 @@ pub fn front_end_pad_vectors_to_extruder_count(config: &mut crate::config::Dynam
 /// `update_filament_config_values_for_multiple_extruders` /
 /// `update_values_to_printer_extruders_for_multiple_filaments`) is not ported in print_config.rs and
 /// is not applied; applied here to the CONFIG_BLOCK copy only.
+///
+/// Returns `print_variant_index`: the place in an object's or part's own values of each of the printer's extruder
+/// variants, which the object and region configs read their variant options through.
 pub fn print_apply_update_values_to_printer_extruders(
     cfg: &mut crate::print_config::config_def::DynamicPrintConfig,
-) {
+) -> Vec<i32> {
     use crate::print_config::config_def::{
         print_options_with_variant, printer_options_with_variant_1, printer_options_with_variant_2,
     };
@@ -11370,7 +11373,7 @@ pub fn print_apply_update_values_to_printer_extruders(
             0,
             NozzleVolumeType::NvtStandard,
         );
-        let _ = cfg.update_values_to_printer_extruders(
+        cfg.update_values_to_printer_extruders(
             None,
             extruder_count,
             extruder_volume_type_count,
@@ -11381,7 +11384,11 @@ pub fn print_apply_update_values_to_printer_extruders(
             1,
             0,
             NozzleVolumeType::NvtStandard,
-        );
+        )
+        .unwrap_or_else(|_| vec![0])
+    } else {
+        // PrintApply.cpp:1450-1451 `print_variant_index.resize(1, 0);`
+        vec![0]
     }
 }
 
