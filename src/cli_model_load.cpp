@@ -510,7 +510,7 @@ static void note_other_app_project(const std::string& file, const std::string& a
     if (stated("filament_settings_id").is_array() && !stated("filament_settings_id").empty())
         parts.push_back(std::to_string(stated("filament_settings_id").size()) + " filament(s) and their colours");
     if (plates > 1)
-        parts.push_back(std::to_string(plates) + " plates");
+        parts.push_back(std::to_string(plates) + " plates (every object goes on one plate)");
     std::string dropped = parts.empty() ? std::string("its settings") : "its " + boost::algorithm::join(parts, ", ");
     emit({{"event", "model_loaded"}, {"tag", "ProjectSettingsNotRead"}, {"path", file}, {"application", app},
           {"printer_settings_id", stated("printer_settings_id")}, {"print_settings_id", stated("print_settings_id")},
