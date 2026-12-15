@@ -118,6 +118,9 @@ pub fn eigen_normalized_2f(v: Vec2f) -> Vec2f {
 /// `eigen_normalized_2f` for `Vec3f` (SeamPlacer.cpp:881 `edge.normalized()`:
 /// a zero-length edge picked by pick_random_seam_point adds zero, not NaN).
 pub fn eigen_normalized_3f(v: Vec3f) -> Vec3f {
+    if crate::engine::eigen_3_3() {
+        return crate::triangle_set_sampling::eigen_normalized3f(&v);
+    }
     if crate::faithful_gate("SEAM_EIGEN_NORMALIZED") && !(v.norm_squared() > 0.0) {
         v
     } else {
@@ -781,7 +784,9 @@ pub fn raycast_visibility_from(
                                 let face_normal = its_face_normal_f32(triangles, face_id);
                                 // SeamPlacer.cpp:198 `face_normal.dot(final_ray_dir)`: Eigen's Vec3f dot (R1040
                                 // EIGEN_MIN_SEAM_DOT3F_PIN, eigen-min `dot3f`; =0 nalgebra's).
-                                let s = sgn(if eigen_min_seam_dot3f_pin() {
+                                let s = sgn(if crate::engine::eigen_3_3() {
+                                    eigen_dot3f(&face_normal, &final_ray_dir)
+                                } else if eigen_min_seam_dot3f_pin() {
                                     eigen_min::core::dot::dot3f(&[face_normal.x, face_normal.y, face_normal.z], &[final_ray_dir.x, final_ray_dir.y, final_ray_dir.z])
                                 } else {
                                     face_normal.dot(&final_ray_dir)
@@ -1093,7 +1098,7 @@ impl GlobalModelInfo {
             // SeamPlacer.cpp:319-320
             let mut weight = self.mesh_samples_radius
                 - compute_dist_to_plane(position, &sample_point, &sample_normal);
-            weight += self.mesh_samples_radius - (position - sample_point).norm();
+            weight += self.mesh_samples_radius - crate::triangle_set_sampling::eigen_squared_norm3f(&(position - sample_point)).sqrt();
             // SeamPlacer.cpp:321-322: `total_visibility += weight * visibility` is fused at the pin
             // (R937 gate SEAM_VISIBILITY_FMA; =0 gives the earlier unfused arm).
             if crate::faithful_gate("SEAM_VISIBILITY_FMA") {
@@ -1126,7 +1131,7 @@ impl GlobalModelInfo {
 /// contracted to one fmaf). nalgebra's `dot` adds the third product unfused.
 #[inline]
 fn eigen_dot3f(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::triangle_set_sampling::eigen_dot3f(a, b)
 }
 
 /// EIGEN_MIN_SEAM_DOT3F_PIN (R1040, on unless =0): the remaining nalgebra `Vec3f::dot` calls of the live path

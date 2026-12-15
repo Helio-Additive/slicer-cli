@@ -10801,6 +10801,30 @@ pub fn get_bed_shape_with_excluded_area(cfg: &crate::print_config::config_def::D
     crate::print_config::config_def::get_bed_shape_with_excluded_area(cfg, use_share)
 }
 
+/// PrintObject.cpp:5924-5935 `void PrintObject::_generate_support_material()`. `this` is the object `idx` of `print`,
+/// taken out of it.
+pub fn generate_support_material_bambu(
+    this: &mut pf::PrintObject,
+    idx: usize,
+    print: &pf::Print,
+    fill_factory: &dyn crate::support::support_common::SupportFillFactory,
+) -> crate::Result<()> {
+    use crate::config::ConfigEnum;
+    let sp = this.slicing_parameters().clone();
+    let support_type = crate::print_config::enums::SupportType::from_int(crate::gcode::wipe_tower::cfg_enum(this.config(), "support_type"));
+    if !crate::print_config::config_def::is_tree(support_type) {
+        return crate::support::support_material::material::PrintObjectSupportMaterial::new(this, print, &sp)
+            .and_then(|mut support_material| support_material.generate(this, fill_factory));
+    }
+    // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
+    let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
+    // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
+    let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+    let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
+    let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
+    ts.generate(fill_factory, &organic)
+}
+
 /// The live caller of the tree supports (gate `TREE_SUPPORT_ORGANIC_PIN`, print.rs / print_object.rs):
 /// `PrintObject::_generate_support_material()` for a tree support type (PrintObject.cpp:5926-5930
 /// `TreeSupport tree_support(*this, m_slicing_params); tree_support.generate();`) on the faithful PrintObject of the
@@ -10823,19 +10847,10 @@ pub fn generate_live_tree_support(
         set_live_has_variable_layer_heights(print, k);
     }
     let mut po = print.m_objects.remove(k);
-    // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
-    let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
-    let sp = po.slicing_parameters().clone();
-    let res = match SupportParameters::new(&po, print) {
-        Ok(params) => {
-            let factory = EngineSupportFillFactory::new(None);
-            let organic = OrganicTreeSupport3D { idx: k, fill_factory: &factory, throw_on_cancel: &|| {} };
-            let mut ts = crate::support::tree_support::TreeSupport::new(&mut po, print, &sp, params, &bed);
-            ts.generate(&factory, &organic)
-        }
-        // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
-        Err(e) => Err(crate::Error::Slicing(format!("{e:?}"))),
-    };
+    let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
+    if res.is_ok() {
+        crate::stage_dump::pp_supports(po.support_layers());
+    }
     let out = res.map(|()| live_support_layers_from_faithful(po.support_layers()));
     print.m_objects.insert(k, po);
     Some(out)
@@ -10888,10 +10903,10 @@ pub fn generate_live_normal_support(
     let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
     faithful_layers_from_live(&mut print.m_objects[k], live_layers);
     let mut po = print.m_objects.remove(k);
-    let sp = po.slicing_parameters().clone();
-    let factory = EngineSupportFillFactory::new(None);
-    let res = crate::support::support_material::material::PrintObjectSupportMaterial::new(&po, print, &sp)
-        .and_then(|mut support_material| support_material.generate(&mut po, &factory));
+    let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
+    if res.is_ok() {
+        crate::stage_dump::pp_supports(po.support_layers());
+    }
     let out = res.map(|()| live_support_layers_from_faithful(po.support_layers()));
     print.m_objects.insert(k, po);
     Some(out)

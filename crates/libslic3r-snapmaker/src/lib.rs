@@ -7,6 +7,7 @@
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
 pub mod aabb_tree_lines;
+pub mod brim;
 pub mod c_str;
 pub mod clipper_utils;
 pub mod config;
@@ -14,7 +15,23 @@ pub mod config_access;
 pub mod extruder;
 pub mod extrusion_entity;
 pub mod extrusion_line;
+pub mod fill;
+pub mod fill_3d_honeycomb;
+pub mod fill_adaptive;
+pub mod fill_base;
+pub mod fill_concentric;
+pub mod fill_concentric_internal;
+pub mod fill_cross_hatch;
+pub mod fill_gyroid;
+pub mod fill_honeycomb;
+pub mod fill_lightning;
+pub mod fill_line;
+pub mod fill_plane_path;
+pub mod fill_rectilinear;
+pub mod fill_tpms_d;
+pub mod fill_tpms_fk;
 pub mod flow;
+pub mod front_end;
 pub mod fuzzy_skin;
 pub mod g_code;
 pub mod g_code_writer;
@@ -26,6 +43,7 @@ pub mod layer_region_surfaces;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod model;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_extra;
@@ -39,6 +57,9 @@ pub mod print_object_slice;
 pub mod print_region;
 pub mod region_expansion;
 pub mod shared_settings;
+pub mod shortest_path;
+pub mod slicing;
+pub mod support;
 pub mod variable_width;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
@@ -80,6 +101,11 @@ impl Engine for SnapmakerOrca {
 
     /// Point.hpp:186.
     fn point_rounds_half_away(&self) -> bool {
+        true
+    }
+
+    /// deps_src/eigen, 3.3.7.
+    fn eigen_3_3(&self) -> bool {
         true
     }
 
@@ -268,6 +294,14 @@ impl Engine for SnapmakerOrca {
         Some(print_object_slice::make_slices_compensated)
     }
 
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+        Some(front_end::config_before_print_apply)
+    }
+
+    fn front_end_disables_unused_prime_tower(&self) -> bool {
+        false
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         layer::make_perimeters(this, object_layers)
     }
@@ -290,6 +324,104 @@ impl Engine for SnapmakerOrca {
     /// PrintObject.cpp:406-543.
     fn print_object_prepare_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
         print_object::prepare_infill(this)
+    }
+
+    /// PrintObject.cpp:545-572.
+    fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
+        fill::print_object_infill(this)
+    }
+
+    /// PrintObject.cpp:574-594.
+    fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
+        fill::print_object_ironing(this)
+    }
+
+    /// Brim.cpp:1707-1771.
+    fn make_brim(
+        &self,
+        print: &mut ::libslic3r::print::faithful::Print,
+        islands_area: &mut ::libslic3r::geometry::Polygons,
+        brim_map: &mut std::collections::BTreeMap<::libslic3r::object_id::ObjectID, ::libslic3r::extrusion_entity_collection::ExtrusionEntityCollection>,
+        support_brim_map: &mut std::collections::BTreeMap<::libslic3r::object_id::ObjectID, ::libslic3r::extrusion_entity_collection::ExtrusionEntityCollection>,
+        obj_print_vec: &[(::libslic3r::object_id::ObjectID, u32)],
+        print_extruders: &[u32],
+        extruder_params: &std::collections::BTreeMap<usize, ::libslic3r::model::ExtruderParams>,
+        print_speed_map: &::libslic3r::model::GlobalSpeedMap,
+    ) -> ::libslic3r::flow::FlowResult<()> {
+        brim::make_brim(print, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
+    }
+
+    /// ShortestPath.cpp:1951: `polylines = out`, so the shortened order counts.
+    fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut ::libslic3r::geometry::Polylines, out: ::libslic3r::geometry::Polylines) {
+        *polylines = out;
+    }
+
+    /// ShortestPath.cpp:19-42.
+    fn extrusion_entity_has_endpoints(&self, entity: &::libslic3r::extrusion_entity::ExtrusionEntityType) -> bool {
+        shortest_path::extrusion_entity_has_endpoints(entity)
+    }
+
+    /// Slicing.cpp:62-181. The compensation of the filament's shrinkage (Print.cpp:3674-3688) is 1: the slice does not scale the
+    /// mesh yet.
+    fn slicing_parameters_create_from_config(
+        &self,
+        print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+    ) -> ::libslic3r::slicing::SlicingParams {
+        let _ = (layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle);
+        slicing::create_from_config(print_config, object_config, object_height, object_extruders, [1., 1., 1.])
+    }
+
+    /// Slicing.cpp:185-260.
+    fn layer_height_profile_from_ranges(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_config_ranges: &::libslic3r::model::TLayerConfigRanges) -> Vec<f64> {
+        slicing::layer_height_profile_from_ranges(slicing_params, layer_config_ranges)
+    }
+
+    /// Slicing.cpp:746-807.
+    fn generate_object_layers(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
+        slicing::generate_object_layers(slicing_params, layer_height_profile, is_precise_z_height)
+    }
+
+    /// PrintObject.cpp:3860-3968.
+    fn update_layer_height_profile(
+        &self,
+        model_object: &::libslic3r::model::ModelObject,
+        slicing_parameters: &::libslic3r::slicing::SlicingParams,
+        layer_height_profile: &mut Vec<f64>,
+        out_nozzle_range_reset: &mut bool,
+    ) -> bool {
+        let _ = out_nozzle_range_reset;
+        print_object::update_layer_height_profile(model_object, slicing_parameters, layer_height_profile)
+    }
+
+    /// PrintObject.cpp:4425-4436.
+    fn print_object_generate_support_material(
+        &self,
+        this: &mut ::libslic3r::print::faithful::PrintObject,
+        idx: usize,
+        print: &::libslic3r::print::faithful::Print,
+        fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
+    ) -> ::libslic3r::Result<()> {
+        support::generate_support_material(this, idx, print, fill_factory)
+    }
+
+    /// Support/SupportMaterial.cpp:2940-3041.
+    fn trim_support_layers_by_object(
+        &self,
+        this: &::libslic3r::support::support_material::material::PrintObjectSupportMaterial<'_>,
+        object: &::libslic3r::print::faithful::PrintObject,
+        support_layers: &::libslic3r::support::support_layer::SupportGeneratorLayersPtr,
+        gap_extra_above: f64,
+        gap_extra_below: f64,
+        gap_xy: f64,
+        layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
+    ) {
+        support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
     }
 
     /// Print.cpp:2736-2779.

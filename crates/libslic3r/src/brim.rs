@@ -1877,7 +1877,7 @@ pub mod loops {
 
     /// ExtrusionEntity.hpp:746-763
     /// C++: `inline void extrusion_entities_append_loops_and_paths(ExtrusionEntitiesPtr &dst, Polylines &&polylines, ExtrusionRole role, double mm3_per_mm, float width, float height)`
-    fn extrusion_entities_append_loops_and_paths(dst: &mut Vec<ExtrusionEntityType>, polylines: Polylines, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
+    pub fn extrusion_entities_append_loops_and_paths(dst: &mut Vec<ExtrusionEntityType>, polylines: Polylines, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
         dst.reserve(polylines.len());
         for polyline in polylines {
             if polyline.is_valid() {
@@ -2411,7 +2411,7 @@ pub mod loops {
     /// Brim.cpp:1397-1407, 1733-1744, 1863-1873: the loops as polylines, each clipped by `clip` when there is
     /// one and chained, then all of them in one list. The C++ runs the loops through a `tbb::parallel_for`;
     /// every loop writes its own slot.
-    fn loops_to_chained_polylines(loops: &Polygons, clip: Option<&Polygons>) -> Polylines {
+    pub fn loops_to_chained_polylines(loops: &Polygons, clip: Option<&Polygons>) -> Polylines {
         let loops_pl: Polylines = cu_polygon::to_polylines(loops);
         let mut loops_pl_by_levels: Vec<Polylines> = Vec::with_capacity(loops_pl.len());
         for loop_pl in loops_pl {
@@ -3381,9 +3381,8 @@ pub mod live {
         Model::set_print_speed_table(full_config, &exclude, &mut speed_map);
         let mut islands_area: Polygons = Vec::new();
         let (mut brim_map, mut support_brim_map) = (BTreeMap::new(), BTreeMap::new());
-        super::loops::make_brim_map(
+        crate::engine::engine().make_brim(
             &mut print,
-            None,
             &mut islands_area,
             &mut brim_map,
             &mut support_brim_map,

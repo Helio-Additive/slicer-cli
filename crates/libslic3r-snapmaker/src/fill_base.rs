@@ -13,8 +13,8 @@ use libslic3r::fill::fill_adaptive::Octree;
 use libslic3r::fill::fill_base::Fill as SharedFill;
 use libslic3r::fill::lightning::generator::Generator;
 use libslic3r::flow::Flow;
-use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Points, Polygons, Polylines, ThickPolylines};
-use libslic3r::libslic3r::RESOLUTION;
+use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Points, Polygons, Polyline, Polylines, ThickPolylines};
+use libslic3r::libslic3r::{EPSILON, RESOLUTION};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::shortest_path::{chain_points, chain_polylines};
 use libslic3r::surface::{Surface, SurfaceType};
@@ -289,16 +289,16 @@ impl<'a> Fill<'a> {
             // FillConcentricInternal has only the one of Arachne
             ConcentricInternal => {}
             Honeycomb => crate::fill_honeycomb::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            Honeycomb3D => crate::fill_3d_honeycomb::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            Gyroid => crate::fill_gyroid::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            TpmsD => crate::fill_tpms_d::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            TpmsFK => crate::fill_tpms_fk::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            CrossHatch => crate::fill_cross_hatch::fill_surface_single(self, params, direction, expolygon, polylines_out),
-            Line => crate::fill_line::fill_surface_single(self, params, thickness_layers, direction, expolygon, polylines_out),
+            Honeycomb3D => crate::fill_3d_honeycomb::fill_surface_single(self, params, thickness_layers, expolygon, polylines_out),
+            Gyroid => crate::fill_gyroid::fill_surface_single(self, params, expolygon, polylines_out),
+            TpmsD => crate::fill_tpms_d::fill_surface_single(self, params, expolygon, polylines_out),
+            TpmsFK => crate::fill_tpms_fk::fill_surface_single(self, params, expolygon, polylines_out),
+            CrossHatch => crate::fill_cross_hatch::fill_surface_single(self, params, expolygon, polylines_out),
+            Line => crate::fill_line::fill_surface_single(self, params, direction, expolygon, polylines_out),
             ArchimedeanChords | HilbertCurve | OctagramSpiral => {
                 crate::fill_plane_path::fill_surface_single(self, params, direction, expolygon, polylines_out)
             }
-            AdaptiveCubic | SupportCubic => crate::fill_adaptive::fill_surface_single(self, params, direction, expolygon, polylines_out),
+            AdaptiveCubic | SupportCubic => crate::fill_adaptive::fill_surface_single(self, params, expolygon, polylines_out),
             Lightning => crate::fill_lightning::fill_surface_single(self, params, expolygon, polylines_out),
             Rectilinear | AlignedRectilinear | ZigZag | CrossZag | LockedZag | Monotonic | MonotonicLine | Grid | LateralLattice | Triangles
             | Stars | Cubic | QuarterCubic | LateralHoneycomb | SupportBase => unreachable!("FillRectilinear has its own fill_surface"),
@@ -354,7 +354,7 @@ impl<'a> Fill<'a> {
                 let new_flow = params.flow.with_spacing(self.base.spacing)?;
                 variable_width(&thick_polylines, params.extrusion_role, &new_flow, &mut eec.entities);
             } else {
-                extrusion_entities_append_paths(&mut eec.entities, polylines, params.extrusion_role, flow_mm3_per_mm, flow_width as f32, params.flow.height as f32);
+                extrusion_entities_append_paths(&mut eec.entities, polylines, params.extrusion_role, flow_mm3_per_mm, flow_width as f32, params.flow.height() as f32);
             }
             if !params.can_reverse || is_flow_calib {
                 eec.entities.iter_mut().for_each(set_reverse);
@@ -373,10 +373,10 @@ impl<'a> Fill<'a> {
             // if we used the internal flow we're not doing a solid infill
             // so we can safely ignore the slight variation that might have
             // been applied to f->spacing
-            Ok((flow.mm3_per_mm()?, flow.width))
+            Ok((flow.mm3_per_mm()?, flow.width()))
         } else {
             let new_flow = flow.with_spacing(self.base.spacing)?;
-            Ok((new_flow.mm3_per_mm()?, new_flow.width))
+            Ok((new_flow.mm3_per_mm()?, new_flow.width()))
         }
     }
 
@@ -455,6 +455,22 @@ impl<'a> Fill<'a> {
             } else {
                 SharedFill::connect_infill_expolygon(infill_ordered, boundary, polylines_out, spacing, &params.shared());
             }
+        }
+    }
+}
+
+/// What most patterns do with their clipped lines (FillGyroid.cpp:187-194): Remove very small bits, but be careful to not remove
+/// infill lines connecting thin walls! The infill perimeter lines should be separated by around a single infill line width.
+pub(crate) fn remove_short(this: &Fill, polylines: &mut Polylines) {
+    let minlength = scale_(0.8 * this.base.spacing);
+    polylines.retain(|pl| !(pl.length() < minlength));
+}
+
+/// New paths of a filler that turned its expolygon by `-infill_angle` must be rotated back (FillGyroid.cpp:201-205).
+pub(crate) fn rotate_back(infill_angle: f32, polylines: &mut [Polyline]) {
+    if infill_angle.abs() as f64 >= EPSILON {
+        for polyline in polylines {
+            polyline.rotate(infill_angle as f64);
         }
     }
 }

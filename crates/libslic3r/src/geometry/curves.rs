@@ -466,7 +466,11 @@ pub fn fit_curve<K: KernelCoefficients>(
     // FullPivHouseholderQR.h computeInPlace / _solve_impl, ported in `FullPivHouseholderQrF32`.
     // =0 keeps the thin Householder QR below.
     if crate::faithful_gate("CURVES_FULLPIV_QR") {
-        let qr = FullPivHouseholderQrF32::new(t.nrows(), t.ncols(), t.as_slice());
+        let qr = if crate::engine::eigen_3_3() {
+            FullPivHouseholderQrF32::new_3_3(t.nrows(), t.ncols(), t.as_slice())
+        } else {
+            FullPivHouseholderQrF32::new(t.nrows(), t.ncols(), t.as_slice())
+        };
         for dim in 0..dimension {
             let b: Vec<f32> = (0..observation_points.len()).map(|i| data_points[(dim, i)]).collect();
             let solution = qr.solve(&b);

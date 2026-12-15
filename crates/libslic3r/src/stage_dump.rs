@@ -334,3 +334,102 @@ pub fn pp_typed(stage: &str, layers: &[crate::layer::Layer]) {
         }
     }
 }
+
+/// Role, width, height and volume of every path of a collection, with the order and the nesting in the hash.
+fn add_entity_attributes(a: &mut PpAcc, e: &crate::extrusion_entity::ExtrusionEntityType) {
+    use crate::extrusion_entity::{ExtrusionEntityType as E, ExtrusionRole as R};
+    let mix = |a: &mut PpAcc, v: i64| {
+        a.h ^= v as u64;
+        a.h = a.h.wrapping_mul(1099511628211);
+    };
+    let path = |a: &mut PpAcc, p: &crate::extrusion_entity::ExtrusionPath| {
+        a.n += 1;
+        a.np += p.polyline.points().len();
+        let role = match p.role {
+            R::SupportMaterial => 1,
+            R::SupportMaterialInterface => 2,
+            R::SupportTransition => 3,
+            R::Ironing => 4,
+            _ => 5,
+        };
+        a.sx += role;
+        mix(a, role);
+        mix(a, (p.width as f32).to_bits() as i32 as i64);
+        mix(a, (p.height as f32).to_bits() as i32 as i64);
+        mix(a, p.mm3_per_mm.to_bits() as i64);
+    };
+    match e {
+        E::Path(p) => path(a, p),
+        E::MultiPath(m) => {
+            mix(a, -5);
+            m.paths.iter().for_each(|p| path(a, p));
+        }
+        E::Loop(l) => {
+            mix(a, -4);
+            l.paths.iter().for_each(|p| path(a, p));
+        }
+        E::Collection(c) => {
+            mix(a, -2);
+            mix(a, c.no_sort as i64);
+            c.entities.iter().for_each(|e| add_entity_attributes(a, e));
+            mix(a, -3);
+        }
+    }
+}
+
+/// After `generate_support_material()`: for each support layer `sup_z` (np the id, sx and sy the print_z and the height in
+/// millionths of a millimetre, h their bits), `sup_islands`, `sup_fills` (the points of the toolpaths) and `sup_ent` (the role,
+/// width, height and volume of each path). `PPL=<layer> PPSUP=1` lists the paths of one layer.
+pub fn pp_supports(layers: &[crate::print::faithful::SupportLayer]) {
+    if !pp_enabled() {
+        return;
+    }
+    let detail = std::env::var("PPSUP").ok().and_then(|_| std::env::var("PPL").ok()).and_then(|v| v.parse::<usize>().ok());
+    for (i, l) in layers.iter().enumerate() {
+        let mut z = PpAcc { n: 1, np: l.layer.id(), ..Default::default() };
+        z.sx = (l.layer.print_z * 1e6).round() as i64;
+        z.sy = (l.layer.height * 1e6).round() as i64;
+        for v in [l.layer.print_z, l.layer.height] {
+            z.h ^= v.to_bits();
+            z.h = z.h.wrapping_mul(1099511628211);
+        }
+        z.print("sup_z", i);
+        pp_polys("sup_islands", i, &l.support_islands);
+        let mut a = PpAcc::default();
+        a.add_entities(&l.support_fills);
+        a.print("sup_fills", i);
+        let mut a = PpAcc::default();
+        l.support_fills.entities.iter().for_each(|e| add_entity_attributes(&mut a, e));
+        a.print("sup_ent", i);
+        if detail == Some(i) {
+            pp_detail("sup", &l.support_fills, 0);
+        }
+    }
+}
+
+/// Any list of polygons at a step, by its name and layer.
+pub fn pp_polys<'a, T: PpRings + 'a>(stage: &str, layer: usize, v: impl IntoIterator<Item = &'a T>) {
+    if !pp_enabled() {
+        return;
+    }
+    let mut a = PpAcc::default();
+    v.into_iter().for_each(|p| p.add_to(&mut a));
+    a.print(stage, layer);
+}
+
+/// What [`pp_polys`] adds up.
+pub trait PpRings {
+    fn add_to(&self, a: &mut PpAcc);
+}
+
+impl PpRings for ExPolygon {
+    fn add_to(&self, a: &mut PpAcc) {
+        a.add_expolygon(self);
+    }
+}
+
+impl PpRings for crate::geometry::Polygon {
+    fn add_to(&self, a: &mut PpAcc) {
+        a.add_points(self.points().iter());
+    }
+}

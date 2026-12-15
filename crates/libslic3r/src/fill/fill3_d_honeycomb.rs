@@ -106,7 +106,8 @@ fn tri_wave(pos: CoordF, grid_size: CoordF) -> CoordF {
     // `float t` to `double` before the multiply), so the cast to `CoordF` must happen
     // BEFORE the arithmetic, NOT after — otherwise the multiply is done in f32 and the
     // quantisation differs.
-    ((1. - (t as CoordF * 8. - 4.).abs()) * (grid_size / 4.)) + (grid_size / 4.)
+    // The product and the sum are one fused operation (clang's -ffp-contract=on).
+    (1. - (t as CoordF * 8. - 4.).abs()).mul_add(grid_size / 4., grid_size / 4.)
 }
 
 // Fill3DHoneycomb.cpp:34-46
@@ -344,7 +345,7 @@ fn make_actual_grid(
 // horizontal slice of a truncated regular octahedron with a specified
 // grid square size.
 // gridWidth and gridHeight define the width and height of the bounding box respectively
-fn make_grid(
+pub fn make_grid(
     z: CoordF,
     grid_size: CoordF,
     bound_width: CoordF,

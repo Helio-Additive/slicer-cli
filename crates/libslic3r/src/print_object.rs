@@ -2902,11 +2902,20 @@ impl PrintObject {
         &self,
         surfaces_w_bottom_z: &[(&crate::geometry::ExPolygon, f32)],
     ) -> (Option<crate::fill::fill_adaptive::Octree>, Option<crate::fill::fill_adaptive::Octree>) {
-        use crate::fill::fill_adaptive::{adaptive_fill_line_spacing, build_octree};
+        // PrintObject.cpp 1435-1437
+        self.prepare_adaptive_infill_data_of_spacing(surfaces_w_bottom_z, crate::fill::fill_adaptive::adaptive_fill_line_spacing(self))
+    }
+
+    /// `prepare_adaptive_infill_data` after its first line, the spacing of the lines: the engines read the widths it is made
+    /// of differently.
+    pub fn prepare_adaptive_infill_data_of_spacing(
+        &self,
+        surfaces_w_bottom_z: &[(&crate::geometry::ExPolygon, f32)],
+        (adaptive_line_spacing, support_line_spacing): (f64, f64),
+    ) -> (Option<crate::fill::fill_adaptive::Octree>, Option<crate::fill::fill_adaptive::Octree>) {
+        use crate::fill::fill_adaptive::build_octree;
         use crate::geometry::aabb_tree::{IndexedTriangleSet, Vec3 as AVec3};
         use crate::geometry::geometry::eigen;
-        // PrintObject.cpp 1435-1437
-        let (adaptive_line_spacing, support_line_spacing) = adaptive_fill_line_spacing(self);
         if (adaptive_line_spacing == 0. && support_line_spacing == 0.) || self.layers.is_empty() {
             return (None, None);
         }
@@ -5290,10 +5299,15 @@ impl PrintObject {
         Ok(())
     }
 
+    /// PrintObject.cpp `void PrintObject::infill()` of the engine.
+    pub fn infill(&mut self) -> Result<()> {
+        crate::engine::engine().print_object_infill(self)
+    }
+
     /// Generate infill by calling Layer::make_fills() on all layers
     /// PrintObject.cpp:751-780
     /// C++: tbb::parallel_for(...) { m_layers[layer_idx]->make_fills(...); }
-    pub fn infill(&mut self) -> Result<()> {
+    pub fn infill_bambu(&mut self) -> Result<()> {
         // Prerequisites - prepare infill first
         // PrintObject.cpp:754
         // SLICE_PHASE_TIMING splits prepare_infill (incl. MMS segmentation) from
@@ -6255,9 +6269,14 @@ lines={} grown_polys={} grown_verts={}",
         Ok(true)
     }
 
+    /// PrintObject.cpp `void PrintObject::ironing()` of the engine.
+    pub fn ironing(&mut self) -> Result<()> {
+        crate::engine::engine().print_object_ironing(self)
+    }
+
     /// Generate ironing paths for top surfaces on each layer.
     /// PrintObject.cpp:840-855 (Layer::make_ironing)
-    pub fn ironing(&mut self) -> Result<()> {
+    pub fn ironing_bambu(&mut self) -> Result<()> {
         use crate::gcode::ironing::{
             IroningConfig as GcIroningConfig, IroningGenerator, IroningType as GcIroningType,
         };
@@ -8749,10 +8768,20 @@ pub mod faithful {
             extruders
         }
 
+        /// PrintObject.cpp `bool PrintObject::update_layer_height_profile(...)` of the engine.
+        pub fn update_layer_height_profile(
+            model_object: &ModelObject,
+            slicing_parameters: &SlicingParams,
+            layer_height_profile: &mut Vec<f64>,
+            out_nozzle_range_reset: &mut bool,
+        ) -> bool {
+            crate::engine::engine().update_layer_height_profile(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+        }
+
         /// PrintObject.cpp:3925-3967 `bool PrintObject::update_layer_height_profile(const ModelObject
         /// &model_object, const SlicingParameters &slicing_parameters, std::vector<coordf_t>
         /// &layer_height_profile, bool &out_nozzle_range_reset)`
-        pub fn update_layer_height_profile(
+        pub fn update_layer_height_profile_bambu(
             model_object: &ModelObject,
             slicing_parameters: &SlicingParams,
             layer_height_profile: &mut Vec<f64>,

@@ -48,8 +48,18 @@ pub fn flow(
     layer_height: f64,
     first_layer: bool,
 ) -> Result<Flow, String> {
-    let print_config = print_config.engine_options.get();
-    let m_config = region_config.engine_options.get();
+    flow_of(print_config.engine_options.get(), object_config.engine_options.get(), region_config.engine_options.get(), role, layer_height, first_layer)
+}
+
+/// [`flow`] over the configurations themselves, `m_config` the region's.
+pub fn flow_of(
+    print_config: &DynamicPrintConfig,
+    object_config: &DynamicPrintConfig,
+    m_config: &DynamicPrintConfig,
+    role: FlowRole,
+    layer_height: f64,
+    first_layer: bool,
+) -> Result<Flow, String> {
     // Get extrusion width from configuration.
     // (might be an absolute value, or a percent value, or zero for auto)
     let mut config_width = if first_layer && print_config.float_or_percent("initial_layer_line_width").value > 0. {
@@ -69,7 +79,7 @@ pub fn flow(
     };
 
     if config_width.value == 0. {
-        config_width = object_config.engine_options.get().float_or_percent("line_width");
+        config_width = object_config.float_or_percent("line_width");
     }
 
     // Get the configured nozzle_diameter for the extruder associated to the flow role requested.
@@ -82,4 +92,30 @@ pub fn flow(
 pub fn nozzle_dmr_avg(print_config: &DynamicPrintConfig, m_config: &DynamicPrintConfig) -> f64 {
     let nozzle = |filament: &str| print_config.float_at("nozzle_diameter", (m_config.int(filament) - 1) as u32 as usize);
     (nozzle("wall_filament") + nozzle("sparse_infill_filament") + nozzle("solid_infill_filament")) / 3.
+}
+
+/// PrintRegion.cpp:76-79 `coordf_t PrintRegion::bridging_height_avg(const PrintConfig &print_config) const`
+pub fn bridging_height_avg(print_config: &DynamicPrintConfig, m_config: &DynamicPrintConfig) -> f64 {
+    nozzle_dmr_avg(print_config, m_config) * m_config.float("bridge_flow").sqrt()
+}
+
+/// PrintRegion.cpp:81-97 `void PrintRegion::collect_object_printing_extruders(const PrintConfig &print_config, const
+/// PrintRegionConfig &region_config, const bool has_brim, std::vector<unsigned int> &object_extruders)`
+pub fn collect_object_printing_extruders(print_config: &DynamicPrintConfig, region_config: &DynamicPrintConfig, has_brim: bool, object_extruders: &mut Vec<u32>) {
+    // These checks reflect the same logic used in the GUI for enabling/disabling extruder selection fields.
+    // BBS
+    let num_extruders = print_config.floats("filament_diameter").len() as i32;
+    let mut emplace_extruder = |extruder_id: i32| {
+        let i = (extruder_id - 1).max(0);
+        object_extruders.push(if i >= num_extruders { 0 } else { i as u32 });
+    };
+    if region_config.int("wall_loops") > 0 || has_brim {
+        emplace_extruder(region_config.int("wall_filament"));
+    }
+    if region_config.float("sparse_infill_density") > 0. {
+        emplace_extruder(region_config.int("sparse_infill_filament"));
+    }
+    if region_config.int("top_shell_layers") > 0 || region_config.int("bottom_shell_layers") > 0 {
+        emplace_extruder(region_config.int("solid_infill_filament"));
+    }
 }

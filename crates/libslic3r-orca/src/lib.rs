@@ -60,6 +60,11 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    /// The Eigen of the system; there is none in deps_src.
+    fn eigen_3_3(&self) -> bool {
+        false
+    }
+
     /// deps_src/clipper2.
     fn clipper_lib(&self) -> ::libslic3r::engine::ClipperLib {
         ::libslic3r::engine::ClipperLib::Clipper2
@@ -263,6 +268,14 @@ impl Engine for OrcaSlicer {
         not_ported("PrintObjectSlice.cpp PrintObject::slice_volumes()")
     }
 
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+        not_ported("PrintApply.cpp Print::apply()")
+    }
+
+    fn front_end_disables_unused_prime_tower(&self) -> bool {
+        not_ported("cli_plate_settings.cpp disable_unused_prime_tower()")
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         not_ported("Layer.cpp Layer::make_perimeters()")
     }
@@ -283,6 +296,101 @@ impl Engine for OrcaSlicer {
     fn print_object_prepare_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
         let _ = this;
         not_ported("PrintObject.cpp prepare_infill()")
+    }
+
+    fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("PrintObject.cpp infill()")
+    }
+
+    fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("PrintObject.cpp ironing()")
+    }
+
+    fn make_brim(
+        &self,
+        print: &mut ::libslic3r::print::faithful::Print,
+        islands_area: &mut ::libslic3r::geometry::Polygons,
+        brim_map: &mut std::collections::BTreeMap<::libslic3r::object_id::ObjectID, ::libslic3r::extrusion_entity_collection::ExtrusionEntityCollection>,
+        support_brim_map: &mut std::collections::BTreeMap<::libslic3r::object_id::ObjectID, ::libslic3r::extrusion_entity_collection::ExtrusionEntityCollection>,
+        obj_print_vec: &[(::libslic3r::object_id::ObjectID, u32)],
+        print_extruders: &[u32],
+        extruder_params: &std::collections::BTreeMap<usize, ::libslic3r::model::ExtruderParams>,
+        print_speed_map: &::libslic3r::model::GlobalSpeedMap,
+    ) -> ::libslic3r::flow::FlowResult<()> {
+        let _ = (print, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map);
+        not_ported("Brim.cpp make_brim()")
+    }
+
+    fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut ::libslic3r::geometry::Polylines, out: ::libslic3r::geometry::Polylines) {
+        let _ = (polylines, out);
+        not_ported("ShortestPath.cpp improve_ordering_by_two_exchanges_with_segment_flipping()")
+    }
+
+    fn extrusion_entity_has_endpoints(&self, entity: &::libslic3r::extrusion_entity::ExtrusionEntityType) -> bool {
+        let _ = entity;
+        not_ported("ShortestPath.cpp extrusion_entity_has_endpoints()")
+    }
+
+    fn slicing_parameters_create_from_config(
+        &self,
+        print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+    ) -> ::libslic3r::slicing::SlicingParams {
+        let _ = (print_config, object_config, object_height, object_extruders, layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle);
+        not_ported("Slicing.cpp SlicingParameters::create_from_config()")
+    }
+
+    fn layer_height_profile_from_ranges(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_config_ranges: &::libslic3r::model::TLayerConfigRanges) -> Vec<f64> {
+        let _ = (slicing_params, layer_config_ranges);
+        not_ported("Slicing.cpp layer_height_profile_from_ranges()")
+    }
+
+    fn generate_object_layers(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
+        let _ = (slicing_params, layer_height_profile, is_precise_z_height);
+        not_ported("Slicing.cpp generate_object_layers()")
+    }
+
+    fn update_layer_height_profile(
+        &self,
+        model_object: &::libslic3r::model::ModelObject,
+        slicing_parameters: &::libslic3r::slicing::SlicingParams,
+        layer_height_profile: &mut Vec<f64>,
+        out_nozzle_range_reset: &mut bool,
+    ) -> bool {
+        let _ = (model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset);
+        not_ported("PrintObject.cpp update_layer_height_profile()")
+    }
+
+    fn print_object_generate_support_material(
+        &self,
+        this: &mut ::libslic3r::print::faithful::PrintObject,
+        idx: usize,
+        print: &::libslic3r::print::faithful::Print,
+        fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
+    ) -> ::libslic3r::Result<()> {
+        let _ = (this, idx, print, fill_factory);
+        not_ported("PrintObject.cpp _generate_support_material()")
+    }
+
+    fn trim_support_layers_by_object(
+        &self,
+        this: &::libslic3r::support::support_material::material::PrintObjectSupportMaterial<'_>,
+        object: &::libslic3r::print::faithful::PrintObject,
+        support_layers: &::libslic3r::support::support_layer::SupportGeneratorLayersPtr,
+        gap_extra_above: f64,
+        gap_extra_below: f64,
+        gap_xy: f64,
+        layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
+    ) {
+        let _ = (this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage);
+        not_ported("SupportMaterial.cpp trim_support_layers_by_object()")
     }
 
     fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {

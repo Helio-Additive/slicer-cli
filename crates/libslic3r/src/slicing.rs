@@ -135,6 +135,12 @@ pub struct SlicingParams {
     /// Top of the printed object.
     /// Slicing.hpp:98
     pub object_print_z_max: CoordF,
+
+    /// OrcaSlicer and Snapmaker Orca: the top of the printed object before its height is scaled to compensate the
+    /// shrinkage of the filament. Bambu Studio does not scale it.
+    pub object_print_z_uncompensated_max: CoordF,
+    /// OrcaSlicer and Snapmaker Orca: the scale that compensates the shrinkage of the filament in Z.
+    pub object_shrinkage_compensation_z: CoordF,
 }
 
 /// Implementation of SlicingParams methods
@@ -181,6 +187,12 @@ impl SlicingParams {
         self.object_print_z_max - self.object_print_z_min
     }
 
+    /// OrcaSlicer and Snapmaker Orca, Slicing.hpp `coordf_t object_print_z_uncompensated_height() const`: the height of the
+    /// object without the raft and without the compensation of the shrinkage.
+    pub fn object_print_z_uncompensated_height(&self) -> CoordF {
+        self.object_print_z_uncompensated_max - self.object_print_z_min
+    }
+
     /// Slicing.hpp:73-75 `coordf_t to_base_layer_height(coordf_t height) const`
     pub fn to_base_layer_height(&self, height: CoordF) -> CoordF {
         height * (if self.layer_grid_multiplier > 0 { self.layer_grid_multiplier } else { 1 }) as CoordF
@@ -222,6 +234,8 @@ impl SlicingParams {
             raft_contact_top_z: 0.0,
             object_print_z_min: 0.0,
             object_print_z_max: 0.0,
+            object_print_z_uncompensated_max: 0.0,
+            object_shrinkage_compensation_z: 0.0,
         }
     }
 }
@@ -258,6 +272,8 @@ impl Default for SlicingParams {
             raft_contact_top_z: 0.0,
             object_print_z_min: 0.0,
             object_print_z_max: 0.0,
+            object_print_z_uncompensated_max: 0.0,
+            object_shrinkage_compensation_z: 0.0,
         }
     }
 }
@@ -311,16 +327,16 @@ use crate::libslic3r::EPSILON;
 // file, after the functions the file had before them.
 
 // Slicing.cpp:26
-const MIN_LAYER_HEIGHT: CoordF = 0.01;
+pub const MIN_LAYER_HEIGHT: CoordF = 0.01;
 // Slicing.cpp:27
 const MIN_LAYER_HEIGHT_DEFAULT: CoordF = 0.07;
 // Slicing.cpp:26
-const LAYER_HEIGHT_CHANGE_STEP: f64 = 0.04;
+pub const LAYER_HEIGHT_CHANGE_STEP: f64 = 0.04;
 
 /// Linear interpolation, matching C++ `lerp(a, b, t) = (1 - t) * a + t * b`.
 /// libslic3r.h:280-285
 #[inline]
-fn lerp(a: CoordF, b: CoordF, t: CoordF) -> CoordF {
+pub fn lerp(a: CoordF, b: CoordF, t: CoordF) -> CoordF {
     // libslic3r.h:284 `return (Number(1) - t) * a + t * b;`: clang (-ffp-contract=on) fuses the left
     // product into the sum. SLICING_LERP_FMA=0 gives the unfused sum this file had before R919.
     if crate::faithful_gate("SLICING_LERP_FMA") {
@@ -332,7 +348,7 @@ fn lerp(a: CoordF, b: CoordF, t: CoordF) -> CoordF {
 /// `is_approx(value, test_value) = |value - test_value| < EPSILON`.
 /// libslic3r.h:287-291
 #[inline]
-fn is_approx(value: CoordF, test_value: CoordF) -> bool {
+pub fn is_approx(value: CoordF, test_value: CoordF) -> bool {
     // libslic3r.h:290
     (value - test_value).abs() < EPSILON
 }
@@ -1056,9 +1072,15 @@ pub fn adjust_layer_series_to_align_object_height(
     true
 }
 
+/// Produce object layers as pairs of low / high layer boundaries, stored into a linear vector: Slicing.cpp
+/// `generate_object_layers(...)` of the engine.
+pub fn generate_object_layers(slicing_params: &SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
+    crate::engine::engine().generate_object_layers(slicing_params, layer_height_profile, is_precise_z_height)
+}
+
 /// Produce object layers as pairs of low / high layer boundaries, stored into a linear vector.
 /// Slicing.cpp:723-779
-pub fn generate_object_layers(
+pub fn generate_object_layers_bambu(
     slicing_params: &SlicingParams,
     layer_height_profile: &[f64],
     is_precise_z_height: bool,
@@ -1449,10 +1471,31 @@ pub mod Slicing {
 }
 
 impl SlicingParams {
+    /// Slicing.cpp `SlicingParameters SlicingParameters::create_from_config(...)` of the engine.
+    pub fn create_from_config(
+        print_config: &SlicingConfig,
+        object_config: &SlicingConfig,
+        object_height: CoordF,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+    ) -> SlicingParams {
+        crate::engine::engine().slicing_parameters_create_from_config(
+            print_config,
+            object_config,
+            object_height,
+            object_extruders,
+            layer_grid_subdivision,
+            layer_grid_multiplier,
+            single_diameter_layering_nozzle,
+        )
+    }
+
     /// Slicing.cpp:63-209 `SlicingParameters SlicingParameters::create_from_config(const PrintConfig &print_config,
     /// const PrintObjectConfig &object_config, coordf_t object_height, const std::vector<unsigned int> &object_extruders,
     /// int layer_grid_subdivision, int layer_grid_multiplier, double single_diameter_layering_nozzle)`.
-    pub fn create_from_config(
+    pub fn create_from_config_bambu(
         print_config: &SlicingConfig,
         object_config: &SlicingConfig,
         object_height: CoordF,
@@ -1618,10 +1661,15 @@ pub fn custom_layer_heights_within_limits(
     layer_config_ranges.iter().all(|range| within_limits(range.1.option("layer_height").and_then(|o| o.get_float().ok()).unwrap_or(0.)))
 }
 
+/// Slicing.cpp `std::vector<coordf_t> layer_height_profile_from_ranges(...)` of the engine.
+pub fn layer_height_profile_from_ranges(slicing_params: &SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<CoordF> {
+    crate::engine::engine().layer_height_profile_from_ranges(slicing_params, layer_config_ranges)
+}
+
 /// Slicing.cpp:233-309 `std::vector<coordf_t> layer_height_profile_from_ranges(const SlicingParameters& slicing_params,
 /// const t_layer_config_ranges& layer_config_ranges)`: converts layer_config_ranges to a layer
 /// height profile. Both are referenced to z=0.
-pub fn layer_height_profile_from_ranges(
+pub fn layer_height_profile_from_ranges_bambu(
     slicing_params: &SlicingParams,
     layer_config_ranges: &crate::model::TLayerConfigRanges,
 ) -> Vec<CoordF> {

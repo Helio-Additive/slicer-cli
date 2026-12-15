@@ -242,13 +242,13 @@ fn eigen_squared_norm3(v: &Vec3d) -> f64 {
 /// squares, a half packet of the first two, `predux`, then the third added), checked against the
 /// pin by `tests/model_native_parity.rs`, lines `f3_`.
 pub fn eigen_squared_norm3f(v: &Vec3f) -> f32 {
-    (v.x * v.x + v.y * v.y) + v.z * v.z
+    crate::triangle_set_sampling::eigen_squared_norm3f(v)
 }
 
 /// Eigen `Vec3f::dot(const Vec3f&)`: as `geometry::eigen::dot3` (a half packet of the first two
 /// products, `predux`, then `pmadd` of the third), lines `f3_` of the same test.
 pub fn eigen_dot3f(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::triangle_set_sampling::eigen_dot3f(a, b)
 }
 
 /// Eigen `Vec3f::normalized()` (Dot.h: `n / sqrt(z)` when `z > 0`, else a copy).

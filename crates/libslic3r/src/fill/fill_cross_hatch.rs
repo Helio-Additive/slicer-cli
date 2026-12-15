@@ -76,20 +76,21 @@ fn generate_one_cycle(progress: f64, period: CoordF) -> Vec<PointF> {
     // FillCrossHatch.cpp:32 — out.reserve(4);
     out.reserve(4);
     // FillCrossHatch.cpp:33 — out.push_back(Vec2d(0.25 * period - offset, offset));
-    out.push(PointF::new(0.25 * period - offset, offset));
+    // (Each product and its sum are one fused operation, clang's -ffp-contract=on.)
+    out.push(PointF::new(0.25f64.mul_add(period, -offset), offset));
     // FillCrossHatch.cpp:34 — out.push_back(Vec2d(0.25 * period + offset, offset));
-    out.push(PointF::new(0.25 * period + offset, offset));
+    out.push(PointF::new(0.25f64.mul_add(period, offset), offset));
     // FillCrossHatch.cpp:35 — out.push_back(Vec2d(0.75 * period - offset, -offset));
-    out.push(PointF::new(0.75 * period - offset, -offset));
+    out.push(PointF::new(0.75f64.mul_add(period, -offset), -offset));
     // FillCrossHatch.cpp:36 — out.push_back(Vec2d(0.75 * period + offset, -offset));
-    out.push(PointF::new(0.75 * period + offset, -offset));
+    out.push(PointF::new(0.75f64.mul_add(period, offset), -offset));
     // FillCrossHatch.cpp:37 — return out;
     out
 }
 
 // FillCrossHatch.cpp:40-108
 //   static Polylines generate_transform_pattern(double inprogress, int direction, coordf_t ingrid_size, coordf_t inwidth, coordf_t inheight)
-fn generate_transform_pattern(
+pub fn generate_transform_pattern(
     inprogress: f64,
     direction: i32,
     ingrid_size: CoordF,
@@ -222,7 +223,7 @@ fn generate_transform_pattern(
 
 // FillCrossHatch.cpp:110-142
 //   static Polylines generate_repeat_pattern(int direction, coordf_t grid_size, coordf_t inwidth, coordf_t inheight)
-fn generate_repeat_pattern(
+pub fn generate_repeat_pattern(
     direction: i32,
     grid_size: CoordF,
     inwidth: CoordF,

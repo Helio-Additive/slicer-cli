@@ -5,6 +5,7 @@ use crate::clipper_utils::{
     offset_ex, opening, shrink, shrink_ex, to_polygons, union_2, union_ex, union_ex_polygons, union_safety_offset, union_safety_offset_ex,
 };
 use crate::config_access::ConfigAccess;
+use crate::fill::{generate_sparse_infill_polylines_for_anchoring, ObjectOfLayers};
 use crate::infill_pattern::InfillPattern;
 use crate::libslic3r::{scale_, scaled_epsilon, std_sort, SCALING_FACTOR};
 use crate::print_object::{
@@ -19,7 +20,7 @@ use libslic3r::geometry::polygon::{get_extents_polygons, to_lines_polygons, to_p
 use libslic3r::geometry::{area_polygons, get_extents_lines, to_lines_polylines, BoundingBox, ExPolygons, Line, Point, Points, Polygon, Polygons, Polylines};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::EPSILON;
-use libslic3r::print_object::{determine_bridging_angle_pin, PrintObject};
+use libslic3r::print_object::PrintObject;
 use libslic3r::surface::{Surface, SurfaceType, Surfaces};
 use libslic3r::Result;
 use std::collections::BTreeMap;
@@ -77,10 +78,10 @@ pub(crate) fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
                     .push((&layer.regions()[c.region].fill_surfaces.surfaces[c.original_surface].expolygon, layer.bottom_z() as f32));
             }
         }
-        this.prepare_adaptive_infill_data(&surfaces_w_bottom_z)
+        this.prepare_adaptive_infill_data_of_spacing(&surfaces_w_bottom_z, crate::fill_adaptive::adaptive_fill_line_spacing(this))
     };
     this.adaptive_fill_octrees = (octrees.0.map(std::sync::Arc::new), octrees.1.map(std::sync::Arc::new));
-    let infill_lines = generate_infill_lines(this, &surfaces_by_layer, lightning_generator.as_deref())?;
+    let infill_lines = generate_infill_lines(this, &surfaces_by_layer, lightning_generator.as_ref())?;
     throw_if_canceled(this)?;
 
     // cluster layers by depth needed for thick bridges. Each cluster is to be processed by single thread sequentially, so that bridges cannot appear one on another
@@ -198,7 +199,7 @@ fn gather_candidates(layers: &[Layer], lidx: usize, dont_filter_internal_bridges
 
 /// PrintObject.cpp:2334-2425, the section for lightning infill: the generator of the lightning infill built on solid
 /// areas grown around the bridges. The fill surfaces are given back as they were.
-fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &SurfacesByLayer) -> Result<Option<Box<Generator>>> {
+fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &SurfacesByLayer) -> Result<Option<Generator>> {
     let mut backup_surfaces = Vec::new();
     for (&lidx, candidates) in surfaces_by_layer {
         if lidx == 0 {
@@ -242,7 +243,7 @@ fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &Surfaces
     }
 
     // Use the modified surfaces to generate expanded lightning anchors
-    let lightning_generator = this.prepare_lightning_infill_data();
+    let lightning_generator = crate::fill_lightning::prepare_lightning_infill_data(this);
     this.lightning_infill_outlines = lightning_generator.as_ref().map(|_| Generator::infill_outlines_of_object(this));
 
     // And now restore carefully the original surfaces
@@ -260,17 +261,10 @@ fn generate_infill_lines(
     lightning_generator: Option<&Generator>,
 ) -> Result<BTreeMap<usize, Polylines>> {
     let layers = &this.layers;
-    let octrees = &this.adaptive_fill_octrees;
-    let object_base_z = layers.first().map_or(0., Layer::bottom_z);
+    let object = ObjectOfLayers::new(this);
+    let octrees = (this.adaptive_fill_octrees.0.as_deref(), this.adaptive_fill_octrees.1.as_deref());
     let layers_to_generate_infill: Vec<usize> = surfaces_by_layer.keys().map(|lidx| lidx - 1).collect();
-    let generate = |lidx: usize, generator: Option<&Generator>| {
-        layers[lidx].generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(
-            object_base_z,
-            octrees.0.as_deref(),
-            octrees.1.as_deref(),
-            generator,
-        )
-    };
+    let generate = |lidx: usize, generator: Option<&Generator>| generate_sparse_infill_polylines_for_anchoring(&layers[lidx], &object, octrees, generator);
     let lines = if lightning_generator.is_some() {
         layers_to_generate_infill.iter().map(|&lidx| generate(lidx, lightning_generator)).collect::<Result<Vec<_>>>()?
     } else {
@@ -347,18 +341,97 @@ fn gather_areas_w_depth(layers: &[Layer], lidx: usize, target_flow_height: f32) 
     diff(layers_sparse_infill.as_slice(), not_sparse_infill.as_slice())
 }
 
-/// PrintObject.cpp:2568-2658 `determine_bridging_angle`: the text of Bambu Studio's. It asks only for the four patterns
-/// named here.
+/// PrintObject.cpp:2542-2627 `determine_bridging_angle`. A direction that the window reaches past the end of the span counts
+/// with half a turn taken off or added, which Bambu Studio's does not do.
 fn determine_bridging_angle(bridged_area: &Polygons, anchors: &[Line], dominant_pattern: InfillPattern, infill_direction: f64) -> f64 {
-    use libslic3r::print_config::InfillPattern as Shared;
-    let pattern = match dominant_pattern {
-        InfillPattern::Honeycomb3D => Shared::Honeycomb3D,
-        InfillPattern::CrossHatch => Shared::CrossHatch,
-        InfillPattern::HilbertCurve => Shared::HilbertCurve,
-        InfillPattern::OctagramSpiral => Shared::OctagramSpiral,
-        _ => Shared::Line,
-    };
-    determine_bridging_angle_pin(bridged_area, anchors, pattern, infill_direction)
+    let lines_tree = LinesDistancer::new(anchors.to_vec());
+
+    // Check it the infill that require a fixed infill angle.
+    match dominant_pattern {
+        InfillPattern::Honeycomb3D | InfillPattern::CrossHatch => return (infill_direction + 45.0) * 2.0 * PI / 360.,
+        _ => {}
+    }
+
+    // std::map<double, int>: the angles lie above 0, where the bits sort as the numbers do.
+    let mut counted_directions: BTreeMap<u64, i32> = BTreeMap::new();
+    let scaled_2 = libslic3r::scaled(2.0) as f64;
+    // Without anchors the C++ would read a line that is not there; nothing is counted then.
+    for p in bridged_area.iter().filter(|_| !anchors.is_empty()) {
+        let mut acc_distance = 0.0_f64;
+        for segment in p.points.windows(2) {
+            let start = [segment[0].x as f64, segment[0].y as f64];
+            let next = [segment[1].x as f64, segment[1].y as f64];
+            // vector from next to current
+            let mut v = [next[0] - start[0], next[1] - start[1]];
+            let squared_norm = v[0] * v[0] + v[1] * v[1];
+            let dist_to_next = squared_norm.sqrt();
+            acc_distance += dist_to_next;
+            if acc_distance > scaled_2 {
+                acc_distance = 0.0;
+                if squared_norm > 0. {
+                    v = [v[0] / dist_to_next, v[1] / dist_to_next];
+                }
+                let lines_count = (dist_to_next / scaled_2).ceil() as i32;
+                let step_size = (dist_to_next / lines_count as f64) as f32;
+                for i in 0..lines_count {
+                    let along = (i as f32 * step_size) as f64;
+                    let a = Point::new((start[0] + v[0] * along) as i64, (start[1] + v[1] * along) as i64);
+                    let (_distance, index, _p) = lines_tree.distance_from_lines_extra::<false>(a);
+                    let mut angle = lines_tree.get_line(index).orientation();
+                    if angle > PI {
+                        angle -= PI;
+                    }
+                    angle += PI * 0.5;
+                    *counted_directions.entry(angle.to_bits()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let counted_directions: Vec<(f64, i32)> = counted_directions.into_iter().map(|(angle, count)| (f64::from_bits(angle), count)).collect();
+
+    let mut best_dir = (0.0_f64, 0_i32);
+    // sliding window accumulation
+    for dir in &counted_directions {
+        let mut score_acc = 0_i32;
+        let mut dir_acc = 0.0_f64;
+        let window_start_angle = dir.0 - PI * 0.1;
+        let window_end_angle = dir.0 + PI * 0.1;
+        for dirs_window in counted_directions.iter().filter(|d| d.0 >= window_start_angle && d.0 <= window_end_angle) {
+            dir_acc = dirs_window.0.mul_add(dirs_window.1 as f64, dir_acc);
+            score_acc += dirs_window.1;
+        }
+        // current span of directions is 0.5 PI to 1.5 PI (due to the aproach.). Edge values should also account for the
+        //  opposite direction.
+        if window_start_angle < 0.5 * PI {
+            let from = 1.5 * PI - (0.5 * PI - window_start_angle);
+            for dirs_window in counted_directions.iter().filter(|d| d.0 >= from) {
+                dir_acc = (dirs_window.0 - PI).mul_add(dirs_window.1 as f64, dir_acc);
+                score_acc += dirs_window.1;
+            }
+        }
+        if window_start_angle > 1.5 * PI {
+            let to = window_start_angle - 1.5 * PI;
+            for dirs_window in counted_directions.iter().filter(|d| d.0 <= to) {
+                dir_acc = (dirs_window.0 + PI).mul_add(dirs_window.1 as f64, dir_acc);
+                score_acc += dirs_window.1;
+            }
+        }
+
+        if score_acc > best_dir.1 {
+            best_dir = (dir_acc / score_acc as f64, score_acc);
+        }
+    }
+    let mut bridging_angle = best_dir.0;
+    if bridging_angle == 0. {
+        bridging_angle = 0.001;
+    }
+    match dominant_pattern {
+        InfillPattern::HilbertCurve => bridging_angle += 0.25 * PI,
+        InfillPattern::OctagramSpiral => bridging_angle += (1.0 / 16.0) * PI,
+        _ => {}
+    }
+
+    bridging_angle
 }
 
 /// `std::upper_bound` over `len` elements, `value_before(i)` being the comparison of the value with the element `i`.

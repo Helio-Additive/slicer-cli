@@ -28,7 +28,7 @@ pub(crate) fn fill_surface_single(this: &mut Fill, params: &FillParams, _directi
         this.base.spacing = unscale_(distance as f64);
     }
 
-    let mut loops: Polygons = to_polygons(&expolygon);
+    let mut loops: Polygons = expolygon.to_polygons();
     let mut last = vec![expolygon];
     while !last.is_empty() {
         last = offset2_ex(last.as_slice(), -(distance + min_spacing / 2) as f32, (min_spacing / 2) as f32);

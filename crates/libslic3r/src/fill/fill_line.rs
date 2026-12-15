@@ -104,8 +104,21 @@ impl FillLine {
         params: &FillParams,
         _thickness_layers: u32,
         direction: &(f32, Point),
+        expolygon: ExPolygon,
+        polylines_out: &mut Vec<Polyline>,
+    ) {
+        self.fill_surface_single(params, direction, expolygon, polylines_out, !params.dont_connect())
+    }
+
+    /// `_fill_surface_single` with the condition of FillLine.cpp:79 as a parameter: whether the lines are put out when they
+    /// are not to be connected is different from engine to engine.
+    pub fn fill_surface_single(
+        &mut self,
+        params: &FillParams,
+        direction: &(f32, Point),
         mut expolygon: ExPolygon,
         polylines_out: &mut Vec<Polyline>,
+        connect: bool,
     ) {
         // FillLine.cpp:17
         // rotate polygons so that we can work with vertical lines here
@@ -261,7 +274,7 @@ impl FillLine {
         // FillLine.cpp:78
         // connect lines
         // FillLine.cpp:79
-        if !params.dont_connect() && !polylines.is_empty() {
+        if connect && !polylines.is_empty() {
             // prevent calling leftmost_point() on empty collections
             // FillLine.cpp:80
             // offset the expolygon by max(min_spacing/2, extra)

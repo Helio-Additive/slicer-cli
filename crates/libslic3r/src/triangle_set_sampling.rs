@@ -70,9 +70,13 @@ pub fn eigen_cross3f(u: &Vec3f, w: &Vec3f) -> Vec3f {
     )
 }
 
-/// `Vec3f::squaredNorm` as the C++ build evaluates it: `(x * x + y * y) + z * z`, unfused.
+/// `Vec3f::squaredNorm` as the C++ build evaluates it: `(x * x + y * y) + z * z`, unfused; with Eigen 3.3
+/// `x * x + (y * y + z * z)` ([`crate::engine::Engine::eigen_3_3`]).
 #[inline]
 pub fn eigen_squared_norm3f(v: &Vec3f) -> f32 {
+    if crate::engine::eigen_3_3() {
+        return v.x * v.x + (v.y * v.y + v.z * v.z);
+    }
     (v.x * v.x + v.y * v.y) + v.z * v.z
 }
 
@@ -92,9 +96,13 @@ pub fn eigen_normalized3f(v: &Vec3f) -> Vec3f {
 /// `Vec3f::dot` as the C++ build evaluates it: the first two products are added
 /// and the third is fused in, `fma(a.z, b.z, a.x * b.x + a.y * b.y)`. Found
 /// against the C++ on the Benchy's 112,662 vertices (R880); the unfused order
-/// of `squaredNorm` is wrong for it on 17,080 of them.
+/// of `squaredNorm` is wrong for it on 17,080 of them. With Eigen 3.3 nothing is fused and the sum is
+/// the one of [`eigen_squared_norm3f`].
 #[inline]
 pub fn eigen_dot3f(a: &Vec3f, b: &Vec3f) -> f32 {
+    if crate::engine::eigen_3_3() {
+        return a.x * b.x + (a.y * b.y + a.z * b.z);
+    }
     a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
 }
 

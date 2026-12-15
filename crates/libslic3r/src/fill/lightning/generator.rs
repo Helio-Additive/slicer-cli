@@ -589,6 +589,33 @@ impl Generator {
         this
     }
 
+    /// `Generator::Generator(const PrintObject &, ...)` with what it takes of the configuration as parameters: the widths are
+    /// read differently from engine to engine.
+    pub fn new_with_parameters(
+        infill_extrusion_width: f32,
+        supporting_radius: Coord,
+        layer_thickness: f64,
+        infill_outlines: &[Vec<Polygon>],
+        throw_on_cancel_callback: &dyn Fn(),
+    ) -> Self {
+        let mut this = Generator { m_infill_extrusion_width: infill_extrusion_width, m_supporting_radius: supporting_radius, ..Default::default() };
+        this.set_layer_thickness(layer_thickness);
+        this.generate_initial_internal_overhangs_from_outlines(infill_outlines, throw_on_cancel_callback);
+        this.generate_trees_from_outlines(infill_outlines.to_vec(), throw_on_cancel_callback);
+        this
+    }
+
+    /// Generator.cpp:89-94
+    fn set_layer_thickness(&mut self, layer_thickness: f64) {
+        // doubles assigned to coord_t members
+        let lightning_infill_overhang_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        let lightning_infill_prune_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        let lightning_infill_straightening_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
+        self.m_wall_supporting_radius = (layer_thickness * lightning_infill_overhang_angle.tan()) as Coord;
+        self.m_prune_length = (layer_thickness * lightning_infill_prune_angle.tan()) as Coord;
+        self.m_straightening_max_distance = (layer_thickness * lightning_infill_straightening_angle.tan()) as Coord;
+    }
+
     /// Generator.cpp:68-94: the members the constructor sets from the object's configuration.
     fn with_object_parameters(print_object: &PrintObject) -> Self {
         let mut this = Generator::default();
@@ -622,13 +649,7 @@ impl Generator {
         let percent = sparse_infill_density_percent(region_config.fill_density);
         this.m_supporting_radius = (((this.m_infill_extrusion_width as Coord) * 100) as f64 / percent) as Coord;
 
-        // Generator.cpp:89-94: doubles assigned to coord_t members
-        let lightning_infill_overhang_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
-        let lightning_infill_prune_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
-        let lightning_infill_straightening_angle: f64 = std::f64::consts::PI / 4.0; // 45 degrees
-        this.m_wall_supporting_radius = (layer_thickness * lightning_infill_overhang_angle.tan()) as Coord;
-        this.m_prune_length = (layer_thickness * lightning_infill_prune_angle.tan()) as Coord;
-        this.m_straightening_max_distance = (layer_thickness * lightning_infill_straightening_angle.tan()) as Coord;
+        this.set_layer_thickness(layer_thickness);
 
         this
     }

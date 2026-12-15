@@ -409,7 +409,7 @@ impl Fill<'_> {
 
         // define flow spacing according to requested density
         if params.bridge_edge_anchor {
-            bridge_edge_anchor_grid(&poly_with_offset, scale_(params.flow.width) as Coord, &mut line_spacing, &mut bounding_box);
+            bridge_edge_anchor_grid(&poly_with_offset, scale_(params.flow.width()) as Coord, &mut line_spacing, &mut bounding_box);
         } else if params.full_infill() && !params.dont_adjust {
             line_spacing = SharedFill::_adjust_solid_spacing(bounding_box_src.max.x - bounding_box_src.min.x, line_spacing);
             self.base.spacing = unscale_(line_spacing as f64);
@@ -694,7 +694,7 @@ impl Fill<'_> {
                 // calculate actual flow from spacing (which might have been adjusted by the infill
                 // pattern generator)
                 let (flow_mm3_per_mm, flow_width) = self.actual_flow(&flow, params)?;
-                extrusion_entities_append_paths(&mut eec.entities, polylines, params.extrusion_role, flow_mm3_per_mm, flow_width as f32, flow.height as f32);
+                extrusion_entities_append_paths(&mut eec.entities, polylines, params.extrusion_role, flow_mm3_per_mm, flow_width as f32, flow.height() as f32);
             }
             if !params.can_reverse {
                 eec.entities.iter_mut().for_each(set_reverse);

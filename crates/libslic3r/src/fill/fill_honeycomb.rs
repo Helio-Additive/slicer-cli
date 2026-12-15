@@ -149,6 +149,23 @@ impl FillHoneycomb {
         expolygon: ExPolygon,
         polylines_out: &mut Vec<Polyline>,
     ) {
+        let all_polylines = self.hexagons(params, direction, &expolygon);
+
+        // FillHoneycomb.cpp:79 — all_polylines = intersection_pl(std::move(all_polylines), expolygon);
+        let all_polylines: Vec<Polyline> =
+            intersection_pl(&all_polylines, std::slice::from_ref(&expolygon));
+        // FillHoneycomb.cpp:80 — if (params.dont_connect() || all_polylines.size() <= 1)
+        if params.dont_connect() || all_polylines.len() <= 1 {
+            // FillHoneycomb.cpp:81 — append(polylines_out, chain_polylines(std::move(all_polylines)));
+            append(polylines_out, chain_polylines(all_polylines, None));
+        } else {
+            // FillHoneycomb.cpp:83 — connect_infill(std::move(all_polylines), expolygon, polylines_out, this->spacing, params);
+            connect_infill_expolygon(all_polylines, &expolygon, self.spacing, params, polylines_out);
+        }
+    }
+
+    /// FillHoneycomb.cpp:16-77: the lines of the hexagons over the bounding box of the expolygon, before they are clipped.
+    pub fn hexagons(&mut self, params: &FillParams, direction: &(f32, Point), expolygon: &ExPolygon) -> Vec<Polyline> {
         // FillHoneycomb.cpp:16 — cache hexagons math
         // FillHoneycomb.cpp:17
         let cache_id = CacheID::new(params.density as f32, self.spacing);
@@ -296,18 +313,7 @@ impl FillHoneycomb {
         // FillHoneycomb.cpp:76 — Apply multiline offset if needed
         // FillHoneycomb.cpp:77 — multiline_fill(all_polylines, params, 1.1 * spacing);
         multiline_fill(&mut all_polylines, params, (1.1 * self.spacing) as f32);
-
-        // FillHoneycomb.cpp:79 — all_polylines = intersection_pl(std::move(all_polylines), expolygon);
-        let all_polylines: Vec<Polyline> =
-            intersection_pl(&all_polylines, std::slice::from_ref(&expolygon));
-        // FillHoneycomb.cpp:80 — if (params.dont_connect() || all_polylines.size() <= 1)
-        if params.dont_connect() || all_polylines.len() <= 1 {
-            // FillHoneycomb.cpp:81 — append(polylines_out, chain_polylines(std::move(all_polylines)));
-            append(polylines_out, chain_polylines(all_polylines, None));
-        } else {
-            // FillHoneycomb.cpp:83 — connect_infill(std::move(all_polylines), expolygon, polylines_out, this->spacing, params);
-            connect_infill_expolygon(all_polylines, &expolygon, self.spacing, params, polylines_out);
-        }
+        all_polylines
     }
 }
 

@@ -23,7 +23,7 @@ use libslic3r::kd_tree_indirect::{find_closest_point_eps, KDTreeIndirect};
 use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::print_object::PrintObject;
-use libslic3r::triangle_set_sampling::eigen_dot3f;
+use libslic3r::triangle_set_sampling::{eigen_dot3f, eigen_squared_norm3f};
 use libslic3r::utils::next_idx_modulo;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -224,7 +224,7 @@ fn process_perimeter_polygon(
 
         if orig_point {
             let pos_of_next = orig_polygon_points.front().copied().unwrap_or(first);
-            let distance_to_next = (position - pos_of_next).norm();
+            let distance_to_next = norm3f(&(position - pos_of_next));
             if global_model_info.is_enforced(&position, distance_to_next) {
                 let vec_to_next = eigen_normalized_3f(pos_of_next - position);
                 let step_size = ENFORCER_OVERSAMPLING_DISTANCE;
@@ -453,7 +453,7 @@ fn pick_random_seam_point(layer: &mut LayerSeams, start_index: usize) {
     }
     let viable = |index: usize| {
         let edge = perimeter_points[if index == end_index - 1 { start_index } else { index + 1 }].position - perimeter_points[index].position;
-        Viable { index, edge_length: edge.norm(), edge }
+        Viable { index, edge_length: norm3f(&edge), edge }
     };
     let mut viables: Vec<Viable> = Vec::new();
 
@@ -587,7 +587,7 @@ fn find_next_seam_in_layer(
     let mut best_nearby_point_index = *nearby_points_indices.first()?;
     let mut nearest_point_index = best_nearby_point_index;
     let projected_xy = projected_position.xy();
-    let squared_distance = |index: usize| (layer.points[index].position - projected_position).norm_squared();
+    let squared_distance = |index: usize| eigen_squared_norm3f(&(layer.points[index].position - projected_position));
 
     // Now find best nearby point, nearest point, and corresponding indices
     for &nearby_point_index in &nearby_points_indices {
@@ -754,7 +754,7 @@ fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &S
                 weight += 3.0;
             }
             weights.push(weight);
-            total_length = curling_influence.mul_add((last_point_pos - current.position).norm(), total_length);
+            total_length = curling_influence.mul_add(norm3f(&(last_point_pos - current.position)), total_length);
             last_point_pos = current.position;
         }
 
@@ -788,6 +788,11 @@ fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &S
             perimeter.finalized = true;
         }
     }
+}
+
+/// `Vec3f::norm()`
+fn norm3f(v: &Vec3f) -> f32 {
+    eigen_squared_norm3f(v).sqrt()
 }
 
 /// `Point::new_scale(p.x(), p.y())`
@@ -935,7 +940,7 @@ impl SeamPlacer {
             let index_of_next = if seam_index == perimeter.end_index - 1 { perimeter.start_index } else { seam_index + 1 };
 
             // seam is on perimeter point, in concave angles
-            if (seam_position - perimeter_point.position).norm_squared() < depth && (perimeter_point.local_ccw_angle as f64) < -EPSILON {
+            if eigen_squared_norm3f(&(seam_position - perimeter_point.position)) < depth && (perimeter_point.local_ccw_angle as f64) < -EPSILON {
                 // In this case, we are at internal perimeter, where the external perimeter has seam in concave angle. We want to align
                 // the internal seam into the concave corner, and not on the perpendicular projection on the closest edge (which is
                 // what the split_at function does)

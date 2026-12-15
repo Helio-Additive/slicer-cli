@@ -11,13 +11,17 @@ use crate::infill_pattern::InfillPattern;
 use crate::layer_region_surfaces::{prepare_fill_surfaces, process_external_surfaces, slices_to_fill_surfaces_clipped};
 use crate::libslic3r::{scaled_epsilon, SCALING_FACTOR};
 use crate::perimeter_generator::union_ex_2;
+use crate::print::volume_extruders;
+use crate::print_config::enums::BrimType;
 use crate::print_object_bridge_over_infill::bridge_over_infill;
+use crate::print_region::collect_object_printing_extruders;
 use libslic3r::clipper::JoinType;
 use libslic3r::clipper_utils::cpp::{offset2, Intersection, Offset2Ex, Opening, ShrinkEx};
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::{ExPolygon, ExPolygons, Polygons};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::EPSILON;
+use libslic3r::print::faithful as pf;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::{PrintObject, PrintObjectStep};
 use libslic3r::stage_dump::pp_typed;
@@ -1210,4 +1214,80 @@ fn combine_infill(this: &mut PrintObject) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Print.hpp:418-422 `bool PrintObject::has_brim() const`
+pub(crate) fn has_brim(this: &pf::PrintObject, print: &pf::Print) -> bool {
+    let config = this.config();
+    let brim_type = config.int("brim_type");
+    ((brim_type != BrimType::BtNoBrim as i32 && config.float("brim_width") > 0.)
+        || brim_type == BrimType::BtAutoBrim as i32
+        || (brim_type == BrimType::BtPainted as i32 && !this.model_object(print).brim_points.is_empty()))
+        && !this.has_raft()
+}
+
+/// PrintObject.cpp:3365-3384 `std::vector<unsigned int> PrintObject::object_extruders() const`: 0-based indices of extruders
+/// used to print the object (without brim, support and other helper extrusions).
+pub fn object_extruders(this: &pf::PrintObject, print: &pf::Print) -> Vec<u32> {
+    let mut extruders = Vec::new();
+
+    //Orca: Collect extruders from all regions.
+    let print_has_brim = has_brim(this, print) || print.m_objects.iter().any(|object| has_brim(object, print));
+    for region in this.all_regions() {
+        collect_object_printing_extruders(print.config(), region.borrow().config(), print_has_brim, &mut extruders);
+    }
+
+    let mo = this.model_object(print);
+    for mv in &mo.volumes {
+        for extruder in volume_extruders(mv, mo) {
+            debug_assert!(extruder > 0);
+            extruders.push((extruder - 1) as u32);
+        }
+    }
+    extruders.sort_unstable();
+    extruders.dedup();
+    extruders
+}
+
+/// PrintObject.cpp:3860-3968 `bool PrintObject::update_layer_height_profile(const ModelObject &model_object, const
+/// SlicingParameters &slicing_parameters, std::vector<coordf_t> &layer_height_profile, const PrintObject *print_object)`
+/// without a print object. With one, the C++ also lays the height ranges of the mixed filaments
+/// (`mixed_filament_definitions`, which the G-code export refuses) and those of `dithering_z_step_size` where
+/// `dithering_step_painted_zones_only` is off.
+pub fn update_layer_height_profile(
+    model_object: &libslic3r::model::ModelObject,
+    slicing_parameters: &libslic3r::slicing::SlicingParams,
+    layer_height_profile: &mut Vec<f64>,
+) -> bool {
+    let mut updated = false;
+
+    if layer_height_profile.is_empty() {
+        *layer_height_profile = model_object.layer_height_profile.get();
+        // The layer height returned is sampled with high density for the UI layer height painting
+        // and smoothing tool to work.
+        updated = true;
+    }
+
+    // Verify the layer_height_profile.
+    if !layer_height_profile.is_empty()
+        // Must not be of even length.
+        && ((layer_height_profile.len() & 1) != 0
+            // Last entry must be at the top of the object.
+            || (layer_height_profile[layer_height_profile.len() - 2] - slicing_parameters.object_print_z_uncompensated_max + slicing_parameters.object_print_z_min).abs()
+                > 1e-3)
+    {
+        layer_height_profile.clear();
+    }
+
+    // A differing first layer height must NOT force regeneration: doing so discards a valid
+    // variable layer height profile (e.g. loaded from a 3MF) and replaces it with a fixed-height
+    // profile. The first layer height is applied separately in generate_object_layers(), which
+    // hard-codes the first layer, so the profile's first segment does not need to match it here.
+    if layer_height_profile.is_empty() {
+        *layer_height_profile = crate::slicing::layer_height_profile_from_ranges(slicing_parameters, &model_object.layer_config_ranges);
+        // The layer height profile is already compressed.
+        updated = true;
+    }
+
+    updated
 }

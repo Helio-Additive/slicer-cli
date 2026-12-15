@@ -24,7 +24,7 @@ pub(crate) fn fill_surface_extrusion(this: &Fill, params: &FillParams, out: &mut
         let min_spacing = params.flow.scaled_spacing();
 
         let loops_count = bbox_size.x.max(bbox_size.y) / min_spacing + 1;
-        let polygons: Polygons = to_polygons(expolygon);
+        let polygons: Polygons = expolygon.to_polygons();
 
         let input_params = wall_tool_paths_params(this, |_| 0.4);
         let mut wall_tool_paths = WallToolPaths::new(polygons, min_spacing, min_spacing, loops_count as usize, 0, params.layer_height, input_params);

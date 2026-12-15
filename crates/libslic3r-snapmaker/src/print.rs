@@ -6,10 +6,11 @@
 use crate::config_access::ConfigAccess;
 use crate::extruder::{Extruder, SharedExtrusion};
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
+use crate::print_apply::print_config_diffs;
 use crate::print_config::enums::{BrimType, DraftShield, SkirtType};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
-use libslic3r::config::{CfgResult, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
 use libslic3r::flow::{Flow, FlowRole};
@@ -18,7 +19,7 @@ use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
 use libslic3r::model::{Model, ModelInstance, ModelObject, ModelVolume, ModelVolumeType};
 use libslic3r::placeholder_parser::PlaceholderParser;
-use libslic3r::print_config::config_def::{print_config_def, DynamicPrintConfig};
+use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_config::enums::PrintSequence;
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
@@ -27,9 +28,6 @@ use std::collections::HashMap;
 
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
-
-/// `LongRectrationLevel::EnableFilament` (PrintConfig.hpp:151-156)
-const LONG_RETRACTION_ENABLE_FILAMENT: i32 = 2;
 
 /// Print.cpp:2780-2809 `Print::export_gcode`. The output path is the command line's, not a template.
 pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Path) -> libslic3r::Result<()> {
@@ -159,7 +157,11 @@ impl<'a> Print<'a> {
         let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
-        print_config_diffs(&mut m_config, &m_full_print_config, &mut m_filament_overrides).map_err(|e| e.to_string())?;
+        // PrintApply.cpp:1329-1376: `m_config` gets the values that changed, then the filaments' retraction values.
+        let plate_index = usize::try_from(model.curr_plate_index).unwrap_or(0);
+        let print_diff = print_config_diffs(&m_config, &m_full_print_config, &mut m_filament_overrides, plate_index).map_err(|e| e.to_string())?;
+        m_config.apply_only(&m_full_print_config, &print_diff, true).map_err(|e| e.to_string())?;
+        m_config.apply(&m_filament_overrides, true).map_err(|e| e.to_string())?;
         let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, &m_full_print_config).get().clone();
 
         // One live PrintObject stands for one instance.
@@ -887,32 +889,6 @@ impl<'a> Print<'a> {
     }
 }
 
-/// PrintApply.cpp `print_config_diffs()`: `m_config` gets `new_full_config`'s values with the retraction values of
-/// the filaments over the printer's, which are kept in `filament_overrides` too.
-fn print_config_diffs(config: &mut DynamicPrintConfig, new_full_config: &DynamicPrintConfig, filament_overrides: &mut DynamicPrintConfig) -> CfgResult<()> {
-    let filament_level = new_full_config.int("enable_long_retraction_when_cut") == LONG_RETRACTION_ENABLE_FILAMENT;
-    for opt_key in print_config_def().extruder_retract_keys() {
-        if !config.has(opt_key) {
-            continue;
-        }
-        let (Some(opt_new), Some(opt_new_filament)) = (new_full_config.option(opt_key), new_full_config.option(&format!("filament_{opt_key}"))) else {
-            continue;
-        };
-        if opt_new_filament.is_nil() {
-            continue;
-        }
-        let when_cut = opt_key == "long_retractions_when_cut" || opt_key == "retraction_distances_when_cut";
-        if when_cut && !filament_level {
-            continue;
-        }
-        let mut opt_copy = ConfigOption::clone(opt_new);
-        opt_copy.apply_override(opt_new_filament, &mut Vec::new())?;
-        config.set_key_value(opt_key, ConfigOption::clone(&*opt_copy));
-        filament_overrides.set_key_value(opt_key, opt_copy);
-    }
-    Ok(())
-}
-
 fn region_key(layerm: &LayerRegion) -> usize {
     layerm as *const LayerRegion as usize
 }
@@ -928,7 +904,7 @@ pub fn raft_layers(object: &PrintObject) -> usize {
 }
 
 /// Model.cpp:2699-2737 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
-fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
+pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
     if matches!(
         volume.type_(),
         ModelVolumeType::Invalid | ModelVolumeType::NegativeVolume | ModelVolumeType::SupportBlocker | ModelVolumeType::SupportEnforcer

@@ -47,6 +47,11 @@ pub trait Engine: Send + Sync {
     /// `lrint`, halves to even.
     fn point_rounds_half_away(&self) -> bool;
 
+    /// Whether the engine is built with the Eigen 3.3 of its own sources. The sum of three `float` products is
+    /// `x + (y + z)` there (Redux.h `redux_novec_unroller`); the later versions take the first two as a packet,
+    /// `(x + y) + z`, and fuse the third product of a dot product (InnerProduct.h).
+    fn eigen_3_3(&self) -> bool;
+
     /// The ClipperLib the engine's polygon operations run on (the head of its clipper.cpp).
     fn clipper_lib(&self) -> ClipperLib;
 
@@ -213,6 +218,14 @@ pub trait Engine: Send + Sync {
     /// `num_extruders > 1 && this->is_mm_painted()`. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
     fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>>;
 
+    /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
+    /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
+
+    /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
+    /// `disable_unused_prime_tower`).
+    fn front_end_disables_unused_prime_tower(&self) -> bool;
+
     /// `void Layer::make_perimeters()` (Layer.cpp): the walls, the gap fill and the fill surfaces of every region of the layer,
     /// with `LayerRegion::make_perimeters` and PerimeterGenerator.cpp below it. `object_layers` is described at
     /// `Layer::make_perimeters_in_object`.
@@ -233,6 +246,89 @@ pub trait Engine: Send + Sync {
     /// combined over several layers, from the slices and the perimeters.
     fn print_object_prepare_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
 
+    /// `PrintObject::infill()` (PrintObject.cpp) with `Layer::make_fills()` (Fill/Fill.cpp) below it: the fills of every
+    /// layer.
+    fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// `PrintObject::ironing()` (PrintObject.cpp) with `Layer::make_ironing()` (Fill/Fill.cpp) below it.
+    fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// `make_brim()` (Brim.cpp) of the print whose first layers are done: the brim of every object and of its supports in print
+    /// coordinates, and the area they cover. `obj_print_vec` has the filament of every object's outer wall, `extruder_params`
+    /// and `print_speed_map` are the static tables of `Model`.
+    #[allow(clippy::too_many_arguments)]
+    fn make_brim(
+        &self,
+        print: &mut crate::print::faithful::Print,
+        islands_area: &mut crate::geometry::Polygons,
+        brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+        support_brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+        obj_print_vec: &[(crate::object_id::ObjectID, u32)],
+        print_extruders: &[u32],
+        extruder_params: &std::collections::BTreeMap<usize, crate::model::ExtruderParams>,
+        print_speed_map: &crate::model::GlobalSpeedMap,
+    ) -> crate::flow::FlowResult<()>;
+
+    /// The end of `improve_ordering_by_two_exchanges_with_segment_flipping()` (ShortestPath.cpp), below `chain_polylines`:
+    /// `out` is the order that two exchanges have shortened. Bambu Studio throws it away.
+    fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut crate::geometry::Polylines, out: crate::geometry::Polylines);
+
+    /// The entities that `chain_and_reorder_extrusion_entities()` (ShortestPath.cpp) keeps: it erases the others before it
+    /// chains.
+    fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool;
+
+    /// `SlicingParameters::create_from_config()` (Slicing.cpp): the layer heights, the gaps and the raft of one object. The
+    /// grid and the single nozzle are Bambu Studio's multi-diameter layering.
+    fn slicing_parameters_create_from_config(
+        &self,
+        print_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+    ) -> crate::slicing::SlicingParams;
+
+    /// `layer_height_profile_from_ranges()` (Slicing.cpp): the height profile of an object from its height ranges.
+    fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64>;
+
+    /// `generate_object_layers()` (Slicing.cpp): the bottom and the top of every layer of an object.
+    fn generate_object_layers(&self, slicing_params: &crate::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64>;
+
+    /// `PrintObject::update_layer_height_profile()` (PrintObject.cpp): the height profile of an object, from the one the maker
+    /// drew or from its height ranges. `out_nozzle_range_reset` says that a drawn one was dropped.
+    fn update_layer_height_profile(
+        &self,
+        model_object: &crate::model::ModelObject,
+        slicing_parameters: &crate::slicing::SlicingParams,
+        layer_height_profile: &mut Vec<f64>,
+        out_nozzle_range_reset: &mut bool,
+    ) -> bool;
+
+    /// `PrintObject::_generate_support_material()` (PrintObject.cpp) with Support/ below it: the support layers of one
+    /// object. `this` is the object `idx` of `print`, taken out of it.
+    fn print_object_generate_support_material(
+        &self,
+        this: &mut crate::print::faithful::PrintObject,
+        idx: usize,
+        print: &crate::print::faithful::Print,
+        fill_factory: &dyn crate::support::support_common::SupportFillFactory,
+    ) -> crate::Result<()>;
+
+    /// `PrintObjectSupportMaterial::trim_support_layers_by_object()` (Support/SupportMaterial.cpp): takes the object and the
+    /// gap around it out of the support layers.
+    fn trim_support_layers_by_object(
+        &self,
+        this: &crate::support::support_material::material::PrintObjectSupportMaterial<'_>,
+        object: &crate::print::faithful::PrintObject,
+        support_layers: &crate::support::support_layer::SupportGeneratorLayersPtr,
+        gap_extra_above: f64,
+        gap_extra_below: f64,
+        gap_xy: f64,
+        layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
+    );
+
     /// `std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ...)` (Print.cpp) with
     /// `GCode::do_export()` (GCode.cpp) below it: the G-code of the finished print, written to `output_path`.
     fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()>;
@@ -244,6 +340,22 @@ pub trait Engine: Send + Sync {
     /// The fields of those three structs for which the engine has the option in another form, or under another name: the
     /// key of the field and the value it reads as. `config` is the whole configuration.
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
+}
+
+/// What the front end's steps on the settings of a plate ask about the job.
+pub struct FrontEndJob<'a> {
+    /// The plate's objects; `None` for one object without settings of its own.
+    pub model: Option<&'a crate::model::Model>,
+    /// `Print::objects().size()` once the settings are applied.
+    pub objects: usize,
+    /// The input is a model file, not a project.
+    pub model_file: bool,
+    /// The place of the prime tower was given with the job.
+    pub tower_given: bool,
+    /// The objects were arranged.
+    pub arranged: bool,
+    /// The plate, from 0.
+    pub plate_index: usize,
 }
 
 /// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
@@ -277,6 +389,14 @@ static POINT_ROUNDS_HALF_AWAY: AtomicBool = AtomicBool::new(false);
 #[inline(always)]
 pub(crate) fn point_rounds_half_away() -> bool {
     POINT_ROUNDS_HALF_AWAY.load(Ordering::Relaxed)
+}
+
+// The installed engine's answer to `eigen_3_3`, kept here for the same reason.
+static EIGEN_3_3: AtomicBool = AtomicBool::new(false);
+
+#[inline(always)]
+pub(crate) fn eigen_3_3() -> bool {
+    EIGEN_3_3.load(Ordering::Relaxed)
 }
 
 #[inline(always)]
@@ -322,6 +442,7 @@ pub fn install(engine: &'static dyn Engine) -> Result<(), AlreadyInstalled> {
         UNITS_PER_MM.store((1.0 / scale).round().to_bits(), Ordering::Relaxed);
         CLIPPER_LIB.store(engine.clipper_lib() as u8, Ordering::Relaxed);
         POINT_ROUNDS_HALF_AWAY.store(engine.point_rounds_half_away(), Ordering::Relaxed);
+        EIGEN_3_3.store(engine.eigen_3_3(), Ordering::Relaxed);
         engine
     });
     // The key is what tells the apps apart; two engine values without fields may share an address.
@@ -398,6 +519,9 @@ mod bambu_pin {
         }
         fn point_rounds_half_away(&self) -> bool {
             false // Point.hpp:179
+        }
+        fn eigen_3_3(&self) -> bool {
+            false
         }
         fn clipper_lib(&self) -> super::ClipperLib {
             super::ClipperLib::V6_2_9 // src/clipper/clipper.cpp:4
@@ -550,6 +674,12 @@ mod bambu_pin {
         fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>> {
             None
         }
+        fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
+            None
+        }
+        fn front_end_disables_unused_prime_tower(&self) -> bool {
+            true
+        }
         fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {
             this.make_perimeters_in_object_bambu(object_layers)
         }
@@ -565,6 +695,88 @@ mod bambu_pin {
         }
         fn print_object_prepare_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.prepare_infill_bambu()
+        }
+        fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
+            this.infill_bambu()
+        }
+        fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
+            this.ironing_bambu()
+        }
+        fn make_brim(
+            &self,
+            print: &mut crate::print::faithful::Print,
+            islands_area: &mut crate::geometry::Polygons,
+            brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+            support_brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+            obj_print_vec: &[(crate::object_id::ObjectID, u32)],
+            print_extruders: &[u32],
+            extruder_params: &std::collections::BTreeMap<usize, crate::model::ExtruderParams>,
+            print_speed_map: &crate::model::GlobalSpeedMap,
+        ) -> crate::flow::FlowResult<()> {
+            crate::brim::loops::make_brim_map(print, None, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
+        }
+        fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut crate::geometry::Polylines, out: crate::geometry::Polylines) {
+            crate::shortest_path::improve_ordering_by_two_exchanges_with_segment_flipping_bambu(polylines, out)
+        }
+        fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool {
+            crate::shortest_path::extrusion_entity_has_endpoints_bambu(entity)
+        }
+        fn slicing_parameters_create_from_config(
+            &self,
+            print_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_height: f64,
+            object_extruders: &[u32],
+            layer_grid_subdivision: i32,
+            layer_grid_multiplier: i32,
+            single_diameter_layering_nozzle: f64,
+        ) -> crate::slicing::SlicingParams {
+            crate::slicing::SlicingParams::create_from_config_bambu(
+                print_config,
+                object_config,
+                object_height,
+                object_extruders,
+                layer_grid_subdivision,
+                layer_grid_multiplier,
+                single_diameter_layering_nozzle,
+            )
+        }
+        fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64> {
+            crate::slicing::layer_height_profile_from_ranges_bambu(slicing_params, layer_config_ranges)
+        }
+        fn generate_object_layers(&self, slicing_params: &crate::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
+            crate::slicing::generate_object_layers_bambu(slicing_params, layer_height_profile, is_precise_z_height)
+        }
+        fn update_layer_height_profile(
+            &self,
+            model_object: &crate::model::ModelObject,
+            slicing_parameters: &crate::slicing::SlicingParams,
+            layer_height_profile: &mut Vec<f64>,
+            out_nozzle_range_reset: &mut bool,
+        ) -> bool {
+            crate::print::faithful::PrintObject::update_layer_height_profile_bambu(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+        }
+        fn print_object_generate_support_material(
+            &self,
+            this: &mut crate::print::faithful::PrintObject,
+            idx: usize,
+            print: &crate::print::faithful::Print,
+            fill_factory: &dyn crate::support::support_common::SupportFillFactory,
+        ) -> crate::Result<()> {
+            crate::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
+        }
+
+        fn trim_support_layers_by_object(
+            &self,
+            this: &crate::support::support_material::material::PrintObjectSupportMaterial<'_>,
+            object: &crate::print::faithful::PrintObject,
+            support_layers: &crate::support::support_layer::SupportGeneratorLayersPtr,
+            gap_extra_above: f64,
+            gap_extra_below: f64,
+            gap_xy: f64,
+            layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
+        ) {
+            this.trim_support_layers_by_object_bambu(object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
         }
         fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()> {
             print.export_gcode_bambu(output_path)

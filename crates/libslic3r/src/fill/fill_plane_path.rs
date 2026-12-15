@@ -118,8 +118,8 @@ impl InfillPolylineOutput {
     /// `{ return { coord_t(floor(fpt.x() * m_scale_out + 0.5)), coord_t(floor(fpt.y() * m_scale_out + 0.5)) }; }`
     fn scaled(&self, fpt: PointF) -> Point {
         Point::new(
-            (fpt.x() * self.m_scale_out + 0.5).floor() as Coord,
-            (fpt.y() * self.m_scale_out + 0.5).floor() as Coord,
+            fpt.x().mul_add(self.m_scale_out, 0.5).floor() as Coord,
+            fpt.y().mul_add(self.m_scale_out, 0.5).floor() as Coord,
         )
     }
 
@@ -288,9 +288,39 @@ impl FillPlanePath {
         params: &FillParams,
         _thickness_layers: u32,
         direction: &(f32, Point),
-        mut expolygon: ExPolygon,
+        expolygon: ExPolygon,
         polylines_out: &mut Vec<Polyline>,
     ) {
+        // FillPlanePath.cpp:120-121
+        if let Some((polylines, expolygon, shift)) = self.clipped_path(params, direction, expolygon) {
+            // FillPlanePath.cpp:122
+            let mut chained: Vec<Polyline>;
+            // FillPlanePath.cpp:123
+            if params.dont_connect() || params.density > 0.5 || polylines.len() <= 1 {
+                // FillPlanePath.cpp:124
+                chained = chain_polylines(polylines, None);
+            } else {
+                // FillPlanePath.cpp:126
+                chained = Vec::new();
+                connect_infill_expolygon(polylines, &expolygon, self.spacing, params, &mut chained);
+            }
+            // FillPlanePath.cpp:127
+            // paths must be repositioned and rotated back
+            // FillPlanePath.cpp:128
+            for pl in chained.iter_mut() {
+                // FillPlanePath.cpp:129
+                pl.translate(Point::new(shift.x(), shift.y()));
+                // FillPlanePath.cpp:130
+                pl.rotate(direction.0 as CoordF);
+            }
+            // FillPlanePath.cpp:132
+            polylines_out.extend(chained);
+        }
+    }
+
+    /// FillPlanePath.cpp:76-121: the path over the bounding box, clipped by the expolygon, with the expolygon it was clipped by
+    /// (rotated and shifted) and the shift. None when the path has less than two points.
+    pub fn clipped_path(&self, params: &FillParams, direction: &(f32, Point), mut expolygon: ExPolygon) -> Option<(Vec<Polyline>, ExPolygon, Point)> {
         // FillPlanePath.cpp:76
         expolygon.rotate(-(direction.0 as CoordF));
 
@@ -332,9 +362,8 @@ impl FillPlanePath {
         let mut polyline = Polyline::default();
         {
             // FillPlanePath.cpp:100 — auto distance_between_lines = scaled<double>(this->spacing) / params.density;
-            //   scaled<double>(v) = v / SCALING_FACTOR (a double, NOT rounded to coord_t);
-            //   in crate terms = v * SCALING_FACTOR (= v * 1e5). Keep full float precision.
-            let distance_between_lines = (self.spacing * crate::units_per_mm()) / params.density as CoordF;
+            //   scaled<double>(v) = v / SCALING_FACTOR (a double, NOT rounded to coord_t).
+            let distance_between_lines = crate::scaled_f(self.spacing) / params.density as CoordF;
             // FillPlanePath.cpp:101
             let min_x =
                 (bounding_box.min.x() as CoordF / distance_between_lines).ceil() as Coord;
@@ -348,8 +377,7 @@ impl FillPlanePath {
             let max_y =
                 (bounding_box.max.y() as CoordF / distance_between_lines).ceil() as Coord;
             // FillPlanePath.cpp:105 — auto resolution = scaled<double>(params.resolution) / distance_between_lines;
-            //   scaled<double>(v) = v * SCALING_FACTOR (full float, not rounded).
-            let resolution = (params.resolution * crate::units_per_mm()) / distance_between_lines;
+            let resolution = crate::scaled_f(params.resolution) / distance_between_lines;
             // FillPlanePath.cpp:106
             if align {
                 // FillPlanePath.cpp:107
@@ -381,29 +409,9 @@ impl FillPlanePath {
             // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib (fixed scale 1000).
             let polylines =
                 intersection_pl(std::slice::from_ref(&polyline), std::slice::from_ref(&expolygon));
-            // FillPlanePath.cpp:122
-            let mut chained: Vec<Polyline>;
-            // FillPlanePath.cpp:123
-            if params.dont_connect() || params.density > 0.5 || polylines.len() <= 1 {
-                // FillPlanePath.cpp:124
-                chained = chain_polylines(polylines, None);
-            } else {
-                // FillPlanePath.cpp:126
-                chained = Vec::new();
-                connect_infill_expolygon(polylines, &expolygon, self.spacing, params, &mut chained);
-            }
-            // FillPlanePath.cpp:127
-            // paths must be repositioned and rotated back
-            // FillPlanePath.cpp:128
-            for pl in chained.iter_mut() {
-                // FillPlanePath.cpp:129
-                pl.translate(Point::new(shift.x(), shift.y()));
-                // FillPlanePath.cpp:130
-                pl.rotate(direction.0 as CoordF);
-            }
-            // FillPlanePath.cpp:132
-            polylines_out.extend(chained);
+            return Some((polylines, expolygon, shift));
         }
+        None
     }
 }
 
@@ -436,6 +444,13 @@ fn bbox_rotated(bb: &BoundingBox, angle: CoordF) -> BoundingBox {
 // Archimedean Chords (FillPlanePath.cpp:136-165)
 // =============================================================================
 
+/// `std::sqrt(coordf_t(max_x)*coordf_t(max_x)+coordf_t(max_y)*coordf_t(max_y)) * std::sqrt(2.) + 1.5` of the two spirals
+/// (FillPlanePath.cpp:141, 246). A product and the sum it is in are one fused operation (clang's -ffp-contract=on).
+fn radius_to_achieve(max_x: Coord, max_y: Coord) -> CoordF {
+    let (max_x, max_y) = (max_x as CoordF, max_y as CoordF);
+    max_x.mul_add(max_x, max_y * max_y).sqrt().mul_add(2.0_f64.sqrt(), 1.5)
+}
+
 /// FillPlanePath.cpp:136-157 — `generate_archimedean_chords`.
 /// Follow an Archimedean spiral, in polar coordinates: r=a+b\theta
 fn generate_archimedean_chords(
@@ -447,10 +462,7 @@ fn generate_archimedean_chords(
     output: &mut InfillPolylineOutput,
 ) {
     // FillPlanePath.cpp:140-141 — Radius to achieve.
-    let rmax: CoordF = ((max_x as CoordF) * (max_x as CoordF) + (max_y as CoordF) * (max_y as CoordF))
-        .sqrt()
-        * (2.0_f64).sqrt()
-        + 1.5;
+    let rmax: CoordF = radius_to_achieve(max_x, max_y);
     // FillPlanePath.cpp:142 — Now unwind the spiral.
     // FillPlanePath.cpp:143
     let a: CoordF = 1.0;
@@ -470,9 +482,11 @@ fn generate_archimedean_chords(
         // FillPlanePath.cpp:152-153 — Discretization angle to achieve a discretization error lower than resolution.
         theta += 2.0 * (1.0 - resolution / r).acos();
         // FillPlanePath.cpp:154
-        r = a + b * theta;
+        r = b.mul_add(theta, a);
         // FillPlanePath.cpp:155
-        output.add_point(PointF::new(r * theta.cos(), r * theta.sin()));
+        // (one call of `__sincos_stret` for the two, as clang for macOS makes of them)
+        let (sin_theta, cos_theta) = crate::clipper::sin_cos(theta);
+        output.add_point(PointF::new(r * cos_theta, r * sin_theta));
     }
 }
 
@@ -588,10 +602,7 @@ fn generate_octagram_spiral(
     output: &mut InfillPolylineOutput,
 ) {
     // FillPlanePath.cpp:245-246 — Radius to achieve.
-    let rmax: CoordF = ((max_x as CoordF) * (max_x as CoordF) + (max_y as CoordF) * (max_y as CoordF))
-        .sqrt()
-        * (2.0_f64).sqrt()
-        + 1.5;
+    let rmax: CoordF = radius_to_achieve(max_x, max_y);
     // FillPlanePath.cpp:247 — Now unwind the spiral.
     // FillPlanePath.cpp:248
     let mut r: CoordF = 0.0;

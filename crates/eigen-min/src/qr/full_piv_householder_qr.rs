@@ -24,6 +24,8 @@ pub struct FullPivHouseholderQrF32 {
     nonzero_pivots: usize,
     /// `m_maxpivot`
     maxpivot: f32,
+    /// The matrix-vector products of Eigen 3.3.7 in place of Eigen 5.0.1's.
+    eigen_3_3: bool,
 }
 
 impl FullPivHouseholderQrF32 {
@@ -31,6 +33,16 @@ impl FullPivHouseholderQrF32 {
     /// (FullPivHouseholderQR.h, computeInPlace).
     /// `matrix` is column-major `rows x cols`, as `MatrixXf` stores it.
     pub fn new(rows: usize, cols: usize, matrix: &[f32]) -> Self {
+        Self::with_version(rows, cols, matrix, false)
+    }
+
+    /// [`Self::new`] as Eigen 3.3.7 computes it: the algorithm is the same, its matrix-vector kernels
+    /// (Core/products/GeneralMatrixVector.h) add in another order.
+    pub fn new_3_3(rows: usize, cols: usize, matrix: &[f32]) -> Self {
+        Self::with_version(rows, cols, matrix, true)
+    }
+
+    fn with_version(rows: usize, cols: usize, matrix: &[f32], eigen_3_3: bool) -> Self {
         assert_eq!(matrix.len(), rows * cols);
         let qr: Vec<f32> = matrix.to_vec();
         let mut me = FullPivHouseholderQrF32 {
@@ -43,6 +55,7 @@ impl FullPivHouseholderQrF32 {
             cols_permutation: Vec::new(),
             nonzero_pivots: 0,
             maxpivot: 0.0,
+            eigen_3_3,
         };
         me.compute_in_place();
         me
@@ -198,7 +211,17 @@ impl FullPivHouseholderQrF32 {
         let essential: Vec<f32> = (0..ne).map(|i| self.at(k + 1 + i, k)).collect();
         // tmp.noalias() = essential.adjoint() * bottom;  (GemvProduct; a runtime 1x1 result falls
         // back to `dst(0,0) += alpha * lhs.row(0).dot(rhs.col(0))`, ProductEvaluators.h:381-387)
-        let mut tmp: Vec<f32> = if nc == 1 {
+        let mut tmp: Vec<f32> = if self.eigen_3_3 {
+            let qr = &self.qr;
+            crate::core::products::general_matrix_vector::gemv_row_major_3_3(
+                nc,
+                ne,
+                |r, c| qr[(k + 1 + c) + (k + 1 + r) * rows],
+                (k + 1) + (k + 1) * rows,
+                &essential,
+                (k + 1) + k * rows,
+            )
+        } else if nc == 1 {
             let col: Vec<f32> = (0..ne).map(|i| self.at(k + 1 + i, k + 1)).collect();
             vec![1.0f32.mul_add(crate::core::inner_product::dot(&essential, &col), 0.0)]
         } else {
@@ -314,7 +337,7 @@ impl FullPivHouseholderQrF32 {
             let start_block = pi - actual_panel_width;
             for k in 0..actual_panel_width {
                 let i = pi - k - 1;
-                if rhs[i] != 0.0 {
+                if rhs[i] != 0.0 || self.eigen_3_3 {
                     rhs[i] = rhs[i] / self.at(i, i);
                     let r = actual_panel_width - k - 1;
                     let s = i - r;
@@ -329,13 +352,26 @@ impl FullPivHouseholderQrF32 {
             if r > 0 {
                 let x: Vec<f32> = rhs[start_block..start_block + actual_panel_width].to_vec();
                 let qr = &self.qr;
-                crate::core::products::general_matrix_vector::gemv_col_major_minus(
-                    r,
-                    actual_panel_width,
-                    |rr, cc| qr[rr + (start_block + cc) * rows],
-                    &x,
-                    &mut rhs[0..r],
-                );
+                let lhs = |rr: usize, cc: usize| qr[rr + (start_block + cc) * rows];
+                if self.eigen_3_3 {
+                    crate::core::products::general_matrix_vector::gemv_col_major_minus_3_3(
+                        r,
+                        actual_panel_width,
+                        lhs,
+                        start_block * rows,
+                        rows,
+                        &x,
+                        &mut rhs[0..r],
+                    );
+                } else {
+                    crate::core::products::general_matrix_vector::gemv_col_major_minus(
+                        r,
+                        actual_panel_width,
+                        lhs,
+                        &x,
+                        &mut rhs[0..r],
+                    );
+                }
             }
             pi -= actual_panel_width;
         }

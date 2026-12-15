@@ -1608,16 +1608,22 @@ pub fn chain_and_reorder_extrusion_entities(
     // and tests `empty()`. That is only well-defined when the entities are in fact collections
     // (the documented use, e.g. chaining a vector of region collections). We mirror the intent:
     // drop entities that are empty collections.
-    entities.retain(|entity| match entity {
-        ExtrusionEntityType::Collection(c) => !c.is_empty(),
-        // Non-collection entities are not erased (the C++ cast would be UB; in practice the
-        // caller only passes collections here).
-        _ => true,
-    });
+    let engine = crate::engine::engine();
+    entities.retain(|entity| engine.extrusion_entity_has_endpoints(entity));
     // ShortestPath.cpp:1036
     // reorder_extrusion_entities(entities, chain_extrusion_entities(entities, start_near));
     let chain = chain_extrusion_entities(entities, start_near);
     reorder_extrusion_entities(entities, &chain);
+}
+
+/// Which entities Bambu Studio's `chain_and_reorder_extrusion_entities()` keeps (ShortestPath.cpp:1033-1035).
+pub fn extrusion_entity_has_endpoints_bambu(entity: &ExtrusionEntityType) -> bool {
+    match entity {
+        ExtrusionEntityType::Collection(c) => !c.is_empty(),
+        // Non-collection entities are not erased (the C++ cast would be UB; in practice the
+        // caller only passes collections here).
+        _ => true,
+    }
 }
 
 // ShortestPath.cpp:1039-1043
@@ -2153,6 +2159,12 @@ pub fn improve_ordering_by_two_exchanges_with_segment_flipping(polylines: &mut P
             debug_assert!(edge.p1 == pt_to_vec2d(&pl.first_point()));
         }
     }
+    // What becomes of `out` is the engine's.
+    crate::engine::engine().improve_ordering_by_two_exchanges_with_segment_flipping(polylines, out);
+}
+
+/// The end of Bambu Studio's `improve_ordering_by_two_exchanges_with_segment_flipping()`.
+pub fn improve_ordering_by_two_exchanges_with_segment_flipping_bambu(polylines: &mut Polylines, mut out: Polylines) {
     // ShortestPath.cpp:1923-1931: the function ends here. `out` is a local that is never assigned back to
     // `polylines` (only the NDEBUG cost check and the SVG dump read it), so at the pin the two-exchange pass
     // leaves the order `chain_segments_greedy2` produced untouched. `SHORTEST_PATH_PIN=0` restores the

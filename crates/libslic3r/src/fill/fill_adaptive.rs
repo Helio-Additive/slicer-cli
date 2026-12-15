@@ -2405,6 +2405,18 @@ impl<'a> Filler<'a> {
         expolygon: ExPolygon,
         polylines_out: &mut Vec<Polyline>,
     ) {
+        let all_polylines_with_hooks = self.lines_with_hooks(params, &expolygon);
+
+        // FillAdaptive.cpp:1413-1416
+        if params.dont_connect() || all_polylines_with_hooks.len() <= 1 {
+            polylines_out.extend(chain_polylines(all_polylines_with_hooks, None));
+        } else {
+            super::connect_infill_expolygon(all_polylines_with_hooks, &expolygon, self.spacing, params, polylines_out);
+        }
+    }
+
+    /// FillAdaptive.cpp:1333-1404: the lines of the octree in the expolygon, joined by hooks.
+    pub fn lines_with_hooks(&self, params: &super::FillParams, expolygon: &ExPolygon) -> Vec<Polyline> {
         // FillAdaptive.cpp:1333 — assert(this->adapt_fill_octree);
         let octree = self.adapt_fill_octree.expect("Filler::adapt_fill_octree");
 
@@ -2444,7 +2456,7 @@ impl<'a> Filler<'a> {
             // Crop all polylines
             // FillAdaptive.cpp:1382: `intersection_pl(Polylines &&, const ExPolygon &)`, ClipperLib's.
             all_polylines =
-                crate::support::support_common::cu::intersection_pl_ex(&all_polylines, std::slice::from_ref(&expolygon));
+                crate::support::support_common::cu::intersection_pl_ex(&all_polylines, std::slice::from_ref(expolygon));
         }
 
         // After intersection_pl some polylines with only one line are split into more lines
@@ -2464,17 +2476,10 @@ impl<'a> Filler<'a> {
         let hook_length_max = (Coord::MAX as f32).min((params.anchor_length_max / crate::libslic3r::scaling_factor()) as f32) as f64;
 
         // FillAdaptive.cpp:1404
-        let all_polylines_with_hooks = if all_polylines.len() > 1 {
-            connect_lines_using_hooks(all_polylines, &expolygon, self.spacing, hook_length, hook_length_max)
+        if all_polylines.len() > 1 {
+            connect_lines_using_hooks(all_polylines, expolygon, self.spacing, hook_length, hook_length_max)
         } else {
             all_polylines
-        };
-
-        // FillAdaptive.cpp:1413-1416
-        if params.dont_connect() || all_polylines_with_hooks.len() <= 1 {
-            polylines_out.extend(chain_polylines(all_polylines_with_hooks, None));
-        } else {
-            super::connect_infill_expolygon(all_polylines_with_hooks, &expolygon, self.spacing, params, polylines_out);
         }
     }
 }

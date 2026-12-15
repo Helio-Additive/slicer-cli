@@ -1205,7 +1205,7 @@ const EPSILON: f64 = crate::libslic3r::EPSILON;
 
 /// libslic3r.h `is_approx(x, y, precision = EPSILON)`
 #[inline]
-fn is_approx(x: f64, y: f64, precision: f64) -> bool {
+pub fn is_approx(x: f64, y: f64, precision: f64) -> bool {
     (x - y).abs() < precision
 }
 
@@ -1871,7 +1871,7 @@ pub const SUPPORT_TYPES_INTERFACE: [SupporLayerType; 5] = [
 /// SupportLayer.hpp:56-73 `bool SupportGeneratorLayer::operator<(const SupportGeneratorLayer &layer2) const`
 // Order the layers by lexicographically by an increasing print_z and a decreasing layer height.
 #[inline]
-fn support_generator_layer_less(l1: &SupportGeneratorLayer, l2: &SupportGeneratorLayer) -> bool {
+pub fn support_generator_layer_less(l1: &SupportGeneratorLayer, l2: &SupportGeneratorLayer) -> bool {
     if l1.print_z < l2.print_z {
         true
     } else if l1.print_z == l2.print_z {
@@ -2234,7 +2234,7 @@ pub fn fill_expolygons_generate_paths_params(
 ///
 /// FIDELITY-NOTE: `FillParams::new()` of the crate sets `density` 1, `extrusion_role` erInternalInfill and a
 /// flow, where the C++ members start at 0, `ExtrusionRole(0)` and a default flow (FillBase.hpp:51-110).
-fn support_fill_params(density: f32) -> FillParams {
+pub fn support_fill_params(density: f32) -> FillParams {
     let mut fill_params = FillParams::new();
     fill_params.density = density as f64;
     fill_params.dont_adjust = true;
@@ -2260,7 +2260,7 @@ pub fn fill_expolygons_generate_paths(
 // Offset expolygon inside, returns number of expolygons collected (0 or 1).
 // Vertices of output paths are marked with Z = source contour index of the expoly.
 // Vertices at the intersection of source contours are marked with Z = -1.
-fn shrink_expolygon_with_contour_idx(expoly: &ExPolygon, delta: f32, join_type: JoinType, miter_limit: f64, out: &mut crate::clipper_lib_z::Paths) -> i32 {
+pub fn shrink_expolygon_with_contour_idx(expoly: &ExPolygon, delta: f32, join_type: JoinType, miter_limit: f64, out: &mut crate::clipper_lib_z::Paths) -> i32 {
     use crate::clipper::{ClipperOffset, EndType, Paths};
     use crate::clipper_lib_z as cz;
     debug_assert!(delta > 0.);
@@ -3115,19 +3115,19 @@ pub fn get_extents_polylines_bbox(polylines: &[crate::geometry::Polyline]) -> BB
 
 // SupportCommon.cpp:1212-1221, `struct ExtrusionPathFragment` of modulate_extrusion_paths_by_overlapping_layers().
 #[derive(Debug, Clone)]
-struct ExtrusionPathFragment {
-    polylines: Polylines,
-    mm3_per_mm: f64,
-    width: f32,
-    height: f32,
+pub struct ExtrusionPathFragment {
+    pub polylines: Polylines,
+    pub mm3_per_mm: f64,
+    pub width: f32,
+    pub height: f32,
 }
 
 // SupportCommon.cpp:1332-1339, `struct ExtrusionPathFragmentEnd`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ExtrusionPathFragmentEnd {
-    layer_idx: usize,
-    polyline_idx: usize,
-    is_start: bool,
+pub struct ExtrusionPathFragmentEnd {
+    pub layer_idx: usize,
+    pub polyline_idx: usize,
+    pub is_start: bool,
 }
 
 // SupportCommon.cpp:1194-1444
@@ -3382,7 +3382,7 @@ pub fn modulate_extrusion_by_overlapping_layers(
 }
 
 // Geometry.hpp `template<typename T> T deg2rad(T angle) { return T(PI) * angle / T(180.0); }` with T = float.
-fn deg2rad_f32(angle: f32) -> f32 {
+pub fn deg2rad_f32(angle: f32) -> f32 {
     std::f64::consts::PI as f32 * angle / 180f32
 }
 
@@ -3448,11 +3448,11 @@ fn set_overhang_degree_impl(entities: &mut ExtrusionEntitiesPtr, cooldown_areas:
 
 // SupportCommon.cpp:2384-2406, `struct LayerCacheItem` and `struct LayerCache` of generate_support_toolpaths().
 // The five `SupportGeneratorLayerExtruded` of a cache are `layers[LC_*]`; an item names its one by that index.
-const LC_BOTTOM_CONTACT: usize = 0;
-const LC_TOP_CONTACT: usize = 1;
-const LC_BASE: usize = 2;
-const LC_INTERFACE: usize = 3;
-const LC_BASE_INTERFACE: usize = 4;
+pub const LC_BOTTOM_CONTACT: usize = 0;
+pub const LC_TOP_CONTACT: usize = 1;
+pub const LC_BASE: usize = 2;
+pub const LC_INTERFACE: usize = 3;
+pub const LC_BASE_INTERFACE: usize = 4;
 
 #[derive(Debug, Clone, Default)]
 struct LayerCacheItem {
@@ -3493,7 +3493,7 @@ impl LayerCache {
 }
 
 // Two of the five layers of a cache, mutably.
-fn layer_cache_pair(layers: &mut [SupportGeneratorLayerExtruded; 5], a: usize, b: usize) -> (&mut SupportGeneratorLayerExtruded, &mut SupportGeneratorLayerExtruded) {
+pub fn layer_cache_pair(layers: &mut [SupportGeneratorLayerExtruded; 5], a: usize, b: usize) -> (&mut SupportGeneratorLayerExtruded, &mut SupportGeneratorLayerExtruded) {
     debug_assert!(a != b);
     if a < b {
         let (lo, hi) = layers.split_at_mut(b);
@@ -3505,27 +3505,27 @@ fn layer_cache_pair(layers: &mut [SupportGeneratorLayerExtruded; 5], a: usize, b
 }
 
 // SupportCommon.cpp:2420-2441: the fillers of a range of generate_support_toolpaths().
-struct SupportFillers {
-    filler_interface: Box<dyn SupportFill>,
+pub struct SupportFillers {
+    pub filler_interface: Box<dyn SupportFill>,
     // Filler for the 1st layer interface, if different from filler_interface.
-    filler_first_layer_ptr: Option<Box<dyn SupportFill>>,
+    pub filler_first_layer_ptr: Option<Box<dyn SupportFill>>,
     // Filler for the 1st layer interface, if different from filler_interface.
-    filler_raft_contact_ptr: Option<Box<dyn SupportFill>>,
+    pub filler_raft_contact_ptr: Option<Box<dyn SupportFill>>,
     // Filler for the base interface (to be used for soluble interface / non soluble base, to produce non soluble interface layer below soluble interface layer).
-    filler_base_interface: Option<Box<dyn SupportFill>>,
-    filler_support: Box<dyn SupportFill>,
+    pub filler_base_interface: Option<Box<dyn SupportFill>>,
+    pub filler_support: Box<dyn SupportFill>,
 }
 
 impl SupportFillers {
     // Pointer to the 1st layer interface filler.
-    fn filler_first_layer(&mut self) -> &mut dyn SupportFill {
+    pub fn filler_first_layer(&mut self) -> &mut dyn SupportFill {
         match self.filler_first_layer_ptr.as_mut() {
             Some(filler) => filler.as_mut(),
             None => self.filler_interface.as_mut(),
         }
     }
     // Pointer to the 1st layer interface filler.
-    fn filler_raft_contact(&mut self) -> &mut dyn SupportFill {
+    pub fn filler_raft_contact(&mut self) -> &mut dyn SupportFill {
         match self.filler_raft_contact_ptr.as_mut() {
             Some(filler) => filler.as_mut(),
             None => self.filler_interface.as_mut(),
@@ -3535,7 +3535,7 @@ impl SupportFillers {
 
 // SupportCommon.cpp:2533 `enum class InterfaceLayerType`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InterfaceLayerType {
+pub enum InterfaceLayerType {
     TopContact,
     BottomContact,
     RaftContact,

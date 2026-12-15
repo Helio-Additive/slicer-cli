@@ -586,11 +586,11 @@ pub mod material {
     use std::collections::{BTreeMap, BTreeSet};
 
     /// SupportMaterial.cpp:70 `#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.`
-    const SSOP_JT: JoinType = JoinType::jtSquare;
-    const SSOP_ML: f64 = 0.;
+    pub const SSOP_JT: JoinType = JoinType::jtSquare;
+    pub const SSOP_ML: f64 = 0.;
 
     /// libslic3r.h:91 `static constexpr bool g_config_support_sharp_tails = true;`
-    const G_CONFIG_SUPPORT_SHARP_TAILS: bool = true;
+    pub const G_CONFIG_SUPPORT_SHARP_TAILS: bool = true;
 
     /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`
     #[inline]
@@ -606,20 +606,20 @@ pub mod material {
     // SupportMaterial.cpp:1398-1402
     /// `static const double length_thresh_well_supported = scale_(6);`  // min: 6mm
     #[inline]
-    fn length_thresh_well_supported() -> f64 {
+    pub fn length_thresh_well_supported() -> f64 {
         scale_(6.)
     }
     /// `static const double area_thresh_well_supported = SQ(length_thresh_well_supported);`  // min: 6x6=36mm^2
     #[inline]
-    fn area_thresh_well_supported() -> f64 {
+    pub fn area_thresh_well_supported() -> f64 {
         length_thresh_well_supported() * length_thresh_well_supported()
     }
     /// `static const double sharp_tail_xy_gap = 0.2f;`
-    const SHARP_TAIL_XY_GAP: f64 = 0.2f32 as f64;
+    pub const SHARP_TAIL_XY_GAP: f64 = 0.2f32 as f64;
     /// `static const double no_overlap_xy_gap = 0.2f;`
-    const NO_OVERLAP_XY_GAP: f64 = 0.2f32 as f64;
+    pub const NO_OVERLAP_XY_GAP: f64 = 0.2f32 as f64;
     /// `static const double sharp_tail_max_support_height = 16.f;`
-    const SHARP_TAIL_MAX_SUPPORT_HEIGHT: f64 = 16.;
+    pub const SHARP_TAIL_MAX_SUPPORT_HEIGHT: f64 = 16.;
 
     fn cfg_float(config: &DynamicPrintConfig, key: &str) -> f64 {
         config.option(key).and_then(|o| o.get_float().ok()).unwrap_or(0.0)
@@ -632,7 +632,7 @@ pub mod material {
     }
 
     /// The overloads of ClipperUtils.cpp that `support_common::cu` does not have.
-    mod cx {
+    pub mod cx {
         use crate::clipper::{ClipType, IntPoint, JoinType, Path, Paths, PolyFillType};
         use crate::clipper_utils as u;
         use crate::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons};
@@ -671,7 +671,7 @@ pub mod material {
 
     /// ExPolygon.hpp:295-309 `Polygons to_polygons(const ExPolygons &src)`: of every expolygon its contour
     /// (an empty one too), then its holes.
-    fn to_polygons(src: &[ExPolygon]) -> Polygons {
+    pub fn to_polygons(src: &[ExPolygon]) -> Polygons {
         let mut polygons: Polygons = Vec::with_capacity(src.iter().map(|e| e.holes.len() + 1).sum());
         for e in src {
             polygons.push(e.contour.clone());
@@ -681,7 +681,7 @@ pub mod material {
     }
 
     /// ExPolygon.cpp:495-504 `BoundingBox get_extents(const ExPolygons &expolygons)`
-    fn get_extents_expolygons(expolygons: &[ExPolygon]) -> BBox {
+    pub fn get_extents_expolygons(expolygons: &[ExPolygon]) -> BBox {
         let mut bbox = BBox::new();
         for expolygon in expolygons {
             if !expolygon.contour.points.is_empty() {
@@ -691,13 +691,13 @@ pub mod material {
         bbox
     }
     /// BoundingBox.hpp `PointClass size() const`: `max - min`
-    fn bbox_size(bbox: &BBox) -> Point {
+    pub fn bbox_size(bbox: &BBox) -> Point {
         Point::new(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y)
     }
 
     /// MultiPoint.hpp:53-74 `double MultiPoint::distance_to(const Point &point) const`: the distance of the
     /// closest point of the contour (`closest_point_index`), not of its closest edge.
-    fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
+    pub fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
         // `(a - b).cast<double>().norm()`: the squares are summed by Eigen's reduction, nothing is contracted.
         let norm = |a: &Point, b: &Point| -> f64 {
             let x = (a.x - b.x) as f64;
@@ -816,7 +816,7 @@ pub mod material {
     /// ExtrusionEntity.hpp:192 `Polylines ExtrusionEntity::as_polylines() const` of a collection: a path its
     /// polyline (ExtrusionEntity.hpp:346), a multi path and a loop their paths joined into one polyline
     /// (`as_polyline()`); the empty ones are left out.
-    fn collect_polylines(entities: &[ExtrusionEntityType], dst: &mut Polylines) {
+    pub fn collect_polylines(entities: &[ExtrusionEntityType], dst: &mut Polylines) {
         fn joined(paths: &[ExtrusionPath]) -> Polyline {
             let mut out = Polyline::from_points(Vec::new());
             if !paths.is_empty() {
@@ -1989,12 +1989,12 @@ pub mod material {
         }
 
         /// `object.print()->canceled()`
-        fn canceled(&self) -> bool {
+        pub fn canceled(&self) -> bool {
             self.m_print.base.base.canceled()
         }
 
         /// The tables of `Layer::sharp_tails` and its companions, one entry per object layer.
-        fn resize_layer_tables(&mut self, layer_count: usize) {
+        pub fn resize_layer_tables(&mut self, layer_count: usize) {
             if self.layer_sharp_tails.len() < layer_count {
                 self.layer_sharp_tails.resize(layer_count, Vec::new());
             }
@@ -3054,6 +3054,19 @@ pub mod material {
             );
         }
 
+        /// SupportMaterial.cpp `void PrintObjectSupportMaterial::trim_support_layers_by_object(...) const` of the engine.
+        pub fn trim_support_layers_by_object(
+            &self,
+            object: &pf::PrintObject,
+            support_layers: &SupportGeneratorLayersPtr,
+            gap_extra_above: f64,
+            gap_extra_below: f64,
+            gap_xy: f64,
+            layer_storage: &mut SupportGeneratorLayerStorage,
+        ) {
+            crate::engine::engine().trim_support_layers_by_object(self, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+        }
+
         /// SupportMaterial.cpp:3164-3263
         /// C++: `void PrintObjectSupportMaterial::trim_support_layers_by_object(const PrintObject &object,
         /// SupportGeneratorLayersPtr &support_layers, const coordf_t gap_extra_above, const coordf_t gap_extra_below,
@@ -3064,7 +3077,7 @@ pub mod material {
         ///
         /// The `tbb::parallel_for` starts every sub-range with the binary search of Layer::idx_higher_or_equal(); the
         /// index it finds is the one the walk up from the layer below reaches, so the layers run as one range here.
-        pub fn trim_support_layers_by_object(
+        pub fn trim_support_layers_by_object_bambu(
             &self,
             object: &pf::PrintObject,
             support_layers: &SupportGeneratorLayersPtr,
@@ -3502,7 +3515,7 @@ pub mod material {
     }
 
     /// PrintConfig.hpp `enum SupportType`: stNormalAuto, stTreeAuto, stNormal, stTree
-    fn support_type_from_i32(v: i32) -> SupportType {
+    pub fn support_type_from_i32(v: i32) -> SupportType {
         match v {
             0 => SupportType::StNormalAuto,
             1 => SupportType::StTreeAuto,

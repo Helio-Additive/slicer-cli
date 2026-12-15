@@ -2594,7 +2594,7 @@ fn slice_stl_print_files(
         object.volumes.push(part);
         apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, &model);
     }
-    if crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
+    if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
         disable_prime_tower_without_multi_material(&mut settings_value);
     }
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
@@ -2612,12 +2612,17 @@ fn slice_stl_print_files(
     // per-filament vectors, so GlobalFeatureFilaments::from_full_config (Model.cpp 3399-3413) counts the
     // filaments the settings file's filament_diameter lists; `=0` arranges with the widened settings.
     let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
-    engine_settings_as_the_pin_reads(&mut settings_value);
-    if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
-        apply_filament_overrides_in_json(&mut settings_value);
-    } else {
-        patch_filament_overrides_in_json(&mut settings_value);
-    }
+    settings_before_print_apply(
+        &mut settings_value,
+        &crate::engine::FrontEndJob {
+            model: None,
+            objects: inputs.len(),
+            model_file: true,
+            tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
+            arranged: arrange,
+            plate_index: 0,
+        },
+    )?;
     let mut raw_settings_json = Some(settings_value.clone());
     let mut config_block_settings_json = config_block_settings_json;
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
@@ -4203,7 +4208,7 @@ pub fn slice_3mf_to_gcode_for_cli(
             geometry_regions = first;
         }
     }
-    if crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
+    if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
         disable_prime_tower_without_multi_material(&mut settings_value);
     }
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
@@ -4231,12 +4236,17 @@ pub fn slice_3mf_to_gcode_for_cli(
         }
     }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
-    engine_settings_as_the_pin_reads(&mut settings_value);
-    if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
-        apply_filament_overrides_in_json(&mut settings_value);
-    } else {
-        patch_filament_overrides_in_json(&mut settings_value);
-    }
+    settings_before_print_apply(
+        &mut settings_value,
+        &crate::engine::FrontEndJob {
+            model: live_brim_model.as_ref(),
+            objects: live_brim_model.as_ref().map_or(1, |model| model.objects.len()),
+            model_file: false,
+            tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
+            arranged: false,
+            plate_index: 0,
+        },
+    )?;
     let raw_settings_json = Some(settings_value.clone());
     let (mut print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
     // R1024 (gate LIVE_BRIM_PIN, with the project's Model): an auto_brim keeps its width, as on the
@@ -7534,7 +7544,6 @@ fn config_block_settings_before_patch(settings: &serde_json::Value) -> Option<se
 /// removed options the pin's engine has no definition for. Runs before
 /// `patch_filament_overrides_in_json`, whose overrides the pin applies on the reduced config.
 fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
-    use crate::config::{ConfigBase, ConfigOptionResolver};
     use crate::g_code::{
         front_end_align_per_filament_config_vectors, front_end_clamp_master_extruder_id,
         front_end_pad_vectors_to_extruder_count, front_end_project_filament_count,
@@ -7570,15 +7579,40 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
             print_apply_update_filament_values_to_printer_extruders(&mut cfg, &ori);
         }
     }
+    write_changed_settings(settings, &loaded, &cfg);
+}
+
+/// What `Print::apply` sets the engine's classes from: the steps of the command line and of `Print::apply` on the settings
+/// as they were loaded. An engine with steps of its own runs them on the configuration.
+fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<()> {
+    let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
+        engine_settings_as_the_pin_reads(settings);
+        if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
+            apply_filament_overrides_in_json(settings);
+        } else {
+            patch_filament_overrides_in_json(settings);
+        }
+        return Ok(());
+    };
+    let loaded = crate::print::full_print_config_from_settings(settings);
+    let mut config = loaded.clone();
+    config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
+    write_changed_settings(settings, &loaded, &config);
+    Ok(())
+}
+
+/// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.
+fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
+    use crate::config::{ConfigBase, ConfigOptionResolver};
     let Some(map) = settings.as_object_mut() else {
         return;
     };
-    for key in ConfigBase::keys(&cfg) {
-        let after = ConfigBase::opt_serialize(&cfg, &key).ok();
-        if after.is_none() || after == ConfigBase::opt_serialize(&loaded, &key).ok() {
+    for key in ConfigBase::keys(cfg) {
+        let after = ConfigBase::opt_serialize(cfg, &key).ok();
+        if after.is_none() || after == ConfigBase::opt_serialize(loaded, &key).ok() {
             continue;
         }
-        let Some(opt) = ConfigOptionResolver::optptr(&cfg, &key) else {
+        let Some(opt) = ConfigOptionResolver::optptr(cfg, &key) else {
             continue;
         };
         let was_string = matches!(map.get(&key), Some(serde_json::Value::String(_)));

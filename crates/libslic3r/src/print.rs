@@ -10014,73 +10014,13 @@ fn live_print_region(config: crate::region_config::PrintRegionConfig, print_obje
 
 /// The full configuration made from resolved settings the way
 /// `ConfigBase::load_from_json` reads a settings file (Config.cpp:885-1243): a
-/// string value is deserialized as it is and an array is joined by
-/// `parse_str_arr` (Config.cpp:900-942): `;` with C-style escaping for a string
-/// vector, `#` for a points group, `,` otherwise. A key the configuration does
+/// string value is deserialized as it is and an array is joined as the engine's
+/// loader joins it ([`crate::engine::Engine::load_from_json_array`]). A key the configuration does
 /// not know is left out, as the loader leaves it. Every option the settings do
 /// not give keeps its default (`DynamicPrintConfig::full_print_config()`,
 /// PrintConfig.cpp:8667-8670), as the PrintConfig of the print does.
 pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::print_config::config_def::DynamicPrintConfig {
-    use crate::config::{
-        ConfigBase, ConfigOptionResolver, ConfigOptionType, ConfigSubstitutionContext,
-        ForwardCompatibilitySubstitutionRule,
-    };
-    // Config.cpp:900-942
-    fn parse_str_arr(
-        value: &[serde_json::Value],
-        single_sep: char,
-        array_sep: char,
-        escape_string_style: bool,
-        value_str: &mut String,
-    ) -> bool {
-        let type_of = |v: &serde_json::Value| -> u8 {
-            match v {
-                serde_json::Value::Null => 0,
-                serde_json::Value::Bool(_) => 1,
-                serde_json::Value::Number(_) => 2,
-                serde_json::Value::String(_) => 3,
-                serde_json::Value::Array(_) => 4,
-                serde_json::Value::Object(_) => 5,
-            }
-        };
-        if let Some(first) = value.first() {
-            if value.iter().any(|v| type_of(v) != type_of(first)) {
-                return false;
-            }
-        }
-        let mut first = true;
-        for iter in value {
-            match iter {
-                serde_json::Value::Array(inner) => {
-                    if !first {
-                        value_str.push(array_sep);
-                    } else {
-                        first = false;
-                    }
-                    if !parse_str_arr(inner, single_sep, array_sep, escape_string_style, value_str) {
-                        return false;
-                    }
-                }
-                serde_json::Value::String(s) => {
-                    if !first {
-                        value_str.push(single_sep);
-                    } else {
-                        first = false;
-                    }
-                    if !escape_string_style {
-                        value_str.push_str(s);
-                    } else {
-                        value_str.push('"');
-                        value_str.push_str(&crate::config::escape_string_cstyle(s));
-                        value_str.push('"');
-                    }
-                }
-                _ => return false,
-            }
-        }
-        true
-    }
-
+    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     // The options are made from their definitions (`DynamicConfig::optptr` with
     // create, Config.cpp), the defaults are applied after.
     let mut config = crate::print_config::config_def::DynamicPrintConfig::new();
@@ -10095,22 +10035,15 @@ pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::p
     for (key, value) in entries {
         let value_str = match value {
             serde_json::Value::String(s) => s.clone(),
-            serde_json::Value::Array(arr) => {
-                let (single_sep, escape) = match def.and_then(|d| d.get(key)).map(|o| o.r#type) {
-                    Some(ConfigOptionType::CoStrings) => (';', true),
-                    Some(ConfigOptionType::CoPointsGroups) => ('#', false),
-                    _ => (',', false),
-                };
-                let mut s = String::new();
-                if !parse_str_arr(arr, single_sep, '#', escape, &mut s) {
-                    continue;
-                }
-                s
-            }
+            serde_json::Value::Array(arr) => match crate::engine::engine().load_from_json_array(def.and_then(|d| d.get(key)), arr) {
+                crate::config::JsonArray::Value(value_str) => value_str,
+                _ => continue,
+            },
             _ => continue,
         };
         let _ = config.set_deserialize_nothrow(key, &value_str, &mut ctxt, false);
     }
+    let _ = crate::engine::engine().handle_legacy_composite(&mut config);
     let missing: Vec<String> = defaults.keys().into_iter().filter(|k| !config.has(k)).collect();
     let _ = config.apply_only(&defaults, &missing, true);
     config

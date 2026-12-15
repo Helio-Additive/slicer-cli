@@ -55,3 +55,35 @@ pub fn atof(text: &str) -> f64 {
 pub fn atoi(text: &str) -> i32 {
     stoi(text).unwrap_or(0)
 }
+
+/// `strtod`: the value and how many bytes of the text it takes, (0, 0) without a number.
+pub fn strtod(text: &str) -> (f64, usize) {
+    number_span(text, true).and_then(|(start, end)| Some((text[start..end].parse().ok()?, end))).unwrap_or((0., 0))
+}
+
+/// `strtol(text, &end, 0)`: the value, octal after a `0` and hexadecimal after a `0x`, and how many bytes of the text it
+/// takes, (0, 0) without a number.
+pub fn strtol_base_0(text: &str) -> (i64, usize) {
+    let bytes = text.as_bytes();
+    let Some(start) = bytes.iter().position(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) else { return (0, 0) };
+    let mut begin = start + usize::from(matches!(bytes[start], b'+' | b'-'));
+    let is_hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
+    let radix = match (bytes.get(begin), bytes.get(begin + 1)) {
+        (Some(b'0'), Some(b'x' | b'X')) if is_hex(begin + 2) => {
+            begin += 2;
+            16
+        }
+        (Some(b'0'), _) => 8,
+        _ => 10,
+    };
+    let mut end = begin;
+    let mut value = 0i64;
+    while let Some(digit) = bytes.get(end).and_then(|c| (*c as char).to_digit(radix)) {
+        value = value.saturating_mul(radix as i64).saturating_add(digit as i64);
+        end += 1;
+    }
+    if end == begin {
+        return (0, 0);
+    }
+    (if bytes[start] == b'-' { -value } else { value }, end)
+}
