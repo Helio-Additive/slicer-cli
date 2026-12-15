@@ -1418,8 +1418,12 @@ fn make_expolygons(
     };
     // TriangleMeshSlicer.cpp:1934-1935 `if (offset_out > 0 && offset_in < 0) remove_short_backtracks(unioned,
     // closing_radius);` before the closing. R923, behind SLICER_CLOSING_PIN (SLICER_CLOSING_PIN=0: without it,
-    // as before R923).
-    if offset_out > 0.0 && offset_in < 0.0 && crate::faithful_gate("SLICER_CLOSING_PIN") {
+    // as before R923). Bambu Studio's alone ([`crate::engine::Engine::triangle_mesh_slicer_removes_short_backtracks`]).
+    if offset_out > 0.0
+        && offset_in < 0.0
+        && crate::faithful_gate("SLICER_CLOSING_PIN")
+        && crate::engine::engine().triangle_mesh_slicer_removes_short_backtracks()
+    {
         remove_short_backtracks(&mut unioned, closing_radius);
     }
 

@@ -55,6 +55,75 @@ impl Engine for OrcaSlicer {
         libslic3r::SCALING_FACTOR
     }
 
+    fn coord_t_is_int32(&self) -> bool {
+        // libslic3r.h:48 `using coord_t = int64_t;`
+        false
+    }
+
+    fn edge_grid_clamps_line_to_grid(&self) -> bool {
+        // EdgeGrid.hpp:184-203: the end points as they are
+        false
+    }
+
+    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+        not_ported("Fill/Lightning/TreeNode.cpp:175, the start of the uninitialised intersection_pt in the OrcaSlicer build")
+    }
+
+    fn tree_support_mesh_group_settings(
+        &self,
+        _print_object: &::libslic3r::print::faithful::PrintObject,
+        _print: &::libslic3r::print::faithful::Print,
+    ) -> ::libslic3r::flow::FlowResult<::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings> {
+        not_ported("Support/TreeSupportCommon.hpp, TreeSupportMeshGroupSettings(const PrintObject&)")
+    }
+
+    fn tree_support_polygons_strictly_simple(&self) -> bool {
+        not_ported("Support/TreeSupportCommon.hpp, polygons_strictly_simple")
+    }
+
+    fn tree_model_volumes_adds_machine_borders(&self) -> bool {
+        not_ported("Support/TreeModelVolumes.cpp, the constructor")
+    }
+
+    fn tree_support_increase_bp_foot(
+        &self,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        _current_elem: &mut ::libslic3r::support::tree_support_3d::SupportElementState,
+        _radius: &mut ::libslic3r::Coord,
+        _valid_with_radius: &dyn Fn(::libslic3r::Coord, &::libslic3r::support::tree_support_3d::SupportElementState, ::libslic3r::Coord) -> bool,
+    ) {
+        not_ported("Support/TreeSupport3D.cpp increase_single_area()")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tree_support_bp_foot_extra_speed(
+        &self,
+        _volumes: &::libslic3r::support::tree_model_volumes::TreeModelVolumes,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        _elem: &::libslic3r::support::tree_support_3d::SupportElementState,
+        _parent: &::libslic3r::support::tree_support_3d::SupportElementState,
+        _ceiled_parent_radius: ::libslic3r::Coord,
+        _extra_speed: &mut ::libslic3r::Coord,
+        _extra_slow_speed: &mut ::libslic3r::Coord,
+    ) {
+        not_ported("Support/TreeSupport3D.cpp increase_areas_one_layer()")
+    }
+
+    fn tree_support_merge_reach(
+        &self,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _bigger_radius: ::libslic3r::Coord,
+        _real_radius_delta: ::libslic3r::Coord,
+    ) -> ::libslic3r::Coord {
+        not_ported("Support/TreeSupport3D.cpp merge_influence_areas_two_elements()")
+    }
+
+    fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
+        not_ported("TriangleMeshSlicer.cpp make_expolygons()")
+    }
+
     /// Point.hpp:187.
     fn point_rounds_half_away(&self) -> bool {
         true
@@ -391,6 +460,21 @@ impl Engine for OrcaSlicer {
     ) {
         let _ = (this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage);
         not_ported("SupportMaterial.cpp trim_support_layers_by_object()")
+    }
+
+    fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
+        let _ = support_layer;
+        not_ported("GCode.cpp needs_retraction() of a support layer")
+    }
+
+    fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
+        // PrintObject.cpp:930-960: the overhangs of the object layers alone; no support layer is added.
+        false
+    }
+
+    fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {
+        let _ = (current_overhang, cell_size);
+        not_ported("Fill/Lightning/DistanceField.cpp:60, offset2_ex(union_ex(current_overhang)) with Clipper")
     }
 
     fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {

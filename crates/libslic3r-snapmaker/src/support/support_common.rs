@@ -1504,3 +1504,181 @@ pub fn generate_support_toolpaths(
     }
     Ok(())
 }
+
+/// SupportCommon.hpp:163-208 `template<typename CollisionPolyType> ExPolygons safe_offset_inc(const ExPolygons &me, coord_t
+/// distance, const CollisionPolyType &collision, coord_t safe_step_size, coord_t last_step_offset_without_check, size_t
+/// min_amount_offset)` with an ExPolygons collision: offsets the area in steps so that it does not pass through the collision.
+/// It differs from Bambu Studio's in its first union (`union_ex(me)`, where Bambu Studio has `safe_union(me)`) and in the
+/// width of coord_t (64 bits), which carries the arithmetic of the steps.
+pub fn safe_offset_inc(
+    me: &[libslic3r::geometry::ExPolygon],
+    distance: Coord,
+    collision: &[libslic3r::geometry::ExPolygon],
+    safe_step_size: Coord,
+    last_step_offset_without_check: Coord,
+    min_amount_offset: usize,
+) -> ExPolygons {
+    use libslic3r::support::tree_support::{expolygons_simplify, get_extents_expolygons};
+    let mut do_final_difference = last_step_offset_without_check == 0;
+    let mut ret: ExPolygons = cu::union_ex_expolygons(me); // ensure sane input
+
+    let mut collision_trimmed_buffer: Polygons = Vec::new();
+    macro_rules! collision_trimmed {
+        () => {{
+            if collision_trimmed_buffer.is_empty() && !collision.is_empty() {
+                // `get_extents(ret).inflated(std::max<coord_t>(0, distance) + SCALED_EPSILON)`: inflated(coordf_t) makes
+                // `Point v(delta, delta)`, which rounds
+                let delta = ((0 as Coord).max(distance) as f64 + crate::libslic3r::scaled_epsilon()).point_round() as Coord;
+                let mut bbox = get_extents_expolygons(&ret);
+                bbox.min = Point::new(bbox.min.x - delta, bbox.min.y - delta);
+                bbox.max = Point::new(bbox.max.x + delta, bbox.max.y + delta);
+                collision_trimmed_buffer = libslic3r::clipper_utils::clip_clipper_polygons_with_subject_bbox_expolygons(collision, &bbox, false);
+            }
+            &collision_trimmed_buffer
+        }};
+    }
+    // scaled<float>(0.01), the arc tolerance of jtRound
+    let arc_tolerance = scale_(0.01) as f32 as f64;
+    // scaled<double>(0.015)
+    let simplify_tolerance = scale_(0.015);
+
+    if distance == 0 {
+        return if do_final_difference { cu::diff_ex_ep(&ret, collision_trimmed!(), cu::ApplySafetyOffset::No) } else { cu::union_ex_expolygons(&ret) };
+    }
+    if safe_step_size < 0 || last_step_offset_without_check < 0 {
+        return if do_final_difference { cu::diff_ex_ep(&ret, collision_trimmed!(), cu::ApplySafetyOffset::No) } else { cu::union_ex_expolygons(&ret) };
+    }
+
+    let mut step_size: Coord = safe_step_size;
+    // `int steps`
+    let mut steps: i32 =
+        if distance > last_step_offset_without_check { ((distance - last_step_offset_without_check) / step_size) as i32 } else { 0 };
+    if distance - steps as Coord * step_size > last_step_offset_without_check {
+        if (steps as Coord + 1) * step_size <= distance {
+            steps += 1;
+        } else {
+            do_final_difference = true;
+        }
+    }
+    if steps + ((distance < last_step_offset_without_check || (distance % step_size) != 0) as i32) < min_amount_offset as i32 && min_amount_offset > 1 {
+        // `distance / min_amount_offset`: the division is unsigned (size_t)
+        step_size = ((distance as u64) / min_amount_offset as u64) as Coord;
+        if step_size >= safe_step_size {
+            step_size = safe_step_size;
+            steps = min_amount_offset as i32;
+        } else {
+            steps = (distance / step_size) as i32;
+        }
+    }
+    for i in 0..steps {
+        ret = cu::diff_ex_ep(&cu::offset_ex_expolygons(&ret, step_size as f32, JoinType::jtRound, arc_tolerance), collision_trimmed!(), cu::ApplySafetyOffset::No);
+        if i % 10 == 7 {
+            ret = expolygons_simplify(&ret, simplify_tolerance);
+        }
+    }
+    let last_offset: f32 = (distance - steps as Coord * step_size) as f32;
+    if last_offset as f64 > crate::libslic3r::scaled_epsilon() {
+        ret = cu::offset_ex_expolygons(&ret, (distance - steps as Coord * step_size) as f32, JoinType::jtRound, arc_tolerance);
+    }
+    ret = expolygons_simplify(&ret, simplify_tolerance);
+
+    if do_final_difference {
+        ret = cu::diff_ex_ep(&ret, collision_trimmed!(), cu::ApplySafetyOffset::No);
+    }
+    cu::union_ex_expolygons(&ret)
+}
+
+/// FillBase.cpp:39-77 `Fill* Fill::new_from_type(const InfillPattern type)` of Snapmaker Orca for the support code, which
+/// takes its fillers through `SupportFillFactory` (the FIDELITY-NOTE at `libslic3r::support::support_common::SupportFill`).
+/// The fillers are Snapmaker Orca's own (`crate::fill_base::Fill`); FillHoneycomb, for one, joins its lines with
+/// `chain_or_connect_infill()` (FillHoneycomb.cpp:80, FillBase.cpp:1812-1822), which connects a single line as well.
+pub struct FillFactory;
+
+impl SupportFillFactory for FillFactory {
+    fn new_from_type(&self, pattern: InfillPattern) -> Box<dyn SupportFill> {
+        Box::new(SupportFiller(crate::fill_base::Fill::new_from_type(fill_infill_pattern(pattern))))
+    }
+}
+
+/// The pattern of Snapmaker Orca's `enum InfillPattern` (PrintConfig.hpp:67-78) of the same name. The two the support code
+/// cannot ask for in Snapmaker Orca, having no such pattern, are the `default:` of FillBase.cpp:75.
+fn fill_infill_pattern(pattern: InfillPattern) -> crate::infill_pattern::InfillPattern {
+    use crate::infill_pattern::InfillPattern as S;
+    match pattern {
+        InfillPattern::Concentric => S::Concentric,
+        InfillPattern::Rectilinear => S::Rectilinear,
+        InfillPattern::Grid => S::Grid,
+        InfillPattern::Line => S::Line,
+        InfillPattern::Cubic => S::Cubic,
+        InfillPattern::Triangles => S::Triangles,
+        InfillPattern::Stars => S::Stars,
+        InfillPattern::Gyroid => S::Gyroid,
+        InfillPattern::Honeycomb => S::Honeycomb,
+        InfillPattern::AdaptiveCubic => S::AdaptiveCubic,
+        InfillPattern::Monotonic => S::Monotonic,
+        InfillPattern::MonotonicLine => S::MonotonicLine,
+        InfillPattern::AlignedRectilinear => S::AlignedRectilinear,
+        InfillPattern::Honeycomb3D => S::Honeycomb3D,
+        InfillPattern::HilbertCurve => S::HilbertCurve,
+        InfillPattern::ArchimedeanChords => S::ArchimedeanChords,
+        InfillPattern::OctagramSpiral => S::OctagramSpiral,
+        InfillPattern::SupportCubic => S::SupportCubic,
+        InfillPattern::SupportBase => S::SupportBase,
+        InfillPattern::ConcentricInternal => S::ConcentricInternal,
+        InfillPattern::Lightning => S::Lightning,
+        InfillPattern::CrossHatch => S::CrossHatch,
+        InfillPattern::ZigZag => S::ZigZag,
+        InfillPattern::CrossZag => S::CrossZag,
+        InfillPattern::LockedZag => S::LockedZag,
+        // FillBase.cpp:75  default: throw Slic3r::InvalidArgument("unknown type");
+        InfillPattern::FloatingConcentric | InfillPattern::Lattice2D => panic!("Fill::new_from_type({pattern:?}): unknown type (FillBase.cpp:75)"),
+    }
+}
+
+/// A filler of Snapmaker Orca (`crate::fill_base::Fill`) behind `SupportFill`. Nothing in generate_support_toolpaths() or
+/// TreeSupport::generate_toolpaths() sets its octree, its lightning generator or its configs, so they stay null.
+pub struct SupportFiller(crate::fill_base::Fill<'static>);
+
+impl SupportFill for SupportFiller {
+    fn fill(&self) -> &libslic3r::fill::fill_base::Fill {
+        &self.0.base
+    }
+    fn fill_mut(&mut self) -> &mut libslic3r::fill::fill_base::Fill {
+        &mut self.0.base
+    }
+    /// FillBase.hpp `virtual Polylines fill_surface(const Surface *surface, const FillParams &params)` of the class.
+    fn fill_surface(
+        &mut self,
+        surface: &libslic3r::surface::Surface,
+        params: &libslic3r::fill::FillParams,
+    ) -> Result<Polylines, libslic3r::support::support_common::InfillFailedException> {
+        self.0.fill_surface(surface, &fill_params(params)).map_err(|_| libslic3r::support::support_common::InfillFailedException)
+    }
+}
+
+/// FillBase.hpp:48-111 `struct FillParams` as the support code filled it: the members it holds in the shared crate's
+/// `FillParams`, and the defaults of FillBase.hpp for the members only Snapmaker Orca has.
+fn fill_params(params: &libslic3r::fill::FillParams) -> crate::fill_base::FillParams<'static> {
+    crate::fill_base::FillParams {
+        density: params.density as f32,
+        multiline: params.multiline,
+        anchor_length: params.anchor_length as f32,
+        anchor_length_max: params.anchor_length_max as f32,
+        resolution: params.resolution,
+        dont_adjust: params.dont_adjust,
+        monotonic: params.monotonic,
+        use_arachne: params.use_arachne,
+        layer_height: params.layer_height,
+        pattern: fill_infill_pattern(params.pattern),
+        flow: params.flow,
+        extrusion_role: params.extrusion_role,
+        using_internal_flow: params.using_internal_flow,
+        dont_sort: params.dont_sort,
+        can_reverse: params.can_reverse,
+        horiz_move: params.horiz_move,
+        symmetric_infill_y_axis: params.symmetric_infill_y_axis,
+        symmetric_y_axis: params.symmetric_y_axis,
+        locked_zag: params.locked_zag,
+        ..Default::default()
+    }
+}

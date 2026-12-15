@@ -43,6 +43,7 @@ pub mod layer_region_surfaces;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod minimum_spanning_tree;
 pub mod model;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
@@ -97,6 +98,96 @@ impl Engine for SnapmakerOrca {
 
     fn scaling_factor(&self) -> f64 {
         libslic3r::SCALING_FACTOR
+    }
+
+    fn coord_t_is_int32(&self) -> bool {
+        // libslic3r.h:43 `using coord_t = int64_t;`
+        false
+    }
+
+    fn edge_grid_clamps_line_to_grid(&self) -> bool {
+        // EdgeGrid.hpp:173-192: the end points are clamped into the grid
+        true
+    }
+
+    /// TreeNode.cpp:156-188, called from Node::realign (TreeNode.cpp:190-228). Measured on the reference build:
+    /// from depth 2 on, a call that follows one at the same depth finds that call's last intersection point in
+    /// the stack slot of its visitor; at depths 0 and 1 the slot holds values close to zero. Over the 849 calls of
+    /// a Lightning support job this gives the return value of every call. A few calls of that build start from
+    /// NaN, which never finds an intersection; this does not model them, and none of them finds one from zero
+    /// either in that job.
+    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool {
+        realign_depth >= 2
+    }
+
+    /// Support/TreeSupportCommon.hpp:38-100.
+    fn tree_support_mesh_group_settings(
+        &self,
+        print_object: &::libslic3r::print::faithful::PrintObject,
+        print: &::libslic3r::print::faithful::Print,
+    ) -> ::libslic3r::flow::FlowResult<::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings> {
+        support::tree_support_common::tree_support_mesh_group_settings(print_object, print)
+    }
+
+    /// TreeSupportCommon.hpp:600 `static constexpr const bool polygons_strictly_simple = false;`, passed to every
+    /// polygons_simplify() of TreeSupport3D.cpp and TreeModelVolumes.cpp (Polygon.cpp:709-728).
+    fn tree_support_polygons_strictly_simple(&self) -> bool {
+        false
+    }
+
+    /// TreeModelVolumes.cpp:66-68 and 113-115: the layer outlines are the object's alone.
+    fn tree_model_volumes_adds_machine_borders(&self) -> bool {
+        false
+    }
+
+    fn tree_support_increase_bp_foot(
+        &self,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        current_elem: &mut ::libslic3r::support::tree_support_3d::SupportElementState,
+        radius: &mut ::libslic3r::Coord,
+        valid_with_radius: &dyn Fn(::libslic3r::Coord, &::libslic3r::support::tree_support_3d::SupportElementState, ::libslic3r::Coord) -> bool,
+    ) {
+        support::tree_support_3d::increase_bp_foot(config, layer_idx, current_elem, radius, valid_with_radius)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tree_support_bp_foot_extra_speed(
+        &self,
+        volumes: &::libslic3r::support::tree_model_volumes::TreeModelVolumes,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        elem: &::libslic3r::support::tree_support_3d::SupportElementState,
+        parent: &::libslic3r::support::tree_support_3d::SupportElementState,
+        ceiled_parent_radius: ::libslic3r::Coord,
+        extra_speed: &mut ::libslic3r::Coord,
+        extra_slow_speed: &mut ::libslic3r::Coord,
+    ) {
+        support::tree_support_3d::bp_foot_extra_speed(
+            volumes,
+            config,
+            layer_idx,
+            elem,
+            parent,
+            ceiled_parent_radius,
+            extra_speed,
+            extra_slow_speed,
+        )
+    }
+
+    /// TreeSupport3D.cpp:2105-2108 and 2161: the reach is the difference of the radii.
+    fn tree_support_merge_reach(
+        &self,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _bigger_radius: ::libslic3r::Coord,
+        real_radius_delta: ::libslic3r::Coord,
+    ) -> ::libslic3r::Coord {
+        real_radius_delta
+    }
+
+    /// TriangleMeshSlicer.cpp:1818-1823: the united loops go to `offset2_ex` as they are.
+    fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
+        false
     }
 
     /// Point.hpp:186.
@@ -407,7 +498,9 @@ impl Engine for SnapmakerOrca {
         print: &::libslic3r::print::faithful::Print,
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
-        support::generate_support_material(this, idx, print, fill_factory)
+        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:39-77), not the ones it is handed.
+        let _ = fill_factory;
+        support::generate_support_material(this, idx, print, &support::support_common::FillFactory)
     }
 
     /// Support/SupportMaterial.cpp:2940-3041.
@@ -422,6 +515,31 @@ impl Engine for SnapmakerOrca {
         layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
     ) {
         support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+    }
+
+    /// GCode.cpp:8954-8968: a support travel inside one of `support_islands`, or inside one of `base_areas` of a tree support
+    /// layer (`support_type == stInnerTree`), is not retracted. Only TreeSupport.cpp's draw_circles() writes `base_areas`,
+    /// and only on the layers of `add_tree_support_layer()` (stInnerTree), so the base areas of every layer are the ones
+    /// the C++ reads.
+    /// FIDELITY-NOTE: the live layer has one list for these and for `SupportLayer::lslices`, which Print.cpp:3014-3017
+    /// (first_layer_islands) reads of a tree support layer: on the first layer every area group of the tree support is
+    /// a base (roofs, gaps and floors need a layer above the first), so the contours differ from `lslices` only in the
+    /// union that `lslices` went through.
+    fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
+        let mut islands = support_layer.support_islands.clone();
+        islands.extend(support_layer.base_areas.iter().cloned());
+        islands
+    }
+
+    fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
+        // PrintObject.cpp:605-635: the overhangs of the object layers alone; no support layer is added.
+        false
+    }
+
+    fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {
+        // Fill/Lightning/DistanceField.cpp:46 `offset2_ex(union_ex(current_overhang), -m_cell_size / 2, m_cell_size / 2)`, with
+        // Clipper; the deltas are floats.
+        clipper_utils::offset2_ex(clipper_utils::union_ex_polygons(current_overhang).as_slice(), (-cell_size / 2) as f32, (cell_size / 2) as f32)
     }
 
     /// Print.cpp:2736-2779.

@@ -107,12 +107,15 @@ impl PrintInstance<'_> {
     }
 }
 
-/// MultiPoint.cpp `void MultiPoint::round_to_grid(coord_t grid_size)`
+/// Polygon.cpp:104-112 `void Polygon::round_to_grid(double grid_size)`. The grid stays a double: `scale_(0.1)` is
+/// 100000.00000000001, so a point half way between two grid lines goes down.
 fn round_to_grid(poly: &mut Polygon, grid_size: f64) {
-    let grid = grid_size as i64 as f64;
-    for point in &mut poly.points {
-        point.x = ((point.x as f64 / grid).round() * grid) as i64;
-        point.y = ((point.y as f64 / grid).round() * grid) as i64;
+    if grid_size <= 0. {
+        return;
+    }
+    for p in &mut poly.points {
+        p.x = ((p.x as f64 / grid_size).round() * grid_size) as i64;
+        p.y = ((p.y as f64 / grid_size).round() * grid_size) as i64;
     }
 }
 
@@ -1005,5 +1008,18 @@ pub fn translate_collection(collection: &mut ExtrusionEntityCollection, shift: P
             ExtrusionEntityType::Loop(eloop) => eloop.paths.iter_mut().for_each(|path| translate_path(path, shift)),
             ExtrusionEntityType::Collection(inner) => translate_collection(inner, shift),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The outline of the support jobs' model (Print.cpp:4942-4950): the C++ writes 122.2 for 122.25 and 120.7 for 120.75.
+    #[test]
+    fn round_to_grid_keeps_the_grid_a_double() {
+        let mut poly = Polygon { points: vec![Point::new(122_250_000, 120_750_000), Point::new(125_800_000, 146_640_000)] };
+        round_to_grid(&mut poly, 0.1 / 0.000001);
+        assert_eq!(poly.points, vec![Point::new(122_200_000, 120_700_000), Point::new(125_800_000, 146_600_000)]);
     }
 }

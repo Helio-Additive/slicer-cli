@@ -46,7 +46,7 @@ fn point_of(x: f64, y: f64) -> Point {
 }
 
 /// Print.cpp `Flow Print::brim_flow() const`
-fn brim_flow(print: &Print) -> FlowResult<Flow> {
+pub(crate) fn brim_flow(print: &Print) -> FlowResult<Flow> {
     let first_region = print.m_print_regions[0].borrow();
     let mut width = print.config().float_or_percent("initial_layer_line_width");
     if width.value <= 0. {

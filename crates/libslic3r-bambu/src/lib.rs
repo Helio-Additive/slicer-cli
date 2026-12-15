@@ -42,6 +42,84 @@ impl Engine for BambuStudio {
         libslic3r::SCALING_FACTOR
     }
 
+    fn coord_t_is_int32(&self) -> bool {
+        // libslic3r.h:40 `using coord_t = int32_t;`
+        true
+    }
+
+    fn edge_grid_clamps_line_to_grid(&self) -> bool {
+        // EdgeGrid.hpp:291-366: the end points as they are
+        false
+    }
+
+    /// TreeNode.cpp:156-188. In the reference build a start of zero gives the G-code of every Lightning job that
+    /// is byte-identical; carrying the last point over changes two of them.
+    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+        false
+    }
+
+    /// Support/TreeSupportCommon.hpp:30-130.
+    fn tree_support_mesh_group_settings(
+        &self,
+        print_object: &::libslic3r::print::faithful::PrintObject,
+        print: &::libslic3r::print::faithful::Print,
+    ) -> ::libslic3r::flow::FlowResult<::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings> {
+        ::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings::new(print_object, print)
+    }
+
+    /// Polygon.cpp:658-677 hands the decimated contour to SimplifyPolygons, which is strictly simple
+    /// (clipper.hpp:558-566).
+    fn tree_support_polygons_strictly_simple(&self) -> bool {
+        true
+    }
+
+    /// TreeModelVolumes.cpp:68-87 and 130-133.
+    fn tree_model_volumes_adds_machine_borders(&self) -> bool {
+        true
+    }
+
+    /// TreeSupport3D.cpp:1668-1674: Bambu Studio leaves the plate foot to the slices
+    /// (`append_organic_plate_foot_slices`), the branch does not grow here.
+    fn tree_support_increase_bp_foot(
+        &self,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        _current_elem: &mut ::libslic3r::support::tree_support_3d::SupportElementState,
+        _radius: &mut ::libslic3r::Coord,
+        _valid_with_radius: &dyn Fn(::libslic3r::Coord, &::libslic3r::support::tree_support_3d::SupportElementState, ::libslic3r::Coord) -> bool,
+    ) {
+    }
+
+    /// TreeSupport3D.cpp:1791-1820: no growth towards `bp_radius` is added to the speeds.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_support_bp_foot_extra_speed(
+        &self,
+        _volumes: &::libslic3r::support::tree_model_volumes::TreeModelVolumes,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        _elem: &::libslic3r::support::tree_support_3d::SupportElementState,
+        _parent: &::libslic3r::support::tree_support_3d::SupportElementState,
+        _ceiled_parent_radius: ::libslic3r::Coord,
+        _extra_speed: &mut ::libslic3r::Coord,
+        _extra_slow_speed: &mut ::libslic3r::Coord,
+    ) {
+    }
+
+    /// TreeSupport3D.cpp:2083-2108.
+    fn tree_support_merge_reach(
+        &self,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        bigger_radius: ::libslic3r::Coord,
+        real_radius_delta: ::libslic3r::Coord,
+    ) -> ::libslic3r::Coord {
+        ::libslic3r::support::tree_support_3d::merge_reach(config, bigger_radius, real_radius_delta)
+    }
+
+    /// TriangleMeshSlicer.cpp:1933-1934.
+    fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
+        true
+    }
+
     /// Point.hpp:179.
     fn point_rounds_half_away(&self) -> bool {
         false
@@ -366,6 +444,21 @@ impl Engine for BambuStudio {
         layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
     ) {
         this.trim_support_layers_by_object_bambu(object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+    }
+
+    fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
+        // GCode.cpp:8453-8462: `support_layer->support_islands`
+        support_layer.support_islands.clone()
+    }
+
+    fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
+        // PrintObject.cpp:1280 `#define REGISTER_SUPPORTS_FOR_LIFT`, read at 1308-1322
+        true
+    }
+
+    fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {
+        // Fill/Lightning/DistanceField.cpp:47-48: Clipper2
+        ::libslic3r::fill::lightning::distance_field::distance_field_overhang_areas(current_overhang, cell_size)
     }
 
     fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {

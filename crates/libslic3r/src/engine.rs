@@ -43,6 +43,79 @@ pub trait Engine: Send + Sync {
     /// `SCALING_FACTOR` (libslic3r.h): the millimetres one coordinate unit stands for.
     fn scaling_factor(&self) -> f64;
 
+    /// Whether `coord_t` (libslic3r.h) is `int32_t`, not `int64_t`: arithmetic the C++ does in coord_t then wraps at 32 bits.
+    fn coord_t_is_int32(&self) -> bool;
+
+    /// Whether `EdgeGrid::Grid::visit_cells_intersecting_line()` (EdgeGrid.hpp) clamps the end points of the line into the
+    /// grid before it walks the cells, instead of taking them as they are.
+    fn edge_grid_clamps_line_to_grid(&self) -> bool;
+
+    /// What Lightning's `lineSegmentPolygonsIntersection` (TreeNode.cpp) compares against first. Its
+    /// `Visitor::intersection_pt` is left uninitialised and is read before it is first written (Bambu Studio and
+    /// Snapmaker Orca TreeNode.cpp:166, OrcaSlicer TreeNode.cpp:175), so the first comparison reads whatever the
+    /// stack holds, which depends on the compiled program. The answer says whether, in the engine's reference
+    /// build, a call made at this nesting depth of `Node::realign` (0 outside it) right after a call at the same
+    /// depth starts from that call's last intersection point. When it does not, the start is taken as zero.
+    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool;
+
+    /// `TreeSupportMeshGroupSettings(const PrintObject &print_object)` (Support/TreeSupportCommon.hpp): the settings of
+    /// the organic tree support of one object, which each engine reads from its own options.
+    fn tree_support_mesh_group_settings(
+        &self,
+        print_object: &crate::print::faithful::PrintObject,
+        print: &crate::print::faithful::Print,
+    ) -> crate::flow::FlowResult<crate::support::tree_support_common::TreeSupportMeshGroupSettings>;
+
+    /// Whether the `polygons_simplify()` calls of the organic tree support (TreeSupport3D.cpp, TreeModelVolumes.cpp)
+    /// end in a strictly simple Clipper union. Snapmaker Orca passes `polygons_strictly_simple`, which is false
+    /// (TreeSupportCommon.hpp); Bambu Studio's polygons_simplify() always is (clipper.hpp SimplifyPolygons).
+    fn tree_support_polygons_strictly_simple(&self) -> bool;
+
+    /// Whether `TreeModelVolumes` (Support/TreeModelVolumes.cpp) adds the outline of a wide ring around the bed (and
+    /// the wrapping detection area) to the outline of every layer, so that the collisions keep the trees on the bed.
+    fn tree_model_volumes_adds_machine_borders(&self) -> bool;
+
+    /// The part of `increase_single_area()` (Support/TreeSupport3D.cpp) after the radius has caught up: whether a
+    /// branch that goes to the bed grows towards `bp_radius` (its `elephant_foot_increases`). `valid_with_radius` is
+    /// the function's `validWithRadius`, given the element and the radius it reads.
+    fn tree_support_increase_bp_foot(
+        &self,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        layer_idx: crate::support::tree_support_common::LayerIndex,
+        current_elem: &mut crate::support::tree_support_3d::SupportElementState,
+        radius: &mut crate::Coord,
+        valid_with_radius: &dyn Fn(crate::Coord, &crate::support::tree_support_3d::SupportElementState, crate::Coord) -> bool,
+    );
+
+    /// The part of `increase_areas_one_layer()` (Support/TreeSupport3D.cpp) that adds the growth towards `bp_radius`
+    /// to the movement speeds of a branch close to the bed.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_support_bp_foot_extra_speed(
+        &self,
+        volumes: &crate::support::tree_model_volumes::TreeModelVolumes,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        layer_idx: crate::support::tree_support_common::LayerIndex,
+        elem: &crate::support::tree_support_3d::SupportElementState,
+        parent: &crate::support::tree_support_3d::SupportElementState,
+        ceiled_parent_radius: crate::Coord,
+        extra_speed: &mut crate::Coord,
+        extra_slow_speed: &mut crate::Coord,
+    );
+
+    /// `merge_influence_areas_two_elements()` (Support/TreeSupport3D.cpp): how far the thinner of two branches is
+    /// grown to test whether it merges with the thicker one, from the radius of the thicker one and the difference of
+    /// the two radii.
+    fn tree_support_merge_reach(
+        &self,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        bigger_radius: crate::Coord,
+        real_radius_delta: crate::Coord,
+    ) -> crate::Coord;
+
+    /// Whether `make_expolygons()` (TriangleMeshSlicer.cpp) removes the short backtracks of the united loops before it
+    /// closes them with `offset2_ex`, when it both grows and shrinks.
+    fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool;
+
     /// Whether `Point(double x, double y)` (Point.hpp) rounds with `std::round`, halves away from zero, instead of with
     /// `lrint`, halves to even.
     fn point_rounds_half_away(&self) -> bool;
@@ -329,6 +402,19 @@ pub trait Engine: Send + Sync {
         layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
     );
 
+    /// The islands the live layer of a support layer carries in `Layer::lslices` (`live_support_layers_from_faithful`;
+    /// the pin keeps the SupportLayer itself): the areas of the support layer inside which `GCode::needs_retraction()`
+    /// (GCode.cpp) lets a support travel go without a retraction.
+    fn support_layer_live_islands(&self, support_layer: &crate::print::faithful::SupportLayer) -> crate::geometry::ExPolygons;
+
+    /// Whether `PrintObject::detect_overhangs_for_lift()` (PrintObject.cpp) adds the support layer of each object
+    /// layer to that layer's overhangs, so that a travel over a support lifts as a travel over an overhang does.
+    fn detect_overhangs_for_lift_registers_supports(&self) -> bool;
+
+    /// `ExPolygons expolys = ...` of `DistanceField::DistanceField()` (Fill/Lightning/DistanceField.cpp): the overhang of a
+    /// layer of a lightning tree, closed and opened by half a cell to remove dangling lines, before it is sampled.
+    fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons;
+
     /// `std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ...)` (Print.cpp) with
     /// `GCode::do_export()` (GCode.cpp) below it: the G-code of the finished print, written to `output_path`.
     fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()>;
@@ -516,6 +602,61 @@ mod bambu_pin {
         }
         fn scaling_factor(&self) -> f64 {
             0.00001 // libslic3r.h:58
+        }
+        fn coord_t_is_int32(&self) -> bool {
+            true // libslic3r.h:40
+        }
+        fn edge_grid_clamps_line_to_grid(&self) -> bool {
+            false // EdgeGrid.hpp:291-366
+        }
+        fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+            false // TreeNode.cpp:166
+        }
+        fn tree_support_mesh_group_settings(
+            &self,
+            print_object: &crate::print::faithful::PrintObject,
+            print: &crate::print::faithful::Print,
+        ) -> crate::flow::FlowResult<crate::support::tree_support_common::TreeSupportMeshGroupSettings> {
+            crate::support::tree_support_common::TreeSupportMeshGroupSettings::new(print_object, print)
+        }
+        fn tree_support_polygons_strictly_simple(&self) -> bool {
+            true // Polygon.cpp:658-677, clipper.hpp:558-566
+        }
+        fn tree_model_volumes_adds_machine_borders(&self) -> bool {
+            true // TreeModelVolumes.cpp:68-87, 130-133
+        }
+        fn tree_support_increase_bp_foot(
+            &self,
+            _config: &crate::support::tree_support_common::TreeSupportSettings,
+            _layer_idx: crate::support::tree_support_common::LayerIndex,
+            _current_elem: &mut crate::support::tree_support_3d::SupportElementState,
+            _radius: &mut crate::Coord,
+            _valid_with_radius: &dyn Fn(crate::Coord, &crate::support::tree_support_3d::SupportElementState, crate::Coord) -> bool,
+        ) {
+            // TreeSupport3D.cpp:1668-1674: the plate foot is applied to the slices.
+        }
+        fn tree_support_bp_foot_extra_speed(
+            &self,
+            _volumes: &crate::support::tree_model_volumes::TreeModelVolumes,
+            _config: &crate::support::tree_support_common::TreeSupportSettings,
+            _layer_idx: crate::support::tree_support_common::LayerIndex,
+            _elem: &crate::support::tree_support_3d::SupportElementState,
+            _parent: &crate::support::tree_support_3d::SupportElementState,
+            _ceiled_parent_radius: crate::Coord,
+            _extra_speed: &mut crate::Coord,
+            _extra_slow_speed: &mut crate::Coord,
+        ) {
+        }
+        fn tree_support_merge_reach(
+            &self,
+            config: &crate::support::tree_support_common::TreeSupportSettings,
+            bigger_radius: crate::Coord,
+            real_radius_delta: crate::Coord,
+        ) -> crate::Coord {
+            crate::support::tree_support_3d::merge_reach(config, bigger_radius, real_radius_delta)
+        }
+        fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
+            true // TriangleMeshSlicer.cpp:1933-1934
         }
         fn point_rounds_half_away(&self) -> bool {
             false // Point.hpp:179
@@ -777,6 +918,18 @@ mod bambu_pin {
             layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
         ) {
             this.trim_support_layers_by_object_bambu(object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+        }
+        fn support_layer_live_islands(&self, support_layer: &crate::print::faithful::SupportLayer) -> crate::geometry::ExPolygons {
+            // GCode.cpp:8453-8462: `support_layer->support_islands`
+            support_layer.support_islands.clone()
+        }
+        fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
+            // PrintObject.cpp:1280 `#define REGISTER_SUPPORTS_FOR_LIFT`, read at 1308-1322
+            true
+        }
+        fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons {
+            // DistanceField.cpp:47-48
+            crate::fill::lightning::distance_field::distance_field_overhang_areas(current_overhang, cell_size)
         }
         fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()> {
             print.export_gcode_bambu(output_path)

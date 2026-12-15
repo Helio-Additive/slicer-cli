@@ -327,6 +327,16 @@ pub fn safe_union_ex(first: &ExPolygons, second: &ExPolygons) -> ExPolygons {
  * \param min_amount_offset[in] How many steps have to be done at least. As this uses round offset this increases the amount of vertices, which may be required if Polygons get
  * very small. Required as arcTolerance is not exposed in offset, which should result with a similar result. \return The resulting Polygons object.
  */
+/// `polygons_simplify(ret, tolerance, polygons_strictly_simple)` of the tree supports (TreeSupport3D.cpp
+/// safe_offset_inc): where the engine's simplification is strictly simple it is `polygons_simplify` as it was,
+/// otherwise the decimated contours go through a union that is not.
+fn tree_polygons_simplify(source_polygons: &[Polygon], tolerance: CoordF) -> Polygons {
+    if crate::engine::engine().tree_support_polygons_strictly_simple() {
+        return polygons_simplify(source_polygons, tolerance);
+    }
+    crate::support::tree_model_volumes::polygons_simplify_pin(source_polygons, tolerance)
+}
+
 // SupportCommon.cpp:2147
 #[must_use]
 pub fn safe_offset_inc(
@@ -433,7 +443,7 @@ pub fn safe_offset_inc(
         );
         // ensure that if many offsets are done the performance does not suffer extremely by the new vertices of jtRound.
         if i % 10 == 7 {
-            ret = polygons_simplify(&ret, scaled(0.015) as CoordF);
+            ret = tree_polygons_simplify(&ret, scaled(0.015) as CoordF);
         }
     }
     // SupportCommon.cpp:2193-2195 — offset the remainder
@@ -447,7 +457,7 @@ pub fn safe_offset_inc(
         );
     }
     // SupportCommon.cpp:2196
-    ret = polygons_simplify(&ret, scaled(0.015) as CoordF);
+    ret = tree_polygons_simplify(&ret, scaled(0.015) as CoordF);
 
     // SupportCommon.cpp:2198
     if do_final_difference {
@@ -758,7 +768,7 @@ fn safe_offset_inc_pin(
         ret = cu::diff(&cu::offset(&ret, step_size as f32, JoinType::jtRound, arc_tolerance), collision_trimmed!(), No);
         // ensure that if many offsets are done the performance does not suffer extremely by the new vertices of jtRound.
         if i % 10 == 7 {
-            ret = polygons_simplify(&ret, simplify_tolerance);
+            ret = tree_polygons_simplify(&ret, simplify_tolerance);
         }
     }
     // offset the remainder
@@ -766,7 +776,7 @@ fn safe_offset_inc_pin(
     if last_offset as f64 > 1e-4 / crate::libslic3r::scaling_factor() {
         ret = cu::offset(&ret, (distance - steps * step_size) as f32, JoinType::jtRound, arc_tolerance);
     }
-    ret = polygons_simplify(&ret, simplify_tolerance);
+    ret = tree_polygons_simplify(&ret, simplify_tolerance);
 
     if do_final_difference {
         ret = cu::diff(&ret, collision_trimmed!(), No);

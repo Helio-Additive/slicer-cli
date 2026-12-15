@@ -6046,7 +6046,11 @@ lines={} grown_polys={} grown_verts={}",
             // over an overhang does (GCode.cpp:8371-8425, 8445, 8490). The live support layer keeps
             // `SupportLayer::support_islands` in `lslices` and the toolpaths in `support_fills`.
             // R1024 gate REGISTER_SUPPORTS_FOR_LIFT_PIN (faithful; `=0`: the overhangs alone).
-            if crate::faithful_gate("REGISTER_SUPPORTS_FOR_LIFT_PIN") && layer_id < self.support_layers.len() {
+            // The engine says whether its PrintObject.cpp has this block at all.
+            if crate::faithful_gate("REGISTER_SUPPORTS_FOR_LIFT_PIN")
+                && crate::engine::engine().detect_overhangs_for_lift_registers_supports()
+                && layer_id < self.support_layers.len()
+            {
                 let support_layer = &self.support_layers[layer_id];
                 if !support_layer.lslices.is_empty() {
                     opened.extend(offset2_ex_clib(&support_layer.lslices, -open_delta, open_delta, OffsetJoinType::Miter));

@@ -255,7 +255,7 @@ fn polygons_simplify(source_polygons: &[Polygon], tolerance: Coord) -> Vec<Polyg
 /// Polygon.cpp:658-677 `Polygons polygons_simplify(const Polygons &source_polygons, double tolerance)`, as the pin
 /// has it (the arm of the gate above that is on), with the tolerance a double as in the C++. Used by
 /// `tree_support_3d.rs` as well.
-pub(crate) fn polygons_simplify_pin(source_polygons: &[Polygon], tolerance: f64) -> Vec<Polygon> {
+pub fn polygons_simplify_pin(source_polygons: &[Polygon], tolerance: f64) -> Vec<Polygon> {
     let mut out: Vec<Polygon> = Vec::with_capacity(source_polygons.len());
     for source_polygon in source_polygons {
         // Run Douglas / Peucker simplification algorithm on an open polyline (by repeating the first point at the end of the polyline),
@@ -269,13 +269,14 @@ pub(crate) fn polygons_simplify_pin(source_polygons: &[Polygon], tolerance: f64)
         // then remove the last (repeated) point.
         simplified.pop();
         // Simplify the decimated contour by ClipperLib.
-        let path: crate::clipper::Path =
-            simplified.iter().map(|q| crate::clipper::IntPoint::new(q.x as i32, q.y as i32)).collect();
+        // SinglePathProvider hands the coord_t points over: 32 bits wide where the engine's coord_t is.
+        let int32 = crate::engine::engine().coord_t_is_int32();
+        let path: crate::clipper::Path = simplified
+            .iter()
+            .map(|q| if int32 { crate::clipper::IntPoint::new(q.x as i32, q.y as i32) } else { crate::clipper::IntPoint::new(q.x as _, q.y as _) })
+            .collect();
         let ccw = crate::clipper::area(&path) > 0.;
-        for mut path in clipper_utils::clib_polygons_from_paths(&crate::clipper::simplify_polygons(
-            &vec![path],
-            crate::clipper::PolyFillType::pftNonZero,
-        )) {
+        for mut path in clipper_utils::clib_polygons_from_paths(&tree_simplify_polygons(&vec![path], crate::clipper::PolyFillType::pftNonZero)) {
             if !ccw {
                 // ClipperLib likely reoriented negative area contours to become positive. Reverse holes back to CW.
                 path.points.reverse();
@@ -283,6 +284,21 @@ pub(crate) fn polygons_simplify_pin(source_polygons: &[Polygon], tolerance: f64)
             out.push(path);
         }
     }
+    out
+}
+
+/// `ClipperLib::SimplifyPolygons(in_polys, fill_type, strictly_simple)` as the tree supports call it: Snapmaker Orca
+/// passes `polygons_strictly_simple` (false, TreeSupportCommon.hpp:600; clipper.hpp:591-598), Bambu Studio's is always
+/// strictly simple (clipper.hpp:558-566). The engine says which.
+pub(crate) fn tree_simplify_polygons(in_polys: &crate::clipper::Paths, fill_type: crate::clipper::PolyFillType) -> crate::clipper::Paths {
+    if crate::engine::engine().tree_support_polygons_strictly_simple() {
+        return crate::clipper::simplify_polygons(in_polys, fill_type);
+    }
+    let mut c = crate::clipper::Clipper::new(0);
+    c.set_strictly_simple(false);
+    c.add_paths(in_polys, crate::clipper::PolyType::ptSubject, true);
+    let mut out = crate::clipper::Paths::new();
+    c.execute(crate::clipper::ClipType::ctUnion, &mut out, fill_type, fill_type);
     out
 }
 
@@ -905,7 +921,8 @@ impl TreeModelVolumes {
         // TreeModelVolumes.cpp:68-87
         this.m_bed_area = build_volume.polygon().clone();
         let mut machine_borders: Vec<Polygon> = Vec::new();
-        if !this.m_bed_area.points().is_empty() {
+        // The engine says whether its constructor has this block.
+        if crate::engine::engine().tree_model_volumes_adds_machine_borders() && !this.m_bed_area.points().is_empty() {
             let mut hole = this.m_bed_area.clone();
             hole.reverse();
             // ExPolygon machine_outline(offset(m_bed_area, scale_(1000))[0], hole);
@@ -948,7 +965,8 @@ impl TreeModelVolumes {
             this.m_anti_overhang = print_object
                 .slice_support_volumes(print, crate::model::ModelVolumeType::SupportBlocker)
                 .map_err(|_| "canceled".to_string())?;
-            let mesh_settings = TreeSupportMeshGroupSettings::new(print_object, print).map_err(|e| format!("{e:?}"))?;
+            // TreeSupportMeshGroupSettings mesh_settings(print_object): the engine's own options.
+            let mesh_settings = crate::engine::engine().tree_support_mesh_group_settings(print_object, print).map_err(|e| format!("{e:?}"))?;
             let config = TreeSupportSettings::new(&mesh_settings, print_object.slicing_parameters());
             this.m_current_min_xy_dist = config.xy_min_distance;
             this.m_current_min_xy_dist_delta = config.xy_distance - this.m_current_min_xy_dist;

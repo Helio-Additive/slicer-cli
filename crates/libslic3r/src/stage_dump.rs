@@ -57,13 +57,13 @@ pub fn dump(stage: &str, key: usize, eps: &[ExPolygon]) {
 
 /// One checksum accumulator.
 pub struct PpAcc {
-    n: usize,
-    np: usize,
-    sx: i64,
-    sy: i64,
+    pub n: usize,
+    pub np: usize,
+    pub sx: i64,
+    pub sy: i64,
     /// FNV-1a over the points in the order they are stored: equal only when the
     /// pieces, their order and each ring's start vertex are the same.
-    h: u64,
+    pub h: u64,
 }
 
 impl Default for PpAcc {
@@ -87,6 +87,17 @@ impl PpAcc {
             mix(&mut self.h, p.x);
             mix(&mut self.h, p.y);
         }
+    }
+
+    /// The probe's `mix(a, v)`: one value into the order-sensitive hash.
+    pub fn mix(&mut self, v: i64) {
+        self.h ^= v as u64;
+        self.h = self.h.wrapping_mul(1099511628211);
+    }
+
+    /// The probe's `add(a, points)`: one ring or path.
+    pub fn add_point_list(&mut self, pts: &[crate::geometry::Point]) {
+        self.add_points(pts.iter());
     }
 
     pub fn add_expolygon(&mut self, ex: &ExPolygon) {
@@ -431,5 +442,104 @@ impl PpRings for ExPolygon {
 impl PpRings for crate::geometry::Polygon {
     fn add_to(&self, a: &mut PpAcc) {
         a.add_points(self.points().iter());
+    }
+}
+
+/// The support elements of the organic tree support per layer (TreeSupport3D.cpp `move_bounds`): each element's
+/// influence area, the point placed on the layer, its distances, target and flags, and its parents.
+pub fn pp_support_elements(stage: &str, move_bounds: &[crate::support::tree_support_3d::SupportElements]) {
+    if !pp_enabled() {
+        return;
+    }
+    for (i, elements) in move_bounds.iter().enumerate() {
+        let mut a = PpAcc::default();
+        for e in elements {
+            a.add_point_list(&[]);
+            for p in &e.influence_area {
+                a.add_point_list(p.points());
+            }
+            let s = &e.state;
+            a.mix(s.result_on_layer.x);
+            a.mix(s.result_on_layer.y);
+            a.mix(s.distance_to_top as i64);
+            a.mix(s.target_height as i64);
+            a.mix(s.target_position.x);
+            a.mix(s.target_position.y);
+            a.mix(s.effective_radius_height as i64);
+            a.mix(s.elephant_foot_increases.to_bits() as i64);
+            let b = &s.bits;
+            a.mix(
+                b.to_buildplate as i64
+                    | (b.to_model_gracious as i64) << 1
+                    | (b.use_min_xy_dist as i64) << 2
+                    | (b.supports_roof as i64) << 3
+                    | (b.can_use_safe_radius as i64) << 4
+                    | (b.skip_ovalisation as i64) << 5
+                    | (b.deleted as i64) << 6,
+            );
+            a.mix(e.parents.len() as i64);
+            for &p in &e.parents {
+                a.mix(p as i64);
+            }
+        }
+        a.print(stage, i);
+        if crate::probe_enabled("PPV") {
+            for e in elements {
+                let s = &e.state;
+                let b = &s.bits;
+                let pts: Vec<_> = e.influence_area.iter().flat_map(|p| p.points().iter().copied()).collect();
+                let bb = crate::multi_point::get_extents(&pts);
+                eprintln!(
+                    "PE {} L{} r={},{} t={},{} dtt={} th={} erh={} fl={} bb={},{},{},{} np={}",
+                    stage,
+                    i,
+                    s.result_on_layer.x,
+                    s.result_on_layer.y,
+                    s.target_position.x,
+                    s.target_position.y,
+                    s.distance_to_top,
+                    s.target_height,
+                    s.effective_radius_height,
+                    b.to_buildplate as i64
+                        | (b.to_model_gracious as i64) << 1
+                        | (b.use_min_xy_dist as i64) << 2
+                        | (b.supports_roof as i64) << 3
+                        | (b.can_use_safe_radius as i64) << 4
+                        | (b.skip_ovalisation as i64) << 5
+                        | (b.deleted as i64) << 6,
+                    bb.min.x,
+                    bb.min.y,
+                    bb.max.x,
+                    bb.max.y,
+                    e.influence_area.first().map_or(0, |p| p.points().len())
+                );
+                eprintln!("PEX {} L{} efi={:e} par={:?}", stage, i, s.elephant_foot_increases, e.parents);
+            }
+        }
+    }
+}
+
+/// Support generator layers by their index in the list (null entries left out): polygons and heights.
+pub fn pp_generator_layers(
+    stage: &str,
+    layers: &[usize],
+    storage: &crate::support::support_layer::SupportGeneratorLayerStorage,
+) {
+    if !pp_enabled() {
+        return;
+    }
+    for (i, &idx) in layers.iter().enumerate() {
+        if idx == crate::support::tree_support_common::SUPPORT_GENERATOR_LAYER_PTR_NULL {
+            continue;
+        }
+        let l = &storage[idx];
+        let mut a = PpAcc::default();
+        for p in &l.polygons {
+            a.add_point_list(p.points());
+        }
+        for v in [l.print_z, l.bottom_z, l.height] {
+            a.mix(v.to_bits() as i64);
+        }
+        a.print(stage, i);
     }
 }

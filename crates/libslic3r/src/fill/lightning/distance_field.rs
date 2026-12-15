@@ -36,10 +36,10 @@ fn point_hash(pt: &Point) -> usize {
         .wrapping_add(pt.x())
         .wrapping_mul(31)
         .wrapping_add(pt.y());
-    // coord_t(e): truncate the int64 value to int32_t.
-    let truncated = e as i32;
-    // size_t operator() return: int32_t -> size_t sign-extends through i64.
-    (truncated as i64) as usize
+    // coord_t(e): truncate the int64 value to int32_t where coord_t is int32_t; an int64_t coord_t keeps it.
+    let truncated = if crate::engine::engine().coord_t_is_int32() { e as i32 as i64 } else { e };
+    // size_t operator() return: coord_t -> size_t sign-extends through i64.
+    truncated as usize
 }
 
 /// Represents a small discrete area of infill that needs to be supported.
@@ -244,11 +244,8 @@ impl DistanceField {
         let overhang_bbox = get_extents_polygons(current_overhang);
         // DistanceField.cpp:47-48 — remove dangling lines which causes
         // sample_grid_pattern crash (fails the OUTER_LOW assertions)
-        let expolys = offset2_ex_2(
-            &union_ex_2(current_overhang),
-            (-field.m_cell_size / 2) as f64,
-            (field.m_cell_size / 2) as f64,
-        );
+        // The engine's own line: Bambu Studio offsets with Clipper2, OrcaSlicer and Snapmaker Orca with Clipper.
+        let expolys = crate::engine::engine().lightning_distance_field_overhang_areas(current_overhang, field.m_cell_size);
         // DistanceField.cpp:49
         for expoly in &expolys {
             // DistanceField.cpp:50
@@ -646,4 +643,11 @@ fn libcxx_stable_sort_move<T: Clone, F: FnMut(&T, &T) -> bool>(a: &mut [T], firs
         }
         result += 1;
     }
+}
+
+/// DistanceField.cpp:47-48 of Bambu Studio: `ExPolygons expolys = offset2_ex_2(union_ex_2(current_overhang), -m_cell_size / 2,
+/// m_cell_size / 2);`, the overhang of a layer without its dangling lines. `Engine::lightning_distance_field_overhang_areas`
+/// of Bambu Studio.
+pub fn distance_field_overhang_areas(current_overhang: &[Polygon], cell_size: Coord) -> Vec<crate::geometry::ExPolygon> {
+    offset2_ex_2(&union_ex_2(current_overhang), (-cell_size / 2) as f64, (cell_size / 2) as f64)
 }

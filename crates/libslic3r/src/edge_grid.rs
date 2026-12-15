@@ -829,8 +829,19 @@ impl EdgeGrid {
             return;
         }
         // EdgeGrid.hpp:296-297 — translate the end points by -m_bbox.min.
-        let p1 = Point::new(p1.x - self.bbox.min.x, p1.y - self.bbox.min.y);
-        let p2 = Point::new(p2.x - self.bbox.min.x, p2.y - self.bbox.min.y);
+        let mut p1 = Point::new(p1.x - self.bbox.min.x, p1.y - self.bbox.min.y);
+        let mut p2 = Point::new(p2.x - self.bbox.min.x, p2.y - self.bbox.min.y);
+        if crate::engine::engine().edge_grid_clamps_line_to_grid() {
+            // Snapmaker Orca, EdgeGrid.hpp:187-192: the end points are clamped into the grid, so that truncation equals
+            // floor and every visited cell index stays valid. The walk between two cells inside the grid stays inside it,
+            // so its bounds check (EdgeGrid.hpp:232-233 and the like) never returns.
+            let grid_extent_x = (self.cols as i64) * self.resolution - 1;
+            let grid_extent_y = (self.rows as i64) * self.resolution - 1;
+            p1.x = p1.x.clamp(0, grid_extent_x);
+            p1.y = p1.y.clamp(0, grid_extent_y);
+            p2.x = p2.x.clamp(0, grid_extent_x);
+            p2.y = p2.y.clamp(0, grid_extent_y);
+        }
         // EdgeGrid.hpp:303-306 — get the cells of the end points.
         let ix = p1.x / self.resolution;
         let iy = p1.y / self.resolution;

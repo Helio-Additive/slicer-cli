@@ -14,7 +14,7 @@
 // TreeNode.cpp:6 #include "../../Geometry.hpp"
 
 use crate::libslic3r::PointRound;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::edge_grid::EdgeGrid;
@@ -337,6 +337,45 @@ pub fn inside(polygons: &[Polygon], p: &Point) -> bool {
     (poly_count_inside % 2) == 1
 }
 
+// The value TreeNode.cpp:166 compares against first. The aggregate initialiser at TreeNode.cpp:181 leaves
+// Visitor::intersection_pt uninitialised, so that comparison reads what the stack slot of `visitor` holds.
+// Engine::lightning_intersection_start_carries_over says when that is the last intersection point of the call
+// just before; the start is zero otherwise. Faithful gate LIGHTNING_INTERSECTION_START (0: always zero).
+thread_local! {
+    // Nesting depth of Node::realign() on this thread; 0 outside it.
+    static REALIGN_DEPTH: Cell<i32> = Cell::new(0);
+    // The realign depth and last intersection_pt of the previous lineSegmentPolygonsIntersection() call.
+    static LAST_INTERSECTION: Cell<(i32, Vec2d)> = Cell::new((-1, Vec2d::new(0.0, 0.0)));
+}
+
+fn intersection_start(realign_depth: i32) -> Vec2d {
+    let (last_depth, last_point) = LAST_INTERSECTION.with(Cell::get);
+    if crate::faithful_gate("LIGHTNING_INTERSECTION_START")
+        && last_depth == realign_depth
+        && crate::engine::engine().lightning_intersection_start_carries_over(realign_depth)
+    {
+        last_point
+    } else {
+        Vec2d::new(0.0, 0.0)
+    }
+}
+
+// Counts the nesting of Node::realign() for intersection_start().
+struct RealignDepth;
+
+impl RealignDepth {
+    fn enter() -> Self {
+        REALIGN_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        RealignDepth
+    }
+}
+
+impl Drop for RealignDepth {
+    fn drop(&mut self) {
+        REALIGN_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
 // TreeNode.cpp:156-188 —
 // bool lineSegmentPolygonsIntersection(const Point& a, const Point& b, const EdgeGrid::Grid& outline_locator, Point& result, const coord_t within_max_dist)
 pub fn line_segment_polygons_intersection(
@@ -353,12 +392,14 @@ pub fn line_segment_polygons_intersection(
         intersection_pt: Vec2d,
         d2min: f64,
     }
+    let realign_depth = REALIGN_DEPTH.with(Cell::get);
     let mut visitor = Visitor {
         // line_a = a.cast<double>()
         line_a: Vec2d::new(a.x as f64, a.y as f64),
         // line_b = b.cast<double>()
         line_b: Vec2d::new(b.x as f64, b.y as f64),
-        intersection_pt: Vec2d::new(0.0, 0.0),
+        // left uninitialised; see intersection_start()
+        intersection_pt: intersection_start(realign_depth),
         // d2min { std::numeric_limits<double>::max() }
         d2min: f64::MAX,
     };
@@ -402,6 +443,7 @@ pub fn line_segment_polygons_intersection(
         // TreeNode.cpp:171-172 — Continue traversing the grid along the edge. (return true)
         true
     });
+    LAST_INTERSECTION.with(|last| last.set((realign_depth, visitor.intersection_pt)));
 
     // TreeNode.cpp:183 — if (visitor.d2min < double(within_max_dist) * double(within_max_dist))
     if visitor.d2min < (within_max_dist as f64) * (within_max_dist as f64) {
@@ -426,6 +468,7 @@ pub fn realign(
     outline_locator: &EdgeGrid,
     rerooted_parts: &mut Vec<NodeSPtr>,
 ) -> bool {
+    let _depth = RealignDepth::enter();
     // TreeNode.cpp:192-193 — if (outlines.empty()) return false;
     if outlines.is_empty() {
         return false;
@@ -658,12 +701,20 @@ pub fn straighten(
                 // (Eigen vector of coord_t) * `junction_magnitude` (coord_t) then
                 // `/ junction_moving_dir_len` (coord_t) is performed in int32 and
                 // wraps on overflow. Reproduce int32 multiply/divide locally.
-                let jm = junction_magnitude as i32;
-                let jml = junction_moving_dir_len as i32;
-                junction_moving_dir = Point::new(
-                    ((junction_moving_dir.x as i32).wrapping_mul(jm) / jml) as Coord,
-                    ((junction_moving_dir.y as i32).wrapping_mul(jm) / jml) as Coord,
-                );
+                // An int64_t coord_t (Engine::coord_t_is_int32) does not wrap here.
+                if crate::engine::engine().coord_t_is_int32() {
+                    let jm = junction_magnitude as i32;
+                    let jml = junction_moving_dir_len as i32;
+                    junction_moving_dir = Point::new(
+                        ((junction_moving_dir.x as i32).wrapping_mul(jm) / jml) as Coord,
+                        ((junction_moving_dir.y as i32).wrapping_mul(jm) / jml) as Coord,
+                    );
+                } else {
+                    junction_moving_dir = Point::new(
+                        junction_moving_dir.x * junction_magnitude / junction_moving_dir_len,
+                        junction_moving_dir.y * junction_magnitude / junction_moving_dir_len,
+                    );
+                }
             }
             // TreeNode.cpp:306 — m_p += junction_moving_dir;
             node.borrow_mut().m_p += junction_moving_dir;

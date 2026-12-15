@@ -50,9 +50,9 @@ pub type NodeId = usize;
 // defines it (0.00001), not the crate's inverse `crate::SCALING_FACTOR`.
 
 // libslic3r.h:24 `static constexpr double EPSILON = 1e-4;`
-const EPSILON: f64 = crate::libslic3r::EPSILON;
+pub const EPSILON: f64 = crate::libslic3r::EPSILON;
 // ClipperLib::pftNonZero
-const PFT_NON_ZERO: i32 = 1;
+pub const PFT_NON_ZERO: i32 = 1;
 
 // ============================================================================
 // ClipperUtils.hpp entry points used by this translation unit, over the
@@ -61,62 +61,62 @@ const PFT_NON_ZERO: i32 = 1;
 // ============================================================================
 
 // ClipperUtils.hpp `ExPolygons union_ex(const ExPolygons &subject)`
-fn union_ex(subject: &[ExPolygon]) -> ExPolygons {
+pub fn union_ex(subject: &[ExPolygon]) -> ExPolygons {
     crate::clipper_utils::union_ex_clib(&to_polygons(subject), PFT_NON_ZERO)
 }
 
 // ClipperUtils.hpp `ExPolygons union_ex(const Polygons &subject)`
-fn union_ex_polygons(subject: &[Polygon]) -> ExPolygons {
+pub fn union_ex_polygons(subject: &[Polygon]) -> ExPolygons {
     crate::clipper_utils::union_ex_clib(subject, PFT_NON_ZERO)
 }
 
 // ClipperUtils.hpp `ExPolygons diff_ex(const ExPolygons &subject, const ExPolygons &clip)`
 // (`crate::clipper_utils::difference_clib` hands the subject back untouched where the clip is empty; the pin's
 // `diff_ex` runs Clipper there too, which unites the subject and starts every contour at Clipper's vertex.)
-fn diff_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+pub fn diff_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
     cx::diff_ex(subject, clip)
 }
 
 // ClipperUtils.hpp `ExPolygons diff_ex(const ExPolygons &subject, const Polygons &clip)`
-fn diff_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
+pub fn diff_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
     cx::diff_ex_polygons(subject, clip)
 }
 
 // ClipperUtils.hpp `ExPolygons intersection_ex(const ExPolygons &subject, const ExPolygons &clip)`
-fn intersection_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+pub fn intersection_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
     crate::clipper_utils::intersection_clib(subject, clip)
 }
 
 // ClipperUtils.hpp `ExPolygons intersection_ex(const ExPolygons &subject, const Polygons &clip)`
-fn intersection_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
+pub fn intersection_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
     crate::clipper_utils::intersection_clib(subject, &crate::clipper_utils::polygons_as_paths(clip))
 }
 
 // ClipperUtils.hpp `ExPolygons offset_ex(const ExPolygons &expolygons, const float delta,
 // ClipperLib::JoinType joinType = DefaultJoinType, double miterLimit = DefaultMiterLimit)`
-fn offset_ex(expolygons: &[ExPolygon], delta: f32) -> ExPolygons {
+pub fn offset_ex(expolygons: &[ExPolygon], delta: f32) -> ExPolygons {
     offset_ex_jt(expolygons, delta, OffsetJoinType::Miter, 3.0)
 }
 
-fn offset_ex_jt(expolygons: &[ExPolygon], delta: f32, join_type: OffsetJoinType, miter_limit: f64) -> ExPolygons {
+pub fn offset_ex_jt(expolygons: &[ExPolygon], delta: f32, join_type: OffsetJoinType, miter_limit: f64) -> ExPolygons {
     crate::clipper_utils::offset_ex_expolygons_clib_ml(expolygons, delta as f64, join_type, miter_limit)
 }
 
 // ClipperUtils.hpp `Polygons offset(const ExPolygons &expolygons, const float delta, ...)`:
 // each expolygon offset on its own, the paths concatenated.
-fn offset_expolygons_jt(expolygons: &[ExPolygon], delta: f32, join_type: OffsetJoinType) -> Polygons {
+pub fn offset_expolygons_jt(expolygons: &[ExPolygon], delta: f32, join_type: OffsetJoinType) -> Polygons {
     crate::clipper_utils::offset_expolygons_clib_raw_scaled(expolygons, delta as f64, join_type)
 }
 
 // ClipperUtils.hpp `Polygons offset(const Polygon &polygon, const float delta, ...)`
-fn offset_polygon(polygon: &Polygon, delta: f32) -> Polygons {
+pub fn offset_polygon(polygon: &Polygon, delta: f32) -> Polygons {
     crate::clipper_utils::offset_polygons_clib(std::slice::from_ref(polygon), delta as f64, OffsetJoinType::Miter)
 }
 
 // ClipperUtils.hpp `ExPolygons offset2_ex(const ExPolygons &expolygons, const float delta1,
 // const float delta2, ...)`. offset2_ex_clib takes the deltas in mm and truncates
 // `mm / SCALING_FACTOR` to float, which gives back the scaled float handed in here.
-fn offset2_ex(expolygons: &[ExPolygon], delta1: f32, delta2: f32) -> ExPolygons {
+pub fn offset2_ex(expolygons: &[ExPolygon], delta1: f32, delta2: f32) -> ExPolygons {
     crate::clipper_utils::offset2_ex_clib(
         expolygons,
         delta1 as f64 * crate::libslic3r::scaling_factor(),
@@ -127,12 +127,12 @@ fn offset2_ex(expolygons: &[ExPolygon], delta1: f32, delta2: f32) -> ExPolygons 
 
 // ClipperUtils.hpp `ExPolygons opening_ex(const ExPolygons &src, const float delta)`
 // = offset2_ex(src, -delta, delta).
-fn opening_ex(src: &[ExPolygon], delta: f32) -> ExPolygons {
+pub fn opening_ex(src: &[ExPolygon], delta: f32) -> ExPolygons {
     offset2_ex(src, -delta, delta)
 }
 
 // Polygon.hpp `Polygons to_polygons(const ExPolygons &src)`
-fn to_polygons(src: &[ExPolygon]) -> Polygons {
+pub fn to_polygons(src: &[ExPolygon]) -> Polygons {
     let mut out: Polygons = Vec::new();
     for expoly in src {
         out.push(expoly.contour.clone());
@@ -144,20 +144,20 @@ fn to_polygons(src: &[ExPolygon]) -> Polygons {
 }
 
 // ExPolygon.hpp `void append(ExPolygons &dst, const ExPolygons &src)`
-fn append(dst: &mut ExPolygons, src: ExPolygons) {
+pub fn append(dst: &mut ExPolygons, src: ExPolygons) {
     dst.extend(src);
 }
 
 // ExPolygon.cpp:231-251 `Polygons ExPolygon::simplify_p(double tolerance) const`,
 // tolerance scaled: Douglas-Peucker on the closed contour and holes, then
 // `simplify_polygons(pp)` (ClipperLib::SimplifyPolygons, pftNonZero).
-fn expolygon_simplify_p(expoly: &ExPolygon, tolerance: f64) -> Polygons {
+pub fn expolygon_simplify_p(expoly: &ExPolygon, tolerance: f64) -> Polygons {
     crate::clipper_utils::simplify_polygons_clib(&expoly.simplify_p_dp_rings_faithful(tolerance), PFT_NON_ZERO)
 }
 
 // ExPolygon.hpp:451-458 `ExPolygons expolygons_simplify(const ExPolygons &expolys, double tolerance)`:
 // `exp.simplify(tolerance, &out)` = `append(out, union_ex(exp.simplify_p(tolerance)))`.
-fn expolygons_simplify(expolys: &[ExPolygon], tolerance: f64) -> ExPolygons {
+pub fn expolygons_simplify(expolys: &[ExPolygon], tolerance: f64) -> ExPolygons {
     let mut out: ExPolygons = Vec::with_capacity(expolys.len());
     for exp in expolys {
         append(&mut out, union_ex_polygons(&expolygon_simplify_p(exp, tolerance)));
@@ -168,14 +168,14 @@ fn expolygons_simplify(expolys: &[ExPolygon], tolerance: f64) -> ExPolygons {
 // BoundingBox.hpp `double radius() const { return 0.5 * (max - min).cast<double>().norm(); }`
 // Eigen's norm() sums the squares in its reduction functor, a separate expression
 // from the products, so nothing is contracted.
-fn bbox_radius(bbox: &BoundingBox) -> f64 {
+pub fn bbox_radius(bbox: &BoundingBox) -> f64 {
     let dx = (bbox.max.x - bbox.min.x) as f64;
     let dy = (bbox.max.y - bbox.min.y) as f64;
     0.5 * (dx * dx + dy * dy).sqrt()
 }
 
 // Eigen `(v).cast<double>().norm()` of a Point.
-fn point_norm(v: Point) -> f64 {
+pub fn point_norm(v: Point) -> f64 {
     let x = v.x as f64;
     let y = v.y as f64;
     (x * x + y * y).sqrt()
@@ -184,7 +184,7 @@ fn point_norm(v: Point) -> f64 {
 // ExPolygon.hpp: const Polygon& contour_or_hole(int i) const
 // Returns the contour for i==0, otherwise holes[i-1]. (Mirrors BambuStudio's helper.)
 #[inline]
-fn contour_or_hole(expoly: &ExPolygon, i: usize) -> &Polygon {
+pub fn contour_or_hole(expoly: &ExPolygon, i: usize) -> &Polygon {
     if i == 0 {
         &expoly.contour
     } else {
@@ -195,18 +195,18 @@ fn contour_or_hole(expoly: &ExPolygon, i: usize) -> &Polygon {
 // TreeSupport.hpp:17-19 (SQ macro)
 // #define SQ(x) ((x)*(x))
 #[inline]
-fn sq(x: f64) -> f64 {
+pub fn sq(x: f64) -> f64 {
     x * x
 }
 
 // TreeSupport.cpp:37-39
 // #ifndef M_PI ... 3.1415926535897932384626433832795
-const M_PI: f64 = std::f64::consts::PI;
+pub const M_PI: f64 = std::f64::consts::PI;
 
 // TreeSupport.cpp:40-42
 // #define SIGN(x) (x>=0?1:-1)
 #[inline]
-fn sign(x: f64) -> i32 {
+pub fn sign(x: f64) -> i32 {
     if x >= 0.0 {
         1
     } else {
@@ -216,42 +216,42 @@ fn sign(x: f64) -> i32 {
 
 // TreeSupport.cpp:43
 // #define TAU (2.0 * M_PI)
-const TAU: f64 = 2.0 * M_PI;
+pub const TAU: f64 = 2.0 * M_PI;
 
 // TreeSupport.cpp:44
 // #define NO_INDEX (std::numeric_limits<unsigned int>::max())
-const NO_INDEX: u32 = u32::MAX;
+pub const NO_INDEX: u32 = u32::MAX;
 
 // TreeSupport.cpp:45
 // #define USE_SUPPORT_3D 0
-const USE_SUPPORT_3D: bool = false;
+pub const USE_SUPPORT_3D: bool = false;
 
 // Branch radius limits (TreeSupport.hpp:447-450)
-const MAX_BRANCH_RADIUS: CoordF = 10.0;
-const MIN_BRANCH_RADIUS: CoordF = 0.4;
+pub const MAX_BRANCH_RADIUS: CoordF = 10.0;
+pub const MIN_BRANCH_RADIUS: CoordF = 0.4;
 #[allow(dead_code)]
-const MAX_BRANCH_RADIUS_FIRST_LAYER: CoordF = 12.0;
+pub const MAX_BRANCH_RADIUS_FIRST_LAYER: CoordF = 12.0;
 #[allow(dead_code)]
-const MIN_BRANCH_RADIUS_FIRST_LAYER: CoordF = 2.0;
+pub const MIN_BRANCH_RADIUS_FIRST_LAYER: CoordF = 2.0;
 
 // TreeSupport.cpp:55
 // #define unscale_(val) ((val) * SCALING_FACTOR)
 #[inline]
-fn unscale_(val: Coord) -> f64 {
+pub fn unscale_(val: Coord) -> f64 {
     val as f64 * crate::libslic3r::scaling_factor()
 }
 
 // libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`: a double; the
 // call site converts it where the C++ does.
 #[inline]
-fn scale_(val: f64) -> f64 {
+pub fn scale_(val: f64) -> f64 {
     val / crate::libslic3r::scaling_factor()
 }
 
 // Point.hpp:200 `Point operator*(const double &rhs) { return Point(this->x() * rhs, this->y() * rhs); }`,
 // the member chosen for a non-const Point: Point(double, double) rounds with lrint.
 #[inline]
-fn point_mul(pt: Point, r: f64) -> Point {
+pub fn point_mul(pt: Point, r: f64) -> Point {
     Point::new((pt.x as f64 * r).point_round() as Coord, (pt.y as f64 * r).point_round() as Coord)
 }
 
@@ -259,7 +259,7 @@ fn point_mul(pt: Point, r: f64) -> Point {
 // in 64 bits, which is the same as long as nothing leaves the range of an int. `wrap32` is what an int
 // arithmetic of the pin leaves of a value that does: its low 32 bits.
 #[inline]
-fn wrap32(v: i64) -> Coord {
+pub fn wrap32(v: i64) -> Coord {
     v as i32 as Coord
 }
 
@@ -268,19 +268,19 @@ fn wrap32(v: i64) -> Coord {
 // narrowed, so a rounded value outside of the range of an int keeps its low 32 bits (-10000022439 becomes
 // -1410087847) instead of saturating. It happens: a neighbour one unit away weighs 1e10.
 #[inline]
-fn point_of_rounded_pair(x: f64, y: f64) -> Point {
+pub fn point_of_rounded_pair(x: f64, y: f64) -> Point {
     Point::new(wrap32(x.round() as i64), wrap32(y.round() as i64))
 }
 
 // Point.hpp:179 `Point(double x, double y) : Vec2crd(coord_t(lrint(x)), coord_t(lrint(y)))`
 #[inline]
-fn point_from_f64(x: f64, y: f64) -> Point {
+pub fn point_from_f64(x: f64, y: f64) -> Point {
     Point::new(x.point_round() as Coord, y.point_round() as Coord)
 }
 
 // Point.cpp:157-180 `Point Point::projection_onto(const Line &line) const`. A local copy:
 // `Point::project_onto_segment` of the crate takes the differences in 32 bits.
-fn point_projection_onto_line(pt: &Point, a: Point, b: Point) -> Point {
+pub fn point_projection_onto_line(pt: &Point, a: Point, b: Point) -> Point {
     if a == b {
         return a;
     }
@@ -313,7 +313,7 @@ fn point_projection_onto_line(pt: &Point, a: Point, b: Point) -> Point {
 // `poly.lines()` is virtual, Polygon::lines() (Polygon.hpp:199-209 `to_lines`) closes the contour and
 // is empty under three points. A local copy: `Point::projection_onto_multipoint` of the crate leaves
 // the closing edge out.
-fn point_projection_onto_polygon(pt: &Point, poly: &Polygon) -> Point {
+pub fn point_projection_onto_polygon(pt: &Point, poly: &Polygon) -> Point {
     let mut running_projection = poly.points[0];
     let mut running_min = point_norm(Point::new(running_projection.x - pt.x, running_projection.y - pt.y));
     let n = poly.points.len();
@@ -354,7 +354,7 @@ pub fn projection_onto(polygons: &[ExPolygon], from: &Point) -> Point {
 // `crate::clipper`), named after the C++ argument types. Which overload a call resolves to matters:
 // `offset_ex({expolygon}, delta)` is the overload of one ExPolygon, not the one of ExPolygons.
 // ============================================================================
-mod cx {
+pub mod cx {
     use crate::libslic3r::PointRound;
     use crate::clipper::{ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyTree};
     use crate::clipper_utils as u;
@@ -553,7 +553,7 @@ mod cx {
 
 // ExPolygon.cpp:495-504 `BoundingBox get_extents(const ExPolygons &expolygons)`: the box of the contours; a
 // default constructed BoundingBox, (0, 0)-(0, 0) and not defined (BoundingBox.hpp:20), when there is none.
-fn get_extents_expolygons(expolygons: &[ExPolygon]) -> BoundingBox {
+pub fn get_extents_expolygons(expolygons: &[ExPolygon]) -> BoundingBox {
     let mut bbox = BoundingBox::new();
     for expolygon in expolygons {
         if !expolygon.contour.points.is_empty() {
@@ -1025,7 +1025,7 @@ pub enum TreeSupportStage {
     NumStages,
 }
 
-const NUM_STAGES: usize = TreeSupportStage::NumStages as usize;
+pub const NUM_STAGES: usize = TreeSupportStage::NumStages as usize;
 
 /// TreeSupport.cpp:87-150 `class TreeSupportProfiler`. The boost local clock is
 /// `std::time::Instant`; the durations are whole milliseconds as `total_milliseconds()`.
@@ -1126,7 +1126,7 @@ impl Default for TreeSupportProfiler {
 // TreeSupport.cpp:152 `TreeSupportProfiler profiler;`
 static PROFILER: std::sync::Mutex<TreeSupportProfiler> = std::sync::Mutex::new(TreeSupportProfiler::new());
 
-fn profiler() -> std::sync::MutexGuard<'static, TreeSupportProfiler> {
+pub fn profiler() -> std::sync::MutexGuard<'static, TreeSupportProfiler> {
     PROFILER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -1172,7 +1172,7 @@ pub fn normal(pt: Point, scale_factor: f64) -> Point {
 
 /// MinimumSpanningTree.hpp:20-36 `struct Edge`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MinimumSpanningTreeEdge {
+pub struct MinimumSpanningTreeEdge {
     start: Point,
     end: Point,
 }
@@ -1638,7 +1638,7 @@ pub fn move_inside_expolys(
 // *vertex* of the contour (by Euclidean norm), NOT the closest point projected onto an
 // edge. The crate's `Polygon::closest_point` does edge projection, so we reproduce the
 // vertex semantics locally for fidelity with C++ `MultiPoint::closest_point`.
-fn polygon_closest_vertex(poly: &Polygon, point: &Point) -> Option<Point> {
+pub fn polygon_closest_vertex(poly: &Polygon, point: &Point) -> Option<Point> {
     if poly.points.is_empty() {
         return None;
     }
@@ -1914,34 +1914,34 @@ pub fn avoid_object_remove_extra_small_parts(
 // ============================================================================
 
 // `config.<key>.value` of a float option.
-fn cfg_float(config: &DynamicPrintConfig, key: &str) -> f64 {
+pub fn cfg_float(config: &DynamicPrintConfig, key: &str) -> f64 {
     config.option(key).and_then(|o| o.get_float().ok()).unwrap_or(0.0)
 }
 
 // `config.<key>.value` of an int or enum option.
-fn cfg_int(config: &DynamicPrintConfig, key: &str) -> i32 {
+pub fn cfg_int(config: &DynamicPrintConfig, key: &str) -> i32 {
     config.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0)
 }
 
 // `config.<key>.value` of a bool option.
-fn cfg_bool(config: &DynamicPrintConfig, key: &str) -> bool {
+pub fn cfg_bool(config: &DynamicPrintConfig, key: &str) -> bool {
     config.option(key).and_then(|o| o.get_bool().ok()).unwrap_or(false)
 }
 
 // `config.<key>` of a ConfigOptionFloat, for the callees that take the option.
-fn cfg_float_option(config: &DynamicPrintConfig, key: &str) -> ConfigOptionFloat {
+pub fn cfg_float_option(config: &DynamicPrintConfig, key: &str) -> ConfigOptionFloat {
     ConfigOptionFloat::with_value(cfg_float(config, key))
 }
 
 // Point.hpp `Point operator/(const Point&, coord_t)` of Eigen: integer division of both coordinates.
 #[inline]
-fn point_div(pt: Point, d: Coord) -> Point {
+pub fn point_div(pt: Point, d: Coord) -> Point {
     Point::new(pt.x / d, pt.y / d)
 }
 
 // Eigen `(a - b).cast<double>().norm()`.
 #[inline]
-fn point_dist(a: Point, b: Point) -> f64 {
+pub fn point_dist(a: Point, b: Point) -> f64 {
     point_norm(Point::new(a.x - b.x, a.y - b.y))
 }
 
@@ -2178,10 +2178,10 @@ impl TreeSupportData {
 // ============================================================================
 
 // libslic3r.h:92 `static constexpr float g_config_tree_support_collision_resolution = 0.2;`
-const G_CONFIG_TREE_SUPPORT_COLLISION_RESOLUTION: f32 = 0.2;
+pub const G_CONFIG_TREE_SUPPORT_COLLISION_RESOLUTION: f32 = 0.2;
 
 // Flow.cpp:293-301 `float support_nozzle_diameter(const PrintObject *object, unsigned int filament_id)`
-fn support_nozzle_diameter(print: &Print, filament_id: u32) -> f32 {
+pub fn support_nozzle_diameter(print: &Print, filament_id: u32) -> f32 {
     if filament_id == 0 {
         let single_nozzle = print.single_diameter_layering_nozzle();
         if single_nozzle > EPSILON {
@@ -2193,7 +2193,7 @@ fn support_nozzle_diameter(print: &Print, filament_id: u32) -> f32 {
 
 /// A key of a `std::map<coordf_t, ...>`: ordered as the doubles are.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct MapKeyF64(f64);
+pub struct MapKeyF64(pub f64);
 impl Eq for MapKeyF64 {}
 impl PartialOrd for MapKeyF64 {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
@@ -2314,8 +2314,8 @@ pub struct TreeSupport<'a> {
 }
 
 // TreeSupport.hpp:466-470, 480-484
-const TS_MAX_BRANCH_RADIUS: CoordF = 10.0;
-const TS_MIN_BRANCH_RADIUS: CoordF = 0.4;
+pub const TS_MAX_BRANCH_RADIUS: CoordF = 10.0;
+pub const TS_MIN_BRANCH_RADIUS: CoordF = 0.4;
 /// TreeSupport.hpp:478 `const double MIN_CARRIED_RATIO = 0.3;`
 pub const MIN_CARRIED_RATIO: f64 = 0.3;
 /// TreeSupport.hpp:484 `const double MIN_CARRIED_RATIO_INTERFACE = 0.02;`
@@ -2675,7 +2675,7 @@ pub fn add_overhang(layer: &mut Layer, overhang: &ExPolygon, type_: i32) {
 }
 
 // PrintConfig.hpp `SupportType` / `SupportMaterialStyle` of their integer values.
-fn support_type_from_i32(v: i32) -> SupportType {
+pub fn support_type_from_i32(v: i32) -> SupportType {
     match v {
         0 => SupportType::StNormalAuto,
         1 => SupportType::StTreeAuto,
@@ -2684,7 +2684,7 @@ fn support_type_from_i32(v: i32) -> SupportType {
     }
 }
 
-fn support_style_from_i32(v: i32) -> SupportMaterialStyle {
+pub fn support_style_from_i32(v: i32) -> SupportMaterialStyle {
     match v {
         0 => SupportMaterialStyle::SmsDefault,
         1 => SupportMaterialStyle::SmsGrid,
@@ -2725,7 +2725,7 @@ pub fn polygon_centroid(poly: &Polygon) -> Point {
 /// `Polygon::centroid` of `geometry`, which truncates where `Point(Vec2d)` of the pin rounds (Point.hpp:181) and
 /// does not fuse `cross2`: the cuts of a hole whose centroid is not on the grid come out one unit off. This one
 /// takes `polygon_centroid`; the rest is the same.
-fn expolygon_split_expoly_with_holes(expoly: &ExPolygon, gap_width: Coord, collision: &ExPolygons) -> ExPolygons {
+pub fn expolygon_split_expoly_with_holes(expoly: &ExPolygon, gap_width: Coord, collision: &ExPolygons) -> ExPolygons {
     use crate::clipper_utils::intersection;
     use crate::ex_polygon::overlaps_expolys;
     let mut sub_overhangs: ExPolygons = Vec::new();
@@ -2775,7 +2775,7 @@ fn expolygon_split_expoly_with_holes(expoly: &ExPolygon, gap_width: Coord, colli
 
 // Point.hpp:226-231 `void Point::rotate(double cos_a, double sin_a)`
 #[inline]
-fn point_rotate(pt: Point, cos_a: f64, sin_a: f64) -> Point {
+pub fn point_rotate(pt: Point, cos_a: f64, sin_a: f64) -> Point {
     let cur_x = pt.x as f64;
     let cur_y = pt.y as f64;
     Point::new(cos_a.mul_add(cur_x, -(sin_a * cur_y)).round() as Coord, cos_a.mul_add(cur_y, sin_a * cur_x).round() as Coord)
@@ -2856,7 +2856,7 @@ pub fn carried_area_ratio(carrier: &ExPolygons, carrier_bboxes: &[BoundingBox], 
 
 // BoundingBox.hpp:57-60 `bool overlap(const BoundingBoxBase<PointClass> &other) const`
 #[inline]
-fn bbox_overlap(a: &BoundingBox, b: &BoundingBox) -> bool {
+pub fn bbox_overlap(a: &BoundingBox, b: &BoundingBox) -> bool {
     !(a.max.x < b.min.x || a.min.x > b.max.x || a.max.y < b.min.y || a.min.y > b.max.y)
 }
 
@@ -3353,7 +3353,7 @@ impl<'a> TreeSupport<'a> {
 
 // `std::clamp(v, lo, hi)`: `(v < lo) ? lo : (hi < v) ? hi : v`
 #[inline]
-fn std_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+pub fn std_clamp(v: f64, lo: f64, hi: f64) -> f64 {
     if v < lo {
         lo
     } else if hi < v {
@@ -3370,7 +3370,7 @@ fn std_clamp(v: f64, lo: f64, hi: f64) -> f64 {
 
 // nfpplacer.hpp:160-165 `struct ContourCache`
 #[derive(Debug, Clone, Default)]
-struct EdgeCacheContour {
+pub struct EdgeCacheContour {
     emap: Vec<(Point, Point)>,
     distances: Vec<f64>,
     full_distance: f64,
@@ -3475,7 +3475,7 @@ impl EdgeCache {
 }
 
 // ClipperUtils.cpp:683-686 `ExPolygons diff_clipped(const ExPolygons &subject, const ExPolygons &clip, ApplySafetyOffset::No)`
-fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+pub fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
     let mut bbox = crate::geometry::get_extents(subject);
     // .inflated(SCALED_EPSILON)
     let eps = crate::libslic3r::scaled_epsilon() as Coord;
@@ -3487,7 +3487,7 @@ fn diff_clipped(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
 
 // ClipperUtils.hpp `Lines intersection_ln(const Line &subject, const Polygons &clip)` = `_clipper_ln(ctIntersection, {subject}, clip)`
 // (ClipperUtils.cpp): the line as a polyline clipped by the polygons, each piece as a line of its ends.
-fn intersection_ln(subject: &Line, clip: &[Polygon]) -> Lines {
+pub fn intersection_ln(subject: &Line, clip: &[Polygon]) -> Lines {
     let polylines = vec![crate::geometry::Polyline::from_points(vec![subject.a, subject.b])];
     let polylines = crate::clipper_utils::intersection_pl_clib(&polylines, &crate::clipper_utils::polygons_as_paths(clip));
     let mut retval: Lines = Vec::new();
@@ -3500,13 +3500,13 @@ fn intersection_ln(subject: &Line, clip: &[Polygon]) -> Lines {
 }
 
 // ClipperUtils.hpp:392-393 `ExPolygons shrink_ex(const ExPolygons &polygons, const float delta)` = offset_ex(polygons, -delta)
-fn shrink_ex(expolygons: &[ExPolygon], delta: f32) -> ExPolygons {
+pub fn shrink_ex(expolygons: &[ExPolygon], delta: f32) -> ExPolygons {
     offset_ex(expolygons, -delta)
 }
 
 // SupportCommon.cpp:3037-3051 `ExPolygons safe_union(const ExPolygons first, const ExPolygons second = {})`.
 // A local copy: `safe_union_ex` of support_common.rs unions on another clipper.
-fn safe_union(first: &[ExPolygon], second: &[ExPolygon]) -> ExPolygons {
+pub fn safe_union(first: &[ExPolygon], second: &[ExPolygon]) -> ExPolygons {
     use crate::clipper::{EndType, JoinType};
     use crate::support::support_common::{cu, cu_expolygon};
     let mut result: ExPolygons = Vec::new();
@@ -3545,7 +3545,7 @@ fn safe_union(first: &[ExPolygon], second: &[ExPolygon]) -> ExPolygons {
 // coord_t distance, const CollisionPolyType &collision, coord_t safe_step_size, coord_t last_step_offset_without_check,
 // size_t min_amount_offset)` with CollisionPolyType = ExPolygons. A local copy: `safe_offset_inc_ex` of
 // support_common.rs takes the collision as Polygons and runs on another clipper.
-fn safe_offset_inc(
+pub fn safe_offset_inc(
     me: &ExPolygons,
     distance: Coord,
     collision: &[ExPolygon],
@@ -3652,12 +3652,12 @@ fn safe_offset_inc(
 // `offset_ex({expolygon}, delta)` and `offset_ex(expolygons[0], delta)` resolve to:
 // `ClipperPaths_to_Slic3rExPolygons(expolygon_offset(...))`, an even-odd union, not the PolyTree of
 // `offset_ex(const ExPolygons &, ...)`.
-fn offset_ex_expolygon(expolygon: &ExPolygon, delta: f32) -> ExPolygons {
+pub fn offset_ex_expolygon(expolygon: &ExPolygon, delta: f32) -> ExPolygons {
     crate::support::support_common::cu_expolygon::offset_ex(expolygon, delta, crate::clipper::JoinType::jtMiter, 3.0)
 }
 
 /// The locals the lambdas of `TreeSupport::generate_contact_points()` capture, per layer (TreeSupport.cpp:6470-6514).
-struct ContactPointsLayer {
+pub struct ContactPointsLayer {
     layer_nr: usize,
     curr_nodes: Vec<NodeId>,
     already_inserted: HashSet<Point>,
@@ -4096,7 +4096,7 @@ impl<'a> TreeSupport<'a> {
 }
 
 // `(a - b).cast<double>().normalized()` of Eigen: the vector over its norm when the squared norm is positive.
-fn vec2d_normalized(a: Point, b: Point) -> (f64, f64) {
+pub fn vec2d_normalized(a: Point, b: Point) -> (f64, f64) {
     let x = (a.x - b.x) as f64;
     let y = (a.y - b.y) as f64;
     let z = x * x + y * y;
@@ -4110,7 +4110,7 @@ fn vec2d_normalized(a: Point, b: Point) -> (f64, f64) {
 
 // TreeSupport.cpp:5237-5255 the lambda `is_line_cut_by_contour` of drop_nodes(); the cache is the
 // `tbb::concurrent_unordered_map<Line, bool, LineHash>` of the layer.
-fn is_line_cut_by_contour(cache: &mut HashMap<(Point, Point), bool>, layer_contours: &Polygons, a: Point, b: Point) -> bool {
+pub fn is_line_cut_by_contour(cache: &mut HashMap<(Point, Point), bool>, layer_contours: &Polygons, a: Point, b: Point) -> bool {
     if let Some(&cut) = cache.get(&(a, b)) {
         if cut {
             return true;
@@ -5116,7 +5116,7 @@ impl<'a> TreeSupport<'a> {
 /// TreeSupport.cpp:3957-3961 `struct WidenedArea` of draw_circles(). BBS multi-diameter: disk of a node whose
 /// wall is widened at a nozzle change.
 #[derive(Debug, Clone)]
-struct WidenedArea {
+pub struct WidenedArea {
     area: ExPolygon,
     bbox: BoundingBox,
     width: CoordF,
@@ -5125,7 +5125,7 @@ struct WidenedArea {
 /// TreeSupport.cpp:3964-3977 `struct LayerDrawData` of draw_circles(). BBS multi-diameter: the per layer state
 /// handed from drawing the nodes to finishing the areas.
 #[derive(Debug, Clone, Default)]
-struct LayerDrawData {
+pub struct LayerDrawData {
     obj_layer_nr: usize,
     max_layers_above_base: CoordF,
     max_layers_above_roof: CoordF,
@@ -5142,7 +5142,7 @@ struct LayerDrawData {
 /// The collision areas the lambdas `get_collision` and `get_node_collision` of draw_circles() cache per layer
 /// (TreeSupport.cpp:4015-4016, 4037-4038).
 #[derive(Default)]
-struct DrawCirclesCollision {
+pub struct DrawCirclesCollision {
     collision_sharp_tails: ExPolygons,
     collision_base: ExPolygons,
     collision_sharp_tails_span: ExPolygons,
@@ -5192,7 +5192,7 @@ impl LightningSupportGenerator for FillLightningSupportGenerator {
 
 // `std::unordered_map<double, size_t>`: the key of a double; 0.0 and -0.0 are one key.
 #[inline]
-fn f64_key(v: f64) -> u64 {
+pub fn f64_key(v: f64) -> u64 {
     if v == 0.0 {
         0
     } else {
@@ -5201,7 +5201,7 @@ fn f64_key(v: f64) -> u64 {
 }
 
 // `config.<key>.values` of a floats option.
-fn cfg_floats(config: &DynamicPrintConfig, key: &str) -> Vec<f64> {
+pub fn cfg_floats(config: &DynamicPrintConfig, key: &str) -> Vec<f64> {
     match config.option(key) {
         Some(opt) => {
             if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionFloats>() {
@@ -6190,12 +6190,12 @@ impl<'a> TreeSupport<'a> {
 
 // ExPolygon.cpp `BoundingBox get_extents(const ExPolygon &expolygon)`: the box of the contour, a default
 // constructed box when it has no points.
-fn get_extents_expolygon(expolygon: &ExPolygon) -> BoundingBox {
+pub fn get_extents_expolygon(expolygon: &ExPolygon) -> BoundingBox {
     get_extents_expolygons(std::slice::from_ref(expolygon))
 }
 
 // TreeSupport.cpp:4643-4655 the lambda `sync_support_islands` of resolve_material_covered_by_folded_interfaces()
-fn sync_support_islands(layer: &mut crate::print::faithful::SupportLayer) {
+pub fn sync_support_islands(layer: &mut crate::print::faithful::SupportLayer) {
     if layer.support_islands.is_empty() {
         return;
     }
@@ -6211,7 +6211,7 @@ fn sync_support_islands(layer: &mut crate::print::faithful::SupportLayer) {
 }
 
 // TreeSupport.cpp:4669-4752 the lambda `trim_layer` of resolve_material_covered_by_folded_interfaces()
-fn trim_layer(layer: &mut crate::print::faithful::SupportLayer, base_cut: &[ExPolygon], interface_cut: &[ExPolygon]) -> bool {
+pub fn trim_layer(layer: &mut crate::print::faithful::SupportLayer, base_cut: &[ExPolygon], interface_cut: &[ExPolygon]) -> bool {
     use crate::print::faithful::{SupportLayerAreaGroup, SupportLayerAreaType};
     if base_cut.is_empty() && interface_cut.is_empty() {
         return false;
@@ -6519,7 +6519,7 @@ use crate::support::support_common::{ExtrusionEntitiesPtr, SupportFill, SupportF
 /// `FillParams fill_params;` (FillBase.hpp:51-110): `density` 0, `ExtrusionRole(0)`, a default flow.
 ///
 /// FIDELITY-NOTE: `FillParams::new()` of the crate starts at `density` 1, erInternalInfill and a flow.
-fn default_fill_params() -> FillParams {
+pub fn default_fill_params() -> FillParams {
     let mut fill_params = FillParams::new();
     fill_params.density = 0.;
     fill_params.dont_adjust = false;
@@ -6530,7 +6530,7 @@ fn default_fill_params() -> FillParams {
 }
 
 // MultiPoint.hpp `BoundingBox MultiPoint::bounding_box() const { return BoundingBox(this->points); }`
-fn multipoint_bounding_box(points: &[Point]) -> BoundingBox {
+pub fn multipoint_bounding_box(points: &[Point]) -> BoundingBox {
     let mut bbox = BoundingBox::from_points(points);
     if !bbox.is_defined() {
         bbox.min = Point::new(0, 0);
@@ -6541,13 +6541,13 @@ fn multipoint_bounding_box(points: &[Point]) -> BoundingBox {
 
 // ExtrusionEntity.hpp:647-656 `inline void extrusion_entities_append_paths(ExtrusionEntitiesPtr &dst, Polylines &&polylines,
 // ExtrusionRole role, double mm3_per_mm, float width, float height, bool can_reverse = true)`
-fn extrusion_entities_append_paths(dst: &mut ExtrusionEntitiesPtr, polylines: crate::geometry::Polylines, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
+pub fn extrusion_entities_append_paths(dst: &mut ExtrusionEntitiesPtr, polylines: crate::geometry::Polylines, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
     crate::support::support_common::extrusion_entities_append_paths(dst, polylines, role, mm3_per_mm, width, height, true);
 }
 
 // ExtrusionEntity.hpp:732-744 `inline void extrusion_entities_append_loops(ExtrusionEntitiesPtr &dst, Polygons &&loops,
 // ExtrusionRole role, double mm3_per_mm, float width, float height)`
-fn extrusion_entities_append_loops(dst: &mut ExtrusionEntitiesPtr, loops: Polygons, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
+pub fn extrusion_entities_append_loops(dst: &mut ExtrusionEntitiesPtr, loops: Polygons, role: ExtrusionRole, mm3_per_mm: f64, width: f32, height: f32) {
     dst.reserve(loops.len());
     for poly in loops {
         if poly.is_valid() {
@@ -6561,7 +6561,7 @@ fn extrusion_entities_append_loops(dst: &mut ExtrusionEntitiesPtr, loops: Polygo
 }
 
 // `ExtrusionEntity::first_point()` of an entity of a vector of `ExtrusionEntity*`.
-fn extrusion_entity_first_point(entity: &ExtrusionEntityType) -> Point {
+pub fn extrusion_entity_first_point(entity: &ExtrusionEntityType) -> Point {
     match entity {
         ExtrusionEntityType::Path(path) => path.first_point(),
         ExtrusionEntityType::MultiPath(multipath) => multipath.first_point(),
@@ -6576,7 +6576,7 @@ fn extrusion_entity_first_point(entity: &ExtrusionEntityType) -> Point {
 // `entities`: of an ExtrusionLoop and an ExtrusionMultiPath that is `paths`, so the entity counts as empty when
 // it has no paths; of an ExtrusionPath it is the vtable pointer of the polyline and the begin of its points,
 // which never are equal.
-fn extrusion_entity_empty_as_collection(entity: &ExtrusionEntityType) -> bool {
+pub fn extrusion_entity_empty_as_collection(entity: &ExtrusionEntityType) -> bool {
     match entity {
         ExtrusionEntityType::Path(_) => false,
         ExtrusionEntityType::MultiPath(multipath) => multipath.paths.is_empty(),
@@ -6760,7 +6760,7 @@ pub fn make_perimeter_and_infill(
 }
 
 // TreeSupport.cpp:3411-3423 the lambda `setOverhangDegreeImpl` of generate_toolpaths()
-fn set_overhang_degree_impl(entities: &mut ExtrusionEntitiesPtr) {
+pub fn set_overhang_degree_impl(entities: &mut ExtrusionEntitiesPtr) {
     for entity in entities.iter_mut() {
         match entity {
             ExtrusionEntityType::Collection(collection) => set_overhang_degree_impl(&mut collection.entities),
@@ -6780,7 +6780,7 @@ fn set_overhang_degree_impl(entities: &mut ExtrusionEntitiesPtr) {
 }
 
 // TreeSupport.cpp:3000-3010 the lambda `bridge_angle_on` of generate_toolpaths()
-fn bridge_angle_on(obj_layer: Option<&Layer>, polys: &[ExPolygon], angle: &mut f64) -> bool {
+pub fn bridge_angle_on(obj_layer: Option<&Layer>, polys: &[ExPolygon], angle: &mut f64) -> bool {
     let Some(obj_layer) = obj_layer else {
         return false;
     };
@@ -6798,7 +6798,7 @@ fn bridge_angle_on(obj_layer: Option<&Layer>, polys: &[ExPolygon], angle: &mut f
 }
 
 // PrintObject.cpp:6802-6812 `const Layer* PrintObject::get_layer_at_bottomz(coordf_t bottom_z, coordf_t epsilon) const`
-fn get_layer_at_bottomz(layers: &[Layer], bottom_z: CoordF, epsilon: CoordF) -> Option<&Layer> {
+pub fn get_layer_at_bottomz(layers: &[Layer], bottom_z: CoordF, epsilon: CoordF) -> Option<&Layer> {
     let limit_upper = bottom_z + epsilon;
     let limit_lower = bottom_z - epsilon;
 
@@ -7582,18 +7582,18 @@ pub trait CustomFacetsProjector {
 /// `BoundingBox` as BoundingBox.hpp has it: (0, 0)-(0, 0) and not defined when default constructed, defined by a
 /// range of points only when it has a positive area (BoundingBox.hpp:20, 88-102).
 #[derive(Debug, Clone, Copy)]
-struct BBoxCpp {
-    min: Point,
-    max: Point,
-    defined: bool,
+pub struct BBoxCpp {
+    pub min: Point,
+    pub max: Point,
+    pub defined: bool,
 }
 
 impl BBoxCpp {
-    fn new() -> Self {
+    pub fn new() -> Self {
         BBoxCpp { min: Point::new(0, 0), max: Point::new(0, 0), defined: false }
     }
     // BoundingBox.hpp:88-102 `construct<false>(out, from, to)`
-    fn from_points(points: &[Point]) -> Self {
+    pub fn from_points(points: &[Point]) -> Self {
         let mut out = BBoxCpp::new();
         if let Some(first) = points.first() {
             out.min = *first;
@@ -7607,7 +7607,7 @@ impl BBoxCpp {
         out
     }
     // BoundingBox.cpp `void BoundingBoxBase::merge(const BoundingBoxBase &bb)`
-    fn merge(&mut self, bb: &BBoxCpp) {
+    pub fn merge(&mut self, bb: &BBoxCpp) {
         if bb.defined {
             if self.defined {
                 self.min = Point::new(self.min.x.min(bb.min.x), self.min.y.min(bb.min.y));
@@ -7620,27 +7620,27 @@ impl BBoxCpp {
         }
     }
     // BoundingBox.cpp `PointClass BoundingBoxBase::size() const { return PointClass(this->max - this->min); }`
-    fn size(&self) -> Point {
+    pub fn size(&self) -> Point {
         Point::new(self.max.x - self.min.x, self.max.y - self.min.y)
     }
     // BoundingBox.hpp:44 `double area() const { return double(this->max(0) - this->min(0)) * (this->max(1) - this->min(1)); }`
-    fn area(&self) -> f64 {
+    pub fn area(&self) -> f64 {
         (self.max.x - self.min.x) as f64 * (self.max.y - self.min.y) as f64
     }
     // BoundingBox.hpp:58-61
-    fn overlap(&self, other: &BBoxCpp) -> bool {
+    pub fn overlap(&self, other: &BBoxCpp) -> bool {
         !(self.max.x < other.min.x || self.min.x > other.max.x || self.max.y < other.min.y || self.min.y > other.max.y)
     }
     // BoundingBox.hpp:51-54
-    fn contains(&self, point: &Point) -> bool {
+    pub fn contains(&self, point: &Point) -> bool {
         point.x >= self.min.x && point.x <= self.max.x && point.y >= self.min.y && point.y <= self.max.y
     }
     // ExPolygon.cpp:490-493 `BoundingBox get_extents(const ExPolygon &expolygon)`
-    fn of_expolygon(expolygon: &ExPolygon) -> Self {
+    pub fn of_expolygon(expolygon: &ExPolygon) -> Self {
         BBoxCpp::from_points(&expolygon.contour.points)
     }
     // ExPolygon.cpp:495-504 `BoundingBox get_extents(const ExPolygons &expolygons)`
-    fn of_expolygons(expolygons: &[ExPolygon]) -> Self {
+    pub fn of_expolygons(expolygons: &[ExPolygon]) -> Self {
         let mut bbox = BBoxCpp::new();
         for expolygon in expolygons {
             if !expolygon.contour.points.is_empty() {
@@ -7652,7 +7652,7 @@ impl BBoxCpp {
 }
 
 // ExPolygon.hpp:486-492 `inline double area(const ExPolygons &polys)`
-fn area_of_expolygons(polys: &[ExPolygon]) -> f64 {
+pub fn area_of_expolygons(polys: &[ExPolygon]) -> f64 {
     let mut s = 0.;
     for p in polys {
         s += p.area();
@@ -7661,13 +7661,13 @@ fn area_of_expolygons(polys: &[ExPolygon]) -> f64 {
 }
 
 // ExPolygon.hpp:352-359 `inline ExPolygons to_expolygons(const Polygons &polys)`: every polygon a contour.
-fn to_expolygons_of_polygons(polys: &[Polygon]) -> ExPolygons {
+pub fn to_expolygons_of_polygons(polys: &[Polygon]) -> ExPolygons {
     polys.iter().map(|p| ExPolygon::new(p.clone())).collect()
 }
 
 // MultiPoint.hpp:53-74 `double MultiPoint::distance_to(const Point &point) const`: the distance to the closest of
 // the points (`closest_point_index`), not to the contour.
-fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
+pub fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
     let mut idx = 0usize;
     let mut dist_min = point_dist(*point, points[0]);
     for (i, p) in points.iter().enumerate().skip(1) {
@@ -7681,20 +7681,20 @@ fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
 }
 
 /// TreeSupport.cpp:841-981 `struct OverhangCluster` of detect_overhangs(): for small overhang removal.
-struct OverhangCluster {
-    layer_overhangs: BTreeMap<i32, ExPolygons>,
-    merged_poly: ExPolygons,
-    merged_bbox: BBoxCpp,
-    min_layer: i32,
-    max_layer: i32,
-    offset: CoordF,
-    type_: OverhangType,
-    small_reason: Option<&'static str>,
+pub struct OverhangCluster {
+    pub layer_overhangs: BTreeMap<i32, ExPolygons>,
+    pub merged_poly: ExPolygons,
+    pub merged_bbox: BBoxCpp,
+    pub min_layer: i32,
+    pub max_layer: i32,
+    pub offset: CoordF,
+    pub type_: OverhangType,
+    pub small_reason: Option<&'static str>,
 }
 
 impl OverhangCluster {
     // 861-863 `OverhangCluster(const ExPolygon* expoly, int layer_nr)`
-    fn new(expoly: &ExPolygon, layer_nr: i32) -> Self {
+    pub fn new(expoly: &ExPolygon, layer_nr: i32) -> Self {
         let mut cluster = OverhangCluster {
             layer_overhangs: BTreeMap::new(),
             merged_poly: Vec::new(),
@@ -7709,18 +7709,18 @@ impl OverhangCluster {
         cluster
     }
     #[allow(dead_code)]
-    fn is_cantilever(&self) -> bool {
+    pub fn is_cantilever(&self) -> bool {
         self.type_.0 & OverhangType::CANTILEVER.0 != 0
     }
     #[allow(dead_code)]
-    fn is_sharp_tail(&self) -> bool {
+    pub fn is_sharp_tail(&self) -> bool {
         self.type_.0 & OverhangType::SHARP_TAIL.0 != 0
     }
-    fn is_type(&self, type_mask: OverhangType) -> bool {
+    pub fn is_type(&self, type_mask: OverhangType) -> bool {
         self.type_.0 & type_mask.0 != 0
     }
     // 854-860
-    fn set_type(&mut self, type_mask: OverhangType, is: bool) {
+    pub fn set_type(&mut self, type_mask: OverhangType, is: bool) {
         if is {
             self.type_ = OverhangType(self.type_.0 | type_mask.0);
         } else {
@@ -7728,7 +7728,7 @@ impl OverhangCluster {
         }
     }
     // 864-876
-    fn push_back(&mut self, expoly: &ExPolygon, layer_nr: i32) {
+    pub fn push_back(&mut self, expoly: &ExPolygon, layer_nr: i32) {
         self.layer_overhangs.entry(layer_nr).or_default().push(expoly.clone());
         // `offset_ex(*expoly, offset)`: the overload of one ExPolygon
         let dilate1 = cx::offset_ex_expolygon(expoly, self.offset as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
@@ -7740,12 +7740,12 @@ impl OverhangCluster {
         self.merged_bbox.merge(&BBoxCpp::of_expolygons(&dilate1));
     }
     // 877-879
-    fn height(&self) -> i32 {
+    pub fn height(&self) -> i32 {
         self.max_layer - self.min_layer + 1
     }
     // 880-892
     #[allow(dead_code)]
-    fn intersects(&mut self, region: &ExPolygon, layer_nr: i32, offset: CoordF) -> bool {
+    pub fn intersects(&mut self, region: &ExPolygon, layer_nr: i32, offset: CoordF) -> bool {
         if layer_nr < 1 {
             return false;
         }
@@ -7762,7 +7762,7 @@ impl OverhangCluster {
         cx::overlaps_expolygons(&overhangs, &dilate1)
     }
     // 893-926 it's basically the combination of push_back and intersects, but saves an offset_ex
-    fn push_back_if_intersects(&mut self, region: &ExPolygon, layer_nr: i32, offset: CoordF, max_layer_gap: usize) -> bool {
+    pub fn push_back_if_intersects(&mut self, region: &ExPolygon, layer_nr: i32, offset: CoordF, max_layer_gap: usize) -> bool {
         let mut is_intersect = false;
         self.offset = offset;
         let mut dilate1: ExPolygons = Vec::new();
@@ -7801,7 +7801,7 @@ impl OverhangCluster {
         is_intersect
     }
     // 927-971
-    fn check_small_overhang(&mut self, extrusion_width_scaled: CoordF, length_thresh_small_overhang: f64, radius_thresh_small_overhang: f64) {
+    pub fn check_small_overhang(&mut self, extrusion_width_scaled: CoordF, length_thresh_small_overhang: f64, radius_thresh_small_overhang: f64) {
         self.small_reason = None;
         if self.type_.0 & OverhangType::SHARP_TAIL.0 != 0 || self.type_.0 & OverhangType::CANTILEVER.0 != 0 {
             self.set_type(OverhangType::SMALL, false);
@@ -7852,7 +7852,7 @@ impl OverhangCluster {
         }
     }
     // 973-980
-    fn check_polygon_node(&mut self, thresh_big_overhang: f32, m_layer_outlines_below: &ExPolygons) {
+    pub fn check_polygon_node(&mut self, thresh_big_overhang: f32, m_layer_outlines_below: &ExPolygons) {
         let outlines_below_eroded: ExPolygons = cx::offset_ex(m_layer_outlines_below, (-self.offset) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
         // `SQ(thresh_big_overhang)`: a product of floats
         if area_of_expolygons(&self.merged_poly) > (thresh_big_overhang * thresh_big_overhang) as f64 {
@@ -7869,7 +7869,7 @@ impl OverhangCluster {
 }
 
 // TreeSupport.cpp:994-1010 the lambda `find_and_insert_cluster` of detect_overhangs(): the index of the cluster.
-fn find_and_insert_cluster(region_clusters: &mut Vec<OverhangCluster>, region: &ExPolygon, layer_nr: i32, offset: CoordF, max_cluster_layer_gap: usize) -> usize {
+pub fn find_and_insert_cluster(region_clusters: &mut Vec<OverhangCluster>, region: &ExPolygon, layer_nr: i32, offset: CoordF, max_cluster_layer_gap: usize) -> usize {
     for i in 0..region_clusters.len() {
         if region_clusters[i].push_back_if_intersects(region, layer_nr, offset, max_cluster_layer_gap) {
             return i;
@@ -7882,7 +7882,7 @@ fn find_and_insert_cluster(region_clusters: &mut Vec<OverhangCluster>, region: &
 // ExtrusionEntity.hpp:192 `Polylines ExtrusionEntity::as_polylines() const` of a collection
 // (ExtrusionEntityCollection.hpp:132-135): a path its polyline (ExtrusionEntity.hpp:346), a multi path and a loop
 // their paths joined into one polyline (`as_polyline()`, ExtrusionEntity.hpp:479, 552); empty ones are left out.
-fn extrusion_entities_collect_polylines(entities: &[ExtrusionEntityType], dst: &mut crate::geometry::Polylines) {
+pub fn extrusion_entities_collect_polylines(entities: &[ExtrusionEntityType], dst: &mut crate::geometry::Polylines) {
     use crate::geometry::Polyline;
     // ExtrusionEntity.cpp `Polyline ExtrusionMultiPath::as_polyline() const` / `ExtrusionLoop::as_polyline() const`:
     // the points of the first path, then of every other path its points but the first.
@@ -7942,6 +7942,32 @@ pub fn print_object_remove_bridges_from_contacts(
     overhang_regions_with_type: Option<&mut Vec<(ExPolygon, i32)>>,
     thick_bridges: bool,
 ) -> crate::Result<()> {
+    print_object_remove_bridges_from_contacts_with_flow(
+        lower_layer,
+        current_layer,
+        extrusion_width,
+        overhang_regions,
+        max_bridge_length,
+        break_bridge,
+        overhang_regions_with_type,
+        &|layerm| layer_region_bridging_flow(print, object, current_layer, layerm, crate::flow::FlowRole::Perimeter, thick_bridges),
+    )
+}
+
+/// The body of [`print_object_remove_bridges_from_contacts`]: `bridging_flow` is
+/// `layerm->bridging_flow(frPerimeter, object_config.thick_bridges)` of a region of `current_layer`, which is all the
+/// engines' PrintObject.cpp read of the print and the object in it.
+#[allow(clippy::too_many_arguments)]
+pub fn print_object_remove_bridges_from_contacts_with_flow(
+    lower_layer: &Layer,
+    current_layer: &Layer,
+    extrusion_width: f32,
+    overhang_regions: &mut ExPolygons,
+    max_bridge_length: f32,
+    break_bridge: bool,
+    overhang_regions_with_type: Option<&mut Vec<(ExPolygon, i32)>>,
+    bridging_flow: &dyn Fn(&crate::layer::LayerRegion) -> crate::Result<Flow>,
+) -> crate::Result<()> {
     use crate::clipper::JoinType;
     use crate::clipper_utils::ApplySafetyOffset;
     use crate::support::support_common::cu as scu;
@@ -7971,7 +7997,7 @@ pub fn print_object_remove_bridges_from_contacts(
         // since we're dealing with bridges, we can't assume width is larger than spacing,
         // so we take the largest value and also apply safety offset to be ensure no gaps
         // are left in between
-        let bridge_flow = layer_region_bridging_flow(print, object, current_layer, layerm, crate::flow::FlowRole::Perimeter, thick_bridges)?;
+        let bridge_flow = bridging_flow(layerm)?;
         let w: f32 = bridge_flow.scaled_width().max(bridge_flow.scaled_spacing()) as f32;
         for polyline in overhang_perimeters.iter_mut() {
             if polyline.is_straight() {
@@ -9178,7 +9204,7 @@ impl<'a> TreeSupport<'a> {
 }
 
 // `std::max({a, b, c})`: the first of the greatest (std::max_element).
-fn std_max3(a: f64, b: f64, c: f64) -> f64 {
+pub fn std_max3(a: f64, b: f64, c: f64) -> f64 {
     let mut largest = a;
     if largest < b {
         largest = b;
@@ -9199,7 +9225,7 @@ fn std_max3(a: f64, b: f64, c: f64) -> f64 {
 ///
 /// `Carrier *` is the key of the carrier: the index of its slab and its support layer (`carriers[slab][layer]`).
 #[derive(Debug, Clone)]
-struct FoldCarrierColumn {
+pub struct FoldCarrierColumn {
     slab_idx: usize,
     top_layer: usize,
     base_source_layer: usize,
@@ -9254,13 +9280,13 @@ impl Default for FoldCarrierColumn {
 // TreeSupport.cpp:1841-1844 the lambda `foldable` of fold_nodes_multi_diameter(): only nodes that are going to
 // move belong to a column: with the interface left on the fine grid, an interface node is not what a slab emits,
 // so it must neither pick a carrier nor be swallowed.
-fn fold_foldable(node: &SupportNode, fold_interface: bool) -> bool {
+pub fn fold_foldable(node: &SupportNode, fold_interface: bool) -> bool {
     node.distance_to_top >= 0 && (fold_interface || node.support_roof_layers_below < 0)
 }
 
 // TreeSupport.cpp:1846-1853 the lambda `for_each_parent`: parents holds parent plus every neighbour merged into
 // the node; older nodes may only carry parent.
-fn fold_parents(node: &SupportNode) -> &[NodeId] {
+pub fn fold_parents(node: &SupportNode) -> &[NodeId] {
     if !node.parents.is_empty() {
         &node.parents
     } else {
@@ -9269,7 +9295,7 @@ fn fold_parents(node: &SupportNode) -> &[NodeId] {
 }
 
 // TreeSupport.cpp:2085-2095 the lambda `move_target`
-fn fold_move_target(
+pub fn fold_move_target(
     column_top: &[HashMap<NodeId, usize>],
     carriers: &[BTreeMap<usize, FoldCarrierColumn>],
     nodes: &[SupportNode],
@@ -9298,7 +9324,7 @@ fn fold_move_target(
 // height, so it may not share the layer with a node that stays there: that node was already printed on the layers
 // below and would be extruded a second time. Refusing a carrier leaves its own column behind on lower layers,
 // which may be carriers in turn.
-fn fold_refuse_shared_carriers(
+pub fn fold_refuse_shared_carriers(
     column_top: &[HashMap<NodeId, usize>],
     carriers: &mut [BTreeMap<usize, FoldCarrierColumn>],
     contact_nodes: &[Vec<NodeId>],
@@ -9334,7 +9360,7 @@ fn fold_refuse_shared_carriers(
 }
 
 // TreeSupport.cpp:2255-2272 the lambda `refuse_carriers`
-fn fold_refuse_carriers(
+pub fn fold_refuse_carriers(
     refused: &std::collections::BTreeSet<FoldCarrierKey>,
     misaligned_carriers: &mut usize,
     column_top: &[HashMap<NodeId, usize>],
@@ -9366,7 +9392,7 @@ fn fold_refuse_carriers(
 // TreeSupport.cpp:2130-2177 the lambda `evaluate_folded_radius`. The columns of a slab are joined along the
 // parent of a node when both move to the same carrier (a union-find that keeps the greatest radius at its root);
 // the radius of a node is the greatest of its group, whatever the order the std::unordered_map hands the nodes in.
-fn fold_evaluate_folded_radius(column_top: &[HashMap<NodeId, usize>], nodes: &[SupportNode], moves: &HashMap<NodeId, usize>) -> HashMap<NodeId, CoordF> {
+pub fn fold_evaluate_folded_radius(column_top: &[HashMap<NodeId, usize>], nodes: &[SupportNode], moves: &HashMap<NodeId, usize>) -> HashMap<NodeId, CoordF> {
     struct FoldedColumn {
         parent: usize,
         max_radius: CoordF,
@@ -9422,7 +9448,7 @@ fn fold_evaluate_folded_radius(column_top: &[HashMap<NodeId, usize>], nodes: &[S
 
 // TreeSupport.cpp:2183-2236 the lambda `evaluate_roof_layers`: { distance_to_top, support_roof_layers_below } in
 // printed layers of every node, were the nodes of `moves` printed on the layers it names.
-fn fold_evaluate_roof_layers(
+pub fn fold_evaluate_roof_layers(
     contact_nodes: &[Vec<NodeId>],
     nodes: &[SupportNode],
     num_layers: usize,
@@ -9496,19 +9522,19 @@ fn fold_evaluate_roof_layers(
 }
 
 // TreeSupport.cpp:2246-2250 the lambda `footprints_overlap`
-fn fold_footprints_overlap(lhs: &ExPolygons, lhs_bbox: &BBoxCpp, rhs: &ExPolygons, rhs_bbox: &BBoxCpp) -> bool {
+pub fn fold_footprints_overlap(lhs: &ExPolygons, lhs_bbox: &BBoxCpp, rhs: &ExPolygons, rhs_bbox: &BBoxCpp) -> bool {
     !lhs.is_empty() && !rhs.is_empty() && lhs_bbox.overlap(rhs_bbox) && !cx::intersection_ex(lhs, rhs).is_empty()
 }
 
 // TreeSupport.cpp:2251-2253 the lambda `contains_span`
-fn fold_contains_span(outer: &FoldCarrierColumn, inner: &FoldCarrierColumn) -> bool {
+pub fn fold_contains_span(outer: &FoldCarrierColumn, inner: &FoldCarrierColumn) -> bool {
     outer.bottom_z <= inner.bottom_z + EPSILON && outer.top_z >= inner.top_z - EPSILON
 }
 
 /// TreeSupport.cpp:1898-1928 the lambdas `probe_of` and `cached_probe_of` of fold_nodes_multi_diameter(): the raw
 /// geometry draw_circles() will render of a node. Collision clipping is deliberately left out: it may only shrink
 /// this probe, so refusing an ambiguous fold remains the safe outcome.
-struct FoldProbe {
+pub struct FoldProbe {
     branch_circle: Polygon,
     branch_radius: CoordF,
     branch_radius_scaled: CoordF,
@@ -10686,7 +10712,7 @@ impl<'a> TreeSupport<'a> {
 
 /// PrintRegion.cpp:21-48 `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool
 /// first_layer) const`, of a region of the object of `crate::print::faithful`.
-fn print_region_flow(
+pub fn print_region_flow(
     print: &Print,
     object: &PrintObject,
     region: &crate::print::faithful::PrintRegion,
@@ -10741,7 +10767,7 @@ fn print_region_flow(
 
 /// LayerRegion.cpp:32-47 `Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const` (with
 /// LayerRegion.cpp:22-30 `Flow LayerRegion::flow(FlowRole role) const`), of the region `layerm` of `layer`.
-fn layer_region_bridging_flow(
+pub fn layer_region_bridging_flow(
     print: &Print,
     object: &PrintObject,
     layer: &Layer,
@@ -10768,7 +10794,7 @@ fn layer_region_bridging_flow(
 }
 
 /// What the tree support reads of `layerm->region().config()`, the PrintRegionConfig of a LayerRegion.
-struct LayerRegionConfig {
+pub struct LayerRegionConfig {
     wall_filament: i32,
     sparse_infill_filament: i32,
     solid_infill_filament: i32,
@@ -10778,7 +10804,7 @@ struct LayerRegionConfig {
 /// `layerm->region()` (Layer.hpp:125 `const PrintRegion &region() const`): the PrintRegion of a LayerRegion of the
 /// object, which the object of `crate::print::faithful` keeps in `m_shared_regions->all_regions` under the index
 /// the LayerRegion carries (PrintObjectSlice.cpp:2126 `layer->add_region(&print_region)` over `all_regions`).
-fn layer_region_config(object: &PrintObject, layerm: &crate::layer::LayerRegion) -> LayerRegionConfig {
+pub fn layer_region_config(object: &PrintObject, layerm: &crate::layer::LayerRegion) -> LayerRegionConfig {
     let shared = object.m_shared_regions.as_ref().expect("PrintObject::m_shared_regions").borrow();
     let region = shared.all_regions[layerm.region_id()].borrow();
     let config = region.config();
@@ -10994,7 +11020,7 @@ impl<'a> TreeSupport<'a> {
 // @@TAIL@@
 // Keep the unused-helper warnings quiet for the not-yet-wired constants/helpers.
 #[allow(dead_code)]
-fn _keep_unused() {
+pub fn _keep_unused() {
     let _ = (sign(0.0), TAU, USE_SUPPORT_3D, NO_INDEX, sq(0.0));
     let _ = (
         MAX_BRANCH_RADIUS_FIRST_LAYER,

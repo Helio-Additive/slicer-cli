@@ -2855,6 +2855,25 @@ use crate::{Coord, CoordF};
 /// `std::numeric_limits<coord_t>::max()`: `coord_t` is the pin's `int32_t` (libslic3r.h:40), `Coord` is 64 bits.
 pub const COORD_T_MAX: Coord = i32::MAX as Coord;
 
+/// `std::numeric_limits<coord_t>::max()` of the engine: [`COORD_T_MAX`] where `coord_t` is 32 bits wide, else the
+/// 64-bit maximum.
+pub fn coord_t_max() -> Coord {
+    if crate::engine::engine().coord_t_is_int32() {
+        COORD_T_MAX
+    } else {
+        Coord::MAX
+    }
+}
+
+/// `std::numeric_limits<coord_t>::min()` of the engine.
+pub fn coord_t_min() -> Coord {
+    if crate::engine::engine().coord_t_is_int32() {
+        i32::MIN as Coord
+    } else {
+        Coord::MIN
+    }
+}
+
 /// TreeSupport3D.cpp:90 `using LineInformation = std::vector<std::pair<Point, LineStatus>>;`
 pub type LineInformation = Vec<(Point, LineStatus)>;
 /// TreeSupport3D.cpp:91 `using LineInformations = std::vector<LineInformation>;`
@@ -2969,7 +2988,7 @@ impl Default for SupportElementState {
             effective_radius_height: 0,
             distance_to_top: 0,
             // Point result_on_layer{ std::numeric_limits<coord_t>::max(), std::numeric_limits<coord_t>::max() };
-            result_on_layer: Point::new(COORD_T_MAX, COORD_T_MAX),
+            result_on_layer: Point::new(coord_t_max(), coord_t_max()),
             increased_to_model_radius: 0,
             elephant_foot_increases: 0.,
             dont_move_until: 0,
@@ -2995,12 +3014,12 @@ impl std::ops::DerefMut for SupportElementState {
 impl SupportElementState {
     /// TreeSupport3D.hpp:178
     pub fn result_on_layer_is_set(&self) -> bool {
-        self.result_on_layer != Point::new(COORD_T_MAX, COORD_T_MAX)
+        self.result_on_layer != Point::new(coord_t_max(), coord_t_max())
     }
 
     /// TreeSupport3D.hpp:179
     pub fn result_on_layer_reset(&mut self) {
-        self.result_on_layer = Point::new(COORD_T_MAX, COORD_T_MAX);
+        self.result_on_layer = Point::new(coord_t_max(), coord_t_max());
     }
 
     /// TreeSupport3D.hpp:205-215 `static SupportElementState propagate_down(const SupportElementState& src)`
@@ -3883,13 +3902,16 @@ pub fn ensure_maximum_distance_polyline(input: &[Polyline], distance: f64, min_p
                 // 2^31 or more (vertices further apart than 0.46 mm) does not fit; the engine's arm64 build
                 // converts with `fcvtzs`, which saturates at INT32_MAX, as `as i32` does. From then on every
                 // pair further apart than that replaces the indices: the last such pair wins, not the furthest.
-                let mut max_dist2_between_vertecies: i32 = 0;
+                // An engine whose `coord_t` is 64 bits wide keeps the whole value.
+                let coord_t_is_int32 = crate::engine::engine().coord_t_is_int32();
+                let mut max_dist2_between_vertecies: i64 = 0;
                 for idx in 0..(part.points.len() - 1) {
                     for inner_idx in 0..(part.points.len() - 1) {
                         if squared_norm2(vec2d(part.points[idx] - part.points[inner_idx])) > max_dist2_between_vertecies as f64 {
                             optimal_start_index = idx;
                             optimal_end_index = inner_idx;
-                            max_dist2_between_vertecies = squared_norm2(vec2d(part.points[idx] - part.points[inner_idx])) as i32;
+                            let d2 = squared_norm2(vec2d(part.points[idx] - part.points[inner_idx]));
+                            max_dist2_between_vertecies = if coord_t_is_int32 { d2 as i32 as i64 } else { d2 as i64 };
                         }
                     }
                 }
@@ -4733,7 +4755,8 @@ pub fn generate_initial_areas(
     throw_on_cancel: ThrowOnCancel,
 ) -> crate::flow::FlowResult<()> {
     use std::f64::consts::PI as M_PI;
-    let mesh_group_settings = TreeSupportMeshGroupSettings::new(print_object, print)?;
+    // TreeSupportMeshGroupSettings mesh_group_settings(print_object): the engine's own options.
+    let mesh_group_settings = crate::engine::engine().tree_support_mesh_group_settings(print_object, print)?;
     let split_overhangs_by_region = print.uses_multiple_nozzle_diameters()
         && config.xy_min_distance_per_region.len() == print_object.num_printing_regions()
         // std::adjacent_find(..., [](coord_t lhs, coord_t rhs) { return lhs != rhs; }) != end()
@@ -5021,7 +5044,7 @@ use crate::support::support_common::safe_union;
 
 // ClipperUtils.cpp:679-680 `Polygons diff_clipped(const Polygons &subject, const Polygons &clip, ApplySafetyOffset
 // do_safety_offset)`: the difference with the clip polygons clipped by the bounding box of the subject.
-fn diff_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
+pub fn diff_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
     // get_extents(subject).inflated(SCALED_EPSILON)
     let mut bbox = crate::geometry::get_extents_polygons(subject);
     if !bbox.is_defined() {
@@ -5145,7 +5168,8 @@ pub fn increase_single_area(
     let mut check_layer_data_area: f64 = area(if current_elem.to_buildplate { &*to_bp_data } else { &*to_model_data });
 
     if settings.increase_radius && check_layer_data_area > tiny_area_threshold() {
-        let valid_with_radius = |next_radius: Coord, current_elem: &SupportElementState, increased: &Polygons| -> bool {
+        // `radius` is captured by reference in the pin: the one of the moment is passed.
+        let valid_with_radius = |next_radius: Coord, current_elem: &SupportElementState, increased: &Polygons, radius: Coord| -> bool {
             if volumes.ceil_radius_min_xy(model_radius(next_radius), settings.use_min_distance)
                 <= volumes.ceil_radius_min_xy(model_radius(radius), settings.use_min_distance)
             {
@@ -5185,7 +5209,7 @@ pub fn increase_single_area(
             while current_ceil_radius < target_radius {
                 let next_radius: Coord =
                     volumes.get_radius_next_ceil(model_radius(current_ceil_radius + 1), settings.use_min_distance) - xy_clearance_delta;
-                if !valid_with_radius(next_radius, &current_elem, increased) {
+                if !valid_with_radius(next_radius, &current_elem, increased, radius) {
                     break;
                 }
                 current_ceil_radius = next_radius;
@@ -5204,6 +5228,17 @@ pub fn increase_single_area(
         // Plate foot is applied as 2D slices after extrude (append_organic_plate_foot_slices).
         // Do not grow elephant_foot_increases here: inflating the node radius would also
         // enlarge self-intersection repair hemispheres into a circular blob.
+        // (The engine says whether it grows the foot here.)
+        {
+            let increased: &Polygons = increased;
+            crate::engine::engine().tree_support_increase_bp_foot(
+                config,
+                layer_idx,
+                &mut current_elem,
+                &mut radius,
+                &|next_radius, elem, radius| valid_with_radius(next_radius, elem, increased, radius),
+            );
+        }
 
         if ceil_radius_before != volumes.ceil_radius_min_xy(model_radius(radius), settings.use_min_distance) {
             if current_elem.to_buildplate {
@@ -5279,7 +5314,7 @@ impl SupportElementMerging {
             state,
             parents,
             areas: SupportElementInfluenceAreas::default(),
-            bbox_data: (Point::new(COORD_T_MAX, COORD_T_MAX), Point::new(i32::MIN as Coord, i32::MIN as Coord)),
+            bbox_data: (Point::new(coord_t_max(), coord_t_max()), Point::new(coord_t_min(), coord_t_min())),
         }
     }
 
@@ -5406,6 +5441,17 @@ pub fn increase_areas_one_layer(
                 (config.maximum_move_distance + extra_speed) - (config.maximum_move_distance_slow + extra_slow_speed),
             );
         }
+        // The engine says whether the growth towards `bp_radius` adds to the speeds.
+        crate::engine::engine().tree_support_bp_foot_extra_speed(
+            volumes,
+            config,
+            layer_idx,
+            &elem,
+            &parent.state,
+            ceiled_parent_radius,
+            &mut extra_speed,
+            &mut extra_slow_speed,
+        );
 
         let fast_speed: Coord = config.maximum_move_distance + extra_speed;
         let slow_speed: Coord = config.maximum_move_distance_slow + extra_speed + extra_slow_speed;
@@ -5745,6 +5791,27 @@ fn aligned_box_intersects(a: &(Point, Point), b: &(Point, Point)) -> bool {
     a.0.x <= b.1.x && a.0.y <= b.1.y && b.0.x <= a.1.x && b.0.y <= a.1.y
 }
 
+/// TreeSupport3D.cpp:2083-2108, Bambu Studio's reach of the merge test in `merge_influence_areas_two_elements()`.
+pub fn merge_reach(config: &TreeSupportSettings, bigger_radius: Coord, real_radius_delta: Coord) -> Coord {
+    // Cap the lateral merge reach. The merge test below inflates the thin branch by the radius
+    // delta, so a large radius difference lets a thick branch swallow a far-away thin one in a
+    // single layer - the source of the aggressive sideways merge at large diameters.
+    // (TreeSupport3D.cpp:2087-2101 has the whole of the reasoning.)
+    const OVALISATION_SLOW_RATIO: f64 = 0.75; // mirrors draw_area()
+    const MAX_MERGE_DELAY_LAYERS: Coord = 30;
+    // support_tree_angle is only clamped below 90 deg, not to the 60 deg the setting exposes, so a
+    // config that bypasses that bound (hand edited project, command line) can drive
+    // maximum_move_distance close to the coord_t limit. Cap it before doubling to avoid overflow.
+    // scaled<coord_t>(10.)
+    let max_sane_move_distance: Coord = (10. / crate::libslic3r::scaling_factor()) as Coord;
+    let move_budget: Coord = std::cmp::min(config.maximum_move_distance, max_sane_move_distance);
+    let mut merge_reach: Coord = std::cmp::min(2 * move_budget, (OVALISATION_SLOW_RATIO * bigger_radius as f64) as Coord);
+    merge_reach = std::cmp::max(merge_reach, config.support_line_width / 2);
+    merge_reach = std::cmp::max(merge_reach, real_radius_delta - 2 * MAX_MERGE_DELAY_LAYERS * move_budget);
+    // Never exceed the geometric "engulfed by the radius delta" limit this whole test is built on.
+    std::cmp::min(merge_reach, real_radius_delta)
+}
+
 /// TreeSupport3D.cpp:2064-2247 `static bool merge_influence_areas_two_elements(const TreeModelVolumes &volumes, const
 /// TreeSupportSettings &config, const LayerIndex layer_idx, SupportElementMerging &dst, SupportElementMerging &src)`
 pub fn merge_influence_areas_two_elements(
@@ -5775,24 +5842,11 @@ pub fn merge_influence_areas_two_elements(
     {
         let (smaller_rad, bigger_rad): (&SupportElementMerging, &SupportElementMerging) = if dst_radius_bigger { (&*src, &*dst) } else { (&*dst, &*src) };
         let real_radius_delta: Coord = (support_element_radius(config, &bigger_rad.state) - support_element_radius(config, &smaller_rad.state)).abs();
-        // Cap the lateral merge reach. The merge test below inflates the thin branch by the radius
-        // delta, so a large radius difference lets a thick branch swallow a far-away thin one in a
-        // single layer - the source of the aggressive sideways merge at large diameters.
-        // (TreeSupport3D.cpp:2087-2101 has the whole of the reasoning.)
-        const OVALISATION_SLOW_RATIO: f64 = 0.75; // mirrors draw_area()
-        const MAX_MERGE_DELAY_LAYERS: Coord = 30;
-        // support_tree_angle is only clamped below 90 deg, not to the 60 deg the setting exposes, so a
-        // config that bypasses that bound (hand edited project, command line) can drive
-        // maximum_move_distance close to the coord_t limit. Cap it before doubling to avoid overflow.
-        // scaled<coord_t>(10.)
-        let max_sane_move_distance: Coord = (10. / crate::libslic3r::scaling_factor()) as Coord;
-        let move_budget: Coord = std::cmp::min(config.maximum_move_distance, max_sane_move_distance);
-        let mut merge_reach: Coord =
-            std::cmp::min(2 * move_budget, (OVALISATION_SLOW_RATIO * support_element_radius(config, &bigger_rad.state) as f64) as Coord);
-        merge_reach = std::cmp::max(merge_reach, config.support_line_width / 2);
-        merge_reach = std::cmp::max(merge_reach, real_radius_delta - 2 * MAX_MERGE_DELAY_LAYERS * move_budget);
-        // Never exceed the geometric "engulfed by the radius delta" limit this whole test is built on.
-        merge_reach = std::cmp::min(merge_reach, real_radius_delta);
+        let merge_reach: Coord = crate::engine::engine().tree_support_merge_reach(
+            config,
+            support_element_radius(config, &bigger_rad.state),
+            real_radius_delta,
+        );
         {
             // Testing intersection of bounding boxes.
             // Expand the smaller radius branch bounding box to match the lambda intersect_small_with_bigger() below.
@@ -7156,10 +7210,14 @@ pub fn triangulate_fan(its: &mut indexed_triangle_set, flip_normals: bool, ifan:
 }
 
 // `(a - b).squaredNorm()` of two `Vec3f`: the difference, then the redux of its squares (a packet of the first
-// two, then the third added), as `eigen::squared_norm3` has it for doubles.
+// two, then the third added), as `eigen::squared_norm3` has it for doubles. With Eigen 3.3 (NEON has no
+// `Packet2f` there) the redux is unrolled in halves, `x * x + (y * y + z * z)` ([`crate::engine::Engine::eigen_3_3`]).
 #[inline]
 fn squared_norm_diff3f(a: &Vec3f, b: &Vec3f) -> f32 {
     let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+    if crate::engine::eigen_3_3() {
+        return dx * dx + (dy * dy + dz * dz);
+    }
     (dx * dx + dy * dy) + dz * dz
 }
 
@@ -7272,10 +7330,11 @@ fn cross3f(a: &Vec3f, b: &Vec3f) -> Vec3f {
 }
 
 // `v.normalized()` of a `Vec3f` (Dot.h: `n / sqrt(z)` when the squared norm `z > 0`, else a copy), as
-// `eigen::normalized3` has it for doubles.
+// `eigen::normalized3` has it for doubles; with Eigen 3.3 the squared norm is `x * x + (y * y + z * z)`
+// ([`crate::engine::Engine::eigen_3_3`]).
 #[inline]
 fn normalized3f(v: &Vec3f) -> Vec3f {
-    let z: f32 = (v.x * v.x + v.y * v.y) + v.z * v.z;
+    let z: f32 = if crate::engine::eigen_3_3() { v.x * v.x + (v.y * v.y + v.z * v.z) } else { (v.x * v.x + v.y * v.y) + v.z * v.z };
     if z > 0. {
         let s = z.sqrt();
         Vec3f::new(v.x / s, v.y / s, v.z / s)
@@ -7761,7 +7820,7 @@ pub struct Linef {
 /// AABBTreeLines.hpp:166-200 `build_aabb_tree_over_indexed_lines(const std::vector<LineType> &lines)` for
 /// `LineType = Linef` (aabb_tree_lines.rs holds the one for `Line`): the tree is an
 /// `AABBTreeIndirect::Tree<2, double>`, the centroid of a line is `(line.a + line.b) * 0.5` in doubles.
-fn build_aabb_tree_over_indexed_linesf(lines: &[Linef]) -> tree2d::Tree {
+pub fn build_aabb_tree_over_indexed_linesf(lines: &[Linef]) -> tree2d::Tree {
     struct InputType {
         m_idx: usize,
         m_bbox: tree2d::BoundingBox,
@@ -7944,7 +8003,7 @@ fn squared_distance_to_indexed_primitives_recursive_linef(
 /// Finding a closest line, its closest point and squared distance to the closest point.
 /// Returns squared distance to the closest point or -1 if the input is empty; `max_sqr_dist` when no point is
 /// closer than that (the outputs are then left as they were).
-fn squared_distance_to_indexed_linesf(
+pub fn squared_distance_to_indexed_linesf(
     lines: &[Linef],
     tree: &tree2d::Tree,
     point: (f64, f64),
@@ -8032,10 +8091,10 @@ pub fn organic_smooth_branches_avoid_collisions(
     impl LayerCollisionCache {
         fn new() -> Self {
             // coord_t min_element_radius{ std::numeric_limits<coord_t>::max() }; coord_t collision_radius{ 0 };
-            Self { min_element_radius: COORD_T_MAX, collision_radius: 0, lines: Vec::new(), aabbtree_lines: tree2d::Tree::new() }
+            Self { min_element_radius: coord_t_max(), collision_radius: 0, lines: Vec::new(), aabbtree_lines: tree2d::Tree::new() }
         }
         fn min_element_radius_known(&self) -> bool {
-            self.min_element_radius != COORD_T_MAX
+            self.min_element_radius != coord_t_max()
         }
         fn empty(&self) -> bool {
             self.lines.is_empty()
@@ -8436,7 +8495,7 @@ pub fn draw_branches(
 
 // ClipperUtils.cpp `Polygons intersection_clipped(const Polygons &subject, const Polygons &clip, ApplySafetyOffset
 // do_safety_offset)`: the intersection with the clip polygons clipped by the bounding box of the subject.
-fn intersection_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
+pub fn intersection_clipped(subject: &[Polygon], clip: &[Polygon]) -> Polygons {
     // get_extents(subject).inflated(SCALED_EPSILON)
     let mut bbox = crate::geometry::get_extents_polygons(subject);
     if !bbox.is_defined() {
@@ -8977,7 +9036,7 @@ impl Default for OrganicTree {
 
 /// TreeSupport3D.cpp:5560-5611 `TreeVisitor::visit_recursive(std::vector<SupportElements>& move_bounds,
 /// SupportElement& start_element, Tree& out)` of organic_draw_branches()
-fn organic_visit_recursive(move_bounds: &mut [SupportElements], start_element: (usize, usize), out: &mut OrganicTree) {
+pub fn organic_visit_recursive(move_bounds: &mut [SupportElements], start_element: (usize, usize), out: &mut OrganicTree) {
     // Collect elements up to a bifurcation above.
     move_bounds[start_element.0][start_element.1].state.marked = true;
     // For each branch bifurcating from this point:
@@ -10618,7 +10677,8 @@ impl SupportFillFactory for EngineSupportFillFactory {
 /// layers TreeSupport3D leaves on a `print::faithful` PrintObject (`m_support_layers`, Print.hpp:408) in the form the
 /// live PrintObject keeps them (`PrintObject::support_layers`): one `Layer` per support layer with the pin's id,
 /// height, print_z and slice_z (Layer.hpp:382-383), the support islands (`SupportLayer::support_islands`,
-/// Layer.hpp:353) in `lslices`, where the live support step stores its islands, and the toolpaths
+/// Layer.hpp:353, and what else the engine's G-code reads with them, `Engine::support_layer_live_islands`) in
+/// `lslices`, where the live support step stores its islands, and the toolpaths
 /// (`SupportLayer::support_fills`, Layer.hpp:355) in `support_fills`, which the live G-code reads as
 /// GCode::extrude_support() (GCode.cpp:5782-5848) reads the pin's. Layers without toolpaths are kept, as the pin
 /// keeps them in `m_support_layers`. The caller wires the configs (`Layer::wire_config_hierarchy`).
@@ -10627,7 +10687,7 @@ pub fn live_support_layers_from_faithful(support_layers: &[pf::SupportLayer]) ->
         .iter()
         .map(|sl| {
             let mut layer = crate::layer::Layer::new(sl.layer.id(), sl.layer.object_id(), sl.layer.height, sl.layer.print_z, sl.layer.slice_z);
-            layer.lslices = sl.support_islands.clone();
+            layer.lslices = crate::engine::engine().support_layer_live_islands(sl);
             layer.support_fills = Some(sl.support_fills.clone());
             layer
         })
