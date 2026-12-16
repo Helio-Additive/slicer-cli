@@ -7,7 +7,7 @@ use crate::custom_g_code::Info;
 use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionPath};
 use crate::filament_group::FilamentGroupError;
 use crate::gcode::tool_ordering::{
-    ObjectMaxLayerHeightInputs, SortAndBuildData, ToolOrdering, ToolOrderingCalibParams, ToolOrderingConfigPtr, ToolOrderingLayer,
+    wiping_entity_id, ObjectMaxLayerHeightInputs, SortAndBuildData, ToolOrdering, ToolOrderingCalibParams, ToolOrderingConfigPtr, ToolOrderingLayer,
     ToolOrderingLayerRegion, ToolOrderingMergePatch, ToolOrderingObject, ToolOrderingPrint, ToolOrderingPrintConfig, ToolOrderingPrintObjects,
     ToolOrderingSupportLayer, WipingEntity, WipingExtrusions, WipingLayer, WipingObject, WipingRegion, WipingSupportLayer,
 };
@@ -545,14 +545,14 @@ impl<'a> FlushIntoPrint<'a> {
                 .enumerate()
                 .map(|(region_id, layerm)| {
                     let region = layerm.region();
-                    let id_base = (region_id as u64) << 32;
+                    let id_base = |walls: bool| wiping_entity_id(region_id, 0, walls);
                     WipingRegion {
                         wall_filament: layer_tools.wall_filament(region.config().wall_filament as u32),
                         sparse_infill_filament: layer_tools.sparse_infill_filament(region.config().sparse_infill_filament as u32),
-                        fills: entities(id_base, &layerm.fills.entities, region),
+                        fills: entities(id_base(false), &layerm.fills.entities, region),
                         // Read with flush_into_objects only.
                         perimeters: if view.flush_into_objects {
-                            entities(WALLS | id_base, &layerm.perimeter_island_collections().entities, region)
+                            entities(id_base(true), &layerm.perimeter_island_collections().entities, region)
                         } else {
                             Vec::new()
                         },
@@ -584,9 +584,6 @@ impl<'a> FlushIntoPrint<'a> {
         f(self.ordering.layer_tools_mut()[li].wiping_extrusions_mut(), &layer)
     }
 }
-
-/// The bit that tells a wall's id from a fill's in `WipingEntity::id`.
-const WALLS: u64 = 1 << 63;
 
 /// The settings of a print object that the wiping reads.
 fn object_settings(object: &faithful::PrintObject) -> WipingObject {

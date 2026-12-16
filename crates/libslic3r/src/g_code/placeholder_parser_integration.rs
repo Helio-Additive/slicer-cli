@@ -14,7 +14,7 @@ pub type ExportResult<T> = Result<T, String>;
 
 /// `config.set_key_value(key, new ConfigOptionX(value))`, by the class of the option.
 pub(super) trait SetOption {
-    fn set_int(&mut self, key: &str, value: i32);
+    fn set_integer(&mut self, key: &str, value: i32);
     fn set_float(&mut self, key: &str, value: f64);
     fn set_bool(&mut self, key: &str, value: bool);
     fn set_string(&mut self, key: &str, value: impl Into<String>);
@@ -24,7 +24,7 @@ pub(super) trait SetOption {
 }
 
 impl SetOption for DynamicConfig {
-    fn set_int(&mut self, key: &str, value: i32) {
+    fn set_integer(&mut self, key: &str, value: i32) {
         self.set_key_value(key, Box::new(ConfigOptionInt::with_value(value)));
     }
     fn set_float(&mut self, key: &str, value: f64) {

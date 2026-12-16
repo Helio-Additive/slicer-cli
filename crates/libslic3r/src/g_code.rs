@@ -15816,6 +15816,7 @@ where
 // ===========================================================================
 pub mod extrude;
 pub mod placeholder_parser_integration;
+pub mod process_layer;
 pub mod timelapse;
 pub mod travel;
 pub mod wipe_tower_integration;
@@ -16761,6 +16762,13 @@ pub mod gcode_class {
         /// GCode.cpp:172-174 `travel_point_1`, `travel_point_2`, `travel_point_3`
         pub m_travel_points: [Vec2d; 3],
         pub m_calib_config: crate::config::DynamicConfig,
+        pub m_wipe_tower: Option<WipeTowerIntegration<'a>>,
+        /// `std::pair<const PrintObject*, Point> m_last_obj_copy`: the object last printed and its shift.
+        pub m_last_obj_copy: Option<(usize, Point)>,
+        /// `std::set<ObjectID> m_objsWithBrim`: indicates the objs with brim, by their place in `Print::objects()`
+        pub m_objsWithBrim: std::collections::BTreeSet<usize>,
+        /// `std::set<ObjectID> m_objSupportsWithBrim`: indicates the objs' supports with brim
+        pub m_objSupportsWithBrim: std::collections::BTreeSet<usize>,
     }
 
     impl<'a> Default for GCode<'a> {
@@ -16849,6 +16857,10 @@ pub mod gcode_class {
                 m_printed_objects: Vec::new(),
                 m_travel_points: [Vec2d::new(0.0, 0.0); 3],
                 m_calib_config: crate::config::DynamicConfig::new(),
+                m_wipe_tower: None,
+                m_last_obj_copy: None,
+                m_objsWithBrim: Default::default(),
+                m_objSupportsWithBrim: Default::default(),
             }
         }
 
@@ -17142,7 +17154,7 @@ pub mod gcode_class {
 
         /// GCode.cpp:4173-4178 `int GCode::get_bed_temperature(const int extruder_id, const bool
         /// is_first_layer, const BedType bed_type) const`
-        fn bed_temperature(&self, extruder_id: i32, is_first_layer: bool, bed_type: crate::print_config::enums::BedType) -> i32 {
+        pub(crate) fn bed_temperature(&self, extruder_id: i32, is_first_layer: bool, bed_type: crate::print_config::enums::BedType) -> i32 {
             use crate::print_config::config_def::{get_bed_temp_1st_layer_key, get_bed_temp_key};
             let bed_temp_key = if is_first_layer { get_bed_temp_1st_layer_key(bed_type) } else { get_bed_temp_key(bed_type) };
             pp_get_at(&pp_ints(&self.m_config, &bed_temp_key), extruder_id.max(0) as usize)
@@ -18353,11 +18365,9 @@ pub mod gcode_class {
     /// GCode.cpp:4340-4429 `static std::string emit_custom_gcode_per_print_z(GCode &gcodegen, const
     /// CustomGCode::Item *custom_gcode, unsigned int current_extruder_id, unsigned int
     /// first_extruder_id, const PrintConfig &config, bool unretract_before_custom_for_pa_pattern)`
-    /// (namespace ProcessLayer). The templates go through `placeholders`, the export's placeholder
-    /// parser (`gcodegen.placeholder_parser_process`).
+    /// (namespace ProcessLayer).
     pub fn emit_custom_gcode_per_print_z(
         gcodegen: &mut GCode<'_>,
-        placeholders: &mut super::GCodePlaceholders,
         custom_gcode: Option<&crate::custom_g_code::Item>,
         current_extruder_id: u32,
         // ID of the first extruder printing this layer.
@@ -18393,7 +18403,7 @@ pub mod gcode_class {
                 gcode += &format!(";{}\n", reserved_tag(ETags::PausePrint));
                 // FIXME_in_fw show message during print pause
                 let templ = pp_string(config, "machine_pause_gcode").unwrap_or_default();
-                gcode += &placeholders.placeholder_parser_process("machine_pause_gcode", &templ, current_extruder_id, None);
+                gcode += &gcodegen.placeholder_parser_process("machine_pause_gcode", &templ, current_extruder_id, None);
                 gcode += "\n";
             } else {
                 // add tag for processor
@@ -18406,7 +18416,7 @@ pub mod gcode_class {
                 if gcode_type == Type::Template {
                     // Template Custom Gcode
                     let templ = pp_string(config, "template_custom_gcode").unwrap_or_default();
-                    gcode += &placeholders.placeholder_parser_process("template_custom_gcode", &templ, current_extruder_id, None);
+                    gcode += &gcodegen.placeholder_parser_process("template_custom_gcode", &templ, current_extruder_id, None);
                 } else {
                     // custom Gcode
                     gcode += &custom_gcode.extra;

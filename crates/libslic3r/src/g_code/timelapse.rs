@@ -228,13 +228,13 @@ impl<'a> GCode<'a> {
             let physical_extruder_map = self.m_config.ints("physical_extruder_map");
             let physical = |extruder: i32| super::pp_get_at(physical_extruder_map, extruder as usize);
             let mut config = DynamicConfig::new();
-            config.set_int("layer_num", self.m_layer_index);
+            config.set_integer("layer_num", self.m_layer_index);
             config.set_float("layer_z", print_z);
             config.set_float("max_layer_z", self.m_max_layer_z as f64);
-            config.set_int("most_used_physical_extruder_id", physical(most_used_extruder));
-            config.set_int("curr_physical_extruder_id", physical(curr_extruder_id));
-            config.set_int("timelapse_pos_x", timelapse_pos.x as i32);
-            config.set_int("timelapse_pos_y", timelapse_pos.y as i32);
+            config.set_integer("most_used_physical_extruder_id", physical(most_used_extruder));
+            config.set_integer("curr_physical_extruder_id", physical(curr_extruder_id));
+            config.set_integer("timelapse_pos_x", timelapse_pos.x as i32);
+            config.set_integer("timelapse_pos_y", timelapse_pos.y as i32);
             config.set_bool("has_timelapse_safe_pos", timelapse_pos != DEFAULT_TIMELAPSE_POS);
             config.set_bool("timelapse_inline_photo", skip_pos_pick);
             config.set_bool("farthest_point_timelapse_enabled", self.m_farthest_point_timelapse.enabled);

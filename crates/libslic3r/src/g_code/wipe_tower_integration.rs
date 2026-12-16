@@ -139,12 +139,12 @@ impl<'w> WipeTowerIntegration<'w> {
 
             if !filament_end_gcode.is_empty() {
                 let mut config = DynamicConfig::new();
-                config.set_int("current_filament_id", old_filament_id as i32);
-                config.set_int("current_extruder_id", old_extruder_id as i32);
-                config.set_int("current_nozzle_id", group_result.get_nozzle_id(old_filament_id as i32, self.m_layer_idx));
+                config.set_integer("current_filament_id", old_filament_id as i32);
+                config.set_integer("current_extruder_id", old_extruder_id as i32);
+                config.set_integer("current_nozzle_id", group_result.get_nozzle_id(old_filament_id as i32, self.m_layer_idx));
                 config.set_floats("nozzle_diameter_at_nozzle_id", diameters.clone());
                 config.set_strings("nozzle_volume_types", volume_types.clone());
-                config.set_int("layer_num", gcodegen.m_layer_index);
+                config.set_integer("layer_num", gcodegen.m_layer_index);
                 end_filament_gcode_str += &gcodegen.placeholder_parser_process("filament_end_gcode", &filament_end_gcode, old_filament_id, Some(&config));
                 check_add_eol(&mut end_filament_gcode_str);
             }
@@ -235,10 +235,10 @@ impl<'w> WipeTowerIntegration<'w> {
             let old_nozzle_id = if old_filament_id != -1 { group_result.get_nozzle_id(old_filament_id, self.m_layer_idx) } else { -1 };
             let next_nozzle_id = group_result.get_nozzle_id(new_filament_id, self.m_layer_idx);
 
-            config.set_int("previous_extruder", old_filament_id);
-            config.set_int("next_extruder", new_filament_id);
-            config.set_int("next_hotend", nozzle_id_for_gcode(&group_result, next_nozzle_id));
-            config.set_int("layer_num", gcodegen.m_layer_index);
+            config.set_integer("previous_extruder", old_filament_id);
+            config.set_integer("next_extruder", new_filament_id);
+            config.set_integer("next_hotend", nozzle_id_for_gcode(&group_result, next_nozzle_id));
+            config.set_integer("layer_num", gcodegen.m_layer_index);
             config.set_float("layer_z", tcr.print_z as f64);
             config.set_float("toolchange_z", z);
             // BBS
@@ -286,35 +286,35 @@ impl<'w> WipeTowerIntegration<'w> {
                 let extruder_variants = print_config.strings("printer_extruder_variant");
                 let variant = |extruder_id: i32| usize::try_from(extruder_id).ok().and_then(|id| extruder_variants.get(id)).cloned().unwrap_or_default();
 
-                config.set_int("current_extruder_id", old_extruder_id);
-                config.set_int("next_extruder_id", new_extruder_id);
-                config.set_int("current_nozzle_id", old_nozzle_id);
-                config.set_int("next_nozzle_id", next_nozzle_id);
-                config.set_int("current_filament_id", old_filament_id);
-                config.set_int("next_filament_id", new_filament_id);
+                config.set_integer("current_extruder_id", old_extruder_id);
+                config.set_integer("next_extruder_id", new_extruder_id);
+                config.set_integer("current_nozzle_id", old_nozzle_id);
+                config.set_integer("next_nozzle_id", next_nozzle_id);
+                config.set_integer("current_filament_id", old_filament_id);
+                config.set_integer("next_filament_id", new_filament_id);
                 config.set_floats("nozzle_diameter_at_nozzle_id", diameters.clone());
                 config.set_strings("nozzle_volume_types", volume_types.clone());
                 config.set_float("max_layer_z", gcodegen.m_max_layer_z as f64);
                 config.set_bool("relative_e_axis", full_config.boolean("use_relative_e_distances"));
-                config.set_int("toolchange_count", gcodegen.m_toolchange_count as i32 + 1);
+                config.set_integer("toolchange_count", gcodegen.m_toolchange_count as i32 + 1);
                 //BBS: fan speed is useless placeholer now, but we don't remove it to avoid
                 //slicing error in old change_filament_gcode in old 3MF
-                config.set_int("fan_speed", 0);
+                config.set_integer("fan_speed", 0);
                 config.set_float("old_retract_length", old_retract_length as f64);
                 config.set_float("new_retract_length", new_retract_length as f64);
                 config.set_float("filament_retract_length_nc", old_filament_retract_length_nc as f64);
                 config.set_float("old_retract_length_toolchange", old_retract_length_toolchange as f64);
                 config.set_float("new_retract_length_toolchange", new_retract_length_toolchange as f64);
                 config.set_float("new_extruder_retracted_length", new_extruder_retracted_length as f64);
-                config.set_int("old_filament_temp", old_filament_temp);
-                config.set_int("new_filament_temp", new_filament_temp);
+                config.set_integer("old_filament_temp", old_filament_temp);
+                config.set_integer("new_filament_temp", new_filament_temp);
                 config.set_float("x_after_toolchange", tool_change_start_pos.x as f64);
                 config.set_float("y_after_toolchange", tool_change_start_pos.y as f64);
                 config.set_float("z_after_toolchange", nozzle_pos.z);
                 config.set_float("first_flush_volume", (purge_length / 2.0) as f64);
                 config.set_float("second_flush_volume", (purge_length / 2.0) as f64);
-                config.set_int("old_filament_e_feedrate", old_filament_e_feedrate);
-                config.set_int("new_filament_e_feedrate", new_filament_e_feedrate);
+                config.set_integer("old_filament_e_feedrate", old_filament_e_feedrate);
+                config.set_integer("new_filament_e_feedrate", new_filament_e_feedrate);
                 config.set_string("old_extruder_variant", variant(old_extruder_id));
                 config.set_string("new_extruder_variant", variant(new_extruder_id));
                 gcodegen.set_travel_points(&mut config);
@@ -361,11 +361,11 @@ impl<'w> WipeTowerIntegration<'w> {
                     if print_temp == -1 {
                         print_temp = print_config.int_at("nozzle_temperature_range_high", new_tool);
                     }
-                    config.set_int("filament_tower_interface_print_temp", print_temp);
+                    config.set_integer("filament_tower_interface_print_temp", print_temp);
                 } else {
                     config.set_bool("is_prime_tower_interface", false);
                     config.set_float("filament_tower_interface_purge_volume", 0.0);
-                    config.set_int("filament_tower_interface_print_temp", -1);
+                    config.set_integer("filament_tower_interface_print_temp", -1);
                 }
 
                 // point for nozzle heating
@@ -527,13 +527,13 @@ impl<'w> WipeTowerIntegration<'w> {
         if !filament_start_gcode.is_empty() {
             // Process the filament_start_gcode for the active filament only.
             let mut config = DynamicConfig::new();
-            config.set_int("filament_extruder_id", new_filament_id);
-            config.set_int("current_filament_id", new_filament_id);
-            config.set_int("current_extruder_id", new_extruder_id);
-            config.set_int("current_nozzle_id", current_nozzle_id);
+            config.set_integer("filament_extruder_id", new_filament_id);
+            config.set_integer("current_filament_id", new_filament_id);
+            config.set_integer("current_extruder_id", new_extruder_id);
+            config.set_integer("current_nozzle_id", current_nozzle_id);
             config.set_floats("nozzle_diameter_at_nozzle_id", diameters);
             config.set_strings("nozzle_volume_types", volume_types);
-            config.set_int("layer_num", gcodegen.m_layer_index);
+            config.set_integer("layer_num", gcodegen.m_layer_index);
             start_filament_gcode_str =
                 gcodegen.placeholder_parser_process("filament_start_gcode", &filament_start_gcode, new_filament_id as u32, Some(&config));
             check_add_eol(&mut start_filament_gcode_str);

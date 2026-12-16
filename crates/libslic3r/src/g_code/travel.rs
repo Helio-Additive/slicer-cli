@@ -365,11 +365,11 @@ impl<'a> GCode<'a> {
             // Append the filament start G-code.
             if !filament_start_gcode.is_empty() {
                 let mut config = DynamicConfig::new();
-                config.set_int("current_filament_id", new_filament_id as i32);
-                config.set_int("current_extruder_id", new_extruder_id);
-                config.set_int("current_nozzle_id", new_nozzle_id);
+                config.set_integer("current_filament_id", new_filament_id as i32);
+                config.set_integer("current_extruder_id", new_extruder_id);
+                config.set_integer("current_nozzle_id", new_nozzle_id);
                 Self::set_nozzle_tables(&mut config, &group_result);
-                config.set_int("layer_num", self.m_layer_index.max(0));
+                config.set_integer("layer_num", self.m_layer_index.max(0));
                 gcode += &self.placeholder_parser_process("filament_start_gcode", &filament_start_gcode, new_filament_id, Some(&config));
                 check_add_eol(&mut gcode);
             }
@@ -408,11 +408,11 @@ impl<'a> GCode<'a> {
             }
             if !filament_end_gcode.is_empty() {
                 let mut config = DynamicConfig::new();
-                config.set_int("current_filament_id", old_filament_id as i32);
-                config.set_int("current_extruder_id", self.m_writer.get_curr_extruder_id());
-                config.set_int("current_nozzle_id", group_result.get_nozzle_id(old_filament_id as i32, self.m_layer_index));
+                config.set_integer("current_filament_id", old_filament_id as i32);
+                config.set_integer("current_extruder_id", self.m_writer.get_curr_extruder_id());
+                config.set_integer("current_nozzle_id", group_result.get_nozzle_id(old_filament_id as i32, self.m_layer_index));
                 Self::set_nozzle_tables(&mut config, &group_result);
-                config.set_int("layer_num", self.m_layer_index);
+                config.set_integer("layer_num", self.m_layer_index);
                 gcode += &self.placeholder_parser_process("filament_end_gcode", &filament_end_gcode, old_filament_id, Some(&config));
                 check_add_eol(&mut gcode);
             }
@@ -506,40 +506,40 @@ impl<'a> GCode<'a> {
         // set volumetric speed of outer wall ,ignore per obejct,just use default setting
         let outer_wall_volumetric_speed = self.outer_wall_volumetric_speed(new_filament_id as i32, new_extruder_id, new_index);
         let mut dyn_config = DynamicConfig::new();
-        dyn_config.set_int("current_extruder_id", old.extruder_id);
-        dyn_config.set_int("next_extruder_id", new_extruder_id);
-        dyn_config.set_int("current_nozzle_id", old.nozzle_id);
-        dyn_config.set_int("next_nozzle_id", new_nozzle_id);
-        dyn_config.set_int("current_filament_id", old.filament_id);
-        dyn_config.set_int("next_filament_id", new_filament_id as i32);
+        dyn_config.set_integer("current_extruder_id", old.extruder_id);
+        dyn_config.set_integer("next_extruder_id", new_extruder_id);
+        dyn_config.set_integer("current_nozzle_id", old.nozzle_id);
+        dyn_config.set_integer("next_nozzle_id", new_nozzle_id);
+        dyn_config.set_integer("current_filament_id", old.filament_id);
+        dyn_config.set_integer("next_filament_id", new_filament_id as i32);
         Self::set_nozzle_tables(&mut dyn_config, &group_result);
         dyn_config.set_float("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
-        dyn_config.set_int("previous_extruder", old.filament_id);
-        dyn_config.set_int("next_extruder", new_filament_id as i32);
-        dyn_config.set_int("next_hotend", super::nozzle_id_for_gcode(&group_result, new_nozzle_id));
-        dyn_config.set_int("layer_num", self.m_layer_index);
+        dyn_config.set_integer("previous_extruder", old.filament_id);
+        dyn_config.set_integer("next_extruder", new_filament_id as i32);
+        dyn_config.set_integer("next_hotend", super::nozzle_id_for_gcode(&group_result, new_nozzle_id));
+        dyn_config.set_integer("layer_num", self.m_layer_index);
         dyn_config.set_float("layer_z", print_z);
         dyn_config.set_float("max_layer_z", self.m_max_layer_z as f64);
         dyn_config.set_bool("relative_e_axis", self.m_config.boolean("use_relative_e_distances"));
-        dyn_config.set_int("toolchange_count", self.m_toolchange_count as i32);
+        dyn_config.set_integer("toolchange_count", self.m_toolchange_count as i32);
         // BBS: fan speed is useless placeholer now, but we don't remove it to avoid
         // slicing error in old change_filament_gcode in old 3MF
-        dyn_config.set_int("fan_speed", 0);
+        dyn_config.set_integer("fan_speed", 0);
         dyn_config.set_float("old_retract_length", old.retract_length as f64);
         dyn_config.set_float("new_retract_length", new_retract_length as f64);
         dyn_config.set_float("filament_retract_length_nc", old.retract_length_nc as f64);
         dyn_config.set_float("old_retract_length_toolchange", old.retract_length_toolchange as f64);
         dyn_config.set_float("new_retract_length_toolchange", new_retract_length_toolchange as f64);
         dyn_config.set_float("new_extruder_retracted_length", new_extruder_retracted_length as f64);
-        dyn_config.set_int("old_filament_temp", old.temp);
-        dyn_config.set_int("new_filament_temp", new_filament_temp);
+        dyn_config.set_integer("old_filament_temp", old.temp);
+        dyn_config.set_integer("new_filament_temp", new_filament_temp);
         dyn_config.set_float("x_after_toolchange", nozzle_pos.x);
         dyn_config.set_float("y_after_toolchange", nozzle_pos.y);
         dyn_config.set_float("z_after_toolchange", nozzle_pos.z);
         dyn_config.set_float("first_flush_volume", (wipe_length / 2.) as f64);
         dyn_config.set_float("second_flush_volume", (wipe_length / 2.) as f64);
-        dyn_config.set_int("old_filament_e_feedrate", old.e_feedrate);
-        dyn_config.set_int("new_filament_e_feedrate", new_filament_e_feedrate);
+        dyn_config.set_integer("old_filament_e_feedrate", old.e_feedrate);
+        dyn_config.set_integer("new_filament_e_feedrate", new_filament_e_feedrate);
         dyn_config.set_string("old_extruder_variant", variant(old.extruder_id));
         dyn_config.set_string("new_extruder_variant", variant(new_extruder_id));
         for (i, point) in self.m_travel_points.iter().enumerate() {
@@ -628,7 +628,7 @@ impl<'a> GCode<'a> {
         if !filament_start_gcode.is_empty() {
             // in machine start gcode, m_layer_index is -1 set to 0
             let mut config = DynamicConfig::new();
-            config.set_int("layer_num", self.m_layer_index.max(0));
+            config.set_integer("layer_num", self.m_layer_index.max(0));
             Self::set_nozzle_tables(&mut config, &group_result);
             gcode += &self.placeholder_parser_process("filament_start_gcode", &filament_start_gcode, new_filament_id, Some(&config));
             check_add_eol(&mut gcode);

@@ -470,6 +470,11 @@ impl WipingExtrusions {
         None
     }
 
+    /// The overrides that `get_extruder_overrides` filled in.
+    pub fn entity_overrides(&self, entity_id: u64, object_id: u64) -> Option<&Vec<i32>> {
+        self.entity_overrides.get(&(entity_id, object_id))
+    }
+
     /// Get support extruder override for an object
     pub fn get_support_extruder_override(&self, object_id: u64) -> Option<i32> {
         self.support_overrides.get(&object_id).copied()
@@ -2633,6 +2638,33 @@ pub fn check_filament_printable_after_group(
     Ok(true)
 }
 
+/// The id of an island's walls, or of a fill, in the wiping extrusions: its region and its place there.
+pub fn wiping_entity_id(region_id: usize, index: usize, walls: bool) -> u64 {
+    ((walls as u64) << 63) | ((region_id as u64) << 32) | index as u64
+}
+
+/// The filaments a region's configuration names, as 1 based numbers.
+pub trait RegionFilaments {
+    /// `wall_filament`, `sparse_infill_filament` or `solid_infill_filament`
+    fn filament_of(&self, key: &str) -> u32;
+}
+
+impl RegionFilaments for crate::region_config::PrintRegionConfig {
+    fn filament_of(&self, key: &str) -> u32 {
+        match key {
+            "wall_filament" => self.wall_filament as u32,
+            "sparse_infill_filament" => self.sparse_infill_filament as u32,
+            _ => self.solid_infill_filament as u32,
+        }
+    }
+}
+
+impl RegionFilaments for crate::print_config::config_def::DynamicPrintConfig {
+    fn filament_of(&self, key: &str) -> u32 {
+        crate::config_access::ConfigAccess::int(self, key) as u32
+    }
+}
+
 impl LayerTools {
     /// ToolOrdering.cpp:159-165: a zero based extruder this eec should be printed with, according to
     /// PrintRegion config or extruder_override if overriden.
@@ -2641,7 +2673,13 @@ impl LayerTools {
         extrusions: &crate::extrusion_entity::ExtrusionEntityCollection,
         region: &crate::print_region::PrintRegion,
     ) -> u32 {
-        let mut result = self.filament_slot(extrusions, region);
+        self.extruder_by_config(extrusions, region.config())
+    }
+
+    /// [`LayerTools::extruder`] by the region's configuration.
+    pub fn extruder_by_config(&self, extrusions: &crate::extrusion_entity::ExtrusionEntityCollection, config: &impl RegionFilaments) -> u32 {
+        // use separate filament for different features only if the potion was open
+        let mut result = if self.extruder_override == 0 { Self::filament_slot_by_role(extrusions, config) } else { self.extruder_override };
         result = if result == 0 { 0 } else { result - 1 };
         self.resolve_mixed(result)
     }
@@ -2663,18 +2701,18 @@ impl LayerTools {
     /// ToolOrdering.cpp:176-217
     pub fn filament_slot_by_role(
         extrusions: &crate::extrusion_entity::ExtrusionEntityCollection,
-        config: &crate::region_config::PrintRegionConfig,
+        config: &impl RegionFilaments,
     ) -> u32 {
         use crate::extrusion_entity::{is_infill, is_perimeter, is_solid_infill, ExtrusionRole};
         // 1 based extruder ID.
         let mut extruder: u32 = 0;
         let extrusions_role = extrusions.role();
         if is_perimeter(extrusions_role) {
-            extruder = config.wall_filament as u32;
+            extruder = config.filament_of("wall_filament");
         } else if is_solid_infill(extrusions_role) {
-            extruder = config.solid_infill_filament as u32;
+            extruder = config.filament_of("solid_infill_filament");
         } else if is_infill(extrusions_role) {
-            extruder = config.sparse_infill_filament as u32;
+            extruder = config.filament_of("sparse_infill_filament");
         } else if extrusions_role == ExtrusionRole::Mixed {
             //this set of extrusions contain multi roles, follow a Priority to decide which to use
             let mut curr_priority = 0;
@@ -2683,35 +2721,35 @@ impl LayerTools {
                 if role == ExtrusionRole::TopSolidInfill {
                     if curr_priority < 100 {
                         // top surface 1st priority
-                        extruder = config.solid_infill_filament as u32;
+                        extruder = config.filament_of("solid_infill_filament");
                         curr_priority = 100;
                     }
                 } else if is_perimeter(role) {
                     if curr_priority < 90 {
                         // perimeter 2st priority
-                        extruder = config.wall_filament as u32;
+                        extruder = config.filament_of("wall_filament");
                         curr_priority = 90;
                     }
                 } else if is_solid_infill(role) {
                     if curr_priority < 70 {
                         // solid infill 4st priority
-                        extruder = config.solid_infill_filament as u32;
+                        extruder = config.filament_of("solid_infill_filament");
                         curr_priority = 70;
                     }
                 } else if is_infill(role) {
                     if curr_priority < 60 {
                         // infill 5st priority
-                        extruder = config.sparse_infill_filament as u32;
+                        extruder = config.filament_of("sparse_infill_filament");
                         curr_priority = 60;
                     }
                 }
             }
             if curr_priority == 0 {
                 // default
-                extruder = config.wall_filament as u32;
+                extruder = config.filament_of("wall_filament");
             }
         } else {
-            extruder = config.wall_filament as u32;
+            extruder = config.filament_of("wall_filament");
         }
         extruder
     }

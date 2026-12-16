@@ -12917,6 +12917,9 @@ pub mod faithful {
         pub m_typed_slices: bool,
         /// Print.hpp:690 `std::shared_ptr<TreeSupportData> m_tree_support_preview_cache` (PrintObject.cpp:73 nullptr)
         pub m_tree_support_preview_cache: Option<Rc<crate::support::tree_support::TreeSupportData>>,
+        /// Print.hpp `ExtrusionEntityCollection m_skirt` (`object_skirt()`): the skirt of one object of a print by
+        /// object.
+        pub m_skirt: crate::extrusion_entity::ExtrusionEntityCollection,
     }
 
     impl PrintObject {
@@ -12951,6 +12954,7 @@ pub mod faithful {
                 m_slicing_params: crate::slicing::SlicingParams::zero_initialized(),
                 m_typed_slices: false,
                 m_tree_support_preview_cache: None,
+                m_skirt: crate::extrusion_entity::ExtrusionEntityCollection::new(),
             }
         }
 
@@ -14026,6 +14030,12 @@ pub mod faithful {
         pub m_filament_print_time: HashMap<i32, HashMap<i32, f64>>,
         /// OrcaSlicer: calibration
         pub m_calib_params: Option<crate::calib::CalibParams>,
+        /// Ordered collections of extrusion paths to build skirt loops and brim.
+        pub m_skirt: crate::extrusion_entity::ExtrusionEntityCollection,
+        /// `std::map<ObjectID, ExtrusionEntityCollection> m_brimMap`: by the object's place in `m_objects`.
+        pub m_brimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
+        /// `std::map<ObjectID, ExtrusionEntityCollection> m_supportBrimMap`
+        pub m_supportBrimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
     }
 
     /// Print.cpp:55 `float Print::min_skirt_length = 0;`
@@ -14075,6 +14085,9 @@ pub mod faithful {
                 m_geometric_unprintable_filaments: Vec::new(),
                 m_filament_print_time: HashMap::new(),
                 m_calib_params: None,
+                m_skirt: crate::extrusion_entity::ExtrusionEntityCollection::new(),
+                m_brimMap: BTreeMap::new(),
+                m_supportBrimMap: BTreeMap::new(),
             }
         }
 
