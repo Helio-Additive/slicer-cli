@@ -35,6 +35,12 @@ impl EngineOptions {
         self.0.as_deref().expect("EngineOptions: the installed engine keeps no options of its own here")
     }
 
+    /// The filaments a print of `num_extruders` filaments can name, with those an engine makes by mixing the real ones:
+    /// `num_extruders` for an engine that keeps no options of its own.
+    pub fn num_total_filaments(&self, num_extruders: usize) -> usize {
+        self.0.as_deref().map_or(num_extruders, |options| crate::engine::engine().num_total_filaments(num_extruders, options))
+    }
+
     /// `ConfigBase::set_deserialize(opt_key, value)`: a value of an object, a part or a layer range over the
     /// global one. An option the class does not have is passed over.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {

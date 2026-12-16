@@ -295,6 +295,12 @@ pub struct PrintObject {
     /// (native's `center_offset`); the painted-line construction adds it back
     /// as an integer translate. None when the paint frame is inactive.
     pub paint_frame_offset: Option<(i64, i64)>,
+    /// The facets painted with fuzzy skin, in the frame of `painted_submeshes`. `None`: the object is not painted with it, or the
+    /// engine's live slice does not read it (`Engine::apply_fuzzy_skin_segmentation`).
+    pub fuzzy_skin_submesh: Option<crate::normal_utils::indexed_triangle_set>,
+    /// `PrintObjectRegions::LayerRangeRegions::fuzzy_skin_painted_regions`: the region that prints the painted fuzzy skin of each
+    /// region, (parent, region), by parent.
+    pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
     /// C++ `PrintInstance::shift` of the object's instance (scaled): the
     /// instance translation `Point::new_scale`d plus `m_center_offset`
     /// (PrintApply.cpp:150, PrintObject.cpp:114); `unscale` of it is the G-code
@@ -403,6 +409,8 @@ impl PrintObject {
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
+            fuzzy_skin_submesh: None,
+            fuzzy_skin_painted_regions: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -448,6 +456,8 @@ impl PrintObject {
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
+            fuzzy_skin_submesh: None,
+            fuzzy_skin_painted_regions: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -1078,7 +1088,13 @@ impl PrintObject {
             }
         }
         if num_regions > 1 && !self.painted_submeshes.is_empty() {
-            self.apply_mm_segmentation_tier1()?;
+            match crate::engine::engine().apply_mm_segmentation() {
+                Some(apply_mm_segmentation) => {
+                    self.wire_layer_hierarchy();
+                    apply_mm_segmentation(self)?
+                }
+                None => self.apply_mm_segmentation_tier1()?,
+            }
             // R941 probe RSLDUMP (diagnostic only): the regions right after the segmentation.
             if crate::probe_enabled("RSLDUMP") {
                 self.rsldump_regions("ams");
@@ -1111,6 +1127,18 @@ impl PrintObject {
                         eprintln!("LSL3 li={} n={} pts={} sx={} sy={}", li, n, pts, sx, sy);
                     }
                 }
+            }
+        }
+        if let Some(apply_mixed_region_surface_offsets) = crate::engine::engine().apply_mixed_region_surface_offsets() {
+            self.wire_layer_hierarchy();
+            apply_mixed_region_surface_offsets(self)?;
+        }
+        // PrintObjectSlice.cpp "Is any ModelVolume fuzzy skin painted?". The layers' lslices are made again in
+        // `Engine::make_slices_compensated`.
+        if self.fuzzy_skin_submesh.is_some() {
+            if let Some(apply_fuzzy_skin_segmentation) = crate::engine::engine().apply_fuzzy_skin_segmentation() {
+                self.wire_layer_hierarchy();
+                apply_fuzzy_skin_segmentation(self)?;
             }
         }
         if crate::probe_enabled("LSLPROBE") {
@@ -1358,6 +1386,30 @@ impl PrintObject {
         }
     }
 
+    /// `PrintObject::center_offset()` in the frame of `painted_submeshes`, scaled: what the painted lines are moved back by.
+    pub fn painted_center_offset(&self) -> crate::geometry::Point {
+        // MMS.cpp:2291 center_offset must match the XY shift the slicer applied to the
+        // slices (slicer.rs `want_center`): scaled bbox-XY center when centering, else
+        // (0,0). slice_center_offset is the unscaled (mm) center (self set at slice());
+        // new_scale() re-scales it to the painted-line coordinate space. Keeping this in
+        // lock-step with the slicer's decision is what preserves painted-region overlap.
+        // R787 — when the paint frame is active, paint_frame_offset IS native's
+        // center_offset (raw-bbox center, scaled trunc); the projection does
+        // line_to_test.translate(-center_offset) exactly like MMS.cpp:2373.
+        if let Some((ox, oy)) = self.paint_frame_offset {
+            crate::geometry::Point::new(ox, oy)
+        } else if crate::faithful_gate("SLICE_CENTER")
+            && (self.slice_center_offset.0 != 0.0 || self.slice_center_offset.1 != 0.0)
+        {
+            crate::geometry::Point::new_scale(
+                self.slice_center_offset.0,
+                self.slice_center_offset.1,
+            )
+        } else {
+            crate::geometry::Point::new(0, 0)
+        }
+    }
+
     /// Stamp the config-hierarchy Arcs onto every Layer (and support Layer)
     /// and their LayerRegions, so that the C++ call shapes
     /// `layer->object()->print()->config()` and `layerm->region().config()`
@@ -1419,26 +1471,7 @@ impl PrintObject {
         // mmu_segmented_region_max_width / interlocking depth: not carried in
         // the Tier-1 object config → 0.0 (cut step skipped), matching the C++
         // gate `max_width > 0 || interlocking_depth > 0` (MMS.cpp:2377-2381).
-        // MMS.cpp:2291 center_offset must match the XY shift the slicer applied to the
-        // slices (slicer.rs `want_center`): scaled bbox-XY center when centering, else
-        // (0,0). slice_center_offset is the unscaled (mm) center (self set at slice());
-        // new_scale() re-scales it to the painted-line coordinate space. Keeping this in
-        // lock-step with the slicer's decision is what preserves painted-region overlap.
-        // R787 — when the paint frame is active, paint_frame_offset IS native's
-        // center_offset (raw-bbox center, scaled trunc); the projection does
-        // line_to_test.translate(-center_offset) exactly like MMS.cpp:2373.
-        let mms_center_offset = if let Some((ox, oy)) = self.paint_frame_offset {
-            crate::geometry::Point::new(ox, oy)
-        } else if crate::faithful_gate("SLICE_CENTER")
-            && (self.slice_center_offset.0 != 0.0 || self.slice_center_offset.1 != 0.0)
-        {
-            crate::geometry::Point::new_scale(
-                self.slice_center_offset.0,
-                self.slice_center_offset.1,
-            )
-        } else {
-            crate::geometry::Point::new(0, 0)
-        };
+        let mms_center_offset = self.painted_center_offset();
         // R768 (gate MMS_TOPBOT) — inputs for the top/bottom painted-surface
         // propagation (`mmu_segmentation_top_and_bottom_layers`, MMS.cpp:2393).
         // The C++ calls it unconditionally; the ctx is None only when the loader
@@ -8776,6 +8809,7 @@ pub mod faithful {
                 subdivision,
                 multiplier,
                 single_diameter_layering_nozzle,
+                &crate::engine::engine().print_shrinkage_compensation(print),
             )
         }
 
@@ -8800,14 +8834,16 @@ pub mod faithful {
             extruders
         }
 
-        /// PrintObject.cpp `bool PrintObject::update_layer_height_profile(...)` of the engine.
+        /// PrintObject.cpp `bool PrintObject::update_layer_height_profile(...)` of the engine. `print_object` is the object
+        /// with its print, which Snapmaker Orca reads for the zones painted with mixed filaments.
         pub fn update_layer_height_profile(
             model_object: &ModelObject,
             slicing_parameters: &SlicingParams,
             layer_height_profile: &mut Vec<f64>,
             out_nozzle_range_reset: &mut bool,
+            print_object: Option<(&crate::print::faithful::Print, &crate::print::faithful::PrintObject)>,
         ) -> bool {
-            crate::engine::engine().update_layer_height_profile(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+            crate::engine::engine().update_layer_height_profile(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset, print_object)
         }
 
         /// PrintObject.cpp:3925-3967 `bool PrintObject::update_layer_height_profile(const ModelObject
@@ -8919,7 +8955,7 @@ pub mod faithful {
         if object_max_z <= 0.0 {
             object_max_z = model_object.raw_bounding_box().map(|b| b.size().z).unwrap_or(0.) as f32;
         }
-        slicing_parameters_for_object_height(full_config, model_object, model, object_max_z as f64, variant_index)
+        slicing_parameters_for_object_height(full_config, model_object, model, object_max_z as f64, variant_index, &crate::geometry::geometry::Vec3d::new(1., 1., 1.))
     }
 
     /// The body of PrintObject.cpp:3862-3900 with the object's height in double, as the member
@@ -8933,6 +8969,7 @@ pub mod faithful {
         model: Option<&Model>,
         object_max_z: f64,
         mut variant_index: Vec<i32>,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
     ) -> SlicingParams {
         let static_apply = |class_name: &str| {
             let mut config = static_config_defaults(class_name);
@@ -8989,7 +9026,7 @@ pub mod faithful {
         //FIXME add painting extruders
 
         // The interactive variable-layer editor works in the authored preset's height domain.
-        SlicingParams::create_from_config(&print_config, &object_config, object_max_z, &object_extruders, 1, 1, 0.)
+        SlicingParams::create_from_config(&print_config, &object_config, object_max_z, &object_extruders, 1, 1, 0., object_shrinkage_compensation)
     }
 
     /// PrintObject.cpp:655 `const coord_t zero_gap_length_thresh = scale_(2);`

@@ -608,7 +608,7 @@ impl PerimeterGenerator<'_> {
                     );
                 }
                 let mut collection = ExtrusionEntityCollection::new();
-                collection.entities = extrusion_coll.into_iter().map(|e| e.entity).collect();
+                collection.entities = extrusion_coll.into_iter().map(Entity::into_wall).collect();
                 self.loops.push(collection);
             }
 

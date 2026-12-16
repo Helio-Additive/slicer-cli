@@ -21,7 +21,7 @@ pub fn create_from_config(
     object_config: &DynamicPrintConfig,
     object_height: f64,
     object_extruders: &[u32],
-    object_shrinkage_compensation: [f64; 3],
+    object_shrinkage_compensation: &libslic3r::geometry::geometry::Vec3d,
 ) -> SlicingParameters {
     let layer_height = object_config.float("layer_height");
     let initial_layer_print_height =
@@ -44,9 +44,9 @@ pub fn create_from_config(
     params.first_object_layer_height = initial_layer_print_height;
     params.object_print_z_min = 0.;
     // Orca: XYZ filament compensation
-    params.object_print_z_max = object_height * object_shrinkage_compensation[2];
+    params.object_print_z_max = object_height * object_shrinkage_compensation.z;
     params.object_print_z_uncompensated_max = object_height;
-    params.object_shrinkage_compensation_z = object_shrinkage_compensation[2];
+    params.object_shrinkage_compensation_z = object_shrinkage_compensation.z;
     params.base_raft_layers = object_config.int("raft_layers") as usize;
     params.soluble_interface = soluble_interface;
 

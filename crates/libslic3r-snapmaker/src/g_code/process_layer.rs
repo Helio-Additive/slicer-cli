@@ -1,9 +1,10 @@
 //! GCode.cpp:4815-5149 and 5156-7117: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: the parts of `process_layer` for the Local-Z layers, the mixed filaments (pointillism and patterns)
-//! and the calibration prints are left out. The export refuses a print that uses them (do_export.rs).
+//! FIDELITY-NOTE: the parts of `process_layer` for the Local-Z layers and the calibration prints are left out. The export
+//! refuses a print that uses them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
+//! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4535-4600) returns nothing, its body is in `#if 0`.
 
-use super::extrude::Region;
+use super::extrude::{entity_role, Region};
 use super::travel::get_instance_name;
 use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint};
 use crate::config_access::ConfigAccess;
@@ -19,6 +20,7 @@ use libslic3r::extrusion_entity::{ExtrusionEntity, ExtrusionEntityCollection, Ex
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{BoundingBox, Point};
 use libslic3r::layer::Layer;
+use libslic3r::print_region::PrintRegion;
 use libslic3r::shortest_path::chain_segments_greedy;
 use libslic3r::libslic3r::EPSILON;
 use std::collections::BTreeMap;
@@ -72,7 +74,7 @@ struct InstanceToPrint<'a> {
 
 impl InstanceToPrint<'_> {
     fn label_object_id(&self) -> usize {
-        self.instance.model_instance.get_labeled_id()
+        self.instance.get_labeled_id()
     }
 }
 
@@ -98,6 +100,67 @@ fn object_islands_by_extruder<'m, 'a>(
         islands.resize_with(num_islands, Island::default);
     }
     islands
+}
+
+/// `ExtrusionEntity::first_point()`
+fn first_point_of(entity: &ExtrusionEntityType) -> Option<Point> {
+    match entity {
+        ExtrusionEntityType::Path(path) => Some(path.first_point()),
+        ExtrusionEntityType::MultiPath(multi_path) => Some(multi_path.first_point()),
+        ExtrusionEntityType::Loop(eloop) => Some(eloop.first_point()),
+        ExtrusionEntityType::Collection(collection) => collection.first_point(),
+    }
+}
+
+/// The entities of a collection and of the collections in it (ExtrusionEntityCollection.cpp:124-147 `flatten(false)`)
+fn flattened<'a>(collection: &'a ExtrusionEntityCollection, out: &mut Vec<&'a ExtrusionEntityType>) {
+    for entity in &collection.entities {
+        match entity {
+            ExtrusionEntityType::Collection(inner) => flattened(inner, out),
+            entity => out.push(entity),
+        }
+    }
+}
+
+/// GCode.cpp:4745-4789 `split_extrusion_collection_for_multi_perimeter_pattern`, with the filament that 5580-5600
+/// `grouped_manual_pattern_mixed_filament_id` finds: the walls of an island by their zero based extruder, when the pattern
+/// of the mixed filament has a group for each wall. Empty otherwise.
+///
+/// The C++ copies the walls to new collections, which take `no_sort` of the island. No island of walls has it, so the walls
+/// themselves go to the region.
+fn split_for_multi_perimeter_pattern<'a>(
+    source: &'a ExtrusionEntityCollection,
+    layer_tools: &LayerTools,
+    region: &PrintRegion,
+) -> BTreeMap<u32, Vec<&'a ExtrusionEntityType>> {
+    let mut out_by_extruder: BTreeMap<u32, Vec<&'a ExtrusionEntityType>> = BTreeMap::new();
+    let Some(mixed) = layer_tools.mixed.as_ref().filter(|mixed| mixed.num_physical > 0) else { return out_by_extruder };
+    let mixed_filament_id = layer_tools.wall_filament_1based(region);
+    if !mixed.has_grouped_manual_pattern(mixed_filament_id) {
+        return out_by_extruder;
+    }
+    let mut entities = Vec::new();
+    flattened(source, &mut entities);
+    for entity in entities {
+        let inset_idx = match entity {
+            ExtrusionEntityType::Loop(eloop) => eloop.inset_idx,
+            ExtrusionEntityType::MultiPath(multi_path) => multi_path.inset_idx,
+            _ => -1,
+        };
+        let perimeter_index = if inset_idx >= 0 {
+            inset_idx
+        } else if entity_role(entity) == ExtrusionRole::ExternalPerimeter {
+            0
+        } else {
+            1
+        };
+        let extruder_id = mixed.mixed_mgr.resolve_perimeter(mixed_filament_id, mixed.num_physical, layer_tools.layer_index, perimeter_index, 0., 0., false);
+        if extruder_id == 0 || extruder_id as usize > mixed.num_physical {
+            continue;
+        }
+        out_by_extruder.entry(extruder_id - 1).or_default().push(entity);
+    }
+    out_by_extruder
 }
 
 impl<'a> Region<'a> {
@@ -197,7 +260,7 @@ fn find_start_point(extrusion_loop: &ExtrusionLoop, start_angle: f32) -> Point {
 }
 
 /// ShortestPath.cpp `chain_print_object_instances(const std::vector<const PrintObject*>&, const Point*)`
-pub(super) fn chain_print_object_instances<'a>(instances: &[PrintInstance<'a>], start_near: Option<&Point>) -> Vec<PrintInstance<'a>> {
+pub(crate) fn chain_print_object_instances<'a>(instances: &[PrintInstance<'a>], start_near: Option<&Point>) -> Vec<PrintInstance<'a>> {
     // Sliced PrintObjects are centered, object->instances()[j].shift is the center of the PrintObject in G-code coordinates.
     let ordered = chain_segments_greedy(|idx: usize, _first_point: bool| instances[idx].shift, instances.len(), start_near);
     ordered.iter().map(|segment_and_reversal| instances[segment_and_reversal.0]).collect()
@@ -649,8 +712,29 @@ impl<'a> GCode<'a> {
                         continue;
                     };
 
+                    // extrusions->first_point fits inside ith slice, or does not fit inside any slice
+                    let island_of = |point: &Point| slices_test_order.iter().copied().find(|&i| point_inside_surface(i, point)).unwrap_or(n_slices);
+
                     // This extrusion is part of certain Region, which tells us which extruder should be used for it:
                     let mut correct_extruder_id = if infill { layer_tools.infill_filament(extrusions, region) } else { layer_tools.wall_filament(region) };
+                    if !is_anything_overridden && !infill {
+                        let mut split_by_extruder = split_for_multi_perimeter_pattern(extrusions, layer_tools, region);
+                        if split_by_extruder.len() >= 2 {
+                            for (extruder, walls) in split_by_extruder {
+                                let island_idx = first_point_of(walls[0]).map_or(n_slices, |point| island_of(&point));
+                                let islands = object_islands_by_extruder(by_extruder, extruder, layer_to_print_idx, num_layers, n_slices + 1);
+                                let by_region = &mut islands[island_idx].by_region;
+                                if by_region.is_empty() {
+                                    by_region.resize_with(print.num_print_regions(), Region::default);
+                                }
+                                by_region[print_region_id].perimeters.extend(walls);
+                            }
+                            continue;
+                        }
+                        if let Some((extruder, _)) = split_by_extruder.pop_first() {
+                            correct_extruder_id = extruder;
+                        }
+                    }
                     if !layer_tools.has_extruder(correct_extruder_id) {
                         // this entity is not overridden, but its extruder is not in layer_tools - we'll print it
                         // by last extruder on this layer (could happen e.g. when a wiping object is taller than others - dontcare
@@ -662,7 +746,7 @@ impl<'a> GCode<'a> {
                     let mut entity_overrides = None;
                     if is_anything_overridden {
                         entity_overrides = layer_tools.wiping_extrusions.get_extruder_overrides(
-                            extrusions,
+                            print.entity_place(extrusions),
                             layer_to_print.object_idx,
                             correct_extruder_id as i32,
                             print.instances_of(layer_to_print.object_idx).len(),
@@ -678,8 +762,7 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    // extrusions->first_point fits inside ith slice, or does not fit inside any slice
-                    let island_idx = slices_test_order.iter().copied().find(|&i| point_inside_surface(i, &first_point)).unwrap_or(n_slices);
+                    let island_idx = island_of(&first_point);
 
                     // Now we must add this extrusion into the by_extruder map, once for each extruder that will print it:
                     for &extruder in &printing_extruders {
@@ -996,7 +1079,10 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, inst.object_idx, inst.id);
+                    // FIDELITY-NOTE: only `GCode::set_object_info` gives a PrintObject its id, and it returns at once for a
+                    // printer of Bambu Lab. The C++ then writes a member without a value, another number in every run.
+                    let object_id = if self.is_bbl_printer() { 0 } else { inst.object_idx };
+                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, inst.id);
                     if self.m_config.boolean("gcode_label_objects") {
                         gcode += "; printing ";
                         gcode += &object_label;

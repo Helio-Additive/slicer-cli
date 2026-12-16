@@ -102,7 +102,7 @@ impl ModelGeometryRegions {
     pub(crate) fn new(model: crate::model::Model, full: DynamicPrintConfig, bed_shift: f64) -> Option<Self> {
         use crate::config::ConfigBase;
         use crate::print_apply::{generate_print_object_regions, object_config_from_model_object, LayerRanges};
-        let count = crate::gcode::wipe_tower::cfg_floats(&full, "filament_diameter").len();
+        let count = crate::engine::engine().num_total_filaments(crate::gcode::wipe_tower::cfg_floats(&full, "filament_diameter").len(), &full);
         let mut base = crate::print::faithful::static_config_defaults("PrintRegionConfig");
         base.apply_only(&full, &base.keys(), true).ok()?;
         let changes_geometry =
@@ -2328,7 +2328,7 @@ impl PrintObject {
         print.base.base.set_status(5, "Slicing mesh", SlicingStatus::RELOAD_SCENE, -1);
         let mut layer_height_profile: Vec<f64> = Vec::new();
         let mut nozzle_range_reset = false;
-        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset);
+        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, Some((print, self)));
         if nozzle_range_reset {
             active_step_add_warning(
                 print,

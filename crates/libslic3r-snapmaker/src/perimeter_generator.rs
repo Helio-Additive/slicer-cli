@@ -55,12 +55,25 @@ pub(crate) fn bbox_offset_scaled_epsilon(bbox: &mut BoundingBox) {
     bbox.max = Point::new(bbox.max.x + delta, bbox.max.y + delta);
 }
 
-/// An entity with `ExtrusionEntity::inset_idx` (ExtrusionEntity.hpp:142, -1 where nothing sets it). Only the wall
-/// generator reads that member, so the shared entities do not have it.
+/// An entity with `ExtrusionEntity::inset_idx` (ExtrusionEntity.hpp:142, -1 where nothing sets it). The shared loops and
+/// multi-paths have that member as well: a finished wall keeps it there, for the G-code writer.
 #[derive(Debug, Clone)]
 pub(crate) struct Entity {
     pub entity: ExtrusionEntityType,
     pub inset_idx: i32,
+}
+
+impl Entity {
+    /// The entity of a finished wall.
+    pub fn into_wall(self) -> ExtrusionEntityType {
+        let mut entity = self.entity;
+        match &mut entity {
+            ExtrusionEntityType::Loop(eloop) => eloop.inset_idx = self.inset_idx,
+            ExtrusionEntityType::MultiPath(multi_path) => multi_path.inset_idx = self.inset_idx,
+            _ => {}
+        }
+        entity
+    }
 }
 
 /// `ExtrusionEntityCollection::reverse()` (ExtrusionEntityCollection.cpp:65-73)
@@ -844,7 +857,7 @@ impl<'a> PerimeterGenerator<'a> {
                 // append perimeters for this slice as a collection
                 if !entities.is_empty() {
                     let mut collection = ExtrusionEntityCollection::new();
-                    collection.entities = entities.into_iter().map(|e| e.entity).collect();
+                    collection.entities = entities.into_iter().map(Entity::into_wall).collect();
                     self.loops.push(collection);
                 }
             } // for each loop of an island

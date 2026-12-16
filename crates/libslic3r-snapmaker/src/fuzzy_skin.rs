@@ -6,6 +6,7 @@ use crate::libslic3r::{scale_, unscale_};
 use crate::line_split::{split_line, SplitLineJunction};
 use crate::perimeter_generator::PerimeterGenerator;
 use crate::print_config::enums::FuzzySkinType;
+use libnoise_min::module::{Billow, Module, Perlin, RidgedMulti, Voronoi};
 use libslic3r::arachne::utils::extrusion_junction::ExtrusionJunction;
 use libslic3r::arachne::utils::extrusion_line::ExtrusionLine;
 use libslic3r::clipper_utils::cpp::CLIPPER_SAFETY_OFFSET;
@@ -28,13 +29,29 @@ pub struct FuzzySkinConfig {
     pub mode: i32,
 }
 
-/// FuzzySkin.cpp:38-74 `noise->GetValue(x, y, z)` of the module `get_noise_module(cfg)` chooses.
-///
-/// Only the classic noise is here: it is `random_value() * 2 - 1`. The other four are modules of libnoise, which is not
-/// ported; `layer_region::make_perimeters` refuses them before the walls are made.
-fn noise_value(cfg: &FuzzySkinConfig, _x: f64, _y: f64, _z: f64) -> f64 {
-    assert_eq!(cfg.noise_type, NoiseType::Classic as i32, "fuzzy_skin_noise_type is refused before the walls are made");
-    random_value() * 2. - 1.
+/// FuzzySkin.cpp:29-35 `class UniformNoise: public noise::module::Module`
+struct UniformNoise;
+
+impl Module for UniformNoise {
+    fn get_value(&self, _x: f64, _y: f64, _z: f64) -> f64 {
+        random_value() * 2. - 1.
+    }
+}
+
+/// FuzzySkin.cpp:37-63 `std::unique_ptr<noise::module::Module> get_noise_module(const FuzzySkinConfig& cfg)`
+fn get_noise_module(cfg: &FuzzySkinConfig) -> Box<dyn Module> {
+    let frequency = 1. / cfg.noise_scale;
+    if cfg.noise_type == NoiseType::Perlin as i32 {
+        Box::new(Perlin { frequency, octave_count: cfg.noise_octaves, persistence: cfg.noise_persistence })
+    } else if cfg.noise_type == NoiseType::Billow as i32 {
+        Box::new(Billow { frequency, octave_count: cfg.noise_octaves, persistence: cfg.noise_persistence })
+    } else if cfg.noise_type == NoiseType::RidgedMulti as i32 {
+        Box::new(RidgedMulti { frequency, octave_count: cfg.noise_octaves })
+    } else if cfg.noise_type == NoiseType::Voronoi as i32 {
+        Box::new(Voronoi { frequency, displacement: 1.0 })
+    } else {
+        Box::new(UniformNoise)
+    }
 }
 
 /// `v.cast<coord_t>()`
@@ -48,9 +65,11 @@ fn perp_normalized(p0p1: PointF, r: f64) -> PointF {
     PointF::new(n.x * r, n.y * r)
 }
 
-/// FuzzySkin.cpp:76-115 `void fuzzy_polyline(Points& poly, bool closed, coordf_t slice_z, const FuzzySkinConfig& cfg)`.
+/// FuzzySkin.cpp:65-104 `void fuzzy_polyline(Points& poly, bool closed, coordf_t slice_z, const FuzzySkinConfig& cfg)`.
 /// Thanks Cura developers for this function.
 fn fuzzy_polyline(poly: &mut Vec<Point>, mut closed: bool, slice_z: f64, cfg: &FuzzySkinConfig) {
+    let noise = get_noise_module(cfg);
+
     let min_dist_between_points = cfg.point_distance as f64 * 3. / 4.; // hardcoded: the point distance may vary between 3/4 and 5/4 the supplied value
     let range_random_point_dist = cfg.point_distance as f64 / 2.;
     let mut dist_left_over = random_value() * (min_dist_between_points / 2.); // the distance to be traversed on the line before making the first new point
@@ -70,7 +89,7 @@ fn fuzzy_polyline(poly: &mut Vec<Point>, mut closed: bool, slice_z: f64, cfg: &F
         while p0pa_dist < p0p1_size {
             let t = p0pa_dist / p0p1_size;
             let pa = p0 + cast_coord(PointF::new(p0p1.x * t, p0p1.y * t));
-            let r = noise_value(cfg, unscale_(pa.x as f64), unscale_(pa.y as f64), slice_z) * cfg.thickness as f64;
+            let r = noise.get_value(unscale_(pa.x as f64), unscale_(pa.y as f64), slice_z) * cfg.thickness as f64;
             out.push(pa + cast_coord(perp_normalized(p0p1, r)));
             p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist;
         }
@@ -90,9 +109,11 @@ fn fuzzy_polyline(poly: &mut Vec<Point>, mut closed: bool, slice_z: f64, cfg: &F
     }
 }
 
-/// FuzzySkin.cpp:118-178 `void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice_z, const
+/// FuzzySkin.cpp:106-162 `void fuzzy_extrusion_line(Arachne::ExtrusionJunctions& ext_lines, coordf_t slice_z, const
 /// FuzzySkinConfig& cfg)`. Thanks Cura developers for this function.
 fn fuzzy_extrusion_line(ext_lines: &mut Vec<ExtrusionJunction>, slice_z: f64, cfg: &FuzzySkinConfig) {
+    let noise = get_noise_module(cfg);
+
     let min_dist_between_points = cfg.point_distance as f64 * 3. / 4.; // hardcoded: the point distance may vary between 3/4 and 5/4 the supplied value
     let range_random_point_dist = cfg.point_distance as f64 / 2.;
     let min_extrusion_width = 0.01; // workaround for many print options. Need overwrite formula with the layer height parameter. The width must more than >>> layer_height * (1 - 0.25 * PI) * 1.05 <<< (last num is the coeff of overlay error case)
@@ -114,7 +135,7 @@ fn fuzzy_extrusion_line(ext_lines: &mut Vec<ExtrusionJunction>, slice_z: f64, cf
         while p0pa_dist < p0p1_size {
             let t = p0pa_dist / p0p1_size;
             let pa = p0.p + cast_coord(PointF::new(p0p1.x * t, p0p1.y * t));
-            let r = noise_value(cfg, unscale_(pa.x as f64), unscale_(pa.y as f64), slice_z) * cfg.thickness as f64;
+            let r = noise.get_value(unscale_(pa.x as f64), unscale_(pa.y as f64), slice_z) * cfg.thickness as f64;
             let rad = f64::max(p1.w as f64 + r + min_extrusion_width, min_extrusion_width);
             if cfg.mode == FuzzySkinDisplacementMode::Displacement as i32 {
                 out.push(ExtrusionJunction::new(pa + cast_coord(perp_normalized(p0p1, r)), p1.w, p1.perimeter_index));
@@ -149,7 +170,7 @@ fn fuzzy_extrusion_line(ext_lines: &mut Vec<ExtrusionJunction>, slice_z: f64, cf
     }
 }
 
-/// FuzzySkin.cpp:180-220 `void group_region_by_fuzzify(PerimeterGenerator& g)`.
+/// FuzzySkin.cpp:164-203 `void group_region_by_fuzzify(PerimeterGenerator& g)`.
 ///
 /// FIDELITY-NOTE: `regions_by_fuzzify` is an `unordered_map` in the C++ and the order of its regions here is the order
 /// the layer has them in; the fuzzy skin itself is made of random numbers.
@@ -192,7 +213,7 @@ pub fn group_region_by_fuzzify(g: &mut PerimeterGenerator) {
     g.regions_by_fuzzify = regions.into_iter().map(|(cfg, surfaces)| (cfg, offset_ex(surfaces.as_slice(), CLIPPER_SAFETY_OFFSET))).collect();
 }
 
-/// FuzzySkin.cpp:222-239 `bool should_fuzzify(const FuzzySkinConfig& config, const int layer_id, const size_t loop_idx,
+/// FuzzySkin.cpp:205-220 `bool should_fuzzify(const FuzzySkinConfig& config, const int layer_id, const size_t loop_idx,
 /// const bool is_contour)`
 pub fn should_fuzzify(config: &FuzzySkinConfig, layer_id: i32, loop_idx: usize, is_contour: bool) -> bool {
     let fuzziy_type = config.type_;
@@ -215,12 +236,12 @@ pub fn should_fuzzify(config: &FuzzySkinConfig, layer_id: i32, loop_idx: usize, 
     }
 }
 
-/// The regions of `regions_by_fuzzify` that `should_fuzzify` (FuzzySkin.cpp:259-266, 345-351).
+/// The regions of `regions_by_fuzzify` that `should_fuzzify` (FuzzySkin.cpp:240-246, 326-332).
 fn fuzzified_regions<'g>(g: &'g PerimeterGenerator, loop_idx: usize, is_contour: bool) -> Vec<&'g (FuzzySkinConfig, ExPolygons)> {
     g.regions_by_fuzzify.iter().filter(|(config, _)| should_fuzzify(config, g.layer_id, loop_idx, is_contour)).collect()
 }
 
-/// FuzzySkin.cpp:241-331 `Polygon apply_fuzzy_skin(const Polygon& polygon, const PerimeterGenerator& perimeter_generator,
+/// FuzzySkin.cpp:222-314 `Polygon apply_fuzzy_skin(const Polygon& polygon, const PerimeterGenerator& perimeter_generator,
 /// const size_t loop_idx, const bool is_contour)`
 pub fn apply_fuzzy_skin(polygon: &Polygon, perimeter_generator: &PerimeterGenerator, loop_idx: usize, is_contour: bool) -> Polygon {
     let slice_z = perimeter_generator.slice_z;
@@ -280,7 +301,7 @@ pub fn apply_fuzzy_skin(polygon: &Polygon, perimeter_generator: &PerimeterGenera
     fuzzified
 }
 
-/// FuzzySkin.cpp:333-421 `void apply_fuzzy_skin(Arachne::ExtrusionLine* extrusion, const PerimeterGenerator&
+/// FuzzySkin.cpp:316-384 `void apply_fuzzy_skin(Arachne::ExtrusionLine* extrusion, const PerimeterGenerator&
 /// perimeter_generator, const bool is_contour)`
 pub fn apply_fuzzy_skin_extrusion(extrusion: &mut ExtrusionLine, perimeter_generator: &PerimeterGenerator, is_contour: bool) {
     let slice_z = perimeter_generator.slice_z;

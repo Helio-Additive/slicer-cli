@@ -389,6 +389,9 @@ pub struct LayerRegion {
     layer_id: usize,
     /// Layer.hpp:37
     region_id: usize,
+    /// `m_layer->print_z` and `m_layer->height`, stamped with the configurations.
+    layer_print_z: f64,
+    layer_height: f64,
 
     // Surfaces
     /// Layer.hpp:40
@@ -636,6 +639,8 @@ impl LayerRegion {
         Self {
             layer_id,
             region_id,
+            layer_print_z: 0.,
+            layer_height: 0.,
             slices: SurfaceCollection::new(),
             raw_slices: SurfaceCollection::new(),
             raw_counter_circle_compensation: Polygons::new(),
@@ -701,6 +706,16 @@ impl LayerRegion {
         self.layer_id = layer_id;
     }
 
+    /// `this->layer()->print_z`
+    pub fn layer_print_z(&self) -> f64 {
+        self.layer_print_z
+    }
+
+    /// `this->layer()->height`
+    pub fn layer_height(&self) -> f64 {
+        self.layer_height
+    }
+
     /// Get region ID
     /// Layer.hpp:79
     pub fn region_id(&self) -> usize {
@@ -735,6 +750,11 @@ impl LayerRegion {
     /// (C++ `m_layer->height`) is threaded by the caller and the two C++
     /// overloads collapse into this single method.
     pub fn flow(&self, role: FlowRole, layer_height: f64) -> Result<Flow> {
+        crate::engine::engine().layer_region_flow(self, role, layer_height)
+    }
+
+    /// Bambu Studio's `LayerRegion::flow` (LayerRegion.cpp:26-29).
+    pub fn flow_bambu(&self, role: FlowRole, layer_height: f64) -> Result<Flow> {
         // LayerRegion.cpp:28
         // C++: return m_region->flow(*m_layer->object(), role, layer_height, m_layer->id() == 0);
         // The object/print configs are reached through the Arc snapshots
@@ -2363,6 +2383,17 @@ impl Layer {
         }
     }
 
+    /// PrintObject.cpp `PrintObject::insert_support_layer()`: an empty layer of the object this layer is of.
+    pub fn empty_layer_of_object(&self, id: usize, height: f64, print_z: f64, slice_z: f64) -> Layer {
+        Layer {
+            object_first_layer_id: self.object_first_layer_id,
+            object_config: self.object_config.clone(),
+            object_bounding_box: self.object_bounding_box,
+            print_config: self.print_config.clone(),
+            ..Layer::new(id, self.object_id, height, print_z, slice_z)
+        }
+    }
+
     /// Get layer ID
     /// Layer.hpp:204
     pub fn id(&self) -> usize {
@@ -2437,6 +2468,8 @@ impl Layer {
         self.object_config = Some(object_config.clone());
         self.print_config = Some(print_config.clone());
         for layerm in &mut self.regions {
+            layerm.layer_print_z = self.print_z;
+            layerm.layer_height = self.height;
             layerm.region = all_regions.get(layerm.region_id).cloned();
             layerm.object_config = Some(object_config.clone());
             layerm.print_config = Some(print_config.clone());

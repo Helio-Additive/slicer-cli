@@ -549,11 +549,34 @@ pub struct PrintObjectTrafoAndInstances {
 /// print_objects_from_model_object(const ModelObject &model_object)`: a list of trafos and XY
 /// offsets for instances of a ModelObject.
 pub fn print_objects_from_model_object(model_object: &ModelObject) -> Vec<PrintObjectTrafoAndInstances> {
+    print_objects_of_matrices(model_object, |matrix| matrix)
+}
+
+/// OrcaSlicer and Snapmaker Orca, PrintApply.cpp `print_objects_from_model_object(const ModelObject &model_object, const Vec3d
+/// &shrinkage_compensation)`: [`print_objects_from_model_object`] of instances that make up for the filaments' shrinkage.
+pub fn print_objects_from_model_object_compensated(model_object: &ModelObject, shrinkage_compensation: &Vec3d) -> Vec<PrintObjectTrafoAndInstances> {
+    print_objects_of_matrices(model_object, |matrix| matrix_with_applied_shrinkage_compensation(&matrix, shrinkage_compensation))
+}
+
+/// OrcaSlicer and Snapmaker Orca, Geometry.cpp `Transform3d Transformation::get_matrix_with_applied_shrinkage_compensation(
+/// const Vec3d &shrinkage_compensation) const`: the matrix scaled about the object's place on the bed.
+pub fn matrix_with_applied_shrinkage_compensation(matrix: &Transform3d, shrinkage_compensation: &Vec3d) -> Transform3d {
+    let shrinkage_trafo = crate::geometry::geometry::scale_transform(shrinkage_compensation);
+    let mut copy = *matrix;
+    copy[(0, 3)] = 0.;
+    copy[(1, 3)] = 0.;
+    let mut trafo_after_shrinkage = crate::geometry::geometry::eigen::transform_mul(&shrinkage_trafo, &copy);
+    trafo_after_shrinkage[(0, 3)] += matrix[(0, 3)];
+    trafo_after_shrinkage[(1, 3)] += matrix[(1, 3)];
+    trafo_after_shrinkage
+}
+
+fn print_objects_of_matrices(model_object: &ModelObject, matrix_of: impl Fn(Transform3d) -> Transform3d) -> Vec<PrintObjectTrafoAndInstances> {
     // std::set<PrintObjectTrafoAndInstances> ordered by transform3d_lower(trafo)
     let mut trafos: Vec<PrintObjectTrafoAndInstances> = Vec::new();
     for (model_instance_idx, model_instance) in model_object.instances.iter().enumerate() {
         if model_instance.is_printable(model_object) {
-            let mut trafo = model_instance.get_matrix(false, false, false, false);
+            let mut trafo = matrix_of(model_instance.get_matrix(false, false, false, false));
             // trafo.data()[12], [13]: the X and Y translation (column-major)
             // Point::new_scale: `coord_t(scale_(x))`, truncated.
             let shift = Point::new(
@@ -1892,6 +1915,37 @@ fn static_config_lower(lhs: &DynamicPrintConfig, rhs: &DynamicPrintConfig) -> bo
         }
     }
     false
+}
+
+/// The filaments (from 1) a model object is painted with, as `Print::apply()` of OrcaSlicer and Snapmaker Orca collects them
+/// into `painting_extruders` (PrintApply.cpp:1843-1872 of Snapmaker Orca): none in a print of one filament.
+pub fn painting_extruders_of(model_object: &ModelObject, num_extruders: usize, config: &DynamicPrintConfig) -> Vec<u32> {
+    let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, config);
+    let mut painting_extruders = Vec::new();
+    if num_extruders > 1 {
+        for volume in model_object.volumes.iter().filter(|volume| !volume.mmu_segmentation_facets.is_empty()) {
+            let mut its_per_type = Vec::new();
+            volume.mmu_segmentation_facets.get_facets_per_type(volume.mesh(), &mut its_per_type);
+            let used = (1..its_per_type.len()).filter(|&state| state <= num_total_filaments && !its_per_type[state].indices.is_empty());
+            painting_extruders.extend(used.map(|state| state as u32));
+        }
+    }
+    crate::engine::engine().append_mixed_component_extruders(&mut painting_extruders, num_extruders, config);
+    crate::libslic3r::sort_remove_duplicates(&mut painting_extruders);
+    painting_extruders
+}
+
+/// [`painting_extruders_of`] of an object whose paint uses the filaments `states`, in a print of `num_extruders` loaded
+/// filaments.
+pub fn painting_extruders_of_states(states: &[u8], num_extruders: usize, options: &crate::engine_options::EngineOptions) -> Vec<u8> {
+    if num_extruders <= 1 {
+        return Vec::new();
+    }
+    let num_total_filaments = options.num_total_filaments(num_extruders);
+    let mut painting_extruders: Vec<u32> = states.iter().map(|&state| u32::from(state)).filter(|&state| state as usize <= num_total_filaments).collect();
+    crate::engine::engine().append_mixed_component_extruders(&mut painting_extruders, num_extruders, options.get());
+    crate::libslic3r::sort_remove_duplicates(&mut painting_extruders);
+    painting_extruders.into_iter().map(|filament| filament as u8).collect()
 }
 
 /// PrintApply.cpp:973-1185 `static PrintObjectRegions* generate_print_object_regions(PrintObjectRegions

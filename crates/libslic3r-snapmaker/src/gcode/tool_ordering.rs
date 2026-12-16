@@ -1,13 +1,11 @@
 //! Snapmaker Orca's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
-//!
-//! FIDELITY-NOTE: the mixed filaments (`MixedFilamentManager`, filament numbers above the physical ones) and the
-//! Local-Z layers are not ported; the export refuses a print that uses them. `resolve_mixed` is the identity then, and
-//! `preserve_extruder_order` and `has_local_z_subdivision` stay false.
 
 use crate::config_access::ConfigAccess;
 use crate::extruder::cpp_max;
 use crate::g_code::entity_role;
-use crate::print::{object_config, region_config, Print, TL_SMOOTH};
+use crate::libslic3r::std_sort;
+use crate::mixed_filament::{normalize_manual_pattern, MixedFilamentManager};
+use crate::print::{object_config, region_config, EntityPlace, Print, TL_SMOOTH};
 use libslic3r::clipper_utils::{offset_ex_expolygon_clib, OffsetJoinType};
 use libslic3r::custom_g_code::{custom_tool_changes, Item, Mode, Type};
 use libslic3r::extrusion_entity::{is_infill, is_solid_infill, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
@@ -20,6 +18,7 @@ use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::EPSILON;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// `(unsigned int) -1`
 pub const NO_EXTRUDER: u32 = u32::MAX;
@@ -27,21 +26,17 @@ pub const NO_EXTRUDER: u32 = u32::MAX;
 /// The extruder of each copy of an entity (`WipingExtrusions::ExtruderPerCopy`).
 pub type ExtruderPerCopy = Vec<i32>;
 
-/// ToolOrdering.hpp:27-101 `class WipingExtrusions`. Entities are known by their address, objects by their place in
-/// `Print::objects()`. Its functions that read the layer are methods of [`LayerTools`].
+/// ToolOrdering.hpp:27-101 `class WipingExtrusions`. Entities are known by their place in the print, objects by their
+/// place in `Print::objects()`. Its functions that read the layer are methods of [`LayerTools`].
 #[derive(Clone, Default)]
 pub struct WipingExtrusions {
     /// to keep track of who prints what
-    entity_map: HashMap<(usize, usize), ExtruderPerCopy>,
+    entity_map: HashMap<(EntityPlace, usize), ExtruderPerCopy>,
     // BBS
     support_map: BTreeMap<usize, i32>,
     support_intf_map: BTreeMap<usize, i32>,
     something_overridable: bool,
     something_overridden: bool,
-}
-
-fn entity_key(entity: &ExtrusionEntityCollection, object_idx: usize) -> (usize, usize) {
-    (entity as *const ExtrusionEntityCollection as usize, object_idx)
 }
 
 impl WipingExtrusions {
@@ -59,16 +54,16 @@ impl WipingExtrusions {
     }
 
     /// Returns true in case that entity is not printed with its usual extruder for a given copy
-    fn is_entity_overridden(&self, entity: &ExtrusionEntityCollection, object_idx: usize, copy_id: usize) -> bool {
-        self.entity_map.get(&entity_key(entity, object_idx)).is_some_and(|copies| copies[copy_id] != -1)
+    fn is_entity_overridden(&self, entity: EntityPlace, object_idx: usize, copy_id: usize) -> bool {
+        self.entity_map.get(&(entity, object_idx)).is_some_and(|copies| copies[copy_id] != -1)
     }
 
     /// ToolOrdering.cpp:1444-1457. This function is called from Print::mark_wiping_extrusions and sets extruder this
     /// entity should be printed with (-1 .. as usual)
-    fn set_extruder_override(&mut self, entity: &ExtrusionEntityCollection, object_idx: usize, copy_id: usize, extruder: i32, num_of_copies: usize) {
+    fn set_extruder_override(&mut self, entity: EntityPlace, object_idx: usize, copy_id: usize, extruder: i32, num_of_copies: usize) {
         self.something_overridden = true;
 
-        let copies_vector = self.entity_map.entry(entity_key(entity, object_idx)).or_default();
+        let copies_vector = self.entity_map.entry((entity, object_idx)).or_default();
         copies_vector.resize(num_of_copies, -1);
 
         if copies_vector[copy_id] != -1 {
@@ -100,12 +95,12 @@ impl WipingExtrusions {
     /// -number-1 (unfortunately there is no negative zero).
     pub fn get_extruder_overrides(
         &self,
-        entity: &ExtrusionEntityCollection,
+        entity: EntityPlace,
         object_idx: usize,
         correct_extruder_id: i32,
         num_of_copies: usize,
     ) -> Option<Rc<ExtruderPerCopy>> {
-        let mut overrides = self.entity_map.get(&entity_key(entity, object_idx))?.clone();
+        let mut overrides = self.entity_map.get(&(entity, object_idx))?.clone();
         overrides.resize(num_of_copies, -1);
         // Each -1 now means "print as usual" - we will replace it with actual extruder id (shifted it so we don't lose that information):
         for extruder in &mut overrides {
@@ -127,6 +122,68 @@ impl WipingExtrusions {
     }
 }
 
+/// What a layer needs to find the physical filament of a mixed one (ToolOrdering.hpp:125-160, and the same members of
+/// `ToolOrdering`)
+#[derive(Clone)]
+pub struct MixedFilaments {
+    pub mixed_mgr: Arc<MixedFilamentManager>,
+    pub num_physical: usize,
+    mixed_layer_height_a: f32,
+    mixed_layer_height_b: f32,
+    mixed_base_layer_height: f32,
+}
+
+impl MixedFilaments {
+    /// ToolOrdering.cpp:506-531 `ToolOrdering::update_mixed_layer_height_settings` and the members that the constructors
+    /// fill. `layer_height` is that of the object, or of the print when all objects are printed at once.
+    fn new(print: &Print<'_>, layer_height: f64) -> Self {
+        let config = print.full_print_config();
+        MixedFilaments {
+            mixed_mgr: print.mixed_filament_manager(),
+            num_physical: print.config().floats("filament_diameter").len(),
+            mixed_layer_height_a: config.float("mixed_color_layer_height_a") as f32,
+            mixed_layer_height_b: config.float("mixed_color_layer_height_b") as f32,
+            mixed_base_layer_height: (layer_height as f32).max(0.01),
+        }
+    }
+
+    /// ToolOrdering.cpp:32-71 `resolve_mixed_with_layer_heights`. `of_object` is whether the C++ passes the object.
+    fn resolve(&self, filament_id_1based: u32, layer_index: i32, layer_print_z: f32, layer_height: f32, of_object: bool) -> u32 {
+        let Some(mixed_row) = self.mixed_mgr.mixed_filament_from_id(filament_id_1based, self.num_physical) else { return filament_id_1based };
+
+        // Z-direction gradient short-circuits the legacy A/B layer cycle below
+        let gradient_active = of_object && mixed_row.gradient_enabled && mixed_row.component_a != mixed_row.component_b && layer_index > 0;
+
+        if !mixed_row.custom && !gradient_active && (self.mixed_layer_height_a > 0. || self.mixed_layer_height_b > 0.) {
+            return self.mixed_mgr.layer_height_cycle(
+                mixed_row,
+                layer_index,
+                self.mixed_layer_height_a,
+                self.mixed_layer_height_b,
+                self.mixed_base_layer_height,
+            );
+        }
+        self.mixed_mgr.resolve(filament_id_1based, self.num_physical, layer_index, layer_print_z, layer_height, false)
+    }
+
+    /// ToolOrdering.cpp:73-84: the pattern of the filament has a group for each wall
+    pub fn has_grouped_manual_pattern(&self, filament_id_1based: u32) -> bool {
+        let mixed_row = self.mixed_mgr.mixed_filament_from_id(filament_id_1based, self.num_physical);
+        mixed_row.is_some_and(|mixed_row| normalize_manual_pattern(&mixed_row.manual_pattern).contains(','))
+    }
+}
+
+/// ToolOrdering.cpp:139-146
+fn remove_duplicates_preserve_order(values: &mut Vec<u32>) {
+    let mut ordered = Vec::with_capacity(values.len());
+    for &value in values.iter() {
+        if !ordered.contains(&value) {
+            ordered.push(value);
+        }
+    }
+    *values = ordered;
+}
+
 /// ToolOrdering.hpp:103-175 `class LayerTools`
 #[derive(Clone, Default)]
 pub struct LayerTools {
@@ -135,6 +192,14 @@ pub struct LayerTools {
     pub has_support: bool,
     /// Zero based extruder IDs, ordered to minimize tool switches.
     pub extruders: Vec<u32>,
+    /// The walls of a mixed filament give the order of the extruders: it is kept.
+    pub preserve_extruder_order: bool,
+    /// Local-Z divides this layer into sublayers.
+    pub has_local_z_subdivision: bool,
+    /// The mixed filaments of the print.
+    pub mixed: Option<Arc<MixedFilaments>>,
+    /// `current_object` is set: the filaments of an object are being collected.
+    of_object: bool,
     /// If per layer extruder switches are inserted by the G-code preview slider, this value contains the new (1 based)
     /// extruder, with which the whole object layer is being printed with. If not overriden, it is set to 0.
     pub extruder_override: u32,
@@ -196,25 +261,62 @@ impl LayerTools {
         self.extruders.iter().find(|&&extruder| extruder == a || extruder == b) == Some(&a)
     }
 
+    /// ToolOrdering.cpp:278-291. Resolve a 1-based filament ID through the mixed-filament manager for this layer.
+    pub fn resolve_mixed_1based(&self, filament_id: u32) -> u32 {
+        self.mixed.as_ref().map_or(filament_id, |mixed| {
+            mixed.resolve(filament_id, self.layer_index, self.print_z as f32, self.layer_height as f32, self.of_object)
+        })
+    }
+
+    /// ToolOrdering.cpp:120-137: the filament of the innermost wall, when the pattern has a group for each wall
+    fn grouped_manual_pattern_infill_filament_1based(&self, region: &PrintRegion, configured_filament_id_1based: u32) -> Option<u32> {
+        let mixed = self.mixed.as_ref().filter(|mixed| mixed.has_grouped_manual_pattern(configured_filament_id_1based))?;
+        let innermost_perimeter_index = (region_config(region).int("wall_loops") - 1).max(0);
+        let filament = mixed.mixed_mgr.resolve_perimeter(
+            configured_filament_id_1based,
+            mixed.num_physical,
+            self.layer_index,
+            innermost_perimeter_index,
+            self.print_z as f32,
+            self.layer_height as f32,
+            false,
+        );
+        (filament != 0).then_some(filament)
+    }
+
     /// Return a zero based extruder from the region, or extruder_override if overriden.
-    fn region_filament(&self, region: &PrintRegion, key: &str) -> u32 {
-        let id = if self.extruder_override == 0 { region_config(region).int(key) as u32 } else { self.extruder_override };
-        id.wrapping_sub(1)
+    fn region_filament_1based(&self, region: &PrintRegion, key: &str) -> u32 {
+        if self.extruder_override == 0 {
+            region_config(region).int(key) as u32
+        } else {
+            self.extruder_override
+        }
+    }
+
+    fn region_infill_filament(&self, region: &PrintRegion, key: &str) -> u32 {
+        let id = self.region_filament_1based(region, key);
+        let grouped = self.grouped_manual_pattern_infill_filament_1based(region, id);
+        grouped.unwrap_or_else(|| self.resolve_mixed_1based(id)).wrapping_sub(1)
+    }
+
+    /// The filament that the settings give to the walls of the region, which may be a mixed one.
+    pub fn wall_filament_1based(&self, region: &PrintRegion) -> u32 {
+        self.region_filament_1based(region, "wall_filament")
     }
 
     /// ToolOrdering.cpp:294-299
     pub fn wall_filament(&self, region: &PrintRegion) -> u32 {
-        self.region_filament(region, "wall_filament")
+        self.resolve_mixed_1based(self.wall_filament_1based(region)).wrapping_sub(1)
     }
 
     /// ToolOrdering.cpp:301-307
     pub fn sparse_infill_filament(&self, region: &PrintRegion) -> u32 {
-        self.region_filament(region, "sparse_infill_filament")
+        self.region_infill_filament(region, "sparse_infill_filament")
     }
 
     /// ToolOrdering.cpp:309-315
     pub fn solid_infill_filament(&self, region: &PrintRegion) -> u32 {
-        self.region_filament(region, "solid_infill_filament")
+        self.region_infill_filament(region, "solid_infill_filament")
     }
 
     /// ToolOrdering.cpp:102-107 `infill_filament_id_1based` and GCode.cpp:5547-5559 `configured_extruder_id`
@@ -241,6 +343,9 @@ impl LayerTools {
 
     /// ToolOrdering.cpp:1494-1510. Decides whether this entity could be overridden
     fn is_overriddable(&self, eec: &ExtrusionEntityCollection, print_config: &DynamicPrintConfig, object: &DynamicPrintConfig, region: &PrintRegion) -> bool {
+        if self.has_local_z_subdivision {
+            return false;
+        }
         if print_config.bool_at("filament_soluble", self.extruder(eec, region) as usize) {
             return false;
         }
@@ -258,7 +363,7 @@ impl LayerTools {
 
     /// ToolOrdering.cpp:1513-1532
     fn is_support_overriddable(&self, role: ExtrusionRole, object: &DynamicPrintConfig) -> bool {
-        if !object.boolean("flush_into_support") {
+        if self.has_local_z_subdivision || !object.boolean("flush_into_support") {
             return false;
         }
         let support = object.int("support_filament") == 0;
@@ -352,9 +457,9 @@ impl LayerTools {
                                 }
                             }
 
-                            if !self.wiping_extrusions.is_entity_overridden(fill, object_idx, copy) && fill.total_volume() > min_infill_volume {
+                            if !self.wiping_extrusions.is_entity_overridden(print.entity_place(fill), object_idx, copy) && fill.total_volume() > min_infill_volume {
                                 // this infill will be used to wipe this extruder
-                                self.wiping_extrusions.set_extruder_override(fill, object_idx, copy, new_extruder as i32, num_of_copies);
+                                self.wiping_extrusions.set_extruder_override(print.entity_place(fill), object_idx, copy, new_extruder as i32, num_of_copies);
                                 volume_to_wipe -= fill.total_volume() as f32;
                                 if volume_to_wipe <= 0.0 {
                                     // More material was purged already than asked for.
@@ -368,10 +473,10 @@ impl LayerTools {
                     if flush_into_objects && is_infill_first == perimeters_done {
                         for fill in collections(print.perimeters(layerm)) {
                             if self.is_overriddable(fill, config, object_options, region)
-                                && !self.wiping_extrusions.is_entity_overridden(fill, object_idx, copy)
+                                && !self.wiping_extrusions.is_entity_overridden(print.entity_place(fill), object_idx, copy)
                                 && fill.total_volume() > min_infill_volume
                             {
-                                self.wiping_extrusions.set_extruder_override(fill, object_idx, copy, new_extruder as i32, num_of_copies);
+                                self.wiping_extrusions.set_extruder_override(print.entity_place(fill), object_idx, copy, new_extruder as i32, num_of_copies);
                                 volume_to_wipe -= fill.total_volume() as f32;
                                 if volume_to_wipe <= 0.0 {
                                     // More material was purged already than asked for.
@@ -462,7 +567,7 @@ impl LayerTools {
                     let is_infill_first = region_config(region).boolean("is_infill_first");
                     // iterate through all infill Collections
                     for fill in collections(&layerm.fills) {
-                        if !self.is_overriddable(fill, config, object_options, region) || self.wiping_extrusions.is_entity_overridden(fill, object_idx, copy) {
+                        if !self.is_overriddable(fill, config, object_options, region) || self.wiping_extrusions.is_entity_overridden(print.entity_place(fill), object_idx, copy) {
                             continue;
                         }
 
@@ -470,14 +575,13 @@ impl LayerTools {
                         // printed before its perimeter, or not be printed at all (in case its original extruder has
                         // not been added to LayerTools
                         // Either way, we will now force-override it with something suitable:
-                        if is_infill_first
-                            // !infill_first, but perimeter is already printed when last extruder prints
-                            || self.is_extruder_order(self.wall_filament(region), last_nonsoluble_extruder as u32)
-                            // we have to force override - this could violate infill_first (FIXME)
-                            || !self.has_extruder(self.sparse_infill_filament(region))
-                        {
+                        // FIDELITY-NOTE: the closing bracket of `is_extruder_order()` is behind the check of the sparse
+                        // infill's filament in the C++ (ToolOrdering.cpp:1720-1721), so the second extruder is the truth
+                        // value of "the last extruder is not extruder 0, or the infill's extruder is not on the layer".
+                        let last_or_missing = last_nonsoluble_extruder != 0 || !self.has_extruder(self.sparse_infill_filament(region));
+                        if is_infill_first || self.is_extruder_order(self.wall_filament(region), u32::from(last_or_missing)) {
                             let extruder = if is_infill_first { first_nonsoluble_extruder } else { last_nonsoluble_extruder };
-                            self.wiping_extrusions.set_extruder_override(fill, object_idx, copy, extruder, num_of_copies);
+                            self.wiping_extrusions.set_extruder_override(print.entity_place(fill), object_idx, copy, extruder, num_of_copies);
                         } else {
                             // In this case we can (and should) leave it to be printed normally.
                             // Force overriding would mean it gets printed before its perimeter.
@@ -486,9 +590,9 @@ impl LayerTools {
 
                     // Now the same for perimeters - see comments above for explanation:
                     for fill in collections(print.perimeters(layerm)) {
-                        if self.is_overriddable(fill, config, object_options, region) && !self.wiping_extrusions.is_entity_overridden(fill, object_idx, copy) {
+                        if self.is_overriddable(fill, config, object_options, region) && !self.wiping_extrusions.is_entity_overridden(print.entity_place(fill), object_idx, copy) {
                             let extruder = if is_infill_first { last_nonsoluble_extruder } else { first_nonsoluble_extruder };
-                            self.wiping_extrusions.set_extruder_override(fill, object_idx, copy, extruder, num_of_copies);
+                            self.wiping_extrusions.set_extruder_override(print.entity_place(fill), object_idx, copy, extruder, num_of_copies);
                         }
                     }
                 }
@@ -591,16 +695,14 @@ fn calc_max_layer_height(config: &DynamicPrintConfig, max_object_layer_height: f
 }
 
 /// ToolOrdering.cpp:533-549
-fn apply_first_layer_order(config: &DynamicPrintConfig, tool_order: &mut [u32]) {
+fn apply_first_layer_order(config: &DynamicPrintConfig, tool_order: &mut Vec<u32>) {
     let print_sequence_1st = config.ints("first_layer_print_sequence");
     if print_sequence_1st.len() < tool_order.len() {
         return;
     }
     let place = |id: &u32| print_sequence_1st.iter().position(|&listed| listed == *id as i32);
-    tool_order.sort_by(|lh, rh| match (place(lh), place(rh)) {
-        (Some(lh), Some(rh)) => lh.cmp(&rh),
-        _ => std::cmp::Ordering::Equal,
-    });
+    // An extruder that is not listed is equal to every other one, which is no order: the result is the algorithm's.
+    std_sort(tool_order, |lh, rh| matches!((place(lh), place(rh)), (Some(lh), Some(rh)) if lh < rh));
 }
 
 /// `offset_ex(expoly, -0.2 * scale_(line_width)).empty()`
@@ -627,6 +729,11 @@ pub struct ToolOrdering {
     /// All extruders, which extrude some material over m_layer_tools.
     m_all_printing_extruders: Vec<u32>,
     m_tool_order_cache: HashMap<u128, Vec<u32>>,
+    /// `m_mixed_mgr` and the settings beside it
+    mixed: Option<Arc<MixedFilaments>>,
+    /// `PrintObject::object_first_layer_wall_extruders` of each object collected, by its index: the 1-based filaments of the
+    /// walls on its first layer.
+    object_first_layer_wall_extruders: HashMap<usize, Vec<u32>>,
 }
 
 impl Default for ToolOrdering {
@@ -637,6 +744,8 @@ impl Default for ToolOrdering {
             m_last_printing_extruder: NO_EXTRUDER,
             m_all_printing_extruders: Vec::new(),
             m_tool_order_cache: HashMap::new(),
+            mixed: None,
+            object_first_layer_wall_extruders: HashMap::new(),
         }
     }
 }
@@ -647,6 +756,7 @@ impl ToolOrdering {
     pub fn new_for_object(print: &Print<'_>, object_idx: usize, first_extruder: u32, prime_multi_material: bool) -> Self {
         let mut this = Self::default();
         let object = &print.objects()[object_idx];
+        this.mixed = Some(Arc::new(MixedFilaments::new(print, object_config(object).float("layer_height"))));
         if object.layers.is_empty() {
             return this;
         }
@@ -687,6 +797,7 @@ impl ToolOrdering {
     pub fn new(print: &Print<'_>, first_extruder: u32, prime_multi_material: bool) -> Self {
         let mut this = Self::default();
         let config = print.config();
+        this.mixed = Some(Arc::new(MixedFilaments::new(print, print.full_print_config().float("layer_height"))));
 
         // Initialize the print layers for all objects and all layers.
         let mut object_bottom_z = 0.0;
@@ -720,7 +831,7 @@ impl ToolOrdering {
             if custom_gcodes.mode == Mode::MultiAsSingle {
                 // Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
                 // There may be custom per-layer tool changes available at the model.
-                per_layer_extruder_switches = custom_tool_changes(&custom_gcodes, num_physical);
+                per_layer_extruder_switches = custom_tool_changes(&custom_gcodes, print.mixed_filament_manager().total_filaments(num_physical));
             }
         }
 
@@ -840,17 +951,32 @@ impl ToolOrdering {
         }
     }
 
+    /// `PrintObject::object_first_layer_wall_extruders`, empty for an object without any.
+    pub fn object_first_layer_wall_extruders(&self, object_idx: usize) -> &[u32] {
+        self.object_first_layer_wall_extruders.get(&object_idx).map_or(&[], |extruders| extruders)
+    }
+
     /// ToolOrdering.cpp:717-921. Collect extruders reuqired to print layers.
-    ///
-    /// The walls of the first layer (`object_first_layer_wall_extruders`) are for the brim, which the shared print makes.
     fn collect_extruders(&mut self, print: &Print<'_>, object_idx: usize, per_layer_extruder_switches: &[(f64, u32)]) {
         let object = &print.objects()[object_idx];
         let object_options = object_config(object);
         let config = print.config();
+        let mixed = self.mixed.clone();
+        let resolve_mixed = |filament_id: u32, layer_index: i32, print_z: f64, height: f64| {
+            mixed.as_ref().map_or(filament_id, |mixed| mixed.resolve(filament_id, layer_index, print_z as f32, height as f32, true))
+        };
+        for layer_tools in &mut self.m_layer_tools {
+            layer_tools.mixed = mixed.clone();
+            // Set per-object context for the duration of this collect_extruders call.
+            layer_tools.of_object = true;
+        }
 
         // Extruder overrides are ordered by print_z.
         let mut switches = per_layer_extruder_switches.iter().peekable();
         let mut extruder_override = 0;
+
+        // BBS: collect first layer extruders of an object's wall, which will be used by brim generator
+        let mut first_layer_extruders: Vec<u32> = Vec::new();
 
         // Collect the object extruders.
         for (layer_count, layer) in object.layers.iter().enumerate() {
@@ -884,8 +1010,28 @@ impl ToolOrdering {
                     }
 
                     if something_nonoverriddable {
-                        let wall_ext = if extruder_override == 0 { region_config(region).int("wall_filament") as u32 } else { extruder_override };
-                        layer_tools.extruders.push(wall_ext);
+                        let configured_wall = if extruder_override == 0 { region_config(region).int("wall_filament") as u32 } else { extruder_override };
+                        let mut ordered = Vec::new();
+                        if let Some(mixed) = mixed.as_ref().filter(|mixed| mixed.has_grouped_manual_pattern(configured_wall)) {
+                            ordered = mixed.mixed_mgr.ordered_perimeter_extruders(
+                                configured_wall,
+                                mixed.num_physical,
+                                layer_count as i32,
+                                layer.print_z as f32,
+                                layer.height as f32,
+                                false,
+                            );
+                            if ordered.len() >= 2 {
+                                layer_tools.preserve_extruder_order = true;
+                            }
+                        }
+                        if ordered.is_empty() {
+                            ordered.push(resolve_mixed(configured_wall, layer_count as i32, layer.print_z, layer.height));
+                        }
+                        if layer_count == 0 {
+                            first_layer_extruders.extend(&ordered);
+                        }
+                        layer_tools.extruders.append(&mut ordered);
                     }
 
                     layer_tools.has_object = true;
@@ -919,7 +1065,7 @@ impl ToolOrdering {
                             layer_tools.extruders.push(layer_tools.sparse_infill_filament(region).wrapping_add(1));
                         }
                     } else if has_solid_infill || has_sparse_infill {
-                        layer_tools.extruders.push(extruder_override);
+                        layer_tools.extruders.push(resolve_mixed(extruder_override, layer_count as i32, layer.print_z, layer.height));
                     }
                 }
                 if has_solid_infill || has_sparse_infill {
@@ -929,8 +1075,6 @@ impl ToolOrdering {
         }
 
         // Collect the support extruders.
-        let extruder_support = object_options.int("support_filament") as u32;
-        let extruder_interface = object_options.int("support_interface_filament") as u32;
         for support_layer in &object.support_layers {
             let layer_tools_idx = self.tools_index_for_layer(support_layer.print_z);
             let layer_tools = &mut self.m_layer_tools[layer_tools_idx];
@@ -938,6 +1082,10 @@ impl ToolOrdering {
             let role = support_layer.support_fills.as_ref().map_or(ExtrusionRole::None, |fills| fills.role());
             let has_support = matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition);
             let has_interface = matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterialInterface);
+            let support_filament =
+                |key: &str| resolve_mixed(object_options.int(key) as u32, layer_tools.layer_index, support_layer.print_z, support_layer.height);
+            let extruder_support = support_filament("support_filament");
+            let extruder_interface = support_filament("support_interface_filament");
 
             if has_support && extruder_support == 0 && extruder_interface != 0 {
                 let interface_not_for_body = object_options.boolean("support_interface_not_for_body");
@@ -965,13 +1113,23 @@ impl ToolOrdering {
             }
         }
 
+        sort_remove_duplicates(&mut first_layer_extruders);
+        self.object_first_layer_wall_extruders.insert(object_idx, first_layer_extruders);
+
         for layer in &mut self.m_layer_tools {
-            sort_remove_duplicates(&mut layer.extruders);
+            if layer.preserve_extruder_order {
+                remove_duplicates_preserve_order(&mut layer.extruders);
+            } else {
+                sort_remove_duplicates(&mut layer.extruders);
+            }
 
             // make sure that there are some tools for each object layer (e.g. tall wiping object will result in empty extruders vector)
             if layer.extruders.is_empty() && layer.has_object {
                 layer.extruders.push(0); // 0="dontcare" extruder - it will be taken care of in reorder_extruders
             }
+
+            // Reset per-object context now that this object's collection is done.
+            layer.of_object = false;
         }
     }
 
@@ -1005,6 +1163,10 @@ impl ToolOrdering {
                 if lt.extruders[0] == 0 {
                     // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
                     lt.extruders.remove(0);
+                }
+                if lt.preserve_extruder_order {
+                    last_extruder_id = lt.extruders[lt.extruders.len() - 1];
+                    continue;
                 }
                 // Reorder the extruders to start with the last one.
                 move_to_front(&mut lt.extruders, last_extruder_id);
@@ -1048,7 +1210,7 @@ impl ToolOrdering {
         }
 
         // Reorder the extruders of first layer
-        {
+        if !self.m_layer_tools[0].preserve_extruder_order {
             let lt = &mut self.m_layer_tools[0];
             let layer0_extruders = std::mem::take(&mut lt.extruders);
             lt.extruders.extend(tool_order_layer0.iter().filter(|id| layer0_extruders.contains(id)));
@@ -1075,6 +1237,10 @@ impl ToolOrdering {
                 if lt.extruders[0] == 0 {
                     // Pop the "don't care" extruder, the "don't care" region will be merged with the next one.
                     lt.extruders.remove(0);
+                }
+                if lt.preserve_extruder_order {
+                    last_extruder_id = lt.extruders[lt.extruders.len() - 1];
+                    continue;
                 }
                 // Reorder the extruders to start with the last one.
                 move_to_front(&mut lt.extruders, last_extruder_id);
@@ -1231,6 +1397,10 @@ impl ToolOrdering {
         let mut current_extruder_id = None;
         for (i, lt) in self.m_layer_tools.iter_mut().enumerate() {
             if lt.extruders.is_empty() {
+                continue;
+            }
+            if lt.preserve_extruder_order {
+                current_extruder_id = lt.extruders.last().copied();
                 continue;
             }
 

@@ -52,6 +52,7 @@ members = [
     "crates/cgal-min",
     "crates/qhull-min",
     "crates/mcut-min",
+    "crates/libnoise-min",
 ]
 default-members = ["."]
 

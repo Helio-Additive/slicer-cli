@@ -87,6 +87,9 @@ pub enum IssueType {
     /// A Voronoi edge intersects an input segment
     EdgeIntersectingInputSegment,
 
+    /// A parabolic Voronoi edge is produced by two segments
+    ParabolicEdgeWithoutFocusPoint,
+
     /// Unknown issue or repair disabled
     Unknown,
 }

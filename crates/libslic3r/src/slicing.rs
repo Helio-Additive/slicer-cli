@@ -1480,6 +1480,7 @@ impl SlicingParams {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
     ) -> SlicingParams {
         crate::engine::engine().slicing_parameters_create_from_config(
             print_config,
@@ -1489,6 +1490,7 @@ impl SlicingParams {
             layer_grid_subdivision,
             layer_grid_multiplier,
             single_diameter_layering_nozzle,
+            object_shrinkage_compensation,
         )
     }
 

@@ -60,6 +60,16 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+        // Voronoi.cpp:165-181, 227-241
+        true
+    }
+
+    fn voronoi_copy_to_local_sets_modified(&self) -> bool {
+        // Voronoi.cpp:157-158
+        true
+    }
+
     fn edge_grid_clamps_line_to_grid(&self) -> bool {
         // EdgeGrid.hpp:184-203: the end points as they are
         false
@@ -322,6 +332,16 @@ impl Engine for OrcaSlicer {
         not_ported("PrintRegion.cpp PrintRegion::flow()")
     }
 
+    fn layer_region_flow(
+        &self,
+        this: &::libslic3r::layer::LayerRegion,
+        role: ::libslic3r::flow::FlowRole,
+        layer_height: f64,
+    ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
+        let _ = (this, role, layer_height);
+        not_ported("LayerRegion.cpp LayerRegion::flow()")
+    }
+
     fn layer_region_bridging_flow(
         &self,
         this: &::libslic3r::layer::LayerRegion,
@@ -331,6 +351,54 @@ impl Engine for OrcaSlicer {
     ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
         let _ = (this, role, thick_bridge, layer_height);
         not_ported("LayerRegion.cpp LayerRegion::bridging_flow()")
+    }
+
+    fn painted_objects_read_the_model(&self) -> bool {
+        true
+    }
+
+    /// A mixed filament of OrcaSlicer is one of the filaments of the project (`filament_is_mixed`).
+    fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
+        let _ = config;
+        num_extruders
+    }
+
+    fn max_filament_id_of_project(&self, project: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> i32 {
+        ::libslic3r::format::bbs_3mf::max_filament_id_by_settings_id(project)
+    }
+
+    fn append_mixed_component_extruders(
+        &self,
+        painting_extruders: &mut Vec<u32>,
+        num_extruders: usize,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) {
+        let _ = (painting_extruders, num_extruders, config);
+    }
+
+    fn painted_regions_of_every_filament(&self) -> bool {
+        false
+    }
+
+    fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        not_ported("PrintObjectSlice.cpp apply_mm_segmentation()")
+    }
+
+    fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        not_ported("PrintObjectSlice.cpp apply_fuzzy_skin_segmentation()")
+    }
+
+    fn limit_region_config(&self, _config: &mut ::libslic3r::region_config::PrintRegionConfig) {
+        not_ported("PrintObject.cpp region_config_from_model_volume()")
+    }
+
+    fn spread_dots_lines(&self, polygons: &::libslic3r::geometry::ExPolygon, spacing: f64) -> ::libslic3r::Result<Vec<::libslic3r::geometry::Polyline>> {
+        let _ = (polygons, spacing);
+        not_ported("Feature/Interlocking/VoxelUtils.cpp spreadDotsArea()")
     }
 
     fn make_slices_compensated(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject, bool) -> ::libslic3r::Result<()>> {
@@ -343,6 +411,31 @@ impl Engine for OrcaSlicer {
 
     fn front_end_filament_switcher_off(&self) -> bool {
         true
+    }
+
+    fn model_default_filament(&self) -> i32 {
+        1
+    }
+
+    /// bbs_3mf.cpp `_load_model_from_file`: only an `extruder` of 0, or above the number of filaments, is the default.
+    fn front_end_takes_filament_one_as_default(&self) -> bool {
+        false
+    }
+
+    fn front_end_maps_filaments_to_nozzles(&self) -> bool {
+        false
+    }
+
+    fn filament_has_extruder_variants(&self) -> bool {
+        true
+    }
+
+    fn filament_slots_can_be_mixed(&self) -> bool {
+        true
+    }
+
+    fn filaments_select_nozzle_diameter(&self) -> bool {
+        false
     }
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
@@ -381,6 +474,35 @@ impl Engine for OrcaSlicer {
         not_ported("PrintObject.cpp ironing()")
     }
 
+    fn print_validate(
+        &self,
+        this: &::libslic3r::print::Print,
+        warnings: Option<&mut Vec<::libslic3r::print_base::StringObjectException>>,
+    ) -> ::libslic3r::print_base::StringObjectException {
+        let _ = (this, warnings);
+        not_ported("Print.cpp Print::validate()")
+    }
+
+    fn print_by_object_collisions(
+        &self,
+        model: &::libslic3r::model::Model,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        several_objects: bool,
+    ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
+        let _ = (model, config, several_objects);
+        not_ported("Print.cpp Print::sequential_print_clearance_valid()")
+    }
+
+    fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
+        let _ = (print, conside_custom_gcode);
+        not_ported("Print.cpp Print::extruders()")
+    }
+
+    fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("Print.cpp process() psWipeTower")
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,
@@ -415,9 +537,20 @@ impl Engine for OrcaSlicer {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
-        let _ = (print_config, object_config, object_height, object_extruders, layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle);
+        let _ = (print_config, object_config, object_height, object_extruders, layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle, object_shrinkage_compensation);
         not_ported("Slicing.cpp SlicingParameters::create_from_config()")
+    }
+
+    fn filaments_compensate_shrinkage(&self, full_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        let _ = full_config;
+        not_ported("Print.cpp Print::shrinkage_compensation()")
+    }
+
+    fn print_shrinkage_compensation(&self, print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
+        let _ = print;
+        not_ported("Print.cpp Print::shrinkage_compensation()")
     }
 
     fn layer_height_profile_from_ranges(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_config_ranges: &::libslic3r::model::TLayerConfigRanges) -> Vec<f64> {
@@ -436,9 +569,15 @@ impl Engine for OrcaSlicer {
         slicing_parameters: &::libslic3r::slicing::SlicingParams,
         layer_height_profile: &mut Vec<f64>,
         out_nozzle_range_reset: &mut bool,
+        print_object: Option<(&::libslic3r::print::faithful::Print, &::libslic3r::print::faithful::PrintObject)>,
     ) -> bool {
-        let _ = (model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset);
+        let _ = (model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset, print_object);
         not_ported("PrintObject.cpp update_layer_height_profile()")
+    }
+
+    fn filaments_may_change_layer_heights(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        let _ = config;
+        false
     }
 
     fn print_object_generate_support_material(

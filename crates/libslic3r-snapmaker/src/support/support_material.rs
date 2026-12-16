@@ -2,6 +2,7 @@
 //! `libslic3r::support::support_material`, whose `PrintObjectSupportMaterial` keeps the state of the generator.
 
 use crate::config_access::ConfigAccess;
+use crate::layer_region::{extruder_of, LayerPlace};
 use crate::print_region::{self, bridging_height_avg};
 use crate::support::support_common::{generate_interface_layers, generate_raft_base, generate_support_toolpaths};
 use crate::support::support_parameters::SupportParameters;
@@ -46,7 +47,9 @@ fn unscale_(val: f64) -> f64 {
 pub fn layer_region_flow(object: &pf::PrintObject, print: &pf::Print, layer: &Layer, layerm: &LayerRegion, role: FlowRole) -> Result<Flow> {
     let region = object.printing_region(layerm.region_id());
     let region = region.borrow();
-    print_region::flow_of(print.config(), object.config(), region.config(), role, layer.height, layer.id() == 0).map_err(Error::InvalidInput)
+    let extruder = extruder_of(print.config(), region.config(), LayerPlace::of(layer), role).map_err(Error::InvalidInput)?;
+    print_region::flow_with_extruder(print.config(), object.config(), region.config(), role, layer.height, layer.id() == 0, extruder)
+        .map_err(Error::InvalidInput)
 }
 
 /// LayerRegion.cpp:141-159 `Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const`
@@ -66,7 +69,7 @@ pub fn layer_region_bridging_flow(
             // Get the configured nozzle_diameter for the extruder associated to the flow role requested.
             // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will follback to zero'th element, so everything is all right.
             // Applies default bridge spacing.
-            let extruder = print_region::extruder(region.config(), role).map_err(Error::InvalidInput)?;
+            let extruder = extruder_of(print.config(), region.config(), LayerPlace::of(layer), role).map_err(Error::InvalidInput)?;
             let nozzle_diameter = print.config().float_at("nozzle_diameter", extruder.wrapping_sub(1) as usize) as f32;
             return Ok(Flow::bridging_flow(((region.config().float("bridge_flow").sqrt() as f32) * nozzle_diameter) as f64, nozzle_diameter as f64));
         }

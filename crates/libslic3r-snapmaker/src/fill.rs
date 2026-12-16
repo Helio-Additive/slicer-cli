@@ -882,7 +882,7 @@ fn group_fills(layer: &Layer, object: &ObjectOfLayers, lock_param: &mut LockRegi
                 FlowRole::Infill
             };
             let is_bridge = layer.id() > 0 && surface.is_bridge();
-            let effective_extruder = crate::print_region::extruder(region_config, extrusion_role).map_err(Error::Config)?;
+            let effective_extruder = crate::layer_region::extruder(layerm, extrusion_role)?;
             params.extruder = effective_extruder;
             params.pattern = InfillPattern::from_int(region_config.int("sparse_infill_pattern"));
             params.density = region_config.float("sparse_infill_density") as f32;

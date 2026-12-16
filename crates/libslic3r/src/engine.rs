@@ -46,6 +46,14 @@ pub trait Engine: Send + Sync {
     /// Whether `coord_t` (libslic3r.h) is `int32_t`, not `int64_t`: arithmetic the C++ does in coord_t then wraps at 32 bits.
     fn coord_t_is_int32(&self) -> bool;
 
+    /// Whether `VoronoiDiagram::detect_known_issues()` (Geometry/Voronoi.cpp) also looks for parabolic edges without a focus
+    /// point and for a diagram that is not planar, and has the input rotated where it finds one.
+    fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool;
+
+    /// Whether `VoronoiDiagram::copy_to_local()` (Geometry/Voronoi.cpp) sets `m_is_modified`, so that the check of a diagram
+    /// of rotated input looks at that diagram from the first angle on, and not only from the second.
+    fn voronoi_copy_to_local_sets_modified(&self) -> bool;
+
     /// Whether `EdgeGrid::Grid::visit_cells_intersecting_line()` (EdgeGrid.hpp) clamps the end points of the line into the
     /// grid before it walks the cells, instead of taking them as they are.
     fn edge_grid_clamps_line_to_grid(&self) -> bool;
@@ -276,6 +284,9 @@ pub trait Engine: Send + Sync {
         first_layer: bool,
     ) -> Result<crate::flow::Flow, String>;
 
+    /// `Flow LayerRegion::flow(FlowRole role, double layer_height) const` (LayerRegion.cpp).
+    fn layer_region_flow(&self, this: &crate::layer::LayerRegion, role: crate::flow::FlowRole, layer_height: f64) -> crate::Result<crate::flow::Flow>;
+
     /// `Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const` (LayerRegion.cpp); `layer_height` is
     /// `this->layer()->height`.
     fn layer_region_bridging_flow(
@@ -286,10 +297,61 @@ pub trait Engine: Send + Sync {
         layer_height: f64,
     ) -> crate::Result<crate::flow::Flow>;
 
-    /// `void PrintObject::slice_volumes()` (PrintObjectSlice.cpp), the block "make_slices in parallel": the XY contour and
-    /// hole size compensation, the Elephant foot compensation and `Layer::make_slices()`. The function takes the object and
-    /// `num_extruders > 1 && this->is_mm_painted()`. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
+    /// `void PrintObject::slice_volumes()` (PrintObjectSlice.cpp), its end: the interlocking beams, then the XY contour and
+    /// hole size compensation, the Elephant foot compensation and `Layer::make_slices()`; then `fix_slicing_errors()` of
+    /// `PrintObject::slice()`. The function takes the object and `num_extruders > 1 && this->is_mm_painted()`. `None`: the steps
+    /// `PrintObject::slice()` of this crate has, Bambu Studio's, which do not repair the layers of the live print.
     fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>>;
+
+    /// The lines that `static Points spreadDotsArea(const ExPolygon &polygons, Point grid_size)` (Interlocking/VoxelUtils.cpp)
+    /// puts its dots on: the engine's `ipAlignedRectilinear` at 90 degrees, solid, its lines not connected. `spacing` is
+    /// `unscaled(grid_size.x())`.
+    fn spread_dots_lines(&self, polygons: &crate::geometry::ExPolygon, spacing: f64) -> crate::Result<Vec<crate::geometry::Polyline>>;
+
+    /// Whether the filament, the brim and the supports of an object painted with several filaments come from the project's
+    /// Model, as those of an object without paint do, and whether a project of several objects with a painted seam keeps
+    /// them apart. Every engine's C++ does that; the shared 3MF path has older steps for Bambu Studio's painted objects,
+    /// whose G-code is compared with them.
+    fn painted_objects_read_the_model(&self) -> bool;
+
+    /// `Print::apply()` (PrintApply.cpp): whether an object painted with several filaments gets a region for every filament of
+    /// the job. `false`: for the filaments it is painted with only.
+    fn painted_regions_of_every_filament(&self) -> bool;
+
+    /// `Print::apply()` (PrintApply.cpp), `num_total_filaments` of Snapmaker Orca: how many filaments an object or a part may
+    /// name. `num_extruders` is the number of loaded ones; mixed filaments come after them where `config` defines some.
+    fn num_total_filaments(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize;
+
+    /// `_BBS_3MF_Importer::_load_model_from_file()` (bbs_3mf.cpp): the highest filament an object of a project may name, from
+    /// the settings of the project. An object that names a higher one prints with the default filament.
+    fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32;
+
+    /// `append_mixed_component_extruders()` (PrintApply.cpp of Snapmaker Orca): adds to `painting_extruders`, the filaments
+    /// (from 1) that an object is painted with, the loaded filaments that a mixed one among them is made of.
+    fn append_mixed_component_extruders(
+        &self,
+        painting_extruders: &mut Vec<u32>,
+        num_extruders: usize,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+    );
+
+    /// `apply_mm_segmentation()` with `multi_material_segmentation_by_painting()` (PrintObjectSlice.cpp,
+    /// MultiMaterialSegmentation.cpp): the slices of an object painted with several filaments, split among the regions of the
+    /// filaments. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
+    fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// The steps of `PrintObject::slice_volumes()` (PrintObjectSlice.cpp of Snapmaker Orca) between the two segmentations, for
+    /// the regions that print with a mixed filament. `None`: the engine has none.
+    fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// `apply_fuzzy_skin_segmentation()` with `fuzzy_skin_segmentation_by_painting()` (PrintObjectSlice.cpp,
+    /// MultiMaterialSegmentation.cpp): the slices of an object painted with fuzzy skin, split between its regions and those of
+    /// their painted fuzzy skin. `None`: the live slice of this crate does not read the painted fuzzy skin, Bambu Studio's.
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// The limits at the end of `region_config_from_model_volume()` (PrintObject.cpp) for a region the live path makes without
+    /// that function. Nothing for Bambu Studio, whose live path does not have them.
+    fn limit_region_config(&self, config: &mut crate::region_config::PrintRegionConfig);
 
     /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
     /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
@@ -299,6 +361,31 @@ pub trait Engine: Send + Sync {
     /// the project or its plate saved (cli_load_slice_inputs.cpp `apply_slice_setting_flags`; BambuStudio.cpp 4436-4439,
     /// OrcaSlicer.cpp 1374-1380).
     fn front_end_filament_switcher_off(&self) -> bool;
+
+    /// The filament of an object or a part that states none, or one the project does not have: `ModelVolume::extruder_id()`
+    /// (Model.cpp) and `_BBS_3MF_Importer::_load_model_from_file` (bbs_3mf.cpp). 0 stands for the filaments of the print's settings.
+    fn model_default_filament(&self) -> i32;
+
+    /// Whether the front end takes an object that a project puts on filament 1 as one without a filament of its own, whose
+    /// features keep the filaments the print's settings give them.
+    ///
+    /// FIDELITY-NOTE: no engine does so (`apply_to_print_region_config` in PrintObject.cpp takes every `extruder` but 0). Bambu
+    /// Studio's answer is what the port does today. It differs from the C++ where the print has a feature filament above 1.
+    fn front_end_takes_filament_one_as_default(&self) -> bool;
+
+    /// Whether the front end assigns the filaments to the nozzles of the printer (cli_filament_config.cpp
+    /// `apply_explicit_nozzle_mapping`, with the options `filament_map_mode` and `filament_nozzle_map`).
+    fn front_end_maps_filaments_to_nozzles(&self) -> bool;
+
+    /// Whether a filament has values for several extruder variants, which `filament_extruder_variant` and
+    /// `filament_self_index` name (Print.cpp `update_filament_self_index_cache`).
+    fn filament_has_extruder_variants(&self) -> bool;
+
+    /// Whether a place in the list of filaments can be a mix of others (`filament_is_mixed`, `filament_mixed_components`).
+    fn filament_slots_can_be_mixed(&self) -> bool;
+
+    /// Whether a filament can ask for a nozzle of its own diameter (`filament_diameter_map`).
+    fn filaments_select_nozzle_diameter(&self) -> bool;
 
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
@@ -331,6 +418,31 @@ pub trait Engine: Send + Sync {
     /// `PrintObject::ironing()` (PrintObject.cpp) with `Layer::make_ironing()` (Fill/Fill.cpp) below it.
     fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
 
+    /// `Print::validate()` (Print.cpp) of the print the program slices: the exception that stops it, with an empty text
+    /// where nothing does. `warnings` gets what does not stop it.
+    fn print_validate(
+        &self,
+        this: &crate::print::Print,
+        warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
+    ) -> crate::print_base::StringObjectException;
+
+    /// The hulls `Print::validate()` hands back for a print by object of `model` with the configuration `config`: those of
+    /// the objects that stand too close to another one, and those of the objects that are too tall, with the height they
+    /// may have. `several_objects` says that the live print has more than one object.
+    fn print_by_object_collisions(
+        &self,
+        model: &crate::model::Model,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+        several_objects: bool,
+    ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>);
+
+    /// `Print::extruders()` (Print.cpp): the 0-based filaments the print uses, sorted.
+    fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32>;
+
+    /// The step `psWipeTower` of `Print::process()` (Print.cpp): the order of the filaments on every layer and the prime
+    /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
+    fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
     /// `make_brim()` (Brim.cpp) of the print whose first layers are done: the brim of every object and of its supports in print
     /// coordinates, and the area they cover. `obj_print_vec` has the filament of every object's outer wall, `extruder_params`
     /// and `print_speed_map` are the static tables of `Model`.
@@ -356,7 +468,8 @@ pub trait Engine: Send + Sync {
     fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool;
 
     /// `SlicingParameters::create_from_config()` (Slicing.cpp): the layer heights, the gaps and the raft of one object. The
-    /// grid and the single nozzle are Bambu Studio's multi-diameter layering.
+    /// grid and the single nozzle are Bambu Studio's multi-diameter layering, the compensation is
+    /// [`Engine::print_shrinkage_compensation`]'s.
     fn slicing_parameters_create_from_config(
         &self,
         print_config: &crate::print_config::config_def::DynamicPrintConfig,
@@ -366,7 +479,16 @@ pub trait Engine: Send + Sync {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
     ) -> crate::slicing::SlicingParams;
+
+    /// Whether the settings ask for objects of another size to make up for the shrinkage of a filament
+    /// (`Print::shrinkage_compensation()`, Print.cpp). Bambu Studio resizes the slices of a layer instead.
+    fn filaments_compensate_shrinkage(&self, full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// `Print::shrinkage_compensation()` (Print.cpp): the scale of every object of the print along each axis, 1 for an engine
+    /// without it.
+    fn print_shrinkage_compensation(&self, print: &crate::print::faithful::Print) -> crate::geometry::geometry::Vec3d;
 
     /// `layer_height_profile_from_ranges()` (Slicing.cpp): the height profile of an object from its height ranges.
     fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64>;
@@ -375,14 +497,20 @@ pub trait Engine: Send + Sync {
     fn generate_object_layers(&self, slicing_params: &crate::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64>;
 
     /// `PrintObject::update_layer_height_profile()` (PrintObject.cpp): the height profile of an object, from the one the maker
-    /// drew or from its height ranges. `out_nozzle_range_reset` says that a drawn one was dropped.
+    /// drew or from its height ranges. `out_nozzle_range_reset` says that a drawn one was dropped. `print_object` is the
+    /// object with its print, where the caller has them.
     fn update_layer_height_profile(
         &self,
         model_object: &crate::model::ModelObject,
         slicing_parameters: &crate::slicing::SlicingParams,
         layer_height_profile: &mut Vec<f64>,
         out_nozzle_range_reset: &mut bool,
+        print_object: Option<(&crate::print::faithful::Print, &crate::print::faithful::PrintObject)>,
     ) -> bool;
+
+    /// Whether the settings may give an object other layers than its own height, height ranges and height profile do: the
+    /// zones painted with mixed filaments in Snapmaker Orca (PrintObject.cpp `layer_ranges_with_dithering()`).
+    fn filaments_may_change_layer_heights(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
 
     /// `PrintObject::_generate_support_material()` (PrintObject.cpp) with Support/ below it: the support layers of one
     /// object. `this` is the object `idx` of `print`, taken out of it.
@@ -611,6 +739,12 @@ mod bambu_pin {
         fn coord_t_is_int32(&self) -> bool {
             true // libslic3r.h:40
         }
+        fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+            false
+        }
+        fn voronoi_copy_to_local_sets_modified(&self) -> bool {
+            false
+        }
         fn edge_grid_clamps_line_to_grid(&self) -> bool {
             false // EdgeGrid.hpp:291-366
         }
@@ -808,6 +942,9 @@ mod bambu_pin {
     ) -> Result<crate::flow::Flow, String> {
             crate::print_region::print_region_flow_bambu(print_config, object_config, region_config, role, layer_height, first_layer)
         }
+        fn layer_region_flow(&self, this: &crate::layer::LayerRegion, role: crate::flow::FlowRole, layer_height: f64) -> crate::Result<crate::flow::Flow> {
+            this.flow_bambu(role, layer_height)
+        }
         fn layer_region_bridging_flow(
         &self,
         this: &crate::layer::LayerRegion,
@@ -817,13 +954,74 @@ mod bambu_pin {
     ) -> crate::Result<crate::flow::Flow> {
             this.bridging_flow_bambu(role, thick_bridge, layer_height)
         }
+        fn painted_objects_read_the_model(&self) -> bool {
+            false
+        }
+
+        fn num_total_filaments(&self, num_extruders: usize, _config: &crate::print_config::config_def::DynamicPrintConfig) -> usize {
+            num_extruders
+        }
+
+        fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32 {
+            crate::format::bbs_3mf::max_filament_id_by_settings_id(project)
+        }
+
+        fn append_mixed_component_extruders(
+            &self,
+            _painting_extruders: &mut Vec<u32>,
+            _num_extruders: usize,
+            _config: &crate::print_config::config_def::DynamicPrintConfig,
+        ) {
+        }
+
+        fn painted_regions_of_every_filament(&self) -> bool {
+            true
+        }
+
+        fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn limit_region_config(&self, _config: &mut crate::region_config::PrintRegionConfig) {}
+
         fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>> {
             None
         }
+
+        fn spread_dots_lines(&self, polygons: &crate::geometry::ExPolygon, spacing: f64) -> crate::Result<Vec<crate::geometry::Polyline>> {
+            Ok(crate::interlocking::voxel_utils::spread_dots_lines_bambu(polygons, spacing))
+        }
+
         fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
             None
         }
         fn front_end_filament_switcher_off(&self) -> bool {
+            true
+        }
+        fn model_default_filament(&self) -> i32 {
+            1
+        }
+        fn front_end_takes_filament_one_as_default(&self) -> bool {
+            true
+        }
+        fn front_end_maps_filaments_to_nozzles(&self) -> bool {
+            true
+        }
+        fn filament_has_extruder_variants(&self) -> bool {
+            true
+        }
+        fn filament_slots_can_be_mixed(&self) -> bool {
+            true
+        }
+        fn filaments_select_nozzle_diameter(&self) -> bool {
             true
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
@@ -850,6 +1048,27 @@ mod bambu_pin {
         }
         fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.ironing_bambu()
+        }
+        fn print_validate(
+            &self,
+            this: &crate::print::Print,
+            warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
+        ) -> crate::print_base::StringObjectException {
+            this.validate_bambu(warnings)
+        }
+        fn print_by_object_collisions(
+            &self,
+            model: &crate::model::Model,
+            config: &crate::print_config::config_def::DynamicPrintConfig,
+            several_objects: bool,
+        ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>) {
+            crate::print::by_object_collisions_bambu(model, config, several_objects)
+        }
+        fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
+            print.extruders_bambu(conside_custom_gcode)
+        }
+        fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
+            this.process_wipe_tower_bambu()
         }
         fn make_brim(
             &self,
@@ -879,6 +1098,7 @@ mod bambu_pin {
             layer_grid_subdivision: i32,
             layer_grid_multiplier: i32,
             single_diameter_layering_nozzle: f64,
+            _object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
         ) -> crate::slicing::SlicingParams {
             crate::slicing::SlicingParams::create_from_config_bambu(
                 print_config,
@@ -889,6 +1109,12 @@ mod bambu_pin {
                 layer_grid_multiplier,
                 single_diameter_layering_nozzle,
             )
+        }
+        fn filaments_compensate_shrinkage(&self, _full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            false
+        }
+        fn print_shrinkage_compensation(&self, _print: &crate::print::faithful::Print) -> crate::geometry::geometry::Vec3d {
+            crate::geometry::geometry::Vec3d::new(1., 1., 1.)
         }
         fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64> {
             crate::slicing::layer_height_profile_from_ranges_bambu(slicing_params, layer_config_ranges)
@@ -902,8 +1128,12 @@ mod bambu_pin {
             slicing_parameters: &crate::slicing::SlicingParams,
             layer_height_profile: &mut Vec<f64>,
             out_nozzle_range_reset: &mut bool,
+            _print_object: Option<(&crate::print::faithful::Print, &crate::print::faithful::PrintObject)>,
         ) -> bool {
             crate::print::faithful::PrintObject::update_layer_height_profile_bambu(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+        }
+        fn filaments_may_change_layer_heights(&self, _config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            false
         }
         fn print_object_generate_support_material(
             &self,

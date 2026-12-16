@@ -5,12 +5,14 @@
 
 use crate::config_access::ConfigAccess;
 use crate::extruder::{Extruder, SharedExtrusion};
-use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
+use crate::gcode::tool_ordering::ToolOrdering;
+use crate::mixed_filament::{mixed_filament_manager, MixedFilamentManager};
 use crate::print_apply::print_config_diffs;
 use crate::print_config::enums::{BrimType, DraftShield, SkirtType};
+use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
 use libslic3r::flow::{Flow, FlowRole};
@@ -20,11 +22,16 @@ use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
 use libslic3r::model::{Model, ModelInstance, ModelObject, ModelVolume, ModelVolumeType};
 use libslic3r::placeholder_parser::PlaceholderParser;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::print_config::enums::PrintSequence;
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::scaling_factor;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+pub mod applied;
+pub mod validate;
+mod wipe_tower;
+pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
 
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
@@ -50,26 +57,16 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
 /// `ModelVolume(ModelObject*, TriangleMesh&&)`, `calculate_convex_hull()`); the shared loader leaves it out for the model
 /// of a live print.
 fn model_with_convex_hulls(live: &libslic3r::print::Print) -> Result<Model, String> {
-    let mut model = live.extruders_model().ok_or("the print has no model")?.clone();
+    Ok(with_convex_hulls(live.extruders_model().ok_or("the print has no model")?.clone()))
+}
+
+fn with_convex_hulls(mut model: Model) -> Model {
     for volume in model.objects.iter_mut().flat_map(|object| &mut object.volumes) {
         if volume.get_convex_hull_shared_ptr().is_none() {
             volume.calculate_convex_hull();
         }
     }
-    Ok(model)
-}
-
-/// Print.hpp:724-777 `struct WipeTowerData`
-pub struct WipeTowerData {
-    /// Filament used by each extruder for the tower, in millimetres.
-    pub used_filament: Vec<f32>,
-    pub number_of_toolchanges: i32,
-}
-
-impl Default for WipeTowerData {
-    fn default() -> Self {
-        WipeTowerData { used_filament: Vec::new(), number_of_toolchanges: -1 }
-    }
+    model
 }
 
 /// Print.hpp `struct PrintInstance`
@@ -91,6 +88,16 @@ pub struct PrintInstance<'a> {
 }
 
 impl PrintInstance<'_> {
+    /// Model.hpp:1281-1287 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
+    /// object keeps, else the one that the objects of the process are counted with.
+    pub fn get_labeled_id(&self) -> usize {
+        if self.print_object.label_id > 0 {
+            self.print_object.label_id
+        } else {
+            self.object_idx + libslic3r::print::stl_instance_object_id()
+        }
+    }
+
     /// Print.cpp:4938-4940
     pub fn get_bounding_box(&self) -> BoundingBoxf3 {
         self.model_object.instance_bounding_box_of(self.model_instance, false)
@@ -136,9 +143,10 @@ pub struct Print<'a> {
     /// `LayerRegion::perimeters` of every region of every layer, by the address of the region: a collection for each
     /// island. The shared layer keeps the loops of the islands in one flat list.
     m_perimeters: HashMap<usize, ExtrusionEntityCollection>,
-    /// `Print::m_tool_ordering`
-    m_tool_ordering: ToolOrdering,
-    m_wipe_tower_data: WipeTowerData,
+    /// The place of every collection of perimeters and fills, by its address.
+    m_entity_places: HashMap<usize, EntityPlace>,
+    /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
+    m_wipe_tower: Arc<WipeTowerStep>,
     /// Ordered collections of extrusion paths to build skirt loops, in print coordinates.
     m_skirt: ExtrusionEntityCollection,
     /// `PrintObject::m_skirt` of each object, in the object's frame.
@@ -155,7 +163,17 @@ pub struct Print<'a> {
 }
 
 impl<'a> Print<'a> {
+    /// The print whose toolpaths are done, for the export.
     pub fn new(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
+        let mut this = Self::view(live, model)?;
+        let step = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
+        this.m_wipe_tower = step.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
+        this.process_skirt_brim()?;
+        Ok(this)
+    }
+
+    /// The print before the step `psWipeTower`.
+    fn view(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let settings = live.raw_settings.as_ref().ok_or("the print has no settings")?;
         let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
         let mut m_config = live.config().engine_options.get().clone();
@@ -188,7 +206,8 @@ impl<'a> Print<'a> {
             instances.push(PrintInstance { print_object, object_idx, id: 0, unique_id: object_idx, model_object, model_instance, shift });
         }
 
-        let mut this = Print {
+        let m_perimeters = region_perimeters(live.objects());
+        Ok(Print {
             live,
             model,
             m_default_object_config: class("PrintObjectConfig"),
@@ -197,51 +216,34 @@ impl<'a> Print<'a> {
             m_full_print_config,
             m_filament_overrides,
             instances,
-            m_perimeters: region_perimeters(live.objects()),
-            m_tool_ordering: ToolOrdering::default(),
-            m_wipe_tower_data: WipeTowerData::default(),
+            m_entity_places: entity_places(live.objects(), &m_perimeters),
+            m_perimeters,
+            m_wipe_tower: Arc::default(),
             m_skirt: ExtrusionEntityCollection::new(),
             m_object_skirts: vec![ExtrusionEntityCollection::new(); live.objects().len()],
             m_brim_map: Vec::new(),
             m_support_brim: ExtrusionEntityCollection::new(),
             m_first_layer_convex_hull: Polygon::default(),
             m_skirt_convex_hull: Vec::new(),
-        };
-        this.process_wipe_tower()?;
-        this.process_skirt_brim()?;
-        Ok(this)
-    }
-
-    /// Print.cpp:2621-2633, the step `psWipeTower` of `Print::process()`
-    fn process_wipe_tower(&mut self) -> Result<(), String> {
-        if self.has_wipe_tower() {
-            self._make_wipe_tower()?;
-        } else if self.m_config.int("print_sequence") != PrintSequence::ByObject.to_int() {
-            // Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and
-            // filament switches.
-            self.m_tool_ordering = ToolOrdering::new(self, NO_EXTRUDER, false);
-            if self.m_tool_ordering.empty() || self.m_tool_ordering.last_extruder() == NO_EXTRUDER {
-                return Err("The print is empty. The model is not printable with current print settings.".to_string());
-            }
-        }
-        Ok(())
-    }
-
-    fn _make_wipe_tower(&mut self) -> Result<(), String> {
-        Err("the prime tower is being ported".to_string())
+        })
     }
 
     pub fn wipe_tower_data(&self) -> &WipeTowerData {
-        &self.m_wipe_tower_data
+        &self.m_wipe_tower.wipe_tower_data
     }
 
     pub fn tool_ordering(&self) -> &ToolOrdering {
-        &self.m_tool_ordering
+        &self.m_wipe_tower.tool_ordering
     }
 
     /// `LayerRegion::perimeters`, a collection for each island.
     pub fn perimeters(&self, layerm: &LayerRegion) -> &ExtrusionEntityCollection {
         &self.m_perimeters[&region_key(layerm)]
+    }
+
+    /// The place of a collection of perimeters or fills.
+    pub fn entity_place(&self, entity: &ExtrusionEntityCollection) -> EntityPlace {
+        self.m_entity_places[&(entity as *const ExtrusionEntityCollection as usize)]
     }
 
     /// PrintBase.hpp `std::string get_plate_name() const`: the command line names no plate.
@@ -255,6 +257,11 @@ impl<'a> Print<'a> {
 
     pub fn full_print_config(&self) -> &DynamicPrintConfig {
         &self.m_full_print_config
+    }
+
+    /// `Print::mixed_filament_manager()`
+    pub fn mixed_filament_manager(&self) -> Arc<MixedFilamentManager> {
+        mixed_filament_manager(&self.m_full_print_config)
     }
 
     pub fn default_object_config(&self) -> &DynamicPrintConfig {
@@ -304,26 +311,10 @@ impl<'a> Print<'a> {
         // Orca: Collect extruders from all regions.
         let has_brim = self.has_brim();
         for idx in 0..self.num_print_regions() {
-            self.collect_object_printing_extruders(region_config(self.get_print_region(idx)), has_brim, &mut extruders);
+            collect_object_printing_extruders(&self.m_config, region_config(self.get_print_region(idx)), has_brim, &mut extruders);
         }
-
         for instance in &self.instances {
-            let model_object = instance.model_object;
-            for volume in &model_object.volumes {
-                extruders.extend(volume_extruders(volume, model_object).into_iter().map(|extruder| (extruder - 1) as u32));
-            }
-
-            // layer range
-            for config in model_object.layer_config_ranges.values() {
-                if config.has("extruder") {
-                    // BBS: actually when user doesn't change filament by height range(value is default 0), height range
-                    // should not save key "extruder".
-                    let value = config.opt_int("extruder");
-                    if value > 0 {
-                        extruders.push((value - 1) as u32);
-                    }
-                }
-            }
+            model_object_extruders(instance.model_object, &mut extruders);
         }
         sort_remove_duplicates(&mut extruders);
         extruders
@@ -341,7 +332,7 @@ impl<'a> Print<'a> {
             }
         }
         for region in regions {
-            self.collect_object_printing_extruders(region_config(region), has_brim, &mut extruders);
+            collect_object_printing_extruders(&self.m_config, region_config(region), has_brim, &mut extruders);
         }
         for instance in self.instances_of(object_idx) {
             for volume in &instance.model_object.volumes {
@@ -352,52 +343,10 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// PrintRegion.cpp:77-92
-    fn collect_object_printing_extruders(&self, config: &DynamicPrintConfig, has_brim: bool, object_extruders: &mut Vec<u32>) {
-        // These checks reflect the same logic used in the GUI for enabling/disabling extruder selection fields.
-        let num_extruders = self.m_config.floats("filament_diameter").len() as i32;
-        let mut emplace_extruder = |extruder_id: i32| {
-            let i = 0.max(extruder_id - 1);
-            object_extruders.push(if i >= num_extruders { 0 } else { i as u32 });
-        };
-        if config.int("wall_loops") > 0 || has_brim {
-            emplace_extruder(config.int("wall_filament"));
-        }
-        if config.float("sparse_infill_density") > 0.0 {
-            emplace_extruder(config.int("sparse_infill_filament"));
-        }
-        if config.int("top_shell_layers") > 0 || config.int("bottom_shell_layers") > 0 {
-            emplace_extruder(config.int("solid_infill_filament"));
-        }
-    }
-
     /// Print.cpp:945-981. Returns 0-based indices of used extruders.
     pub fn support_material_extruders(&self) -> Vec<u32> {
-        let mut extruders: Vec<u32> = Vec::new();
-        let mut support_uses_current_extruder = false;
-        let num_extruders = self.m_config.floats("filament_diameter").len() as u32;
-
-        for object in self.objects() {
-            if object_has_support_material(object) {
-                for key in ["support_filament", "support_interface_filament"] {
-                    let filament = object_config(object).int(key);
-                    if filament == 0 {
-                        support_uses_current_extruder = true;
-                    } else {
-                        let i = filament as u32 - 1;
-                        extruders.push(if i >= num_extruders { 0 } else { i });
-                    }
-                }
-            }
-        }
-
-        if support_uses_current_extruder {
-            // Add all object extruders to the support extruders as it is not know which one will be used to print supports.
-            extruders.extend(self.object_extruders());
-        }
-
-        sort_remove_duplicates(&mut extruders);
-        extruders
+        let supported = self.objects().iter().filter(|object| object_has_support_material(object)).map(object_config);
+        applied::support_extruders_of(supported, self.m_config.floats("filament_diameter").len() as u32, || self.object_extruders())
     }
 
     /// Print.cpp:983-1026. Returns 0-based indices of used extruders.
@@ -405,26 +354,7 @@ impl<'a> Print<'a> {
         let mut extruders = self.object_extruders();
         extruders.extend(self.support_material_extruders());
         sort_remove_duplicates(&mut extruders);
-
-        if conside_custom_gcode {
-            let num_filaments = self.m_config.strings("filament_colour").len() as i32;
-            if let Some(info) = self.model.plates_custom_gcodes.get(&self.model.curr_plate_index) {
-                for item in &info.gcodes {
-                    if item.gcode_type == libslic3r::custom_g_code::Type::ToolChange && item.extruder <= num_filaments {
-                        extruders.push((item.extruder - 1) as u32);
-                    }
-                }
-            }
-        }
-
-        // The wipe tower extruder can also be set. When the wipe tower is enabled and it will be generated,
-        // append its extruder into the list too.
-        let wipe_tower_filament = self.m_config.int("wipe_tower_filament");
-        if self.has_wipe_tower() && wipe_tower_filament != 0 && extruders.len() > 1 {
-            extruders.push((wipe_tower_filament - 1) as u32); // the config value is 1-based
-        }
-
-        sort_remove_duplicates(&mut extruders);
+        applied::add_print_extruders(&mut extruders, &self.m_config, conside_custom_gcode.then_some(self.model), self.has_wipe_tower());
         extruders
     }
 
@@ -490,18 +420,12 @@ impl<'a> Print<'a> {
 
     /// Print.cpp:3157-3166
     pub fn has_wipe_tower(&self) -> bool {
-        if self.m_config.boolean("enable_prime_tower") {
-            if self.enable_timelapse_print() {
-                return true;
-            }
-            return !self.m_config.boolean("spiral_mode") && self.m_config.floats("filament_diameter").len() > 1;
-        }
-        false
+        applied::has_wipe_tower(&self.m_config)
     }
 
     /// Print.cpp:3202-3205
     pub fn enable_timelapse_print(&self) -> bool {
-        self.m_config.int("timelapse_type") == TL_SMOOTH
+        applied::enable_timelapse_print(&self.m_config)
     }
 
     /// Print.hpp `int get_plate_index() const`
@@ -788,11 +712,6 @@ impl<'a> Print<'a> {
         islands
     }
 
-    /// Print.cpp:3029-3062
-    fn first_layer_wipe_tower_corners(&self) -> Vec<Point> {
-        Vec::new()
-    }
-
     /// Print.cpp:2234-2237
     pub fn skirt_first_layer_height(&self) -> f64 {
         self.m_config.float("initial_layer_print_height")
@@ -800,16 +719,7 @@ impl<'a> Print<'a> {
 
     /// Print.cpp:2260-2277
     pub fn skirt_flow(&self) -> Result<Flow, String> {
-        let object = self.objects().first().ok_or("the print has no object")?;
-        let mut width = self.m_config.float_or_percent("initial_layer_line_width");
-        if width.value <= 0.0 {
-            width = object_config(object).float_or_percent("line_width");
-        }
-        // We currently use a random object's support material extruder.
-        let support_filament = object_config(object).int("support_filament") - 1;
-        let nozzle_diameter = self.m_config.float_at("nozzle_diameter", support_filament as usize) as f32;
-        let width = if width.percent { nozzle_diameter as f64 * width.value / 100.0 } else { width.value };
-        Flow::new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter as f64, self.skirt_first_layer_height() as f32 as f64).map_err(|e| format!("{e:?}"))
+        skirt_flow(&self.m_config, object_config(self.objects().first().ok_or("the print has no object")?))
     }
 
     pub fn skirt(&self) -> &ExtrusionEntityCollection {
@@ -901,9 +811,72 @@ fn region_perimeters(objects: &[PrintObject]) -> HashMap<usize, ExtrusionEntityC
     regions.map(|layerm| (region_key(layerm), layerm.perimeter_island_collections())).collect()
 }
 
+/// The place of the collection of an island's perimeters, or of a fill, in the print. The C++ knows an entity by its
+/// address, which here is another one in every [`Print`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct EntityPlace {
+    object_idx: usize,
+    layer_idx: usize,
+    region_idx: usize,
+    is_fill: bool,
+    idx: usize,
+}
+
+fn entity_places(objects: &[PrintObject], perimeters: &HashMap<usize, ExtrusionEntityCollection>) -> HashMap<usize, EntityPlace> {
+    let mut places = HashMap::new();
+    for (object_idx, object) in objects.iter().enumerate() {
+        for (layer_idx, layer) in object.layers.iter().enumerate() {
+            for (region_idx, layerm) in layer.regions().iter().enumerate() {
+                for (is_fill, entities) in [(false, &perimeters[&region_key(layerm)]), (true, &layerm.fills)] {
+                    for (idx, entity) in entities.entities.iter().enumerate() {
+                        if let ExtrusionEntityType::Collection(collection) = entity {
+                            let address = &**collection as *const ExtrusionEntityCollection as usize;
+                            places.insert(address, EntityPlace { object_idx, layer_idx, region_idx, is_fill, idx });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    places
+}
+
 /// `m_slicing_params.raft_layers()`. The shared print keeps the number of the layers of a raft it lifted the object by.
 pub fn raft_layers(object: &PrintObject) -> usize {
     object.raft_lift.map_or_else(|| object.slicing_parameters().raft_layers(), |(raft_layers, _)| raft_layers)
+}
+
+/// Print.cpp:2260-2277 `Flow Print::skirt_flow() const`, with the configuration of the first object.
+pub(crate) fn skirt_flow(config: &DynamicPrintConfig, object_config: &DynamicPrintConfig) -> Result<Flow, String> {
+    let mut width = config.float_or_percent("initial_layer_line_width");
+    if width.value <= 0.0 {
+        width = object_config.float_or_percent("line_width");
+    }
+    // We currently use a random object's support material extruder.
+    let support_filament = object_config.int("support_filament") - 1;
+    let nozzle_diameter = config.float_at("nozzle_diameter", support_filament as usize) as f32;
+    let width = if width.percent { nozzle_diameter as f64 * width.value / 100.0 } else { width.value };
+    let first_layer_height = config.float("initial_layer_print_height") as f32;
+    Flow::new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter as f64, first_layer_height as f64).map_err(|e| format!("{e:?}"))
+}
+
+/// Print.cpp:921-937: the 0-based extruders of the volumes and of the height ranges of an object.
+pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut Vec<u32>) {
+    for volume in &model_object.volumes {
+        extruders.extend(volume_extruders(volume, model_object).into_iter().map(|extruder| (extruder - 1) as u32));
+    }
+
+    // layer range
+    for config in model_object.layer_config_ranges.values() {
+        if config.has("extruder") {
+            // BBS: actually when user doesn't change filament by height range(value is default 0), height range
+            // should not save key "extruder".
+            let value = config.opt_int("extruder");
+            if value > 0 {
+                extruders.push((value - 1) as u32);
+            }
+        }
+    }
 }
 
 /// Model.cpp:2699-2737 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.

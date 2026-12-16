@@ -1225,6 +1225,7 @@ pub(crate) fn cfg_enum(config: &WipeTowerPrintConfig, key: &str) -> i32 {
 }
 
 /// `config.<key>.value` of a float, percent or float-or-percent option.
+#[track_caller]
 pub(crate) fn cfg_float(config: &WipeTowerPrintConfig, key: &str) -> f64 {
     *config.opt_float(key)
 }
@@ -1233,7 +1234,10 @@ pub(crate) fn cfg_float(config: &WipeTowerPrintConfig, key: &str) -> f64 {
 #[track_caller]
 pub(crate) fn cfg_floats(config: &WipeTowerPrintConfig, key: &str) -> Vec<f64> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+    let opt = match config.option(key) {
+        Some(opt) => opt,
+        None => crate::engine_options::missing_option(key),
+    };
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionFloats>() {
         return o.values.clone();
     }
@@ -1253,7 +1257,10 @@ pub(crate) fn cfg_floats(config: &WipeTowerPrintConfig, key: &str) -> Vec<f64> {
 #[track_caller]
 pub(crate) fn cfg_ints(config: &WipeTowerPrintConfig, key: &str) -> Vec<i32> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+    let opt = match config.option(key) {
+        Some(opt) => opt,
+        None => crate::engine_options::missing_option(key),
+    };
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionInts>() {
         return o.values.clone();
     }
@@ -1273,7 +1280,10 @@ pub(crate) fn cfg_ints(config: &WipeTowerPrintConfig, key: &str) -> Vec<i32> {
 #[track_caller]
 pub(crate) fn cfg_bools(config: &WipeTowerPrintConfig, key: &str) -> Vec<bool> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+    let opt = match config.option(key) {
+        Some(opt) => opt,
+        None => crate::engine_options::missing_option(key),
+    };
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionBools>() {
         return o.values.iter().map(|&v| v != 0).collect();
     }
@@ -1287,7 +1297,10 @@ pub(crate) fn cfg_bools(config: &WipeTowerPrintConfig, key: &str) -> Vec<bool> {
 #[track_caller]
 pub(crate) fn cfg_strings(config: &WipeTowerPrintConfig, key: &str) -> Vec<String> {
     use crate::config::ConfigOptionResolver;
-    let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+    let opt = match config.option(key) {
+        Some(opt) => opt,
+        None => crate::engine_options::missing_option(key),
+    };
     opt.as_any()
         .downcast_ref::<crate::config::ConfigOptionStrings>()
         .unwrap_or_else(|| panic!("option {key} is not a string vector"))
@@ -14268,7 +14281,7 @@ impl WipeTower {
 /// assignment does, `__assign_multi`) last in its bucket. Used where C++ sums
 /// floats in the iteration order of such a map (`calc_block_infill_gap`).
 #[derive(Debug, Clone)]
-struct LibcxxHashMapI32<V> {
+pub struct LibcxxHashMapI32<V> {
     /// node 0 is the node before the first (`__p1_`); its key is not read
     keys: Vec<i32>,
     vals: Vec<V>,
@@ -14281,7 +14294,7 @@ struct LibcxxHashMapI32<V> {
 const LIBCXX_NIL: usize = usize::MAX;
 
 impl<V: Clone + Default> LibcxxHashMapI32<V> {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { keys: vec![0], vals: vec![V::default()], next: vec![LIBCXX_NIL], buckets: Vec::new(), size: 0 }
     }
 
@@ -14413,7 +14426,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
 
     /// `operator[](k)` / `insert({k, V{}})`: the value of the key, the node
     /// put first in its bucket when it is new.
-    fn entry(&mut self, k: i32) -> &mut V {
+    pub fn entry(&mut self, k: i32) -> &mut V {
         let found = self.find_node(k);
         if found != LIBCXX_NIL {
             return &mut self.vals[found];
@@ -14504,7 +14517,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
     }
 
     /// The (key, value) pairs in iteration order.
-    fn items(&self) -> Vec<(i32, V)> {
+    pub fn items(&self) -> Vec<(i32, V)> {
         let mut out = Vec::with_capacity(self.size);
         let mut nd = self.next[0];
         while nd != LIBCXX_NIL {

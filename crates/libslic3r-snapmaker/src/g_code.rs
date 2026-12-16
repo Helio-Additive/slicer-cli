@@ -3,7 +3,7 @@
 //! The class is ported whole, over the shared print's objects, layers and toolpaths ([`Print`]). Its methods are in the
 //! files of `g_code/`, in the order of the C++.
 
-mod do_export;
+pub(crate) mod do_export;
 mod extrude;
 mod placeholder_parser_integration;
 mod process_layer;
@@ -12,6 +12,7 @@ mod wipe;
 mod wipe_tower_integration;
 
 pub(crate) use extrude::entity_role;
+pub(crate) use process_layer::chain_print_object_instances;
 pub use wipe::{OozePrevention, Wipe};
 pub use wipe_tower_integration::WipeTowerIntegration;
 
@@ -261,7 +262,7 @@ pub struct GCode<'a> {
     m_spiral_vase: Option<SpiralVase>,
     m_pressure_equalizer: Option<PressureEqualizer>,
     m_pa_processor: Option<AdaptivePAProcessor>,
-    m_wipe_tower: Option<WipeTowerIntegration>,
+    m_wipe_tower: Option<WipeTowerIntegration<'a>>,
     m_small_area_infill_flow_compensator: Option<SmallAreaInfillFlowCompensator>,
     /// Heights (print_z) at which the skirt has already been extruded.
     m_skirt_done: Vec<f64>,

@@ -47,6 +47,16 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+        // Voronoi.cpp:164-168: the planarity check is commented out.
+        false
+    }
+
+    fn voronoi_copy_to_local_sets_modified(&self) -> bool {
+        // Voronoi.cpp:356-357: at the end of the repair by rotation.
+        false
+    }
+
     fn edge_grid_clamps_line_to_grid(&self) -> bool {
         // EdgeGrid.hpp:291-366: the end points as they are
         false
@@ -311,6 +321,15 @@ impl Engine for BambuStudio {
         ::libslic3r::print_region::print_region_flow_bambu(print_config, object_config, region_config, role, layer_height, first_layer)
     }
 
+    fn layer_region_flow(
+        &self,
+        this: &::libslic3r::layer::LayerRegion,
+        role: ::libslic3r::flow::FlowRole,
+        layer_height: f64,
+    ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
+        this.flow_bambu(role, layer_height)
+    }
+
     fn layer_region_bridging_flow(
         &self,
         this: &::libslic3r::layer::LayerRegion,
@@ -319,6 +338,52 @@ impl Engine for BambuStudio {
         layer_height: f64,
     ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
         this.bridging_flow_bambu(role, thick_bridge, layer_height)
+    }
+
+    fn painted_objects_read_the_model(&self) -> bool {
+        false
+    }
+
+    /// A mixed filament of Bambu Studio is one of the filaments of the project (`filament_is_mixed`).
+    fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
+        let _ = config;
+        num_extruders
+    }
+
+    fn max_filament_id_of_project(&self, project: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> i32 {
+        ::libslic3r::format::bbs_3mf::max_filament_id_by_settings_id(project)
+    }
+
+    fn append_mixed_component_extruders(
+        &self,
+        painting_extruders: &mut Vec<u32>,
+        num_extruders: usize,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) {
+        let _ = (painting_extruders, num_extruders, config);
+    }
+
+    fn painted_regions_of_every_filament(&self) -> bool {
+        true
+    }
+
+    fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
+    fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
+    fn limit_region_config(&self, _config: &mut ::libslic3r::region_config::PrintRegionConfig) {
+    }
+
+    fn spread_dots_lines(&self, polygons: &::libslic3r::geometry::ExPolygon, spacing: f64) -> ::libslic3r::Result<Vec<::libslic3r::geometry::Polyline>> {
+        Ok(::libslic3r::interlocking::voxel_utils::spread_dots_lines_bambu(polygons, spacing))
     }
 
     fn make_slices_compensated(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject, bool) -> ::libslic3r::Result<()>> {
@@ -330,6 +395,30 @@ impl Engine for BambuStudio {
     }
 
     fn front_end_filament_switcher_off(&self) -> bool {
+        true
+    }
+
+    fn model_default_filament(&self) -> i32 {
+        1
+    }
+
+    fn front_end_takes_filament_one_as_default(&self) -> bool {
+        true
+    }
+
+    fn front_end_maps_filaments_to_nozzles(&self) -> bool {
+        true
+    }
+
+    fn filament_has_extruder_variants(&self) -> bool {
+        true
+    }
+
+    fn filament_slots_can_be_mixed(&self) -> bool {
+        true
+    }
+
+    fn filaments_select_nozzle_diameter(&self) -> bool {
         true
     }
 
@@ -366,6 +455,31 @@ impl Engine for BambuStudio {
         this.ironing_bambu()
     }
 
+    fn print_validate(
+        &self,
+        this: &::libslic3r::print::Print,
+        warnings: Option<&mut Vec<::libslic3r::print_base::StringObjectException>>,
+    ) -> ::libslic3r::print_base::StringObjectException {
+        this.validate_bambu(warnings)
+    }
+
+    fn print_by_object_collisions(
+        &self,
+        model: &::libslic3r::model::Model,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        several_objects: bool,
+    ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
+        ::libslic3r::print::by_object_collisions_bambu(model, config, several_objects)
+    }
+
+    fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
+        print.extruders_bambu(conside_custom_gcode)
+    }
+
+    fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        this.process_wipe_tower_bambu()
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,
@@ -397,6 +511,7 @@ impl Engine for BambuStudio {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        _object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
         ::libslic3r::slicing::SlicingParams::create_from_config_bambu(
             print_config,
@@ -407,6 +522,15 @@ impl Engine for BambuStudio {
             layer_grid_multiplier,
             single_diameter_layering_nozzle,
         )
+    }
+
+    /// Bambu Studio has no such compensation: PrintObject::slice_volumes() resizes the slices (`filament_shrink`).
+    fn filaments_compensate_shrinkage(&self, _full_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        false
+    }
+
+    fn print_shrinkage_compensation(&self, _print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
+        ::libslic3r::geometry::geometry::Vec3d::new(1., 1., 1.)
     }
 
     fn layer_height_profile_from_ranges(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_config_ranges: &::libslic3r::model::TLayerConfigRanges) -> Vec<f64> {
@@ -423,8 +547,15 @@ impl Engine for BambuStudio {
         slicing_parameters: &::libslic3r::slicing::SlicingParams,
         layer_height_profile: &mut Vec<f64>,
         out_nozzle_range_reset: &mut bool,
+        print_object: Option<(&::libslic3r::print::faithful::Print, &::libslic3r::print::faithful::PrintObject)>,
     ) -> bool {
+        let _ = print_object;
         ::libslic3r::print::faithful::PrintObject::update_layer_height_profile_bambu(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+    }
+
+    fn filaments_may_change_layer_heights(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        let _ = config;
+        false
     }
 
     fn print_object_generate_support_material(

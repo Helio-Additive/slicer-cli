@@ -10727,6 +10727,10 @@ pub fn faithful_layers_from_live(obj: &mut pf::PrintObject, layers: &[crate::lay
 /// What a live Print lacks against the pin: the full config is made from the resolved settings
 /// (`Print::full_print_config_from_raw_settings`), not handed over by the GUI's PresetBundle; the used filaments
 /// of the old Print (:1323-1325) are none, as on a fresh Print.
+///
+/// The front end applies twice for the engines that compensate for the shrinkage of the filaments (cli_plate_print.cpp):
+/// `Print::shrinkage_compensation()` reads the extruders of the print's objects, so the first apply makes objects of the
+/// model's size and the second replaces them by compensated ones.
 pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> pf::Print {
     assemble_faithful_print_with_variants(model, config, &[0])
 }
@@ -10739,10 +10743,24 @@ pub fn assemble_faithful_print_with_variants(
     config: &crate::print_config::config_def::DynamicPrintConfig,
     print_variant_index: &[i32],
 ) -> pf::Print {
+    let print = assemble_print_of_size(model, config, print_variant_index, None);
+    if !crate::engine::engine().filaments_compensate_shrinkage(config) {
+        return print;
+    }
+    let compensation = crate::engine::engine().print_shrinkage_compensation(&print);
+    assemble_print_of_size(model, config, print_variant_index, Some(&compensation))
+}
+
+fn assemble_print_of_size(
+    model: &crate::model::Model,
+    config: &crate::print_config::config_def::DynamicPrintConfig,
+    print_variant_index: &[i32],
+    shrinkage_compensation: Option<&crate::geometry::geometry::Vec3d>,
+) -> pf::Print {
     use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver};
     use crate::print_apply::{
         full_print_config_diffs, generate_print_object_regions, object_config_from_model_object, print_config_diffs,
-        print_objects_from_model_object, LayerRanges, PrintObjectTrafoAndInstances,
+        print_objects_from_model_object, print_objects_from_model_object_compensated, LayerRanges, PrintObjectTrafoAndInstances,
     };
     use crate::print_config::config_def::DynamicPrintConfig;
     let mut print = pf::Print::new();
@@ -10782,16 +10800,20 @@ pub fn assemble_faithful_print_with_variants(
         print.update_filament_self_index_cache();
     }
     let num_extruders = print.m_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
+    let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, &new_full_config);
     print.m_model = model.clone();
     // PrintApply.cpp:1958-1990: the PrintObjects of every ModelObject, in the order of the model.
     let mut statuses: Vec<(usize, Vec<PrintObjectTrafoAndInstances>)> = Vec::new();
     for (mo_idx, model_object) in print.m_model.objects.iter().enumerate() {
-        let print_instances = print_objects_from_model_object(model_object);
+        let print_instances = match shrinkage_compensation {
+            Some(compensation) => print_objects_from_model_object_compensated(model_object, compensation),
+            None => print_objects_from_model_object(model_object),
+        };
         statuses.push((mo_idx, print_instances));
     }
     for (mo_idx, print_instances) in &statuses {
         let model_object = &print.m_model.objects[*mo_idx];
-        let config = object_config_from_model_object(&print.m_default_object_config, model_object, num_extruders, &mut print_variant_index);
+        let config = object_config_from_model_object(&print.m_default_object_config, model_object, num_total_filaments, &mut print_variant_index);
         for pi in print_instances {
             // PrintApply.cpp:1983 `new PrintObject(this, model_object, trafo, std::move(instances))`
             let mut po = pf::PrintObject::new(&mut print, *mo_idx, pi.trafo, pi.instances.clone());
@@ -10816,8 +10838,10 @@ pub fn assemble_faithful_print_with_variants(
         let model_object = &print.m_model.objects[mo_idx];
         let trafo = statuses.iter().find(|s| s.0 == mo_idx).unwrap().1[0].trafo;
         let xy = *print.m_objects[i].m_config.opt_float("xy_contour_compensation") as f32;
-        // PrintApply.cpp:2131-2139: with more than one filament and a painted part, a region of every filament.
-        let painting_extruders: Vec<u32> = if num_extruders > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty()) {
+        let painting_extruders = if crate::engine::engine().painted_objects_read_the_model() {
+            crate::print_apply::painting_extruders_of(model_object, num_extruders, &new_full_config)
+        } else if num_extruders > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty()) {
+            // PrintApply.cpp:2131-2139 of Bambu Studio: with more than one filament and a painted part, a region of every filament.
             (1..=num_extruders as u32).collect()
         } else {
             Vec::new()
@@ -10829,7 +10853,7 @@ pub fn assemble_faithful_print_with_variants(
             &LayerRanges::new(&model_object.layer_config_ranges),
             &print.m_default_region_config,
             &trafo,
-            num_extruders,
+            num_total_filaments,
             if model_object.is_mm_painted() { 0.0 } else { xy },
             &painting_extruders,
             &mut print_variant_index,
@@ -10958,6 +10982,7 @@ fn set_live_has_variable_layer_heights(print: &mut pf::Print, k: usize) {
         print_object.slicing_parameters(),
         &mut profile,
         &mut nozzle_range_reset,
+        Some((print, print_object)),
     );
     if !profile.is_empty() && !crate::slicing::check_object_layers_fixed(print_object.slicing_parameters(), &profile) {
         print.m_objects[k].has_variable_layer_heights = true;

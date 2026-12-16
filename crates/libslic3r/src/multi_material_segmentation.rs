@@ -920,7 +920,7 @@ pub fn extract_colored_segments(graph: &MmuGraph, num_extruders: usize) -> Vec<V
 }
 
 // MultiMaterialSegmentation.cpp:484
-fn is_equal(left: f32, right: f32) -> bool {
+pub fn is_equal(left: f32, right: f32) -> bool {
     is_equal_eps(left, right, 1e-3)
 }
 
@@ -929,7 +929,7 @@ fn is_equal_eps(left: f32, right: f32, eps: f32) -> bool {
 }
 
 // MultiMaterialSegmentation.cpp:488
-fn is_less(left: f32, right: f32) -> bool {
+pub fn is_less(left: f32, right: f32) -> bool {
     is_less_eps(left, right, 1e-3)
 }
 
@@ -2093,7 +2093,7 @@ fn line_intersection_with_epsilon(
 // before the cast to double; squaredNorm is `x*x + y*y`, not fused (the products and the sum are separate
 // functors of Eigen's reduction). Gate MMS_POINT_CLOSER_I32_PIN (faithful); `=0` keeps the i64 difference.
 fn is_point_closer_to_beginning_of_line(line: &Line, p: &Point) -> bool {
-    if crate::faithful_gate("MMS_POINT_CLOSER_I32_PIN") {
+    if crate::engine::engine().coord_t_is_int32() && crate::faithful_gate("MMS_POINT_CLOSER_I32_PIN") {
         let sq = |a: &Point| -> f64 {
             let x = (p.x as i32).wrapping_sub(a.x as i32) as f64;
             let y = (p.y as i32).wrapping_sub(a.y as i32) as f64;
@@ -2454,7 +2454,7 @@ fn clip_finite_voronoi_edge(v0: PointF, v1: PointF, bbox: &BoundingBoxF) -> Line
         // of a diagram the pin logs as "missing Voronoi vertex even after the rotation") comes out
         // of clang arm64's code here as the low 32 bits of the int64 conversion (measured in a
         // probe of the pin: 41916504716 -> -1033168244). Gate MMS_CLIP_EDGE_I32_PIN (faithful).
-        if crate::faithful_gate("MMS_CLIP_EDGE_I32_PIN") {
+        if crate::engine::engine().coord_t_is_int32() && crate::faithful_gate("MMS_CLIP_EDGE_I32_PIN") {
             let wrap = |v: f64| -> Coord { ((v as i64) as i32) as Coord };
             return Line::new(Point::new(wrap(v0.x), wrap(v0.y)), Point::new(wrap(v1.x), wrap(v1.y)));
         }
@@ -4607,7 +4607,7 @@ fn upper_bound_f64(zs: &[f64], value: f64) -> usize {
 /// Flatten an `ExPolygons` into the closed contours an `EdgeGrid` rasterizes, in the exact
 /// order of `EdgeGrid::Grid::create(const ExPolygons&, ...)` (EdgeGrid.cpp:117-139): per
 /// expolygon, the outer contour first, then each (non-empty) hole. All are closed polygons.
-fn expolygons_to_edge_grid_contours(exs: &[ExPolygon]) -> Vec<Polygon> {
+pub fn expolygons_to_edge_grid_contours(exs: &[ExPolygon]) -> Vec<Polygon> {
     let mut polys: Vec<Polygon> = Vec::new();
     for ex in exs {
         // EdgeGrid.cpp:131-132

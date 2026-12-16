@@ -412,7 +412,7 @@ pub(super) fn slice_project(
     let mut print = Print::new();
     print.apply(print_config, region_config.clone());
     // main.cpp 12003-12033: the event comes out of validate before its warnings and its error.
-    let clearance_event = if plate.objects.len() > 1 { clearance_violation_event(Some(&plate), Some(&settings.value)) } else { None };
+    let clearance_event = clearance_violation_event(Some(&plate), Some(&settings.value), plate.objects.len() > 1);
     print.raw_settings = Some(settings.value);
     print.config_block_settings = settings.config_block;
     print.print_variant_index = settings.print_variant_index;
