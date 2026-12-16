@@ -768,7 +768,8 @@ impl<'a> GCode<'a> {
             }
         };
         let overhang_4_4 = overhang("overhang_4_4_speed");
-        let last = if self.process_flow_bool("slowdown_for_curled_perimeters") {
+        let slowdown_for_curled_perimeters = self.process_flow_bool("slowdown_for_curled_perimeters");
+        let last = if slowdown_for_curled_perimeters {
             overhang_4_4
         } else {
             self.process_flow_value("bridge_speed") * 100.0 / ref_speed
@@ -776,7 +777,14 @@ impl<'a> GCode<'a> {
         let overlap_levels = [90.0, 75.0, 50.0, 25.0, 13.0, 0.0];
         let dynamic_overhang_speeds =
             [100.0, overhang("overhang_1_4_speed"), overhang("overhang_2_4_speed"), overhang("overhang_3_4_speed"), overhang_4_4, last];
-        self.m_extrusion_quality_estimator.estimate_extrusion_quality(path, &overlap_levels, &dynamic_overhang_speeds, ref_speed as f32, speed as f32)
+        self.m_extrusion_quality_estimator.estimate_extrusion_quality(
+            path,
+            &overlap_levels,
+            &dynamic_overhang_speeds,
+            ref_speed as f32,
+            speed as f32,
+            slowdown_for_curled_perimeters,
+        )
     }
 
     /// GCode.cpp:8336-8354, the function `append_role_based_fan_marker` of `_extrude`. The role is known by its marker.

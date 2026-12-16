@@ -2315,6 +2315,10 @@ pub struct Layer {
     /// Layer.hpp:192
     pub loop_nodes: Vec<LoopNode>,
 
+    /// OrcaSlicer's and Snapmaker Orca's `CurledLines curled_lines` (Layer.hpp:138-139), a line and how high it curls up:
+    /// extrusions estimated to be seriously malformed (`Engine::print_estimate_curled_extrusions`). Empty for Bambu Studio.
+    pub curled_lines: Vec<(crate::geometry::Line, f32)>,
+
     // Regions
     /// Layer.hpp:196
     regions: Vec<LayerRegion>,
@@ -2374,6 +2378,7 @@ impl Layer {
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),
             loop_nodes: Vec::new(),
+            curled_lines: Vec::new(),
             regions: Vec::new(),
             support_fills: None,
             object_config: None,

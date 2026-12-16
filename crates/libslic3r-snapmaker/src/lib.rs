@@ -552,6 +552,11 @@ impl Engine for SnapmakerOrca {
         print::applied::extruders(print, conside_custom_gcode)
     }
 
+    /// Print.cpp:2529-2537
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        support::support_spots_generator::estimate_curled_extrusions(this)
+    }
+
     /// Print.cpp:2621-2636
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_wipe_tower(this)

@@ -5662,6 +5662,9 @@ impl Print {
                 });
             }
 
+            // Print.cpp:2529-2537 of OrcaSlicer and Snapmaker Orca
+            crate::engine::engine().print_estimate_curled_extrusions(self)?;
+
             // Print.cpp:1933-1937
             // if (slice_time) {
             //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();

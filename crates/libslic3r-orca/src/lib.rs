@@ -494,6 +494,11 @@ impl Engine for OrcaSlicer {
         not_ported("Print.cpp Print::extruders()")
     }
 
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("PrintObject.cpp PrintObject::estimate_curled_extrusions()")
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         let _ = this;
         not_ported("Print.cpp process() psWipeTower")

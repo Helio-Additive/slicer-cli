@@ -576,11 +576,6 @@ impl<'a> GCode<'a> {
                 return Err("Snapmaker Orca cannot print supports with a mixed filament: choose a loaded one for support_filament and support_interface_filament".to_string());
             }
         }
-        for region_id in 0..self.print.num_print_regions() {
-            if region_config(self.print.get_print_region(region_id)).booleans("slowdown_for_curled_perimeters").iter().any(|on| *on != 0) {
-                return refuse("slowdown_for_curled_perimeters");
-            }
-        }
         Ok(())
     }
 

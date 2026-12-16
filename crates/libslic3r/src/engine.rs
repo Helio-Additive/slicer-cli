@@ -434,6 +434,10 @@ pub trait Engine: Send + Sync {
     /// `Print::extruders()` (Print.cpp): the 0-based filaments the print uses, sorted.
     fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32>;
 
+    /// `PrintObject::estimate_curled_extrusions()` (PrintObject.cpp) of every object, after the walls and before the fills: the
+    /// extrusions that curl up, in `Layer::curled_lines`. Bambu Studio has no such step.
+    fn print_estimate_curled_extrusions(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
     /// The step `psWipeTower` of `Print::process()` (Print.cpp): the order of the filaments on every layer and the prime
     /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
     fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
@@ -1058,6 +1062,9 @@ mod bambu_pin {
         }
         fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
             print.extruders_bambu(conside_custom_gcode)
+        }
+        fn print_estimate_curled_extrusions(&self, _this: &mut crate::print::Print) -> crate::Result<()> {
+            Ok(())
         }
         fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
             this.process_wipe_tower_bambu()

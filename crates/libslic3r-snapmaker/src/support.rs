@@ -1,6 +1,7 @@
 //! Support/ of Snapmaker Orca: the supports, which are its own where they differ from Bambu Studio's
 //! (`libslic3r::support`).
 
+pub mod support_spots_generator;
 pub mod support_common;
 pub mod support_material;
 pub mod support_parameters;

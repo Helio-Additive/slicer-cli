@@ -472,6 +472,10 @@ impl Engine for BambuStudio {
         print.extruders_bambu(conside_custom_gcode)
     }
 
+    fn print_estimate_curled_extrusions(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         this.process_wipe_tower_bambu()
     }
