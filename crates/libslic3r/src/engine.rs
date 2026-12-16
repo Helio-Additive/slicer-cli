@@ -31,6 +31,10 @@ pub trait Engine: Send + Sync {
     /// `SLIC3R_VERSION` (version.inc, into libslic3r_version.h).
     fn slic3r_version(&self) -> &'static str;
 
+    /// The version the program writes about itself: in the first line of its G-code, as `{version}` in templates
+    /// (`SLIC3R_VERSION` in Bambu Studio; the forks have a number of their own in version.inc).
+    fn app_version(&self) -> &'static str;
+
     /// `SLIC3R_APP_FULL_NAME` (libslic3r.h): the name in messages.
     fn slic3r_app_full_name(&self) -> &'static str;
 
@@ -386,6 +390,11 @@ pub trait Engine: Send + Sync {
     /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
     /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
+
+    /// What the command line says about a plate between `Print::apply` and `Print::validate`, and what it refuses there
+    /// (cli_plate_print.cpp). `None`: the records `PlateFilamentNotDefined`, `MoreFilamentsThanToolheads` and
+    /// `ToolheadMapNeeded` of these lines are not written.
+    fn check_applied_plate(&self) -> Option<fn(&crate::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), crate::app_slice::plate_checks::PlateRefusal>>;
 
     /// The filament of an object or a part that states none, or one the project does not have: `ModelVolume::extruder_id()`
     /// (Model.cpp) and `_BBS_3MF_Importer::_load_model_from_file` (bbs_3mf.cpp). 0 stands for the filaments of the print's settings.
@@ -778,6 +787,10 @@ mod bambu_pin {
         fn slic3r_version(&self) -> &'static str {
             bambu_version::SLIC3R_VERSION
         }
+
+        fn app_version(&self) -> &'static str {
+            bambu_version::SLIC3R_VERSION
+        }
         fn slic3r_app_full_name(&self) -> &'static str {
             bambu_version::SLIC3R_APP_FULL_NAME
         }
@@ -1080,6 +1093,11 @@ mod bambu_pin {
         }
 
         fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
+            None
+        }
+        fn check_applied_plate(
+            &self,
+        ) -> Option<fn(&crate::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), crate::app_slice::plate_checks::PlateRefusal>> {
             None
         }
         fn model_default_filament(&self) -> i32 {

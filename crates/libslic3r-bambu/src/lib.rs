@@ -26,6 +26,10 @@ impl Engine for BambuStudio {
         libslic3r_version::SLIC3R_VERSION
     }
 
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SLIC3R_VERSION
+    }
+
     fn slic3r_app_full_name(&self) -> &'static str {
         libslic3r_version::SLIC3R_APP_FULL_NAME
     }
@@ -424,6 +428,10 @@ impl Engine for BambuStudio {
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+        None
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
         None
     }
 

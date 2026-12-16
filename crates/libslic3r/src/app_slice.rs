@@ -148,6 +148,7 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 mod plate_filament_map;
 pub mod engine_events;
+pub mod plate_checks;
 mod settings_file;
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
@@ -2899,6 +2900,14 @@ fn slice_stl_print_files(
             check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &front_end)?;
         }
         None => check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?,
+    }
+    if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
+        check_applied_plate(&plate_checks::AppliedPlate {
+            loaded: &crate::print::full_print_config_from_settings(arrange_settings.as_ref().unwrap_or(&settings_value)),
+            config: &crate::print::full_print_config_from_settings(&settings_value),
+            model: live_brim_model.as_ref(),
+            plate_id: i32::from(arrange),
+        })?;
     }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
     // `clearance_violation` event (main.cpp 11997-12033; CLI_CLEARANCE_VIOLATION_EVENT), on the Model whose volumes
@@ -7861,6 +7870,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
 /// What `Print::apply` sets the engine's classes from: the steps of the command line and of `Print::apply` on the settings
 /// as they were loaded. An engine with steps of its own runs them on the configuration.
 fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<()> {
+    use crate::config::ConfigOptionResolver;
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
         engine_settings_as_the_pin_reads(settings);
         if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
@@ -7874,6 +7884,9 @@ fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::en
     let mut config = loaded.clone();
     config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
+    if let Some(map) = settings.as_object_mut() {
+        map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());
+    }
     Ok(())
 }
 

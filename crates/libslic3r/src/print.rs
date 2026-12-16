@@ -978,6 +978,7 @@ impl Print {
         // via m_print->config() (PrintBase.hpp:632). Re-stamped at the top of
         // Print::process to pick up config_mut() edits made in between.
         object.set_print_config(Arc::new(self.config.clone()));
+        self.limit_object_config(&mut object);
 
         // Initialize with default region if none set
         // The Arc itself is cloned (NOT the PrintRegion), so Print::print_regions
@@ -1053,6 +1054,7 @@ impl Print {
     fn add_object_with_limited_regions(&mut self, mut object: PrintObject, configs: Vec<crate::region_config::PrintRegionConfig>) {
         object.set_canceled(self.canceled.clone());
         object.set_print_config(Arc::new(self.config.clone()));
+        self.limit_object_config(&mut object);
         self.ensure_default_region();
         let base = self.print_regions.len();
         let mut regions: Vec<Arc<PrintRegion>> = Vec::with_capacity(configs.len());
@@ -1069,6 +1071,12 @@ impl Print {
             object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
         }
         self.objects.push(object);
+    }
+
+    /// PrintObject.cpp `PrintObject::object_config_from_model_object`, its end: the filaments of the supports.
+    fn limit_object_config(&self, object: &mut PrintObject) {
+        let num_extruders = self.config.engine_options.num_total_filaments(self.config.filament_diameters.len());
+        object.config.engine_options.clamp_filaments(&["support_filament", "support_interface_filament"], num_extruders);
     }
 
     /// `add_object_with_regions` for an object of one part that is painted: the region `parent` and those of the filaments
@@ -4952,6 +4960,7 @@ impl Print {
             clamp_exturder_to_default_protect0(&mut region_config.sparse_infill_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.wall_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.solid_infill_filament, num_extruders);
+            region_config.engine_options.clamp_filaments(&["sparse_infill_filament", "wall_filament", "solid_infill_filament"], num_extruders);
         }
         self.set_default_region_config(region_config);
     }

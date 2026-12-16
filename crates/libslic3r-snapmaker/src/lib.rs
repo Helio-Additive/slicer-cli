@@ -15,6 +15,7 @@ pub mod config_access;
 pub mod extruder;
 pub mod extrusion_entity;
 pub mod extrusion_line;
+pub mod filament_hot_bed_nozzle_rules;
 pub mod fill;
 pub mod fill_3d_honeycomb;
 pub mod fill_adaptive;
@@ -86,6 +87,10 @@ impl Engine for SnapmakerOrca {
 
     fn slic3r_version(&self) -> &'static str {
         libslic3r_version::SLIC3R_VERSION
+    }
+
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SNAPMAKER_VERSION
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -487,6 +492,10 @@ impl Engine for SnapmakerOrca {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        Some(front_end::applied_plate::check_applied_plate)
     }
 
     fn model_default_filament(&self) -> i32 {

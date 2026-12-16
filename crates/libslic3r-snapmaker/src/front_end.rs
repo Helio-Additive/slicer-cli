@@ -29,6 +29,8 @@ use libslic3r::triangle_mesh::make_cube;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
+pub mod applied_plate;
+
 /// Preset.cpp:996-1039 `s_Preset_filament_options`
 #[rustfmt::skip]
 const PRESET_FILAMENT_OPTIONS: [&str; 110] = [
@@ -181,6 +183,12 @@ pub fn snapmaker_resources_root(exe_dir: &Path) -> Option<PathBuf> {
     info?.parent().map(Path::to_path_buf)
 }
 
+/// `Slic3r::resources_dir()` of the program that runs.
+fn resources_of_program() -> Option<PathBuf> {
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok()?;
+    snapmaker_resources_root(exe.parent()?)
+}
+
 /// desktop_presets.cpp:442-468 `desktop_bed_type`: the printer's default plate, or the first one of the list when the list
 /// has not got it. No printer model excludes a plate type in this engine (Preset.hpp:111).
 pub fn desktop_bed_type(printer: &PickedPrinter<'_>) -> (i32, String) {
@@ -306,8 +314,7 @@ fn sync_filament_volume_types(config: &mut DynamicPrintConfig, job: &FrontEndJob
         return Ok(());
     }
     // The dialog's check: the filaments the plate uses that go to a nozzle with a high flow.
-    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
-    let lists = HighFlowLists::load(exe.as_deref().and_then(Path::parent).and_then(snapmaker_resources_root).as_deref());
+    let lists = HighFlowLists::load(resources_of_program().as_deref());
     let used_filaments = plate_extruders(config, job.model);
     let (mut unsupported, mut not_recommended): (Vec<String>, Vec<String>) = Default::default();
     for (i, &flow) in config.ints("filament_volume_type").iter().enumerate() {
@@ -404,6 +411,16 @@ fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_id: i32) -> CfgResul
 /// `Print::apply`, which knows the objects' regions and has no slices yet. Without a model the print is one object with no
 /// settings of its own.
 fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
+    print_extruders(config, model, true)
+}
+
+/// The same in the first `Print::apply`, where the objects have no regions yet: a filament that only a feature prints with does
+/// not count.
+fn used_filaments_before_regions(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
+    print_extruders(config, model, false)
+}
+
+fn print_extruders(config: &DynamicPrintConfig, model: Option<&Model>, with_regions: bool) -> Vec<u32> {
     let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, config).get().clone();
     let (default_object_config, default_region_config) = (class("PrintObjectConfig"), class("PrintRegionConfig"));
     let num_filaments = config.floats("filament_diameter").len();
@@ -420,28 +437,30 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
 
     let mut extruders: Vec<u32> = Vec::new();
     for object in &objects {
-        let painted = painting_extruders_of(object, num_filaments, config);
-        let trafo = object.instances.first().map_or_else(Transform3d::identity, |instance| {
-            let mut trafo = instance.get_matrix(false, false, false, false);
-            (trafo[(0, 3)], trafo[(1, 3)]) = (0., 0.);
-            trafo
-        });
-        let regions = generate_print_object_regions(
-            None,
-            object,
-            model,
-            &LayerRanges::new(&object.layer_config_ranges),
-            &default_region_config,
-            &trafo,
-            num_total_filaments,
-            0.,
-            &painted,
-            &mut Vec::new(),
-            object.is_fuzzy_skin_painted(),
-            &[],
-        );
-        for region in &regions.borrow().all_regions {
-            collect_object_printing_extruders(config, region.borrow().config(), has_brim, &mut extruders);
+        if with_regions {
+            let painted = painting_extruders_of(object, num_filaments, config);
+            let trafo = object.instances.first().map_or_else(Transform3d::identity, |instance| {
+                let mut trafo = instance.get_matrix(false, false, false, false);
+                (trafo[(0, 3)], trafo[(1, 3)]) = (0., 0.);
+                trafo
+            });
+            let regions = generate_print_object_regions(
+                None,
+                object,
+                model,
+                &LayerRanges::new(&object.layer_config_ranges),
+                &default_region_config,
+                &trafo,
+                num_total_filaments,
+                0.,
+                &painted,
+                &mut Vec::new(),
+                object.is_fuzzy_skin_painted(),
+                &[],
+            );
+            for region in &regions.borrow().all_regions {
+                collect_object_printing_extruders(config, region.borrow().config(), has_brim, &mut extruders);
+            }
         }
         for volume in &object.volumes {
             extruders.extend(volume_extruders(volume, object).into_iter().map(|extruder| (extruder - 1) as u32));

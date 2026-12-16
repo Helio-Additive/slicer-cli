@@ -81,6 +81,9 @@ where
             let _ = out.flush();
             return (refusal.stderr_text(), refusal.exit_code());
         }
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::plate_checks::PlateRefusal>() {
+            return (refusal.text.clone(), 1);
+        }
         if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ManualMapRefusal>() {
             return (format!("Error: {refusal}"), 1);
         }

@@ -39,6 +39,10 @@ impl Engine for OrcaSlicer {
         libslic3r_version::SLIC3R_VERSION
     }
 
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SOFTFEVER_VERSION
+    }
+
     fn slic3r_app_full_name(&self) -> &'static str {
         libslic3r_version::SLIC3R_APP_FULL_NAME
     }
@@ -454,6 +458,10 @@ impl Engine for OrcaSlicer {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         not_ported("PrintApply.cpp Print::apply()")
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        not_ported("cli_plate_print.cpp slice_plate() after Print::apply()")
     }
 
     fn model_default_filament(&self) -> i32 {
