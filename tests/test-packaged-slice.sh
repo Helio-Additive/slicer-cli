@@ -229,7 +229,9 @@ PY
     # its setup guide offers for the printer (those whose printer list names
     # it). The J1 names "Snapmaker J1 PLA", which the tree does not ship, so it
     # takes the first PLA made for the J1, not the first filament of any vendor
-    # (a carbon-fibre nylon). The U1 keeps "Generic PLA".
+    # (a carbon-fibre nylon). The U1 keeps the default it states and ships,
+    # "Generic PLA @U1 0.4 nozzle" (Snapmaker U1 (0.4 nozzle).json in the
+    # Snapmaker Orca 2.4.2 profiles).
     "$SNAP_BINARY" --list-presets --printer "Snapmaker J1 (0.4 nozzle)" > "$WORKDIR/list-j1.json"
     "$SNAP_BINARY" --list-presets --printer "Snapmaker U1 (0.4 nozzle)" > "$WORKDIR/list-u1.json"
     python3 - "$WORKDIR/list-j1.json" "$WORKDIR/list-u1.json" <<'PY'
@@ -238,7 +240,7 @@ j1 = json.load(open(sys.argv[1], encoding="utf-8"))
 assert j1["default_filaments"] == ["PolyLite PLA @J1"], j1["default_filaments"]
 assert any(r.startswith("filament 'PolyLite PLA @J1'") and "Snapmaker J1 PLA" in r for r in j1["defaults_replaced"]), j1["defaults_replaced"]
 u1 = json.load(open(sys.argv[2], encoding="utf-8"))
-assert u1["default_filaments"] == ["Generic PLA"], u1["default_filaments"]
+assert u1["default_filaments"] == ["Generic PLA @U1 0.4 nozzle"], u1["default_filaments"]
 PY
     echo "PASS: packaged snapmaker prefers a PLA when the printer's default filament is not shipped (J1)"
 fi
