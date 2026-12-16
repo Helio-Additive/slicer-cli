@@ -1977,6 +1977,9 @@ pub struct PrintObjectConfig {
     /// C++: PrintObjectConfig `interface_shells` (default: false).
     pub interface_shells: bool,
 
+    /// C++: PrintObjectConfig `top_area_threshold`, percent (default: 200).
+    pub top_area_threshold: CoordF,
+
     /// C++: PrintConfig `spiral_mode` — duplicated here since Rust PrintObject
     /// has no back-reference to Print.
     pub spiral_vase: bool,
@@ -3821,6 +3824,13 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            // PrintConfig.hpp PrintObjectConfig `top_area_threshold`
+            "top_area_threshold" if crate::faithful_gate("PERIMETER_OPTIONS_PIN") => {
+                if let Some(v) = parse_f64(value.trim_end_matches('%')) {
+                    self.top_area_threshold = v;
+                }
+                true
+            }
             // PrintConfig.hpp PrintObjectConfig `interface_shells`
             "interface_shells" if crate::faithful_gate("OBJECT_CONFIG_INTERFACE_SHELLS") => {
                 if let Some(v) = parse_bool(value) {
@@ -4577,6 +4587,7 @@ impl Default for PrintObjectConfig {
             arachne_min_feature_size: 25.0,
             arachne_wall_transition_length: 100.0,
             interface_shells: false,
+            top_area_threshold: 200.,
             spiral_vase: false,
             detect_narrow_internal_solid_infill: true,
             // Minimum sparse infill area (mm²) — 0 = disabled (BambuStudio default)

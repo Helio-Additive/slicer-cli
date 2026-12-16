@@ -257,6 +257,12 @@ pub struct PrintRegionConfig {
     /// C++ name: infill_instead_top_bottom_surfaces
     pub infill_instead_top_bottom_surfaces: bool,
 
+    /// `alternate_extra_wall` (PrintConfig.hpp PrintRegionConfig)
+    pub alternate_extra_wall: bool,
+
+    /// `counterbore_hole_bridging` (PrintConfig.hpp PrintRegionConfig), a `CounterboreHoleBridgingOption`
+    pub counterbore_hole_bridging: i32,
+
     // === Solid Layers ===
     /// Number of solid top layers
     /// PrintConfig.hpp:944
@@ -928,6 +934,19 @@ impl PrintRegionConfig {
                 }
                 true
             }
+            "alternate_extra_wall" if crate::faithful_gate("PERIMETER_OPTIONS_PIN") => {
+                if let Some(v) = parse_bool(value) {
+                    self.alternate_extra_wall = v;
+                }
+                true
+            }
+            "counterbore_hole_bridging" if crate::faithful_gate("PERIMETER_OPTIONS_PIN") => {
+                let keys = crate::print_config::config_def::print_config_def().get(key).and_then(|def| def.enum_keys_map);
+                if let Some(v) = keys.and_then(|keys| keys.iter().find(|(name, _)| name.as_str() == value)).map(|(_, v)| *v) {
+                    self.counterbore_hole_bridging = v;
+                }
+                true
+            }
             "infill_direction" => {
                 if let Some(v) = parse_f64(value) {
                     self.fill_angle = v;
@@ -1341,6 +1360,8 @@ impl Default for PrintRegionConfig {
             infill_lock_depth: 1.0,
             // C++ default: PrintConfig.cpp:5570 ConfigOptionBool(false)
             infill_instead_top_bottom_surfaces: false,
+            alternate_extra_wall: false,
+            counterbore_hole_bridging: 0,
 
             // Solid Layers (BambuStudio reference: top_shell_layers = 5)
             top_solid_layers: 5,

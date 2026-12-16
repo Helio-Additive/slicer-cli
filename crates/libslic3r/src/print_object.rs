@@ -4936,6 +4936,21 @@ impl PrintObject {
                 /// PrintObject.cpp:1501-1520
                 /// C++: Surfaces top;
                 /// C++: if (detect_top) { ... }
+                // PrintObject.cpp:2011-2017: with counterbore_hole_bridging "Sacrificial Layer", process_no_bridge() may
+                // have added fill surfaces beyond the slices, which take part in the detection.
+                let region_slices = &layers[idx_layer].regions()[region_id].slices.surfaces;
+                let filled_slices: Option<Surfaces> = (region_config.counterbore_hole_bridging
+                    == crate::print_config::enums::CounterboreHoleBridgingOption::ChbFilled as i32)
+                    .then(|| {
+                        let expolygons = |surfaces: &[Surface]| surfaces.iter().map(|surface| surface.expolygon.clone()).collect::<Vec<_>>();
+                        let fill_surfaces = &layers[idx_layer].regions()[region_id].fill_surfaces.surfaces;
+                        crate::support::tree_support::cx::union_ex_2(&expolygons(region_slices), &expolygons(fill_surfaces))
+                            .into_iter()
+                            .map(|expolygon| Surface::new(SurfaceType::Internal, expolygon))
+                            .collect()
+                    });
+                let layerm_slices_surfaces: &Surfaces = filled_slices.as_ref().unwrap_or(region_slices);
+
                 let mut top = Surfaces::new();
                 if detect_top {
                     if has_upper_layer {
@@ -4943,8 +4958,7 @@ impl PrintObject {
                         /// C++: ExPolygons upper_slices = interface_shells ?
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
-                        let current_slices =
-                            &layers[idx_layer].regions()[region_id].slices.surfaces;
+                        let current_slices = layerm_slices_surfaces;
                         let upper_diff = if interface_shells {
                             let upper_slices = &layers[idx_layer + 1].regions()[region_id]
                                 .slices
@@ -5031,8 +5045,7 @@ impl PrintObject {
                         /// C++:         diff_ex(layerm->slices.surfaces, lower_layer->lslices, ApplySafetyOffset::Yes),
                         /// C++:         offset),
                         /// C++:     surface_type_bottom_other);
-                        let current_slices =
-                            &layers[idx_layer].regions()[region_id].slices.surfaces;
+                        let current_slices = layerm_slices_surfaces;
                         let lower_lslices = &layers[idx_layer - 1].lslices;
                         let bottom_diff = diff_ex_surfaces_expolygons(
                             current_slices,

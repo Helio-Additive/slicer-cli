@@ -1275,8 +1275,8 @@ impl LayerRegion {
             // BambuStudio default top_one_wall_type == Alltop (config key only_one_wall_top);
             // gates the top_fills top-surface detection (PerimeterGenerator.cpp:1118).
             top_one_wall: true,
-            // PrintConfig.cpp:1288 default top_area_threshold = 200%.
-            top_area_threshold: 200.0,
+            // PerimeterGenerator.cpp:1141, 1863 `object_config->top_area_threshold`
+            top_area_threshold: object_config.top_area_threshold,
             // PerimeterGenerator.cpp:874 — solid_infill_flow.scaled_spacing()
             // (LayerRegion.cpp:173: g.solid_infill_flow = this->flow(frSolidInfill)).
             solid_infill_spacing: wall_flow(FlowRole::SolidInfill)
@@ -1304,11 +1304,11 @@ impl LayerRegion {
                 self.bridging_flow(FlowRole::Perimeter, object_config.thick_bridges, layer_height).ok()
             },
             // What `PerimeterGenerator::process_classic` of the pin reads beside the above (R921).
-            // `alternate_extra_wall` is not among the options this crate's region config holds: the default of
-            // PrintConfig.cpp. R1060 PRECISE_OUTER_WALL_LIVE (faithful): `config->precise_outer_wall`
+            // R1060 PRECISE_OUTER_WALL_LIVE (faithful): `config->precise_outer_wall`
             // (PerimeterGenerator.cpp:872, 1525), which the object config of this crate holds. `=0`: its default.
             precise_outer_wall: object_config.precise_outer_wall && crate::faithful_gate("PRECISE_OUTER_WALL_LIVE"),
-            alternate_extra_wall: false,
+            // PerimeterGenerator.cpp:935, 1556 `config->alternate_extra_wall`
+            alternate_extra_wall: config.alternate_extra_wall,
             // PerimeterGenerator.cpp:938, 1131 `object_config->top_one_wall_type`
             top_one_wall_type: object_config.top_one_wall_type,
             // PerimeterGenerator.cpp:938 `object_config->only_one_wall_first_layer`
@@ -1333,9 +1333,10 @@ impl LayerRegion {
             // What `PerimeterGenerator::process_arachne` and `process_no_bridge` of the pin read beside the
             // above (R922). PerimeterGenerator.cpp:652 `config->outer_wall_line_width`
             outer_wall_line_width: config.outer_wall_line_width,
-            // PerimeterGenerator.cpp:1956 `config->counterbore_hole_bridging`: not among the options this
-            // crate's region config holds; the default of PrintConfig.cpp.
-            counterbore_hole_bridging: crate::print_config::enums::CounterboreHoleBridgingOption::ChbNone,
+            // PerimeterGenerator.cpp:1956 `config->counterbore_hole_bridging`
+            counterbore_hole_bridging: <crate::print_config::enums::CounterboreHoleBridgingOption as crate::config::ConfigEnum>::from_int(
+                config.counterbore_hole_bridging,
+            ),
             // PerimeterGenerator.cpp:1982 `config->bridge_angle`
             bridge_angle: config.bridge_angle,
             // LayerRegion.cpp:193 `g.slice_z = this->layer()->slice_z`: read by the fuzzy skin only, whose
