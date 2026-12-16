@@ -270,7 +270,7 @@ f = {k: (v[:1] if isinstance(v, list) else v) for k, v in d.items() if k.startsw
 f.update({"type": "filament", "from": "system", "name": "Remap Filament", "filament_id": "GFL99"})
 json.dump(f, open("remap-fil.json", "w"), indent=1)
 PYEOF
-run remap "$B" h2d-make/out/h2d.3mf --old-to-new-filament-map 1,1 --filament-colour "#FF0000" --filament-is-mixed 0 \
+run remap "$B" h2d-make/out/h2d.3mf --old-to-new-filament-map 1,1 --filament-colour "#FF0000" --filament-is-mixed=0 \
     --load-filaments remap-fil.json
 check remap 'rc == 0 and "FilamentRemapRefused" not in tags and g.get("filament_colour") == "#FF0000"' \
     "--old-to-new-filament-map with its new colour was refused or did not print one filament"
