@@ -75,7 +75,7 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
 const WIPE_TOWER_MARGIN: f32 = 1.;
 
 /// cli_filament_config.cpp `project_filament_count`
-fn project_filament_count(config: &DynamicPrintConfig) -> usize {
+pub fn project_filament_count(config: &DynamicPrintConfig) -> usize {
     ["filament_colour", "filament_settings_id", "filament_ids", "filament_type", "filament_diameter"]
         .iter()
         .filter_map(|key| config.option(key).and_then(|opt| opt.as_vector_base()).map(|vec| vec.size()))
@@ -286,13 +286,13 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
     extruders
 }
 
-fn sort_remove_duplicates(extruders: &mut Vec<u32>) {
+pub fn sort_remove_duplicates(extruders: &mut Vec<u32>) {
     extruders.sort_unstable();
     extruders.dedup();
 }
 
-/// Print.hpp `bool PrintObject::has_brim() const`
-fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
+/// Print.hpp `bool PrintObject::has_brim() const` (OrcaSlicer: Print.hpp:419-423)
+pub fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
     let brim_type = config.int("brim_type");
     ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.)
         || brim_type == BrimType::BtAutoBrim.to_int()
@@ -301,7 +301,7 @@ fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
 }
 
 /// A model object with one part and no settings. The part's mesh is a cube of 1 mm: the filaments do not depend on it.
-fn plain_object() -> ModelObject {
+pub fn plain_object() -> ModelObject {
     let mut object = ModelObject::new_for_model();
     object.add_volume_mesh(make_cube(1., 1., 1.), ModelVolumeType::ModelPart, false);
     object

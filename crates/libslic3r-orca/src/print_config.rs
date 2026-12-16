@@ -851,3 +851,41 @@ fn validate(cfg: &DynamicPrintConfig, under_cli: bool) -> BTreeMap<String, Strin
     // The configuration is valid.
     error_message
 }
+
+/// PrintConfig.cpp:11394-11402 `void set_variant_override(ConfigOptionVectorBase &target, const ConfigOptionVectorBase
+/// &source, const std::vector<int> &variant_index, int stride)`
+pub fn set_variant_override(target: &mut dyn ConfigOption, source: &dyn ConfigOption, variant_index: &[i32], stride: i32) -> CfgResult<()> {
+    // A single-value object or region override applies to every nozzle variant.
+    let mut indices = variant_index.to_vec();
+    let values = source.as_vector_base().expect("an option with a value for each variant");
+    if values.size() == 1 && !values.is_nil_at(0) {
+        indices.fill(0);
+    }
+    target.as_vector_base_mut().expect("an option with a value for each variant").set_to_index(source, &mut indices, stride)
+}
+
+/// Whether the engine's `Print::is_BBL_printer()` is set for this configuration. OrcaSlicer's applications tell it from the
+/// vendor of the printer's preset; the command line from the name of the printer (cli_plate_print.cpp:232).
+pub fn is_bbl_printer(config: &DynamicPrintConfig) -> bool {
+    config.string("printer_model").starts_with("Bambu Lab")
+}
+
+/// PrintConfig.cpp:140-146 `size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)`
+pub fn get_extruder_index(config: &DynamicPrintConfig, filament_id: u32) -> usize {
+    match config.ints("filament_map").get(filament_id as usize) {
+        Some(&extruder) => (extruder - 1) as usize,
+        None => 0,
+    }
+}
+
+/// PrintConfig.cpp:148-156 `double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool
+/// is_bbl_printer)`
+pub fn nozzle_diameter_for_filament(config: &DynamicPrintConfig, filament_id: i32, is_bbl_printer: bool) -> f64 {
+    let mut extruder = filament_id;
+    let filament_map = config.ints("filament_map");
+    if is_bbl_printer && config.floats("nozzle_diameter").len() > 1 && filament_id >= 1 && ((filament_id - 1) as usize) < filament_map.len() {
+        extruder = filament_map[(filament_id - 1) as usize];
+    }
+    // `ConfigOptionVector::get_at(size_t)`: a number the vector does not have gives the first value.
+    config.float_at("nozzle_diameter", (extruder - 1) as usize)
+}

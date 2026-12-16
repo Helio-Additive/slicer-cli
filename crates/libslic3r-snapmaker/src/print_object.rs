@@ -1225,7 +1225,7 @@ fn combine_infill(this: &mut PrintObject) -> Result<()> {
 }
 
 /// Print.hpp:418-422 `bool PrintObject::has_brim() const`
-pub(crate) fn has_brim(this: &pf::PrintObject, print: &pf::Print) -> bool {
+pub fn has_brim(this: &pf::PrintObject, print: &pf::Print) -> bool {
     let config = this.config();
     let brim_type = config.int("brim_type");
     ((brim_type != BrimType::BtNoBrim as i32 && config.float("brim_width") > 0.)

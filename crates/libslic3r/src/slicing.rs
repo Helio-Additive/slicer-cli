@@ -88,6 +88,11 @@ pub struct SlicingParams {
     /// Whether the support interface is soluble
     /// Slicing.hpp:85
     pub soluble_interface: bool,
+    /// OrcaSlicer has these three in place of `soluble_interface`: the interface above a support, below it and on a raft
+    /// touches the object (its Slicing.hpp).
+    pub zero_gap_interface_top: bool,
+    pub zero_gap_interface_bottom: bool,
+    pub zero_gap_interface_raft: bool,
 
     /// Gap between raft and object (mm)
     /// Slicing.hpp:87
@@ -223,6 +228,9 @@ impl SlicingParams {
             contact_raft_layer_height: 0.0,
             first_object_layer_bridging: false,
             soluble_interface: false,
+            zero_gap_interface_top: false,
+            zero_gap_interface_bottom: false,
+            zero_gap_interface_raft: false,
             gap_raft_object: 0.0,
             gap_object_support: 0.0,
             gap_support_object: 0.0,
@@ -261,6 +269,9 @@ impl Default for SlicingParams {
             contact_raft_layer_height: 0.2,
             first_object_layer_bridging: false,
             soluble_interface: false,
+            zero_gap_interface_top: false,
+            zero_gap_interface_bottom: false,
+            zero_gap_interface_raft: false,
             gap_raft_object: 0.1,
             gap_object_support: 0.2,
             gap_support_object: 0.2,

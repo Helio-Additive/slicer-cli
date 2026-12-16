@@ -815,6 +815,7 @@ dependencies = [
  "flate2",
  "libslic3r",
  "libslic3r-bambu",
+ "libslic3r-snapmaker",
 ]
 
 [[package]]

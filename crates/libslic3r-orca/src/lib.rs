@@ -9,9 +9,16 @@
 pub mod belt_transform;
 pub mod clipper_utils;
 pub mod config;
+pub mod flow;
+pub mod front_end;
+pub mod layer_region;
 pub mod libslic3r;
 pub mod libslic3r_version;
+pub mod print;
+pub mod print_apply;
 pub mod print_config;
+pub mod print_region;
+pub mod slicing;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
 use ::libslic3r::engine::{AlreadyInstalled, Engine, OptionOf};
@@ -77,63 +84,72 @@ impl Engine for OrcaSlicer {
         false
     }
 
-    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
-        not_ported("Fill/Lightning/TreeNode.cpp:175, the start of the uninitialised intersection_pt in the OrcaSlicer build")
+    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool {
+        realign_depth >= 2
     }
 
     fn tree_support_mesh_group_settings(
         &self,
-        _print_object: &::libslic3r::print::faithful::PrintObject,
-        _print: &::libslic3r::print::faithful::Print,
+        print_object: &::libslic3r::print::faithful::PrintObject,
+        print: &::libslic3r::print::faithful::Print,
     ) -> ::libslic3r::flow::FlowResult<::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings> {
-        not_ported("Support/TreeSupportCommon.hpp, TreeSupportMeshGroupSettings(const PrintObject&)")
+        libslic3r_snapmaker::support::tree_support_common::tree_support_mesh_group_settings(print_object, print)
     }
 
     fn tree_support_polygons_strictly_simple(&self) -> bool {
-        not_ported("Support/TreeSupportCommon.hpp, polygons_strictly_simple")
+        false
     }
 
     fn tree_model_volumes_adds_machine_borders(&self) -> bool {
-        not_ported("Support/TreeModelVolumes.cpp, the constructor")
+        false
     }
 
     fn tree_support_increase_bp_foot(
         &self,
-        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
-        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
-        _current_elem: &mut ::libslic3r::support::tree_support_3d::SupportElementState,
-        _radius: &mut ::libslic3r::Coord,
-        _valid_with_radius: &dyn Fn(::libslic3r::Coord, &::libslic3r::support::tree_support_3d::SupportElementState, ::libslic3r::Coord) -> bool,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        current_elem: &mut ::libslic3r::support::tree_support_3d::SupportElementState,
+        radius: &mut ::libslic3r::Coord,
+        valid_with_radius: &dyn Fn(::libslic3r::Coord, &::libslic3r::support::tree_support_3d::SupportElementState, ::libslic3r::Coord) -> bool,
     ) {
-        not_ported("Support/TreeSupport3D.cpp increase_single_area()")
+        libslic3r_snapmaker::support::tree_support_3d::increase_bp_foot(config, layer_idx, current_elem, radius, valid_with_radius)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn tree_support_bp_foot_extra_speed(
         &self,
-        _volumes: &::libslic3r::support::tree_model_volumes::TreeModelVolumes,
-        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
-        _layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
-        _elem: &::libslic3r::support::tree_support_3d::SupportElementState,
-        _parent: &::libslic3r::support::tree_support_3d::SupportElementState,
-        _ceiled_parent_radius: ::libslic3r::Coord,
-        _extra_speed: &mut ::libslic3r::Coord,
-        _extra_slow_speed: &mut ::libslic3r::Coord,
+        volumes: &::libslic3r::support::tree_model_volumes::TreeModelVolumes,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        layer_idx: ::libslic3r::support::tree_support_common::LayerIndex,
+        elem: &::libslic3r::support::tree_support_3d::SupportElementState,
+        parent: &::libslic3r::support::tree_support_3d::SupportElementState,
+        ceiled_parent_radius: ::libslic3r::Coord,
+        extra_speed: &mut ::libslic3r::Coord,
+        extra_slow_speed: &mut ::libslic3r::Coord,
     ) {
-        not_ported("Support/TreeSupport3D.cpp increase_areas_one_layer()")
+        libslic3r_snapmaker::support::tree_support_3d::bp_foot_extra_speed(
+            volumes,
+            config,
+            layer_idx,
+            elem,
+            parent,
+            ceiled_parent_radius,
+            extra_speed,
+            extra_slow_speed,
+        )
     }
 
     fn tree_support_merge_reach(
         &self,
-        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
-        _bigger_radius: ::libslic3r::Coord,
-        _real_radius_delta: ::libslic3r::Coord,
+        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        bigger_radius: ::libslic3r::Coord,
+        real_radius_delta: ::libslic3r::Coord,
     ) -> ::libslic3r::Coord {
-        not_ported("Support/TreeSupport3D.cpp merge_influence_areas_two_elements()")
+        real_radius_delta
     }
 
     fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
-        not_ported("TriangleMeshSlicer.cpp make_expolygons()")
+        false
     }
 
     /// Point.hpp:187.
@@ -177,27 +193,23 @@ impl Engine for OrcaSlicer {
     }
 
     fn handle_legacy(&self, opt_key: &mut String, value: &mut String) {
-        let _ = (opt_key, value);
-        not_ported("PrintConfig.cpp PrintConfigDef::handle_legacy()")
+        print_config::handle_legacy(opt_key, value)
     }
 
     fn handle_legacy_composite(&self, config: &mut DynamicPrintConfig) -> CfgResult<()> {
-        let _ = config;
-        not_ported("PrintConfig.cpp:10046 PrintConfigDef::handle_legacy_composite()")
+        print_config::handle_legacy_composite(config)
     }
 
     fn load_from_json_array(&self, optdef: Option<&ConfigOptionDef>, values: &[::libslic3r::config::JsonValue]) -> ::libslic3r::config::JsonArray {
-        let _ = (optdef, values);
-        not_ported("Config.cpp ConfigBase::load_from_json()")
+        ::libslic3r::config::load_from_json_array(optdef, values)
     }
 
     fn load_from_json_key(&self, key: &str) -> ::libslic3r::config::JsonKey {
-        let _ = key;
-        not_ported("Config.cpp ConfigBase::load_from_json()")
+        ::libslic3r::config::load_from_json_key(key)
     }
 
     fn config_base_converts_fan_settings(&self) -> bool {
-        not_ported("Config.cpp ConfigBase::load_from_json()")
+        false
     }
 
     /// Config.hpp:937-940.
@@ -221,13 +233,11 @@ impl Engine for OrcaSlicer {
     }
 
     fn normalize_fdm(&self, this: &mut DynamicPrintConfig) -> CfgResult<()> {
-        let _ = this;
-        not_ported("PrintConfig.cpp:10350 DynamicPrintConfig::normalize_fdm()")
+        print_config::normalize_fdm(this, 0)
     }
 
     fn normalize_fdm_1(&self, this: &mut DynamicPrintConfig) -> CfgResult<()> {
-        let _ = this;
-        not_ported("PrintConfig.cpp:10428 DynamicPrintConfig::normalize_fdm_1()")
+        print_config::normalize_fdm_1(this)
     }
 
     fn normalize_fdm_2(
@@ -237,28 +247,24 @@ impl Engine for OrcaSlicer {
         used_filaments: i32,
         ori_values: Option<&mut ::libslic3r::config::DynamicConfig>,
     ) -> CfgResult<Vec<String>> {
-        let _ = (this, num_objects, used_filaments, ori_values);
-        not_ported("PrintConfig.cpp:10480 DynamicPrintConfig::normalize_fdm_2()")
+        let _ = ori_values;
+        print_config::normalize_fdm_2(this, num_objects, used_filaments)
     }
 
     fn set_num_extruders(&self, this: &mut DynamicPrintConfig, num_extruders: u32) -> CfgResult<()> {
-        let _ = (this, num_extruders);
-        not_ported("PrintConfig.cpp:10636 DynamicPrintConfig::set_num_extruders()")
+        print_config::set_num_extruders(this, num_extruders)
     }
 
     fn set_num_filaments(&self, this: &mut DynamicPrintConfig, num_filaments: u32) -> CfgResult<()> {
-        let _ = (this, num_filaments);
-        not_ported("PrintConfig.cpp:10656 DynamicPrintConfig::set_num_filaments()")
+        print_config::set_num_filaments(this, num_filaments)
     }
 
     fn validate(&self, config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
-        let _ = (config, under_cli);
-        not_ported("PrintConfig.cpp:12417 validate()")
+        print_config::validate_dynamic_print_config(config, under_cli)
     }
 
     fn model_uses_scarf_seam(&self, model: &::libslic3r::model::Model, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
-        let _ = (model, config);
-        not_ported("Print::apply()` (PrintApply.cpp), the part that raises `has_scarf_joint_seam`: whether an object, a part, a")
+        libslic3r_snapmaker::print_apply::model_uses_scarf_seam(model, config)
     }
 
     fn object_config_from_model_object(
@@ -268,8 +274,7 @@ impl Engine for OrcaSlicer {
         num_extruders: usize,
         variant_index: &mut Vec<i32>,
     ) -> DynamicPrintConfig {
-        let _ = (default_object_config, object, num_extruders, variant_index);
-        not_ported("PrintObject.cpp object_config_from_model_object()")
+        print_apply::object_config_from_model_object(default_object_config, object, num_extruders, variant_index)
     }
 
     fn region_config_from_model_volume(
@@ -282,8 +287,7 @@ impl Engine for OrcaSlicer {
         num_extruders: usize,
         variant_index: &mut Vec<i32>,
     ) -> DynamicPrintConfig {
-        let _ = (default_or_parent_region_config, layer_range_config, volume, object, model, num_extruders, variant_index);
-        not_ported("PrintObject.cpp region_config_from_model_volume()")
+        print_apply::region_config_from_model_volume(default_or_parent_region_config, layer_range_config, volume, object, model, num_extruders, variant_index)
     }
 
     fn mm_paint_applies_to_parent_region(
@@ -298,8 +302,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn placeholder_parser(&self, this: &mut ::libslic3r::placeholder_parser::PlaceholderParser<'_>) {
-        let _ = this;
-        not_ported("PlaceholderParser.cpp PlaceholderParser::PlaceholderParser()")
+        libslic3r_snapmaker::placeholder_parser::placeholder_parser(this)
     }
 
     fn placeholder_parser_opts_equal(
@@ -308,8 +311,7 @@ impl Engine for OrcaSlicer {
         config_new: &::libslic3r::config::DynamicConfig,
         opt_key: &str,
     ) -> CfgResult<bool> {
-        let _ = (config_old, config_new, opt_key);
-        not_ported("PlaceholderParser.cpp opts_equal()")
+        libslic3r_snapmaker::placeholder_parser::opts_equal(config_old, config_new, opt_key)
     }
 
     fn process_macro(
@@ -317,8 +319,7 @@ impl Engine for OrcaSlicer {
         templ: &str,
         context: ::libslic3r::placeholder_parser::MacroContext<'_>,
     ) -> Result<String, ::libslic3r::placeholder_parser::PlaceholderParserException> {
-        let _ = (templ, context);
-        not_ported("PlaceholderParser.cpp process_macro()")
+        libslic3r_snapmaker::placeholder_parser::process_macro(templ, context)
     }
 
     /// GCodeReader.cpp: `update_coordinates` does not.
@@ -335,8 +336,7 @@ impl Engine for OrcaSlicer {
         layer_height: f64,
         first_layer: bool,
     ) -> Result<::libslic3r::flow::Flow, String> {
-        let _ = (print_config, object_config, region_config, role, layer_height, first_layer);
-        not_ported("PrintRegion.cpp PrintRegion::flow()")
+        print_region::flow(print_config, object_config, region_config, role, layer_height, first_layer)
     }
 
     fn layer_region_flow(
@@ -345,8 +345,7 @@ impl Engine for OrcaSlicer {
         role: ::libslic3r::flow::FlowRole,
         layer_height: f64,
     ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
-        let _ = (this, role, layer_height);
-        not_ported("LayerRegion.cpp LayerRegion::flow()")
+        layer_region::flow(this, role, layer_height)
     }
 
     fn layer_region_bridging_flow(
@@ -356,8 +355,7 @@ impl Engine for OrcaSlicer {
         thick_bridge: bool,
         layer_height: f64,
     ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
-        let _ = (this, role, thick_bridge, layer_height);
-        not_ported("LayerRegion.cpp LayerRegion::bridging_flow()")
+        layer_region::bridging_flow(this, role, thick_bridge, layer_height)
     }
 
     fn painted_objects_read_the_model(&self) -> bool {
@@ -388,7 +386,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
-        not_ported("PrintObjectSlice.cpp apply_mm_segmentation()")
+        Some(libslic3r_snapmaker::print_object_slice::apply_mm_segmentation)
     }
 
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
@@ -396,24 +394,23 @@ impl Engine for OrcaSlicer {
     }
 
     fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
-        not_ported("PrintObjectSlice.cpp apply_fuzzy_skin_segmentation()")
+        Some(libslic3r_snapmaker::print_object_slice::apply_fuzzy_skin_segmentation)
     }
 
-    fn limit_region_config(&self, _config: &mut ::libslic3r::region_config::PrintRegionConfig) {
-        not_ported("PrintObject.cpp region_config_from_model_volume()")
+    fn limit_region_config(&self, config: &mut ::libslic3r::region_config::PrintRegionConfig) {
+        print_apply::limit_region_config(config)
     }
 
     fn spread_dots_lines(&self, polygons: &::libslic3r::geometry::ExPolygon, spacing: f64) -> ::libslic3r::Result<Vec<::libslic3r::geometry::Polyline>> {
-        let _ = (polygons, spacing);
-        not_ported("Feature/Interlocking/VoxelUtils.cpp spreadDotsArea()")
+        libslic3r_snapmaker::interlocking_generator::spread_dots_lines(polygons, spacing)
     }
 
     fn make_slices_compensated(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject, bool) -> ::libslic3r::Result<()>> {
-        not_ported("PrintObjectSlice.cpp PrintObject::slice_volumes()")
+        Some(libslic3r_snapmaker::print_object_slice::finish_slices)
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
-        not_ported("PrintApply.cpp Print::apply()")
+        Some(front_end::config_before_print_apply)
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -442,11 +439,11 @@ impl Engine for OrcaSlicer {
     }
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
-        not_ported("cli_plate_settings.cpp disable_unused_prime_tower()")
+        false
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
-        not_ported("Layer.cpp Layer::make_perimeters()")
+        libslic3r_snapmaker::layer::make_perimeters(this, object_layers)
     }
 
     fn make_perimeters_reads_object_layers(&self, config: &::libslic3r::print_config::PrintObjectConfig) -> bool {
@@ -458,23 +455,19 @@ impl Engine for OrcaSlicer {
     }
 
     fn extrusion_line_simplify(&self, this: &mut ::libslic3r::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: ::libslic3r::Coord, allowed_error_distance_squared: ::libslic3r::Coord, maximum_extrusion_area_deviation: ::libslic3r::Coord) {
-        let _ = (this, smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation);
-        not_ported("ExtrusionLine.cpp simplify()")
+        libslic3r_snapmaker::extrusion_line::simplify(this, smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation)
     }
 
     fn print_object_prepare_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        let _ = this;
-        not_ported("PrintObject.cpp prepare_infill()")
+        libslic3r_snapmaker::print_object::prepare_infill(this)
     }
 
     fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        let _ = this;
-        not_ported("PrintObject.cpp infill()")
+        libslic3r_snapmaker::fill::print_object_infill(this)
     }
 
     fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        let _ = this;
-        not_ported("PrintObject.cpp ironing()")
+        libslic3r_snapmaker::fill::print_object_ironing(this)
     }
 
     fn print_validate(
@@ -482,8 +475,9 @@ impl Engine for OrcaSlicer {
         this: &::libslic3r::print::Print,
         warnings: Option<&mut Vec<::libslic3r::print_base::StringObjectException>>,
     ) -> ::libslic3r::print_base::StringObjectException {
+        // TODO(bring-up): Print::validate is not here yet.
         let _ = (this, warnings);
-        not_ported("Print.cpp Print::validate()")
+        ::libslic3r::print_base::StringObjectException::default()
     }
 
     fn print_by_object_collisions(
@@ -492,18 +486,17 @@ impl Engine for OrcaSlicer {
         config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
         several_objects: bool,
     ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
-        let _ = (model, config, several_objects);
-        not_ported("Print.cpp Print::sequential_print_clearance_valid()")
+        let _ = several_objects;
+        let collisions = libslic3r_snapmaker::print::validate::by_object_collisions(model, config);
+        (collisions.polygons, collisions.height_polygons)
     }
 
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
-        let _ = (print, conside_custom_gcode);
-        not_ported("Print.cpp Print::extruders()")
+        print::applied::extruders(print, conside_custom_gcode)
     }
 
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
-        let _ = this;
-        not_ported("Print.cpp process() psWipeTower")
+        libslic3r_snapmaker::print::process_wipe_tower(this)
     }
 
     fn make_brim(
@@ -517,18 +510,15 @@ impl Engine for OrcaSlicer {
         extruder_params: &std::collections::BTreeMap<usize, ::libslic3r::model::ExtruderParams>,
         print_speed_map: &::libslic3r::model::GlobalSpeedMap,
     ) -> ::libslic3r::flow::FlowResult<()> {
-        let _ = (print, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map);
-        not_ported("Brim.cpp make_brim()")
+        libslic3r_snapmaker::brim::make_brim(print, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
     }
 
     fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut ::libslic3r::geometry::Polylines, out: ::libslic3r::geometry::Polylines) {
-        let _ = (polylines, out);
-        not_ported("ShortestPath.cpp improve_ordering_by_two_exchanges_with_segment_flipping()")
+        *polylines = out;
     }
 
     fn extrusion_entity_has_endpoints(&self, entity: &::libslic3r::extrusion_entity::ExtrusionEntityType) -> bool {
-        let _ = entity;
-        not_ported("ShortestPath.cpp extrusion_entity_has_endpoints()")
+        libslic3r_snapmaker::shortest_path::extrusion_entity_has_endpoints(entity)
     }
 
     fn slicing_parameters_create_from_config(
@@ -542,28 +532,24 @@ impl Engine for OrcaSlicer {
         single_diameter_layering_nozzle: f64,
         object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
-        let _ = (print_config, object_config, object_height, object_extruders, layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle, object_shrinkage_compensation);
-        not_ported("Slicing.cpp SlicingParameters::create_from_config()")
+        let _ = (layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle);
+        slicing::create_from_config(print_config, object_config, object_height, object_extruders, object_shrinkage_compensation)
     }
 
     fn filaments_compensate_shrinkage(&self, full_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
-        let _ = full_config;
-        not_ported("Print.cpp Print::shrinkage_compensation()")
+        print::applied::filaments_compensate_shrinkage(full_config)
     }
 
     fn print_shrinkage_compensation(&self, print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
-        let _ = print;
-        not_ported("Print.cpp Print::shrinkage_compensation()")
+        print::applied::shrinkage_compensation(print)
     }
 
     fn layer_height_profile_from_ranges(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_config_ranges: &::libslic3r::model::TLayerConfigRanges) -> Vec<f64> {
-        let _ = (slicing_params, layer_config_ranges);
-        not_ported("Slicing.cpp layer_height_profile_from_ranges()")
+        slicing::layer_height_profile_from_ranges(slicing_params, layer_config_ranges)
     }
 
     fn generate_object_layers(&self, slicing_params: &::libslic3r::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
-        let _ = (slicing_params, layer_height_profile, is_precise_z_height);
-        not_ported("Slicing.cpp generate_object_layers()")
+        libslic3r_snapmaker::slicing::generate_object_layers(slicing_params, layer_height_profile, is_precise_z_height)
     }
 
     fn update_layer_height_profile(
@@ -574,8 +560,8 @@ impl Engine for OrcaSlicer {
         out_nozzle_range_reset: &mut bool,
         print_object: Option<(&::libslic3r::print::faithful::Print, &::libslic3r::print::faithful::PrintObject)>,
     ) -> bool {
-        let _ = (model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset, print_object);
-        not_ported("PrintObject.cpp update_layer_height_profile()")
+        let _ = (out_nozzle_range_reset, print_object);
+        slicing::update_layer_height_profile(model_object, slicing_parameters, layer_height_profile)
     }
 
     fn filaments_may_change_layer_heights(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
@@ -590,8 +576,9 @@ impl Engine for OrcaSlicer {
         print: &::libslic3r::print::faithful::Print,
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
-        let _ = (this, idx, print, fill_factory);
-        not_ported("PrintObject.cpp _generate_support_material()")
+        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:39-77), not the ones it is handed.
+        let _ = fill_factory;
+        libslic3r_snapmaker::support::generate_support_material(this, idx, print, &libslic3r_snapmaker::support::support_common::FillFactory)
     }
 
     fn trim_support_layers_by_object(
@@ -604,13 +591,13 @@ impl Engine for OrcaSlicer {
         gap_xy: f64,
         layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
     ) {
-        let _ = (this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage);
-        not_ported("SupportMaterial.cpp trim_support_layers_by_object()")
+        libslic3r_snapmaker::support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
     }
 
     fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
-        let _ = support_layer;
-        not_ported("GCode.cpp needs_retraction() of a support layer")
+        let mut islands = support_layer.support_islands.clone();
+        islands.extend(support_layer.base_areas.iter().cloned());
+        islands
     }
 
     fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
@@ -619,13 +606,13 @@ impl Engine for OrcaSlicer {
     }
 
     fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {
-        let _ = (current_overhang, cell_size);
-        not_ported("Fill/Lightning/DistanceField.cpp:60, offset2_ex(union_ex(current_overhang)) with Clipper")
+        // Fill/Lightning/DistanceField.cpp:46 `offset2_ex(union_ex(current_overhang), -m_cell_size / 2, m_cell_size / 2)`, with
+        // Clipper; the deltas are floats.
+        libslic3r_snapmaker::clipper_utils::offset2_ex(libslic3r_snapmaker::clipper_utils::union_ex_polygons(current_overhang).as_slice(), (-cell_size / 2) as f32, (cell_size / 2) as f32)
     }
 
     fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
-        let _ = (print, output_path);
-        not_ported("Print.cpp export_gcode()")
+        libslic3r_snapmaker::print::export_gcode(print, output_path)
     }
 
     fn keeps_own_options(&self) -> bool {
@@ -633,8 +620,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
-        let _ = (config);
-        not_ported("The fields of those three structs for which the engine has the option in another form, or under another name: the")
+        libslic3r_snapmaker::shared_settings::shared_settings(config)
     }
 }
 
