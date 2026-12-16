@@ -20,6 +20,13 @@
 //! - GCode/GCodeEditor.hpp
 //! - GCode/GCodeEditor.cpp
 
+use super::cooling::{arc_segment_calc_arc_length, c_atof, CoolingLine as CoolingBufferLine, PostProcAdjustments};
+use crate::config_access::ConfigAccess;
+use crate::g_code_writer::{GCodeWriter, GCodeWriterSetFanFlavor};
+use crate::geometry::Vec3d;
+use crate::print_config::config_def::{collect_aux_fan_slots, get_process_config_idx, AuxFanSlot, DynamicPrintConfig};
+use crate::print_config::GCodeFlavor;
+
 // Feature types that can be adjusted during cooling slowdown
 // Used by ConsistentSurface logic to control which features are slowed first
 // GCodeEditor.hpp:20  enum class AdjustableFeatureType : uint32_t
@@ -1226,6 +1233,785 @@ impl super::cooling::GCodeEditorState {
     }
 }
 
+/// GCodeEditor.hpp 427-488 `class GCodeEditor`, as the class `GCode` (`crate::g_code::gcode_class`) uses it: the
+/// settings are read per filament from the print's configuration, and the auxiliary fans are those of the machine.
+/// It works on the lines and per-extruder data the cooling buffer and the smoothing already share
+/// (`cooling::CoolingLine`, `cooling::PostProcAdjustments`).
+pub struct GCodeEditor {
+    // G-code snippet cached for the support layers preceding an object layer.
+    m_gcode: String,
+    // BBS: X,Y,Z,E,F,I,J
+    m_current_pos: [f32; 7],
+    // Current known fan speed or -1 if not known yet.
+    m_fan_speed: i32,
+    // Auxiliary fans of this machine, cached at construction time.
+    m_aux_fan_slots: Vec<AuxFanSlot>,
+    // Current known speed of each auxiliary fan, or -1 if not known yet.
+    m_aux_fan_speeds: Vec<i32>,
+    // Per auxiliary fan: the new speed still has to be emitted at the next layer change.
+    m_aux_fan_pending_layer_change: Vec<bool>,
+    // Printing extruder IDs, zero based.
+    m_extruder_ids: Vec<u32>,
+    // Highest of m_extruder_ids plus 1.
+    m_num_extruders: u32,
+    m_toolchange_prefix: String,
+    // The PrintConfig slice of GCode::m_config, which is constant during the export.
+    m_config: DynamicPrintConfig,
+    m_gcode_flavor: GCodeFlavor,
+    m_auxiliary_fan: bool,
+    m_current_extruder: u32,
+    m_parse_gcode_extruder: u32,
+    //BBS: current fan speed
+    m_current_fan_speed: i32,
+    m_set_fan_changing_layer: bool,
+    m_set_fan_changing_filament_start: bool,
+}
+
+/// GCodeEditor.cpp 414-418 `enum class SetFanType`
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SetFanType {
+    ChangingLayer,
+    ChangingFilament,
+}
+
+/// What `change_extruder_set_fan` of `write_layer_gcode` leaves for the lines that follow (GCodeEditor.cpp 408-412).
+#[derive(Default)]
+struct LayerFans {
+    overhang_fan_control: bool,
+    overhang_fan_speed: i32,
+    ironing_fan_control: bool,
+    ironing_fan_speed: i32,
+    pre_start_overhang_fan_time: f32,
+}
+
+impl GCodeEditor {
+    /// GCodeEditor.cpp 19-33 `GCodeEditor::GCodeEditor(GCode &gcodegen)`: `config` is `gcodegen.config()`.
+    pub fn new(config: &DynamicPrintConfig, writer: &GCodeWriter) -> Self {
+        let m_aux_fan_slots = collect_aux_fan_slots(config);
+        let slots = m_aux_fan_slots.len();
+        let mut editor = GCodeEditor {
+            m_gcode: String::new(),
+            m_current_pos: [0.0; 7],
+            m_fan_speed: -1,
+            m_aux_fan_slots,
+            m_aux_fan_speeds: vec![-1; slots],
+            m_aux_fan_pending_layer_change: vec![false; slots],
+            m_extruder_ids: Vec::new(),
+            m_num_extruders: 0,
+            m_toolchange_prefix: writer.toolchange_prefix(),
+            m_config: config.clone(),
+            m_gcode_flavor: writer.config().gcode_flavor,
+            m_auxiliary_fan: config.boolean("auxiliary_fan"),
+            m_current_extruder: 0,
+            m_parse_gcode_extruder: 0,
+            m_current_fan_speed: -1,
+            m_set_fan_changing_layer: false,
+            m_set_fan_changing_filament_start: true,
+        };
+        editor.reset(&writer.get_position());
+        for ex in writer.extruders() {
+            editor.m_num_extruders = editor.m_num_extruders.max(ex.id() + 1);
+            editor.m_extruder_ids.push(ex.id());
+        }
+        editor
+    }
+
+    /// GCodeEditor.cpp 35-46 `void GCodeEditor::reset(const Vec3d &position)`
+    pub fn reset(&mut self, position: &Vec3d) {
+        // BBS: add I and J axis to store center of arc
+        self.m_current_pos = [0.0; 7];
+        self.m_current_pos[0] = position.x as f32;
+        self.m_current_pos[1] = position.y as f32;
+        self.m_current_pos[2] = position.z as f32;
+        self.m_current_pos[4] =
+            self.m_config.float_at("travel_speed", get_process_config_idx(&self.m_config, self.m_current_extruder)) as f32;
+        self.m_fan_speed = -1;
+        self.m_aux_fan_speeds.fill(-1);
+        self.m_current_fan_speed = -1;
+    }
+
+    /// GCodeEditor.hpp 431-435 `void set_current_extruder(unsigned int extruder_id)`
+    pub fn set_current_extruder(&mut self, extruder_id: u32) {
+        self.m_current_extruder = extruder_id;
+        self.m_parse_gcode_extruder = extruder_id;
+    }
+
+    /// GCodeEditor.cpp 75-99 `std::string GCodeEditor::process_layer(...)`
+    pub fn process_layer(
+        &mut self,
+        gcode: String,
+        not_set_additional_fan: &mut bool,
+        layer_id: usize,
+        per_extruder_adjustments: &mut Vec<PostProcAdjustments>,
+        object_label: &[i32],
+        flush: bool,
+        spiral_vase: bool,
+    ) -> String {
+        // Cache the input G-code.
+        if self.m_gcode.is_empty() {
+            self.m_gcode = gcode;
+        } else {
+            self.m_gcode.push_str(&gcode);
+        }
+
+        let mut out = String::new();
+        if flush {
+            // This is either an object layer or the very last print layer. Calculate cool down over the collected support layers
+            // and one object layer.
+            // record parse gcode info to per_extruder_adjustments
+            out = std::mem::take(&mut self.m_gcode);
+            *per_extruder_adjustments = self.parse_layer_gcode(&out, not_set_additional_fan, object_label, spiral_vase, layer_id > 0);
+        }
+        out
+    }
+
+    /// GCodeEditor.cpp 101-358 `std::vector<PerExtruderAdjustments> GCodeEditor::parse_layer_gcode(...)`: parse the layer
+    /// G-code for the moves, which could be adjusted. Returns the list of parsed lines, bucketed by an extruder.
+    fn parse_layer_gcode(
+        &mut self,
+        gcode: &str,
+        not_set_additional_fan: &mut bool,
+        object_label: &[i32],
+        spiral_vase: bool,
+        join_z_smooth: bool,
+    ) -> Vec<PostProcAdjustments> {
+        let mut per_extruder_adjustments: Vec<PostProcAdjustments> = Vec::with_capacity(self.m_extruder_ids.len());
+        let mut map_extruder_to_per_extruder_adjustment = vec![0usize; self.m_num_extruders as usize];
+        let cooling_slowdown_logic = self.m_config.ints("cooling_slowdown_logic");
+        let cooling_perimeter_transition_distance = self.m_config.floats("cooling_perimeter_transition_distance");
+        for (i, &extruder_id) in self.m_extruder_ids.iter().enumerate() {
+            let id = extruder_id as usize;
+            per_extruder_adjustments.push(PostProcAdjustments {
+                extruder_id,
+                cooling_slow_down_enabled: self.m_config.bool_at("slow_down_for_layer_cooling", id),
+                lines: Vec::new(),
+                slow_down_min_speed: self.m_config.float_at("slow_down_min_speed", id) as f32,
+                slow_down_layer_time: self.m_config.int_at("slow_down_layer_time", id) as f32,
+                // Read ConsistentSurface cooling settings
+                cooling_slowdown_logic: cooling_slowdown_logic.get(id).copied().unwrap_or(0),
+                cooling_perimeter_transition_distance: cooling_perimeter_transition_distance.get(id).map_or(5.0, |v| *v as f32),
+                n_lines_adjustable: 0,
+                time_non_adjustable: 0.0,
+                time_total: 0.0,
+                time_maximum: 0.0,
+                idx_line_begin: 0,
+                idx_line_end: 0,
+            });
+            map_extruder_to_per_extruder_adjustment[id] = i;
+        }
+        let no_slow_down_on_outwalls: Vec<bool> =
+            self.m_extruder_ids.iter().map(|&id| self.m_config.bool_at("no_slow_down_for_cooling_on_outwalls", id as usize)).collect();
+        let use_relative_e_distances = self.m_config.boolean("use_relative_e_distances");
+
+        let mut current_extruder = self.m_parse_gcode_extruder;
+        let mut adjustment = map_extruder_to_per_extruder_adjustment[current_extruder as usize];
+        let current_pos = &mut self.m_current_pos;
+        // Index of an existing CoolingLine of the current adjustment, which holds the feedrate setting command
+        // for a sequence of extrusion moves.
+        let mut active_speed_modifier = usize::MAX;
+        let mut object_id = -1;
+        let mut cooling_node_id = -1;
+        let object_id_string = "; OBJECT_ID: ";
+        let cooling_node_label = "; COOLING_NODE: ";
+        let mut append_wall_ptr = false;
+        let mut not_join_cooling = false;
+        let mut node_pos = (0, 0);
+        let mut line_idx = usize::MAX;
+        let mut line_start = 0;
+        while line_start < gcode.len() {
+            // sline will not contain the trailing '\n'; CoolingLine will contain it.
+            let (sline, line_end) = match gcode[line_start..].find('\n') {
+                Some(n) => (&gcode[line_start..line_start + n], line_start + n + 1),
+                None => (&gcode[line_start..], gcode.len()),
+            };
+            let mut line = CoolingBufferLine::new(line_start, line_end);
+            line_start = line_end;
+            if sline.starts_with("G0 ") {
+                line.line_type = CoolingLineType::G0;
+            } else if sline.starts_with("G1 ") {
+                line.line_type = CoolingLineType::G1;
+            } else if sline.starts_with("G92 ") {
+                line.line_type = CoolingLineType::G92;
+            } else if sline.starts_with("G2 ") {
+                line.line_type = CoolingLineType::G2;
+            } else if sline.starts_with("G3 ") {
+                line.line_type = CoolingLineType::G3;
+            }
+            //BBS: parse object id & node id
+            else if let Some(sub) = sline.strip_prefix(object_id_string) {
+                object_id = c_atoi(sub);
+            } else if let Some(sub) = sline.strip_prefix(cooling_node_label) {
+                cooling_node_id = c_atoi(sub);
+            } else if sline.contains(";not reset fan") {
+                *not_set_additional_fan = true;
+            }
+
+            if line.line_type != 0 {
+                // G0, G1 or G92
+                // Parse the G-code line.
+                let mut new_pos = *current_pos;
+                let bytes = sline.as_bytes();
+                let mut c = 3;
+                loop {
+                    // Skip whitespaces.
+                    while c < bytes.len() && (bytes[c] == b' ' || bytes[c] == b'\t') {
+                        c += 1;
+                    }
+                    if c >= bytes.len() || bytes[c] == b';' {
+                        break;
+                    }
+                    //BBS: Parse the axis.
+                    let axis = match bytes[c] {
+                        b'X' => Some(0),
+                        b'Y' => Some(1),
+                        b'Z' => Some(2),
+                        b'E' => Some(3),
+                        b'F' => Some(4),
+                        b'I' => Some(5),
+                        b'J' => Some(6),
+                        _ => None,
+                    };
+                    if let Some(axis) = axis {
+                        c += 1;
+                        new_pos[axis] = c_atof(&sline[c..]) as f32;
+                        if axis == 4 {
+                            // Convert mm/min to mm/sec.
+                            new_pos[4] /= 60.0;
+                            if line.line_type & CoolingLineType::G92 == 0 {
+                                // This is G0 or G1 line and it sets the feedrate. This mark is used for reducing the duplicate F calls.
+                                line.line_type |= CoolingLineType::HAS_F;
+                            }
+                        } else if axis == 5 || axis == 6 {
+                            // BBS: get position of arc center
+                            new_pos[axis] += current_pos[axis - 5];
+                        }
+                    }
+                    // Skip this word.
+                    while c < bytes.len() && bytes[c] != b' ' && bytes[c] != b'\t' {
+                        c += 1;
+                    }
+                }
+                let external_perimeter = sline.contains(";_EXTERNAL_PERIMETER");
+                let wipe = sline.contains(";_WIPE");
+
+                if wipe {
+                    line.line_type |= CoolingLineType::WIPE;
+                }
+                if sline.contains(";_EXTRUDE_SET_SPEED") && !wipe && !not_join_cooling {
+                    line.line_type |= CoolingLineType::ADJUSTABLE;
+                    active_speed_modifier = per_extruder_adjustments[adjustment].lines.len();
+                }
+
+                record_wall_line(&mut append_wall_ptr, line_idx, &mut per_extruder_adjustments[adjustment], node_pos);
+
+                if external_perimeter {
+                    line.line_type |= CoolingLineType::EXTERNAL_PERIMETER;
+                    if no_slow_down_on_outwalls[adjustment] {
+                        line.line_type &= !CoolingLineType::ADJUSTABLE; // Dont slowdown external perimeters for layer cooling flag
+                    }
+                    if line.line_type & CoolingLineType::ADJUSTABLE != 0 && join_z_smooth && !spiral_vase {
+                        // BBS: collect outwall info
+                        // GCodeEditor.cpp 59-72 mark_node_pos
+                        if let Some(object_idx) = object_label.iter().position(|label| *label == object_id) {
+                            if cooling_node_id != -1 {
+                                line_idx = per_extruder_adjustments[adjustment].lines.len();
+                                append_wall_ptr = true;
+                                node_pos = (object_idx as i32, cooling_node_id);
+                            }
+                        }
+                    }
+                }
+
+                if line.line_type & CoolingLineType::G92 == 0 {
+                    //BBS: G0, G1, G2, G3. Calculate the duration.
+                    if use_relative_e_distances {
+                        // Reset extruder accumulator.
+                        current_pos[3] = 0.0;
+                    }
+                    let mut dif = [0.0f32; 4];
+                    for i in 0..4 {
+                        dif[i] = new_pos[i] - current_pos[i];
+                    }
+                    //BBS: support to calculate length of arc
+                    let dxy2 = if line.line_type & (CoolingLineType::G2 | CoolingLineType::G3) != 0 {
+                        let is_ccw = line.line_type & CoolingLineType::G3 != 0;
+                        let dxy = arc_segment_calc_arc_length(
+                            (current_pos[0], current_pos[1]),
+                            (new_pos[0], new_pos[1]),
+                            (new_pos[5], new_pos[6]),
+                            is_ccw,
+                        );
+                        dxy * dxy
+                    } else {
+                        dif[0].mul_add(dif[0], dif[1] * dif[1])
+                    };
+                    let dxyz2 = dif[2].mul_add(dif[2], dxy2);
+                    if dxyz2 > 0.0 {
+                        // Movement in xyz, calculate time from the xyz Euclidian distance.
+                        line.length = dxyz2.sqrt();
+                    } else if dif[3].abs() > 0.0 {
+                        // Movement in the extruder axis.
+                        line.length = dif[3].abs();
+                    }
+                    line.feedrate = new_pos[4];
+                    line.origin_feedrate = new_pos[4];
+
+                    if line.length > 0.0 {
+                        line.time = line.length / line.feedrate;
+                    }
+                    if line.feedrate == 0.0 {
+                        line.time = 0.0;
+                    }
+
+                    line.time_max = line.time;
+                    let slow_down_min_speed = per_extruder_adjustments[adjustment].slow_down_min_speed;
+                    if line.line_type & CoolingLineType::ADJUSTABLE != 0 || active_speed_modifier != usize::MAX {
+                        line.time_max = if slow_down_min_speed == 0.0 {
+                            f32::MAX
+                        } else {
+                            crate::libslic3r::cpp_max(line.time, line.length / slow_down_min_speed)
+                        };
+                    }
+                    line.origin_time_max = line.time_max;
+                    // BBS: add G2 and G3 support
+                    let lines = &mut per_extruder_adjustments[adjustment].lines;
+                    if active_speed_modifier < lines.len()
+                        && line.line_type & (CoolingLineType::G1 | CoolingLineType::G2 | CoolingLineType::G3) != 0
+                    {
+                        // Inside the ";_EXTRUDE_SET_SPEED" blocks, there must not be a G1 Fxx entry.
+                        let sm = &mut lines[active_speed_modifier];
+                        sm.length += line.length;
+                        sm.time += line.time;
+                        if sm.time_max != f32::MAX {
+                            if line.time_max == f32::MAX {
+                                sm.time_max = f32::MAX;
+                            } else {
+                                sm.time_max += line.time_max;
+                            }
+                            sm.origin_time_max = sm.time_max;
+                        }
+                        // Don't store this line.
+                        line.line_type = 0;
+                    }
+                }
+                *current_pos = new_pos;
+            } else if sline.starts_with("; Slow Down Start") {
+                not_join_cooling = true;
+            } else if sline.starts_with("; Slow Down End") {
+                not_join_cooling = false;
+            } else if sline.starts_with(";_EXTRUDE_END") {
+                line.line_type = CoolingLineType::EXTRUDE_END;
+                active_speed_modifier = usize::MAX;
+            } else if let Some(number) = sline.strip_prefix(self.m_toolchange_prefix.as_str()) {
+                let new_extruder = c_atoi(number) as u32;
+                // Only change extruder in case the number is meaningful. User could provide an out-of-range index through custom gcodes - those shall be ignored.
+                if (new_extruder as usize) < map_extruder_to_per_extruder_adjustment.len() && new_extruder != current_extruder {
+                    // Switch the tool.
+                    line.line_type = CoolingLineType::SET_TOOL;
+                    current_extruder = new_extruder;
+                    adjustment = map_extruder_to_per_extruder_adjustment[current_extruder as usize];
+                }
+            } else if sline.starts_with(";_OVERHANG_FAN_START") {
+                line.line_type = CoolingLineType::OVERHANG_FAN_START;
+            } else if sline.starts_with(";_OVERHANG_FAN_END") {
+                line.line_type = CoolingLineType::OVERHANG_FAN_END;
+            } else if sline.starts_with(";_IRONING_FAN_START") {
+                line.line_type = CoolingLineType::IRONING_FAN_START;
+            } else if sline.starts_with(";_IRONING_FAN_END") {
+                line.line_type = CoolingLineType::IRONING_FAN_END;
+            } else if sline.starts_with("G4 ") {
+                // Parse the wait time.
+                line.line_type = CoolingLineType::G4;
+                // `size_t pos_S = sline.find('S', 3)` is never 0: without an S, `pos_S + 1` wraps to the start of the
+                // line, whose atof is 0, and the P word is not read.
+                line.time = match sline[3..].find('S') {
+                    Some(pos) => c_atof(&sline[3 + pos + 1..]) as f32,
+                    None => c_atof(sline) as f32,
+                };
+                line.time_max = line.time;
+                line.origin_time_max = line.time_max;
+            } else if sline.starts_with(";_FORCE_RESUME_FAN_SPEED") {
+                line.line_type = CoolingLineType::FORCE_RESUME_FAN;
+            } else if sline.starts_with(";_SET_FAN_SPEED_CHANGING_LAYER") {
+                line.line_type = CoolingLineType::SET_FAN_CHANGING_LAYER;
+            } else if sline.starts_with("M624") {
+                line.line_type = CoolingLineType::OBJECT_START;
+            } else if sline.starts_with("M625") {
+                line.line_type = CoolingLineType::OBJECT_END;
+            } else if sline.contains(";set fan changing filament") {
+                line.line_type = CoolingLineType::SET_FAN_CHANGING_FILAMENT;
+            } else if sline.contains(";not set fan changing filament") {
+                line.line_type = CoolingLineType::NOT_SET_FAN_CHANGING_FILAMENT;
+            }
+            if line.line_type != 0 {
+                per_extruder_adjustments[adjustment].lines.push(line);
+            }
+        }
+        self.m_parse_gcode_extruder = current_extruder;
+        per_extruder_adjustments
+    }
+
+    /// GCodeEditor.cpp 420-508, the lambda `change_extruder_set_fan` of `write_layer_gcode`. No caller asks for
+    /// `SetFanType::sfImmediatelyApply`, the only type that writes G-code here.
+    fn change_extruder_set_fan(&mut self, r#type: SetFanType, layer_id: usize, layer_time: f32, not_set_additional_fan: bool, fans: &mut LayerFans) {
+        let extruder = self.m_current_extruder as usize;
+        let config = &self.m_config;
+        let int = |key: &str| config.int_at(key, extruder);
+        let fan_min_speed = int("fan_min_speed");
+        let mut fan_speed_new = if config.bool_at("reduce_fan_stop_start_freq", extruder) { fan_min_speed } else { 0 };
+        //BBS
+        let mut close_fan_the_first_x_layers = int("close_fan_the_first_x_layers");
+        // Is the fan speed ramp enabled?
+        let full_fan_speed_layer = int("full_fan_speed_layer");
+        if close_fan_the_first_x_layers <= 0 && full_fan_speed_layer > 0 {
+            // When ramping up fan speed from close_fan_the_first_x_layers to full_fan_speed_layer, force close_fan_the_first_x_layers above zero,
+            // so there will be a zero fan speed at least at the 1st layer.
+            close_fan_the_first_x_layers = 1;
+        }
+        if layer_id as i32 >= close_fan_the_first_x_layers {
+            let fan_max_speed = int("fan_max_speed");
+            let slow_down_layer_time = int("slow_down_layer_time") as f32;
+            let fan_cooling_layer_time = int("fan_cooling_layer_time") as f32;
+            //BBS: always enable the fan speed interpolation according to layer time
+            if layer_time < slow_down_layer_time {
+                // Layer time very short. Enable the fan to a full throttle.
+                fan_speed_new = fan_max_speed;
+            } else if layer_time < fan_cooling_layer_time {
+                // Layer time quite short. Enable the fan proportionally according to the current layer time.
+                let t = ((layer_time - slow_down_layer_time) / (fan_cooling_layer_time - slow_down_layer_time)) as f64;
+                fan_speed_new = (t.mul_add(fan_min_speed as f64, (1.0 - t) * fan_max_speed as f64).floor() + 0.5) as i32;
+            }
+            fans.overhang_fan_speed = int("overhang_fan_speed");
+            if layer_id as i32 >= close_fan_the_first_x_layers && layer_id as i32 + 1 < full_fan_speed_layer {
+                // Ramp up the fan speed from first_x_layer_part_fan_speed to the layer-time-based speed.
+                let factor = ((layer_id + 1) as i32 - close_fan_the_first_x_layers) as f32
+                    / (full_fan_speed_layer - close_fan_the_first_x_layers) as f32;
+                let first_part_fan = int("first_x_layer_part_fan_speed") as f32;
+                let ramp = |speed: i32| ((first_part_fan.mul_add(1.0 - factor, speed as f32 * factor) + 0.5) as i32).clamp(0, 255);
+                fan_speed_new = ramp(fan_speed_new);
+                fans.overhang_fan_speed = ramp(fans.overhang_fan_speed);
+            }
+
+            fans.overhang_fan_control = fans.overhang_fan_speed > fan_speed_new;
+            fans.ironing_fan_speed = int("ironing_fan_speed");
+            fans.ironing_fan_control = fans.ironing_fan_speed >= 0;
+        } else {
+            fans.overhang_fan_control = false;
+            fans.overhang_fan_speed = 0;
+            fans.ironing_fan_control = false;
+            fans.ironing_fan_speed = 0;
+            fan_speed_new = int("first_x_layer_part_fan_speed");
+        }
+
+        // BBS: each auxiliary fan reads its own filament settings
+        let aux_fan_speed_new: Vec<i32> = self
+            .m_aux_fan_slots
+            .iter()
+            .map(|slot| {
+                if slot.optional {
+                    calc_aux_fan_speed(
+                        layer_id,
+                        int("optional_cooling_fan_speed"),
+                        config.float_at("first_x_layer_optional_fan_speed", extruder) as i32,
+                        int("close_optional_fan_first_x_layers"),
+                        int("optional_fan_full_speed_layer"),
+                    )
+                } else {
+                    calc_aux_fan_speed(
+                        layer_id,
+                        int("additional_cooling_fan_speed"),
+                        config.float_at("first_x_layer_fan_speed", extruder) as i32,
+                        int("close_additional_fan_first_x_layers"),
+                        int("additional_fan_full_speed_layer"),
+                    )
+                }
+            })
+            .collect();
+
+        if fan_speed_new != self.m_fan_speed {
+            self.m_fan_speed = fan_speed_new;
+            //BBS
+            self.m_current_fan_speed = fan_speed_new;
+            if r#type == SetFanType::ChangingLayer {
+                self.m_set_fan_changing_layer = true;
+            }
+            //BBS: don't need to handle change filament, because we are always force to resume fan speed when filament change is finished
+        }
+        //BBS
+        for i in 0..self.m_aux_fan_slots.len() {
+            // A fan without independent control just mirrors the standard one.
+            let speed_new = if self.m_aux_fan_slots[i].independent { aux_fan_speed_new[i] } else { aux_fan_speed_new[0] };
+            if speed_new == self.m_aux_fan_speeds[i] {
+                continue;
+            }
+
+            self.m_aux_fan_speeds[i] = speed_new;
+            if r#type == SetFanType::ChangingLayer && !not_set_additional_fan {
+                self.m_aux_fan_pending_layer_change[i] = true;
+            }
+            //BBS: don't need to handle change filament, because we are always force to resume fan speed when filament change is finished
+        }
+        //BBS: set fan pre start time value
+        fans.pre_start_overhang_fan_time =
+            if fans.overhang_fan_control { self.m_config.float_at("pre_start_fan_time", extruder) as f32 } else { 0.0 };
+    }
+
+    /// GCodeEditor.cpp 377-705 `std::string GCodeEditor::write_layer_gcode(...)`: apply slow down over G-code lines stored
+    /// in per_extruder_adjustments, enable fan if needed. Returns the adjusted G-code.
+    ///
+    /// `layer_id` is the ID of the current layer, used to disable fan for the first n layers; `layer_time` the total time of
+    /// this layer after slow down, used to control the fan.
+    pub fn write_layer_gcode(
+        &mut self,
+        gcode: &str,
+        not_set_additional_fan: bool,
+        layer_id: usize,
+        layer_time: f32,
+        per_extruder_adjustments: &[PostProcAdjustments],
+    ) -> String {
+        if gcode.is_empty() {
+            return String::new();
+        }
+
+        // First sort the adjustment lines by of multiple extruders by their position in the source G-code.
+        let mut lines: Vec<&CoolingBufferLine> = per_extruder_adjustments.iter().flat_map(|adj| adj.lines.iter()).collect();
+        lines.sort_unstable_by_key(|line| line.line_start);
+
+        // Second generate the adjusted G-code.
+        let mut new_gcode = String::with_capacity(gcode.len() * 2);
+        let flavor = self.m_gcode_flavor;
+        let set_fan = |speed: i32| <GCodeWriter as GCodeWriterSetFanFlavor>::set_fan(flavor, speed as u32);
+        let bytes = gcode.as_bytes();
+
+        let mut pos = 0;
+        let mut current_feedrate = 0;
+        //BBS
+        self.m_set_fan_changing_layer = false;
+        self.m_aux_fan_pending_layer_change.fill(false);
+        let mut fans = LayerFans::default();
+        self.change_extruder_set_fan(SetFanType::ChangingLayer, layer_id, layer_time, not_set_additional_fan, &mut fans);
+
+        //BBS: start the fan earlier for overhangs
+        let mut cumulative_time = 0.0f32;
+        let mut search_time = 0.0f32;
+
+        let mut j = 0;
+        for i in 0..lines.len() {
+            let line = lines[i];
+            if fans.pre_start_overhang_fan_time > 0.0 && fans.overhang_fan_speed > self.m_fan_speed {
+                cumulative_time += line.time;
+                j = if j < i { i } else { j };
+                search_time = if search_time < cumulative_time { cumulative_time } else { search_time };
+                // bbs: search for the next overhang line in xx seconds
+                while search_time - cumulative_time < fans.pre_start_overhang_fan_time
+                    && j < lines.len()
+                    && fans.overhang_fan_control
+                    && self.m_current_fan_speed < fans.overhang_fan_speed
+                {
+                    let line_iter = lines[j];
+                    //do not change fan speed for changing filament gcode
+                    if line_iter.line_type & CoolingLineType::FORCE_RESUME_FAN != 0 {
+                        //stop search when find a force resume fan command
+                        break;
+                    }
+                    search_time += line_iter.time;
+                    if line_iter.line_type & CoolingLineType::OVERHANG_FAN_START != 0 {
+                        self.m_current_fan_speed = fans.overhang_fan_speed;
+                        new_gcode += &set_fan(fans.overhang_fan_speed);
+                        break;
+                    }
+                    j += 1;
+                }
+            }
+            let line_start = line.line_start;
+            let line_end = line.line_end;
+            let is = |flag: u32| line.line_type & flag != 0;
+            if line_start > pos {
+                new_gcode += &gcode[pos..line_start];
+            }
+            if is(CoolingLineType::SET_FAN_CHANGING_FILAMENT) {
+                self.m_set_fan_changing_filament_start = true;
+            } else if is(CoolingLineType::NOT_SET_FAN_CHANGING_FILAMENT) {
+                self.m_set_fan_changing_filament_start = false;
+            } else if is(CoolingLineType::SET_TOOL) {
+                let new_extruder = c_atoi(&gcode[line_start + self.m_toolchange_prefix.len()..line_end]) as u32;
+                if new_extruder != self.m_current_extruder {
+                    self.m_current_extruder = new_extruder;
+                    //BBS: will force to resume fan speed when filament change is finished
+                    self.change_extruder_set_fan(SetFanType::ChangingFilament, layer_id, layer_time, not_set_additional_fan, &mut fans);
+                    cumulative_time = 0.0;
+                    search_time = 0.0;
+                }
+                new_gcode += &gcode[line_start..line_end];
+            } else if is(CoolingLineType::OVERHANG_FAN_START) {
+                if fans.overhang_fan_control && self.m_current_fan_speed < fans.overhang_fan_speed {
+                    //BBS
+                    self.m_current_fan_speed = fans.overhang_fan_speed;
+                    new_gcode += &set_fan(fans.overhang_fan_speed);
+                }
+            } else if is(CoolingLineType::OVERHANG_FAN_END) {
+                if fans.overhang_fan_control {
+                    //BBS
+                    self.m_current_fan_speed = self.m_fan_speed;
+                    new_gcode += &set_fan(self.m_fan_speed);
+                }
+            } else if is(CoolingLineType::IRONING_FAN_START) {
+                if fans.ironing_fan_control && self.m_current_fan_speed != fans.ironing_fan_speed {
+                    self.m_current_fan_speed = fans.ironing_fan_speed;
+                    new_gcode += &set_fan(fans.ironing_fan_speed);
+                }
+            } else if is(CoolingLineType::IRONING_FAN_END) {
+                if fans.ironing_fan_control {
+                    self.m_current_fan_speed = self.m_fan_speed;
+                    new_gcode += &set_fan(self.m_fan_speed);
+                }
+            } else if is(CoolingLineType::FORCE_RESUME_FAN) {
+                //BBS: force to write a fan speed command again
+                if self.m_current_fan_speed != -1 {
+                    new_gcode += &set_fan(self.m_current_fan_speed);
+                }
+                if self.m_set_fan_changing_filament_start && self.m_auxiliary_fan {
+                    for (slot, &speed) in self.m_aux_fan_slots.iter().zip(&self.m_aux_fan_speeds) {
+                        if speed != -1 {
+                            new_gcode += &GCodeWriter::set_additional_fan(slot.gcode_index, speed as u32);
+                        }
+                    }
+                }
+            } else if is(CoolingLineType::SET_FAN_CHANGING_LAYER) {
+                //BBS: check whether fan speed need to changed when change layer
+                if self.m_current_fan_speed != -1 && self.m_set_fan_changing_layer {
+                    new_gcode += &set_fan(self.m_current_fan_speed);
+                    self.m_set_fan_changing_layer = false;
+                }
+                if self.m_auxiliary_fan {
+                    for i in 0..self.m_aux_fan_slots.len() {
+                        if self.m_aux_fan_speeds[i] != -1 && self.m_aux_fan_pending_layer_change[i] {
+                            new_gcode += &GCodeWriter::set_additional_fan(self.m_aux_fan_slots[i].gcode_index, self.m_aux_fan_speeds[i] as u32);
+                            self.m_aux_fan_pending_layer_change[i] = false;
+                        }
+                    }
+                }
+            } else if is(CoolingLineType::EXTRUDE_END) {
+                // Just remove this comment.
+            } else if is(CoolingLineType::ADJUSTABLE | CoolingLineType::EXTERNAL_PERIMETER | CoolingLineType::WIPE | CoolingLineType::HAS_F) {
+                let is_marked = is(CoolingLineType::ADJUSTABLE | CoolingLineType::EXTERNAL_PERIMETER | CoolingLineType::WIPE);
+                // Find the start of a comment, or roll to the end of line.
+                let mut end = line_start;
+                while end < line_end && bytes[end] != b';' {
+                    end += 1;
+                }
+                // Find the 'F' word.
+                let mut fpos = gcode[line_start + 2..].find(" F").map_or(gcode.len(), |n| line_start + 2 + n + 2);
+                // Modify the F word of the current G-code line.
+                let mut modify = false;
+                // Remove the F word from the current G-code line.
+                let mut remove = false;
+                let new_feedrate =
+                    if line.slowdown { (60.0f64.mul_add(line.feedrate as f64, 0.5)).floor() as i32 } else { c_atoi(&gcode[fpos..]) };
+                if new_feedrate == current_feedrate {
+                    // No need to change the F value.
+                    if is_marked || line.length == 0.0 {
+                        // Feedrate does not change and this line does not move the print head. Skip the complete G-code line including the G-code comment.
+                        end = line_end;
+                    } else {
+                        // Remove the feedrate from the G0/G1 line. The G-code line may become empty!
+                        remove = true;
+                    }
+                } else if line.slowdown {
+                    // The F value will be overwritten.
+                    modify = true;
+                } else {
+                    // The F value is different from current_feedrate, but not slowed down, thus the G-code line will not be modified.
+                    // Emit the line without the comment.
+                    new_gcode += &gcode[line_start..end];
+                    current_feedrate = new_feedrate;
+                }
+                if modify || remove {
+                    if modify {
+                        // Replace the feedrate.
+                        new_gcode += &gcode[line_start..fpos];
+                        current_feedrate = new_feedrate;
+                        new_gcode += &current_feedrate.to_string();
+                    } else {
+                        // Remove the feedrate word.
+                        // Roll the pointer before the 'F' word.
+                        let mut f = fpos - 2;
+                        while f > line_start && (bytes[f] == b' ' || bytes[f] == b'\t') {
+                            f -= 1;
+                        }
+
+                        if f - line_start == 1 && bytes[line_start] == b'G' && (bytes[f] == b'1' || bytes[f] == b'0') {
+                            // BBS: only remain "G1" or "G0" of this line after remove 'F' part, don't save
+                        } else {
+                            // Append up to the F word, without the trailing whitespace.
+                            new_gcode += &gcode[line_start..f + 1];
+                        }
+                    }
+                    // Skip the non-whitespaces of the F parameter up the comment or end of line.
+                    while fpos != end && fpos < bytes.len() && bytes[fpos] != b' ' && bytes[fpos] != b';' && bytes[fpos] != b'\n' {
+                        fpos += 1;
+                    }
+                    // Append the rest of the line without the comment.
+                    if fpos < end {
+                        // The G-code line is not empty yet. Emit the rest of it.
+                        new_gcode += &gcode[fpos..end];
+                    } else if remove && new_gcode == "G1" {
+                        // The G-code line only contained the F word, now it is empty. Remove it completely including the comments.
+                        new_gcode.clear();
+                        end = line_end;
+                    }
+                }
+                // Process the rest of the line.
+                if end < line_end {
+                    if is_marked {
+                        // Process comments, remove ";_EXTRUDE_SET_SPEED", ";_EXTERNAL_PERIMETER", ";_WIPE"
+                        let mut comment = gcode[end..line_end].replace(";_EXTRUDE_SET_SPEED", "");
+                        if is(CoolingLineType::EXTERNAL_PERIMETER) {
+                            comment = comment.replace(";_EXTERNAL_PERIMETER", "");
+                        }
+                        if is(CoolingLineType::WIPE) {
+                            comment = comment.replace(";_WIPE", "");
+                        }
+                        new_gcode += &comment;
+                    } else {
+                        // Just attach the rest of the source line.
+                        new_gcode += &gcode[end..line_end];
+                    }
+                }
+            } else if is(CoolingLineType::OBJECT_START) {
+                new_gcode += &gcode[line_start..line_end];
+                if fans.pre_start_overhang_fan_time > 0.0 && self.m_current_fan_speed > self.m_fan_speed {
+                    new_gcode += &set_fan(self.m_current_fan_speed);
+                }
+            } else if is(CoolingLineType::OBJECT_END) {
+                if fans.pre_start_overhang_fan_time > 0.0 && self.m_current_fan_speed > self.m_fan_speed {
+                    new_gcode += &set_fan(self.m_fan_speed);
+                }
+                new_gcode += &gcode[line_start..line_end];
+            } else {
+                new_gcode += &gcode[line_start..line_end];
+            }
+            pos = line_end;
+        }
+        if pos < gcode.len() {
+            new_gcode += &gcode[pos..];
+        }
+
+        new_gcode
+    }
+}
+
+/// GCodeEditor.cpp 48-57 `static void record_wall_lines(...)` on the lines of the cooling buffer.
+fn record_wall_line(flag: &mut bool, line_idx: usize, adjustment: &mut PostProcAdjustments, node_pos: (i32, i32)) {
+    if *flag && line_idx < adjustment.lines.len() {
+        let line = &mut adjustment.lines[line_idx];
+        line.outwall_smooth_mark = true;
+        line.object_id = node_pos.0;
+        line.cooling_node_id = node_pos.1;
+        *flag = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1325,8 +2111,6 @@ mod tests {
     }
 }
 
-/// C's `atoi` (as libc's `strtol(s, NULL, 10)` cast to int): leading white space, an optional sign, the decimal
-/// digits that follow; 0 without digits. GCodeEditor.cpp 306 and 552 read a tool change's number with it.
 /// GCodeEditor.cpp 360-375 `static int calc_aux_fan_speed(size_t layer_id, int target_speed, int initial_layer_speed,
 /// int initial_layers, int full_speed_layer)`: ramps one auxiliary fan from its initial-layer speed up to its target
 /// speed; below `initial_layers` the initial-layer speed, then interpolated in float up to `full_speed_layer`, then the
@@ -1353,6 +2137,8 @@ pub fn calc_aux_fan_speed(
     target_speed
 }
 
+/// C's `atoi` (as libc's `strtol(s, NULL, 10)` cast to int): leading white space, an optional sign, the decimal
+/// digits that follow; 0 without digits. GCodeEditor.cpp 306 and 552 read a tool change's number with it.
 pub(crate) fn c_atoi(s: &str) -> i32 {
     let bytes = s.as_bytes();
     let mut k = 0;
