@@ -229,7 +229,7 @@ fn collect_object_layers_to_print<'a>(
 /// GCode.cpp:1766-1841 `GCode::collect_layers_to_print(const Print &print)`: prepare for non-sequential printing of
 /// multiple objects. Support resp. object layers with nearly identical print_z will be printed for all objects at
 /// once. Gives a list of <print_z, per object LayerToPrint> items.
-fn collect_layers_to_print<'a>(
+pub(crate) fn collect_layers_to_print<'a>(
     print: &'a Print, empty_layer_warning: &mut Option<String>,
 ) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
     // (print_z, object_idx, layer)

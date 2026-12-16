@@ -1,0 +1,154 @@
+//! The last steps of a print whose objects come from a loaded Model: the skirt and the brim (Print.cpp:2609-2778) and
+//! the export (`Print::export_gcode`, Print.cpp:2834-2867), on the `Print` that `Print::apply` made.
+//!
+//! The slicing steps run on the live objects, one for each instance. The steps here take the layers of the first live
+//! object of every print object.
+
+use super::{faithful, skirt_brim, PrintObject};
+use crate::config_access::ConfigAccess;
+use crate::extrusion_entity::ExtrusionEntityType;
+use crate::g_code::do_export::PlannedTools;
+use crate::g_code::gcode_class::{sort_object_instances_by_model_order, GCode};
+use crate::gcode::seam_placer::{SeamPlacer, SeamPlacerConfig, SeamPosition, SeamPositionMode};
+use crate::layer::{Layer, LayerRegion};
+
+/// GCODE_CLASS_EXPORT (faithful): the class `GCode` (GCode.cpp) writes the G-code of a project. `=0`: the export of the
+/// prints that come from model files.
+pub(super) fn class_exports() -> bool {
+    crate::faithful_gate("GCODE_CLASS_EXPORT")
+}
+
+/// A support layer of a live object as the `SupportLayer` of the print object `object`.
+fn support_layer(id: usize, object: usize, mut live: Layer) -> faithful::SupportLayer {
+    let mut layer = faithful::SupportLayer::new(id, 0, object, live.height, live.print_z, live.slice_z);
+    layer.support_fills = live.support_fills.take().unwrap_or_default();
+    layer.support_islands.clone_from(&live.lslices);
+    layer.layer = live;
+    layer
+}
+
+fn live_support_layer(layer: faithful::SupportLayer) -> Layer {
+    let faithful::SupportLayer { mut layer, support_fills, .. } = layer;
+    layer.support_fills = Some(support_fills);
+    layer
+}
+
+/// The walls of a region as `LayerRegion::perimeters` of the C++ holds them: a collection for each island, every wall
+/// with its cooling node (Layer.cpp:550-574).
+fn nest_perimeters(layerm: &mut LayerRegion) {
+    for (entity, &node) in layerm.perimeters.entities.iter_mut().zip(&layerm.entity_cooling_nodes) {
+        let path = match entity {
+            ExtrusionEntityType::Path(path) => Some(path),
+            ExtrusionEntityType::MultiPath(multi_path) => multi_path.paths.first_mut(),
+            ExtrusionEntityType::Loop(r#loop) => r#loop.paths.first_mut(),
+            _ => None,
+        };
+        if let Some(path) = path {
+            path.set_cooling_node(node);
+        }
+    }
+    layerm.perimeters = layerm.perimeter_island_collections();
+    layerm.perimeter_islands.clear();
+}
+
+/// SeamPlacer.cpp:1395 `SeamPlacer::init` for one object.
+fn seam_placer(object: &PrintObject) -> SeamPlacer {
+    let (mode, position) = match object.config.seam_position {
+        crate::print_config::SeamPosition::Nearest => (SeamPositionMode::Nearest, SeamPosition::spNearest),
+        crate::print_config::SeamPosition::Aligned => (SeamPositionMode::Aligned, SeamPosition::spAligned),
+        crate::print_config::SeamPosition::Rear => (SeamPositionMode::Rear, SeamPosition::spRear),
+        crate::print_config::SeamPosition::Random => (SeamPositionMode::Random, SeamPosition::spRandom),
+    };
+    let mut placer = SeamPlacer::new(SeamPlacerConfig { seam_position: mode, ..Default::default() });
+    placer.init(object, position);
+    placer
+}
+
+impl super::Print {
+    /// For each object of `applied`, the first live object that is an instance of it.
+    fn first_live_objects(&self, applied: &faithful::Print) -> Vec<usize> {
+        (0..applied.m_objects.len())
+            .map(|k| self.applied_objects.iter().position(|&object| object == k).expect("a live object for every print object"))
+            .collect()
+    }
+
+    /// The layers of the live objects, moved into the print objects.
+    fn lend_layers(&mut self, applied: &mut faithful::Print, first_of: &[usize]) {
+        for (k, &first) in first_of.iter().enumerate() {
+            let (live, object) = (&mut self.objects[first], &mut applied.m_objects[k]);
+            object.m_layers = std::mem::take(&mut live.layers);
+            object.m_support_layers =
+                std::mem::take(&mut live.support_layers).into_iter().enumerate().map(|(id, layer)| support_layer(id, k, layer)).collect();
+        }
+    }
+
+    /// Print.cpp:2596-2778: the place of the wipe tower, the skirt and the brim.
+    pub(super) fn make_applied_skirt_and_brim(&mut self, applied: &mut faithful::Print) -> crate::Result<()> {
+        let first_of = self.first_live_objects(applied);
+        self.lend_layers(applied, &first_of);
+        let made = self.place_tower_and_make_brim(applied);
+        for (k, &first) in first_of.iter().enumerate() {
+            let (live, object) = (&mut self.objects[first], &mut applied.m_objects[k]);
+            live.layers = std::mem::take(&mut object.m_layers);
+            live.support_layers = std::mem::take(&mut object.m_support_layers).into_iter().map(live_support_layer).collect();
+        }
+        made
+    }
+
+    fn place_tower_and_make_brim(&self, applied: &mut faithful::Print) -> crate::Result<()> {
+        if applied.has_wipe_tower() {
+            let plate = applied.base.base.get_plate_index().max(0) as usize;
+            let position = |key: &str| applied.config().float_at(key, plate) as f32;
+            let position = [position("wipe_tower_x"), position("wipe_tower_y")];
+            applied.m_fake_wipe_tower.set_pos(position);
+            applied.validate_compacted_wipe_tower_clearance().map_err(crate::Error::Slicing)?;
+        }
+        skirt_brim::make_skirt_and_brim(applied, &self.planned_tools)
+    }
+
+    /// Print.cpp:2834-2867 `std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult*
+    /// result, ThumbnailsGeneratorCallback thumbnail_cb)`, after [`Self::process_applied`]. The output path is the command
+    /// line's, not a template. The layers move into `applied` for good.
+    pub(crate) fn export_applied(&mut self, applied: &mut faithful::Print, output_path: &std::path::Path) -> crate::Result<()> {
+        if !class_exports() {
+            return self.export_gcode(output_path);
+        }
+        self.set_status(80, "Generating G-code");
+        let first_of = self.first_live_objects(applied);
+        let seam_placers: Vec<SeamPlacer> = if applied.config().boolean("spiral_mode") {
+            Vec::new()
+        } else {
+            first_of.iter().map(|&first| seam_placer(&self.objects[first])).collect()
+        };
+        self.lend_layers(applied, &first_of);
+        for layerm in applied.m_objects.iter_mut().flat_map(|object| &mut object.m_layers).flat_map(|layer| layer.regions_mut()) {
+            nest_perimeters(layerm);
+        }
+
+        let mut orderings = std::mem::take(&mut self.planned_tools);
+        let tools = if applied.is_sequential_print() {
+            // ByObjectPrintData.cpp:86-99: the instances in the order of the model, and their objects.
+            let print_instance_order = sort_object_instances_by_model_order(applied, false);
+            let mut print_object_order: Vec<usize> = print_instance_order.iter().map(|&(object, _)| object).collect();
+            print_object_order.dedup();
+            PlannedTools::ByObject { print_instance_order, print_object_order, object_tool_ordering: orderings }
+        } else {
+            PlannedTools::ByLayer(orderings.pop().ok_or_else(|| crate::Error::GCode("The print has no tool ordering".to_owned()))?)
+        };
+
+        let [origin_x, origin_y, _] = applied.get_plate_origin();
+        let mut gcode = GCode::new();
+        gcode.m_seam_placers = &seam_placers;
+        gcode.set_gcode_offset(origin_x, origin_y);
+        let exported = gcode.do_export(applied, &self.config, tools).map_err(crate::Error::GCode)?;
+        std::fs::write(output_path, exported.gcode)?;
+
+        let result = exported.result;
+        if let Ok(mut slot) = self.export_limit_filament_maps.lock() {
+            let printable = exported.filament_printable;
+            *slot = Some((result.gcode_check_result, result.limit_filament_maps, Some((printable.conflict_filament, printable.plate_name))));
+        }
+        self.set_export_result(result.print_statistics, result.filament_densities, result.warnings, result.timelapse_warning_code);
+        Ok(())
+    }
+}

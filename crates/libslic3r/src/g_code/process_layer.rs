@@ -33,7 +33,7 @@ use crate::shortest_path::chain_print_object_instances;
 pub type PrintInstanceAt = (usize, usize);
 
 /// Where the print keeps an instance.
-pub(super) fn instance_at(print: &Print, instance: &PrintInstance) -> PrintInstanceAt {
+pub(crate) fn instance_at(print: &Print, instance: &PrintInstance) -> PrintInstanceAt {
     let instances = print.m_objects[instance.print_object].instances();
     let at = instances.iter().position(|other| std::ptr::eq(other, instance)).expect("an instance of its object");
     (instance.print_object, at)

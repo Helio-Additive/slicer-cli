@@ -3291,6 +3291,27 @@ pub mod live {
         pub filament: Option<u32>,
     }
 
+    /// `Model::extruderParamsMap` and `Model::printSpeedMap` as the command line sets them before `Print::apply`, which
+    /// the brim reads.
+    pub fn brim_parameters(
+        full_config: &DynamicPrintConfig, print_config: &DynamicPrintConfig,
+    ) -> (BTreeMap<usize, crate::model::ExtruderParams>, GlobalSpeedMap) {
+        // main.cpp 11878-11882: the filament count is the size of filament_colour.
+        let filament_count = full_config
+            .option("filament_colour")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>())
+            .map_or(1, |o| o.values.len().max(1)) as i32;
+        let extruder_params = Model::set_extruder_params(full_config, filament_count);
+        let mut speed_map: GlobalSpeedMap = crate::model::print_speed_map_default();
+        let exclude = print_config
+            .option("bed_exclude_area")
+            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPoints>())
+            .map(|o| o.values.clone())
+            .unwrap_or_default();
+        Model::set_print_speed_table(full_config, &exclude, &mut speed_map);
+        (extruder_params, speed_map)
+    }
+
     pub fn make_live_brim(
         model: &Model,
         full_config: &DynamicPrintConfig,
@@ -3374,20 +3395,7 @@ pub mod live {
         if let Some(first_layer_extruders) = first_layer_extruders {
             print_extruders = first_layer_extruders.to_vec();
         }
-        // main.cpp 11878-11882: the filament count is the size of filament_colour.
-        let filament_count = full_config
-            .option("filament_colour")
-            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>())
-            .map_or(1, |o| o.values.len().max(1)) as i32;
-        let extruder_params = Model::set_extruder_params(full_config, filament_count);
-        let mut speed_map: GlobalSpeedMap = crate::model::print_speed_map_default();
-        let exclude = print
-            .config()
-            .option("bed_exclude_area")
-            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionPoints>())
-            .map(|o| o.values.clone())
-            .unwrap_or_default();
-        Model::set_print_speed_table(full_config, &exclude, &mut speed_map);
+        let (extruder_params, speed_map) = brim_parameters(full_config, print.config());
         let mut islands_area: Polygons = Vec::new();
         let (mut brim_map, mut support_brim_map) = (BTreeMap::new(), BTreeMap::new());
         crate::engine::engine().make_brim(

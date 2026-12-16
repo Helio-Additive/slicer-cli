@@ -8,7 +8,8 @@ use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, Ex
 use crate::filament_group::FilamentGroupError;
 use crate::gcode::tool_ordering::{
     wiping_entity_id, ObjectMaxLayerHeightInputs, SortAndBuildData, ToolOrdering, ToolOrderingCalibParams, ToolOrderingConfigPtr, ToolOrderingLayer,
-    ToolOrderingLayerRegion, ToolOrderingMergePatch, ToolOrderingObject, ToolOrderingPrint, ToolOrderingPrintConfig, ToolOrderingPrintObjects,
+    ToolOrderingLayerRegion, ToolOrderingMergePatch, ToolOrderingObject, ToolOrderingObjectOutputs, ToolOrderingPrint, ToolOrderingPrintConfig,
+    ToolOrderingPrintObjects,
     ToolOrderingSupportLayer, WipingEntity, WipingExtrusions, WipingLayer, WipingObject, WipingRegion, WipingSupportLayer,
 };
 use crate::gcode::wipe_tower::{cfg_bools, cfg_floats, cfg_ints, cfg_strings};
@@ -376,7 +377,9 @@ fn collect_filament_data(print: &AppliedPrint<'_>, order: &[usize]) -> Vec<Vec<u
 
 /// ByObjectPrintData.cpp:86-206 `ByObjectPrintData::build`, for a print without the dynamic nozzle map: that one is
 /// refused by name, since the groups it makes for each object are put together in a way of their own (137-191).
-fn by_object(print: &AppliedPrint<'_>, order: &[usize]) -> Result<Vec<ToolOrdering>, FilamentGroupError> {
+fn by_object(
+    print: &AppliedPrint<'_>, order: &[usize],
+) -> Result<(Vec<ToolOrdering>, Vec<ToolOrderingObjectOutputs>), FilamentGroupError> {
     use crate::filament_group_utils::update_used_filament_values;
     use crate::print_config::enums::FilamentMapMode;
     let runtime = |text: &str| FilamentGroupError::Runtime(crate::exception::RuntimeError::new(text.to_owned()));
@@ -412,9 +415,11 @@ fn by_object(print: &AppliedPrint<'_>, order: &[usize]) -> Result<Vec<ToolOrderi
     let mut last_filament_id = u32::MAX;
     let mut nozzle_status = NozzleStatusRecorder::new();
     let mut orderings = Vec::with_capacity(order.len());
+    let mut object_outputs = Vec::with_capacity(order.len());
     for &k in order {
         let object = &print.objects[k];
-        let (mut ordering, _) = ToolOrdering::from_object(object, print, last_filament_id, false);
+        let (mut ordering, outputs) = ToolOrdering::from_object(object, print, last_filament_id, false);
+        object_outputs.push(outputs);
         ordering.set_nozzle_status(&nozzle_status);
         SortAndBuildData::<(&ToolOrderingObject, &dyn ToolOrderingPrintObjects)>::sort_and_build_data(
             &mut ordering,
@@ -440,7 +445,16 @@ fn by_object(print: &AppliedPrint<'_>, order: &[usize]) -> Result<Vec<ToolOrderi
         let f_nozzle_maps = if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { group_result.get_nozzle_map(-1) };
         print.update_filament_maps_to_config(f_maps, f_volume_maps, f_nozzle_maps);
     }
-    Ok(orderings)
+    Ok((orderings, object_outputs))
+}
+
+/// What the tool ordering writes into the print objects (ToolOrdering.cpp:1108-1110).
+fn write_object_outputs(print: &mut faithful::Print, outputs: Vec<ToolOrderingObjectOutputs>) {
+    for (object, output) in print.m_objects.iter_mut().zip(outputs) {
+        object.object_first_layer_wall_extruders = output.object_first_layer_wall_extruders;
+        object.object_brim_filament = output.object_brim_filament;
+        object.object_brim_print_z = output.object_brim_print_z;
+    }
 }
 
 /// Print.cpp:2546-2590 (the wipe tower step up to the tower itself) and 2637-2638 for a print by object. `first_of[k]` is
@@ -454,14 +468,17 @@ pub(super) fn plan(print: &mut faithful::Print, live: &mut [PrintObject], first_
     if by_objects {
         // Print.cpp:5500 `sort_object_instances_by_model_order`: the objects in the order of the model.
         let order: Vec<usize> = (0..first_of.len()).collect();
-        return by_object(&applied, &order).map(ToolPlan::ByObject).map_err(process_error);
+        let (orderings, outputs) = by_object(&applied, &order).map_err(process_error)?;
+        write_object_outputs(print, outputs);
+        return Ok(ToolPlan::ByObject(orderings));
     }
     let config = ToolOrderingConfigPtr(Arc::new(applied.config().clone()));
-    let (mut ordering, _) = ToolOrdering::from_print(&applied, config, u32::MAX, false);
+    let (mut ordering, outputs) = ToolOrdering::from_print(&applied, config, u32::MAX, false);
     SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut ordering, &applied, u32::MAX, false).map_err(process_error)?;
     if ordering.is_empty() || ordering.last_extruder().is_none() {
         return Err(crate::Error::Slicing("The print is empty. The model is not printable with current print settings.".to_owned()));
     }
+    write_object_outputs(print, outputs);
     Ok(ToolPlan::ByLayer(ordering))
 }
 
@@ -686,7 +703,7 @@ impl super::Print {
     }
 
     /// `Print::_make_wipe_tower` (Print.cpp:4173-4397) over `ordering`.
-    fn make_planned_wipe_tower(&mut self, applied: &faithful::Print, ordering: &mut ToolOrdering, first_of: &[usize]) {
+    fn make_planned_wipe_tower(&mut self, applied: &mut faithful::Print, ordering: &mut ToolOrdering, first_of: &[usize]) {
         use crate::config::ConfigOptionResolver;
         use crate::gcode::wipe_tower::cfg_float;
         // :4173-4176
@@ -718,6 +735,13 @@ impl super::Print {
         self.wiping_support_overrides_several = support_overrides;
 
         let seeded = self.generate_wipe_tower(applied.config(), plan, wipe_tower);
+        if let Some((data, mut fake)) = self.planned_tower.take() {
+            let [x, y, _] = applied.get_plate_origin();
+            let scale = crate::libslic3r::scaling_factor();
+            fake.plate_origin = [x / scale, y / scale];
+            applied.m_wipe_tower_data = data;
+            applied.m_fake_wipe_tower = fake;
+        }
         // Print.cpp:4148-4155 `seed_emitted_tower_foundation`
         if let Some(&filament) = seeded.iter().find(|lt| lt.has_wipe_tower).and_then(|lt| lt.extruders.first()) {
             ordering.seed_first_tower_layer(filament);

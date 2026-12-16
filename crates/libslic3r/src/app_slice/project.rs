@@ -444,7 +444,7 @@ pub(super) fn slice_project(
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;
     }
-    print.export_gcode(output).with_context(|| format!("Failed to export G-code to {output:?}"))?;
+    print.export_applied(&mut applied, output).with_context(|| format!("Failed to export G-code to {output:?}"))?;
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
     Ok(())

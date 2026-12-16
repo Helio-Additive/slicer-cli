@@ -59,6 +59,8 @@
 //! 3. Verify line count closer to 132,672 C++ reference
 //! 4. Fix any remaining E-value accumulation issues
 
+mod export_applied;
+mod skirt_brim;
 mod tool_plan;
 
 use crate::{
@@ -290,6 +292,8 @@ pub struct Print {
     /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
     /// `ByObjectPrintData::object_tool_ordering_map`).
     planned_tools: Vec<crate::gcode::tool_ordering::ToolOrdering>,
+    /// `m_wipe_tower_data` and `m_fake_wipe_tower` as `_make_wipe_tower` leaves them, for the `Print` of `Print::apply`.
+    planned_tower: Option<(faithful::WipeTowerData, faithful::FakeWipeTower)>,
     // Physical tools for a single region with distinct feature assignments.
     // The first entry is the wall tool; fill collections carry their own slot.
     feature_tools: Vec<usize>,
@@ -778,6 +782,7 @@ impl Print {
             by_object_layer_tools: Vec::new(),
             applied_objects: Vec::new(),
             planned_tools: Vec::new(),
+            planned_tower: None,
             feature_tools: Vec::new(),
             region_filaments_resolved: true,
             wiping_layer_overrides: Vec::new(),
@@ -5974,7 +5979,9 @@ impl Print {
         // R1035: Print.cpp 2610.
         self.set_status(70, "Generating skirt & brim");
         phase!("skirt+brim", {
-            if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+            if let Some(applied) = applied.as_deref_mut().filter(|_| export_applied::class_exports()) {
+                self.make_applied_skirt_and_brim(applied)?;
+            } else if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
                 // which is placed around it.
                 if self.config.brim_width > 0.0 {
@@ -12157,7 +12164,46 @@ impl Print {
         // :4387-4388
         self.wipe_tower_used_filament = wipe_tower.get_used_filament().to_vec();
         self.wipe_tower_number_of_toolchanges = wipe_tower.get_number_of_toolchanges() as i32;
-        // :4389-4399 the preview mesh and the fake tower are not made here.
+        // :4389-4399 the preview mesh and the fake tower, for a print whose objects come from a loaded Model.
+        if !self.applied_objects.is_empty() {
+            let rib_offset = wipe_tower.get_rib_offset();
+            let mut data = faithful::WipeTowerData {
+                priming: None,
+                tool_changes: tool_changes.clone(),
+                final_purge: self.wipe_tower_final_purge.clone(),
+                used_filament: self.wipe_tower_used_filament.clone(),
+                number_of_toolchanges: self.wipe_tower_number_of_toolchanges,
+                depth: self.wipe_tower_depth,
+                brim_width: self.wipe_tower_brim_width,
+                bbx: wipe_tower.get_bbx(),
+                rib_offset: [rib_offset.x, rib_offset.y],
+                wipe_tower_mesh_data: None,
+            };
+            data.construct_mesh(
+                wipe_tower.width(),
+                wipe_tower.get_depth(),
+                wipe_tower.get_height(),
+                wipe_tower.get_brim_width(),
+                config.opt_bool("prime_tower_rib_wall"),
+                wipe_tower.get_rib_width(),
+                wipe_tower.get_rib_length(),
+                config.opt_bool("prime_tower_fillet_wall"),
+            );
+            let position = wipe_tower.position() + rib_offset;
+            let mut fake = faithful::FakeWipeTower { rib_offset: [rib_offset.x, rib_offset.y], ..Default::default() };
+            fake.set_fake_extrusion_data(
+                [position.x, position.y],
+                wipe_tower.width(),
+                wipe_tower.get_height(),
+                wipe_tower.get_layer_height(),
+                data.depth,
+                data.brim_width,
+                [0., 0.],
+            );
+            fake.outer_wall =
+                wipe_tower.get_outer_wall().into_iter().map(|(z, lines)| (ordered_float::OrderedFloat(z), lines)).collect();
+            self.planned_tower = Some((data, fake));
+        }
 
         // WipeTowerIntegration::append_tcr (GCode.cpp:759-777): the results are in
         // the tower's own frame; the export takes their positions on the bed,
