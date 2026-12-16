@@ -87,11 +87,12 @@ pub enum IssueType {
     /// A Voronoi edge intersects an input segment
     EdgeIntersectingInputSegment,
 
-    /// A parabolic Voronoi edge is produced by two segments
-    ParabolicEdgeWithoutFocusPoint,
-
     /// Unknown issue or repair disabled
     Unknown,
+
+    /// A parabolic Voronoi edge is produced by two segments. Only OrcaSlicer and Snapmaker Orca look for it. It stands last so
+    /// that the others keep the numbers of Bambu Studio's `IssueType`.
+    ParabolicEdgeWithoutFocusPoint,
 }
 
 /// Error type for Voronoi diagram construction

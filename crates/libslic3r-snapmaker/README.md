@@ -5,20 +5,40 @@ What the three engines share is in [`crates/libslic3r`](../libslic3r); nothing s
 
 ## Status
 
-Not a slicer yet. `slicer_cli-rust` carries this crate and picks it with `--engine snapmaker`, and refuses to
-slice with it until the port follows Snapmaker Orca; use `slicer_cli-snapmaker` until then. `UNFINISHED_ENGINE=1` lets the
-run through, for work on the port.
+Slices, and is still switched off in the program: `slicer_cli-rust --engine snapmaker` refuses to slice until what is
+listed below is done; use `slicer_cli-snapmaker` until then. `UNFINISHED_ENGINE=1` lets the run through, for work on the port.
 
-Here today, from the pin (`references/SnapmakerOrca`, `bac6fd5`, Snapmaker Orca 2.4.1), each checked against the C++:
+Compared with Snapmaker Orca's own C++ at the pin (`references/SnapmakerOrca`, `bac6fd5`, Snapmaker Orca 2.4.1), 300 of
+301 jobs are byte-identical. In the last one a mixed filament prints the supports; the C++ program crashes on it and this
+one refuses it. The jobs cover walls (classic and Arachne), every fill, ironing, supports (normal, tree, organic,
+Lightning), brims, skirts, seams, one to four filaments with both prime towers, painted filaments, supports, seams and
+fuzzy skin, mixed filaments, and printing by object. 22 of them use a printer of Bambu Lab; all others use the U1 with one
+process and change its settings.
 
-| File | What it is |
+Some of the C++ output is not the same from one run to the next. Those jobs are compared with a build of the C++ in
+which only the cause is fixed: ties between equal branches of tree supports (broken by address), painted top and bottom
+layers (merged in the order of the threads), three members that are never set (printers of Bambu Lab only), and the
+random numbers of fuzzy skin.
+
+What is left:
+
+- the other shipped printers, processes and filaments as jobs;
+- `slowdown_for_curled_perimeters`, and mixed filaments in the Local-Z mode;
+- an object with painted filaments or fuzzy skin that also has several parts, modifiers or height ranges, which is refused;
+- Snapmaker Orca projects (3MF) with their own settings.
+
+| Files in `src/` | What they are |
 |-|-|
-| `src/libslic3r_version.rs` | The names and the version |
-| `src/libslic3r.rs` | The unit of a coordinate, `SCALING_FACTOR` |
-| `src/print_config.rs`, `src/print_config/` | The option table, all 699 settings, and the static configuration classes. The files in the folder are written by `scripts/parity/engine_options.py snapmaker` |
+| `print_config.rs`, `print_config/` | The option table, all 699 settings, and the static configuration classes. The files in the folder are written by `scripts/parity/engine_options.py snapmaker` |
+| `config.rs`, `config_access.rs`, `shared_settings.rs`, `placeholder_parser.rs`, `front_end.rs` | Reading the settings, the language of custom G-code, and the steps of the command line before the slice |
+| `slicing.rs`, `print_apply.rs`, `print.rs`, `print/`, `print_object.rs`, `print_object_slice.rs`, `layer_region.rs` | `Print`, its objects and regions, slicing, the surfaces, `Print::validate` |
+| `perimeter_generator*.rs`, `fuzzy_skin.rs`, `fill*.rs`, `infill_pattern.rs` | Walls and fills |
+| `support.rs`, `support/`, `minimum_spanning_tree.rs` | Supports |
+| `multi_material_segmentation.rs`, `mixed_filament.rs`, `interlocking_generator.rs` | Painted and mixed filaments |
+| `g_code.rs`, `g_code/`, `g_code_writer.rs`, `gcode/` | `GCode`, its writer, tool ordering, prime towers, seams, cooling, and the G-code processor |
 
-What is left is the list in [`docs/parity/ENGINE_DIFFERENCES.md`](../../docs/parity/ENGINE_DIFFERENCES.md):
-1,470 changed and 1,047 added functions. Where this crate does not answer yet, `libslic3r` does what Bambu Studio does.
+[`docs/parity/ENGINE_DIFFERENCES.md`](../../docs/parity/ENGINE_DIFFERENCES.md) lists every function that differs from
+Bambu Studio's.
 
 ## How it plugs in
 
@@ -50,8 +70,8 @@ Write it again after either pin moves.
 
 ## Tests
 
-`cargo test -p libslic3r-snapmaker` checks the identity and the unit against the pin's `version.inc`,
-`libslic3r.h` and `libslic3r.cpp`, when the submodule is checked out or `bun run diff` has fetched them, the
-rules of installing an engine, and every line of the option table and of the static classes against
-`tests/data/print_config_def.txt.gz`, which Snapmaker Orca's own C++ wrote
-(`crates/libslic3r/tests/data/engine_print_config/gen.cpp`).
+`cargo test -p libslic3r-snapmaker` needs no C++. It checks the identity and the unit against the pin's `version.inc`,
+`libslic3r.h` and `libslic3r.cpp`, when the submodule is checked out or `bun run diff` has fetched them, and the rules of
+installing an engine. Everything else is compared with values that Snapmaker Orca's own C++ wrote into `tests/data/`: the option
+table and the static classes line by line, the placeholder language, polygon clipping, `Print::apply`, `Print::validate`,
+mixed filaments, the G-code processor. Beside each set of values is the program that wrote it (`gen.cpp`).
