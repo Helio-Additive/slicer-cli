@@ -324,6 +324,11 @@ impl Engine for OrcaSlicer {
         &[]
     }
 
+    /// Model.cpp:1724-1726.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+        true
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,

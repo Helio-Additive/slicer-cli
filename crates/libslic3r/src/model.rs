@@ -6217,6 +6217,11 @@ impl ModelObject {
                 let mut j = out.indices.len();
                 out.vertices.extend_from_slice(&v.mesh().its.vertices);
                 out.indices.extend_from_slice(&v.mesh().its.indices);
+                if crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() {
+                    for index in out.indices[j..].iter_mut().flat_map(|triangle| triangle.iter_mut()) {
+                        *index += i as i32;
+                    }
+                }
                 let m = v.matrix();
                 while i < out.vertices.len() {
                     let p = out.vertices[i];

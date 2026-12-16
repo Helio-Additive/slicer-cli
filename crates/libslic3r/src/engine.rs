@@ -276,6 +276,10 @@ pub trait Engine: Send + Sync {
     /// each with the space after it.
     fn g_code_processor_last_z_commands(&self) -> &'static [&'static str];
 
+    /// Whether `ModelObject::raw_indexed_triangle_set` (Model.cpp) points the triangles of a volume at the volume's own
+    /// vertices. Without it the triangles of every volume after the first index the vertices of the volumes before it.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool;
+
     /// `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer) const`
     /// (PrintRegion.cpp), the region, the object and the print given as their configurations.
     fn print_region_flow(
@@ -941,6 +945,9 @@ mod bambu_pin {
         }
         fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
             &["M9711 "]
+        }
+        fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+            false
         }
         fn print_region_flow(
         &self,

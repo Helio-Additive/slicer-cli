@@ -314,6 +314,11 @@ impl Engine for BambuStudio {
         &["M9711 "]
     }
 
+    /// Model.cpp:1720-1733: it does not.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+        false
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,

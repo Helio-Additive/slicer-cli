@@ -2932,9 +2932,11 @@ impl PrintObject {
         };
         let mut vertices: Vec<[f32; 3]> = Vec::new();
         let mut indices: Vec<[usize; 3]> = Vec::new();
+        // RAW_MESH_INDICES_PIN (faithful): the engine's own indices; `=0`: each volume's triangles at its own vertices.
+        let offsets = crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() || !crate::faithful_gate("RAW_MESH_INDICES_PIN");
         for (mesh, m) in volumes {
             // Model.cpp 1723-1731
-            let i0 = vertices.len();
+            let i0 = if offsets { vertices.len() } else { 0 };
             for v in mesh.vertices() {
                 let p = eigen::transform_mul_vec(&m, &eigen::Vec3d::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64));
                 vertices.push([p.x as f32, p.y as f32, p.z as f32]);
