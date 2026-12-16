@@ -236,6 +236,11 @@ impl Print<'_> {
     /// Print.cpp:3207-3511
     fn _make_wipe_tower(&self, step: &mut WipeTowerStep) -> Result<MadeTower, String> {
         let config = self.config();
+        // The C++ reads the settings of a filament that does not exist.
+        let (wall_filament, filaments) = (config.int("wipe_tower_filament"), config.floats("filament_diameter").len());
+        if wall_filament > filaments as i32 {
+            return Err(format!("wipe_tower_filament is {wall_filament} and the print has {filaments} filaments: choose one of them, or 0 for any"));
+        }
 
         // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
         let flush_matrix: Vec<f32> = config.floats("flush_volumes_matrix").iter().map(|&volume| volume as f32).collect();

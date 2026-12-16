@@ -722,7 +722,7 @@ impl<'a> Print<'a> {
             }
             if let Some(support_layer) = object.support_layers.first() {
                 if support_layer.support_inner_tree {
-                    object_islands.extend(support_layer.lslices.iter().map(|expoly| expoly.contour.clone()));
+                    object_islands.extend(support_layer.support_lslices.iter().map(|expoly| expoly.contour.clone()));
                 } else if let Some(support_fills) = &support_layer.support_fills {
                     let covered = crate::fill_base::polygons_covered_by_spacing(&support_fills.entities, scaled_epsilon());
                     object_islands.extend(covered.map_err(|e| format!("{e:?}"))?);

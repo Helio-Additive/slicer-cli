@@ -725,10 +725,6 @@ impl Engine for SnapmakerOrca {
     /// layer (`support_type == stInnerTree`), is not retracted. Only TreeSupport.cpp's draw_circles() writes `base_areas`,
     /// and only on the layers of `add_tree_support_layer()` (stInnerTree), so the base areas of every layer are the ones
     /// the C++ reads.
-    /// FIDELITY-NOTE: the live layer has one list for these and for `SupportLayer::lslices`, which Print.cpp:3014-3017
-    /// (first_layer_islands) reads of a tree support layer: on the first layer every area group of the tree support is
-    /// a base (roofs, gaps and floors need a layer above the first), so the contours differ from `lslices` only in the
-    /// union that `lslices` went through.
     fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
         let mut islands = support_layer.support_islands.clone();
         islands.extend(support_layer.base_areas.iter().cloned());

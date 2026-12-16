@@ -3345,6 +3345,7 @@ pub mod live {
                 let d = Point::new(live.origin.x - shift.x, live.origin.y - shift.y);
                 let mut sl = crate::print::faithful::SupportLayer::new(0, 0, idx, support.height, support.print_z, support.slice_z);
                 sl.support_islands = support.lslices.iter().map(|e| e.translated(d)).collect();
+                sl.layer.lslices = support.support_lslices.iter().map(|e| e.translated(d)).collect();
                 if let Some(fills) = support.support_fills.as_ref() {
                     sl.support_fills = super::live::translated(fills, d);
                 }

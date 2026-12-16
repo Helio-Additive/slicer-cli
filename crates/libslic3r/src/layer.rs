@@ -2331,6 +2331,10 @@ pub struct Layer {
     /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
     pub support_inner_tree: bool,
 
+    /// `Layer::lslices` of a support layer, which only the layers of `TreeSupport::draw_circles()` have (those below the
+    /// brim and the skirt): the live support layer keeps `SupportLayer::support_islands` in `lslices`.
+    pub support_lslices: crate::geometry::ExPolygons,
+
     /// Snapshot of the owning PrintObject's config, shared via Arc.
     /// C++ reaches it via the parent pointer: `PrintObject *m_object;`
     /// (Layer.hpp:309) + `object()->config()` (Print.hpp:369). Stamped by
@@ -2386,6 +2390,7 @@ impl Layer {
             regions: Vec::new(),
             support_fills: None,
             support_inner_tree: false,
+            support_lslices: Vec::new(),
             object_config: None,
             object_bounding_box: None,
             print_config: None,
