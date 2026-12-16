@@ -10269,6 +10269,63 @@ pub mod faithful {
             }
         }
     }
+
+    /// `PrintObject::project_and_append_custom_facets` as the supports call it for the painted enforcers and blockers.
+    #[derive(Debug, Clone, Copy)]
+    pub struct PaintedSupports;
+
+    impl crate::support::tree_support::CustomFacetsProjector for PaintedSupports {
+        /// PrintObject.cpp:6726-6765 `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type,
+        /// std::vector<Polygons>& out, std::vector<std::pair<Vec3f, Vec3f>>* vertical_points) const`
+        ///
+        /// Every caller passes `seam == false`: the branch for the painted seam (`project_triangles_to_slabs`) is not
+        /// reached in the C++ either.
+        fn project_and_append_custom_facets(
+            &self,
+            object: &PrintObject,
+            print: &Print,
+            seam: bool,
+            type_: crate::triangle_selector::EnforcerBlockerType,
+            out: &mut Vec<crate::geometry::Polygons>,
+            mut vertical_points: Option<&mut Vec<([f32; 3], [f32; 3])>>,
+        ) {
+            assert!(!seam, "project_and_append_custom_facets() is called for painted supports only");
+            let shrink_scale = object.support_shrinkage_scale(print);
+            for mv in object.model_object(print).volumes.iter().filter(|mv| mv.is_model_part()) {
+                let custom_facets = mv.supported_facets.get_facets_strict(mv.mesh(), type_); //just for support
+                if custom_facets.indices.is_empty() {
+                    continue;
+                }
+                let trafo = crate::geometry::geometry::eigen::transform_mul(&object.trafo_centered(), &mv.get_matrix(false, false, false, false));
+                let trafo: [f64; 16] = std::array::from_fn(|i| trafo[(i / 4, i % 4)]);
+                let vp_begin = vertical_points.as_deref().map_or(0, Vec::len);
+                // Support blockers or enforcers. Project downward facing painted areas upwards to their respective slicing plane.
+                if let Some(vertical_points) = vertical_points.as_deref_mut() {
+                    crate::triangle_mesh_slicer::append_vertical_points(&custom_facets, &trafo, vertical_points);
+                }
+                let zs = crate::layer::zs_from_layers(object.layers());
+                let (_, mut projected) = crate::triangle_mesh_slicer::slice_mesh_slabs_trafo(&custom_facets, &zs, &trafo, false, true, &|| {});
+                if shrink_scale != 1. {
+                    for point in projected.iter_mut().flatten().flat_map(|poly| poly.points.iter_mut()) {
+                        point.x = (point.x as f64 * shrink_scale) as i64;
+                        point.y = (point.y as f64 * shrink_scale) as i64;
+                    }
+                    for (point, _) in vertical_points.as_deref_mut().into_iter().flat_map(|points| points[vp_begin..].iter_mut()) {
+                        point[0] *= shrink_scale as f32;
+                        point[1] *= shrink_scale as f32;
+                    }
+                }
+                // Merge these projections with the output, layer by layer.
+                if out.is_empty() {
+                    *out = projected;
+                } else {
+                    for (out, projected) in out.iter_mut().zip(projected) {
+                        out.extend(projected);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The `determine_bridging_angle` lambda of `PrintObject::bridge_over_infill`

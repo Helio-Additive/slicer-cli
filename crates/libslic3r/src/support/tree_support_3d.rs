@@ -3364,9 +3364,9 @@ fn expolygons_provider(src: &[ExPolygon]) -> Polygons {
 ///
 /// `print_object.print()` is `print`; `print_object.print()->canceled()` is `canceled` (the crate's Print keeps
 /// its cancel state private, as `TreeSupport::canceled` of support/tree_support.rs says).
-/// `PrintObject::project_and_append_custom_facets` (PrintObject.cpp:6726-6765) is not ported over the faithful
-/// PrintObject: the caller hands it in as `custom_facets_projector` (the trait of support/tree_support.rs);
-/// without one the object counts as not painted, which is what the C++ does for a model without painted facets.
+/// `PrintObject::project_and_append_custom_facets` (PrintObject.cpp:6726-6765) comes in as `custom_facets_projector`
+/// (the trait of support/tree_support.rs, `print_object::faithful::PaintedSupports`); without one the object counts as
+/// not painted, which is what the C++ does for a model without painted facets.
 /// Both `tbb::parallel_for` are plain loops: every layer writes only its own slot. An exception of the C++
 /// (a flow that cannot be made, a cancellation while the modifier volumes are sliced) is the `Err`.
 pub fn generate_overhangs(
@@ -10911,10 +10911,15 @@ pub fn generate_support_material_bambu(
 ) -> crate::Result<()> {
     use crate::config::ConfigEnum;
     let sp = this.slicing_parameters().clone();
+    // PAINTED_SUPPORTS (faithful): the painted enforcers and blockers reach the supports. `=0`: they are left out.
+    let painted = crate::faithful_gate("PAINTED_SUPPORTS");
     let support_type = crate::print_config::enums::SupportType::from_int(crate::gcode::wipe_tower::cfg_enum(this.config(), "support_type"));
     if !crate::print_config::config_def::is_tree(support_type) {
-        return crate::support::support_material::material::PrintObjectSupportMaterial::new(this, print, &sp)
-            .and_then(|mut support_material| support_material.generate(this, fill_factory));
+        let mut support_material = crate::support::support_material::material::PrintObjectSupportMaterial::new(this, print, &sp)?;
+        if painted {
+            support_material.custom_facets_projector = Some(&crate::print_object::faithful::PaintedSupports);
+        }
+        return support_material.generate(this, fill_factory);
     }
     // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
     let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
@@ -10922,6 +10927,9 @@ pub fn generate_support_material_bambu(
     let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
     let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
     let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
+    if painted {
+        ts.custom_facets_projector = Some(Box::new(crate::print_object::faithful::PaintedSupports));
+    }
     ts.generate(fill_factory, &organic)
 }
 
