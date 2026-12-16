@@ -62,7 +62,7 @@ const FEATURE_FILAMENT_KEYS: [&str; 3] = ["wall_filament", "sparse_infill_filame
 /// mesh can use their assignments when all parts resolve to the same
 /// three physical feature slots. Mixed slots need per-layer component ordering.
 fn common_model_feature_slots(model: &crate::model::Model, config: &DynamicPrintConfig) -> Option<[usize; 3]> {
-    use crate::gcode::wipe_tower::{cfg_bools, cfg_floats};
+    use crate::gcode::wipe_tower::cfg_floats;
 
     // PrintApply.cpp 1649. Embedded settings from an unmarked 3MF may have
     // been ignored by the native-format importer.
@@ -70,11 +70,12 @@ fn common_model_feature_slots(model: &crate::model::Model, config: &DynamicPrint
     if count <= 1 {
         return None;
     }
+    let count = crate::engine::engine().num_total_filaments(count, config);
     let mut base = crate::print::faithful::static_config_defaults("PrintRegionConfig");
     for key in FEATURE_FILAMENT_KEYS {
         *base.opt_int_mut(key) = config.opt_int(key);
     }
-    let mixed = cfg_bools(config, "filament_is_mixed");
+    let mixed = crate::filament_mixer::filament_is_mixed(config);
     let mut selected = None;
     let mut variant = Vec::new();
     for object in &model.objects {
@@ -86,7 +87,8 @@ fn common_model_feature_slots(model: &crate::model::Model, config: &DynamicPrint
             return None;
         }
         for volume in &object.volumes {
-            if !volume.is_model_part() || !volume.printable() || volume.is_mm_painted() {
+            let painted = volume.is_mm_painted() && !crate::engine::engine().painted_objects_read_the_model();
+            if !volume.is_model_part() || !volume.printable() || painted {
                 return None;
             }
             // PrintObject.cpp 3742-3806 resolves the part over its object,
@@ -113,7 +115,7 @@ fn common_model_feature_slots(model: &crate::model::Model, config: &DynamicPrint
 fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintConfig) -> Option<u32> {
     let mut base = crate::print::faithful::static_config_defaults("PrintRegionConfig");
     *base.opt_int_mut("wall_loops") = config.opt_int("wall_loops");
-    let count = crate::gcode::wipe_tower::cfg_floats(config, "filament_diameter").len();
+    let count = crate::engine::engine().num_total_filaments(crate::gcode::wipe_tower::cfg_floats(config, "filament_diameter").len(), config);
     let mut selected = None;
     let mut variant = Vec::new();
     let mut overridden = false;
@@ -245,7 +247,9 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
     if object.layer_config_ranges.values().any(|config| !config.has("layer_height")) {
         return None;
     }
-    let params = slicing_parameters_for_object_height(config, object, Some(model), object_height, Vec::new());
+    // An object that makes up for the filaments' shrinkage gets its layers from [`ShrinkageCompensation`].
+    let uncompensated = crate::geometry::geometry::Vec3d::new(1., 1., 1.);
+    let params = slicing_parameters_for_object_height(config, object, Some(model), object_height, Vec::new(), &uncompensated);
     if params.has_raft() {
         return None;
     }
@@ -253,11 +257,11 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
     let mut object_config = crate::print::faithful::static_config_defaults("PrintObjectConfig");
     let keys = object_config.keys();
     let _ = object_config.apply_only(config, &keys, true);
-    let filaments = crate::gcode::wipe_tower::cfg_floats(config, "filament_diameter").len();
+    let filaments = crate::engine::engine().num_total_filaments(crate::gcode::wipe_tower::cfg_floats(config, "filament_diameter").len(), config);
     let object_config = crate::print_apply::object_config_from_model_object(&object_config, object, filaments, &mut Vec::new());
     let mut profile = Vec::new();
     let mut nozzle_range_reset = false;
-    FaithfulPrintObject::update_layer_height_profile(object, &params, &mut profile, &mut nozzle_range_reset);
+    FaithfulPrintObject::update_layer_height_profile(object, &params, &mut profile, &mut nozzle_range_reset, None);
     if nozzle_range_reset {
         // PrintObjectSlice.cpp:1102-1105 (a warning of the step).
         log::warn!("The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.");
@@ -267,6 +271,59 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
         return None;
     }
     Some((cfg_float(&object_config, "layer_height"), layers))
+}
+
+/// What the compensation of the filaments' shrinkage changes in the objects of a print, for an engine that has it
+/// (`Print::shrinkage_compensation()`), and the layers of objects whose filaments ask for other heights
+/// (`Engine::filaments_may_change_layer_heights()`).
+struct ShrinkageCompensation {
+    /// The scale of the objects along each axis.
+    scale: crate::geometry::geometry::Vec3d,
+    /// The layers of the model's objects (`PrintObject::slice()`: `update_layer_height_profile()`, `generate_object_layers()`);
+    /// none for an object on a raft, whose layers `Print::process()` lays.
+    object_layers: Vec<Option<Vec<f64>>>,
+}
+
+impl ShrinkageCompensation {
+    /// None where the objects keep their size and their layers.
+    fn of_print(model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>) -> Option<Self> {
+        let (model, settings) = (model?, settings?);
+        let full_config = crate::print::full_print_config_from_settings(settings);
+        let other_layers = crate::engine::engine().filaments_may_change_layer_heights(&full_config);
+        if !other_layers && !crate::engine::engine().filaments_compensate_shrinkage(&full_config) {
+            return None;
+        }
+        let print = crate::support::tree_support_3d::assemble_faithful_print(model, &full_config);
+        let scale = crate::engine::engine().print_shrinkage_compensation(&print);
+        if !other_layers && scale == crate::geometry::geometry::Vec3d::new(1., 1., 1.) {
+            return None;
+        }
+        let layers_of = |model_object: usize| {
+            use crate::config::ConfigBase;
+            let object = print.objects().iter().find(|object| object.m_model_object == model_object)?;
+            let params = object.slicing_parameters();
+            if params.has_raft() {
+                return None;
+            }
+            let mut profile = Vec::new();
+            crate::print::faithful::PrintObject::update_layer_height_profile(object.model_object(&print), params, &mut profile, &mut false, Some((&print, object)));
+            Some(crate::slicing::generate_object_layers(params, &profile, object.config().opt_bool("precise_z_height")))
+        };
+        Some(Self { scale, object_layers: (0..model.objects.len()).map(layers_of).collect() })
+    }
+
+    /// `Transformation::get_matrix_with_applied_shrinkage_compensation()` of an instance's matrix without its place on the
+    /// bed, as rows of the linear part and the translation.
+    fn apply(&self, trafo: &mut [f64; 12]) {
+        for (k, value) in trafo[..9].iter_mut().enumerate() {
+            *value *= self.scale[k / 3];
+        }
+        trafo[11] *= self.scale.z;
+    }
+
+    fn object_layers(&self, model_object: usize) -> Option<Vec<f64>> {
+        self.object_layers.get(model_object).cloned().flatten()
+    }
 }
 
 /// bbs_3mf.cpp 4576-4581 and 2261-2271: the importer loads a 3MF's project settings only when
@@ -2563,7 +2620,7 @@ fn slice_stl_print_files(
         resolve_project_printer(input, Some(settings_json), None, &mut settings_value, None)?;
     }
     // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
-    let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
+    let map_gate = crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
     let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
     let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
@@ -2646,7 +2703,7 @@ fn slice_stl_print_files(
     let mut more_places: Vec<(DesktopPlacement, String)> = Vec::new();
     let mut result_objects: Vec<serde_json::Value> = Vec::new();
     let mut label_ids: Vec<usize> = Vec::new();
-    let desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
+    let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
             let (offsets, objects, labels, tower) =
                 cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json)?;
@@ -2802,6 +2859,11 @@ fn slice_stl_print_files(
         }
     }
 
+    let shrinkage = ShrinkageCompensation::of_print(live_brim_model.as_ref(), raw_settings_json.as_ref());
+    if let Some(shrinkage) = &shrinkage {
+        desktop_place.iter_mut().chain(more_places.iter_mut().map(|(place, _)| place)).for_each(|place| place.compensate_shrinkage(shrinkage));
+    }
+
     // Create PrintObject — slicing happens internally during Print::process().
     info!("Creating PrintObject...");
     let more_object_config = object_config.clone();
@@ -2809,10 +2871,10 @@ fn slice_stl_print_files(
     if let Some(place) = desktop_place {
         // The volume-local mesh goes through the exact composed f32 slicing
         // transform (SLICE_VOLUME_TRAFO, R805), as the 3MF path's volumes do.
-        print_object.paint_tb_trafo = Some(place.trafo16);
-        print_object.raw_local_mesh = Some(place.local_mesh);
-        print_object.slice_center_override = Some(place.center_mm);
-        print_object.occlusion_place = Some((place.volume_offset, place.object_translation));
+        place.place_object(&mut print_object);
+    }
+    if let Some(shrinkage) = &shrinkage {
+        print_object.object_layers = shrinkage.object_layers(0);
     }
 
     // R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): main.cpp 11941-11970, before the plate is validated.
@@ -2828,11 +2890,8 @@ fn slice_stl_print_files(
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
     // `clearance_violation` event (main.cpp 11997-12033; CLI_CLEARANCE_VIOLATION_EVENT), on the Model whose volumes
     // carry their hulls (above). Without the hulls, and for one file, there is none.
-    let clearance_event = if !more_places.is_empty() && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS") {
-        clearance_violation_event(live_brim_model.as_ref(), raw_settings_json.as_ref())
-    } else {
-        None
-    };
+    let several_files = !more_places.is_empty() && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS");
+    let clearance_event = clearance_violation_event(live_brim_model.as_ref(), raw_settings_json.as_ref(), several_files);
     // Create Print and add object.
     info!("Creating Print...");
     let mut print = Print::new();
@@ -2841,6 +2900,9 @@ fn slice_stl_print_files(
     print.apply(print_config, region_config);
     print.raw_settings = raw_settings_json;
     print.config_block_settings = config_block_settings_json;
+    if let Some(shrinkage) = &shrinkage {
+        print.object_shrinkage_compensation = shrinkage.scale;
+    }
     print.cli_profile_parent = parent;
     print.cli_fill_density = overrides.and_then(|o| o.fill_density);
     print.cli_bed_temperature = overrides.and_then(|o| o.values.get("bed_temperature")?.parse().ok());
@@ -2883,10 +2945,10 @@ fn slice_stl_print_files(
         // The object's index in the live Model (the brim and support steps find it by it).
         other.model_object_id = k + 1;
         other.label_id = label_ids.get(k + 1).copied().unwrap_or_else(|| cli_model_files_label_id(file_count, k + 1));
-        other.paint_tb_trafo = Some(place.trafo16);
-        other.raw_local_mesh = Some(place.local_mesh);
-        other.slice_center_override = Some(place.center_mm);
-        other.occlusion_place = Some((place.volume_offset, place.object_translation));
+        place.place_object(&mut other);
+        if let Some(shrinkage) = &shrinkage {
+            other.object_layers = shrinkage.object_layers(k + 1);
+        }
         print.add_object(other);
     }
 
@@ -3054,7 +3116,9 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
 /// SEQUENTIAL_CLEARANCE_LIVE: the job's Model, the full configuration of its settings). FIDELITY-NOTE: taken
 /// whenever the print is by object with several objects; the pin computes it only when validate reaches the
 /// check (no earlier error of the job).
-fn clearance_violation_event(model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>) -> Option<String> {
+fn clearance_violation_event(
+    model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>, several_objects: bool,
+) -> Option<String> {
     if !crate::faithful_gate("CLI_CLEARANCE_VIOLATION_EVENT") || !crate::faithful_gate("SEQUENTIAL_CLEARANCE_LIVE") {
         return None;
     }
@@ -3067,13 +3131,7 @@ fn clearance_violation_event(model: Option<&crate::model::Model>, settings: Opti
             return None;
         }
     }
-    let mut fp = crate::support::tree_support_3d::assemble_faithful_print(model, &full);
-    if fp.m_objects.len() <= 1 {
-        return None;
-    }
-    let mut polygons = Vec::new();
-    let mut height_polygons = Vec::new();
-    let _ = crate::print::faithful::Print::sequential_print_clearance_valid(&mut fp, Some(&mut polygons), Some(&mut height_polygons));
+    let (polygons, height_polygons) = crate::engine::engine().print_by_object_collisions(model, &full, several_objects);
     if polygons.is_empty() && height_polygons.is_empty() {
         return None;
     }
@@ -3577,6 +3635,38 @@ struct DesktopPlacement {
     object_translation: [f64; 3],
     /// The instance's xy offset: the bed centre, or (several model files, R1032) where the arrangement put it.
     instance_xy: (f64, f64),
+    /// `trafo_centered()` of an object that makes up for the filaments' shrinkage, which is no translation.
+    compensated_trafo: Option<[f64; 12]>,
+}
+
+impl DesktopPlacement {
+    fn compensate_shrinkage(&mut self, shrinkage: &ShrinkageCompensation) {
+        if shrinkage.scale == crate::geometry::geometry::Vec3d::new(1., 1., 1.) {
+            return;
+        }
+        let object = self.object_translation;
+        let mut trafo_centered = [1., 0., 0., 0., 1., 0., 0., 0., 1., object[0], object[1], object[2]];
+        shrinkage.apply(&mut trafo_centered);
+        let t = compose12_rows(&self.volume_matrix(), &trafo_centered);
+        self.trafo16 = [t[0], t[1], t[2], t[9], t[3], t[4], t[5], t[10], t[6], t[7], t[8], t[11], 0., 0., 0., 1.];
+        self.compensated_trafo = Some(trafo_centered);
+    }
+
+    fn volume_matrix(&self) -> [f64; 12] {
+        let volume = self.volume_offset;
+        [1., 0., 0., 0., 1., 0., 0., 0., 1., volume[0], volume[1], volume[2]]
+    }
+
+    /// The frame of the object's slices and of the seam placer's mesh.
+    fn place_object(self, print_object: &mut PrintObject) {
+        print_object.paint_tb_trafo = Some(self.trafo16);
+        print_object.slice_center_override = Some(self.center_mm);
+        match self.compensated_trafo {
+            Some(trafo) => print_object.occlusion_volumes = Some((vec![(self.local_mesh.clone(), self.volume_matrix(), false)], trafo)),
+            None => print_object.occlusion_place = Some((self.volume_offset, self.object_translation)),
+        }
+        print_object.raw_local_mesh = Some(self.local_mesh);
+    }
 }
 
 /// The Model `slicer_cli` holds for one placed model file (gate `TREE_SUPPORT_ORGANIC_PIN`, R933): what the pin's
@@ -3837,6 +3927,7 @@ fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> Desktop
         volume_offset: vo,
         object_translation: [-(co.0 as f64 * sf), -(co.1 as f64 * sf), inst_z],
         instance_xy,
+        compensated_trafo: None,
     }
 }
 
@@ -3930,6 +4021,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         identify_ids,
         mmu_facets,
         seam_facets,
+        fuzzy_skin_facets,
         negative_mesh,
         paint_segments,
         paint_raw_vertices,
@@ -4022,7 +4114,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     if nozzle.is_some() || (crate::faithful_gate("PROJECT_PRINTER_PROFILE") && settings_override.is_some()) {
         resolve_project_printer(input, settings_override, embedded_settings.as_deref(), &mut settings_value, imported.as_ref().map(|loaded| &loaded.config))?;
     }
-    let map_gate = crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING") && crate::faithful_gate("PLATE_FILAMENT_ROUTING");
+    let map_gate = crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING") && crate::faithful_gate("PLATE_FILAMENT_ROUTING");
     let supplied = map_gate && settings_override.is_some() && read_external_nozzle_map(&mut settings_value);
     let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(settings_override, &mut settings_value)?;
@@ -4051,7 +4143,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     // main.cpp 10430-10518. Until slicing selects individual plates, only a
     // single imported plate gives the merged model a unique physical map.
     let multi_extruder = crate::gcode::wipe_tower::cfg_floats(&config, "nozzle_diameter").len() > 1;
-    if crate::faithful_gate("PLATE_FILAMENT_ROUTING") && multi_extruder {
+    if crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("PLATE_FILAMENT_ROUTING") && multi_extruder {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
@@ -4096,7 +4188,9 @@ pub fn slice_3mf_to_gcode_for_cli(
         && crate::faithful_gate("REGION_CONFIG_FILAMENT_CLAMP");
     let global_slots = FEATURE_FILAMENT_KEYS.map(|key| config.opt_int(key).max(1));
     let separate_roles = global_slots.iter().any(|&slot| slot != global_slots[0]);
-    let needs_filament = (scoped.filament || (route_features && separate_roles)) && mmu_facets.is_empty()
+    let own_painted_regions = !crate::engine::engine().painted_regions_of_every_filament();
+    let reads_model = mmu_facets.is_empty() || crate::engine::engine().painted_objects_read_the_model();
+    let needs_filament = (scoped.filament || (route_features && separate_roles)) && reads_model
         && ["filament_diameter", "filament_colour"].iter().any(|key|
             settings_value[*key].as_array().is_some_and(|values| values.len() > 1));
     // R1022 (gate LIVE_OBJECT_LAYER_HEIGHTS): an object's own layer height,
@@ -4115,7 +4209,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
     // R1024 (gate LIVE_BRIM_PIN): the project's Model for the pin's brim (Print.cpp 2749-2760), as on
     // the STL path. The live 3MF path slices one merged object, so only a model of one object.
-    let live_brim_model = if crate::faithful_gate("LIVE_BRIM_PIN") && mmu_facets.is_empty() {
+    let live_brim_model = if crate::faithful_gate("LIVE_BRIM_PIN") && reads_model {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
@@ -4126,7 +4220,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     };
     // R1025 (gate TREE_SUPPORT_ORGANIC_PIN): the project's Model for the support step (the tree support
     // types run on a faithful Print made from it, print.rs), as the STL path hands over its own.
-    let support_model = if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN") && mmu_facets.is_empty() && settings_ask_tree_support(&settings_value) {
+    let support_model = if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN") && reads_model && settings_ask_tree_support(&settings_value) {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
         }
@@ -4177,7 +4271,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         if needs_filament {
             model_slots = common_model_feature_slots(&model, &full);
             if model_slots.is_some_and(|[wall, sparse, solid]| wall != sparse || wall != solid)
-                && (crate::gcode::wipe_tower::cfg_bools(&full, "filament_is_mixed").contains(&true)
+                && (crate::filament_mixer::filament_is_mixed(&full).contains(&true)
                     || model.plates_custom_gcodes.values().any(|plate| {
                         plate.gcodes.iter().any(|item| item.gcode_type == crate::custom_g_code::Type::ToolChange)
                     }))
@@ -4236,11 +4330,12 @@ pub fn slice_3mf_to_gcode_for_cli(
         }
     }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
+    let project_model = live_brim_model.as_ref().or(extruders_model.as_ref());
     settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
-            model: live_brim_model.as_ref(),
-            objects: live_brim_model.as_ref().map_or(1, |model| model.objects.len()),
+            model: project_model,
+            objects: project_model.map_or(1, |model| model.objects.len()),
             model_file: false,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
             arranged: false,
@@ -4248,6 +4343,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         },
     )?;
     let raw_settings_json = Some(settings_value.clone());
+    let shrinkage = ShrinkageCompensation::of_print(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref());
     let (mut print_config, mut object_config, mut region_config) = load_bambustudio_settings(&settings_value)?;
     // R1024 (gate LIVE_BRIM_PIN, with the project's Model): an auto_brim keeps its width, as on the
     // STL path (PrintObject::has_brim, Print.cpp 752-755; Brim.cpp works the width out).
@@ -4264,16 +4360,21 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
     if let Some(walls) = model_walls {
         region_config.perimeters = walls;
+        region_config.engine_options.set_deserialize("wall_loops", &walls.to_string());
     }
     let route_features = route_features && !print_config.flush_into_objects
         && !object_config.enable_support && object_config.enforce_support_layers == 0
         && object_config.raft_layers == 0;
-    let model_slots = model_slots.filter(|slots| slots.iter().all(|&slot| slot <= print_config.num_filaments()));
+    let num_total_filaments = print_config.engine_options.num_total_filaments(print_config.num_filaments());
+    let model_slots = model_slots.filter(|slots| slots.iter().all(|&slot| slot <= num_total_filaments));
     if let Some([wall, sparse, solid]) = model_slots {
         if route_features || (wall == sparse && wall == solid) {
             region_config.wall_filament = wall;
             region_config.sparse_infill_filament = sparse;
             region_config.solid_infill_filament = solid;
+            for (key, slot) in [("wall_filament", wall), ("sparse_infill_filament", sparse), ("solid_infill_filament", solid)] {
+                region_config.engine_options.set_deserialize(key, &slot.to_string());
+            }
         }
     }
 
@@ -4442,7 +4543,11 @@ pub fn slice_3mf_to_gcode_for_cli(
                 placed_minz = placed_minz.min(pz);
             }
         }
-        let dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
+        let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
+        if let Some(shrinkage) = &shrinkage {
+            shrinkage.apply(&mut b0);
+            dz *= shrinkage.scale.z;
+        }
         let (cx, cy) = ((bxl + bxh) * 0.5, (byl + byh) * 0.5);
         // Point::new_scale = coord_t(val / SCALING_FACTOR): TRUNCATION.
         let ox = (cx / crate::libslic3r::scaling_factor()) as i64;
@@ -4577,7 +4682,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         // R768 — strict per-state sub-meshes for top/bottom painted propagation
         // (C++ get_facets_strict over states 0..num_extruders incl. state 0 =
         // the unpainted rest, MMS.cpp:1354-1356).
-        for state_i in 0..=(print_config.num_filaments() as u8) {
+        for state_i in 0..=(num_total_filaments as u8) {
             let state = crate::triangle_selector::EnforcerBlockerType(state_i as i8);
             let its = selector.get_facets_strict(state);
             if !its.indices.is_empty() {
@@ -4605,7 +4710,10 @@ pub fn slice_3mf_to_gcode_for_cli(
         _ => (region_config, object_config),
     };
     let mut print_object = PrintObject::with_config(mesh, object_config);
-    print_object.object_layers = object_layering.map(|(_, layers)| layers);
+    print_object.object_layers = match &shrinkage {
+        Some(shrinkage) => shrinkage.object_layers(0),
+        None => object_layering.map(|(_, layers)| layers),
+    };
     // The first instance's identify_id drives the `; OBJECT_ID:` comments.
     if let Some(&id) = identify_ids.first() {
         print_object.label_id = id;
@@ -4658,36 +4766,24 @@ pub fn slice_3mf_to_gcode_for_cli(
         // oracle's trafo_centered() has trafo()'s Z alone.
         let mut tc_occlusion = tc;
         tc_occlusion[11] = paint_trafo_z.unwrap_or(tc[11]);
-        // gather_enforcers_blockers (SeamPlacer.cpp:645-668): the painted seam
-        // facets of the volume, in its own coordinates, through
-        // `trafo_centered() * get_matrix()` (the product in double).
         if !seam_facets.is_empty() {
-            let mut selector = crate::triangle_selector::TriangleSelector::new(local.clone(), 0.0);
-            selector.deserialize(
-                &seam_facets.data,
-                false,
-                crate::triangle_selector::EnforcerBlockerType::EXTRUDER_MAX,
-                crate::triangle_selector::EnforcerBlockerType::NONE,
-                crate::triangle_selector::EnforcerBlockerType::NONE,
-            );
-            let m = compose12_rows(&paint_segments[0].2, &tc_occlusion);
-            let through = |mut its: crate::triangle_mesh::indexed_triangle_set| {
-                for v in its.vertices.iter_mut() {
-                    let (x, y, z) = (v.x as f64, v.y as f64, v.z as f64);
-                    v.x = (m[0] * x + m[1] * y + m[2] * z + m[9]) as f32;
-                    v.y = (m[3] * x + m[4] * y + m[5] * z + m[10]) as f32;
-                    v.z = (m[6] * x + m[7] * y + m[8] * z + m[11]) as f32;
-                }
-                its
-            };
-            let enforcers = through(selector.get_facets(crate::triangle_selector::EnforcerBlockerType::ENFORCER));
-            let blockers = through(selector.get_facets(crate::triangle_selector::EnforcerBlockerType::BLOCKER));
-            print_object.seam_facets = Some((enforcers, blockers));
+            print_object.seam_facets = Some(painted_seam(local, &seam_facets, &paint_segments[0].2, &tc_occlusion));
         }
         print_object.occlusion_volumes = Some((volumes, tc_occlusion));
     }
     print_object.painted_submeshes_strict = painted_submeshes_strict;
-    print_object.num_total_filaments = print_config.num_filaments();
+    // Painted fuzzy skin, for an engine that splits the slices by it.
+    let reads_fuzzy_paint = crate::engine::engine().apply_fuzzy_skin_segmentation().is_some();
+    if reads_fuzzy_paint && !fuzzy_skin_facets.is_empty() {
+        let (Some(pair), Some(local)) = (&paint_pair, print_object.raw_local_mesh.as_ref()) else {
+            anyhow::bail!(SEVERAL_PAINTED_PARTS);
+        };
+        print_object.fuzzy_skin_submesh = Some(painted_fuzzy_skin(local, &fuzzy_skin_facets, pair));
+    }
+    if own_painted_regions && scoped.region_geometry && (!print_object.painted_submeshes.is_empty() || print_object.fuzzy_skin_submesh.is_some()) {
+        anyhow::bail!(SEVERAL_PAINTED_PARTS);
+    }
+    print_object.num_total_filaments = num_total_filaments;
     // R704 — negative volumes travel with the object and are subtracted per
     // layer in PrintObject::slice (gate NEGATIVE_VOLUMES). They are NOT merged
     // into `mesh`: C++ keeps them as separate ModelVolumes and does the
@@ -4713,6 +4809,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let first = live_regions.next().unwrap_or(region_config);
     let split_geometry = !live_regions.as_slice().is_empty();
     let job_filament_count = print_config.num_filaments();
+    let filament_options = print_config.engine_options.clone();
     print.apply(print_config, first);
     print.add_geometry_regions(live_regions);
     print.region_filaments_resolved = route_features && model_slots.is_some();
@@ -4730,21 +4827,30 @@ pub fn slice_3mf_to_gcode_for_cli(
     if (!painting_extruders.is_empty() || extra_painted)
         && job_filament_count > 1
         && crate::faithful_gate("PAINTED_REGIONS_EVERY_FILAMENT")
+        && crate::engine::engine().painted_regions_of_every_filament()
     {
         painting_extruders = (1..=job_filament_count.min(u8::MAX as usize) as u8).collect();
     }
+    // Every object has the regions of its own paint where they are not those of every filament.
+    if own_painted_regions {
+        painting_extruders = crate::print_apply::painting_extruders_of_states(&painting_extruders, job_filament_count, &filament_options);
+    }
+    let plain_region_config = print.get_print_region(0).config().clone();
     if !painting_extruders.is_empty() {
         print.install_painted_regions(&painting_extruders);
     }
+    if print_object.fuzzy_skin_submesh.is_some() {
+        print_object.fuzzy_skin_painted_regions = print.install_fuzzy_skin_painted_regions();
+    }
     // R1048 CLI_CLEARANCE_VIOLATION_EVENT: on the Model the live validation checks (print.rs SEQUENTIAL_CLEARANCE_LIVE).
     // Only for a live print of several objects, the one the live validation checks.
-    let clearance_event = if several_objects {
-        clearance_violation_event(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref())
-    } else {
-        None
-    };
+    let clearance_event =
+        clearance_violation_event(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref(), several_objects);
     print.raw_settings = raw_settings_json;
     print.config_block_settings = config_block_settings_json;
+    if let Some(shrinkage) = &shrinkage {
+        print.object_shrinkage_compensation = shrinkage.scale;
+    }
     print.cli_profile_parent = parent;
     print.cli_fill_density = overrides.and_then(|o| o.fill_density);
     print.cli_bed_temperature = overrides.and_then(|o| o.values.get("bed_temperature")?.parse().ok());
@@ -4773,6 +4879,28 @@ pub fn slice_3mf_to_gcode_for_cli(
     // instance (model_settings.config's identify_id, in the same order).
     for (k, item) in extra_items.into_iter().enumerate() {
         let label_id = item_ids.get(k + 1).copied().flatten().or_else(|| identify_ids.get(k + 1).copied());
+        let fuzzy_painted = reads_fuzzy_paint && !item.fuzzy_skin_facets.is_empty();
+        if fuzzy_painted && object_parts.contains(&true) {
+            anyhow::bail!(SEVERAL_PAINTED_PARTS);
+        }
+        if own_painted_regions
+            && (print.objects()[0].num_printing_regions() > 1 || !item.mmu_facets.is_empty() || fuzzy_painted)
+            && !object_parts.contains(&true)
+        {
+            let keys = own_settings.get(k + 1).cloned().unwrap_or_default();
+            let (region, object) = if own_settings_any {
+                threemf_object_configs(&keys, &base_region_config, &base_object_config).context("an object's own settings")?
+            } else {
+                (plain_region_config.clone(), extra_object_config.clone())
+            };
+            let painting_extruders =
+                crate::print_apply::painting_extruders_of_states(&painted_filaments(&item.mesh, &item.mmu_facets), job_filament_count, &filament_options);
+            let object = threemf_extra_print_object(
+                item, object, num_total_filaments, label_id, k + 1, item_volumes.get(k + 1).copied().flatten(), shrinkage.as_ref(),
+            );
+            print.add_painted_object(object, region, &painting_extruders);
+            continue;
+        }
         if own_settings_any {
             // R1043 THREEMF_OBJECT_OWN_SETTINGS: this object's region and object configs, its own keys over the print's
             // (an object without keys of its own takes the print's), its regions its own (Print::add_object_with_regions).
@@ -4789,7 +4917,7 @@ pub fn slice_3mf_to_gcode_for_cli(
             };
             let split = regions.len() > 1;
             print.add_object_with_regions(
-                threemf_extra_print_object(item, object, job_filament_count, label_id, k + 1, item_volumes.get(k + 1).copied().flatten()),
+                threemf_extra_print_object(item, object, num_total_filaments, label_id, k + 1, item_volumes.get(k + 1).copied().flatten(), shrinkage.as_ref()),
                 regions,
             );
             if split {
@@ -4799,10 +4927,11 @@ pub fn slice_3mf_to_gcode_for_cli(
             print.add_object(threemf_extra_print_object(
                 item,
                 extra_object_config.clone(),
-                job_filament_count,
+                num_total_filaments,
                 label_id,
                 k + 1,
                 item_volumes.get(k + 1).copied().flatten(),
+                shrinkage.as_ref(),
             ));
         }
     }
@@ -4957,6 +5086,8 @@ pub struct Parsed3mfModel {
     pub mmu_facets: FacetsAnnotation,
     /// Painted seam state per merged-mesh triangle (`ModelVolume::seam_facets`).
     pub seam_facets: FacetsAnnotation,
+    /// Painted fuzzy skin per merged-mesh triangle (`ModelVolume::fuzzy_skin_facets`).
+    pub fuzzy_skin_facets: FacetsAnnotation,
     /// R786 — per printable instantiation: (merged-vertex offset, vertex count,
     /// composed loader transform row-major 3x4). Together with the RAW vertices
     /// (below) this reconstructs native's paint frame: local = f32(raw) −
@@ -4985,6 +5116,8 @@ pub struct Loaded3mf {
     pub mmu_facets: FacetsAnnotation,
     /// Painted-seam annotation, merged-mesh triangle order.
     pub seam_facets: FacetsAnnotation,
+    /// Painted fuzzy skin, merged-mesh triangle order.
+    pub fuzzy_skin_facets: FacetsAnnotation,
     /// R703 — merged NEGATIVE-volume mesh (`subtype="negative_part"` in
     /// `Metadata/model_settings.config`), transforms applied exactly as for the
     /// printable mesh. Empty when the model declares none.
@@ -5048,7 +5181,7 @@ fn threemf_several_plain_items(input: &Path) -> (Vec<Parsed3mfModel>, Vec<Vec<(S
     let parts_gate = crate::faithful_gate("THREEMF_OBJECT_OWN_SETTINGS") && crate::faithful_gate("THREEMF_OBJECT_PARTS");
     let plain = |item: &Parsed3mfModel| {
         (painted_gate || item.mmu_facets.is_empty())
-            && item.seam_facets.is_empty()
+            && (item.seam_facets.is_empty() || crate::engine::engine().painted_objects_read_the_model())
             && (parts_gate || (item.negative_segments.is_empty() && item.negative_mesh.vertex_count() == 0))
             && item.paint_segments.len() == 1
             && item.paint_segments[0].0 == 0
@@ -5160,6 +5293,31 @@ fn threemf_object_own_settings(input: &Path) -> Option<Vec<Vec<(String, String)>
     threemf_object_settings_and_parts(input, false).map(|(own, _)| own)
 }
 
+/// The settings of a project (the text of `Metadata/project_settings.config`) that tell how many filaments it has, for
+/// `Engine::max_filament_id_of_project`.
+fn project_filament_settings(text: Option<&str>) -> crate::print_config::config_def::DynamicPrintConfig {
+    use crate::config::{ConfigOptionFloats, ConfigOptionString, ConfigOptionStrings};
+    let mut config = crate::print_config::config_def::DynamicPrintConfig::default();
+    let Some(serde_json::Value::Object(project)) = text.and_then(|text| serde_json::from_str(text).ok()) else { return config };
+    for (key, value) in project {
+        match (key.as_str(), value) {
+            ("filament_settings_id" | "filament_colour" | "filament_ids" | "default_filament_colour", serde_json::Value::Array(values)) => {
+                let values = values.iter().map(|value| value.as_str().unwrap_or_default().to_string()).collect();
+                config.set_key_value(&key, Box::new(ConfigOptionStrings::from_values(values)));
+            }
+            ("nozzle_diameter", serde_json::Value::Array(values)) => {
+                let values = values.iter().filter_map(|value| value.as_str()?.parse().ok()).collect();
+                config.set_key_value(&key, Box::new(ConfigOptionFloats::from_values(values)));
+            }
+            ("mixed_filament_definitions", serde_json::Value::String(value)) => {
+                config.set_key_value(&key, Box::new(ConfigOptionString::with_value(value)));
+            }
+            _ => {}
+        }
+    }
+    config
+}
+
 /// [`threemf_object_own_settings`]; with `allow_parts` (R1044 THREEMF_OBJECT_PARTS) modifier parts and parts with
 /// settings of their own are taken too, and the second list says per build item whether its object has them (its
 /// regions then come from a ModelGeometryRegions plan of its own).
@@ -5176,10 +5334,8 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
     let settings = read(&mut archive, "Metadata/model_settings.config").unwrap_or_default();
     // bbs_3mf.cpp 2676-2685: an object's `extruder` of 0 or past the project's filaments (filament_settings_id's size)
     // is filament 1 on load.
-    let max_filament_id = read(&mut archive, "Metadata/project_settings.config")
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|j| j.get("filament_settings_id").and_then(|v| v.as_array()).map(|a| a.len() as i32))
-        .unwrap_or(i32::MAX);
+    let project_text = read(&mut archive, "Metadata/project_settings.config");
+    let max_filament_id = crate::engine::engine().max_filament_id_of_project(&project_filament_settings(project_text.as_deref()));
     const PART_KEYS: [&str; 8] = [
         "name", "matrix", "source_file", "source_object_id", "source_volume_id", "source_offset_x", "source_offset_y",
         "source_offset_z",
@@ -5267,7 +5423,7 @@ fn threemf_object_settings_and_parts(input: &Path, allow_parts: bool) -> Option<
                             match key.as_str() {
                                 "name" => {}
                                 "extruder" => match value.trim().parse::<i32>().ok() {
-                                    Some(n) if n <= 1 => {}
+                                    Some(n) if n < 1 || (n == 1 && crate::engine::engine().front_end_takes_filament_one_as_default()) => {}
                                     // R1044 THREEMF_OBJECT_EXTRUDER_CLAMP (faithful): bbs_3mf.cpp 2676-2685, a slot past
                                     // the project's filaments is filament 1; `=0`, refused.
                                     Some(n) if n > max_filament_id && crate::faithful_gate("THREEMF_OBJECT_EXTRUDER_CLAMP") => {}
@@ -5419,9 +5575,11 @@ fn threemf_build_item_identify_ids(input: &Path) -> Vec<Option<usize>> {
 /// volume of the seam placer (SeamPlacer.cpp 577-606).
 fn threemf_extra_print_object(
     item: Parsed3mfModel, object_config: PrintObjectConfig, num_filaments: usize, label_id: Option<usize>, model_object_id: usize,
-    volume_count: Option<usize>,
+    volume_count: Option<usize>, shrinkage: Option<&ShrinkageCompensation>,
 ) -> PrintObject {
-    let Parsed3mfModel { mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, mmu_facets, .. } = item;
+    let Parsed3mfModel {
+        mut mesh, paint_segments, paint_raw_vertices, paint_instance_matrix, mmu_facets, seam_facets, fuzzy_skin_facets, ..
+    } = item;
     {
         let bbox = mesh.bounding_box();
         mesh.translate(Point3F { x: 0.0, y: 0.0, z: -bbox.min.z });
@@ -5513,7 +5671,12 @@ fn threemf_extra_print_object(
             placed_minz = placed_minz.min(pz);
         }
     }
-    let dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
+    let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
+    if let Some(shrinkage) = shrinkage {
+        shrinkage.apply(&mut b0);
+        dz *= shrinkage.scale.z;
+        print_object.object_layers = shrinkage.object_layers(model_object_id);
+    }
     let (cx, cy) = ((bxl + bxh) * 0.5, (byl + byh) * 0.5);
     let ox = (cx / crate::libslic3r::scaling_factor()) as i64;
     let oy = (cy / crate::libslic3r::scaling_factor()) as i64;
@@ -5542,24 +5705,30 @@ fn threemf_extra_print_object(
     let local = TriangleMesh::from_parts(raw32, tris);
     let mut tc_occlusion = tc;
     tc_occlusion[11] = paint_trafo_z;
+    if !seam_facets.is_empty() {
+        print_object.seam_facets = Some(painted_seam(&local, &seam_facets, &paint_segments[0].2, &tc_occlusion));
+    }
     print_object.occlusion_volumes = Some((vec![(local.clone(), paint_segments[0].2, false)], tc_occlusion));
     // R1047 THREEMF_SEVERAL_PAINTED_OBJECTS: this object's own paint, as the first object's is taken
     // (slice_3mf_to_gcode_for_cli, R787 / R768: the selector on the volume-local mesh, the facets then through the f32
     // pair trafo() * volume matrix; the strict meshes local). A print of one filament does not read the paint
     // (PrintApply.cpp 1017, 1649; MM_PAINT_NEEDS_TWO_FILAMENTS).
+    let a16: [f64; 16] = [
+        b0[0], b0[1], b0[2], b0[9],
+        b0[3], b0[4], b0[5], b0[10],
+        b0[6], b0[7], b0[8], b0[11] + dz,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let b16: [f64; 16] = [
+        c[0], c[1], c[2], c[9],
+        c[3], c[4], c[5], c[10],
+        c[6], c[7], c[8], c[11],
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    if crate::engine::engine().apply_fuzzy_skin_segmentation().is_some() && !fuzzy_skin_facets.is_empty() {
+        print_object.fuzzy_skin_submesh = Some(painted_fuzzy_skin(&local, &fuzzy_skin_facets, &(a16, b16)));
+    }
     if crate::faithful_gate("THREEMF_SEVERAL_PAINTED_OBJECTS") && !mmu_facets.is_empty() && num_filaments > 1 {
-        let a16: [f64; 16] = [
-            b0[0], b0[1], b0[2], b0[9],
-            b0[3], b0[4], b0[5], b0[10],
-            b0[6], b0[7], b0[8], b0[11] + dz,
-            0.0, 0.0, 0.0, 1.0,
-        ];
-        let b16: [f64; 16] = [
-            c[0], c[1], c[2], c[9],
-            c[3], c[4], c[5], c[10],
-            c[6], c[7], c[8], c[11],
-            0.0, 0.0, 0.0, 1.0,
-        ];
         let mut selector = crate::triangle_selector::TriangleSelector::new(local.clone(), 0.0);
         selector.deserialize(
             &mmu_facets.data,
@@ -5600,6 +5769,68 @@ fn threemf_extra_print_object(
     }
     print_object.raw_local_mesh = Some(local);
     print_object
+}
+
+/// An object of several parts, or with modifiers or height ranges, that is painted: the live path has the frame of one part only.
+const SEVERAL_PAINTED_PARTS: &str =
+    "an object with several parts, modifiers or height ranges that is painted with filaments or fuzzy skin is not in the Rust program yet; use the C++ program";
+
+/// gather_enforcers_blockers (SeamPlacer.cpp:645-668): the painted seam facets of a volume (`local` is its mesh in its
+/// own coordinates, `volume` its matrix), enforcers and blockers, through `trafo_centered() * get_matrix()` (the product
+/// in double).
+fn painted_seam(
+    local: &TriangleMesh,
+    facets: &FacetsAnnotation,
+    volume: &[f64; 12],
+    trafo_centered: &[f64; 12],
+) -> (crate::triangle_mesh::indexed_triangle_set, crate::triangle_mesh::indexed_triangle_set) {
+    let mut selector = crate::triangle_selector::TriangleSelector::new(local.clone(), 0.0);
+    selector.deserialize(
+        &facets.data,
+        false,
+        crate::triangle_selector::EnforcerBlockerType::EXTRUDER_MAX,
+        crate::triangle_selector::EnforcerBlockerType::NONE,
+        crate::triangle_selector::EnforcerBlockerType::NONE,
+    );
+    let m = compose12_rows(volume, trafo_centered);
+    let through = |mut its: crate::triangle_mesh::indexed_triangle_set| {
+        for v in its.vertices.iter_mut() {
+            let (x, y, z) = (v.x as f64, v.y as f64, v.z as f64);
+            v.x = (m[0] * x + m[1] * y + m[2] * z + m[9]) as f32;
+            v.y = (m[3] * x + m[4] * y + m[5] * z + m[10]) as f32;
+            v.z = (m[6] * x + m[7] * y + m[8] * z + m[11]) as f32;
+        }
+        its
+    };
+    let enforcers = through(selector.get_facets(crate::triangle_selector::EnforcerBlockerType::ENFORCER));
+    let blockers = through(selector.get_facets(crate::triangle_selector::EnforcerBlockerType::BLOCKER));
+    (enforcers, blockers)
+}
+
+/// The facets of the part `local` that are painted with fuzzy skin, through the two matrices `trafo() * get_matrix()` in
+/// float, as `segmentation_by_painting()` (MultiMaterialSegmentation.cpp) reads `ModelVolume::fuzzy_skin_facets`.
+fn painted_fuzzy_skin(local: &TriangleMesh, facets: &FacetsAnnotation, (trafo, volume): &([f64; 16], [f64; 16])) -> crate::normal_utils::indexed_triangle_set {
+    use crate::triangle_selector::{EnforcerBlockerType, TriangleSelector};
+    let mut selector = TriangleSelector::new(local.clone(), 0.0);
+    selector.deserialize(&facets.data, false, EnforcerBlockerType::EXTRUDER_MAX, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
+    let mut its = selector.get_facets(EnforcerBlockerType::ENFORCER);
+    let flat: Vec<f32> = its.vertices.iter().flat_map(|v| [v.x, v.y, v.z]).collect();
+    let out = crate::triangle_mesh_slicer::transform_verts_affine_f32_pair(trafo, volume, &flat);
+    for (v, moved) in its.vertices.iter_mut().zip(out.chunks_exact(3)) {
+        (v.x, v.y, v.z) = (moved[0], moved[1], moved[2]);
+    }
+    its
+}
+
+/// The filaments (counted from 1) a painted mesh is painted with: the used states of its `mmu_segmentation_facets`.
+fn painted_filaments(mesh: &TriangleMesh, mmu_facets: &FacetsAnnotation) -> Vec<u8> {
+    if mmu_facets.is_empty() {
+        return Vec::new();
+    }
+    use crate::triangle_selector::{EnforcerBlockerType, TriangleSelector};
+    let mut selector = TriangleSelector::new(mesh.clone(), 0.0);
+    selector.deserialize(&mmu_facets.data, false, EnforcerBlockerType::EXTRUDER_MAX, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
+    selector.used_states().into_iter().map(|state| state.0 as u8).collect()
 }
 
 pub fn load_3mf(path: &Path) -> Result<Loaded3mf> {
@@ -6073,7 +6304,11 @@ fn has_scoped_filament_setting(xml: &str) -> bool {
                 }
                 if key == "extruder" {
                     let slot = attr("value").and_then(|value| value.trim().parse::<i32>().ok());
-                    if !matches!(slot, Some(0 | 1)) {
+                    let is_default = match slot {
+                        Some(1) => crate::engine::engine().front_end_takes_filament_one_as_default(),
+                        _ => slot == Some(0),
+                    };
+                    if !is_default {
                         return true;
                     }
                 }
@@ -6207,6 +6442,7 @@ fn load_3mf_model_items(path: &Path, inspect_settings: bool, first_item_only: bo
         identify_ids,
         mmu_facets: parsed.mmu_facets,
         seam_facets: parsed.seam_facets,
+        fuzzy_skin_facets: parsed.fuzzy_skin_facets,
         negative_mesh: parsed.negative_mesh,
         paint_segments: parsed.paint_segments,
         paint_raw_vertices: parsed.paint_raw_vertices,
@@ -6415,6 +6651,8 @@ pub fn parse_3mf_model_xml_with_negatives(
         /// Per-triangle painted-seam string (`paint_seam`, bbs_3mf.cpp:296),
         /// parallel to `triangles`.
         seam_paints: Vec<Option<String>>,
+        /// Per-triangle painted fuzzy skin (`paint_fuzzy_skin`, `paint_fuzzy` before), parallel to `triangles`.
+        fuzzy_paints: Vec<Option<String>>,
         components: Vec<(u32, [f64; 12])>, // (objectid, transform)
         /// `<object type="...">` — defaults to "model" per the 3MF core spec.
         /// BambuStudio stores negative/modifier volumes as `type="other"`
@@ -6525,6 +6763,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                             triangles: Vec::new(),
                             paints: Vec::new(),
                             seam_paints: Vec::new(),
+                            fuzzy_paints: Vec::new(),
                             components: Vec::new(),
                             is_model,
                         });
@@ -6569,6 +6808,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                         let mut v3 = 0u32;
                         let mut paint: Option<String> = None;
                         let mut seam_paint: Option<String> = None;
+                        let mut fuzzy_paint: Option<String> = None;
                         for attr in e.attributes().flatten() {
                             match attr.key.local_name().as_ref() {
                                 b"v1" => {
@@ -6598,6 +6838,13 @@ pub fn parse_3mf_model_xml_with_negatives(
                                         }
                                     }
                                 }
+                                b"paint_fuzzy_skin" | b"paint_fuzzy" => {
+                                    if let Ok(s) = std::str::from_utf8(&attr.value) {
+                                        if !s.is_empty() {
+                                            fuzzy_paint = Some(s.to_owned());
+                                        }
+                                    }
+                                }
                                 b"paint_color" | b"mmu_segmentation" => {
                                     if let Ok(s) = std::str::from_utf8(&attr.value) {
                                         if !s.is_empty() {
@@ -6613,6 +6860,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                                 m.triangles.push([v1, v2, v3]);
                                 m.paints.push(paint);
                                 m.seam_paints.push(seam_paint);
+                                m.fuzzy_paints.push(fuzzy_paint);
                             });
                         }
                     }
@@ -6692,6 +6940,7 @@ pub fn parse_3mf_model_xml_with_negatives(
     // Painted-seam strings, parallel to `all_triangles`. They ride in the same
     // order as `all_paints`, so they are collected next to it.
     let mut all_seam_paints: Vec<Option<String>> = Vec::new();
+    let mut all_fuzzy_paints: Vec<Option<String>> = Vec::new();
     // R703 — negative-volume geometry, kept apart from the printable mesh.
     let mut neg_vertices: Vec<Point3F> = Vec::new();
     let mut neg_triangles: Vec<Triangle> = Vec::new();
@@ -6710,6 +6959,7 @@ pub fn parse_3mf_model_xml_with_negatives(
         all_triangles: &mut Vec<Triangle>,
         all_paints: &mut Vec<Option<String>>,
         all_seam_paints: &mut Vec<Option<String>>,
+        all_fuzzy_paints: &mut Vec<Option<String>>,
         identity: &[f64; 12],
         negative_ids: &std::collections::HashSet<u32>,
         neg_vertices: &mut Vec<Point3F>,
@@ -6772,6 +7022,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                     ));
                     all_paints.push(mesh_data.paints.get(i).cloned().flatten());
                     all_seam_paints.push(mesh_data.seam_paints.get(i).cloned().flatten());
+                    all_fuzzy_paints.push(mesh_data.fuzzy_paints.get(i).cloned().flatten());
                 }
             }
             // If object has components, recurse with composed transforms
@@ -6786,6 +7037,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                     all_triangles,
                     all_paints,
                     all_seam_paints,
+                    all_fuzzy_paints,
                     identity,
                     negative_ids,
                     neg_vertices,
@@ -6817,6 +7069,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                     ));
                     all_paints.push(mesh_data.paints.get(i).cloned().flatten());
                     all_seam_paints.push(mesh_data.seam_paints.get(i).cloned().flatten());
+                    all_fuzzy_paints.push(mesh_data.fuzzy_paints.get(i).cloned().flatten());
                 }
             }
         }
@@ -6830,6 +7083,7 @@ pub fn parse_3mf_model_xml_with_negatives(
                 &mut all_triangles,
                 &mut all_paints,
                 &mut all_seam_paints,
+                &mut all_fuzzy_paints,
                 &identity,
                 negative_ids,
                 &mut neg_vertices,
@@ -6878,6 +7132,12 @@ pub fn parse_3mf_model_xml_with_negatives(
             seam_facets.set_triangle_from_string(idx as i32, s);
         }
     }
+    let mut fuzzy_skin_facets = FacetsAnnotation::default();
+    for (idx, paint) in all_fuzzy_paints.iter().enumerate() {
+        if let Some(s) = paint {
+            fuzzy_skin_facets.set_triangle_from_string(idx as i32, s);
+        }
+    }
 
     info!(
         "Parsed 3MF: {} vertices, {} triangles ({} painted; from {} objects, {} build items)",
@@ -6905,6 +7165,7 @@ pub fn parse_3mf_model_xml_with_negatives(
         negative_mesh: TriangleMesh::from_parts(neg_vertices, neg_triangles),
         mmu_facets,
         seam_facets,
+        fuzzy_skin_facets,
     })
 }
 

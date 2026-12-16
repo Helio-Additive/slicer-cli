@@ -2,6 +2,7 @@
 
 use crate::config_access::ConfigAccess;
 use crate::extruder::{Extruder, SharedExtrusion};
+use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::print_config::enums::GCodeFlavor;
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::config::{ConfigBase, ConfigEnum};
@@ -595,8 +596,8 @@ impl GCodeWriter {
     /// GCodeWriter.cpp:448-453
     pub fn toolchange_prefix(&self) -> String {
         if self.config.boolean("manual_filament_change") {
-            // GCodeProcessor::reserved_tag(ETags::Manual_Tool_Change)
-            return ";MANUAL_TOOL_CHANGE T".to_string();
+            // The tag is the same for the printers of Bambu Lab.
+            return format!(";{}T", reserved_tag(ETags::ManualToolChange, false));
         }
         match self.flavor {
             GCodeFlavor::GcfMakerWare => "M135 T",
@@ -623,8 +624,12 @@ impl GCodeWriter {
     /// GCodeWriter.cpp:455-474
     pub fn toolchange(&mut self, extruder_id: u32) -> String {
         // set the new extruder
+        //
+        // The C++ only asserts that it has this number. Objects printed one after the other give the writer the list of
+        // `Print::extruders()`, where a mixed filament has its own number and not those of its components: the writer then
+        // goes on with the next higher one, whose options are those of the first filament.
         let it_extruder = self.m_extruders.partition_point(|e| e.id() < extruder_id);
-        assert!(self.m_extruders.get(it_extruder).is_some_and(|e| e.id() == extruder_id), "GCodeWriter::toolchange(): no extruder {extruder_id}");
+        assert!(it_extruder < self.m_extruders.len(), "GCodeWriter::toolchange(): no extruder {extruder_id}");
         self.m_extruder = Some(it_extruder);
 
         // return the toolchange command

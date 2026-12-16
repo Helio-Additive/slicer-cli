@@ -3287,6 +3287,8 @@ pub mod live {
         /// The live support layer printed with the first layer (its `lslices` are the support
         /// islands, `support_fills` the extrusions), when there is one.
         pub first_support_layer: Option<&'a Layer>,
+        /// The 1-based filament of the object in `objPrintVec`. `None`: the one of the object's first region.
+        pub filament: Option<u32>,
     }
 
     pub fn make_live_brim(
@@ -3294,19 +3296,21 @@ pub mod live {
         full_config: &DynamicPrintConfig,
         objects: &[LiveObjectFirstLayer<'_>],
     ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
-        make_live_brim_with_fake_tower(model, full_config, objects, None)
+        make_live_brim_with_fake_tower(model, full_config, objects, None, None)
     }
 
     /// [`make_live_brim`] with the fake wipe tower the pin's Print holds when the brim is made: Print::process makes
     /// the wipe tower before the skirt and brim (Print.cpp 2700-2760) and `_make_wipe_tower` keeps its outer wall
     /// (4396 `m_fake_wipe_tower.outer_wall = wipe_tower.get_outer_wall()`) at its position (Print.hpp 744 `set_pos`),
     /// which make_brim keeps out of the brim (Brim.cpp 1096-1104). `fake_tower`: the outer wall per print_z (tower
-    /// frame) and the tower's position; `None`, no tower (as before R1048).
+    /// frame) and the tower's position; `None`, no tower (as before R1048). `first_layer_extruders`:
+    /// `printExtruders`; `None`, the filaments of the objects.
     pub fn make_live_brim_with_fake_tower(
         model: &Model,
         full_config: &DynamicPrintConfig,
         objects: &[LiveObjectFirstLayer<'_>],
         fake_tower: Option<(&[(f32, Vec<crate::geometry::Polyline>)], [f32; 2])>,
+        first_layer_extruders: Option<&[u32]>,
     ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
         let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, full_config);
         if let Some((outer_wall, pos)) = fake_tower {
@@ -3353,7 +3357,9 @@ pub mod live {
                 object.firstLayerObjSliceByVolume = vec![VolumeSlices { volume_id, slices: vec![object.m_layers[0].lslices.clone()] }];
                 crate::print_object_slice::groupingVolumesForBrim(&print, &mut object, 0);
             }
-            let extruder = if object.m_layers[0].regions().iter().any(|r| r.has_extrusions()) {
+            let extruder = if let Some(filament) = live.filament {
+                filament
+            } else if object.m_layers[0].regions().iter().any(|r| r.has_extrusions()) {
                 object.printing_region(0).borrow().extruder(FlowRole::ExternalPerimeter)
             } else {
                 1
@@ -3365,6 +3371,9 @@ pub mod live {
             }
         }
         print_extruders.sort();
+        if let Some(first_layer_extruders) = first_layer_extruders {
+            print_extruders = first_layer_extruders.to_vec();
+        }
         // main.cpp 11878-11882: the filament count is the size of filament_colour.
         let filament_count = full_config
             .option("filament_colour")

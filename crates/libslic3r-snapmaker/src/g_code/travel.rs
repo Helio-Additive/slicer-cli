@@ -266,6 +266,14 @@ impl<'a> GCode<'a> {
         self.m_config.flow_int("z_hop_types", ConfigFlowDomain::Filament, self.m_writer.extruder_id_or_0())
     }
 
+    /// GCode.cpp:842-849, the lift over the prime tower: without a filament it is the automatic one.
+    pub(super) fn tower_lift_type(&self) -> LiftType {
+        match self.m_writer.extruder() {
+            Some(_) => self.layer_change_lift_type(),
+            None => LiftType::SpiralLift,
+        }
+    }
+
     /// GCode.cpp:7271-7273, the lift of a layer change.
     pub(super) fn layer_change_lift_type(&self) -> LiftType {
         match self.z_hop_type() {

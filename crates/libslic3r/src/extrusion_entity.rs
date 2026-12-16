@@ -753,12 +753,25 @@ impl ExtrusionPathSloped {
 
 /// Single continuous extrusion path, possibly with varying extrusion thickness, extrusion height or bridging / non bridging.
 /// ExtrusionEntity.hpp:428-490 `class ExtrusionMultiPath : public ExtrusionEntity`
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ExtrusionMultiPath {
     // ExtrusionEntity.hpp:431 `ExtrusionPaths paths;`
     pub paths: Vec<ExtrusionPath>,
     // ExtrusionEntity.hpp:489 `bool m_can_reverse = true;`
     pub can_reverse: bool,
+    /// The number of the wall this is, from the outside, -1 where nothing sets it. Only Snapmaker Orca's walls do
+    /// (its ExtrusionEntity.hpp:142 `int inset_idx = -1`).
+    pub inset_idx: i32,
+}
+
+impl Default for ExtrusionMultiPath {
+    fn default() -> Self {
+        Self {
+            paths: Vec::new(),
+            can_reverse: false,
+            inset_idx: -1,
+        }
+    }
 }
 
 impl ExtrusionMultiPath {
@@ -767,6 +780,7 @@ impl ExtrusionMultiPath {
         Self {
             paths: Vec::new(),
             can_reverse: true,
+            inset_idx: -1,
         }
     }
 
@@ -776,6 +790,7 @@ impl ExtrusionMultiPath {
         Self {
             paths: vec![path],
             can_reverse,
+            inset_idx: -1,
         }
     }
 
@@ -930,6 +945,9 @@ pub struct ExtrusionLoop {
     pub loop_role: ExtrusionLoopRole,
     // ExtrusionEntity.hpp:206 `CustomizeFlag m_customize_flag`
     pub customize_flag: CustomizeFlag,
+    /// The number of the wall this is, from the outside, -1 where nothing sets it. Only Snapmaker Orca's walls do
+    /// (its ExtrusionEntity.hpp:142 `int inset_idx = -1`).
+    pub inset_idx: i32,
 }
 
 /// ExtrusionEntity.hpp:523-528 `struct ClosestPathPoint`
@@ -947,6 +965,7 @@ impl ExtrusionLoop {
             paths,
             loop_role: role,
             customize_flag: CustomizeFlag::None,
+            inset_idx: -1,
         }
     }
 
@@ -960,6 +979,7 @@ impl ExtrusionLoop {
             paths,
             loop_role: role,
             customize_flag: flag,
+            inset_idx: -1,
         }
     }
 
@@ -969,6 +989,7 @@ impl ExtrusionLoop {
             paths: vec![path],
             loop_role: role,
             customize_flag: CustomizeFlag::None,
+            inset_idx: -1,
         }
     }
 

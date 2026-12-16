@@ -3,9 +3,10 @@
 
 use crate::config_access::ConfigAccess;
 use crate::print::volume_extruders;
+use crate::mixed_filament::mixed_filament_manager;
 use crate::print_apply::object_config_from_model_object;
 use crate::print_config::enums::{BedType, BrimType};
-use crate::print_config::{normalize_fdm, normalize_fdm_1, normalize_fdm_2};
+use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigurationError};
@@ -13,7 +14,7 @@ use libslic3r::custom_g_code::Type;
 use libslic3r::engine::FrontEndJob;
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolumeType};
-use libslic3r::print_apply::{generate_print_object_regions, LayerRanges};
+use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_of, LayerRanges};
 use libslic3r::print_config::config_def::{print_config_def, static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::print_config::enums::{PrinterStructure, TimelapseType};
 use libslic3r::triangle_mesh::make_cube;
@@ -51,9 +52,11 @@ const PRESET_FILAMENT_OPTIONS: [&str; 110] = [
 /// What the command line does with a plate's settings before it hands them to `Print::apply` (the front end's
 /// cli_load_settings.cpp and `normalize_plate_before_apply` of its cli_plate_print.cpp), and what `Print::apply`
 /// (PrintApply.cpp:1240-1298 and 1788-1821) changes in them.
+///
+/// `normalize_fdm`, which puts a `wipe_tower_filament` above the number of nozzles to 0, is for settings files that state both
+/// (`load_config_file`). The settings of `--config` (`load_json_config`) do not go through it.
 pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<(), String> {
     (|| -> CfgResult<()> {
-        normalize_fdm(config, 0)?;
         normalize_filament_config_vectors(config)?;
         if snapmaker_tower_default_applies(config, job.model_file, job.tower_given, job.arranged) {
             assemble_tower_default_corner(config, job.plate_index, WIPE_TOWER_MARGIN + config.float("prime_tower_width") as f32)?;
@@ -205,19 +208,20 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
     let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, config).get().clone();
     let (default_object_config, default_region_config) = (class("PrintObjectConfig"), class("PrintRegionConfig"));
     let num_filaments = config.floats("filament_diameter").len();
+    let num_total_filaments = mixed_filament_manager(config).total_filaments(num_filaments);
 
     let mut plain = None;
     let objects: Vec<&ModelObject> = match model {
         Some(model) => model.objects.iter().filter(|object| object.instances.iter().any(|instance| instance.is_printable(object))).collect(),
         None => vec![plain.insert(plain_object())],
     };
-    let object_configs: Vec<DynamicPrintConfig> = objects.iter().map(|object| object_config_from_model_object(&default_object_config, object, num_filaments)).collect();
+    let object_configs: Vec<DynamicPrintConfig> = objects.iter().map(|object| object_config_from_model_object(&default_object_config, object, num_total_filaments)).collect();
     // `Print::has_brim()`
     let has_brim = objects.iter().zip(&object_configs).any(|(object, config)| object_has_brim(config, object));
 
     let mut extruders: Vec<u32> = Vec::new();
     for object in &objects {
-        let painted: Vec<u32> = if object.is_mm_painted() { (1..=num_filaments as u32).collect() } else { Vec::new() };
+        let painted = painting_extruders_of(object, num_filaments, config);
         let trafo = object.instances.first().map_or_else(Transform3d::identity, |instance| {
             let mut trafo = instance.get_matrix(false, false, false, false);
             (trafo[(0, 3)], trafo[(1, 3)]) = (0., 0.);
@@ -230,7 +234,7 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
             &LayerRanges::new(&object.layer_config_ranges),
             &default_region_config,
             &trafo,
-            num_filaments,
+            num_total_filaments,
             0.,
             &painted,
             &mut Vec::new(),
@@ -267,7 +271,7 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
     sort_remove_duplicates(&mut extruders);
 
     if let Some(info) = model.and_then(|model| model.plates_custom_gcodes.get(&model.curr_plate_index)) {
-        let num_filaments = config.strings("filament_colour").len() as i32;
+        let num_filaments = mixed_filament_manager(config).total_filaments(config.strings("filament_colour").len()) as i32;
         extruders.extend(info.gcodes.iter().filter(|item| item.gcode_type == Type::ToolChange && item.extruder <= num_filaments).map(|item| (item.extruder - 1) as u32));
     }
 

@@ -2,6 +2,10 @@
 //! `Print::apply()` takes the configurations of objects and regions from.
 
 use crate::config_access::ConfigAccess;
+use crate::mixed_filament::{
+    decode_gradient_component_ids, mixed_filament_manager, normalize_manual_pattern, physical_filament_from_token, split_pattern_group_to_tokens,
+    split_pattern_groups,
+};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionFloats, ConfigOptionPercent, ConfigOptionResolver};
 use libslic3r::model::{Model, ModelConfig, ModelObject, ModelVolume};
 use libslic3r::print::faithful::{LayerRangeRegions, PrintRegionConfig};
@@ -198,6 +202,24 @@ pub fn region_config_from_model_volume(
     clamp_exturder_to_default(&mut config, "sparse_infill_filament", num_extruders);
     clamp_exturder_to_default(&mut config, "wall_filament", num_extruders);
     clamp_exturder_to_default(&mut config, "solid_infill_filament", num_extruders);
+    limit_values(&mut config);
+    config
+}
+
+/// The limits at the end of `region_config_from_model_volume()` in a region of the live print.
+pub fn limit_region_config(config: &mut libslic3r::region_config::PrintRegionConfig) {
+    let mut options = config.engine_options.get().clone();
+    limit_values(&mut options);
+    for key in ["sparse_infill_density", "fuzzy_skin"] {
+        let value = options.opt_serialize(key).expect("an option of a region");
+        if config.engine_options.get().opt_serialize(key).as_ref() != Ok(&value) {
+            config.set_deserialize(key, &value);
+        }
+    }
+}
+
+/// PrintObject.cpp:3284-3292
+fn limit_values(config: &mut DynamicPrintConfig) {
     let density = config.float("sparse_infill_density");
     // Switch of infill for very low infill rates, also avoid division by zero in infill generator for these very low rates.
     // See GH issue #5910.
@@ -208,7 +230,6 @@ pub fn region_config_from_model_volume(
             fuzzy_skin.set_int(FuzzySkinType::None as i32).expect("an enum");
         }
     }
-    config
 }
 
 /// PrintApply.cpp:717-730 `static const ModelVolume *root_model_part_for_parent_region(const
@@ -227,4 +248,43 @@ fn root_model_part_for_parent_region<'a>(layer_range: &LayerRangeRegions, parent
 /// &layer_range, int parent_region_id)`
 pub fn mm_paint_applies_to_parent_region(layer_range: &LayerRangeRegions, parent_region_id: i32, object: &ModelObject) -> bool {
     root_model_part_for_parent_region(layer_range, parent_region_id, object).is_some_and(ModelVolume::is_mm_painted)
+}
+
+/// PrintApply.cpp:1135-1143 `static inline void append_unique_painted_extruder(std::vector<unsigned int> &painting_extruders,
+/// unsigned int extruder_id, size_t num_physical_extruders)`
+fn append_unique_painted_extruder(painting_extruders: &mut Vec<u32>, extruder_id: u32, num_physical_extruders: usize) {
+    if extruder_id < 1 || extruder_id as usize > num_physical_extruders {
+        return;
+    }
+    if !painting_extruders.contains(&extruder_id) {
+        painting_extruders.push(extruder_id);
+    }
+}
+
+/// PrintApply.cpp:1145-1181 `static void append_mixed_component_extruders(const MixedFilamentManager &mixed_mgr, unsigned int
+/// state_id, size_t num_physical_extruders, std::vector<unsigned int> &painting_extruders)` of every filament in
+/// `painting_extruders`
+pub fn append_mixed_component_extruders(painting_extruders: &mut Vec<u32>, num_physical_extruders: usize, config: &DynamicPrintConfig) {
+    let mixed_mgr = mixed_filament_manager(config);
+    for state_id in painting_extruders.clone() {
+        if state_id as usize <= num_physical_extruders {
+            continue;
+        }
+        let Some(mixed_row) = mixed_mgr.mixed_filament_from_id(state_id, num_physical_extruders).filter(|row| row.enabled) else { continue };
+
+        // Pre-create painted target regions for every physical filament a mixed row may resolve to. apply_mm_segmentation can
+        // then collapse ordinary mixed channels onto the active physical tool for a layer without losing the destination
+        // region.
+        let mut append = |extruder_id: u32| append_unique_painted_extruder(painting_extruders, extruder_id, num_physical_extruders);
+        append(mixed_row.component_a);
+        append(mixed_row.component_b);
+        for id in decode_gradient_component_ids(&mixed_row.gradient_component_ids, num_physical_extruders) {
+            append(id);
+        }
+        for group in split_pattern_groups(&normalize_manual_pattern(&mixed_row.manual_pattern)) {
+            for token in split_pattern_group_to_tokens(&group) {
+                append(physical_filament_from_token(&token, mixed_row, num_physical_extruders));
+            }
+        }
+    }
 }

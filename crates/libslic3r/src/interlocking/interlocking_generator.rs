@@ -149,7 +149,7 @@ impl<'a> InterlockingGenerator<'a> {
     ///
     /// InterlockingGenerator.cpp:27
     /// C++: void InterlockingGenerator::generate_embedding_wall(PrintObject* print_object)
-    pub fn generate_embedding_wall(print_object: &mut PrintObject) {
+    pub fn generate_embedding_wall(print_object: &mut PrintObject) -> crate::Result<()> {
         // params
         // InterlockingGenerator.cpp:29-32
         let interface_depth: i32 = 2;
@@ -249,10 +249,11 @@ impl<'a> InterlockingGenerator<'a> {
                         air_filtering,
                     );
                     // InterlockingGenerator.cpp:63
-                    gen.generate_interlockingwall(i);
+                    gen.generate_interlockingwall(i)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Generate an interlocking structure between each two adjacent meshes.
@@ -608,10 +609,10 @@ impl<'a> InterlockingGenerator<'a> {
     /// InterlockingGenerator.cpp:194
     /// C++: void InterlockingGenerator::generateInterlockingwall(Layer* layer) const
     /// (Rust takes the layer index into `print_object.layers` instead of a pointer.)
-    fn generate_interlockingwall(&mut self, layer_idx: usize) {
+    fn generate_interlockingwall(&mut self, layer_idx: usize) -> crate::Result<()> {
         // get shell shape
         // InterlockingGenerator.cpp:196
-        let mut voxels_per_mesh = self.get_layer_shell_voxels(&self.interface_dilation.clone(), layer_idx);
+        let mut voxels_per_mesh = self.get_layer_shell_voxels(&self.interface_dilation.clone(), layer_idx)?;
 
         // InterlockingGenerator.cpp:198-200
         let (any_slot, all_slot) = voxels_per_mesh.split_at_mut(1);
@@ -622,7 +623,7 @@ impl<'a> InterlockingGenerator<'a> {
 
         // InterlockingGenerator.cpp:202-204
         if has_all_meshes.is_empty() {
-            return;
+            return Ok(());
         }
 
         // InterlockingGenerator.cpp:206-208
@@ -663,7 +664,7 @@ impl<'a> InterlockingGenerator<'a> {
             layer_id as i32,
             &self.air_dilation.clone(),
             &mut air_cells,
-        );
+        )?;
 
         // InterlockingGenerator.cpp:214-216
         for p in &air_cells {
@@ -672,6 +673,7 @@ impl<'a> InterlockingGenerator<'a> {
 
         // InterlockingGenerator.cpp:218
         self.apply_embedding_to_outlines(has_all_meshes, &layer_regions, layer_idx, layer_id as i32);
+        Ok(())
     }
 
     /// Generate an interlocking structure between two meshes.
@@ -682,7 +684,7 @@ impl<'a> InterlockingGenerator<'a> {
     /// the public static entry point `generate_interlocking_structure`.)
     fn generate_interlocking_structure_impl(&mut self) -> crate::Result<()> {
         // InterlockingGenerator.cpp:223
-        let mut voxels_per_mesh = self.get_shell_voxels(&self.interface_dilation.clone());
+        let mut voxels_per_mesh = self.get_shell_voxels(&self.interface_dilation.clone())?;
 
         // InterlockingGenerator.cpp:225-227
         let (any_slot, all_slot) = voxels_per_mesh.split_at_mut(1);
@@ -703,7 +705,7 @@ impl<'a> InterlockingGenerator<'a> {
         if self.air_filtering {
             // InterlockingGenerator.cpp:236-237
             let mut air_cells: HashSet<GridPoint3> = HashSet::new();
-            self.add_boundary_cells(&layer_regions, &self.air_dilation.clone(), &mut air_cells);
+            self.add_boundary_cells(&layer_regions, &self.air_dilation.clone(), &mut air_cells)?;
 
             // InterlockingGenerator.cpp:239-241
             for p in &air_cells {
@@ -729,7 +731,7 @@ impl<'a> InterlockingGenerator<'a> {
         &self,
         kernel: &DilationKernel,
         layer_idx: usize,
-    ) -> Vec<HashSet<GridPoint3>> {
+    ) -> crate::Result<Vec<HashSet<GridPoint3>>> {
         // InterlockingGenerator.cpp:249
         let mut voxels_per_mesh: Vec<HashSet<GridPoint3>> = vec![HashSet::new(), HashSet::new()];
 
@@ -755,11 +757,11 @@ impl<'a> InterlockingGenerator<'a> {
                 layer_id as i32,
                 kernel,
                 &mut voxels_per_mesh[region_idx],
-            );
+            )?;
         }
 
         // InterlockingGenerator.cpp:259
-        voxels_per_mesh
+        Ok(voxels_per_mesh)
     }
 
     /// Compute the voxels overlapping with the shell of both models.
@@ -767,7 +769,7 @@ impl<'a> InterlockingGenerator<'a> {
     ///
     /// InterlockingGenerator.cpp:262
     /// C++: std::vector<std::unordered_set<GridPoint3>> InterlockingGenerator::getShellVoxels(const DilationKernel& kernel) const
-    fn get_shell_voxels(&self, kernel: &DilationKernel) -> Vec<HashSet<GridPoint3>> {
+    fn get_shell_voxels(&self, kernel: &DilationKernel) -> crate::Result<Vec<HashSet<GridPoint3>>> {
         // InterlockingGenerator.cpp:264
         let mut voxels_per_mesh: Vec<HashSet<GridPoint3>> = vec![HashSet::new(), HashSet::new()];
 
@@ -803,11 +805,11 @@ impl<'a> InterlockingGenerator<'a> {
                 &rotated_polygons_per_layer,
                 kernel,
                 &mut voxels_per_mesh[region_idx],
-            );
+            )?;
         }
 
         // InterlockingGenerator.cpp:283
-        voxels_per_mesh
+        Ok(voxels_per_mesh)
     }
 
     /// Compute the voxels overlapping with the shell of a single layer.
@@ -821,7 +823,7 @@ impl<'a> InterlockingGenerator<'a> {
         layer_cnt: i32,
         kernel: &DilationKernel,
         cells: &mut HashSet<GridPoint3>,
-    ) {
+    ) -> crate::Result<()> {
         // InterlockingGenerator.cpp:290-296
         let cells_cell = RefCell::new(cells);
         let voxel_emplacer = |p: GridPoint3| -> bool {
@@ -845,7 +847,8 @@ impl<'a> InterlockingGenerator<'a> {
         // skin = opening_ex(skin, cell_size.x() / 2.f); // remove superfluous small areas, which would anyway be included because of walkPolygons
         // InterlockingGenerator.cpp:304
         self.vu
-            .walk_dilated_areas_multi(&skin, z, kernel, &voxel_emplacer);
+            .walk_dilated_areas_multi(&skin, z, kernel, &voxel_emplacer)?;
+        Ok(())
     }
 
     /// Compute the voxels overlapping with the shell of some layers.
@@ -859,7 +862,7 @@ impl<'a> InterlockingGenerator<'a> {
         layers: &[ExPolygons],
         kernel: &DilationKernel,
         cells: &mut HashSet<GridPoint3>,
-    ) {
+    ) -> crate::Result<()> {
         // InterlockingGenerator.cpp:313-319
         let cells_cell = RefCell::new(cells);
         let voxel_emplacer = |p: GridPoint3| -> bool {
@@ -886,8 +889,9 @@ impl<'a> InterlockingGenerator<'a> {
             skin = opening_ex(&skin, unscale(self.cell_size[0]) / 2.0);
             // InterlockingGenerator.cpp:329
             self.vu
-                .walk_dilated_areas_multi(&skin, z, kernel, &voxel_emplacer);
+                .walk_dilated_areas_multi(&skin, z, kernel, &voxel_emplacer)?;
         }
+        Ok(())
     }
 
     /// Compute the regions occupied by both models.
@@ -1300,7 +1304,7 @@ mod tests {
         let mut cells: HashSet<GridPoint3> = HashSet::new();
         let layers: Vec<ExPolygons> = vec![vec![]];
         let kernel = DilationKernel::new([2, 2, 2], DilationKernelType::Prism);
-        gen.add_boundary_cells(&layers, &kernel, &mut cells);
+        gen.add_boundary_cells(&layers, &kernel, &mut cells).unwrap();
         assert!(cells.is_empty());
     }
 

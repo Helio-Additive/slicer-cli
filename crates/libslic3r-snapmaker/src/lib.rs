@@ -37,6 +37,7 @@ pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
 pub mod infill_pattern;
+pub mod interlocking_generator;
 pub mod layer;
 pub mod layer_region;
 pub mod layer_region_surfaces;
@@ -44,7 +45,9 @@ pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
 pub mod minimum_spanning_tree;
+pub mod mixed_filament;
 pub mod model;
+pub mod multi_material_segmentation;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_extra;
@@ -103,6 +106,16 @@ impl Engine for SnapmakerOrca {
     fn coord_t_is_int32(&self) -> bool {
         // libslic3r.h:43 `using coord_t = int64_t;`
         false
+    }
+
+    fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+        // Voronoi.cpp:165-181, 227-241
+        true
+    }
+
+    fn voronoi_copy_to_local_sets_modified(&self) -> bool {
+        // Voronoi.cpp:157-158
+        true
     }
 
     fn edge_grid_clamps_line_to_grid(&self) -> bool {
@@ -371,6 +384,15 @@ impl Engine for SnapmakerOrca {
         print_region::flow(print_config, object_config, region_config, role, layer_height, first_layer)
     }
 
+    fn layer_region_flow(
+        &self,
+        this: &::libslic3r::layer::LayerRegion,
+        role: ::libslic3r::flow::FlowRole,
+        layer_height: f64,
+    ) -> ::libslic3r::Result<::libslic3r::flow::Flow> {
+        layer_region::flow(this, role, layer_height)
+    }
+
     fn layer_region_bridging_flow(
         &self,
         this: &::libslic3r::layer::LayerRegion,
@@ -381,12 +403,83 @@ impl Engine for SnapmakerOrca {
         layer_region::bridging_flow(this, role, thick_bridge, layer_height)
     }
 
+    fn painted_objects_read_the_model(&self) -> bool {
+        true
+    }
+
+    fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
+        mixed_filament::mixed_filament_manager(config).total_filaments(num_extruders)
+    }
+
+    fn max_filament_id_of_project(&self, project: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> i32 {
+        mixed_filament::max_supported_filament_id_from_project_config(project)
+    }
+
+    fn append_mixed_component_extruders(
+        &self,
+        painting_extruders: &mut Vec<u32>,
+        num_extruders: usize,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) {
+        print_apply::append_mixed_component_extruders(painting_extruders, num_extruders, config)
+    }
+
+    fn painted_regions_of_every_filament(&self) -> bool {
+        false
+    }
+
+    fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        Some(print_object_slice::apply_mm_segmentation)
+    }
+
+    fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        Some(print_object_slice::apply_mixed_region_surface_offsets)
+    }
+
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        Some(print_object_slice::apply_fuzzy_skin_segmentation)
+    }
+
+    fn limit_region_config(&self, config: &mut ::libslic3r::region_config::PrintRegionConfig) {
+        print_apply::limit_region_config(config)
+    }
+
+    fn spread_dots_lines(&self, polygons: &::libslic3r::geometry::ExPolygon, spacing: f64) -> ::libslic3r::Result<Vec<::libslic3r::geometry::Polyline>> {
+        interlocking_generator::spread_dots_lines(polygons, spacing)
+    }
+
     fn make_slices_compensated(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject, bool) -> ::libslic3r::Result<()>> {
-        Some(print_object_slice::make_slices_compensated)
+        Some(print_object_slice::finish_slices)
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn model_default_filament(&self) -> i32 {
+        0
+    }
+
+    /// bbs_3mf.cpp `_load_model_from_file`: only an `extruder` of 0, or above the number of filaments, is the default.
+    fn front_end_takes_filament_one_as_default(&self) -> bool {
+        false
+    }
+
+    fn front_end_maps_filaments_to_nozzles(&self) -> bool {
+        false
+    }
+
+    fn filament_has_extruder_variants(&self) -> bool {
+        false
+    }
+
+    /// Its mixed filaments (MixedFilament.cpp) are not places in the list: they are numbered after the last one.
+    fn filament_slots_can_be_mixed(&self) -> bool {
+        false
+    }
+
+    fn filaments_select_nozzle_diameter(&self) -> bool {
+        false
     }
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
@@ -427,6 +520,43 @@ impl Engine for SnapmakerOrca {
         fill::print_object_ironing(this)
     }
 
+    /// Print.cpp:1597-2175.
+    fn print_validate(
+        &self,
+        this: &::libslic3r::print::Print,
+        warnings: Option<&mut Vec<::libslic3r::print_base::StringObjectException>>,
+    ) -> ::libslic3r::print_base::StringObjectException {
+        let mut warning = ::libslic3r::print_base::StringObjectException::default();
+        let error = print::validate::validate(this, &mut warning);
+        // The C++ hands back one warning.
+        if let Some(warnings) = warnings.filter(|_| !warning.string.is_empty()) {
+            warnings.push(warning);
+        }
+        error
+    }
+
+    /// Print.cpp:1608-1618. A single object is checked too.
+    fn print_by_object_collisions(
+        &self,
+        model: &::libslic3r::model::Model,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        several_objects: bool,
+    ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
+        let _ = several_objects;
+        let collisions = print::validate::by_object_collisions(model, config);
+        (collisions.polygons, collisions.height_polygons)
+    }
+
+    /// Print.cpp:983-1026.
+    fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
+        print::applied::extruders(print, conside_custom_gcode)
+    }
+
+    /// Print.cpp:2621-2636
+    fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        print::process_wipe_tower(this)
+    }
+
     /// Brim.cpp:1707-1771.
     fn make_brim(
         &self,
@@ -452,8 +582,7 @@ impl Engine for SnapmakerOrca {
         shortest_path::extrusion_entity_has_endpoints(entity)
     }
 
-    /// Slicing.cpp:62-181. The compensation of the filament's shrinkage (Print.cpp:3674-3688) is 1: the slice does not scale the
-    /// mesh yet.
+    /// Slicing.cpp:62-181.
     fn slicing_parameters_create_from_config(
         &self,
         print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
@@ -463,9 +592,19 @@ impl Engine for SnapmakerOrca {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
         let _ = (layer_grid_subdivision, layer_grid_multiplier, single_diameter_layering_nozzle);
-        slicing::create_from_config(print_config, object_config, object_height, object_extruders, [1., 1., 1.])
+        slicing::create_from_config(print_config, object_config, object_height, object_extruders, object_shrinkage_compensation)
+    }
+
+    fn filaments_compensate_shrinkage(&self, full_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        print::applied::filaments_compensate_shrinkage(full_config)
+    }
+
+    /// Print.cpp:3674-3688.
+    fn print_shrinkage_compensation(&self, print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
+        print::applied::shrinkage_compensation(print.config(), &print::applied::extruders(print, false))
     }
 
     /// Slicing.cpp:185-260.
@@ -485,9 +624,14 @@ impl Engine for SnapmakerOrca {
         slicing_parameters: &::libslic3r::slicing::SlicingParams,
         layer_height_profile: &mut Vec<f64>,
         out_nozzle_range_reset: &mut bool,
+        print_object: Option<(&::libslic3r::print::faithful::Print, &::libslic3r::print::faithful::PrintObject)>,
     ) -> bool {
         let _ = out_nozzle_range_reset;
-        print_object::update_layer_height_profile(model_object, slicing_parameters, layer_height_profile)
+        print_object::update_layer_height_profile(model_object, slicing_parameters, layer_height_profile, print_object)
+    }
+
+    fn filaments_may_change_layer_heights(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
+        print_object::may_change_layer_heights(config)
     }
 
     /// PrintObject.cpp:4425-4436.

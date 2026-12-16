@@ -18,16 +18,24 @@ use crate::print_region::collect_object_printing_extruders;
 use libslic3r::clipper::JoinType;
 use libslic3r::clipper_utils::cpp::{offset2, Intersection, Offset2Ex, Opening, ShrinkEx};
 use libslic3r::flow::{Flow, FlowRole};
+use libslic3r::geometry::geometry::eigen;
 use libslic3r::geometry::{ExPolygon, ExPolygons, Polygons};
-use libslic3r::layer::Layer;
+use libslic3r::layer::{zs_from_layers, Layer};
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::print::faithful as pf;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::{PrintObject, PrintObjectStep};
 use libslic3r::stage_dump::pp_typed;
+use libslic3r::support::tree_support::CustomFacetsProjector;
 use libslic3r::surface::{Surface, SurfaceType, Surfaces};
+use libslic3r::triangle_mesh::indexed_triangle_set;
+use libslic3r::triangle_mesh_slicer::{slice_mesh_slabs_trafo, transform_mesh_vertices_for_slicing};
+use libslic3r::triangle_selector::EnforcerBlockerType;
 use libslic3r::{Error, Result};
 use std::sync::atomic::Ordering;
+
+mod mixed_layer_heights;
+pub use mixed_layer_heights::may_change_layer_heights;
 
 // PrintConfig.hpp:163-165 `enum SupportType`
 const ST_NORMAL_AUTO: i32 = 0;
@@ -1251,15 +1259,15 @@ pub fn object_extruders(this: &pf::PrintObject, print: &pf::Print) -> Vec<u32> {
 
 /// PrintObject.cpp:3860-3968 `bool PrintObject::update_layer_height_profile(const ModelObject &model_object, const
 /// SlicingParameters &slicing_parameters, std::vector<coordf_t> &layer_height_profile, const PrintObject *print_object)`
-/// without a print object. With one, the C++ also lays the height ranges of the mixed filaments
-/// (`mixed_filament_definitions`, which the G-code export refuses) and those of `dithering_z_step_size` where
-/// `dithering_step_painted_zones_only` is off.
+/// `print_object` is the object with its print; without one, only the settings of the model's object count.
 pub fn update_layer_height_profile(
     model_object: &libslic3r::model::ModelObject,
     slicing_parameters: &libslic3r::slicing::SlicingParams,
     layer_height_profile: &mut Vec<f64>,
+    print_object: Option<(&pf::Print, &pf::PrintObject)>,
 ) -> bool {
     let mut updated = false;
+    let dithering_ranges = print_object.and_then(|(print, print_object)| mixed_layer_heights::layer_config_ranges(print, print_object, slicing_parameters));
 
     if layer_height_profile.is_empty() {
         *layer_height_profile = model_object.layer_height_profile.get();
@@ -1283,11 +1291,94 @@ pub fn update_layer_height_profile(
     // variable layer height profile (e.g. loaded from a 3MF) and replaces it with a fixed-height
     // profile. The first layer height is applied separately in generate_object_layers(), which
     // hard-codes the first layer, so the profile's first segment does not need to match it here.
-    if layer_height_profile.is_empty() {
-        *layer_height_profile = crate::slicing::layer_height_profile_from_ranges(slicing_parameters, &model_object.layer_config_ranges);
+    if layer_height_profile.is_empty() || dithering_ranges.is_some() {
+        let ranges_to_use = dithering_ranges.as_ref().unwrap_or(&model_object.layer_config_ranges);
+        *layer_height_profile = crate::slicing::layer_height_profile_from_ranges(slicing_parameters, ranges_to_use);
         // The layer height profile is already compressed.
         updated = true;
     }
 
     updated
+}
+
+/// `(fb - fa).cross(fc - fa).normalized()` of `Vec3f`, as Eigen 3.3.7 computes it: every coordinate of the cross product
+/// is one fused expression, and the squares add as `x + (y + z)` (Redux.h, the unrolled sum without packets).
+fn face_normal(fa: [f32; 3], fb: [f32; 3], fc: [f32; 3]) -> [f32; 3] {
+    let u: [f32; 3] = std::array::from_fn(|i| fb[i] - fa[i]);
+    let v: [f32; 3] = std::array::from_fn(|i| fc[i] - fa[i]);
+    let n = [
+        u[1].mul_add(v[2], -(u[2] * v[1])),
+        u[2].mul_add(v[0], -(u[0] * v[2])),
+        u[0].mul_add(v[1], -(u[1] * v[0])),
+    ];
+    let z = n[0] * n[0] + (n[1] * n[1] + n[2] * n[2]);
+    if z > 0. {
+        let norm = z.sqrt();
+        n.map(|c| c / norm)
+    } else {
+        n
+    }
+}
+
+/// TriangleMeshSlicer.cpp:2115-2144, the part of `slice_mesh_slabs` that fills `vertical_points`: the middle and the
+/// normal of every face that is vertical in the frame of the slices (XY scaled, Z in millimetres).
+fn append_vertical_points(mesh: &indexed_triangle_set, trafo: &[f64; 16], vertical_points: &mut Vec<([f32; 3], [f32; 3])>) {
+    let vertices = transform_mesh_vertices_for_slicing(mesh, trafo);
+    for tri in &mesh.indices {
+        let [fa, fb, fc] = [tri[0], tri[1], tri[2]].map(|i| {
+            let v = &vertices[i as usize];
+            [v.x, v.y, v.z]
+        });
+        let [a, b, c] = [fa, fb, fc].map(|f| (f[0] as i64, f[1] as i64));
+        // `cross2((b - a).cast<int64_t>(), (c - b).cast<int64_t>())`; the sign of the mirroring does not matter for 0.
+        let d = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        let degenerate = fa == fb || fa == fc || fb == fc;
+        if d == 0 && !degenerate {
+            vertical_points.push((std::array::from_fn(|i| (fa[i] + fb[i] + fc[i]) / 3.), face_normal(fa, fb, fc)));
+        }
+    }
+}
+
+/// `PrintObject::project_and_append_custom_facets`, which the supports call for the painted enforcers and blockers.
+#[derive(Debug, Clone, Copy)]
+pub struct PaintedSupports;
+
+impl CustomFacetsProjector for PaintedSupports {
+    /// PrintObject.cpp:4807-4840 `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type,
+    /// std::vector<Polygons>& out, std::vector<std::pair<Vec3f, Vec3f>>* vertical_points) const`
+    ///
+    /// Every caller passes `seam == false`: the branch for the painted seam (`project_triangles_to_slabs`) is not reached
+    /// in the C++ either.
+    fn project_and_append_custom_facets(
+        &self,
+        object: &pf::PrintObject,
+        print: &pf::Print,
+        seam: bool,
+        type_: EnforcerBlockerType,
+        out: &mut Vec<Polygons>,
+        mut vertical_points: Option<&mut Vec<([f32; 3], [f32; 3])>>,
+    ) {
+        assert!(!seam, "project_and_append_custom_facets() is called for painted supports only");
+        for mv in object.model_object(print).volumes.iter().filter(|mv| mv.is_model_part()) {
+            let custom_facets = mv.supported_facets.get_facets_strict(mv.mesh(), type_);
+            if custom_facets.indices.is_empty() {
+                continue;
+            }
+            let trafo = eigen::transform_mul(&object.trafo_centered(), &mv.get_matrix(false, false, false, false));
+            let trafo: [f64; 16] = std::array::from_fn(|i| trafo[(i / 4, i % 4)]);
+            // Support blockers or enforcers. Project downward facing painted areas upwards to their respective slicing plane.
+            if let Some(vertical_points) = vertical_points.as_deref_mut() {
+                append_vertical_points(&custom_facets, &trafo, vertical_points);
+            }
+            let (_, projected) = slice_mesh_slabs_trafo(&custom_facets, &zs_from_layers(object.layers()), &trafo, false, true, &|| {});
+            // Merge these projections with the output, layer by layer.
+            if out.is_empty() {
+                *out = projected;
+            } else {
+                for (out, projected) in out.iter_mut().zip(projected) {
+                    out.extend(projected);
+                }
+            }
+        }
+    }
 }

@@ -1,23 +1,31 @@
 //! PrintObjectSlice.cpp.
 
-use crate::clipper_utils::{diff_ex, intersection_ex, offset_ex, to_polygons, union_ex};
+mod mixed_offsets;
+mod mm_segmentation;
+
+pub use mixed_offsets::apply_mixed_region_surface_offsets;
+pub use mm_segmentation::apply_mm_segmentation;
+
+use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, offset_ex, opening, to_polygons, union_ex, union_ex_polygons};
 use crate::config_access::ConfigAccess;
+use crate::multi_material_segmentation::fuzzy_skin_segmentation_by_painting;
 use libslic3r::elephant_foot_compensation::elephant_foot_compensation_expolygons_with_flow;
 use libslic3r::flow::FlowRole;
 use libslic3r::geometry::{ExPolygons, Point, Polygons};
 use libslic3r::layer::Layer;
-use libslic3r::libslic3r::{scaled_epsilon, scaling_factor};
+use libslic3r::libslic3r::{scaled_epsilon, scaling_factor, EPSILON};
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_object_slice::shrink_contour_holes as _shrink_contour_holes;
 use libslic3r::shortest_path::chain_points;
 use libslic3r::surface::{to_expolygons, SurfaceType};
+use libslic3r::surface_collection::SurfaceCollection;
 use libslic3r::Result;
 
 /// PrintObjectSlice.cpp:5333-5477, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
 /// parallel"): the XY contour and hole size compensation, the Elephant foot compensation of the first
 /// `elefant_foot_compensation_layers` layers, and `Layer::make_slices()`. `mm_painted` is
 /// `num_extruders > 1 && this->is_mm_painted()`.
-pub fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
+fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     let m_config = this.config().engine_options.get().clone();
     // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
     let xy_hole_scaled = if mm_painted { 0. } else { (m_config.float("xy_hole_compensation") / scaling_factor()) as f32 };
@@ -62,6 +70,87 @@ pub fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Resu
             let order = chain_points(&ordering_points, None);
             layer.lslices = order.into_iter().map(|i| std::mem::take(&mut expolygons_uncompensated[i])).collect();
         }
+    }
+    Ok(())
+}
+
+/// PrintObjectSlice.cpp:854-862, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
+/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`.
+pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
+    crate::interlocking_generator::generate_interlocking_structure(this)?;
+    make_slices_compensated(this, mm_painted)?;
+    fix_slicing_errors(this)
+}
+
+/// PrintObjectSlice.cpp:696-815 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
+/// std::function<void()> &throw_if_canceled, int &firstLayerReplacedBy)` for the layers of the live print. The text it
+/// returns is not shown by the C++ (PrintObjectSlice.cpp:863-868), and the groups of the brim, which need the layer the
+/// first one is replaced by, are made by the print beside this one.
+fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
+    // BBS: get largest external perimenter width of all layers
+    let mut thresh = 0;
+    for layer in this.layers() {
+        if let Some(layerm) = layer.regions().first() {
+            thresh = thresh.max(layerm.flow(FlowRole::ExternalPerimeter, layer.height)?.scaled_width());
+        }
+    }
+    let thresh = (thresh as f64 * 0.5) as i64; // half of external perimeter width
+
+    // BBS: detect empty layers (layers with very small regions) and mark them as problematic, then these layers will copy the nearest good layer
+    // only detect empty layers near bed
+    let layers = &mut this.layers;
+    let is_buggy = |layer: &Layer| {
+        let mut surfaces = layer.regions().iter().flat_map(|layerm| &layerm.slices.surfaces);
+        surfaces.all(|surface| offset_ex(&surface.expolygon, -thresh as f32).is_empty())
+    };
+    let first_good = layers.iter().position(|layer| !is_buggy(layer)).unwrap_or(layers.len());
+    for layer in &mut layers[..first_good] {
+        layer.slicing_errors = true;
+    }
+
+    // BBS: only replace empty layers lower than 1mm
+    const THRESH_EMPTY_LAYER_HEIGHT: f64 = 1.;
+    for idx_layer in 0..first_good {
+        if layers[idx_layer].print_z >= THRESH_EMPTY_LAYER_HEIGHT {
+            continue;
+        }
+        // Find the first valid layer above the current layer. No layer below it is valid, as the detection ends with the
+        // first valid one.
+        let reached = (idx_layer + 1..layers.len()).find(|&j| !layers[j].slicing_errors || layers[j].print_z >= THRESH_EMPTY_LAYER_HEIGHT);
+        let Some(upper) = reached.filter(|&j| !layers[j].slicing_errors) else {
+            layers[idx_layer].make_slices();
+            continue;
+        };
+        // Try to repair the layer surfaces by merging all contours and all holes from neighbor layers.
+        for region_id in 0..layers[idx_layer].region_count() {
+            let expolys = to_expolygons(&layers[upper].regions()[region_id].slices.surfaces);
+            if !expolys.is_empty() {
+                layers[idx_layer].regions_mut()[region_id].slices.set(&union_ex(&expolys[..]), SurfaceType::Internal);
+            }
+        }
+        // Update layer slices after repairing the single regions.
+        layers[idx_layer].make_slices();
+    }
+
+    // remove empty layers from bottom
+    while layers.first().is_some_and(|front| front.lslices.is_empty() || front.empty()) {
+        layers.remove(0);
+        for layer in layers.iter_mut() {
+            // `layers.front()->lower_layer = nullptr`: the links are indices, which move down with the layers.
+            layer.lower_layer_id = layer.lower_layer_id.and_then(|id| id.checked_sub(1));
+            layer.upper_layer_id = layer.upper_layer_id.and_then(|id| id.checked_sub(1));
+            let id = layer.id() - 1;
+            layer.set_id(id);
+            for layerm in layer.regions_mut() {
+                layerm.set_layer_id(id);
+            }
+        }
+    }
+    if layers.is_empty() {
+        // PrintObjectSlice.cpp:890-891
+        return Err(libslic3r::Error::Slicing(
+            "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
+        ));
     }
     Ok(())
 }
@@ -150,4 +239,91 @@ fn compensate_regions(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled:
         }
     }
     Ok(uncompensated)
+}
+
+/// PrintObjectSlice.cpp:5100-5204 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
+/// &print_object, ThrowOnCancel throw_on_cancel)`: the slices of each region that are painted with fuzzy skin go to the region
+/// that prints it.
+pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
+    // Returns fuzzy skin segmentation based on painting in the fuzzy skin painting gizmo.
+    let segmentation = fuzzy_skin_segmentation_by_painting(this)?;
+    let by_region = {
+        let layers = this.layers();
+        let painted_regions = &this.fuzzy_skin_painted_regions;
+        PrintObject::parallel_for(layers.len(), |layer_id| Ok(split_layer_by_fuzzy_skin(&layers[layer_id], &segmentation[layer_id][1], painted_regions)))?
+    };
+    for (layer, by_region) in this.layers_mut().iter_mut().zip(by_region) {
+        let Some(by_region) = by_region else { continue };
+        // Re-create Surfaces of LayerRegions.
+        for (layerm, expolygons) in layer.regions_mut().iter_mut().zip(by_region) {
+            let mut surfaces = SurfaceCollection::new();
+            surfaces.append(&expolygons, SurfaceType::Internal);
+            layerm.slices = surfaces;
+        }
+    }
+    Ok(())
+}
+
+/// The body of the loop over the layers: the expolygons of every region, or `None` for a layer without painted fuzzy skin.
+/// `painted_regions` is (parent region, region of its painted fuzzy skin), by parent.
+fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons, painted_regions: &[(usize, usize)]) -> Option<Vec<ExPolygons>> {
+    if fuzzy_skin_segmentation.is_empty() {
+        return None;
+    }
+    let fuzzy_skin_segmentation_bbox = libslic3r::ex_polygon::get_extents(fuzzy_skin_segmentation);
+
+    // Split LayerRegions by painted fuzzy skin regions.
+    let mut by_region: Vec<(ExPolygons, bool)> = vec![(ExPolygons::new(), false); layer.regions().len()];
+    let append = |dst: &mut (ExPolygons, bool), expolygons: ExPolygons| {
+        if dst.0.is_empty() {
+            dst.0 = expolygons;
+        } else {
+            dst.0.extend(expolygons);
+            dst.1 = true;
+        }
+    };
+    for (parent_region_id, parent_layer_region) in layer.regions().iter().enumerate() {
+        let slices = to_expolygons(&parent_layer_region.slices.surfaces);
+        if slices.is_empty() {
+            continue;
+        }
+        // Find the first FuzzySkinPaintedRegion, which overrides the parent PrintRegion.
+        let Some(&(_, target_region_id)) = painted_regions.iter().find(|(parent, _)| *parent == parent_region_id) else { continue };
+
+        let mut layer_region_remaining = libslic3r::ex_polygon::to_polygons(&slices);
+        // Don't trim by self, it is not reliable.
+        if libslic3r::ex_polygon::get_extents(&slices).overlap(&fuzzy_skin_segmentation_bbox) && target_region_id != parent_region_id {
+            // Steal from this region.
+            let stolen = intersection_ex(&slices[..], &fuzzy_skin_segmentation[..]);
+            if !stolen.is_empty() {
+                append(&mut by_region[target_region_id], stolen);
+            }
+
+            // Trim slices of this LayerRegion by the fuzzy skin region.
+            layer_region_remaining = diff(&layer_region_remaining[..], &fuzzy_skin_segmentation[..]);
+
+            // Filter out unprintable polygons. Detailed explanation is inside apply_mm_segmentation.
+            if !layer_region_remaining.is_empty() {
+                let delta = (5. * EPSILON / scaling_factor()) as f32;
+                layer_region_remaining = opening(&union_ex_polygons(&layer_region_remaining)[..], (delta, delta));
+            }
+        }
+
+        if !layer_region_remaining.is_empty() {
+            append(&mut by_region[parent_region_id], union_ex_polygons(&layer_region_remaining));
+        }
+    }
+    Some(
+        by_region
+            .into_iter()
+            .map(|(expolygons, needs_merge)| {
+                if needs_merge {
+                    // Multiple regions were merged into one.
+                    closing_ex(&expolygons[..], (10. * EPSILON / scaling_factor()) as f32)
+                } else {
+                    expolygons
+                }
+            })
+            .collect(),
+    )
 }

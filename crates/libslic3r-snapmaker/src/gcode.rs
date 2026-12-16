@@ -15,3 +15,7 @@ pub mod tool_ordering;
 pub mod avoid_crossing_perimeters;
 pub mod pressure_equalizer;
 pub mod seam_placer;
+pub mod print_extents;
+pub mod wipe_tower;
+pub mod wipe_tower2;
+pub mod wipe_tower_helper;

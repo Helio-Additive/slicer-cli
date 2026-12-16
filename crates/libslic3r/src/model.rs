@@ -1988,7 +1988,7 @@ impl ModelVolume {
             opt = object.config.option("extruder");
         }
         match opt {
-            None => 1,
+            None => crate::engine::engine().model_default_filament(),
             Some(o) => opt_get_int(o),
         }
     }

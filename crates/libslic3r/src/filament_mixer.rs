@@ -322,6 +322,26 @@ pub fn check_mixed_filament_integrity(
     broken
 }
 
+/// `config.filament_is_mixed`: for each filament whether it is a mix of others. Empty for an engine without such.
+#[track_caller]
+pub(crate) fn filament_is_mixed(config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<bool> {
+    if crate::engine::engine().filament_slots_can_be_mixed() {
+        crate::gcode::wipe_tower::cfg_bools(config, "filament_is_mixed")
+    } else {
+        Vec::new()
+    }
+}
+
+/// `config.filament_mixed_components`: what the mixed filaments are made of. Empty for an engine without such.
+#[track_caller]
+pub(crate) fn filament_mixed_components(config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<String> {
+    if crate::engine::engine().filament_slots_can_be_mixed() {
+        crate::gcode::wipe_tower::cfg_strings(config, "filament_mixed_components")
+    } else {
+        Vec::new()
+    }
+}
+
 // FilamentMixer.cpp:187
 pub fn expand_mixed_filaments(
     extruders_0based: &[u32],

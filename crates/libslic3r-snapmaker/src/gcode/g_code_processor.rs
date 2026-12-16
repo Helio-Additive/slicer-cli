@@ -281,9 +281,9 @@ fn sqr_f64(x: f64) -> f64 {
     x * x
 }
 
-/// Eigen's `Vec3f::squaredNorm()` with packets of two floats, as the build for arm64 has it.
+/// Eigen's `Vec3f::squaredNorm()`: the sum of three numbers is split in halves, the first with one.
 fn squared_norm(v: [f32; 3]) -> f32 {
-    (v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]
+    v[0] * v[0] + (v[1] * v[1] + v[2] * v[2])
 }
 
 /// `Vec3f::norm()`

@@ -7564,9 +7564,10 @@ impl<'a> TreeSupport<'a> {
 
 /// `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type, std::vector<Polygons> &out,
 /// std::vector<std::pair<Vec3f, Vec3f>> *vertical_points) const` (PrintObject.cpp:6726-6765), which detect_overhangs()
-/// calls for the painted support blockers and enforcers. The crate has no port of it over the faithful PrintObject
-/// (its `slice_mesh_slabs` has no `vertical_points` output), so the caller hands it in; without one the object
-/// counts as not painted, which is what the C++ does for a model without painted facets.
+/// calls for the painted support blockers and enforcers. The shared crate has no port of it over the faithful
+/// PrintObject (its `slice_mesh_slabs` has no `vertical_points` output), so the caller hands it in, as the Snapmaker Orca
+/// crate does; without one the object counts as not painted, which is what the C++ does for a model without painted
+/// facets.
 pub trait CustomFacetsProjector {
     fn project_and_append_custom_facets(
         &self,

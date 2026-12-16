@@ -35,11 +35,7 @@ pub fn extruder(m_config: &DynamicPrintConfig, role: FlowRole) -> Result<u32, St
 }
 
 /// PrintRegion.cpp:34-67 `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool
-/// first_layer) const`. LayerRegion.cpp:113-138 `LayerRegion::flow(role, layer_height, use_initial_layer_width)` is the
-/// same text with the filament of `LayerRegion::extruder(role)`.
-///
-/// FIDELITY-NOTE: that filament is `effective_layer_filament_id(...)` (LayerRegion.cpp:27-84), which is another one
-/// than the region's only for a mixed filament (`mixed_filament_definitions`).
+/// first_layer) const`.
 pub fn flow(
     print_config: &PrintConfig,
     object_config: &PrintObjectConfig,
@@ -59,6 +55,20 @@ pub fn flow_of(
     role: FlowRole,
     layer_height: f64,
     first_layer: bool,
+) -> Result<Flow, String> {
+    flow_with_extruder(print_config, object_config, m_config, role, layer_height, first_layer, extruder(m_config, role)?)
+}
+
+/// [`flow_of`] with a filament of its own. LayerRegion.cpp:114-139 `LayerRegion::flow(role, layer_height,
+/// use_initial_layer_width)` is the same text as `PrintRegion::flow` with the filament of `LayerRegion::extruder(role)`.
+pub fn flow_with_extruder(
+    print_config: &DynamicPrintConfig,
+    object_config: &DynamicPrintConfig,
+    m_config: &DynamicPrintConfig,
+    role: FlowRole,
+    layer_height: f64,
+    first_layer: bool,
+    extruder: u32,
 ) -> Result<Flow, String> {
     // Get extrusion width from configuration.
     // (might be an absolute value, or a percent value, or zero for auto)
@@ -84,7 +94,7 @@ pub fn flow_of(
 
     // Get the configured nozzle_diameter for the extruder associated to the flow role requested.
     // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will follback to zero'th element, so everything is all right.
-    let nozzle_diameter = print_config.float_at("nozzle_diameter", extruder(m_config, role)?.wrapping_sub(1) as usize) as f32;
+    let nozzle_diameter = print_config.float_at("nozzle_diameter", extruder.wrapping_sub(1) as usize) as f32;
     new_from_config_width(role, config_width, nozzle_diameter, layer_height as f32).map_err(|e| format!("{e:?}"))
 }
 

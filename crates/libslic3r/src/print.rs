@@ -115,6 +115,15 @@ pub enum FilamentCompatibilityType {
     LowMidMixed,
 }
 
+/// `objPrintVec` and `printExtruders` of `Print::process()`: which filament the brim of each object is printed with, and the
+/// filaments of the first layer.
+pub struct BrimFilaments {
+    /// The objects of the print, by index and in the order they are printed in, and the 1-based filament of each.
+    pub objects: Vec<(usize, u32)>,
+    /// The 0-based filaments of the first layer, in their order.
+    pub print_extruders: Vec<u32>,
+}
+
 /// Print - Main container for print job orchestration
 /// Manages PrintObjects, configuration, and slicing pipeline
 /// Print.hpp:695-955 (261 lines)
@@ -168,6 +177,8 @@ pub struct Print {
     /// at the end of `_make_wipe_tower`): the tower's outer wall and brim per Z, in the tower's frame. `None` when the
     /// C++ tower driver did not run.
     pub fake_wipe_tower_outer_wall: Option<Vec<(f32, Vec<crate::geometry::Polyline>)>>,
+    /// What the engine's tool ordering gives the brim. `None`: each object's first region says the filament of its brim.
+    pub brim_filaments: Option<BrimFilaments>,
     /// R1046: `m_no_check` (Print.hpp, `set_no_check_flag`; main.cpp 11892-11894 `--no_check`), which skips the
     /// conflict check (Print.cpp 2810). False unless the caller sets it.
     pub no_check: bool,
@@ -227,6 +238,9 @@ pub struct Print {
     /// what the CONFIG_BLOCK writes (GCode.cpp:2686-2720). `None`: the block writes `raw_settings`.
     /// Gate CONFIG_BLOCK_UNPATCHED_SETTINGS (set by app_slice.rs).
     pub config_block_settings: Option<serde_json::Value>,
+    /// `Print::shrinkage_compensation()` of an engine that has it ([`crate::engine::Engine::print_shrinkage_compensation`]),
+    /// with the objects in place: 1 otherwise.
+    pub object_shrinkage_compensation: crate::geometry::geometry::Vec3d,
     /// main.cpp 7261-7263: dynamic legacy option from --infill.
     pub cli_fill_density: Option<i32>,
     /// main.cpp 7295-7303: explicit dynamic bed_temperature from --bed-temp.
@@ -297,6 +311,9 @@ pub struct Print {
     /// `wipe_tower_results` were made by `Print::_make_wipe_tower` (the C++
     /// WipeTower) rather than the reduced driver.
     pub wipe_tower_cpp_results: bool,
+
+    /// What the step `psWipeTower` of an engine with its own tower leaves for its export: the type is the engine's.
+    pub engine_wipe_tower: Option<Arc<dyn std::any::Any + Send + Sync>>,
 
     /// Print.hpp `DynamicPrintConfig m_full_print_config`: the full configuration
     /// `Print::apply` keeps. This port is handed the resolved settings as
@@ -702,6 +719,8 @@ impl Print {
             live_brim_model: None,
             conflict_result: None,
             fake_wipe_tower_outer_wall: None,
+            brim_filaments: None,
+            engine_wipe_tower: None,
             no_check: false,
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
@@ -720,6 +739,7 @@ impl Print {
             min_skirt_length: 0.0,
             raw_settings: None,
             config_block_settings: None,
+            object_shrinkage_compensation: crate::geometry::geometry::Vec3d::new(1., 1., 1.),
             cli_fill_density: None,
             cli_bed_temperature: None,
             cli_profile_parent: None,
@@ -1025,7 +1045,12 @@ impl Print {
     /// `add_object`'s PRINT_REGION_IDS_PER_OBJECT branch does for a further object, each region is numbered in the
     /// object's own `all_regions` and after the previous objects' regions in `print_regions`, but with `configs` in place
     /// of clones of the first object's region configs.
-    pub(crate) fn add_object_with_regions(&mut self, mut object: PrintObject, configs: Vec<crate::region_config::PrintRegionConfig>) {
+    pub(crate) fn add_object_with_regions(&mut self, object: PrintObject, mut configs: Vec<crate::region_config::PrintRegionConfig>) {
+        configs.iter_mut().for_each(|config| crate::engine::engine().limit_region_config(config));
+        self.add_object_with_limited_regions(object, configs);
+    }
+
+    fn add_object_with_limited_regions(&mut self, mut object: PrintObject, configs: Vec<crate::region_config::PrintRegionConfig>) {
         object.set_canceled(self.canceled.clone());
         object.set_print_config(Arc::new(self.config.clone()));
         self.ensure_default_region();
@@ -1046,6 +1071,23 @@ impl Print {
         self.objects.push(object);
     }
 
+    /// `add_object_with_regions` for an object of one part that is painted: the region `parent` and those of the filaments
+    /// `painting_extruders` (PrintApply.cpp:1062-1078), as `install_painted_regions` makes them for the first object.
+    pub(crate) fn add_painted_object(&mut self, mut object: PrintObject, mut parent: crate::region_config::PrintRegionConfig, painting_extruders: &[u8]) {
+        crate::engine::engine().limit_region_config(&mut parent);
+        let mut configs = vec![parent];
+        for &extruder_id in painting_extruders {
+            let config = painted_region_config(&configs[0], extruder_id);
+            if !configs.iter().any(|other| has_filaments_of(other, &config)) {
+                configs.push(config);
+            }
+        }
+        if object.fuzzy_skin_submesh.is_some() {
+            object.fuzzy_skin_painted_regions = add_fuzzy_skin_regions(&mut configs);
+        }
+        self.add_object_with_limited_regions(object, configs);
+    }
+
     /// Ensure at least one default region exists
     /// Print.cpp:440-450
     fn ensure_default_region(&mut self) {
@@ -1063,16 +1105,29 @@ impl Print {
     /// mutation would fork the share with PrintObjectRegions::all_regions and
     /// silently break the unified PrintRegion identity. This mirrors C++ where
     /// configs only change inside Print::apply and any diff invalidates posSlice.
-    pub fn set_default_region_config(&mut self, config: crate::region_config::PrintRegionConfig) {
+    pub fn set_default_region_config(&mut self, mut config: crate::region_config::PrintRegionConfig) {
+        crate::engine::engine().limit_region_config(&mut config);
         self.region_filaments_resolved = true;
         self.print_regions.clear();
         self.print_regions.push(Arc::new(live_print_region(config, 0)));
     }
 
     pub(crate) fn add_geometry_regions(&mut self, configs: impl IntoIterator<Item = crate::region_config::PrintRegionConfig>) {
-        for config in configs {
+        for mut config in configs {
+            crate::engine::engine().limit_region_config(&mut config);
             self.print_regions.push(Arc::new(live_print_region(config, self.print_regions.len() as i32)));
         }
+    }
+
+    /// The regions of the painted fuzzy skin of the first object, after all its others (`install_painted_regions`): returns its
+    /// [`PrintObject::fuzzy_skin_painted_regions`]. Call before `add_object`.
+    pub(crate) fn install_fuzzy_skin_painted_regions(&mut self) -> Vec<(usize, usize)> {
+        let mut configs: Vec<_> = self.print_regions.iter().map(|region| region.config().clone()).collect();
+        let painted_regions = add_fuzzy_skin_regions(&mut configs);
+        for config in configs.into_iter().skip(self.print_regions.len()) {
+            self.print_regions.push(Arc::new(live_print_region(config, self.print_regions.len() as i32)));
+        }
+        painted_regions
     }
 
     /// Install one additional print region per painted extruder, cloned from
@@ -1103,11 +1158,7 @@ impl Print {
             .map(|r| r.config().clone())
             .unwrap_or_default();
         for &extruder_id in painting_extruders {
-            // PrintApply.cpp:1067-1071
-            let mut cfg = parent_config.clone();
-            cfg.wall_filament = extruder_id as usize;
-            cfg.solid_infill_filament = extruder_id as usize;
-            cfg.sparse_infill_filament = extruder_id as usize;
+            let cfg = painted_region_config(&parent_config, extruder_id);
             // PrintApply.cpp:1071 registers the region through `get_create_region`
             // (:1004-1016), which DEDUPLICATES: it looks the config up by hash and
             // equality in `region_set` and returns the existing PrintRegion instead
@@ -1125,14 +1176,7 @@ impl Print {
             // painted extruder. With both fixed, region count matches C++ (8) and
             // parity improves across the board. PAINTED_REGION_DEDUP=0 opts out.
             if crate::faithful_gate("PAINTED_REGION_DEDUP") {
-                let e = extruder_id as usize;
-                let dup = self.print_regions.iter().any(|r| {
-                    let c = r.config();
-                    c.wall_filament == e
-                        && c.solid_infill_filament == e
-                        && c.sparse_infill_filament == e
-                });
-                if dup {
+                if self.print_regions.iter().any(|r| has_filaments_of(r.config(), &cfg)) {
                     continue;
                 }
             }
@@ -4904,7 +4948,7 @@ impl Print {
         // keys (apply_to_print_region_config, PrintObject.cpp:3646-3654) and resolve_filament_value
         // (:3772-3797) need the ModelObject's and ModelVolume's configs, which this seam does not get.
         if crate::faithful_gate("REGION_CONFIG_FILAMENT_CLAMP") {
-            let num_extruders = self.config().filament_diameters.len();
+            let num_extruders = self.config().engine_options.num_total_filaments(self.config().filament_diameters.len());
             clamp_exturder_to_default_protect0(&mut region_config.sparse_infill_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.wall_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.solid_infill_filament, num_extruders);
@@ -4932,6 +4976,14 @@ impl Print {
     /// `std::vector<StringObjectException> *warnings`): the soft findings are pushed there; only the checks
     /// of gate FRONT_END_VALIDATE_PIN_CHECKS ([`Print::validate_live_as_the_pin`]) push any.
     pub fn validate_with_warnings(
+        &self,
+        warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
+    ) -> crate::print_base::StringObjectException {
+        crate::engine::engine().print_validate(self, warnings)
+    }
+
+    /// Bambu Studio's [`Print::validate_with_warnings`].
+    pub fn validate_bambu(
         &self,
         warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
     ) -> crate::print_base::StringObjectException {
@@ -5240,7 +5292,7 @@ impl Print {
             let mut multi_material = false;
             let mut multi_region = false;
             let mut uses_mixed = false;
-            let is_mixed: Vec<bool> = full.map(|f| cfg_bools(f, "filament_is_mixed")).unwrap_or_default();
+            let is_mixed: Vec<bool> = full.map(crate::filament_mixer::filament_is_mixed).unwrap_or_default();
             // PrintObject::object_extruders (PrintObject.cpp): every region's printing extruders
             // (PrintRegion::collect_object_printing_extruders with the print's filament count and has_brim,
             // as all_extruders reads them), sorted, unique.
@@ -5826,6 +5878,142 @@ impl Print {
         // }
         // TODO: Port layer copying from shared objects
 
+        // Print.cpp:2037-2098, the step psWipeTower.
+        crate::engine::engine().print_process_wipe_tower(self)?;
+
+        // Print.cpp:2100-2102
+        // if (this->has_wipe_tower()) {
+        //     m_fake_wipe_tower.set_pos(...);
+        // }
+        // TODO: Port fake wipe tower positioning
+
+        // Print.cpp:2104-2227
+        // if (this->set_started(psSkirtBrim)) {
+        //     ... skirt and brim logic ...
+        //     this->set_done(psSkirtBrim);
+        // }
+        // TODO: Port entire skirt/brim phase
+        // R1035: Print.cpp 2610.
+        self.set_status(70, "Generating skirt & brim");
+        phase!("skirt+brim", {
+            if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+                // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
+                // which is placed around it.
+                if self.config.brim_width > 0.0 {
+                    self.make_brim_pin()?;
+                }
+                if self.config.skirt_loops > 0 {
+                    self._make_skirt()?;
+                }
+            } else {
+                if self.config.skirt_loops > 0 {
+                    self._make_skirt()?;
+                }
+                if self.config.brim_width > 0.0 {
+                    self.make_brim()?;
+                }
+            }
+        });
+
+        // Print.cpp:2229-2241
+        // for (PrintObject *obj : m_objects) {
+        //     if (((!use_cache)&&(need_slicing_objects.count(obj) != 0))
+        //         || (use_cache &&(m_reslicing_objects.count(obj) != 0))){
+        //         obj->simplify_extrusion_path();
+        //     } else { ... mark steps done ... }
+        // }
+        // Optimize toolpaths: DP-simplify / arc-fit every extrusion path at
+        // scaled(resolution). Without this pass walls/infill/gap-fill stay at full
+        // medial-axis / fill vertex density (gap-fill G1 count ~3.5x native).
+        let status = self.status_callback.clone();
+        phase!("simplify", {
+            for obj in self.objects.iter_mut() {
+                // R1035: PrintObject.cpp 1377, 1395, 1413 (walls, infill, support paths).
+                if let Some(status) = status.as_ref() {
+                    for _ in 0..3 {
+                        status(75, "Optimizing toolpath");
+                    }
+                }
+                obj.simplify_extrusion_path();
+            }
+        });
+
+        // Print.cpp 2803-2830. R1046 GCODE_PATH_CONFLICT_CHECK (faithful): unless `m_no_check`, the toolpaths of every
+        // two objects are checked for a conflict (ConflictChecker::find_inter_of_lines_in_diff_objs, each object at its
+        // first instance's shift) and the first one found is kept in `m_conflict_result`, which the command line
+        // reads (main.cpp 12177-12187, the slice mode). FIDELITY-NOTE: the fake wipe tower's bucket (Print.cpp
+        // 2814-2817) is not given (conflict_checker.rs `find_inter_of_lines_in_diff_objs_shifted`). `=0`: no check.
+        self.conflict_result = None;
+        // Print.cpp 2814-2818: with a prime tower, the fake tower at the plate's tower position plus the rib offset
+        // (`set_pos`, Print.hpp 744) and its outer wall per Z (`getTrueExtrusionLayersFromWipeTower`, Print.cpp
+        // 5855-5888). R1046 WIPE_TOWER_CONFLICT_BUCKET (faithful): `=0` leaves the tower out.
+        let tower_layers = if crate::faithful_gate("WIPE_TOWER_CONFLICT_BUCKET") {
+            self.fake_wipe_tower_outer_wall.as_ref().map(|outer| {
+                let pos = (
+                    self.config.wipe_tower_x as f32 + self.wipe_tower_rib_offset.x,
+                    self.config.wipe_tower_y as f32 + self.wipe_tower_rib_offset.y,
+                );
+                crate::gcode::conflict_checker::true_extrusion_layers_from_wipe_tower(outer, pos)
+            })
+        } else {
+            None
+        };
+        if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !self.no_check && (self.objects.len() > 1 || tower_layers.is_some()) {
+            let sf = crate::libslic3r::scaling_factor();
+            let shift_of = |o: &PrintObject| -> crate::geometry::Point {
+                let (cx, cy) = o.slice_center_offset;
+                let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
+                if let Some((sx, sy)) = o.instance_shift {
+                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
+                        own = (sx as f64 * sf, sy as f64 * sf);
+                    }
+                }
+                crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
+            };
+            // `obj->model_object()->name`: the job's Model as the pin's print sees it (the live brim's), else the
+            // live Print's own.
+            let name_of = |o: &PrintObject| -> String {
+                self.live_brim_model
+                    .as_ref()
+                    .and_then(|m| m.objects.get(o.model_object_id))
+                    .map(|m| m.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| self.model.objects.get(o.model_object_id).map(|m| m.name.clone()))
+                    .unwrap_or_default()
+            };
+            let names: Vec<String> = self.objects.iter().map(|o| name_of(o)).collect();
+            let objs: Vec<(&PrintObject, crate::geometry::Point, &str)> =
+                self.objects.iter().zip(names.iter()).map(|(o, n)| (o, shift_of(o), n.as_str())).collect();
+            let found =
+                crate::gcode::conflict_checker::ConflictChecker::find_inter_of_lines_in_diff_objs_shifted(&objs, tower_layers);
+            if let Some(c) = &found {
+                log::error!("gcode path conflicts found between {} and {}", c.obj_name1, c.obj_name2);
+            }
+            self.conflict_result = found;
+        }
+        if crate::probe_enabled("CONFLICT_PROBE") {
+            eprintln!("CONFLICT_PROBE objects {} result {:?}", self.objects.len(),
+                self.conflict_result.as_ref().map(|c| (c.obj_name1.clone(), c.obj_name2.clone(), c.height)));
+        }
+
+        // Print.cpp:2271
+        // BOOST_LOG_TRIVIAL(info) << "Slicing process finished." << log_memory_info();
+        // TODO: Port final logging
+
+        if phase_timing {
+            let total: f64 = phase_times.iter().map(|(_, s)| s).sum();
+            eprintln!("--- Print::process phase timing (s) ---");
+            for (name, secs) in &phase_times {
+                eprintln!("  {name:<18} {secs:7.3}  ({:4.1}%)", 100.0 * secs / total);
+            }
+            eprintln!("  {:<18} {total:7.3}  (process total; export_gcode is separate)", "TOTAL");
+        }
+
+        Ok(())
+    }
+
+    /// Print.cpp:2037-2098, the step `psWipeTower` of `Print::process()`.
+    pub fn process_wipe_tower_bambu(&mut self) -> Result<()> {
         // Print.cpp:2037-2098 — psWipeTower. Tier-1 (R419, wiring step 1): generate
         // the wipe/prime tower per-layer tool-change results from the per-layer
         // tool sequences; the export step interleaves them. Faithful to
@@ -6950,135 +7138,6 @@ impl Print {
             }
             None => self.by_object_layer_tools = Vec::new(),
         }
-
-        // Print.cpp:2100-2102
-        // if (this->has_wipe_tower()) {
-        //     m_fake_wipe_tower.set_pos(...);
-        // }
-        // TODO: Port fake wipe tower positioning
-
-        // Print.cpp:2104-2227
-        // if (this->set_started(psSkirtBrim)) {
-        //     ... skirt and brim logic ...
-        //     this->set_done(psSkirtBrim);
-        // }
-        // TODO: Port entire skirt/brim phase
-        // R1035: Print.cpp 2610.
-        self.set_status(70, "Generating skirt & brim");
-        phase!("skirt+brim", {
-            if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
-                // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
-                // which is placed around it.
-                if self.config.brim_width > 0.0 {
-                    self.make_brim_pin()?;
-                }
-                if self.config.skirt_loops > 0 {
-                    self._make_skirt()?;
-                }
-            } else {
-                if self.config.skirt_loops > 0 {
-                    self._make_skirt()?;
-                }
-                if self.config.brim_width > 0.0 {
-                    self.make_brim()?;
-                }
-            }
-        });
-
-        // Print.cpp:2229-2241
-        // for (PrintObject *obj : m_objects) {
-        //     if (((!use_cache)&&(need_slicing_objects.count(obj) != 0))
-        //         || (use_cache &&(m_reslicing_objects.count(obj) != 0))){
-        //         obj->simplify_extrusion_path();
-        //     } else { ... mark steps done ... }
-        // }
-        // Optimize toolpaths: DP-simplify / arc-fit every extrusion path at
-        // scaled(resolution). Without this pass walls/infill/gap-fill stay at full
-        // medial-axis / fill vertex density (gap-fill G1 count ~3.5x native).
-        let status = self.status_callback.clone();
-        phase!("simplify", {
-            for obj in self.objects.iter_mut() {
-                // R1035: PrintObject.cpp 1377, 1395, 1413 (walls, infill, support paths).
-                if let Some(status) = status.as_ref() {
-                    for _ in 0..3 {
-                        status(75, "Optimizing toolpath");
-                    }
-                }
-                obj.simplify_extrusion_path();
-            }
-        });
-
-        // Print.cpp 2803-2830. R1046 GCODE_PATH_CONFLICT_CHECK (faithful): unless `m_no_check`, the toolpaths of every
-        // two objects are checked for a conflict (ConflictChecker::find_inter_of_lines_in_diff_objs, each object at its
-        // first instance's shift) and the first one found is kept in `m_conflict_result`, which the command line
-        // reads (main.cpp 12177-12187, the slice mode). FIDELITY-NOTE: the fake wipe tower's bucket (Print.cpp
-        // 2814-2817) is not given (conflict_checker.rs `find_inter_of_lines_in_diff_objs_shifted`). `=0`: no check.
-        self.conflict_result = None;
-        // Print.cpp 2814-2818: with a prime tower, the fake tower at the plate's tower position plus the rib offset
-        // (`set_pos`, Print.hpp 744) and its outer wall per Z (`getTrueExtrusionLayersFromWipeTower`, Print.cpp
-        // 5855-5888). R1046 WIPE_TOWER_CONFLICT_BUCKET (faithful): `=0` leaves the tower out.
-        let tower_layers = if crate::faithful_gate("WIPE_TOWER_CONFLICT_BUCKET") {
-            self.fake_wipe_tower_outer_wall.as_ref().map(|outer| {
-                let pos = (
-                    self.config.wipe_tower_x as f32 + self.wipe_tower_rib_offset.x,
-                    self.config.wipe_tower_y as f32 + self.wipe_tower_rib_offset.y,
-                );
-                crate::gcode::conflict_checker::true_extrusion_layers_from_wipe_tower(outer, pos)
-            })
-        } else {
-            None
-        };
-        if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !self.no_check && (self.objects.len() > 1 || tower_layers.is_some()) {
-            let sf = crate::libslic3r::scaling_factor();
-            let shift_of = |o: &PrintObject| -> crate::geometry::Point {
-                let (cx, cy) = o.slice_center_offset;
-                let mut own = if cx != 0.0 || cy != 0.0 { (cx, cy) } else { (-self.gcode_origin.0, -self.gcode_origin.1) };
-                if let Some((sx, sy)) = o.instance_shift {
-                    if crate::faithful_gate("GCODE_ORIGIN_INSTANCE_SHIFT") {
-                        own = (sx as f64 * sf, sy as f64 * sf);
-                    }
-                }
-                crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
-            };
-            // `obj->model_object()->name`: the job's Model as the pin's print sees it (the live brim's), else the
-            // live Print's own.
-            let name_of = |o: &PrintObject| -> String {
-                self.live_brim_model
-                    .as_ref()
-                    .and_then(|m| m.objects.get(o.model_object_id))
-                    .map(|m| m.name.clone())
-                    .filter(|n| !n.is_empty())
-                    .or_else(|| self.model.objects.get(o.model_object_id).map(|m| m.name.clone()))
-                    .unwrap_or_default()
-            };
-            let names: Vec<String> = self.objects.iter().map(|o| name_of(o)).collect();
-            let objs: Vec<(&PrintObject, crate::geometry::Point, &str)> =
-                self.objects.iter().zip(names.iter()).map(|(o, n)| (o, shift_of(o), n.as_str())).collect();
-            let found =
-                crate::gcode::conflict_checker::ConflictChecker::find_inter_of_lines_in_diff_objs_shifted(&objs, tower_layers);
-            if let Some(c) = &found {
-                log::error!("gcode path conflicts found between {} and {}", c.obj_name1, c.obj_name2);
-            }
-            self.conflict_result = found;
-        }
-        if crate::probe_enabled("CONFLICT_PROBE") {
-            eprintln!("CONFLICT_PROBE objects {} result {:?}", self.objects.len(),
-                self.conflict_result.as_ref().map(|c| (c.obj_name1.clone(), c.obj_name2.clone(), c.height)));
-        }
-
-        // Print.cpp:2271
-        // BOOST_LOG_TRIVIAL(info) << "Slicing process finished." << log_memory_info();
-        // TODO: Port final logging
-
-        if phase_timing {
-            let total: f64 = phase_times.iter().map(|(_, s)| s).sum();
-            eprintln!("--- Print::process phase timing (s) ---");
-            for (name, secs) in &phase_times {
-                eprintln!("  {name:<18} {secs:7.3}  ({:4.1}%)", 100.0 * secs / total);
-            }
-            eprintln!("  {:<18} {total:7.3}  (process total; export_gcode is separate)", "TOTAL");
-        }
-
         Ok(())
     }
 
@@ -7734,13 +7793,16 @@ impl Print {
             crate::geometry::Point::new((own.0 / sf).round() as i64, (own.1 / sf).round() as i64)
         };
         // R1033: the brim's objects in `print_object_instances_ordering` (Print.cpp 2731-2740 objPrintVec).
-        let order = self.print_object_instances_ordering();
+        let brim_filaments = self.brim_filaments.as_ref();
+        let order = brim_filaments.map_or_else(|| self.print_object_instances_ordering(), |given| given.objects.iter().map(|(object, _)| *object).collect());
+        let filament_of = |object: usize| brim_filaments.and_then(|given| given.objects.iter().find(|(idx, _)| *idx == object)).map(|(_, filament)| *filament);
         let object_indices: Vec<usize> = order.iter().copied().filter(|&i| !self.objects[i].layers.is_empty()).collect();
         let objects: Vec<crate::brim::live::LiveObjectFirstLayer<'_>> = order
             .iter()
-            .map(|&i| &self.objects[i])
-            .filter_map(|o| {
+            .map(|&i| (i, &self.objects[i]))
+            .filter_map(|(i, o)| {
                 o.layers.first().map(|layer| crate::brim::live::LiveObjectFirstLayer {
+                    filament: filament_of(i),
                     model_object: o.model_object_id,
                     first_layer: layer,
                     origin: origin_of(o),
@@ -7765,7 +7827,7 @@ impl Print {
         } else {
             None
         };
-        let (brims, islands_area) = crate::brim::live::make_live_brim_with_fake_tower(model, &config, &objects, fake_tower)
+        let (brims, islands_area) = crate::brim::live::make_live_brim_with_fake_tower(model, &config, &objects, fake_tower, brim_filaments.map(|given| &given.print_extruders[..]))
             .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
         let mut brim = ExtrusionEntityCollection::new();
         let mut support_brim = ExtrusionEntityCollection::new();
@@ -8318,7 +8380,7 @@ fn collect_layers_to_print_object<'a>(
     layers_to_print
 }
 
-fn stl_instance_object_id() -> usize {
+pub fn stl_instance_object_id() -> usize {
     if crate::faithful_gate("STL_OBJECT_ID_28") {
         28
     } else {
@@ -9999,6 +10061,44 @@ fn tcr_gcode_for_append_tcr(gcode: &mut String) {
 /// object's regions after the first's; the live path shares one region list between its objects.)
 /// Gate PRINT_REGION_PRINT_ID_PIN (faithful, R950); off, -1 (read as `usize::MAX` by tree_support_3d.rs's
 /// split of the overhangs by region, TreeSupport3D.cpp:1253-1262, which then skipped every region).
+/// PrintApply.cpp:1067-1071: the configuration of the region of `parent` painted with the filament `extruder_id`.
+fn painted_region_config(parent: &crate::region_config::PrintRegionConfig, extruder_id: u8) -> crate::region_config::PrintRegionConfig {
+    let mut cfg = parent.clone();
+    cfg.wall_filament = extruder_id as usize;
+    cfg.solid_infill_filament = extruder_id as usize;
+    cfg.sparse_infill_filament = extruder_id as usize;
+    for key in ["wall_filament", "solid_infill_filament", "sparse_infill_filament"] {
+        cfg.engine_options.set_deserialize(key, &extruder_id.to_string());
+    }
+    cfg
+}
+
+/// PrintApply.cpp:1103-1129 `if (has_painted_fuzzy_skin)` of `generate_print_object_regions()`, for an object with one range
+/// of layers: the configuration of each region, with fuzzy skin on all its walls outside, is a region too
+/// (`get_create_region()` takes an equal one that is there). Returns `fuzzy_skin_painted_regions` as (parent, region).
+fn add_fuzzy_skin_regions(configs: &mut Vec<crate::region_config::PrintRegionConfig>) -> Vec<(usize, usize)> {
+    (0..configs.len())
+        .map(|parent| {
+            let mut cfg = configs[parent].clone();
+            cfg.set_deserialize("fuzzy_skin", "all");
+            // The debug text has every field and every option of the engine.
+            let text = format!("{cfg:?}");
+            let region = configs.iter().position(|config| format!("{config:?}") == text).unwrap_or_else(|| {
+                configs.push(cfg);
+                configs.len() - 1
+            });
+            (parent, region)
+        })
+        .collect()
+}
+
+/// Whether two regions of one parent are equal: only their filaments can differ.
+fn has_filaments_of(region: &crate::region_config::PrintRegionConfig, other: &crate::region_config::PrintRegionConfig) -> bool {
+    region.wall_filament == other.wall_filament
+        && region.solid_infill_filament == other.solid_infill_filament
+        && region.sparse_infill_filament == other.sparse_infill_filament
+}
+
 fn live_print_region(config: crate::region_config::PrintRegionConfig, print_object_region_id: i32) -> PrintRegion {
     let mut region = PrintRegion::new(config);
     if crate::faithful_gate("PRINT_REGION_IDS_PIN") {
@@ -10010,6 +10110,24 @@ fn live_print_region(config: crate::region_config::PrintRegionConfig, print_obje
         region.set_print_region_id(print_object_region_id);
     }
     region
+}
+
+/// Print.cpp 1435-1440 `sequential_print_clearance_valid(*this, collison_polygons, height_polygons)`: the hulls Bambu Studio's
+/// `Print::validate()` hands back for a print by object of `model`. One object is not checked.
+pub fn by_object_collisions_bambu(
+    model: &Model,
+    config: &crate::print_config::config_def::DynamicPrintConfig,
+    several_objects: bool,
+) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>) {
+    let mut polygons = Vec::new();
+    let mut height_polygons = Vec::new();
+    if several_objects {
+        let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, config);
+        if print.m_objects.len() > 1 {
+            let _ = faithful::Print::sequential_print_clearance_valid(&mut print, Some(&mut polygons), Some(&mut height_polygons));
+        }
+    }
+    (polygons, height_polygons)
 }
 
 /// The full configuration made from resolved settings the way
@@ -10090,7 +10208,7 @@ impl Print {
             }
             if let Some(id) = single {
                 // ToolOrdering.cpp:829-869. A mixed slot expands into components.
-                let mixed = crate::gcode::wipe_tower::cfg_bools(&cfg, "filament_is_mixed");
+                let mixed = crate::filament_mixer::filament_is_mixed(&cfg);
                 if !mixed.get(id as usize).copied().unwrap_or(false) {
                     let mut first = LayerTools::new(0.);
                     first.extruders.push(id);
@@ -10317,7 +10435,7 @@ impl Print {
             return Vec::new();
         }
         if let Some(full) = self.full_print_config_from_raw_settings() {
-            let mixed = crate::gcode::wipe_tower::cfg_bools(full, "filament_is_mixed");
+            let mixed = crate::filament_mixer::filament_is_mixed(full);
             if mixed.contains(&true) {
                 return Vec::new();
             }
@@ -11065,6 +11183,14 @@ impl Print {
         if own_layering && !raft_own_layer_heights {
             return;
         }
+        // The zones painted with mixed filaments have heights of their own, which are read from the assembled print.
+        let print_of_zones = crate::engine::engine()
+            .filaments_may_change_layer_heights(&cfg)
+            .then(|| crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
+        let zones = print_of_zones.as_ref().and_then(|print| {
+            let model_object_idx = if model.objects.len() == 1 { 0 } else { idx };
+            Some((print, print.objects().iter().find(|object| object.m_model_object == model_object_idx)?))
+        });
         if own_layering && model_object.layer_config_ranges.values().any(|config| { use crate::config::ConfigBase; !config.has("layer_height") }) {
             return;
         }
@@ -11076,15 +11202,22 @@ impl Print {
         let Some(mesh) = obj.mesh() else { return };
         let bb = mesh.compute_bounding_box();
         let object_height = bb.max.z as f64 - bb.min.z as f64;
-        let params = crate::print_object::faithful::slicing_parameters_for_object_height(&cfg, model_object, Some(model), object_height, Vec::new());
+        let params = crate::print_object::faithful::slicing_parameters_for_object_height(
+            &cfg,
+            model_object,
+            Some(model),
+            object_height,
+            Vec::new(),
+            &self.object_shrinkage_compensation,
+        );
         if !params.has_raft() {
             if probe { eprintln!("LIVE_RAFT_SLICE probe: no raft in the slicing parameters"); }
             return;
         }
-        let profile = if own_layering {
+        let profile = if own_layering || zones.is_some() {
             let mut profile = Vec::new();
             let mut nozzle_range_reset = false;
-            crate::print::faithful::PrintObject::update_layer_height_profile(model_object, &params, &mut profile, &mut nozzle_range_reset);
+            crate::print::faithful::PrintObject::update_layer_height_profile(model_object, &params, &mut profile, &mut nozzle_range_reset, zones);
             if nozzle_range_reset {
                 // PrintObjectSlice.cpp:1102-1105 (a warning of the step).
                 log::warn!("The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.");
@@ -12009,7 +12142,7 @@ pub mod faithful {
     /// unsigned int filament_id)`: the nozzle diameter a 1-based filament selected
     /// (`filament_diameter_map`), else that of its slot.
     pub fn nozzle_diameter_for_filament(config: &DynamicPrintConfig, filament_id: u32) -> f32 {
-        if filament_id != 0 {
+        if filament_id != 0 && crate::engine::engine().filaments_select_nozzle_diameter() {
             let fil_idx = (filament_id - 1) as usize;
             let selected = cfg_strings(config, "filament_diameter_map");
             if fil_idx < selected.len() && !selected[fil_idx].is_empty() && !selected[fil_idx].contains(';') {
@@ -14011,8 +14144,13 @@ pub mod faithful {
             extruders
         }
 
-        /// Print.cpp:557-576 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const`
+        /// Print.cpp `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const` of the engine.
         pub fn extruders(&self, conside_custom_gcode: bool) -> Vec<u32> {
+            crate::engine::engine().print_extruders(self, conside_custom_gcode)
+        }
+
+        /// Print.cpp:557-576 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const`
+        pub fn extruders_bambu(&self, conside_custom_gcode: bool) -> Vec<u32> {
             let mut extruders = self.object_extruders();
             extruders.extend(self.support_material_extruders());
 
@@ -14320,7 +14458,7 @@ pub mod faithful {
                 return false;
             }
 
-            let is_mixed = cfg_bools(self.config(), "filament_is_mixed");
+            let is_mixed = crate::filament_mixer::filament_is_mixed(self.config());
             for filament_id in self.extruders(false) {
                 if (filament_id as usize) < is_mixed.len() && is_mixed[filament_id as usize] {
                     return false;
@@ -14341,6 +14479,9 @@ pub mod faithful {
 
         /// Print.cpp:1324-1353 `void Print::update_filament_self_index_cache()`
         pub fn update_filament_self_index_cache(&mut self) {
+            if !crate::engine::engine().filament_has_extruder_variants() {
+                return;
+            }
             let values: Vec<i32> = if self.base.base.m_full_print_config.has("filament_self_index") {
                 cfg_ints(&self.base.base.m_full_print_config, "filament_self_index")
             } else if self.base.base.m_ori_full_print_config.has("filament_self_index") {
@@ -15099,11 +15240,11 @@ pub mod faithful {
                     return true;
                 }
 
-                let is_mixed: Vec<u8> = cfg_bools(&self.m_config, "filament_is_mixed").iter().map(|&b| b as u8).collect();
+                let is_mixed: Vec<u8> = crate::filament_mixer::filament_is_mixed(&self.m_config).iter().map(|&b| b as u8).collect();
                 let used_filaments = crate::filament_mixer::expand_mixed_filaments(
                     &self.extruders(true),
                     &is_mixed,
-                    &cfg_strings(&self.m_config, "filament_mixed_components"),
+                    &crate::filament_mixer::filament_mixed_components(&self.m_config),
                 );
                 return !cfg_bool(&self.m_config, "spiral_mode") && used_filaments.len() > 1;
             }
@@ -15462,7 +15603,7 @@ pub mod faithful {
                     let params = object.compute_slicing_parameters(self, diameter);
                     let mut profile: Vec<f64> = Vec::new();
                     let mut nozzle_range_reset = false;
-                    PrintObject::update_layer_height_profile(object.model_object(self), &params, &mut profile, &mut nozzle_range_reset);
+                    PrintObject::update_layer_height_profile(object.model_object(self), &params, &mut profile, &mut nozzle_range_reset, Some((self, object)));
                     let mut layers = crate::slicing::generate_object_layers(&params, &profile, cfg_bool(object.config(), "precise_z_height"));
                     if reference_layers.len() < layers.len() {
                         std::mem::swap(&mut reference_layers, &mut layers);
@@ -16724,6 +16865,7 @@ pub mod faithful {
                         print_object.slicing_parameters(),
                         profile,
                         &mut nozzle_range_reset,
+                        Some((print, print_object)),
                     );
                 }
                 profile

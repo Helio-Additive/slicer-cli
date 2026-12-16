@@ -152,7 +152,7 @@ pub fn tree_support_new<'a>(
         layer_sharp_tails: Vec::new(),
         layer_sharp_tails_height: Vec::new(),
         layer_cantilevers: Vec::new(),
-        custom_facets_projector: None,
+        custom_facets_projector: Some(Box::new(crate::print_object::PaintedSupports)),
         support_base_width,
         preset_nozzle_diameter: 0.,
         multi_nozzle_diameter_mode: false,

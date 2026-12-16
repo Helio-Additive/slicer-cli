@@ -167,6 +167,9 @@ pub mod boost_polygon {
                         IssueType::FiniteEdgeWithNonFiniteVertex => log::warn!(
                             "Detected finite Voronoi vertex with non finite vertex, input polygons will be rotated back and forth."
                         ),
+                        IssueType::ParabolicEdgeWithoutFocusPoint => log::warn!(
+                            "Detected parabolic Voronoi edges without focus point, input polygons will be rotated back and forth."
+                        ),
                         _ => log::error!("Detected unknown Voronoi diagram issue, input polygons will be rotated back and forth."),
                     }
 
@@ -185,6 +188,9 @@ pub mod boost_polygon {
                             }
                             IssueType::FiniteEdgeWithNonFiniteVertex => {
                                 log::error!("Detected finite Voronoi vertex with non finite vertex even after the rotation of input.")
+                            }
+                            IssueType::ParabolicEdgeWithoutFocusPoint => {
+                                log::error!("Detected parabolic Voronoi edges without focus point even after the rotation of input.")
                             }
                             _ => log::error!("Detected unknown Voronoi diagram issue even after the rotation of input."),
                         }
@@ -211,6 +217,10 @@ pub mod boost_polygon {
         /// pointers that is a copy of the diagram.
         fn copy_to_local(&mut self, voronoi_diagram: &bpv::VoronoiDiagram) {
             self.m_local = voronoi_diagram.clone();
+            if crate::engine::engine().voronoi_copy_to_local_sets_modified() {
+                self.m_voronoi_diagram.clear();
+                self.m_is_modified = true;
+            }
         }
 
         /// Voronoi.cpp:152-172 `VoronoiDiagram::detect_known_issues(voronoi_diagram,
@@ -218,8 +228,10 @@ pub mod boost_polygon {
         /// which are boost's diagram until `m_is_modified` is set and the local copy after.
         pub fn detect_known_issues<S: VoronoiSegment>(voronoi_diagram: &VoronoiDiagram, segments: &[S]) -> IssueType {
             // Voronoi.cpp:159-160
-            if Self::has_finite_edge_with_non_finite_vertex(voronoi_diagram) {
-                return IssueType::FiniteEdgeWithNonFiniteVertex;
+            let more_issues = crate::engine::engine().voronoi_issues_of_parabolic_edges_and_planarity();
+            let edge_issue_type = Self::detect_known_voronoi_edge_issues(voronoi_diagram, more_issues);
+            if edge_issue_type != IssueType::NoIssue {
+                return edge_issue_type;
             }
             // Voronoi.cpp:161-163
             let cell_issue_type = Self::detect_known_voronoi_cell_issues(voronoi_diagram, segments);
@@ -228,6 +240,13 @@ pub mod boost_polygon {
             }
             // Voronoi.cpp:164-168 "BBS: test no problem in BBS": the check of
             // VoronoiUtilsCgal::is_voronoi_diagram_planar_angle is commented out at the pin.
+            // OrcaSlicer and Snapmaker Orca have it: it detects at least GH issues #8474, #8514 and #8446.
+            if more_issues {
+                let lines: Vec<Line> = segments.iter().map(|segment| Line::new(segment.low(), segment.high())).collect();
+                if !crate::geometry::voronoi_utils_cgal::VoronoiUtilsCgal::is_voronoi_diagram_planar_angle(voronoi_diagram.diagram(), &lines) {
+                    return IssueType::NonPlanarDiagram;
+                }
+            }
 
             // Voronoi.cpp:170
             IssueType::NoIssue
@@ -292,8 +311,10 @@ pub mod boost_polygon {
             IssueType::NoIssue
         }
 
-        /// Voronoi.cpp:218-228 `VoronoiDiagram::has_finite_edge_with_non_finite_vertex(voronoi_diagram)`.
-        fn has_finite_edge_with_non_finite_vertex(voronoi_diagram: &VoronoiDiagram) -> bool {
+        /// Voronoi.cpp:218-228 `VoronoiDiagram::has_finite_edge_with_non_finite_vertex(voronoi_diagram)`; with
+        /// `parabolic_edges` OrcaSlicer's and Snapmaker Orca's `detect_known_voronoi_edge_issues(voronoi_diagram)`
+        /// (Voronoi.cpp:227-241 there), which also looks for a parabolic edge produced by two segments.
+        fn detect_known_voronoi_edge_issues(voronoi_diagram: &VoronoiDiagram, parabolic_edges: bool) -> IssueType {
             let vd = voronoi_diagram.diagram();
             for edge in 0..vd.num_edges() {
                 if vd.is_finite(edge) {
@@ -303,14 +324,20 @@ pub mod boost_polygon {
                         (Some(v0), Some(v1)) => {
                             let (v0, v1) = (&vd.vertices()[v0], &vd.vertices()[v1]);
                             if !VoronoiUtils::is_finite(v0.x(), v0.y()) || !VoronoiUtils::is_finite(v1.x(), v1.y()) {
-                                return true;
+                                return IssueType::FiniteEdgeWithNonFiniteVertex;
                             }
                         }
-                        _ => return true,
+                        _ => return IssueType::FiniteEdgeWithNonFiniteVertex,
+                    }
+                    if parabolic_edges && vd.edges()[edge].is_curved() {
+                        let cell_of_point = |edge: usize| vd.edges()[edge].cell().is_some_and(|cell| vd.cells()[cell].contains_point());
+                        if !cell_of_point(edge) && !vd.edges()[edge].twin().is_some_and(cell_of_point) {
+                            return IssueType::ParabolicEdgeWithoutFocusPoint;
+                        }
                     }
                 }
             }
-            false
+            IssueType::NoIssue
         }
 
         /// Voronoi.cpp:230-251 `VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram(segment_begin,
@@ -374,7 +401,8 @@ pub mod boost_polygon {
             // Voronoi.cpp:303-304
             self.copy_to_local(&voronoi_diagram_rotated);
             // `detect_known_issues(*this, ...)` reads `this->edges()` and `this->cells()`.
-            // On the first angle `m_is_modified` is still false, so what it examines against
+            // Where `copy_to_local()` sets `m_is_modified` that is the copy. In Bambu Studio,
+            // on the first angle `m_is_modified` is still false, so what it examines against
             // the rotated segments is boost's diagram of the input as it was, not the copy
             // made one line above; from the second angle on it is the copy of the rotated
             // diagram. `diagram()` gives the same container the C++ accessors give.

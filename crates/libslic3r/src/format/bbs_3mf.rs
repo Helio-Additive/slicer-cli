@@ -4890,13 +4890,8 @@ impl _BBS_3MF_Importer {
             }
         }
 
-        let max_filament_id = {
-            use crate::config::ConfigOptionResolver;
-            match config.option("filament_settings_id").and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>()) {
-                Some(opt) => opt.values.len() as i32,
-                None => i32::MAX,
-            }
-        };
+        let max_filament_id = crate::engine::engine().max_filament_id_of_project(config);
+        let default_filament = crate::engine::engine().model_default_filament();
         for mo in model.objects.iter_mut() {
             let extruder_opt = mo.config.option("extruder").and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionInt>()).map(|o| o.value);
             let mut extruder_id = 0;
@@ -4905,7 +4900,7 @@ impl _BBS_3MF_Importer {
             }
 
             if extruder_id == 0 || extruder_id > max_filament_id {
-                mo.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+                mo.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(default_filament)));
             }
 
             if mo.volumes.len() == 1 {
@@ -4922,7 +4917,7 @@ impl _BBS_3MF_Importer {
                     if v == 0 {
                         mv.config.erase("extruder");
                     } else if v > max_filament_id {
-                        mv.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+                        mv.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(default_filament)));
                     }
                 }
             }
@@ -8317,6 +8312,15 @@ fn gradient_curve_is_empty(s: &str) -> bool {
         }
     }
     points < 2
+}
+
+/// bbs_3mf.cpp 2676-2678: how many filaments a project has, by the names of their presets.
+pub fn max_filament_id_by_settings_id(project: &crate::print_config::config_def::DynamicPrintConfig) -> i32 {
+    use crate::config::ConfigOptionResolver;
+    match project.option("filament_settings_id").and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionStrings>()) {
+        Some(opt) => opt.values.len() as i32,
+        None => i32::MAX,
+    }
 }
 
 /// FilamentMixer.cpp:583-597 `void sanitize_mixed_gradient_curve_array(std::vector<std::string>& vals)`

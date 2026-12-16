@@ -11,7 +11,7 @@
 //! - Interlocking/VoxelUtils.cpp
 
 use crate::fill::fill_rectilinear::{fill_surface_by_lines, FillRectilinearParams};
-use crate::geometry::{deg2rad, ExPolygon, Point, Polygon};
+use crate::geometry::{deg2rad, ExPolygon, Point, Polygon, Polyline};
 use crate::libslic3r::unscale;
 use crate::Coord;
 
@@ -341,7 +341,7 @@ impl VoxelUtils {
     /// Process all voxels inside the area of a polygons object.
     /// \warning The voxels along the area are not processed. Thin areas might
     /// not process any voxels at all. (VoxelUtils.hpp:126-136)
-    pub fn walk_areas<F>(&self, polys: &ExPolygon, z: Coord, process_cell_func: &F) -> bool
+    pub fn walk_areas<F>(&self, polys: &ExPolygon, z: Coord, process_cell_func: &F) -> crate::Result<bool>
     where
         F: Fn(GridPoint3) -> bool,
     {
@@ -367,12 +367,12 @@ impl VoxelUtils {
     ///
     /// \warning the `polys` is assumed to be translated by half the cell_size
     /// in xy already (VoxelUtils.hpp:120-123)
-    fn _walk_areas<F>(&self, polys: &ExPolygon, z: Coord, process_cell_func: &F) -> bool
+    fn _walk_areas<F>(&self, polys: &ExPolygon, z: Coord, process_cell_func: &F) -> crate::Result<bool>
     where
         F: Fn(GridPoint3) -> bool,
     {
         // VoxelUtils.cpp:178
-        let skin_points = spread_dots_area(polys, Point::new(self.cell_size[0], self.cell_size[1]));
+        let skin_points = spread_dots_area(polys, Point::new(self.cell_size[0], self.cell_size[1]))?;
         // VoxelUtils.cpp:179
         for p in skin_points {
             // VoxelUtils.cpp:181
@@ -383,11 +383,11 @@ impl VoxelUtils {
             ]));
             // VoxelUtils.cpp:182-185
             if !continue_ {
-                return false;
+                return Ok(false);
             }
         }
         // VoxelUtils.cpp:187
-        true
+        Ok(true)
     }
 
     /// VoxelUtils.cpp:190-204
@@ -402,7 +402,7 @@ impl VoxelUtils {
         z: Coord,
         kernel: &DilationKernel,
         process_cell_func: &F,
-    ) -> bool
+    ) -> crate::Result<bool>
     where
         F: Fn(GridPoint3) -> bool,
     {
@@ -439,19 +439,19 @@ impl VoxelUtils {
         z: Coord,
         kernel: &DilationKernel,
         process_cell_func: &F,
-    ) -> bool
+    ) -> crate::Result<bool>
     where
         F: Fn(GridPoint3) -> bool,
     {
         // VoxelUtils.hpp:152-157
         for poly in polys {
-            if !self.walk_dilated_areas(poly, z, kernel, process_cell_func) {
-                return false;
+            if !self.walk_dilated_areas(poly, z, kernel, process_cell_func)? {
+                return Ok(false);
             }
         }
 
         // VoxelUtils.hpp:158
-        true
+        Ok(true)
     }
 
     /// VoxelUtils.cpp:206-218
@@ -542,7 +542,46 @@ impl VoxelUtils {
 
 /// VoxelUtils.cpp:143-174
 /// `static Points spreadDotsArea(const ExPolygon& polygons, Point grid_size)`
-fn spread_dots_area(polygons: &ExPolygon, grid_size: Point) -> Vec<Point> {
+fn spread_dots_area(polygons: &ExPolygon, grid_size: Point) -> crate::Result<Vec<Point>> {
+    // VoxelUtils.cpp:145-155: the lines of the engine's `ipAlignedRectilinear`.
+    let polylines = crate::engine::engine().spread_dots_lines(polygons, unscale(grid_size.x))?;
+
+    // VoxelUtils.cpp:157
+    let mut result: Vec<Point> = Vec::new();
+    // VoxelUtils.cpp:158
+    for line in &polylines {
+        // VoxelUtils.cpp:159
+        debug_assert!(line.points.len() == 2);
+        // VoxelUtils.cpp:160-161
+        let mut a = line.points[0];
+        let mut b = line.points[1];
+        // VoxelUtils.cpp:162
+        debug_assert!(a.x == b.x);
+        // VoxelUtils.cpp:163-165
+        if a.y > b.y {
+            std::mem::swap(&mut a, &mut b);
+        }
+        // VoxelUtils.cpp:166
+        let mut y = a.y - (a.y % grid_size.y) - grid_size.y;
+        while y < b.y {
+            // VoxelUtils.cpp:167-168
+            if y < a.y {
+                y += grid_size.y;
+                continue;
+            }
+            // VoxelUtils.cpp:169
+            result.push(Point::new(a.x, y));
+            y += grid_size.y;
+        }
+    }
+
+    // VoxelUtils.cpp:173
+    Ok(result)
+}
+
+/// VoxelUtils.cpp:145-155 of Bambu Studio: the lines `spreadDotsArea()` puts its dots on. `spacing` is
+/// `unscaled(grid_size.x())`.
+pub fn spread_dots_lines_bambu(polygons: &ExPolygon, spacing: f64) -> Vec<Polyline> {
     // VoxelUtils.cpp:145-148
     //     std::unique_ptr<Fill> filler(Fill::new_from_type(ipAlignedRectilinear));
     //     filler->angle        = Geometry::deg2rad(90.f);
@@ -565,7 +604,6 @@ fn spread_dots_area(polygons: &ExPolygon, grid_size: Point) -> Vec<Point> {
     let filler_angle: f32 = std::f32::consts::PI * 90.0_f32 / 180.0_f32;
     debug_assert_eq!(filler_angle as f64, deg2rad(90.0) as f32 as f64);
     let rotate_angle = (filler_angle + std::f64::consts::FRAC_PI_2 as f32) as f64;
-    let spacing = unscale(grid_size.x);
 
     // VoxelUtils.cpp:150-152
     //     FillParams params;
@@ -599,39 +637,7 @@ fn spread_dots_area(polygons: &ExPolygon, grid_size: Point) -> Vec<Point> {
     // coord_t integer precision; the dot positions can therefore drift versus
     // C++ on degenerate/near-boundary geometry. The logic in THIS file
     // mirrors the C++ exactly (same angle, spacing, density==1 full-infill).
-    let polylines = fill_surface_by_lines(polygons, spacing, rotate_angle, 0.0, &params);
-
-    // VoxelUtils.cpp:157
-    let mut result: Vec<Point> = Vec::new();
-    // VoxelUtils.cpp:158
-    for line in &polylines {
-        // VoxelUtils.cpp:159
-        debug_assert!(line.points.len() == 2);
-        // VoxelUtils.cpp:160-161
-        let mut a = line.points[0];
-        let mut b = line.points[1];
-        // VoxelUtils.cpp:162
-        debug_assert!(a.x == b.x);
-        // VoxelUtils.cpp:163-165
-        if a.y > b.y {
-            std::mem::swap(&mut a, &mut b);
-        }
-        // VoxelUtils.cpp:166
-        let mut y = a.y - (a.y % grid_size.y) - grid_size.y;
-        while y < b.y {
-            // VoxelUtils.cpp:167-168
-            if y < a.y {
-                y += grid_size.y;
-                continue;
-            }
-            // VoxelUtils.cpp:169
-            result.push(Point::new(a.x, y));
-            y += grid_size.y;
-        }
-    }
-
-    // VoxelUtils.cpp:173
-    result
+    fill_surface_by_lines(polygons, spacing, rotate_angle, 0.0, &params)
 }
 
 #[cfg(test)]
@@ -749,7 +755,7 @@ mod tests {
         let ok = vu.walk_areas(&square, 0, &|p: GridPoint3| {
             cells.borrow_mut().insert(p);
             true
-        });
+        }).unwrap();
         assert!(ok);
         assert!(
             !cells.borrow().is_empty(),
