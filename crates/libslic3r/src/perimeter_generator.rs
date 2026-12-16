@@ -6627,7 +6627,7 @@ pub mod pgcu {
     /// (ClipperUtils.cpp:1026-1041, `ClipperLib::SimplifyPolygons(pftNonZero)`).
     pub fn simplify_p(expolygon: &ExPolygon, tolerance: f64) -> Polygons {
         let pp = expolygon.simplify_p_dp_rings_faithful(tolerance);
-        cu::to_polygons(&crate::clipper::simplify_polygons(&cu::polygons_provider(&pp), PolyFillType::pftNonZero))
+        crate::clipper_utils::cpp::simplify_polygons(&pp, false)
     }
 }
 

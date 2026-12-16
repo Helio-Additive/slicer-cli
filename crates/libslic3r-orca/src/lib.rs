@@ -10,10 +10,13 @@ pub mod belt_transform;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
+pub mod elephant_foot_compensation;
+pub mod ex_polygon;
 pub mod extrusion_line;
 pub mod flow;
 pub mod front_end;
 pub mod fuzzy_skin;
+pub mod interlocking_generator;
 pub mod layer;
 pub mod layer_region;
 pub mod libslic3r;
@@ -25,6 +28,8 @@ pub mod perimeter_generator_no_bridge;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
+pub mod print_object;
+pub mod print_object_slice;
 pub mod print_region;
 pub mod slicing;
 pub mod variable_width;
@@ -416,7 +421,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn make_slices_compensated(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject, bool) -> ::libslic3r::Result<()>> {
-        Some(libslic3r_snapmaker::print_object_slice::finish_slices)
+        Some(print_object_slice::finish_slices)
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {

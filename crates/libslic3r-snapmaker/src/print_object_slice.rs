@@ -10,7 +10,7 @@ use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, offset_ex
 use crate::config_access::ConfigAccess;
 use crate::multi_material_segmentation::fuzzy_skin_segmentation_by_painting;
 use libslic3r::elephant_foot_compensation::elephant_foot_compensation_expolygons_with_flow;
-use libslic3r::flow::FlowRole;
+use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::{ExPolygons, Point, Polygons};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaled_epsilon, scaling_factor, EPSILON};
@@ -21,11 +21,16 @@ use libslic3r::surface::{to_expolygons, SurfaceType};
 use libslic3r::surface_collection::SurfaceCollection;
 use libslic3r::Result;
 
+/// ElephantFootCompensation.hpp `ExPolygons elephant_foot_compensation(const ExPolygons &input, const Flow
+/// &external_perimeter_flow, const double compensation)`
+pub type ElephantFootCompensation = fn(&ExPolygons, &Flow, f64) -> ExPolygons;
+
 /// PrintObjectSlice.cpp:5333-5477, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
 /// parallel"): the XY contour and hole size compensation, the Elephant foot compensation of the first
 /// `elefant_foot_compensation_layers` layers, and `Layer::make_slices()`. `mm_painted` is
-/// `num_extruders > 1 && this->is_mm_painted()`.
-fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
+/// `num_extruders > 1 && this->is_mm_painted()`, `elephant_foot_compensation` the function of that name for expolygons and a
+/// flow.
+pub fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool, elephant_foot_compensation: ElephantFootCompensation) -> Result<()> {
     let m_config = this.config().engine_options.get().clone();
     // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
     let xy_hole_scaled = if mm_painted { 0. } else { (m_config.float("xy_hole_compensation") / scaling_factor()) as f32 };
@@ -49,9 +54,9 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
             0.
         };
         let uncompensated = if layer.regions().len() == 1 {
-            compensate_single_region(layer, xy_contour_scaled, xy_hole_scaled, elfoot)?
+            compensate_single_region(layer, xy_contour_scaled, xy_hole_scaled, elfoot, elephant_foot_compensation)?
         } else {
-            compensate_regions(layer, xy_contour_scaled, xy_hole_scaled, elfoot, eps)?
+            compensate_regions(layer, xy_contour_scaled, xy_hole_scaled, elfoot, eps, elephant_foot_compensation)?
         };
         // Merge all regions' slices to get islands, chain them by a shortest path.
         layer.make_slices();
@@ -78,7 +83,7 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
 /// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`.
 pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     crate::interlocking_generator::generate_interlocking_structure(this)?;
-    make_slices_compensated(this, mm_painted)?;
+    make_slices_compensated(this, mm_painted, elephant_foot_compensation_expolygons_with_flow)?;
     fix_slicing_errors(this)
 }
 
@@ -156,7 +161,13 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
 }
 
 /// PrintObjectSlice.cpp:5364-5398: optimized version for a single region layer, growing or shrinking.
-fn compensate_single_region(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled: f32, elfoot: f32) -> Result<Option<ExPolygons>> {
+fn compensate_single_region(
+    layer: &mut Layer,
+    xy_contour_scaled: f32,
+    xy_hole_scaled: f32,
+    elfoot: f32,
+    elephant_foot_compensation: ElephantFootCompensation,
+) -> Result<Option<ExPolygons>> {
     let xy_compensation = |mut expolygons: ExPolygons| {
         if xy_contour_scaled > 0. || xy_hole_scaled > 0. {
             expolygons = _shrink_contour_holes(0f32.max(xy_contour_scaled) as f64, 0f32.max(xy_hole_scaled) as f64, &expolygons);
@@ -173,7 +184,7 @@ fn compensate_single_region(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_s
         let expolygons_to_compensate = xy_compensation(to_expolygons(&layerm.slices.surfaces));
         let flow = layerm.flow(FlowRole::ExternalPerimeter, height)?;
         // unscale<double>(elfoot)
-        let compensated = elephant_foot_compensation_expolygons_with_flow(&expolygons_to_compensate, &flow, elfoot as f64 * scaling_factor());
+        let compensated = elephant_foot_compensation(&expolygons_to_compensate, &flow, elfoot as f64 * scaling_factor());
         layerm.slices.set(&union_ex(&compensated[..]), SurfaceType::Internal);
         return Ok(Some(expolygons_to_compensate));
     }
@@ -186,7 +197,14 @@ fn compensate_single_region(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_s
 }
 
 /// PrintObjectSlice.cpp:5399-5452: a layer of several regions.
-fn compensate_regions(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled: f32, elfoot: f32, eps: f32) -> Result<Option<ExPolygons>> {
+fn compensate_regions(
+    layer: &mut Layer,
+    xy_contour_scaled: f32,
+    xy_hole_scaled: f32,
+    elfoot: f32,
+    eps: f32,
+    elephant_foot_compensation: ElephantFootCompensation,
+) -> Result<Option<ExPolygons>> {
     let mut uncompensated = None;
     let max_growth = xy_hole_scaled.max(xy_contour_scaled);
     let min_growth = xy_hole_scaled.min(xy_contour_scaled);
@@ -222,7 +240,7 @@ fn compensate_regions(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled:
         if elfoot > 0. {
             let expolygons_to_compensate = offset_ex(&layer.merged_f32(eps)[..], -eps);
             let flow = layer.regions()[0].flow(FlowRole::ExternalPerimeter, layer.height)?;
-            trimming = elephant_foot_compensation_expolygons_with_flow(&expolygons_to_compensate, &flow, elfoot as f64 * scaling_factor());
+            trimming = elephant_foot_compensation(&expolygons_to_compensate, &flow, elfoot as f64 * scaling_factor());
             uncompensated = Some(expolygons_to_compensate);
         } else {
             trimming = layer.merged_f32(scaled_epsilon() as f32);

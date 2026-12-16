@@ -727,6 +727,86 @@ fn validate_expoly_orientation(expoly: &ExPolygon) -> bool {
     valid
 }
 
+/// ElephantFootCompensation.cpp:565-598, the part of `elephant_foot_compensation(const ExPolygon&, double, double)` for a
+/// contour that is not tiny, over the expolygon the engine compensates there: the input here, the input simplified in
+/// OrcaSlicer. All lengths are scaled.
+pub fn compensate_resampled(
+    input_expoly: &ExPolygon,
+    scaled_compensation: f64,
+    min_contour_width: f64,
+    min_contour_width_compensated: f64,
+    search_radius: f64,
+) -> ExPolygons {
+    // ElephantFootCompensation.cpp:566-571
+    let mut grid = EdgeGrid::new();
+    #[cfg(debug_assertions)]
+    debug_assert!(validate_expoly_orientation(input_expoly));
+    let mut bbox = get_extents_expoly_contour(&input_expoly.contour);
+    // C++ bbox.offset(SCALED_EPSILON): PointClass(delta, delta) truncates the
+    // f64 delta toward zero for the integer Point, so expand by 10.
+    bbox.expand(scaled_epsilon() as i64);
+    grid.set_bbox(bbox);
+    grid.create_from_expolygon(input_expoly, (0.7 * search_radius) as i64);
+    // ElephantFootCompensation.cpp:572-573
+    let mut deltas: Vec<Vec<f32>> = Vec::new();
+    deltas.reserve(input_expoly.holes.len() + 1);
+    // ElephantFootCompensation.cpp:574-575
+    let mut resampled: ExPolygon = input_expoly.clone();
+    let resample_interval = 0.5_f64 / crate::libslic3r::scaling_factor();
+    // ElephantFootCompensation.cpp:576-596
+    for idx_contour in 0..=input_expoly.holes.len() {
+        let poly: &mut Polygon = if idx_contour == 0 {
+            &mut resampled.contour
+        } else {
+            &mut resampled.holes[idx_contour - 1]
+        };
+        let mut resampled_point_parameters: Vec<ResampledPoint> = Vec::new();
+        poly.points = resample_polygon(
+            &poly.points,
+            resample_interval,
+            &mut resampled_point_parameters,
+        );
+        debug_assert!(poly.is_counter_clockwise() == (idx_contour == 0));
+        let mut dists = contour_distance2(
+            &grid,
+            idx_contour,
+            &poly.points,
+            &resampled_point_parameters,
+            scaled_compensation,
+            search_radius,
+        );
+        // ElephantFootCompensation.cpp:582-592
+        for d in dists.iter_mut() {
+            // Convert contour width to available compensation distance.
+            // Native compares float d against the DOUBLE thresholds
+            // (d promotes to double); only the else-branch arithmetic is f32
+            // (d - float(min_contour_width)) / 2.f.
+            if (*d as f64) < min_contour_width {
+                *d = 0.0;
+            } else if (*d as f64) > min_contour_width_compensated {
+                *d = -(scaled_compensation as f32);
+            } else {
+                *d = -(*d - min_contour_width as f32) / 2.0;
+            }
+            debug_assert!(*d >= -(scaled_compensation as f32) && *d <= 0.0);
+        }
+        // ElephantFootCompensation.cpp:594
+        smooth_compensation_banded(
+            &poly.points,
+            (0.8 * resample_interval) as f32,
+            &mut dists,
+            0.3,
+            3,
+        );
+        deltas.push(dists);
+    }
+
+    // ElephantFootCompensation.cpp:598
+    // R320: native runs this through ClipperLib(1) — the Clipper2 route
+    // produced different intersection vertices (1512-vs-1528, R318).
+    crate::clipper_utils::variable_offset_inner_ex_clib(&resampled, &deltas, 2.0)
+}
+
 // ElephantFootCompensation.cpp:544-618
 // hpp:12 — ExPolygon elephant_foot_compensation(const ExPolygon &input, double min_contour_width, const double compensation)
 pub fn elephant_foot_compensation_with_width(
@@ -759,75 +839,7 @@ pub fn elephant_foot_compensation_with_width(
         // The contour is tiny. Don't correct it.
         out = input_expoly.clone();
     } else {
-        // ElephantFootCompensation.cpp:566-571
-        let mut grid = EdgeGrid::new();
-        #[cfg(debug_assertions)]
-        debug_assert!(validate_expoly_orientation(input_expoly));
-        let mut bbox = get_extents_expoly_contour(&input_expoly.contour);
-        // C++ bbox.offset(SCALED_EPSILON): PointClass(delta, delta) truncates the
-        // f64 delta toward zero for the integer Point, so expand by 10.
-        bbox.expand(scaled_epsilon() as i64);
-        grid.set_bbox(bbox);
-        grid.create_from_expolygon(input_expoly, (0.7 * search_radius) as i64);
-        // ElephantFootCompensation.cpp:572-573
-        let mut deltas: Vec<Vec<f32>> = Vec::new();
-        deltas.reserve(input_expoly.holes.len() + 1);
-        // ElephantFootCompensation.cpp:574-575
-        let mut resampled: ExPolygon = input_expoly.clone();
-        let resample_interval = 0.5_f64 / crate::libslic3r::scaling_factor();
-        // ElephantFootCompensation.cpp:576-596
-        for idx_contour in 0..=input_expoly.holes.len() {
-            let poly: &mut Polygon = if idx_contour == 0 {
-                &mut resampled.contour
-            } else {
-                &mut resampled.holes[idx_contour - 1]
-            };
-            let mut resampled_point_parameters: Vec<ResampledPoint> = Vec::new();
-            poly.points = resample_polygon(
-                &poly.points,
-                resample_interval,
-                &mut resampled_point_parameters,
-            );
-            debug_assert!(poly.is_counter_clockwise() == (idx_contour == 0));
-            let mut dists = contour_distance2(
-                &grid,
-                idx_contour,
-                &poly.points,
-                &resampled_point_parameters,
-                scaled_compensation,
-                search_radius,
-            );
-            // ElephantFootCompensation.cpp:582-592
-            for d in dists.iter_mut() {
-                // Convert contour width to available compensation distance.
-                // Native compares float d against the DOUBLE thresholds
-                // (d promotes to double); only the else-branch arithmetic is f32
-                // (d - float(min_contour_width)) / 2.f.
-                if (*d as f64) < min_contour_width {
-                    *d = 0.0;
-                } else if (*d as f64) > min_contour_width_compensated {
-                    *d = -(scaled_compensation as f32);
-                } else {
-                    *d = -(*d - min_contour_width as f32) / 2.0;
-                }
-                debug_assert!(*d >= -(scaled_compensation as f32) && *d <= 0.0);
-            }
-            // ElephantFootCompensation.cpp:594
-            smooth_compensation_banded(
-                &poly.points,
-                (0.8 * resample_interval) as f32,
-                &mut dists,
-                0.3,
-                3,
-            );
-            deltas.push(dists);
-        }
-
-        // ElephantFootCompensation.cpp:598
-        // R320: native runs this through ClipperLib(1) — the Clipper2 route
-        // produced different intersection vertices (1512-vs-1528, R318).
-        let mut out_vec =
-            crate::clipper_utils::variable_offset_inner_ex_clib(&resampled, &deltas, 2.0);
+        let mut out_vec = compensate_resampled(input_expoly, scaled_compensation, min_contour_width, min_contour_width_compensated, search_radius);
         // ElephantFootCompensation.cpp:599-613
         if out_vec.len() == 1 {
             out = std::mem::take(&mut out_vec[0]);
