@@ -148,6 +148,7 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 mod plate_filament_map;
 mod project;
+mod project_presets;
 mod project_slice;
 pub use plate_filament_map::ManualMapRefusal;
 
@@ -155,6 +156,8 @@ struct ImportedProject {
     model: crate::model::Model,
     config: DynamicPrintConfig,
     plates: crate::format::bbs_3mf::PlateDataPtrs,
+    /// The presets saved inside the project.
+    presets: Vec<crate::preset::Preset>,
     /// The version of the program that wrote the file.
     file_version: crate::semver::Semver,
 }
@@ -584,15 +587,16 @@ fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy)
     let mut config = DynamicPrintConfig::new();
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
     let mut plates = Vec::new();
+    let mut presets = Vec::new();
     let mut file_version = crate::semver::Semver::new();
     let loaded = load_bbs_3mf(
         path.to_str().context("3MF model path is not UTF-8")?, &mut config, &mut substitutions,
-        &mut model, &mut plates, &mut Vec::new(), None, &mut file_version, None,
+        &mut model, &mut plates, &mut presets, None, &mut file_version, None,
         strategy, None, 0, None, None, None, None,
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
-    Ok(ImportedProject { model, config, plates, file_version })
+    Ok(ImportedProject { model, config, plates, presets, file_version })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -861,6 +865,9 @@ pub struct CliJobSettings<'a> {
     /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given (main.cpp 11888-11894: `print.set_no_check_flag(value)` only
     /// when the flag is given; cli_run_steps.cpp 334).
     pub no_check: Option<bool>,
+    /// `--project-settings-as-saved`: a project slices with the values saved in the file, not over the presets this engine
+    /// ships (cli_load_project_archive.cpp `load_desktop_project_presets`).
+    pub project_settings_as_saved: bool,
 }
 
 impl CliJobSettings<'_> {
@@ -1089,7 +1096,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -1690,6 +1697,7 @@ pub fn slice_mode_files_for_cli(
         }
     }
     print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
+    crate::g_code::correct_filament_volume_line(&gcode_path)?;
     cli_emit_filament_map_limited(&print);
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
     // stays written; the plate is not reported as sliced).
@@ -1804,6 +1812,7 @@ fn slice_files_to_gcode_for_cli(
     print
         .export_gcode(output)
         .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
@@ -2088,6 +2097,14 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
     let event = serde_json::json!({"count": count, "event": "config_unknown_keys", "keys": ctx.unrecogized_keys,
         "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored"),
         "source": source, "tag": "UnrecognizedConfigKeys"});
+    let mut out = std::io::stdout();
+    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+    let _ = out.flush();
+}
+
+/// `emit_event` (src/cli_events.hpp)
+fn emit_slicer_event(event: &serde_json::Value) {
+    use std::io::Write;
     let mut out = std::io::stdout();
     let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
     let _ = out.flush();
@@ -3981,7 +3998,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -4995,6 +5012,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     print
         .export_gcode(output)
         .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();

@@ -1,0 +1,312 @@
+//! The settings a Bambu Studio project starts from: the presets this engine ships, with the file's settings over them
+//! (src/cli_load_project_archive.cpp `load_desktop_project_presets`, `resolve_bambu_project_profiles`).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+
+use crate::config::{
+    ConfigBase, ConfigOptionFloats, ConfigOptionFloatsNullable, ConfigOptionInts, ConfigOptionResolver, ConfigOptionString,
+    ConfigOptionStrings, ForwardCompatibilitySubstitutionRule,
+};
+use crate::preset::Preset;
+use crate::preset_bundle::{LoadConfigBundleAttribute, LoadConfigBundleAttributes, PresetBundle, PresetPreferences};
+use crate::print_config::config_def::DynamicPrintConfig;
+
+/// `config_id_text(config, key)` (src/cli_json_config.cpp): the text of a setting that names a preset, the first one of a
+/// list.
+fn config_id_text(config: &DynamicPrintConfig, key: &str) -> String {
+    let Some(option) = config.option(key) else { return String::new() };
+    if let Some(text) = option.as_any().downcast_ref::<ConfigOptionString>() {
+        return text.value.clone();
+    }
+    option.as_any().downcast_ref::<ConfigOptionStrings>().and_then(|list| list.values.first().cloned()).unwrap_or_default()
+}
+
+/// The directory of the profiles this engine ships, beside the program (`engine_profiles_dir`).
+fn profiles_dir() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    Some(crate::model_arrange::engine_resources_root(program.parent()?)?.join("profiles"))
+}
+
+/// The vendors of `<dir>/<vendor>.json`, in the order of the directory, without the blacklist.
+fn vendors(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            (path.extension()? == "json").then(|| path.file_stem()?.to_str().map(str::to_owned)).flatten()
+        })
+        .filter(|name| name != "blacklist")
+        .collect()
+}
+
+/// src/cli_load_project_archive.cpp:912-1148 `resolve_bambu_project_profiles`: `full_config()` of the shipped presets the
+/// settings name, over which the project's settings go; `None` when the engine does not ship all three.
+///
+/// The C++ loads every vendor. A name is looked up as a whole, so a vendor whose list does not hold one of the three
+/// names cannot change the result and is not read.
+pub(super) fn shipped_presets_config(config: &DynamicPrintConfig) -> Result<Option<DynamicPrintConfig>> {
+    let printer_name = config_id_text(config, "printer_settings_id");
+    let print_name = config_id_text(config, "print_settings_id");
+    let filament_name = config_id_text(config, "filament_settings_id");
+    let Some(dir) = profiles_dir().filter(|_| !printer_name.is_empty() && !print_name.is_empty() && !filament_name.is_empty()) else {
+        return Ok(None);
+    };
+    let path = dir.to_str().context("The path of the profiles is not UTF-8")?;
+
+    let mut bundle = PresetBundle::new();
+    let mut first_vendor = true;
+    for vendor in vendors(&dir) {
+        let list = std::fs::read_to_string(dir.join(format!("{vendor}.json"))).unwrap_or_default();
+        if ![&printer_name, &print_name, &filament_name].iter().any(|name| list.contains(name.as_str())) {
+            continue;
+        }
+        let flags = if first_vendor {
+            LoadConfigBundleAttributes::new(LoadConfigBundleAttribute::LoadSystem)
+        } else {
+            LoadConfigBundleAttributes::default()
+        };
+        // A vendor that fails to load is skipped.
+        if bundle.load_vendor_configs_from_json(path, &vendor, flags, ForwardCompatibilitySubstitutionRule::EnableSilent).is_ok() {
+            first_vendor = false;
+        }
+    }
+
+    let ok_printer = bundle.printers.select_preset_by_name(&printer_name, true, false);
+    let ok_print = bundle.prints.select_preset_by_name(&print_name, true, false);
+    let ok_filament = bundle.filaments.select_preset_by_name(&filament_name, true, false);
+    // Only the presets named, not the ones the selection falls back to.
+    if !(ok_printer
+        && ok_print
+        && ok_filament
+        && bundle.printers.get_edited_preset().name == printer_name
+        && bundle.prints.get_edited_preset().name == print_name
+        && bundle.filaments.get_edited_preset().name == filament_name)
+    {
+        return Ok(None);
+    }
+    Ok(Some(bundle.full_config(true, None, None)?))
+}
+
+/// The settings `config` holds, in the form of a settings file.
+pub(super) fn settings_of_config(config: &DynamicPrintConfig) -> Value {
+    let mut settings = serde_json::Map::new();
+    for key in config.keys() {
+        let Some(option) = config.option(&key) else { continue };
+        let value = match option.as_vector_base().map(|vector| vector.vserialize()) {
+            Some(Ok(elements)) => Value::Array(elements.into_iter().map(Value::String).collect()),
+            _ => Value::String(config.opt_serialize(&key).unwrap_or_default()),
+        };
+        settings.insert(key, value);
+    }
+    Value::Object(settings)
+}
+
+/// `base_config.apply(config, true)`: the settings that only the shipped presets have join those of the project.
+/// `project` holds the engine's defaults with the file's settings over them.
+pub(super) fn add_settings_of_shipped_presets(settings: &mut Value, project: &DynamicPrintConfig, shipped: &DynamicPrintConfig) {
+    let mut only_shipped = DynamicPrintConfig::new();
+    let keys: Vec<String> = shipped.keys().into_iter().filter(|key| !project.has(key)).collect();
+    if only_shipped.apply_only(shipped, &keys, true).is_err() {
+        return;
+    }
+    if let (Some(to), Value::Object(from)) = (settings.as_object_mut(), settings_of_config(&only_shipped)) {
+        to.extend(from);
+    }
+}
+
+/// What a project's load over the shipped presets gives (src/cli_load_project_archive.cpp:202-402
+/// `load_desktop_project_presets`).
+pub(super) enum DesktopLoad {
+    /// `rebased`: every key the maker did not change takes the preset's value.
+    Rebased(Box<DynamicPrintConfig>),
+    /// The file's own settings are sliced, and why.
+    Skipped(String),
+}
+
+/// The staged copy of the profiles as `<data_dir>/system`, which the bundle's own entry point reads.
+fn stage_system_presets() -> Result<Option<tempfile::TempDir>> {
+    let Some(profiles) = profiles_dir() else { return Ok(None) };
+    let staging = tempfile::Builder::new().prefix("slicer_cli_project-").tempdir().context("Creating the staging directory")?;
+    let system = staging.path().join("system");
+    std::fs::create_dir_all(&system)?;
+    for entry in std::fs::read_dir(&profiles)? {
+        let from = entry?.path();
+        let Some(name) = from.file_name() else { continue };
+        if from.is_dir() {
+            stage_vendor_dir(&from, &system.join(name))?;
+        } else if from.extension().is_some_and(|e| e == "json") && from.file_stem().is_some_and(|stem| stem != "blacklist") {
+            std::fs::copy(&from, system.join(name))?;
+        }
+    }
+    Ok(Some(staging))
+}
+
+#[cfg(unix)]
+fn stage_vendor_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(from, to)
+}
+
+#[cfg(not(unix))]
+fn stage_vendor_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let path = entry?.path();
+        let Some(name) = path.file_name() else { continue };
+        if path.is_dir() {
+            stage_vendor_dir(&path, &to.join(name))?;
+        } else {
+            std::fs::copy(&path, to.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// `project_settings_json` + `json_scalar_text`: a setting as the file states it.
+fn file_text(settings: &Value, key: &str) -> String {
+    settings.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+fn doubles(config: &DynamicPrintConfig, key: &str) -> Option<Vec<f64>> {
+    let any = config.option(key)?.as_any();
+    any.downcast_ref::<ConfigOptionFloats>()
+        .map(|o| o.values.clone())
+        .or_else(|| any.downcast_ref::<ConfigOptionFloatsNullable>().map(|o| o.values.clone()))
+}
+
+/// src/cli_load_project_archive.cpp:202-402 `load_desktop_project_presets`, the Bambu Studio build: the project's
+/// settings loaded over the system presets as the desktop app loads them (`PresetBundle::load_config_model`,
+/// `full_config(false)`). `config` is the file's configuration over the defaults, `file_settings` the file's own text.
+pub(super) fn load_desktop_project_presets(
+    input: &Path, config: &DynamicPrintConfig, file_settings: &Value, embedded: &[Preset], file_version: crate::semver::Semver,
+) -> Result<DesktopLoad> {
+    let Some(staging) = stage_system_presets()? else {
+        return Ok(DesktopLoad::Skipped("No profiles tree was found beside this binary.".into()));
+    };
+    crate::log_sink::set_data_dir(staging.path().to_str().context("The staging path is not UTF-8")?);
+    let loaded = rebased_on_system_presets(input, config, file_settings, embedded, file_version);
+    crate::log_sink::set_data_dir("");
+    Ok(loaded.unwrap_or_else(|error| DesktopLoad::Skipped(error.to_string())))
+}
+
+fn rebased_on_system_presets(
+    input: &Path, config: &DynamicPrintConfig, file_settings: &Value, embedded: &[Preset], file_version: crate::semver::Semver,
+) -> Result<DesktopLoad> {
+    let mut bundle = PresetBundle::new();
+    let mut app_config = crate::app_config::AppConfig::new();
+    bundle.load_presets(&mut app_config, ForwardCompatibilitySubstitutionRule::EnableSilent, &PresetPreferences::default())?;
+
+    // The names the file states, not the ones the loader put in place of a name it does not know.
+    let or_config = |text: String, key: &str| if text.is_empty() { config_id_text(config, key) } else { text };
+    let file_printer = or_config(file_text(file_settings, "printer_settings_id"), "printer_settings_id");
+    let file_process = or_config(file_text(file_settings, "print_settings_id"), "print_settings_id");
+
+    // The presets saved inside the project and the file's own nozzle rack (src/desktop_presets.cpp:784-803).
+    if !embedded.is_empty() {
+        bundle.load_project_embedded_presets(&mut embedded.to_vec(), ForwardCompatibilitySubstitutionRule::Enable)?;
+    }
+    let mut file_nozzle_keys = DynamicPrintConfig::new();
+    for key in [
+        "nozzle_volume_type",
+        "extruder_nozzle_stats",
+        "extruder_nozzle_stats_new",
+        "extruder_nozzle_count",
+        "extruder_nozzle_volume_type",
+        "extruder_nozzle_diameter",
+        "extruder_nozzle_slot",
+    ] {
+        if config.has(key) {
+            file_nozzle_keys.apply_only(config, &[key.to_owned()], false)?;
+        }
+    }
+    // `project_presets_shipped` (src/cli_named_presets.cpp:197-210)
+    if file_printer.is_empty()
+        || file_process.is_empty()
+        || bundle.printers.find_preset(&file_printer, false).is_none()
+        || bundle.prints.find_preset(&file_process, false).is_none()
+    {
+        return Ok(DesktopLoad::Skipped(format!("this engine ships no '{file_printer}' / '{file_process}' system preset")));
+    }
+    // The tower's plate positions, as the desktop keeps them across the load (Plater.cpp 6380-6389).
+    let towers: Vec<(&str, ConfigOptionFloats)> = ["wipe_tower_x", "wipe_tower_y"]
+        .into_iter()
+        .filter_map(|key| Some((key, ConfigOptionFloats::from_values(doubles(config, key)?))))
+        .collect();
+
+    bundle.load_config_model(input.to_str().context("The project's path is not UTF-8")?, config.clone(), file_version)?;
+    // The file's nozzles win over the selected printer's (NozzleInventory::open_project, Plater.cpp 12160).
+    bundle.nozzle_open_project(&file_nozzle_keys)?;
+    let mut rebased = bundle.full_config(false, None, None)?;
+
+    let file_filaments = crate::g_code::front_end_project_filament_count(config);
+    let rebased_filaments = crate::g_code::front_end_project_filament_count(&rebased);
+    let mut unavailable = None;
+    if file_filaments != 0 && rebased_filaments != file_filaments {
+        unavailable = Some(format!(
+            "the system presets the project names describe {rebased_filaments} filament(s) where the file states {file_filaments}"
+        ));
+    }
+    let extruder_count = |c: &DynamicPrintConfig| doubles(c, "nozzle_diameter").map_or(0, |values| values.len());
+    if unavailable.is_none() && extruder_count(config) != 0 && extruder_count(&rebased) != extruder_count(config) {
+        unavailable = Some(format!(
+            "the printer preset the project names has {} extruder(s) where the file states {}",
+            extruder_count(&rebased),
+            extruder_count(config)
+        ));
+    }
+    if let Some(reason) = unavailable {
+        return Ok(DesktopLoad::Skipped(reason));
+    }
+    for (key, values) in towers {
+        rebased.set_key_value(key, Box::new(values));
+    }
+    Ok(DesktopLoad::Rebased(Box::new(rebased)))
+}
+
+/// src/cli_project_load.cpp:50-61 `same_value_repeated`
+fn same_value_repeated(a: &DynamicPrintConfig, b: &DynamicPrintConfig, key: &str) -> bool {
+    let elements = |c: &DynamicPrintConfig| c.option(key)?.as_vector_base()?.vserialize().ok();
+    let (Some(a), Some(b)) = (elements(a), elements(b)) else { return false };
+    !a.is_empty() && !b.is_empty() && a.iter().chain(&b).all(|e| *e == a[0])
+}
+
+/// src/cli_project_load.cpp:107-117 `settings_replaced_by_presets`
+fn settings_replaced_by_presets(file: &DynamicPrintConfig, loaded: &DynamicPrintConfig) -> Result<Vec<String>> {
+    Ok(file
+        .diff(loaded)?
+        .into_iter()
+        .filter(|key| key != "different_settings_to_system" && key != "inherits_group" && !same_value_repeated(file, loaded, key))
+        .collect())
+}
+
+/// The event of a load over the presets (src/cli_load_project_archive.cpp:372-401).
+pub(super) fn desktop_load_event(loaded: &DesktopLoad, file: &DynamicPrintConfig) -> Result<Value> {
+    Ok(match loaded {
+        DesktopLoad::Rebased(rebased) => json!({
+            "event": "config_normalized",
+            "tag": "ProjectRebasedOnSystemPresets",
+            "printer_settings_id": config_id_text(rebased, "printer_settings_id"),
+            "print_settings_id": config_id_text(rebased, "print_settings_id"),
+            "replaced_settings": settings_replaced_by_presets(file, rebased)?.into_iter().collect::<BTreeSet<_>>(),
+            "message": "The project was loaded over this engine's system presets, as the desktop loads it: \
+                        every key the maker did not change takes the preset's value",
+        }),
+        DesktopLoad::Skipped(reason) => json!({
+            "event": "config_normalized",
+            "tag": "ProjectPresetRebaseSkipped",
+            "reason": reason,
+            "message": format!("The project keeps the values the file states: {reason}"),
+        }),
+    })
+}
+
+/// `accepted_3mf_nozzle_map` (src/cli_load_project_archive.cpp:1166-1177): the nozzle map the file states stays through
+/// the load.
+pub(super) fn keep_file_nozzle_map(config: &mut DynamicPrintConfig, file: &DynamicPrintConfig) {
+    if let Some(map) = file.option("filament_nozzle_map").and_then(|o| o.as_any().downcast_ref::<ConfigOptionInts>()) {
+        config.set_key_value("filament_nozzle_map", Box::new(ConfigOptionInts::from_values(map.values.clone())));
+    }
+}

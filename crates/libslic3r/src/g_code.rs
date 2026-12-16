@@ -11151,6 +11151,61 @@ pub fn front_end_set_default_temps(config: &mut crate::config::DynamicConfig) {
     ensure_temp_opt("bed_temperature_initial_layer", 60);
 }
 
+/// src/cli_plate_print.cpp:355-376 (`normalize_plate_before_apply`, the Bambu Studio build): `bed_temperature` and
+/// `bed_temperature_initial_layer`, which this command line adds where the settings hold none, take the temperatures of the
+/// plate in use, so that the header agrees with the heat commands. Gate CLI_PLATE_BED_TEMPERATURES.
+pub fn front_end_state_plate_bed_temperatures(config: &mut crate::config::DynamicConfig) {
+    use crate::config::{ConfigOptionInts, ConfigOptionIntsNullable, ConfigOptionResolver};
+    use crate::print_config::config_def::{get_bed_temp_1st_layer_key, get_bed_temp_key};
+    if !crate::faithful_gate("CLI_PLATE_BED_TEMPERATURES") {
+        return;
+    }
+    let Some(bed) = ConfigOptionResolver::optptr(config, "curr_bed_type").and_then(|o: &dyn crate::config::ConfigOption| o.get_int().ok()) else {
+        return;
+    };
+    let bed = crate::print_config::enums::BedType::from_i32(bed);
+    for (key, source) in [("bed_temperature_initial_layer", get_bed_temp_1st_layer_key(bed)), ("bed_temperature", get_bed_temp_key(bed))] {
+        let values = config
+            .opt::<ConfigOptionInts>(&source)
+            .map(|o| o.values.clone())
+            .or_else(|| config.opt::<ConfigOptionIntsNullable>(&source).map(|o| o.values.clone()))
+            .unwrap_or_default();
+        if !values.is_empty() && config.has(key) {
+            config.set_key_value(key, Box::new(ConfigOptionInts::from_values(values)));
+        }
+    }
+}
+
+/// src/cli_plate_report.cpp:237-279 `correct_filament_volume_line`: the engine writes mm3 after "; total filament volume
+/// [cm^3] : "; the line states cm3 instead, in its own length. Gate CLI_FILAMENT_VOLUME_CM3.
+pub fn correct_filament_volume_line(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    if !crate::engine::engine().front_end_states_filament_volume_in_cm3() || !crate::faithful_gate("CLI_FILAMENT_VOLUME_CM3") {
+        return Ok(());
+    }
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    // The line is in the header block at the start of the file.
+    let mut head = Vec::new();
+    Read::by_ref(&mut file).take(1 << 16).read_to_end(&mut head)?;
+    const LABEL: &[u8] = b"; total filament volume [cm^3] : ";
+    let Some(at) = head.windows(LABEL.len()).position(|w| w == LABEL) else { return Ok(()) };
+    let begin = at + LABEL.len();
+    let Some(length) = head[begin..].iter().position(|&b| b == b'\n') else { return Ok(()) };
+    let line = &head[begin..begin + length];
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let values: Option<Vec<String>> = String::from_utf8_lossy(line)
+        .split(',')
+        .map(|value| value.trim().parse::<f64>().ok().map(|mm3| format!("{:.2}", mm3 / 1000.)))
+        .collect();
+    // Not a number: the line stays as the engine wrote it.
+    let Some(corrected) = values.map(|values| values.join(",")).filter(|text| !text.is_empty() && text.len() <= line.len()) else {
+        return Ok(());
+    };
+    let corrected = format!("{corrected:<width$}", width = line.len());
+    file.seek(SeekFrom::Start(begin as u64))?;
+    file.write_all(corrected.as_bytes())
+}
+
 /// `config.option<ConfigOptionFloats>("nozzle_diameter", false)->values.size()` as slicer_cli
 /// main.cpp:9810-9813 reads it: `ConfigBase::option<TYPE>` (Config.hpp:2558-2562) compares
 /// `opt->type()` with `TYPE::static_type()` and `static_cast`s, so the nullable floats that
@@ -11743,6 +11798,7 @@ impl GCode {
             if crate::faithful_gate("GCODE_CONFIG_FRONT_END_ALIGN_PIN") {
                 front_end_align_per_filament_config_vectors(&mut print_cfg_temp.base, project_filaments);
             }
+            front_end_state_plate_bed_temperatures(&mut print_cfg_temp.base);
         }
         // Print::apply's reduction to the printer's extruders (PrintApply.cpp:1437-1453). Gate
         // GCODE_CONFIG_PRINT_APPLY_EXTRUDERS_PIN.

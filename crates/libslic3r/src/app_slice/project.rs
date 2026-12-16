@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use log::info;
 
+use super::project_presets;
 use super::project_slice::{rows16, ProjectSliceCores};
 use super::*;
 use crate::bounding_box::BoundingBoxf3;
@@ -304,16 +305,34 @@ struct ProjectSettings {
     print_variant_index: Vec<i32>,
     /// `m_ori_full_print_config` (PrintApply.cpp:1453)
     ori_full_print_config: Option<DynamicPrintConfig>,
+    /// The engine ships no presets for the project: its settings lie over the command line's own defaults.
+    flat: bool,
 }
 
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
 /// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
 fn project_settings(
-    project: &mut ImportedProject, plate: &Model, plate_index: usize, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
+    input: &Path, project: &mut ImportedProject, plate: &Model, plate_index: usize, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
     verbose: bool,
 ) -> Result<ProjectSettings> {
     let mut value: serde_json::Value = serde_json::from_str(embedded).context("Failed to parse 3MF settings JSON")?;
-    let relative = project.config.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
+    // src/cli_load_project_archive.cpp:1250-1346: over the presets this engine ships, as the desktop app loads a project.
+    let mut file = crate::print::full_print_config_from_settings(&value);
+    if !job.project_settings_as_saved {
+        let loaded = project_presets::load_desktop_project_presets(input, &file, &value, &project.presets, project.file_version.clone())?;
+        emit_slicer_event(&project_presets::desktop_load_event(&loaded, &file)?);
+        if let project_presets::DesktopLoad::Rebased(mut rebased) = loaded {
+            project_presets::keep_file_nozzle_map(&mut rebased, &file);
+            file = *rebased;
+            value = project_presets::settings_of_config(&file);
+        }
+    }
+    let shipped = project_presets::shipped_presets_config(&file)?;
+    let flat = shipped.is_none();
+    if let Some(shipped) = shipped {
+        project_presets::add_settings_of_shipped_presets(&mut value, &file, &shipped);
+    }
+    let relative = file.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
     if value.get(EXTRUSION_MODE).is_some() || !relative {
         value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
     }
@@ -363,7 +382,7 @@ fn project_settings(
             plate_index,
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat })
 }
 
 /// Slice plate `plate_index` of a project (src/cli_plate_print.cpp `print_plate`: PlateScope, the height ranges, one
@@ -380,7 +399,7 @@ pub(super) fn slice_project(
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
         instance.use_loaded_id_for_label = true;
     }
-    let settings = project_settings(&mut project, &plate, plate_index, &embedded, legacy_gcode, &job, verbose)?;
+    let settings = project_settings(input, &mut project, &plate, plate_index, &embedded, legacy_gcode, &job, verbose)?;
     drop(project);
     fill_range_layer_heights(&mut plate, &crate::print::full_print_config_from_settings(&settings.value));
 
@@ -394,10 +413,20 @@ pub(super) fn slice_project(
     let filaments = print_config.num_filaments();
 
     info!("Slicing the objects...");
-    let full = crate::print::full_print_config_from_settings(&settings.value);
+    // The two bed temperatures this command line adds to settings without them (src/cli_filament_config.cpp:281-290),
+    // which no option of the engine stands for.
+    let with_bed_temperatures = |mut config: DynamicPrintConfig| {
+        if settings.flat {
+            crate::g_code::front_end_set_default_temps(&mut config.base);
+        }
+        crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
+        config
+    };
+    let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings.value));
     let mut applied =
         crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index);
-    if let Some(mut ori) = settings.ori_full_print_config {
+    if let Some(ori) = settings.ori_full_print_config {
+        let mut ori = with_bed_temperatures(ori);
         // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
         let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
         ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
@@ -452,6 +481,7 @@ pub(super) fn slice_project(
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;
     }
     print.export_applied(&mut applied, output).with_context(|| format!("Failed to export G-code to {output:?}"))?;
+    crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
     Ok(())

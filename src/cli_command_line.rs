@@ -30,6 +30,8 @@ pub struct SliceRequest {
     pub geometry: GeometryOptions,
     /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given.
     pub no_check: Option<bool>,
+    /// `--project-settings-as-saved` (cli_command_line.cpp 120).
+    pub project_settings_as_saved: bool,
 }
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
@@ -94,7 +96,7 @@ pub fn refusal(flag: &str) -> String {
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
     let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
     let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
-    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check") } else { slice.to_owned() };
+    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --project-settings-as-saved") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use {program} ({maker}) for {flag}."
@@ -120,6 +122,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut slice_plate: Option<i32> = None;
     let mut outputdir: Option<PathBuf> = None;
     let mut no_check: Option<bool> = None;
+    let mut project_settings_as_saved = false;
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -274,6 +277,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         }
                     });
                 }
+                "project-settings-as-saved" => project_settings_as_saved = true,
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
                 // main.cpp 11181).
                 // R1034: `--outputdir DIR` (cli_options.hpp), read by the slice mode.
@@ -338,6 +342,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         normalize_legacy_gcode,
         geometry,
         no_check,
+        project_settings_as_saved,
     }))
 }
 

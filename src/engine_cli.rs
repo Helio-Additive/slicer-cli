@@ -335,6 +335,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         load_parent: (file_inherits || nozzle.is_some()).then_some(&load_parent),
         printer_plate: Some(&printer_plate),
         no_check: request.no_check,
+        project_settings_as_saved: request.project_settings_as_saved,
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
@@ -607,6 +608,7 @@ mod tests {
                 normalize_legacy_gcode: true,
                 geometry: Default::default(),
                 no_check: None,
+                project_settings_as_saved: false,
             }))
         );
     }

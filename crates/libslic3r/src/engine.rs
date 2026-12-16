@@ -403,6 +403,10 @@ pub trait Engine: Send + Sync {
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
 
+    /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
+    /// `correct_filament_volume_line`).
+    fn front_end_states_filament_volume_in_cm3(&self) -> bool;
+
     /// `void Layer::make_perimeters()` (Layer.cpp): the walls, the gap fill and the fill surfaces of every region of the layer,
     /// with `LayerRegion::make_perimeters` and PerimeterGenerator.cpp below it. `object_layers` is described at
     /// `Layer::make_perimeters_in_object`.
@@ -1046,6 +1050,9 @@ mod bambu_pin {
             true
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
+            true
+        }
+        fn front_end_states_filament_volume_in_cm3(&self) -> bool {
             true
         }
         fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {

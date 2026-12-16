@@ -456,6 +456,10 @@ impl Engine for OrcaSlicer {
         not_ported("cli_plate_settings.cpp disable_unused_prime_tower()")
     }
 
+    fn front_end_states_filament_volume_in_cm3(&self) -> bool {
+        false
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         not_ported("Layer.cpp Layer::make_perimeters()")
     }
