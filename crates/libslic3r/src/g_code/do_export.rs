@@ -838,7 +838,7 @@ impl<'a> GCode<'a> {
     fn init_placeholder_parser(&mut self, print: &Print) {
         let mut parser = crate::placeholder_parser::PlaceholderParser::new(None);
         parser.config_writable().operator_add_assign(&print.full_print_config().base);
-        parser.config_writable().operator_add_assign(print.base.base.m_placeholder_parser.config());
+        parser.config_writable().operator_add_assign_move(&mut print.base.base.m_placeholder_parser.config().clone());
         parser.update_timestamp();
         let seed =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_nanos() as u32).unwrap_or(0);
@@ -1057,7 +1057,7 @@ impl<'a> GCode<'a> {
         config.set_bool("hold_chamber_temp_for_flat_print", self.is_flat_print(print, area_sum));
         config.set_float("first_layer_area_sum", area_sum * 1e-10);
 
-        self.m_placeholder_parser.config_writable().operator_add_assign(&config);
+        self.m_placeholder_parser.config_writable().operator_add_assign_move(&mut config);
         // Sync variant-mapped params into placeholder_parser before processing start gcode
         self.update_placeholder_parser_with_variant_params();
         Ok(max_chamber_temp)
