@@ -1842,11 +1842,23 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
 /// (`Model::add_object(const ModelObject&)`, Model.cpp 623: `ModelObject::new_clone`, new ids), then the
 /// `model_loaded` event; `cli_model_files_place_on_bed` gives the instances. `=0`: the earlier direct load.
 fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::Model> {
+    // cli_load_slice_inputs.cpp 99-114: what is said of a file that cannot be loaded.
+    let refuse = |code: i32, message: String| {
+        anyhow::Error::new(ModelLoadRefusal {
+            path: inputs[0].to_string_lossy().into_owned(),
+            detail: (inputs.len() > 1).then_some(message),
+            code: if inputs.len() > 1 { code } else { crate::utils::CLI_DATA_FILE_ERROR },
+        })
+    };
     let pin_sequence = crate::faithful_gate("CLI_MODEL_LOAD_PIN");
     let mut model = crate::model::Model::new();
     for path in inputs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let before = model.objects.len();
+        // cli_model_load.cpp 169-175
+        if !path.exists() {
+            return Err(refuse(crate::utils::CLI_FILE_NOTFOUND, format!("No such file: {}", path.display())));
+        }
         if pin_sequence {
             // cli_model_load.cpp 147-171
             #[allow(unused_assignments)]
@@ -1872,7 +1884,7 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
                 -1,
                 None,
             )
-            .map_err(|e| anyhow::anyhow!("{}: {:?}", name, e))?;
+            .map_err(|e| refuse(crate::utils::CLI_DATA_FILE_ERROR, format!("{name}: {e}")))?;
             loaded = crate::model::Model::move_construct(read);
             // cli_model_load.cpp 258-266 (no --load-filament-ids, no --clone-objects)
             for object in loaded.objects.iter_mut() {
@@ -2579,6 +2591,10 @@ fn slice_stl_print_files(
         );
     }
 
+    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
+    // The files as the command line loads them, with what it says about them.
+    let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
+
     info!("Loading STL...");
     let mut mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
     info!("Loaded {} triangles", mesh.triangle_count());
@@ -2586,10 +2602,6 @@ fn slice_stl_print_files(
     for other in &inputs[1..] {
         more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
     }
-    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
-    // The files as the command line loads them, with what it says about them.
-    let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
-
 
     // Load BambuStudio project_settings.config JSON.
     info!("Loading BambuStudio settings from {:?}", settings_json);
@@ -6155,6 +6167,41 @@ impl ArrangeRefusal {
         }
         m.insert("tag".into(), if self.larger_than_bed.is_some() { "ObjectLargerThanBed" } else { "ArrangeFailed" }.into());
         format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m))
+    }
+}
+
+/// A model file that could not be loaded (cli_load_slice_inputs.cpp 99-114).
+#[derive(Debug)]
+pub struct ModelLoadRefusal {
+    /// The run's first model file: the one the record names.
+    pub path: String,
+    /// What was wrong with which file; `None` for a run of one STL, which keeps its short refusal.
+    pub detail: Option<String>,
+    pub code: i32,
+}
+
+impl std::fmt::Display for ModelLoadRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.detail {
+            Some(detail) => write!(f, "Error: {detail}"),
+            None => f.write_str("Failed to load STL file"),
+        }
+    }
+}
+
+impl std::error::Error for ModelLoadRefusal {}
+
+impl ModelLoadRefusal {
+    pub fn error_string(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{} {detail}", cli_error_sentence(self.code)),
+            None => cli_error_sentence(self.code).to_owned(),
+        }
+    }
+
+    pub fn event_record(&self) -> Option<String> {
+        let detail = self.detail.as_ref()?;
+        Some(serde_json::json!({"event": "load_error", "message": detail, "path": self.path, "tag": "ModelLoadFailed"}).to_string())
     }
 }
 
