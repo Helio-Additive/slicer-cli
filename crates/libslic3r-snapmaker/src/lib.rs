@@ -218,6 +218,10 @@ impl Engine for SnapmakerOrca {
         ::libslic3r::engine::ClipperLib::V6_4_2
     }
 
+    fn clipper_utils(&self) -> Option<&'static dyn ::libslic3r::clipper_utils::cpp::Clipper2Utils> {
+        None
+    }
+
     fn print_config_def(&self, def: &mut PrintConfigDef) {
         print_config::print_config_def(def)
     }

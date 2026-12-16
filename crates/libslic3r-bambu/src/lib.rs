@@ -145,6 +145,10 @@ impl Engine for BambuStudio {
         ::libslic3r::engine::ClipperLib::V6_2_9
     }
 
+    fn clipper_utils(&self) -> Option<&'static dyn ::libslic3r::clipper_utils::cpp::Clipper2Utils> {
+        None
+    }
+
     fn print_config_def(&self, _def: &mut PrintConfigDef) {
         // The table the shared code builds is Bambu Studio's already.
     }

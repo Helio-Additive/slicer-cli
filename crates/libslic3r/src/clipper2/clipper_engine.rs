@@ -30,6 +30,7 @@
 
 use super::clipper2_build::{bind_zcb_d, point_set_z, point_xyz, point_z, pointd_xyz, pointd_z};
 use super::clipper_core::*;
+use super::clipper_h::path2_contains_path1;
 use std::collections::BinaryHeap;
 
 /// `nullptr` of every index that stands for a pointer.
@@ -1203,16 +1204,10 @@ impl ClipperBase {
 
     /// clipper.engine.cpp:485-494
     /// C++: inline void SetOwner(OutRec* outrec, OutRec* new_owner)
+    /// clipper.engine.cpp:504-512 (2.0.1) writes the loop as `new_owner->owner = GetRealOutRec(new_owner->owner)`.
     fn set_owner(&mut self, outrec: usize, new_owner: usize) {
         //precondition1: new_owner is never null
-        loop {
-            let o = self.outrec_list_[new_owner].owner;
-            if o != NONE && self.outrec_list_[o].pts == NONE {
-                self.outrec_list_[new_owner].owner = self.outrec_list_[o].owner;
-            } else {
-                break;
-            }
-        }
+        self.outrec_list_[new_owner].owner = self.get_real_out_rec(self.outrec_list_[new_owner].owner);
         let mut tmp = new_owner;
         while tmp != NONE && tmp != outrec {
             tmp = self.outrec_list_[tmp].owner;
@@ -1287,11 +1282,11 @@ impl ClipperBase {
             } else if pt.x > p[prev].pt.x && pt.x > p[op2].pt.x {
                 val = 1 - val; // toggle val
             } else {
-                let d = cross_product(&p[prev].pt, &p[op2].pt, pt);
-                if d == 0.0 {
+                let d = turn_sign(&p[prev].pt, &p[op2].pt, pt);
+                if d == 0 {
                     return PointInPolygonResult::IsOn;
                 }
-                if (d < 0.0) == is_above {
+                if (d < 0) == is_above {
                     val = 1 - val;
                 }
             }
@@ -1300,11 +1295,11 @@ impl ClipperBase {
         }
 
         if is_above != starting_above {
-            let d = cross_product(&p[p[op2].prev].pt, &p[op2].pt, pt);
-            if d == 0.0 {
+            let d = turn_sign(&p[p[op2].prev].pt, &p[op2].pt, pt);
+            if d == 0 {
                 return PointInPolygonResult::IsOn;
             }
-            if (d < 0.0) == is_above {
+            if (d < 0) == is_above {
                 val = 1 - val;
             }
         }
@@ -1346,6 +1341,9 @@ impl ClipperBase {
     /// clipper.engine.cpp:584-603
     /// C++: inline bool Path1InsidePath2(OutPt* op1, OutPt* op2)
     fn path1_inside_path2(&mut self, op1: usize, op2: usize) -> bool {
+        if v2_0_1() {
+            return self.path2_contains_path1(op1, op2);
+        }
         // we need to make some accommodation for rounding errors
         // so we won't jump if the first vertex is found outside
         let mut outside_cnt: i32 = 0;
@@ -1370,6 +1368,39 @@ impl ClipperBase {
         let mp = get_bounds(&self.get_clean_path(op1)).mid_point();
         let path2 = self.get_clean_path(op2);
         point_in_polygon(&mp, &path2) != PointInPolygonResult::IsOutside
+    }
+
+    /// clipper.engine.cpp:602-626 (2.0.1)
+    /// C++: inline bool Path2ContainsPath1(OutPt* op1, OutPt* op2)
+    fn path2_contains_path1(&mut self, op1: usize, op2: usize) -> bool {
+        // this function accommodates rounding errors that
+        // can cause path micro intersections
+        let mut pip = PointInPolygonResult::IsOn;
+        let mut op = op1;
+        loop {
+            match self.point_in_op_polygon(&self.outpt_pool_[op].pt, op2) {
+                PointInPolygonResult::IsOutside => {
+                    if pip == PointInPolygonResult::IsOutside {
+                        return false;
+                    }
+                    pip = PointInPolygonResult::IsOutside;
+                }
+                PointInPolygonResult::IsInside => {
+                    if pip == PointInPolygonResult::IsInside {
+                        return true;
+                    }
+                    pip = PointInPolygonResult::IsInside;
+                }
+                PointInPolygonResult::IsOn => {}
+            }
+            op = self.outpt_pool_[op].next;
+            if op == op1 {
+                break;
+            }
+        }
+        // result unclear, so try again using cleaned paths
+        self.stats.path1_inside_path2_midpoint += 1;
+        path2_contains_path1(&self.get_clean_path(op1), &self.get_clean_path(op2)) // (#973)
     }
 
     /// clipper.engine.cpp:906-913
@@ -1777,18 +1808,18 @@ impl ClipperBase {
         }
 
         //get the turning direction  a1.top, a2.bot, a2.top
-        let d = cross_product(&r.top, &n.bot, &n.top);
-        if d != 0.0 {
-            return d < 0.0;
+        let d = turn_sign(&r.top, &n.bot, &n.top);
+        if d != 0 {
+            return d < 0;
         }
 
         //edges must be collinear to get here
         //for starting open paths, place them according to
         //the direction they're about to turn
         if !self.is_maxima(resident) && (r.top.y > n.top.y) {
-            return cross_product(&n.bot, &r.top, &self.vertex_lists_[self.next_vertex(resident)].pt) <= 0.0;
+            return turn_sign(&n.bot, &r.top, &self.vertex_lists_[self.next_vertex(resident)].pt) <= 0;
         } else if !self.is_maxima(newcomer) && (n.top.y > r.top.y) {
-            return cross_product(&n.bot, &n.top, &self.vertex_lists_[self.next_vertex(newcomer)].pt) >= 0.0;
+            return turn_sign(&n.bot, &n.top, &self.vertex_lists_[self.next_vertex(newcomer)].pt) >= 0;
         }
 
         let y = n.bot.y;
@@ -1804,11 +1835,11 @@ impl ClipperBase {
             true
         } else {
             //compare turning direction of the alternate bound
-            (cross_product(
+            (turn_sign(
                 &self.vertex_lists_[self.prev_prev_vertex(resident)].pt,
                 &n.bot,
                 &self.vertex_lists_[self.prev_prev_vertex(newcomer)].pt,
-            ) > 0.0)
+            ) > 0)
                 == newcomer_is_left
         }
     }
@@ -2328,6 +2359,7 @@ impl ClipperBase {
 
     /// clipper.engine.cpp:1655-1677
     /// C++: void ClipperBase::FixSelfIntersects(OutRec* outrec)
+    /// clipper.engine.cpp:1673-1706 (2.0.1) also takes out two intersections side by side.
     fn fix_self_intersects(&mut self, outrec: usize) {
         let mut op2 = self.outrec_list_[outrec].pts;
         loop {
@@ -2339,6 +2371,24 @@ impl ClipperBase {
                 break;
             }
             if segments_intersect(&p[prev].pt, &p[op2].pt, &p[next].pt, &p[next_next].pt, false) {
+                if v2_0_1() {
+                    let next3 = p[next_next].next;
+                    if segments_intersect(&p[prev].pt, &p[op2].pt, &p[next_next].pt, &p[next3].pt, false) {
+                        // adjacent intersections (ie a micro self-intersections)
+                        op2 = self.duplicate_op(op2, false);
+                        // `op2->next->next->next`, counted from the copy before `op2`.
+                        let mut third = op2;
+                        for _ in 0..3 {
+                            third = self.outpt_pool_[third].next;
+                        }
+                        self.outpt_pool_[op2].pt = self.outpt_pool_[third].pt;
+                        op2 = self.outpt_pool_[op2].next;
+                        if op2 == self.outrec_list_[outrec].pts {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 if op2 == self.outrec_list_[outrec].pts || next == self.outrec_list_[outrec].pts {
                     self.outrec_list_[outrec].pts = self.outpt_pool_[self.outrec_list_[outrec].pts].prev;
                 }
@@ -2764,9 +2814,11 @@ impl ClipperBase {
             self.active_pool_[e].prev_in_sel = prev;
             self.active_pool_[e].next_in_sel = next;
             self.active_pool_[e].jump = next;
-            if self.active_pool_[e].join_with == JoinWith::Left {
+            if self.active_pool_[e].join_with == JoinWith::Left && !v2_0_1() {
                 self.active_pool_[e].curr_x = self.active_pool_[prev].curr_x; // also avoids complications
             } else {
+                // 2.0.1: it is safe to ignore 'joined' edges here because
+                // if necessary they will be split in IntersectEdges()
                 self.active_pool_[e].curr_x = top_x(&self.active_pool_[e], top_y);
             }
             e = next;
@@ -2945,7 +2997,10 @@ impl ClipperBase {
         }
         // Every element of fromOr->splits is appended to toOr->splits, and then
         // fromOr->splits is emptied (it stays allocated).
-        let moved = std::mem::take(self.outrec_list_[from_or].splits.as_mut().unwrap());
+        let mut moved = std::mem::take(self.outrec_list_[from_or].splits.as_mut().unwrap());
+        if v2_0_1() {
+            moved.retain(|&split| split != to_or); // #987
+        }
         self.outrec_list_[to_or].splits.get_or_insert_with(Vec::new).extend(moved);
     }
 
@@ -3701,6 +3756,9 @@ impl ClipperBase {
     /// tests reach it (rarely: a few times in a million cases, in `nearly_parallel` and
     /// `coincident_and_collinear`) and the results are equal there.
     fn check_split_owner(&mut self, outrec: usize, splits_of: usize) -> bool {
+        if v2_0_1() {
+            return self.check_split_owner_2_0_1(outrec, splits_of);
+        }
         let splits: OutRecList = self.outrec_list_[splits_of].splits.clone().unwrap();
         for &split in &splits {
             let split = self.get_real_out_rec(split);
@@ -3724,6 +3782,46 @@ impl ClipperBase {
             }
         }
         self.note_splits_changed(splits_of, &splits);
+        false
+    }
+
+    /// clipper.engine.cpp:2967-2993 (2.0.1)
+    /// C++: bool ClipperBase::CheckSplitOwner(OutRec* outrec, OutRecList* splits)
+    fn check_split_owner_2_0_1(&mut self, outrec: usize, splits_of: usize) -> bool {
+        // nb: use indexing (not an iterator) in case 'splits' is modified inside this loop (#1029)
+        let mut idx = 0;
+        while idx < self.outrec_list_[splits_of].splits.as_ref().map_or(0, |s| s.len()) {
+            let mut split = self.outrec_list_[splits_of].splits.as_ref().unwrap()[idx];
+            idx += 1;
+            if self.outrec_list_[split].pts == NONE && self.outrec_list_[split].splits.is_some() && self.check_split_owner_2_0_1(outrec, split) {
+                return true; //#942
+            }
+            split = self.get_real_out_rec(split);
+            if split == NONE || split == outrec || self.outrec_list_[split].recursive_split == outrec {
+                continue;
+            }
+            self.outrec_list_[split].recursive_split = outrec; // prevent infinite loops
+
+            if self.outrec_list_[split].splits.is_some() && self.check_split_owner_2_0_1(outrec, split) {
+                return true;
+            }
+
+            if !self.check_bounds(split)
+                || !self.outrec_list_[split].bounds.contains(&self.outrec_list_[outrec].bounds)
+                || !self.path2_contains_path1(self.outrec_list_[outrec].pts, self.outrec_list_[split].pts)
+            {
+                continue;
+            }
+
+            if !self.is_valid_owner(outrec, split) {
+                // split is owned by outrec! (#957)
+                self.outrec_list_[split].owner = self.outrec_list_[outrec].owner;
+            }
+
+            self.outrec_list_[outrec].owner = split;
+            self.stats.split_owners_found += 1;
+            return true;
+        }
         false
     }
 

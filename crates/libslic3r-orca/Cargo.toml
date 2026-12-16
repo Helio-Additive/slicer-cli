@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 libslic3r = { path = "../libslic3r" }
+libslic3r-snapmaker = { path = "../libslic3r-snapmaker" }
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

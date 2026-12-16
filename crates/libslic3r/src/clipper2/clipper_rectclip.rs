@@ -129,11 +129,11 @@ fn is_horizontal(pt1: &Point64, pt2: &Point64) -> bool {
 /// C++: bool GetSegmentIntersection(const Point64& p1, const Point64& p2, const Point64& p3, const Point64& p4, Point64& ip)
 /// With `USINGZ`, `ip = p1` (and the like) copies the z of that point.
 pub fn get_segment_intersection(p1: &Point64, p2: &Point64, p3: &Point64, p4: &Point64, ip: &mut Point64) -> bool {
-    let res1 = cross_product(p1, p3, p4);
-    let res2 = cross_product(p2, p3, p4);
-    if res1 == 0.0 {
+    let res1 = turn_sign(p1, p3, p4);
+    let res2 = turn_sign(p2, p3, p4);
+    if res1 == 0 {
         *ip = *p1;
-        if res2 == 0.0 {
+        if res2 == 0 {
             return false; // segments are collinear
         } else if *p1 == *p3 || *p1 == *p4 {
             return true;
@@ -144,7 +144,7 @@ pub fn get_segment_intersection(p1: &Point64, p2: &Point64, p3: &Point64, p4: &P
         } else {
             return (p1.y > p3.y) == (p1.y < p4.y);
         }
-    } else if res2 == 0.0 {
+    } else if res2 == 0 {
         *ip = *p2;
         if *p2 == *p3 || *p2 == *p4 {
             return true;
@@ -154,13 +154,13 @@ pub fn get_segment_intersection(p1: &Point64, p2: &Point64, p3: &Point64, p4: &P
             return (p2.y > p3.y) == (p2.y < p4.y);
         }
     }
-    if (res1 > 0.0) == (res2 > 0.0) {
+    if (res1 > 0) == (res2 > 0) {
         return false;
     }
 
-    let res3 = cross_product(p3, p1, p2);
-    let res4 = cross_product(p4, p1, p2);
-    if res3 == 0.0 {
+    let res3 = turn_sign(p3, p1, p2);
+    let res4 = turn_sign(p4, p1, p2);
+    if res3 == 0 {
         *ip = *p3;
         if *p3 == *p1 || *p3 == *p2 {
             return true;
@@ -169,7 +169,7 @@ pub fn get_segment_intersection(p1: &Point64, p2: &Point64, p3: &Point64, p4: &P
         } else {
             return (p3.y > p1.y) == (p3.y < p2.y);
         }
-    } else if res4 == 0.0 {
+    } else if res4 == 0 {
         *ip = *p4;
         if *p4 == *p1 || *p4 == *p2 {
             return true;
@@ -179,7 +179,7 @@ pub fn get_segment_intersection(p1: &Point64, p2: &Point64, p3: &Point64, p4: &P
             return (p4.y > p1.y) == (p4.y < p2.y);
         }
     }
-    if (res3 > 0.0) == (res4 > 0.0) {
+    if (res3 > 0) == (res4 > 0) {
         return false;
     }
 
@@ -297,7 +297,7 @@ fn are_opposites(prev: Location, curr: Location) -> bool {
 #[inline]
 fn is_clockwise(prev: Location, curr: Location, prev_pt: &Point64, curr_pt: &Point64, rect_mp: &Point64) -> bool {
     if are_opposites(prev, curr) {
-        cross_product(prev_pt, rect_mp, curr_pt) < 0.0
+        turn_sign(prev_pt, rect_mp, curr_pt) < 0
     } else {
         heading_clockwise(prev, curr)
     }

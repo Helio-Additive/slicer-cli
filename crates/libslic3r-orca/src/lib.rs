@@ -6,6 +6,8 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine orca` refuses to slice.
 
+pub mod belt_transform;
+pub mod clipper_utils;
 pub mod config;
 pub mod libslic3r;
 pub mod libslic3r_version;
@@ -147,6 +149,11 @@ impl Engine for OrcaSlicer {
     /// deps_src/clipper2.
     fn clipper_lib(&self) -> ::libslic3r::engine::ClipperLib {
         ::libslic3r::engine::ClipperLib::Clipper2
+    }
+
+    /// ClipperUtils.cpp on Clipper2.
+    fn clipper_utils(&self) -> Option<&'static dyn ::libslic3r::clipper_utils::cpp::Clipper2Utils> {
+        Some(&clipper_utils::OrcaClipperUtils)
     }
 
     fn print_config_def(&self, def: &mut PrintConfigDef) {

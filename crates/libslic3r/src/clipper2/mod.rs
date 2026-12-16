@@ -1,4 +1,5 @@
-//! Clipper2 (`src/clipper2/Clipper2Lib` of the engine, version 1.5.2 as the engine pins it),
+//! Clipper2 (`src/clipper2/Clipper2Lib` of Bambu Studio, version 1.5.2 as it pins it; `deps_src/clipper2`
+//! of OrcaSlicer, version 2.0.1 with its own changes, is the same files where `v2_0_1()` asks),
 //! ported file by file: `clipper_core.rs` is `include/clipper2/clipper.core.h`,
 //! `clipper_engine.rs` is `include/clipper2/clipper.engine.h` and `src/clipper.engine.cpp`,
 //! `clipper_offset.rs` is `include/clipper2/clipper.offset.h` and `src/clipper.offset.cpp`,

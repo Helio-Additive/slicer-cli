@@ -172,6 +172,57 @@ pub fn get_lowest_closed_path_idx(paths: &Paths64) -> Option<usize> {
     result
 }
 
+/// clipper.offset.cpp:40-62 (2.0.1)
+/// C++: void GetLowestClosedPathInfo(const Paths64& paths, std::optional<size_t>& idx, bool& is_neg_area)
+fn get_lowest_closed_path_info(paths: &Paths64) -> (Option<usize>, bool) {
+    let mut idx = None;
+    let mut is_neg_area = false;
+    let mut bot_pt = Point64::new(i64::MAX, i64::MIN);
+    for (i, path) in paths.iter().enumerate() {
+        let mut a = f64::MAX;
+        for pt in path {
+            if (pt.y < bot_pt.y) || ((pt.y == bot_pt.y) && (pt.x >= bot_pt.x)) {
+                continue;
+            }
+            if a == f64::MAX {
+                a = area(path);
+                if a == 0.0 {
+                    break; // invalid closed path, so break from inner loop
+                }
+                is_neg_area = a < 0.0;
+            }
+            idx = Some(i);
+            bot_pt.x = pt.x;
+            bot_pt.y = pt.y;
+        }
+    }
+    (idx, is_neg_area)
+}
+
+/// clipper.offset.cpp:378-394, OrcaSlicer's own addition to the library
+/// C++: static bool OffsetConcaveCrossing(const Path64& path, const PathD& norms, size_t j, size_t k, size_t next, double delta, Path64& path_out)
+/// Orca: join concave corners at the crossing of both edge offsets where safe, 3-point loops make dense
+/// inward offsets slow.
+fn offset_concave_crossing(path: &Path64, norms: &PathD, j: usize, k: usize, next: usize, delta: f64, path_out: &mut Path64) -> bool {
+    let sin_a = cross_product_vec(&norms[j], &norms[k]);
+    let cos_a = dot_product_vec(&norms[j], &norms[k]);
+    if cos_a <= -0.999 || sin_a * delta >= 0.0 {
+        return false;
+    }
+    let x = (delta * sin_a).abs() / (1.0 + cos_a);
+    if 4.0 * x * x > distance_sqr(path[k], path[j]) || 4.0 * x * x > distance_sqr(path[j], path[next]) {
+        return false;
+    }
+    let q = delta / (1.0 + cos_a);
+    // `path[j].x + (norms[k].x + norms[j].x) * q`: fma(norms[k].x + norms[j].x, q, path[j].x)
+    path_out.push(point64_from_doubles(
+        (norms[k].x + norms[j].x).mul_add(q, path[j].x as f64),
+        (norms[k].y + norms[j].y).mul_add(q, path[j].y as f64),
+        point_z(&path[j]),
+    ));
+    true
+}
+
 /// clipper.offset.cpp:59-67
 /// C++: inline double Hypot(double x, double y)
 /// C++: return std::sqrt(x * x + y * y);
@@ -299,7 +350,11 @@ impl Group {
 
         let lowest_path_idx;
         let is_reversed;
-        if end_type == EndType::Polygon {
+        if end_type == EndType::Polygon && v2_0_1() {
+            let is_neg_area;
+            (lowest_path_idx, is_neg_area) = get_lowest_closed_path_info(&paths_in);
+            is_reversed = lowest_path_idx.is_some() && is_neg_area;
+        } else if end_type == EndType::Polygon {
             lowest_path_idx = get_lowest_closed_path_idx(&paths_in);
             // the lowermost path must be an outer path, so if its orientation is negative,
             // then flag the whole group is 'reversed' (will negate delta etc.)
@@ -639,7 +694,13 @@ impl ClipperOffset {
         // `static_cast<int>(std::ceil(steps_per_rad_ * std::abs(angle)))` // #448, #456
         // FIDELITY-NOTE: the cast of a double out of the range of `int` (or of a NaN) is
         // undefined in the C++; the reference build saturates (NaN gives 0), as `as i32` does.
-        let steps = (self.steps_per_rad_ * angle.abs()).ceil() as i32;
+        // 2.0.1, changed by OrcaSlicer: round the step count like Clipper1 did, so round offsets keep their
+        // vertices: `std::max(static_cast<int>(std::round(steps_per_rad_ * std::abs(angle))), 1)`.
+        let steps = if v2_0_1() {
+            ((self.steps_per_rad_ * angle.abs()).round() as i32).max(1)
+        } else {
+            (self.steps_per_rad_ * angle.abs()).ceil() as i32
+        };
         for _ in 1..steps {
             // ie 1 less than steps
             // `offsetVec.x * step_cos_ - step_sin_ * offsetVec.y`: fma(x, cos, -(sin * y));
@@ -732,7 +793,13 @@ impl ClipperOffset {
         // for (j = 0, k = path.size() - 1; j < path.size(); k = j, ++j)
         let mut k = path.len().wrapping_sub(1);
         for j in 0..path.len() {
-            self.offset_point(group_is_reversed, path, j, k);
+            let crossed = v2_0_1() && !self.delta_callback64_.is_set() && path[j] != path[k] && {
+                let next = if j + 1 == path.len() { 0 } else { j + 1 };
+                offset_concave_crossing(path, &self.norms, j, k, next, self.group_delta_, &mut self.path_out)
+            };
+            if !crossed {
+                self.offset_point(group_is_reversed, path, j, k);
+            }
             k = j;
         }
         self.solution.push(self.path_out.clone());
@@ -1003,7 +1070,7 @@ impl ClipperOffset {
         let paths_reversed = self.check_reverse_orientation();
         //clean up self-intersections ...
         let mut c = Clipper64::new();
-        c.set_preserve_collinear(false);
+        c.set_preserve_collinear(v2_0_1() && self.preserve_collinear_);
         //the solution should retain the orientation of the input
         c.set_reverse_solution(self.reverse_solution_ != paths_reversed);
         if USINGZ {

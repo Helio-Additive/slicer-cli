@@ -415,6 +415,37 @@ pub fn simplify_paths(paths: &Paths64, epsilon: f64, is_closed_path: bool) -> Pa
     result
 }
 
+/// clipper.h:719-745 (2.0.1)
+/// C++: inline bool Path2ContainsPath1(const Path<T>& path1, const Path<T>& path2)
+pub fn path2_contains_path1(path1: &Path64, path2: &Path64) -> bool {
+    // precondition: paths must not intersect, except for
+    // transient (and presumed 'micro') path intersections
+    let mut pip = PointInPolygonResult::IsOn;
+    for pt in path1 {
+        match point_in_polygon(pt, path2) {
+            PointInPolygonResult::IsOutside => {
+                if pip == PointInPolygonResult::IsOutside {
+                    return false;
+                }
+                pip = PointInPolygonResult::IsOutside;
+            }
+            PointInPolygonResult::IsInside => {
+                if pip == PointInPolygonResult::IsInside {
+                    return true;
+                }
+                pip = PointInPolygonResult::IsInside;
+            }
+            PointInPolygonResult::IsOn => {}
+        }
+    }
+    if pip != PointInPolygonResult::IsInside {
+        return false;
+    }
+    // result is likely true but check midpoint
+    let mp1 = get_bounds(path1).mid_point();
+    point_in_polygon(&mp1, path2) == PointInPolygonResult::IsInside
+}
+
 /// clipper.h:722-741 with `T = int64_t`
 /// C++: inline void RDP(const Path<T> path, std::size_t begin, std::size_t end, double epsSqrd, std::vector<bool>& flags)
 fn rdp(path: &Path64, begin: usize, mut end: usize, eps_sqrd: f64, flags: &mut [bool]) {
@@ -564,7 +595,7 @@ pub fn inflate_paths_d(paths: &PathsD, delta: f64, jt: JoinType, et: EndType, mi
         return Ok(PathsD::new());
     }
     let scale = 10.0f64.powf(precision as f64);
-    let mut clip_offset = ClipperOffset::new(miter_limit, arc_tolerance, false, false);
+    let mut clip_offset = ClipperOffset::new(miter_limit, if v2_0_1() { arc_tolerance * scale } else { arc_tolerance }, false, false);
     clip_offset.add_paths(&scale_paths64_from_d_uniform(paths, scale, &mut error_code)?, jt, et);
     if error_code != 0 {
         return Ok(PathsD::new());

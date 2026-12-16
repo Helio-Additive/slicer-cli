@@ -25,8 +25,15 @@
 
 use std::cell::Cell;
 
-use super::clipper2_build::{point_xyz, point_z, pointd_xyz, pointd_z};
+use super::clipper2_build::{point_set_z, point_xyz, point_z, pointd_xyz, pointd_z};
 pub use super::clipper2_build::{Point64, PointD, ZCallback64, ZCallbackD, USINGZ};
+
+/// Whether the engine builds Clipper2 2.0.1 (see [`crate::engine::ClipperLib::Clipper2`]); the code is 1.5.2's where
+/// nothing asks, and the comments that say 2.0.1 cite that version's files.
+#[inline(always)]
+pub(crate) fn v2_0_1() -> bool {
+    crate::engine::clipper_lib() == crate::engine::ClipperLib::Clipper2
+}
 
 // clipper.core.h:51-56 error codes (2^n)
 pub const PRECISION_ERROR_I: i32 = 1; // non-fatal
@@ -469,6 +476,32 @@ pub fn cross_product(pt1: &Point64, pt2: &Point64, pt3: &Point64) -> f64 {
     ((pt2.x - pt1.x) as f64).mul_add((pt3.y - pt2.y) as f64, -(((pt2.y - pt1.y) as f64) * ((pt3.x - pt2.x) as f64)))
 }
 
+/// clipper.core.h:754-787 (2.0.1)
+/// C++: inline int CrossProductSign(const Point<T>& pt1, const Point<T>& pt2, const Point<T>& pt3)
+/// The arm of 64-bit clang and gcc: the products are of `__int128_t`, so the sign is exact.
+#[inline]
+pub fn cross_product_sign(pt1: &Point64, pt2: &Point64, pt3: &Point64) -> i32 {
+    let a = pt2.x - pt1.x;
+    let b = pt3.y - pt2.y;
+    let c = pt2.y - pt1.y;
+    let d = pt3.x - pt2.x;
+    let ab = a as i128 * b as i128;
+    let cd = c as i128 * d as i128;
+    (ab > cd) as i32 - (ab < cd) as i32
+}
+
+/// The turning direction as the library's version takes it: the sign of `CrossProduct`, rounded (1.5.2), or
+/// `CrossProductSign`, exact (2.0.1).
+#[inline]
+pub(crate) fn turn_sign(pt1: &Point64, pt2: &Point64, pt3: &Point64) -> i32 {
+    if v2_0_1() {
+        cross_product_sign(pt1, pt2, pt3)
+    } else {
+        let d = cross_product(pt1, pt2, pt3);
+        (d > 0.0) as i32 - (d < 0.0) as i32
+    }
+}
+
 /// clipper.core.h:761-765 with `T = double`
 /// C++: inline double CrossProduct(const Point<T>& vec1, const Point<T>& vec2)
 /// C++: return static_cast<double>(vec1.y * vec2.x) - static_cast<double>(vec2.y * vec1.x);
@@ -594,6 +627,9 @@ pub fn get_segment_intersect_pt(ln1a: &Point64, ln1b: &Point64, ln2a: &Point64, 
         // `static_cast<T>(ln1a.x + t * dx1)`: fma(t, dx1, ln1a.x), truncated.
         ip.x = t.mul_add(dx1, ln1a.x as f64) as i64;
         ip.y = t.mul_add(dy1, ln1a.y as f64) as i64;
+        if USINGZ && v2_0_1() {
+            point_set_z(ip, 0); // clipper.core.h:972-974 (2.0.1)
+        }
     }
     true
 }
@@ -660,6 +696,9 @@ pub fn get_sign(val: f64) -> i32 {
 /// clipper.core.h:949-968
 /// C++: inline bool SegmentsIntersect(const Point64& seg1a, const Point64& seg1b, const Point64& seg2a, const Point64& seg2b, bool inclusive = false)
 pub fn segments_intersect(seg1a: &Point64, seg1b: &Point64, seg2a: &Point64, seg2b: &Point64, inclusive: bool) -> bool {
+    if v2_0_1() {
+        return segments_intersect_2_0_1(seg1a, seg1b, seg2a, seg2b, inclusive);
+    }
     if inclusive {
         let res1 = cross_product(seg1a, seg2a, seg2b);
         let res2 = cross_product(seg1b, seg2a, seg2b);
@@ -675,6 +714,66 @@ pub fn segments_intersect(seg1a: &Point64, seg1b: &Point64, seg2a: &Point64, seg
     } else {
         (get_sign(cross_product(seg1a, seg2a, seg2b)) * get_sign(cross_product(seg1b, seg2a, seg2b)) < 0)
             && (get_sign(cross_product(seg2a, seg1a, seg1b)) * get_sign(cross_product(seg2b, seg1a, seg1b)) < 0)
+    }
+}
+
+/// clipper.core.h:1008-1050 (2.0.1)
+/// C++: inline bool SegmentsIntersect(const Point64& seg1a, const Point64& seg1b, const Point64& seg2a, const Point64& seg2b, bool inclusive = false)
+fn segments_intersect_2_0_1(seg1a: &Point64, seg1b: &Point64, seg2a: &Point64, seg2b: &Point64, inclusive: bool) -> bool {
+    let dy1 = (seg1b.y - seg1a.y) as f64;
+    let dx1 = (seg1b.x - seg1a.x) as f64;
+    let dy2 = (seg2b.y - seg2a.y) as f64;
+    let dx2 = (seg2b.x - seg2a.x) as f64;
+    // `dy1 * dx2 - dy2 * dx1`: fma(dy1, dx2, -(dy2 * dx1)).
+    let cp = dy1.mul_add(dx2, -(dy2 * dx1));
+    if cp == 0.0 {
+        return false; // ie parallel segments
+    }
+    // `(x difference) * dy - (y difference) * dx`: fma(x difference, dy, -(y difference * dx)).
+    let (dx, dy) = ((seg1a.x - seg2a.x) as f64, (seg1a.y - seg2a.y) as f64);
+    let t = dx.mul_add(dy2, -(dy * dx2));
+    if inclusive {
+        //result **includes** segments that touch at an end point
+        if t == 0.0 {
+            return true;
+        }
+        if t > 0.0 {
+            if cp < 0.0 || t > cp {
+                return false;
+            }
+        } else if cp > 0.0 || t < cp {
+            return false; // false when t more neg. than cp
+        }
+        let t = dx.mul_add(dy1, -(dy * dx1));
+        if t == 0.0 {
+            return true;
+        }
+        if t > 0.0 {
+            cp > 0.0 && t <= cp
+        } else {
+            cp < 0.0 && t >= cp // true when t less neg. than cp
+        }
+    } else {
+        //result **excludes** segments that touch at an end point
+        if t == 0.0 {
+            return false;
+        }
+        if t > 0.0 {
+            if cp < 0.0 || t >= cp {
+                return false;
+            }
+        } else if cp > 0.0 || t <= cp {
+            return false; // false when t more neg. than cp
+        }
+        let t = dx.mul_add(dy1, -(dy * dx1));
+        if t == 0.0 {
+            return false;
+        }
+        if t > 0.0 {
+            cp > 0.0 && t < cp
+        } else {
+            cp < 0.0 && t > cp // true when t less neg. than cp
+        }
     }
 }
 
@@ -784,11 +883,11 @@ pub fn point_in_polygon(pt: &Point64, polygon: &Path64) -> PointInPolygonResult 
         } else if pt.x > polygon[prev].x && pt.x > polygon[curr].x {
             val = 1 - val; // toggle val
         } else {
-            let d = cross_product(&polygon[prev], &polygon[curr], pt);
-            if d == 0.0 {
+            let d = turn_sign(&polygon[prev], &polygon[curr], pt);
+            if d == 0 {
                 return PointInPolygonResult::IsOn;
             }
-            if (d < 0.0) == is_above {
+            if (d < 0) == is_above {
                 val = 1 - val;
             }
         }
@@ -806,11 +905,11 @@ pub fn point_in_polygon(pt: &Point64, polygon: &Path64) -> PointInPolygonResult 
         } else {
             prev = curr - 1;
         }
-        let d = cross_product(&polygon[prev], &polygon[curr], pt);
-        if d == 0.0 {
+        let d = turn_sign(&polygon[prev], &polygon[curr], pt);
+        if d == 0 {
             return PointInPolygonResult::IsOn;
         }
-        if (d < 0.0) == is_above {
+        if (d < 0) == is_above {
             val = 1 - val;
         }
     }

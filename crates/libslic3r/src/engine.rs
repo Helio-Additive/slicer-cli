@@ -136,6 +136,10 @@ pub trait Engine: Send + Sync {
     /// The ClipperLib the engine's polygon operations run on (the head of its clipper.cpp).
     fn clipper_lib(&self) -> ClipperLib;
 
+    /// The functions of ClipperUtils.cpp of an engine whose polygon operations run on Clipper2; none for the others,
+    /// whose ClipperUtils.cpp is `crate::clipper_utils` over `crate::clipper`.
+    fn clipper_utils(&self) -> Option<&'static dyn crate::clipper_utils::cpp::Clipper2Utils>;
+
     /// `PrintConfigDef::PrintConfigDef()` (PrintConfig.cpp): the engine's table of settings. `def` holds
     /// Bambu Studio's; an engine whose table differs removes, changes and adds options.
     fn print_config_def(&self, def: &mut PrintConfigDef);
@@ -590,7 +594,7 @@ pub enum ClipperLib {
     V6_2_9,
     /// ClipperLib 6.4.2, 27 February 2017, as Snapmaker Orca has changed it (deps_src/clipper).
     V6_4_2,
-    /// Clipper2 (deps_src/clipper2). Not in this crate: the engine that has it cannot run the polygon operations yet.
+    /// Clipper2 2.0.1 (deps_src/clipper2), as OrcaSlicer has changed it, with no ClipperLib beside it.
     Clipper2,
 }
 
@@ -800,6 +804,9 @@ mod bambu_pin {
         }
         fn clipper_lib(&self) -> super::ClipperLib {
             super::ClipperLib::V6_2_9 // src/clipper/clipper.cpp:4
+        }
+        fn clipper_utils(&self) -> Option<&'static dyn crate::clipper_utils::cpp::Clipper2Utils> {
+            None
         }
         fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
         fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
