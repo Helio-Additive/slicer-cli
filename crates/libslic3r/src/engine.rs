@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+/// The function [`Engine::triangle_mesh_slicer_coplanar_edges`] answers with.
+pub type CoplanarEdges = fn(&crate::normal_utils::indexed_triangle_set, &[crate::triangle_mesh::Vec3i], &[f64; 16]) -> Vec<bool>;
+
 /// What the shared code asks its engine. Implementations cite their engine's file and line.
 pub trait Engine: Send + Sync {
     /// `SLIC3R_APP_NAME` (version.inc, into libslic3r_version.h): the name in the G-code header.
@@ -123,6 +126,15 @@ pub trait Engine: Send + Sync {
     /// Whether `make_expolygons()` (TriangleMeshSlicer.cpp) removes the short backtracks of the united loops before it
     /// closes them with `offset2_ex`, when it both grows and shrinks.
     fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool;
+
+    /// `coplanar_edges()` (TriangleMeshSlicer.cpp of OrcaSlicer), from the mesh, the edges of its faces and `params.trafo` (its
+    /// matrix, row after row): the edges between triangles of one plane, whose points `slice_mesh()` leaves out of its loops.
+    /// `None`: the engine keeps them.
+    fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<CoplanarEdges>;
+
+    /// Whether `slice_make_lines()` and `slice_slabs_make_lines()` (TriangleMeshSlicer.cpp) sort the lines of each layer, so that
+    /// the loops do not depend on the order the threads of the C++ add them in.
+    fn triangle_mesh_slicer_sorts_lines(&self) -> bool;
 
     /// Whether `Point(double x, double y)` (Point.hpp) rounds with `std::round`, halves away from zero, instead of with
     /// `lrint`, halves to even.
@@ -810,6 +822,12 @@ mod bambu_pin {
         }
         fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
             true // TriangleMeshSlicer.cpp:1933-1934
+        }
+        fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<CoplanarEdges> {
+            None
+        }
+        fn triangle_mesh_slicer_sorts_lines(&self) -> bool {
+            false
         }
         fn point_rounds_half_away(&self) -> bool {
             false // Point.hpp:179

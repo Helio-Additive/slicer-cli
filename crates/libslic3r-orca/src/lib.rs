@@ -32,6 +32,7 @@ pub mod print_object;
 pub mod print_object_slice;
 pub mod print_region;
 pub mod slicing;
+pub mod triangle_mesh_slicer;
 pub mod variable_width;
 pub mod wall_tool_paths;
 
@@ -165,6 +166,16 @@ impl Engine for OrcaSlicer {
 
     fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
         false
+    }
+
+    /// TriangleMeshSlicer.cpp:169-239
+    fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<::libslic3r::engine::CoplanarEdges> {
+        Some(triangle_mesh_slicer::coplanar_edges)
+    }
+
+    /// TriangleMeshSlicer.cpp:623-633, 1079-1093
+    fn triangle_mesh_slicer_sorts_lines(&self) -> bool {
+        true
     }
 
     /// Point.hpp:187.

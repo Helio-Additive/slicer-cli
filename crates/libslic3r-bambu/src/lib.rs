@@ -130,6 +130,14 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<::libslic3r::engine::CoplanarEdges> {
+        None
+    }
+
+    fn triangle_mesh_slicer_sorts_lines(&self) -> bool {
+        false
+    }
+
     /// Point.hpp:179.
     fn point_rounds_half_away(&self) -> bool {
         false

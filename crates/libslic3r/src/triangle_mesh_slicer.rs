@@ -498,7 +498,25 @@ fn slice_make_lines(
         }
         slice_facet_at_zs(vertices, transform_vertex_fn, &indices[face_idx], &face_edge_ids[face_idx], zs, &mut lines);
     }
+    sort_canonically(&mut lines);
     lines
+}
+
+/// TriangleMeshSlicer.cpp:623-633 and 1079-1093 of OrcaSlicer: the lines of each layer in an order that does not depend on the
+/// one the faces were sliced in. `edge_type` and `flags` only break ties.
+fn sort_canonically(lines_per_layer: &mut [IntersectionLines]) {
+    if !crate::engine::engine().triangle_mesh_slicer_sorts_lines() {
+        return;
+    }
+    for lines in lines_per_layer {
+        lines.sort_by_key(|l| (l.edge_a_id, l.edge_b_id, l.a_id, l.b_id, l.a.x, l.a.y, l.b.x, l.b.y, l.edge_type as i32, l.flags));
+    }
+}
+
+/// The edges of `mesh` whose points `slice_mesh()` leaves out of its loops: none unless the engine looks for them.
+/// `trafo` is the matrix of `params.trafo`, row after row.
+fn coplanar_edges(mesh: &indexed_triangle_set, face_edge_ids: &[Vec3i], trafo: &[f64; 16]) -> Vec<bool> {
+    crate::engine::engine().triangle_mesh_slicer_coplanar_edges().map_or_else(Vec::new, |coplanar_edges| coplanar_edges(mesh, face_edge_ids, trafo))
 }
 
 // TriangleMeshSlicer.cpp:534-561 — single-plane variant with a face filter, over vertices that are already
@@ -607,13 +625,16 @@ impl OpenPolyline {
 // TriangleMeshSlicer.cpp:1060-1161
 // called by make_loops() to connect sliced triangles into closed loops and open polylines by the triangle connectivity.
 // Only connects segments crossing triangles of the same orientation.
+// `coplanar_edges` is OrcaSlicer's: the points on these edges, by their IDs, are left out (empty for the other engines).
 fn chain_lines_by_triangle_connectivity(
     lines: &mut [IntersectionLine],
+    coplanar_edges: &[bool],
     loops: &mut Polygons,
     open_polylines: &mut Vec<OpenPolyline>,
 ) {
     // Build a map of lines by edge_a_id and a_id.
     // TriangleMeshSlicer.cpp:1063-1078 — vectors of indices sorted by key.
+    let on_coplanar_edge = |line: &IntersectionLine| usize::try_from(line.edge_a_id).is_ok_and(|id| coplanar_edges.get(id) == Some(&true));
     let mut by_edge_a_id: Vec<usize> = Vec::with_capacity(lines.len());
     let mut by_a_id: Vec<usize> = Vec::with_capacity(lines.len());
     for (idx, line) in lines.iter().enumerate() {
@@ -706,6 +727,11 @@ fn chain_lines_by_triangle_connectivity(
                     // The current loop is complete. Add it to the output.
                     // TriangleMeshSlicer.cpp:1136-1137
                     debug_assert!(lines[first_idx].a == lines[last_idx].b);
+                    // Orca: The seed point is also a triangle junction. Handle it explicitly because it
+                    // is never visited through the next_line branch below when the loop closes.
+                    if on_coplanar_edge(&lines[first_idx]) {
+                        loop_pts.remove(0);
+                    }
                     loops.push(Polygon::from_points(std::mem::take(&mut loop_pts)));
                 } else {
                     // This is an open polyline. Add it to the list of open polylines.
@@ -725,7 +751,12 @@ fn chain_lines_by_triangle_connectivity(
             let next_idx = next_line.unwrap();
             // TriangleMeshSlicer.cpp:1155-1158
             debug_assert!(lines[last_idx].b == lines[next_idx].a);
-            loop_pts.push(lines[next_idx].a);
+            // Orca: Skip only junctions introduced by triangulating one planar face. Unlike a generic
+            // collinearity cleanup, this preserves intentional shallow corners used when comparing
+            // adjacent layers for bridges and overhang perimeters.
+            if !on_coplanar_edge(&lines[next_idx]) {
+                loop_pts.push(lines[next_idx].a);
+            }
             last_idx = next_idx;
             lines[next_idx].set_skip();
         }
@@ -1227,12 +1258,12 @@ fn chain_open_polylines_close_gaps(
 }
 
 // TriangleMeshSlicer.cpp:1383-1481
-fn make_loops_single(lines: &mut IntersectionLines) -> Polygons {
+fn make_loops_single(lines: &mut IntersectionLines, coplanar_edges: &[bool]) -> Polygons {
     let mut loops: Polygons = Polygons::new();
 
     // TriangleMeshSlicer.cpp:1414-1415
     let mut open_polylines: Vec<OpenPolyline> = Vec::new();
-    chain_lines_by_triangle_connectivity(lines, &mut loops, &mut open_polylines);
+    chain_lines_by_triangle_connectivity(lines, coplanar_edges, &mut loops, &mut open_polylines);
 
     // Now process the open polylines.
     // Do it in two rounds, first try to connect in the same direction only,
@@ -1253,6 +1284,7 @@ fn make_loops_single(lines: &mut IntersectionLines) -> Polygons {
 // TriangleMeshSlicer.cpp:1483-1533 — vector-of-layers make_loops, applying SlicingMode.
 fn make_loops_layers(
     lines: &mut [IntersectionLines],
+    coplanar_edges: &[bool],
     params: &MeshSlicingParams,
     throw_on_cancel: &dyn Fn(),
 ) -> Vec<Polygons> {
@@ -1269,7 +1301,7 @@ fn make_loops_layers(
         .enumerate()
         .map(|(line_idx, layer_lines)| {
         // TriangleMeshSlicer.cpp:1499-1500
-        let polygons = make_loops_single(layer_lines);
+        let polygons = make_loops_single(layer_lines, coplanar_edges);
         let mut polygons = polygons;
 
 
@@ -1323,7 +1355,7 @@ fn make_expolygons_simple(lines: &mut IntersectionLines) -> ExPolygons {
     let mut holes: Polygons = Polygons::new();
 
     // TriangleMeshSlicer.cpp:1669-1673
-    for loop_poly in make_loops_single(lines) {
+    for loop_poly in make_loops_single(lines, &[]) {
         if loop_poly.area() >= 0.0 {
             slices.push(ExPolygon::new(loop_poly));
         } else {
@@ -1648,6 +1680,7 @@ fn slice_mesh_its(
     throw_on_cancel: &dyn Fn(),
 ) -> Vec<Polygons> {
     let lines;
+    let coplanar;
     {
         // TriangleMeshSlicer.cpp:1880
         let face_edge_ids = its_face_edge_ids(mesh);
@@ -1666,6 +1699,7 @@ fn slice_mesh_its(
             // pre-placed f64 mesh reproduced 55% of the slice points 1 unit off
             // (layer 100: 714/1,293). Apply the exact composed trafo to the raw
             // volume-local vertices through the Eigen shim instead (voff = 0).
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &t16);
             let mut flat_in: Vec<f32> = Vec::with_capacity(mesh.vertices.len() * 3);
             for p in &mesh.vertices {
                 flat_in.push(p.x);
@@ -1736,6 +1770,17 @@ fn slice_mesh_its(
                 0.0, 0.0, 0.0, 1.0,
             ];
             let voff = (center_x, center_y, center_z);
+            coplanar = if crate::engine::engine().triangle_mesh_slicer_coplanar_edges().is_some() {
+                // The mesh of the ModelVolume, centered on its bbox.
+                let (ox, oy, oz) = (voff.0 as f32, voff.1 as f32, voff.2 as f32);
+                let local = indexed_triangle_set {
+                    vertices: mesh.vertices.iter().map(|p| StlVertex::new(p.x - ox, p.y - oy, p.z - oz)).collect(),
+                    indices: mesh.indices.clone(),
+                };
+                coplanar_edges(&local, &face_edge_ids, &trafo16)
+            } else {
+                Vec::new()
+            };
             let mut flat_in: Vec<f32> = Vec::with_capacity(mesh.vertices.len() * 3);
             for p in &mesh.vertices {
                 flat_in.push(p.x);
@@ -1753,6 +1798,7 @@ fn slice_mesh_its(
                 .map(|c| StlVertex::new(c[0], c[1], c[2]))
                 .collect()
         } else if cx != 0.0 || cy != 0.0 {
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &TRAFO16_IDENTITY);
             // Flatten verts (x,y,z interleaved f32) for the shim.
             let mut flat_in: Vec<f32> = Vec::with_capacity(mesh.vertices.len() * 3);
             for p in &mesh.vertices {
@@ -1778,11 +1824,13 @@ fn slice_mesh_its(
             // Same expression as `slice_mesh_its_identity` below, which the 'slice_mesh' lines of
             // tests/tree_support_3d_native_parity.rs compare with the pin. SLICER_SCALE_MUL=0: the division.
             let s: f32 = (1. / crate::libslic3r::scaling_factor()) as f32;
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &TRAFO16_IDENTITY);
             mesh.vertices
                 .iter()
                 .map(|p| StlVertex::new(p.x * s, p.y * s, p.z))
                 .collect()
         } else {
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &TRAFO16_IDENTITY);
             mesh.vertices
                 .iter()
                 .map(|p| StlVertex::new(scaled_f32(p.x), scaled_f32(p.y), p.z))
@@ -1797,7 +1845,7 @@ fn slice_mesh_its(
 
     // TriangleMeshSlicer.cpp:1902
     let mut lines = lines;
-    make_loops_layers(&mut lines, params, throw_on_cancel)
+    make_loops_layers(&mut lines, &coplanar, params, throw_on_cancel)
 }
 
 fn slice_facet_intersection_fma() -> bool {
@@ -1834,6 +1882,7 @@ fn scaled_f32(v: f32) -> f32 {
 pub fn slice_mesh_its_identity(mesh: &indexed_triangle_set, zs: &[f32], params: &MeshSlicingParams, throw_on_cancel: &dyn Fn()) -> Vec<Polygons> {
     // TriangleMeshSlicer.cpp:1880
     let face_edge_ids = its_face_edge_ids(mesh);
+    let coplanar = coplanar_edges(mesh, &face_edge_ids, &TRAFO16_IDENTITY);
     let scaled_vertices: Vec<StlVertex> = if zs.len() <= 1 {
         // `Vec3f(scaled<float>(p.x()), scaled<float>(p.y()), p.z())`: a division by `float(SCALING_FACTOR)`.
         mesh.vertices.iter().map(|p| StlVertex::new(scaled_f32(p.x), scaled_f32(p.y), p.z)).collect()
@@ -1847,7 +1896,7 @@ pub fn slice_mesh_its_identity(mesh: &indexed_triangle_set, zs: &[f32], params: 
     // TriangleMeshSlicer.cpp:1900
     throw_on_cancel();
     // TriangleMeshSlicer.cpp:1902
-    make_loops_layers(&mut lines, params, throw_on_cancel)
+    make_loops_layers(&mut lines, &coplanar, params, throw_on_cancel)
 }
 
 /// TriangleMeshSlicer.cpp:2003-2050 `std::vector<ExPolygons> slice_mesh_ex(const indexed_triangle_set &mesh, const
@@ -1906,6 +1955,7 @@ fn slice_mesh_plane_its(
     params: &MeshSlicingParams,
 ) -> Polygons {
     let mut lines: Vec<IntersectionLines> = Vec::new();
+    let coplanar;
     {
         // 1) Mark vertices as below or above the slicing plane.
         // TriangleMeshSlicer.cpp:1956-1962 (identity trafo)
@@ -1940,6 +1990,8 @@ fn slice_mesh_plane_its(
         // 3) Calculate face neighbors for just the faces in face_mask.
         // TriangleMeshSlicer.cpp:1982
         let face_edge_ids = crate::triangle_mesh::its_face_edge_ids_mask(mesh, &face_mask);
+        // The translation by the centre offset moves every plane alike.
+        coplanar = coplanar_edges(mesh, &face_edge_ids, &TRAFO16_IDENTITY);
 
         // 4) Slice "face_mask" triangles, collect line segments.
         // TriangleMeshSlicer.cpp:1986-1989.
@@ -1987,7 +2039,7 @@ fn slice_mesh_plane_its(
 
     // 5) Chain the line segments.
     // TriangleMeshSlicer.cpp:1998-2000
-    let mut layers = make_loops_layers(&mut lines, params, &|| {});
+    let mut layers = make_loops_layers(&mut lines, &coplanar, params, &|| {});
     debug_assert!(layers.len() == 1);
     layers.remove(0)
 }
@@ -2826,6 +2878,10 @@ fn slice_slabs_make_lines(
         }
     }
 
+    for slab_lines in [&mut lines_top, &mut lines_bottom] {
+        sort_canonically(&mut slab_lines.at_slice);
+        sort_canonically(&mut slab_lines.between_slices);
+    }
     (lines_top, lines_bottom)
 }
 
@@ -2878,6 +2934,7 @@ fn make_slab_loops(
             let mut open_polylines: Vec<OpenPolyline> = Vec::new();
             chain_lines_by_triangle_connectivity(
                 &mut in_lines,
+                &[],
                 &mut layers[line_idx],
                 &mut open_polylines,
             );
@@ -2994,7 +3051,7 @@ pub fn slice_mesh_at_z_transformed(
         &[z],
         &|| {},
     );
-    make_loops_single(&mut lines_layers[0])
+    make_loops_single(&mut lines_layers[0], &[])
 }
 
 // ---------------------------------------------------------------------------
@@ -3020,7 +3077,7 @@ trait MakeLoops<Args> {
 impl MakeLoops<()> for IntersectionLines {
     type Output = Polygons;
     fn make_loops(&mut self, _args: ()) -> Polygons {
-        make_loops_single(self)
+        make_loops_single(self, &[])
     }
 }
 
@@ -3029,10 +3086,10 @@ impl MakeLoops<()> for IntersectionLines {
 //     const MeshSlicingParams &params, ThrowOnCancel throw_on_cancel)
 // Every layer through the single-layer make_loops, then oriented by the layer's slicing mode. [`make_loops_layers`]
 // is the body (the layers are independent, so the parallel loop gives the order of the serial one).
-impl<'a> MakeLoops<(&'a MeshSlicingParams, &'a dyn Fn())> for [IntersectionLines] {
+impl<'a> MakeLoops<(&'a [bool], &'a MeshSlicingParams, &'a dyn Fn())> for [IntersectionLines] {
     type Output = Vec<Polygons>;
-    fn make_loops(&mut self, (params, throw_on_cancel): (&'a MeshSlicingParams, &'a dyn Fn())) -> Vec<Polygons> {
-        make_loops_layers(self, params, throw_on_cancel)
+    fn make_loops(&mut self, (coplanar_edges, params, throw_on_cancel): (&'a [bool], &'a MeshSlicingParams, &'a dyn Fn())) -> Vec<Polygons> {
+        make_loops_layers(self, coplanar_edges, params, throw_on_cancel)
     }
 }
 
@@ -3053,9 +3110,11 @@ impl<'a> SliceMesh<(&'a [f32], &'a MeshSlicingParams, &'a dyn Fn())> for indexed
         let mesh = self;
         let trafo: [f64; 16] = params.frame_trafo.unwrap_or(TRAFO16_IDENTITY);
         let mut lines: Vec<IntersectionLines>;
+        let coplanar;
         {
             // TriangleMeshSlicer.cpp:1997
             let face_edge_ids = its_face_edge_ids(mesh);
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &trafo);
             if zs.len() <= 1 {
                 // It likely is not worthwile to copy the vertices. Apply the transformation in place.
                 if is_identity(&trafo) {
@@ -3099,7 +3158,7 @@ impl<'a> SliceMesh<(&'a [f32], &'a MeshSlicingParams, &'a dyn Fn())> for indexed
         // TriangleMeshSlicer.cpp:2018
         throw_on_cancel();
         // TriangleMeshSlicer.cpp:2020
-        MakeLoops::make_loops(lines.as_mut_slice(), (params, throw_on_cancel))
+        MakeLoops::make_loops(lines.as_mut_slice(), (coplanar.as_slice(), params, throw_on_cancel))
     }
 }
 
@@ -3113,6 +3172,7 @@ impl<'a> SliceMesh<(f32, &'a MeshSlicingParams)> for indexed_triangle_set {
         let mesh = self;
         let trafo: [f64; 16] = params.frame_trafo.unwrap_or(TRAFO16_IDENTITY);
         let mut lines: Vec<IntersectionLines> = Vec::new();
+        let coplanar;
         {
             let trafo_identity = is_identity(&trafo);
             // `Transform3f tf;` is only read on the non-identity branches, which assign it first.
@@ -3152,6 +3212,7 @@ impl<'a> SliceMesh<(f32, &'a MeshSlicingParams)> for indexed_triangle_set {
 
             // 3) Calculate face neighbors for just the faces in face_mask. TriangleMeshSlicer.cpp:2099-2100
             let face_edge_ids = crate::triangle_mesh::its_face_edge_ids_mask(mesh, &face_mask);
+            coplanar = coplanar_edges(mesh, &face_edge_ids, &trafo);
 
             // 4) Slice "face_mask" triangles, collect line segments. TriangleMeshSlicer.cpp:2102-2112
             // It likely is not worthwile to copy the vertices. Apply the transformation in place.
@@ -3182,7 +3243,7 @@ impl<'a> SliceMesh<(f32, &'a MeshSlicingParams)> for indexed_triangle_set {
         }
 
         // 5) Chain the line segments. TriangleMeshSlicer.cpp:2115-2118
-        let mut layers: Vec<Polygons> = MakeLoops::make_loops(lines.as_mut_slice(), (params, &(|| {}) as &dyn Fn()));
+        let mut layers: Vec<Polygons> = MakeLoops::make_loops(lines.as_mut_slice(), (coplanar.as_slice(), params, &(|| {}) as &dyn Fn()));
         debug_assert!(layers.len() == 1);
         layers.swap_remove(0)
     }
