@@ -3,6 +3,7 @@
 mod conical_overhang;
 mod mixed_offsets;
 mod mm_segmentation;
+mod polyholes;
 
 pub use conical_overhang::apply_conical_overhang;
 pub use mixed_offsets::apply_mixed_region_surface_offsets;
@@ -76,12 +77,16 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:854-862, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
-/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`.
+/// PrintObjectSlice.cpp:854-871, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
+/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`
+/// and the polyholes.
 pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     crate::interlocking_generator::generate_interlocking_structure(this)?;
     make_slices_compensated(this, mm_painted)?;
-    fix_slicing_errors(this)
+    fix_slicing_errors(this)?;
+    // Detect and process holes that should be converted to polyholes
+    polyholes::_transform_hole_to_polyholes(this);
+    Ok(())
 }
 
 /// PrintObjectSlice.cpp:696-815 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
