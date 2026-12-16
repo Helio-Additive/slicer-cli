@@ -20,6 +20,12 @@
 #include "cli_snapmaker.hpp"
 #include "desktop_presets.hpp"
 #include "cli_user_presets.hpp"
+#ifdef ENGINE_BAMBU
+#include <cctype>
+#include <cstdio>
+#include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/Format/ExternalMixedFilament.hpp"
+#endif
 
 namespace slicer_cli {
 
@@ -569,6 +575,170 @@ bool desktop_plate_type_for_printer(const CliOptions& o, const std::string& prin
     return true;
 }
 
+#ifdef ENGINE_BAMBU
+/// A colour as wxColour::GetAsString(wxC2S_HTML_SYNTAX) writes what it
+/// parsed: "#RRGGBB", upper case; one it cannot parse is white
+/// (apply_external_mixed_filaments, Plater.cpp 9842-9847 at 7aff212).
+// ponytail: "#RRGGBB" and "#RRGGBBAA" only; wxColour also reads colour
+// names and rgb(), which no slicer writes into filament_colour.
+static std::string app_html_colour(const std::string& colour) {
+    const bool hex = (colour.size() == 7 || colour.size() == 9) && colour[0] == '#' &&
+                     std::all_of(colour.begin() + 1, colour.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    if (!hex)
+        return "#FFFFFF";
+    std::string out = colour.substr(0, 7);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    return out;
+}
+
+/// The filament preset of a material for the selected printer, in the order
+/// AMS sync substitutes an unknown tray: the printer's defaults, then the
+/// generic preset, then any system preset of it (find_filament_preset_for_type,
+/// Plater.cpp 9780-9803 at 7aff212).
+static std::string filament_preset_for_type(const Slic3r::PresetBundle& bundle, const std::string& type) {
+    if (type.empty())
+        return {};
+    const auto usable = [&type](const Slic3r::Preset* preset) {
+        return preset != nullptr && preset->is_compatible && preset->config.opt_string("filament_type", 0u) == type;
+    };
+    if (const auto* defaults = bundle.printers.get_edited_preset().config.option<Slic3r::ConfigOptionStrings>("default_filament_profile"))
+        for (const std::string& name : defaults->values)
+            if (const Slic3r::Preset* preset = bundle.filaments.find_preset(name, false); usable(preset))
+                return preset->name;
+    const std::string generic = "Generic " + type;
+    const Slic3r::Preset* any_match = nullptr;
+    for (const Slic3r::Preset& preset : bundle.filaments.get_presets()) {
+        if (!preset.is_system || !usable(&preset))
+            continue;
+        if (boost::algorithm::starts_with(preset.name, generic))
+            return preset.name;
+        if (any_match == nullptr)
+            any_match = &preset;
+    }
+    return any_match != nullptr ? any_match->name : std::string();
+}
+
+/// Bambu Studio 2.9.2 opening another app's project with mixed filaments
+/// (apply_external_mixed_filaments, Plater.cpp 9829-9931 at 7aff212): the
+/// filament list becomes the project's physical filaments, in its colours,
+/// each slot keeping the run's preset where that is the project's material
+/// and else taking a preset of it, then the project's mixes after them, in
+/// its order, so the model's filament numbers keep their meaning.
+static void take_other_app_mixed_filaments(Slic3r::PresetBundle& bundle, const OtherAppMixedFilaments& src) {
+    using namespace Slic3r;
+    const size_t num_physical = src.colours.size();
+    const std::vector<ExternalMixedSlot> slots = parse_external_mixed_definitions(src.definitions, num_physical);
+    std::vector<std::string> colours;
+    for (const std::string& colour : src.colours)
+        colours.push_back(app_html_colour(colour));
+    // Mixed slots sit after the physical ones, so truncating to at most
+    // num_physical drops all of them (9853-9862).
+    const size_t keep = std::min(bundle.filament_presets.size(), num_physical);
+    bundle.set_num_filaments(unsigned(keep), std::string());
+    // reset_dropped_feature_filaments (9805-9827): a feature filament past
+    // the kept ones falls back to Default.
+    {
+        DynamicPrintConfig& print_config = bundle.prints.get_edited_preset().config;
+        for (const char* key : {"support_filament", "support_interface_filament", "wall_filament",
+                                "sparse_infill_filament", "solid_infill_filament"})
+            if (print_config.has(key) && print_config.opt_int(key) > int(keep))
+                print_config.set_key_value(key, new ConfigOptionInt(0));
+    }
+    // Sidebar::add_custom_filaments (Plater.cpp 7278-7372): the missing
+    // physical slots, each a copy of the last physical slot's preset
+    // (PresetBundle::set_num_filaments, PresetBundle.cpp 2691-2702).
+    if (keep < num_physical)
+        bundle.set_num_filaments(unsigned(num_physical), colours[keep]);
+    DynamicPrintConfig& project_config = bundle.project_config;
+    auto* colour_opt = project_config.option<ConfigOptionStrings>("filament_colour");
+    auto* multi_opt  = project_config.option<ConfigOptionStrings>("filament_multi_colour");
+    auto* type_opt   = project_config.option<ConfigOptionStrings>("filament_colour_type");
+    for (size_t i = 0; i < num_physical; ++i) {
+        if (colour_opt && i < colour_opt->values.size())
+            colour_opt->values[i] = colours[i];
+        if (multi_opt && i < multi_opt->values.size())
+            multi_opt->values[i] = colours[i];
+        if (type_opt && i < type_opt->values.size())
+            type_opt->values[i] = "1";
+        // A slot already of the project's material keeps its preset (9885-9895).
+        const std::string type = i < src.types.size() ? src.types[i] : std::string();
+        const Preset* current = bundle.filaments.find_preset(bundle.filament_presets[i], false);
+        if (type.empty() || (current != nullptr && current->config.opt_string("filament_type", 0u) == type))
+            continue;
+        if (const std::string name = filament_preset_for_type(bundle, type); !name.empty())
+            bundle.filament_presets[i] = name;
+    }
+    // create_mixed_filaments_from_results (Plater.cpp 9724-9776) with
+    // write_mixed_filament_slot (9646-9721): one slot per mix with two or
+    // more components, after the physical ones.
+    std::vector<size_t> valid;
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (slots[i].components.size() >= 2 && slots[i].ratios.size() >= 2)
+            valid.push_back(i);
+    const size_t total = bundle.filament_presets.size();
+    const size_t m = std::min({valid.size(), MAX_MIXED_FILAMENT_COUNT - bundle.mixed_filament_count(), MAX_FILAMENT_COUNT - total});
+    if (num_physical < 2 || m == 0)
+        return;
+    const auto blend = [&colours](const ExternalMixedSlot& slot) {
+        std::vector<std::string> hex;
+        for (unsigned int id : slot.components)
+            hex.push_back(id >= 1 && id <= colours.size() ? colours[id - 1] : "#808080");
+        return blend_color_multi(hex, slot.ratios);
+    };
+    bundle.set_num_filaments(unsigned(total + m), blend(slots[valid.front()]));
+    // ensure_mixed_gradient_options (9634-9644).
+    if (!project_config.option("filament_mixed_gradient"))
+        project_config.set_key_value("filament_mixed_gradient", new ConfigOptionBools({false}));
+    if (!project_config.option("filament_mixed_gradient_range"))
+        project_config.set_key_value("filament_mixed_gradient_range", new ConfigOptionStrings({""}));
+    if (!project_config.option("filament_mixed_gradient_curve"))
+        project_config.set_key_value("filament_mixed_gradient_curve", new ConfigOptionStrings({""}));
+    if (!project_config.option("filament_mixed_gradient_per_part"))
+        project_config.set_key_value("filament_mixed_gradient_per_part", new ConfigOptionBools({false}));
+    const auto set_string = [&project_config](const char* key, size_t idx, const std::string& value) {
+        if (auto* opt = project_config.option<ConfigOptionStrings>(key)) {
+            if (opt->values.size() <= idx) opt->values.resize(idx + 1);
+            opt->values[idx] = value;
+        }
+    };
+    const auto set_bool = [&project_config](const char* key, size_t idx, bool value) {
+        if (auto* opt = project_config.option<ConfigOptionBools>(key)) {
+            if (opt->values.size() <= idx) opt->values.resize(idx + 1, false);
+            opt->values[idx] = value;
+        }
+    };
+    for (size_t i = 0; i < m; ++i) {
+        const ExternalMixedSlot& slot = slots[valid[i]];
+        const size_t idx = total + i;
+        const std::string mixed_colour = blend(slot);
+        set_string("filament_colour", idx, mixed_colour);
+        set_string("filament_multi_colour", idx, mixed_colour);
+        set_bool("filament_is_mixed", idx, true);
+        std::string components, ratios;
+        int sum = 0;
+        for (int r : slot.ratios) sum += r;
+        if (sum <= 0) sum = 100;
+        for (size_t c = 0; c < slot.components.size(); ++c)
+            components += (c ? "," : "") + std::to_string(slot.components[c]);
+        for (size_t c = 0; c < slot.ratios.size(); ++c) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.4f", float(slot.ratios[c]) / sum);
+            ratios += (c ? "," : "") + std::string(buf);
+        }
+        set_string("filament_mixed_components", idx, components);
+        set_string("filament_mixed_sublayer_ratios", idx, ratios);
+        // An imported mix is a static ratio: no gradient (9696-9719).
+        set_bool("filament_mixed_gradient", idx, false);
+        set_string("filament_mixed_gradient_range", idx, "");
+        set_string("filament_mixed_gradient_curve", idx, "");
+        set_bool("filament_mixed_gradient_per_part", idx, false);
+        if (slot.components[0] >= 1 && slot.components[0] <= num_physical && idx < bundle.filament_presets.size())
+            bundle.filament_presets[idx] = bundle.filament_presets[slot.components[0] - 1];
+    }
+    sync_mixed_filament_nozzle_diameters(project_config);
+}
+#endif
+
 static bool apply_named_preset_selection(CliRunContext& context, const CliOptions& o,
         Slic3r::DynamicPrintConfig& out, Slic3r::PresetBundle& bundle, std::vector<std::string>& filaments,
         const std::vector<std::string>& substituted_defaults, const std::string& process,
@@ -623,6 +793,13 @@ static bool apply_named_preset_selection(CliRunContext& context, const CliOption
             if (i < multi.size()) multi[i] = "#26A69A";
             if (i < colour_type.size()) colour_type[i] = "1";
         }
+    }
+#endif
+#ifdef ENGINE_BAMBU
+    if (!context.g_other_app_mixed.empty()) {
+        take_other_app_mixed_filaments(bundle, context.g_other_app_mixed);
+        // The app's on_filament_count_change sizes the flush lists as above.
+        bundle.update_multi_material_filament_presets();
     }
 #endif
     filaments = bundle.filament_presets;
@@ -860,6 +1037,32 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
             if (range.second.has("extruder"))
                 highest = std::max(highest, range.second.option("extruder")->getInt());
     }
+#ifdef ENGINE_BAMBU
+    // Another app's project with mixed filaments, opened alone: the app takes
+    // its filaments and mixes instead of adding missing filaments
+    // (Plater.cpp 13410-13413 at 7aff212).
+    if (const OtherAppMixedFilaments mixed = other_app_mixed_filaments(o, model, input_file); named != nullptr && !mixed.empty()) {
+        CliOptions named_run = o;
+        named_run.filament_presets = named->values;
+        auto resolved = std::make_unique<Slic3r::DynamicPrintConfig>();
+        context.g_other_app_mixed = mixed;
+        const bool ok = resolve_named_presets(context, named_run, *resolved, code, error);
+        context.g_other_app_mixed = {};
+        if (!ok)
+            return false;
+        const auto* ids = resolved->option<Slic3r::ConfigOptionStrings>("filament_settings_id");
+        const size_t now = ids ? ids->values.size() : 0;
+        context.g_preset_config = std::move(resolved);
+        emit_event({{"event","presets_resolved"}, {"tag","MixedFilamentsTakenFromProject"},
+                    {"physical_filaments", mixed.colours.size()}, {"mixed_filaments", now - std::min(now, mixed.colours.size())},
+                    {"filaments", now}, {"filament_presets", ids ? ids->values : std::vector<std::string>()},
+                    {"message", "The project holds " + std::to_string(mixed.colours.size()) + " filaments and " +
+                                std::to_string(mixed.mixes) + " mixed filament(s): as Bambu Studio does when it opens it, the "
+                                "run takes their colours and materials (a preset of each material for this printer) and "
+                                "makes the mixes, so each object keeps its filament number."}});
+        return true;
+    }
+#endif
     // set_num_filaments stops at the engine's filament limit.
     const size_t wanted = size_t(std::min(highest, int(Slic3r::EnforcerBlockerType::ExtruderMax)));
     if (have == 0 || wanted <= have)
@@ -896,8 +1099,6 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
 #endif
     // Another app's project on the Bambu Studio engine: the app does not read
     // its settings file (slicer_cli::other_app_project), so not its colours.
-    // (The app's one exception, a project with mixed filaments opened alone,
-    // is not made here; the ProjectSettingsNotRead event names its mixes.)
     std::vector<std::string> stated;
     if (std::string text; boost::algorithm::iends_with(input_file, ".3mf") && slicer_cli::other_app_project(input_file).empty() &&
                           slicer_cli::read_zip_member(input_file, "Metadata/project_settings.config", text)) {

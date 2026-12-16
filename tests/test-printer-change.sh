@@ -22,7 +22,8 @@
 #     variants is not reported as replaced by the presets;
 #   - another app's project is sliced by the BambuStudio engine for the
 #     printer the run names, with its objects' filaments, and the run names
-#     what of the project it does not keep;
+#     what of the project it does not keep; one with mixed filaments, given
+#     alone, keeps its filaments' colours and materials and its mixes;
 #   - an OrcaSlicer project on the Snapmaker Orca engine and a Snapmaker Orca
 #     project on the OrcaSlicer engine are sliced for the printer the run names;
 #   - no run slices on engine defaults (no preset_resolution_failed event, a
@@ -411,25 +412,45 @@ PYEOF
     run u1-big-asis "$B" u1-big.3mf
     check u1-big-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"]' \
         "a Snapmaker Orca project with a model over 64 MiB was taken for a Bambu Studio project"
-    # A project with a mixed filament: Bambu Studio 2.9.2 makes the mix when it
-    # opens the project alone; this engine does not, and says so. A project
-    # without one names none.
+    # A project with a mixed filament, given alone: as Bambu Studio 2.9.2
+    # opens it, the run takes the project's two filaments in their colours
+    # (filament 2 is PETG: a PETG preset of the A1 mini replaces the run's PLA
+    # there) and makes the mix after them as filament 3, which the object
+    # prints in. A project without one names no mix.
     python3 - <<'PYEOF'
-import json, zipfile
+import json, re, zipfile
 with zipfile.ZipFile("u1-make/out/u1.3mf") as zin, zipfile.ZipFile("u1-mixed.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
     for item in zin.infolist():
         data = zin.read(item.filename)
         if item.filename == "Metadata/project_settings.config":
             d = json.loads(data)
             assert len(d["filament_colour"]) == 2, d["filament_colour"]
+            d["filament_colour"] = ["#ff0000", "#0000FF"]
+            d["filament_type"] = ["PLA", "PETG"]
             d["mixed_filament_definitions"] = "1,2,1,1,50"
             data = json.dumps(d, indent=4).encode("utf-8")
+        if item.filename == "Metadata/model_settings.config":
+            data, n = re.subn(rb'(<metadata key="extruder" value=")2(")', rb"\g<1>3\g<2>", data)
+            assert n >= 1, n
         zout.writestr(item, data)
 PYEOF
     run u1-mixed "$B" u1-mixed.3mf --printer-preset "$A1M"
-    check u1-mixed "$with_presets and \"1 mixed filament(s)\" in ev[\"ProjectSettingsNotRead\"][0][\"message\"]" \
-        "the run did not name the mixed filament of another app's project it does not make"
-    check u1-on-bambu '"mixed filament" not in ev["ProjectSettingsNotRead"][0]["message"]' \
+    check u1-mixed "$with_presets and \"MixedFilamentsTakenFromProject\" in tags and \"FilamentsAddedForModel\" not in tags" \
+        "another app's project with a mixed filament did not take its filaments and mix"
+    check u1-mixed 'g.get("filament_colour", "").split(";")[:2] == ["#FF0000", "#0000FF"] and len(g["filament_colour"].split(";")) == 3' \
+        "the project's colours were not the run's two filaments, with the mix as a third"
+    check u1-mixed 'g.get("filament_type", "").split(";") == ["PLA", "PETG", "PLA"]' \
+        "the filaments did not take the project's materials, the mix its first component's"
+    check u1-mixed 'g.get("filament_is_mixed", "").replace(";", ",") == "0,0,1" and g.get("filament_mixed_components", "").split(";")[2] == "1,2"' \
+        "filament 3 was not the project's mix of filaments 1 and 2"
+    check u1-mixed 'used() == [1, 2]' "the object did not print in the mix's two filaments"
+    check u1-mixed '"1 mixed filament(s)" in ev["ProjectSettingsNotRead"][0]["message"] and "kept" in ev["ProjectSettingsNotRead"][0]["message"]' \
+        "the run did not say it kept the project's mixed filament"
+    # With another file in the run the project is not opened alone: no mix.
+    run u1-mixed-two "$B" u1-mixed.3mf cube.stl --printer-preset "$A1M"
+    check u1-mixed-two '"MixedFilamentsTakenFromProject" not in tags' \
+        "a project given with another file took its mixed filaments"
+    check u1-on-bambu '"MixedFilamentsTakenFromProject" not in tags and "mixed filament" not in ev["ProjectSettingsNotRead"][0]["message"]' \
         "a project with no mixed filament was said to have one"
     pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
 fi

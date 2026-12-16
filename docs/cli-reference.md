@@ -97,10 +97,14 @@ for, and the `model_loaded` event `ProjectSettingsNotRead` names what the
 project held that is not kept: its printer, process and filaments, and its
 plates. With no printer named such a project is refused (-2), and the message
 names the binary that reads its settings. The filaments added for its objects
-take the app's colours, not the file's. Bambu Studio itself takes the file's
-colours, materials and mixed filaments when such a project has mixed filaments
-(`mixed_filament_definitions`) and is opened alone; `slicer_cli` does not make
-the mixes, and `ProjectSettingsNotRead` names how many it did not keep. `slicer_cli-orcaslicer` reads a
+take the app's colours, not the file's. A project with mixed filaments
+(`mixed_filament_definitions`, as Snapmaker Orca saves them) given alone is
+the exception, as in Bambu Studio 2.9.2: the run takes its physical filaments
+in the file's colours, each the run's filament where that is the file's
+material and else a preset of that material for the printer, then makes its
+mixed filaments after them, so every object keeps its filament number
+(`presets_resolved` event `MixedFilamentsTakenFromProject`;
+`ProjectSettingsNotRead` then names only what is still not kept). `slicer_cli-orcaslicer` reads a
 Snapmaker Orca project, and `slicer_cli-snapmaker` a project that names itself
 `OrcaSlicer-...`, as a project, settings and plates, as their apps do.
 
