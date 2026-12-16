@@ -17,6 +17,7 @@
 #include "cli_printer_catalog.hpp"
 #include "cli_snapmaker.hpp"
 #include "desktop_presets.hpp"
+#include "cli_user_presets.hpp"
 
 namespace slicer_cli {
 
@@ -55,28 +56,42 @@ boost::filesystem::path this_engine_profiles_dir(const std::string& argv0) {
 /// not ship keeps its own keys: these flags accept a person's own file, and
 /// the desktop reads one over its system parent only when its tree holds it
 /// (PresetCollection::load_external_preset, OrcaSlicer Preset.cpp 2445-2456).
+/// The kind of a settings file: its own "type" first (a shipped preset says
+/// which kind it is), then the flag's kind (--machine, --process,
+/// --filament). --config's "bundle" is no kind: a file without "type" there
+/// is the kind of the one id it holds of printer_settings_id,
+/// print_settings_id, filament_settings_id, the key the engine's import reads
+/// it by (import_json_presets, BambuStudio PresetBundle.cpp 1139-1146 at
+/// 56a57d0); a whole settings file holds several and has no kind.
+static std::string settings_file_kind(const json& j, const char* kind) {
+    const std::string stated = j.value("type", std::string());
+    if (stated == "machine" || stated == "process" || stated == "filament")
+        return stated;
+    if (const std::string given = kind; given != "bundle")
+        return given == "machine" || given == "process" || given == "filament" ? given : std::string();
+    std::string found;
+    int ids = 0;
+    for (const auto& [key, type] : {std::pair<const char*, const char*>{"printer_settings_id", "machine"},
+                                    {"print_settings_id", "process"}, {"filament_settings_id", "filament"}})
+        if (j.contains(key)) { found = type; ++ids; }
+    return ids == 1 ? found : std::string();
+}
+
 void apply_file_inherits(const std::string& argv0, const std::string& file, const char* kind,
                                 Slic3r::DynamicPrintConfig& config, bool verbose) {
-    std::string from, parent, stated_type;
+    std::string from, parent, type;
     try {
         boost::nowide::ifstream f(file);
         if (!f.is_open())
             return;
         const json j = json::parse(f);
-        from        = j.value("from", std::string());
-        parent      = j.value("inherits", std::string());
-        stated_type = j.value("type", std::string());
+        from   = j.value("from", std::string());
+        parent = j.value("inherits", std::string());
+        type   = settings_file_kind(j, kind);
     } catch (...) {
         return;   // load_json_config reports a file that cannot be read
     }
-    // The file's own "type" first: --config takes a whole settings file, and a
-    // shipped preset says which kind it is. The flag's own kind is the fallback
-    // (--machine, --process, --filament), and --config's "bundle" is no kind at
-    // all, so a bundle file without a "type" is left as it is.
-    std::string type = stated_type;
-    if (type != "machine" && type != "process" && type != "filament")
-        type = std::string(kind) == "bundle" ? std::string() : std::string(kind);
-    if (type != "machine" && type != "process" && type != "filament")
+    if (type.empty())
         return;
     if (parent.empty())
         return;
@@ -109,11 +124,48 @@ void apply_file_inherits(const std::string& argv0, const std::string& file, cons
     const slicer_cli::InheritsResolution resolved = slicer_cli::apply_inherited_settings(
         this_engine_profiles_dir(argv0).string(), type, from.empty() ? std::string("system") : from, own,
         resolved_parent, file);
+    if (resolved == slicer_cli::InheritsResolution::NotBundled) {
+        // A parent of the person's own, given with --user-presets, or a system
+        // preset under a former name: its full settings as the engine loads
+        // it, the file's keys over them.
+        // A parent known nowhere is refused before the run gets here
+        // (refuse_unknown_parent).
+        Slic3r::DynamicPrintConfig full;
+        if (!slicer_cli::preset_full_config(type, parent, full))
+            return;
+        full.apply(own, /*ignore_nonexistent=*/true);
+        config.apply(full, /*ignore_nonexistent=*/true);
+        if (verbose)
+            std::cout << "Applied user preset " << parent << ", the preset " << file << " inherits\n";
+        return;
+    }
     if (resolved == slicer_cli::InheritsResolution::Resolved) {
         config.apply(own, /*ignore_nonexistent=*/true);
         if (verbose)
             std::cout << "Applied " << resolved_parent << ", the preset " << file << " inherits\n";
     }
+}
+
+std::string refuse_unknown_parent(const std::string& argv0, const std::string& file, const char* kind) {
+    std::string name, parent, type;
+    try {
+        boost::nowide::ifstream f(file);
+        if (!f.is_open())
+            return {};
+        const json j = json::parse(f);
+        name   = j.value("name", std::string());
+        parent = j.value("inherits", std::string());
+        type   = settings_file_kind(j, kind);
+    } catch (...) {
+        return {};   // the loader reports a file that cannot be read
+    }
+    if (parent.empty() || type.empty())
+        return {};
+    Slic3r::DynamicPrintConfig ignored;
+    if (slicer_cli::load_bundled_system_preset(this_engine_profiles_dir(argv0).string(), type, parent, ignored) ||
+        slicer_cli::preset_full_config(type, parent, ignored))
+        return {};
+    return slicer_cli::missing_parent_sentence(file, name, parent);
 }
 
 /// A string setting of `config`, empty when the key is not there. The project's
@@ -162,7 +214,7 @@ bool project_presets_shipped(Slic3r::PresetBundle& bundle, const std::string& pr
 /// load_system_presets_from_json. `staging` is removed by the caller's guard.
 bool load_system_presets(const std::string& argv0, Slic3r::PresetBundle& bundle,
                                 const boost::filesystem::path& staging, std::string& error,
-                                bool document_mode) {
+                                bool document_mode, bool with_user_presets) {
     const boost::filesystem::path profiles_dir = this_engine_profiles_dir(argv0);
     if (profiles_dir.empty()) {
         error = "No profiles tree was found beside this binary.";
@@ -202,14 +254,30 @@ bool load_system_presets(const std::string& argv0, Slic3r::PresetBundle& bundle,
             emit_event({{"event","preset_warning"}, {"tag","SystemPresetLoadErrors"}, {"message", errors}});
     }
 #endif
+    // --user-presets: the person's presets over the system ones, through the
+    // engine's own import (cli_user_presets.cpp). The run checked them at
+    // its start (check_user_presets), so a refusal here repeats that one.
+    if (with_user_presets && slicer_cli::user_presets_given()) {
+        slicer_cli::UserPresetReport report;
+        int code = 0;
+        if (!slicer_cli::import_user_presets(bundle, app_config, report, code, error))
+            return false;
+    }
     return true;
 }
 
-/// A vendor preset a person can pick. Templates (instantiation "false") never
-/// become presets at all (load_vendor_configs_from_json keeps them only as
-/// parents), and the built-in "Default" presets are not system presets.
+/// A preset a person can pick: a vendor preset, or one --user-presets gave
+/// (the desktop lists a user's presets beside the system ones). Templates
+/// (instantiation "false") never become presets at all
+/// (load_vendor_configs_from_json keeps them only as parents), and the
+/// built-in "Default" presets are neither. OrcaSlicer's is_user() leaves out a
+/// bundle's presets (Preset.hpp 283 at f92a7c0), which --user-presets also
+/// gives.
 static bool is_listed_preset(const Slic3r::Preset& preset) {
-    return preset.is_system && !preset.is_default;
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+    if (!preset.is_default && preset.is_from_bundle()) return true;
+#endif
+    return !preset.is_default && (preset.is_system || preset.is_user());
 }
 
 /// Names of presets similar `wanted` (same words), for a refusal that points on.
@@ -343,7 +411,8 @@ static bool find_named_preset(Slic3r::PresetCollection& collection, const std::s
     }
     const std::string similar = near_preset_names(collection, name);
     error = app + " has no " + kind + " preset named '" + name + "'." +
-            (similar.empty() ? std::string() : " Close names: " + similar + ".") + " See --list-presets.";
+            (similar.empty() ? std::string() : " Close names: " + similar + ".") +
+            " See --list-presets; a preset of your own is given with --user-presets.";
     code = CLI_CONFIG_FILE_ERROR;
     return false;
 }
@@ -359,7 +428,8 @@ static bool write_named_preset_file(const std::string& dir, const Slic3r::Preset
                                     const std::string& stem, std::string& path, int& code, std::string& error) {
     path = dir + "/" + stem + ".json";
     try {
-        preset.config.save_to_json(path, preset.name, "system", preset.version.to_string());
+        // A user preset is written as one ("User"), its parents already applied.
+        preset.config.save_to_json(path, preset.name, preset.is_system ? "system" : "User", preset.version.to_string());
         json j;
         {
             boost::nowide::ifstream in(path);
@@ -413,6 +483,7 @@ bool stage_named_presets_for_project(CliOptions& o, const std::string& dir, int&
     }
 #ifdef ENGINE_ORCA
     slicer_cli::apply_preset_renames(o.printer_preset, o.process_preset, o.filament_presets, bundle);
+    slicer_cli::user_preset_canonical_names(bundle, o.printer_preset, o.process_preset, o.filament_presets);
     const std::string app = "OrcaSlicer";
 #else
     const std::string app = "BambuStudio";
@@ -638,6 +709,7 @@ bool resolve_named_presets(CliRunContext& context, const CliOptions& o, Slic3r::
     {
         CliOptions& named = const_cast<CliOptions&>(o);
         slicer_cli::apply_preset_renames(named.printer_preset, named.process_preset, named.filament_presets, bundle);
+        slicer_cli::user_preset_canonical_names(bundle, named.printer_preset, named.process_preset, named.filament_presets);
     }
     const std::string app = "OrcaSlicer";
 #else
@@ -868,19 +940,31 @@ int run_list_presets(const CliOptions& o, const std::string& printer_name) {
         if (!load_system_presets(o.argv0, bundle, staging, error, /*document_mode=*/true)) {
             out["error"] = error;
             std::cout << out.dump(2) << std::endl;
-            return CLI_ENVIRONMENT_ERROR;
+            const int code = slicer_cli::last_user_preset_report().code;
+            return code != 0 ? code : CLI_ENVIRONMENT_ERROR;
         }
     } catch (const std::exception& e) {
         out["error"] = std::string("Loading the system presets failed: ") + e.what();
         std::cout << out.dump(2) << std::endl;
         return CLI_ENVIRONMENT_ERROR;
     }
+    // --user-presets: what the import loaded, and the names a system preset
+    // kept (the lists below take the loaded ones as they take system presets).
+    if (slicer_cli::user_presets_given()) {
+        const slicer_cli::UserPresetReport& report = slicer_cli::last_user_preset_report();
+        out["user_presets"] = report.loaded;
+        if (!report.clashes.empty()) out["user_preset_clashes"] = report.clashes;
+        if (!report.duplicates.empty()) out["user_preset_duplicates"] = report.duplicates;
+    }
     if (printer_name.empty()) {
         json printers = json::array();
         for (const Slic3r::Preset& p : bundle.printers)
-            if (is_listed_preset(p))
-                printers.push_back(json{{"name", p.name},
-                                        {"printer_model", p.config.has("printer_model") ? p.config.opt_string("printer_model") : std::string()}});
+            if (is_listed_preset(p)) {
+                json entry{{"name", p.name},
+                           {"printer_model", p.config.has("printer_model") ? p.config.opt_string("printer_model") : std::string()}};
+                if (!p.is_system) entry["user"] = true;
+                printers.push_back(entry);
+            }
         out["printers"] = printers;
     } else {
 #ifdef ENGINE_ORCA
@@ -891,6 +975,13 @@ int run_list_presets(const CliOptions& o, const std::string& printer_name) {
             !old.empty())
             out["renamed_from"] = old;
 #endif
+        // A user printer by the name a slice takes (an OrcaSlicer bundle's
+        // printer loads as "<_local>/<bundle id>/<name>"), as resolve_named_presets does.
+        {
+            std::string no_process;
+            std::vector<std::string> no_filaments;
+            slicer_cli::user_preset_canonical_names(bundle, const_cast<std::string&>(printer_name), no_process, no_filaments);
+        }
         const Slic3r::Preset* printer = bundle.printers.find_preset(printer_name, false);
         if (!printer || printer->name != printer_name || !is_listed_preset(*printer)) {
             out["error"] = "No printer preset named '" + printer_name + "'.";

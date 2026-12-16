@@ -67,6 +67,8 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
         # GMP + MPFR (C libraries, needed by CGAL)
         libgmp-dev \
         libmpfr-dev \
+        # EGL headers for the plate pictures (libEGL is opened at run time)
+        libegl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Cereal — header-only
@@ -230,11 +232,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 #   - fontconfig + fonts so FreeType/Fontconfig don't error at runtime
 #   - locales so Boost.Locale has proper locale data
 #   - ca-certificates for any HTTPS calls
+#   - libEGL with Mesa's EGL and DRI drivers, so the plate pictures are drawn
+#     with llvmpipe on a machine with no display and no GPU
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
         fontconfig \
         fonts-dejavu-core \
         ca-certificates \
         locales \
+        libegl1 \
+        libegl-mesa0 \
+        libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/* \
     && locale-gen en_US.UTF-8
 

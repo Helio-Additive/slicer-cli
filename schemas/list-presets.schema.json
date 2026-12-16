@@ -55,9 +55,22 @@
               "printer_model": {
                 "type": "string",
                 "description": "Empty when the preset states none."
+              },
+              "user": {
+                "const": true,
+                "description": "A user preset (--user-presets); absent for a system preset."
               }
             }
           }
+        },
+        "user_presets": {
+          "$ref": "#/$defs/user_presets"
+        },
+        "user_preset_clashes": {
+          "$ref": "#/$defs/user_preset_skipped"
+        },
+        "user_preset_duplicates": {
+          "$ref": "#/$defs/user_preset_skipped"
         }
       }
     },
@@ -120,11 +133,20 @@
         "default_bed_type": {
           "type": "string",
           "description": "The plate type a slice with this printer takes."
+        },
+        "user_presets": {
+          "$ref": "#/$defs/user_presets"
+        },
+        "user_preset_clashes": {
+          "$ref": "#/$defs/user_preset_skipped"
+        },
+        "user_preset_duplicates": {
+          "$ref": "#/$defs/user_preset_skipped"
         }
       }
     },
     "error": {
-      "description": "A non-zero exit code: -1 CLI_ENVIRONMENT_ERROR (the presets did not load) or -5 CLI_CONFIG_FILE_ERROR (no printer by that name).",
+      "description": "A non-zero exit code: -1 CLI_ENVIRONMENT_ERROR (the presets did not load), -5 CLI_CONFIG_FILE_ERROR (no printer by that name, or a --user-presets file refused) or -3 CLI_FILE_NOTFOUND (a --user-presets path that does not exist).",
       "type": "object",
       "required": [
         "engine",
@@ -144,6 +166,71 @@
         "close_names": {
           "type": "string",
           "description": "Printer names close to the one given."
+        }
+      }
+    },
+    "user_presets": {
+      "type": "array",
+      "description": "--user-presets: every user preset the engine's import loaded, in the order they loaded. The lists above take them beside the system presets.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "inherits",
+          "source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name to pick it by (--printer-preset, --process-preset, --filament-preset)."
+          },
+          "type": {
+            "enum": [
+              "machine",
+              "process",
+              "filament"
+            ]
+          },
+          "inherits": {
+            "type": "string",
+            "description": "Its parent, a system or another user preset; empty for none."
+          },
+          "source": {
+            "type": "string",
+            "description": "The file it came from; ARCHIVE!MEMBER for a preset inside an export archive."
+          }
+        }
+      }
+    },
+    "user_preset_skipped": {
+      "type": "array",
+      "description": "--user-presets: user presets not loaded, each naming its file: in user_preset_clashes a system preset has its name and is used (the engine's rule), in user_preset_duplicates an earlier input gave the name (kept: that input).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "source"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "machine",
+              "process",
+              "filament"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "string"
+          }
         }
       }
     }

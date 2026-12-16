@@ -4,6 +4,7 @@
 #include "cli_run_context.hpp"
 #include "cli_result_json.hpp"
 #include "cli_events.hpp"
+#include "cli_failure_reason.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Layer.hpp"
@@ -543,7 +544,10 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
         const std::string tag = w.value("tag", ""), level = w.value("level", "");
         if (level == "non_critical") {
             if (outcome.strict) {
-                set_outcome_failure(outcome, CLI_SLICING_ERROR, w.value("message", ""));
+                // The engine's words first, then what the load noted (the
+                // exception path does the same, cli_slice_run.cpp).
+                slicer_cli::add_engine_reason(outcome.error_reason, w.value("message", "").c_str());
+                set_outcome_failure(outcome, CLI_SLICING_ERROR, outcome.error_reason);
                 return false;
             }
             continue;
@@ -551,7 +555,8 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
         if (level != "critical")
             continue;
         if (!outcome.no_check && (tag == "SlicingEmptyGcodeLayers" || tag == "SlicingGcodeOverlap")) {
-            set_outcome_failure(outcome, CLI_SLICING_ERROR, w.value("message", ""));
+            slicer_cli::add_engine_reason(outcome.error_reason, w.value("message", "").c_str());
+            set_outcome_failure(outcome, CLI_SLICING_ERROR, outcome.error_reason);
             return false;
         }
     }

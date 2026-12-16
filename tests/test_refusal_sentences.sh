@@ -475,7 +475,7 @@ both assemble-no-fit          "*Give the plate fewer objects or smaller copies, 
 for e in bambu orca; do
     p="proj-$e.3mf"          # a 20 mm cube on the A1 mini
     x="x1c-proj-$e.3mf"      # the same cube on the X1 Carbon
-    check mtcpp-limit              "$e" "*raise --mtcpp above 12, or split the plate*" \
+    check mtcpp-limit              "$e" "*Raise mtcpp (--mtcpp) to 12 or more, reduce the triangles (--simplify*" \
           "$p" --slice 1 --mtcpp 1
     check settings-two-machines    "$e" "*give one machine file*" \
           "$p" --slice 1 --load-settings "a1m-$e-machine.json;a1m-$e-machine.json"
@@ -507,7 +507,7 @@ for e in bambu orca; do
           "$x" --slice 1 --load-settings "a1m-$e-machine.json;x1c-$e-process.json"
     check process-not-suit         "$e" "*give a process that printer suits*" \
           "$x" --slice 1 --load-settings "x1c-$e-machine.json;a1m-$e-process.json"
-    check post-process             "$e" "*clear post_process in the file, or slice it in the desktop app*" \
+    check post-process             "$e" "*clear post_process in the file (post_process = *), or turn the check off with --normative-check=0*" \
           "post-$e.3mf" --slice 1
     # A finding only the CLI check gives is refused, with the flags to give:
     # spiral vase mode with more than one wall (under_cli only; the desktop
