@@ -622,6 +622,14 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn lightning_distance_field_box_holds_samples(&self) -> bool {
+        false
+    }
+
+    fn lightning_tree_rng_seed(&self, _root: &::libslic3r::geometry::Point) -> Option<u64> {
+        None
+    }
+
     fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {
         // Fill/Lightning/DistanceField.cpp:47-48: Clipper2
         ::libslic3r::fill::lightning::distance_field::distance_field_overhang_areas(current_overhang, cell_size)

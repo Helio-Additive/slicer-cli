@@ -808,7 +808,16 @@ pub fn convert_to_polylines(node: &NodeSPtr, output: &mut Vec<Polyline>, line_ov
     // TreeNode.cpp:353 — result.emplace_back();
     result.push(Polyline::new());
     // TreeNode.cpp:354 — convertToPolylines(0, result);
-    convert_to_polylines_idx(node, 0, &mut result);
+    let seed = crate::engine::engine().lightning_tree_rng_seed(&node.borrow().m_p);
+    match seed {
+        // `rand() % m_children.size()`
+        None => convert_to_polylines_idx(node, 0, &mut result, &mut |size| (c_rand() as usize) % size),
+        // `rng() % m_children.size()`
+        Some(seed) => {
+            let mut rng = crate::triangle_set_sampling::Mt19937_64::new(seed);
+            convert_to_polylines_idx(node, 0, &mut result, &mut |size| (rng.next_u64() % size as u64) as usize);
+        }
+    }
     // TreeNode.cpp:355 — removeJunctionOverlap(result, line_overlap);
     remove_junction_overlap(&mut result, line_overlap);
     // TreeNode.cpp:356 — append(output, std::move(result));
@@ -816,7 +825,8 @@ pub fn convert_to_polylines(node: &NodeSPtr, output: &mut Vec<Polyline>, line_ov
 }
 
 // TreeNode.cpp:359-377 — void Node::convertToPolylines(size_t long_line_idx, Polylines &output) const
-pub fn convert_to_polylines_idx(node: &NodeSPtr, long_line_idx: usize, output: &mut Vec<Polyline>) {
+// `pick_child` is the random number modulo the number of children.
+pub fn convert_to_polylines_idx(node: &NodeSPtr, long_line_idx: usize, output: &mut Vec<Polyline>, pick_child: &mut dyn FnMut(usize) -> usize) {
     let m_p = node.borrow().m_p;
     let children_len = node.borrow().m_children.len();
     // TreeNode.cpp:361-364 — if (m_children.empty()) { output[long_line_idx].points.push_back(m_p); return; }
@@ -825,10 +835,10 @@ pub fn convert_to_polylines_idx(node: &NodeSPtr, long_line_idx: usize, output: &
         return;
     }
     // TreeNode.cpp:365 — size_t first_child_idx = rand() % m_children.size();
-    let first_child_idx = (c_rand() as usize) % children_len;
+    let first_child_idx = pick_child(children_len);
     // TreeNode.cpp:366 — m_children[first_child_idx]->convertToPolylines(long_line_idx, output);
     let first_child = Rc::clone(&node.borrow().m_children[first_child_idx]);
-    convert_to_polylines_idx(&first_child, long_line_idx, output);
+    convert_to_polylines_idx(&first_child, long_line_idx, output, pick_child);
     // TreeNode.cpp:367 — output[long_line_idx].points.push_back(m_p);
     output[long_line_idx].points.push(m_p);
 
@@ -843,7 +853,7 @@ pub fn convert_to_polylines_idx(node: &NodeSPtr, long_line_idx: usize, output: &
         // TreeNode.cpp:373 — size_t child_line_idx = output.size() - 1;
         let child_line_idx = output.len() - 1;
         // TreeNode.cpp:374 — child.convertToPolylines(child_line_idx, output);
-        convert_to_polylines_idx(&child, child_line_idx, output);
+        convert_to_polylines_idx(&child, child_line_idx, output, pick_child);
         // TreeNode.cpp:375 — output[child_line_idx].points.emplace_back(m_p);
         output[child_line_idx].points.push(m_p);
     }

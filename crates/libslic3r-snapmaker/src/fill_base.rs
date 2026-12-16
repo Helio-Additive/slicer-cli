@@ -467,7 +467,7 @@ pub(crate) fn remove_short(this: &Fill, polylines: &mut Polylines) {
 }
 
 /// New paths of a filler that turned its expolygon by `-infill_angle` must be rotated back (FillGyroid.cpp:201-205).
-pub(crate) fn rotate_back(infill_angle: f32, polylines: &mut [Polyline]) {
+pub fn rotate_back(infill_angle: f32, polylines: &mut [Polyline]) {
     if infill_angle.abs() as f64 >= EPSILON {
         for polyline in polylines {
             polyline.rotate(infill_angle as f64);
@@ -476,7 +476,7 @@ pub(crate) fn rotate_back(infill_angle: f32, polylines: &mut [Polyline]) {
 }
 
 /// `ExtrusionEntity::set_reverse()`: a loop has none (ExtrusionEntity.hpp:113).
-pub(crate) fn set_reverse(entity: &mut ExtrusionEntityType) {
+pub fn set_reverse(entity: &mut ExtrusionEntityType) {
     match entity {
         ExtrusionEntityType::Path(path) => path.set_reverse(),
         ExtrusionEntityType::MultiPath(multi_path) => multi_path.set_reverse(),
@@ -487,7 +487,7 @@ pub(crate) fn set_reverse(entity: &mut ExtrusionEntityType) {
 
 /// `ExtrusionEntityCollection::polygons_covered_by_spacing(const float scaled_epsilon)` (ExtrusionEntity.cpp:59-69, 91-95,
 /// ExtrusionEntityCollection.cpp)
-pub(crate) fn polygons_covered_by_spacing(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> Result<Polygons> {
+pub fn polygons_covered_by_spacing(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> Result<Polygons> {
     fn path_covered(path: &ExtrusionPath, scaled_epsilon: f32, out: &mut Polygons) -> Result<()> {
         // Instantiating the Flow class to get the line spacing.
         // Don't know the nozzle diameter, setting to zero. It shall not matter it shall be optimized out by the compiler.

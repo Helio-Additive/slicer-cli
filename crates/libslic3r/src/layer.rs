@@ -2304,6 +2304,9 @@ pub struct Layer {
     pub lslices_extrudable: ExPolygons,
     /// Layer.hpp:184
     pub lslices_bboxes: Vec<BoundingBox>,
+    /// Layer.hpp of OrcaSlicer, `lslices_separated_component_ids`: the connected body of the object each island of `lslices` is
+    /// of, an index into `PrintObject::separated_body_bboxes`. Empty when the bodies do not matter.
+    pub lslices_separated_component_ids: Vec<usize>,
 
     /// Layer.hpp:168-170. R631: these were `Polygons`/`Vec<(Polygon, u32)>`;
     /// C++ declares `ExPolygons` and `vector<pair<ExPolygon, int>>`, and the
@@ -2373,6 +2376,7 @@ impl Layer {
             lslices: ExPolygons::new(),
             lslices_extrudable: ExPolygons::new(),
             lslices_bboxes: Vec::new(),
+            lslices_separated_component_ids: Vec::new(),
             loverhangs: ExPolygons::new(),
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),

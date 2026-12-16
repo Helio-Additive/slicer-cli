@@ -296,9 +296,15 @@ impl DistanceField {
                     dist_to_boundary: d2.sqrt() as Coord,
                 };
                 // DistanceField.cpp:70
-                debug_assert!(field.m_unsupported_points_bbox.contains_point(&sp));
+                debug_assert!(crate::engine::engine().lightning_distance_field_box_holds_samples() || field.m_unsupported_points_bbox.contains_point(&sp));
             }
         } // end of parallel_for
+
+        if crate::engine::engine().lightning_distance_field_box_holds_samples() {
+            for cell in &field.m_unsupported_points {
+                field.m_unsupported_points_bbox.merge_point(cell.loc);
+            }
+        }
 
         // DistanceField.cpp:74-79 — `std::stable_sort` with a comparator that is not a strict weak ordering (the
         // two rules disagree on some triples), so the result is whatever the algorithm of the C++ library makes

@@ -1,5 +1,8 @@
 //! OrcaSlicer's LayerRegion.cpp.
 
+mod external_surfaces;
+pub use external_surfaces::{prepare_fill_surfaces, process_external_surfaces, slices_to_fill_surfaces_clipped};
+
 use crate::perimeter_generator::PerimeterGenerator;
 use crate::print_config::{is_bbl_printer, nozzle_diameter_for_filament};
 use crate::print_region;

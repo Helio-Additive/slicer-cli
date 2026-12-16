@@ -2,7 +2,7 @@
 //! OrcaSlicer does them with Clipper2's build with Z; the two other engines use ClipperLib 1.
 
 use libslic3r::clipper2::clipper2_z::{ClipType, Clipper64, FillRule, Path64, Paths64, Point64, ZCallback64};
-use libslic3r::geometry::Point;
+use libslic3r::geometry::{ExPolygon, Point};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -32,6 +32,23 @@ pub fn to_zpath(path: &[Point], z: i64, open: bool) -> ZPath {
         out.push(out[0]);
     }
     out
+}
+
+/// ClipperZUtils.hpp:65-80 `template<bool Open> ZPaths expolygons_to_zpaths(const ExPolygons &src, coord_t &base_idx)`: the Z of
+/// the paths is the index of their expolygon, offsetted by `base_idx`.
+pub fn expolygons_to_zpaths(src: &[ExPolygon], base_idx: &mut i64, open: bool) -> ZPaths {
+    let mut out = ZPaths::new();
+    for expoly in src {
+        out.push(to_zpath(&expoly.contour.points, *base_idx, open));
+        out.extend(expoly.holes.iter().map(|hole| to_zpath(&hole.points, *base_idx, open)));
+        *base_idx += 1;
+    }
+    out
+}
+
+/// ClipperZUtils.hpp:85-96 `template<bool Open = false> Points from_zpath(const ZPoints &path)`
+pub fn from_zpath(path: &[ZPoint]) -> Vec<Point> {
+    path.iter().map(|p| Point::new(p.x, p.y)).collect()
 }
 
 /// ClipperZUtils.cpp:37-46 `double area(const ZPath &path)`: signed area, positive for a CCW path.

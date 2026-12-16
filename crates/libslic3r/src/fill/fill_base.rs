@@ -78,7 +78,7 @@ fn fill_base_pin() -> bool {
 const NULL_CP: usize = usize::MAX;
 
 // FillBase.cpp:1184 — static constexpr auto boundary_idx_unconnected = std::numeric_limits<size_t>::max();
-const BOUNDARY_IDX_UNCONNECTED: usize = usize::MAX;
+pub const BOUNDARY_IDX_UNCONNECTED: usize = usize::MAX;
 
 // Squared point-to-segment distance, float coordinates.
 // Mirrors `line_alg::distance_to_squared(Linef{a, b}, p)` (Line.hpp:42-69).
@@ -207,7 +207,7 @@ impl ContourIntersectionPoint {
 // `could_connect_prev`/`could_connect_next` reference the neighbouring node and so are
 // implemented as free functions on the backing vector (FillBase.cpp:287-291).
 #[inline]
-fn could_connect_prev(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
+pub fn could_connect_prev(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
     let cp = &cps[idx];
     !cp.consumed
         && cp.prev_on_contour != idx
@@ -216,7 +216,7 @@ fn could_connect_prev(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
         && !cps[cp.prev_on_contour].next_trimmed
 }
 #[inline]
-fn could_connect_next(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
+pub fn could_connect_next(cps: &[ContourIntersectionPoint], idx: usize) -> bool {
     let cp = &cps[idx];
     !cp.consumed
         && cp.next_on_contour != idx
@@ -483,7 +483,7 @@ impl TakeEnds for (&mut [ContourIntersectionPoint], usize, usize) {
 }
 
 // FillBase.cpp:498-595 — take_limited(pl1, contour, params, cp_start, cp_end, clockwise, take_max_length, line_half_width)
-fn take_limited(
+pub fn take_limited(
     cps: &mut [ContourIntersectionPoint],
     pl1: &mut Polyline,
     contour: &[Point],
@@ -1990,7 +1990,7 @@ pub fn connect_infill(
 }
 
 // FillBase.cpp:1520-1532 — get_and_update_merged_with.
-fn get_and_update_merged_with(merged_with: &mut [usize], polyline_idx: usize) -> usize {
+pub fn get_and_update_merged_with(merged_with: &mut [usize], polyline_idx: usize) -> usize {
     let mut last = polyline_idx;
     loop {
         let lower = merged_with[last];

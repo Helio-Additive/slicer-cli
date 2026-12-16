@@ -11,7 +11,7 @@ use libslic3r::libslic3r::EPSILON;
 
 /// FillCrossHatch.cpp:144-176 `generate_infill_layers`: it makes the real patterns that overlap the bounding box.
 /// `repeat_ratio` defines the ratio between the height of repeat pattern and grid.
-fn generate_infill_layers(mut z_height: f64, repeat_ratio: f64, grid_size: f64, width: f64, height: f64) -> Polylines {
+pub fn generate_infill_layers(mut z_height: f64, repeat_ratio: f64, grid_size: f64, width: f64, height: f64) -> Polylines {
     let trans_layer_size = grid_size * 0.4; // upper.
     let repeat_layer_size = grid_size * repeat_ratio; // lower.
     z_height += repeat_layer_size / 2. + trans_layer_size; // offset to improve first few layer strength and reduce the risk of warpping.

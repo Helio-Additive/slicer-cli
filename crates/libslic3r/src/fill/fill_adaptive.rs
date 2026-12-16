@@ -1174,7 +1174,7 @@ fn add_hook(
 }
 
 // FillAdaptive.cpp:800
-fn connect_lines_using_hooks(
+pub fn connect_lines_using_hooks(
     mut lines: Vec<Polyline>,
     boundary: &ExPolygon,
     spacing: f64,
@@ -1928,7 +1928,7 @@ fn scaled_(v: f64) -> f64 {
 }
 
 // FillAdaptive.cpp:1431
-fn make_cubes_properties(mut max_cube_edge_length: f64, line_spacing: f64) -> Vec<CubeProperties> {
+pub fn make_cubes_properties(mut max_cube_edge_length: f64, line_spacing: f64) -> Vec<CubeProperties> {
     // FillAdaptive.cpp:1433
     max_cube_edge_length += EPSILON;
 
@@ -2154,6 +2154,17 @@ pub fn build_octree(
     line_spacing: f64,
     support_overhangs_only: bool,
 ) -> Octree {
+    build_octree_of_cubes(triangle_mesh, overhang_triangles, line_spacing, support_overhangs_only, make_cubes_properties)
+}
+
+/// `build_octree` with the caller's own `make_cubes_properties`.
+pub fn build_octree_of_cubes(
+    triangle_mesh: &IndexedTriangleSet,
+    overhang_triangles: &[Vec3d],
+    line_spacing: f64,
+    support_overhangs_only: bool,
+    make_cubes_properties: fn(f64, f64) -> Vec<CubeProperties>,
+) -> Octree {
     // FillAdaptive.cpp:1478-1479
     debug_assert!(line_spacing > 0.0);
     debug_assert!(!line_spacing.is_nan());
@@ -2370,6 +2381,36 @@ pub fn generate_infill_lines(
     polylines_out
 }
 
+/// FillAdaptive.hpp:39-60 of OrcaSlicer, `struct Octrees`: one octree for each connected body of the object, and one of the
+/// whole object for an object of a single body or with a body that has none of its own.
+#[derive(Default)]
+pub struct Octrees {
+    pub object: Option<Octree>,
+    pub bodies: Vec<Option<Octree>>,
+}
+
+impl Octrees {
+    /// A body without an octree, or no body, uses the object's, or any body's when the object has none.
+    pub fn get(&self, body: Option<usize>) -> Option<&Octree> {
+        body.and_then(|body| self.bodies.get(body)?.as_ref()).or(self.object.as_ref()).or_else(|| self.bodies.iter().flatten().next())
+    }
+}
+
+/// FillAdaptive.hpp:63-73 of OrcaSlicer, `struct RegionOctrees`: the octrees of each line spacing the regions of an object
+/// fill with.
+#[derive(Default)]
+pub struct RegionOctrees {
+    pub sets: Vec<Octrees>,
+    /// The set of each region, none for a region without adaptive or support cubic infill.
+    pub region_set: Vec<Option<usize>>,
+}
+
+impl RegionOctrees {
+    pub fn region(&self, region_id: usize) -> Option<&Octrees> {
+        self.region_set.get(region_id).copied().flatten().map(|set| &self.sets[set])
+    }
+}
+
 /// FillAdaptive.hpp:56-75 — `class Filler : public Slic3r::Fill`, the adaptive cubic and support cubic filler.
 ///
 /// The base `Slic3r::Fill` members its `_fill_surface_single` reads (`z`, `spacing`, `adapt_fill_octree`) are
@@ -2415,40 +2456,43 @@ impl<'a> Filler<'a> {
         }
     }
 
+    /// FillAdaptive.cpp:1335-1376: the lines of the octree at the height of the layer.
+    pub fn lines_of_octree(&self, octree: &Octree) -> Vec<Polyline> {
+        // 3 contexts for three directions of infill lines
+        // FillAdaptive.cpp:1338-1342
+        let mut contexts = [FillContext::new(octree, self.z, 0), FillContext::new(octree, self.z, 1), FillContext::new(octree, self.z, 2)];
+        // Generate the infill lines along the octree cells, merge touching lines of the same direction.
+        // FillAdaptive.cpp:1344-1348
+        let mut num_lines = 0usize;
+        for context in contexts.iter_mut() {
+            generate_infill_lines_recursive(context, &octree.pool, octree.root_cube, 0, octree.cubes_properties.len() as i32 - 1);
+            num_lines += context.output_lines.len() + context.temp_lines.len();
+        }
+
+        // Collect the lines.
+        // FillAdaptive.cpp:1366-1373
+        let mut lines: Vec<Line> = Vec::with_capacity(num_lines);
+        for context in contexts.iter() {
+            lines.extend_from_slice(&context.output_lines);
+            for line in &context.temp_lines {
+                if line.a.x() != Coord::MAX {
+                    lines.push(*line);
+                }
+            }
+        }
+        // Convert lines to polylines.
+        // FillAdaptive.cpp:1374-1376
+        lines.iter().map(|l| Polyline::from_points(vec![l.a, l.b])).collect()
+    }
+
     /// FillAdaptive.cpp:1333-1404: the lines of the octree in the expolygon, joined by hooks.
     pub fn lines_with_hooks(&self, params: &super::FillParams, expolygon: &ExPolygon) -> Vec<Polyline> {
         // FillAdaptive.cpp:1333 — assert(this->adapt_fill_octree);
         let octree = self.adapt_fill_octree.expect("Filler::adapt_fill_octree");
 
         // FillAdaptive.cpp:1335
-        let mut all_polylines: Vec<Polyline>;
+        let mut all_polylines = self.lines_of_octree(octree);
         {
-            // 3 contexts for three directions of infill lines
-            // FillAdaptive.cpp:1338-1342
-            let mut contexts = [FillContext::new(octree, self.z, 0), FillContext::new(octree, self.z, 1), FillContext::new(octree, self.z, 2)];
-            // Generate the infill lines along the octree cells, merge touching lines of the same direction.
-            // FillAdaptive.cpp:1344-1348
-            let mut num_lines = 0usize;
-            for context in contexts.iter_mut() {
-                generate_infill_lines_recursive(context, &octree.pool, octree.root_cube, 0, octree.cubes_properties.len() as i32 - 1);
-                num_lines += context.output_lines.len() + context.temp_lines.len();
-            }
-
-            // Collect the lines.
-            // FillAdaptive.cpp:1366-1373
-            let mut lines: Vec<Line> = Vec::with_capacity(num_lines);
-            for context in contexts.iter() {
-                lines.extend_from_slice(&context.output_lines);
-                for line in &context.temp_lines {
-                    if line.a.x() != Coord::MAX {
-                        lines.push(*line);
-                    }
-                }
-            }
-            // Convert lines to polylines.
-            // FillAdaptive.cpp:1374-1376
-            all_polylines = lines.iter().map(|l| Polyline::from_points(vec![l.a, l.b])).collect();
-
             // Apply multiline offset if needed
             // FillAdaptive.cpp:1379
             super::multiline_fill(&mut all_polylines, params, self.spacing as f32);

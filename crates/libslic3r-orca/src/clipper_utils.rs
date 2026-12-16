@@ -6,17 +6,21 @@
 //! arguments are Snapmaker Orca's, re-exported below. Here are the functions of the two anonymous namespaces and
 //! what OrcaSlicer added to the header.
 
-use libslic3r::clipper::{ClipType, EndType, JoinType, PolyFillType};
+use libslic3r::clipper::{libcxx_sort, ClipType, EndType, JoinType, PolyFillType};
 use libslic3r::clipper2::{self as c2, Clipper64, ClipperOffset, Path64, Paths64, Point64, PolyPath64, PolyTree64, Rect64};
 use libslic3r::clipper_utils::cpp::{
-    Clipper2Utils, CLIPPER_OFFSET_SHORTEST_EDGE_FACTOR, CLIPPER_SAFETY_OFFSET, DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT,
+    clip_clipper_polygon_with_subject_bbox, ClipClipperPolygons, Clipper2Utils, ExPolygonsProvider, Expand, MultiPointsProvider, Provider, CLIPPER_OFFSET_SHORTEST_EDGE_FACTOR,
+    DEFAULT_JOIN_TYPE,
 };
-use libslic3r::clipper_utils::ApplySafetyOffset;
-use libslic3r::geometry::polygon::contains_polygon;
-use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline, Polylines, Vec2d};
+use libslic3r::geometry::area_polygons;
+use libslic3r::geometry::polygon::{contains_polygon, polygons_simplify};
+use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Line, Point, Polygon, Polygons, Polyline, Polylines, Vec2d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::Coord;
+use std::collections::HashMap;
 
+pub use libslic3r::clipper_utils::cpp::{CLIPPER_SAFETY_OFFSET, DEFAULT_MITER_LIMIT};
+pub use libslic3r::clipper_utils::ApplySafetyOffset;
 pub use libslic3r_snapmaker::clipper_utils::*;
 
 /// libslic3r.h:109 `SCALED_EPSILON`
@@ -838,4 +842,174 @@ pub fn make_counter_clockwise(pointfs: &[Vec2d]) -> Vec<Vec2d> {
         ps.reverse();
     }
     ps
+}
+
+/// ClipperUtils.hpp:339-343 `struct ExPolygonsTile`: some of the ExPolygons, near each other, and their box.
+#[derive(Debug, Clone, Default)]
+pub struct ExPolygonsTile {
+    pub members: Vec<usize>,
+    pub bbox: BoundingBox,
+}
+
+/// ClipperUtils.cpp:904-930 `std::vector<ExPolygonsTile> tile_expolygons(const ExPolygons &expolygons, size_t per_tile)`
+pub fn tile_expolygons(expolygons: &[ExPolygon], per_tile: usize) -> Vec<ExPolygonsTile> {
+    let mut extent = BoundingBox::new();
+    let mut bboxes = Vec::with_capacity(expolygons.len());
+    for expoly in expolygons {
+        let bbox = expoly.contour.bounding_box();
+        extent.merge(&bbox);
+        bboxes.push(bbox);
+    }
+    if !extent.is_defined() {
+        return Vec::new();
+    }
+    let tiles = ((expolygons.len() as f64 / per_tile.max(1) as f64).sqrt() as Coord).clamp(1, 32);
+    let size = extent.size();
+    let (tile_w, tile_h) = ((size.x / tiles + 1).max(1), (size.y / tiles + 1).max(1));
+    let mut out = vec![ExPolygonsTile::default(); (tiles * tiles) as usize];
+    for (i, bbox) in bboxes.iter().enumerate() {
+        let c = bbox.center();
+        let row = ((c.y - extent.min.y) / tile_h).clamp(0, tiles - 1);
+        let tile = &mut out[(row * tiles + ((c.x - extent.min.x) / tile_w).clamp(0, tiles - 1)) as usize];
+        tile.members.push(i);
+        tile.bbox.merge(bbox);
+    }
+    out.retain(|tile| !tile.members.is_empty());
+    out
+}
+
+/// ClipperUtils.cpp:973-1005 `static ExPolygons clipper_ex_by_piece(ClipType clipType, const ExPolygons &subject, const Polygons
+/// &clip, ApplySafetyOffset do_safety_offset)`
+fn clipper_ex_by_piece(clip_type: ClipType, subject: &[ExPolygon], clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> ExPolygons {
+    let clipper_ex = |subject: &[ExPolygon], clip: &[Polygon]| {
+        OrcaClipperUtils.clipper_ex(clip_type, &ExPolygonsProvider::new(subject).to_paths64(), &MultiPointsProvider::new(clip).to_paths64(), do_safety_offset, PolyFillType::pftNonZero)
+    };
+    // A few dozen subject ExPolygons to a tile, each tile one Clipper call with the clip cut to the tile's box.
+    let tiles = tile_expolygons(subject, 32);
+    // One tile is the plain call: cutting the clip would only cost time.
+    if tiles.len() <= 1 {
+        return clipper_ex(subject, clip);
+    }
+    let clip_bboxes: Vec<BoundingBox> = clip.iter().map(Polygon::bounding_box).collect();
+    let mut out = ExPolygons::new();
+    for tile in &tiles {
+        let local_subject: ExPolygons = tile.members.iter().map(|&i| subject[i].clone()).collect();
+        // Grown so that the cut edges of the clip stay clear of the subject, also after the safety offset.
+        let bbox = tile.bbox.inflated(scaled_epsilon());
+        let local_clip: Polygons = clip
+            .iter()
+            .zip(&clip_bboxes)
+            .filter(|(_, clip_bbox)| clip_bbox.overlap(&bbox))
+            .map(|(polygon, _)| clip_clipper_polygon_with_subject_bbox(polygon, &bbox, false))
+            .filter(|clipped| !clipped.points.is_empty())
+            .collect();
+        out.extend(clipper_ex(&local_subject, &local_clip));
+    }
+    out
+}
+
+/// ClipperUtils.cpp:1006-1007
+pub fn diff_ex_by_piece(subject: &[ExPolygon], clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> ExPolygons {
+    clipper_ex_by_piece(ClipType::ctDifference, subject, clip, do_safety_offset)
+}
+
+/// ClipperUtils.cpp:1008-1009
+pub fn intersection_ex_by_piece(subject: &[ExPolygon], clip: &[Polygon], do_safety_offset: ApplySafetyOffset) -> ExPolygons {
+    clipper_ex_by_piece(ClipType::ctIntersection, subject, clip, do_safety_offset)
+}
+
+/// ClipperUtils.cpp:751-769 `Polygons diff_expanded(const Polygons &subject, const Polygons &clip, float delta)`: the
+/// difference with the expanded clip, empty at once where an expansion of the simplified clip covers the subject already.
+pub fn diff_expanded(subject: &[Polygon], clip: &[Polygon], delta: f32) -> Polygons {
+    if subject.is_empty() {
+        return Polygons::new();
+    }
+    // Each path simplified on its own, and kept as it is where simplifying would turn a contour into a hole or back.
+    let mut coarse = Polygons::new();
+    for path in clip {
+        let simplified = polygons_simplify(std::slice::from_ref(path), delta as f64 / 8.);
+        if !simplified.is_empty() && (area_polygons(&simplified) > 0.) != path.is_counter_clockwise() {
+            coarse.push(path.clone());
+        } else {
+            coarse.extend(simplified);
+        }
+    }
+    // The miter limit argument of a round join is its arc tolerance.
+    if diff(subject, coarse.as_slice().expand(0.7f32 * delta, JoinType::jtRound, 0.01 * delta as f64).as_slice()).is_empty() {
+        return Polygons::new();
+    }
+    diff(subject, expand(clip, delta).as_slice())
+}
+
+/// ClipperUtils.cpp:777-778 `Polygons intersection(const Polygons &subject, const Polygons &clip, PolyFillType fill_type)`
+pub fn intersection_fill(subject: &[Polygon], clip: &[Polygon], fill_type: PolyFillType) -> Polygons {
+    OrcaClipperUtils.clipper(ClipType::ctIntersection, &MultiPointsProvider::new(subject).to_paths64(), &MultiPointsProvider::new(clip).to_paths64(), ApplySafetyOffset::No, fill_type)
+}
+
+/// ClipperUtils.hpp:330-332 `clip_clipper_polygons_with_subject_bbox()` without the entire polygons.
+pub fn clip_near<C: ClipClipperPolygons + ?Sized>(src: &C, bbox: &BoundingBox) -> Polygons {
+    src.clip_clipper_polygons_with_subject_bbox(bbox, false)
+}
+
+/// ClipperUtils.cpp:1126-1195 `void restore_source_path_order(const Slic3r::Polyline &source, Slic3r::Polylines &fragments)`.
+/// Orca: Sort and orient open polyline fragments produced by clipping `source` with intersection_pl(), so that they run in the
+/// same order and direction as the source polyline. Clipping creates new endpoints at the clip boundary, but it keeps the
+/// interior source vertices intact, so a fragment's position on the source path is recovered exactly by looking its vertices up
+/// in the source. Fragments without any surviving source vertex lie on a single source segment, found by a nearest-segment
+/// search.
+pub fn restore_source_path_order(source: &Polyline, fragments: &mut Polylines) {
+    let src = &source.points;
+    if src.len() < 2 || fragments.is_empty() {
+        return;
+    }
+
+    let mut source_index: HashMap<Point, usize> = HashMap::with_capacity(src.len());
+    for (i, pt) in src.iter().enumerate() {
+        source_index.entry(*pt).or_insert(i);
+    }
+
+    // `(a).cast<double>().dot(b.cast<double>())`
+    let dot = |a: Point, b: Point| a.x as f64 * b.x as f64 + a.y as f64 * b.y as f64;
+    let sub = |a: Point, b: Point| Point::new(a.x - b.x, a.y - b.y);
+
+    // Sort key: index of the source vertex where the fragment starts, then the signed
+    // offset of the fragment's start from that vertex, to order multiple fragments cut
+    // from one long source segment.
+    let mut keys: Vec<(usize, f64)> = Vec::with_capacity(fragments.len());
+    for pl in fragments.iter_mut() {
+        let front = pl.points.iter().find_map(|pt| source_index.get(pt).copied());
+        let back = pl.points.iter().rev().find_map(|pt| source_index.get(pt).copied());
+        let (mut front, mut back, source_dir) = match (front, back) {
+            (Some(front), Some(back)) => {
+                let source_dir = sub(src[(back + 1).min(src.len() - 1)], src[if front > 0 { front - 1 } else { 0 }]);
+                (front, back, source_dir)
+            }
+            _ => {
+                // All vertices were created by clipping, thus the whole fragment lies on a
+                // single source segment. Find that segment.
+                let mut best = f64::MAX;
+                let mut front = 0;
+                for i in 0..src.len() - 1 {
+                    let d = Line::distance_to_squared(pl.first_point(), src[i], src[i + 1]);
+                    if d < best {
+                        best = d;
+                        front = i;
+                    }
+                }
+                (front, front, sub(src[front + 1], src[front]))
+            }
+        };
+        if front > back {
+            pl.reverse();
+            std::mem::swap(&mut front, &mut back);
+        } else if front == back && dot(sub(pl.last_point(), pl.first_point()), source_dir) < 0. {
+            pl.reverse();
+        }
+        let seg = sub(src[(front + 1).min(src.len() - 1)], src[front]);
+        keys.push((front, dot(sub(pl.first_point(), src[front]), seg)));
+    }
+
+    let mut order: Vec<usize> = (0..fragments.len()).collect();
+    libcxx_sort(&mut order, |&a: &usize, &b: &usize| keys[a] < keys[b]);
+    *fragments = order.into_iter().map(|n| std::mem::take(&mut fragments[n])).collect();
 }

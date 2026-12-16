@@ -40,13 +40,13 @@ pub struct ObjectOfLayers {
     /// `get_layer(i)`: `bottom_z()`, `slice_z` and `print_z`.
     layers: Vec<(f64, f64, f64)>,
     /// `get_layer(0)->id()`
-    first_layer_id: usize,
+    pub first_layer_id: usize,
     /// `height()`: the scaled height of the object.
     height: i64,
     /// `bounding_box()`
-    bounding_box: BoundingBox,
+    pub bounding_box: BoundingBox,
     /// `trafo().matrix()`: the elements (1, 0) and (0, 0).
-    trafo_x_axis: (f64, f64),
+    pub trafo_x_axis: (f64, f64),
     /// `print()->default_region_config()`: `bottom_shell_layers` and `top_shell_layers`.
     ///
     /// FIDELITY-NOTE: an object of the shared crate does not know the configuration of its print's default region. These
@@ -106,7 +106,17 @@ fn rand_fraction() -> f64 {
 ///
 /// The C++ describes the signs at the function. A template without any of them is a comma-separated list of angles that is
 /// repeated over the layers.
-fn calculate_infill_rotation_angle(object: &ObjectOfLayers, object_config: &DynamicPrintConfig, layer_id: usize, fixed_infill_angle: f64, template_string: &str) -> Result<f64> {
+///
+/// `print_z_offset` is added to `slice_z`, which is measured from the bottom of the model, before it is compared with the
+/// heights above the build plate: nothing here, the height of the raft in OrcaSlicer.
+pub fn calculate_infill_rotation_angle(
+    object: &ObjectOfLayers,
+    object_config: &DynamicPrintConfig,
+    layer_id: usize,
+    fixed_infill_angle: f64,
+    template_string: &str,
+    print_z_offset: f64,
+) -> Result<f64> {
     if template_string.is_empty() {
         return Ok(deg2rad(fixed_infill_angle));
     }
@@ -149,7 +159,7 @@ fn calculate_infill_rotation_angle(object: &ObjectOfLayers, object_config: &Dyna
     for i in 0..=layer_id {
         let (fill_z, slice_z, print_z) = object.get_layer(i)?;
 
-        if limit_fill_z < slice_z {
+        if limit_fill_z < slice_z + print_z_offset {
             if repeats != 0 {
                 // if repeats >0 then restore parameters for new iteration
                 limit_fill_z += limit_fill_z - start_fill_z;
@@ -752,6 +762,21 @@ fn reconstruct_area(polygon_sections: Vec<Vec<Line>>, scaled_spacing: i64, squar
     reconstructed_area
 }
 
+/// The solid fill that `split_straight_lines` splits.
+pub struct StraightSolidFill<'a> {
+    pub expolygons: &'a [ExPolygon],
+    /// ipAlignedRectilinear: the direction does not alternate from layer to layer.
+    pub aligned: bool,
+    /// `params.angle`, `params.spacing`, `params.overlap`
+    pub angle: f32,
+    pub spacing: f64,
+    pub overlap: f64,
+    /// `surface.thickness_layers`
+    pub thickness_layers: usize,
+    /// How far the normal infills grow at the end, in widths of a line.
+    pub expansion: f64,
+}
+
 /// Fill.cpp:598-808 `void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &normal_infill,
 /// ExPolygons &narrow_infill)`: the normal and the narrow areas, both empty when the fill is not split.
 fn split_solid_surface(layer_id: usize, fill: &SurfaceFill) -> (ExPolygons, ExPolygons) {
@@ -759,22 +784,37 @@ fn split_solid_surface(layer_id: usize, fill: &SurfaceFill) -> (ExPolygons, ExPo
         // Only support straight line based infill. For all other types, don't split
         return Default::default();
     }
+    split_straight_lines(
+        layer_id,
+        &StraightSolidFill {
+            expolygons: &fill.expolygons,
+            aligned: fill.params.pattern == InfillPattern::AlignedRectilinear,
+            angle: fill.params.angle,
+            spacing: fill.params.spacing,
+            overlap: fill.params.overlap,
+            thickness_layers: fill.surface.thickness_layers as usize,
+            expansion: 0.1,
+        },
+    )
+}
 
+/// Fill.cpp:618-808: `split_solid_surface` for the patterns of straight lines.
+pub fn split_straight_lines(layer_id: usize, fill: &StraightSolidFill) -> (ExPolygons, ExPolygons) {
     let mut normal_fill_areas = Polygons::new(); // Areas that filled with normal infill
 
-    let scaled_spacing = scale_(fill.params.spacing) as i64;
+    let scaled_spacing = scale_(fill.spacing) as i64;
     let distance_limit_reconnection = 2.0 * scaled_spacing as f64;
     let squared_distance_limit_reconnection = distance_limit_reconnection * distance_limit_reconnection;
     // Calculate infill direction, see Fill::_infill_direction
-    let mut base_angle = (fill.params.angle + (PI / 2.) as f32) as f64;
+    let mut base_angle = (fill.angle + (PI / 2.) as f32) as f64;
     // For pattern other than ipAlignedRectilinear, the angle are alternated
-    if fill.params.pattern != InfillPattern::AlignedRectilinear {
-        let idx = layer_id / fill.surface.thickness_layers;
+    if !fill.aligned {
+        let idx = layer_id / fill.thickness_layers;
         base_angle += if idx & 1 != 0 { (PI / 2.) as f32 as f64 } else { 0. };
     }
     let aligning_angle = -base_angle + PI;
 
-    for expolygon in &fill.expolygons {
+    for expolygon in fill.expolygons {
         let mut filled_area = expolygon.to_polygons();
         polygons_rotate(&mut filled_area, aligning_angle);
         let bb = get_extents_polygons(&filled_area);
@@ -784,7 +824,7 @@ fn split_solid_surface(layer_id: usize, fill: &SurfaceFill) -> (ExPolygons, ExPo
             opening(filled_area.as_slice(), ((2 * scaled_spacing) as f32, (3 * scaled_spacing) as f32)).as_slice(),
         );
 
-        inner_area = shrink(&inner_area, (scaled_spacing as f64 * 0.5 - scale_(fill.params.overlap)) as f32);
+        inner_area = shrink(&inner_area, (scaled_spacing as f64 * 0.5 - scale_(fill.overlap)) as f32);
 
         let area_walls = LinesDistancer::new(libslic3r::geometry::polygon::to_lines_polygons(&inner_area));
 
@@ -813,7 +853,7 @@ fn split_solid_surface(layer_id: usize, fill: &SurfaceFill) -> (ExPolygons, ExPo
 
     // Do the split
     let mut normal_fill_areas_ex = union_safety_offset_ex(normal_fill_areas.as_slice());
-    let mut narrow_fill_areas = diff_ex(fill.expolygons.as_slice(), normal_fill_areas_ex.as_slice());
+    let mut narrow_fill_areas = diff_ex(fill.expolygons, normal_fill_areas_ex.as_slice());
 
     // Merge very small areas that is smaller than a single line width to the normal infill if they touches
     narrow_fill_areas.retain(|area| {
@@ -838,15 +878,15 @@ fn split_solid_surface(layer_id: usize, fill: &SurfaceFill) -> (ExPolygons, ExPo
 
     // Expand the normal infills a little bit to avoid gaps between normal and narrow infills
     let normal_infill = intersection_ex(
-        offset_ex(normal_fill_areas_ex.as_slice(), (scaled_spacing as f64 * 0.1) as f32).as_slice(),
-        fill.expolygons.as_slice(),
+        offset_ex(normal_fill_areas_ex.as_slice(), (scaled_spacing as f64 * fill.expansion) as f32).as_slice(),
+        fill.expolygons,
     );
     (normal_infill, narrow_fill_areas)
 }
 
 /// Fill.cpp:820-834 `append_flow_param`, `append_density_param`: `map[key].push_back(exp)` of a map that is a list in the
 /// order of its keys.
-fn append_param<K>(params: &mut Vec<(K, ExPolygons)>, key: K, less: impl Fn(&K, &K) -> bool, exp: &ExPolygon) {
+pub fn append_param<K>(params: &mut Vec<(K, ExPolygons)>, key: K, less: impl Fn(&K, &K) -> bool, exp: &ExPolygon) {
     let at = params.partition_point(|(k, _)| less(k, &key));
     match params.get_mut(at) {
         Some((k, expolygons)) if !less(&key, k) => expolygons.push(exp.clone()),
@@ -940,7 +980,7 @@ fn group_fills(layer: &Layer, object: &ObjectOfLayers, lock_param: &mut LockRegi
                 ("solid_infill_direction", "solid_infill_rotate_template")
             };
             let rotate_template = region_config.string(rotate_template);
-            params.angle = calculate_infill_rotation_angle(object, object_config, layer.id(), region_config.float(direction), rotate_template)? as f32;
+            params.angle = calculate_infill_rotation_angle(object, object_config, layer.id(), region_config.float(direction), rotate_template, 0.)? as f32;
             params.is_using_template_angle = !rotate_template.is_empty();
             params.bridge_angle = surface.bridge_angle.unwrap_or(-1.) as f32;
 
@@ -1181,7 +1221,7 @@ fn new_fill_params(layer: &Layer, surface_fill: &SurfaceFill) -> FillParams<'sta
 }
 
 /// ExPolygon.cpp `ExPolygon::symmetric_y(const coord_t &x_axis)`, MultiPoint.cpp `MultiPoint::symmetric_y`
-fn symmetric_y(expolygon: &mut ExPolygon, x_axis: i64) {
+pub fn symmetric_y(expolygon: &mut ExPolygon, x_axis: i64) {
     for polygon in std::iter::once(&mut expolygon.contour).chain(&mut expolygon.holes) {
         for pt in &mut polygon.points {
             pt.x = 2 * x_axis - pt.x;

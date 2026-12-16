@@ -10,19 +10,39 @@ pub mod belt_transform;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
+pub mod connected_bodies;
 pub mod elephant_foot_compensation;
 pub mod ex_polygon;
 pub mod extrusion_line;
+pub mod fill;
+pub mod fill_3d_honeycomb;
+pub mod fill_adaptive;
+pub mod fill_base;
+pub mod fill_concentric;
+pub mod fill_concentric_internal;
+pub mod fill_corner_smoothing;
+pub mod fill_cross_hatch;
+pub mod fill_gyroid;
+pub mod fill_honeycomb;
+pub mod fill_lightning;
+pub mod fill_line;
+pub mod fill_plane_path;
+pub mod fill_rectilinear;
+pub mod fill_spiral_inset;
+pub mod fill_tpms_d;
+pub mod fill_tpms_fk;
 pub mod flow;
 pub mod front_end;
 pub mod fuzzy_skin;
 pub mod gcode;
+pub mod infill_pattern;
 pub mod interlocking_generator;
 pub mod layer;
 pub mod layer_region;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod marching_squares;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
@@ -32,6 +52,7 @@ pub mod print_config;
 pub mod print_object;
 pub mod print_object_slice;
 pub mod print_region;
+pub mod region_expansion;
 pub mod shortest_path;
 pub mod slicing;
 pub mod triangle_mesh_slicer;
@@ -517,15 +538,15 @@ impl Engine for OrcaSlicer {
     }
 
     fn print_object_prepare_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::print_object::prepare_infill(this)
+        print_object::prepare_infill(this)
     }
 
     fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::fill::print_object_infill(this)
+        fill::print_object_infill(this)
     }
 
     fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::fill::print_object_ironing(this)
+        fill::print_object_ironing(this)
     }
 
     fn print_validate(
@@ -666,6 +687,16 @@ impl Engine for OrcaSlicer {
     fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
         // PrintObject.cpp:930-960: the overhangs of the object layers alone; no support layer is added.
         false
+    }
+
+    fn lightning_distance_field_box_holds_samples(&self) -> bool {
+        // Fill/Lightning/DistanceField.cpp:83-87
+        true
+    }
+
+    fn lightning_tree_rng_seed(&self, root: &::libslic3r::geometry::Point) -> Option<u64> {
+        // Fill/Lightning/TreeNode.cpp:359-370, Point.hpp:505-509 `PointHash`
+        Some((89i64 * 31).wrapping_add(root.x).wrapping_mul(31).wrapping_add(root.y) as u64)
     }
 
     fn lightning_distance_field_overhang_areas(&self, current_overhang: &[::libslic3r::geometry::Polygon], cell_size: ::libslic3r::Coord) -> ::libslic3r::geometry::ExPolygons {

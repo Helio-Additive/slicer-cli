@@ -59,6 +59,6 @@ pub fn adaptive_fill_line_spacing(print_object: &PrintObject) -> (f64, f64) {
 }
 
 /// `*std::max_element(nozzle_diameters.begin(), nozzle_diameters.end())`
-pub(crate) fn max_nozzle_diameter(print_object: &PrintObject) -> f64 {
+pub fn max_nozzle_diameter(print_object: &PrintObject) -> f64 {
     print_object.print().config().engine_options.get().floats("nozzle_diameter").iter().copied().fold(f64::NEG_INFINITY, f64::max)
 }

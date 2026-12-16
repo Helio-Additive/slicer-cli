@@ -28,7 +28,7 @@ pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, expolygon: E
 
 /// Lightning/Generator.cpp:73-87 and :115-123: `m_infill_extrusion_width` of the two constructors, of the first region of the
 /// object.
-pub(crate) fn infill_extrusion_width(print_object: &PrintObject) -> f32 {
+pub fn infill_extrusion_width(print_object: &PrintObject) -> f32 {
     let object_config = print_object.config().engine_options.get();
     let region = print_object.printing_region(0).expect("an object has a region");
     let max_nozzle_diameter = max_nozzle_diameter(print_object);

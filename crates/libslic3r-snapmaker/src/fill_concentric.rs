@@ -76,7 +76,7 @@ pub(crate) fn wall_tool_paths_params(this: &Fill, wall_transition_length: impl F
 
 /// `ThickPolyline::start_at_index(int index)`, Polyline.cpp:626-637. Make this closed ThickPolyline starting in the specified
 /// index. On open ThickPolyline make no effect.
-fn start_at_index(this: &mut ThickPolyline, index: i32) {
+pub fn start_at_index(this: &mut ThickPolyline, index: i32) {
     if index != 0 && index + 1 != this.points.len() as i32 && this.points.first() == this.points.last() && this.widths.first() == this.widths.last() {
         this.points.pop();
         this.points.rotate_left(index as usize);
@@ -87,12 +87,12 @@ fn start_at_index(this: &mut ThickPolyline, index: i32) {
 }
 
 /// The extrusions of every inset, in their order.
-pub(crate) fn all_extrusions(wall_tool_paths: &mut WallToolPaths) -> Vec<ExtrusionLine> {
+pub fn all_extrusions(wall_tool_paths: &mut WallToolPaths) -> Vec<ExtrusionLine> {
     wall_tool_paths.get_tool_paths().iter().flatten().filter(|extrusion| !extrusion.is_empty()).cloned().collect()
 }
 
 /// Clip the paths to prevent the extruder from getting exactly on the first point of the loop. Keep valid paths only.
-pub(crate) fn clip_and_keep_valid(thick_polylines_out: &mut ThickPolylines, first: usize, loop_clipping: i64) {
+pub fn clip_and_keep_valid(thick_polylines_out: &mut ThickPolylines, first: usize, loop_clipping: i64) {
     let clipped = thick_polylines_out.split_off(first);
     thick_polylines_out.extend(clipped.into_iter().filter_map(|mut polyline| {
         polyline.clip_end(loop_clipping as f64);

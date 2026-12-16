@@ -44,14 +44,14 @@ const EVST_NONE: i32 = 0;
 const EVST_CRITICAL_ONLY: i32 = 1;
 const EVST_ALL: i32 = 3;
 // PrintConfig.hpp:204-206 `enum EnableExtraBridgeLayer`
-const EBL_EXTERNAL_BRIDGE_ONLY: i32 = 1;
-pub(crate) const EBL_INTERNAL_BRIDGE_ONLY: i32 = 2;
-pub(crate) const EBL_APPLY_TO_ALL: i32 = 3;
+pub const EBL_EXTERNAL_BRIDGE_ONLY: i32 = 1;
+pub const EBL_INTERNAL_BRIDGE_ONLY: i32 = 2;
+pub const EBL_APPLY_TO_ALL: i32 = 3;
 // PrintConfig.hpp:416-418 `enum CounterboreHoleBridgingOption`
-const CHB_FILLED: i32 = 2;
+pub const CHB_FILLED: i32 = 2;
 
 /// `PrintBase::throw_if_canceled()`
-pub(crate) fn throw_if_canceled(this: &PrintObject) -> Result<()> {
+pub fn throw_if_canceled(this: &PrintObject) -> Result<()> {
     if this.canceled.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);
     }
@@ -59,27 +59,27 @@ pub(crate) fn throw_if_canceled(this: &PrintObject) -> Result<()> {
 }
 
 /// `this->m_layers[layer]->m_regions[region_id]->flow(role)`
-pub(crate) fn flow(layer: &Layer, region_id: usize, role: FlowRole) -> Result<Flow> {
+pub fn flow(layer: &Layer, region_id: usize, role: FlowRole) -> Result<Flow> {
     layer.regions()[region_id].flow(role, layer.height)
 }
 
 /// `this->printing_region(region_id).config()`
-pub(crate) fn printing_region_config(this: &PrintObject, region_id: usize) -> &DynamicPrintConfig {
+pub fn printing_region_config(this: &PrintObject, region_id: usize) -> &DynamicPrintConfig {
     this.printing_region(region_id).expect("a printing region of the object").config().engine_options.get()
 }
 
 /// `to_polygons(const Surfaces &)`, `to_polygons(const SurfacesPtr &)`
-pub(crate) fn surfaces_to_polygons<'a>(surfaces: impl IntoIterator<Item = &'a Surface>) -> Polygons {
+pub fn surfaces_to_polygons<'a>(surfaces: impl IntoIterator<Item = &'a Surface>) -> Polygons {
     surfaces.into_iter().flat_map(|s| s.expolygon.to_polygons()).collect()
 }
 
 /// `to_expolygons(const Surfaces &)`, `to_expolygons(const SurfacesPtr &)`
-pub(crate) fn surfaces_to_expolygons<'a>(surfaces: impl IntoIterator<Item = &'a Surface>) -> ExPolygons {
+pub fn surfaces_to_expolygons<'a>(surfaces: impl IntoIterator<Item = &'a Surface>) -> ExPolygons {
     surfaces.into_iter().map(|s| s.expolygon.clone()).collect()
 }
 
 /// `surfaces_append(Surfaces &dst, ExPolygons &&src, SurfaceType surfaceType)`
-pub(crate) fn surfaces_append(dst: &mut Surfaces, src: ExPolygons, surface_type: SurfaceType) {
+pub fn surfaces_append(dst: &mut Surfaces, src: ExPolygons, surface_type: SurfaceType) {
     dst.extend(src.into_iter().map(|expolygon| Surface::new(surface_type, expolygon)));
 }
 
@@ -120,7 +120,7 @@ pub fn prepare_infill(this: &mut PrintObject) -> Result<()> {
     pp_typed("b_prepfill", &this.layers);
 
     // Add solid fills to ensure the shell vertical thickness.
-    discover_vertical_shells(this)?;
+    discover_vertical_shells(this, vertical_shell_of_layer)?;
     throw_if_canceled(this)?;
     pp_typed("c_vshell", &this.layers);
 
@@ -160,7 +160,7 @@ pub fn prepare_infill(this: &mut PrintObject) -> Result<()> {
     pp_typed("g_bridge", &this.layers);
 
     // combine fill surfaces to honor the "infill every N layers" option
-    combine_infill(this)?;
+    combine_infill(this, max_combined_height)?;
     throw_if_canceled(this)?;
     pp_typed("h_combine", &this.layers);
 
@@ -169,7 +169,7 @@ pub fn prepare_infill(this: &mut PrintObject) -> Result<()> {
 }
 
 /// The layers `detect_surfaces_type` and `discover_vertical_shells` work on: the bottom layers of a spiral vase, or all.
-fn num_layers(this: &PrintObject, spiral_mode: bool) -> usize {
+pub fn num_layers(this: &PrintObject, spiral_mode: bool) -> usize {
     if spiral_mode {
         (printing_region_config(this, 0).int("bottom_shell_layers") as usize).min(this.layers.len())
     } else {
@@ -492,24 +492,28 @@ fn process_external_surfaces_of_object(this: &mut PrintObject) -> Result<()> {
 
 /// PrintObject.cpp:1754-1762 `struct DiscoverVerticalShellsCacheEntry`
 #[derive(Default)]
-struct DiscoverVerticalShellsCacheEntry {
+pub struct DiscoverVerticalShellsCacheEntry {
     // Collected polygons, offsetted
-    top_surfaces: Polygons,
-    bottom_surfaces: Polygons,
-    holes: Polygons,
+    pub top_surfaces: Polygons,
+    pub bottom_surfaces: Polygons,
+    pub holes: Polygons,
 }
 
 const SURFACES_BOTTOM: [SurfaceType; 2] = [SurfaceType::Bottom, SurfaceType::BottomBridge];
 
 /// The internal fill surfaces `discover_vertical_shells` gives a region in place of those it has.
-struct NewInternalSurfaces {
-    internal: ExPolygons,
-    internal_void: ExPolygons,
-    internal_solid: ExPolygons,
+pub struct NewInternalSurfaces {
+    pub internal: ExPolygons,
+    pub internal_void: ExPolygons,
+    pub internal_solid: ExPolygons,
 }
 
+/// The surfaces that the caches of all layers give one region (the last number) of one layer (the first number), none when
+/// its own stay. OrcaSlicer has its own.
+pub type VerticalShellOfLayer = fn(&[Layer], &[DiscoverVerticalShellsCacheEntry], usize, usize) -> Result<Option<NewInternalSurfaces>>;
+
 /// PrintObject.cpp:1748-2188 `discover_vertical_shells()`
-fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
+pub fn discover_vertical_shells(this: &mut PrintObject, vertical_shell_of_layer: VerticalShellOfLayer) -> Result<()> {
     let spiral_mode = this.print_config.engine_options.get().boolean("spiral_mode");
     let num_layers = num_layers(this, spiral_mode);
     let mut cache_top_botom_regions: Vec<DiscoverVerticalShellsCacheEntry> = Vec::new();
@@ -636,23 +640,13 @@ fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The body of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:1877-2174: the surfaces of
-/// one region of one layer that take the place of its internal ones, none when they stay.
-fn vertical_shell_of_layer(
-    layers: &[Layer],
-    cache_top_botom_regions: &[DiscoverVerticalShellsCacheEntry],
-    idx_layer: usize,
-    region_id: usize,
-) -> Result<Option<NewInternalSurfaces>> {
+/// The first half of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:1904-2010: the shell
+/// that the top and bottom surfaces of the layers above and below make on this one, and what is a hole on all of them.
+pub fn accumulate_shell(layers: &[Layer], cache_top_botom_regions: &[DiscoverVerticalShellsCacheEntry], idx_layer: usize, region_id: usize) -> Result<(Polygons, Polygons)> {
     let layer = &layers[idx_layer];
-    let layerm = &layer.regions()[region_id];
-    let region_config = layerm.region().config().engine_options.get();
-
-    let solid_infill_flow = flow(layer, region_id, FlowRole::SolidInfill)?;
-    let infill_line_spacing = solid_infill_flow.scaled_spacing();
+    let region_config = layer.regions()[region_id].region().config().engine_options.get();
     // Find a union of perimeters below / above this surface to guarantee a minimum shell thickness.
     let mut shell = Polygons::new();
-    let min_perimeter_infill_spacing = infill_line_spacing as f32 * 1.05;
     let mut holes = cache_top_botom_regions[idx_layer].holes.clone();
     let combine_holes = |holes: &mut Polygons, holes2: &Polygons| {
         if holes.is_empty() || holes2.is_empty() {
@@ -723,6 +717,21 @@ fn vertical_shell_of_layer(
             combine_shells(&mut shell, &anchor_area);
         }
     }
+
+    Ok((shell, holes))
+}
+
+/// The body of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:1877-2174: the surfaces of
+/// one region of one layer that take the place of its internal ones, none when they stay.
+fn vertical_shell_of_layer(
+    layers: &[Layer],
+    cache_top_botom_regions: &[DiscoverVerticalShellsCacheEntry],
+    idx_layer: usize,
+    region_id: usize,
+) -> Result<Option<NewInternalSurfaces>> {
+    let layerm = &layers[idx_layer].regions()[region_id];
+    let min_perimeter_infill_spacing = flow(&layers[idx_layer], region_id, FlowRole::SolidInfill)?.scaled_spacing() as f32 * 1.05;
+    let (mut shell, holes) = accumulate_shell(layers, cache_top_botom_regions, idx_layer, region_id)?;
 
     // Trim the shells region by the internal & internal void surfaces.
     let polygons_internal = surfaces_to_polygons(layerm.fill_surfaces.filter_by_types(&[
@@ -866,7 +875,7 @@ pub fn check_layer_id_pattern(pattern: &str, layer_id: i32) -> bool {
 }
 
 /// PrintObject.cpp:4091-4298 `discover_horizontal_shells()`
-fn discover_horizontal_shells(this: &mut PrintObject) -> Result<()> {
+pub fn discover_horizontal_shells(this: &mut PrintObject) -> Result<()> {
     for region_id in 0..this.num_printing_regions() {
         for i in 0..this.layers.len() {
             throw_if_canceled(this)?;
@@ -1090,10 +1099,19 @@ fn horizontal_shells_of_type(
     }
 }
 
+/// PrintObject.cpp:4319-4321: the nozzle of the walls, the sparse infill or the solid infill, whichever is the smallest.
+fn max_combined_height(this: &PrintObject, region: &DynamicPrintConfig) -> f64 {
+    let print_config = this.print_config.engine_options.get();
+    let nozzle_of = |key: &str| print_config.float_at("nozzle_diameter", region.int(key).wrapping_sub(1) as usize);
+    let nozzle_diameter = nozzle_of("wall_filament");
+    nozzle_diameter.min(nozzle_of("sparse_infill_filament")).min(nozzle_of("solid_infill_filament"))
+}
+
 /// PrintObject.cpp:4302-4423 `combine_infill()`: combine fill surfaces across layers to honor the "infill every N layers"
 /// option. Idempotence of this method is guaranteed by the fact that we don't remove things from fill_surfaces but we
 /// only turn them into VOID surfaces, thus preserving the boundaries.
-fn combine_infill(this: &mut PrintObject) -> Result<()> {
+/// `max_combined_height` is the smallest of the nozzles that print the region.
+pub fn combine_infill(this: &mut PrintObject, max_combined_height: fn(&PrintObject, &DynamicPrintConfig) -> f64) -> Result<()> {
     // Work on each region separately.
     for region_id in 0..this.num_printing_regions() {
         let region = printing_region_config(this, region_id);
@@ -1112,11 +1130,7 @@ fn combine_infill(this: &mut PrintObject) -> Result<()> {
 
         // Limit the number of combined layers to the maximum height allowed by this regions' nozzle.
         //FIXME limit the layer height to max_layer_height
-        let print_config = this.print_config.engine_options.get();
-        let nozzle_of = |key: &str| print_config.float_at("nozzle_diameter", region.int(key).wrapping_sub(1) as usize);
-        let mut nozzle_diameter = nozzle_of("wall_filament");
-        nozzle_diameter = nozzle_diameter.min(nozzle_of("sparse_infill_filament"));
-        nozzle_diameter = nozzle_diameter.min(nozzle_of("solid_infill_filament"));
+        let mut nozzle_diameter = max_combined_height(this, region);
 
         //Orca: Limit combination of infill to up to infill_combination_max_layer_height
         let infill_combination_max_layer_height =

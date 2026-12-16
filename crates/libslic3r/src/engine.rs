@@ -581,6 +581,14 @@ pub trait Engine: Send + Sync {
     /// layer of a lightning tree, closed and opened by half a cell to remove dangling lines, before it is sampled.
     fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons;
 
+    /// Fill/Lightning/DistanceField.cpp, the constructor: whether the box of the unsupported points is grown to hold every
+    /// sample of the overhang, not only the outlines of the layer.
+    fn lightning_distance_field_box_holds_samples(&self) -> bool;
+
+    /// Fill/Lightning/TreeNode.cpp `Node::convertToPolylines(Polylines &, coord_t)`: the seed of the `std::mt19937_64` that
+    /// picks the branches a line of the tree rooted at `root` goes on with. None where `rand()` picks them.
+    fn lightning_tree_rng_seed(&self, root: &crate::geometry::Point) -> Option<u64>;
+
     /// `std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ...)` (Print.cpp) with
     /// `GCode::do_export()` (GCode.cpp) below it: the G-code of the finished print, written to `output_path`.
     fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()>;
@@ -1225,6 +1233,14 @@ mod bambu_pin {
             // PrintObject.cpp:1280 `#define REGISTER_SUPPORTS_FOR_LIFT`, read at 1308-1322
             true
         }
+        fn lightning_distance_field_box_holds_samples(&self) -> bool {
+            false
+        }
+
+        fn lightning_tree_rng_seed(&self, _root: &crate::geometry::Point) -> Option<u64> {
+            None
+        }
+
         fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons {
             // DistanceField.cpp:47-48
             crate::fill::lightning::distance_field::distance_field_overhang_areas(current_overhang, cell_size)

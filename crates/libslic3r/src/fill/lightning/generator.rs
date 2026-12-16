@@ -605,6 +605,25 @@ impl Generator {
         this
     }
 
+    /// The same with the angles of the branches as parameters too, in radians: `lightning_infill_overhang_angle`,
+    /// `lightning_infill_prune_angle` and `lightning_infill_straightening_angle` of the constructor.
+    pub fn new_with_angles(
+        infill_extrusion_width: f32,
+        supporting_radius: Coord,
+        layer_thickness: f64,
+        [overhang_angle, prune_angle, straightening_angle]: [f64; 3],
+        infill_outlines: &[Vec<Polygon>],
+        throw_on_cancel_callback: &dyn Fn(),
+    ) -> Self {
+        let mut this = Generator { m_infill_extrusion_width: infill_extrusion_width, m_supporting_radius: supporting_radius, ..Default::default() };
+        this.m_wall_supporting_radius = (layer_thickness * overhang_angle.tan()) as Coord;
+        this.m_prune_length = (layer_thickness * prune_angle.tan()) as Coord;
+        this.m_straightening_max_distance = (layer_thickness * straightening_angle.tan()) as Coord;
+        this.generate_initial_internal_overhangs_from_outlines(infill_outlines, throw_on_cancel_callback);
+        this.generate_trees_from_outlines(infill_outlines.to_vec(), throw_on_cancel_callback);
+        this
+    }
+
     /// Generator.cpp:89-94
     fn set_layer_thickness(&mut self, layer_thickness: f64) {
         // doubles assigned to coord_t members

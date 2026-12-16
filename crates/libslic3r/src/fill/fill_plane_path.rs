@@ -50,6 +50,22 @@ enum Side {
     Bottom = 8,
 }
 
+/// What the generators write the points of a path to, the template parameter `Output` of the C++.
+pub trait PlanePathOutput {
+    fn reserve(&mut self, n: usize);
+    fn add_point(&mut self, fpt: PointF);
+}
+
+impl PlanePathOutput for InfillPolylineOutput {
+    fn reserve(&mut self, n: usize) {
+        InfillPolylineOutput::reserve(self, n);
+    }
+
+    fn add_point(&mut self, fpt: PointF) {
+        InfillPolylineOutput::add_point(self, fpt);
+    }
+}
+
 /// FillPlanePath.hpp:16 — `class InfillPolylineOutput`
 /// FillPlanePath.cpp:9 — `class InfillPolylineClipper : public InfillPolylineOutput`
 pub struct InfillPolylineOutput {
@@ -116,7 +132,7 @@ impl InfillPolylineOutput {
 
     /// FillPlanePath.hpp:26 — `const Point scaled(const Vec2d& fpt) const`
     /// `{ return { coord_t(floor(fpt.x() * m_scale_out + 0.5)), coord_t(floor(fpt.y() * m_scale_out + 0.5)) }; }`
-    fn scaled(&self, fpt: PointF) -> Point {
+    pub fn scaled(&self, fpt: PointF) -> Point {
         Point::new(
             fpt.x().mul_add(self.m_scale_out, 0.5).floor() as Coord,
             fpt.y().mul_add(self.m_scale_out, 0.5).floor() as Coord,
@@ -134,7 +150,7 @@ impl InfillPolylineOutput {
 
     /// FillPlanePath.hpp:21 — base `void add_point(const Vec2d& pt) { m_out.emplace_back(this->scaled(pt)); }`
     /// FillPlanePath.cpp:40-67 — clipper `void InfillPolylineClipper::add_point(const Vec2d &fpt)`
-    fn add_point(&mut self, fpt: PointF) {
+    pub fn add_point(&mut self, fpt: PointF) {
         if !self.m_clips {
             // FillPlanePath.hpp:21 — base behavior.
             let p = self.scaled(fpt);
@@ -453,13 +469,13 @@ fn radius_to_achieve(max_x: Coord, max_y: Coord) -> CoordF {
 
 /// FillPlanePath.cpp:136-157 — `generate_archimedean_chords`.
 /// Follow an Archimedean spiral, in polar coordinates: r=a+b\theta
-fn generate_archimedean_chords(
+pub fn generate_archimedean_chords(
     _min_x: Coord,
     _min_y: Coord,
     max_x: Coord,
     max_y: Coord,
     resolution: CoordF,
-    output: &mut InfillPolylineOutput,
+    output: &mut impl PlanePathOutput,
 ) {
     // FillPlanePath.cpp:140-141 — Radius to achieve.
     let rmax: CoordF = radius_to_achieve(max_x, max_y);
@@ -554,12 +570,12 @@ fn hilbert_n_to_xy(n: usize) -> Point {
 }
 
 /// FillPlanePath.cpp:212-232 — `generate_hilbert_curve`.
-fn generate_hilbert_curve(
+pub fn generate_hilbert_curve(
     min_x: Coord,
     min_y: Coord,
     max_x: Coord,
     max_y: Coord,
-    output: &mut InfillPolylineOutput,
+    output: &mut impl PlanePathOutput,
 ) {
     // FillPlanePath.cpp:215-224 — Minimum power of two square to fit the domain.
     let mut sz: usize = 2;
@@ -594,12 +610,12 @@ fn generate_hilbert_curve(
 // =============================================================================
 
 /// FillPlanePath.cpp:242-272 — `generate_octagram_spiral`.
-fn generate_octagram_spiral(
+pub fn generate_octagram_spiral(
     _min_x: Coord,
     _min_y: Coord,
     max_x: Coord,
     max_y: Coord,
-    output: &mut InfillPolylineOutput,
+    output: &mut impl PlanePathOutput,
 ) {
     // FillPlanePath.cpp:245-246 — Radius to achieve.
     let rmax: CoordF = radius_to_achieve(max_x, max_y);

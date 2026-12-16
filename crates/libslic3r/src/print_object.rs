@@ -267,6 +267,9 @@ pub struct PrintObject {
     /// PrintObject.hpp:613
     pub typed_slices: bool,
 
+    /// Print.hpp of OrcaSlicer, `m_separated_body_bboxes`: the boxes of the connected bodies of the object, seen from above.
+    pub separated_body_bboxes: Vec<crate::geometry::BoundingBox>,
+
     /// Painted multi-material sub-meshes: (extruder slot 1-based, painted
     /// facets), mesh coords in mm — extracted by the loader from the 3MF
     /// `paint_color` annotation (C++: ModelVolume::mmu_segmentation_facets →
@@ -371,6 +374,27 @@ pub struct PrintObject {
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
     ),
+
+    /// Print.hpp of OrcaSlicer, `FillAdaptive::RegionOctrees m_adaptive_fill_octrees`.
+    pub region_fill_octrees: Option<std::sync::Arc<crate::fill::fill_adaptive::RegionOctrees>>,
+}
+
+/// PrintObject.cpp 1444-1457: an internal bridge triangulated at the bottom of its layer and rotated into the frame of the
+/// octree, three points to a triangle.
+pub fn overhangs_in_octree_frame(
+    to_octree: &crate::geometry::geometry::eigen::Matrix3d,
+    expolygon: &crate::geometry::ExPolygon,
+    bottom_z: f32,
+) -> Vec<crate::geometry::aabb_tree::Vec3> {
+    use crate::geometry::geometry::eigen;
+    crate::tesselate::triangulate_expolygon_3d(expolygon, bottom_z as f64, crate::tesselate::NORMALS_UP)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            let q = eigen::mat3_mul_vec(to_octree, &eigen::Vec3d::new(p.x(), p.y(), p.z));
+            crate::geometry::aabb_tree::Vec3::new(q.x, q.y, q.z)
+        })
+        .collect()
 }
 
 impl PrintObject {
@@ -412,11 +436,13 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            separated_body_bboxes: Vec::new(),
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            region_fill_octrees: None,
         }
     }
 
@@ -457,11 +483,13 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            separated_body_bboxes: Vec::new(),
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            region_fill_octrees: None,
         }
     }
 
@@ -2949,16 +2977,32 @@ impl PrintObject {
         (adaptive_line_spacing, support_line_spacing): (f64, f64),
     ) -> (Option<crate::fill::fill_adaptive::Octree>, Option<crate::fill::fill_adaptive::Octree>) {
         use crate::fill::fill_adaptive::build_octree;
-        use crate::geometry::aabb_tree::{IndexedTriangleSet, Vec3 as AVec3};
-        use crate::geometry::geometry::eigen;
+        use crate::geometry::aabb_tree::Vec3 as AVec3;
         if (adaptive_line_spacing == 0. && support_line_spacing == 0.) || self.layers.is_empty() {
             return (None, None);
         }
-        // PrintObject.cpp 1439
-        let Some((raw_vertices, raw_indices, trafo_centered)) = self.raw_indexed_triangle_set_and_trafo_centered()
-        else {
+        let Some((mesh, to_octree)) = self.mesh_in_octree_frame() else {
             return (None, None);
         };
+
+        // PrintObject.cpp 1444-1457: the internal bridges triangulated at their layer's bottom and rotated.
+        let overhangs: Vec<AVec3> =
+            surfaces_w_bottom_z.iter().flat_map(|(expolygon, bottom_z)| overhangs_in_octree_frame(&to_octree, expolygon, *bottom_z)).collect();
+
+        // PrintObject.cpp 1461-1464
+        (
+            if adaptive_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, adaptive_line_spacing, false)) } else { None },
+            if support_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, support_line_spacing, true)) } else { None },
+        )
+    }
+
+    /// PrintObject.cpp 1439-1442: the mesh of the object rotated into the frame of the octree, where the cubes are
+    /// axis-aligned, and that rotation. None when the object keeps no mesh.
+    pub fn mesh_in_octree_frame(&self) -> Option<(crate::geometry::aabb_tree::IndexedTriangleSet, crate::geometry::geometry::eigen::Matrix3d)> {
+        use crate::geometry::aabb_tree::{IndexedTriangleSet, Vec3 as AVec3};
+        use crate::geometry::geometry::eigen;
+        // PrintObject.cpp 1439
+        let (raw_vertices, raw_indices, trafo_centered) = self.raw_indexed_triangle_set_and_trafo_centered()?;
         // PrintObject.cpp 1441: `transform_to_octree().toRotationMatrix()`, FillAdaptive.cpp 407-410
         // (AngleAxis * AngleAxis * AngleAxis: Quaternion products).
         let rot = crate::fill::fill_adaptive::OCTREE_ROT;
@@ -2992,25 +3036,7 @@ impl PrintObject {
                 tri.swap(0, 1);
             }
         }
-        let mesh = IndexedTriangleSet::new(vertices, triangles);
-
-        // PrintObject.cpp 1444-1457: the internal bridges triangulated at their layer's bottom and rotated.
-        let mut overhangs: Vec<AVec3> = Vec::new();
-        for (expolygon, bottom_z) in surfaces_w_bottom_z {
-            let triangles =
-                crate::tesselate::triangulate_expolygon_3d(expolygon, *bottom_z as f64, crate::tesselate::NORMALS_UP)
-                    .unwrap_or_default();
-            for p in triangles {
-                let q = eigen::mat3_mul_vec(&to_octree, &eigen::Vec3d::new(p.x(), p.y(), p.z));
-                overhangs.push(AVec3::new(q.x, q.y, q.z));
-            }
-        }
-
-        // PrintObject.cpp 1461-1464
-        (
-            if adaptive_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, adaptive_line_spacing, false)) } else { None },
-            if support_line_spacing != 0. { Some(build_octree(&mesh, &overhangs, support_line_spacing, true)) } else { None },
-        )
+        Some((IndexedTriangleSet::new(vertices, triangles), to_octree))
     }
 
     fn bridge_over_infill(&mut self) -> Result<()> {

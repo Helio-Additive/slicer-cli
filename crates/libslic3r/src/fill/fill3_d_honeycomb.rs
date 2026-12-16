@@ -78,7 +78,7 @@ impl Fill3DHoneycomb {
 // template <typename T> int sgn(T val) {
 //   return (T(0) < val) - (val < T(0));
 // }
-fn sgn(val: CoordF) -> i32 {
+pub fn sgn(val: CoordF) -> i32 {
     (0. < val) as i32 - (val < 0.) as i32
 }
 
@@ -96,7 +96,7 @@ Credits: David Eccles (gringer).
 // triangular wave function
 // this has period (gridSize * 2), and amplitude (gridSize / 2),
 // with triWave(pos = 0) = 0
-fn tri_wave(pos: CoordF, grid_size: CoordF) -> CoordF {
+pub fn tri_wave(pos: CoordF, grid_size: CoordF) -> CoordF {
     // Fill3DHoneycomb.cpp:29
     let mut t = ((pos / (grid_size * 2.)) + 0.25) as f32; // convert relative to grid size
     // Fill3DHoneycomb.cpp:30
@@ -115,7 +115,7 @@ fn tri_wave(pos: CoordF, grid_size: CoordF) -> CoordF {
 // as per the triangular wave function. The Z position adjusts
 // the maximum offset [between -(gridSize / 4) and (gridSize / 4)], with a
 // period of (gridSize * 2) and troctWave(Zpos = 0) = 0
-fn troct_wave(pos: CoordF, grid_size: CoordF, z_pos: CoordF) -> CoordF {
+pub fn troct_wave(pos: CoordF, grid_size: CoordF, z_pos: CoordF) -> CoordF {
     // Fill3DHoneycomb.cpp:40
     let z_cycle: CoordF = tri_wave(z_pos, grid_size);
     // Fill3DHoneycomb.cpp:41

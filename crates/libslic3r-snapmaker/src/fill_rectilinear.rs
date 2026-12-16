@@ -30,7 +30,7 @@ const HALF_PI: f32 = std::f32::consts::FRAC_PI_2;
 const DEGREE: f32 = (PI / 180.) as f32;
 
 /// FillRectilinear.cpp:759-948 `slice_region_by_vertical_lines`
-fn slice_region_by_vertical_lines(
+pub fn slice_region_by_vertical_lines(
     poly_with_offset: &ExPolygonWithOffset,
     n_vlines: usize,
     x0: Coord,
@@ -228,7 +228,7 @@ fn bridge_edge_anchor_grid(poly_with_offset: &ExPolygonWithOffset, flow_width: C
 }
 
 /// FillRectilinear.cpp:2963-3000 `make_fill_lines`
-fn make_fill_lines(
+pub fn make_fill_lines(
     poly_with_offset: &ExPolygonWithOffset,
     mut refpt: Point,
     angle: f64,
@@ -277,7 +277,7 @@ fn make_fill_lines(
 }
 
 /// FillRectilinear.cpp:3002-3037. Remove lines that are too close to each other.
-fn remove_overlapped(polylines: &mut Polylines, line_width: Coord) {
+pub fn remove_overlapped(polylines: &mut Polylines, line_width: Coord) {
     let tolerance = (0.75 * line_width as f64) as Coord;
     let midpoint = |line: &Polyline| {
         let (p1, p2) = (line.points[0], line.points[line.points.len() - 1]);

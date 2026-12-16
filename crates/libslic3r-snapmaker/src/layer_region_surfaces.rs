@@ -21,7 +21,7 @@ use libslic3r::Result;
 
 /// Surface.hpp:9-32: the order of `enum SurfaceType`, which is the order `slices_to_fill_surfaces_clipped` stores the
 /// types in.
-const SURFACE_TYPES: [SurfaceType; 10] = [
+pub const SURFACE_TYPES: [SurfaceType; 10] = [
     SurfaceType::Top,
     SurfaceType::Bottom,
     SurfaceType::BottomBridge,
@@ -85,7 +85,7 @@ pub fn prepare_fill_surfaces(this: &mut LayerRegion) {
 
 /// LayerRegion.cpp:243-261 `fill_surfaces_extract_expolygons()`: the areas of the surfaces of one type, and in `thickness`
 /// the fill (layer) thickness of one of them.
-fn fill_surfaces_extract_expolygons(surfaces: &[Surface], surface_type: SurfaceType, thickness: &mut f64) -> ExPolygons {
+pub fn fill_surfaces_extract_expolygons(surfaces: &[Surface], surface_type: SurfaceType, thickness: &mut f64) -> ExPolygons {
     surfaces
         .iter()
         .filter(|s| s.surface_type == surface_type)
@@ -97,15 +97,15 @@ fn fill_surfaces_extract_expolygons(surfaces: &[Surface], surface_type: SurfaceT
 }
 
 /// LayerRegion.cpp:263-268 `struct ExpansionZone`
-struct ExpansionZone {
-    expolygons: ExPolygons,
-    parameters: RegionExpansionParameters,
-    expanded_into: bool,
+pub struct ExpansionZone {
+    pub expolygons: ExPolygons,
+    pub parameters: RegionExpansionParameters,
+    pub expanded_into: bool,
 }
 
 /// LayerRegion.cpp:270-276 `struct Bridge`: cache for detecting bridge orientation and merging regions with overlapping
 /// expansions.
-struct Bridge {
+pub struct Bridge {
     expolygon: ExPolygon,
     group_id: u32,
     /// Index of the first expansion of the bridge, none when it has no expansion.
@@ -125,7 +125,7 @@ fn group_id(bridges: &mut [Bridge], mut src_id: u32) -> u32 {
 }
 
 /// LayerRegion.cpp:289-357 `get_grouped_bridges()`
-fn get_grouped_bridges(bridge_expolygons: ExPolygons, bridge_expansions: &[RegionExpansionEx]) -> Vec<Bridge> {
+pub fn get_grouped_bridges(bridge_expolygons: ExPolygons, bridge_expansions: &[RegionExpansionEx]) -> Vec<Bridge> {
     let mut result: Vec<Bridge> = bridge_expolygons
         .into_iter()
         .enumerate()
@@ -162,7 +162,7 @@ fn get_grouped_bridges(bridge_expolygons: ExPolygons, bridge_expansions: &[Regio
 }
 
 /// LayerRegion.cpp:359-405 `detect_bridge_directions()`
-fn detect_bridge_directions(bridge_anchors: &[WaveSeed], bridges: &mut [Bridge], expansion_zones: &[ExpansionZone]) {
+pub fn detect_bridge_directions(bridge_anchors: &[WaveSeed], bridges: &mut [Bridge], expansion_zones: &[ExpansionZone]) {
     let mut it_bridge_anchor = 0;
     for (bridge_id, bridge) in bridges.iter_mut().enumerate() {
         let mut anchor_areas = Polygons::new();
@@ -190,14 +190,14 @@ fn detect_bridge_directions(bridge_anchors: &[WaveSeed], bridges: &mut [Bridge],
 }
 
 /// `Surface(const Surface &other, const ExPolygon &)` of a template with a type and a bridge angle.
-fn surface_of(surface_type: SurfaceType, bridge_angle: Option<f64>, expolygon: ExPolygon) -> Surface {
+pub fn surface_of(surface_type: SurfaceType, bridge_angle: Option<f64>, expolygon: ExPolygon) -> Surface {
     let mut surface = Surface::new(surface_type, expolygon);
     surface.bridge_angle = bridge_angle.filter(|angle| *angle != -1.);
     surface
 }
 
 /// LayerRegion.cpp:407-448 `merge_bridges()`
-fn merge_bridges(bridges: &mut [Bridge], bridge_expansions: &[RegionExpansionEx], closing_radius: f32) -> Surfaces {
+pub fn merge_bridges(bridges: &mut [Bridge], bridge_expansions: &[RegionExpansionEx], closing_radius: f32) -> Surfaces {
     let mut begin = 0;
     for group in bridge_expansions.chunk_by(|l, r| l.src_id == r.src_id) {
         bridges[group[0].src_id as usize].bridge_expansion_begin = Some(begin);

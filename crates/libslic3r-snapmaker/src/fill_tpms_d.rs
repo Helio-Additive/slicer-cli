@@ -11,9 +11,9 @@ use libslic3r::shortest_path::chain_polylines;
 use std::f64::consts::PI;
 
 /// FillTpmsD.hpp:26: correction applied to regular infill angle to maximize printing speed in default configuration (degrees)
-const CORRECTION_ANGLE: f32 = -45.;
+pub const CORRECTION_ANGLE: f32 = -45.;
 /// FillTpmsD.hpp:37: density adjustment to have a good %of weight.
-const DENSITY_ADJUST: f64 = 2.1;
+pub const DENSITY_ADJUST: f64 = 2.1;
 /// FillTpmsD.hpp:40: gyroid upper resolution tolerance (mm^-2)
 const PATTERN_TOLERANCE: f64 = 0.1;
 
@@ -23,7 +23,7 @@ fn scaled_floor(x: f64, scale: f64) -> f64 {
 }
 
 /// FillTpmsD.cpp:21-96
-fn make_waves(grid_z: f64, density_adjusted: f64, line_spacing: f64, width: f64, height: f64) -> Polylines {
+pub fn make_waves(grid_z: f64, density_adjusted: f64, line_spacing: f64, width: f64, height: f64) -> Polylines {
     let scale_factor = scale_(line_spacing) / density_adjusted;
 
     // tolerance in scaled units. clamp the maximum tolerance as there's
