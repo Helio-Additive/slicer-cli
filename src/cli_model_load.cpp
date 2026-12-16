@@ -140,12 +140,10 @@ std::string other_app_project(const std::string& path) {
     // 11880-11890). A project another app saved is therefore geometry here.
     if (!boost::algorithm::iends_with(path, ".3mf") || !zip_member_readable(path, "Metadata/project_settings.config"))
         return {};
-    std::string model_xml;
-    if (!read_zip_member(path, "3D/3dmodel.model", model_xml))
-        return {};
     // Read <metadata name="Application"> with expat, the parser the engine's
-    // importer uses: either quote, spaces, comments as XML has them. Parsing
-    // stops at the element's end or at <resources>, before any mesh.
+    // importer uses: either quote, spaces, comments as XML has them. The model
+    // streams out of the archive into the parser, which stops at the element's
+    // end or at <resources>, so the size of the meshes does not matter.
     struct Scan {
         XML_Parser parser;
         bool in_application = false;
@@ -178,7 +176,28 @@ std::string other_app_project(const std::string& path) {
         if (sc.in_application)
             sc.name.append(text, static_cast<size_t>(length));
     });
-    XML_Parse(scan.parser, model_xml.data(), static_cast<int>(model_xml.size()), 1);
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    if (Slic3r::open_zip_reader(&zip, path)) {
+        const mz_uint count = mz_zip_reader_get_num_files(&zip);
+        for (mz_uint file_idx = 0; file_idx < count; ++file_idx) {
+            mz_zip_archive_file_stat stat;
+            if (!mz_zip_reader_file_stat(&zip, file_idx, &stat))
+                continue;
+            std::string member(stat.m_filename);
+            std::replace(member.begin(), member.end(), '\\', '/');
+            if (!boost::algorithm::iequals(member, "3D/3dmodel.model"))
+                continue;
+            // Returning less than n ends the extraction once the parser stops.
+            auto feed = [](void* data, mz_uint64, const void* bytes, size_t n) -> size_t {
+                const XML_Parser parser = static_cast<Scan*>(data)->parser;
+                return XML_Parse(parser, static_cast<const char*>(bytes), static_cast<int>(n), 0) == XML_STATUS_OK ? n : 0;
+            };
+            mz_zip_reader_extract_to_callback(&zip, file_idx, feed, &scan, 0);
+            break;
+        }
+        Slic3r::close_zip_reader(&zip);
+    }
     XML_ParserFree(scan.parser);
     const std::string name = boost::algorithm::trim_copy(scan.name);
     if (boost::algorithm::starts_with(name, "BambuStudio-"))
