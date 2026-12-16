@@ -1,6 +1,6 @@
-// Parts of references/SnapmakerOrca/src/slic3r/GUI/3DScene.cpp at bac6fd5, for
+// Parts of references/SnapmakerOrca/src/slic3r/GUI/3DScene.cpp at e8f1aa0, for
 // the plate pictures: the GLVolumes the official command line loads
-// (GLVolumeCollection::load_object_volume, Snapmaker_Orca.cpp 5543) and draws
+// (GLVolumeCollection::load_object_volume, Snapmaker_Orca.cpp 5547) and draws
 // (GLVolume::simple_render, called by render_thumbnail_internal). Each block
 // below is the upstream text of the lines it names. Left out: the desktop's
 // draw and selection code, which needs the app (wxGetApp), and
@@ -285,7 +285,7 @@ void GLVolume::set_render_color()
     }
 }
 
-// 3DScene.cpp 390-574
+// 3DScene.cpp 390-584
 ColorRGBA color_from_model_volume(const ModelVolume& model_volume)
 {
     ColorRGBA color;
@@ -416,16 +416,26 @@ void GLVolume::set_bounding_boxes_as_dirty()
     m_transformed_non_sinking_bounding_box.reset();
 }
 
-void GLVolume::promote_ready_lod_models()
+bool GLVolume::promote_ready_lod_models()
 {
     // The LOD models stay render-disabled while their background thread may
     // still be writing them. Once the worker signals completion (release
     // store in SimplifyMesh), the acquire load below makes its writes
     // visible, and enable_render() hands the model over to the main thread.
-    if (m_modelMiddle && m_lodMiddleReady && m_modelMiddle->is_render_disabled() && m_lodMiddleReady->load(std::memory_order_acquire))
+    bool activeModelChanged = false;
+    if (m_modelMiddle && m_lodMiddleReady && m_modelMiddle->is_render_disabled() &&
+        m_lodMiddleReady->load(std::memory_order_acquire))
+    {
         m_modelMiddle->enable_render();
-    if (m_modelSmall && m_lodSmallReady && m_modelSmall->is_render_disabled() && m_lodSmallReady->load(std::memory_order_acquire))
+        activeModelChanged = m_curLodLevel == LODLevel::Middle;
+    }
+    if (m_modelSmall && m_lodSmallReady && m_modelSmall->is_render_disabled() &&
+        m_lodSmallReady->load(std::memory_order_acquire))
+    {
         m_modelSmall->enable_render();
+        activeModelChanged |= m_curLodLevel == LODLevel::Small;
+    }
+    return activeModelChanged;
 }
 
 Transform3d GLVolume::world_matrix() const
@@ -472,7 +482,7 @@ BoundingBoxf3 GLVolume::transformed_convex_hull_bounding_box(const Transform3d& 
     return (m_convex_hull && !m_convex_hull->empty()) ? m_convex_hull->transformed_bounding_box(trafo) : bounding_box().transformed(trafo);
 }
 
-// 3DScene.cpp 605-634
+// 3DScene.cpp 615-644
 void GLVolume::set_range(double min_z, double max_z)
 {
     this->tverts_range.first  = 0;
@@ -504,16 +514,16 @@ void GLVolume::set_range(double min_z, double max_z)
     }
 }
 
-// slicer-cli: GLVolume::transformed_non_sinking_bounding_box (3DScene.cpp 576-603) left out: it reads the app's plater.
+// slicer-cli: GLVolume::transformed_non_sinking_bounding_box (3DScene.cpp 586-613) left out: it reads the app's plater.
 
-// slicer-cli: GLVolume::render (3DScene.cpp 636-649) is the desktop's draw path, which reads
+// slicer-cli: GLVolume::render (3DScene.cpp 646-659) is the desktop's draw path, which reads
 // the app's shader and model (wxGetApp); it is never called for a picture. Defined empty
 // because it is virtual (3DScene.hpp 359).
 void GLVolume::render()
 {
 }
 
-// 3DScene.cpp 651-786
+// 3DScene.cpp 661-818
 void GLVolume::simple_render(GLShaderProgram*        shader,
                              ModelObjectPtrs&        model_objects,
                              std::vector<ColorRGBA>& extruder_colors,
@@ -556,7 +566,7 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
         }
     } while (0);
 
-    // LOD evaluation is now done once per frame in GLVolumeCollection::render().
+    // LOD evaluation is handled by GLVolumeCollection::render().
     // m_curLodLevel is already set before simple_render is called.
 
     if (color_volume && !picking) {
@@ -612,21 +622,30 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
         // Select LOD model based on current LOD level
         static int lodRenderLogCounter = 0;
         lodRenderLogCounter++;
-        if (!picking) {
+        {
             // DEBUG: color-code LOD levels for visual verification
             // GREEN = HIGH (original), BLUE = MIDDLE, RED = SMALL
             if (m_curLodLevel == LODLevel::Small && m_modelSmall && !m_modelSmall->is_render_disabled() && m_modelSmall->is_initialized()) {
                 if (lodRenderLogCounter % 180 == 0)
                     BOOST_LOG_TRIVIAL(debug) << "LOD: SMALL '" << name << "'";
-                m_modelSmall->set_color(render_color);
+                const ColorRGBA previousColor = m_modelSmall->get_color();
+                m_modelSmall->set_color(picking ? model.get_color() : render_color);
                 //m_modelSmall->set_color(ColorRGBA::GREEN());
                 m_modelSmall->render();
+                if (picking)
+                    m_modelSmall->set_color(previousColor);
             } else if (m_curLodLevel == LODLevel::Middle && m_modelMiddle && !m_modelMiddle->is_render_disabled() && m_modelMiddle->is_initialized()) {
                 if (lodRenderLogCounter % 180 == 0)
                     BOOST_LOG_TRIVIAL(debug) << "LOD: MID '" << name << "'";
-                m_modelMiddle->set_color(render_color);
+                const ColorRGBA previousColor = m_modelMiddle->get_color();
+                m_modelMiddle->set_color(picking ? model.get_color() : render_color);
                 //m_modelMiddle->set_color(ColorRGBA::BLUE());
                 m_modelMiddle->render();
+                if (picking)
+                    m_modelMiddle->set_color(previousColor);
+            } else if (picking && color_volume) {
+                // Painted volume: the main pass never uploads the full mesh, so reuse its segment models.
+                RenderMmuSegmentsForPicking();
             } else {
                 if (lodRenderLogCounter % 180 == 0) {
                     BOOST_LOG_TRIVIAL(debug) << "LOD: HIGH fallback '" << name
@@ -641,25 +660,38 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                 else
                     model.render(this->tverts_range);
             }
-        } else {
-            // Picking: always use full-resolution model
-            if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
-                model.render();
-            else
-                model.render(this->tverts_range);
         }
     }
     if (this->is_left_handed())
         glFrontFace(GL_CCW);
 }
 
+void GLVolume::RenderMmuSegmentsForPicking()
+{
+    const ColorRGBA pickingColor = model.get_color();
+    const bool fullRange = tverts_range == std::make_pair<size_t, size_t>(0, -1);
+    for (GUI::GLModel& segmentModel : mmuseg_models)
+    {
+        if (!segmentModel.is_initialized())
+            continue;
+
+        const ColorRGBA previousColor = segmentModel.get_color();
+        segmentModel.set_color(pickingColor);
+        if (fullRange)
+            segmentModel.render();
+        else
+            segmentModel.render(tverts_range);
+        segmentModel.set_color(previousColor);
+    }
+}
+
 bool GLVolume::is_sla_support() const { return this->composite_id.volume_id == -int(slaposSupportTree); }
 bool GLVolume::is_sla_pad() const { return this->composite_id.volume_id == -int(slaposPad); }
 
-// 3DScene.cpp 796-796
+// 3DScene.cpp 828-828
 bool GLVolume::is_below_printbed() const { return transformed_convex_hull_bounding_box().max.z() < 0.0; }
 
-// 3DScene.cpp 855-960
+// 3DScene.cpp 887-992
 int GLVolumeCollection::load_object_volume(const ModelObject* model_object,
                                            int                obj_idx,
                                            int                volume_idx,
@@ -767,7 +799,7 @@ int GLVolumeCollection::load_object_volume(const ModelObject* model_object,
     return int(this->volumes.size() - 1);
 }
 
-// 3DScene.cpp 1111-1124
+// 3DScene.cpp 1143-1156
 void GLVolumeCollection::release_volume(GLVolume* volume)
 {
     if (volume == nullptr || volume->m_oriMesh == nullptr)
@@ -782,6 +814,6 @@ void GLVolumeCollection::release_volume(GLVolume* volume)
         // reference to the mesh, so the key address can be reused safely.
         g_meshVolumesMap.erase(iter);
 }
-// slicer-cli: GLVolume::is_sinking (3DScene.cpp 788-794) left out: it reads the app's printer preset.
+// slicer-cli: GLVolume::is_sinking (3DScene.cpp 820-826) left out: it reads the app's printer preset.
 
 } // namespace Slic3r

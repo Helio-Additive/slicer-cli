@@ -77,7 +77,7 @@ private:
 
 /// Whether this build's engine draws G-code thumbnails for printers other
 /// than its maker's (Bambu Studio's does; OrcaSlicer's and Snapmaker Orca's
-/// CLIs pass none, OrcaSlicer.cpp 7214, Snapmaker_Orca.cpp 5189).
+/// CLIs pass none, OrcaSlicer.cpp 7225, Snapmaker_Orca.cpp 5193).
 bool engine_draws_gcode_thumbnails();
 
 } // namespace pictures

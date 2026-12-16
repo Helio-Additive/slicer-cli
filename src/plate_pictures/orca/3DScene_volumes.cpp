@@ -1,6 +1,6 @@
-// Parts of references/OrcaSlicer/src/slic3r/GUI/3DScene.cpp at f92a7c0, for
+// Parts of references/OrcaSlicer/src/slic3r/GUI/3DScene.cpp at 74449c7, for
 // the plate pictures: the GLVolumes the official command line loads
-// (GLVolumeCollection::load_object_volume, OrcaSlicer.cpp 7632) and draws
+// (GLVolumeCollection::load_object_volume, OrcaSlicer.cpp 7643) and draws
 // (GLVolume::simple_render, called by render_thumbnail_internal). Each block
 // below is the upstream text of the lines it names. Left out: the desktop's
 // draw and selection code, which needs the app (wxGetApp).

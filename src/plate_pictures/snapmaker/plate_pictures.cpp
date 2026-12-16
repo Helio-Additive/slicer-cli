@@ -1,5 +1,5 @@
 // The Snapmaker Orca command line's plate pictures (plate_pictures_port.hpp),
-// from references/SnapmakerOrca/src/Snapmaker_Orca.cpp at bac6fd5. Each block names
+// from references/SnapmakerOrca/src/Snapmaker_Orca.cpp at e8f1aa0. Each block names
 // the lines it is taken from; "slicer-cli:" marks an edit.
 #include "../plate_pictures_port.hpp"
 
@@ -73,7 +73,7 @@ BoundingBoxf3 plate_build_volume(const Vec2d& origin, const DynamicPrintConfig& 
 } // namespace
 
 struct Drawer::Impl {
-    GUI::OpenGLManager opengl_mgr;          // Snapmaker_Orca.cpp 5513
+    GUI::OpenGLManager opengl_mgr;          // Snapmaker_Orca.cpp 5517
     GLShaderProgram* shader = nullptr;      // 5566
     GLVolumeCollection glvolume_collection; // 5520
     std::vector<ColorRGBA> colors_out;      // 5462
@@ -82,7 +82,7 @@ struct Drawer::Impl {
 };
 
 // The OpenGLManager whose shader GLModel::render draws with (GLModel.cpp in
-// this folder; the upstream asks the app's, GUI_App.hpp 781).
+// this folder; the upstream asks the app's, GUI_App.hpp 811).
 static GUI::OpenGLManager* s_current_opengl_manager = nullptr;
 GUI::OpenGLManager* current_opengl_manager() { return s_current_opengl_manager; }
 
@@ -105,7 +105,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
     d.model = &model;
     set_plates(config, plate_origins);
 
-    // Snapmaker_Orca.cpp 5355 and 5455-5467.
+    // Snapmaker_Orca.cpp 5359 and 5459-5471.
     const ConfigOptionStrings* filament_color = dynamic_cast<const ConfigOptionStrings *>(config.option("filament_colour"));
     std::vector<std::string> colors;
     if (filament_color) {
@@ -122,7 +122,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
         d.colors_out[color_idx] = ColorRGBA(float(rgb_color[0]) / 255.f, float(rgb_color[1]) / 255.f, float(rgb_color[2]) / 255.f, float(rgb_color[3]) / 255.f);
     }
 
-    // Snapmaker_Orca.cpp 5513-5570. slicer-cli: the GLFW window (5469-5510)
+    // Snapmaker_Orca.cpp 5517-5574. slicer-cli: the GLFW window (5473-5514)
     // is make_gl_context_current's (cli_gl_context.cpp).
     bool opengl_valid = d.opengl_mgr.init_gl(false);
     if (!opengl_valid) {
@@ -188,7 +188,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
 
 namespace {
 
-// The framebuffer switch around each call, Snapmaker_Orca.cpp 5612-5634.
+// The framebuffer switch around each call, Snapmaker_Orca.cpp 5616-5638.
 void render_framebuffer(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,
                         const std::vector<BoundingBoxf3>& plate_build_volumes, ModelObjectPtrs& model_objects,
                         const GLVolumeCollection& glvolume_collection, std::vector<ColorRGBA>& colors_out, GLShaderProgram* shader,
@@ -232,19 +232,19 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
                            for_picking, ban_light);
     };
     if (request.main) {
-        // Snapmaker_Orca.cpp 5608-5634: the default view (GLCanvas3D.hpp 979).
+        // Snapmaker_Orca.cpp 5612-5638: the default view (GLCanvas3D.hpp 1080).
         const ThumbnailsParams thumbnail_params = {{}, false, true, true, true, i};
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s thumbnail, need to regenerate")%(i+1);
         render(out.main, thumbnail_params, false, false, false);
     }
     if (request.no_light) {
-        // Snapmaker_Orca.cpp 5660-5688.
+        // Snapmaker_Orca.cpp 5664-5692.
         const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s no_light_thumbnail_file missed, need to regenerate")%(i+1);
         render(out.no_light, thumbnail_params, false, false, true);
     }
     if (request.top_pick) {
-        // Snapmaker_Orca.cpp 5734-5774 (the skip_useless_pick test at 5738 is the caller's).
+        // Snapmaker_Orca.cpp 5738-5778 (the skip_useless_pick test at 5742 is the caller's).
         const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
         render(out.top, thumbnail_params, true, false, false);
         render(out.pick, thumbnail_params, true, true, false);
@@ -253,7 +253,7 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
 
 ThumbnailsGeneratorCallback Drawer::gcode_thumbnails()
 {
-    // Snapmaker_Orca.cpp 5189: the command line passes no thumbnail callback.
+    // Snapmaker_Orca.cpp 5193: the command line passes no thumbnail callback.
     return nullptr;
 }
 
