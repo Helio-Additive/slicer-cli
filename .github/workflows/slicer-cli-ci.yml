@@ -31,6 +31,8 @@ on:
       - "!**/*.md"
       - "!docs/**"
       - "README.md"
+  # A maintainer can run the whole workflow on any branch.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -40,6 +42,58 @@ permissions:
   contents: read
 
 jobs:
+  # Chooses where the x86_64 Linux and the Windows build legs run: on the
+  # project's own machines (labels helio-linux, helio-windows) when one is online
+  # and idle, else on the GitHub runners. Only trusted events use the project's
+  # machines: branch pushes, manual runs and pull requests from a branch of this
+  # repository. Tags (releases) and pull requests from forks always use GitHub
+  # runners, and so does every run when the RUNNER_STATUS_TOKEN secret (read
+  # access to this repository's runners) is not set. An API failure also falls
+  # back to GitHub runners, so this job never stops CI.
+  pick-runner:
+    name: Pick runners
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.pick.outputs.linux }}
+      linux-container: ${{ steps.pick.outputs.linux-container }}
+      windows: ${{ steps.pick.outputs.windows }}
+    steps:
+      - name: Pick runners
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          TRUSTED: ${{ (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          linux='"ubuntu-22.04"'; container=''; windows='"windows-2022"'
+          idle='[]'
+          if [ "$TRUSTED" = true ] && [ -n "$GH_TOKEN" ]; then
+            if idle=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+              --jq '[.runners[] | select(.status == "online" and .busy == false) | .labels[].name]' 2>gh-error.txt); then
+              echo "runners API: OK"
+            else
+              echo "runners API failed, using GitHub runners: $(head -c 300 gh-error.txt)"
+              idle='[]'
+            fi
+          else
+            echo "untrusted event or no RUNNER_STATUS_TOKEN: using GitHub runners"
+          fi
+          echo "idle runner labels: $idle"
+          # The project's Linux machine is not Ubuntu: its legs run in the
+          # Ubuntu 22.04 the GitHub runner uses, as a job container.
+          if jq -e 'index("helio-linux")' <<<"$idle" >/dev/null 2>&1; then
+            linux='["self-hosted","helio-linux"]'; container='ubuntu:22.04'
+          fi
+          if jq -e 'index("helio-windows")' <<<"$idle" >/dev/null 2>&1; then
+            windows='["self-hosted","helio-windows"]'
+          fi
+          {
+            echo "linux=$linux"
+            echo "linux-container=$container"
+            echo "windows=$windows"
+          } | tee -a "$GITHUB_OUTPUT"
+
   linux-occt:
     name: Provision Linux OpenCASCADE 7.6.0 and 8.0.1 (${{ matrix.arch }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -280,8 +334,10 @@ jobs:
 
   build-linux:
     name: Build & Test — ${{ matrix.os }} (${{ matrix.engine }})
-    needs: [linux-occt, linux-boost]
-    runs-on: ${{ matrix.runner }}
+    needs: [linux-occt, linux-boost, pick-runner]
+    runs-on: ${{ matrix.arch == 'x86_64' && fromJSON(needs.pick-runner.outputs.linux) || matrix.runner }}
+    # Empty (no container) on GitHub runners.
+    container: ${{ matrix.arch == 'x86_64' && needs.pick-runner.outputs.linux-container || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -303,6 +359,23 @@ jobs:
     env:
       SCCACHE_GHA_ENABLED: "true"
     steps:
+      # In the Ubuntu job container (the project's Linux machine) only: the
+      # tools the GitHub Ubuntu image has and later steps use (sudo, git for the
+      # submodule checkout, zstd so the cached prefixes restore). The container
+      # is new for each job, and the checkout below cleans the kept workspace
+      # (git clean -ffdx), so no build tree from an earlier job is reused.
+      - name: Prepare the Ubuntu job container
+        if: matrix.arch == 'x86_64' && needs.pick-runner.outputs.linux-container != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends \
+            sudo ca-certificates git curl wget zstd xz-utils bzip2 zip unzip file jq \
+            python3 perl patch rsync build-essential pkg-config lsb-release tzdata locales
+          echo "USER=$(id -un)" >> "$GITHUB_ENV"
+
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
         with:
@@ -965,8 +1038,9 @@ jobs:
 
   build-nonlinux:
     name: Build & Test — ${{ matrix.os }} (${{ matrix.engine }})
+    needs: pick-runner
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.os == 'Windows-x86_64' && fromJSON(needs.pick-runner.outputs.windows) || matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -1251,12 +1325,25 @@ jobs:
             fi
           fi
 
+      # On the project's Windows machine: a fresh vcpkg in the job's temp folder
+      # (the runner empties it at each job start) stands in for the GitHub
+      # image's C:\vcpkg, so the pin, the port patch and the cache restore below
+      # start from a clean tree, and the machine's own vcpkg is never touched.
+      - name: Fresh vcpkg (Windows, self-hosted)
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          git clone --quiet --depth 1 https://github.com/microsoft/vcpkg $root
+          if ($LASTEXITCODE) { exit 1 }
+          "VCPKG_INSTALLATION_ROOT=$root" >> $env:GITHUB_ENV
+
       - name: Cache vcpkg packages (Windows)
         id: vcpkg-cache
         if: runner.os == 'Windows'
         uses: actions/cache/restore@v4
         with:
-          path: C:\vcpkg\installed
+          path: ${{ runner.environment == 'self-hosted' && format('{0}\vcpkg\installed', runner.temp) || 'C:\vcpkg\installed' }}
           # Key includes the pinned vcpkg baseline (OCCT 7.9.3). Bumped from -v2
           # so the previous cache (OCCT 8.0.0, which fails to compile against the
           # pinned BambuStudio source) is NOT restored — it would shadow the pin.
@@ -1397,7 +1484,7 @@ jobs:
         if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: C:\vcpkg\installed
+          path: ${{ runner.environment == 'self-hosted' && format('{0}\vcpkg\installed', runner.temp) || 'C:\vcpkg\installed' }}
           key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}
 
       # A download that fails after hours of port builds keeps the ports that
@@ -1406,7 +1493,7 @@ jobs:
         if: failure() && runner.os == 'Windows' && steps.vcpkg-install.outcome == 'failure' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: C:\vcpkg\installed
+          path: ${{ runner.environment == 'self-hosted' && format('{0}\vcpkg\installed', runner.temp) || 'C:\vcpkg\installed' }}
           key: ${{ matrix.engine == 'orca' && 'vcpkg-x64-windows-occt801-static-patch-652d13689016f44b-cgal-orca-v9' || format('vcpkg-x64-windows-occt793-cgal-{0}-v8', matrix.engine) }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Cache compiled objects across runs. sccache intercepts compiler
@@ -1507,8 +1594,10 @@ jobs:
       # launchers (sccache#957, sccache#1097).  Ninja ships with VS
       # 2022 C++ CMake tools on the runner, but choco provides a
       # fresh, standalone binary that is immune to VS installer drift.
+      # The project's Windows machine has Ninja on the runner's PATH already
+      # (choco installs system-wide and needs an administrator).
       - name: Install Ninja (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         run: choco install ninja -y --no-progress
 
       # Ninja needs the MSVC compiler on PATH; the Visual Studio
