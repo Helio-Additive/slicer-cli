@@ -433,8 +433,7 @@ fn by_object(print: &AppliedPrint<'_>, order: &[usize]) -> Result<Vec<ToolOrderi
         print.update_to_config_by_nozzle_group_result(&group_result);
     } else {
         let config = print.config();
-        let keep_user_nozzle_map = cfg_bools(config, "handle_hotend_as_extruder").first().copied().unwrap_or(false)
-            && map_mode == FilamentMapMode::FmmNozzleManual;
+        let keep_user_nozzle_map = config.opt_bool("handle_hotend_as_extruder") && map_mode == FilamentMapMode::FmmNozzleManual;
         let used = group_result.get_used_filaments();
         let f_maps = update_used_filament_values(&cfg_ints(config, "filament_map"), &group_result.get_extruder_map(false, -1), &used);
         let f_volume_maps = update_used_filament_values(&cfg_ints(config, "filament_volume_map"), &group_result.get_volume_map(-1), &used);

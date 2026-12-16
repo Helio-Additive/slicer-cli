@@ -398,6 +398,10 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn slices_project_from_model(&self) -> bool {
+        true
+    }
+
     fn model_default_filament(&self) -> i32 {
         1
     }

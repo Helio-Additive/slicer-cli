@@ -5953,8 +5953,8 @@ impl Print {
         // Print.cpp:2037-2098, the step psWipeTower.
         if let Some(applied) = applied.as_deref_mut() {
             self.clear_wipe_tower();
-            self.feature_tools.clear();
             self.plan_tools(applied)?;
+            self.feature_tools = self.physical_region_tools();
         } else {
             crate::engine::engine().print_process_wipe_tower(self)?;
         }

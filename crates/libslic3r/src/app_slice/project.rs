@@ -288,7 +288,8 @@ fn embedded_settings(input: &Path) -> Result<Option<String>> {
 
 /// Whether `input` is sliced by [`slice_project`]: a project of Bambu Studio with its settings, sliced as it is.
 pub(super) fn takes(input: &Path, settings_override: Option<&Path>, job: &CliJobSettings<'_>) -> Result<bool> {
-    Ok(crate::faithful_gate("PROJECT_MODEL_PATH")
+    Ok(crate::engine::engine().slices_project_from_model()
+        && crate::faithful_gate("PROJECT_MODEL_PATH")
         && settings_override.is_none()
         && job.nozzle.is_none()
         && threemf_is_from_bambu_studio(input)?

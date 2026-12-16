@@ -413,6 +413,10 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn slices_project_from_model(&self) -> bool {
+        false
+    }
+
     fn model_default_filament(&self) -> i32 {
         1
     }

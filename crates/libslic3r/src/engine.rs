@@ -362,6 +362,10 @@ pub trait Engine: Send + Sync {
     /// OrcaSlicer.cpp 1374-1380).
     fn front_end_filament_switcher_off(&self) -> bool;
 
+    /// Whether a project with the engine's own settings is sliced from its loaded Model (`app_slice::project`): one
+    /// `Print::apply` over the plate's objects. An engine that says no merges the project's parts into one mesh first.
+    fn slices_project_from_model(&self) -> bool;
+
     /// The filament of an object or a part that states none, or one the project does not have: `ModelVolume::extruder_id()`
     /// (Model.cpp) and `_BBS_3MF_Importer::_load_model_from_file` (bbs_3mf.cpp). 0 stands for the filaments of the print's settings.
     fn model_default_filament(&self) -> i32;
@@ -1004,6 +1008,9 @@ mod bambu_pin {
             None
         }
         fn front_end_filament_switcher_off(&self) -> bool {
+            true
+        }
+        fn slices_project_from_model(&self) -> bool {
             true
         }
         fn model_default_filament(&self) -> i32 {
