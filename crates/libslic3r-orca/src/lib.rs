@@ -210,6 +210,14 @@ impl Engine for OrcaSlicer {
         ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
     }
 
+    fn plate_times(&self, _stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        not_ported("cli_plate_report.cpp record_plate_statistics()")
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        not_ported("PrintObjectSlice.cpp PrintObject::slice()")
+    }
+
     fn front_end_sets_filament_defaults(&self) -> bool {
         false
     }
@@ -462,6 +470,10 @@ impl Engine for OrcaSlicer {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         not_ported("PrintApply.cpp Print::apply()")
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {

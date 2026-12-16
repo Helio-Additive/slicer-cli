@@ -186,6 +186,12 @@ pub trait Engine: Send + Sync {
     /// The names of the engine in the front end's sentences and records.
     fn front_end_names(&self) -> FrontEndNames;
 
+    /// The figures of `record_plate_statistics` (cli_plate_report.cpp) the engines count in different ways.
+    fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes;
+
+    /// The percentages `PrintObject::slice()` reports (PrintObjectSlice.cpp).
+    fn slicing_status_percents(&self) -> &'static [usize];
+
     /// Whether the front end lays a run's settings over the filament options of cli_filament_config.cpp
     /// `set_default_config` as well as over `FullPrintConfig::defaults()` (cli_load_slice_inputs.cpp:1243-1253).
     fn front_end_sets_filament_defaults(&self) -> bool;
@@ -394,6 +400,10 @@ pub trait Engine: Send + Sync {
     /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
     /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
+
+    /// `PrintObject::is_support_necessary()` (PrintObject.cpp), which `generate_support_material()` asks for an object
+    /// without supports. `None`: the print warns of no object that needs them.
+    fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck>;
 
     /// What the command line says about a plate between `Print::apply` and `Print::validate`, and what it refuses there
     /// (cli_plate_print.cpp). `None`: the records `PlateFilamentNotDefined`, `MoreFilamentsThanToolheads` and
@@ -638,7 +648,7 @@ pub struct FrontEndJob<'a> {
     pub model_file: bool,
     /// The place of the prime tower was given with the job.
     pub tower_given: bool,
-    /// The objects were arranged.
+    /// `--arrange` was given with the job.
     pub arranged: bool,
     /// The plate, from 0.
     pub plate_index: usize,
@@ -940,6 +950,12 @@ mod bambu_pin {
         fn front_end_names(&self) -> super::FrontEndNames {
             super::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
         }
+        fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes {
+            crate::app_slice::plate_report::plate_times_bambu(stat)
+        }
+        fn slicing_status_percents(&self) -> &'static [usize] {
+            &[5, 10, 10, 12, 14]
+        }
         fn front_end_sets_filament_defaults(&self) -> bool {
             true
         }
@@ -1104,6 +1120,9 @@ mod bambu_pin {
         }
 
         fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
+            None
+        }
+        fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck> {
             None
         }
         fn check_applied_plate(

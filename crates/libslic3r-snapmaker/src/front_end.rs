@@ -13,6 +13,9 @@ use crate::g_code::do_export::{get_bed_temp_1st_layer_key, get_bed_temp_key};
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
 use libslic3r::app_slice::emit_event;
+use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
+use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics};
+use crate::g_code::role_to_string;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::config::c_atoi_str;
@@ -115,6 +118,16 @@ pub fn convert_flow_type_spelling(config: &mut DynamicPrintConfig, context: &mut
         false
     });
     conversions
+}
+
+/// cli_plate_report.cpp:82-112 `record_plate_statistics`, Snapmaker Orca: the time of the model keeps the purging.
+pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
+    let mode = &stat.modes[ETimeMode::Normal as usize];
+    PlateTimes {
+        filament_change_times: stat.total_filament_changes as i32,
+        main_predication: mode.time - mode.prepare_time,
+        feature_type_times: feature_type_times(stat, role_to_string),
+    }
 }
 
 /// cli_engine_events.cpp:247-304 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11305-11317).

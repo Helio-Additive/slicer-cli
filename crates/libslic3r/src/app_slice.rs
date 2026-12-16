@@ -149,6 +149,7 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 mod plate_filament_map;
 pub mod engine_events;
 pub mod plate_checks;
+pub mod plate_report;
 mod settings_file;
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
@@ -1569,6 +1570,9 @@ pub struct SliceModePlate {
     pub triangle_count: usize,
     pub total_predication: f32,
     pub main_predication: f32,
+    pub prepare_predication: f32,
+    pub warning_message: String,
+    pub warnings: Vec<serde_json::Value>,
     pub filament_change_times: i32,
     pub feature_type_times: Vec<(String, f32)>,
     pub objects: Vec<serde_json::Value>,
@@ -1601,7 +1605,7 @@ pub fn write_result_json(
     j.insert("error_string".into(), error_string.into());
     j.insert("prepare_time".into(), prepare_time_ms.into());
     j.insert("export_time".into(), export_time_ms.into());
-    j.insert("engine".into(), "bambustudio".into());
+    j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
     let summary = plates.first();
     j.insert("layer_height".into(), json!(summary.map_or(0.0f32, |p| p.layer_height) as f64));
     j.insert("wall_loops".into(), json!(summary.map_or(0, |p| p.wall_loops)));
@@ -1615,9 +1619,10 @@ pub fn write_result_json(
         plate.insert("sliced_time".into(), p.sliced_time_ms.into());
         plate.insert("sliced_time_with_cache".into(), 0.into());
         plate.insert("triangle_count".into(), p.triangle_count.into());
-        plate.insert("warning_message".into(), "".into());
+        plate.insert("warning_message".into(), p.warning_message.clone().into());
         plate.insert("total_predication".into(), json!(p.total_predication as f64));
         plate.insert("main_predication".into(), json!(p.main_predication as f64));
+        plate.insert("prepare_predication".into(), json!(p.prepare_predication as f64));
         plate.insert("filament_change_times".into(), p.filament_change_times.into());
         if !p.feature_type_times.is_empty() {
             let mut times = Map::new();
@@ -1632,7 +1637,7 @@ pub fn write_result_json(
         if !p.filaments.is_empty() {
             plate.insert("filaments".into(), Value::Array(p.filaments.clone()));
         }
-        plate.insert("warnings".into(), json!([]));
+        plate.insert("warnings".into(), p.warnings.clone().into());
         plate.insert("gcode_file".into(), p.gcode_path.clone().into());
         plate.insert("unknown_settings".into(), json!([]));
         plate.insert("settings_replaced_by_presets".into(), json!([]));
@@ -1709,27 +1714,18 @@ pub fn slice_mode_files_for_cli(
         gcode_path: gcode_path.to_string_lossy().into_owned(),
         ..Default::default()
     };
+    // The run keeps every warning of the print and names the last one (cli_plate_print.cpp:565-601).
+    plate.warnings = print.support_needs.iter().map(plate_report::support_need_warning).collect();
+    plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
     // main.cpp 5098-5130: the processor's normal-mode figures.
     if let Some((stat, densities)) = print.export_statistics() {
-        use crate::extrusion_entity::ExtrusionRole;
-        use crate::gcode::g_code_processor::{EMoveType, ETimeMode};
-        let mode = &stat.modes[ETimeMode::Normal as usize];
+        let mode = &stat.modes[crate::gcode::g_code_processor::ETimeMode::Normal as usize];
         plate.total_predication = mode.time;
-        plate.main_predication = mode.time - mode.prepare_time;
-        plate.filament_change_times = stat.total_flush_filament_changes as i32;
-        for (role, time) in &mode.roles_times {
-            if matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush) {
-                plate.main_predication -= *time;
-            }
-            if *time > 0.0 {
-                plate.feature_type_times.push((crate::extrusion_entity::role_to_string(*role).to_owned(), *time));
-            }
-        }
-        if let Some((_, time)) = mode.moves_times.iter().find(|(m, _)| *m == EMoveType::Travel) {
-            if *time > 0.0 {
-                plate.feature_type_times.push(("Travel".to_owned(), *time));
-            }
-        }
+        plate.prepare_predication = mode.prepare_time;
+        let times = crate::engine::engine().plate_times(&stat);
+        plate.main_predication = times.main_predication;
+        plate.filament_change_times = times.filament_change_times;
+        plate.feature_type_times = times.feature_type_times;
         // main.cpp 5131-5141: grams per filament, `filament_ids` naming each.
         let filament_ids: Vec<String> = print
             .raw_settings
@@ -1749,6 +1745,7 @@ pub fn slice_mode_files_for_cli(
                 "main_used_g": 0.001 * main_volume * density,
             }));
         }
+        plate_report::warn_purge_waste(&mut plate);
     }
     // main.cpp 5174-5186: every object on the plate.
     plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
@@ -2393,6 +2390,7 @@ fn cli_model_files_arranged_offsets(
 ) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
     let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
+    let tower_as_loaded = CliArrangedTower::of(&config);
     // R1055 (gate CLI_ONE_MODEL_FILE_NOT_ARRANGED, faithful): main.cpp 11205-11209 and 11339, the slice mode
     // arranges model files only when more than one printable instance was loaded
     // (`auto_arrange_model_files`). One keeps the desktop's placement on load (11028-11036, the bed centre): no
@@ -2477,26 +2475,30 @@ fn cli_model_files_arranged_offsets(
     // main.cpp 4630-4636: the tower position the arrangement clamped is the plate's from here on (the slice reads
     // it from the same config).
     // The doubles themselves (cli_arrange_floats reads them back through their 6-digit text).
-    use crate::config::ConfigOptionResolver;
-    let floats_of = |key: &str| -> Vec<f64> {
-        config
-            .option(key)
-            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>())
-            .map(|o| o.values.clone())
-            .unwrap_or_default()
-    };
-    let tower = CliArrangedTower { x: floats_of("wipe_tower_x"), y: floats_of("wipe_tower_y") };
+    // A tower it left alone stays where the settings have it, which the engine's own default may have replaced.
+    let tower = CliArrangedTower::of(&config);
+    let tower = if tower == tower_as_loaded { CliArrangedTower::default() } else { tower };
     Ok((offsets, objects, label_ids, tower))
 }
 
 /// R1040: `wipe_tower_x` / `wipe_tower_y` (one value per plate) as `cli_arrange_model_files` leaves them in its
 /// config: clamped into the plate when the tower would reach past it (main.cpp 4621-4636).
+#[derive(Default, PartialEq)]
 struct CliArrangedTower {
     x: Vec<f64>,
     y: Vec<f64>,
 }
 
 impl CliArrangedTower {
+    fn of(config: &DynamicPrintConfig) -> Self {
+        use crate::config::ConfigOptionResolver;
+        let floats_of = |key: &str| -> Vec<f64> {
+            let floats = config.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>());
+            floats.map(|o| o.values.clone()).unwrap_or_default()
+        };
+        Self { x: floats_of("wipe_tower_x"), y: floats_of("wipe_tower_y") }
+    }
+
     /// R1040 gate CLI_ARRANGE_TOWER_POSITION (faithful): main.cpp slices with the config the arrangement wrote the
     /// clamped tower position into (4630-4636, then the plate's Print::apply), so the live PrintConfig, the
     /// settings the export prints in its config block and the raw settings take it; `=0`, the settings file's
@@ -2691,9 +2693,9 @@ fn slice_stl_print_files(
             objects: inputs.len(),
             model_file: true,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
-            arranged: arrange,
+            arranged: false,
             plate_index: 0,
-            plate_id: i32::from(arrange),
+            plate_id: 0,
             filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
@@ -2909,7 +2911,7 @@ fn slice_stl_print_files(
             loaded: &crate::print::full_print_config_from_settings(arrange_settings.as_ref().unwrap_or(&settings_value)),
             config: &crate::print::full_print_config_from_settings(&settings_value),
             model: live_brim_model.as_ref(),
-            plate_id: i32::from(arrange),
+            plate_id: 0,
         })?;
     }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
@@ -2957,6 +2959,7 @@ fn slice_stl_print_files(
             info!("Progress: {}% - {}", percent, message);
         });
     }
+    print.support_need_callback = Some(plate_report::emit_support_need);
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
     // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
@@ -4891,6 +4894,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     if let Some(model) = extruders_model {
         print.set_extruders_model(model);
     }
+    print.support_need_callback = Some(plate_report::emit_support_need);
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });

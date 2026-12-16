@@ -1354,6 +1354,7 @@ impl<'a> GCode<'a> {
 
         for (idx, (print_z, layers)) in layers_to_print.iter().enumerate() {
             let layer_tools = what.tool_ordering.tools_for_layer(*print_z);
+            self.print.live.set_status(80, &format!("Generating G-code: layer {}", idx + 1));
             if what.ordering.is_some() && layer_tools.has_wipe_tower {
                 if let Some(wipe_tower) = &mut self.m_wipe_tower {
                     wipe_tower.next_layer();

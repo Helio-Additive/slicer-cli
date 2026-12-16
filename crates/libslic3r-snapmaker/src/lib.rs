@@ -278,6 +278,14 @@ impl Engine for SnapmakerOrca {
         ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
     }
 
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        front_end::plate_times(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5]
+    }
+
     fn front_end_sets_filament_defaults(&self) -> bool {
         false
     }
@@ -497,6 +505,10 @@ impl Engine for SnapmakerOrca {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        Some(support::is_support_necessary)
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {

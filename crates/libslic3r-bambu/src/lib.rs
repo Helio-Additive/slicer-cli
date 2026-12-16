@@ -204,6 +204,14 @@ impl Engine for BambuStudio {
         ::libslic3r::engine::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
     }
 
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        ::libslic3r::app_slice::plate_report::plate_times_bambu(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5, 10, 10, 12, 14]
+    }
+
     fn front_end_sets_filament_defaults(&self) -> bool {
         true
     }
@@ -432,6 +440,10 @@ impl Engine for BambuStudio {
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+        None
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
         None
     }
 
