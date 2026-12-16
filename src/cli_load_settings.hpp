@@ -143,6 +143,12 @@ struct SettingsMerge {
 /// True when the command line asks for any of the merge's inputs.
 bool wants_settings_merge(const CliOptions& o);
 
+/// Bambu Studio's automatic flush volumes for one filament the app added or
+/// changed, on every nozzle (Sidebar::auto_calc_flushing_volumes, Plater.cpp
+/// 10221-10383 at 7aff212): `config` holds the run's settings with the
+/// filaments' colours. Not on the OrcaSlicer and Snapmaker Orca builds.
+void auto_calc_flushing_volumes(Slic3r::DynamicPrintConfig& config, int filament_idx);
+
 /// The merge itself, on `print_config` (the official m_print_config), with
 /// `extra_config` the settings given as flags (filament_colour is read and
 /// taken out here, as the official does). `project_presets` are the 3MF's

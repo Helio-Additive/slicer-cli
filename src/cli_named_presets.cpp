@@ -20,6 +20,7 @@
 #include "cli_snapmaker.hpp"
 #include "desktop_presets.hpp"
 #include "cli_user_presets.hpp"
+#include "cli_load_settings.hpp"
 #ifdef ENGINE_BAMBU
 #include <cctype>
 #include <cstdio>
@@ -1052,6 +1053,25 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
             return false;
         const auto* ids = resolved->option<Slic3r::ConfigOptionStrings>("filament_settings_id");
         const size_t now = ids ? ids->values.size() : 0;
+        // The flush volumes of the physical filaments (Plater.cpp 9921-9930):
+        // a new one always (add_custom_filaments, 7416-7422), one whose
+        // colour or preset changed unless the app's "auto_calculate_flush" is
+        // "disabled"; its default is "all" (AppConfig.cpp 344-345), and the
+        // command line has no app settings.
+        {
+            std::vector<std::string> colours_before;
+            if (const auto* c = context.g_preset_config->option<Slic3r::ConfigOptionStrings>("filament_colour"))
+                colours_before = c->values;
+            const std::vector<std::string>& presets_before = named->values;
+            const auto* colours_now = resolved->option<Slic3r::ConfigOptionStrings>("filament_colour");
+            for (size_t i = 0; i < mixed.colours.size() && i < now; ++i) {
+                const bool is_new  = i >= colours_before.size() || i >= presets_before.size();
+                const bool changed = !is_new && ((colours_now && i < colours_now->values.size() && colours_before[i] != colours_now->values[i]) ||
+                                                 presets_before[i] != ids->values[i]);
+                if (is_new || changed)
+                    slicer_cli::auto_calc_flushing_volumes(*resolved, int(i));
+            }
+        }
         context.g_preset_config = std::move(resolved);
         emit_event({{"event","presets_resolved"}, {"tag","MixedFilamentsTakenFromProject"},
                     {"physical_filaments", mixed.colours.size()}, {"mixed_filaments", now - std::min(now, mixed.colours.size())},
@@ -1122,6 +1142,15 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
             multi->values[i] = colour;
     }
     const size_t now = colours->values.size();
+#ifndef ENGINE_ORCA
+    // Bambu Studio adds them with Sidebar::add_custom_filaments, which works
+    // out the flush volumes of each new filament on every nozzle (Plater.cpp
+    // 7416-7422 at 7aff212). OrcaSlicer and Snapmaker Orca add them with
+    // set_num_filaments alone and work out none (OrcaSlicer Plater.cpp
+    // 9374-9393 at 74449c7; Snapmaker Orca Plater.cpp 11888-11899 at e8f1aa0).
+    for (size_t i = have; i < now; ++i)
+        slicer_cli::auto_calc_flushing_volumes(*resolved, int(i));
+#endif
     context.g_preset_config = std::move(resolved);
     emit_event({{"event","presets_resolved"}, {"tag","FilamentsAddedForModel"},
                 {"filaments_named", have}, {"filaments", now}, {"highest_filament_used", highest},

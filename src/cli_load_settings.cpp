@@ -2516,6 +2516,97 @@ static StepResult calculate_filament_flush_matrix(const MergedExtruders& merged_
     return {};
 }
 
+#ifndef ENGINE_ORCA
+/// Sidebar::auto_calc_flushing_volumes_internal (BambuStudio Plater.cpp
+/// 10267-10383 at 7aff212) on the run's settings: the flush volumes from and
+/// to one filament on one nozzle, from the filaments' colours and ids. A
+/// mixed filament is never flushed, so its row and column stay. As there, a
+/// flush from the filament into a support filament is left as it was.
+static void auto_calc_flushing_volumes_internal(DynamicPrintConfig& config, int modify_id, int extruder_id) {
+    const auto* is_mixed = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto mixed = [is_mixed](int idx) {
+        return is_mixed != nullptr && idx >= 0 && size_t(idx) < is_mixed->values.size() && is_mixed->values[idx];
+    };
+    if (mixed(modify_id))
+        return;
+    const auto* colour_opt = config.option<ConfigOptionStrings>("filament_colour");
+    auto* matrix_opt       = config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    const auto* nozzles    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (colour_opt == nullptr || matrix_opt == nullptr || nozzles == nullptr)
+        return;
+    const size_t extruder_nums = nozzles->values.size();
+    const auto* dataset_opt = config.option<ConfigOptionIntsNullable>("nozzle_flush_dataset");
+    const int nozzle_flush_dataset =
+        dataset_opt && extruder_id >= 0 && extruder_id < int(dataset_opt->values.size()) ? dataset_opt->values[extruder_id] : 0;
+    const std::vector<double> init_matrix = get_flush_volumes_matrix(matrix_opt->values, extruder_id, extruder_nums);
+    const std::vector<std::string>& colours = colour_opt->values;
+    const std::vector<int> min_flush_volumes = get_min_flush_volumes(config, size_t(extruder_id), colours.size());
+    std::vector<std::string> filament_ids;
+    if (const auto* ids = config.option<ConfigOptionStrings>("filament_ids"))
+        filament_ids = ids->values;
+    const auto get_filament_id = [&filament_ids](int idx) {
+        return idx >= 0 && idx < int(filament_ids.size()) ? filament_ids[idx] : std::string();
+    };
+    // is_support_filament (GUI_App.cpp 9498-9523): the filament preset's own
+    // flag. Its PLA and PETG rule asks the plater's objects, which are none
+    // while the app loads the file that adds these filaments.
+    const auto* support_opt = config.option<ConfigOptionBools>("filament_is_support");
+    const auto is_support = [support_opt](int idx) {
+        return support_opt != nullptr && idx >= 0 && size_t(idx) < support_opt->values.size() && support_opt->values[idx];
+    };
+    std::vector<double> matrix = init_matrix;
+    const unsigned int number_of_extruders = (unsigned int)(std::sqrt(init_matrix.size()) + 0.001);
+    const int n = int(colours.size());
+    if (modify_id < 0 || modify_id >= n)
+        return;
+    const auto volume = [&](int from, int to, int min_flush) {
+        unsigned char a[4] = {}, b[4] = {};
+        parse_color4(colours[from], a);
+        parse_color4(colours[to], b);
+        FlushVolCalculator calculator(min_flush, g_max_flush_volume, nozzle_flush_dataset);
+        return calculator.calc_flush_vol(get_filament_id(from), get_filament_id(to), a[3], a[0], a[1], a[2], b[3], b[0], b[1], b[2]);
+    };
+    for (int i = 0; i < n; ++i) {
+        if (mixed(i))
+            continue;
+        // from to modify
+        if (i != modify_id) {
+            const int min_flush_from = i < int(min_flush_volumes.size()) ? min_flush_volumes[i] : 0;
+            int flushing_volume = 0;
+            if (is_support(modify_id))
+                flushing_volume = g_flush_volume_to_support;
+            else {
+                flushing_volume = std::max(0, volume(i, modify_id, min_flush_from));
+                if (is_support(i))
+                    flushing_volume = std::max(flushing_volume, g_min_flush_volume_from_support);
+            }
+            const size_t at = size_t(number_of_extruders) * i + modify_id;
+            if (at < matrix.size())
+                matrix[at] = flushing_volume;
+        }
+        // modify to to
+        if (i != modify_id && !is_support(i)) {
+            const int min_flush_mod = modify_id < int(min_flush_volumes.size()) ? min_flush_volumes[modify_id] : 0;
+            int flushing_volume = std::max(0, volume(modify_id, i, min_flush_mod));
+            if (is_support(modify_id))
+                flushing_volume = std::max(flushing_volume, g_min_flush_volume_from_support);
+            const size_t at = size_t(number_of_extruders) * modify_id + i;
+            if (at < matrix.size())
+                matrix[at] = flushing_volume;
+        }
+    }
+    set_flush_volumes_matrix(matrix_opt->values, matrix, extruder_id, extruder_nums);
+}
+
+void auto_calc_flushing_volumes(DynamicPrintConfig& config, int filament_idx) {
+    // Sidebar::auto_calc_flushing_volumes (Plater.cpp 10221-10254): every
+    // nozzle of the printer.
+    const auto* nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+    for (int eidx = 0; nozzles != nullptr && eidx < int(nozzles->values.size()); ++eidx)
+        auto_calc_flushing_volumes_internal(config, filament_idx, eidx);
+}
+#endif
+
 static StepResult merge_filament_colours_and_flush_volumes(LoadedSettingsPresets& presets,
         LoadedFilamentSettings& filaments, const MergedExtruders& merged_extruders,
         const ProjectFacts& facts, DynamicPrintConfig& m_print_config, DynamicPrintConfig& m_extra_config,

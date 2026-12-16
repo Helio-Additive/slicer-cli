@@ -93,6 +93,49 @@ if not eval(expr):
     sys.exit(1)
 PYEOF
 check() { python3 check.py "$1" "$2" || { show "$1"; fail "$3"; }; }
+# The flush volumes the official command line works out for the same
+# filaments and colours (calculate_filament_flush_matrix, from
+# --filament-colour), to compare a run's own with: NAME RUN [COUNT]. COUNT
+# physical filaments of RUN's G-code are given again, on a cube.
+flush_reference() {
+    local name=$1 from=$2 count=${3:-0}
+    local args
+    args=$(python3 - "$from/out/plate_1.gcode" "$count" <<'PYEOF'
+import re, shlex, sys
+g = {}
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    m = re.match(r"; ([a-z0-9_]+) = (.*)", line)
+    if m: g[m.group(1)] = m.group(2).strip()
+names = [n.strip('"') for n in g["filament_settings_id"].split(";")]
+colours = g["filament_colour"].split(";")
+n = int(sys.argv[2]) or len(names)
+out = []
+for name in names[:n]: out += ["--filament-preset", name]
+out += ["--filament-colour", ";".join(colours[:n]), "--load-filament-ids", str(n)]
+print(" ".join(shlex.quote(a) for a in out))
+PYEOF
+)
+    eval "run $name \"\$B\" cube.stl --printer-preset \"\$A1M\" $args"
+}
+# flush_matrix RUN: the G-code's flush_volumes_matrix as a list of rows.
+cat > flush.py <<'PYEOF'
+import math, re, sys
+def matrix(run):
+    for line in open(run + "/out/plate_1.gcode", encoding="utf-8", errors="replace"):
+        m = re.match(r"; flush_volumes_matrix = (.*)", line)
+        if m:
+            v = [float(x) for x in m.group(1).split(",")]
+            n = int(math.isqrt(len(v)))
+            return [v[i * n:(i + 1) * n] for i in range(n)]
+    return []
+run, ref = sys.argv[1], sys.argv[2]
+a, b = matrix(run), matrix(ref)
+k = len(b)
+sub = [row[:k] for row in a[:k]]
+print("flush %s=%s %s=%s" % (run, a, ref, b))
+sys.exit(0 if k >= 2 and sub == b and any(x > 0 for row in b for x in row) else 1)
+PYEOF
+
 # Every slice that names a printer: sliced with presets, not on engine defaults.
 with_presets='rc == 0 and "event:preset_resolution_failed" not in tags and g.get("printer_settings_id", "") not in ("", "\"\"")'
 
@@ -392,6 +435,12 @@ if [ -n "$S" ]; then
         "the run did not name the U1 project's settings it does not keep"
     check u1-on-bambu 'used() == [2] and "FilamentsAddedForModel" in tags' \
         "the U1 project's object did not keep its filament 2 on the BambuStudio engine"
+    # The filament the run added for the object: Bambu Studio works out its
+    # flush volumes from its colour when it adds it (add_custom_filaments,
+    # Plater.cpp 7416-7422 at 7aff212), the same numbers the official command
+    # line gives those two filaments and colours.
+    flush_reference u1-on-bambu-flush u1-on-bambu
+    python3 flush.py u1-on-bambu u1-on-bambu-flush || fail "the added filament's flush volumes are not the ones its colour gives"
     run u1-on-bambu-default "$B" u1-make/out/u1.3mf --printer-preset "$A1M"
     check u1-on-bambu-default "$with_presets" "a Snapmaker Orca project with only a printer named was not sliced on the BambuStudio engine"
     run u1-on-bambu-asis "$B" u1-make/out/u1.3mf
@@ -444,6 +493,11 @@ PYEOF
     check u1-mixed 'g.get("filament_is_mixed", "").replace(";", ",") == "0,0,1" and g.get("filament_mixed_components", "").split(";")[2] == "1,2"' \
         "filament 3 was not the project's mix of filaments 1 and 2"
     check u1-mixed 'used() == [1, 2]' "the object did not print in the mix's two filaments"
+    # The two physical filaments' flush volumes follow their new colours and
+    # materials (Plater.cpp 9921-9930): the numbers the official command line
+    # gives the same two filaments; the mix has none of its own.
+    flush_reference u1-mixed-flush u1-mixed 2
+    python3 flush.py u1-mixed u1-mixed-flush || fail "the project's filaments' flush volumes are not the ones their colours give"
     check u1-mixed '"1 mixed filament(s)" in ev["ProjectSettingsNotRead"][0]["message"] and "kept" in ev["ProjectSettingsNotRead"][0]["message"]' \
         "the run did not say it kept the project's mixed filament"
     # With another file in the run the project is not opened alone: no mix.
