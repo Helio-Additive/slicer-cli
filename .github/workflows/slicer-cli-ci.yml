@@ -338,6 +338,11 @@ jobs:
     runs-on: ${{ matrix.arch == 'x86_64' && fromJSON(needs.pick-runner.outputs.linux) || matrix.runner }}
     # Empty (no container) on GitHub runners.
     container: ${{ matrix.arch == 'x86_64' && needs.pick-runner.outputs.linux-container || '' }}
+    # A step with no shell runs under bash, as on the GitHub Ubuntu runner (a
+    # job container would otherwise use sh).
+    defaults:
+      run:
+        shell: bash -e {0}
     strategy:
       fail-fast: false
       matrix:
