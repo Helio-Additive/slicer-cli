@@ -33,6 +33,7 @@
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include "libslic3r/Format/ResourcePathUtils.hpp"
+#include "libslic3r/Format/ExternalMixedFilament.hpp"
 #endif
 
 #include "cli_events.hpp"
@@ -134,10 +135,11 @@ ThreeMfKind classify_3mf(const std::string& path) {
 std::string other_app_project(const std::string& path) {
 #ifdef ENGINE_BAMBU
     // Bambu Studio reads the settings of a 3MF only when its Application
-    // starts "BambuStudio-" (m_is_bbl_3mf, bbs_3mf.cpp 4575-4580 at 56a57d0;
-    // without it the importer skips project_settings.config, 2261-2271), and
-    // the app then loads "geometry data and color data only" (Plater.cpp
-    // 11880-11890). A project another app saved is therefore geometry here.
+    // starts "BambuStudio-" (m_is_bbl_3mf, bbs_3mf.cpp 4626-4631 at 7aff212;
+    // without it the importer skips project_settings.config, 2270-2281 and
+    // 2332-2334), and the app then loads "geometry data and color data only"
+    // (Plater.cpp 12660-12670). A project another app saved is therefore
+    // geometry here.
     if (!boost::algorithm::iends_with(path, ".3mf") || !zip_member_readable(path, "Metadata/project_settings.config"))
         return {};
     // Read <metadata name="Application"> with expat, the parser the engine's
@@ -542,10 +544,19 @@ void desktop_place_on_bed(Slic3r::Model& model, const Slic3r::DynamicPrintConfig
 // its geometry and colours as the app does (other_app_project): the
 // settings file, with the printer, process and filaments it names, and the
 // plates, which the app makes only from a project's settings (Plater.cpp
-// 11919-11948 at 56a57d0: without them it puts the objects on the plates it
+// 12699-12728 at 7aff212: without them it puts the objects on the plates it
 // has, PartPlateList::reload_all_objects). Each object's own settings and
 // filament stay (the importer reads Metadata/model_settings.config whatever
-// made the file, bbs_3mf.cpp 2351-2358).
+// made the file, bbs_3mf.cpp 2364-2371).
+//
+// From 2.9.2 the app makes one exception: a project it opens alone into an
+// empty scene whose settings hold mixed filaments (mixed_filament_definitions,
+// as Snapmaker Orca writes them) gives it the file's physical colours and
+// materials and those mixes (bbs_3mf.cpp 2336-2337 and 3134-3162, Plater.cpp
+// 9829-9931 and 13404-13413 at 7aff212). This engine does not make them: each
+// object keeps the filament number it names, and a mix's number prints as a
+// plain filament (add_filaments_the_model_uses). The mixes are named here,
+// counted as the app counts them (parse_external_mixed_definitions).
 static void note_other_app_project(const std::string& file, const std::string& app) {
     nlohmann::json settings = nlohmann::json::object();
     if (std::string text; read_zip_member(file, "Metadata/project_settings.config", text)) {
@@ -566,6 +577,13 @@ static void note_other_app_project(const std::string& file, const std::string& a
         parts.push_back("process '" + stated("print_settings_id").get<std::string>() + "'");
     if (stated("filament_settings_id").is_array() && !stated("filament_settings_id").empty())
         parts.push_back(std::to_string(stated("filament_settings_id").size()) + " filament(s) and their colours");
+    if (const nlohmann::json definitions = stated("mixed_filament_definitions"), colours = stated("filament_colour");
+        definitions.is_string() && colours.is_array()) {
+        const size_t mixes = Slic3r::parse_external_mixed_definitions(definitions.get<std::string>(), colours.size()).size();
+        if (mixes > 0)
+            parts.push_back(std::to_string(mixes) + " mixed filament(s), which Bambu Studio makes when it opens the project "
+                            "alone (each prints here as a plain filament)");
+    }
     if (plates > 1)
         parts.push_back(std::to_string(plates) + " plates (every object goes on one plate)");
     std::string dropped = parts.empty() ? std::string("its settings") : "its " + boost::algorithm::join(parts, ", ");

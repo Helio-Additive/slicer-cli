@@ -896,6 +896,8 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
 #endif
     // Another app's project on the Bambu Studio engine: the app does not read
     // its settings file (slicer_cli::other_app_project), so not its colours.
+    // (The app's one exception, a project with mixed filaments opened alone,
+    // is not made here; the ProjectSettingsNotRead event names its mixes.)
     std::vector<std::string> stated;
     if (std::string text; boost::algorithm::iends_with(input_file, ".3mf") && slicer_cli::other_app_project(input_file).empty() &&
                           slicer_cli::read_zip_member(input_file, "Metadata/project_settings.config", text)) {

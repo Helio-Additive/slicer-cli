@@ -1332,16 +1332,16 @@ void snapmaker_keep_data_dir(const std::string& fallback) {
 
 // Snapmaker Orca has no placeholder. A stated default it does not ship (the
 // J1's "Snapmaker J1 PLA") leaves the selection empty
-// (select_preset_by_name_strict, Preset.cpp 3281-3299 at bac6fd5; load_selections,
-// PresetBundle.cpp 1993 and 2001), and update_compatible fills it with its
-// own pick among the installed filaments, which load_selections keeps (2035;
-// 4263-4270): the first with the best PreferedFilamentsProfileMatch, where a
+// (select_preset_by_name_strict, Preset.cpp 3283-3301 at e8f1aa0; load_selections,
+// PresetBundle.cpp 1974 and 1982), and update_compatible fills it with its
+// own pick among the installed filaments, which load_selections keeps (2016;
+// 4247-4254): the first with the best PreferedFilamentsProfileMatch, where a
 // stated default scores 2 and any other 1, times 10 for a PLA ("BBS: default
-// choose PLA", 4216-4243). The app's setup guide offers only the filaments
+// choose PLA", 4200-4227). The app's setup guide offers only the filaments
 // whose printer list names the printer's model and nozzle (a filament with
 // no printer list is hidden; resources/web/guide/22/22.js 92-125 at
-// bac6fd5, the list being "[model++nozzle]" for each printer it names,
-// WebGuideDialog.cpp 1414-1432), and asks the person to tick them when the
+// e8f1aa0, the list being "[model++nozzle]" for each printer it names,
+// WebGuideDialog.cpp 1418-1436), and asks the person to tick them when the
 // model names no default_materials (the J1 names none; 22.js 410-471,
 // 503-509). Here every filament the guide offers counts as installed.
 std::string snapmaker_guide_default_filament(const Slic3r::PresetBundle& bundle, const std::vector<std::string>& declared,

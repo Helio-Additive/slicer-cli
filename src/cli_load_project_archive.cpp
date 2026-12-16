@@ -153,12 +153,13 @@ static int read_3mf_archive(const CliOptions& o, PlateOutcome& outcome, int load
 #ifdef ENGINE_ORCA
     // The loader flags as its app's project only a file whose Application it
     // knows (OrcaSlicer: Bambu Studio and OrcaSlicer, bbs_3mf.cpp 4175-4188 at
-    // f92a7c0; Snapmaker Orca: Bambu Studio and Snapmaker Orca, 3830-3836 at
-    // bac6fd5), yet it reads the settings of every 3MF (the version test that
-    // skipped them is commented out: 1980-1990 at f92a7c0, 1813-1822 at
-    // bac6fd5). The app then loads such a file as a project, with its settings
+    // 74449c7; Snapmaker Orca: Bambu Studio and Snapmaker Orca, 3830-3836 at
+    // e8f1aa0), yet it reads the settings of every 3MF (the version test that
+    // skipped them is commented out: 1980-1990 at 74449c7, 1813-1822 at
+    // e8f1aa0). The app then loads such a file as a project, with its settings
     // and plates, unless it is a PrusaSlicer one (OrcaSlicer Plater.cpp
-    // 9365-9370 at f92a7c0; Snapmaker Orca Plater.cpp 11830-11835 at bac6fd5).
+    // 9309-9312 and 9366-9371 at 74449c7; Snapmaker Orca Plater.cpp 11911-11916
+    // at e8f1aa0).
     // So one fork's project, read by the other, is a project here too: the
     // printer change and the plates then work as for the app's own.
     if (result && !is_bbl_3mf && config.has("printer_settings_id") && !config.opt_string("printer_settings_id").empty())

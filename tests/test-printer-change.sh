@@ -357,6 +357,26 @@ PYEOF
     run u1-big-asis "$B" u1-big.3mf
     check u1-big-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"]' \
         "a Snapmaker Orca project with a model over 64 MiB was taken for a Bambu Studio project"
+    # A project with a mixed filament: Bambu Studio 2.9.2 makes the mix when it
+    # opens the project alone; this engine does not, and says so. A project
+    # without one names none.
+    python3 - <<'PYEOF'
+import json, zipfile
+with zipfile.ZipFile("u1-make/out/u1.3mf") as zin, zipfile.ZipFile("u1-mixed.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            assert len(d["filament_colour"]) == 2, d["filament_colour"]
+            d["mixed_filament_definitions"] = "1,2,1,1,50"
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+    run u1-mixed "$B" u1-mixed.3mf --printer-preset "$A1M"
+    check u1-mixed "$with_presets and \"1 mixed filament(s)\" in ev[\"ProjectSettingsNotRead\"][0][\"message\"]" \
+        "the run did not name the mixed filament of another app's project it does not make"
+    check u1-on-bambu '"mixed filament" not in ev["ProjectSettingsNotRead"][0]["message"]' \
+        "a project with no mixed filament was said to have one"
     pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
 fi
 

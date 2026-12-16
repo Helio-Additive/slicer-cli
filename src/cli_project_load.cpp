@@ -74,9 +74,9 @@ static bool same_value_repeated(const Slic3r::ConfigOption* a, const Slic3r::Con
 // filament setting), the value at the position whose variant name and, where
 // the list has one, extruder or filament number match the extruder's
 // (DynamicPrintConfig::get_index_for_extruder, BambuStudio PrintConfig.cpp
-// 9133-9165 at 56a57d0, OrcaSlicer PrintConfig.cpp 10832 at f92a7c0; a
+// 9438-9470 at 7aff212, OrcaSlicer PrintConfig.cpp 10853 at 74449c7; a
 // printer_options_with_variant_2 setting holds two values per variant, the
-// call's stride 2, PresetBundle.cpp 170 at 56a57d0, 270 at f92a7c0). The
+// call's stride 2, PresetBundle.cpp 359 at 7aff212, 472 at 74449c7). The
 // printed configuration states the variant and number of each value it holds,
 // so the file's value is narrowed by the same match.
 static bool narrowed_file_value_printed(const std::string& key, const Slic3r::ConfigOption& stated,
