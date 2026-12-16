@@ -613,6 +613,10 @@ impl Engine for SnapmakerOrca {
         shortest_path::extrusion_entity_has_endpoints(entity)
     }
 
+    fn chain_segments_exact(&self) -> Option<::libslic3r::engine::ChainSegments> {
+        None
+    }
+
     /// Slicing.cpp:62-181.
     fn slicing_parameters_create_from_config(
         &self,

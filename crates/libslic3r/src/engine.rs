@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+/// The function [`Engine::chain_segments_exact`] answers with: the segments in their order, with whether each is reversed.
+pub type ChainSegments = fn(&[[f64; 2]], &[bool], Option<&[f64; 2]>) -> Vec<(usize, bool)>;
+
 /// The function [`Engine::triangle_mesh_slicer_coplanar_edges`] answers with.
 pub type CoplanarEdges = fn(&crate::normal_utils::indexed_triangle_set, &[crate::triangle_mesh::Vec3i], &[f64; 16]) -> Vec<bool>;
 
@@ -492,6 +495,10 @@ pub trait Engine: Send + Sync {
     /// The entities that `chain_and_reorder_extrusion_entities()` (ShortestPath.cpp) keeps: it erases the others before it
     /// chains.
     fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool;
+
+    /// `chain_segments_exact()` (ShortestPath.cpp of OrcaSlicer): the shortest chain of 2 to 4 segments, from the first and the
+    /// last point of each, whether it may be reversed, and the point to start near. `None`: the engine chains them greedily.
+    fn chain_segments_exact(&self) -> Option<ChainSegments>;
 
     /// `SlicingParameters::create_from_config()` (Slicing.cpp): the layer heights, the gaps and the raft of one object. The
     /// grid and the single nozzle are Bambu Studio's multi-diameter layering, the compensation is
@@ -1138,6 +1145,9 @@ mod bambu_pin {
         }
         fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool {
             crate::shortest_path::extrusion_entity_has_endpoints_bambu(entity)
+        }
+        fn chain_segments_exact(&self) -> Option<ChainSegments> {
+            None
         }
         fn slicing_parameters_create_from_config(
             &self,

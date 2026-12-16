@@ -237,6 +237,12 @@ where
                     &pt_to_vec2d(start_near.unwrap()),
                 );
         out.push((0, reversed));
+    } else if let Some(chain_segments_exact) = crate::engine::engine().chain_segments_exact().filter(|_| num_segments <= 4) {
+        // Orca: so few segments are cheap to chain exactly. The first one is then not always the one nearest start_near.
+        let end_points: Vec<[f64; 2]> =
+            (0..num_segments).flat_map(|i| [pt_to_vec2d(&end_point_func(i, true)), pt_to_vec2d(&end_point_func(i, false))]).collect();
+        let could_reverse: Vec<bool> = (0..num_segments).map(&could_reverse_func).collect();
+        out = chain_segments_exact(&end_points, &could_reverse, start_near.map(pt_to_vec2d).as_ref());
     } else {
         // ShortestPath.cpp:96-101
         // End points of segments for the KD tree closest point search.
@@ -1464,7 +1470,7 @@ where
 // chaining lambdas use. The Rust port stores a `Vec<ExtrusionEntityType>` enum, so the
 // `ee->first_point()` / `ee->last_point()` / `ee->is_loop()` / `ee->can_reverse()` /
 // `ee->reverse()` calls dispatch over the enum instead of through a vtable.
-pub(crate) fn entity_first_point(ee: &ExtrusionEntityType) -> Point {
+pub fn entity_first_point(ee: &ExtrusionEntityType) -> Point {
     match ee {
         ExtrusionEntityType::Path(p) => p.first_point(),
         ExtrusionEntityType::MultiPath(m) => m.first_point(),
@@ -1474,7 +1480,7 @@ pub(crate) fn entity_first_point(ee: &ExtrusionEntityType) -> Point {
     }
 }
 
-pub(crate) fn entity_last_point(ee: &ExtrusionEntityType) -> Point {
+pub fn entity_last_point(ee: &ExtrusionEntityType) -> Point {
     match ee {
         ExtrusionEntityType::Path(p) => p.last_point(),
         ExtrusionEntityType::MultiPath(m) => m.last_point(),
@@ -1484,13 +1490,13 @@ pub(crate) fn entity_last_point(ee: &ExtrusionEntityType) -> Point {
     }
 }
 
-fn entity_is_loop(ee: &ExtrusionEntityType) -> bool {
+pub fn entity_is_loop(ee: &ExtrusionEntityType) -> bool {
     // ExtrusionEntity.hpp:165 `virtual bool is_loop() const { return false; }`
     // ExtrusionEntity.hpp:506 (ExtrusionLoop) `bool is_loop() const override { return true; }`
     matches!(ee, ExtrusionEntityType::Loop(_))
 }
 
-fn entity_can_reverse(ee: &ExtrusionEntityType) -> bool {
+pub fn entity_can_reverse(ee: &ExtrusionEntityType) -> bool {
     match ee {
         // ExtrusionEntity.hpp:166 default + ExtrusionPath::can_reverse() (m_can_reverse).
         ExtrusionEntityType::Path(p) => p.can_reverse(),

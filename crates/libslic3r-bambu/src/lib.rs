@@ -529,6 +529,10 @@ impl Engine for BambuStudio {
         ::libslic3r::shortest_path::extrusion_entity_has_endpoints_bambu(entity)
     }
 
+    fn chain_segments_exact(&self) -> Option<::libslic3r::engine::ChainSegments> {
+        None
+    }
+
     fn slicing_parameters_create_from_config(
         &self,
         print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,

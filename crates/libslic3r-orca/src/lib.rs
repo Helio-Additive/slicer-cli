@@ -16,6 +16,7 @@ pub mod extrusion_line;
 pub mod flow;
 pub mod front_end;
 pub mod fuzzy_skin;
+pub mod gcode;
 pub mod interlocking_generator;
 pub mod layer;
 pub mod layer_region;
@@ -31,6 +32,7 @@ pub mod print_config;
 pub mod print_object;
 pub mod print_object_slice;
 pub mod print_region;
+pub mod shortest_path;
 pub mod slicing;
 pub mod triangle_mesh_slicer;
 pub mod variable_width;
@@ -574,7 +576,12 @@ impl Engine for OrcaSlicer {
     }
 
     fn extrusion_entity_has_endpoints(&self, entity: &::libslic3r::extrusion_entity::ExtrusionEntityType) -> bool {
-        libslic3r_snapmaker::shortest_path::extrusion_entity_has_endpoints(entity)
+        shortest_path::extrusion_entity_has_endpoints(entity)
+    }
+
+    /// ShortestPath.cpp:101-139
+    fn chain_segments_exact(&self) -> Option<::libslic3r::engine::ChainSegments> {
+        Some(shortest_path::chain_segments_exact)
     }
 
     fn slicing_parameters_create_from_config(
