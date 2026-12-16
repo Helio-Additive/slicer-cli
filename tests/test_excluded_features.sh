@@ -448,8 +448,10 @@ else:
     # the preset's, and are named too.
     WANT_REPLACED='["sparse_infill_density"]'
     # Bambu: the edit moves brim_type off the fixture's own changed list, so
-    # the preset's brim type is used, and that is named too.
-    [ "$ENGINE" = bambu ] && WANT_REPLACED='["brim_type", "filament_cost", "sparse_infill_density"]'
+    # the preset's brim type is used, and that is named too. From Bambu Studio
+    # 2.9.2 the PLA presets state an Engineering Plate temperature (55, was 0
+    # as the fixture saved it: 7ead3450), so those two are replaced and named.
+    [ "$ENGINE" = bambu ] && WANT_REPLACED='["brim_type", "eng_plate_temp", "eng_plate_temp_initial_layer", "filament_cost", "sparse_infill_density"]'
     if [ "$REPLACED" = "$WANT_REPLACED $WANT_REPLACED" ]; then
         record "own-project-result-names-only-what-printed-differently" 1
     else
