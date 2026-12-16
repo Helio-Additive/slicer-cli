@@ -1279,11 +1279,30 @@ int load_project_archive(CliRunContext& context, const CliOptions& o, LoadedProj
         // The length rule of PresetBundle::load_config_file_config, on the
         // project's settings before any filament file rewrites them
         // (BambuStudio.cpp 2541-2550 at 7aff212).
-        // The rule reads the file's own values: the run's settings start from
-        // the engine defaults, which state extruder_variant_list for a file
-        // that does not (upstream's config holds only what the file states).
-        if (project_settings_json(input_file).contains("extruder_variant_list") &&
-            !Slic3r::filament_variant_lengths_valid(config)) {
+        // The rule reads the file's own values (upstream's config holds only
+        // what the file states): the run's settings start from the engine
+        // defaults and are already sized per filament here.
+        Slic3r::DynamicPrintConfig file_lengths;
+        {
+            const json file_settings = project_settings_json(input_file);
+            for (const char* key : {"extruder_variant_list", "filament_colour", "filament_extruder_variant", "filament_self_index"}) {
+                const auto it = file_settings.find(key);
+                if (it == file_settings.end() || !it->is_array())
+                    continue;
+                std::vector<std::string> values;
+                for (const auto& v : *it)
+                    values.push_back(v.is_string() ? v.get<std::string>() : v.dump());
+                if (std::string(key) == "filament_self_index") {
+                    std::vector<int> ints;
+                    for (const std::string& v : values)
+                        ints.push_back(std::atoi(v.c_str()));
+                    file_lengths.set_key_value(key, new Slic3r::ConfigOptionInts(ints));
+                } else {
+                    file_lengths.set_key_value(key, new Slic3r::ConfigOptionStrings(values));
+                }
+            }
+        }
+        if (!Slic3r::filament_variant_lengths_valid(file_lengths)) {
             const std::string why = "The project's filament settings do not fit together: filament_extruder_variant and "
                                     "filament_self_index do not hold one entry per filament. Open and save the project in "
                                     "Bambu Studio";
