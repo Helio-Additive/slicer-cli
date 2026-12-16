@@ -1144,10 +1144,8 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    // FIDELITY-NOTE: only `GCode::set_object_info` gives a PrintObject its id, and it returns at once for a
-                    // printer of Bambu Lab. The C++ then writes a member without a value, another number in every run.
-                    let object_id = if self.is_bbl_printer() { 0 } else { inst.object_idx };
-                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, inst.id);
+                    let (object_id, copy_id) = if self.has_object_info() { (inst.object_idx, inst.id) } else { (0, 0) };
+                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, copy_id);
                     if self.m_config.boolean("gcode_label_objects") {
                         gcode += "; printing ";
                         gcode += &object_label;

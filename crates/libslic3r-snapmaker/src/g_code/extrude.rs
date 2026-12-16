@@ -1,6 +1,6 @@
 //! GCode.cpp:7226-7782 and 7845-8646: layer changes and the extrusion of loops, paths, infill and support.
 
-use super::{role_number, role_to_string, ETags, ExportResult, GCode};
+use super::{role_number, role_to_string, ETags, ExportResult, GCode, Thrown};
 use crate::config_access::ConfigAccess;
 use crate::extruder::cpp_min;
 use crate::extrusion_entity::extrusion_loop_sloped;
@@ -740,7 +740,7 @@ impl<'a> GCode<'a> {
             ExtrusionRole::GapFill => self.process_flow_value("gap_infill_speed"),
             ExtrusionRole::SupportMaterial => self.process_flow_value("support_speed"),
             ExtrusionRole::SupportMaterialInterface => self.process_flow_value("support_interface_speed"),
-            _ => return Err("Invalid speed".into()),
+            _ => return Err(Thrown::invalid_argument("Invalid speed".to_owned())),
         })
     }
 

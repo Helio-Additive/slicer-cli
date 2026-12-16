@@ -728,7 +728,7 @@ impl WipeTower2 {
             if idx_tool + 1 == tools.len() {
                 // Last tool should not be unloaded, but it should be wiped enough to become of a pure color.
                 let previous = tools[idx_tool.saturating_sub(1)] as usize;
-                let wipe_volume = self.wipe_volumes[previous][tool];
+                let wipe_volume = self.wipe_volumes.get(previous).and_then(|volumes| volumes.get(tool)).copied().unwrap_or(0.);
                 self.toolchange_wipe(&mut writer, &cleaning_box, wipe_volume);
             } else {
                 // Ram the hot material out of the melt zone, retract the filament into the cooling tubes and let it cool.

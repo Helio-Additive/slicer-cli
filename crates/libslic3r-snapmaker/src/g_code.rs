@@ -57,6 +57,10 @@ impl Thrown {
     pub fn slicing_error(message: &str) -> Self {
         Self { kind: "N6Slic3r12SlicingErrorE", message: message.to_owned() }
     }
+
+    pub fn invalid_argument(message: String) -> Self {
+        Self { kind: "N6Slic3r15InvalidArgumentE", message }
+    }
 }
 
 impl From<String> for Thrown {

@@ -5,7 +5,7 @@
 //! (1413-1592).
 
 use super::travel::{check_add_eol, custom_gcode_changes_tool};
-use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint};
+use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint, Thrown};
 use crate::config_access::ConfigAccess;
 use crate::g_code_writer::{gcode_flavor, is_approx, GCodeWriter, LiftType};
 use crate::gcode::print_extents;
@@ -393,11 +393,10 @@ impl<'a> WipeTowerIntegration<'a> {
 
     fn check_new_tool(&self, function: &str, tcr: &ToolChangeResult, new_extruder_id: i32) -> ExportResult<()> {
         if new_extruder_id != -1 && new_extruder_id != tcr.new_tool {
-            return Err(format!(
+            return Err(Thrown::invalid_argument(format!(
                 "Error: WipeTowerIntegration::{function} unexpected toolchange: layer_idx={} tool_change_idx={} requested={new_extruder_id} expected={} initial={}",
                 self.m_layer_idx, self.m_tool_change_idx, tcr.new_tool, tcr.initial_tool
-            )
-            .into());
+            )));
         }
         Ok(())
     }

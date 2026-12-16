@@ -414,7 +414,11 @@ impl Print<'_> {
         );
 
         // Set the extruder & material properties at the wipe tower object.
-        for i in 0..number_of_extruders {
+        // FIDELITY-NOTE: the raft below an object with a mixed filament has that filament's number, which is higher than those
+        // the tower knows. The C++ then reads past the end of its filaments and finds what a vector that grew has left there:
+        // in most runs the settings of a filament. Here it gets those of the first one, as in every list of the settings.
+        let tools = tool_ordering.all_extruders().iter().max().map_or(0, |&last| last as usize + 1);
+        for i in 0..number_of_extruders.max(tools) {
             wipe_tower.set_extruder(i, config);
         }
 

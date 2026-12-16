@@ -638,6 +638,11 @@ fn get_extruders_order(wipe_volumes: &[Vec<f32>], mut all_extruders: Vec<u32>, s
         None => all_extruders[0],
     };
 
+    // FIDELITY-NOTE: the start can be a mixed filament, the one the layer below was left with (raft layers have the filament of
+    // the object's walls). The C++ checks the layer's own filaments only and reads past the end of the volumes for it. What
+    // it finds there is small or the same for all, so that no filament is preferred.
+    let wipe_volume = |from: u32, to: u32| wipe_volumes.get(from as usize).and_then(|volumes| volumes.get(to as usize)).copied().unwrap_or(0.);
+
     let count = all_extruders.len();
     let iterations = 1_usize << count;
     let final_state = iterations - 1;
@@ -647,7 +652,7 @@ fn get_extruders_order(wipe_volumes: &[Vec<f32>], mut all_extruders: Vec<u32>, s
     for state in (1..iterations).step_by(2) {
         for target in (0..count).filter(|target| state >> target & 1 == 1) {
             for mid_point in (0..count).filter(|mid_point| state >> mid_point & 1 == 1) {
-                let tmp = cache[state - (1 << target)][mid_point] + wipe_volumes[all_extruders[mid_point] as usize][all_extruders[target] as usize];
+                let tmp = cache[state - (1 << target)][mid_point] + wipe_volume(all_extruders[mid_point], all_extruders[target]);
                 if cache[state][target] > tmp {
                     cache[state][target] = tmp;
                     prev[state][target] = mid_point as i32;
