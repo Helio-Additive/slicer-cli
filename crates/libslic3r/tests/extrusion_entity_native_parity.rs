@@ -114,7 +114,7 @@ fn read_entity(t: &mut Tok) -> ExtrusionEntityType {
     match t.s() {
         "P" => ExtrusionEntityType::Path(read_pathw(t)),
         // ExtrusionEntity.hpp:436 `ExtrusionMultiPath(const ExtrusionPaths &paths)`: m_can_reverse stays true
-        "M" => ExtrusionEntityType::MultiPath(ExtrusionMultiPath { paths: read_pathsw(t), can_reverse: true }),
+        "M" => ExtrusionEntityType::MultiPath(ExtrusionMultiPath { paths: read_pathsw(t), can_reverse: true, inset_idx: -1 }),
         "L" => ExtrusionEntityType::Loop(ExtrusionLoop::new(read_pathsw(t), ExtrusionLoopRole::new())),
         "K" => ExtrusionEntityType::Collection(Box::new(read_collection(t))),
         other => panic!("unknown entity {other}"),
@@ -345,19 +345,19 @@ fn extrusion_entity_matches_the_pin() {
                 }
                 "MPL" => {
                     let want = t.d();
-                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true };
+                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true, inset_idx: -1 };
                     let got = mp.length();
                     check("multipath.length", got.to_bits() == want.to_bits(), case, format!("{got:e} vs {want:e}"));
                 }
                 "MPMIN" => {
                     let want = t.d();
-                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true };
+                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true, inset_idx: -1 };
                     let got = mp.min_mm3_per_mm();
                     check("multipath.min_mm3_per_mm", got.to_bits() == want.to_bits(), case, format!("{got:e} vs {want:e}"));
                 }
                 "MPPL" => {
                     let want = t.pts();
-                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true };
+                    let mp = ExtrusionMultiPath { paths: paths.clone(), can_reverse: true, inset_idx: -1 };
                     check("multipath.as_polyline", mp.as_polyline().points() == &want[..], case, String::new());
                 }
                 "KIN" => {
