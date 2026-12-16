@@ -424,6 +424,11 @@ pub(super) fn slice_project(
     print.set_extruders_model(plate);
     print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}"));
     applied.set_BBL_Printer(print.is_bbl_printer());
+    if applied.is_sequential_print() {
+        // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them. The checks below make
+        // prints of their own.
+        crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+    }
     print.set_sliced_objects(sliced_objects(&mut applied, &object_config, &region_config, filaments)?);
 
     if let Some(event) = clearance_event.as_deref() {
