@@ -23,7 +23,7 @@
 #include "libslic3r/Format/objparser.hpp"
 #ifdef ENGINE_BAMBU
 #include <boost/algorithm/string.hpp>
-#include <boost/regex.hpp>
+#include <regex>
 #include <boost/locale.hpp>
 #include <assimp/DefaultIOSystem.h>
 #include <assimp/Importer.hpp>
@@ -146,10 +146,10 @@ std::string other_app_project(const std::string& path) {
     // metadata come before its <resources>, so only that head is searched.
     const size_t head_end = model_xml.find("<resources");
     const std::string head = model_xml.substr(0, head_end == std::string::npos ? std::min<size_t>(model_xml.size(), 1 << 20) : head_end);
-    static const boost::regex application(
+    static const std::regex application(
         R"(<metadata\b[^>]*\bname\s*=\s*(["'])Application\1[^>]*>\s*([^<]*?)\s*</metadata>)");
-    boost::smatch found;
-    const std::string name = boost::regex_search(head, found, application) ? found[2].str() : std::string();
+    std::smatch found;
+    const std::string name = std::regex_search(head, found, application) ? found[2].str() : std::string();
     if (boost::algorithm::starts_with(name, "BambuStudio-"))
         return {};
     return name.empty() ? std::string("an app that does not name itself") : name;
