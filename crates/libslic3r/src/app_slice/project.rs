@@ -324,6 +324,8 @@ fn project_settings(
         if let project_presets::DesktopLoad::Rebased(mut rebased) = loaded {
             project_presets::keep_file_nozzle_map(&mut rebased, &file);
             file = *rebased;
+            // src/cli_load_slice_inputs.cpp:222-224: the saved tower back inside the plate.
+            cli_put_tower_inside_plate(&mut file, plate, plate_index, project.plates.len().max(1));
             value = project_presets::settings_of_config(&file);
         }
     }

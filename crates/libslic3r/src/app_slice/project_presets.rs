@@ -96,9 +96,11 @@ pub(super) fn settings_of_config(config: &DynamicPrintConfig) -> Value {
     let mut settings = serde_json::Map::new();
     for key in config.keys() {
         let Some(option) = config.option(&key) else { continue };
-        let value = match option.as_vector_base().map(|vector| vector.vserialize()) {
-            Some(Ok(elements)) => Value::Array(elements.into_iter().map(Value::String).collect()),
-            _ => Value::String(config.opt_serialize(&key).unwrap_or_default()),
+        // The text of a setting keeps six digits; a number the front end worked out has more.
+        let exact = option.as_any().downcast_ref::<ConfigOptionFloats>().map(|o| o.values.iter().map(f64::to_string).collect());
+        let value = match exact.or_else(|| option.as_vector_base().and_then(|vector| vector.vserialize().ok())) {
+            Some(elements) => Value::Array(Vec::<String>::into_iter(elements).map(Value::String).collect()),
+            None => Value::String(config.opt_serialize(&key).unwrap_or_default()),
         };
         settings.insert(key, value);
     }

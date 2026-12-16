@@ -460,6 +460,10 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        false
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         not_ported("Layer.cpp Layer::make_perimeters()")
     }

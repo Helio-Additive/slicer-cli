@@ -403,6 +403,10 @@ pub trait Engine: Send + Sync {
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
 
+    /// Whether the front end puts the prime tower back inside the plate when it loads a project or model files
+    /// (cli_load_slice_inputs.cpp `put_project_towers_inside_plate`).
+    fn front_end_puts_towers_inside_plate(&self) -> bool;
+
     /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
     /// `correct_filament_volume_line`).
     fn front_end_states_filament_volume_in_cm3(&self) -> bool;
@@ -1053,6 +1057,9 @@ mod bambu_pin {
             true
         }
         fn front_end_states_filament_volume_in_cm3(&self) -> bool {
+            true
+        }
+        fn front_end_puts_towers_inside_plate(&self) -> bool {
             true
         }
         fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {

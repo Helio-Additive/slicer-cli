@@ -444,6 +444,10 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        true
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         this.make_perimeters_in_object_bambu(object_layers)
     }

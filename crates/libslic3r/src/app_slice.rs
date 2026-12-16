@@ -2685,6 +2685,9 @@ fn slice_stl_print_files(
     } else {
         None
     };
+    if !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
+        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs))?;
+    }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
     // the front end's config before align_per_filament_config_vectors (11596) and Print::apply widen the
@@ -3312,6 +3315,22 @@ impl std::fmt::Display for PlateNozzleDiameterRefusal {
 }
 
 impl std::error::Error for PlateNozzleDiameterRefusal {}
+
+/// src/cli_arrange_geometry.cpp:363-396 `arrange_plate_extruders` with `collect_plate_tool_changes` (317-340): the
+/// filaments of the plate's objects and of its tool changes.
+fn arrange_plate_extruders_of_plate(model: &crate::model::Model, full_config: &DynamicPrintConfig, plate_index: usize) -> Vec<i32> {
+    use crate::config::ConfigOptionResolver;
+    let mut plate_extruders = arrange_plate_extruders(model, full_config);
+    let colours = full_config.option("filament_colour").and_then(|o| o.as_vector_base()).map_or(0, |v| v.size() as i32);
+    if let Some(info) = model.plates_custom_gcodes.get(&(plate_index as i32)) {
+        plate_extruders.extend(
+            info.gcodes.iter().filter(|item| item.gcode_type == crate::custom_g_code::Type::ToolChange && item.extruder <= colours).map(|item| item.extruder),
+        );
+    }
+    plate_extruders.sort_unstable();
+    plate_extruders.dedup();
+    plate_extruders
+}
 
 /// main.cpp 3767-3880 `arrange_plate_extruders` (Bambu arm): the 1-based filaments of the plate's printable
 /// instances: each volume's extruders (ModelVolume::get_extruders with the global feature filaments), the height
@@ -9089,8 +9108,8 @@ fn cli_arrange_instance_totally_inside(
 }
 
 /// main.cpp 4021-4146 `arrange_estimate_wipe_tower_size` (PartPlate::estimate_wipe_tower_size, Bambu
-/// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with the official command line's
-/// `legacy_behavior` and no global model: the tower's width, depth and height for `plate_extruder_size`
+/// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with `legacy_behavior` as the official
+/// command line passes it (the desktop does not) and no global model: the tower's width, depth and height for `plate_extruder_size`
 /// filaments over the objects that lie wholly on the plate. The filament-change length, filament diameter
 /// and extra rib length are `FullPrintConfig::defaults()`'s, as the plate's fresh Print holds them.
 #[allow(clippy::too_many_arguments)]
@@ -9104,10 +9123,10 @@ fn cli_arrange_estimate_wipe_tower_size(
     enable_wrapping_detection: bool,
     plate_box: &crate::bounding_box::BoundingBoxf3,
     exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+    legacy_behavior: bool,
 ) -> crate::geometry::Vec3d {
     use crate::config::ConfigOptionResolver;
     use crate::gcode::wipe_tower::WipeTower;
-    let legacy_behavior = true;
     let mut wipe_tower_size = crate::geometry::Vec3d::zero();
     let mut layer_height: f64 = 0.08f32 as f64; // hard code layer height
     let mut max_height: f64 = 0.0;
@@ -9293,6 +9312,7 @@ fn cli_assemble_tower_inside_plate(
         wipe.wrapping,
         &plate_box,
         &cli_arrange_exclude_boxes(config),
+        true,
     );
     // libslic3r.h:77 WIPE_TOWER_MARGIN
     let margin = 15.0f64 as f32;
@@ -9308,6 +9328,98 @@ fn cli_assemble_tower_inside_plate(
     }
     cli_arrange_set_floats_at(config, "wipe_tower_x", plate_index, x);
     cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, y);
+}
+
+/// src/cli_project_load.cpp:13-48 `project_load_tower_inside_plate` and `project_load_tower_positions_per_plate`, with
+/// src/cli_load_slice_inputs.cpp:137-180 `put_project_towers_inside_plate` for the plate sliced: the tower of plate
+/// `plate_index` of `plate_count` put back inside the area every nozzle reaches, as Bambu Studio does when it opens a
+/// project. `model` holds the plate's objects, on the plate.
+fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::model::Model, plate_index: usize, plate_count: usize) {
+    use crate::config::ConfigOptionResolver;
+    let area = cli_arrange_points(config, "printable_area");
+    if area.len() < 3 || plate_index >= plate_count {
+        return;
+    }
+    let reach = cli_tower_reach_box(config, &area);
+    let height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.);
+    let plate_box = crate::bounding_box::BoundingBoxf3::new_from_points(
+        crate::geometry::Vec3d::new(reach.min.x, reach.min.y, 0.),
+        crate::geometry::Vec3d::new(reach.max.x, reach.max.y, height),
+    );
+    let wipe = cli_tower_wipe_params(config);
+    let exclude = cli_arrange_exclude_boxes(config);
+
+    let mut positions = Vec::new();
+    for key in ["wipe_tower_x", "wipe_tower_y"] {
+        if !config.has(key) {
+            return;
+        }
+        let mut values = cli_arrange_floats(config.option(key));
+        if let Some(&front) = values.first().filter(|_| values.len() < plate_count) {
+            values.resize(plate_count, front);
+            let mut option = crate::config::ConfigOptionFloats::new();
+            option.values = values.clone();
+            config.set_key_value(key, Box::new(option));
+        }
+        positions.push(values);
+    }
+    if positions.iter().any(|values| values.len() <= plate_index) {
+        return;
+    }
+    let tower_size = |filaments: i32| {
+        cli_arrange_estimate_wipe_tower_size(
+            model, config, wipe.width as f64, wipe.volume, wipe.extruder_count, filaments, wipe.wrapping, &plate_box, &exclude, false,
+        )
+    };
+    let is_zero = |tower: &crate::geometry::Vec3d| {
+        crate::libslic3r::is_approx(tower.x, 0.0, None) || crate::libslic3r::is_approx(tower.y, 0.0, None)
+    };
+    let mut tower = tower_size(arrange_plate_extruders_of_plate(model, config, plate_index).len() as i32);
+    if is_zero(&tower) {
+        tower = tower_size(2);
+    }
+    if is_zero(&tower) {
+        return;
+    }
+    // libslic3r.h:77 WIPE_TOWER_MARGIN, BuildVolume::SceneEpsilon
+    let (m, eps) = (15.0, crate::libslic3r::EPSILON);
+    let (lo_x, lo_y) = (reach.min.x - eps + m, reach.min.y - eps + m);
+    let hi_x = lo_x.max(reach.max.x + eps - tower.x - m);
+    let hi_y = lo_y.max(reach.max.y + eps - tower.y - m);
+    let clamp = |v: f64, lo: f64, hi: f64| (v as f32).clamp(lo as f32, hi as f32);
+    cli_arrange_set_floats_at(config, "wipe_tower_x", plate_index, clamp(positions[0][plate_index], lo_x, hi_x));
+    cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, clamp(positions[1][plate_index], lo_y, hi_y));
+}
+
+/// src/cli_load_slice_inputs.cpp:1411-1434: model files take the tower place of the printer's process, which is set for
+/// one or two filaments; with the filaments the model uses the tower can be wider and must be inside the plate all the
+/// same. Gate CLI_MODEL_FILES_TOWER_INSIDE_PLATE.
+fn put_tower_of_model_files_inside_plate(
+    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf],
+) -> Result<()> {
+    if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
+        return Ok(());
+    }
+    let model = if inputs.len() == 1 {
+        live_model_from_desktop_placement(&desktop_place_stl(mesh, settings), settings, "")
+    } else {
+        let mut model = cli_model_files_model(inputs)?;
+        cli_model_files_desktop_cells(&mut model, settings);
+        model
+    };
+    let mut config = crate::print::full_print_config_from_settings(settings);
+    let towers = |config: &DynamicPrintConfig| {
+        use crate::config::ConfigOptionResolver;
+        ["wipe_tower_x", "wipe_tower_y"].map(|key| cli_arrange_floats(config.option(key)))
+    };
+    let before = towers(&config);
+    cli_put_tower_inside_plate(&mut config, &model, 0, 1);
+    for ((key, old), new) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(before).zip(towers(&config)) {
+        if old != new {
+            settings[key] = serde_json::Value::Array(new.iter().map(|v| serde_json::Value::String(v.to_string())).collect());
+        }
+    }
+    Ok(())
 }
 
 /// main.cpp 4547-4651 (Bambu build): the prime tower as a fixed item of the arrangement (BambuStudio.cpp
@@ -9375,6 +9487,7 @@ fn cli_arrange_add_wipe_tower_item(
         enable_wrapping_detect,
         &plate_box,
         &exclude_boxes,
+        true,
     );
     let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
     let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };

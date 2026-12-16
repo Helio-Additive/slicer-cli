@@ -508,6 +508,10 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        false
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         layer::make_perimeters(this, object_layers)
     }
