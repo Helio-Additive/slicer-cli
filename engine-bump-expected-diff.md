@@ -73,4 +73,30 @@ branch OrcaSlicer f397dfb7 changes (slicer-cli never ported project refresh).
 
 ## Old against new: the real projects
 
-See the pull request for the run on its final head.
+231 real projects, each sliced as it is (`--slice 1`) by the Linux package of
+`main` and of this branch, on the engine that made it: 167 Bambu Studio, 29
+OrcaSlicer, 35 Snapmaker Orca.
+
+- No project changed its layer count. No project that sliced before refuses
+  now, and none that refused before slices now.
+- One OrcaSlicer project on a printer other than Bambu Lab's changed refusal:
+  -61 (plate does not suit the filament) is now -103 (filament cannot print
+  on that plate's first layer), from 43c34c8c. The other 22 refusals are the
+  same on both.
+- Print time: median change 0.0% on Bambu Studio and OrcaSlicer, +2.2% on
+  Snapmaker Orca. Larger moves, explained by the settings each G-code header
+  records:
+  - Bambu Studio, 25 of 155 past 1% (-14% to +10%): the system presets
+    changed (`machine_max_jerk_z` 3 to 1, filament fan and pre-cooling values,
+    `eng_plate_temp` 0 to 55, 7ead3450), and automatic filament grouping on
+    multi-nozzle printers changed (2273faba, 0b795f68).
+  - OrcaSlicer, 4 of 21 past 1% (-13% to -2%): support-only filaments go to
+    the Bowden nozzle of a dual-nozzle printer (7c74e7d6), and Bambu Lab arcs
+    are timed as one move (bf41994f).
+  - Snapmaker Orca, 27 of 33 past 1% (+1% to +22%): new cooling slowdown,
+    overhang and short-travel acceleration settings (b070bcf) and profiles
+    02.03.09 (`internal_solid_infill_pattern`, `nozzle_type`, renamed U1
+    filament and process presets).
+- Filament used: one Snapmaker project -1.8%; the rest within 1%.
+- No G-code is byte-identical: every engine changed code that reaches the
+  G-code, and Bambu Studio's G-code is not byte-deterministic.
