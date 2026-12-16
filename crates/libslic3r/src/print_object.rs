@@ -57,6 +57,42 @@ use std::sync::{
     Arc,
 };
 
+mod bridge_over_infill;
+mod vertical_shells;
+
+/// `PrintBase::throw_if_canceled()`
+fn throw_if_canceled(this: &PrintObject) -> Result<()> {
+    if this.canceled.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
+}
+
+/// `this->m_layers[layer]->m_regions[region_id]->flow(role)`
+fn flow(layer: &Layer, region_id: usize, role: crate::flow::FlowRole) -> Result<crate::flow::Flow> {
+    layer.regions()[region_id].flow(role, layer.height)
+}
+
+/// `this->printing_region(region_id).config()`
+fn printing_region_config(this: &PrintObject, region_id: usize) -> &crate::region_config::PrintRegionConfig {
+    this.printing_region(region_id).expect("a printing region of the object").config()
+}
+
+/// `to_polygons(const Surfaces &)`, `to_polygons(const SurfacesPtr &)`
+fn surfaces_to_polygons<'a>(surfaces: impl IntoIterator<Item = &'a crate::surface::Surface>) -> Polygons {
+    surfaces.into_iter().flat_map(|s| s.expolygon.to_polygons()).collect()
+}
+
+/// `to_expolygons(const Surfaces &)`, `to_expolygons(const SurfacesPtr &)`
+fn surfaces_to_expolygons<'a>(surfaces: impl IntoIterator<Item = &'a crate::surface::Surface>) -> crate::geometry::ExPolygons {
+    surfaces.into_iter().map(|s| s.expolygon.clone()).collect()
+}
+
+/// `surfaces_append(Surfaces &dst, ExPolygons &&src, SurfaceType surfaceType)`
+fn surfaces_append(dst: &mut crate::surface::Surfaces, src: crate::geometry::ExPolygons, surface_type: crate::surface::SurfaceType) {
+    dst.extend(src.into_iter().map(|expolygon| crate::surface::Surface::new(surface_type, expolygon)));
+}
+
 // PrintObject step IDs
 // Print.hpp:101-106
 /// Print.hpp:101
@@ -2541,6 +2577,9 @@ impl PrintObject {
 
         // SLICE_PHASE_TIMING (R392): time prepare_infill's sub-steps to locate the
         // Majora bottleneck (the ~35s is here, not in MMS segmentation).
+        // PREPARE_INFILL_PIN (faithful): discover_vertical_shells and bridge_over_infill on polygons in scaled units, as
+        // PrintObject.cpp 2301-2685 and 3036-3890 have them; =0 gives the earlier bodies.
+        let pin_shells = crate::faithful_gate("PREPARE_INFILL_PIN");
         let __pi_t = crate::probe_enabled("SLICE_PHASE_TIMING");
         let mut __pi: Vec<(&'static str, f64)> = Vec::new();
         macro_rules! pi_phase {
@@ -2594,7 +2633,7 @@ impl PrintObject {
         /// C++: this->discover_vertical_shells();
         /// C++: m_print->throw_if_canceled();
         crate::stage_dump::pp_typed("b_prepfill", &self.layers);
-        pi_phase!("discover_vertical_shells", self.discover_vertical_shells()?);
+        pi_phase!("discover_vertical_shells", if pin_shells { vertical_shells::discover_vertical_shells(self)? } else { self.discover_vertical_shells()? });
         crate::stage_dump::pp_typed("c_vshell", &self.layers);
         // TOPDBG (diagnostics only, env-gated): Top state after discover_vertical_shells.
         if crate::debug::topdbg::enabled() {
@@ -2681,7 +2720,7 @@ impl PrintObject {
         /// PrintObject.cpp:721-723
         /// C++: this->bridge_over_infill();
         /// C++: m_print->throw_if_canceled();
-        pi_phase!("bridge_over_infill", self.bridge_over_infill()?);
+        pi_phase!("bridge_over_infill", if pin_shells { bridge_over_infill::bridge_over_infill(self)? } else { self.bridge_over_infill()? });
         crate::stage_dump::pp_typed("g_bridge", &self.layers);
         if self.canceled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(crate::Error::Cancelled);

@@ -146,6 +146,7 @@ pub mod clipper2;
 pub mod clipper2_utils;
 pub mod clipper2_z;
 pub mod clipper2_z_utils;
+pub mod clipper_calls;
 pub mod clipper_utils;
 pub mod clipper_z;
 pub mod clipper_z_utils;

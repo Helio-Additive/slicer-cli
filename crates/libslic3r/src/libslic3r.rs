@@ -30,6 +30,15 @@ pub fn scaled_epsilon() -> f64 {
     EPSILON / scaling_factor()
 }
 
+/// `std::sort(v.begin(), v.end(), less)` of libc++ over elements that are no plain values: the positions are sorted, then
+/// the elements are put in that order.
+pub fn std_sort<T>(v: &mut Vec<T>, mut less: impl FnMut(&T, &T) -> bool) {
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    crate::clipper::libcxx_sort(&mut order, &mut |a: &usize, b: &usize| less(&v[*a], &v[*b]));
+    let mut elements: Vec<Option<T>> = std::mem::take(v).into_iter().map(Some).collect();
+    v.extend(order.into_iter().filter_map(|i| elements[i].take()));
+}
+
 /// libslic3r.h:63 `static constexpr double RESOLUTION = 0.0125;` (mm)
 pub const RESOLUTION: f64 = 0.0125;
 
