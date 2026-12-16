@@ -232,7 +232,8 @@ static void place_geometry_inputs(const CliOptions& o, bool first_call, bool geo
 
 static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions& o, RunPlatePlan& plate_plan,
             PlateOutcome& outcome, bool calib_self_geometry, bool first_call, bool trailing_port,
-            bool assemble_input, Slic3r::DynamicPrintConfig& config, LoadedProject& loaded_project) {
+            bool assemble_input, Slic3r::DynamicPrintConfig& config, LoadedProject& loaded_project,
+            RunSettings& run_settings) {
     auto& model = loaded_project.model;
     auto& is_bbl_3mf = loaded_project.is_bbl_3mf;
     auto& plate_data = loaded_project.plate_data;
@@ -271,6 +272,8 @@ static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions
     bool imported_positions = false;
     if (first_call && !calib_self_geometry) {
         slicer_cli::StepResult refused;
+        const Slic3r::ConfigOption* tower_before = config.option("enable_prime_tower");
+        const std::unique_ptr<Slic3r::ConfigOption> tower_was(tower_before ? tower_before->clone() : nullptr);
         if (!slicer_cli::import_positions(o, is_bbl_3mf, model, config, plate_data, imported_positions, refused)) {
             std::cerr << "Error: " << refused.message << "\n";
             set_outcome_failure(outcome, refused.code, refused.message);
@@ -280,6 +283,14 @@ static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions
         // project's plate pictures no longer show it.
         if (imported_positions)
             context.objects_arranged = true;
+        // The file's prime tower switch is the run's, as the official sets
+        // it in m_print_config (PositionConfigImport.cpp 140-141, called
+        // with it from BambuStudio.cpp 5544-5545 at 7aff212): every plate's
+        // configuration is rebuilt from the run's base, so a switch the file
+        // changed goes there.
+        if (const Slic3r::ConfigOption* tower = config.option("enable_prime_tower");
+            imported_positions && tower != nullptr && (tower_was == nullptr || !(*tower == *tower_was)))
+            run_settings.base.set_key_value("enable_prime_tower", tower->clone());
     }
     if (first_call && (trailing_port || global_arrange || imported_positions) && !calib_self_geometry) {
         std::set<int> used_filaments;
@@ -763,7 +774,7 @@ int slice_one_plate(CliRunContext& context, const CliOptions& o, Slic3r::Calib_P
         place_geometry_inputs(o, first_call, inputs.geometry_input, inputs.geometry_only_3mf, config, model);
         if (build_plate_arrangement_plan(context, o, rs.layout, outcome,
                 calib_self_geometry, first_call, inputs.trailing_port, inputs.assemble_input,
-                config, rs.project) != 0)
+                config, rs.project, rs.settings) != 0)
             return 1;
         PreparedPlate prepared{context, o, rs.project, rs.settings, rs.layout, rs.progress, rs.outputs,
                                config, project_settings, outcome};

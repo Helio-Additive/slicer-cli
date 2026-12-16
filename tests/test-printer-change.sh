@@ -15,6 +15,7 @@
 #     stays on; one colour in every slot turns it off, as the official does;
 #   - a maker's "prime tower off" does not carry to a printer with another
 #     number of extruders;
+#   - a prime tower the --import-positions file turns on prints on the plate;
 #   - a per-variant list that the print only narrowed to the plate's own
 #     variants is not reported as replaced by the presets;
 #   - another app's project is sliced by the BambuStudio engine for the
@@ -221,6 +222,20 @@ check toweroff '"enable_prime_tower" in ev["MakerSettingsKept"][0]["not_kept"] a
     "the prime tower setting that did not stay was not reported"
 check toweroff "$tower_inside" "the prime tower was left outside the P1S bed after the printer change"
 pass "the prime tower follows the new printer across a change of extruder count"
+
+# --import-positions turns the prime tower on for the run, as the official
+# sets it in the print config every plate is sliced with: with --slice 0 the
+# plate is sliced in its own call after the positions are read, and the
+# tower stays on there.
+printf '%s' '{"type": "bbs_arrange_config", "plates": [{"plate_index": 0, "objects": [], "prime_tower": {"enabled": true}}]}' > tower-on.json
+mkdir -p tower-import
+set +e
+"$B" tower-off.3mf --import-positions tower-on.json --slice 0 --outputdir tower-import/out > tower-import/stdout 2> tower-import/stderr
+echo $? > tower-import/rc
+set -e
+check tower-import 'rc == 0 and g.get("enable_prime_tower") == "1" and "PositionsImported" in tags' \
+    "the prime tower the positions file turned on was off when the plate was sliced"
+pass "--import-positions turns the prime tower on for every plate it slices"
 
 # --- 2b. the old printer's nozzles and plate maps stay with the old printer --
 # An H2C holds seven nozzles: one, and a rack of six. Its project sliced for
