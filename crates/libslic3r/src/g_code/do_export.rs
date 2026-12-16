@@ -596,7 +596,7 @@ impl<'a> GCode<'a> {
 
         // Set initial fan speed for the first layers.
         if print.config().int_at("close_fan_the_first_x_layers", initial_extruder_id as usize) != 0 {
-            let part_fan_init = print.config().float_at("first_x_layer_part_fan_speed", initial_extruder_id as usize) as i32;
+            let part_fan_init = print.config().int_at("first_x_layer_part_fan_speed", initial_extruder_id as usize);
             let gcode = self.m_writer.set_fan(part_fan_init as u32);
             self.file_write(&gcode);
             self.close_additional_fans();

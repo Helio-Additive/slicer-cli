@@ -423,6 +423,7 @@ pub(super) fn slice_project(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}"));
+    applied.set_BBL_Printer(print.is_bbl_printer());
     print.set_sliced_objects(sliced_objects(&mut applied, &object_config, &region_config, filaments)?);
 
     if let Some(event) = clearance_event.as_deref() {
