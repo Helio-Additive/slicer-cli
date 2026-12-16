@@ -256,7 +256,7 @@ with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("two-plates.3mf", "w", 
 PYEOF
 printf '%s' '{"type": "bbs_arrange_config", "plate_count": 2, "plates": []}' > two-plates-positions.json
 run import-plate1 "$B" two-plates.3mf --import-positions two-plates-positions.json
-check import-plate1 'rc == 0 and "PositionsImported" in tags and [p.get("plate_id") for p in r.get("sliced_plates", [])] == [1]' \
+check import-plate1 'rc == 0 and "PositionsImported" in tags and [p.get("id") for p in r.get("sliced_plates", [])] == [1]' \
     "--import-positions with --slice 1 did not slice plate 1 alone"
 pass "--import-positions keeps the plate --slice names"
 
