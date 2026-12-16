@@ -86,7 +86,7 @@ jobs:
           # share of the machine's memory.
           if jq -e 'index("helio-linux")' <<<"$idle" >/dev/null 2>&1; then
             linux='["self-hosted","helio-linux"]'
-            container='{"image":"ubuntu:22.04","options":"--memory=8g --memory-swap=8g"}'
+            container='{"image":"ubuntu:22.04","options":"--memory=8500m --memory-swap=8500m"}'
           fi
           if jq -e 'index("helio-windows")' <<<"$idle" >/dev/null 2>&1; then
             windows='["self-hosted","helio-windows"]'
@@ -383,6 +383,8 @@ jobs:
             sudo ca-certificates git curl wget zstd xz-utils bzip2 zip unzip file jq \
             python3 perl patch rsync build-essential pkg-config lsb-release tzdata locales
           echo "USER=$(id -un)" >> "$GITHUB_ENV"
+          # The machine's network drops connections now and then: retry downloads.
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
 
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
@@ -852,10 +854,11 @@ jobs:
         # ubuntu-22.04 has 4, windows-2022 has 4. Use 4 across the matrix
         # (extra jobs queue, not contend) to keep the BBS source compile
         # (~1500 .cpp files) under an hour.
-        # The project's Linux machine builds the three engines at once: 5 jobs
-        # each on its 16 threads, inside the 8 GB container share.
+        # The project's Linux machine builds the three engines at once, 4 jobs
+        # each inside an 8.5 GB container share (OrcaSlicer at 5 jobs went past
+        # 8 GB).
         if: runner.os != 'Windows'
-        run: cmake --build build --config Release --parallel ${{ runner.environment == 'self-hosted' && 5 || 4 }}
+        run: cmake --build build --config Release --parallel 4
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 16
@@ -1347,6 +1350,8 @@ jobs:
           git clone --quiet --depth 1 https://github.com/microsoft/vcpkg $root
           if ($LASTEXITCODE) { exit 1 }
           "VCPKG_INSTALLATION_ROOT=$root" >> $env:GITHUB_ENV
+          # Later steps call vcpkg by name, as the GitHub image has it on PATH.
+          $root >> $env:GITHUB_PATH
 
       - name: Cache vcpkg packages (Windows)
         id: vcpkg-cache
