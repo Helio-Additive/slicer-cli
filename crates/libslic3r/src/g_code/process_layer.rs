@@ -24,13 +24,20 @@ use crate::gcode::tool_ordering::{wiping_entity_id, LayerTools, MixedSubLayerGro
 use crate::geometry::{Point, Vec2d};
 use crate::layer::Layer;
 use crate::libslic3r::{cpp_max, cpp_min, scaling_factor, EPSILON};
-use crate::print::faithful::{Print, PrintObject, PrintStatistics, SupportLayer};
+use crate::print::faithful::{Print, PrintInstance, PrintObject, PrintStatistics, SupportLayer};
 use crate::print_config::enums::{BedTempFormula, PrintSequence, PrinterStructure, TimelapseType, ZHopType};
 use crate::print_config::GCodeFlavor;
 use crate::shortest_path::chain_print_object_instances;
 
 /// An instance of an object of the print: their places in `Print::objects()` and `PrintObject::instances()`.
 pub type PrintInstanceAt = (usize, usize);
+
+/// Where the print keeps an instance.
+pub(super) fn instance_at(print: &Print, instance: &PrintInstance) -> PrintInstanceAt {
+    let instances = print.m_objects[instance.print_object].instances();
+    let at = instances.iter().position(|other| std::ptr::eq(other, instance)).expect("an instance of its object");
+    (instance.print_object, at)
+}
 
 /// GCode.hpp:485-496 `struct InstanceToPrint`
 #[derive(Clone, Copy)]
@@ -623,15 +630,8 @@ impl<'a> GCode<'a> {
             .filter(|(_, object)| !(object.islands.is_empty() && object.support.is_none_or(|support| support.entities.is_empty())))
             .map(|(obj_idx, _)| print.get_object(obj_idx))
             .collect();
-        let new_ordering: Vec<PrintInstanceAt> = chain_print_object_instances(&print_objects, Some(&wt_pos))
-            .into_iter()
-            .rev()
-            .map(|instance| {
-                let instances = print.m_objects[instance.print_object].instances();
-                let at = instances.iter().position(|other| std::ptr::eq(other, instance)).expect("an instance of its object");
-                (instance.print_object, at)
-            })
-            .collect();
+        let new_ordering: Vec<PrintInstanceAt> =
+            chain_print_object_instances(&print_objects, Some(&wt_pos)).into_iter().rev().map(|instance| instance_at(print, instance)).collect();
         sort_print_object_instances(print, objects_by_extruder, layers, Some(&new_ordering), single_object_instance_idx)
     }
 

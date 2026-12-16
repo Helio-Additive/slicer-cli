@@ -2611,14 +2611,20 @@ impl TimeProcessor {
     /// supplies the time, layer-count and filament summaries. Pre-heating runs
     /// in the context-aware postprocessor.
     pub fn post_process(&self, gcode: &str) -> String {
-        self.post_process_first_pass(gcode, None)
+        self.post_process_first_pass(gcode, None, &[])
     }
 
     /// GCodeProcessor.cpp:571-1032  the first pass of `TimeProcessor::post_process`
     /// (`gcode_time_handler` over `gcode_process`): the `M73` lines before the moves, and, when
     /// `offsets` is given, the `offsets` vector the pass fills (:1014-1015, :1028-1031): per input
-    /// line id (1-based, :929-931) the number of lines inserted before it.
-    pub fn post_process_first_pass(&self, gcode: &str, mut offsets: Option<&mut Vec<(u32, u32)>>) -> String {
+    /// line id (1-based, :929-931) the number of lines inserted before it. `header_lines` are the lines that
+    /// replace the layer number and used filament placeholders (see `GCodeProcessor::header_lines`).
+    pub fn post_process_first_pass(
+        &self,
+        gcode: &str,
+        mut offsets: Option<&mut Vec<(u32, u32)>>,
+        header_lines: &[(ETags, String)],
+    ) -> String {
         use crate::g_code_reader::GCodeLine;
         let machines = &self.machines;
         // :589-592
@@ -2679,6 +2685,11 @@ impl TimeProcessor {
             // process_placeholders compares the text after the first byte.
             if (progress_tags || printer_time) && gcode_line.as_bytes().get(1) == Some(&b'_') {
                 let tag = gcode_line[1..].trim_end_matches('\n');
+                // GCodeProcessor.cpp 723-766
+                if let Some((_, text)) = header_lines.iter().find(|(t, _)| tag == reserved_tag(*t)) {
+                    out.push_str(text);
+                    continue;
+                }
                 let first = tag == reserved_tag(ETags::FirstLineM73Placeholder);
                 // GCodeProcessor.cpp 701–720, 790–793. Each enabled mode contributes
                 // a line. Only the first/last M73 placeholders record an extra offset.
@@ -3505,6 +3516,22 @@ impl GCodeProcessor {
     /// GCodeProcessor.hpp `const NozzleStatusRecorder &get_nozzle_status() const`
     pub fn get_nozzle_status(&self) -> &crate::multi_nozzle_utils::NozzleStatusRecorder {
         &self.m_nozzle_status_recorder
+    }
+
+    /// GCodeProcessor.cpp:721-766: the lines `TimeProcessor::post_process` writes in place of the placeholders of
+    /// the layer number and of the used filament, from the context `finalize(true)` gives it (`m_layer_id`,
+    /// `m_used_filaments`, `m_filament_lists`). `filament_lists` is what `set_filaments` received.
+    pub fn header_lines(&self, filament_lists: &[crate::extruder::Extruder]) -> Vec<(ETags, String)> {
+        let lists: Vec<(usize, f64, f64)> =
+            filament_lists.iter().map(|f| (f.id() as usize, f.filament_diameter(), f.filament_density())).collect();
+        let [length, volume, weight] =
+            crate::print::used_filament_lines(&self.m_result.print_statistics.total_volumes_per_extruder, &lists);
+        vec![
+            (ETags::TotalLayerNumberPlaceholder, format!("; total layer number: {}\n", self.m_layer_id)),
+            (ETags::UsedFilamentLengthPlaceholder, length),
+            (ETags::UsedFilamentVolumePlaceholder, volume),
+            (ETags::UsedFilamentWeightPlaceholder, weight),
+        ]
     }
 
     /// GCodeProcessor.hpp `const Result& get_result() const`.
@@ -7900,6 +7927,9 @@ pub struct TimeProcessContext {
     pub extruder_types: Vec<crate::extruder::ExtruderType>,
     pub nozzle_diameter: Vec<f64>,
     pub filament_variant_rows: FilamentVariantRows,
+    /// What `total_layer_num`, `used_filaments` and `filament_lists` give: the lines in place of the header's
+    /// placeholders (`GCodeProcessor::header_lines`). Empty when the header has the numbers already.
+    pub header_lines: Vec<(ETags, String)>,
 }
 
 impl TimeProcessContext {
@@ -7973,6 +8003,7 @@ impl TimeProcessContext {
             extruder_types: extruder_type.iter().map(|&v| ExtruderType::from_i32(v)).collect(),
             nozzle_diameter: cfg_floats(config, "nozzle_diameter"),
             filament_variant_rows: rows,
+            header_lines: Vec::new(),
         }
     }
 }
@@ -8955,7 +8986,7 @@ impl TimeProcessor {
         use crate::g_code_reader::GCodeLine;
         // first pass: the M73 lines and their offsets
         let mut offsets: Vec<(u32, u32)> = Vec::new();
-        let text1 = self.post_process_first_pass(gcode, Some(&mut offsets));
+        let text1 = self.post_process_first_pass(gcode, Some(&mut offsets), &context.header_lines);
 
         // :1318-1327 moves' gcode ids moved by the inserted lines
         let mut moves: Vec<MoveVertexTime> = moves_in.to_vec();

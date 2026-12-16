@@ -17748,6 +17748,31 @@ pub fn header_used_filament_lines(
     total_volumes_per_filament: &std::collections::BTreeMap<usize, f64>,
     filament_lists: &[(usize, f64, f64)],
 ) -> String {
+    let [length, volume, weight] = used_filament_lines(total_volumes_per_filament, filament_lists);
+    let replacements = [
+        ("; total filament length [mm] : ", length),
+        ("; total filament volume [cm^3] : ", volume),
+        ("; total filament weight [g] : ", weight),
+    ];
+    let mut out = String::with_capacity(header.len() + 256);
+    let mut done = [false; 3];
+    for line in header.split_inclusive('\n') {
+        match replacements.iter().position(|(prefix, _)| line.starts_with(prefix)) {
+            Some(i) if !done[i] => {
+                done[i] = true;
+                out.push_str(&replacements[i].1);
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The three lines of GCodeProcessor.cpp:728-766: the length, the volume and the weight of the used filaments.
+pub(crate) fn used_filament_lines(
+    total_volumes_per_filament: &std::collections::BTreeMap<usize, f64>,
+    filament_lists: &[(usize, f64, f64)],
+) -> [String; 3] {
     // :661-673 format_filament_used_info
     let format_filament_used_info = |info: &str, val_per_extruder: &std::collections::BTreeMap<usize, f64>| -> String {
         let mut buf = format!("; {} : ", info);
@@ -17779,23 +17804,11 @@ pub fn header_used_filament_lines(
         let length = volume / (std::f64::consts::PI * (half * half));
         *total_length_per_extruder.entry(filament_id).or_insert(0.0) += length;
     }
-    let replacements = [
-        ("; total filament length [mm] : ", format_filament_used_info("total filament length [mm]", &total_length_per_extruder)),
-        ("; total filament volume [cm^3] : ", format_filament_used_info("total filament volume [cm^3]", &total_volume_per_extruder)),
-        ("; total filament weight [g] : ", format_filament_used_info("total filament weight [g]", &total_weight_per_extruder)),
-    ];
-    let mut out = String::with_capacity(header.len() + 256);
-    let mut done = [false; 3];
-    for line in header.split_inclusive('\n') {
-        match replacements.iter().position(|(prefix, _)| line.starts_with(prefix)) {
-            Some(i) if !done[i] => {
-                done[i] = true;
-                out.push_str(&replacements[i].1);
-            }
-            _ => out.push_str(line),
-        }
-    }
-    out
+    [
+        format_filament_used_info("total filament length [mm]", &total_length_per_extruder),
+        format_filament_used_info("total filament volume [cm^3]", &total_volume_per_extruder),
+        format_filament_used_info("total filament weight [g]", &total_weight_per_extruder),
+    ]
 }
 
 #[cfg(test)]

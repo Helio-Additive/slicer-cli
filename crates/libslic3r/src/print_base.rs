@@ -1063,7 +1063,7 @@ pub struct PrintBaseModel {
 }
 
 /// `boost::lexical_cast<std::string>(double)`: `%.17g` (`lcast_get_precision<double>()`).
-fn lexical_cast_double(v: f64) -> String {
+pub(crate) fn lexical_cast_double(v: f64) -> String {
     crate::locales_utils::general_format(v, 17)
 }
 

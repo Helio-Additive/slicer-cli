@@ -1562,6 +1562,28 @@ pub fn recalculate_layer_time_postproc(
     layer_time
 }
 
+/// CoolingBuffer.cpp:259-350 `float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments>
+/// &per_extruder_adjustments)`, with the logic Bambu Studio has.
+pub(crate) fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PostProcAdjustments]) -> f32 {
+    cooling_buffer::CoolingBuffer { m_cooling_logic_proportional: false }.calculate_layer_slowdown(per_extruder_adjustments)
+}
+
+/// Smoothing.cpp:68-87 `float SmoothCalculator::recaculate_layer_time(int layer_id,
+/// std::vector<PerExtruderAdjustments> &extruder_adjustments)`: the layer's time is the sum of the sums of its
+/// extruders (`collection_line_times_of_extruder`), in single precision.
+pub(crate) fn recaculate_layer_time(
+    smoother: &mut crate::gcode::smoothing::SmoothCalculator,
+    layer_id: usize,
+    extruder_adjustments: &mut [PostProcAdjustments],
+) -> f32 {
+    recalculate_layer_time_postproc(smoother, layer_id, extruder_adjustments);
+    let mut layer_time = 0.0f32;
+    for extruder in extruder_adjustments.iter() {
+        layer_time += extruder.lines.iter().fold(0.0f32, |time, line| time + line.time);
+    }
+    layer_time
+}
+
 /// Legacy wrapper: process a single layer's G-code (backwards compatible).
 /// Creates a temporary GCodeEditorState and processes in one shot.
 pub fn process_layer_gcode(
