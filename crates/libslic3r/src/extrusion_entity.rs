@@ -948,6 +948,9 @@ pub struct ExtrusionLoop {
     /// The number of the wall this is, from the outside, -1 where nothing sets it. Only Snapmaker Orca's walls do
     /// (its ExtrusionEntity.hpp:142 `int inset_idx = -1`).
     pub inset_idx: i32,
+    /// OrcaSlicer's ExtrusionEntity.hpp `bool print_after_infill`: the G-code writer holds the loop back until the infill is
+    /// down. Only its walls set it.
+    pub print_after_infill: bool,
 }
 
 /// ExtrusionEntity.hpp:523-528 `struct ClosestPathPoint`
@@ -966,6 +969,7 @@ impl ExtrusionLoop {
             loop_role: role,
             customize_flag: CustomizeFlag::None,
             inset_idx: -1,
+            print_after_infill: false,
         }
     }
 
@@ -980,6 +984,7 @@ impl ExtrusionLoop {
             loop_role: role,
             customize_flag: flag,
             inset_idx: -1,
+            print_after_infill: false,
         }
     }
 
@@ -990,6 +995,7 @@ impl ExtrusionLoop {
             loop_role: role,
             customize_flag: CustomizeFlag::None,
             inset_idx: -1,
+            print_after_infill: false,
         }
     }
 

@@ -3,6 +3,7 @@
 
 use libslic3r::arachne::utils::extrusion_junction::ExtrusionJunction;
 use libslic3r::arachne::utils::extrusion_line::ExtrusionLine;
+use libslic3r::arachne::wall_tool_paths::SimplifyTolerances;
 use libslic3r::{Coord, Line, Point};
 
 use crate::libslic3r::SCALING_FACTOR;
@@ -61,6 +62,24 @@ pub fn simplify(
     allowed_error_distance_squared: Coord,
     maximum_extrusion_area_deviation: Coord,
 ) {
+    let tolerances = SimplifyTolerances {
+        smallest_length_squared: (0.025 / SCALING_FACTOR) as i64,
+        colinear_height_squared: (0.001 / SCALING_FACTOR) as i64,
+        colinear_distance: 0.001 / SCALING_FACTOR,
+        intersection_distance_in_double: false,
+    };
+    simplify_with(this, smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation, &tolerances)
+}
+
+/// The text of `ExtrusionLine::simplify()` with the three limits OrcaSlicer has changed as arguments.
+/// `intersection_distance_in_double` is not read.
+pub fn simplify_with(
+    this: &mut ExtrusionLine,
+    smallest_line_segment_squared: Coord,
+    allowed_error_distance_squared: Coord,
+    maximum_extrusion_area_deviation: Coord,
+    tolerances: &SimplifyTolerances,
+) {
     let is_closed = this.is_closed;
     let junctions = &this.junctions;
     let size = junctions.len();
@@ -103,7 +122,7 @@ pub fn simplify(
         accumulated_area_removed += removed_area_next;
 
         let length2 = squared_norm(current.p - previous.p);
-        if length2 < (0.025 / SCALING_FACTOR) as i64 {
+        if length2 < tolerances.smallest_length_squared {
             // Segments this short are always removed. The width in this case doesn't matter that much.
             continue;
         }
@@ -118,9 +137,9 @@ pub fn simplify(
         // where L is twice the area.
         let height_2 = (area_removed_so_far as f64 * area_removed_so_far as f64 / base_length_2 as f64) as i64;
         let extrusion_area_error = calculate_extrusion_area_deviation_error(&previous, &current, &next);
-        if height_2 <= (0.001 / SCALING_FACTOR) as i64 // Almost exactly colinear (barring rounding errors).
+        if height_2 <= tolerances.colinear_height_squared // Almost exactly colinear (barring rounding errors).
             // Make sure that height_2 is not small because of cancellation of positive and negative areas
-            && Line::distance_to_infinite(current.p, previous.p, next.p) <= 0.001 / SCALING_FACTOR
+            && Line::distance_to_infinite(current.p, previous.p, next.p) <= tolerances.colinear_distance
             // We shouldn't remove middle junctions of colinear segments if the area changed for the C-P segment is
             // exceeding the maximum allowed
             && extrusion_area_error <= maximum_extrusion_area_deviation

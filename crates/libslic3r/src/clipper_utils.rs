@@ -195,6 +195,9 @@ pub fn xor(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
 /// (e.g. `float(scale_(width/2)) + scaled_epsilon`), rounded to f32 as the `float`
 /// parameter does.
 pub fn offset_polyline(polyline: &Polyline, delta_scaled: CoordF) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::OffsetPolyline::offset(polyline, delta_scaled as f32, crate::clipper::JoinType::jtSquare, 0., crate::clipper::EndType::etOpenButt);
+    }
     clib_polygons_from_paths(&offset_polyline_path(
         &clib_path_of_points(polyline.points()),
         (delta_scaled as f32) as f64,
@@ -220,6 +223,9 @@ pub fn offset_polyline_miter(
     delta_scaled: CoordF,
     miter_limit: CoordF,
 ) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::OffsetPolyline::offset(polyline, delta_scaled as f32, crate::clipper::JoinType::jtMiter, miter_limit, crate::clipper::EndType::etOpenButt);
+    }
     clib_polygons_from_paths(&offset_polyline_path(
         &clib_path_of_points(polyline.points()),
         (delta_scaled as f32) as f64,
@@ -1958,6 +1964,12 @@ pub fn offset_expolygons_clib_raw_scaled_counted(
     delta_scaled: CoordF,
     join_type: OffsetJoinType,
 ) -> (Vec<Polygon>, usize) {
+    if cpp::clipper2().is_some() {
+        let offsets: Vec<Vec<Polygon>> =
+            expolygons.iter().map(|e| cpp::Offset::offset(e, delta_scaled as f32, clib_join_type(clib_join_code(join_type)), CLIB_MITER_LIMIT)).filter(|o| !o.is_empty()).collect();
+        let collected = offsets.len();
+        return (offsets.into_iter().flatten().collect(), collected);
+    }
     let mut out: Vec<Polygon> = Vec::new();
     let mut collected = 0usize;
     for expoly in expolygons {
@@ -1976,6 +1988,10 @@ fn offset_expolygons_clib_impl(
     delta_is_scaled: bool,
     join_type: OffsetJoinType,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        let delta = if delta_is_scaled { delta } else { delta * crate::units_per_mm() };
+        return cpp::OffsetEx::offset_ex(expolygons, delta as f32, clib_join_type(clib_join_code(join_type)), CLIB_MITER_LIMIT);
+    }
     if expolygons.is_empty() {
         return vec![];
     }
@@ -2060,6 +2076,9 @@ pub fn offset_ex_polygons_clib_ml(
     join_type: OffsetJoinType,
     miter_limit: f64,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::OffsetEx::offset_ex(polygons, delta_scaled as f32, clib_join_type(clib_join_code(join_type)), miter_limit);
+    }
     if polygons.is_empty() {
         return vec![];
     }
@@ -2122,6 +2141,9 @@ pub fn offset_ex_expolygon_clib(
     join_type: OffsetJoinType,
     miter_limit: f64,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::OffsetEx::offset_ex(expolygon, delta_scaled as f32, clib_join_type(clib_join_code(join_type)), miter_limit);
+    }
     let (contour, holes) = clib_expolygon_rings(expolygon);
     offset_ex_expolygon_paths(&contour, &holes, delta_scaled, clib_join_type(clib_join_code(join_type)), miter_limit)
 }
@@ -2136,6 +2158,9 @@ pub fn offset_ex_expolygons_clib_ml(
     join_type: OffsetJoinType,
     miter_limit: f64,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::OffsetEx::offset_ex(expolygons, delta_scaled as f32, clib_join_type(clib_join_code(join_type)), miter_limit);
+    }
     let rings: Vec<(crate::clipper::Path, crate::clipper::Paths)> = expolygons.iter().map(clib_expolygon_rings).collect();
     offset_ex_expolygons_paths(&rings, delta_scaled, clib_join_type(clib_join_code(join_type)), miter_limit)
 }
@@ -2196,6 +2221,9 @@ fn clib_flatten_polygons(polygons: &[Polygon]) -> (Vec<i32>, Vec<i32>, i32) {
 /// `mmu_segmentation_top_and_bottom_layers`'s occlusion trim (MMS.cpp:1447-1452),
 /// which keeps working on raw polygon soup until the per-layer `union_ex`.
 pub fn difference_polygons_clib(subject: &[Polygon], clip: &[ExPolygon]) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::Diff::diff(subject, clip, ApplySafetyOffset::No);
+    }
     if subject.is_empty() {
         return vec![];
     }
@@ -2221,6 +2249,13 @@ pub fn difference_polygons_clib(subject: &[Polygon], clip: &[ExPolygon]) -> Vec<
 /// output paths taken as they come. `intersection` selects ctIntersection,
 /// otherwise ctDifference. The operation always runs, an empty clip included.
 fn clib_boolean_polygons_raw(subject: &[Polygon], clip: &[Polygon], intersection: bool) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return if intersection {
+            cpp::Intersection::intersection(subject, clip, ApplySafetyOffset::No)
+        } else {
+            cpp::Diff::diff(subject, clip, ApplySafetyOffset::No)
+        };
+    }
     let (subject_xy, subject_lens, subject_num) = clib_flatten_polygons(subject);
     let (clip_xy, clip_lens, _) = clib_flatten_polygons(clip);
     if subject_num == 0 {
@@ -2265,6 +2300,9 @@ pub fn intersection_polygons_raw_clib(subject: &[Polygon], clip: &[Polygon]) -> 
 /// pass is itself a re-union of the difference Paths — ClipperUtils.cpp:640-653).
 /// No safety offset is applied (the gap-fill call sites use ApplySafetyOffset::No).
 pub fn difference_clib(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::DiffEx::diff_ex(subject, clip, ApplySafetyOffset::No);
+    }
     if subject.is_empty() {
         return vec![];
     }
@@ -2308,6 +2346,9 @@ pub fn difference_clib(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons 
 /// point native's single-op intersection drops). Byte-faithful reconstruction is
 /// the same `polytree_ex_clib`.
 pub fn intersection_clib(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::IntersectionEx::intersection_ex(subject, clip, ApplySafetyOffset::No);
+    }
     if subject.is_empty() || clip.is_empty() {
         return vec![];
     }
@@ -2345,6 +2386,9 @@ pub fn intersection_clib(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygon
 /// safety_offset(clip) (+10u jtMiter/3 per-path), output re-unioned to
 /// ExPolygons like the difference variant.
 pub fn intersection_clib_safety(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::IntersectionEx::intersection_ex(subject, clip, ApplySafetyOffset::Yes);
+    }
     if subject.is_empty() || clip.is_empty() {
         return vec![];
     }
@@ -2367,6 +2411,9 @@ pub fn intersection_clib_safety(subject: &[ExPolygon], clip: &[ExPolygon]) -> Ex
 }
 
 pub fn difference_clib_safety(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::DiffEx::diff_ex(subject, clip, ApplySafetyOffset::Yes);
+    }
     if subject.is_empty() {
         return vec![];
     }
@@ -2412,6 +2459,9 @@ pub fn difference_clib_safety(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPo
 /// Polygons in Clipper's native output order. Used by expolygons_offset's
 /// positive-delta multi-island union (lower_polygons_series grow).
 pub fn union_flat_clib(loops: &[Polygon]) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::Union_::union_(loops, ());
+    }
     if loops.is_empty() {
         return vec![];
     }
@@ -2448,6 +2498,9 @@ pub fn variable_offset_inner_ex_clib(
     deltas: &[Vec<f32>],
     miter_limit: f64,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::variable_offset_inner_ex(expoly, deltas, miter_limit);
+    }
     let mut xy: Vec<i32> = Vec::new();
     let mut lens: Vec<i32> = Vec::new();
     let mut flat_deltas: Vec<f32> = Vec::new();
@@ -2523,6 +2576,9 @@ pub fn polytree_ex_clib(paths: &[Polygon]) -> ExPolygons {
 }
 
 fn union_ex_clib_impl(loops: &[Polygon], fill_type: i32, one_pass: bool) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::UnionEx::union_ex(loops, clib_fill_type(fill_type));
+    }
     if loops.is_empty() {
         return vec![];
     }
@@ -2587,6 +2643,9 @@ fn union_ex_clib_impl(loops: &[Polygon], fill_type: i32, one_pass: bool) -> ExPo
 /// native raw +10u safety offset (no union) before the two-pass NonZero union
 /// (cz_union_ex_safety). Same grouped output decode as [`union_ex_clib`].
 pub fn union_safety_offset_ex_clib(loops: &[Polygon]) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        return cpp::UnionSafetyOffsetEx::union_safety_offset_ex(loops);
+    }
     if loops.is_empty() {
         return vec![];
     }
@@ -2640,6 +2699,10 @@ pub fn offset2_ex_clib_miter(
     join_type: OffsetJoinType,
     miter_limit: f64,
 ) -> ExPolygons {
+    if cpp::clipper2().is_some() {
+        let scaled = |mm: CoordF| (mm / crate::libslic3r::scaling_factor()) as f32;
+        return cpp::Offset2Ex::offset2_ex(expolygons, scaled(delta1_mm), scaled(delta2_mm), clib_join_type(clib_join_code(join_type)), miter_limit);
+    }
     if expolygons.is_empty() {
         return vec![];
     }
@@ -2704,6 +2767,9 @@ pub fn offset2_ex_clib_miter(
 /// Returns flat Polygons (caller re-unions via union_ex). StrictlySimple(true) is
 /// the KEY difference from a plain ctUnion — different vertex retention (R91).
 pub fn simplify_polygons_clib(loops: &[Polygon], fill_type: i32) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::Union_::union_(loops, clib_fill_type(fill_type));
+    }
     if loops.is_empty() {
         return vec![];
     }
@@ -2754,6 +2820,9 @@ pub fn offset_polygons_clib_ml(
     join_type: OffsetJoinType,
     miter_limit: f64,
 ) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return cpp::Offset::offset(loops, delta as f32, clib_join_type(clib_join_code(join_type)), miter_limit);
+    }
     if loops.is_empty() {
         return vec![];
     }
@@ -3311,6 +3380,9 @@ pub fn intersection_pl(polylines: &[Polyline], clip: &[ExPolygon]) -> Vec<Polyli
 /// (cz_intersection_pl): open subjects, closed clips, pftNonZero, PolyTree
 /// preorder flatten (ClipperUtils.cpp:841-849 + 213-229).
 pub fn intersection_pl_clib(polylines: &[Polyline], clip: &[ExPolygon]) -> Vec<Polyline> {
+    if cpp::clipper2().is_some() {
+        return cpp::IntersectionPl::intersection_pl(polylines, clip);
+    }
     let mut subject_xy: Vec<i32> = Vec::new();
     let mut subject_lens: Vec<i32> = Vec::new();
     for pl in polylines {
@@ -3343,6 +3415,9 @@ pub fn intersection_pl_clib(polylines: &[Polyline], clip: &[ExPolygon]) -> Vec<P
 /// 911-912) via the vendored ClipperLib (cz_diff_pl): open subjects, closed
 /// clips as raw polygons, pftNonZero, PolyTree preorder flatten.
 pub fn diff_pl_clib(polylines: &[Polyline], clip: &[Polygon]) -> Vec<Polyline> {
+    if cpp::clipper2().is_some() {
+        return cpp::DiffPl::diff_pl(polylines, clip);
+    }
     let mut subject_xy: Vec<i32> = Vec::new();
     let mut subject_lens: Vec<i32> = Vec::new();
     for pl in polylines {

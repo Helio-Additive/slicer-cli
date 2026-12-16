@@ -20,7 +20,7 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::surface::{Surface, SurfaceType};
 
 /// PerimeterGenerator.cpp:22
-pub(crate) const OVERHANG_SAMPLING_NUMBER: i32 = 6;
+pub const OVERHANG_SAMPLING_NUMBER: i32 = 6;
 /// PerimeterGenerator.cpp:23
 const NARROW_LOOP_LENGTH_THRESHOLD: f64 = 10.;
 //BBS: when the width of expolygon is smaller than
@@ -30,7 +30,7 @@ const NARROW_LOOP_LENGTH_THRESHOLD: f64 = 10.;
 const SMALLER_EXT_INSET_OVERLAP_TOLERANCE: f64 = 0.22;
 
 /// PrintConfig.hpp:99 `enum class WallSequence`
-pub(crate) mod wall_sequence {
+pub mod wall_sequence {
     pub const INNER_OUTER: i32 = 0;
     pub const OUTER_INNER: i32 = 1;
     pub const INNER_OUTER_INNER: i32 = 2;
@@ -44,12 +44,12 @@ mod counterbore_hole_bridging {
 }
 
 /// `ClipperUtils::clip_clipper_polygons_with_subject_bbox(const ExPolygons &, const BoundingBox &)`
-pub(crate) fn clip_to_bbox(src: &[ExPolygon], bbox: &BoundingBox) -> Polygons {
+pub fn clip_to_bbox(src: &[ExPolygon], bbox: &BoundingBox) -> Polygons {
     clip_clipper_polygons_with_subject_bbox_expolygons(src, bbox, false)
 }
 
 /// `BoundingBox::offset(SCALED_EPSILON)`: the corners move by a `Point(double, double)`, which is rounded.
-pub(crate) fn bbox_offset_scaled_epsilon(bbox: &mut BoundingBox) {
+pub fn bbox_offset_scaled_epsilon(bbox: &mut BoundingBox) {
     let delta = scaled_epsilon().point_round() as i64;
     bbox.min = Point::new(bbox.min.x - delta, bbox.min.y - delta);
     bbox.max = Point::new(bbox.max.x + delta, bbox.max.y + delta);
@@ -58,7 +58,7 @@ pub(crate) fn bbox_offset_scaled_epsilon(bbox: &mut BoundingBox) {
 /// An entity with `ExtrusionEntity::inset_idx` (ExtrusionEntity.hpp:142, -1 where nothing sets it). The shared loops and
 /// multi-paths have that member as well: a finished wall keeps it there, for the G-code writer.
 #[derive(Debug, Clone)]
-pub(crate) struct Entity {
+pub struct Entity {
     pub entity: ExtrusionEntityType,
     pub inset_idx: i32,
 }
@@ -77,7 +77,7 @@ impl Entity {
 }
 
 /// `ExtrusionEntityCollection::reverse()` (ExtrusionEntityCollection.cpp:65-73)
-fn reverse_entities(entities: &mut [Entity]) {
+pub fn reverse_entities(entities: &mut [Entity]) {
     for e in entities.iter_mut() {
         // Don't reverse it if it's a loop, as it doesn't change anything in terms of elements ordering
         // and caller might rely on winding order
@@ -171,7 +171,7 @@ fn mm3_per_mm(flow: &Flow) -> f64 {
 
 /// PerimeterGenerator.cpp:60-101 `static bool detect_steep_overhang(config, is_contour, extrusion_bboxs, extrusion_width,
 /// extrusion, lower_slices, steep_overhang_contour, steep_overhang_hole)`. `outside` is `! diff_pl(extrusion, polygons).empty()`.
-pub(crate) fn detect_steep_overhang(
+pub fn detect_steep_overhang(
     config: &DynamicPrintConfig,
     is_contour: bool,
     extrusion_bboxs: &BoundingBox,
@@ -204,7 +204,7 @@ pub(crate) fn detect_steep_overhang(
 
 /// PerimeterGenerator.cpp:1095-1121 `static void reorient_perimeters(ExtrusionEntityCollection &entities, bool
 /// steep_overhang_contour, bool steep_overhang_hole, bool reverse_internal_only)`: reorient loop direction.
-pub(crate) fn reorient_perimeters(entities: &mut [Entity], steep_overhang_contour: bool, steep_overhang_hole: bool, reverse_internal_only: bool) {
+pub fn reorient_perimeters(entities: &mut [Entity], steep_overhang_contour: bool, steep_overhang_hole: bool, reverse_internal_only: bool) {
     if steep_overhang_hole || steep_overhang_contour {
         for e in entities {
             if let ExtrusionEntityType::Loop(eloop) = &mut e.entity {
@@ -1186,12 +1186,12 @@ impl<'a> PerimeterGenerator<'a> {
 }
 
 /// `ConfigOptionPercent::get_abs_value(double ratio_over)`: `ratio_over * this->value / 100`
-pub(crate) fn percent_abs_value(value: f64, ratio_over: f64) -> f64 {
+pub fn percent_abs_value(value: f64, ratio_over: f64) -> f64 {
     ratio_over * value / 100.
 }
 
 /// `union_ex(const ExPolygons &poly1, const ExPolygons &poly2)`
-pub(crate) fn union_ex_2(poly1: &[ExPolygon], poly2: &[ExPolygon]) -> ExPolygons {
+pub fn union_ex_2(poly1: &[ExPolygon], poly2: &[ExPolygon]) -> ExPolygons {
     use libslic3r::clipper_utils::cpp::UnionEx;
     poly1.union_ex((poly2, false))
 }
@@ -1202,7 +1202,7 @@ fn is_bridge(surface: &Surface) -> bool {
 }
 
 /// `ExPolygon::medial_axis(double min_width, double max_width, ThickPolylines* polylines) const`
-pub(crate) fn medial_axis(expolygon: &ExPolygon, min_width: f64, max_width: f64, polylines: &mut ThickPolylines) {
+pub fn medial_axis(expolygon: &ExPolygon, min_width: f64, max_width: f64, polylines: &mut ThickPolylines) {
     let mut pp = Vec::new();
     expolygon.medial_axis_thick_polylines(min_width, max_width, &mut pp);
     polylines.extend(pp.iter().filter_map(pg_thick_polyline));
@@ -1210,7 +1210,7 @@ pub(crate) fn medial_axis(expolygon: &ExPolygon, min_width: f64, max_width: f64,
 
 /// `ExtrusionEntityCollection::polygons_covered_by_width(const float scaled_epsilon)` (ExtrusionEntity.cpp:54-57, 85-89,
 /// 326-330, ExtrusionEntityCollection.cpp:99-103)
-fn polygons_covered_by_width(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> Polygons {
+pub fn polygons_covered_by_width(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> Polygons {
     let mut out = Polygons::new();
     let mut add = |path: &ExtrusionPath| {
         out.extend(path.polyline.offset(
@@ -1276,7 +1276,7 @@ fn nest_loops(contours: &mut [PerimeterGeneratorLoops], holes: &mut [PerimeterGe
 
 /// PerimeterGenerator.cpp:1452-1550, the inner-outer-inner order of the walls of an island, which come ordered from external
 /// to internal.
-fn sandwich_order(entities: &mut [Entity]) {
+pub fn sandwich_order(entities: &mut [Entity]) {
     // Initiate reorder sequence to bring any index 1 (first internal) perimeters ahead of any second internal perimeters
     // Leaving these out of order will result in print defects on the external wall as they will be extruded prior to any
     // external wall. To do the re-ordering, we are creating two extrusion arrays - reordered_extrusions which will contain

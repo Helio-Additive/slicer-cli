@@ -43,30 +43,32 @@ pub fn make_paths_params(layer_id: i32, print_object_config: &DynamicPrintConfig
         wall_transition_angle: print_object_config.float("wall_transition_angle") as f32,
         wall_distribution_count: print_object_config.int("wall_distribution_count"),
         is_top_or_bottom_layer: false, // Set to default value
+        ..Default::default()
     }
 }
 
 /// PerimeterGenerator.cpp:347-355 `struct PerimeterGeneratorArachneExtrusion`: the extrusion is named by its index in
 /// `all_extrusions`.
 #[derive(Debug, Clone, Copy)]
-struct PerimeterGeneratorArachneExtrusion {
-    extrusion: usize,
+pub struct PerimeterGeneratorArachneExtrusion {
+    pub extrusion: usize,
     /// Indicates if closed ExtrusionLine is a contour or a hole. Used it only when ExtrusionLine is a closed loop.
-    is_contour: bool,
+    pub is_contour: bool,
 }
 
 /// An `std::unordered_set<int>` that is only inserted into, with the order libc++ iterates it in. `std::hash<int>` is the
 /// number itself; the map of points beneath hashes `(89 * 31 + x) * 31 + y`.
-struct UnorderedSetOfInt(LibcxxUnorderedPointMap);
+pub struct UnorderedSetOfInt(LibcxxUnorderedPointMap);
 
 impl UnorderedSetOfInt {
-    fn new() -> Self {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
         Self(LibcxxUnorderedPointMap::new())
     }
-    fn insert(&mut self, value: usize) {
+    pub fn insert(&mut self, value: usize) {
         self.0.entry(Point::new(-89 * 31, value as i64));
     }
-    fn in_order(&self) -> Vec<usize> {
+    pub fn in_order(&self) -> Vec<usize> {
         self.0.in_order().into_iter().map(|(p, _)| p.y as usize).collect()
     }
 }
@@ -235,7 +237,7 @@ fn reorder_perimeters_by_proximity(
 
 /// PerimeterGenerator.cpp:2087-2091 `void bringContoursToFront(ordered_extrusions)`: moves all external perimeter contour
 /// elements to the front of the vector, while maintaining the relative order of non-contour elements.
-fn bring_contours_to_front(lines: &[ExtrusionLine], ordered_extrusions: &mut Vec<PerimeterGeneratorArachneExtrusion>) {
+pub fn bring_contours_to_front(lines: &[ExtrusionLine], ordered_extrusions: &mut Vec<PerimeterGeneratorArachneExtrusion>) {
     let (front, back): (Vec<_>, Vec<_>) =
         ordered_extrusions.iter().partition(|e| lines[e.extrusion].is_contour() && lines[e.extrusion].inset_idx == 0);
     *ordered_extrusions = front;
@@ -691,63 +693,69 @@ impl PerimeterGenerator<'_> {
         // Re-order extrusions based on distance
         // Alorithm will aggresively optimise for the appearance of the outermost perimeter
         *ordered_extrusions = reorder_perimeters_by_proximity(lines, ordered_extrusions, threshold_external, threshold_internal);
-        let reordered_extrusions = ordered_extrusions.clone(); // copy them into the reordered extrusions vector to allow for IOI operations to be performed below without altering the base ordered extrusions list.
+        sandwich_order_islands(lines, ordered_extrusions);
+    }
+}
 
-        // Now start the sandwich mode wall re-ordering using the reordered_extrusions as the basis
-        // scan to find the external perimeter, first internal, second internal and last perimeter in the island.
-        // We then advance the position index to move to the second island and continue until there are no more
-        // perimeters left.
-        let size = reordered_extrusions.len() as i32;
-        let mut position = 0i32; // index to run the re-ordering for multiple external perimeters in a single island.
-        while position < size {
-            // initialise all index values to -1
-            let mut outer = -1i32;
-            let mut first_internal = -1i32;
-            let mut second_internal = -1i32;
-            let mut max_internal = size - 1; // initialise the maximum internal perimeter to the last perimeter on the extrusion list
-            // run through the walls to get the index values that need re-ordering until the first one for each
-            // is found. Start at "position" index to enable the for loop to iterate for multiple external
-            // perimeters in a single island
-            let mut arr_i = position;
-            while arr_i < size {
-                let inset_idx = lines[reordered_extrusions[arr_i as usize].extrusion].inset_idx;
-                match inset_idx {
-                    // external perimeter
-                    0 if outer == -1 => outer = arr_i,
-                    // first internal wall
-                    1 if first_internal == -1 && arr_i > outer && outer != -1 => first_internal = arr_i,
-                    // second internal wall
-                    2 if second_internal == -1 && arr_i > first_internal && outer != -1 => second_internal = arr_i,
-                    _ => {}
-                }
-                if outer > -1 && first_internal > -1 && inset_idx == 0 {
-                    // found a new external perimeter after we've found at least a first internal perimeter to re-order.
-                    // This means we entered a new island.
-                    arr_i -= 1; //step back one perimeter
-                    max_internal = arr_i; // new maximum internal perimeter is now this as we have found a new external perimeter, hence a new island.
-                    break; // exit the for loop
-                }
-                arr_i += 1;
+/// PerimeterGenerator.cpp:2401-2465: the inner-outer-inner order within each island of `ordered_extrusions`, whose walls
+/// are in the order of their distance from the outer wall.
+pub fn sandwich_order_islands(lines: &[ExtrusionLine], ordered_extrusions: &mut [PerimeterGeneratorArachneExtrusion]) {
+    let reordered_extrusions = ordered_extrusions.to_vec(); // copy them into the reordered extrusions vector to allow for IOI operations to be performed below without altering the base ordered extrusions list.
+
+    // Now start the sandwich mode wall re-ordering using the reordered_extrusions as the basis
+    // scan to find the external perimeter, first internal, second internal and last perimeter in the island.
+    // We then advance the position index to move to the second island and continue until there are no more
+    // perimeters left.
+    let size = reordered_extrusions.len() as i32;
+    let mut position = 0i32; // index to run the re-ordering for multiple external perimeters in a single island.
+    while position < size {
+        // initialise all index values to -1
+        let mut outer = -1i32;
+        let mut first_internal = -1i32;
+        let mut second_internal = -1i32;
+        let mut max_internal = size - 1; // initialise the maximum internal perimeter to the last perimeter on the extrusion list
+        // run through the walls to get the index values that need re-ordering until the first one for each
+        // is found. Start at "position" index to enable the for loop to iterate for multiple external
+        // perimeters in a single island
+        let mut arr_i = position;
+        while arr_i < size {
+            let inset_idx = lines[reordered_extrusions[arr_i as usize].extrusion].inset_idx;
+            match inset_idx {
+                // external perimeter
+                0 if outer == -1 => outer = arr_i,
+                // first internal wall
+                1 if first_internal == -1 && arr_i > outer && outer != -1 => first_internal = arr_i,
+                // second internal wall
+                2 if second_internal == -1 && arr_i > first_internal && outer != -1 => second_internal = arr_i,
+                _ => {}
             }
-
-            if outer > -1 && first_internal > -1 && second_internal > -1 {
-                // found all three perimeters to re-order? If not the perimeters will be processed outside in.
-                // go inside out towards the external perimeter (perimeters in reverse order) and store all internal perimeters until the first one identified with inset index 2
-                let inside_out = (position..=max_internal).rev().filter(|arr_j| *arr_j >= second_internal);
-                // go outside in and map the remaining perimeters (external and first internal wall(s)) using the outside in wall order
-                let inner_outer_extrusions: Vec<_> = inside_out.chain(position..second_internal).map(|arr_j| reordered_extrusions[arr_j as usize]).collect();
-
-                // replace perimeter array with the new re-ordered array
-                ordered_extrusions[position as usize..=max_internal as usize].copy_from_slice(&inner_outer_extrusions);
+            if outer > -1 && first_internal > -1 && inset_idx == 0 {
+                // found a new external perimeter after we've found at least a first internal perimeter to re-order.
+                // This means we entered a new island.
+                arr_i -= 1; //step back one perimeter
+                max_internal = arr_i; // new maximum internal perimeter is now this as we have found a new external perimeter, hence a new island.
+                break; // exit the for loop
             }
-            // go to the next perimeter from the current position to continue scanning for external walls in the same island
-            position = arr_i + 1;
+            arr_i += 1;
         }
+
+        if outer > -1 && first_internal > -1 && second_internal > -1 {
+            // found all three perimeters to re-order? If not the perimeters will be processed outside in.
+            // go inside out towards the external perimeter (perimeters in reverse order) and store all internal perimeters until the first one identified with inset index 2
+            let inside_out = (position..=max_internal).rev().filter(|arr_j| *arr_j >= second_internal);
+            // go outside in and map the remaining perimeters (external and first internal wall(s)) using the outside in wall order
+            let inner_outer_extrusions: Vec<_> = inside_out.chain(position..second_internal).map(|arr_j| reordered_extrusions[arr_j as usize]).collect();
+
+            // replace perimeter array with the new re-ordered array
+            ordered_extrusions[position as usize..=max_internal as usize].copy_from_slice(&inner_outer_extrusions);
+        }
+        // go to the next perimeter from the current position to continue scanning for external walls in the same island
+        position = arr_i + 1;
     }
 }
 
 /// PerimeterGenerator.cpp:2290-2374: the order of the extrusions of an island, by their constraints and by the distance.
-fn order_extrusions(all_extrusions: &[ExtrusionLine], is_outer_wall_first: bool) -> Vec<PerimeterGeneratorArachneExtrusion> {
+pub fn order_extrusions(all_extrusions: &[ExtrusionLine], is_outer_wall_first: bool) -> Vec<PerimeterGeneratorArachneExtrusion> {
     // Find topological order with constraints from extrusions_constrains.
     let mut blocked = vec![0usize; all_extrusions.len()]; // Value indicating how many extrusions it is blocking (preceding extrusions) an extrusion.
     let mut blocking: Vec<Vec<usize>> = vec![Vec::new(); all_extrusions.len()]; // Each extrusion contains a vector of extrusions that are blocked by this extrusion.

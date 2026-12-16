@@ -2111,9 +2111,11 @@ impl PrintObject {
             .mesh
             .as_ref()
             .and_then(crate::layer::print_object_bounding_box);
+        let object_trafo_x_axis = self.occlusion_volumes.as_ref().map_or((0., 1.), |(_, trafo)| (trafo[3], trafo[0]));
         for layer in &mut self.layers {
             layer.wire_config_hierarchy(&object_config, &print_config, &all_regions);
             layer.object_bounding_box = object_bounding_box;
+            layer.object_trafo_x_axis = object_trafo_x_axis;
         }
         for layer in &mut self.support_layers {
             layer.wire_config_hierarchy(&object_config, &print_config, &all_regions);

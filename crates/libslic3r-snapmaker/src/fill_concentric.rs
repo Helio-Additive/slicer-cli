@@ -70,6 +70,7 @@ pub(crate) fn wall_tool_paths_params(this: &Fill, wall_transition_length: impl F
         wall_transition_angle: 10.,
         wall_transition_filter_deviation: (0.25 * min_nozzle_diameter) as f32,
         wall_distribution_count: 1,
+        ..Default::default()
     }
 }
 

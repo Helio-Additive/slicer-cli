@@ -177,7 +177,7 @@ fn append(path: &mut ExtrusionPath, point: Point) {
 /// VariableWidth.cpp:212-330 `static ExtrusionPaths thick_polyline_to_extrusion_paths_2(const ThickPolyline&
 /// thick_polyline, ExtrusionRole role, const Flow& flow, const float tolerance)`: BBS: new function to filter width to
 /// avoid too fragmented segments. The last path takes the width at the start of every segment (`a_width`) alone.
-fn thick_polyline_to_extrusion_paths_2(thick_polyline: &ThickPolyline, role: ExtrusionRole, flow: &Flow, tolerance: f32) -> ExtrusionPaths {
+pub fn thick_polyline_to_extrusion_paths_2(thick_polyline: &ThickPolyline, role: ExtrusionRole, flow: &Flow, tolerance: f32) -> ExtrusionPaths {
     let tolerance = tolerance as f64;
     let mut paths = ExtrusionPaths::new();
     let mut lines: Vec<ThickLine> = thick_polyline.thicklines();

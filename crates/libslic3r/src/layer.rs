@@ -2335,6 +2335,9 @@ pub struct Layer {
     /// the filler. Stamped by PrintObject::wire_layer_hierarchy with
     /// [`print_object_bounding_box`]; None until wired.
     pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
+    /// `this->object()->trafo().matrix()`'s `m(1, 0)` and `m(0, 0)`: where the object's X axis points. Stamped with the
+    /// bounding box; the X axis itself until wired.
+    pub object_trafo_x_axis: (f64, f64),
 
     /// Snapshot of the owning Print's config, shared via Arc.
     /// C++: `object()->print()->config()` (PrintBase.hpp:632 + Print.hpp:885).
@@ -2378,6 +2381,7 @@ impl Layer {
             support_fills: None,
             object_config: None,
             object_bounding_box: None,
+            object_trafo_x_axis: (0., 1.),
             print_config: None,
         }
     }
@@ -2388,6 +2392,7 @@ impl Layer {
             object_first_layer_id: self.object_first_layer_id,
             object_config: self.object_config.clone(),
             object_bounding_box: self.object_bounding_box,
+            object_trafo_x_axis: self.object_trafo_x_axis,
             print_config: self.print_config.clone(),
             ..Layer::new(id, self.object_id, height, print_z, slice_z)
         }

@@ -439,6 +439,25 @@ impl Engine for BambuStudio {
             preferred_bead_width_inner
     }
 
+    /// WallToolPaths.cpp, `simplify`.
+    fn wall_tool_paths_simplify_tolerances(&self) -> ::libslic3r::arachne::wall_tool_paths::SimplifyTolerances {
+        ::libslic3r::arachne::wall_tool_paths::SimplifyTolerances::of_bambu()
+    }
+
+    fn region_order_lets_odd_lines_wait(&self) -> bool {
+        true
+    }
+
+    /// WideningBeadingStrategy.cpp, `compute`.
+    fn widening_beading_strategy_makes_one_bead(&self, strategy: &::libslic3r::arachne::beading_strategy::widening_beading_strategy::WideningBeadingStrategy, thickness: ::libslic3r::Coord, _bead_count: ::libslic3r::Coord) -> bool {
+        use ::libslic3r::arachne::beading_strategy::beading_strategy::BeadingStrategy;
+        thickness < strategy.optimal_width()
+    }
+
+    fn invalid_voronoi_diagram_has_no_walls(&self) -> bool {
+        false
+    }
+
     fn extrusion_line_simplify(&self, this: &mut ::libslic3r::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: ::libslic3r::Coord, allowed_error_distance_squared: ::libslic3r::Coord, maximum_extrusion_area_deviation: ::libslic3r::Coord) {
         this.simplify_bambu(smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation)
     }

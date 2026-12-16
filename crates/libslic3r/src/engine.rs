@@ -402,6 +402,21 @@ pub trait Engine: Send + Sync {
     /// The width `BeadingStrategyFactory::makeStrategy` (BeadingStrategyFactory.cpp) gives its `DistributedBeadingStrategy`.
     fn beading_strategy_optimal_width(&self, preferred_bead_width_outer: crate::Coord, preferred_bead_width_inner: crate::Coord, max_bead_count: crate::Coord) -> crate::Coord;
 
+    /// What `simplify(Polygon &, ...)` (Arachne/WallToolPaths.cpp) takes for nothing in an outline.
+    fn wall_tool_paths_simplify_tolerances(&self) -> crate::arachne::wall_tool_paths::SimplifyTolerances;
+
+    /// Whether `WallToolPaths::getRegionOrder` (Arachne/WallToolPaths.cpp) has a rule of its own for the odd lines: they come
+    /// after the walls with a lower inset around them, whatever the order of the walls.
+    fn region_order_lets_odd_lines_wait(&self) -> bool;
+
+    /// Whether `WideningBeadingStrategy::compute` (Arachne/BeadingStrategy/WideningBeadingStrategy.cpp) answers with one
+    /// bead as wide as the place.
+    fn widening_beading_strategy_makes_one_bead(&self, strategy: &crate::arachne::beading_strategy::widening_beading_strategy::WideningBeadingStrategy, thickness: crate::Coord, bead_count: crate::Coord) -> bool;
+
+    /// Whether `SkeletalTrapezoidation::constructFromPolygons` (Arachne/SkeletalTrapezoidation.cpp) leaves the graph empty
+    /// where the Voronoi diagram could not be repaired.
+    fn invalid_voronoi_diagram_has_no_walls(&self) -> bool;
+
     /// `ExtrusionLine::simplify()` (Arachne/utils/ExtrusionLine.cpp): removes the junctions of a wall that bend it by less
     /// than the resolution.
     fn extrusion_line_simplify(&self, this: &mut crate::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: crate::Coord, allowed_error_distance_squared: crate::Coord, maximum_extrusion_area_deviation: crate::Coord);
@@ -1036,6 +1051,24 @@ mod bambu_pin {
             let _ = (preferred_bead_width_outer, max_bead_count);
             preferred_bead_width_inner
         }
+        /// WallToolPaths.cpp, `simplify`.
+        fn wall_tool_paths_simplify_tolerances(&self) -> crate::arachne::wall_tool_paths::SimplifyTolerances {
+            crate::arachne::wall_tool_paths::SimplifyTolerances::of_bambu()
+        }
+
+        fn region_order_lets_odd_lines_wait(&self) -> bool {
+            true
+        }
+
+        /// WideningBeadingStrategy.cpp, `compute`.
+        fn widening_beading_strategy_makes_one_bead(&self, strategy: &crate::arachne::beading_strategy::widening_beading_strategy::WideningBeadingStrategy, thickness: crate::Coord, _bead_count: crate::Coord) -> bool {
+            thickness < strategy.optimal_width()
+        }
+
+        fn invalid_voronoi_diagram_has_no_walls(&self) -> bool {
+            false
+        }
+
         fn extrusion_line_simplify(&self, this: &mut crate::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: crate::Coord, allowed_error_distance_squared: crate::Coord, maximum_extrusion_area_deviation: crate::Coord) {
             this.simplify_bambu(smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation)
         }

@@ -8,17 +8,27 @@
 
 pub mod belt_transform;
 pub mod clipper_utils;
+pub mod clipper_z_utils;
 pub mod config;
+pub mod extrusion_line;
 pub mod flow;
 pub mod front_end;
+pub mod fuzzy_skin;
+pub mod layer;
 pub mod layer_region;
 pub mod libslic3r;
 pub mod libslic3r_version;
+pub mod line_split;
+pub mod perimeter_generator;
+pub mod perimeter_generator_arachne;
+pub mod perimeter_generator_no_bridge;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
 pub mod print_region;
 pub mod slicing;
+pub mod variable_width;
+pub mod wall_tool_paths;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
 use ::libslic3r::engine::{AlreadyInstalled, Engine, OptionOf};
@@ -443,19 +453,49 @@ impl Engine for OrcaSlicer {
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::layer::make_perimeters(this, object_layers)
+        layer::make_perimeters(this, object_layers)
     }
 
     fn make_perimeters_reads_object_layers(&self, config: &::libslic3r::print_config::PrintObjectConfig) -> bool {
-        false
+        libslic3r_snapmaker::layer::reads_object_layers(config.engine_options.get())
     }
 
     fn beading_strategy_optimal_width(&self, preferred_bead_width_outer: ::libslic3r::Coord, preferred_bead_width_inner: ::libslic3r::Coord, max_bead_count: ::libslic3r::Coord) -> ::libslic3r::Coord {
         if max_bead_count <= 2 { preferred_bead_width_outer } else { preferred_bead_width_inner }
     }
 
+    /// WallToolPaths.cpp:150-201, ExtrusionLine.hpp:40 `colinear_vertex_tolerance()`.
+    fn wall_tool_paths_simplify_tolerances(&self) -> ::libslic3r::arachne::wall_tool_paths::SimplifyTolerances {
+        extrusion_line::simplify_tolerances()
+    }
+
+    /// WallToolPaths.cpp:890.
+    fn region_order_lets_odd_lines_wait(&self) -> bool {
+        false
+    }
+
+    /// WideningBeadingStrategy.cpp:44. Only collapse to a single bead when at most one bead is requested: this keeps the
+    /// result consistent with the bead count the skeletal graph asked for.
+    fn widening_beading_strategy_makes_one_bead(&self, strategy: &::libslic3r::arachne::beading_strategy::widening_beading_strategy::WideningBeadingStrategy, thickness: ::libslic3r::Coord, bead_count: ::libslic3r::Coord) -> bool {
+        use ::libslic3r::arachne::beading_strategy::beading_strategy::BeadingStrategy;
+        bead_count <= 1 && thickness < strategy.get_transition_thickness(1)
+    }
+
+    /// SkeletalTrapezoidation.cpp:388-393: a graph built from a diagram the repair could not fix has edges without twins, and
+    /// every later stage dereferences the twin.
+    fn invalid_voronoi_diagram_has_no_walls(&self) -> bool {
+        true
+    }
+
+    /// ExtrusionLine.cpp:48-227.
     fn extrusion_line_simplify(&self, this: &mut ::libslic3r::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: ::libslic3r::Coord, allowed_error_distance_squared: ::libslic3r::Coord, maximum_extrusion_area_deviation: ::libslic3r::Coord) {
-        libslic3r_snapmaker::extrusion_line::simplify(this, smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation)
+        libslic3r_snapmaker::extrusion_line::simplify_with(
+            this,
+            smallest_line_segment_squared,
+            allowed_error_distance_squared,
+            maximum_extrusion_area_deviation,
+            &extrusion_line::simplify_tolerances(),
+        )
     }
 
     fn print_object_prepare_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {

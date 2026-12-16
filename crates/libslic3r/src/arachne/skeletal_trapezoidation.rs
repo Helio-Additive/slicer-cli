@@ -747,6 +747,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
         if voronoi_port {
             let mut voronoi_diagram = crate::geometry::voronoi_diagram::boost_polygon::VoronoiDiagram::new();
             voronoi_diagram.construct_voronoi(&segments, true);
+            if !voronoi_diagram.is_valid() && crate::engine::engine().invalid_voronoi_diagram_has_no_walls() {
+                return;
+            }
             Self::pa_vd_dump(polys, &voronoi_diagram);
             self.construct_from_voronoi_diagram(voronoi_diagram.diagram(), polys, &segments, &hole_indices_);
             PA_DISC_DUMP.with(|cc| cc.set(0));
@@ -4548,6 +4551,11 @@ impl<'b> Interpolate<(&'b Beading, f64, &'b Beading, Coord)> for SkeletalTrapezo
         // SkeletalTrapezoidation.cpp:1729 if (next_inset_idx + 1 == coord_t(left.toolpath_locations.size()))
         if next_inset_idx + 1 == left.toolpath_locations.len() as i64 {
             // SkeletalTrapezoidation.cpp:1731 return ret;
+            return ret;
+        }
+        // OrcaSlicer's SkeletalTrapezoidation.cpp:1701-1705: `ret` follows the thicker of left/right, which can hold fewer
+        // insets than left when bead count and thickness disagree. The other two engines read past its end there.
+        if next_inset_idx >= ret.toolpath_locations.len() as i64 {
             return ret;
         }
         // SkeletalTrapezoidation.cpp:1733-1735 asserts

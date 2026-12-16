@@ -341,6 +341,10 @@ impl Polygon {
     pub fn is_counter_clockwise(&self) -> bool {
         // Polygon.cpp:70 — return ClipperLib::Orientation(this->points);
         // ClipperLib::Orientation(path) == (Area(path) >= 0).
+        if on_clipper2() {
+            // OrcaSlicer's Polygon.cpp:84-87.
+            return self.area() >= 0.;
+        }
         clipper_orientation(&self.points)
     }
 
@@ -1123,7 +1127,8 @@ fn filter_convex_concave_points_by_angle_threshold<F: Fn(PointF, PointF) -> bool
     // Polygon.cpp:287
     if angle_threshold > crate::libslic3r::EPSILON {
         // Polygon.cpp:288 — double cos_angle = cos(angle_threshold);
-        let cos_angle = angle_threshold.cos();
+        // OrcaSlicer's Polygon.cpp:287-321 adds just enough that an input of (M_PI/2) does not match a right angle.
+        let cos_angle = if on_clipper2() { angle_threshold.next_up().cos() } else { angle_threshold.cos() };
         // Polygon.cpp:289-291
         filter_points_by_vectors(poly, |v1, v2| {
             convex_concave_filter(v1, v2) && v1.normalize().dot(&v2.normalize()) < cos_angle
@@ -1137,6 +1142,12 @@ fn filter_convex_concave_points_by_angle_threshold<F: Fn(PointF, PointF) -> bool
 // ----------------------------------------------------------------------------
 // ClipperLib helpers (faithful semantics for the functions Polygon.cpp uses).
 // ----------------------------------------------------------------------------
+
+/// Whether the engine has no ClipperLib: OrcaSlicer's Polygon.cpp does with its own functions what the others' do with
+/// ClipperLib's.
+fn on_clipper2() -> bool {
+    crate::engine::clipper_lib() == crate::engine::ClipperLib::Clipper2
+}
 
 /// ClipperLib::Orientation(path) — returns Area(path) >= 0.
 /// clipper.cpp: `bool Orientation(const Path &poly) { return Area(poly) >= 0; }`
@@ -1167,6 +1178,18 @@ fn clipper_area(points: &[Point]) -> CoordF {
 /// ClipperLib::PointInPolygon(pt, path) — returns 0 (outside), 1 (inside), -1 (on boundary).
 /// clipper.cpp:4793 — `int PointInPolygon(const IntPoint &pt, const Path &path)`
 pub(crate) fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
+    // ClipperLib takes the cross product in double; OrcaSlicer's own copy (Polygon.cpp:738-766) takes it in int64.
+    let exact = on_clipper2();
+    let side = |ip: &Point, ip_next: &Point| -> i32 {
+        if exact {
+            let d = (ip.x - pt.x) * (ip_next.y - pt.y) - (ip_next.x - pt.x) * (ip.y - pt.y);
+            d.signum() as i32
+        } else {
+            let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
+                - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
+            i32::from(d > 0.) - i32::from(d < 0.)
+        }
+    };
     // clipper.cpp:4793
     let mut result = 0i32;
     // clipper.cpp:4794
@@ -1196,12 +1219,11 @@ pub(crate) fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
                     result = 1 - result;
                 } else {
                     // clipper.cpp:4808-4811
-                    let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
-                        - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
-                    if d == 0.0 {
+                    let d = side(&ip, &ip_next);
+                    if d == 0 {
                         return -1;
                     }
-                    if (d > 0.0) == (ip_next.y > ip.y) {
+                    if (d > 0) == (ip_next.y > ip.y) {
                         result = 1 - result;
                     }
                 }
@@ -1209,12 +1231,11 @@ pub(crate) fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
                 // clipper.cpp:4813-4814
                 if ip_next.x > pt.x {
                     // clipper.cpp:4815-4817
-                    let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
-                        - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
-                    if d == 0.0 {
+                    let d = side(&ip, &ip_next);
+                    if d == 0 {
                         return -1;
                     }
-                    if (d > 0.0) == (ip_next.y > ip.y) {
+                    if (d > 0) == (ip_next.y > ip.y) {
                         result = 1 - result;
                     }
                 }
@@ -1699,6 +1720,19 @@ pub fn polygons_simplify(source_polygons: &[Polygon], tolerance: CoordF) -> Poly
         let mut simplified = crate::multi_point::douglas_peucker(&to_polyline(source_polygon).points, tolerance);
         // Polygon.cpp:666 — then remove the last (repeated) point.
         simplified.pop();
+        if on_clipper2() {
+            // OrcaSlicer's Polygon.cpp:692-703: simplify the decimated contour by a union, which reorients negative area
+            // contours to become positive. Reverse holes back to CW.
+            let decimated = Polygon::from_points(simplified);
+            let ccw = decimated.area() > 0.;
+            for mut polygon in crate::clipper_utils::cpp::Union_::union_(std::slice::from_ref(&decimated), ()) {
+                if !ccw {
+                    polygon.points.reverse();
+                }
+                out.push(polygon);
+            }
+            continue;
+        }
         // Polygon.cpp:668 — bool ccw = ClipperLib::Area(simplified) > 0.;
         if polygon_simplify_clipper_pin() {
             // Gate POLYGON_SIMPLIFY_CLIPPER_PIN (Polygon.cpp:668-674): ClipperLib::Area and

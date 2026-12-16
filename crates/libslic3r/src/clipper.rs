@@ -44,6 +44,11 @@ fn v6_4_2() -> bool {
     clipper_lib() == ClipperLib::V6_4_2
 }
 
+/// ClipperLib 1 is not what an engine on Clipper2 is built with: a call that gets here would answer with other polygons.
+fn assert_clipper_lib() {
+    assert!(clipper_lib() != ClipperLib::Clipper2, "this engine runs on Clipper2: the caller has no arm for it yet");
+}
+
 /// clipper.hpp:113 `typedef std::vector<IntPoint> Path;`
 pub type Path = Vec<IntPoint>;
 /// clipper.hpp:114 `typedef std::vector<Path> Paths;`
@@ -2397,6 +2402,7 @@ impl Clipper {
     /// clipper.cpp:1113-1180
     /// C++: bool Clipper::ExecuteInternal()
     pub fn execute_internal(&mut self) -> bool {
+        assert_clipper_lib();
         let mut succeeded = true;
         // try { ... } catch(...) { succeeded = false; }
         'try_block: {
@@ -5273,6 +5279,7 @@ impl ClipperOffset {
     /// clipper.cpp:3435-3463
     /// C++: void ClipperOffset::Execute(Paths& solution, double delta)
     pub fn execute(&mut self, solution: &mut Paths, delta: f64) {
+        assert_clipper_lib();
         solution.clear();
         self.fix_orientations();
         self.do_offset(delta);
@@ -5303,6 +5310,7 @@ impl ClipperOffset {
     /// clipper.cpp:3466-3494
     /// C++: void ClipperOffset::Execute(PolyTree& solution, double delta)
     pub fn execute_poly_tree(&mut self, solution: &mut PolyTree, delta: f64) {
+        assert_clipper_lib();
         solution.clear();
         self.fix_orientations();
         self.do_offset(delta);

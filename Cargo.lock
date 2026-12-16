@@ -813,6 +813,7 @@ name = "libslic3r-orca"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "libnoise-min",
  "libslic3r",
  "libslic3r-bambu",
  "libslic3r-snapmaker",

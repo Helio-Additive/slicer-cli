@@ -97,7 +97,7 @@ impl BeadingStrategy for WideningBeadingStrategy {
         // C++:         ret.left_over = thickness;
         // C++:     }
         // C++:     return ret;
-        if thickness < self.parent.optimal_width() {
+        if crate::engine::engine().widening_beading_strategy_makes_one_bead(self, thickness, bead_count) {
             let mut ret = Beading::default();
             ret.total_thickness = thickness;
 

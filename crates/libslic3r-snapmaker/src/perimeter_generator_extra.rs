@@ -14,7 +14,7 @@ use libslic3r::geometry::{get_extents, total_length, ExPolygon, ExPolygons, Poin
 use libslic3r::overhang_detector::extrusion_paths_append;
 use std::collections::BTreeSet;
 
-type ExtrusionPaths = Vec<ExtrusionPath>;
+pub type ExtrusionPaths = Vec<ExtrusionPath>;
 
 /// `(a - b).cast<double>().squaredNorm()`
 fn squared_norm(a: &Point, b: &Point) -> f64 {
@@ -202,7 +202,7 @@ fn area(polys: &[Polygon]) -> f64 {
 /// PrintObjectConfig &object_config, const PrintConfig &print_config)`. Function will generate extra perimeters clipped
 /// over nonbridgeable areas of the provided surface and returns both the new perimeters and Polygons filled by those
 /// clipped perimeters. The last three arguments of the C++ are not read there.
-fn generate_extra_perimeters_over_overhangs(
+pub fn generate_extra_perimeters_over_overhangs(
     infill_area: &ExPolygons,
     lower_slices_polygons: &Polygons,
     perimeter_count: i32,

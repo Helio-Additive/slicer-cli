@@ -114,6 +114,38 @@ pub struct WallToolPathsParams {
     /// OrcaSlicer's: the limit is half the least width, whatever `min_length_factor` says. That is Bambu Studio's
     /// limit, so it is true there always.
     pub is_top_or_bottom_layer: bool,
+    /// OrcaSlicer's `wall_maximum_resolution`: the outline and the walls lose the vertices of segments shorter than this.
+    /// Elsewhere it is the constant `meshfix_maximum_resolution`.
+    pub wall_maximum_resolution: Coord,
+    /// OrcaSlicer's `wall_maximum_deviation`: ... that move the line by less than this. Elsewhere it is the constant
+    /// `meshfix_maximum_deviation`.
+    pub wall_maximum_deviation: Coord,
+}
+
+/// What `simplify(Polygon &, ...)` (WallToolPaths.cpp) takes for nothing, which the engines state differently.
+#[derive(Debug, Clone, Copy)]
+pub struct SimplifyTolerances {
+    /// A segment whose squared length is below this goes.
+    pub smallest_length_squared: i64,
+    /// The squared height of the area cut off by a vertex that is as good as colinear.
+    pub colinear_height_squared: i64,
+    /// The distance from such a vertex to the line through its neighbours.
+    pub colinear_distance: f64,
+    /// Whether the distance from the point that replaces a vertex to its neighbours is squared in double, not in int64.
+    pub intersection_distance_in_double: bool,
+}
+
+impl SimplifyTolerances {
+    /// Bambu Studio's and Snapmaker Orca's: `length2 < scaled<int64_t>(25.)`, `height_2 <= sqr(scaled<coord_t>(0.005))` and
+    /// `distance_to_infinite(...) <= scaled<double>(0.005)`.
+    pub fn of_bambu() -> Self {
+        Self {
+            smallest_length_squared: scaled(25.0),
+            colinear_height_squared: sqr_i64(scaled(0.005)),
+            colinear_distance: crate::scaled_f(0.005),
+            intersection_distance_in_double: false,
+        }
+    }
 }
 
 impl Default for WallToolPathsParams {
@@ -139,6 +171,8 @@ impl Default for WallToolPathsParams {
             wall_distribution_count: 1,
             min_length_factor: 0.5,
             is_top_or_bottom_layer: true,
+            wall_maximum_resolution: meshfix_maximum_resolution(),
+            wall_maximum_deviation: meshfix_maximum_deviation(),
         }
     }
 }
@@ -204,6 +238,8 @@ pub fn simplify_polygon(
         return;
     }
 
+    let tolerances = crate::engine::engine().wall_tool_paths_simplify_tolerances();
+
     // WallToolPaths.cpp:59
     let mut new_path = Polygon::new();
     // WallToolPaths.cpp:60
@@ -259,7 +295,7 @@ pub fn simplify_polygon(
         // WallToolPaths.cpp:97
         let length2: i64 = (current - previous).length_squared() as i64;
         let awst = AWST_ON.with(|c| c.get());
-        if length2 < scaled(25.0) {
+        if length2 < tolerances.smallest_length_squared {
             // We're allowed to always delete segments of less than 5 micron.
             // WallToolPaths.cpp:99-100
             if awst {
@@ -292,10 +328,9 @@ pub fn simplify_polygon(
         let height_2: i64 = (area_removed_so_far as f64 * area_removed_so_far as f64
             / base_length_2 as f64) as i64;
         // WallToolPaths.cpp:116-118
-        // scaled<double>(0.005) == 0.005 * SCALING_FACTOR (100_000) == 500.0
         let awst_d = if awst { Line::distance_to_infinite(current, previous, next) } else { 0.0 };
-        if height_2 <= sqr_i64(scaled(0.005)) // Almost exactly colinear (barring rounding errors).
-            && Line::distance_to_infinite(current, previous, next) <= crate::scaled_f(0.005) // scaled<double>(0.005) = 499.99999999999994
+        if height_2 <= tolerances.colinear_height_squared // Almost exactly colinear (barring rounding errors).
+            && Line::distance_to_infinite(current, previous, next) <= tolerances.colinear_distance
         {
             // make sure that height_2 is not small because of cancellation of positive and negative areas
             if awst {
@@ -318,15 +353,21 @@ pub fn simplify_polygon(
                 // WallToolPaths.cpp:130
                 let intersection =
                     Line::new(previous_previous, previous).intersection_infinite(&Line::new(current, next));
+                let within_segment = |v: Point| {
+                    if tolerances.intersection_distance_in_double {
+                        let (x, y) = (v.x as f64, v.y as f64);
+                        x * x + y * y <= smallest_line_segment_squared as f64
+                    } else {
+                        v.length_squared() as i64 <= smallest_line_segment_squared
+                    }
+                };
                 // WallToolPaths.cpp:131-138
                 match intersection {
                     Some(intersection_point)
                         if Line::distance_to_infinite_squared(intersection_point, previous, current)
                             <= allowed_error_distance_squared as f64
-                            && (intersection_point - previous).length_squared() as i64
-                                <= smallest_line_segment_squared
-                            && (intersection_point - next).length_squared() as i64
-                                <= smallest_line_segment_squared =>
+                            && within_segment(intersection_point - previous)
+                            && within_segment(intersection_point - next) =>
                     {
                         // New point seems like a valid one.
                         // WallToolPaths.cpp:140-141
@@ -1258,9 +1299,9 @@ impl WallToolPaths {
         // (inlined below where used)
 
         // WallToolPaths.cpp:453
-        let smallest_segment: Coord = meshfix_maximum_resolution();
+        let smallest_segment: Coord = self.m_params.wall_maximum_resolution;
         // WallToolPaths.cpp:454
-        let allowed_distance: Coord = meshfix_maximum_deviation();
+        let allowed_distance: Coord = self.m_params.wall_maximum_deviation;
         // WallToolPaths.cpp:455
         let epsilon_offset: Coord = (allowed_distance / 2) - 1;
         // WallToolPaths.cpp:456
@@ -1711,7 +1752,7 @@ impl WallToolPaths {
         agen_dump_tp("sep", agen_orig, &self.toolpaths, agen_ic);
 
         // WallToolPaths.cpp:540
-        Self::simplify_tool_paths(&mut self.toolpaths);
+        Self::simplify_tool_paths(&mut self.toolpaths, &self.m_params);
         stageprobe("4 after simplify_tool_paths", &self.toolpaths);
         pa_wa("pa_ws", &self.toolpaths);
         awst_dump("4", awst, &self.toolpaths);
@@ -1885,13 +1926,13 @@ impl WallToolPaths {
     }
 
     /// WallToolPaths.cpp:680-692  void WallToolPaths::simplifyToolPaths(std::vector<VariableWidthLines> &toolpaths)
-    pub fn simplify_tool_paths(toolpaths: &mut Vec<VariableWidthLines>) {
+    pub fn simplify_tool_paths(toolpaths: &mut Vec<VariableWidthLines>, params: &WallToolPathsParams) {
         // WallToolPaths.cpp:682
         for toolpaths_idx in 0..toolpaths.len() {
             // WallToolPaths.cpp:684
-            let maximum_resolution: i64 = meshfix_maximum_resolution();
+            let maximum_resolution: i64 = params.wall_maximum_resolution;
             // WallToolPaths.cpp:685
-            let maximum_deviation: i64 = meshfix_maximum_deviation();
+            let maximum_deviation: i64 = params.wall_maximum_deviation;
             // WallToolPaths.cpp:686  unit: μm²
             let maximum_extrusion_area_deviation: i64 = meshfix_maximum_extrusion_area_deviation();
             // WallToolPaths.cpp:687
@@ -2074,6 +2115,9 @@ impl WallToolPaths {
             return order_requirements;
         }
 
+        // Whether a line in the middle of a thin place only has to wait for the walls around it.
+        let odd_lines_wait = crate::engine::engine().region_order_lets_odd_lines_wait();
+
         // How much farther two verts may be apart due to corners.
         // WallToolPaths.cpp:863
         const DIAGONAL_EXTENSION: f32 = 1.9;
@@ -2135,7 +2179,7 @@ impl WallToolPaths {
                     let here_is_odd = input[here].is_odd;
                     let nearby_is_odd = input[nearby].is_odd;
                     // WallToolPaths.cpp:887-897
-                    if here_is_odd || nearby_is_odd {
+                    if odd_lines_wait && (here_is_odd || nearby_is_odd) {
                         // WallToolPaths.cpp:888-889
                         if here_is_odd && !nearby_is_odd && nearby_inset < here_inset {
                             order_requirements.insert((nearby, here));

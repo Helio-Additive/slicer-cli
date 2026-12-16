@@ -42,3 +42,8 @@ pub fn brim_flow(m_config: &DynamicPrintConfig, region_config: &DynamicPrintConf
 fn skirt_first_layer_height(m_config: &DynamicPrintConfig) -> f64 {
     m_config.float("initial_layer_print_height")
 }
+
+/// Print.cpp:5065-5072 `size_t Print::get_extruder_id(unsigned int filament_id) const`
+pub fn get_extruder_id(m_config: &DynamicPrintConfig, filament_id: u32) -> usize {
+    m_config.ints("filament_map").get(filament_id as usize).map_or(0, |extruder| (extruder - 1) as usize)
+}

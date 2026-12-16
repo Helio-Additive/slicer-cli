@@ -112,6 +112,10 @@ pub struct Walls {
 }
 
 impl Walls {
+    pub fn new(perimeters: Vec<ExtrusionEntityCollection>, thin_fills: Vec<ExtrusionEntityType>) -> Self {
+        Self { perimeters, thin_fills }
+    }
+
     /// Stores the walls the way the shared layer region keeps them: the walls of all islands one after the other, and
     /// beside them which belong to one island.
     pub fn store(self, layerm: &mut LayerRegion) {
