@@ -1881,7 +1881,7 @@ fn trim_spaces(s: &str) -> &str {
 }
 
 /// BBS: get last z position from gcode
-/// GCodeProcessor.cpp:3052-3105  get_last_z_from_gcode
+/// GCodeProcessor.cpp:3209-3262  get_last_z_from_gcode
 ///
 /// Returns `Some(z)` if a Z value was parsed, else `None`. Faithfully preserves
 /// the C++ `char* end = c + sizeof(z_sub.c_str())` quirk: `sizeof` on a `const
@@ -1911,7 +1911,8 @@ pub fn get_last_z_from_gcode(gcode_str: &str) -> Option<f64> {
                 && (line_str.starts_with("G0 ")
                     || line_str.starts_with("G1 ")
                     || line_str.starts_with("G2 ")
-                    || line_str.starts_with("G3 "))
+                    || line_str.starts_with("G3 ")
+                    || crate::engine::engine().g_code_processor_last_z_commands().iter().any(|command| line_str.starts_with(command)))
             {
                 // auto z_pos = line_str.find(" Z");
                 if let Some(z_pos) = line_str.find(" Z") {

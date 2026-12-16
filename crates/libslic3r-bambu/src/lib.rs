@@ -309,6 +309,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    /// GCodeProcessor.cpp:3233: the photo head's `M9711`.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &["M9711 "]
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,

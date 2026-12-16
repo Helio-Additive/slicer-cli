@@ -272,6 +272,10 @@ pub trait Engine: Send + Sync {
     /// a G91.
     fn g_code_reader_follows_relative_xyz(&self) -> bool;
 
+    /// The commands besides `G0` to `G3` whose `Z` `GCodeProcessor::get_last_z_from_gcode` (GCodeProcessor.cpp) reads,
+    /// each with the space after it.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str];
+
     /// `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer) const`
     /// (PrintRegion.cpp), the region, the object and the print given as their configurations.
     fn print_region_flow(
@@ -934,6 +938,9 @@ mod bambu_pin {
         }
         fn g_code_reader_follows_relative_xyz(&self) -> bool {
             false
+        }
+        fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+            &["M9711 "]
         }
         fn print_region_flow(
         &self,

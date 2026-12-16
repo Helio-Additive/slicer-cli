@@ -372,6 +372,11 @@ impl Engine for SnapmakerOrca {
         true
     }
 
+    /// GCodeProcessor.cpp:1867-1870: none.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,

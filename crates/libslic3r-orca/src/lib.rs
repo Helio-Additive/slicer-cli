@@ -319,6 +319,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// GCodeProcessor.cpp:4297-4300: none.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,
