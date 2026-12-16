@@ -577,6 +577,7 @@ static void note_other_app_project(const std::string& file, const std::string& a
         parts.push_back("process '" + stated("print_settings_id").get<std::string>() + "'");
     if (stated("filament_settings_id").is_array() && !stated("filament_settings_id").empty())
         parts.push_back(std::to_string(stated("filament_settings_id").size()) + " filament(s) and their colours");
+#ifdef ENGINE_BAMBU
     if (const nlohmann::json definitions = stated("mixed_filament_definitions"), colours = stated("filament_colour");
         definitions.is_string() && colours.is_array()) {
         const size_t mixes = Slic3r::parse_external_mixed_definitions(definitions.get<std::string>(), colours.size()).size();
@@ -584,6 +585,7 @@ static void note_other_app_project(const std::string& file, const std::string& a
             parts.push_back(std::to_string(mixes) + " mixed filament(s), which Bambu Studio makes when it opens the project "
                             "alone (each prints here as a plain filament)");
     }
+#endif
     if (plates > 1)
         parts.push_back(std::to_string(plates) + " plates (every object goes on one plate)");
     std::string dropped = parts.empty() ? std::string("its settings") : "its " + boost::algorithm::join(parts, ", ");
