@@ -177,8 +177,12 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
 /// check_plate_wipe_tower measures it (BambuStudio.cpp 4418-4495; OrcaSlicer.cpp
 /// 3819-3884), for --downward-check and the move to a new bed. The model holds
 /// only this plate's objects, at the plate's own origin.
+/// extruder_count and hotend_as_extruder_override: the machine whose tower is
+/// estimated, -1 for the slicing printer (check_plate_wipe_tower's last two
+/// arguments, BambuStudio.cpp 5277-5280 at 7aff212).
 static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
-                                                 int plate_index, bool is_sequence, bool* has_wipe_tower = nullptr) {
+                                                 int plate_index, bool is_sequence, bool* has_wipe_tower = nullptr,
+                                                 int target_extruder_count = -1, int hotend_as_extruder_override = -1) {
     using namespace Slic3r;
     if (has_wipe_tower)
         *has_wipe_tower = false;
@@ -262,13 +266,16 @@ static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const S
     int extruder_count = 1;
     if (const auto* nozzles = dynamic_cast<const ConfigOptionVectorBase*>(config.option("nozzle_diameter")))
         extruder_count = std::max(1, (int)nozzles->size());
+    if (target_extruder_count > 0)
+        extruder_count = target_extruder_count;
     BoundingBoxf bed;
     if (const auto* area = config.option<ConfigOptionPoints>("printable_area"))
         for (const Vec2d& pt : area->values) bed.merge(pt);
     const double bed_height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
     const BoundingBoxf3 plate_box(Vec3d(bed.min.x(), bed.min.y(), 0.), Vec3d(bed.max.x(), bed.max.y(), bed_height));
     const Vec3d tower = arrange_estimate_wipe_tower_size(model, config, width, wipe_volume, extruder_count, (int)filaments_cnt,
-                                                         enable_wrapping, plate_box, arrange_exclude_boxes(config));
+                                                         enable_wrapping, plate_box, arrange_exclude_boxes(config),
+                                                         nullptr, true, hotend_as_extruder_override);
 #ifdef ENGINE_ORCA
     // OrcaSlicer.cpp 3876-3879: the brim on the sides only.
     obj_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y, 0.f));
@@ -284,8 +291,10 @@ static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const S
 }
 
 Slic3r::Vec3d downward_plate_size(CliRunContext& context, const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
-                                         int plate_index, bool is_sequence) {
-    return downward_plate_bbox(context, model, config, plate_index, is_sequence).size();
+                                         int plate_index, bool is_sequence, bool* has_wipe_tower,
+                                         int target_extruder_count, int hotend_as_extruder_override) {
+    return downward_plate_bbox(context, model, config, plate_index, is_sequence, has_wipe_tower,
+                               target_extruder_count, hotend_as_extruder_override).size();
 }
 
 /// shrink_to_new_bed alone (BambuStudio.cpp 4280-4310; OrcaSlicer.cpp
@@ -652,7 +661,8 @@ static void place_arrange_wipe_tower(CliRunContext& context, Slic3r::Model& mode
             Vec3d wipe_tower_size(footprint.width, footprint.depth, footprint.height);
 #else
             Vec3d wipe_tower_size = arrange_estimate_wipe_tower_size(model, config, w, v, extruder_count, (int)filaments_cnt,
-                                                                     enable_wrapping_detect, plate_box, exclude_boxes);
+                                                                     enable_wrapping_detect, plate_box, exclude_boxes, nullptr, true, -1,
+                                                                     arrange_plate_extruders(model, config, plate_index));
 #endif
             // PartPlateList's plate size: the bed's whole-mm width and depth
             // (BambuStudio.cpp 2054-2056, 4242-4247; reset_size 4313-4320).

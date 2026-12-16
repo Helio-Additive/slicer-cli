@@ -100,6 +100,11 @@ struct PlateOutcome {
     // The project's filaments select more than one nozzle diameter
     // (BambuStudio.cpp 5241, 5392-5393).
     bool                                        multi_nozzle_diameters = false;
+    // The checked printers whose extruders offer no TPU285 nozzle, and
+    // whether this plate's slice used one (BambuStudio.cpp 1550-1584, 8491-8511
+    // at 7aff212).
+    std::vector<std::string>                    downward_no_tpu285;
+    bool                                        uses_tpu285 = false;
     std::vector<int>                            skipped_objects;
     bool                                        no_check = false;
     // --strict (OrcaSlicer from 2.5): a non-critical slicing warning ends the

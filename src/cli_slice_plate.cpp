@@ -1,3 +1,4 @@
+#include "cli_import_positions.hpp"
 #include "cli_slice_plate.hpp"
 #include "cli_check_downward.hpp"
 #include "cli_plate_settings.hpp"
@@ -265,7 +266,22 @@ static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions
     const bool global_arrange = (o.slice_mode ? o.slice_plate == 0 : slicer_cli::model_actions_only(o)) &&
                                 o.arrange_forced() && is_bbl_3mf &&
                                 !assemble_input && !trailing_port && plate_data.size() > 1;
-    if (first_call && (trailing_port || global_arrange) && !calib_self_geometry) {
+    // --import-positions: the file's places instead of the arrange, each
+    // instance then on the plate its place is on (cli_import_positions.hpp).
+    bool imported_positions = false;
+    if (first_call && !calib_self_geometry) {
+        slicer_cli::StepResult refused;
+        if (!slicer_cli::import_positions(o, is_bbl_3mf, model, config, plate_data, imported_positions, refused)) {
+            std::cerr << "Error: " << refused.message << "\n";
+            set_outcome_failure(outcome, refused.code, refused.message);
+            return 1;
+        }
+        // oriented_or_arranged (BambuStudio.cpp 7044-7046 at 7aff212): the
+        // project's plate pictures no longer show it.
+        if (imported_positions)
+            context.objects_arranged = true;
+    }
+    if (first_call && (trailing_port || global_arrange || imported_positions) && !calib_self_geometry) {
         std::set<int> used_filaments;
 #ifndef ENGINE_ORCA
         for (int f = 1; f <= plan_file_filaments; ++f)
@@ -278,7 +294,7 @@ static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions
         ProjectPlan& plan = plate_plan.plan;
         const Slic3r::DynamicPrintConfig& file_config = plan_file_config ? *plan_file_config : config;
         if (!plan_project_plates(context, model, config, file_config, plan_file_version, plate_data, (int)used_filaments.size(),
-                                 global_arrange || o.arrange != 0, plan, outcome)) {
+                                 !imported_positions && (global_arrange || o.arrange != 0), plan, outcome)) {
             std::cerr << "Error: " << outcome.error_string << "\n";
             return 1;
         }

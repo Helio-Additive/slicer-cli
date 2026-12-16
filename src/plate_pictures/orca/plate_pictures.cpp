@@ -1,5 +1,5 @@
 // The OrcaSlicer command line's plate pictures (plate_pictures_port.hpp),
-// from references/OrcaSlicer/src/OrcaSlicer.cpp at f92a7c0. Each block names
+// from references/OrcaSlicer/src/OrcaSlicer.cpp at 74449c7. Each block names
 // the lines it is taken from; "slicer-cli:" marks an edit.
 #include "../plate_pictures_port.hpp"
 
@@ -73,7 +73,7 @@ BoundingBoxf3 plate_build_volume(const Vec2d& origin, const DynamicPrintConfig& 
 } // namespace
 
 struct Drawer::Impl {
-    GUI::OpenGLManager opengl_mgr;          // OrcaSlicer.cpp 7602
+    GUI::OpenGLManager opengl_mgr;          // OrcaSlicer.cpp 7613
     GLShaderProgram* shader = nullptr;      // 7655
     GLVolumeCollection glvolume_collection; // 7609
     std::vector<ColorRGBA> colors_out;      // 7533
@@ -100,7 +100,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
     d.model = &model;
     set_plates(config, plate_origins);
 
-    // OrcaSlicer.cpp 7407 and 7526-7539.
+    // OrcaSlicer.cpp 7418 and 7537-7550.
     const ConfigOptionStrings* filament_color = dynamic_cast<const ConfigOptionStrings *>(config.option("filament_colour"));
     std::vector<std::string> colors;
     if (filament_color) {
@@ -117,7 +117,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
         d.colors_out[color_idx] = ColorRGBA(float(rgb_color[0]) / 255.f, float(rgb_color[1]) / 255.f, float(rgb_color[2]) / 255.f, float(rgb_color[3]) / 255.f);
     }
 
-    // OrcaSlicer.cpp 7602-7658. slicer-cli: the GLFW window (7541-7590) is
+    // OrcaSlicer.cpp 7613-7669. slicer-cli: the GLFW window (7552-7601) is
     // make_gl_context_current's (cli_gl_context.cpp).
     bool opengl_valid = d.opengl_mgr.init_gl(false);
     if (!opengl_valid) {
@@ -177,7 +177,7 @@ bool Drawer::init(Model& model, const DynamicPrintConfig& config, const std::vec
 
 namespace {
 
-// The framebuffer switch around each call, OrcaSlicer.cpp 7700-7726.
+// The framebuffer switch around each call, OrcaSlicer.cpp 7711-7737.
 void render_framebuffer(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,
                         const std::vector<BoundingBoxf3>& plate_build_volumes, ModelObjectPtrs& model_objects,
                         const GLVolumeCollection& glvolume_collection, std::vector<ColorRGBA>& colors_out, GLShaderProgram* shader,
@@ -221,19 +221,19 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
                            for_picking, ban_light);
     };
     if (request.main) {
-        // OrcaSlicer.cpp 7697-7726: the default view, Iso (GLCanvas3D.hpp 1220).
+        // OrcaSlicer.cpp 7708-7737: the default view, Iso (GLCanvas3D.hpp 1220).
         const ThumbnailsParams thumbnail_params = {{}, false, true, true, true, i};
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s thumbnail, need to regenerate")%(i+1);
         render(out.main, thumbnail_params, Slic3r::GUI::Camera::ViewAngleType::Iso, false, false);
     }
     if (request.no_light) {
-        // OrcaSlicer.cpp 7749-7778.
+        // OrcaSlicer.cpp 7760-7789.
         const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s no_light_thumbnail_file missed, need to regenerate")%(i+1);
         render(out.no_light, thumbnail_params, Slic3r::GUI::Camera::ViewAngleType::Iso, false, true);
     }
     if (request.top_pick) {
-        // OrcaSlicer.cpp 7827-7878 (the skip_useless_pick test at 7831 is the caller's).
+        // OrcaSlicer.cpp 7838-7889 (the skip_useless_pick test at 7842 is the caller's).
         const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
         render(out.top, thumbnail_params, Slic3r::GUI::Camera::ViewAngleType::Top_Plate, false, false);
         render(out.pick, thumbnail_params, Slic3r::GUI::Camera::ViewAngleType::Top_Plate, true, true);
@@ -242,7 +242,7 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
 
 ThumbnailsGeneratorCallback Drawer::gcode_thumbnails()
 {
-    // OrcaSlicer.cpp 7214: the command line passes no thumbnail callback.
+    // OrcaSlicer.cpp 7225: the command line passes no thumbnail callback.
     return nullptr;
 }
 

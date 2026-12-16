@@ -8,9 +8,9 @@ A release package holds three programs:
 
 | Program | Engine |
 |-|-|
-| `slicer_cli` | Bambu Studio 02.09.01.70 (source pin `56a57d0`) |
-| `slicer_cli-orcaslicer` | OrcaSlicer 2.5.2 (source pin `f92a7c0`) |
-| `slicer_cli-snapmaker` | Snapmaker Orca 2.4.1 (source pin `bac6fd5`) |
+| `slicer_cli` | Bambu Studio 02.09.02.65 (source pin `7aff212`) |
+| `slicer_cli-orcaslicer` | OrcaSlicer 2.5.4 (source pin `74449c7`) |
+| `slicer_cli-snapmaker` | Snapmaker Orca 2.4.2 (source pin `e8f1aa0`) |
 
 Each program slices with its engine's own code and its own printer, process
 and filament profiles, so a file sliced here gives the G-code the desktop app

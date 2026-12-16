@@ -1,7 +1,7 @@
-// Parts of references/OrcaSlicer/src/slic3r/GUI/GLCanvas3D.cpp at f92a7c0, for
+// Parts of references/OrcaSlicer/src/slic3r/GUI/GLCanvas3D.cpp at 74449c7, for
 // the plate pictures: the static functions the official command line calls
-// (GLCanvas3D::render_thumbnail_framebuffer and _ext, OrcaSlicer.cpp 7706,
-// 7714, 7758, 7768, 7846-7871) and render_thumbnail_internal. They are free
+// (GLCanvas3D::render_thumbnail_framebuffer and _ext, OrcaSlicer.cpp 7717,
+// 7725, 7769, 7779, 7857-7882) and render_thumbnail_internal. They are free
 // functions here, as GLCanvas3D.hpp needs the app. Edits, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
 // asks the PartPlateList (slicer-cli has no PartPlate), and the canvas
@@ -24,7 +24,7 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA &colors); /
 namespace Slic3r {
 namespace GUI {
 
-// GLCanvas3D.cpp 7038-7274
+// GLCanvas3D.cpp 7042-7283
 static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
@@ -241,7 +241,12 @@ static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const Thumb
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // ORCA simple_render() brightens the painted colors of a selected volume
+            // A thumbnail shows the filament colors, so the selection highlight must stay out of it
+            const bool is_selected = vol->selected;
+            vol->selected = false;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            vol->selected = is_selected;
             vol->is_active = is_active;
         }
         shader->stop_using();
@@ -260,7 +265,7 @@ static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const Thumb
     // slicer-cli: the canvas viewport restore (wxTheApp, plater) is left out: there is no app, as in the CLI.
 }
 
-// GLCanvas3D.cpp 7276-7387
+// GLCanvas3D.cpp 7285-7396
 void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
@@ -375,7 +380,7 @@ void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w,
     BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail prepare: finished");
 }
 
-// GLCanvas3D.cpp 7389-7496
+// GLCanvas3D.cpp 7398-7505
 void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,

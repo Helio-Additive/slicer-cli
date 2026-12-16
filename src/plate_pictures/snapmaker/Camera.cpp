@@ -1,4 +1,4 @@
-// Copied from references/SnapmakerOrca/src/slic3r/GUI/Camera.cpp at bac6fd5
+// Copied from references/SnapmakerOrca/src/slic3r/GUI/Camera.cpp at e8f1aa0
 // for the plate pictures. Edits, marked "slicer-cli:": no app config (set_type's
 // write for enable_update_config_on_type_change, which the thumbnail camera
 // never sets; auto_type, which only the desktop calls), and the app's headers

@@ -1,4 +1,4 @@
-// Copied from references/OrcaSlicer/src/slic3r/GUI/Camera.cpp at f92a7c0 for
+// Copied from references/OrcaSlicer/src/slic3r/GUI/Camera.cpp at 74449c7 for
 // the plate pictures. Edits, marked "slicer-cli:": no app config (set_type's
 // write for enable_update_config_on_type_change, which the thumbnail camera
 // never sets; auto_type returns as the upstream does with no app), and the

@@ -204,9 +204,11 @@ PY
     # An explicit Snapmaker selection reports the resolved names, without
     # changing the default-profile coverage above. The process is named by its
     # old name, which resolves through renamed_from and is reported by its
-    # current one.
+    # current one. From Snapmaker Orca 2.4.2 (profiles 02.03.09) the U1's
+    # generic PLA is its own preset, "Generic PLA @U1 0.4 nozzle"; plain
+    # "Generic PLA" no longer lists the U1.
     if ! "$SNAP_BINARY" "$WORKDIR/snap.stl" --printer-preset "Snapmaker U1 (0.4 nozzle)" \
-        --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Generic PLA" --arrange 1 --slice 1 \
+        --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Generic PLA @U1 0.4 nozzle" --arrange 1 --slice 1 \
         --outputdir "$WORKDIR/snap-explicit" > "$WORKDIR/snap-explicit.log" 2>&1; then
         cat "$WORKDIR/snap-explicit.log"
         exit 1
@@ -217,7 +219,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["printer_preset"] == "Snapmaker U1 (0.4 nozzle)", d
 assert d["process_preset"] == "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", d
-assert d["filament_presets"] == ["Generic PLA"], d
+assert d["filament_presets"] == ["Generic PLA @U1 0.4 nozzle"], d
 PY
     echo "PASS: packaged snapmaker explicit presets are reported from trusted resolution"
 

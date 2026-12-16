@@ -1298,11 +1298,13 @@ int snapmaker_pre_slice_check(const Slic3r::Model& model, const Slic3r::DynamicP
 
 boost::filesystem::path snapmaker_resources_root(const boost::filesystem::path& exe_dir) {
     // Snapmaker's own resources root (its flush data and info/*.json are its
-    // own bytes): references/SnapmakerOrca/resources in a checkout,
-    // resources/snapmaker in a package.
+    // own bytes): resources/snapmaker in a package and in a build tree. From
+    // v2.4.2 references/SnapmakerOrca/resources has no Snapmaker presets: they
+    // are in its submodules/Profiles, which its own build mirrors into its
+    // source tree (cmake/SyncSnapmakerProfiles.cmake at e8f1aa0). slicer-cli's
+    // build makes that tree in the build folder instead
+    // (cmake/snapmaker_resources.cmake).
     for (const auto& p : std::vector<boost::filesystem::path>{
-        exe_dir / ".." / "references" / "SnapmakerOrca" / "resources",
-        exe_dir / ".." / ".." / "references" / "SnapmakerOrca" / "resources",
         exe_dir / ".." / "resources" / "snapmaker",
         exe_dir / "resources" / "snapmaker",
     }) {
@@ -1396,11 +1398,11 @@ boost::filesystem::path snapmaker_profiles_dir(const boost::filesystem::path& ex
         // because the engine reads its data files beside it at
         // resources_dir()/profiles/Snapmaker/filament/... (FilamentHotBedNozzleRules.cpp:32
         // at bac6fd5). Linux keeps the binaries in bin/, macOS and Windows at the
-        // package root.
+        // package root. A build tree has the same folder, made by the build
+        // (snapmaker_resources_root above): the profiles in
+        // references/SnapmakerOrca/resources lack the Snapmaker presets from v2.4.2.
         exe_dir / ".." / "resources" / "snapmaker" / "profiles",
         exe_dir / "resources" / "snapmaker" / "profiles",
-        exe_dir / ".." / "references" / "SnapmakerOrca" / "resources" / "profiles",
-        exe_dir / ".." / ".." / "references" / "SnapmakerOrca" / "resources" / "profiles",
     }) {
         if (boost::filesystem::exists(p) && boost::filesystem::is_directory(p))
             return boost::filesystem::canonical(p);

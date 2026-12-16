@@ -20,7 +20,8 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
                                      bool rotations_tried = false, bool from_list = false, int plate_index = 0,
                                      size_t sliced_filament_count = 0);
 Slic3r::Vec3d downward_plate_size(CliRunContext& context, const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
-                                         int plate_index, bool is_sequence);
+                                         int plate_index, bool is_sequence, bool* has_wipe_tower = nullptr,
+                                         int target_extruder_count = -1, int hotend_as_extruder_override = -1);
 int move_to_new_bed(CliRunContext& context, const slicer_cli::ProjectFacts& facts, bool machine_switch, Slic3r::Model& model,
                            Slic3r::DynamicPrintConfig& config, int plate_index, bool is_sequence, Slic3r::Vec3d& moved);
 Slic3r::BoundingBoxf tower_reach_box(const Slic3r::DynamicPrintConfig& config,

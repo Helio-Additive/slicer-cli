@@ -448,8 +448,14 @@ else:
     # the preset's, and are named too.
     WANT_REPLACED='["sparse_infill_density"]'
     # Bambu: the edit moves brim_type off the fixture's own changed list, so
-    # the preset's brim type is used, and that is named too.
-    [ "$ENGINE" = bambu ] && WANT_REPLACED='["brim_type", "filament_cost", "sparse_infill_density"]'
+    # the preset's brim type is used, and that is named too. From Bambu Studio
+    # 2.9.2 the PLA presets state an Engineering Plate temperature (55, was 0
+    # as the fixture saved it: 7ead3450), so those two are replaced and named.
+    [ "$ENGINE" = bambu ] && WANT_REPLACED='["brim_type", "eng_plate_temp", "eng_plate_temp_initial_layer", "filament_cost", "sparse_infill_density"]'
+    # Snapmaker: the fixture was saved by 2.4.1 with that release's U1 presets.
+    # Snapmaker Orca 2.4.2's profiles (02.03.09) changed the U1's G-code, plate
+    # temperatures, ramming and defaults, so those are the preset's now and named.
+    [ "$ENGINE" = snapmaker ] && WANT_REPLACED='["change_filament_gcode", "default_filament_profile", "default_print_profile", "filament_end_gcode", "filament_multitool_ramming", "filament_multitool_ramming_flow", "filament_multitool_ramming_volume", "filament_retract_length_toolchange", "filament_start_gcode", "graphic_effect_plate_temp", "graphic_effect_plate_temp_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "internal_solid_infill_pattern", "machine_start_gcode", "nozzle_type", "sparse_infill_density", "supertack_plate_temp", "supertack_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer"]'
     if [ "$REPLACED" = "$WANT_REPLACED $WANT_REPLACED" ]; then
         record "own-project-result-names-only-what-printed-differently" 1
     else
@@ -603,8 +609,8 @@ PY
         record "bambu-gcode-placeholder-refused-before-slicing" 0 "exit=$PLACEHOLDER_EXIT: want a BambuOnlyGcodePlaceholder refusal naming the placeholder and {nozzle_diameter[initial_extruder]}, and no G-code"
     fi
     # --load-settings takes a process with the printer: the engine's own U1
-    # 0.20mm Standard process file.
-    FLOW_PROCESS="$SCRIPT_DIR/../references/SnapmakerOrca/resources/profiles/Snapmaker/process/0.20mm Standard @Snapmaker U1 (0.4 nozzle).json"
+    # 0.20mm Standard process file (in its profiles submodule from v2.4.2).
+    FLOW_PROCESS="$SCRIPT_DIR/../references/SnapmakerOrca/submodules/Profiles/Snapmaker/process/0.20mm Standard @Snapmaker U1 (0.4 nozzle).json"
     if [ -f "$FLOW_PROCESS" ]; then
         set +e
         # Git Bash on Windows does not convert the paths of a ';' list.

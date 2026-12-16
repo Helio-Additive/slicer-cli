@@ -175,12 +175,13 @@ echo 'PASS: presets staged from overlayfs into a tmpfs TMPDIR'
 CONTAINER
 
 # The U1's default process is listed under its old name; result.json reports
-# the preset's current name (its renamed_from holds the old one).
+# the preset's current name (its renamed_from holds the old one). The U1's
+# default filament is its own generic PLA from Snapmaker Orca 2.4.2.
 python3 - "$RESULT_DIR/snap-result.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["printer_preset"] == "Snapmaker U1 (0.4 nozzle)", d
 assert d["process_preset"] == "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", d
-assert d["filament_presets"] == ["Generic PLA"], d
+assert d["filament_presets"] == ["Generic PLA @U1 0.4 nozzle"], d
 PY
 echo 'PASS: the packaged Snapmaker result names its resolved presets'

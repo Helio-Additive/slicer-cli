@@ -8,13 +8,13 @@ contract must retain that engine's upstream version and provenance.
 
 - BambuStudio uses CGAL 5.4 plus its upstream Clang 19 patch.
 - OrcaSlicer uses CGAL 6.2.1 on Linux and in macOS CI builds (the archive and
-  hash of deps/CGAL/CGAL.cmake at `f92a7c0`).
+  hash of deps/CGAL/CGAL.cmake at `74449c7`).
 - Snapmaker Orca uses the CGAL 5.4 archive and the `0001-clang19.patch` that
-  BambuStudio pins (deps/CGAL at `bac6fd5`), and its own bundled Eigen 3.3.7.
+  BambuStudio pins (deps/CGAL at `e8f1aa0`), and its own bundled Eigen 3.3.7.
 - Linux uses a static OpenCASCADE per engine, each matching its pinned recipe:
   7.6.0 for BambuStudio and Snapmaker Orca, and 8.0.1 with the
   `0001-BRepMesh-seam-pcurve-selection.patch` OrcaSlicer applies (deps/OCCT at
-  `f92a7c0`; its second patch is for MSVC on ARM64 only).
+  `74449c7`; its second patch is for MSVC on ARM64 only).
 - OrcaSlicer uses that static OpenCASCADE 8.0.1 with the patch on macOS and
   Windows too: `install_deps.sh` builds it on macOS, and on Windows the overlay
   port `ci/vcpkg-overlays-orca/opencascade` builds it as static libraries

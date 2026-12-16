@@ -193,6 +193,7 @@ int check_downward_printers(CliRunContext& context, const CliOptions& o, RunPlat
         outcome.downward_failed = context.g_downward_run.failed;
         outcome.sequence_plate = context.g_downward_run.sequence_plate;
         outcome.multi_nozzle_diameters = context.g_downward_run.multi_nozzle_diameters;
+        outcome.downward_no_tpu285 = context.g_downward_run.no_tpu285;
     } else if (o.given_flag("downward_check") && o.cli.opt_bool("downward_check")) {
         if (plate_data.empty()) {
             const std::string why = "--downward-check checks the plates of a 3MF project; this input has none";
@@ -284,8 +285,11 @@ int check_downward_printers(CliRunContext& context, const CliOptions& o, RunPlat
                 }
         }
         outcome.downward_checked = true;
-        for (const slicer_cli::DownwardPrinter& p : printers)
+        for (const slicer_cli::DownwardPrinter& p : printers) {
             outcome.downward_printers.push_back(p.name);
+            if (!p.supports_tpu285)
+                outcome.downward_no_tpu285.push_back(p.name);
+        }
 #ifdef ENGINE_BAMBU
         // Mixed nozzle diameters (BambuStudio.cpp 5218-5258 at v02.09.01.70):
         // every diameter the project's filaments select needs a nozzle of
@@ -314,23 +318,44 @@ int check_downward_printers(CliRunContext& context, const CliOptions& o, RunPlat
                     }
         }
 #endif
+        // The stored tower follows the slicing printer; a target of another
+        // extruder model gets its own estimate: a multi-head target is one
+        // extruder with nozzle-change ramming, any other its own extruder
+        // count without it (BambuStudio.cpp 5695-5700, 5770-5790, 5806-5815
+        // at 7aff212).
+        bool source_hotend_as_extruder = false;
+#ifdef ENGINE_BAMBU
+        if (const auto* hotend_as_extruder = config.option<Slic3r::ConfigOptionBool>("handle_hotend_as_extruder"))
+            source_hotend_as_extruder = hotend_as_extruder->value;
+#endif
         for (const DownwardPlate& plate : downward_plates) {
             outcome.sequence_plate |= plate.is_sequence;
             if (printers.empty())
                 continue;
-            const std::vector<std::string> failed = slicer_cli::downward_failures(
-                printers, downward_plate_size(context, *plate.model, config, plate.index, plate.is_sequence),
-                plate.is_sequence, config, project_facts, has_support);
-            for (const std::string& name : failed)
-                if (std::find(outcome.downward_failed.begin(), outcome.downward_failed.end(), name) ==
-                    outcome.downward_failed.end())
-                    outcome.downward_failed.push_back(name);
+            bool has_wipe_tower = false;
+            const Slic3r::Vec3d base_size =
+                downward_plate_size(context, *plate.model, config, plate.index, plate.is_sequence, &has_wipe_tower);
+            for (const slicer_cli::DownwardPrinter& printer : printers) {
+                Slic3r::Vec3d size = base_size;
+                if (has_wipe_tower && printer.handle_hotend_as_extruder != source_hotend_as_extruder) {
+                    const int target_extruders = printer.handle_hotend_as_extruder ? 1 : std::max(1, printer.extruder_count);
+                    size = downward_plate_size(context, *plate.model, config, plate.index, plate.is_sequence, nullptr,
+                                               target_extruders, printer.handle_hotend_as_extruder ? 1 : 0);
+                }
+                const std::vector<std::string> failed = slicer_cli::downward_failures(
+                    {printer}, size, plate.is_sequence, config, project_facts, has_support);
+                for (const std::string& name : failed)
+                    if (std::find(outcome.downward_failed.begin(), outcome.downward_failed.end(), name) ==
+                        outcome.downward_failed.end())
+                        outcome.downward_failed.push_back(name);
+            }
         }
         context.g_downward_run.done = true;
         context.g_downward_run.printers = outcome.downward_printers;
         context.g_downward_run.failed = outcome.downward_failed;
         context.g_downward_run.sequence_plate = outcome.sequence_plate;
         context.g_downward_run.multi_nozzle_diameters = outcome.multi_nozzle_diameters;
+        context.g_downward_run.no_tpu285 = outcome.downward_no_tpu285;
     }
     return 0;
 }

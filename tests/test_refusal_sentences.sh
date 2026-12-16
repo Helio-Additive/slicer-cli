@@ -639,16 +639,22 @@ check_slices mixed-filament bambu filament_is_mixed 1 "mixed-bambu.3mf" --slice 
 # temperature on. Both runs place the two-filament prime tower by hand: at the
 # desktop's own spot for it this pair's tower runs past the engine's G-code
 # check (-104, GCodeProcessor.cpp 1861-1883; the tower cases below),
-# which is not this sentence's subject.
-both plate-filament-hint  "*Pick a plate this filament supports: --curr-bed-type \"High Temp Plate\" (or*" \
+# which is not this sentence's subject. From Bambu Studio 2.9.2 the PLA presets
+# state an Engineering Plate temperature (7ead3450), so on the Bambu build that
+# plate is the first both filaments share.
+check plate-filament-hint bambu "*Pick a plate this filament supports: --curr-bed-type \"Engineering Plate\" (or*" \
+     --load-assemble-list twomix.json --slice 1 --printer-preset "$X1C" \
+     --filament-preset "Bambu PLA Basic @BBL X1C" --filament-preset "Bambu PETG HF @BBL X1C" \
+     --allow-mix-temp=1 --curr-bed-type "Cool Plate" --wipe-tower-x 30 --wipe-tower-y 220
+check plate-filament-hint orca "*Pick a plate this filament supports: --curr-bed-type \"High Temp Plate\" (or*" \
      --load-assemble-list twomix.json --slice 1 --printer-preset "$X1C" \
      --filament-preset "Bambu PLA Basic @BBL X1C" --filament-preset "Bambu PETG HF @BBL X1C" \
      --allow-mix-temp=1 --curr-bed-type "Cool Plate" --wipe-tower-x 30 --wipe-tower-y 220
 # The retry the hint promises: the plate it names first takes both filaments.
-check_slices plate-filament-retry bambu curr_bed_type "High Temp Plate" \
+check_slices plate-filament-retry bambu curr_bed_type "Engineering Plate" \
      --load-assemble-list twomix.json --slice 1 --printer-preset "$X1C" \
      --filament-preset "Bambu PLA Basic @BBL X1C" --filament-preset "Bambu PETG HF @BBL X1C" \
-     --allow-mix-temp=1 --curr-bed-type "High Temp Plate" --wipe-tower-x 30 --wipe-tower-y 220
+     --allow-mix-temp=1 --curr-bed-type "Engineering Plate" --wipe-tower-x 30 --wipe-tower-y 220
 check_slices plate-filament-retry-orca orca curr_bed_type "High Temp Plate" \
      --load-assemble-list twomix.json --slice 1 --printer-preset "$X1C" \
      --filament-preset "Bambu PLA Basic @BBL X1C" --filament-preset "Bambu PETG HF @BBL X1C" \

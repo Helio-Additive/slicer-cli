@@ -204,7 +204,9 @@ if [ "$ENGINE" = snapmaker ]; then
         fi
         pass "$label"
     }
-    PLA=(--filament-preset "Generic PLA" --filament-preset "Generic PLA")
+    # The U1's own generic PLA from Snapmaker Orca 2.4.2 (profiles 02.03.09);
+    # plain "Generic PLA" no longer lists the U1.
+    PLA=(--filament-preset "Generic PLA @U1 0.4 nozzle" --filament-preset "Generic PLA @U1 0.4 nozzle")
     WOOD=(--filament-preset "Snapmaker PLA Wood @U1 0.4 nozzle" --filament-preset "Snapmaker PLA Wood @U1 0.4 nozzle")
     snap "all-standard" "filament_volume_type = standard,standard" "" "${PLA[@]}"
     snap "all-high-flow" "filament_volume_type = high_flow,high_flow" "" "${PLA[@]}" \
