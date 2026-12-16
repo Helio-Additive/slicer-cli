@@ -7486,6 +7486,18 @@ pub(crate) fn load_bambustudio_settings(
                 _ => continue,
             };
 
+            // ConfigBase::set_deserialize_raw (Config.cpp:636-645): old names and old values become today's before the
+            // option is looked up; a name that is no option any more is left out. Gate CONFIG_STRUCT_LEGACY_VALUES.
+            let (mut key, mut str_val) = (key.clone(), str_val);
+            if crate::faithful_gate("CONFIG_STRUCT_LEGACY_VALUES") {
+                let (mut opt_key, mut value) = (key.clone(), str_val.clone());
+                crate::print_config::config_def::PrintConfigDef::handle_legacy(&mut opt_key, &mut value);
+                if !opt_key.is_empty() {
+                    (key, str_val) = (opt_key, value);
+                }
+            }
+            let key = &key;
+
             // Try each config struct — keys may apply to multiple structs.
             let mut found = false;
             if print_config.set_deserialize(key, &str_val) {
