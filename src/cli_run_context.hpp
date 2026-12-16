@@ -34,6 +34,7 @@ struct DownwardRun {
     std::vector<std::string> printers, failed;
     bool sequence_plate = false;
     bool multi_nozzle_diameters = false;
+    std::vector<std::string> no_tpu285;
 };
 
 struct CliRunContext {

@@ -85,7 +85,7 @@ std::string estimate_mode_nozzle_settings(DynamicPrintConfig& extra, const Dynam
 }
 
 bool command_line_nozzle_rack(DynamicPrintConfig& extra, DynamicPrintConfig& config, int new_extruder_count,
-                              ExtruderNozzleStat& stats) {
+                              ExtruderNozzleStat& stats, bool estimate_mode) {
     if (!extra.has("extruder_nozzle_count") || !extra.has("extruder_nozzle_volume_type"))
         return false;
     std::vector<std::map<NozzleVolumeType, int>> extruder_nozzle_stats_maps(new_extruder_count);
@@ -100,6 +100,41 @@ bool command_line_nozzle_rack(DynamicPrintConfig& extra, DynamicPrintConfig& con
         const auto* nd_opt = config.option<ConfigOptionFloatsNullable>("nozzle_diameter");
         const double fallback = (nd_opt && !nd_opt->values.empty()) ? nd_opt->values.front() : 0.4;
         extruder_nozzle_diameters.assign(extruder_nozzle_volume_types.size(), fallback);
+        // --estimate-mode in multi-diameter mode: each diameter and flow type
+        // the filament maps select gets a nozzle of its own, written from
+        // the end of the rack (BambuStudio.cpp 7541-7576 at 7aff212).
+        if (estimate_mode && multi_nozzle_diameter_mode_enabled(config)) {
+            const auto* dia_map = config.option<ConfigOptionStrings>("filament_diameter_map");
+            const auto* vol_map = config.option<ConfigOptionInts>("filament_volume_map");
+            if (dia_map != nullptr) {
+                size_t write_at = extruder_nozzle_diameters.size();
+                for (size_t slot = 0; slot < dia_map->values.size(); ++slot) {
+                    const std::string& raw = dia_map->values[slot];
+                    if (raw.empty() || raw.find(';') != std::string::npos)
+                        continue;
+                    const double diameter = std::atof(raw.c_str());
+                    if (diameter <= 0.)
+                        continue;
+                    int volume = (int)nvtStandard;
+                    if (vol_map != nullptr && slot < vol_map->values.size() && vol_map->values[slot] >= 0 &&
+                        vol_map->values[slot] != (int)nvtHybrid)
+                        volume = vol_map->values[slot];
+                    bool present = false;
+                    for (size_t nozzle = 0; nozzle < extruder_nozzle_diameters.size(); ++nozzle)
+                        if (std::abs(extruder_nozzle_diameters[nozzle] - diameter) < 1e-3 &&
+                            nozzle < extruder_nozzle_volume_types.size() && extruder_nozzle_volume_types[nozzle] == volume) {
+                            present = true;
+                            break;
+                        }
+                    if (present || write_at == 0)
+                        continue;
+                    --write_at;
+                    extruder_nozzle_diameters[write_at] = diameter;
+                    if (write_at < extruder_nozzle_volume_types.size())
+                        extruder_nozzle_volume_types[write_at] = volume;
+                }
+            }
+        }
     }
     // An extruder given 0 nozzles gets one Standard nozzle of a diameter the
     // list does not hold yet: 0.2 first, then 0.4, 0.6, 0.8 (7117-7150).
@@ -155,18 +190,27 @@ bool command_line_nozzle_rack(DynamicPrintConfig& extra, DynamicPrintConfig& con
     // carry the lists as normalised here, not as typed.
     extra.option<ConfigOptionInts>("extruder_nozzle_count", true)->values = extruder_nozzle_counts;
     extra.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true)->values = extruder_nozzle_volume_types;
-    if (extra.has("extruder_nozzle_diameter"))
+    // --estimate-mode keeps the nozzles added above for the plate's own
+    // overlay (BambuStudio.cpp 7633-7638 at 7aff212).
+    if (extra.has("extruder_nozzle_diameter") || estimate_mode)
         extra.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = extruder_nozzle_diameters;
     return true;
 }
 
-void sync_ams_count_with_command_line(const DynamicPrintConfig& extra, DynamicPrintConfig& config) {
-    if (!extra.has("ams_nozzle_idx") || !is_single_ext_multi_nozzle(config))
+void sync_ams_count_with_command_line(const DynamicPrintConfig& extra, DynamicPrintConfig& config, bool estimate_mode) {
+    // BambuStudio.cpp 7912-7950 at 7aff212: --estimate-mode, or an index
+    // below 0, gives no AMS ("1#0|4#0"); an index of a nozzle gives one AMS
+    // of four slots; without the flag the input's count stands.
+    if (!is_single_ext_multi_nozzle(config))
+        return;
+    const bool cli_has_ams_nozzle_idx = extra.has("ams_nozzle_idx");
+    if (!estimate_mode && !cli_has_ams_nozzle_idx)
         return;
     const auto* ams_idx_opt = config.option<ConfigOptionInts>("ams_nozzle_idx");
     const int ams_idx = (ams_idx_opt && !ams_idx_opt->values.empty()) ? ams_idx_opt->get_at(0) : -1;
+    const bool no_ams = estimate_mode || ams_idx < 0;
     config.option<ConfigOptionStrings>("extruder_ams_count", true)->values.assign(extruder_count(config),
-                                                                                  ams_idx >= 0 ? "1#0|4#1" : "0#0");
+                                                                                  no_ams ? "1#0|4#0" : "1#0|4#1");
 }
 
 std::string quality_mode_refusal(const DynamicPrintConfig& config) {

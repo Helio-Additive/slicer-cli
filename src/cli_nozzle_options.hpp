@@ -30,15 +30,17 @@ std::string estimate_mode_nozzle_settings(Slic3r::DynamicPrintConfig& extra, con
 /// command line describes it (BambuStudio.cpp 7103-7172). Fills `stats` and
 /// the per-slot keys of `config`; false when the command line gave no rack.
 bool command_line_nozzle_rack(Slic3r::DynamicPrintConfig& extra, Slic3r::DynamicPrintConfig& config,
-                              int new_extruder_count, Slic3r::ExtruderNozzleStat& stats);
+                              int new_extruder_count, Slic3r::ExtruderNozzleStat& stats, bool estimate_mode);
 
 /// --ams-nozzle-idx on a printer with one extruder and a nozzle rack: the
 /// plate's extruder_ams_count follows it, an AMS when the index names a
-/// nozzle and none when it is -1 (BambuStudio.cpp 7448-7455). The engine
+/// nozzle and none when it is -1; --estimate-mode gives none
+/// (BambuStudio.cpp 7912-7950 at 7aff212). The engine
 /// reads the AMS nozzle only with a count above zero
-/// (get_effective_ams_nozzle_idx, PrintConfig.cpp 1176-1195). Without the
+/// (get_effective_ams_nozzle_idx, PrintConfig.cpp 1176-1195). Without either
 /// flag the input's own count stands, as in the app with no printer connected.
-void sync_ams_count_with_command_line(const Slic3r::DynamicPrintConfig& extra, Slic3r::DynamicPrintConfig& config);
+void sync_ams_count_with_command_line(const Slic3r::DynamicPrintConfig& extra, Slic3r::DynamicPrintConfig& config,
+                                      bool estimate_mode);
 
 /// "Auto For Quality" groups by the difference between a printer's extruders,
 /// so the engine and the app offer it only when their types differ

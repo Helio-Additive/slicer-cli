@@ -1035,8 +1035,15 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_arrange_geometry.cpp
     src/cli_preset_staging.cpp
     src/cli_percent_widths.cpp
-    src/cli_project_settings.cpp src/cli_project_load.cpp src/cli_bed_fit.cpp)
+    src/cli_project_settings.cpp src/cli_project_load.cpp src/cli_bed_fit.cpp
+    src/cli_import_positions.cpp)
 target_link_libraries(slicer_cli PRIVATE libslic3r_core)
+# Bambu Studio's own command-line helpers (src/CLIUtils.cpp, new in 2.9.2:
+# --switch-process, user filament nil values, the filament colour check),
+# compiled in place as upstream has them; they use libslic3r only.
+if(ENGINE STREQUAL "bambu")
+  target_sources(slicer_cli PRIVATE "${REF_SRC}/CLIUtils.cpp")
+endif()
 
 # ─── Plate pictures ─────────────────────────────────────────────────────────
 # The official command lines draw a sliced project's plate pictures with their

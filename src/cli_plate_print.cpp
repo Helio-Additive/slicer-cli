@@ -844,38 +844,9 @@ static int configure_plate_checks(const CliOptions& o, RunPlatePlan& plate_plan,
     }
 #endif
 
-#ifdef ENGINE_BAMBU
-    // Mixed nozzle diameters (BambuStudio.cpp 5066-5086 at v02.09.01.70):
-    // with multi_nozzle_diameter_mode on (the project's, or the command
-    // line's), a plate whose filaments all
-    // print with one nozzle diameter is refused (the single-diameter
-    // map was refused in the settings merge).
-    if (Slic3r::multi_nozzle_diameter_mode_enabled(config)) {
-        // Only this plate's objects count, and the plate's tool changes
-        // are keyed 0-based (plates_custom_gcodes, bbs_3mf.cpp 3872).
-        // A model file has one plate, numbered 1 (plate_id 0 here, as
-        // curr_plate_index = max(0, plate_id - 1) below).
-        const int plate_number = std::max(1, plate_id);
-        std::vector<int> plate_filaments;
-        {
-            PlateScope scope(model, plate_plan.plate(plate_id));
-            plate_filaments = arrange_plate_extruders(model, config, plate_number - 1);
-        }
-        const std::string single_diameter = slicer_cli::plate_single_nozzle_diameter(config, plate_filaments);
-        if (!single_diameter.empty()) {
-            const std::string detail = "Plate " + std::to_string(plate_number) + " uses only nozzle diameter " +
-                                       single_diameter + " with multi_nozzle_diameter_mode on.";
-            emit_event({{"event","config_refused"},
-                        {"tag","PlateSingleNozzleDiameter"},
-                        {"plate", plate_number},
-                        {"nozzle_diameter", single_diameter},
-                        {"message", cli_error_sentence(CLI_MULTI_NOZZLE_DIAMETER_INVALID) + " " + detail}});
-            std::cerr << "Error: " << cli_error_sentence(CLI_MULTI_NOZZLE_DIAMETER_INVALID) << " " << detail << "\n";
-            set_outcome_failure(outcome, CLI_MULTI_NOZZLE_DIAMETER_INVALID, detail);
-            return 1;
-        }
-    }
-#endif
+    // Mixed nozzle diameters: a plate printing with one diameter in
+    // multi-diameter mode is no longer refused; upstream dropped the check
+    // (1a0e2f59; BambuStudio.cpp 5066-5086 at v02.09.01.70 has none at 7aff212).
     return 0;
 }
 
@@ -1296,6 +1267,14 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
             facts.bed_detail          = bed_temperature_detail(print.full_print_config(), gcode_result);
             emit_gcode_result_diagnostics(gcode_result, facts);
         }
+#ifdef ENGINE_BAMBU
+        // sliced_plates_use_tpu285 (BambuStudio.cpp 1568-1584 at 7aff212): the
+        // nozzles the slice used, as filament info hides TPU285 as Hybrid.
+        if (gcode_result.nozzle_group_result)
+            for (const auto& nozzle : gcode_result.nozzle_group_result->get_used_nozzles_in_extruder(-1))
+                if (nozzle.volume_type == Slic3r::nvtTPU285)
+                    outcome.uses_tpu285 = true;
+#endif
         if (o.slice_mode) {
             // The plate's place in the scene, not the Print's origin (which is
             // zero: the slice runs in the plate's own frame).

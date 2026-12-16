@@ -299,6 +299,10 @@ const std::vector<FileOption>& file_options() {
         {"load_settings", true}, {"load_filaments", true}, {"uptodate_settings", true},
         {"uptodate_filaments", true}, {"downward_settings", true},
         {"load_assemble_list", false}, {"load_custom_gcodes", false},
+#ifndef ENGINE_ORCA
+        // --import-positions (BambuStudio.cpp 1949 at 7aff212).
+        {"import_positions", false},
+#endif
     };
     return options;
 }

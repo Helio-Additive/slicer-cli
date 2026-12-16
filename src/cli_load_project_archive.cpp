@@ -30,6 +30,9 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <iostream>
+#ifdef ENGINE_BAMBU
+#include "CLIUtils.hpp"   // references/BambuStudio/src at 7aff212
+#endif
 
 namespace slicer_cli {
 
@@ -1255,6 +1258,39 @@ int load_project_archive(CliRunContext& context, const CliOptions& o, LoadedProj
     // it does on the desktop. --project-settings-as-saved keeps the
     // file's own values, which is what the official command line does.
     const bool bambu_made_project = is_bbl_3mf;
+#endif
+#ifdef ENGINE_BAMBU
+    if (is_bbl_3mf) {
+        // The project's filament colours must be #RRGGBB or #RRGGBBAA; the
+        // official command line checks them only when it slices every plate
+        // (BambuStudio.cpp 2224-2234 at 7aff212, CLIUtils.hpp 161-177).
+        const auto* project_colour_opt = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+        const int invalid_colour_index = (load_plate_id == 0 && project_colour_opt)
+                                             ? Slic3r::find_invalid_filament_colour(project_colour_opt->values, false) : -1;
+        if (invalid_colour_index >= 0) {
+            const std::string why = "The project's filament " + std::to_string(invalid_colour_index + 1) + " has the colour \"" +
+                                    project_colour_opt->values[invalid_colour_index] +
+                                    "\"; a filament colour must be #RRGGBB or #RRGGBBAA. Fix it in Bambu Studio, or slice one plate";
+            std::cerr << "Error: " << why << "\n";
+            set_outcome_failure(outcome, CLI_INVALID_VALUES_IN_3MF, why);
+            return 1;
+        }
+        // The length rule of PresetBundle::load_config_file_config, on the
+        // project's settings before any filament file rewrites them
+        // (BambuStudio.cpp 2541-2550 at 7aff212).
+        // The rule reads the file's own values: the run's settings start from
+        // the engine defaults, which state extruder_variant_list for a file
+        // that does not (upstream's config holds only what the file states).
+        if (project_settings_json(input_file).contains("extruder_variant_list") &&
+            !Slic3r::filament_variant_lengths_valid(config)) {
+            const std::string why = "The project's filament settings do not fit together: filament_extruder_variant and "
+                                    "filament_self_index do not hold one entry per filament. Open and save the project in "
+                                    "Bambu Studio";
+            std::cerr << "Error: " << why << "\n";
+            set_outcome_failure(outcome, CLI_DATA_FILE_ERROR, why);
+            return 1;
+        }
+    }
 #endif
     load_desktop_project_presets(o, loaded_project, outcome, config, file_version, presets,
             project_file_config_kept, project_file_config, bambu_made_project);

@@ -112,10 +112,9 @@ std::string cli_error_sentence(int code) {
         // OrcaSlicer from 2.5 (OrcaSlicer.cpp 239 at f92a7c0).
         {CLI_MIXED_FILAMENT_INVALID, "A mixed filament is invalid: its components are different filament types, or it has no filament of its own."},
 #endif
-#ifdef ENGINE_BAMBU
-        // Bambu Studio 2.9.1 (Utils.hpp 77 at v02.09.01.70): mixed nozzle diameters.
-        {CLI_MULTI_NOZZLE_DIAMETER_INVALID, "Multi-nozzle diameter mode is enabled, but one or more plates use only a single nozzle diameter. Turn off multi-diameter mode, or use more than one nozzle diameter on every plate."},
-#endif
+        // -108 (mixed nozzle diameters, Bambu Studio 2.9.1) is no longer
+        // returned: Utils.hpp 77 and BambuStudio.cpp 175 comment it out at
+        // 7aff212 (1a0e2f59). The number stays reserved.
 #endif
     };
     const auto it = sentences.find(code);
@@ -310,6 +309,26 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
     j["layer_height"]          = summary ? summary->layer_height : 0.f;
     j["wall_loops"]            = summary ? summary->wall_loops : 0;
     j["sparse_infill_density"] = summary ? summary->sparse_infill_density : 0.f;
+#ifndef ENGINE_ORCA
+    // --switch-process (BambuStudio.cpp 529-538 at 7aff212): written whenever
+    // the flag is on. A run that merged no settings had no printer switch.
+    if (const CliOptions* options = context.g_result_json_options;
+        options != nullptr && context.g_command_line_parsed && options->given_flag("switch_process") &&
+        options->cli.opt_bool("switch_process")) {
+        const slicer_cli::SettingsMerge* merge = nullptr;
+        for (const PlateOutcome& p : outcomes)
+            if (p.settings_merge) { merge = p.settings_merge.get(); break; }
+        json process_switch_json;
+        process_switch_json["enabled"]   = true;
+        process_switch_json["switched"]  = merge ? merge->process_switched : false;
+        process_switch_json["from"]      = merge ? merge->process_switch_from : std::string();
+        process_switch_json["to"]        = merge ? merge->process_switch_to : std::string();
+        process_switch_json["reason"]    = merge ? merge->process_switch_reason
+                                                 : std::string(context.g_file_made_by_bambustudio ? "no_machine_switch" : "not_bbl_3mf");
+        process_switch_json["kept_keys"] = merge ? merge->process_switch_kept_keys : std::vector<std::string>();
+        j["process_switch"] = std::move(process_switch_json);
+    }
+#endif
     // Keep these optional: only catalog-validated named selections are
     // reported, never mutable project or settings-file id fields.
     if (summary && !summary->printer_preset.empty())
@@ -345,7 +364,9 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
     {
         std::vector<std::string> checked;
         std::set<std::string> failed;
-        bool any_checked = false, sequence_plates = false, multi_nozzle_diameters = false;
+        bool any_checked = false, sequence_plates = false, multi_nozzle_diameters = false, uses_tpu285 = false;
+        for (const PlateOutcome& p : outcomes)
+            uses_tpu285 |= p.exported && p.uses_tpu285;
         for (const PlateOutcome& p : outcomes) {
             if (!p.downward_checked) continue;
             if (!any_checked) checked = p.downward_printers;
@@ -353,6 +374,12 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
             failed.insert(p.downward_failed.begin(), p.downward_failed.end());
             sequence_plates |= p.sequence_plate;
             multi_nozzle_diameters |= p.multi_nozzle_diameters;
+#ifndef ENGINE_ORCA
+            // A sliced plate used a TPU285 nozzle: a checked printer without
+            // one is incompatible (BambuStudio.cpp 8491-8511 at 7aff212).
+            if (uses_tpu285)
+                failed.insert(p.downward_no_tpu285.begin(), p.downward_no_tpu285.end());
+#endif
         }
         std::vector<std::string> downward;
         for (const std::string& name : checked)
@@ -375,6 +402,9 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
             taint.push_back("PrintSequenceByObject");
         if (any_checked && multi_nozzle_diameters)
             taint.push_back("MultiNozzleDiameters");
+        // Whether or not --downward-check ran (BambuStudio.cpp 8491-8496 at 7aff212).
+        if (uses_tpu285)
+            taint.push_back("TPU285Filament");
         if (!taint.empty())
             j["upward_compatibility_taint"] = taint;
 #endif

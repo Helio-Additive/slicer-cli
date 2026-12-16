@@ -5671,33 +5671,30 @@ assert m == ["0.4", "0.4"], m
 ' || { h3c_ok=0; fail "H3C: without a map the filaments did not take the printer's 0.4 diameter"; }
 run h3cmap1 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.4" --slice 1 --outputdir h3cmap1/out
-py '
-import json; d = json.load(open("h3cmap1/out/result.json")); assert d["return_code"] == -108, d
-' || { show h3cmap1; fail "H3C: multi-diameter mode with one selected diameter was not refused with -108 (exit $(rc h3cmap1))"; h3c_ok=0; }
+# Bambu Studio 2.9.2 takes a map of one diameter (1a0e2f59: the -108 refusal is gone).
+[ "$(rc h3cmap1)" = 0 ] || { show h3cmap1; fail "H3C: multi-diameter mode with one selected diameter refused (exit $(rc h3cmap1))"; h3c_ok=0; }
 run h3cmap2 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap2/out
-py '
-import json; d = json.load(open("h3cmap2/out/result.json")); assert d["return_code"] == -108, d
-' || { show h3cmap2; fail "H3C: a plate printing with one nozzle diameter in multi-diameter mode was not refused with -108 (exit $(rc h3cmap2))"; h3c_ok=0; }
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap2/stdout || { h3c_ok=0; fail "H3C: no PlateSingleNozzleDiameter event"; }
+# A plate printing with one diameter slices from 2.9.2 on (1a0e2f59).
+[ "$(rc h3cmap2)" = 0 ] || { show h3cmap2; fail "H3C: a plate printing with one nozzle diameter in multi-diameter mode refused (exit $(rc h3cmap2))"; h3c_ok=0; }
+grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap2/stdout && { h3c_ok=0; fail "H3C: the removed plate check still ran"; }
 run h3cmap3 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=0 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap3/out --export-settings h3cmap3.json
 [ "$(rc h3cmap3)" = 0 ] || { show h3cmap3; fail "H3C: multi-diameter mode off refused the run (exit $(rc h3cmap3))"; h3c_ok=0; }
 grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap3/stdout && { h3c_ok=0; fail "H3C: the plate check ran with the mode off"; }
 # Named presets carry the filaments too: a two-entry map over two --filament-preset
 # names (both for the 0.4 printer preset; named presets are not checked against
-# the map, only loaded files are) passes the size check and reaches the plate
-# check (the cube prints with filament 1 alone, so the plate is the
-# single-diameter refusal, not the map).
+# the map, only loaded files are) passes the size check and slices (the cube
+# prints with filament 1 alone).
 run h3cmap4 "$B" cube.stl --printer-preset "Bambu Lab H3C 0.4 nozzle" --filament-preset "Bambu PLA Basic @BBL H3C" --filament-preset "Bambu PETG HF @BBL H3C" \
     --filament-colour "#FF0000;#00FF00" --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap4/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap4/stdout || { show h3cmap4; fail "H3C: a diameter map over two named filament presets did not reach the plate check (exit $(rc h3cmap4))"; h3c_ok=0; }
+[ "$(rc h3cmap4)" = 0 ] || { show h3cmap4; fail "H3C: a diameter map over two named filament presets refused (exit $(rc h3cmap4))"; h3c_ok=0; }
 run h3cmap5 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap5/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap5/stdout || { show h3cmap5; fail "H3C: a diameter map over two command-line colours did not reach the plate check (exit $(rc h3cmap5))"; h3c_ok=0; }
+[ "$(rc h3cmap5)" = 0 ] || { show h3cmap5; fail "H3C: a diameter map over two command-line colours refused (exit $(rc h3cmap5))"; h3c_ok=0; }
 run h3cmap6 "$B" cube.stl --printer-preset "Bambu Lab H3C 0.4 nozzle" --filament-preset "Bambu PLA Basic @BBL H3C" --filament-preset "Bambu PETG HF @BBL H3C" \
     --load-filaments "h3c-fil0.json" --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap6/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap6/stdout || { show h3cmap6; fail "H3C: a diameter map over two named presets with one slot replaced did not reach the plate check (exit $(rc h3cmap6))"; h3c_ok=0; }
+[ "$(rc h3cmap6)" = 0 ] || { show h3cmap6; fail "H3C: a diameter map over two named presets with one slot replaced refused (exit $(rc h3cmap6))"; h3c_ok=0; }
 # Three loaded filament files with two colours over a one-filament settings
 # file: the exported project's inherits_group and different_settings_to_system
 # hold one entry per preset (process, three filaments, printer), not the
