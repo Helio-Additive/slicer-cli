@@ -93,7 +93,7 @@ assert by["--datadir"]["note"], by["--datadir"]
 # the sentence the run prints; --export-png is Bambu Studio's alone.
 png = by["--export-png"]
 if engine == "bambu":
-    assert png["source"] == "official" and png["supported"] is False and "makes no pictures" in png["refusal"], png
+    assert png["source"] == "official" and png["supported"] is False and "--export-3mf" in png["refusal"], png
 else:
     assert png["supported"] is False and "works only in slicer_cli" in png["refusal"], png
     assert png["works_in"] == "slicer_cli only (Bambu Studio engine)", png

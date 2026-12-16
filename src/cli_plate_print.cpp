@@ -14,6 +14,7 @@
 #include "cli_options.hpp"
 #include "cli_pipe.hpp"
 #include "cli_plate_arrange.hpp"
+#include "cli_plate_pictures.hpp"
 #include "cli_plate_report.hpp"
 #include "cli_plate_scope.hpp"
 #include "cli_project_load.hpp"
@@ -36,6 +37,7 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
@@ -1025,6 +1027,40 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
                 message += ".";
             }
         }
+        // A layer height over the nozzle (Print.cpp 1779-1785 at 56a57d0; the
+        // same check in OrcaSlicer and Snapmaker Orca): the engine's sentence
+        // names neither number. State the setting, its value and the nozzle,
+        // so the caller knows what to give.
+        if (message.find("Layer height cannot exceed nozzle diameter") != std::string::npos) {
+            const auto num = [](double v) {   // 0.12, 0.4, 1.2: up to 3 decimals, no trailing zeros
+                std::string t = Slic3r::float_to_string_decimal_point(v, 3);
+                while (t.find('.') != std::string::npos && (t.back() == '0' || t.back() == '.')) {
+                    const bool dot = t.back() == '.';
+                    t.pop_back();
+                    if (dot) break;
+                }
+                return t;
+            };
+            const std::string key = validation_result.opt_key.empty() ? std::string("layer_height") : validation_result.opt_key;
+            double value = config.has(key) ? config.opt_float(key) : 0.;
+            if (key == "layer_height")
+                if (const auto* object = dynamic_cast<const Slic3r::PrintObject*>(validation_result.object))
+                    value = object->config().layer_height.value;
+            std::string nozzles;
+            if (const auto* d = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter"))
+                for (double v : d->values)
+                    nozzles += (nozzles.empty() ? "" : ", ") + num(v);
+            while (!message.empty() && (message.back() == '\n' || message.back() == ' ' || message.back() == '.'))
+                message.pop_back();
+            message += ": " + key + " is " + num(value) + " mm and nozzle_diameter is " +
+                       (nozzles.empty() ? std::string("unknown") : nozzles + " mm") + ". Set " + key +
+                       " to the nozzle diameter or less" +
+                       (key == "layer_height" ? " (--layer-height)" : " (--initial-layer-print-height)") + ".";
+        }
+        // The setting the engine's check names (StringObjectException::opt_key,
+        // PrintBase.hpp 34 in every engine), when its sentence does not.
+        if (!validation_result.opt_key.empty() && message.find(validation_result.opt_key) == std::string::npos)
+            message += " (setting: " + validation_result.opt_key + ")";
         set_outcome_failure(outcome, validate_error, message);
         return 1;
     }
@@ -1208,7 +1244,34 @@ static int export_plate_gcode(CliRunContext& context, const CliOptions& o, const
         // 1793-1797 at 5873b5f): the current folder is named for it.
         const std::string export_path = boost::filesystem::path(output_file).has_parent_path()
                                             ? output_file : (boost::filesystem::path(".") / output_file).string();
-        print.export_gcode(export_path, &gcode_result, nullptr);
+        // Bambu Studio's command line draws the printer's G-code thumbnails
+        // for a printer that is not a Bambu Lab one (BambuStudio.cpp
+        // 7738-7746 at 56a57d0); OrcaSlicer's and Snapmaker Orca's pass none
+        // (OrcaSlicer.cpp 7214, Snapmaker_Orca.cpp 5189).
+        Slic3r::ThumbnailsGeneratorCallback thumbnail_cb = nullptr;
+#ifdef ENGINE_BAMBU
+        {
+            // The drawer draws the run's model, which is back in the scene
+            // here (the PlateScope of apply_plate_to_print has ended), and
+            // picks the volumes inside plate get_plate_index()'s box
+            // (GCode.cpp 2728 at 56a57d0). So it takes the plates' places in
+            // the scene, as the official's partplate_list holds them
+            // (BambuStudio.cpp 7709-7726), not the Print's origin, which is 0.
+            std::vector<Slic3r::Vec2d> plate_origins;
+            for (int k = 0; k <= std::max(0, print.get_plate_index()); ++k)
+                plate_origins.push_back(actions.plate_plan.plate(k + 1).origin);
+            std::string why;
+            thumbnail_cb = slicer_cli::gcode_thumbnail_callback(o, model, base, plate_origins, print.is_BBL_Printer(), why);
+            if (!why.empty()) {
+                static bool said = false;   // once per run, as the GL start is tried once
+                if (!said)
+                    emit_event({{"event","export_note"}, {"tag","GcodeThumbnailNotDrawn"}, {"reason", why},
+                                {"message", "The G-code has no thumbnail: " + why}});
+                said = true;
+            }
+        }
+#endif
+        print.export_gcode(export_path, &gcode_result, thumbnail_cb);
 #ifdef ENGINE_BAMBU
         correct_filament_volume_line(export_path);
 #endif

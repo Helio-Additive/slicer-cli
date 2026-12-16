@@ -2,6 +2,8 @@
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "diagnostic_output.hpp"
+#include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <vector>
 // Boost.Log bridge: libslic3r raises most of its diagnostics through
@@ -242,8 +244,7 @@ static void emit_gcode_check_result(const Slic3r::GCodeProcessorResult& r) {
 /// (Plater::get_slice_warning_string: BambuStudio Plater.cpp 11254-11270 at
 /// 56a57d0; OrcaSlicer 8558-8573 at f92a7c0; Snapmaker Orca 11305-11317 at
 /// bac6fd5), each engine's own wording. `shown` is false for a key the desktop
-/// shows nothing for. A key the desktop has no sentence for is returned as it
-/// is, as the desktop does.
+/// shows nothing for. A key the desktop has no sentence for is put in words.
 static std::string slice_warning_sentence(const std::string& key, bool& shown) {
     shown = true;
     if (key == NOT_GENERATE_TIMELAPSE) {
@@ -253,35 +254,48 @@ static std::string slice_warning_sentence(const std::string& key, bool& shown) {
 #if defined(ENGINE_BAMBU)
     if (key == NOZZLE_HRC_CHECKER)
         return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
-               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.";
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged. "
+               "(The printer's nozzle_type against the filament's required_nozzle_HRC.)";
     if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
-        return "Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+        return "Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode "
+               "(timelapse_type = 1).";
     if (key == SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER)
         return "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. "
-               "Please enable the prime tower, re-slice and print again.";
+               "Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).";
 #elif defined(ENGINE_SNAPMAKER)
     if (key == BED_TEMP_TOO_HIGH_THAN_FILAMENT)
         return "The current hot bed temperature is relatively high. The nozzle may be clogged when printing this filament in a "
                "closed enclosure. Please open the front door and/or remove the upper glass.";
     if (key == NOZZLE_HRC_CHECKER)
         return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
-               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.";
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged. "
+               "(The printer's nozzle_type against the filament's required_nozzle_HRC.)";
     if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
-        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode "
+               "(timelapse_type = 1).";
 #else
     if (key == BED_TEMP_TOO_HIGH_THAN_FILAMENT)
         return "The current heatbed temperature is relatively high. The nozzle may clog when printing this filament in a closed "
                "environment. Please open the front door and/or remove the upper glass.";
     if (key == NOZZLE_HRC_CHECKER)
         return "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. "
-               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be worn down or damaged.";
+               "Please replace the hardened nozzle or filament, otherwise, the nozzle will be worn down or damaged. "
+               "(The printer's nozzle_type against the filament's required_nozzle_HRC.)";
     if (key == NOT_SUPPORT_TRADITIONAL_TIMELAPSE)
-        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.";
+        return "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode "
+               "(timelapse_type = 1).";
     if (key == SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER)
         return "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. "
-               "Please enable the prime tower, re-slice and print again.";
+               "Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).";
 #endif
-    return key;
+    // A key the desktop has no sentence for: the desktop shows the bare key
+    // (get_slice_warning_string returns warning.msg). A caller cannot act on
+    // "activate_long_retraction_when_cut", so say it in words, key kept.
+    std::string words = key;
+    std::replace(words.begin(), words.end(), '_', ' ');
+    if (!words.empty())
+        words[0] = char(std::toupper(static_cast<unsigned char>(words[0])));
+    return "The engine warns: " + words + " (" + key + ").";
 }
 
 std::string bed_temperature_detail(const Slic3r::DynamicPrintConfig& config, const Slic3r::GCodeProcessorResult& r) {

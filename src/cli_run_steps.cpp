@@ -22,6 +22,7 @@
 #include "libslic3r_version.h"
 
 #include "cli_events.hpp"
+#include "cli_orient_report.hpp"
 
 namespace slicer_cli {
 namespace {
@@ -194,10 +195,14 @@ StepResult apply_transforms(const CliOptions& o, Slic3r::Model& model,
                 // under 8 mm3 (Model.cpp 979-1050 at 56a57d0). A 5 inch
                 // wheel has more volume than that, so nothing happened, and
                 // the run said nothing.
-                emit({{"event", "model_warning"}, {"tag", "ConvertUnitNotApplied"},
-                      {"message", "--convert-unit changed nothing: the model does not look like meters or inches to the engine's"
-                                  " test (an object's volume under 0.008 mm3 or under 8 mm3). To convert it anyway, scale it:"
-                                  " --scale 25.4 for inches, --scale 1000 for meters."}});
+                const std::string why =
+                    "--convert-unit changed nothing: the model does not look like meters or inches to the engine's"
+                    " test (an object's volume under 0.008 mm3 or under 8 mm3). To convert it anyway, scale it:"
+                    " --scale 25.4 for inches, --scale 1000 for meters.";
+                emit({{"event", "model_warning"}, {"tag", "ConvertUnitNotApplied"}, {"message", why}});
+                // A model left at its size can fail to slice ("empty initial
+                // layer" on a 5 mm wheel): the failure says why.
+                r.note = why;
             }
         } else if (opt_key == "orient") {
             // 0 = never, 1 = every object, other = as before
@@ -364,9 +369,13 @@ StepResult apply_transforms(const CliOptions& o, Slic3r::Model& model,
         const bool temporary_instance = obj->instances.empty();
         if (temporary_instance)
             obj->add_instance();
-        Slic3r::orientation::orient(obj);
+        // The turn is the engine's own call; what the engine weighed on the
+        // way goes out as an event too (cli_orient_report.hpp).
+        const nlohmann::json weighed = orientations_weighed(obj->name, [obj] { Slic3r::orientation::orient(obj); });
         if (temporary_instance)
             obj->clear_instances();
+        if (!weighed.is_null())
+            emit(weighed);
         emit({{"event", "model_loaded"}, {"tag", "ObjectOriented"}, {"object", obj->name},
               {"message", "--orient: '" + obj->name + "' was turned to its best printing orientation"}});
     }
@@ -494,7 +503,7 @@ StepResult normative_check(const CliOptions& o, const Slic3r::DynamicPrintConfig
         scripts && !scripts->values.empty()) {
         r.code    = CLI_POSTPROCESS_NOT_SUPPORTED;
         r.message = "The file names post-processing scripts, which the command line does not run; "
-                    "clear post_process in the file, or slice it in the desktop app";
+                    "clear post_process in the file (post_process = []), or turn the check off with --normative-check=0";
         return r;
     }
     // A mixed filament is sliced: the official check for it went with Bambu
@@ -623,15 +632,17 @@ StepResult check_triangle_limit(const CliOptions& o, const Slic3r::Model& model,
                 if (!vol->is_model_part())
                     continue;
                 count += (long long)vol->mesh().facets_count();
-                if (count > limit) {
-                    r.code    = CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT;
-                    r.message = "Plate " + std::to_string(plate_id) + " has " + std::to_string(count) +
-                                " triangles, more than the --mtcpp limit of " + std::to_string(limit) +
-                                "; raise --mtcpp above " + std::to_string(count) + ", or split the plate";
-                    return r;
-                }
             }
         }
+    }
+    // The official stops at the first part over the limit; the whole
+    // plate's count is what the caller has to get under it.
+    if (count > limit) {
+        r.code    = CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT;
+        r.message = "Plate " + std::to_string(plate_id) + " has " + std::to_string(count) +
+                    " triangles, more than the mtcpp limit of " + std::to_string(limit) + ". Raise mtcpp (--mtcpp) to " +
+                    std::to_string(count) + " or more, reduce the triangles (--simplify, or --simplify-triangles " +
+                    "for a chosen count), or split the plate.";
     }
     return r;
 }

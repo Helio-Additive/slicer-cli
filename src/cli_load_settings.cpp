@@ -32,6 +32,7 @@
 #include "cli_events.hpp"
 #include "cli_nozzle_diameter.hpp"
 #include "desktop_presets.hpp"
+#include "cli_user_presets.hpp"
 #ifdef ENGINE_SNAPMAKER
 #include "cli_snapmaker.hpp"
 #endif
@@ -279,6 +280,24 @@ int load_settings_file(const std::string& profiles_dir, const std::string& file,
     std::string parent;
     const InheritsResolution resolved =
         apply_inherited_settings(profiles_dir, config_type, config_from, config, parent, file);
+    if (resolved == InheritsResolution::NotBundled && config_from != "system") {
+        // A user file whose parent is not in this engine's profiles: the
+        // parent is one of the person's own presets (--user-presets), read
+        // the way the engine's import loaded it, or the file is refused.
+        // OrcaSlicer's command line resolves a user file's parent among the
+        // system and the data folder's user presets and fails the run when
+        // it is in neither (resolve_preset, OrcaSlicer.cpp 2143-2183 at
+        // f92a7c0); slicing it with the parent's keys at the engine defaults
+        // would print with settings nobody chose.
+        DynamicPrintConfig full;
+        if (!slicer_cli::preset_full_config(config_type, parent, full)) {
+            why = slicer_cli::missing_parent_sentence(file, config_name, parent);
+            return CLI_CONFIG_FILE_ERROR;
+        }
+        full.apply(config, /*ignore_nonexistent=*/true);
+        config = std::move(full);
+        return 0;
+    }
     if (resolved == InheritsResolution::NotBundled && config_from == "system") {
         // A file that says it is a system preset of a parent this engine's
         // profiles tree does not hold cannot be completed: refuse before

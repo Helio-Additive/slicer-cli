@@ -162,6 +162,72 @@ else
     skip "slice-path event assertions" "fixture missing: $BASE_3MF"
 fi
 
+# ── --orient reports what the engine weighed ────────────────────────────────
+# The engine's Auto Orient scores a set of orientations and returns its pick;
+# the scores leave it only as info log lines, one per orientation and one for
+# the pick. The run reports them as one `orientation` event with the numbers of
+# those lines, so a caller that keeps the event stream has them. A plate that
+# stands on its narrow end is laid on one of its two large faces.
+python3 - "$LAYOUT_DIR/plate.stl" <<'PY'
+import sys
+vertices = [(0,0,0), (4,0,0), (4,30,0), (0,30,0),
+            (0,0,40), (4,0,40), (4,30,40), (0,30,40)]
+faces = [(0,2,1),(0,3,2),(4,5,6),(4,6,7),(0,1,5),(0,5,4),
+         (1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,0,4),(3,4,7)]
+with open(sys.argv[1], "w") as f:
+    f.write("solid plate\n")
+    for face in faces:
+        f.write("facet normal 0 0 0\nouter loop\n")
+        for index in face:
+            f.write("vertex %s %s %s\n" % vertices[index])
+        f.write("endloop\nendfacet\n")
+    f.write("endsolid plate\n")
+PY
+run "$OUT" "$ERR" "$LAYOUT_DIR/plate.stl" --orient 1 --export-stl --outputdir "$LAYOUT_DIR/orient-out"
+if [ "$LAST_EXIT" -eq 0 ] && python3 - "$OUT" <<'PY'
+import json, re, sys
+MARK = "[[SLICER_EVENT]] "
+KEYS = ("overhang", "bottom", "bottom_hull", "contour", "area_laf", "area_projected", "unprintability")
+# The engine's own lines: after the log's stamp, and on the OrcaSlicer and
+# Snapmaker engines once more with no stamp.
+LINE = re.compile(r"(?:^|\s)(orientation|best):\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+), costs?:(.*)$")
+events, logged, pick = [], [], None
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        line = line.rstrip("\r\n")
+        if line.startswith(MARK):
+            events.append(json.loads(line[len(MARK):]))
+        elif line.startswith("["):
+            hit = LINE.search(line)
+            if hit:
+                row = ([float(v) + 0.0 for v in hit.group(2, 3, 4)], [float(v) for v in hit.group(5).split(",")])
+                if hit.group(1) == "best":
+                    pick = row
+                else:
+                    logged.append(row)
+weighed = [e for e in events if e["event"] == "orientation"]
+assert len(weighed) == 1, "want one orientation event, got %d" % len(weighed)
+e = weighed[0]
+assert e["tag"] == "OrientationsWeighed" and e["object"] == "plate.stl", (e["tag"], e["object"])
+row = lambda r: (r["orientation"], [r[k] for k in KEYS])
+assert logged and [row(c) for c in e["candidates"]] == logged, "the candidates are not the engine's lines"
+assert pick and row(e["best"]) == pick, "the pick is not the engine's line"
+assert e["best"]["unprintability"] == min(c["unprintability"] for c in e["candidates"]), "the pick is not the lowest score"
+assert [abs(v) for v in e["best"]["orientation"]] == [1.0, 0.0, 0.0], "the plate is not laid on a large face: %s" % e["best"]["orientation"]
+assert any(x["event"] == "model_loaded" and x.get("tag") == "ObjectOriented" for x in events), "ObjectOriented is gone"
+PY
+then
+    record "orient-reports-the-orientations-the-engine-weighed" 1
+else
+    record "orient-reports-the-orientations-the-engine-weighed" 0 \
+        "exit=$LAST_EXIT (want 0); no orientation event with the numbers of the engine's log lines"
+fi
+if python3 "$SCRIPT_DIR/tools/check_json_schema.py" --events "$SCRIPT_DIR/../schemas/event.schema.json" "$OUT" >&2; then
+    record "orient-events-match-the-event-schema" 1
+else
+    record "orient-events-match-the-event-schema" 0
+fi
+
 # ── Strict-JSON path 1: layout capabilities ─────────────────────────────────
 # Exactly one JSON document line on stdout, and no event line beside it.
 run "$OUT" "$ERR" layout capabilities --json

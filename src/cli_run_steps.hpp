@@ -28,6 +28,7 @@ namespace slicer_cli {
 struct StepResult {
     int         code = 0;    // 0, or the official CLI_* code
     std::string message;
+    std::string note;        // what the step did not do that can make the plate fail: result.json error_reason
 };
 
 /// Step 2 and 3: the transforms in command-line order, then orient.

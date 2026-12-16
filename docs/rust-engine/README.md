@@ -10,11 +10,12 @@ program built from it; it is not packaged.
 | Path | What it is |
 |-|-|
 | `crates/libslic3r/` | The port, and the code the three engines share. `src/` mirrors libslic3r's file layout. `src/engine.rs` has the trait `Engine`, which it asks wherever the engines differ. `HANDOFF.md` has the test status |
-| `crates/libslic3r-bambu/`, `libslic3r-orca/`, `libslic3r-snapmaker/` | Only what each engine does differently: one implementation of `Engine` each. Today that is the engine's names and version, its unit of a coordinate, its option table and its static configuration classes; what else is specific to Bambu Studio is still in `crates/libslic3r`. All three are in `slicer_cli-rust`; see "Choosing the engine". `bun run diff` in the last two writes `libslic3r.diff`, Bambu Studio's C++ against that engine's |
+| `crates/libslic3r-bambu/`, `libslic3r-orca/`, `libslic3r-snapmaker/` | Only what each engine does differently: one implementation of `Engine` each. Snapmaker Orca's has that engine's own `Print`, walls, fills, supports, G-code and configuration; OrcaSlicer's has its names and version, its unit of a coordinate, its option table and its static configuration classes; what is specific to Bambu Studio is still in `crates/libslic3r`. All three are in `slicer_cli-rust`; see "Choosing the engine". `bun run diff` in the last two writes `libslic3r.diff`, Bambu Studio's C++ against that engine's |
 | `docs/rust-engine/FILE_MAP.md` | Every libslic3r source file and its Rust file, function by function: what is missing, what exists only in Rust, and an estimate of how closely each body follows. Written by `scripts/parity/file_map.py` |
 | `crates/eigen-transform/` | Safe Rust port of the affine Eigen operations used to transform mesh vertices and compose transforms during slicing |
 | `crates/boost-polygon-voronoi/` | Safe Rust port of the Boost.Polygon point and segment Voronoi builder. The engine uses it for Arachne and medial-axis geometry |
 | `crates/libcxx-sort/` | Safe Rust port of libc++ comparator sorting and its heap fallback. The engine's polygon sweeps and the Voronoi builder use the same tie ordering |
+| `crates/eigen-min/`, `cgal-min/`, `qhull-min/`, `mcut-min/`, `libnoise-min/` | The parts of Eigen, CGAL, Qhull, mcut and libnoise that the engine reaches, ported to Rust with the same results to the last bit |
 | `crates/nanosvg/` | Safe Rust port of NanoSVG's XML callbacks, coordinate units, lines, polygons, polylines, circles, ellipses, sharp and rounded rectangles, and transformed cubic paths with curve bounds. The engine linearizes these paths. Full styled shapes and image parsing remain partial |
 | `crates/clipper-z-sys/`, `clipper2-z-sys/`, `eigen-transform-sys/`, `boost-voronoi-sys/` | The C++ the port replaced, behind C shims: Bambu's ClipperLib and ClipperLib_Z, Clipper2 with `USINGZ`, Eigen's f32 transforms, boost::polygon voronoi. None is a dependency of the engine any more (R883, R884, R903, R906); they are dev-dependencies, the reference the `*_native_parity` tests compare the Rust with |
 | Root `Cargo.toml` and `src/` | `slicer_cli-rust` (`src/engine_cli.rs`) and `slicer-parity` (`src/parity/`) |
@@ -30,9 +31,10 @@ Studio's. The C++ has one program per engine, this one carries all three. Cargo 
 `Engine`: `src/engine_choice.rs` has the table, and installs the one chosen before the command line is
 read, because the option table is the engine's too.
 
-Only Bambu Studio slices. A run with `--engine orca` or `--engine snapmaker` is refused (return code -2)
-with the name of the C++ program to use, until the port follows that engine: what it would write now is
-not that engine's G-code. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
+Only Bambu Studio slices without a switch. A run with `--engine orca` or `--engine snapmaker` is refused (return
+code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 300 of 301
+jobs are byte-identical to its C++, nearly all on one printer ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
+left). OrcaSlicer's G-code is not that engine's yet. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
 always does, for a job with `"engine": "orca"` or `"snapmaker"`.
 
 What is ported for the two is checked against their own C++: the option tables (881 settings of
@@ -345,6 +347,11 @@ behind the shims, what the port does differently by construction and what it lac
 | Majora, against the one-worker `slicer_cli` | | 2,867,951 (100.00%) |
 | Majora, against the kept multi-threaded run | 1,512,438 (55.88%) | 2,863,693 (99.85%) |
 | Majora, prime tower | 83.5% | 99.96% |
+
+The kept G-code was written by a `slicer_cli` built in November 2026. The engine is at the same pin since, the command line
+is not: today's `slicer_cli` writes the filament volume in cm³ and other bed temperatures into the header and the settings
+block, and loads a project over the presets it ships unless `--project-settings-as-saved` is given. The Rust
+command line does not do these yet, so its files equal the November program's and not today's.
 
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`

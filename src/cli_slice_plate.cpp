@@ -45,6 +45,7 @@
 #include "cli_result_json.hpp"
 #include "cli_run_cleanup.hpp"
 #include "cli_run_steps.hpp"
+#include "cli_failure_reason.hpp"
 #include "cli_setting_overrides.hpp"
 #include "cli_simplify.hpp"
 #include "cli_slice_export.hpp"
@@ -154,6 +155,7 @@ static int transform_loaded_objects(CliRunContext& context, const CliOptions& o,
             return 1;
         }
         outcome.duplicate_count = duplicate_count;
+        slicer_cli::add_failure_reason(outcome.error_reason, t.note);
     }
     return 0;
 }

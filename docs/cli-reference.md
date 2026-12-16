@@ -229,8 +229,8 @@ nobody reads within 1 second is left unused). One JSON object per line:
 A slicing warning comes as `"warning"` in place of `"message"`. As in the
 official command lines, the pipe carries the latest step each time its writer
 wakes, so a fast slice can skip steps; the run ends with `"All done, Success"`
-at 100. slicer-cli writes no "Generate thumbnails"
-line, as it makes no pictures.
+at 100. Before "Exporting 3mf" (97) comes "Generate thumbnails" (94), as in
+the official ones.
 
 ## Plate type
 
@@ -268,9 +268,10 @@ flag takes its value as the next word or after `=`.
 |-|-|-|-|
 | `-o`, `--output` | file | G-code file of the default call (default `output.gcode`) | all binaries |
 | `--plate` | N | Default call: the plate of a 3MF to slice (1-based) | all binaries |
-| `--printer-preset` | name | A printer system preset by name, every parent applied; on a project 3MF, the printer the project moves to | all binaries |
-| `--process-preset` | name | A process system preset by name (default: the printer's) | all binaries |
-| `--filament-preset` | name | A filament system preset by name; repeat for more filaments | all binaries |
+| `--printer-preset` | name | A printer preset by name (a system preset, or one `--user-presets` gives), every parent applied; on a project 3MF, the printer the project moves to | all binaries |
+| `--process-preset` | name | A process preset by name, system or user (default: the printer's) | all binaries |
+| `--filament-preset` | name | A filament preset by name, system or user; repeat for more filaments | all binaries |
+| `--user-presets` | file or folder | A person's own presets: a preset file, a desktop export archive, or a folder of them; repeat for more. They are picked by name with the three flags above (see "User presets") | all binaries |
 | `--filament-map` | "1[,2...]" | Printers with a left and a right extruder (H2D, H2D Pro, H2C, X2D): the one each filament prints with, one value per filament (1 = left, 2 = right); sets `filament_map_mode` to `Manual` (see "Every print setting") | slicer_cli and slicer_cli-orcaslicer |
 | `--machine` | file | A printer settings file (JSON) | all binaries |
 | `--process` | file | A process settings file (JSON) | all binaries |
@@ -290,7 +291,36 @@ flag takes its value as the next word or after `=`.
 | `--allow-newer-file` | `=0` or `=1` | Slice a 3MF saved by a newer app version | all binaries |
 | `--allow-substitution` | | With `--slice`: slice a 3MF whose values this engine has to substitute | all binaries |
 | `--project-settings-as-saved` | | Slice a project with the values saved in the file | all binaries |
-| `--datadir` | folder | Accepted; no effect (slicer-cli keeps no settings between runs) | all binaries |
+| `--no-plate-pictures` | | Draw no plate pictures and no G-code thumbnail (see "Plate pictures" below); the official command lines have no such switch and always draw them | all binaries |
+| `--datadir` | folder | Accepted; no effect (slicer-cli keeps no settings between runs; a person's presets are given with `--user-presets`) | all binaries |
+
+**User presets.** `--user-presets PATH` takes the presets a person made in the
+desktop app, the way its import takes them (`PresetBundle::import_presets`,
+BambuStudio `PresetBundle.cpp` 1024 at 56a57d0, OrcaSlicer 2355 at f92a7c0,
+Snapmaker Orca 935 at bac6fd5), over this engine's system presets:
+
+- a preset file (`.json`) as the app saves or exports it: its `name`, a
+  `version`, its parent in `inherits` (or none), and the key that tells its
+  kind (`printer_settings_id`, `print_settings_id` or `filament_settings_id`);
+- an export archive: `.bbscfg`, `.bbsflmt`, `.zip` (slicer_cli);
+  `.orca_printer`, `.orca_filament`, `.orca_bundle`, `.zip`
+  (slicer_cli-orcaslicer); `.orca_printer`, `.orca_filament`, `.zip`
+  (slicer_cli-snapmaker);
+- a folder: every file of those kinds in it and below it, so a desktop
+  app's user folder (`<data folder>/user/default`) works as it is.
+
+A preset is picked by its `name` with `--printer-preset`, `--process-preset` and
+`--filament-preset`, and `--list-presets` lists it (`user_presets`; a user printer
+has `"user": true`). Its parent is a system preset or another user preset of the
+same run, in any order: parents are imported first. The run refuses (-5), naming
+the file, the preset, its parent and `--user-presets`, a preset whose parent is
+neither; it refuses a file it cannot import (no `version`, no kind key, not JSON)
+the same way, and a path that does not exist with -3. A user preset with a
+system preset's name is not loaded and the system preset is used, as the import
+does (`UserPresetNameClash`). A settings file given with `--machine`, `--process`,
+`--filament`, `--config` or `--load-settings` may name a user preset as its parent;
+one whose parent is known nowhere is refused (-5) instead of sliced with the
+parent's settings at the engine defaults.
 
 **A project loads the way the desktop app loads it.** A project
 file holds a full copy of its printer, process and filament settings from the
@@ -593,7 +623,7 @@ Transforms run in the order given, before the objects are placed.
 | `--rotate` | degrees | Rotate every object around Z | all binaries |
 | `--rotate-x` | degrees | Rotate every object around X | all binaries |
 | `--rotate-y` | degrees | Rotate every object around Y | all binaries |
-| `--orient` | 0 or 1 | Turn each object to its best printing face | all binaries |
+| `--orient` | 0 or 1 | Turn each object to its best printing face (event `OrientationsWeighed`: what the engine weighed, see below) | all binaries |
 | `--assemble` | | Merge the model files into one object | all binaries |
 | `--convert-unit` | | Convert a model saved in meters or inches to mm | all binaries |
 | `--ensure-on-bed` | | Lift an object that is partly below the bed | all binaries |
@@ -634,6 +664,36 @@ A single-part object that still has a million triangles or more after this
 step gets the desktop's suggestion as a `warning` / `LargeMesh` event; the
 run goes on.
 
+`--orient 1` is the desktop's Auto Orient: the engine scores a set of
+orientations of each object and turns the object to the one it scores lowest.
+What it weighed is one `orientation` event per object:
+
+```
+[[SLICER_EVENT]] {"best":{"area_laf":73.6,"area_projected":0.0,"bottom":585.0,"bottom_hull":1245.0,"contour":96.7,"orientation":[0.0,-1.0,0.0],"overhang":80.7,"unprintability":0.1},"candidates":[{"area_laf":0.0,"area_projected":0.0,"bottom":3262.5,"bottom_hull":2800.0,"contour":228.5,"orientation":[0.0,0.0,1.0],"overhang":625.0,"unprintability":0.1}, ...],"event":"orientation","message":"--orient: the engine weighed 34 orientations of 'bracket.stl'","object":"bracket.stl","tag":"OrientationsWeighed"}
+```
+
+`candidates` is every orientation the engine weighed, in the engine's order,
+and `best` is its pick. `orientation` is the direction of the object, as it
+stood before the turn, that points up (+Z) in that orientation. The other
+seven are the numbers the engine scores an orientation by:
+
+| Field | What the engine measures |
+|-|-|
+| `overhang` | Area of the faces that need support: within 30 degrees of straight down, or within the process's `support_threshold_angle` on `slicer_cli` when the run has a process |
+| `bottom` | Faces within the first layer's height (0.2 mm) of the lowest point: half their area, plus the whole area of those within half that height |
+| `bottom_hull` | Area of the convex hull's faces within the first layer's height of the lowest point |
+| `contour` | Four times the square root of `bottom` |
+| `area_laf` | Area of the faces a little off level (about 3 to 14 degrees), above the first layer |
+| `area_projected` | 0: no engine at these pins computes it |
+| `unprintability` | The score from the six above; the engine picks the lowest |
+
+The numbers are the ones the engine writes in its own log lines for the
+orientations, read from those lines: directions to four decimals (six for
+`best`), the rest to one. An object that already stands as well as the lowest
+score stays as it stands: `best` then has `[0,0,1]` beside the numbers of the
+lowest candidate. The engine writes the lines at log level info, so a run with
+`--debug` below 3 has no `orientation` event; the object is turned the same.
+
 ### Exports and reports
 
 | Flag | Value | What it does | Works in |
@@ -652,7 +712,7 @@ run goes on.
 | `--info` | | Print each object's size, volume and facets, and stop | all binaries |
 | `--engine-info` | file | What a file is (printer, plates, the app that made it), which of the package's programs fit it and which to use (`recommended`), as JSON. For a project 3MF, its placed objects (`objects`: the id `--skip-objects` and `--simplify-objects` take, the file's object id, instance, plate and name). For every file, what the official `--info` prints about each object (`models`: `size_x/y/z` and the box's corners in the file's own units, `number_of_facets`, `manifold`, `open_edges`, `repaired` counts, `number_of_parts` (separate bodies), `volume`, and `looks_like`: `meters` or `inches` when the object is very small for millimeters) | all binaries |
 | `--gcode-timing` | `ORIGINAL OPTIMIZED` | Import two existing G-code files with this binary's native processor and print their normal-mode estimates as one JSON document. It never slices or rewrites either input, and it cannot be combined with any slicing, output, or probe flag. Orca and Snapmaker also require the printer vendor context described below | all binaries |
-| `--list-presets` | | This engine's system presets as JSON | all binaries |
+| `--list-presets` | | This engine's system presets, and the `--user-presets` ones, as JSON | all binaries |
 | `--list-settings` | | This engine's settings table as JSON: every key with its type and edit mode (`simple`/`advanced`/`develop`, plus `expert` on the OrcaSlicer build), and where the engine has them, its label, tooltip, category, default, bounds (`min`/`max`), unit, the preset that holds it (`scope`: `process`, `filament` or `printer`; left out for a setting in none of them) and, for enums, the values it takes. A field the engine has no value for is left out | all binaries |
 | `--list-flags` | | This program's flags as JSON: every flag with what it does, what value it takes, whether this binary takes it and which binaries of the package do; the official flags with their keys, types and defaults. Print settings are not in it (`--list-settings`) | all binaries |
 | `--printer` | name | With `--list-presets`: only this printer's presets, with its defaults and plate type | all binaries |
@@ -745,28 +805,55 @@ for s in json.load(sys.stdin)["settings"]:
         print([v["value"] for v in s["enum"]])'
 ```
 
-slicer-cli makes no pictures, and the G-code has no thumbnail block. A
-project keeps the plate pictures it came with only where they still show the
-plate (`export_note` event `PlatePicturesKept`). They are left out after an
-arrange, a filament colour change or a move to another printer, and for
-every plate a `--slice N` export does not hold; the official tools redraw
-them there. A project with none says so (`NoPlatePictures`).
+#### Plate pictures
 
-Both events and `result.json` list the plates of the written 3MF left without
-their main picture (`thumbnail_file`, the one the apps show) in
-`plates_without_pictures`: every plate the 3MF holds, also the ones a
-`--slice N` export did not slice, and a plate whose `thumbnail_file` names a
-PNG the input 3MF did not hold. The events' message says how to add one. A caller
-that wants pictures draws its own and puts each one where all three engines
-read it: a PNG at `Metadata/plate_N.png` in the 3MF, named in that plate's
-entry of `Metadata/model_settings.config` by
+A sliced project carries the pictures the official command line draws for
+it, drawn with that engine's own renderer (its `GLCanvas3D` thumbnail code,
+copied without the app into `src/plate_pictures/<engine>/`): for each sliced
+plate `Metadata/plate_N.png` (with `plate_N_small.png`),
+`plate_no_light_N.png`, `top_N.png` and `pick_N.png`, 512 x 512, from each
+engine's own view (Bambu Studio's `Iso_3`, OrcaSlicer's and Snapmaker Orca's
+`Iso`; top and pick from above). `--skip-useless-pick` leaves the top and pick
+pictures out of a plate with one object or more than 64, as Bambu Studio's
+does. A plate draws only what it lacks: a project keeps the pictures it came
+with where they still show the plate (`export_note` event
+`PlatePicturesKept`), and loses them after an arrange, a transform, a
+filament colour change or a move to another printer, and on every plate a
+`--slice N` export does not hold; a sliced plate then gets new ones
+(`PlatePicturesDrawn`, with the plates, the OpenGL renderer and the seconds it
+took). On the Bambu Studio build a printer that is not a Bambu Lab one also
+gets the G-code thumbnails its `thumbnail_size` asks for, as Bambu Studio's
+command line writes them; Bambu Lab printers, OrcaSlicer and Snapmaker Orca
+write none, as theirs do.
+
+The pictures need OpenGL 3.0 or newer (framebuffer objects). On macOS and
+Windows that is the system's (a hidden window, as the official command lines
+make it). On macOS `slicer_cli-snapmaker` draws in the legacy OpenGL 2.1
+context Snapmaker Orca's own app draws in: its shaders do not compile in the
+macOS core profile its command line asks for. On Linux
+the program opens `libEGL.so.1` when it draws and asks Mesa's surfaceless
+platform for a context, so it needs no display and no GPU (llvmpipe draws on
+the CPU). Install libEGL with Mesa's EGL and DRI drivers (Debian and Ubuntu:
+`libegl1 libegl-mesa0 libgl1-mesa-dri`; Fedora: `mesa-libEGL
+mesa-dri-drivers`). The program starts and slices without them. When OpenGL
+cannot start, nothing is drawn, the export says why (`PlatePicturesNotDrawn`
+with `reason`; `GcodeThumbnailNotDrawn` for the G-code), and the plates
+without a picture are listed. `--no-plate-pictures` turns the drawing off.
+
+Both picture events, `NoPlatePictures` and `result.json` list the plates of
+the written 3MF left without their main picture (`thumbnail_file`, the one the
+apps show) in `plates_without_pictures`: a plate the run did not slice, and
+every plate when OpenGL did not start or drawing was off. `result.json` lists
+the plates it drew in `plates_with_drawn_pictures`. A caller can still put its
+own picture where all three engines read it: a PNG at `Metadata/plate_N.png`
+in the 3MF, named in that plate's entry of `Metadata/model_settings.config` by
 `<metadata key="thumbnail_file" value="Metadata/plate_N.png"/>`.
 
 ### Flags that are refused
 
 | Flag | Works in | Why |
 |-|-|-|
-| `--export-png`, `--camera-view` | slicer_cli only (Bambu Studio engine) | slicer-cli makes no pictures |
+| `--export-png`, `--camera-view` | slicer_cli only (Bambu Studio engine) | slicer-cli draws the plate pictures into the sliced project only (`--export-3mf`) |
 | `--inspect-mesh`, `--inspect-paint` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 makes these reports with app code that slicer-cli does not build |
 | `--export-settings -` | slicer_cli-orcaslicer only (OrcaSlicer engine) | OrcaSlicer 2.5 writes the settings to stdout for `-`; this binary's stdout carries its event lines, so give a file name |
 | `--pipe` on macOS and Windows | all binaries | the official pipe exists on Linux only; progress goes to stdout as events on every system (`--progress`) |
@@ -927,7 +1014,8 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a printer's per-nozzle-variant lists are compared after the print narrows them to the plate's own variant. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
-| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Output schemas" above for how to add one) |
+| `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Plate pictures" above for why and how to add one) |
+| `plates_with_drawn_pictures` | Only when a project 3MF was exported: the plates whose main picture this run drew, by number |
 | `sliced_plates[]` | One entry per sliced plate |
 | `sliced_plates[].id` | The plate number |
 | `sliced_plates[].sliced_time` | Milliseconds |
@@ -970,8 +1058,9 @@ The `event` kinds:
 | Kind | When |
 |-|-|
 | `progress` | Progress of the run (`--progress`, on with `--slice`) |
-| `presets_resolved`, `preset_resolution_failed`, `preset_error`, `preset_warning` | Named presets and system preset files: `ProjectPrinterSwitch` when `--printer-preset` moves a project 3MF, `ProcessSwitched` / `ProcessKept` when the new printer takes another process or keeps the project's |
+| `presets_resolved`, `preset_resolution_failed`, `preset_error`, `preset_warning` | Named presets and system preset files: `ProjectPrinterSwitch` when `--printer-preset` moves a project 3MF, `ProcessSwitched` / `ProcessKept` when the new printer takes another process or keeps the project's. `--user-presets`: `UserPresetsLoaded` (`presets`: name, type, inherits, source of each), `UserPresetNameClash` (a system preset has the name and is used), `UserPresetDuplicate` (an earlier input gave the name: `kept`), `UserPresetRefused` (the refusal); `PresetParentUnknown` refuses a settings file whose parent is known nowhere |
 | `model_loaded`, `model_warning`, `load_error`, `mesh_repaired` | Reading the model files |
+| `orientation` | `--orient 1`: `OrientationsWeighed` per object, with every orientation the engine weighed (`candidates`) and its pick (`best`), each with its direction and the engine's seven numbers for it |
 | `mesh_simplified` | `--simplify`: `MeshSimplified` per reduced part (`triangles_before`, `triangles_after`), `SimplifySkipped` for a part left as it is: already at or under the asked count, or nothing to collapse at the asked detail level. A `warning` / `LargeMesh` is the desktop's suggestion for a single-part object of a million triangles or more |
 | `config_normalized`, `config_substituted`, `config_unknown_keys`, `config_value_rejected`, `config_load_failed`, `config_refused`, `override_rejected` | Reading and merging settings |
 | `engine_mismatch` | A file made for the other engine |
@@ -1032,6 +1121,30 @@ for -2):
 | -108 | Mixed nozzle diameters: a plate uses one nozzle diameter, or the map selects fewer than two (`slicer_cli`) |
 
 `result.json` gives the sentence for each code.
+
+**What the messages say (issue #78).** The official sentences were written
+for an upload service: they sent the caller to the desktop app "before
+uploading", or blamed "the 3mf" for a value the command line gave. Each
+message a caller reads now carries the engine's reason, names the setting
+(and the flag) to change and the number it has, and gives no desktop advice.
+The paths changed:
+
+| Where | Code / event | Before | Now |
+|-|-|-|-|
+| `error_string` sentences (`cli_result_json.cpp`) | out of memory, process not compatible, invalid values, newer 3MF, -50, -51, -58, -59, -61 to -64, -100 to -105, file order, spiral vase, changed printer area, Bambu -25 and -108 | "Please verify the slicing of all plates in Bambu Studio / Orca Slicer / Snapmaker Orca before uploading", "try to upload again", "in the 3mf", "wait until MakerWorld supports them" | What failed, with the setting or flag: `curr_bed_type`, `print_sequence`, `spiral_mode`, `--mstpp`, `--mtcpp`, `--simplify`, `--allow-newer-file`, `printable_area` / `printable_height` / `bed_exclude_area`; -50 takes OrcaSlicer 2.5's words on every build |
+| Engine exception text in `error_reason` and `error_string` (`cli_failure_reason.cpp`) | -100 | The engine's words only ("cut the bottom or enable supports") | Its words, then the setting: `enable_support = 1, --enable-support=1` for an empty first layer or floating regions; `--scale` / `--convert-unit` for "No object can be printed" or "No layers were detected"; `--wipe-tower-x`, `--wipe-tower-y`, `--enable-prime-tower=0` for a prime tower check |
+| Critical slicing warning the run stops on, and `--strict` (`cli_plate_report.cpp`) | -100 | The warning's words in `error_string`; `error_reason` empty | The words go to `error_reason` too, after them what the load noted (`--convert-unit`), and the remedy: "empty layer between" names `enable_support` and thin parts |
+| `--convert-unit` that changes nothing (`cli_run_steps.cpp`) | `model_warning` / `ConvertUnitNotApplied`, then -100 | The event only | The same sentence in the failure's `error_reason` and `error_string`: the engine's inch/meter test (volume under 8 mm3 / 0.008 mm3) and `--scale 25.4` / `--scale 1000` |
+| Layer height over the nozzle (`cli_plate_print.cpp`) | -51 | "Layer height cannot exceed nozzle diameter" | Adds `layer_height is V mm and nozzle_diameter is D mm`, and `--layer-height` (or `initial_layer_print_height`, `--initial-layer-print-height`) |
+| Any settings check that names a key (`cli_plate_print.cpp`) | -51 | The engine's sentence | Adds `(setting: KEY)` when the sentence does not name it (`StringObjectException::opt_key`) |
+| Triangle limit (`cli_run_steps.cpp`) | -59 | Stopped at the first part over the limit: "raise --mtcpp above N, or split the plate" | The plate's whole count, `mtcpp (--mtcpp)`, and `--simplify` / `--simplify-triangles` |
+| Post-processing scripts (`cli_run_steps.cpp`) | -19 | "or slice it in the desktop app" | `post_process = []`, or `--normative-check=0` |
+| Slice warnings the desktop shows a sentence for (`cli_engine_events.cpp`) | `slicing_warning` | The desktop sentence | Adds the setting: `nozzle_type` / `required_nozzle_HRC`, `timelapse_type = 1`, `enable_prime_tower = 1 (--enable-prime-tower=1)` |
+| Slice warnings with no desktop sentence | `slicing_warning` | The bare key (`bed_temperature_too_high_than_filament`) | The key in words, with the key kept |
+| Snapmaker project schema newer than the engine (`cli_snapmaker.cpp`) | `NewerProjectSchema` | "Please update to the latest version and try again" | The file's schema number, the engine's, and that unknown settings are left out |
+| Large mesh (`cli_simplify.cpp`) | `warning` / `LargeMesh` | The sentence | Adds `remedy_flags`: `--simplify`, `--simplify-ratio`, `--simplify-triangles` |
+| Unknown preset name (`cli_named_presets.cpp`) | -5 | "See --list-presets." | Adds that a person's own preset is given with `--user-presets` |
+| User preset or settings file whose parent is known nowhere (`cli_user_presets.cpp`, `cli_load_settings.cpp`) | -5, `UserPresetRefused` / `PresetParentUnknown` | Sliced with the parent's keys at the engine defaults, silently | Refused, naming the file, the preset, the missing parent, `inherits` and `--user-presets` |
 
 ## slicer_cli-rust
 
