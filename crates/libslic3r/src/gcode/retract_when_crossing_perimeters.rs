@@ -38,10 +38,10 @@ pub struct RetractWhenCrossingPerimeters {
     // Last object layer visited, for which a cache of internal islands was created.
     //
     // The C++ stores a `const Layer *` and compares it by pointer identity
-    // (`m_layer != &layer`). Rust cannot hold that borrow across calls, so we cache
-    // the layer's stable `id()` instead, which is one-to-one with the layer object
-    // within a print and produces identical cache-(in)validation behavior.
-    m_layer: Option<usize>,
+    // (`m_layer != &layer`). Rust cannot hold that borrow across calls, so the
+    // address is kept as a number, with the layer's `id()` beside it for a caller
+    // whose layers are made anew at the same place.
+    m_layer: Option<(usize, usize)>,
     // RetractWhenCrossingPerimeters.hpp:30
     // Search structure over internal islands.
     #[allow(dead_code)]
@@ -158,12 +158,14 @@ impl RetractWhenCrossingPerimeters {
     // RetractWhenCrossingPerimeters.cpp:71-111
     fn travel_inside_internal_regions(&mut self, layer: &Layer, travel: &Polyline) -> bool {
         // RetractWhenCrossingPerimeters.cpp:73
-        if self.m_layer != Some(layer.id()) {
+        // `m_layer != &layer` compares addresses: the layers of two objects have the same id.
+        let layer_key = (std::ptr::from_ref(layer) as usize, layer.id());
+        if self.m_layer != Some(layer_key) {
             // RetractWhenCrossingPerimeters.cpp:74
             self.cross_perimeters_flag = false;
             // RetractWhenCrossingPerimeters.cpp:75-76
             // Update cache.
-            self.m_layer = Some(layer.id());
+            self.m_layer = Some(layer_key);
             // RetractWhenCrossingPerimeters.cpp:77
             self.m_internal_islands.clear();
             // RetractWhenCrossingPerimeters.cpp:78
