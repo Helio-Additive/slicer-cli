@@ -69,7 +69,7 @@ std::string manual_mode_nozzle_maps(Slic3r::DynamicPrintConfig& extra, const Sli
 
 /// A manual mode on a printer with several extruders or nozzles: a filament
 /// the plate uses whose filament_printable does not allow the extruder its
-/// map names (BambuStudio.cpp 7357-7400; OrcaSlicer.cpp 6912-6933 at f92a7c0; the official CLI ends
+/// map names (BambuStudio.cpp 7357-7400; OrcaSlicer.cpp 6921-6944 at 74449c7; the official CLI ends
 /// CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER). `plate_filaments` are the
 /// 1-based filaments the plate's objects use. Returns a refusal sentence, or
 /// empty.

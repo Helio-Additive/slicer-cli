@@ -338,14 +338,20 @@ std::string manual_map_extruder_refusal(const DynamicPrintConfig& config, const 
     if (maps == nullptr || printable == nullptr)
         return {};
     for (const int fid : plate_filaments) {
-        if (fid < 1 || (size_t)fid > maps->values.size() || (size_t)fid > printable->values.size())
+        if (fid < 1 || (size_t)fid > printable->values.size())
             continue;
-        int extruder = maps->values[fid - 1];
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+        // A filament the map leaves out prints with nozzle 1, as in the final
+        // map (OrcaSlicer.cpp 6924-6926 at 74449c7).
+        int extruder = (size_t)fid <= maps->values.size() ? maps->values[fid - 1] : 1;
         // As Print::apply reads it, a nozzle outside [1, nozzle count] means
-        // nozzle 1 (OrcaSlicer.cpp 6829-6833 at f92a7c0).
+        // nozzle 1 (OrcaSlicer.cpp 6838-6842 at 74449c7).
         if (extruder < 1 || extruder > extruders)
             extruder = 1;
+#else
+        if ((size_t)fid > maps->values.size())
+            continue;
+        int extruder = maps->values[fid - 1];
 #endif
         if (extruder < 1 || extruder > extruders)
             continue;

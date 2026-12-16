@@ -526,7 +526,7 @@ static int apply_plate_overrides(const CliOptions& o, RunSettings& run_settings,
 #ifndef ENGINE_SNAPMAKER
     // A manual map, the command line's or the plate's, that puts a filament
     // on an extruder it cannot print with (BambuStudio.cpp 7357-7400;
-    // OrcaSlicer.cpp 6912-6933 at f92a7c0).
+    // OrcaSlicer.cpp 6921-6944 at 74449c7).
     // A --slice run checks it after the plate's object exclusions
     // (--skip-objects), with the bed checks below.
     if (!o.slice_mode && !manual_map_extruders_fit(config, model, plate_id, outcome))

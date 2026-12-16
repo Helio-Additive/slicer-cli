@@ -257,6 +257,16 @@ static int normalize_plate_before_apply(CliRunContext& context, const CliOptions
     // with another count.
 
     std::cout << "Applying configuration...\n";
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+    // OrcaSlicer from 2.5.4 (OrcaSlicer.cpp 4274-4275 at 74449c7): a project
+    // that stores one value per filament but one filament_extruder_variant
+    // entry gets a variant column for every filament when filament_self_index
+    // numbers them 1..N; without it the filaments after the first read
+    // filament 1's values.
+    if (const auto* presets = config.option<Slic3r::ConfigOptionStrings>("filament_settings_id");
+        presets != nullptr && !presets->values.empty())
+        Slic3r::ensure_filament_variant_columns(config, presets->values.size());
+#endif
 #ifdef ENGINE_ORCA
     // Last write before Print::apply snapshots the config: size every
     // filament vector to the roster the project declares, the way the
