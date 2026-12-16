@@ -3122,14 +3122,17 @@ void update_object_configs_after_switch(const ProjectFacts& facts, const Setting
     }
 }
 
-StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge, const DynamicPrintConfig& extra,
+StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge,
                                 DynamicPrintConfig& print_config, Model& model) {
 #ifndef ENGINE_ORCA
     const auto* old_to_new_map_opt = o.cli.option<ConfigOptionInts>("old_to_new_filament_map");
     if (!o.given_flag("old_to_new_filament_map") || !old_to_new_map_opt || old_to_new_map_opt->values.empty())
         return {};
     // BambuStudio.cpp 4819-4973 at 7aff212. The colours and the mixed layout
-    // are the command line's (m_config there, the setting flags here).
+    // are the command line's (m_config there, the setting flags as given
+    // here): the settings merge before this consumes filament_colour from
+    // the run's working copy (merge_filament_colours_and_flush_volumes).
+    const DynamicPrintConfig& extra = o.extra_config;
     auto read_strings = [&](const char* key) {
         const auto* opt = extra.option<ConfigOptionStrings>(key);
         return opt ? opt->values : std::vector<std::string>();
@@ -3235,7 +3238,7 @@ StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge,
     emit({{"event", "config_normalized"}, {"tag", "FilamentsRemapped"}, {"filament_count", (int)n_new},
           {"message", "The project's filaments were remapped to the " + std::to_string(n_new) + " filaments the command line gives"}});
 #else
-    (void)o; (void)merge; (void)extra; (void)print_config; (void)model;
+    (void)o; (void)merge; (void)print_config; (void)model;
 #endif
     return {};
 }

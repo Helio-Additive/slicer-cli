@@ -166,7 +166,7 @@ void update_object_configs_after_switch(const ProjectFacts& facts, const Setting
 /// per new slot), and every object, part, paint and tool change follows the
 /// map (BambuStudio.cpp 4819-4973 at 7aff212, remap_project_filaments).
 /// `merge` is the settings merge, or null when the run merged none.
-StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge, const Slic3r::DynamicPrintConfig& extra,
+StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge,
                                 Slic3r::DynamicPrintConfig& print_config, Slic3r::Model& model);
 
 /// Every filament slot loaded with --load-filaments is one filament: the

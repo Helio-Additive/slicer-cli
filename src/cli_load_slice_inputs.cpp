@@ -368,7 +368,7 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
     // --old-to-new-filament-map with no settings merge has no new presets:
     // the remap refuses (BambuStudio.cpp 4857-4863 at 7aff212).
     if (!slicer_cli::wants_settings_merge(o))
-        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, nullptr, extra, config, model);
+        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, nullptr, config, model);
             remapped.code != 0) {
             std::cerr << "Error: " << remapped.message << "\n";
             set_outcome_failure(outcome, remapped.code, remapped.message);
@@ -404,7 +404,7 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
             return 1;
         }
         slicer_cli::update_object_configs_after_switch(project_facts, settings_merge, config, model);
-        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, &settings_merge, extra, config, model);
+        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, &settings_merge, config, model);
             remapped.code != 0) {
             emit_event({{"event","config_refused"}, {"tag","FilamentRemapRefused"}, {"message", remapped.message}});
             std::cerr << "Error: " << remapped.message << "\n";

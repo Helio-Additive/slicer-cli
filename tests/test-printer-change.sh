@@ -15,7 +15,9 @@
 #     stays on; one colour in every slot turns it off, as the official does;
 #   - a maker's "prime tower off" does not carry to a printer with another
 #     number of extruders;
-#   - a prime tower the --import-positions file turns on prints on the plate;
+#   - a prime tower the --import-positions file turns on prints on the plate,
+#     and --slice 1 with it slices plate 1 alone;
+#   - --old-to-new-filament-map remaps the filaments to the colours given;
 #   - a per-variant list that the print only narrowed to the plate's own
 #     variants is not reported as replaced by the presets;
 #   - another app's project is sliced by the BambuStudio engine for the
@@ -236,6 +238,43 @@ set -e
 check tower-import 'rc == 0 and g.get("enable_prime_tower") == "1" and "PositionsImported" in tags' \
     "the prime tower the positions file turned on was off when the plate was sliced"
 pass "--import-positions turns the prime tower on for every plate it slices"
+
+# --import-positions with --slice 1 on a two-plate project slices plate 1
+# only, as the official slices only the plate it names.
+python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("two-plates.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/model_settings.config":
+            text = data.decode("utf-8")
+            assert text.count("</plate>") == 1
+            text = text.replace("</plate>", '</plate>\n  <plate>\n    <metadata key="plater_id" value="2"/>\n'
+                                '    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n  </plate>')
+            data = text.encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+printf '%s' '{"type": "bbs_arrange_config", "plate_count": 2, "plates": []}' > two-plates-positions.json
+run import-plate1 "$B" two-plates.3mf --import-positions two-plates-positions.json
+check import-plate1 'rc == 0 and "PositionsImported" in tags and [p.get("plate_id") for p in r.get("sliced_plates", [])] == [1]' \
+    "--import-positions with --slice 1 did not slice plate 1 alone"
+pass "--import-positions keeps the plate --slice names"
+
+# --old-to-new-filament-map: the two filaments of the H2D project both go to
+# one new filament, given by its colour, its mixed flag and its preset file.
+run remap-set "$B" cube.stl --printer-preset "$H2D" --export-settings remap-all.json
+python3 - <<'PYEOF'
+import json
+d = json.load(open("remap-all.json", encoding="utf-8"))
+f = {k: (v[:1] if isinstance(v, list) else v) for k, v in d.items() if k.startswith("filament_") and k != "filament_settings_id"}
+f.update({"type": "filament", "from": "system", "name": "Remap Filament", "filament_id": "GFL99"})
+json.dump(f, open("remap-fil.json", "w"), indent=1)
+PYEOF
+run remap "$B" h2d-make/out/h2d.3mf --old-to-new-filament-map 1,1 --filament-colour "#FF0000" --filament-is-mixed 0 \
+    --load-filaments remap-fil.json
+check remap 'rc == 0 and "FilamentRemapRefused" not in tags and g.get("filament_colour") == "#FF0000"' \
+    "--old-to-new-filament-map with its new colour was refused or did not print one filament"
+pass "--old-to-new-filament-map takes the new colours the run gives"
 
 # --- 2b. the old printer's nozzles and plate maps stay with the old printer --
 # An H2C holds seven nozzles: one, and a rack of six. Its project sliced for
