@@ -342,6 +342,21 @@ if [ -n "$S" ]; then
     run u1-on-bambu-asis "$B" u1-make/out/u1.3mf
     check u1-on-bambu-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"] and "--printer-preset" in r["error_string"]' \
         "a Snapmaker Orca project with no printer named was not refused with the binary that reads it"
+    # The app is read the same when the model is larger than a member is read
+    # whole (64 MiB): here a 65 MiB comment after the meshes.
+    python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("u1-make/out/u1.3mf") as zin, zipfile.ZipFile("u1-big.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            at = data.rindex(b"</model>")
+            data = data[:at] + b"<!--" + b"x" * (65 * 1024 * 1024) + b"-->\n" + data[at:]
+        zout.writestr(item, data)
+PYEOF
+    run u1-big-asis "$B" u1-big.3mf
+    check u1-big-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"]' \
+        "a Snapmaker Orca project with a model over 64 MiB was taken for a Bambu Studio project"
     pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
 fi
 
