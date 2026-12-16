@@ -442,7 +442,8 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
                                                       const std::vector<Slic3r::BoundingBoxf>& exclude_boxes,
                                                       const Slic3r::Model* global_model,
                                                       bool legacy_behavior,
-                                                      int hotend_as_extruder_override) {
+                                                      int hotend_as_extruder_override,
+                                                      const std::vector<int>& plate_filaments) {
     using namespace Slic3r;
     Vec3d wipe_tower_size;
     double layer_height = 0.08f; // hard code layer height
@@ -517,6 +518,7 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
 #ifdef ENGINE_ORCA
     (void) legacy_behavior;
     (void) hotend_as_extruder_override;
+    (void) plate_filaments;
     double volume = wipe_volume * (extruder_count == 2 ? plate_extruder_size : (plate_extruder_size - 1));
     if (extruder_count == 2) volume += filament_change_volume * (int) (plate_extruder_size / 2);
 #else
@@ -540,6 +542,13 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
     }
     if (handle_hotend_as_extruder && plate_extruder_size >= 2 && filament_change_volume > 0)
         volume += filament_change_volume * (plate_extruder_size - 1);
+    // The height the tower is sized for, shared with Print::wipe_tower_data():
+    // in multi-diameter mode a plate whose nozzles keep the finer layer grid
+    // sizes for that grid (PartPlate.cpp 2389-2393, 2428-2429 at 7aff212;
+    // wipe_tower_estimate_layer_height, PrintConfig.cpp 648). `plate_filaments`
+    // are the plate's filaments (get_extruders_under_cli); without them, as for
+    // the whole-run arrange, the layer height is used, as before.
+    layer_height = wipe_tower_estimate_layer_height(config, plate_filaments);
 #endif
     if (use_rib_wall) {
         depth = std::sqrt(volume / layer_height * extra_spacing);

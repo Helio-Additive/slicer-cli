@@ -661,7 +661,8 @@ static void place_arrange_wipe_tower(CliRunContext& context, Slic3r::Model& mode
             Vec3d wipe_tower_size(footprint.width, footprint.depth, footprint.height);
 #else
             Vec3d wipe_tower_size = arrange_estimate_wipe_tower_size(model, config, w, v, extruder_count, (int)filaments_cnt,
-                                                                     enable_wrapping_detect, plate_box, exclude_boxes);
+                                                                     enable_wrapping_detect, plate_box, exclude_boxes, nullptr, true, -1,
+                                                                     arrange_plate_extruders(model, config, plate_index));
 #endif
             // PartPlateList's plate size: the bed's whole-mm width and depth
             // (BambuStudio.cpp 2054-2056, 4242-4247; reset_size 4313-4320).

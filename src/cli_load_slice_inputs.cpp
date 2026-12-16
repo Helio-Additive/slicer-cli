@@ -165,7 +165,8 @@ static std::vector<std::string> put_project_towers_inside_plate(Slic3r::DynamicP
                 return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
                                                         wipe.extruder_count, filaments, wipe.wrapping,
                                                         plate_box, exclude, nullptr,
-                                                        /*legacy_behavior=*/false);
+                                                        /*legacy_behavior=*/false, -1,
+                                                        arrange_plate_extruders(model, config, index));
             });
         const Slic3r::Vec2d after = position(index);
         if (!std::isnan(before.x()) && !std::isnan(after.x()) &&

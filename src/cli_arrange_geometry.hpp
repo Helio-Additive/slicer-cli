@@ -27,7 +27,8 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
                                                       const std::vector<Slic3r::BoundingBoxf>& exclude_boxes,
                                                       const Slic3r::Model* global_model = nullptr,
                                                       bool legacy_behavior = true,
-                                                      int hotend_as_extruder_override = -1);
+                                                      int hotend_as_extruder_override = -1,
+                                                      const std::vector<int>& plate_filaments = {});
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
 /// OrcaSlicer from 2.5: the prime tower a plate needs before it is sliced
 /// (PartPlate::estimate_wipe_tower_footprint, PartPlate.cpp 3974-4026 at
