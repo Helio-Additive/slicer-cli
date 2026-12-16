@@ -563,6 +563,10 @@ impl Engine for SnapmakerOrca {
     }
 
     /// Brim.cpp:1707-1771.
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
+        print_object::object_has_brim(config, object)
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,

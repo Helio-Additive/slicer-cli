@@ -5,8 +5,9 @@ use crate::config_access::ConfigAccess;
 use crate::print::volume_extruders;
 use crate::mixed_filament::mixed_filament_manager;
 use crate::print_apply::object_config_from_model_object;
-use crate::print_config::enums::{BedType, BrimType};
+use crate::print_config::enums::BedType;
 use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
+use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigurationError};
@@ -289,15 +290,6 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
 fn sort_remove_duplicates(extruders: &mut Vec<u32>) {
     extruders.sort_unstable();
     extruders.dedup();
-}
-
-/// Print.hpp `bool PrintObject::has_brim() const`
-fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
-    let brim_type = config.int("brim_type");
-    ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.)
-        || brim_type == BrimType::BtAutoBrim.to_int()
-        || (brim_type == BrimType::BtPainted.to_int() && !object.brim_points.is_empty()))
-        && config.int("raft_layers") == 0
 }
 
 /// A model object with one part and no settings. The part's mesh is a cube of 1 mm: the filaments do not depend on it.

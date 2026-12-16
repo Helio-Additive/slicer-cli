@@ -480,6 +480,10 @@ impl Engine for BambuStudio {
         this.process_wipe_tower_bambu()
     }
 
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, _: &::libslic3r::model::ModelObject) -> bool {
+        ::libslic3r::print::print_object_has_brim_bambu(config)
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,

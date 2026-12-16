@@ -5297,7 +5297,7 @@ impl Print {
             // (PrintRegion::collect_object_printing_extruders with the print's filament count and has_brim,
             // as all_extruders reads them), sorted, unique.
             let num_extruders = self.config().num_filaments() as i32;
-            let has_brim = self.config().brim_width > 0.0;
+            let has_brim = self.has_brim();
             for object in &self.objects {
                 let mut object_extruders: Vec<u32> = Vec::new();
                 for region in object.all_regions() {
@@ -5902,7 +5902,7 @@ impl Print {
             if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
                 // which is placed around it.
-                if self.config.brim_width > 0.0 {
+                if self.has_brim() {
                     self.make_brim_pin()?;
                 }
                 if self.config.skirt_loops > 0 {
@@ -7754,7 +7754,7 @@ impl Print {
         // The pin's Print holds a PrintObject only for a ModelObject with a printable instance (PrintApply.cpp 147-148,
         // `print_objects_from_model_object`), the one make_live_brim applies; the live Print can keep others
         // (THREEMF_UNPRINTABLE_ITEMS=0), and make_brim (Brim.cpp 1776-1783 `print.brim_flow()`,
-        // `m_print_regions.front()`) is never reached on such a Print. Only the empty case is taken here: the per-object `has_brim()` stays the live `brim_width > 0` guard.
+        // `m_print_regions.front()`) is never reached on such a Print. Only the empty case is taken here: the per-object `has_brim()` is asked before this function.
         // R1047 EMPTY_PRINT_PIN (faithful): `=0` calls the brim on it (index out of bounds in `brim_flow`).
         if crate::faithful_gate("EMPTY_PRINT_PIN")
             && model.objects.iter().all(|mo| crate::print_apply::print_objects_from_model_object(mo).is_empty())
@@ -8026,6 +8026,33 @@ impl Print {
     /// branch tractable here: the active `#else` branch reads
     /// `mv->get_extruders()` / `layer_config_ranges` off the ModelVolume,
     /// which the Rust model does not expose.
+    /// Print.cpp:752-755 `bool Print::has_brim() const`: whether an object of the print has a brim, by the engine's
+    /// `PrintObject::has_brim()`. An automatic brim counts without a `brim_width`.
+    ///
+    /// Gate HAS_BRIM_PIN (faithful): `=0`, and a print without its model, ask the print's `brim_width` only.
+    fn has_brim(&self) -> bool {
+        let (Some(model), Some(settings), true) = (&self.live_brim_model, &self.raw_settings, crate::faithful_gate("HAS_BRIM_PIN")) else {
+            return self.config.brim_width > 0.0;
+        };
+        let made;
+        let full_config = match &self.full_print_config {
+            Some(config) => config,
+            None => {
+                made = full_print_config_from_settings(settings);
+                &made
+            }
+        };
+        let keys = ["brim_type", "brim_width", "raft_layers"].map(String::from);
+        model.objects.iter().any(|object| {
+            // PrintObject::object_config_from_model_object(): the object's own options over the print's.
+            let mut config = crate::print_config::config_def::DynamicPrintConfig::new();
+            for source in [full_config, object.config.get()] {
+                crate::config::ConfigBase::apply_only(&mut config, source, &keys, true).unwrap_or_else(|e| panic!("has_brim: {e}"));
+            }
+            crate::engine::engine().print_object_has_brim(&config, object)
+        })
+    }
+
     // Print.cpp:432
     pub fn all_extruders(&self) -> Vec<usize> {
         // Print.cpp:434-435
@@ -8036,10 +8063,7 @@ impl Print {
         // in additive vector fields (scalars stay = filament 0), so use the
         // configured filament count (1 for single-material configs).
         let num_extruders: i32 = self.config().num_filaments() as i32;
-        // Print::has_brim() (Print.cpp:561) checks per-object brim configs; the
-        // Rust Print only exposes the print-level brim_width, so treat a
-        // positive brim width as "has brim" (matches make_brim's own gate).
-        let has_brim = self.config().brim_width > 0.0;
+        let has_brim = self.has_brim();
 
         // Print.cpp:438-440 (#if 0 branch): for each object, for each region,
         // collect the region's printing extruders.
@@ -10131,6 +10155,17 @@ pub fn by_object_collisions_bambu(
         }
     }
     (polygons, height_polygons)
+}
+
+/// Print.hpp:457-462 `bool PrintObject::has_brim() const` of Bambu Studio, with the object's options.
+pub fn print_object_has_brim_bambu(config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+    use crate::gcode::wipe_tower::{cfg_enum, cfg_float};
+    use crate::print_config::enums::BrimType;
+    let brim_type = cfg_enum(config, "brim_type");
+    ((brim_type != BrimType::BtNoBrim as i32 && cfg_float(config, "brim_width") > 0.0)
+        || brim_type == BrimType::BtAutoBrim as i32
+        || brim_type == BrimType::BtBrimEars as i32)
+        && config.opt_int("raft_layers") <= 0
 }
 
 /// The full configuration made from resolved settings the way
@@ -12840,11 +12875,7 @@ pub mod faithful {
         }
         /// Print.hpp:457-462 `bool has_brim() const`
         pub fn has_brim(&self) -> bool {
-            let brim_type = cfg_enum(&self.m_config, "brim_type");
-            ((brim_type != BrimType::BtNoBrim as i32 && cfg_float(&self.m_config, "brim_width") > 0.0)
-                || brim_type == BrimType::BtAutoBrim as i32
-                || brim_type == BrimType::BtBrimEars as i32)
-                && !self.has_raft()
+            super::print_object_has_brim_bambu(&self.m_config)
         }
         /// Print.hpp:472
         pub fn total_layer_count(&self) -> usize {

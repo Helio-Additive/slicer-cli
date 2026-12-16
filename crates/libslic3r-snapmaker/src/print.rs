@@ -8,7 +8,8 @@ use crate::extruder::{Extruder, SharedExtrusion};
 use crate::gcode::tool_ordering::ToolOrdering;
 use crate::mixed_filament::{mixed_filament_manager, MixedFilamentManager};
 use crate::print_apply::print_config_diffs;
-use crate::print_config::enums::{BrimType, DraftShield, SkirtType};
+use crate::print_config::enums::{DraftShield, SkirtType};
+use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
@@ -405,12 +406,7 @@ impl<'a> Print<'a> {
 
     /// Print.hpp `bool PrintObject::has_brim() const`
     pub fn object_has_brim(&self, object_idx: usize) -> bool {
-        let config = object_config(&self.objects()[object_idx]);
-        let brim_type = config.int("brim_type");
-        ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.0)
-            || brim_type == BrimType::BtAutoBrim.to_int()
-            || (brim_type == BrimType::BtPainted.to_int() && !self.instances[object_idx].model_object.brim_points.is_empty()))
-            && config.int("raft_layers") == 0
+        object_has_brim(object_config(&self.objects()[object_idx]), &self.instances[object_idx].model_object)
     }
 
     /// Print.cpp:2279-2286

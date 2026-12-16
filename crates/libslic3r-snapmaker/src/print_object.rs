@@ -22,6 +22,7 @@ use libslic3r::geometry::geometry::eigen;
 use libslic3r::geometry::{ExPolygon, ExPolygons, Polygons};
 use libslic3r::layer::{zs_from_layers, Layer};
 use libslic3r::libslic3r::EPSILON;
+use libslic3r::model::ModelObject;
 use libslic3r::print::faithful as pf;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::{PrintObject, PrintObjectStep};
@@ -1226,12 +1227,17 @@ fn combine_infill(this: &mut PrintObject) -> Result<()> {
 
 /// Print.hpp:418-422 `bool PrintObject::has_brim() const`
 pub(crate) fn has_brim(this: &pf::PrintObject, print: &pf::Print) -> bool {
-    let config = this.config();
+    object_has_brim(this.config(), this.model_object(print))
+}
+
+/// [`has_brim`] of the object `object`, which has the options `config`: a painted brim counts when the object has brim
+/// points, the ear brim counts by its width only.
+pub(crate) fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
     let brim_type = config.int("brim_type");
     ((brim_type != BrimType::BtNoBrim as i32 && config.float("brim_width") > 0.)
         || brim_type == BrimType::BtAutoBrim as i32
-        || (brim_type == BrimType::BtPainted as i32 && !this.model_object(print).brim_points.is_empty()))
-        && !this.has_raft()
+        || (brim_type == BrimType::BtPainted as i32 && !object.brim_points.is_empty()))
+        && config.int("raft_layers") <= 0
 }
 
 /// PrintObject.cpp:3365-3384 `std::vector<unsigned int> PrintObject::object_extruders() const`: 0-based indices of extruders
