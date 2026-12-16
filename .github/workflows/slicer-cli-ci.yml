@@ -1833,13 +1833,10 @@ jobs:
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
           # Snapmaker's profiles ship once, under the engine's own resources root:
-          # it reads profiles/Snapmaker/filament/*.json from there.
-          mkdir -p "$P/resources/snapmaker"
-          cp -R references/SnapmakerOrca/resources/profiles "$P/resources/snapmaker/profiles"
-          mkdir -p "$P/resources/snapmaker"
-          # Snapmaker's tree ships an "info" folder and its profiles; it has no
-          # "flush" folder at bac6fd5, so only what exists is packaged.
-          cp -R references/SnapmakerOrca/resources/info "$P/resources/snapmaker/info"
+          # it reads profiles/Snapmaker/filament/*.json from there. The script
+          # adds the presets Snapmaker Orca keeps in its submodules/Profiles from
+          # v2.4.2, and the info and shaders folders (it has no "flush" folder).
+          cmake -DSOURCE=references/SnapmakerOrca -DDEST="$P/resources/snapmaker" -P cmake/snapmaker_resources.cmake
           # libslic3r reads these folders beside the profile trees at slice time:
           # Print.cpp:2687/2722/2755 (info/*.json),
           # FlushVolPredictor.cpp:413 and :320 (flush/), ColorDecomposeRecipe.cpp:103
@@ -1851,9 +1848,8 @@ jobs:
           # The engines' shaders, which the plate pictures load from
           # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
           cp -R references/BambuStudio/resources/shaders "$P/resources/shaders"
-          mkdir -p "$P/resources/orca" "$P/resources/snapmaker"
+          mkdir -p "$P/resources/orca"
           cp -R references/OrcaSlicer/resources/shaders "$P/resources/orca/shaders"
-          cp -R references/SnapmakerOrca/resources/shaders "$P/resources/snapmaker/shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -2038,9 +2034,10 @@ jobs:
           Copy-Item -Recurse references\OrcaSlicer\resources\profiles "$P\resources\profiles-orca"
           # The Snapmaker engine's own tree, as the macOS and Linux packages carry
           # it: snapmaker_profiles_dir() and engine_resources_root() look here.
-          New-Item -ItemType Directory -Force "$P\resources\snapmaker" | Out-Null
-          Copy-Item -Recurse references\SnapmakerOrca\resources\profiles "$P\resources\snapmaker\profiles"
-          Copy-Item -Recurse references\SnapmakerOrca\resources\info "$P\resources\snapmaker\info"
+          # From v2.4.2 Snapmaker Orca keeps its presets in submodules/Profiles; the
+          # script makes profiles, info and shaders as its own build does.
+          cmake -DSOURCE=references/SnapmakerOrca "-DDEST=$P\resources\snapmaker" -P cmake/snapmaker_resources.cmake
+          if ($LASTEXITCODE -ne 0) { throw "Snapmaker Orca resources failed" }
           # libslic3r reads these folders beside the profile trees at slice time:
           # Print.cpp:2687/2722/2755 (info/*.json),
           # FlushVolPredictor.cpp:413 and :320 (flush/), ColorDecomposeRecipe.cpp:103
@@ -2052,9 +2049,8 @@ jobs:
           # The engines' shaders, which the plate pictures load from
           # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
           Copy-Item -Recurse references\BambuStudio\resources\shaders "$P\resources\shaders"
-          New-Item -ItemType Directory -Force "$P\resources\orca", "$P\resources\snapmaker" | Out-Null
+          New-Item -ItemType Directory -Force "$P\resources\orca" | Out-Null
           Copy-Item -Recurse references\OrcaSlicer\resources\shaders "$P\resources\orca\shaders"
-          Copy-Item -Recurse references\SnapmakerOrca\resources\shaders "$P\resources\snapmaker\shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -2247,9 +2243,8 @@ jobs:
           # The engines' shaders, which the plate pictures load from
           # resources_dir()/shaders (src/plate_pictures/<engine>/GLShadersManager.cpp).
           cp -R references/BambuStudio/resources/shaders "$P/resources/shaders"
-          mkdir -p "$P/resources/orca" "$P/resources/snapmaker"
+          mkdir -p "$P/resources/orca"
           cp -R references/OrcaSlicer/resources/shaders "$P/resources/orca/shaders"
-          cp -R references/SnapmakerOrca/resources/shaders "$P/resources/snapmaker/shaders"
           # The Orca engine's own root (src/cli_preset_staging.cpp engine_resources_root(), ENGINE_ORCA):
           # Orca Print.cpp:2883/2916 (info/*.json), FlushVolPredictor.cpp:318-324
           # (flush/*.txt). Its bytes differ from BambuStudio's, so they never share a folder.
@@ -2267,13 +2262,10 @@ jobs:
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
           # Snapmaker's profiles ship once, under the engine's own resources root:
-          # it reads profiles/Snapmaker/filament/*.json from there.
-          mkdir -p "$P/resources/snapmaker"
-          cp -R references/SnapmakerOrca/resources/profiles "$P/resources/snapmaker/profiles"
-          mkdir -p "$P/resources/snapmaker"
-          # Snapmaker's tree ships an "info" folder and its profiles; it has no
-          # "flush" folder at bac6fd5, so only what exists is packaged.
-          cp -R references/SnapmakerOrca/resources/info "$P/resources/snapmaker/info"
+          # it reads profiles/Snapmaker/filament/*.json from there. The script
+          # adds the presets Snapmaker Orca keeps in its submodules/Profiles from
+          # v2.4.2, and the info and shaders folders (it has no "flush" folder).
+          cmake -DSOURCE=references/SnapmakerOrca -DDEST="$P/resources/snapmaker" -P cmake/snapmaker_resources.cmake
           cp LICENSE NOTICE README.md "$P/"
           # The JSON Schemas for the documents a caller reads (docs/cli-reference.md,
           # "Output schemas"), so a caller can check them against this exact build.

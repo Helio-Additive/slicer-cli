@@ -603,8 +603,8 @@ PY
         record "bambu-gcode-placeholder-refused-before-slicing" 0 "exit=$PLACEHOLDER_EXIT: want a BambuOnlyGcodePlaceholder refusal naming the placeholder and {nozzle_diameter[initial_extruder]}, and no G-code"
     fi
     # --load-settings takes a process with the printer: the engine's own U1
-    # 0.20mm Standard process file.
-    FLOW_PROCESS="$SCRIPT_DIR/../references/SnapmakerOrca/resources/profiles/Snapmaker/process/0.20mm Standard @Snapmaker U1 (0.4 nozzle).json"
+    # 0.20mm Standard process file (in its profiles submodule from v2.4.2).
+    FLOW_PROCESS="$SCRIPT_DIR/../references/SnapmakerOrca/submodules/Profiles/Snapmaker/process/0.20mm Standard @Snapmaker U1 (0.4 nozzle).json"
     if [ -f "$FLOW_PROCESS" ]; then
         set +e
         # Git Bash on Windows does not convert the paths of a ';' list.

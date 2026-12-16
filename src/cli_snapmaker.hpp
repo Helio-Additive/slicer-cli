@@ -151,8 +151,8 @@ bool snapmaker_engine_made(const std::map<std::string, std::string>& meta);
 bool snapmaker_tower_settings_present(const Slic3r::DynamicPrintConfig& config);
 
 /// Snapmaker's own resources root (its flush data and info/*.json are its own
-/// bytes), or empty: references/SnapmakerOrca/resources in a checkout,
-/// resources/snapmaker in a package.
+/// bytes), or empty: resources/snapmaker in a package, and in a build tree,
+/// where the build makes it (cmake/snapmaker_resources.cmake).
 boost::filesystem::path snapmaker_resources_root(const boost::filesystem::path& exe_dir);
 
 /// The engine writes debug SVGs into data_dir()/"SVG" on some slicing paths
@@ -171,10 +171,9 @@ void snapmaker_keep_data_dir(const std::string& fallback);
 
 namespace slicer_cli {
 
-/// The Snapmaker Orca profiles tree beside this binary, or empty: a checkout
-/// has references/SnapmakerOrca; a package ships it as
-/// resources/snapmaker/profiles (Linux: bin/../resources; macOS and Windows:
-/// next to the binaries). Every build reads it: --engine-info names the
+/// The Snapmaker Orca profiles tree beside this binary, or empty: a package
+/// ships it as resources/snapmaker/profiles (Linux: bin/../resources; macOS
+/// and Windows: next to the binaries), and a build tree has the same folder. Every build reads it: --engine-info names the
 /// Snapmaker engine from all three binaries.
 boost::filesystem::path snapmaker_profiles_dir(const boost::filesystem::path& exe_dir);
 
