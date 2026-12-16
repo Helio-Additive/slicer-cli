@@ -699,7 +699,7 @@ fn run_scenario(r: &mut Run, scenario: i32) {
             // new_layers over the layers `PrintObject::slice()` makes.
             let mut layer_height_profile: Vec<f64> = Vec::new();
             let mut nozzle_range_reset = false;
-            PrintObject::update_layer_height_profile(mo, &obj.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset);
+            PrintObject::update_layer_height_profile(mo, &obj.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, None);
             let layers = new_layers(
                 &obj,
                 &libslic3r::slicing::generate_object_layers(&obj.m_slicing_params, &layer_height_profile, obj.m_config.opt_bool("precise_z_height")),
