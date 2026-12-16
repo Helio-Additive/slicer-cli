@@ -5568,9 +5568,11 @@ done
 # --filament, and --printer-preset/--filament-preset (which already takes it).
 # OrcaSlicer 2.5.2: the U1 now offers several plate types
 # (fdm_U1 support_multi_bed_types 1) and "Snapmaker PLA @U1" still states a
-# temperature for the smooth plate only, so the engine refuses the U1's own
-# default plate (-61) on both routes and the run names the plate to give;
-# with that plate both routes slice and heat the bed the same.
+# temperature for the smooth plate only. From OrcaSlicer 2.5.4 a bed
+# temperature of 0 on a printer other than Bambu Lab's is only a warning
+# (43c34c8c), so both routes stop at the first-layer check on the U1's own
+# default plate (-103), which names the plate; with the smooth plate both
+# routes slice and heat the bed the same.
 f18b_ok=1
 u1m="$RES/profiles-orca/Snapmaker/machine/Snapmaker U1 (0.4 nozzle).json"
 u1p="$RES/profiles-orca/Snapmaker/process/0.20 Standard @Snapmaker U1 (0.4 nozzle).json"
@@ -5584,8 +5586,8 @@ if [ $f18b_ok = 1 ]; then
         --outputdir f18bnd/out
     run f18bfd "$O" cube.stl --slice 1 --machine "$u1m" --process "$u1p" --filament "$u1f" --outputdir f18bfd/out
     for n in f18bnd f18bfd; do
-        [ "$(code $n)" = 195 ] && grep -q -- '--curr-bed-type "High Temp Plate"' $n/stderr ||
-            { show $n; fail "F18b orca: $n on the default plate exit $(rc $n), want 195 (-61) with the plate to give"; f18b_ok=0; }
+        [ "$(code $n)" = 153 ] && grep -q -- 'cannot print on the textured_plate plate' $n/stderr ||
+            { show $n; fail "F18b orca: $n on the default plate exit $(rc $n), want 153 (-103) naming the plate"; f18b_ok=0; }
     done
     run f18bn "$O" cube.stl --slice 1 --printer-preset "Snapmaker U1 (0.4 nozzle)" \
         --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Snapmaker PLA @U1" \
@@ -5679,7 +5681,9 @@ import json, sys
 m = json.load(open("h3cmap0.json")).get("filament_diameter_map")
 assert m == ["0.4", "0.4"], m
 ' || { h3c_ok=0; fail "H3C: without a map the filaments did not take the printer's 0.4 diameter"; }
-run h3cmap1 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
+# Two 0.4 filaments: the 0.2 nozzle preset is refused a 0.4 diameter by the
+# preset check above, which is not this case's subject.
+run h3cmap1 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil2.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.4" --slice 1 --outputdir h3cmap1/out
 # Bambu Studio 2.9.2 takes a map of one diameter (1a0e2f59: the -108 refusal is gone).
 [ "$(rc h3cmap1)" = 0 ] || { show h3cmap1; fail "H3C: multi-diameter mode with one selected diameter refused (exit $(rc h3cmap1))"; h3c_ok=0; }

@@ -48,6 +48,29 @@ branch OrcaSlicer f397dfb7 changes (slicer-cli never ported project refresh).
 - `extruder_ams_count` for a one-extruder rack in estimate mode is
   `"1#0|4#0"`, was `"0#0"` (32e4cd55).
 
+## Changed by the engines and their profiles
+
+- OrcaSlicer: a bed temperature of 0 on a printer other than Bambu Lab's is a
+  warning, no longer the -61 refusal (43c34c8c). The shipped U1 trio on its
+  default Textured PEI plate now stops at the first-layer check (-103), which
+  names the plate.
+- OrcaSlicer: a Bambu Lab printer's arcs are timed as one smooth move
+  (bf41994f), so `--gcode-timing` with `--printer-vendor-bbl true` reads
+  shorter on G-code with arcs.
+- Bambu Studio: the PLA presets state an Engineering Plate temperature, 55,
+  where they had 0 (7ead3450). A project saved with 0 that does not list the
+  key as changed takes 55, and the plate hint of a -61 refusal names the
+  Engineering Plate first.
+- Bambu Studio: a project whose `filament_extruder_variant` and
+  `filament_self_index` do not cover every filament is refused (-6,
+  5781b5a2), as the official command line refuses it.
+- Snapmaker Orca: profiles 02.03.09. The U1 has its own generic PLA,
+  `Generic PLA @U1 0.4 nozzle`, which is also its default filament; plain
+  `Generic PLA` no longer lists the U1 and is refused for it by name. Its
+  presets changed start and filament G-code, plate temperatures and ramming,
+  so a project saved by 2.4.1 that does not list those as changed takes the
+  new values.
+
 ## Old against new: the real projects
 
 See the pull request for the run on its final head.
