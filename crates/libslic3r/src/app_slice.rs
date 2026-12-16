@@ -7505,6 +7505,15 @@ pub(crate) fn load_bambustudio_settings(
                 recognized += 1;
             } else {
                 unrecognized += 1;
+                // Diagnostic only (PROJECT_SETTINGS_PROBE=1): an option of the three classes with a value of its own.
+                if crate::probe_enabled("PROJECT_SETTINGS_PROBE") {
+                    for class in ["PrintConfig", "PrintObjectConfig", "PrintRegionConfig"] {
+                        let defaults = crate::print_config::config_def::static_print_config_defaults(class);
+                        if let Some(default) = def_default_for_struct_loader(defaults, key).filter(|default| *default != str_val) {
+                            eprintln!("PROJECT_SETTINGS {class} {key} = {str_val:.60} is not read (default {default:.60})");
+                        }
+                    }
+                }
             }
         }
     }

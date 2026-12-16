@@ -3821,6 +3821,13 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            // PrintConfig.hpp PrintObjectConfig `interface_shells`
+            "interface_shells" if crate::faithful_gate("OBJECT_CONFIG_INTERFACE_SHELLS") => {
+                if let Some(v) = parse_bool(value) {
+                    self.interface_shells = v;
+                }
+                true
+            }
             // === Layer Heights ===
             "layer_height" => {
                 if let Some(v) = parse_f64(value) {
