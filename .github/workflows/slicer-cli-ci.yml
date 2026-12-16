@@ -81,9 +81,12 @@ jobs:
           fi
           echo "idle runner labels: $idle"
           # The project's Linux machine is not Ubuntu: its legs run in the
-          # Ubuntu 22.04 the GitHub runner uses, as a job container.
+          # Ubuntu 22.04 the GitHub runner uses, as a job container. It runs
+          # the three engine legs at once, so each container gets a fixed
+          # share of the machine's memory.
           if jq -e 'index("helio-linux")' <<<"$idle" >/dev/null 2>&1; then
-            linux='["self-hosted","helio-linux"]'; container='ubuntu:22.04'
+            linux='["self-hosted","helio-linux"]'
+            container='{"image":"ubuntu:22.04","options":"--memory=8g --memory-swap=8g"}'
           fi
           if jq -e 'index("helio-windows")' <<<"$idle" >/dev/null 2>&1; then
             windows='["self-hosted","helio-windows"]'
@@ -337,7 +340,7 @@ jobs:
     needs: [linux-occt, linux-boost, pick-runner]
     runs-on: ${{ matrix.arch == 'x86_64' && fromJSON(needs.pick-runner.outputs.linux) || matrix.runner }}
     # Empty (no container) on GitHub runners.
-    container: ${{ matrix.arch == 'x86_64' && needs.pick-runner.outputs.linux-container || '' }}
+    container: ${{ matrix.arch == 'x86_64' && needs.pick-runner.outputs.linux-container != '' && fromJSON(needs.pick-runner.outputs.linux-container) || '' }}
     # A step with no shell runs under bash, as on the GitHub Ubuntu runner (a
     # job container would otherwise use sh).
     defaults:
@@ -849,8 +852,10 @@ jobs:
         # ubuntu-22.04 has 4, windows-2022 has 4. Use 4 across the matrix
         # (extra jobs queue, not contend) to keep the BBS source compile
         # (~1500 .cpp files) under an hour.
+        # The project's Linux machine builds the three engines at once: 5 jobs
+        # each on its 16 threads, inside the 8 GB container share.
         if: runner.os != 'Windows'
-        run: cmake --build build --config Release --parallel 4
+        run: cmake --build build --config Release --parallel ${{ runner.environment == 'self-hosted' && 5 || 4 }}
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 16
