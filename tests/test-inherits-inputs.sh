@@ -216,10 +216,11 @@ expect r11 machine_start_gcode "$(header nh06 machine_start_gcode)" "row 11"
 run r11p "$B" h2d.3mf --slice 1 --load-settings "$BBL/machine/Bambu Lab H2D 0.6 nozzle.json;$BBL/process/0.30mm Standard @BBL H2D 0.6 nozzle.json" --outputdir r11p/out
 [ "$(rc r11p)" = 0 ] || { echo "   $(why r11p)"; fail "row 11 with its process: exit $(rc r11p)"; }
 # The header's nozzle_diameter comes from the printer file; the event is what
-# shows the project's per-slot nozzles were fitted.
-for moved in r11 r11p; do
-    grep -q '"tag":"ProjectNozzlesFitToPrinter"' "$moved/stdout" || fail "row 11 ($moved): the project's nozzles were not fitted to the printer"
-done
+# shows the project's per-slot nozzles were fitted. Row 11 alone replaces the
+# process too, and from Bambu Studio 2.9.2 that switch rebuilds the per-slot
+# nozzles from the new printer before any fitting (BambuStudio.cpp 5001-5012
+# at 7aff212), so there is nothing left to fit and no event.
+grep -q '"tag":"ProjectNozzlesFitToPrinter"' r11p/stdout || fail "row 11 (r11p): the project's nozzles were not fitted to the printer"
 case_done "$before" "rows 9-11: a nozzle change slices as the printer named by preset does"
 
 # ── rows 12-17: the process and filament files ─────────────────────────────
