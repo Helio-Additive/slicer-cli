@@ -58,12 +58,12 @@ pub fn clip_extrusion(subject: &ZPath, clip: &ZPaths, clip_type: ClipType) -> ZP
 }
 
 /// `ZPath` (libslic3r coordinates, `i64`) to `ClipperLib_Z::Path` (`cInt` is `i32`).
-fn to_clipper_lib_z_path(path: &ZPath) -> clipper_lib_z::Path {
+pub(crate) fn to_clipper_lib_z_path(path: &ZPath) -> clipper_lib_z::Path {
     path.iter().map(|&(x, y, z)| clipper_lib_z::IntPoint::new_xyz(narrow_i32(x), narrow_i32(y), narrow_i32(z))).collect()
 }
 
 /// `ClipperLib_Z::Paths` back to `ZPaths`.
-fn from_clipper_lib_z_paths(paths: &clipper_lib_z::Paths) -> ZPaths {
+pub(crate) fn from_clipper_lib_z_paths(paths: &clipper_lib_z::Paths) -> ZPaths {
     paths.iter().map(|path| path.iter().map(|p| (p.x as i64, p.y as i64, p.z as i64) as ZPoint).collect()).collect()
 }
 

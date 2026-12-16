@@ -6,140 +6,66 @@
 //!
 //! coord_t -> i64, coordf_t -> f64.
 //!
-//! NATIVE-DEP NOTE: the procedural noise modules (Perlin / Billow / RidgedMulti
-//! / Voronoi) come from the bundled libnoise (`noise.h`), a native C++ library
-//! that is not available in this crate and is not wasm-safe. Only the
-//! `Classic` / `UniformNoise` path is portable, so `get_noise_module` returns
-//! the `UniformNoise` for every `NoiseType`. The non-Classic branches are
-//! BLOCKED on a Rust noise backend; their dispatch structure is preserved.
+//! The noise modules (Perlin, Billow, RidgedMulti, Voronoi) are those of libnoise, in the crate libnoise-min.
 
+use crate::algorithm::line_segmentation::line_segmentation::{extrusion_region_segmentation, polygon_region_segmentation};
 use crate::arachne::utils::extrusion_junction::ExtrusionJunction;
 use crate::arachne::utils::extrusion_line::ExtrusionLine;
-use crate::geometry::{Point, PointF, Polygon, Polyline};
+use crate::geometry::{Point, PointF, Polygon};
+use crate::perimeter_generator::LayerPerimeterRegion;
+use crate::placeholder_parser::{uniform_real_distribution, Mt19937};
 use crate::region_config::{FuzzySkinDisplacementMode, FuzzySkinType, NoiseType, PrintRegionConfig};
-use crate::{unscale, Coord, CoordF};
+use crate::{scaled_f, unscale, Coord, CoordF};
+use libnoise_min::module::{Billow, Module, Perlin, RidgedMulti, Voronoi};
 use std::cell::RefCell;
 
-// FuzzySkin.cpp:18
-// Produces a random value between 0 and 1. Thread-safe.
-//
-// NATIVE-DEP NOTE: C++ uses `std::mt19937` seeded from `std::random_device`.
-// That exact bit-stream is not reproducible from Rust's std, so the RNG is a
-// divergence by construction (fuzzy skin is intentionally random, so this does
-// not change G-code structure, only the random offsets). A thread-local
-// generator is used to match the C++ `thread_local` semantics.
-thread_local! {
-    // FuzzySkin.cpp:21-23
-    static FUZZY_RNG: RefCell<Mt19937Like> = RefCell::new(Mt19937Like::new());
-}
-
-/// Minimal thread-local PRNG standing in for `std::mt19937` +
-/// `std::uniform_real_distribution<double>(0.0, 1.0)`. See the NATIVE-DEP NOTE
-/// on `random_value` for why an exact match is not possible.
-struct Mt19937Like {
-    state: u64,
-}
-
-impl Mt19937Like {
-    fn new() -> Self {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        use std::thread;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        // FuzzySkin.cpp:22 — seed from a hash of the thread id (mirrors the C++
-        // fallback `std::hash<std::thread::id>()(std::this_thread::get_id())`),
-        // combined with time for entropy.
-        let mut hasher = DefaultHasher::new();
-        thread::current().id().hash(&mut hasher);
-        let thread_hash = hasher.finish();
-        let time_seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x5DEECE66D);
-        let seed = thread_hash ^ time_seed;
-        Self {
-            state: if seed == 0 { 0x5DEECE66D } else { seed },
+/// `std::random_device`: the randomness the standard library takes from the operating system.
+///
+/// Diagnostic only: `FUZZY_SKIN_SEED` is the seed of every thread's generator, for a comparison with a C++ program whose
+/// `std::random_device` answers the same number. One worker (`RAYON_NUM_THREADS=1`) draws in the order of the layers.
+fn random_device() -> u32 {
+    if crate::probe_enabled("FUZZY_SKIN_SEED") {
+        if let Some(seed) = std::env::var("FUZZY_SKIN_SEED").ok().and_then(|v| v.parse().ok()) {
+            return seed;
         }
     }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.state = x;
-        x
-    }
-
-    // uniform_real_distribution<double>(0.0, 1.0): value in [0, 1).
-    fn next_f64(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64)
-    }
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
 }
 
-// FuzzySkin.cpp:19-25
-// Produces a random value between 0 and 1. Thread-safe.
+thread_local! {
+    // FuzzySkin.cpp:21-22: `thread_local std::mt19937 gen(rd())`
+    static GEN: RefCell<Mt19937> = RefCell::new(Mt19937::new(random_device()));
+}
+
+/// FuzzySkin.cpp:19-25 `static double random_value()`: a random value between 0 and 1. Thread-safe.
 pub fn random_value() -> f64 {
-    FUZZY_RNG.with(|rng| rng.borrow_mut().next_f64())
+    GEN.with(|gen| uniform_real_distribution(0.0, 1.0, &mut gen.borrow_mut()))
 }
 
-// FuzzySkin.cpp:27-33
-// Classic uniform random noise for fuzzy skin (backward compatible)
-//
-// `noise::module::Module` is a libnoise type; we model only the single method
-// that FuzzySkin uses, `GetValue(x, y, z) -> f64`.
-trait Module {
-    // FuzzySkin.cpp:31
-    #[allow(dead_code)]
-    fn get_source_module_count(&self) -> i32 {
-        0
-    }
-    // noise::module::Module::GetValue
-    fn get_value(&self, x: f64, y: f64, z: f64) -> f64;
-}
-
-// FuzzySkin.cpp:28-33
+/// FuzzySkin.cpp:27-33 `class UniformNoise : public noise::module::Module`: classic uniform random noise for fuzzy skin.
 struct UniformNoise;
 
 impl Module for UniformNoise {
-    // FuzzySkin.cpp:31
-    fn get_source_module_count(&self) -> i32 {
-        0
-    }
-    // FuzzySkin.cpp:32
     fn get_value(&self, _x: f64, _y: f64, _z: f64) -> f64 {
         random_value() * 2. - 1.
     }
 }
 
-// FuzzySkin.cpp:35-66
+/// FuzzySkin.cpp:35-66 `static std::unique_ptr<noise::module::Module> get_noise_module(const PrintRegionConfig &cfg)`
 fn get_noise_module(cfg: &PrintRegionConfig) -> Box<dyn Module> {
-    // FuzzySkin.cpp:37
-    let type_ = cfg.fuzzy_skin_noise_type;
-    // FuzzySkin.cpp:38
-    let _scale = (0.01_f64).max(cfg.fuzzy_skin_scale);
-    // FuzzySkin.cpp:39-64
-    //
-    // NATIVE-DEP NOTE: Perlin / Billow / RidgedMulti / Voronoi require libnoise
-    // (`noise::module::*`), which is unavailable and wasm-unsafe. Their dispatch
-    // structure is preserved but every branch falls back to `UniformNoise`.
-    match type_ {
-        // FuzzySkin.cpp:39-45 — Perlin (BLOCKED: needs libnoise)
-        NoiseType::Perlin => Box::new(UniformNoise),
-        // FuzzySkin.cpp:46-52 — Billow (BLOCKED: needs libnoise)
-        NoiseType::Billow => Box::new(UniformNoise),
-        // FuzzySkin.cpp:53-58 — RidgedMulti (BLOCKED: needs libnoise)
-        NoiseType::RidgedMulti => Box::new(UniformNoise),
-        // FuzzySkin.cpp:59-64 — Voronoi (BLOCKED: needs libnoise)
-        NoiseType::Voronoi => Box::new(UniformNoise),
-        // FuzzySkin.cpp:65
+    let scale = f64::max(0.01, cfg.fuzzy_skin_scale);
+    let (frequency, octave_count, persistence) = (1. / scale, cfg.fuzzy_skin_octaves, cfg.fuzzy_skin_persistence);
+    match cfg.fuzzy_skin_noise_type {
+        NoiseType::Perlin => Box::new(Perlin { frequency, octave_count, persistence }),
+        NoiseType::Billow => Box::new(Billow { frequency, octave_count, persistence }),
+        NoiseType::RidgedMulti => Box::new(RidgedMulti { frequency, octave_count }),
+        NoiseType::Voronoi => Box::new(Voronoi { frequency, displacement: 1.0 }),
         NoiseType::Classic => Box::new(UniformNoise),
     }
 }
 
-/// Eigen `Vec2d::cast<coord_t>()` — truncation toward zero (C++ static_cast).
-#[inline]
+/// `v.cast<coord_t>()`
 fn cast_coord(v: PointF) -> Point {
     Point::new(v.x as Coord, v.y as Coord)
 }
@@ -187,7 +113,7 @@ pub fn fuzzy_polyline(poly: &mut Vec<Point>, closed: bool, slice_z: CoordF, conf
             let perp_n = p0p1.perp().normalize();
             out.push(pa + cast_coord(PointF::new(perp_n.x * r, perp_n.y * r)));
             // FuzzySkin.cpp:86 (loop increment)
-            p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist;
+            p0pa_dist += random_value().mul_add(range_random_point_dist, min_dist_between_points);
         }
         // FuzzySkin.cpp:91
         dist_left_over = p0pa_dist - p0p1_size;
@@ -302,7 +228,7 @@ pub fn fuzzy_extrusion_line(ext_lines: &mut ExtrusionLine, slice_z: CoordF, conf
                 }
             }
             // FuzzySkin.cpp:133 (loop increment)
-            p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist;
+            p0pa_dist += random_value().mul_add(range_random_point_dist, min_dist_between_points);
         }
         // FuzzySkin.cpp:151
         dist_left_over = p0pa_dist - p0p1_size;
@@ -378,7 +304,7 @@ pub fn should_fuzzify(
 pub fn apply_fuzzy_skin_polygon(
     polygon: &Polygon,
     base_config: &PrintRegionConfig,
-    perimeter_regions: &[PerimeterRegion],
+    perimeter_regions: &[LayerPerimeterRegion],
     layer_idx: usize,
     perimeter_idx: usize,
     is_contour: bool,
@@ -405,10 +331,10 @@ pub fn apply_fuzzy_skin_polygon(
     }
 
     // FuzzySkin.cpp:206
-    let mut segments = polygon_segmentation(polygon, base_config, perimeter_regions);
+    let mut segments = polygon_region_segmentation(polygon, base_config, perimeter_regions);
     // FuzzySkin.cpp:207-208
     if segments.len() == 1 {
-        return apply_fuzzy_skin_on_polygon(polygon, &segments[0].config);
+        return apply_fuzzy_skin_on_polygon(polygon, segments[0].config);
     }
 
     // FuzzySkin.cpp:210
@@ -416,7 +342,7 @@ pub fn apply_fuzzy_skin_polygon(
     // FuzzySkin.cpp:211
     for segment in &mut segments {
         // FuzzySkin.cpp:212
-        let config = &segment.config;
+        let config = segment.config;
         // FuzzySkin.cpp:213-214
         if should_fuzzify(config, layer_idx, perimeter_idx, is_contour) {
             fuzzy_polyline(&mut segment.polyline.points, false, slice_z, config);
@@ -454,7 +380,7 @@ pub fn apply_fuzzy_skin_polygon(
 pub fn apply_fuzzy_skin_extrusion(
     extrusion: &ExtrusionLine,
     base_config: &PrintRegionConfig,
-    perimeter_regions: &[PerimeterRegion],
+    perimeter_regions: &[LayerPerimeterRegion],
     layer_idx: usize,
     perimeter_idx: usize,
     is_contour: bool,
@@ -476,7 +402,7 @@ pub fn apply_fuzzy_skin_extrusion(
     }
 
     // FuzzySkin.cpp:250
-    let mut segments = extrusion_segmentation(extrusion, base_config, perimeter_regions);
+    let mut segments = extrusion_region_segmentation(extrusion, base_config, perimeter_regions);
     // FuzzySkin.cpp:251
     let mut fuzzified_extrusion =
         ExtrusionLine::with_closed(extrusion.inset_idx, extrusion.is_odd, extrusion.is_closed);
@@ -484,7 +410,7 @@ pub fn apply_fuzzy_skin_extrusion(
     // FuzzySkin.cpp:253
     for segment in &mut segments {
         // FuzzySkin.cpp:254
-        let config = &segment.config;
+        let config = segment.config;
         // FuzzySkin.cpp:255-256
         if should_fuzzify(config, layer_idx, perimeter_idx, is_contour) {
             fuzzy_extrusion_line(&mut segment.extrusion, slice_z, config);
@@ -517,85 +443,10 @@ pub fn apply_fuzzy_skin_extrusion(
     fuzzified_extrusion
 }
 
-/// `scaled<double>(v)` — `v / SCALING_FACTOR` returned as f64 (no rounding).
-/// Point.hpp:527-530. In this crate `SCALING_FACTOR` is stored as its inverse
-/// (`100_000.0`), so `scaled<double>(v) == v * SCALING_FACTOR_rust`.
-#[inline]
-fn scaled_f(v: CoordF) -> CoordF {
-    v * crate::units_per_mm()
-}
-
 /// `Slic3r::append(dst, src)` — move-append `src` onto `dst`.
 #[inline]
 fn append<T>(dst: &mut Vec<T>, mut src: Vec<T>) {
     dst.append(&mut src);
-}
-
-// ------------------------------------------------------------------------
-// PerimeterRegion / segmentation support
-//
-// PerimeterGenerator.hpp:15-30 — `struct PerimeterRegion { const PrintRegion*
-// region; ExPolygons expolygons; BoundingBox bbox; }` and
-// `using PerimeterRegions = std::vector<PerimeterRegion>;`.
-//
-// The full PerimeterRegion (with PrintRegion pointer + ExPolygons + BoundingBox)
-// and the Clipper-Z based segmentation in
-// Algorithm/LineSegmentation/LineSegmentation.cpp are not yet fully ported
-// (the Rust `line_segmentation` module returns whole-line single segments).
-// We model the minimal config-bearing view FuzzySkin actually consumes: each
-// PerimeterRegion carries the PrintRegionConfig used to fuzzify its segment.
-// ------------------------------------------------------------------------
-
-/// PerimeterGenerator.hpp:15-28 (config-bearing view).
-#[derive(Debug, Clone)]
-pub struct PerimeterRegion {
-    /// The region config used when fuzzifying segments in this region.
-    /// PerimeterGenerator.hpp:17 (`const PrintRegion *region;` -> its config)
-    pub config: PrintRegionConfig,
-}
-
-/// A polyline segment tagged with the config of the region it falls in.
-/// LineSegmentation.hpp:32-38 (PolylineRegionSegment).
-struct PolylineRegionSegment {
-    polyline: Polyline,
-    config: PrintRegionConfig,
-}
-
-/// An extrusion segment tagged with the config of the region it falls in.
-/// LineSegmentation.hpp:46-52 (ExtrusionRegionSegment).
-struct ExtrusionRegionSegment {
-    extrusion: ExtrusionLine,
-    config: PrintRegionConfig,
-}
-
-/// LineSegmentation::polygon_segmentation.
-///
-/// BLOCKED: the real Clipper-Z segmentation (LineSegmentation.cpp) is not yet
-/// ported; the Rust `line_segmentation` module returns the whole subject as a
-/// single segment. We mirror that: a single segment carrying `base_config`.
-fn polygon_segmentation(
-    polygon: &Polygon,
-    base_config: &PrintRegionConfig,
-    _perimeter_regions: &[PerimeterRegion],
-) -> Vec<PolylineRegionSegment> {
-    vec![PolylineRegionSegment {
-        polyline: polygon.to_polyline(),
-        config: base_config.clone(),
-    }]
-}
-
-/// LineSegmentation::extrusion_segmentation.
-///
-/// BLOCKED: see `polygon_segmentation`.
-fn extrusion_segmentation(
-    extrusion: &ExtrusionLine,
-    base_config: &PrintRegionConfig,
-    _perimeter_regions: &[PerimeterRegion],
-) -> Vec<ExtrusionRegionSegment> {
-    vec![ExtrusionRegionSegment {
-        extrusion: extrusion.clone(),
-        config: base_config.clone(),
-    }]
 }
 
 // ========================================================================
@@ -621,7 +472,7 @@ pub struct FuzzySkinConfig {
 
 impl FuzzySkinConfig {
     /// Build a faithful `PrintRegionConfig` view from this adapter config.
-    fn to_region_config(&self) -> PrintRegionConfig {
+    pub(crate) fn to_region_config(&self) -> PrintRegionConfig {
         let mut cfg = PrintRegionConfig::default();
         cfg.fuzzy_skin_thickness = self.thickness;
         cfg.fuzzy_skin_point_distance = self.point_distance;

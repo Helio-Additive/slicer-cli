@@ -238,6 +238,10 @@ pub struct PerimeterConfig {
 
     /// Fuzzy skin mode
     pub fuzzy_skin_mode: crate::region_config::FuzzySkinMode,
+    /// `config`, for the fuzzy skin of the walls (PerimeterGenerator.cpp:348, 661). `None`: the three settings here.
+    pub region: Option<std::sync::Arc<crate::print_region::PrintRegion>>,
+    /// `perimeter_regions` (PerimeterGenerator.hpp:51): the regions that share these walls and have another fuzzy skin.
+    pub perimeter_regions: std::sync::Arc<Vec<LayerPerimeterRegion>>,
     /// Fuzzy skin thickness (mm)
     pub fuzzy_skin_thickness: f64,
     /// Fuzzy skin point distance (mm)
@@ -332,6 +336,37 @@ pub struct PerimeterConfig {
     pub slice_z: f64,
 }
 
+impl PerimeterConfig {
+    /// `config` (the region's), as the fuzzy skin reads it
+    fn fuzzy_skin_config(&self) -> std::borrow::Cow<'_, crate::region_config::PrintRegionConfig> {
+        match &self.region {
+            Some(region) => std::borrow::Cow::Borrowed(region.config()),
+            None => std::borrow::Cow::Owned(
+                crate::fuzzy_skin::FuzzySkinConfig {
+                    thickness: self.fuzzy_skin_thickness,
+                    point_distance: self.fuzzy_skin_point_distance,
+                    mode: self.fuzzy_skin_mode,
+                }
+                .to_region_config(),
+            ),
+        }
+    }
+
+    /// `config->fuzzy_skin == FuzzySkinType::None`
+    fn fuzzy_skin_is_none(&self) -> bool {
+        match &self.region {
+            Some(region) => region.config().fuzzy_skin_type == crate::region_config::FuzzySkinType::None,
+            None => self.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None,
+        }
+    }
+
+    /// PerimeterGenerator.cpp:282-286 `static bool fuzzy_skin_allows_overhang_slowdown(const PerimeterGenerator &pg)`
+    fn fuzzy_skin_allows_overhang_slowdown(&self) -> bool {
+        self.fuzzy_skin_config().fuzzy_skin_type == crate::region_config::FuzzySkinType::DisabledFuzzy
+            || (self.fuzzy_skin_is_none() && self.perimeter_regions.is_empty())
+    }
+}
+
 impl Default for PerimeterConfig {
     fn default() -> Self {
         Self {
@@ -366,6 +401,8 @@ impl Default for PerimeterConfig {
             arc_fitting_enabled: false,
             wall_generator_mode: WallGeneratorMode::Classic,
             fuzzy_skin_mode: crate::region_config::FuzzySkinMode::None,
+            region: None,
+            perimeter_regions: Default::default(),
             fuzzy_skin_thickness: 0.3,
             fuzzy_skin_point_distance: 0.8,
             wall_sequence: crate::print_config::WallSequence::InnerOuter,
@@ -6073,11 +6110,11 @@ impl PerimeterGenerator {
     }
 }
 
-/// PerimeterGenerator.hpp:15-28 `struct PerimeterRegion`
-#[derive(Clone)]
-pub struct PerimeterRegion {
+/// PerimeterGenerator.hpp:15-28 `struct PerimeterRegion`. `R` is the region in the form its print keeps it.
+#[derive(Debug, Clone)]
+pub struct PerimeterRegion<R = crate::print::faithful::PrintRegionPtr> {
     /// `const PrintRegion *region`
-    pub region: crate::print::faithful::PrintRegionPtr,
+    pub region: R,
     pub expolygons: ExPolygons,
     pub bbox: crate::geometry::BoundingBox,
 }
@@ -6085,10 +6122,40 @@ pub struct PerimeterRegion {
 /// PerimeterGenerator.hpp:30 `using PerimeterRegions = std::vector<PerimeterRegion>`
 pub type PerimeterRegions = Vec<PerimeterRegion>;
 
-impl PerimeterRegion {
+/// The regions of a layer, whose configs are typed.
+pub type LayerPerimeterRegion = PerimeterRegion<std::sync::Arc<crate::print_region::PrintRegion>>;
+
+/// A region whose fuzzy skin can be compared with another one's.
+pub trait FuzzySkinRegion: Clone {
+    /// `has_compatible_perimeter_regions(this->config(), other.config())` (PerimeterGenerator.cpp:1917-1927)
+    fn has_compatible_fuzzy_skin(&self, other: &Self) -> bool;
+}
+
+impl FuzzySkinRegion for crate::print::faithful::PrintRegionPtr {
+    fn has_compatible_fuzzy_skin(&self, other: &Self) -> bool {
+        PerimeterRegion::has_compatible_perimeter_regions(self.borrow().config(), other.borrow().config())
+    }
+}
+
+impl FuzzySkinRegion for std::sync::Arc<crate::print_region::PrintRegion> {
+    fn has_compatible_fuzzy_skin(&self, other: &Self) -> bool {
+        let (config, other_config) = (self.config(), other.config());
+        config.fuzzy_skin_type == other_config.fuzzy_skin_type
+            && config.fuzzy_skin_thickness == other_config.fuzzy_skin_thickness
+            && config.fuzzy_skin_point_distance == other_config.fuzzy_skin_point_distance
+            && config.fuzzy_skin_first_layer == other_config.fuzzy_skin_first_layer
+            && config.fuzzy_skin_noise_type == other_config.fuzzy_skin_noise_type
+            && config.fuzzy_skin_scale == other_config.fuzzy_skin_scale
+            && config.fuzzy_skin_octaves == other_config.fuzzy_skin_octaves
+            && config.fuzzy_skin_persistence == other_config.fuzzy_skin_persistence
+            && config.fuzzy_skin_displacement_mode == other_config.fuzzy_skin_displacement_mode
+    }
+}
+
+impl<R: FuzzySkinRegion> PerimeterRegion<R> {
     /// PerimeterGenerator.cpp:1911-1915 `PerimeterRegion::PerimeterRegion(const LayerRegion &layer_region)`.
     /// `region` is `&layer_region.region()`.
-    pub fn new(region: crate::print::faithful::PrintRegionPtr, layer_region: &crate::layer::LayerRegion) -> Self {
+    pub fn new(region: R, layer_region: &crate::layer::LayerRegion) -> Self {
         let expolygons: ExPolygons = layer_region.slices.surfaces.iter().map(|s| s.expolygon.clone()).collect();
         // ExPolygon.cpp:495-504 `get_extents(const ExPolygons &expolygons)`: the boxes of the contours
         // merged. The box of a contour (BoundingBox.hpp:88-102, `construct` without the boundary) is
@@ -6104,51 +6171,22 @@ impl PerimeterRegion {
         PerimeterRegion { region, expolygons, bbox }
     }
 
-    /// PerimeterGenerator.cpp:1917-1927 `bool PerimeterRegion::has_compatible_perimeter_regions(const
-    /// PrintRegionConfig &config, const PrintRegionConfig &other_config)`.
-    ///
-    /// If there is any incompatibility, we don't need to create separate LayerRegions.
-    /// Because it is enough to split perimeters by PerimeterRegions.
-    pub fn has_compatible_perimeter_regions(
-        config: &crate::print_config::config_def::DynamicPrintConfig,
-        other_config: &crate::print_config::config_def::DynamicPrintConfig,
-    ) -> bool {
-        use crate::config::ConfigOptionResolver;
-        let eq = |key: &str| -> bool {
-            let l = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
-            let r = other_config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
-            l.operator_eq(r).unwrap_or(false)
-        };
-        eq("fuzzy_skin")
-            && eq("fuzzy_skin_thickness")
-            && eq("fuzzy_skin_point_distance")
-            && eq("fuzzy_skin_first_layer")
-            && eq("fuzzy_skin_noise_type")
-            && eq("fuzzy_skin_scale")
-            && eq("fuzzy_skin_octaves")
-            && eq("fuzzy_skin_persistence")
-            && eq("fuzzy_skin_mode")
-    }
-
     /// PerimeterGenerator.cpp:1929-1951 `void PerimeterRegion::merge_compatible_perimeter_regions(PerimeterRegions
     /// &perimeter_regions)`
-    pub fn merge_compatible_perimeter_regions(perimeter_regions: &mut PerimeterRegions) {
+    pub fn merge_compatible_perimeter_regions(perimeter_regions: &mut Vec<Self>) {
         use crate::clipper as cl;
         use crate::clipper_utils as cu;
         if perimeter_regions.len() <= 1 {
             return;
         }
 
-        let mut perimeter_regions_merged: PerimeterRegions = Vec::new();
+        let mut perimeter_regions_merged: Vec<Self> = Vec::new();
         let mut it_curr_region: usize = 0;
         while it_curr_region != perimeter_regions.len() {
-            let mut current_merge: PerimeterRegion = perimeter_regions[it_curr_region].clone();
+            let mut current_merge: Self = perimeter_regions[it_curr_region].clone();
             let mut it_next_region: usize = it_curr_region + 1;
             while it_next_region != perimeter_regions.len()
-                && Self::has_compatible_perimeter_regions(
-                    perimeter_regions[it_next_region].region.borrow().config(),
-                    perimeter_regions[it_curr_region].region.borrow().config(),
-                )
+                && perimeter_regions[it_next_region].region.has_compatible_fuzzy_skin(&perimeter_regions[it_curr_region].region)
             {
                 let moved = std::mem::take(&mut perimeter_regions[it_next_region].expolygons);
                 current_merge.expolygons.extend(moved);
@@ -6179,6 +6217,34 @@ impl PerimeterRegion {
         }
 
         *perimeter_regions = perimeter_regions_merged;
+    }
+}
+
+impl PerimeterRegion {
+    /// PerimeterGenerator.cpp:1917-1927 `bool PerimeterRegion::has_compatible_perimeter_regions(const
+    /// PrintRegionConfig &config, const PrintRegionConfig &other_config)`.
+    ///
+    /// If there is any incompatibility, we don't need to create separate LayerRegions.
+    /// Because it is enough to split perimeters by PerimeterRegions.
+    pub fn has_compatible_perimeter_regions(
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+        other_config: &crate::print_config::config_def::DynamicPrintConfig,
+    ) -> bool {
+        use crate::config::ConfigOptionResolver;
+        let eq = |key: &str| -> bool {
+            let l = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+            let r = other_config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
+            l.operator_eq(r).unwrap_or(false)
+        };
+        eq("fuzzy_skin")
+            && eq("fuzzy_skin_thickness")
+            && eq("fuzzy_skin_point_distance")
+            && eq("fuzzy_skin_first_layer")
+            && eq("fuzzy_skin_noise_type")
+            && eq("fuzzy_skin_scale")
+            && eq("fuzzy_skin_octaves")
+            && eq("fuzzy_skin_persistence")
+            && eq("fuzzy_skin_mode")
     }
 }
 
@@ -6715,6 +6781,7 @@ impl PerimeterGenerator {
         };
         let members = PerimeterGeneratorClassicMembers {
             config: cfg,
+            fuzzy_skin_config: cfg.fuzzy_skin_config(),
             m_smaller_external_lower_polygons_series: pg_generate_lower_polygons_series(lower_slices, smaller_ext_perimeter_flow.width() as f32, nozzle_diameter),
             m_smaller_external_overhang_dist_boundary: pg_dist_boundary((smaller_ext_perimeter_flow.width() as f32) as f64, nozzle_diameter),
             smaller_ext_perimeter_flow: &smaller_ext_perimeter_flow,
@@ -6735,7 +6802,7 @@ impl PerimeterGenerator {
         let m_scaled_resolution = pg_scale_(if cfg.surface_simplify_resolution > crate::libslic3r::EPSILON { cfg.surface_simplify_resolution } else { crate::libslic3r::EPSILON });
         // BBS: don't simplify too much which influence arc fitting when export gcode if arc_fitting is enabled
         let surface_simplify_resolution =
-            if cfg.arc_fitting_enabled && cfg.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None { 0.2 * m_scaled_resolution } else { m_scaled_resolution };
+            if cfg.arc_fitting_enabled && cfg.fuzzy_skin_is_none() { 0.2 * m_scaled_resolution } else { m_scaled_resolution };
         //BBS: reorder the surface to reduce the travel time
         let surface_exp: ExPolygons = all_surfaces.iter().map(|s| s.expolygon.clone()).collect();
         let surface_order = crate::shortest_path::chain_expolygons(&surface_exp);
@@ -7047,19 +7114,6 @@ impl PerimeterGenerator {
                 } else {
                     traverse_loops(&members, &contours[0], &mut thin_walls)
                 };
-                // The fuzzy skin of the pin is put on the polygon of a loop before its overhangs are looked
-                // for (`apply_fuzzy_skin`, PerimeterGenerator.cpp:348-349, FuzzySkin.cpp, whose noise cannot
-                // be repeated); this arm fuzzes the finished walls, as the body before it does.
-                if cfg.fuzzy_skin_mode != crate::region_config::FuzzySkinMode::None {
-                    let fs_config = crate::fuzzy_skin::FuzzySkinConfig {
-                        thickness: cfg.fuzzy_skin_thickness,
-                        point_distance: cfg.fuzzy_skin_point_distance,
-                        mode: cfg.fuzzy_skin_mode,
-                    };
-                    for entity in &mut entities.entities {
-                        apply_fuzzy_skin_to_entity(entity, &fs_config, cfg.fuzzy_skin_mode);
-                    }
-                }
                 // if brim will be printed, reverse the order of perimeters so that
                 // we continue inwards after having finished the brim
                 let is_outer_wall_first = cfg.wall_sequence == WallSequence::OuterInner;
@@ -7331,6 +7385,7 @@ fn pg_dist_boundary(width: f64, nozzle_diameter: f32) -> (f64, f64) {
 /// PerimeterGenerator.hpp:60-66, 130-134), as process_classic sets them (:862-916).
 struct PerimeterGeneratorClassicMembers<'a> {
     config: &'a PerimeterConfig,
+    fuzzy_skin_config: std::borrow::Cow<'a, crate::region_config::PrintRegionConfig>,
     smaller_ext_perimeter_flow: &'a Flow,
     m_lower_polygons_series: Vec<crate::geometry::Polygons>,
     m_external_lower_polygons_series: Vec<crate::geometry::Polygons>,
@@ -7348,8 +7403,7 @@ struct PerimeterGeneratorClassicMembers<'a> {
 /// &perimeter_generator, const PerimeterGeneratorLoops &loops, ThickPolylines &thin_walls)`.
 ///
 /// Not carried by this crate's inputs: the circle compensation of a loop (`need_circle_compensation`, the
-/// flag stays `cfNone`), the perimeter regions (none), and `apply_fuzzy_skin` (:348-349), which hands the
-/// polygon back where the fuzzy skin is off.
+/// flag stays `cfNone`).
 fn traverse_loops(
     perimeter_generator: &PerimeterGeneratorClassicMembers,
     loops: &[PerimeterLoop],
@@ -7421,7 +7475,15 @@ fn traverse_loops(
             };
 
         // Apply fuzzy skin if it is enabled for at least some part of the polygon.
-        let polygon = &loop_.polygon;
+        let polygon = &crate::fuzzy_skin::apply_fuzzy_skin_polygon(
+            &loop_.polygon,
+            &perimeter_generator.fuzzy_skin_config,
+            &cfg.perimeter_regions,
+            cfg.layer_id,
+            loop_.perimeter_index,
+            loop_.is_contour,
+            cfg.slice_z,
+        );
 
         if cfg.detect_overhang_wall && cfg.layer_id > cfg.raft_layers && !cfg.starts_at_object_base {
             // get non 100% overhang paths by intersecting this loop with the grown lower slices
@@ -7441,7 +7503,7 @@ fn traverse_loops(
             let remain_polines = diff_pl_2(std::slice::from_ref(&polyline), &lower_polygons_series_clipped);
 
             // `is_enable_overhang_speed(perimeter_generator) && fuzzy_skin_allows_overhang_slowdown(perimeter_generator)`
-            let detect_overhang_speed = cfg.enable_overhang_speed && cfg.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None;
+            let detect_overhang_speed = cfg.enable_overhang_speed && cfg.fuzzy_skin_allows_overhang_slowdown();
 
             if !detect_overhang_speed {
                 if !inside_polines.is_empty() {
@@ -7758,7 +7820,7 @@ impl PerimeterGenerator {
         let m_scaled_resolution = self.m_scaled_resolution();
         // BBS: don't simplify too much which influence arc fitting when export gcode if arc_fitting is enabled
         let surface_simplify_resolution =
-            if cfg.arc_fitting_enabled && cfg.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None { 0.2 * m_scaled_resolution } else { m_scaled_resolution };
+            if cfg.arc_fitting_enabled && cfg.fuzzy_skin_is_none() { 0.2 * m_scaled_resolution } else { m_scaled_resolution };
 
         // The members `traverse_extrusions` reads through its `perimeter_generator`.
         let members = PerimeterGeneratorArachneMembers {
@@ -7768,8 +7830,8 @@ impl PerimeterGenerator {
             detect_overhang_wall: cfg.detect_overhang_wall,
             raft_layers: cfg.raft_layers as i32,
             // `is_enable_overhang_speed(perimeter_generator) && fuzzy_skin_allows_overhang_slowdown(perimeter_generator)`
-            // (PerimeterGenerator.cpp:272-286): the fuzzy skin of this crate's region has no "disabled".
-            overhang_speed: cfg.enable_overhang_speed && cfg.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None,
+            // (PerimeterGenerator.cpp:272-286)
+            overhang_speed: cfg.enable_overhang_speed && cfg.fuzzy_skin_allows_overhang_slowdown(),
             layer_id: cfg.layer_id as i32,
             starts_at_object_base: cfg.starts_at_object_base,
             slice_z: cfg.slice_z,
@@ -7781,14 +7843,10 @@ impl PerimeterGenerator {
             lower_slices_polygons: m_lower_slices_polygons,
         };
         // FuzzySkin.cpp:236-272 `apply_fuzzy_skin(extrusion, *config, *perimeter_regions, layer_id, inset_idx,
-        // is_contour, slice_z)` with the region's fuzzy skin and no perimeter regions.
-        let fs_config = crate::fuzzy_skin::FuzzySkinConfig { thickness: cfg.fuzzy_skin_thickness, point_distance: cfg.fuzzy_skin_point_distance, mode: cfg.fuzzy_skin_mode };
-        let apply_fuzzy_skin = |extrusion: &ArachneExtrusionLine, layer_id: usize, inset_idx: usize, is_contour: bool, _slice_z: f64| -> ArachneExtrusionLine {
-            if cfg.fuzzy_skin_mode == crate::region_config::FuzzySkinMode::None {
-                extrusion.clone()
-            } else {
-                crate::fuzzy_skin::apply_fuzzy_skin_extrusion_adapter(extrusion, &fs_config, layer_id, inset_idx, is_contour)
-            }
+        // is_contour, slice_z)`
+        let fuzzy_skin_config = cfg.fuzzy_skin_config();
+        let apply_fuzzy_skin = |extrusion: &ArachneExtrusionLine, layer_id: usize, inset_idx: usize, is_contour: bool, slice_z: f64| -> ArachneExtrusionLine {
+            crate::fuzzy_skin::apply_fuzzy_skin_extrusion(extrusion, &fuzzy_skin_config, &cfg.perimeter_regions, layer_id, inset_idx, is_contour, slice_z)
         };
 
         // we need to process each island separately because we might have different

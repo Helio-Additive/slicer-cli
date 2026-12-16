@@ -180,7 +180,8 @@ fn live_region_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig
             "wall_loops" => live.perimeters = u32::try_from(option.get_int()?)?,
             "sparse_infill_density" => live.fill_density = option.get_float()? / 100.,
             _ => {
-                if !live.set_deserialize(&key, &native.opt_serialize(&key)?) {
+                let value = native.opt_serialize(&key)?;
+                if !live.set_deserialize(&key, &value) && !region_set_deserialize_dropped(&mut live, &key, &value) {
                     not_read("region", &key);
                 }
             }

@@ -1233,6 +1233,7 @@ impl PrintRegionConfig {
                     "external" => FuzzySkinType::External,
                     "all" => FuzzySkinType::All,
                     "allwalls" => FuzzySkinType::AllWalls,
+                    "disabled_fuzzy" => FuzzySkinType::DisabledFuzzy,
                     _ => FuzzySkinType::None,
                 };
                 true

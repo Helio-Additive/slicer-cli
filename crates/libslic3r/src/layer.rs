@@ -480,8 +480,8 @@ pub struct LayerRegion {
 /// the group top only, at the height of the whole band. `get_layer(i)` stands for
 /// `this->object()->get_layer(int(i))`, `layer_count` for `this->object()->layer_count()`, `region_id` for
 /// the index of `lm` in the layer's regions. The fill outputs are `lm`'s own members (the
-/// `layerms.size() == 1` call, Layer.cpp:366); `perimeter_regions` is not taken (see
-/// `make_perimeters_overload`). Nothing live calls it yet: the live Layer::make_perimeters calls
+/// `layerms.size() == 1` call, Layer.cpp:366); `shared` carries `perimeter_regions` and the layer's `slice_z`.
+/// Nothing live calls it yet: the live Layer::make_perimeters calls
 /// `make_perimeters_with` for every region (the `adaptive_merge_patches.empty()` arm, :287-290).
 #[allow(clippy::too_many_arguments)]
 pub fn generate_region_perimeters<'a>(
@@ -493,11 +493,12 @@ pub fn generate_region_perimeters<'a>(
     layer_height: f64,
     layer_id: usize,
     print_z: f64,
+    shared: &MakePerimetersArgs,
     patch_cfg: &dyn Fn(&mut crate::perimeter_generator::PerimeterConfig),
 ) -> Result<()> {
     // Layer.cpp:287-290
     if lm.adaptive_merge_patches.is_empty() {
-        return lm.make_perimeters_with(src, layer_height, layer_id, print_z, patch_cfg);
+        return lm.make_perimeters_overload(src, layer_height, layer_id, print_z, shared, patch_cfg);
     }
 
     // Layer.cpp:292-302: swallowed by the group top, so nothing is extruded here. The fill surfaces still
@@ -505,7 +506,7 @@ pub fn generate_region_perimeters<'a>(
     let group_top_patch = match lm.adaptive_merge_patches.iter().find(|p| p.group_top) {
         Some(p) => p.clone(),
         None => {
-            let mut args = MakePerimetersArgs::plain();
+            let mut args = shared.clone();
             args.fill_only = true;
             return lm.make_perimeters_overload(src, layer_height, layer_id, print_z, &args, patch_cfg);
         }
@@ -580,6 +581,7 @@ pub fn generate_region_perimeters<'a>(
             upper_slices_override: upper_slices.clone(),
             fill_only: false,
             starts_at_object_base: patch.bottom_idx == 0,
+            ..shared.clone()
         };
         lm.make_perimeters_overload(&core_slices, layer_height, layer_id, print_z, &args, patch_cfg)?;
         generated = true;
@@ -615,6 +617,10 @@ pub struct MakePerimetersArgs {
     pub fill_only: bool,
     /// `starts_at_object_base` (LayerRegion.cpp:147)
     pub starts_at_object_base: bool,
+    /// `perimeter_regions` (LayerRegion.cpp:131, 200)
+    pub perimeter_regions: Arc<Vec<crate::perimeter_generator::LayerPerimeterRegion>>,
+    /// `this->layer()->slice_z` (LayerRegion.cpp:193), which the fuzzy skin's noise reads
+    pub slice_z: f64,
 }
 
 impl MakePerimetersArgs {
@@ -628,6 +634,8 @@ impl MakePerimetersArgs {
             upper_slices_override: None,
             fill_only: false,
             starts_at_object_base: false,
+            perimeter_regions: Default::default(),
+            slice_z: 0.,
         }
     }
 }
@@ -997,8 +1005,7 @@ impl LayerRegion {
     /// fill_surfaces, fill_no_overlap, loop_nodes, perimeter_layer_height, clear_outputs,
     /// lower_slices_override, upper_slices_override, fill_only, starts_at_object_base)`. The outputs
     /// `fill_surfaces` / `fill_no_overlap` / `loop_nodes` are this region's members as in
-    /// `make_perimeters_with`; `perimeter_regions` is not taken yet (consumed by apply_fuzzy_skin only,
-    /// PerimeterGenerator.cpp:348, 661). With `MakePerimetersArgs::plain()` this is
+    /// `make_perimeters_with`. With `MakePerimetersArgs::plain()` this is
     /// `make_perimeters_with` byte for byte.
     pub fn make_perimeters_overload(
         &mut self,
@@ -1257,6 +1264,8 @@ impl LayerRegion {
                 crate::print_config::PerimeterMode::Arachne => WallGeneratorMode::Arachne,
             },
             fuzzy_skin_mode: config.fuzzy_skin_mode,
+            region: Some(region.clone()),
+            perimeter_regions: args.perimeter_regions.clone(),
             fuzzy_skin_thickness: config.fuzzy_skin_thickness,
             fuzzy_skin_point_distance: config.fuzzy_skin_point_distance,
             wall_sequence: config.wall_sequence,
@@ -1339,9 +1348,8 @@ impl LayerRegion {
             ),
             // PerimeterGenerator.cpp:1982 `config->bridge_angle`
             bridge_angle: config.bridge_angle,
-            // LayerRegion.cpp:193 `g.slice_z = this->layer()->slice_z`: read by the fuzzy skin only, whose
-            // port here takes no z.
-            slice_z: 0.,
+            // LayerRegion.cpp:193 `g.slice_z = this->layer()->slice_z`
+            slice_z: args.slice_z,
         };
 
         patch(&mut perimeter_config);
@@ -1587,8 +1595,8 @@ impl LayerRegion {
             // *scaled* tolerance directly (forwards to MultiPoint::_douglas_peucker
             // without rescale), so scale print_config.resolution here.
             let scaled_resolution = crate::scale(print_config.resolution) as f64;
-            let surface_simplify_resolution = if config.fuzzy_skin_mode
-                == crate::region_config::FuzzySkinMode::None
+            let surface_simplify_resolution = if config.fuzzy_skin_type
+                == crate::region_config::FuzzySkinType::None
                 && (print_config.arc_fitting_enabled
                     || !crate::faithful_gate("PG_ARC_FITTING_CFG"))
             {
@@ -2699,13 +2707,14 @@ impl Layer {
         height: f64,
         id: usize,
         print_z: f64,
+        shared: &MakePerimetersArgs,
     ) -> Result<()> {
         match object_layers {
             Some(layers) if crate::faithful_gate("LAYER_GENERATE_REGION_PERIMETERS") => {
                 let get_layer = |i: usize| -> &Layer { &layers[i] };
-                generate_region_perimeters(lm, src, region_id, layers.len(), &get_layer, height, id, print_z, &|_| {})
+                generate_region_perimeters(lm, src, region_id, layers.len(), &get_layer, height, id, print_z, shared, &|_| {})
             }
-            _ => lm.make_perimeters(src, height, id, print_z),
+            _ => lm.make_perimeters_overload(src, height, id, print_z, shared, &|_| {}),
         }
     }
 
@@ -2797,12 +2806,8 @@ impl Layer {
 
                 // Layer.cpp:224
                 // C++: PerimeterRegions perimeter_regions;
-                // FIDELITY-NOTE: PerimeterRegion::has_compatible_perimeter_regions
-                // / merge_compatible_perimeter_regions (Layer.cpp:242-244, 270-272)
-                // and the LayerRegion::make_perimeters(slices, perimeter_regions,
-                // ...) overload that consumes them are not ported in this crate;
-                // perimeter_regions is therefore not accumulated and the reduced
-                // LayerRegion::make_perimeters is used.
+                let mut perimeter_regions: Vec<crate::perimeter_generator::LayerPerimeterRegion> = Vec::new();
+                let front_region = self.regions[region_idx].region.clone();
 
                 // Layer.cpp:225-245
                 // C++: for (it = layerm + 1; it != m_regions.end(); ++it) { ... }
@@ -2841,8 +2846,24 @@ impl Layer {
                     // Layer.cpp:239-240
                     layerms.push(it);
                     done[it] = true;
-                    // Layer.cpp:242-244: perimeter_regions.emplace_back — see note above.
+                    // Layer.cpp:277-279
+                    if let (Some(front), Some(other)) = (&front_region, &self.regions[it].region) {
+                        use crate::perimeter_generator::{FuzzySkinRegion, PerimeterRegion};
+                        if !front.has_compatible_fuzzy_skin(other) {
+                            perimeter_regions.push(PerimeterRegion::new(other.clone(), &self.regions[it]));
+                        }
+                    }
                 }
+
+                // Layer.cpp:384-386: try to merge compatible PerimeterRegions.
+                if perimeter_regions.len() > 1 {
+                    crate::perimeter_generator::PerimeterRegion::merge_compatible_perimeter_regions(&mut perimeter_regions);
+                }
+                let shared = MakePerimetersArgs {
+                    perimeter_regions: Arc::new(perimeter_regions),
+                    slice_z: self.slice_z,
+                    ..MakePerimetersArgs::plain()
+                };
 
                 if layerms.len() == 1 {
                     // Layer.cpp:247-252  (optimization)
@@ -2856,7 +2877,7 @@ impl Layer {
                     // Layer.cpp:366 generate_region_perimeters(*layerm, (*layerm)->slices, ...) (R935 gate
                     // LAYER_GENERATE_REGION_PERIMETERS; off = R934, the no-patch arm for every region).
                     Self::run_region_perimeters(
-                        &mut self.regions[region_idx], &surface_fill, region_idx, object_layers, height, id, print_z,
+                        &mut self.regions[region_idx], &surface_fill, region_idx, object_layers, height, id, print_z, &shared,
                     )?;
                     {
                         // Layer.cpp: make_perimeters pushes into this->loop_nodes;
@@ -2914,8 +2935,6 @@ impl Layer {
                         }
                     }
 
-                    // Layer.cpp:269-272: PerimeterRegion merge — see FIDELITY-NOTE above.
-
                     // Layer.cpp:275-278
                     // C++: SurfaceCollection fill_surfaces;  ExPolygons fill_no_overlap;
                     //      (*layerm)->make_perimeters(new_slices, perimeter_regions,
@@ -2929,7 +2948,7 @@ impl Layer {
                     // Layer.cpp:386 generate_region_perimeters(*layerm, new_slices, &fill_surfaces, ...) (R935 gate
                     // LAYER_GENERATE_REGION_PERIMETERS; off = R934).
                     Self::run_region_perimeters(
-                        &mut self.regions[region_idx], &new_slices, region_idx, object_layers, height, id, print_z,
+                        &mut self.regions[region_idx], &new_slices, region_idx, object_layers, height, id, print_z, &shared,
                     )?;
                     {
                         // Layer.cpp: make_perimeters pushes into this->loop_nodes;

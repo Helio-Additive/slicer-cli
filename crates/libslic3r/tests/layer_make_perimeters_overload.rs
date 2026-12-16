@@ -123,7 +123,7 @@ fn generate_region_perimeters_arms() {
 
     // No patches: make_perimeters_with (Layer.cpp:287-290).
     let mut a = region(1, &slices);
-    generate_region_perimeters(&mut a, &slices, 0, 3, &get_layer, h, 1, 0.4, &|_| {}).unwrap();
+    generate_region_perimeters(&mut a, &slices, 0, 3, &get_layer, h, 1, 0.4, &MakePerimetersArgs::plain(), &|_| {}).unwrap();
     let mut b = region(1, &slices);
     b.make_perimeters_with(&slices, h, 1, 0.4, &|_| {}).unwrap();
     assert_eq!(format!("{:?}", a.perimeters), format!("{:?}", b.perimeters));
@@ -136,7 +136,7 @@ fn generate_region_perimeters_arms() {
     swallowed.top_idx = 2;
     swallowed.set_area(vec![square(0, 2_000_000)]);
     c.adaptive_merge_patches.push(swallowed);
-    generate_region_perimeters(&mut c, &slices, 0, 3, &get_layer, h, 1, 0.4, &|_| {}).unwrap();
+    generate_region_perimeters(&mut c, &slices, 0, 3, &get_layer, h, 1, 0.4, &MakePerimetersArgs::plain(), &|_| {}).unwrap();
     assert!(c.perimeters.entities.is_empty());
     assert!(!c.fill_surfaces.surfaces.is_empty());
 
@@ -152,7 +152,7 @@ fn generate_region_perimeters_arms() {
     d.adaptive_merge_patches.push(top);
     assert!(has_first_band_source(&d));
     let seen: RefCell<Vec<(f64, bool)>> = RefCell::new(Vec::new());
-    generate_region_perimeters(&mut d, &SurfaceCollection::new(), 0, 3, &get_layer, h, 2, 0.6, &|pc: &mut PerimeterConfig| {
+    generate_region_perimeters(&mut d, &SurfaceCollection::new(), 0, 3, &get_layer, h, 2, 0.6, &MakePerimetersArgs::plain(), &|pc: &mut PerimeterConfig| {
         seen.borrow_mut().push((pc.layer_height, pc.starts_at_object_base));
     })
     .unwrap();
@@ -169,7 +169,7 @@ fn generate_region_perimeters_arms() {
     off.merged_height = 0.3;
     off.set_area(vec![square(50_000_000, 1_000_000)]);
     e.adaptive_merge_patches.push(off);
-    generate_region_perimeters(&mut e, &slices, 0, 3, &get_layer, h, 2, 0.6, &|_| {}).unwrap();
+    generate_region_perimeters(&mut e, &slices, 0, 3, &get_layer, h, 2, 0.6, &MakePerimetersArgs::plain(), &|_| {}).unwrap();
     assert!(e.perimeters.entities.is_empty());
     assert!(e.thin_fills.entities.is_empty());
 }
@@ -214,7 +214,7 @@ fn layer_make_perimeters_in_object_arms() {
     let mut direct = snapshot[2].regions()[0].clone();
     direct.fill_surfaces.surfaces.clear();
     direct.fill_no_overlap_expolygons.clear();
-    generate_region_perimeters(&mut direct, &SurfaceCollection::new(), 0, 3, &get_layer, h, 2, 0.6, &|_| {}).unwrap();
+    generate_region_perimeters(&mut direct, &SurfaceCollection::new(), 0, 3, &get_layer, h, 2, 0.6, &MakePerimetersArgs::plain(), &|_| {}).unwrap();
     let mut top = layers[2].clone();
     top.make_perimeters_in_object(Some(&snapshot)).unwrap();
     assert!(!top.regions()[0].perimeters.entities.is_empty());

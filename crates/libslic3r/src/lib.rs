@@ -449,7 +449,6 @@ pub use fuzzy_skin::{
     apply_fuzzy_skin_extrusion, apply_fuzzy_skin_extrusion_adapter, apply_fuzzy_skin_polygon,
     apply_fuzzy_skin_polygon_adapter, fuzzy_extrusion_line, fuzzy_extrusion_line_params,
     fuzzy_polygon, fuzzy_polygon_params, fuzzy_polyline, should_fuzzify, FuzzySkinConfig,
-    PerimeterRegion,
 };
 
 // Re-export Arachne variable-width perimeter generation (faithful WallToolPaths port).
