@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 libslic3r = { path = "../libslic3r" }
 libnoise-min = { path = "../libnoise-min" }
+serde_json = "1.0"
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

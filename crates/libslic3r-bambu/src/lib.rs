@@ -196,6 +196,30 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        true
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_profiles_dir_bambu(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_resources_root_bambu(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        ::libslic3r::desktop_presets::desktop_bed_type_bambu(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        ::libslic3r::app_slice::engine_events::slice_warning_sentence_bambu(key)
+    }
+
     /// Config.hpp:918-939.
     fn config_option_floats_reads_empty_as_zero(&self) -> bool {
         false

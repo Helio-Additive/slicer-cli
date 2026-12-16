@@ -147,7 +147,9 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 
 mod plate_filament_map;
+pub mod engine_events;
 mod settings_file;
+pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
@@ -2236,31 +2238,8 @@ fn cli_emit_gcode_check(check: &crate::gcode::g_code_processor::GCodeCheckResult
 /// prints when the export's GCodeProcessorResult carries `limit_filament_maps` (GCode.cpp 2135-2139 runs the check
 /// whenever the print has a nozzle grouping), right after the export (before the slice mode's "Slicing finished").
 fn cli_emit_filament_map_limited(print: &Print) {
-    // R1038 SLICE_WARNINGS_PIN: main.cpp 314-323, one slice_warning per GCodeProcessorResult warning, first of the
-    // result diagnostics; the level tag of main.cpp 255-262.
-    if let Some(warnings) = print.export_slice_warnings() {
-        for w in warnings {
-            let level = match w.level {
-                0 => "tip",
-                1 => "warning",
-                2 => "error",
-                _ => "unknown",
-            };
-            let mut m = serde_json::Map::new();
-            m.insert("error_code".into(), w.error_code.clone().into());
-            m.insert("event".into(), "slice_warning".into());
-            m.insert("level".into(), level.into());
-            m.insert("message".into(), w.msg.clone().into());
-            if !w.params.is_empty() {
-                m.insert("params".into(), serde_json::Value::Array(w.params.iter().cloned().map(serde_json::Value::from).collect()));
-            }
-            m.insert("tag".into(), w.msg.clone().into());
-            use std::io::Write;
-            let mut out = std::io::stdout();
-            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-            let _ = out.flush();
-        }
-    }
+    // R1038 SLICE_WARNINGS_PIN: first of the result diagnostics.
+    engine_events::emit_slice_warnings(print);
     // R1047 CLI_TOOLPATH_CONFLICT_EVENT (faithful): main.cpp 324-338, the export's conflict result (GCode.cpp copies
     // Print's into the GCodeProcessorResult) as a `toolpath_conflict` event, after the slice warnings.
     if crate::faithful_gate("CLI_TOOLPATH_CONFLICT_EVENT") {
@@ -2631,7 +2610,7 @@ fn slice_stl_print_files(
     // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
     // set_default_config (main.cpp 8307, 1111-1376), so the keys it adds stand where the file
     // has none.
-    if crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
+    if crate::engine::engine().front_end_sets_filament_defaults() && crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
         if let Some(map) = settings_value.as_object_mut() {
             set_default_config_keys(&DynamicPrintConfig::full_print_config(), map);
         }
@@ -2650,6 +2629,12 @@ fn slice_stl_print_files(
     let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
     let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
+    if json_config_pin && parent.is_none() {
+        // cli_named_presets.cpp:104-107: the name comes into the settings with the parent's values, and not without them.
+        if let Some(map) = settings_value.as_object_mut() {
+            map.remove("inherits");
+        }
+    }
     apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
@@ -2704,6 +2689,8 @@ fn slice_stl_print_files(
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
             arranged: arrange,
             plate_index: 0,
+            plate_id: i32::from(arrange),
+            filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
     let mut raw_settings_json = Some(settings_value.clone());
@@ -3445,7 +3432,7 @@ impl ConfigRefusal {
     /// main.cpp:9554-9582 (Bambu engine; no unknown enum values here): the engine's sentence, each refused
     /// setting as `key: why`, then the flags that override them.
     pub fn new(settings: std::collections::BTreeMap<String, String>) -> Self {
-        let mut sentence = String::from("BambuStudio cannot print this file as it is: ");
+        let mut sentence = format!("{} cannot print this file as it is: ", crate::engine::engine().front_end_names().app);
         let mut first = true;
         for (key, why) in &settings {
             sentence += &format!("{}{}: {}", if first { "" } else { "; " }, key, why);
@@ -4366,6 +4353,8 @@ pub fn slice_3mf_to_gcode_for_cli(
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
             arranged: false,
             plate_index: 0,
+            plate_id: 0,
+            filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
     let raw_settings_json = Some(settings_value.clone());

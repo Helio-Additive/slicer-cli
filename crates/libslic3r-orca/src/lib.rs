@@ -202,6 +202,44 @@ impl Engine for OrcaSlicer {
         not_ported("Config.cpp ConfigBase::load_from_json()")
     }
 
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_printer_catalog.cpp:91-102 `orca_profiles_dir`
+        let places = [
+            "../references/OrcaSlicer/resources/profiles",
+            "../../references/OrcaSlicer/resources/profiles",
+            "../resources/profiles-orca",
+            "resources/profiles-orca",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_preset_staging.cpp:205-215
+        let places = [
+            "../references/OrcaSlicer/resources/info",
+            "../../references/OrcaSlicer/resources/info",
+            "../resources/orca/info",
+            "resources/orca/info",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
+    }
+
+    fn desktop_bed_type(&self, _printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        not_ported("desktop_presets.cpp desktop_bed_type()")
+    }
+
+    fn slice_warning_sentence(&self, _key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        not_ported("cli_engine_events.cpp slice_warning_sentence()")
+    }
+
     /// Config.hpp:937-940.
     fn config_option_floats_reads_empty_as_zero(&self) -> bool {
         true

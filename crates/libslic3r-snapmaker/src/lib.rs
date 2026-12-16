@@ -36,6 +36,7 @@ pub mod fuzzy_skin;
 pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
+pub mod high_flow_compat;
 pub mod infill_pattern;
 pub mod interlocking_generator;
 pub mod layer;
@@ -265,6 +266,30 @@ impl Engine for SnapmakerOrca {
     /// Config.cpp:786-803 and 972-1003 do not.
     fn config_base_converts_fan_settings(&self) -> bool {
         false
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_profiles_dir(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_resources_root(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        front_end::desktop_bed_type(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+        front_end::slice_warning_sentence(key, config, used_extruders)
     }
 
     /// Config.hpp:662-665.

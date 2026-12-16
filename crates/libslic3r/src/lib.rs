@@ -164,6 +164,7 @@ pub mod debounce;
 /// Debug / parity-diagnostic tooling — no C++ libslic3r counterpart (see debug/mod.rs).
 pub mod debug;
 pub mod desensitize;
+pub mod desktop_presets;
 pub mod edge_grid;
 pub mod elephant_foot_compensation;
 pub mod emboss;

@@ -179,6 +179,28 @@ pub trait Engine: Send + Sync {
     /// fans where a file has none for them, and take a `reduce_infill_retraction` of 0 as a mode.
     fn config_base_converts_fan_settings(&self) -> bool;
 
+    /// The names of the engine in the front end's sentences and records.
+    fn front_end_names(&self) -> FrontEndNames;
+
+    /// Whether the front end lays a run's settings over the filament options of cli_filament_config.cpp
+    /// `set_default_config` as well as over `FullPrintConfig::defaults()` (cli_load_slice_inputs.cpp:1243-1253).
+    fn front_end_sets_filament_defaults(&self) -> bool;
+
+    /// cli_named_presets.cpp:36-45 `this_engine_profiles_dir`: the engine's own presets beside the program in `exe_dir`.
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf>;
+
+    /// cli_preset_staging.cpp:200-225 `engine_resources_root`: the engine's own data files beside the program in `exe_dir`.
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf>;
+
+    /// desktop_presets.cpp:435-503 `desktop_bed_type`: the plate type the application selects for a picked printer, as a
+    /// `BedType`, and the reason.
+    fn desktop_bed_type(&self, printer: &crate::desktop_presets::PickedPrinter<'_>) -> (i32, String);
+
+    /// cli_engine_events.cpp:247-304 `slice_warning_sentence` with `bed_temperature_detail` before it: what the application
+    /// says for a warning of the G-code, or the warning's own text when it has no words for it. `config` is
+    /// `Print::full_print_config()`.
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String;
+
     /// Whether `ConfigOptionFloatsTempl::deserialize` (Config.hpp) reads an empty text as one 0.
     fn config_option_floats_reads_empty_as_zero(&self) -> bool;
 
@@ -572,6 +594,15 @@ pub trait Engine: Send + Sync {
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
 }
 
+/// How the front end names an engine.
+#[derive(Clone, Copy, Debug)]
+pub struct FrontEndNames {
+    /// The application in a sentence (`kThisApp`, cli_command_line.cpp:37-46).
+    pub app: &'static str,
+    /// `engine` of result.json and of the printed catalogues.
+    pub engine: &'static str,
+}
+
 /// A setting of a settings file that another engine spells in its own way.
 pub struct FlowTypeConversion {
     pub key: String,
@@ -594,6 +625,10 @@ pub struct FrontEndJob<'a> {
     pub arranged: bool,
     /// The plate, from 0.
     pub plate_index: usize,
+    /// The plate's number in the records of the run: 0 when no plate was chosen.
+    pub plate_id: i32,
+    /// `filament_volume_type` was given with the job.
+    pub filament_volume_type_given: bool,
 }
 
 /// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
@@ -880,6 +915,24 @@ mod bambu_pin {
         }
         fn config_base_converts_fan_settings(&self) -> bool {
             true
+        }
+        fn front_end_names(&self) -> super::FrontEndNames {
+            super::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
+        }
+        fn front_end_sets_filament_defaults(&self) -> bool {
+            true
+        }
+        fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            crate::model_arrange::engine_profiles_dir_bambu(exe_dir)
+        }
+        fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            crate::model_arrange::engine_resources_root_bambu(exe_dir)
+        }
+        fn desktop_bed_type(&self, printer: &crate::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+            crate::desktop_presets::desktop_bed_type_bambu(printer)
+        }
+        fn slice_warning_sentence(&self, key: &str, _config: &super::DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+            crate::app_slice::engine_events::slice_warning_sentence_bambu(key)
         }
         fn config_option_floats_reads_empty_as_zero(&self) -> bool {
             false

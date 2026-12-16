@@ -225,7 +225,6 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "nozzle-diameter" if nozzle_diameter_enabled() => {
                     // cli_command_line.cpp 227–252: clear defaults on the first
                     // occurrence, then append typed rows on each subsequent one.
-                    use libslic3r::config::ConfigOptionFloatsNullable;
                     let key = "nozzle_diameter";
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
@@ -233,12 +232,12 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     official.set_deserialize_strict(key, text, append).map_err(|_| (
                         format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a numbers, comma separated"), 1,
                     ))?;
-                    let rows = official.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionFloatsNullable>())
-                        .expect("PrintConfig.cpp 5223–5230 defines a nullable float vector");
+                    let rows = official.option(key).and_then(|opt| opt.vector_values_any()?.downcast_ref::<Vec<f64>>())
+                        .expect("the nozzle diameters are a vector of floats in every engine");
                     // The profile loader needs each double before the config
                     // block rounds it to six significant digits for display.
-                    let mut values = Vec::with_capacity(rows.values.len());
-                    for &diameter in &rows.values {
+                    let mut values = Vec::with_capacity(rows.len());
+                    for &diameter in rows {
                         if diameter.is_infinite() {
                             return Err((format!("Error: --{flag}: Serializing invalid number"), 1));
                         }

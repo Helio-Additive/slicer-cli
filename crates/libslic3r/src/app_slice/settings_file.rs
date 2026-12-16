@@ -4,6 +4,7 @@
 use crate::config::{
     escape_strings_cstyle, ConfigBase, ConfigOptionResolver, ConfigOptionType, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule,
 };
+use super::engine_events::{emit_config_substitutions, emit_event};
 use crate::model::ModelObject;
 use crate::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use serde_json::{json, Map, Value};
@@ -34,14 +35,6 @@ pub(super) fn read_json_config(settings_json: &Path) -> Option<Value> {
         "message": "Failed to load bundle config; slicing continues with the previously resolved settings"}));
     eprintln!("Warning: Failed to load bundle config");
     None
-}
-
-/// cli_events.hpp `emit_event`: one record on stdout.
-pub(super) fn emit_event(event: &Value) {
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-    let _ = out.flush();
 }
 
 /// cli_json_config.cpp:116-163: the text a value of the file is deserialized from. Empty: the key is left as it is.
@@ -161,24 +154,6 @@ pub(super) fn load_json_config(settings_json: &Path, file: Value, report: bool) 
         emit_config_substitutions(&context, &source);
     }
     Value::Object(settings)
-}
-
-/// cli_engine_events.cpp `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
-fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
-    for sub in &context.substitutions {
-        let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
-        let shown = sub.opt_def.map_or("<unknown>", |d| d.opt_key.as_str());
-        let new_value = sub.new_value.as_ref().and_then(|v| v.serialize().ok()).unwrap_or_default();
-        emit_event(&json!({"event": "config_substituted", "tag": "ForwardCompatibilitySubstitution", "source": source,
-            "opt_key": opt_key, "old_value": sub.old_value, "new_value": new_value,
-            "message": format!("Setting '{shown}' had an unusable value '{}'; the engine substituted a default", sub.old_value)}));
-    }
-    let keys = &context.unrecogized_keys;
-    if !keys.is_empty() {
-        let count = keys.len();
-        emit_event(&json!({"event": "config_unknown_keys", "tag": "UnrecognizedConfigKeys", "source": source, "count": count, "keys": keys,
-            "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored")}));
-    }
 }
 
 /// cli_model_load.cpp:615-637 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and

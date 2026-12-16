@@ -13,7 +13,7 @@ use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
 use libslic3r::flow::{Flow, FlowRole};
@@ -176,7 +176,18 @@ impl<'a> Print<'a> {
     /// The print before the step `psWipeTower`.
     fn view(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let settings = live.raw_settings.as_ref().ok_or("the print has no settings")?;
-        let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        let mut m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        // cli_setting_overrides.cpp:47-48 and 80-87: keys of --infill and --bed-temp the engine has no option for.
+        if let Some(density) = live.cli_fill_density {
+            m_full_print_config.set_key_value("fill_density", Box::new(ConfigOptionPercent::with_value(f64::from(density))));
+        }
+        if let Some(temperature) = live.cli_bed_temperature {
+            m_full_print_config.set_key_value("bed_temperature", Box::new(ConfigOptionInts::from_values(vec![temperature])));
+        }
+        // PrintApply.cpp:1240-1242: the names of the presets are there even when the settings have none.
+        for key in ["print_settings_id", "filament_settings_id", "printer_settings_id"] {
+            m_full_print_config.option_mut(key, true).map_err(|e| e.to_string())?;
+        }
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
         // PrintApply.cpp:1329-1376: `m_config` gets the values that changed, then the filaments' retraction values.
