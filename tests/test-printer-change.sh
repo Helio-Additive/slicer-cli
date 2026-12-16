@@ -281,6 +281,12 @@ echo $? > tower-import/rc
 set -e
 check tower-import 'rc == 0 and g.get("enable_prime_tower") == "1" and "PositionsImported" in tags' \
     "the prime tower the positions file turned on was off when the plate was sliced"
+# The tower's place the file gives is the project's: --export-settings
+# writes it.
+printf '%s' '{"type": "bbs_arrange_config", "plates": [{"plate_index": 0, "objects": [], "prime_tower": {"position_x": 123.5, "position_y": 98.25}}]}' > tower-place.json
+run tower-place "$B" tower-off.3mf --import-positions tower-place.json --export-settings tower-place-settings.json
+check tower-place 'rc == 0 and [float(json.load(open("tower-place-settings.json"))[k][0]) for k in ("wipe_tower_x", "wipe_tower_y")] == [123.5, 98.25]' \
+    "the prime tower's place from the positions file was not in the exported settings"
 pass "--import-positions turns the prime tower on for every plate it slices"
 
 # --import-positions with --slice 1 on a two-plate project slices plate 1

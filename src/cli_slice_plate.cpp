@@ -291,6 +291,12 @@ static int build_plate_arrangement_plan(CliRunContext& context, const CliOptions
         if (const Slic3r::ConfigOption* tower = config.option("enable_prime_tower");
             imported_positions && tower != nullptr && (tower_was == nullptr || !(*tower == *tower_was)))
             run_settings.base.set_key_value("enable_prime_tower", tower->clone());
+        // The towers' places too (PositionConfigImport.cpp 114-136): they are
+        // the project's from here on, so --export-settings writes them.
+        if (imported_positions)
+            for (const char* key : {"wipe_tower_x", "wipe_tower_y"})
+                if (const Slic3r::ConfigOption* placed = config.option(key))
+                    run_settings.base.set_key_value(key, placed->clone());
     }
     if (first_call && (trailing_port || global_arrange || imported_positions) && !calib_self_geometry) {
         std::set<int> used_filaments;
