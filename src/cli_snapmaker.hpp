@@ -163,6 +163,14 @@ boost::filesystem::path snapmaker_resources_root(const boost::filesystem::path& 
 /// folder is made.
 void snapmaker_keep_data_dir(const std::string& fallback);
 
+/// The default filament Snapmaker Orca selects when the printer's stated
+/// default is not shipped: among the filaments its setup guide offers for the
+/// printer (those whose printer list names its model and nozzle), the first
+/// compatible one with the best update_compatible score, a PLA first. Empty
+/// when the guide offers none that fits.
+std::string snapmaker_guide_default_filament(const Slic3r::PresetBundle& bundle, const std::vector<std::string>& declared,
+                                             bool (*is_listed_preset)(const Slic3r::Preset&));
+
 } // namespace slicer_cli
 
 #endif // ENGINE_SNAPMAKER

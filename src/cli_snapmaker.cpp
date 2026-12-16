@@ -1327,6 +1327,59 @@ void snapmaker_keep_data_dir(const std::string& fallback) {
     }
 }
 
+
+// Snapmaker Orca has no placeholder. A stated default it does not ship (the
+// J1's "Snapmaker J1 PLA") leaves the selection empty
+// (select_preset_by_name_strict, Preset.cpp 3281-3299 at bac6fd5; load_selections,
+// PresetBundle.cpp 1993 and 2001), and update_compatible fills it with its
+// own pick among the installed filaments, which load_selections keeps (2035;
+// 4263-4270): the first with the best PreferedFilamentsProfileMatch, where a
+// stated default scores 2 and any other 1, times 10 for a PLA ("BBS: default
+// choose PLA", 4216-4243). The app's setup guide offers only the filaments
+// whose printer list names the printer's model and nozzle (a filament with
+// no printer list is hidden; resources/web/guide/22/22.js 92-125 at
+// bac6fd5, the list being "[model++nozzle]" for each printer it names,
+// WebGuideDialog.cpp 1414-1432), and asks the person to tick them when the
+// model names no default_materials (the J1 names none; 22.js 410-471,
+// 503-509). Here every filament the guide offers counts as installed.
+std::string snapmaker_guide_default_filament(const Slic3r::PresetBundle& bundle, const std::vector<std::string>& declared,
+                                             bool (*is_listed_preset)(const Slic3r::Preset&)) {
+    const Slic3r::DynamicPrintConfig& printer = bundle.printers.get_edited_preset().config;
+    const auto model_and_nozzle = [](const Slic3r::DynamicPrintConfig& cfg) {
+        const auto* nozzle = cfg.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+        return (cfg.has("printer_model") ? cfg.opt_string("printer_model") : std::string()) + "++" +
+               (nozzle != nullptr && !nozzle->values.empty() ? nozzle->vserialize().front() : std::string());
+    };
+    const std::string wanted = model_and_nozzle(printer);
+    const auto offered = [&](const Slic3r::Preset& p) {
+        const auto* names = p.config.option<Slic3r::ConfigOptionStrings>("compatible_printers");
+        if (names == nullptr)
+            return false;
+        std::string models;
+        for (const std::string& name : names->values)
+            if (const Slic3r::Preset* m = bundle.printers.find_preset(name, false); m != nullptr && m->name == name)
+                models += "[" + model_and_nozzle(m->config) + "]";
+        return models.find(wanted) != std::string::npos;
+    };
+    // update_compatible's first_compatible_idx: the first preset with the
+    // best quality, ties keeping the earlier one.
+    std::string best;
+    int best_quality = -1;
+    for (const Slic3r::Preset& p : bundle.filaments) {
+        if (!is_listed_preset(p) || !p.is_compatible || !offered(p))
+            continue;
+        int quality = (std::find(declared.begin(), declared.end(), p.name) != declared.end()) + 1;
+        const auto* types = p.config.option<Slic3r::ConfigOptionStrings>("filament_type");
+        if (types != nullptr && !types->values.empty() && types->values.front() == "PLA")
+            quality *= 10;
+        if (quality > best_quality) {
+            best_quality = quality;
+            best = p.name;
+        }
+    }
+    return best;
+}
+
 } // namespace slicer_cli
 
 #endif // ENGINE_SNAPMAKER
