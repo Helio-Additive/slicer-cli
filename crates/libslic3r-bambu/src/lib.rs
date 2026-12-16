@@ -182,6 +182,15 @@ impl Engine for BambuStudio {
         ::libslic3r::config::load_from_json_key(key)
     }
 
+    /// Bambu Studio has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     /// Config.cpp:836-854, 1088-1142.
     fn config_base_converts_fan_settings(&self) -> bool {
         true

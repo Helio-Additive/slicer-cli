@@ -189,6 +189,15 @@ impl Engine for OrcaSlicer {
         not_ported("Config.cpp ConfigBase::load_from_json()")
     }
 
+    /// OrcaSlicer has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     fn config_base_converts_fan_settings(&self) -> bool {
         not_ported("Config.cpp ConfigBase::load_from_json()")
     }

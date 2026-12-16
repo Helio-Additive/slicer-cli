@@ -147,6 +147,7 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 
 mod plate_filament_map;
+mod settings_file;
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
@@ -1884,9 +1885,14 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
                 anyhow::bail!("Failed to load STL: {:?}", path);
             }
         }
-        // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
         let loaded = model.objects.len() - before;
         let file = path.to_string_lossy().into_owned();
+        if crate::faithful_gate("CLI_JSON_CONFIG_PIN") {
+            for object in &model.objects[before..] {
+                settings_file::note_mesh_state(object, &file, &name);
+            }
+        }
+        // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
         let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
             "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
         use std::io::Write;
@@ -1895,6 +1901,19 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
         let _ = out.flush();
     }
     cli_model_files_place_on_bed(&mut model);
+    Ok(model)
+}
+
+/// The run's model files: as they were loaded before the settings file (CLI_JSON_CONFIG_PIN), or loaded now, with the
+/// records of the settings file after them.
+fn cli_model_files_loaded(inputs: &[std::path::PathBuf], settings_json: &Path, loaded: Option<crate::model::Model>) -> Result<crate::model::Model> {
+    if let Some(model) = loaded {
+        return Ok(model);
+    }
+    let model = cli_model_files_model(inputs)?;
+    // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which reports its
+    // unknown keys.
+    cli_emit_config_unknown_keys(settings_json);
     Ok(model)
 }
 
@@ -1917,11 +1936,9 @@ fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
 /// does on load (11028-11036: `--arrange` automatic, `desktop_place_on_bed`). Returns each file's instance offset
 /// and label id, as [`cli_model_files_arranged_offsets`] does for the slice mode.
 fn cli_model_files_desktop_offsets(
-    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>,
 ) -> Result<(Vec<(f64, f64)>, Vec<usize>)> {
-    let mut model = cli_model_files_model(inputs)?;
-    // main.cpp 9594-9596: the --config file is loaded after the models and reports its unknown keys.
-    cli_emit_config_unknown_keys(settings_json);
+    let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     cli_model_files_desktop_cells(&mut model, settings);
     let offsets = model
         .objects
@@ -2389,12 +2406,9 @@ fn cli_plate_scope_leave(
 /// object's entry of the slice mode's result.json (R1034, main.cpp 5174-5186 with 3542-3547
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
-    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>,
 ) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
-    let mut model = cli_model_files_model(inputs)?;
-    // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which
-    // reports its unknown keys.
-    cli_emit_config_unknown_keys(settings_json);
+    let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
     // R1055 (gate CLI_ONE_MODEL_FILE_NOT_ARRANGED, faithful): main.cpp 11205-11209 and 11339, the slice mode
     // arranges model files only when more than one printable instance was loaded
@@ -2587,19 +2601,31 @@ fn slice_stl_print_files(
     for other in &inputs[1..] {
         more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
     }
+    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
+    // The files as the command line loads them, with what it says about them.
+    let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
 
 
     // Load BambuStudio project_settings.config JSON.
     info!("Loading BambuStudio settings from {:?}", settings_json);
-    let settings_str = fs::read_to_string(settings_json)
-        .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
-    let mut settings_value: serde_json::Value = serde_json::from_str(&settings_str)
-        .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?;
+    // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
+    // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
+    let mut settings_value: serde_json::Value = if json_config_pin {
+        match settings_file::read_json_config(settings_json) {
+            Some(file) => settings_file::load_json_config(settings_json, file, true),
+            None => serde_json::Value::Object(Default::default()),
+        }
+    } else {
+        let settings_str = fs::read_to_string(settings_json)
+            .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
+        serde_json::from_str(&settings_str)
+            .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?
+    };
     // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
     if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
         split_strings_lists_as_load_json_config(&mut settings_value);
     }
-    if crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+    if crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
         apply_load_from_json_fan_fallbacks(&mut settings_value);
     }
     // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
@@ -2706,7 +2732,7 @@ fn slice_stl_print_files(
     let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
             let (offsets, objects, labels, tower) =
-                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json)?;
+                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model)?;
             tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
@@ -2716,7 +2742,7 @@ fn slice_stl_print_files(
             Some(desktop_place_stl_at(&mesh, offsets[0]))
         } else if inputs.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT") {
             // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o`, placed as on load, not arranged.
-            let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json)?;
+            let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json, loaded_model)?;
             label_ids = labels;
             for (k, other) in more_meshes.iter().enumerate() {
                 more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));

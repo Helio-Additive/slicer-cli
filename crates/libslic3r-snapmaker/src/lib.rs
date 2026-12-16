@@ -254,6 +254,14 @@ impl Engine for SnapmakerOrca {
         config::load_from_json_key(key)
     }
 
+    fn convert_flow_type_spelling(
+        &self,
+        config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        front_end::convert_flow_type_spelling(config, context)
+    }
+
     /// Config.cpp:786-803 and 972-1003 do not.
     fn config_base_converts_fan_settings(&self) -> bool {
         false

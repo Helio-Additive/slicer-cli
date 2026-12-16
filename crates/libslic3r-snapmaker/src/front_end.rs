@@ -10,9 +10,9 @@ use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
 use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::BoundingBoxf;
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigurationError};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigurationError};
 use libslic3r::custom_g_code::Type;
-use libslic3r::engine::FrontEndJob;
+use libslic3r::engine::{FlowTypeConversion, FrontEndJob};
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolumeType};
 use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_of, LayerRanges};
@@ -70,6 +70,40 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         Ok(())
     })()
     .map_err(|e| e.to_string())
+}
+
+/// cli_snapmaker.cpp:1207-1259 `convert_flow_type_spelling`: "Standard" and "High Flow", the words of Bambu Studio and
+/// OrcaSlicer, read as the same flow types in this engine's words. A list with any other word stays as it was substituted.
+pub fn convert_flow_type_spelling(config: &mut DynamicPrintConfig, context: &mut ConfigSubstitutionContext) -> Vec<FlowTypeConversion> {
+    let word = |value: &str| match value.trim() {
+        "Standard" | "standard" => Some("standard"),
+        "High Flow" | "high_flow" => Some("high_flow"),
+        _ => None,
+    };
+    let mut conversions = Vec::new();
+    context.substitutions.retain(|sub| {
+        let key = sub.opt_def.map_or("", |def| def.opt_key.as_str());
+        if (key != "nozzle_volume_type" && key != "filament_volume_type") || sub.old_value.is_empty() {
+            return true;
+        }
+        let Some(words) = sub.old_value.split(',').map(word).collect::<Option<Vec<_>>>() else { return true };
+        let new_value = words.join(",");
+        let mut strict = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
+        if config.set_deserialize(key, &new_value, &mut strict, false).is_err() {
+            return true;
+        }
+        conversions.push(FlowTypeConversion {
+            key: key.to_owned(),
+            message: format!(
+                "'{key}' is '{}', the way Bambu Studio and OrcaSlicer spell it; read as '{new_value}', the same flow type in Snapmaker Orca's spelling",
+                sub.old_value
+            ),
+            old_value: sub.old_value.clone(),
+            new_value,
+        });
+        false
+    });
+    conversions
 }
 
 /// libslic3r.h:93

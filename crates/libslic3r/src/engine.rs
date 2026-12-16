@@ -167,6 +167,14 @@ pub trait Engine: Send + Sync {
     /// `ConfigBase::load_from_json` (Config.cpp): what becomes of a key that not every engine takes the same.
     fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey;
 
+    /// cli_snapmaker.cpp `convert_flow_type_spelling`: the flow types of a settings file in the spelling of another engine,
+    /// read as this engine's own. Each is put into `config` and taken out of the substitutions of `context`.
+    fn convert_flow_type_spelling(
+        &self,
+        config: &mut crate::print_config::config_def::DynamicPrintConfig,
+        context: &mut crate::config::ConfigSubstitutionContext,
+    ) -> Vec<FlowTypeConversion>;
+
     /// Whether `ConfigBase::load_from_json` and `load_string_map` (Config.cpp) give the auxiliary fans the values of other
     /// fans where a file has none for them, and take a `reduce_infill_retraction` of 0 as a mode.
     fn config_base_converts_fan_settings(&self) -> bool;
@@ -564,6 +572,14 @@ pub trait Engine: Send + Sync {
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
 }
 
+/// A setting of a settings file that another engine spells in its own way.
+pub struct FlowTypeConversion {
+    pub key: String,
+    pub old_value: String,
+    pub new_value: String,
+    pub message: String,
+}
+
 /// What the front end's steps on the settings of a plate ask about the job.
 pub struct FrontEndJob<'a> {
     /// The plate's objects; `None` for one object without settings of its own.
@@ -854,6 +870,13 @@ mod bambu_pin {
         }
         fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey {
             crate::config::load_from_json_key(key)
+        }
+        fn convert_flow_type_spelling(
+            &self,
+            _config: &mut crate::print_config::config_def::DynamicPrintConfig,
+            _context: &mut crate::config::ConfigSubstitutionContext,
+        ) -> Vec<FlowTypeConversion> {
+            Vec::new()
         }
         fn config_base_converts_fan_settings(&self) -> bool {
             true
