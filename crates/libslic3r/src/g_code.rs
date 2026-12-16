@@ -11963,22 +11963,35 @@ pub fn get_outer_wall_volumetric_speed(
     extruder_id: i32,
     filament_config_idx: usize,
 ) -> f32 {
+    get_outer_wall_volumetric_speed_of_print(config, config, config, config, filament_id, extruder_id, filament_config_idx)
+}
+
+/// [`get_outer_wall_volumetric_speed`] with the configurations it reads apart: `print.config()`,
+/// `print.default_region_config()` and `print.default_object_config()`.
+pub fn get_outer_wall_volumetric_speed_of_print(
+    config: &crate::config::DynamicConfig,
+    print_config: &crate::config::DynamicConfig,
+    default_region_config: &crate::config::DynamicConfig,
+    default_object_config: &crate::config::DynamicConfig,
+    filament_id: i32,
+    extruder_id: i32,
+    filament_config_idx: usize,
+) -> f32 {
     use crate::config::ConfigOptionFloat;
     let filament_max_volumetric_speed =
         pp_get_at(&pp_floats(config, "filament_max_volumetric_speed"), filament_config_idx) as f32;
     let preset_nozzle_diameter = crate::print_config::config_def::primary_nozzle_diameter(config) as f32;
-    let nozzle_diameter = nozzle_diameter_for_filament(config, (filament_id + 1) as u32);
+    let nozzle_diameter = nozzle_diameter_for_filament(print_config, (filament_id + 1) as u32);
     let multi = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(config);
-    let width_of = |key: &str| ConfigOptionFloat::with_value(pp_float(config, key).unwrap_or(0.0));
     let mut outer_wall_line_width = crate::flow::Flow::extrusion_width_for_nozzle(
-        &width_of("outer_wall_line_width"),
+        &ConfigOptionFloat::with_value(pp_float(default_region_config, "outer_wall_line_width").unwrap_or(0.0)),
         preset_nozzle_diameter,
         nozzle_diameter,
         multi,
     ) as f32;
     if outer_wall_line_width == 0.0 {
         let default_line_width = crate::flow::Flow::extrusion_width_for_nozzle(
-            &width_of("line_width"),
+            &ConfigOptionFloat::with_value(pp_float(default_object_config, "line_width").unwrap_or(0.0)),
             preset_nozzle_diameter,
             nozzle_diameter,
             multi,
@@ -11993,7 +12006,7 @@ pub fn get_outer_wall_volumetric_speed(
     let mm3_per_mm = crate::flow::Flow::new(outer_wall_line_width as f64, layer_height, nozzle_diameter as f64)
         .and_then(|f| f.mm3_per_mm())
         .unwrap_or(0.0);
-    let outer_wall_speed = pp_get_at(&pp_floats(config, "outer_wall_speed"), extruder_id.max(0) as usize) as f32;
+    let outer_wall_speed = pp_get_at(&pp_floats(default_region_config, "outer_wall_speed"), extruder_id.max(0) as usize) as f32;
     let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * mm3_per_mm) as f32;
     if outer_wall_volumetric_speed > filament_max_volumetric_speed {
         outer_wall_volumetric_speed = filament_max_volumetric_speed;
@@ -15801,6 +15814,12 @@ where
 // through this class yet: `print.rs` drives the free functions above. The name `GCode` of this
 // module's struct is the C++ class's; the `GCode` above is the output container of the port.
 // ===========================================================================
+pub mod extrude;
+pub mod placeholder_parser_integration;
+pub mod timelapse;
+pub mod travel;
+pub mod wipe_tower_integration;
+
 pub mod gcode_class {
     #![forbid(unsafe_code)]
     use super::{pp_bool, pp_float, pp_floats, pp_get_at, pp_int, pp_ints, pp_string, pp_strings};
@@ -16441,9 +16460,10 @@ pub mod gcode_class {
     #[derive(Clone, Copy, Default)]
     pub struct LayerToPrint<'a> {
         pub object_layer: Option<&'a crate::layer::Layer>,
-        pub support_layer: Option<&'a crate::layer::Layer>,
+        pub support_layer: Option<&'a crate::print::faithful::SupportLayer>,
         //BBS: used for shared object logic
-        pub original_object: Option<&'a crate::print_object::PrintObject>,
+        /// The object's place in `Print::objects()`.
+        pub original_object: Option<usize>,
     }
 
     impl<'a> LayerToPrint<'a> {
@@ -16459,17 +16479,15 @@ pub mod gcode_class {
                 return self.object_layer;
             }
 
-            if self.support_layer.is_some() {
-                return self.support_layer;
-            }
-
-            None
+            self.support_layer.map(|l| &l.layer)
         }
 
-        /// GCode.hpp:272-275 `const PrintObject* object() const`: the configuration view of the
-        /// layer's object (`Layer::object`).
-        pub fn object(&self) -> Option<crate::print_object::ObjectRef<'a>> {
-            self.layer().map(|l| l.object())
+        /// GCode.hpp:272-275 `const PrintObject* object() const`: the place in `Print::objects()` of the
+        /// object that owns the layer, which is the shared one for an object that takes its layers from
+        /// another.
+        pub fn object(&self, print: &crate::print::faithful::Print) -> Option<usize> {
+            self.layer()?;
+            self.original_object.map(|object| print.m_objects[object].m_shared_object.unwrap_or(object))
         }
 
         /// GCode.hpp:276-291 `coordf_t print_z() const`
@@ -16482,7 +16500,7 @@ pub mod gcode_class {
             }
 
             if let Some(l) = self.support_layer {
-                sum_z += l.print_z;
+                sum_z += l.layer.print_z;
                 count += 1;
             }
 
@@ -16660,6 +16678,10 @@ pub mod gcode_class {
         pub m_layer: Option<&'a crate::layer::Layer>,
         /// `m_layer->object()->layers()`: the layers of the object `m_layer` belongs to.
         pub m_layer_object_layers: &'a [crate::layer::Layer],
+        /// `m_layer->object()`: its place in `Print::objects()`.
+        pub m_layer_object: usize,
+        /// `dynamic_cast<const SupportLayer *>(m_layer)`
+        pub m_support_layer: Option<&'a crate::print::faithful::SupportLayer>,
         // m_layer is an object layer and it is being printed over raft surface.
         pub m_object_layer_over_raft: bool,
         // Support for the extrusion role markers. Which marker is active?
@@ -16718,6 +16740,27 @@ pub mod gcode_class {
         pub m_sorted_layer_filaments: Vec<Vec<u32>>,
         /// GCode.hpp `const Print *m_print`: the print being exported (set by `_do_export`).
         pub m_print: Option<&'a crate::print::faithful::Print>,
+        pub m_placeholder_parser: crate::placeholder_parser::PlaceholderParser<'static>,
+        // For random number generator etc.
+        pub m_placeholder_parser_context: crate::placeholder_parser::ContextData,
+        // Collection of templates, on which the placeholder substitution failed.
+        pub m_placeholder_parser_failed_templates: std::collections::BTreeMap<String, String>,
+        /// What `get_filament_config_index` and `get_nozzle_config_index` found last.
+        pub m_config_indices: std::cell::RefCell<super::placeholder_parser_integration::ConfigIndices>,
+        pub m_avoid_crossing_perimeters: crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters,
+        pub m_retract_when_crossing_perimeters: crate::gcode::retract_when_crossing_perimeters::RetractWhenCrossingPerimeters,
+        pub m_timelapse_pos_picker: crate::gcode::timelapse_pos_picker::TimelapsePosPicker<'a>,
+        pub m_farthest_point_timelapse: super::timelapse::FarthestPointTimelapseContext,
+        /// `SeamPlacer m_seam_placer`: the seams of each object of `Print::objects()`.
+        pub m_seam_placers: &'a [crate::gcode::seam_placer::SeamPlacer],
+        /// The z of the last layer whose first-layer filaments touch the plate, by filament (see
+        /// `GCode::filament_in_first_layer_phase`).
+        pub m_last_contact_z: std::cell::RefCell<std::collections::BTreeMap<u32, f64>>,
+        /// `m_printed_objects`: the objects finished so far in a print by object.
+        pub m_printed_objects: Vec<usize>,
+        /// GCode.cpp:172-174 `travel_point_1`, `travel_point_2`, `travel_point_3`
+        pub m_travel_points: [Vec2d; 3],
+        pub m_calib_config: crate::config::DynamicConfig,
     }
 
     impl<'a> Default for GCode<'a> {
@@ -16750,6 +16793,8 @@ pub mod gcode_class {
                 m_layer_index: -1,
                 m_layer: None,
                 m_layer_object_layers: &[],
+                m_layer_object: 0,
+                m_support_layer: None,
                 m_object_layer_over_raft: false,
                 m_last_extrusion_role: crate::extrusion_entity::ExtrusionRole::None,
                 m_last_height: 0.0,
@@ -16791,6 +16836,19 @@ pub mod gcode_class {
                 m_initial_layer_extruders: std::collections::BTreeSet::new(),
                 m_sorted_layer_filaments: Vec::new(),
                 m_print: None,
+                m_placeholder_parser: crate::placeholder_parser::PlaceholderParser::new(None),
+                m_placeholder_parser_context: Default::default(),
+                m_placeholder_parser_failed_templates: std::collections::BTreeMap::new(),
+                m_config_indices: Default::default(),
+                m_avoid_crossing_perimeters: Default::default(),
+                m_retract_when_crossing_perimeters: Default::default(),
+                m_timelapse_pos_picker: Default::default(),
+                m_farthest_point_timelapse: Default::default(),
+                m_seam_placers: &[],
+                m_last_contact_z: Default::default(),
+                m_printed_objects: Vec::new(),
+                m_travel_points: [Vec2d::new(0.0, 0.0); 3],
+                m_calib_config: crate::config::DynamicConfig::new(),
             }
         }
 
@@ -16830,7 +16888,7 @@ pub mod gcode_class {
         }
 
         /// The extruder of the writer's current filament (`m_writer.filament()->extruder_id()`).
-        fn current_extruder_id(&self) -> usize {
+        pub(crate) fn current_extruder_id(&self) -> usize {
             self.m_writer.filament().map(|f| f.extruder_id() as usize).unwrap_or(0)
         }
 
@@ -16994,20 +17052,25 @@ pub mod gcode_class {
             gcode
         }
 
-        /// The variant index of a filament in the per-variant filament vectors
-        /// (`get_filament_config_index`, GCode.cpp:3802-3808), as `GCodePlaceholders` resolves it.
-        fn filament_config_index(&self, filament_id: i32) -> usize {
-            filament_id.max(0) as usize
+        /// `m_print`, which every step of an export has.
+        pub(crate) fn print(&self) -> &'a crate::print::faithful::Print {
+            self.m_print.expect("a print is being exported")
         }
 
-        /// The variant index of a filament in the per-variant process vectors
-        /// (`get_nozzle_config_index`, GCode.cpp:3810-3816), as `GCodePlaceholders` resolves it.
+        /// The variant index of a filament in the per-variant filament vectors; its own id while the class
+        /// has no print.
+        fn filament_config_index(&self, filament_id: i32) -> usize {
+            if self.m_print.is_some() { self.get_filament_config_index(filament_id) } else { filament_id.max(0) as usize }
+        }
+
+        /// The variant index of a filament in the per-variant process vectors; its own id while the class
+        /// has no print.
         fn nozzle_config_index(&self, filament_id: i32) -> usize {
-            filament_id.max(0) as usize
+            if self.m_print.is_some() { self.get_nozzle_config_index(filament_id) } else { filament_id.max(0) as usize }
         }
 
         /// The current filament's id (`m_writer.filament()->id()`).
-        fn current_filament_id(&self) -> u32 {
+        pub(crate) fn current_filament_id(&self) -> u32 {
             self.m_writer.filament().map(|f| f.id()).unwrap_or(0)
         }
 
@@ -17507,17 +17570,16 @@ pub mod gcode_class {
         /// GCode.cpp:8159-8177 `void GCode::_precompute_object_last_layers(const
         /// std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> &layers_to_print)`.
         /// `labeled_ids_of` gives the labeled ids of the instances of an object
-        /// (`instance.model_instance->get_labeled_id()`); the objects are told apart by address, as the
-        /// C++ map keys them.
+        /// (`instance.model_instance->get_labeled_id()`); the objects go in the order of the print, where
+        /// the C++ map has them by address. The order only reaches a bitmap.
         pub fn _precompute_object_last_layers(
             &mut self,
             layers_to_print: &[(f64, Vec<LayerToPrint<'_>>)],
-            labeled_ids_of: &dyn Fn(&crate::print_object::PrintObject) -> Vec<usize>,
+            labeled_ids_of: &dyn Fn(usize) -> Vec<usize>,
         ) {
             self.m_objects_finished_at_layer.clear();
 
-            let mut last_layer_of_object: std::collections::BTreeMap<*const crate::print_object::PrintObject, (usize, &crate::print_object::PrintObject)> =
-                std::collections::BTreeMap::new();
+            let mut last_layer_of_object: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
             for (layer_idx, (_, ltps)) in layers_to_print.iter().enumerate() {
                 for layer_to_print in ltps {
                     // original_object is filled in for every object on every layer, so it cannot tell
@@ -17525,13 +17587,13 @@ pub mod gcode_class {
                     // handle to use, because object() resolves to the shared source object.
                     if let Some(obj) = layer_to_print.original_object {
                         if layer_to_print.object_layer.is_some() || layer_to_print.support_layer.is_some() {
-                            last_layer_of_object.insert(obj as *const _, (layer_idx, obj));
+                            last_layer_of_object.insert(obj, layer_idx);
                         }
                     }
                 }
             }
 
-            for (_, (layer_idx, obj)) in last_layer_of_object {
+            for (obj, layer_idx) in last_layer_of_object {
                 for label_id in labeled_ids_of(obj) {
                     self.m_objects_finished_at_layer.entry(layer_idx).or_default().push(label_id);
                 }

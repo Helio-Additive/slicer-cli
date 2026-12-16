@@ -309,6 +309,24 @@ pub fn lerp<T: LerpValue>(a: &T, b: &T, t: f64) -> T {
     T::lerp_value(*a, *b, t)
 }
 
+/// `std::max(a, b)`: `a` unless `a < b`, so `a` when the two are equal or not comparable.
+pub fn cpp_max<T: PartialOrd>(a: T, b: T) -> T {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
+/// `std::min(a, b)`: `a` unless `b < a`.
+pub fn cpp_min<T: PartialOrd>(a: T, b: T) -> T {
+    if b < a {
+        b
+    } else {
+        a
+    }
+}
+
 /// A `Number` of libslic3r.h:287-299's `is_approx`: its conversion to double and the default precision
 /// `Number precision = EPSILON` (converted to `Number`, so 0 for an integer type).
 pub trait IsApproxNumber: Copy {

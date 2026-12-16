@@ -15374,6 +15374,21 @@ pub mod faithful {
                 .unwrap_or_default()
         }
 
+        /// Print.cpp:3597-3607 `Polygons Print::get_extruder_shared_printable_polygon() const`: the bed every
+        /// extruder reaches.
+        pub fn get_extruder_shared_printable_polygon(&self) -> Vec<Polygon> {
+            use crate::config_access::ConfigAccess;
+            if self.config().floats("nozzle_diameter").len() < 2 {
+                return vec![polygon_new_scale(&cfg_points(&self.m_config, "printable_area"))];
+            }
+            let mut areas = self.extruder_printable_areas().into_iter().map(|area| vec![polygon_new_scale(&area)]);
+            let Some(mut shared_printable_polys) = areas.next() else { return Vec::new() };
+            for polys in areas {
+                shared_printable_polys = crate::clipper_utils::intersection_polygons_raw_clib(&shared_printable_polys, &polys);
+            }
+            shared_printable_polys
+        }
+
         /// Print.cpp:3573-3582 `std::vector<Polygons> Print::get_extruder_printable_polygons() const`
         pub fn get_extruder_printable_polygons(&self) -> Vec<Vec<Polygon>> {
             let mut extruder_printable_polys: Vec<Vec<Polygon>> = Vec::new();

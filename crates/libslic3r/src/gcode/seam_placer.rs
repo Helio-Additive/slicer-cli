@@ -4152,6 +4152,18 @@ impl SeamPlacer {
         polygon: &Polygon,
         last_pos: Point,
     ) -> Option<Point> {
+        self.seam_point(layer_idx, loop_ref, polygon.points()[0], last_pos).map(|(point, _)| point)
+    }
+
+    /// [`SeamPlacer::place_seam`] with the loop's first point, and whether the candidate the seam is at lets the
+    /// scarf seam in (`satisfy_angle_threshold = layer_perimeters.points[seam_index].enable_scarf_seam`).
+    pub fn seam_point(
+        &self,
+        layer_idx: usize,
+        loop_ref: &crate::extrusion_entity::ExtrusionLoop,
+        first_point: Point,
+        last_pos: Point,
+    ) -> Option<(Point, bool)> {
         let dbg = std::env::var("SEAMDBG").is_ok();
         macro_rules! ret_none {
             ($why:expr) => {{
@@ -4174,7 +4186,7 @@ impl SeamPlacer {
         // candidate nearest to the loop's first vertex, identifying the owning
         // perimeter. C++ uses `find_closest_point(*layer_seams.points_tree,
         // unscaled_p)`; we mirror it with the f32 KD tree built on demand.
-        let mut first = polygon.points()[0];
+        let mut first = first_point;
         // R191: seam data lives in the centered frame under the gate; the
         // exporter's loop is in the rust frame — translate the query in
         // (integer-exact) and the returned seam point back out.
@@ -4399,7 +4411,7 @@ impl SeamPlacer {
             }
         }
 
-        Some(seam_point)
+        Some((seam_point, layer.points[seam_index].enable_scarf_seam))
     }
 }
 

@@ -1698,6 +1698,8 @@ pub enum CustomETags {
     SkippableStart,
     SkippableEnd,
     SkippableType,
+    FilamentChangeGCodeStart,
+    FilamentChangeGCodeEnd,
 }
 
 /// GCodeProcessor.cpp:48-72  GCodeProcessor::ReservedTags
@@ -1728,7 +1730,7 @@ pub const RESERVED_TAGS: [&str; 23] = [
 ];
 
 /// GCodeProcessor.cpp:74-82  GCodeProcessor::CustomTags
-pub const CUSTOM_TAGS: [&str; 7] = [
+pub const CUSTOM_TAGS: [&str; 9] = [
     " FLUSH_START",
     " FLUSH_END",
     " VFLUSH_START",
@@ -1736,6 +1738,8 @@ pub const CUSTOM_TAGS: [&str; 7] = [
     " SKIPPABLE_START",
     " SKIPPABLE_END",
     " SKIPTYPE: ",
+    " FilamentChangeGCodeStart",
+    " FilamentChangeGCodeEnd",
 ];
 
 /// GCodeProcessor.hpp:483  reserved_tag(ETags)
@@ -3496,6 +3500,11 @@ impl GCodeProcessor {
         } else {
             String::from("N/A")
         }
+    }
+
+    /// GCodeProcessor.hpp `const NozzleStatusRecorder &get_nozzle_status() const`
+    pub fn get_nozzle_status(&self) -> &crate::multi_nozzle_utils::NozzleStatusRecorder {
+        &self.m_nozzle_status_recorder
     }
 
     /// GCodeProcessor.hpp `const Result& get_result() const`.
@@ -8970,9 +8979,8 @@ impl TimeProcessor {
         let tag_machine_end_start = reserved_tag(ETags::MachineEndGCodeStart);
         let tag_skippable_start = custom_tags(CustomETags::SkippableStart);
         let tag_skippable_end = custom_tags(CustomETags::SkippableEnd);
-        // GCodeProcessor.cpp:82-83 CustomTags FilamentChangeGCodeStart / End
-        let tag_fc_start = " FilamentChangeGCodeStart";
-        let tag_fc_end = " FilamentChangeGCodeEnd";
+        let tag_fc_start = custom_tags(CustomETags::FilamentChangeGCodeStart);
+        let tag_fc_end = custom_tags(CustomETags::FilamentChangeGCodeEnd);
         let nozzle_change_start = reserved(ETags::NozzleChangeStart);
         let nozzle_change_end = reserved(ETags::NozzleChangeEnd);
         let cp_toolchange_wipe = reserved(ETags::CpToolchangeWipe);

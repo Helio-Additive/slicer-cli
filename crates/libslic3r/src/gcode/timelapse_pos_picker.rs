@@ -180,9 +180,9 @@ impl<'p> Default for TimelapsePosPicker<'p> {
 impl<'p> TimelapsePosPicker<'p> {
     /// TimelapsePosPicker.cpp:9-30 `void TimelapsePosPicker::init(const Print* print_, const Point& plate_offset)`
     ///
-    /// `Print::wipe_tower_data()` writes its estimate through a `const_cast` in the C++; the port of it
-    /// takes the print as `&mut`, so `init` does as well and keeps the shared borrow afterwards.
-    pub fn init(&mut self, print_: &'p mut Print, plate_offset: &Point) {
+    /// `Print::wipe_tower_data()` writes an estimate only for a number of filaments other than 0 (Print.cpp:3704),
+    /// so the picker reads the tower's data as they are.
+    pub fn init(&mut self, print_: &'p Print, plate_offset: &Point) {
         self.reset();
         self.m_plate_offset = *plate_offset;
 
@@ -254,7 +254,7 @@ impl<'p> TimelapsePosPicker<'p> {
     /// Constructs the printable area based on printer configuration: initializes the bed polygon,
     /// excludes specific areas, accounts for wipe towers, and calculates the printable area for each
     /// extruder. Sets the `print` member (see `init`).
-    fn construct_printable_area_by_printer(&mut self, print: &'p mut Print) {
+    fn construct_printable_area_by_printer(&mut self, print: &'p Print) {
         let config = print.config().clone();
         let extruder_count = cfg_floats(&config, "nozzle_diameter").len();
         self.m_extruder_printable_area.clear();
@@ -289,8 +289,7 @@ impl<'p> TimelapsePosPicker<'p> {
             out.y += base_wp_pt.y;
             out
         };
-        let wt_box = print.wipe_tower_data(0).bbx;
-        let print: &'p Print = print;
+        let wt_box = print.m_wipe_tower_data.bbx;
         self.print = Some(print);
         let (wt_min, wt_max) = wt_box;
         let mut wipe_tower_area = Polygon::from_points(vec![

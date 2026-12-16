@@ -2394,7 +2394,7 @@ impl PresetBundle {
 }
 
 /// PrintConfig.hpp:2176-2184 `template<typename T> static std::vector<T> get_flush_volumes_matrix(const std::vector<T> &fv_matrix, size_t extruder_id = -1, size_t nozzle_nums = 1)`
-fn get_flush_volumes_matrix<T: Clone>(fv_matrix: &[T], extruder_id: usize, nozzle_nums: usize) -> Vec<T> {
+pub(crate) fn get_flush_volumes_matrix<T: Clone>(fv_matrix: &[T], extruder_id: usize, nozzle_nums: usize) -> Vec<T> {
     if extruder_id != usize::MAX && nozzle_nums != 1 {
         let from = ((fv_matrix.len() / nozzle_nums * extruder_id) as f64 + crate::libslic3r::EPSILON) as usize;
         let to = ((fv_matrix.len() / nozzle_nums * (extruder_id + 1)) as f64 + crate::libslic3r::EPSILON) as usize;

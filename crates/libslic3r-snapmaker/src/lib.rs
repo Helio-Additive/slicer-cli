@@ -11,7 +11,7 @@ pub mod brim;
 pub mod c_str;
 pub mod clipper_utils;
 pub mod config;
-pub mod config_access;
+pub use ::libslic3r::config_access;
 pub mod extruder;
 pub mod extrusion_entity;
 pub mod extrusion_line;

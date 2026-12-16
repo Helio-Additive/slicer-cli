@@ -310,20 +310,4 @@ impl Extruder {
     }
 }
 
-/// `std::max(a, b)`: `a` unless `a < b`, so `a` when the two are equal or not comparable.
-pub fn cpp_max<T: PartialOrd>(a: T, b: T) -> T {
-    if a < b {
-        b
-    } else {
-        a
-    }
-}
-
-/// `std::min(a, b)`: `a` unless `b < a`.
-pub fn cpp_min<T: PartialOrd>(a: T, b: T) -> T {
-    if b < a {
-        b
-    } else {
-        a
-    }
-}
+pub use ::libslic3r::libslic3r::{cpp_max, cpp_min};
