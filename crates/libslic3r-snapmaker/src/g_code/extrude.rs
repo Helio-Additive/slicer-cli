@@ -60,7 +60,7 @@ fn entity_as_polyline(entity: &ExtrusionEntityType) -> ExportResult<Polyline> {
         ExtrusionEntityType::MultiPath(multipath) => ExtrusionEntity::as_polyline(multipath),
         ExtrusionEntityType::Loop(extrusion_loop) => ExtrusionEntity::as_polyline(extrusion_loop),
         // ExtrusionEntityCollection.hpp:155-158
-        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".to_string()),
+        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".into()),
     })
 }
 
@@ -500,7 +500,7 @@ impl<'a> GCode<'a> {
             ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), description, speed),
             ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, description, speed),
             ExtrusionEntityType::Loop(extrusion_loop) => self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, None),
-            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".to_string()),
+            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".into()),
         }
     }
 
@@ -740,7 +740,7 @@ impl<'a> GCode<'a> {
             ExtrusionRole::GapFill => self.process_flow_value("gap_infill_speed"),
             ExtrusionRole::SupportMaterial => self.process_flow_value("support_speed"),
             ExtrusionRole::SupportMaterialInterface => self.process_flow_value("support_interface_speed"),
-            _ => return Err("Invalid speed".to_string()),
+            _ => return Err("Invalid speed".into()),
         })
     }
 

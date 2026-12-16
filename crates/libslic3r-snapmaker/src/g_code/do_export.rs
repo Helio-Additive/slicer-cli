@@ -6,6 +6,7 @@
 
 use super::process_layer::chain_print_object_instances;
 use super::travel::check_add_eol;
+use super::Thrown;
 use super::{
     role_to_string, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
     PrintStatistics, WipeTowerIntegration, MAXIMUM_EXTRUDER_NUMBER,
@@ -238,7 +239,7 @@ fn support_material_flow(print: &Print<'_>, object: &PrintObject) -> ExportResul
         print.config().float_at("nozzle_diameter", (config.int("support_filament") - 1) as usize) as f32,
         config.float("layer_height") as f32,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string().into())
 }
 
 /// `strtol(text, &endptr, 10)`: the number and the bytes it takes, or none.
@@ -563,7 +564,7 @@ impl<'a> GCode<'a> {
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
     fn refuse_what_is_not_ported(&self) -> ExportResult<()> {
-        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for Snapmaker Orca yet"));
+        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for Snapmaker Orca yet").into());
         let config = self.print.config();
         if config.boolean("dithering_local_z_mode") && !config.string("mixed_filament_definitions").is_empty() {
             return refuse("Local-Z dithering (dithering_local_z_mode) of mixed filaments");
@@ -573,7 +574,7 @@ impl<'a> GCode<'a> {
         for object in self.print.objects().iter().filter(|object| !object.support_layers.is_empty()) {
             let object_config = object_config(object);
             if ["support_filament", "support_interface_filament"].into_iter().any(|key| object_config.int(key) > num_physical) {
-                return Err("Snapmaker Orca cannot print supports with a mixed filament: choose a loaded one for support_filament and support_interface_filament".to_string());
+                return Err("Snapmaker Orca cannot print supports with a mixed filament: choose a loaded one for support_filament and support_interface_filament".into());
             }
         }
         Ok(())
@@ -689,7 +690,7 @@ impl<'a> GCode<'a> {
             }
             if initial_extruder_id == NO_EXTRUDER {
                 // No object to print was found, cancel the G-code export.
-                return Err(NOTHING_TO_PRINT.to_string());
+                return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
             }
             // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
             // Use the extruder IDs collected from Regions.
@@ -703,7 +704,7 @@ impl<'a> GCode<'a> {
             tool_ordering.assign_custom_gcodes(print);
             let Some(&last_extruder) = tool_ordering.all_extruders().last() else {
                 // No object to print was found, cancel the G-code export.
-                return Err(NOTHING_TO_PRINT.to_string());
+                return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
             };
             has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
             // Orca: support all extruder priming

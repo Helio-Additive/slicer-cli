@@ -966,6 +966,10 @@ impl PrintObject {
                 eprintln!("[SLICEPTS] A holes by layer: {}", head.join(" "));
             }
         }
+        if let Some(apply_conical_overhang) = crate::engine::engine().apply_conical_overhang() {
+            self.wire_layer_hierarchy();
+            apply_conical_overhang(self)?;
+        }
         // AUTO_CIRCLE_COMPENSATION_LIVE: without the segmentation below this is each layer's last
         // make_slices, so the compensation goes right before it (PrintObjectSlice.cpp:2385-2388).
         let circle_comp_after_mms = num_regions > 1 && !self.painted_submeshes.is_empty();

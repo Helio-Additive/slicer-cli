@@ -674,6 +674,10 @@ pub enum Error {
     #[error("{0}")]
     ProcessRuntime(#[source] crate::exception::RuntimeError),
 
+    /// An exception thrown out of the G-code export.
+    #[error("{0}")]
+    Export(#[source] crate::app_slice::ExportSlicingError),
+
     #[error("Cancelled")]
     Cancelled,
 }

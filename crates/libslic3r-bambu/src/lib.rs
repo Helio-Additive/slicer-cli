@@ -408,6 +408,10 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         None
     }

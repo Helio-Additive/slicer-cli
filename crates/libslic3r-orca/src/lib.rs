@@ -435,6 +435,10 @@ impl Engine for OrcaSlicer {
         not_ported("PrintObjectSlice.cpp apply_mm_segmentation()")
     }
 
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        not_ported("PrintObjectSlice.cpp PrintObject::apply_conical_overhang()")
+    }
+
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         None
     }

@@ -1,8 +1,10 @@
 //! PrintObjectSlice.cpp.
 
+mod conical_overhang;
 mod mixed_offsets;
 mod mm_segmentation;
 
+pub use conical_overhang::apply_conical_overhang;
 pub use mixed_offsets::apply_mixed_region_surface_offsets;
 pub use mm_segmentation::apply_mm_segmentation;
 

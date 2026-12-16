@@ -286,11 +286,11 @@ impl<'a> GCode<'a> {
         for id in ids {
             match self.m_label_objects_ids.binary_search(id) {
                 Ok(index) => bitset |= 1 << index,
-                Err(_) => return Err("Unknown label object id!".to_string()),
+                Err(_) => return Err("Unknown label object id!".into()),
             }
         }
         if bitset == 0 {
-            return Err("Label object id error!".to_string());
+            return Err("Label object id error!".into());
         }
         Ok(encode_base64(bitset))
     }
@@ -812,7 +812,7 @@ impl<'a> GCode<'a> {
             .find_map(|l| l.object_layer.map(|layer| (layer, l.object_idx)))
             .or_else(|| layers.iter().find_map(|l| l.support_layer.map(|layer| (layer, l.object_idx))))
         else {
-            return Err("a layer of the print has neither an object nor a support layer".to_string());
+            return Err("a layer of the print has neither an object nor a support layer".into());
         };
         let mut result = LayerResult { layer_id: layer.id(), cooling_buffer_flush: last_layer, ..Default::default() };
         if layer_tools.extruders.is_empty() {

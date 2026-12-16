@@ -374,6 +374,10 @@ pub trait Engine: Send + Sync {
     /// filaments. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
     fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
 
+    /// `PrintObject::apply_conical_overhang()` (PrintObjectSlice.cpp), before the painted filaments: `make_overhang_printable` of
+    /// the forks.
+    fn apply_conical_overhang(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
     /// The steps of `PrintObject::slice_volumes()` (PrintObjectSlice.cpp of Snapmaker Orca) between the two segmentations, for
     /// the regions that print with a mixed filament. `None`: the engine has none.
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
@@ -1074,6 +1078,9 @@ mod bambu_pin {
             None
         }
 
+        fn apply_conical_overhang(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
         fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
             None
         }

@@ -393,7 +393,8 @@ impl<'a> WipeTowerIntegration<'a> {
             return Err(format!(
                 "Error: WipeTowerIntegration::{function} unexpected toolchange: layer_idx={} tool_change_idx={} requested={new_extruder_id} expected={} initial={}",
                 self.m_layer_idx, self.m_tool_change_idx, tcr.new_tool, tcr.initial_tool
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -796,7 +797,7 @@ impl<'a> WipeTowerIntegration<'a> {
                 return Ok(gcode);
             }
             if self.m_tool_change_idx >= toolchanges.len() {
-                return Err(FAILED.to_string());
+                return Err(FAILED.into());
             }
         }
 
@@ -822,7 +823,7 @@ impl<'a> WipeTowerIntegration<'a> {
                 return Ok(gcode);
             }
             if self.m_tool_change_idx >= toolchanges.len() {
-                return Err(FAILED.to_string());
+                return Err(FAILED.into());
             }
         }
 
@@ -854,7 +855,7 @@ impl<'a> WipeTowerIntegration<'a> {
 
         if gcodegen.m_writer.need_toolchange(extruder_id as u32) || finish_layer {
             if self.m_tool_change_idx >= toolchanges.len() {
-                return Err("Wipe tower generation failed, possibly due to empty first layer.".to_string());
+                return Err("Wipe tower generation failed, possibly due to empty first layer.".into());
             }
 
             if !ignore_sparse {

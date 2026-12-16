@@ -42,7 +42,8 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     live.set_status(80, "Generating G-code");
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
     let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
-    let exported = crate::g_code::GCode::do_export(&print).map_err(libslic3r::Error::GCode)?;
+    let exported = crate::g_code::GCode::do_export(&print)
+        .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
     std::fs::write(output_path, exported.gcode)?;
     let result = &exported.result;
     live.set_export_result(

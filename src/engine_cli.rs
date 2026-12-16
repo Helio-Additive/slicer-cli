@@ -137,6 +137,9 @@ where
             let event = serde_json::json!({"event": "slicing_error", "kind": e.kind, "message": e.message,
                 "phase": "export_gcode"});
             println!("\n[[SLICER_EVENT]] {event}");
+            if e.kind == "SlicingErrors" {
+                return (format!("\n{}", e.message), 1);
+            }
             return (
                 format!(
                     "\n\u{274c} G-code export failed ({}): {}\n\nSlicing succeeded, but export needs additional configuration.",

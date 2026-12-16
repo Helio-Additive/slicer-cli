@@ -4,7 +4,7 @@
 use libslic3r::clipper::PolyFillType;
 use libslic3r::clipper_utils::cpp::{
     Closing, ClosingEx, Diff, DiffEx, DiffPl, Expand, Intersection, IntersectionEx, IntersectionPl, Offset, Offset2Ex, OffsetEx, Opening,
-    OpeningEx, ShrinkEx, UnionEx, UnionSafetyOffset, UnionSafetyOffsetEx, Union_,
+    OpeningEx, ShrinkEx, UnionEx, UnionSafetyOffset, UnionSafetyOffsetEx, Union_, XorEx,
 };
 pub use libslic3r::clipper_utils::cpp::{CLIPPER_SAFETY_OFFSET, DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT};
 pub use libslic3r::clipper_utils::ApplySafetyOffset;
@@ -58,6 +58,9 @@ pub fn intersection_ex<C: ?Sized, S: IntersectionEx<C> + ?Sized>(subject: &S, cl
 }
 pub fn intersection_ex_safety<C: ?Sized, S: IntersectionEx<C> + ?Sized>(subject: &S, clip: &C) -> ExPolygons {
     subject.intersection_ex(clip, ApplySafetyOffset::Yes)
+}
+pub fn xor_ex<C: ?Sized, S: XorEx<C> + ?Sized>(subject: &S, clip: &C) -> ExPolygons {
+    subject.xor_ex(clip, ApplySafetyOffset::No)
 }
 pub fn diff_pl<C: ?Sized, S: DiffPl<C> + ?Sized>(subject: &S, clip: &C) -> libslic3r::geometry::Polylines {
     subject.diff_pl(clip)
