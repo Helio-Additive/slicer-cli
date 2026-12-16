@@ -643,6 +643,21 @@ impl PrintObject {
         if use_vol_trafo {
             slicer.set_frame_trafo(self.paint_tb_trafo);
         }
+        // PrintObjectSlice.cpp:167-200: the spiral mode keeps the largest contour above the bottom shell.
+        let slicing_mode = self.config.slicing_mode.of_mesh_slicer();
+        match self.printing_region(0).filter(|_| self.config.spiral_vase) {
+            Some(region) => {
+                let region_config = region.config();
+                let zs = slicer.slice_zs(mesh)?;
+                let mut normal_below_layer = region_config.bottom_solid_layers as usize;
+                // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
+                while normal_below_layer < zs.len() && f64::from(zs[normal_below_layer] as f32) < region_config.bottom_solid_min_thickness - crate::libslic3r::EPSILON {
+                    normal_below_layer += 1;
+                }
+                slicer.set_slicing_mode(crate::triangle_mesh_slicer::SlicingMode::PositiveLargestContour, normal_below_layer, slicing_mode);
+            }
+            None => slicer.set_slicing_mode(slicing_mode, 0, slicing_mode),
+        }
         let layers = slicer.slice_with_geometry(
             mesh,
             if use_vol_trafo { self.raw_local_mesh.as_ref() } else { None },
@@ -779,6 +794,8 @@ impl PrintObject {
                             let mut params = crate::triangle_mesh_slicer::MeshSlicingParamsEx::default();
                             params.resolution = neg_res;
                             params.closing_radius = neg_closing;
+                            params.base.mode = self.config.slicing_mode.of_mesh_slicer();
+                            params.base.mode_below = self.config.slicing_mode.of_mesh_slicer();
                             params.base.frame_trafo = Some(*t16);
                             let mut ls = crate::triangle_mesh_slicer::slice_mesh_ex(m, &[layer.slice_z as f32], &params, &|| {});
                             if !ls.is_empty() {
