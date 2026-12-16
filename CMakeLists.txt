@@ -1116,6 +1116,7 @@ target_include_directories(slicer_cli PRIVATE
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
+    "${EXPAT_INCLUDE_DIRS}"
     "${SUBLIB_DIR}/miniz"
     "${OpenCASCADE_INCLUDE_DIR}")
 

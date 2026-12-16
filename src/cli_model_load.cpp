@@ -23,7 +23,9 @@
 #include "libslic3r/Format/objparser.hpp"
 #ifdef ENGINE_BAMBU
 #include <boost/algorithm/string.hpp>
-#include <regex>
+#include <cstring>
+
+#include <expat.h>
 #include <boost/locale.hpp>
 #include <assimp/DefaultIOSystem.h>
 #include <assimp/Importer.hpp>
@@ -141,15 +143,44 @@ std::string other_app_project(const std::string& path) {
     std::string model_xml;
     if (!read_zip_member(path, "3D/3dmodel.model", model_xml))
         return {};
-    // The <metadata name="Application"> element as an XML reader sees it:
-    // either quote, spaces around "=", other attributes. The model's
-    // metadata come before its <resources>, so only that head is searched.
-    const size_t head_end = model_xml.find("<resources");
-    const std::string head = model_xml.substr(0, head_end == std::string::npos ? std::min<size_t>(model_xml.size(), 1 << 20) : head_end);
-    static const std::regex application(
-        R"(<metadata\b[^>]*\bname\s*=\s*(["'])Application\1[^>]*>\s*([^<]*?)\s*</metadata>)");
-    std::smatch found;
-    const std::string name = std::regex_search(head, found, application) ? found[2].str() : std::string();
+    // Read <metadata name="Application"> with expat, the parser the engine's
+    // importer uses: either quote, spaces, comments as XML has them. Parsing
+    // stops at the element's end or at <resources>, before any mesh.
+    struct Scan {
+        XML_Parser parser;
+        bool in_application = false;
+        std::string name;
+    } scan{XML_ParserCreate(nullptr)};
+    if (scan.parser == nullptr)
+        return {};
+    XML_SetUserData(scan.parser, &scan);
+    XML_SetElementHandler(
+        scan.parser,
+        [](void* data, const XML_Char* element, const XML_Char** attributes) {
+            auto& sc = *static_cast<Scan*>(data);
+            if (std::strcmp(element, "resources") == 0) {
+                XML_StopParser(sc.parser, XML_FALSE);
+                return;
+            }
+            if (std::strcmp(element, "metadata") != 0)
+                return;
+            for (int i = 0; attributes[i] != nullptr; i += 2)
+                if (std::strcmp(attributes[i], "name") == 0 && std::strcmp(attributes[i + 1], "Application") == 0)
+                    sc.in_application = true;
+        },
+        [](void* data, const XML_Char*) {
+            auto& sc = *static_cast<Scan*>(data);
+            if (sc.in_application)
+                XML_StopParser(sc.parser, XML_FALSE);
+        });
+    XML_SetCharacterDataHandler(scan.parser, [](void* data, const XML_Char* text, int length) {
+        auto& sc = *static_cast<Scan*>(data);
+        if (sc.in_application)
+            sc.name.append(text, static_cast<size_t>(length));
+    });
+    XML_Parse(scan.parser, model_xml.data(), static_cast<int>(model_xml.size()), 1);
+    XML_ParserFree(scan.parser);
+    const std::string name = boost::algorithm::trim_copy(scan.name);
     if (boost::algorithm::starts_with(name, "BambuStudio-"))
         return {};
     return name.empty() ? std::string("an app that does not name itself") : name;
