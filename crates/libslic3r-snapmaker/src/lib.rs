@@ -608,6 +608,11 @@ impl Engine for SnapmakerOrca {
         print::process_wipe_tower(this)
     }
 
+    /// Print.cpp:2637-2718
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        print::process_skirt_brim(this)
+    }
+
     /// Brim.cpp:1707-1771.
     fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
         print_object::object_has_brim(config, object)

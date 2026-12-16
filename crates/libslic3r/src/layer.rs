@@ -2327,6 +2327,10 @@ pub struct Layer {
     /// C++ SupportLayer::support_fills
     pub support_fills: Option<ExtrusionEntityCollection>,
 
+    /// `SupportLayer::support_type == stInnerTree` (Layer.hpp `enum SupportInnerType`): a layer of
+    /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
+    pub support_inner_tree: bool,
+
     /// Snapshot of the owning PrintObject's config, shared via Arc.
     /// C++ reaches it via the parent pointer: `PrintObject *m_object;`
     /// (Layer.hpp:309) + `object()->config()` (Print.hpp:369). Stamped by
@@ -2381,6 +2385,7 @@ impl Layer {
             curled_lines: Vec::new(),
             regions: Vec::new(),
             support_fills: None,
+            support_inner_tree: false,
             object_config: None,
             object_bounding_box: None,
             print_config: None,

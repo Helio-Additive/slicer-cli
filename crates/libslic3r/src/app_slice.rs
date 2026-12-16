@@ -279,7 +279,7 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
 
 /// What the compensation of the filaments' shrinkage changes in the objects of a print, for an engine that has it
 /// (`Print::shrinkage_compensation()`), and the layers of objects whose filaments ask for other heights
-/// (`Engine::filaments_may_change_layer_heights()`).
+/// (`Engine::filaments_may_change_layer_heights()`) or whose last layers end at the object's height (`precise_z_height`).
 struct ShrinkageCompensation {
     /// The scale of the objects along each axis.
     scale: crate::geometry::geometry::Vec3d,
@@ -293,7 +293,10 @@ impl ShrinkageCompensation {
     fn of_print(model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>) -> Option<Self> {
         let (model, settings) = (model?, settings?);
         let full_config = crate::print::full_print_config_from_settings(settings);
-        let other_layers = crate::engine::engine().filaments_may_change_layer_heights(&full_config);
+        // PrintObjectSlice.cpp `generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value)`:
+        // the last layers are stretched to the object's height, so they are not those of a constant layer height.
+        let precise_z_height = full_config.opt_bool("precise_z_height");
+        let other_layers = precise_z_height || crate::engine::engine().filaments_may_change_layer_heights(&full_config);
         if !other_layers && !crate::engine::engine().filaments_compensate_shrinkage(&full_config) {
             return None;
         }

@@ -5,6 +5,7 @@
 
 use crate::clipper_utils::{diff_ex, intersection_ex, offset, offset2_ex, offset_ex, to_polygons};
 use crate::config_access::ConfigAccess;
+use crate::fill_base::polygons_covered_by_spacing;
 use crate::flow::new_from_config_width;
 use crate::libslic3r::{scale_, scaled_epsilon, SCALING_FACTOR};
 use crate::model::{find_max_speed, get_thermal_length_of_group};
@@ -456,8 +457,7 @@ fn outer_inner_brim_area(
                             no_brim_area_support.push(ExPolygon { contour: ex_poly.contour.clone(), holes: Vec::new() });
                         }
                     } else {
-                        let mut support_contours: Polygons = Vec::new();
-                        support_layer.support_fills.polygons_covered_by_spacing(&mut support_contours, 0.);
+                        let support_contours = polygons_covered_by_spacing(&support_layer.support_fills.entities, 0.)?;
                         no_brim_area_support.extend(support_contours.into_iter().map(|contour| ExPolygon { contour, holes: Vec::new() }));
                     }
                 }
@@ -635,7 +635,7 @@ pub fn make_brim(
     for object in print.objects() {
         let mut polygons: Polygons = object.layers()[0].lslices.iter().map(|ex_poly| ex_poly.contour.clone()).collect();
         if let Some(support_layer) = object.support_layers().first() {
-            support_layer.support_fills.polygons_covered_by_spacing(&mut polygons, 0.);
+            polygons.extend(polygons_covered_by_spacing(&support_layer.support_fills.entities, 0.)?);
         }
         let mut bbx = BoundingBox::new();
         for instance in object.instances() {

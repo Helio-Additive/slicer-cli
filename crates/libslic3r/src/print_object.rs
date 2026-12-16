@@ -9588,7 +9588,9 @@ pub mod faithful {
         pub fn add_tree_support_layer(&mut self, id: i32, height: f64, print_z: f64, slice_z: f64) -> &mut crate::print::faithful::SupportLayer {
             let object_id = self.m_model_object;
             self.m_support_layers.push(crate::print::faithful::SupportLayer::new(id as usize, 0, object_id, height, print_z, slice_z));
-            self.m_support_layers.last_mut().unwrap()
+            let support_layer = self.m_support_layers.last_mut().unwrap();
+            support_layer.layer.support_inner_tree = true;
+            support_layer
         }
 
         /// PrintObject.cpp:1536-1540 `SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t

@@ -563,6 +563,11 @@ impl Engine for OrcaSlicer {
         not_ported("Print.cpp process() psWipeTower")
     }
 
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("Print.cpp process() psSkirtBrim")
+    }
+
     fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
         let _ = (config, object);
         not_ported("Print.hpp PrintObject::has_brim()")

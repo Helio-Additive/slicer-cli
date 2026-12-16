@@ -314,6 +314,8 @@ pub struct Print {
 
     /// What the step `psWipeTower` of an engine with its own tower leaves for its export: the type is the engine's.
     pub engine_wipe_tower: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// What the step `psSkirtBrim` of such an engine leaves for its export.
+    pub engine_skirt_brim: Option<Arc<dyn std::any::Any + Send + Sync>>,
 
     /// Print.hpp `DynamicPrintConfig m_full_print_config`: the full configuration
     /// `Print::apply` keeps. This port is handed the resolved settings as
@@ -721,6 +723,7 @@ impl Print {
             fake_wipe_tower_outer_wall: None,
             brim_filaments: None,
             engine_wipe_tower: None,
+            engine_skirt_brim: None,
             no_check: false,
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
@@ -5925,6 +5928,7 @@ impl Print {
                     self.make_brim()?;
                 }
             }
+            crate::engine::engine().print_process_skirt_brim(self)?;
         });
 
         // Print.cpp:2229-2241

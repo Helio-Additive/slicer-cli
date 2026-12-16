@@ -10689,6 +10689,7 @@ pub fn live_support_layers_from_faithful(support_layers: &[pf::SupportLayer]) ->
             let mut layer = crate::layer::Layer::new(sl.layer.id(), sl.layer.object_id(), sl.layer.height, sl.layer.print_z, sl.layer.slice_z);
             layer.lslices = crate::engine::engine().support_layer_live_islands(sl);
             layer.support_fills = Some(sl.support_fills.clone());
+            layer.support_inner_tree = sl.layer.support_inner_tree;
             layer
         })
         .collect()
