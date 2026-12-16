@@ -452,6 +452,10 @@ else:
     # 2.9.2 the PLA presets state an Engineering Plate temperature (55, was 0
     # as the fixture saved it: 7ead3450), so those two are replaced and named.
     [ "$ENGINE" = bambu ] && WANT_REPLACED='["brim_type", "eng_plate_temp", "eng_plate_temp_initial_layer", "filament_cost", "sparse_infill_density"]'
+    # Snapmaker: the fixture was saved by 2.4.1 with that release's U1 presets.
+    # Snapmaker Orca 2.4.2's profiles (02.03.09) changed the U1's G-code, plate
+    # temperatures, ramming and defaults, so those are the preset's now and named.
+    [ "$ENGINE" = snapmaker ] && WANT_REPLACED='["change_filament_gcode", "default_filament_profile", "default_print_profile", "filament_end_gcode", "filament_multitool_ramming", "filament_multitool_ramming_flow", "filament_multitool_ramming_volume", "filament_retract_length_toolchange", "filament_start_gcode", "graphic_effect_plate_temp", "graphic_effect_plate_temp_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "internal_solid_infill_pattern", "machine_start_gcode", "nozzle_type", "sparse_infill_density", "supertack_plate_temp", "supertack_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer"]'
     if [ "$REPLACED" = "$WANT_REPLACED $WANT_REPLACED" ]; then
         record "own-project-result-names-only-what-printed-differently" 1
     else
