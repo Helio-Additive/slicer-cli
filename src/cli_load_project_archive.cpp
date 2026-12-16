@@ -1247,6 +1247,7 @@ int load_project_archive(CliRunContext& context, const CliOptions& o, LoadedProj
     }
 #endif
 #else
+    context.g_file_made_by_bambustudio = is_bbl_3mf;
     // The BambuStudio build loads every Bambu Studio project the same
     // way: Bambu Studio's own Plater does (load_config_model,
     // Plater.cpp 12155 at v02.09.01.70 -> load_config_file_config,

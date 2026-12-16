@@ -113,11 +113,11 @@ struct CliRunContext {
 
 #endif
 
-#if defined(ENGINE_SNAPMAKER) || defined(ENGINE_ORCA)
     /// Whether this file was made by BambuStudio, so BambuStudio's own meaning of a
-    /// value applies to it and no one else's. Set from the maker check.
+    /// value applies to it and no one else's. Set from the maker check (on the
+    /// Bambu Studio build: a Bambu project, which result.json's process_switch
+    /// reason reads).
     bool g_file_made_by_bambustudio = false;
-#endif
     RunStagingFolders run_staging;
 };
 
