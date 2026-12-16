@@ -1,12 +1,14 @@
 //! PrintObjectSlice.cpp.
 
 mod conical_overhang;
+mod local_z_pass_heights;
+pub mod local_z_plan;
+mod local_z_sequence;
 mod mixed_offsets;
 mod mm_segmentation;
 mod polyholes;
 
 pub use conical_overhang::apply_conical_overhang;
-pub use mixed_offsets::apply_mixed_region_surface_offsets;
 pub use mm_segmentation::apply_mm_segmentation;
 
 use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, offset_ex, opening, to_polygons, union_ex, union_ex_polygons};
@@ -74,6 +76,14 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
             layer.lslices = order.into_iter().map(|i| std::mem::take(&mut expolygons_uncompensated[i])).collect();
         }
     }
+    Ok(())
+}
+
+/// PrintObjectSlice.cpp:5305-5312: the surface offsets of the regions that print with mixed filaments, then the Local-Z plan of
+/// an object that has none from its paint.
+pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> {
+    mixed_offsets::apply_mixed_region_surface_offsets(this)?;
+    local_z_plan::plan_whole_object(this);
     Ok(())
 }
 

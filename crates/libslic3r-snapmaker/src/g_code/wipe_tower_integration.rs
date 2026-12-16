@@ -1,9 +1,8 @@
 //! `class WipeTowerIntegration` (GCode.hpp:73-174, GCode.cpp:302-1702): the prime tower's G-code among the print's.
 //!
-//! Dead C++ functions are left out: `generate_path_to_wipe_tower` (GCode.cpp:1102-1220) has no caller.
-//!
-//! FIDELITY-NOTE: `tool_change(..., local_z_unplanned = true)` (GCode.cpp:1372-1592) is the tool change of a Local-Z
-//! pass, which only mixed filaments have. The export refuses a print with those.
+//! Dead C++ functions are left out: `generate_path_to_wipe_tower` (GCode.cpp:1102-1220) has no caller, and nothing calls
+//! `WipeTower2::plan_local_z_reserve`, so that the tower never has a reserve for the tool changes of the Local-Z passes
+//! (1413-1592).
 
 use super::travel::{check_add_eol, custom_gcode_changes_tool};
 use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint};
@@ -283,6 +282,8 @@ pub struct WipeTowerIntegration<'a> {
     /// Current layer index.
     m_layer_idx: i32,
     m_tool_change_idx: usize,
+    /// The next one of the layer's tool changes for Local-Z passes.
+    m_local_z_tool_change_idx: usize,
     m_last_wipe_tower_print_z: f64,
     // BBS
     m_plate_origin: Vec3d,
@@ -305,6 +306,7 @@ impl<'a> WipeTowerIntegration<'a> {
             m_data: data,
             m_layer_idx: -1,
             m_tool_change_idx: 0,
+            m_local_z_tool_change_idx: 0,
             m_last_wipe_tower_print_z: 0.,
             m_plate_origin: print.get_plate_origin(),
             m_single_extruder_multi_material: config.boolean("single_extruder_multi_material"),
@@ -318,6 +320,7 @@ impl<'a> WipeTowerIntegration<'a> {
     pub fn next_layer(&mut self) {
         self.m_layer_idx += 1;
         self.m_tool_change_idx = 0;
+        self.m_local_z_tool_change_idx = 0;
     }
 
     pub fn enable_timelapse_print(&self) -> bool {
@@ -841,6 +844,26 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(gcode)
     }
 
+    /// GCode.cpp:1372-1427, the tool change of a Local-Z pass (`local_z_unplanned`): the next one the tower has planned for
+    /// the passes of the layer if it is the one asked for, else one beside the tower.
+    fn local_z_tool_change(&mut self, gcodegen: &mut GCode<'_>, extruder_id: u32, tower_z: f64) -> ExportResult<String> {
+        if !gcodegen.m_writer.need_toolchange(extruder_id) {
+            return Ok(String::new());
+        }
+        let planned = self.m_data.local_z_tool_changes.get(self.m_layer_idx as usize).and_then(|planned| planned.get(self.m_local_z_tool_change_idx));
+        let current_tool = gcodegen.m_writer.extruder().map(|extruder| extruder.id() as i32);
+        let is_next = |tcr: &&ToolChangeResult| tcr.new_tool == extruder_id as i32 && current_tool.is_none_or(|tool| tcr.initial_tool == tool);
+        let Some(tcr) = planned.filter(is_next) else {
+            return Ok(gcodegen.set_extruder(extruder_id, tower_z - gcodegen.m_config.float("z_offset"), false));
+        };
+        self.m_local_z_tool_change_idx += 1;
+        if gcodegen.is_bbl_printer() {
+            self.append_tcr(gcodegen, tcr, extruder_id as i32, tower_z)
+        } else {
+            self.append_tcr2(gcodegen, tcr, extruder_id as i32, tower_z)
+        }
+    }
+
     /// GCode.cpp:1659-1685
     fn is_empty_wipe_tower_gcode(&self, gcodegen: &GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<bool> {
         let Some(toolchanges) = self.layer_tool_changes() else { return Ok(true) };
@@ -901,6 +924,10 @@ impl<'a> GCode<'a> {
 
     pub(super) fn wipe_tower_tool_change(&mut self, extruder_id: i32, finish_layer: bool) -> ExportResult<String> {
         self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.tool_change(gcodegen, extruder_id, finish_layer))
+    }
+
+    pub(super) fn wipe_tower_local_z_tool_change(&mut self, extruder_id: u32, tower_z: f64) -> ExportResult<String> {
+        self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.local_z_tool_change(gcodegen, extruder_id, tower_z))
     }
 
     pub(super) fn wipe_tower_finalize(&mut self) -> ExportResult<String> {

@@ -1,5 +1,6 @@
 //! PrintObjectSlice.cpp:4147-4690: the slices of an object painted with several filaments go to the regions that print them.
 
+use super::local_z_plan::plan_painted_object;
 use super::mixed_offsets::{apply_mixed_component_surface_offsets, apply_mixed_surface_indentation};
 use crate::clipper_utils::{closing_ex, diff, intersection_ex, opening, to_polygons, union_ex, union_ex_polygons};
 use crate::config_access::ConfigAccess;
@@ -35,6 +36,7 @@ pub fn apply_mm_segmentation(this: &mut PrintObject) -> Result<()> {
     let mut segmentation = multi_material_segmentation_by_painting(this)?;
     apply_mixed_surface_indentation(this, &mut segmentation);
     apply_mixed_component_surface_offsets(this, &mut segmentation);
+    plan_painted_object(this, &segmentation);
 
     let split = PaintSplit::new(this, &segmentation);
     let by_region = {

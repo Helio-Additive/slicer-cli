@@ -564,11 +564,7 @@ impl<'a> GCode<'a> {
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
     fn refuse_what_is_not_ported(&self) -> ExportResult<()> {
-        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for Snapmaker Orca yet").into());
         let config = self.print.config();
-        if config.boolean("dithering_local_z_mode") && !config.string("mixed_filament_definitions").is_empty() {
-            return refuse("Local-Z dithering (dithering_local_z_mode) of mixed filaments");
-        }
         // The C++ gives the G-code writer a tool it does not have and stops with a memory error.
         let num_physical = config.floats("filament_diameter").len() as i32;
         for object in self.print.objects().iter().filter(|object| !object.support_layers.is_empty()) {

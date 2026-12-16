@@ -6,6 +6,7 @@ use crate::g_code::entity_role;
 use crate::libslic3r::std_sort;
 use crate::mixed_filament::{normalize_manual_pattern, MixedFilamentManager};
 use crate::print::{object_config, region_config, EntityPlace, Print, TL_SMOOTH};
+use crate::print_object_slice::local_z_plan::LocalZPlan;
 use libslic3r::clipper_utils::{offset_ex_expolygon_clib, OffsetJoinType};
 use libslic3r::custom_g_code::{custom_tool_changes, Item, Mode, Type};
 use libslic3r::extrusion_entity::{is_infill, is_solid_infill, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
@@ -14,6 +15,7 @@ use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaling_factor, sort_remove_duplicates};
 use libslic3r::parameter_utils::get_other_layers_print_sequence;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::EPSILON;
 use std::collections::{BTreeMap, HashMap};
@@ -766,6 +768,8 @@ impl ToolOrdering {
         this.initialize_layers(zs);
         let max_layer_height = calc_max_layer_height(print.config(), object_config(object).float("layer_height"));
 
+        this.collect_local_z_layers(object);
+
         // Collect extruders reuqired to print the layers.
         this.collect_extruders(print, object_idx, &[]);
 
@@ -833,6 +837,11 @@ impl ToolOrdering {
                 // There may be custom per-layer tool changes available at the model.
                 per_layer_extruder_switches = custom_tool_changes(&custom_gcodes, print.mixed_filament_manager().total_filaments(num_physical));
             }
+        }
+
+        // Mark every object's Local-Z layers before considering any purge overrides.
+        for object in print.objects() {
+            this.collect_local_z_layers(object);
         }
 
         // Collect extruders reuqired to print the layers.
@@ -948,6 +957,15 @@ impl ToolOrdering {
             // Assign an average print_z to the set of layers with nearly equal print_z.
             self.m_layer_tools.push(LayerTools::new(0.5 * (zs[i] + zs[j - 1])));
             i = j;
+        }
+    }
+
+    /// ToolOrdering.cpp:695-714
+    fn collect_local_z_layers(&mut self, object: &PrintObject) {
+        for layer in &object.layers {
+            if !LocalZPlan::passes(object, layer).is_empty() {
+                self.tools_for_layer_mut(layer.print_z).has_local_z_subdivision = true;
+            }
         }
     }
 

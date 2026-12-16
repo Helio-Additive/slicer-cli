@@ -5,6 +5,7 @@
 
 pub(crate) mod do_export;
 mod extrude;
+mod local_z;
 mod placeholder_parser_integration;
 mod process_layer;
 mod travel;

@@ -46,6 +46,7 @@ pub mod layer_region_surfaces;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod local_z_order_optimizer;
 pub mod minimum_spanning_tree;
 pub mod mixed_filament;
 pub mod model;

@@ -371,6 +371,10 @@ pub struct PrintObject {
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
     ),
+
+    /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
+    /// knows the type.
+    pub engine_plan: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl PrintObject {
@@ -417,6 +421,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 
@@ -462,6 +467,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 

@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub mod applied;
+pub(crate) mod local_z;
 pub mod validate;
 mod wipe_tower;
 pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};

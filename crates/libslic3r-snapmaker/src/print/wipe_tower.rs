@@ -3,13 +3,14 @@
 
 use super::{object_config, region_config, Print};
 use crate::config_access::ConfigAccess;
-use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
+use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order, GCode};
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
 use crate::gcode::wipe_tower::{BoxCoordinates, ToolChangeResult, Vec2f, WipeTower};
 use crate::gcode::wipe_tower2::plan::get_wipe_tower_cone_base;
 use crate::gcode::wipe_tower2::WipeTower2;
 use crate::libslic3r::scale_;
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use crate::print_object_slice::local_z_plan::LocalZPlan;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::ConfigEnum;
 use libslic3r::geometry::{deg2rad, Point, Polyline, Vec2d};
@@ -398,6 +399,11 @@ impl Print<'_> {
         let config = self.config();
         let purge_in_prime_tower = config.boolean("purge_in_prime_tower") && config.boolean("single_extruder_multi_material");
 
+        // The layers are needed for their Local-Z passes only.
+        let has_local_z_passes = self.objects().iter().any(|object| LocalZPlan::of(object).is_some());
+        let layers_to_print = if has_local_z_passes { GCode::collect_all_layers_to_print(self).map_err(|e| e.message)? } else { Vec::new() };
+        let mut layers_to_print_idx = 0;
+
         // Initialize the wipe tower.
         let mut wipe_tower = WipeTower2::new(
             config,
@@ -428,9 +434,16 @@ impl Print<'_> {
             let print_z = layer_tools.print_z as f32;
             let layer_height = layer_tools.wipe_tower_layer_height as f32;
 
-            // FIDELITY-NOTE: `collect_local_z_wipe_tower_toolchanges` (Print.cpp:174-501) gives the tool changes of layers
-            // with mixed filament paint (`LocalZInterval::has_mixed_paint`). The export refuses a print with mixed
-            // filaments, so there are none.
+            while layers_to_print_idx + 1 < layers_to_print.len() && layers_to_print[layers_to_print_idx].0 + EPSILON < layer_tools.print_z {
+                layers_to_print_idx += 1;
+            }
+            if let Some((_, layers)) = layers_to_print.get(layers_to_print_idx).filter(|(z, _)| (z - layer_tools.print_z).abs() <= EPSILON) {
+                for new_tool in self.collect_local_z_wipe_tower_toolchanges(layers, current_extruder_id) {
+                    let volume_to_wipe = effective_wipe_tower_volume(config, new_tool as usize);
+                    wipe_tower.plan_local_z_toolchange(print_z, layer_height, current_extruder_id as usize, new_tool as usize, volume_to_wipe);
+                    current_extruder_id = new_tool;
+                }
+            }
             let nominal_layer_extruders = rotate_extruders_to_start_with(&layer_tools.extruders, current_extruder_id);
 
             wipe_tower.plan_toolchange(print_z, layer_height, current_extruder_id as usize, current_extruder_id as usize, 0.);
