@@ -1640,9 +1640,11 @@ jobs:
         # (~1500 .cpp files) under an hour.
         if: runner.os != 'Windows'
         run: cmake --build build --config Release --parallel 4
+      # The project's Windows machine builds the three engines at once: 6 jobs
+      # each on its 32 threads, so the three builds fit its memory.
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: cmake --build build --config Release --parallel 4
+        run: cmake --build build --config Release --parallel ${{ runner.environment == 'self-hosted' && 6 || 4 }}
 
       - name: Test existing G-code timing (${{ matrix.engine }})
         # Like the other build-tree tests: Windows runs this on the local
