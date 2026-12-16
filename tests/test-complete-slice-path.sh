@@ -3091,14 +3091,15 @@ python3 "$SCRIPT_DIR/tools/check_preset_gcode.py" "$ORCA_PROFILES/Snapmaker" mac
 # default is read by name, "Textured PEI Plate" (Preset::get_default_bed_type),
 # while the shipped Snapmaker PLA @U1 chain has a temperature for the smooth
 # plate only (hot_plate_temp 55; textured_plate_temp 0 from
-# fdm_filament_common). So the engine refuses the printer's own default plate
-# for this filament (Print.cpp, "Plate 1: Textured PEI Plate does not support
-# filament 1", -61) and the run names the plate to give. With that plate the
-# trio slices, and each file is read over its parents.
+# fdm_filament_common). From OrcaSlicer 2.5.4 a bed temperature of 0 on a
+# printer other than Bambu Lab's is a warning, not the -61 refusal (Print.cpp,
+# 43c34c8c), and the slice then stops at the first-layer check: the filament
+# cannot print on that plate (-103), and the run names the plate. With the
+# smooth plate the trio slices, and each file is read over its parents.
 run u1legdef "$O" cube.stl --slice 1 --machine "$U1_MACHINE" --process "$U1_PROCESS" --filament "$U1_FILAMENT" \
     --outputdir u1legdef/out
-[ "$(code u1legdef)" = 195 ] || { show u1legdef; fail "orca: the shipped Snapmaker trio on the default plate exit $(code u1legdef), want 195 (-61)"; }
-grep -q -- '--curr-bed-type "High Temp Plate"' u1legdef/stderr || { show u1legdef; fail "orca: the plate refusal does not name the plate to give"; }
+[ "$(code u1legdef)" = 153 ] || { show u1legdef; fail "orca: the shipped Snapmaker trio on the default plate exit $(code u1legdef), want 153 (-103)"; }
+grep -q -- 'cannot print on the textured_plate plate' u1legdef/stderr || { show u1legdef; fail "orca: the first-layer refusal does not name the plate"; }
 run u1leg "$O" cube.stl --slice 1 --machine "$U1_MACHINE" --process "$U1_PROCESS" --filament "$U1_FILAMENT" \
     --curr-bed-type "High Temp Plate" --outputdir u1leg/out
 if [ "$(rc u1leg)" != 0 ]; then
