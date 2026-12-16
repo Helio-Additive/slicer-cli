@@ -474,6 +474,14 @@ with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("no-filament-ids.3mf", 
                       "filament_vendor": ["Bambu Lab"] * 4,
                       "filament_is_support": ["0"] * 4,
                       "filament_map": [1] * 4})
+            # One variant entry per filament: from Bambu Studio 2.9.2 the
+            # command line refuses a project whose filament_extruder_variant
+            # and filament_self_index do not cover every filament
+            # (filament_variant_lengths_valid, BambuStudio.cpp 2541-2550 at 7aff212).
+            if "filament_extruder_variant" in d:
+                d["filament_extruder_variant"] = [d["filament_extruder_variant"][0]] * 4
+            if "filament_self_index" in d:
+                d["filament_self_index"] = [str(i) for i in range(1, 5)]
             data = json.dumps(d, indent=4).encode()
         zout.writestr(item, data)
 '
