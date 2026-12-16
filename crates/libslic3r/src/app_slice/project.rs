@@ -292,7 +292,7 @@ fn embedded_settings(input: &Path) -> Result<Option<String>> {
 pub(super) fn takes(input: &Path, settings_override: Option<&Path>, job: &CliJobSettings<'_>) -> Result<bool> {
     Ok(crate::engine::engine().slices_project_from_model()
         && crate::faithful_gate("PROJECT_MODEL_PATH")
-        && settings_override.is_none()
+        && (settings_override.is_none() || crate::faithful_gate("PROJECT_PATH_TAKES_SETTINGS_FILE"))
         && job.nozzle.is_none()
         && threemf_is_from_bambu_studio(input)?
         && embedded_settings(input)?.is_some())
@@ -309,10 +309,38 @@ struct ProjectSettings {
     flat: bool,
 }
 
+/// A settings file given with `--config`, as `load_json_config` reads it over the settings of the project
+/// (src/cli_load_slice_inputs.cpp:271-331).
+struct SettingsOfFile {
+    settings: serde_json::Value,
+    relative_extrusion: Option<bool>,
+    /// The file states a nozzle for each filament.
+    nozzle_map: bool,
+    /// The name of a machine file.
+    machine_name: Option<String>,
+}
+
+fn settings_of_file(path: &Path, job: &CliJobSettings<'_>) -> Result<SettingsOfFile> {
+    let text = fs::read_to_string(path).with_context(|| format!("Failed to read settings: {path:?}"))?;
+    let mut settings: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("Failed to parse settings JSON: {path:?}"))?;
+    let machine_name = (settings.get("type").and_then(|v| v.as_str()) == Some("machine"))
+        .then(|| settings.get("name").and_then(|v| v.as_str()).map(str::to_owned))
+        .flatten();
+    apply_load_from_json_fan_fallbacks(&mut settings);
+    let relative_extrusion = settings.get(EXTRUSION_MODE).and_then(|requested| external_extrusion_mode(path, requested));
+    let nozzle_map = crate::engine::engine().front_end_maps_filaments_to_nozzles() && read_external_nozzle_map(&mut settings);
+    job.apply_file_parent(Some(path), &mut settings)?;
+    Ok(SettingsOfFile { settings, relative_extrusion, nozzle_map, machine_name })
+}
+
+fn config_text(config: &DynamicPrintConfig, key: &str) -> String {
+    config.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionString>()).map(|o| o.value.clone()).unwrap_or_default()
+}
+
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
 /// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
 fn project_settings(
-    input: &Path, project: &mut ImportedProject, plate: &Model, plate_index: usize, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
+    input: &Path, settings_file: Option<&Path>, project: &mut ImportedProject, plate: &Model, plate_index: usize, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
     verbose: bool,
 ) -> Result<ProjectSettings> {
     let mut value: serde_json::Value = serde_json::from_str(embedded).context("Failed to parse 3MF settings JSON")?;
@@ -334,7 +362,18 @@ fn project_settings(
     if let Some(shipped) = shipped {
         project_presets::add_settings_of_shipped_presets(&mut value, &file, &shipped);
     }
-    let relative = file.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
+    let mut relative = file.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
+    let mut supplied_nozzle_map = false;
+    let mut printer_change = false;
+    if let Some(path) = settings_file {
+        let stated = settings_of_file(path, job)?;
+        printer_change = stated.machine_name.as_deref().is_some_and(|name| !name.is_empty() && name != config_text(&file, "printer_settings_id"));
+        relative = stated.relative_extrusion.unwrap_or(relative);
+        supplied_nozzle_map = stated.nozzle_map;
+        if let (Some(value), serde_json::Value::Object(stated)) = (value.as_object_mut(), stated.settings) {
+            value.extend(stated);
+        }
+    }
     if value.get(EXTRUSION_MODE).is_some() || !relative {
         value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
     }
@@ -346,12 +385,14 @@ fn project_settings(
         }
     }
     let mut config = checked_job_config(&mut value, job.overrides, None)?;
-    settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
+    if !printer_change {
+        settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
+    }
     if let Some(data) = project.plates.get(plate_index) {
         let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
         let count = crate::g_code::front_end_project_filament_count(&config);
         crate::g_code::front_end_align_per_filament_maps(&mut config, count);
-        plate_filament_map::finish_nozzle_mapping(&mut config, false, manual, verbose)?;
+        plate_filament_map::finish_nozzle_mapping(&mut config, supplied_nozzle_map, manual, verbose)?;
         plate_filament_map::publish_maps(&config, &mut value)?;
         plate_filament_map::check_plate_extruders(&config, plate, data.plate_index)?;
     }
@@ -390,7 +431,7 @@ fn project_settings(
 /// Slice plate `plate_index` of a project (src/cli_plate_print.cpp `print_plate`: PlateScope, the height ranges, one
 /// `Print::apply`, the checks, process and export).
 pub(super) fn slice_project(
-    input: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+    input: &Path, settings_file: Option<&Path>, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
     let plate_index = 0;
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
@@ -401,7 +442,7 @@ pub(super) fn slice_project(
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
         instance.use_loaded_id_for_label = true;
     }
-    let settings = project_settings(input, &mut project, &plate, plate_index, &embedded, legacy_gcode, &job, verbose)?;
+    let settings = project_settings(input, settings_file, &mut project, &plate, plate_index, &embedded, legacy_gcode, &job, verbose)?;
     drop(project);
     fill_range_layer_heights(&mut plate, &crate::print::full_print_config_from_settings(&settings.value));
 

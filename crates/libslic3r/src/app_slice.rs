@@ -4041,7 +4041,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         }));
     }
     if project::takes(input, settings_override, &job)? {
-        return project::slice_project(input, output, legacy_gcode, job, verbose);
+        return project::slice_project(input, settings_override, output, legacy_gcode, job, verbose);
     }
 
     // Load the merged mesh + embedded settings + per-instance identify_ids.
