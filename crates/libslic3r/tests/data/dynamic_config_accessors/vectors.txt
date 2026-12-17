@@ -1,0 +1,17 @@
+opt_int i 7
+opt_enum e 3
+opt_enum eg 2
+opt_bool b 1
+opt_bool b0 0
+opt_bool_at bs 0 1 1 0 0
+opt_bool_at bn 1 1 0 1 1
+opt_bool_nullable bn 1 1 0 1 1
+opt_int_at is 4 5 6 4 4
+opt_int_nullable in 8 2147483647 8 8
+opt_enum_at es 1 0 2 1 1
+opt_enum_nullable en 2 2147483647 2 2
+opt i 1 x 0
+size 11
+keys b b0 bn bs e eg en es i in is
+erase 1 0 0 10
+keys b b0 bn e eg en es i in is

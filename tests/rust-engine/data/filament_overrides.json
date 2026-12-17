@@ -1,0 +1,23 @@
+{
+  "without-overrides": {
+    "status": 0,
+    "lines": 13537,
+    "sha256": "1a6e99d88488b23369ac9ee553e7a230abc23e23e5b920b752f08712030bac48",
+    "wipes": 0,
+    "retractions": 262
+  },
+  "wipe-distance": {
+    "status": 0,
+    "lines": 15020,
+    "sha256": "75f17e0a9a97cf9aa99c73491714e2bf6f051d3c71fdffe73ae6cfa5165e976e",
+    "wipes": 256,
+    "retractions": 518
+  },
+  "no-layer-change-retraction": {
+    "status": 0,
+    "lines": 14561,
+    "sha256": "103f7b494e553c0d4eba02cbbdbe29366894f3153a8656cb122a0f0c0a9a5658",
+    "wipes": 256,
+    "retractions": 262
+  }
+}

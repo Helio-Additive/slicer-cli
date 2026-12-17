@@ -1,0 +1,188 @@
+{
+ "outer-only-brim": {
+  "status": 0,
+  "layer0_features": [
+   "Outer wall",
+   "Inner wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289",
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884"
+  ]
+ },
+ "outer-only-zero-width": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884",
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289"
+  ]
+ },
+ "outer-and-inner-brim": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884",
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289"
+  ]
+ },
+ "inner-only-brim": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884",
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289"
+  ]
+ },
+ "no-brim": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884",
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289"
+  ]
+ },
+ "auto-brim": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884",
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289"
+  ]
+ },
+ "outer-only-brim-arachne": {
+  "status": 0,
+  "layer0_features": [
+   "Inner wall",
+   "Outer wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Inner wall",
+   "Outer wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Inner wall: G1 X118.857 Y135.143 E.68107",
+   "Inner wall: G1 X118.857 Y116.857 E.68107",
+   "Inner wall: G1 X137.143 Y116.857 E.68107",
+   "Inner wall: G1 X137.143 Y126 E.34053",
+   "Inner wall: G1 X137.143 Y135.083 E.3383",
+   "Outer wall: G1 X118.4 Y135.6 E.71511",
+   "Outer wall: G1 X118.4 Y116.4 E.71511",
+   "Outer wall: G1 X137.6 Y116.4 E.71511",
+   "Outer wall: G1 X137.6 Y126 E.35756",
+   "Outer wall: G1 X137.6 Y135.54 E.35532"
+  ]
+ },
+ "outer-first-sequence": {
+  "status": 0,
+  "layer0_features": [
+   "Outer wall",
+   "Inner wall",
+   "Bottom surface"
+  ],
+  "layer1_features": [
+   "Outer wall",
+   "Inner wall",
+   "Internal solid infill"
+  ],
+  "layer0_walls": [
+   "Outer wall: G1 X118.4 Y135.6 E.71513",
+   "Outer wall: G1 X118.4 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y116.4 E.71513",
+   "Outer wall: G1 X137.6 Y135.54 E.71289",
+   "Inner wall: G1 X118.857 Y135.143 E.68108",
+   "Inner wall: G1 X118.857 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y116.857 E.68108",
+   "Inner wall: G1 X137.143 Y135.083 E.67884"
+  ]
+ }
+}

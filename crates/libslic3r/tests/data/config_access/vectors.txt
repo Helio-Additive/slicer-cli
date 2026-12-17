@@ -1,0 +1,23 @@
+option layer_height 0.2
+option wall_loops 3
+option no_such_key -
+option sparse_infill_density -
+option_throw layer_height 0.2
+option_throw no_such_key ! Unknown option exception: no_such_key
+option_throw sparse_infill_density ! Unknown option exception: sparse_infill_density
+option_throw_float layer_height 0.2
+option_throw_int layer_height ! Conversion to a wrong type
+optptr_create top_shell_layers 4
+optptr_create no_such_key -
+optptr_create wall_loops 3
+keys 3
+def_print 1
+def_bare 1
+optptr_bare_nocreate -
+optptr_bare_create ! No definition exception: layer_height
+option_throw_create wall_loops 3
+option_throw_create no_such_key ! Unknown option exception: no_such_key
+option_throw_create brim_width 0
+option_throw_nocreate skirt_loops ! Unknown option exception: skirt_loops
+opt_create bottom_shell_layers 3
+opt_wrong_type -

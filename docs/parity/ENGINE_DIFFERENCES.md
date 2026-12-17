@@ -1,0 +1,1650 @@
+# Where the three engines' libslic3r differ
+
+Written by `python3 scripts/parity/engine_functions.py`; do not edit. The C++ functions of
+OrcaSlicer's and Snapmaker Orca's `libslic3r` at the pins, against Bambu Studio's, which
+`crates/libslic3r` follows. *Changed*: the same function, other code. *Added*: Bambu Studio has
+no function of that name. *Gone*: only Bambu Studio has it. A changed or added function is what
+`crates/libslic3r-orca` or `crates/libslic3r-snapmaker` has to answer for, unless the difference
+turns out to be none (another spelling of the same thing), which a reader decides.
+
+| | Functions | Same as Bambu Studio | Changed | Added | Gone |
+|-|-:|-:|-:|-:|-:|
+| OrcaSlicer | 11,382 | 6,736 (59%) | 2,111 | 2,535 | 1,664 |
+| Snapmaker Orca | 9,359 | 6,842 (73%) | 1,470 | 1,047 | 2,199 |
+
+Of the 2,517 functions Snapmaker Orca changed or added, 1,101 are word for word OrcaSlicer's.
+
+## By part of the program
+
+Changed and added functions. The parts are those of `docs/rust-engine/FILE_MAP.md`.
+
+| Part | OrcaSlicer changed | added | Snapmaker Orca changed | added |
+|-|-:|-:|-:|-:|
+| the path from a model to G-code | 1,782 | 1,742 | 1,233 | 823 |
+| supports and other print options | 132 | 84 | 122 | 26 |
+| the rest of the FFF library | 174 | 709 | 101 | 198 |
+| SLA | 23 | 0 | 14 | 0 |
+
+## OrcaSlicer, file by file
+
+### The path from a model to G-code
+
+- **ClipperUtils.cpp**: 103 changed, 42 added, 35 gone
+  - changed: `clip_clipper_polygon_with_subject_bbox_templ`, `offset`, `offset_ex`, `contour_to_polygons`, `offset2`, `offset2_ex`, `closing`, `closing_ex`, `opening`, `_clipper`, `diff`, `intersection`, `union_`, `_clipper_ex`, `diff_ex`, `intersection_ex`, `union_ex`, `xor_ex`, `_clipper_pl_open`, `_clipper_pl_closed`, `diff_pl`, `intersection_pl`, `_clipper_ln`, `traverse_pt_outside_in`, `union_pt_chained_outside_in`, `simplify_polygons`, `simplify_polygons_ex`, `top_level_islands`, `mittered_offset_path_scaled`, `variable_offset_inner`, `variable_offset_outer`, `variable_offset_outer_ex`, `variable_offset_inner_ex`
+  - added: `offset`, `intersection`, `to_c2`, `px`, `py`, `to_paths64`, `append_offset_path`, `c2_to_points`, `c2_to_polygons`, `c2_to_polylines`, `c2_count_expolygons`, `c2_append_expolygons`, `path_encloses`, `c2_attach_stray_holes`, `c2_to_expolygons`, `c2_clip`, `c2_clip_open`, `c2_offset_setup`, `c2_offset_as_group`, `c2_offset_closed_paths`, `c2_offset_closed`, `c2_offset2_closed`, `c2_offset_expolygons`, `c2_expolygons_offset`, `c2_expolygons_offset_ex`, `c2_offset_lines`, `c2_clip_paths`, `diff_expanded`, `tile_expolygons`, `interior_point`, `clipper_ex_by_piece`, `diff_ex_by_piece`, `intersection_ex_by_piece`, `restore_source_path_order`, `top_level_expolygons`, `variable_offset`, `make_counter_clockwise`
+- **GCode/GCodeProcessor.cpp**: 86 changed, 55 added, 20 gone
+  - changed: `get_option_value`, `speed_from_distance`, `max_allowable_speed`, `get_object_label_id`, `get_z_height`, `GCodeProcessor::Trapezoid::acceleration_time`, `GCodeProcessor::Trapezoid::deceleration_time`, `GCodeProcessor::TimeBlock::calculate_trapezoid`, `GCodeProcessor::TimeMachine::State::reset`, `GCodeProcessor::TimeMachine::reset`, `planner_forward_pass_kernel`, `planner_reverse_pass_kernel`, `recalculate_trapezoids`, `GCodeProcessor::TimeMachine::calculate_time`, `GCodeProcessor::TimeProcessor::reset`, `GCodeProcessor::UsedFilaments::process_total_volume_cache`, `GCodeProcessor::UsedFilaments::process_model_cache`, `GCodeProcessor::UsedFilaments::process_wipe_tower_cache`, `GCodeProcessor::UsedFilaments::process_support_cache`, `GCodeProcessor::UsedFilaments::update_flush_per_filament`, `GCodeProcessorResult::reset`, `GCodeProcessor::contains_reserved_tag`, `GCodeProcessor::contains_reserved_tags`, `GCodeProcessor::register_commands`, `GCodeProcessor::check_multi_extruder_gcode_valid`, `GCodeProcessor::apply_config`, `GCodeProcessor::reset`, `GCodeProcessor::export_config_for_render`, `GCodeProcessor::process_file`, `GCodeProcessor::initialize`, `GCodeProcessor::finalize`, `GCodeProcessor::get_time`, `GCodeProcessor::get_time_dhm`, `load_from_superslicer_gcode_file`, `GCodeProcessor::process_gcode_line`, `parse_number`, `GCodeProcessor::get_last_z_from_gcode`, `GCodeProcessor::get_last_position_from_gcode`, `GCodeProcessor::process_tags`, `GCodeProcessor::process_producers_tags`, `GCodeProcessor::process_simplify3d_tags`, `GCodeProcessor::process_ideamaker_tags`, `GCodeProcessor::process_G1`, `GCodeProcessor::process_VG1`, `GCodeProcessor::process_G2_G3`, `GCodeProcessor::process_G29`, `GCodeProcessor::process_G10`, `GCodeProcessor::process_G11`, `GCodeProcessor::process_G28`, `GCodeProcessor::process_G92`, `GCodeProcessor::process_M104`, `GCodeProcessor::process_M106`, `GCodeProcessor::process_M107`, `GCodeProcessor::process_M109`, `GCodeProcessor::process_M190`, `GCodeProcessor::process_M201`, `GCodeProcessor::process_M203`, `GCodeProcessor::process_M204`, `GCodeProcessor::process_M205`, `GCodeProcessor::process_SET_VELOCITY_LIMIT`, `GCodeProcessor::process_M400`, `GCodeProcessor::process_M702`, `GCodeProcessor::process_SYNC`, `GCodeProcessor::process_T`, `GCodeProcessor::process_M1020`, `GCodeProcessor::ensure_nozzle_group_result`, `GCodeProcessor::process_filament_change`, `GCodeProcessor::store_move_vertex`, `GCodeProcessor::set_extrusion_role`, `GCodeProcessor::get_axis_max_feedrate`, `GCodeProcessor::get_axis_max_acceleration`, `GCodeProcessor::get_axis_max_jerk`, `GCodeProcessor::get_xyz_max_jerk`, `GCodeProcessor::get_extruder_change_time`, `GCodeProcessor::process_custom_gcode_time`, `GCodeProcessor::simulate_st_synchronize`, `GCodeProcessor::update_estimated_times_stats`, `GCodeProcessor::update_slice_warnings`, `GCodeProcessor::get_machine_config_idx`, `GCodeProcessor::PreCoolingInjector::process_pre_cooling_and_heating`, `GCodeProcessor::PreCoolingInjector::build_extruder_free_blocks`, `GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command`, `GCodeProcessor::PreCoolingInjector::build_by_filament_blocks`, `GCodeProcessor::PreCoolingInjector::build_by_extruder_blocks`
+  - added: `GCodeProcessor::process_G1`, `GCodeProcessor::process_T`, `GCodeProcessor::process_filament_change`, `GCodeProcessor::get_axis_max_feedrate`, `GCodeProcessor::get_axis_max_acceleration`, `GCodeProcessor::TimeMachine::merge_adjacent_additional_time_blocks`, `GCodeProcessor::TimeMachine::plan_klipper`, `GCodeFileWriter::GCodeFileWriter`, `GCodeFileWriter::~GCodeFileWriter`, `GCodeFileWriter::append`, `GCodeFileWriter::flush`, `ExportLines::Backtrace::time_step`, `ExportLines::Statistics::Statistics`, `ExportLines::Statistics::add_line`, `ExportLines::Statistics::remove_line`, `ExportLines::Statistics::remove_all_lines`, `ExportLines::update`, `ExportLines::append_line`, `ExportLines::insert_lines`, `ExportLines::write`, `ExportLines::flush`, `ExportLines::synchronize_moves`, `ExportLines::remap_gcode_id`, `ExportLines::get_size`, `ExportLines::reserve`, `GCodeProcessor::run_post_process`, `GCodeProcessor::run_second_pass_injection`, `GCodeProcessor::handle_offsets_of_second_process`, `value_at_or_front`, `GCodeProcessor::process_M6211`, `GCodeProcessor::configure_exclusion_volume_path_check`, `GCodeProcessor::get_current_position`, `GCodeProcessor::update_exclusion_volume_path_check_result`, `GCodeProcessor::get_first_layer_time`, `GCodeProcessor::update_position_known_from_move`, `g28_homed_axes`, `GCodeProcessor::process_M900`, `GCodeProcessor::process_M572`, `GCodeProcessor::process_SET_PRESSURE_ADVANCE`, `GCodeProcessor::init_filament_maps_and_nozzle_type_when_import_only_gcode`, `GCodeProcessor::use_multi_nozzle_change_time_model`, `GCodeProcessor::resolve_target_nozzle`, `GCodeProcessorResult::ObjectMass::add`, `GCodeProcessorResult::ObjectMass::transform`, `GCodeProcessor::add_object_mass`, `GCodeProcessor::finalize_object_masses`, `GCodeProcessor::get_axis_max_jerk_with_jd`, `GCodeProcessor::get_junction_deviation`, `GCodeProcessor::calc_junction_acceleration`, `GCodeProcessor::calc_vmax_junction_deviation`, `GCodeProcessor::get_filament_vitrification_temperature`, `GCodeProcessor::calculate_time`, `GCodeProcessor::extract_absolute_position_on_axis`
+- **PlaceholderParser.cpp**: 63 changed, 74 added, 6 gone
+  - changed: `PlaceholderParser::PlaceholderParser`, `OptWithPos::OptWithPos`, `expr::expr`, `expr::~expr`, `expr::reset`, `expr::b`, `expr::set_b`, `expr::i`, `expr::set_i`, `expr::as_i`, `expr::as_i_rounded`, `expr::d`, `expr::set_d`, `expr::as_d`, `expr::set_s`, `expr::to_string`, `expr::Data::set`, `expr::unary_minus`, `expr::unary_integer`, `expr::round`, `expr::floor`, `expr::ceil`, `expr::unary_not`, `expr::to_string2`, `expr::evaluate_boolean`, `expr::evaluate_boolean_to_string`, `expr::compare_op`, `expr::throw_if_not_numeric`, `expr::function_2params`, `expr::random`, `expr::digits`, `expr::regex_op`, `expr::regex_matches`, `expr::regex_doesnt_match`, `expr::logical_op`, `expr::throw_exception`, `MyContext::get_extruder_id`, `MyContext::evaluate_full_macro`, `MyContext::legacy_variable_expansion`, `MyContext::legacy_variable_expansion2`, `MyContext::resolve_variable`, `MyContext::evaluate_index`, `MyContext::random`, `MyContext::filament_change`, `MyContext::throw_exception`, `MyContext::process_error_message`, `macro_processor::macro_processor`, `process_macro`, `PlaceholderParser::process`
+  - added: `expr::expr`, `expr::set_s`, `PlaceholderParser::update_user_name`, `OptWithPos::empty`, `OptWithPos::has_index`, `expr::type`, `expr::numeric_type`, `expr::deferred`, `expr::set_deferred`, `expr::set_b_lite`, `expr::set_i_lite`, `expr::set_d_lite`, `expr::regex_replace`, `expr::one_of_test_init`, `expr::one_of_test`, `expr::one_of_test_regex`, `expr::deferred_message`, `expr::throw_if_deferred`, `expr::set_s_take_ownership`, `MyContext::block_enter`, `MyContext::block_exit`, `MyContext::block_exit_ternary`, `MyContext::skipping`, `MyContext::check_inactive_names`, `MyContext::resolve_output_symbol`, `MyContext::store_new_variable`, `MyContext::mark_deferred`, `MyContext::store_variable_index`, `MyContext::scalar_variable_to_expr`, `MyContext::vector_element_to_expr`, `MyContext::check_writable`, `MyContext::check_numeric`, `MyContext::evaluate_count`, `MyContext::scalar_variable_assign_scalar`, `MyContext::vector_variable_element_assign_scalar`, `MyContext::vector_variable_assign_expr_with_count`, `MyContext::variable_value`, `MyContext::is_nil_test`, `MyContext::new_old_variable`, `MyContext::scalar_variable_assign_scalar_expression`, `MyContext::scalar_variable_new_from_scalar_expression`, `MyContext::vector_variable_new_from_array`, `MyContext::vector_variable_assign_array`, `MyContext::fill_vector_from_initializer_list`, `MyContext::vector_variable_assign_initializer_list`, `MyContext::vector_variable_new_from_initializer_list`, `MyContext::is_vector_variable_reference`, `MyContext::could_be_vector_variable_reference`, `MyContext::copy_vector_variable_to_vector_variable`, `MyContext::vector_variable_new_from_copy`, `MyContext::initializer_list_append`, `MyContext::is_vector_empty`, `MyContext::vector_size`, `MyContext::regex_replace`, `InterpolateTableContext::init`, `InterpolateTableContext::add_pair`, `InterpolateTableContext::evaluate`, `utf8_char_parser::parse`, `utf8_char_parser::what`, `ascii_char_skipper_parser::parse`, `ascii_char_skipper_parser::what`, `FactorActions::set_start_pos`, `FactorActions::int_`, `FactorActions::double_`, `FactorActions::bool_`, `FactorActions::string_`, `FactorActions::expr_`, `FactorActions::minus_`, `FactorActions::not_`, `FactorActions::to_int`, `FactorActions::round`, `FactorActions::floor`, `FactorActions::ceil`, `FactorActions::noexpr`
+- **GCode.cpp**: 70 changed, 59 added, 27 gone
+  - changed: `get_path_of_change_filament`, `OozePrevention::pre_toolchange`, `OozePrevention::_get_temp`, `Wipe::wipe`, `get_outer_wall_volumetric_speed`, `WipeTowerIntegration::generate_path_to_wipe_tower`, `WipeTowerIntegration::append_tcr`, `WipeTowerIntegration::post_process_wipe_tower_moves`, `WipeTowerIntegration::prime`, `WipeTowerIntegration::tool_change`, `WipeTowerIntegration::is_empty_wipe_tower_gcode`, `WipeTowerIntegration::finalize`, `GCode::collect_layers_to_print`, `update_print_estimated_stats`, `validate_custom_gcode`, `GCode::is_BBL_Printer`, `GCode::do_export`, `init_gcode_processor`, `autospeed_volumetric_limit`, `init_ooze_prevention`, `update_print_stats_and_format_filament_stats`, `sort_object_instances_by_model_order`, `to_bambu_bed_type`, `GCode::_do_export`, `GCode::export_layer_filaments`, `GCode::check_placeholder_parser_failed`, `GCode::get_extruder_id`, `GCode::get_filament_config_index`, `GCode::get_nozzle_config_index`, `GCode::process_layers`, `GCode::placeholder_parser_process`, `GCode::print_machine_envelope`, `GCode::_print_first_layer_extruder_temperatures`, `emit_custom_gcode_per_print_z`, `skirt_loops_per_extruder_all_printing`, `make_skirt_loops_per_extruder_1st_layer`, `make_skirt_loops_per_extruder_other_layers`, `get_instance_name`, `GCode::compute_farthest_point`, `GCode::generate_timelapse_gcode`, `GCode::process_layer`, `GCode::apply_print_config`, `GCode::append_full_config`, `GCode::set_origin`, `GCode::preamble`, `GCode::change_layer`, `GCode::mass_load_limited_machine_acceleration`, `GCode::extrude_loop`, `GCode::extrude_multi_path`, `GCode::extrude_entity`, `GCode::extrude_path`, `GCode::extrude_perimeters`, `GCode::extrude_infill`, `GCode::extrude_support`, `GCode::GCodeOutputStream::flush`, `GCode::GCodeOutputStream::write`, `GCode::calc_max_volumetric_speed`, `GCode::_extrude`, `GCode::travel_to`, `GCode::needs_retraction`, `GCode::retract`, `GCode::update_layer_related_config`, `GCode::update_placeholder_parser_with_variant_params`, `GCode::set_extruder`, `polygon_to_string`, `GCode::set_object_info`, `GCode::gcode_to_point`, `GCode::ObjectByExtruder::Island::Region::append`
+  - added: `GCode::get_filament_config_index`, `GCode::point_to_gcode`, `emitted_xy_after_gcode`, `is_multi_nozzle_printer`, `hotend_id_for_gcode_placeholder`, `nozzle_id_for_gcode_placeholder`, `first_hotend_id_for_gcode_placeholder`, `first_nozzle_id_for_gcode_placeholder`, `Wipe::calculateWipeRetractionLengths`, `Wipe::update_path`, `custom_gcode_line_has_xy_parameter`, `custom_gcode_motion_state_changes`, `WipeTowerIntegration::transform_wt2_pt`, `WipeTowerIntegration::shared_printable_area`, `WipeTowerIntegration::travel_to_tower_gap`, `WipeTowerIntegration::tower_height_tag`, `wrap_custom_gcode_for_fan_mover`, `WipeTowerIntegration::append_tcr2`, `GCode::PlaceholderParserIntegration::reset`, `GCode::PlaceholderParserIntegration::init`, `GCode::PlaceholderParserIntegration::update_from_gcodewriter`, `GCode::PlaceholderParserIntegration::validate_output_vector_variables`, `belt_object_layer_prints_something`, `GCode::wipe_tower_type`, `set_mass_locator`, `total_toolchanges_from_ordering`, `resolve_total_toolchanges`, `get_imex_active_tools`, `GCode::cur_extruder_index`, `prepares_overhang_estimator`, `precompute_overhang_layers`, `precomputed_layers_source`, `overhang_fan_enabled`, `find_start_point`, `sanitize_instance_name`, `GCode::generate_skirt`, `find_skirt_brim_group_idx`, `GCode::generate_object_skirt_group`, `GCode::generate_object_brim`, `GCode::process_layer_change_gcode`, `GCode::process_belt_brim_layer`, `GCode::emit_belt_brim_bands`, `GCode::timelapse_gcode_config`, `GCode::capture_toolchange_position`, `GCode::synchronize_toolchange_position`, `GCode::_needSAFC`, `overhang_fan_overlap_threshold`, `overhang_fan_active`, `GCode::belt_cut_at_band_edges`, `GCode::_extrude_piece`, `GCode::extrusion_role_to_string_for_parser`, `GCode::interpolate_value_across_layers`, `GCode::set_filament_pressure_advance`, `GCode::assign_object_label_ids`, `GCode::belt_layer_past_first_layer_band`, `GCode::belt_path_height`, `GCode::belt_height_above_floor`, `GCode::point_to_gcode_quantized`
+- **PresetBundle.cpp**: 54 changed, 75 added, 56 gone
+  - changed: `PresetBundle::construct_full_config`, `PresetBundle::PresetBundle`, `PresetBundle::reset`, `PresetBundle::setup_directories`, `PresetBundle::load_presets`, `PresetBundle::get_preset_differed_for_save`, `PresetBundle::get_differed_values_to_update`, `PresetBundle::get_filament_by_filament_id`, `PresetBundle::load_project_embedded_presets`, `PresetBundle::get_current_project_embedded_presets`, `PresetBundle::reset_project_embedded_presets`, `PresetBundle::get_texture_for_printer_model`, `PresetBundle::get_hotend_model_for_printer_model`, `PresetBundle::load_user_presets`, `PresetBundle::import_presets`, `PresetBundle::import_json_presets`, `PresetBundle::save_user_presets`, `PresetBundle::update_user_presets_directory`, `PresetBundle::remove_user_presets_directory`, `PresetBundle::update_system_preset_setting_ids`, `PresetBundle::get_full_flush_matrix`, `PresetBundle::validate_presets`, `PresetBundle::remove_users_preset`, `PresetBundle::load_system_presets_from_json`, `PresetBundle::load_system_models_from_json`, `PresetBundle::load_system_filaments_json`, `PresetBundle::merge_presets`, `PresetBundle::update_system_maps`, `PresetBundle::save_changes_for_preset`, `PresetBundle::load_installed_filaments`, `PresetBundle::load_selections`, `PresetBundle::export_selections`, `PresetBundle::set_num_filaments`, `PresetBundle::update_num_filaments`, `PresetBundle::get_ams_cobox_infos`, `PresetBundle::sync_ams_list`, `PresetBundle::update_filament_multi_color`, `PresetBundle::set_calibrate_printer`, `PresetBundle::get_printer_names_by_printer_type_and_nozzle`, `PresetBundle::check_filament_temp_equation_by_printer_type_and_nozzle_for_mas_tray`, `PresetBundle::get_similar_printer_preset`, `PresetBundle::get_printer_extruder_count`, `PresetBundle::support_different_extruders`, `PresetBundle::full_config_secure`, `PresetBundle::full_fff_config`, `PresetBundle::load_config_file`, `PresetBundle::load_config_file_config`, `PresetBundle::load_vendor_configs_from_json`, `PresetBundle::on_extruders_count_changed`, `PresetBundle::update_multi_material_filament_presets`, `PresetBundle::update_compatible`, `PresetBundle::export_current_configs`, `PresetBundle::set_filament_preset`
+  - added: `legacy_compatible_printers`, `PresetBundle::find_preset_vendor`, `PresetBundle::resolve_preset_config`, `PresetBundle::load_source_vendor`, `PresetBundle::resolve_preset_config_type`, `PresetBundle::resolve_system_preset`, `PresetBundle::get_current_vendor_type`, `PresetBundle::use_bbl_network`, `PresetBundle::use_bbl_device_tab`, `PresetBundle::backup_user_folder`, `PresetBundle::backup_user_folder_to_zip`, `PresetBundle::legacy_user_filament_presets`, `PresetBundle::migrate_legacy_user_filament_presets`, `load_bundle_presets`, `is_single_path_component`, `check_local_bundle`, `PresetBundle::list_local_bundle_ids`, `PresetBundle::reload_local_bundle`, `PresetBundle::apply_vendor_config`, `zip_slashes`, `bed_extension_allowed`, `bed_asset_extension`, `utf8_is_file`, `bed_asset_dest_utf8`, `accepted_bed_zip_name`, `pending_bed_assets`, `stage_bed_asset`, `install_bed_asset`, `is_pending_bed_asset_entry`, `printer_kept_bed_paths`, `append_printer_bed_assets`, `PresetBundle::check_and_fix_user_presets_syncinfo`, `PresetBundle::update_subscribed_presets`, `PresetBundle::save_preset_to_bundle_dir`, `PresetBundle::clear_printer_hold_aliases`, `PresetBundle::load_vendors`, `PresetBundle::get_required_hrc_by_filament_type`, `load_mixed_filament_settings`, `PresetBundle::update_selections`, `PresetBundle::num_mixed_filaments`, `PresetBundle::num_physical_filaments`, `warn_ambiguous_filament_id_match`, `PresetBundle::get_filament_presets_for_machine`, `PresetBundle::get_filament_variant_index`, `PresetBundle::install_slot_filaments`, `PresetBundle::reset_default_nozzle_volume_type`, `PresetBundle::min_filament_count`, `PresetBundle::update_filament_count`, `PresetBundle::project_different_keys`, `PresetBundle::config_from_gcode`, `PresetBundle::selection`, `PresetBundle::restore_selection`, `apply_mixed_config_relocations`, `apply_receiver_mix_relocations`, `PresetBundle::convert_filament_preset_name`, `failed_loading_error`, `PresetBundle::log_errors`, `PresetBundle::resolve_vendor_preset`, `PresetBundle::commit_vendor_preset`, `PresetBundle::install_vendor_entries`, `PresetBundle::install_vendor`, `PresetBundle::read_vendor`, `PresetBundle::parse_vendor_json`, `PresetBundle::install_vendor_read`, `normalize_compatible_field`, `PresetBundle::normalize_compatible_presets`, `PresetBundle::has_errors`, `preset_file_uri`, `PresetBundle::check_preset_references`, `PresetBundle::check_printer_default_materials`, `PresetBundle::check_duplicate_filament_subtypes`, `BundleMetadata::load_from_json`, `BundleMetadata::save_to_json`, `PresetBundle::load_vendor_cache`, `PresetBundle::install_vendor_cache`
+- **PrintConfig.cpp**: 47 changed, 56 added, 57 gone
+  - changed: `ReplaceString`, `is_filament_extruder_override_key`, `get_extruder_index`, `nozzle_diameter_for_filament`, `get_extruder_variant_string`, `get_config_index_base`, `get_nozzle_volume_type_string`, `get_extruder_nozzle_stats`, `PrintConfigDef::init_common_params`, `PrintConfigDef::init_fff_params`, `PrintConfigDef::init_extruder_option_keys`, `PrintConfigDef::init_filament_option_keys`, `PrintConfigDef::init_sla_params`, `PrintConfigDef::handle_legacy`, `min_object_distance`, `DynamicPrintConfig::normalize_fdm`, `DynamicPrintConfig::normalize_fdm_1`, `DynamicPrintConfig::normalize_fdm_2`, `DynamicPrintConfig::set_num_extruders`, `DynamicPrintConfig::set_num_filaments`, `DynamicPrintConfig::validate`, `DynamicPrintConfig::get_filament_type`, `DynamicPrintConfig::is_using_different_extruders`, `DynamicPrintConfig::support_different_extruders`, `DynamicPrintConfig::get_index_for_extruder`, `DynamicPrintConfig::update_values_from_single_to_multi`, `DynamicPrintConfig::update_values_from_multi_to_multi`, `DynamicPrintConfig::update_values_from_multi_to_multi_2`, `DynamicPrintConfig::get_extruder_nozzle_volume_count`, `DynamicPrintConfig::update_values_to_printer_extruders`, `DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments`, `DynamicPrintConfig::update_filament_config_values_for_multiple_extruders`, `DynamicPrintConfig::update_non_diff_values_to_base_config`, `DynamicPrintConfig::update_diff_values_to_child_config`, `update_static_print_config_from_dynamic`, `compute_filament_override_value`, `validate`, `CLIActionsConfigDef::CLIActionsConfigDef`, `CLITransformConfigDef::CLITransformConfigDef`, `CLIMiscConfigDef::CLIMiscConfigDef`, `get_shared_poly`, `get_bed_shape`, `get_bed_shape_with_excluded_area`, `has_skirt`, `get_real_skirt_dist`
+  - added: `get_shaper_type_values_for_flavor`, `find_variant_index`, `map_variant_indices`, `PrintConfigDef::handle_legacy_composite`, `extend_extruder_variant`, `DynamicPrintConfig::has_multi_variant_filament`, `set_variant_override`, `normalize_filament_values_to_variants`, `set_filament_dev_options`, `resize_mixed_filament_metadata`, `ensure_process_variant_columns`, `gather_option_values`, `normalize_stride2_floats`, `log_normalize_legacy_vector_size`, `ReadOnlySlicingStatesConfigDef::ReadOnlySlicingStatesConfigDef`, `ReadWriteSlicingStatesConfigDef::ReadWriteSlicingStatesConfigDef`, `OtherSlicingStatesConfigDef::OtherSlicingStatesConfigDef`, `PrintStatisticsConfigDef::PrintStatisticsConfigDef`, `ObjectsInfoConfigDef::ObjectsInfoConfigDef`, `DimensionsConfigDef::DimensionsConfigDef`, `TemperaturesConfigDef::TemperaturesConfigDef`, `TimestampsConfigDef::TimestampsConfigDef`, `OtherPresetsConfigDef::OtherPresetsConfigDef`, `CustomGcodeSpecificConfigDef::CustomGcodeSpecificConfigDef`, `placement_bed_shape`, `looks_like_bed_exclusion_volume_syntax`, `parse_double_token`, `parse_z_range_token`, `parse_exclude_polygon_points`, `append_legacy_bed_exclude_regions`, `append_bed_exclusion_volume_regions`, `has_nonempty_string`, `collision_volumes_configured`, `parse_master_bed_excluded_regions`, `project_bed_material_keepouts`, `resolve_bed_excluded_regions`, `bed_exclusion_extruder_count`, `flatten_bed_excluded_regions`, `bed_exclusion_extruder_for_filament`, `get_bed_excluded_regions_by_extruder`, `get_bed_excluded_regions`, `is_bed_exclusion_volume_syntax`, `is_valid_bed_exclude_volumes_string`, `append_bed_exclude_volumes`, `has_bed_exclude_volumes`, `active_bed_exclude_volume_mode`, `get_bed_excluded_area`, `is_XL_printer`
+- **Print.cpp**: 73 changed, 22 added, 23 gone
+  - changed: `Print::clear`, `Print::invalidate_state_by_config_options`, `Print::set_calib_params`, `Print::object_extruders`, `Print::support_material_extruders`, `Print::extruders`, `Print::max_allowed_layer_height`, `Print::has_infinite_skirt`, `Print::has_skirt`, `Print::layers_sorted_for_object`, `Print::sequential_print_clearance_valid`, `layered_print_cleareance_valid`, `Print::check_multi_filaments_compatibility`, `Print::is_dynamic_group_reorder`, `Print::get_filament_config_indx`, `Print::update_filament_self_index_cache`, `Print::get_nozzle_config_index`, `Print::get_config_index`, `Print::validate`, `Print::skirt_first_layer_height`, `Print::brim_flow`, `Print::skirt_flow`, `PrintObject::set_shared_object`, `PrintObject::clear_shared_object`, `PrintObject::copy_layers_from_shared_object`, `PrintObject::copy_layers_overhang_from_shared_object`, `PrintObject::get_first_layer_bbox`, `getObjectExtruderMap`, `Print::process`, `Print::export_gcode`, `Print::_make_skirt`, `Print::first_layer_islands`, `Print::first_layer_wipe_tower_corners`, `Print::translate_to_print_space`, `Print::get_filament_temp_type`, `Print::get_hrc_by_nozzle_type`, `Print::get_incompatible_filaments_by_nozzle`, `Print::update_filament_maps_to_config`, `Print::update_to_config_by_nozzle_group_result`, `Print::get_physical_unprintable_filaments`, `Print::get_filament_unprintable_flow`, `Print::get_extruder_printable_polygons`, `Print::get_extruder_unprintable_polygons`, `Print::get_extruder_shared_printable_polygon`, `Print::has_wipe_tower`, `compacted_tower_footprint_padding`, `compacted_wipe_tower_zone`, `compacted_wipe_tower_clearance`, `estimated_wipe_tower_footprint`, `Print::compacted_wipe_tower_clearance_valid`, `Print::validate_compacted_wipe_tower_clearance`, `Print::_make_wipe_tower`, `Print::output_filename`, `Print::set_gcode_file_ready`, `Print::set_gcode_file_invalidated`, `Print::export_gcode_from_previous_file`, `PrintStatistics::config`, `PrintStatistics::placeholders`, `to_json`, `convert_extrusion_to_json`, `from_json`, `convert_extrusion_from_json`, `convert_layer_region_from_json`, `extract_support_layer`, `Print::export_cached_data`, `Print::load_cached_data`, `PrintInstance::get_convex_hull_2d`, `FakeWipeTower::getTrueExtrusionLayersFromWipeTower`, `WipeTowerData::construct_mesh`, `Print::set_nozzle_group_result`
+  - added: `translated_bed_exclusion_volumes`, `translated_bed_exclusion_volumes_by_extruder`, `intersects_bed_exclusion_purpose`, `colliding_bed_exclusion`, `full_height_bed_exclusion_polygons`, `Print::append_model_object_extruders`, `Print::append_support_extruders`, `Print::append_tool_change_extruders`, `Print::append_wipe_tower_extruder`, `Print::has_tilted_belt`, `Print::has_belt_brim`, `compacted_tower_print_instance_hull`, `Print::check_multi_filament_valid`, `Print::slicing_errors_message`, `Print::validate_wipe_tower_layering`, `Print::wipe_tower_certain_before_slicing`, `Print::update_imex_slice_offset`, `Print::collect_filament_variant_uses`, `Print::get_model_name`, `Print::get_plate_number_formatted`, `Print::reload_gcode_moves`, `Print::object_skirt_offset`
+- **Model.cpp**: 67 changed, 25 added, 35 gone
+  - changed: `Model::read_from_step`, `add_textured_mesh_to_model`, `Model::read_from_file`, `Model::read_from_archive`, `Model::clear_objects`, `Model::update_print_volume_state`, `Model::duplicate_objects_grid`, `Model::looks_like_multipart_object`, `Model::convert_multipart_object`, `Model::convert_from_imperial_units`, `Model::convert_from_meters`, `Model::adjust_min_z`, `Model::get_auxiliary_file_temp_path`, `Model::get_backup_path`, `Model::remove_backup_path_if_exist`, `Model::set_backup_path`, `Model::load_from`, `ModelObject::delete_volume`, `ModelObject::is_fuzzy_skin_painted`, `ModelObject::sort_volumes`, `ModelObject::raw_indexed_triangle_set`, `ModelObject::instance_bounding_box`, `ModelObject::instance_convex_hull_bounding_box`, `ModelObject::convex_hull_2d`, `ModelObject::ensure_on_bed`, `ModelObject::translate`, `ModelObject::convert_units`, `ModelObject::split`, `ModelObject::merge_volumes`, `ModelObject::bake_xy_rotation_into_meshes`, `ModelObject::get_instance_min_z`, `ModelObject::get_instance_max_z`, `ModelObject::update_instances_print_volume_state`, `ModelObject::print_info`, `ModelObject::get_object_stl_stats`, `ModelVolume::reset_extra_facets`, `ModelVolume::get_extruders`, `ModelVolume::update_extruder_count`, `ModelVolume::update_extruder_count_when_delete_filament`, `ModelVolume::calculate_convex_hull_2d`, `ModelVolume::type_from_string`, `ModelVolume::type_to_string`, `ModelVolume::split`, `ModelObject::scale_to_fit`, `ModelVolume::assign_new_unique_ids_recursive`, `ModelInstance::transform_mesh`, `ModelInstance::transform_bounding_box`, `ModelInstance::transform_vector`, `Model::setPrintSpeedTable`, `Model::setExtruderParams`, `get_real_filament_id`, `Model::obj_import_vertex_color_deal`, `Model::obj_import_face_color_deal`, `Model::findMaxSpeed`, `Model::getThermalLength`, `ModelInstance::get_auto_brim_width`, `ModelInstance::convex_hull_2d`, `getadhesionCoeff`, `ModelInstance::get_arrange_polygon`, `FacetsAnnotation::set`, `FacetsAnnotation::reset`, `FacetsAnnotation::get_triangle_as_string`, `FacetsAnnotation::set_triangle_from_string`, `FacetsAnnotation::equals`, `check_model_ids_validity`
+  - added: `Model::bounding_box_approx`, `Model::bounding_box_exact`, `Model::max_z`, `Model::is_fuzzy_skin_painted`, `ModelObject::min_z`, `ModelObject::max_z`, `ModelObject::update_min_max_z`, `ModelVolume::save_painting`, `ModelVolume::restore_painting`, `ModelObject::has_solid_mesh`, `ModelVolume::repair`, `ModelVolume::get_extruders_from_multi_material_painting`, `clip_polygon_by_signed_distance`, `triangulated_prism_footprints`, `triangle_bbox_intersects_prism_footprint`, `clip_model_triangle_to_prism`, `polygon_3d_area2`, `append_clipped_polygon`, `mesh_contains_point_linear`, `ModelInstance::intersects_bed_exclude_region`, `ModelInstance::intersects_bed_exclude_regions`, `ModelInstance::calc_print_volume_state`, `FacetsAnnotation::remap_states`, `model_fuzzy_skin_data_changed`, `remap_model_filament_slots`
+- **Preset.cpp**: 63 changed, 28 added, 12 gone
+  - changed: `get_version_from_json`, `get_values_from_json`, `guess_config_file_type`, `VendorProfile::from_ini`, `extend_default_config_length`, `Preset::normalize`, `Preset::remove_invalid_keys`, `Preset::load_info`, `Preset::save_info`, `Preset::remove_files`, `Preset::save`, `Preset::reload`, `is_compatible_with_print`, `is_compatible_with_printer`, `Preset::set_visible_from_appconfig`, `Preset::get_printer_type`, `Preset::get_current_printer_type`, `Preset::get_default_bed_type`, `PresetCollection::reset`, `PresetCollection::load_presets`, `PresetCollection::get_preset_differed_for_save`, `PresetCollection::get_differed_values_to_update`, `PresetCollection::load_project_embedded_presets`, `PresetCollection::get_project_embedded_presets`, `PresetCollection::reset_project_embedded_presets`, `PresetCollection::set_sync_info_and_save`, `PresetCollection::save_user_presets`, `PresetCollection::load_user_preset`, `PresetCollection::update_after_user_presets_loaded`, `PresetCollection::validate_preset`, `profile_print_params_same`, `PresetCollection::load_external_preset`, `PresetCollection::clone_presets`, `PresetCollection::clone_presets_for_printer`, `PresetCollection::clone_presets_for_filament`, `PresetCollection::save_current_preset`, `PresetCollection::delete_current_preset`, `PresetCollection::delete_preset`, `PresetCollection::get_selected_preset_parent`, `PresetCollection::get_preset_parent`, `PresetCollection::get_preset_base`, `PresetCollection::is_alias_exist`, `PresetCollection::find_preset`, `PresetCollection::first_visible_idx`, `PresetCollection::update_compatible_internal`, `add_correct_opts_to_diff`, `deep_diff`, `PresetCollection::select_preset_by_name`, `PresetCollection::select_preset_by_name_strict`, `PresetCollection::merge_presets`, `PresetCollection::update_vendor_ptrs_after_copy`, `PresetCollection::update_map_system_profile_renamed`, `PresetCollection::set_custom_preset_alias`, `PresetCollection::set_printer_hold_alias`, `PresetCollection::path_for_preset`, `PhysicalPrinter::save`, `PhysicalPrinterCollection::load_printers`, `PhysicalPrinterCollection::load_printers_from_presets`, `PhysicalPrinterCollection::delete_printer`, `PhysicalPrinterCollection::delete_selected_printer`, `system_printer_hotend_model`
+  - added: `is_compatible_with_printer`, `parse_preset_name`, `get_preset_canonical_name`, `user_presets_lock_path`, `remove_preset_files`, `get_preset_bare_name`, `detect_origin_from_path`, `extend_parent_extruders_to_child`, `pad_printer_variant_vectors`, `generate_preset_setting_id`, `Preset::load_external_config`, `Preset::plugin_overrides_key`, `PresetCollection::canonical_preset_name`, `PresetCollection::PresetFilesOnDisk::read`, `PresetCollection::resolve_user_preset`, `PresetCollection::commit_user_preset`, `read_user_preset_file`, `PresetCollection::legacy_user_filament_presets`, `PresetCollection::write_legacy_user_filament_preset`, `PresetCollection::apply_legacy_user_filament_presets`, `PresetCollection::get_user_presets_for_printer`, `PresetCollection::add_detached_preset`, `PresetCollection::check_and_fix_syncinfo`, `PresetCollection::find_preset2`, `PresetCollection::first_visible_idx_by_type`, `PresetCollection::filament_id_by_type`, `is_edited_as_whole_list`, `PresetCollection::update_library_profile_excluded_from`
+- **Model.hpp**: 52 changed, 32 added, 20 gone
+  - changed: `CutConnector::CutConnector`, `CutConnector::serialize`, `ModelObject::invalidate_bounding_box`, `ModelObject::ModelObject`, `ModelObject::save`, `ModelObject::load`, `FacetsAnnotation::empty`, `FacetsAnnotation::reserve`, `FacetsAnnotation::shrink_to_fit`, `ModelVolume::CutInfo::CutInfo`, `ModelVolume::mesh_ptr`, `ModelVolume::set_mesh`, `ModelVolume::reset_mesh`, `ModelVolume::is_svg`, `ModelVolume::set_offset`, `ModelVolume::set_rotation`, `ModelVolume::set_scaling_factor`, `ModelVolume::set_mirror`, `ModelVolume::is_text`, `ModelVolume::set_new_unique_id`, `ModelVolume::ModelVolume`, `ModelVolume::load`, `ModelVolume::save`, `Model::load`, `Model::save`, `ModelVolume::set_transformation`, `ModelInstance::set_transformation`, `ModelInstance::set_assemble_transformation`, `ModelInstance::set_assemble_from_transform`, `ModelInstance::set_assemble_offset`, `ModelInstance::set_scaling_factor`, `ModelInstance::rotate`, `ModelInstance::apply_arrange_result`
+  - added: `ModelVolume::get_offset`, `ModelVolume::get_rotation`, `ModelVolume::set_rotation`, `ModelVolume::get_scaling_factor`, `ModelVolume::get_mirror`, `ModelInstance::get_offset`, `ModelInstance::get_rotation`, `ModelInstance::set_rotation`, `ModelInstance::get_scaling_factor`, `ModelInstance::get_mirror`, `is_precise_seam`, `is_precise_seam_strong`, `is_precise_seam_weak`, `ModelObject::copy_transformation_caches`, `FacetsAnnotation::set_data`, `ModelVolume::texture_displacement_facets_ids_valid`, `ModelVolume::texture_displacement_facets_ids_invalid`, `ModelVolume::texture_displacement_facets_all_empty`, `ModelVolume::has_texture_uv`, `ModelVolume::reset_texture_uv`, `ModelVolume::is_precise_seam`, `ModelVolume::is_precise_seam_strong`, `ModelVolume::is_precise_seam_weak`, `ModelVolume::clear_cache`, `ModelVolume::get_matrix_no_offset`, `ModelVolume::is_fuzzy_skin_painted`, `ModelVolume::is_texture_displacement_painted`, `ModelVolume::is_any_painted`, `ModelInstance::get_assemble_offset`, `ModelInstance::get_offset_to_assembly`, `ModelInstance::get_matrix_no_offset`, `ModelInstance::update_print_volume_state`
+- **Format/bbs_3mf.cpp**: 59 changed, 6 added, 24 gone
+  - changed: `parse_int_list`, `PlateData::parse_filament_info`, `_BBS_3MF_Importer::Geometry::swap`, `_BBS_3MF_Importer::Geometry::reset`, `_BBS_3MF_Importer::CurrentObject::reset`, `_BBS_3MF_Importer::ObjectImporter::_stop_object_xml_parser`, `_BBS_3MF_Importer::ObjectImporter::extract_object_model`, `_BBS_3MF_Importer::~_BBS_3MF_Importer`, `_BBS_3MF_Importer::load_model_from_file`, `_BBS_3MF_Importer::get_thumbnail`, `_BBS_3MF_Importer::load_gcode_3mf_from_stream`, `_BBS_3MF_Importer::_load_model_from_file`, `_BBS_3MF_Importer::_extract_xml_from_archive`, `_BBS_3MF_Importer::_extract_cut_information_from_archive`, `_BBS_3MF_Importer::_extract_project_config_from_archive`, `_BBS_3MF_Importer::_extract_project_embedded_presets_from_archive`, `_BBS_3MF_Importer::_extract_auxiliary_file_from_archive`, `_BBS_3MF_Importer::_extract_file_from_archive`, `_BBS_3MF_Importer::_extract_brim_ear_points_from_archive`, `_BBS_3MF_Importer::_extract_filament_sequence_from_archive`, `_BBS_3MF_Importer::_handle_start_model_xml_element`, `_BBS_3MF_Importer::_handle_end_model_xml_element`, `_BBS_3MF_Importer::_handle_start_config_xml_element`, `_BBS_3MF_Importer::_handle_start_model`, `_BBS_3MF_Importer::_handle_end_model`, `_BBS_3MF_Importer::_handle_start_object`, `_BBS_3MF_Importer::_handle_start_color`, `_BBS_3MF_Importer::_handle_start_vertex`, `_BBS_3MF_Importer::_handle_start_triangles`, `_BBS_3MF_Importer::_handle_start_triangle`, `_BBS_3MF_Importer::_handle_start_item`, `_BBS_3MF_Importer::_handle_end_metadata`, `_BBS_3MF_Importer::_apply_transform`, `_BBS_3MF_Importer::_handle_start_config_object`, `_BBS_3MF_Importer::_handle_start_config_volume`, `_BBS_3MF_Importer::_handle_start_config_metadata`, `_BBS_3MF_Importer::_handle_start_config_filament`, `_BBS_3MF_Importer::_handle_start_config_warning`, `_BBS_3MF_Importer::_handle_start_config_nozzle`, `_BBS_3MF_Importer::_handle_start_assemble_item`, `_BBS_3MF_Importer::_handle_start_text_info_item`, `_BBS_3MF_Importer::_generate_current_object_list`, `_BBS_3MF_Importer::_generate_volumes_new`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_object`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_color`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_vertex`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangles`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangle`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_model_xml_element`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_end_model_xml_element`, `_BBS_3MF_Exporter::save_model_to_file`, `_BBS_3MF_Exporter::save_object_mesh`, `_BBS_3MF_Exporter::_save_model_to_file`, `_BBS_3MF_Exporter::_add_file_to_archive`, `_BBS_3MF_Exporter::_add_content_types_file_to_archive`, `_BBS_3MF_Exporter::_add_thumbnail_file_to_archive`, `_BBS_3MF_Exporter::_add_bbox_file_to_archive`, `_BBS_3MF_Exporter::_add_relationships_file_to_archive`, `_BBS_3MF_Exporter::_add_model_file_to_archive`
+  - added: `is_published_3mf_flag`, `_BBS_3MF_Importer::_is_published_3mf`, `_BBS_3MF_Importer::_apply_texture_displacement`, `TextConfigurationSerialization::get_type`, `TextConfigurationSerialization::get_name`, `_BBS_3MF_Importer::_handle_start_text_configuration`
+- **GCode/WipeTower2.cpp**: 0 changed, 62 added, 0 gone
+  - added: `align_round`, `align_ceil`, `align_floor`, `is_valid_gcode`, `chamfer_polygon`, `rounding_polygon`, `rounding_rectangle`, `scale_polygon`, `unscale_polygon`, `generate_rectange`, `Segment::Segment`, `Segment::is_valid`, `generate_rectange_polygon`, `volume_to_length`, `length_to_volume`, `WipeTowerWriter2::WipeTowerWriter2`, `WipeTowerWriter2::x`, `WipeTowerWriter2::y`, `WipeTowerWriter2::start_pos_rotated`, `WipeTowerWriter2::pos_rotated`, `WipeTowerWriter2::rotated`, `WipeTowerWriter2::elapsed_time`, `WipeTowerWriter2::get_and_reset_used_filament_length`, `WipeTowerWriter2::spiral_flat_ironing`, `WipeTowerWriter2::generate_path`, `WipeTowerWriter2::set_format_X`, `WipeTowerWriter2::set_format_Y`, `WipeTowerWriter2::set_format_Z`, `WipeTowerWriter2::set_format_E`, `WipeTowerWriter2::set_format_F`, `WipeTowerWriter2::set_format_I`, `WipeTowerWriter2::set_format_J`, `WipeTowerWriter2::rotate`, `WipeTower2::construct_tcr`, `WipeTower2::use_gap_wall`, `WipeTower2::wait_for_temp_enabled`, `WipeTower2::WipeTower2`, `WipeTower2::set_extruder`, `WipeTower2::prime`, `WipeTower2::tool_change`, `WipeTower2::toolchange_Unload`, `WipeTower2::toolchange_Change`, `WipeTower2::toolchange_Load`, `WipeTower2::toolchange_Wipe`, `WipeTower2::finish_layer`, `WipeTower2::get_wipe_tower_cone_base`, `WipeTower2::cone_base_polygon`, `WipeTower2::extract_wipe_volumes`, `WipeTower2::estimate_semm_flush_volume`, `get_wipe_depth`, `WipeTower2::plan_toolchange`, `WipeTower2::set_toolchange`, `WipeTower2::plan_tower`, `WipeTower2::save_on_last_wipe`, `WipeTower2::first_toolchange_to_nonsoluble_nonsupport`, `merge_tcr`, `WipeTower2::compute_wall_skip_points`, `WipeTower2::generate`, `WipeTower2::get_z_and_depth_pairs`, `WipeTower2::generate_rib_polygon`, `WipeTower2::generate_support_rib_wall`, `WipeTower2::generate_support_cone_wall`
+- **GCode/WipeTower.cpp**: 45 changed, 16 added, 47 gone
+  - changed: `compute_compacted_wipe_tower_z`, `WipeTowerWriter::WipeTowerWriter`, `WipeTowerWriter::set_normal_acceleration`, `WipeTowerWriter::set_travel_acceleration`, `WipeTowerWriter::set_acceleration_impl`, `WipeTower::construct_tcr`, `WipeTower::construct_block_tcr`, `WipeTower::WipeTower`, `WipeTower::set_extruder`, `WipeTower::get_next_pos`, `WipeTower::tool_change`, `WipeTower::toolchange_Change`, `WipeTower::toolchange_Wipe`, `WipeTower::set_for_wipe_tower_writer`, `WipeTower::finish_layer`, `WipeTower::set_toolchange`, `WipeTower::plan_toolchange`, `WipeTower::plan_tower`, `WipeTower::is_need_reverse_travel`, `WipeTower::merge_tcr`, `WipeTower::get_all_wall_skip_points`, `WipeTower::get_wall_skip_points`, `WipeTower::tool_change_new`, `WipeTower::ramming`, `WipeTower::finish_layer_new`, `WipeTower::finish_block`, `WipeTower::finish_block_solid`, `WipeTower::toolchange_wipe_new`, `WipeTower::get_block_by_category`, `WipeTower::add_depth_to_block`, `WipeTower::get_filament_category`, `WipeTower::set_nozzle_last_layer_id`, `WipeTower::update_all_layer_depth`, `WipeTower::generate_wipe_tower_blocks`, `WipeTower::calc_block_infill_gap`, `WipeTower::plan_tower_new`, `WipeTower::get_wall_filament_for_all_layer`, `WipeTower::generate_new`, `WipeTower::generate`, `WipeTower::only_generate_out_wall`, `WipeTower::generate_rib_polygon`, `WipeTower::generate_support_wall_new`, `WipeTower::get_floating_area`, `WipeTower::need_thick_bridge_flow`, `WipeTower::get_block_gap_width`
+  - added: `wipe_tower_sparse_layers_combined`, `wipe_tower_layer_is_combined_away`, `combine_sparse_wipe_tower_layers`, `at_or_front`, `construct_gap_for_skip_points`, `flush_planner_queue_command`, `wait_command`, `WipeTower::estimate_brim_real_width`, `WipeTower::get_wrapping_detection_depth`, `WipeTower::nozzle_change_perimeter_width`, `WipeTower::estimate_tower_blocks_depth`, `WipeTower::rib_footprint_side`, `WipeTower::estimate_rib_tower_bbox_side`, `WipeTower::move_box_inside_polygon`, `WipeTower::set_accelerations`, `WipeTower::layer_is_printed`
+- **GCodeWriter.cpp**: 34 changed, 23 added, 13 gone
+  - changed: `GCodeWriter::apply_print_config`, `GCodeWriter::set_extruders`, `GCodeWriter::set_temperature`, `GCodeWriter::set_chamber_temperature`, `GCodeWriter::set_pressure_advance`, `GCodeWriter::set_jerk_xy`, `GCodeWriter::reset_e`, `GCodeWriter::update_progress`, `GCodeWriter::toolchange_prefix`, `GCodeWriter::toolchange`, `GCodeWriter::set_speed`, `GCodeWriter::travel_to_xy`, `GCodeWriter::lazy_lift`, `GCodeWriter::eager_lift`, `GCodeWriter::travel_to_xyz`, `GCodeWriter::travel_to_z`, `GCodeWriter::_travel_to_z`, `GCodeWriter::_spiral_travel_to_z`, `GCodeWriter::will_move_z`, `GCodeWriter::extrude_to_xy`, `GCodeWriter::extrude_arc_to_xy`, `GCodeWriter::extrude_to_xyz`, `GCodeWriter::retract`, `GCodeWriter::retract_for_toolchange`, `GCodeWriter::_retract`, `GCodeWriter::unretract`, `GCodeWriter::get_extruder_retracted_length`, `GCodeWriter::set_fan`, `GCodeWriter::set_additional_fan`, `GCodeWriter::set_exhaust_fan`, `GCodeWriter::add_object_end_labels`, `GCodeWriter::set_extruder`, `GCodeWriter::init_extruder`
+  - added: `GCodeWriter::set_temperature`, `GCodeWriter::set_speed`, `GCodeWriter::extrude_to_xy`, `GCodeWriter::extrude_arc_to_xy`, `GCodeWriter::extrude_to_xyz`, `GCodeWriter::must_skip_lift_now`, `GCodeWriter::point_on_first_layer`, `GCodeWriter::set_axis_remap`, `GCodeWriter::set_build_volume_max`, `GCodeWriter::set_kinematics`, `GCodeWriter::has_axis_remap`, `GCodeWriter::apply_axis_remap`, `GCodeWriter::supports_separate_travel_acceleration`, `GCodeWriter::active_printable_area`, `GCodeWriter::spiral_lift_fits_printable_area`, `GCodeWriter::set_acceleration_internal`, `GCodeWriter::append_klipper_accel_to_decel`, `GCodeWriter::set_accel_and_jerk`, `GCodeWriter::set_junction_deviation`, `GCodeWriter::set_input_shaping`, `GCodeWriter::enable_power_loss_recovery`, `GCodeWriter::planned_travel_z`, `GCodeWriter::extrude_arc_as_polyline`
+- **utils.cpp**: 17 changed, 40 added, 9 gone
+  - changed: `set_data_dir`, `debug_out_path`, `rename`, `rename_file`, `copy_file_linux`, `copy_file`, `copy_framework`, `is_shapes_dir`, `header_slic3r_generated`, `header_gcodeviewer_generated`, `format_diameter_to_str`, `log_memory_info`, `set_logging_level`, `level_string_to_boost`, `get_logging_level`, `RunOnInit::RunOnInit`, `set_log_path_and_level`
+  - added: `write_file_atomically`, `set_logging_file`, `trace`, `set_custom_gcodes_dir`, `xdg_config_dir`, `is_running_in_flatpak`, `wayland_socket_available`, `default_data_dir`, `handy_models_dir`, `shutdown_console_logging`, `get_log_file_name`, `write_whole_file`, `write_in_place`, `is_path_within_root`, `is_symlink_target_within_root`, `is_absolute_path_within_root`, `is_safe_to_open_file_name`, `get_utf8_sequence_length`, `download_marker_path`, `find_unused_filename`, `per_user_temp_id`, `per_user_temp_dir`, `resolve_cli_input_path`, `format_memsize`, `copy_directory_recursively`, `cache_covers`, `is_vendor_installed`, `installed_vendor_version`, `remove_installed_vendor`, `vendor_names_in`, `installable_cache_version`, `resource_vendor_version`, `install_vendor_bundles_from_resources`, `check_layer_id_pattern`, `extended_path`, `is_printables_link`, `is_makerworld_link`, `is_thingiverse_link`, `sanitize_filename`
+- **PrintConfig.hpp**: 8 changed, 45 added, 1 gone
+  - changed: `is_auto_filament_map_mode`, `get_valid_nozzle_volume_type`, `bed_type_to_gcode_string`, `get_bed_temp_key`, `get_bed_temp_1st_layer_key`, `StaticPrintConfig::StaticCache::finalize`, `CLASS_NAME`, `load`
+  - added: `is_separable_infill_pattern`, `is_octree_infill_pattern`, `is_adaptive_infill_pattern`, `is_smoothable_infill_pattern`, `any_enabled`, `FilamentVariantUse::operator<`, `DynamicPrintConfig::handle_legacy_composite`, `DynamicPrintAndCLIConfig::DynamicPrintAndCLIConfig`, `DynamicPrintAndCLIConfig::def`, `DynamicPrintAndCLIConfig::PrintAndCLIConfigDef::PrintAndCLIConfigDef`, `DynamicPrintAndCLIConfig::PrintAndCLIConfigDef::~PrintAndCLIConfigDef`, `BedExcludeRegion::is_collision_volume`, `ModelConfig::reset`, `ModelConfig::assign_config`, `ModelConfig::apply`, `ModelConfig::apply_only`, `ModelConfig::set_key_value`, `ModelConfig::set`, `ModelConfig::set_deserialize`, `ModelConfig::erase`, `ModelConfig::empty`, `ModelConfig::size`, `ModelConfig::cbegin`, `ModelConfig::cend`, `ModelConfig::keys`, `ModelConfig::has`, `ModelConfig::option`, `ModelConfig::opt_int`, `ModelConfig::extruder`, `ModelConfig::opt_float`, `ModelConfig::get_abs_value`, `ModelConfig::opt_serialize`, `ModelConfig::timestamp`, `ModelConfig::timestamp_matches`, `ModelConfig::touch`, `ModelConfig::serialize`, `get_flush_volumes_matrix`, `set_flush_volumes_matrix`, `has_zero_flush_volume_for_used_filaments`
+- **PrintObject.cpp**: 32 changed, 20 added, 30 gone
+  - changed: `PrintObject::~PrintObject`, `PrintObject::set_instances`, `PrintObject::all_regions`, `PrintObject::detect_extruder_geometric_unprintables`, `PrintObject::make_perimeters`, `PrintObject::prepare_infill`, `PrintObject::infill`, `PrintObject::detect_overhangs_for_lift`, `PrintObject::generate_support_material`, `PrintObject::simplify_extrusion_path`, `PrintObject::prepare_adaptive_infill_data`, `PrintObject::clear_layers`, `PrintObject::clear_support_layers`, `PrintObject::add_tree_support_layer`, `PrintObject::invalidate_state_by_config_options`, `PrintObject::invalidate_step`, `PrintObject::invalidate_all_steps`, `PrintObject::detect_surfaces_type`, `PrintObject::process_external_surfaces`, `apply_to_print_region_config`, `region_config_from_model_volume`, `PrintObject::update_slicing_parameters`, `PrintObject::slicing_parameters`, `PrintObject::object_extruders`, `PrintObject::update_layer_height_profile`, `PrintObject::get_instances_shift_without_plate_offset`, `PrintObject::clip_fill_surfaces`, `PrintObject::discover_horizontal_shells`, `PrintObject::combine_infill`, `PrintObject::_generate_support_material`, `PrintObject::remove_bridges_from_contacts`, `PrintObject::project_and_append_custom_facets`
+  - added: `create_polyholes`, `PrintObject::_transform_hole_to_polyholes`, `PrintObject::need_z_contouring`, `PrintObject::contour_z`, `PrintObject::generate_belt_brim`, `PrintObject::estimate_curled_extrusions`, `separated_body_at`, `split_mesh_by_body`, `PrintObject::prepare_adaptive_infill_fields`, `PrintObject::has_belt_brim`, `PrintObject::belt_brim_filament`, `PrintObject::clear_belt_brim`, `PrintObject::set_belt_brim`, `PrintObject::discover_vertical_shells`, `debug_draw`, `prints_dense`, `PrintObject::bridge_over_infill`, `clamp_exturder_to_default`, `clamp_feature_filament_to_valid`, `PrintObject::printing_extruders`
+- **GCode/ToolOrdering.cpp**: 33 changed, 18 added, 18 gone
+  - changed: `check_filament_printable_after_group`, `LayerTools::extruder`, `calc_max_layer_height`, `calc_filament_change_info_by_toolorder`, `ToolOrdering::handle_dontcare_extruder`, `ToolOrdering::sort_and_build_data`, `ToolOrdering::ToolOrdering`, `ToolOrdering::generate_first_layer_tool_order`, `ToolOrdering::collect_extruders`, `ToolOrdering::fill_wipe_tower_partitions`, `ToolOrdering::collect_extruder_statistics`, `ToolOrdering::cal_max_additional_fan`, `ToolOrdering::cal_non_support_filaments`, `build_nozzle_groups`, `build_default_nozzle_list`, `build_filament_group_context`, `prepare_flush_matrices`, `refine_groups_by_Nozzle_State`, `VectorHash::operator()`, `plan_filament_mapping_and_order_by_combo_ranges`, `ToolOrdering::get_recommended_filament_maps`, `ToolOrdering::get_filament_change_stats`, `ToolOrdering::resolve_mixed_filaments`, `ToolOrdering::reorder_extruders_for_minimum_flush_volume`, `ToolOrdering::mark_skirt_layers`, `ToolOrdering::assign_custom_gcodes`, `WipingExtrusions::set_extruder_override`, `WipingExtrusions::mark_wiping_extrusions`, `WipingExtrusions::ensure_perimeters_infills_order`
+  - added: `LayerTools::wall_extruder_id`, `LayerTools::sparse_infill_filament_id`, `LayerTools::internal_solid_filament_id`, `region_filament`, `calc_min_layer_height`, `ToolOrdering::insert_wipe_tower_extruder`, `apply_first_layer_order`, `ToolOrdering::cal_most_used_extruder`, `generate_combinations`, `get_flush_volume`, `cfg_bool`, `cfg_float`, `can_swap_extruder_groups`, `apply_master_extruder_preference`, `build_group_result_from_map`, `ToolOrdering::build_sequential_group_result`, `parse_cyclic_order`, `ToolOrdering::is_last_extrusion_layer`
+- **Config.hpp**: 39 changed, 11 added, 1 gone
+  - changed: `operator==`, `operator<`, `ConfigOptionSingle::ConfigOptionSingle`, `ConfigOptionVector::set_at`, `ConfigOptionVector::set_with_restore`, `ConfigOptionVector::set_with_restore_2`, `ConfigOptionVector::set_only_diff`, `ConfigOptionVector::set_to_index`, `ConfigOptionVector::set_with_nil`, `ConfigOptionVector::resize`, `ConfigOptionVector::overriden_by`, `ConfigOptionVector::apply_override`, `ConfigOptionFloat::operator==`, `ConfigOptionFloat::deserialize`, `ConfigOptionFloatsTempl::is_nil`, `ConfigOptionFloatsTempl::deserialize`, `ConfigOptionFloatsTempl::vectors_equal`, `ConfigOptionInt::deserialize`, `ConfigOptionIntsTempl::is_nil`, `ConfigOptionString::ConfigOptionString`, `ConfigOptionPercent::deserialize`, `ConfigOptionFloatOrPercent::operator==`, `ConfigOptionFloatOrPercent::operator<`, `ConfigOptionFloatOrPercent::deserialize`, `ConfigOptionFloatsOrPercentsTempl::is_nil`, `ConfigOptionPoint::deserialize`, `ConfigOptionPoints::deserialize`, `ConfigOptionPoint3::deserialize`, `ConfigOptionBool::deserialize`, `ConfigOptionBoolsTempl::is_nil`, `ConfigOptionEnumGeneric::set`, `ConfigOptionEnumsGenericTempl::ConfigOptionEnumsGenericTempl`, `ConfigOptionEnumsGenericTempl::set`, `ConfigOptionEnumsGenericTempl::serialize_single_value`, `ConfigOptionDef::load_option_from_archive`, `ConfigOptionDef::save_option_to_archive`, `ConfigBase::option`, `ConfigBase::apply`
+  - added: `ConfigOptionFloat::operator==`, `ConfigOptionFloatsTempl::validate_string`, `ConfigOptionDef::is_scalar`, `ConfigOptionDef::is_plugin_backed`, `ConfigDef::empty`, `ConfigBase::apply_to`, `ConfigBase::handle_legacy_composite`, `ConfigBase::set_resolve_capability_fn`, `DynamicConfig::KeyDifference::is_missing_key`, `DynamicConfig::KeyDifference::is_different_value`, `DynamicConfig::DynamicConfigDifference::is_different`
+- **TriangleSelector.cpp**: 26 changed, 17 added, 12 gone
+  - changed: `TriangleSelector::verify_triangle_neighbors`, `is_point_inside_triangle`, `TriangleSelector::select_unsplit_triangle`, `TriangleSelector::select_patch`, `TriangleSelector::seed_fill_select_triangles`, `TriangleSelector::precompute_all_neighbors_recursive`, `TriangleSelector::precompute_all_neighbors`, `TriangleSelector::append_touching_edges`, `TriangleSelector::bucket_fill_select_triangles`, `TriangleSelector::select_triangle`, `TriangleSelector::child_neighbors`, `TriangleSelector::child_neighbors_propagated`, `TriangleSelector::select_triangle_recursive`, `TriangleSelector::split_triangle`, `TriangleSelector::remove_useless_children`, `TriangleSelector::perform_split`, `TriangleSelector::has_facets`, `TriangleSelector::get_facets`, `TriangleSelector::get_facets_strict`, `TriangleSelector::get_facets_strict_recursive`, `TriangleSelector::get_facets_split_by_tjoints`, `TriangleSelector::get_seed_fill_contour`, `TriangleSelector::get_seed_fill_contour_recursive`, `TriangleSelector::serialize`, `TriangleSelector::deserialize`
+  - added: `Barycentric::Barycentric`, `Barycentric::calc`, `Barycentric::is_point_inside_triangle`, `TriangleSelector::remap_triangle_state`, `split_code_valid`, `TriangleSelector::TriangleSplittingData::update_used_states`, `TriangleSelector::extract_used_facet_states`, `segments_intersect_proj`, `TriangleCursor::TriangleCursor`, `TriangleCursor::build_cursor`, `TriangleCursor::is_mesh_point_inside`, `TriangleCursor::is_edge_inside_cursor`, `TriangleCursor::is_facet_visible`, `TriangleCursor::check_normal`, `TriangleCursor::point_to_line_dist`, `TriangleSelector::remap_painting`
+- **Point.hpp**: 10 changed, 29 added, 3 gone
+  - changed: `Point::Point`, `Point::new_scale`, `has_duplicate_points`, `has_duplicate_successive_points`, `has_duplicate_successive_points_closed`, `PointHash::operator()`, `serialize`
+  - added: `Point::Point`, `operator*`, `lerp`, `serialize`, `Point3::rotate`, `Point::distance_to`, `Point3::Point3`, `Point3::new_scale`, `Point3::operator*`, `Point3::both_comp`, `Point3::any_comp`, `Point3::rotated`, `Point3::rotate_90_degree_ccw`, `Point3::to_point`, `Point3::distance_to`, `append_points`
+- **AppConfig.cpp**: 11 changed, 27 added, 0 gone
+  - changed: `AppConfig::get_hms_host`, `AppConfig::set_defaults`, `AppConfig::load`, `AppConfig::save`, `AppConfig::set_mouse_device`, `AppConfig::get_region`, `AppConfig::get_country_code`, `AppConfig::config_path`
+  - added: `AppConfig::get_stealth_mode`, `AppConfig::get_hide_login_side_panel`, `split_json_config_checksum`, `AppConfig::write_config_file`, `AppConfig::clear_local_machine_access_code`, `AppConfig::get_network_plugin_version`, `AppConfig::set_network_plugin_version`, `AppConfig::get_plugin_pages_visible_count`, `AppConfig::get_speed_dial_recent_count`, `AppConfig::get_skipped_network_versions`, `AppConfig::add_skipped_network_version`, `AppConfig::is_network_version_skipped`, `AppConfig::clear_skipped_network_versions`, `AppConfig::is_network_update_prompt_disabled`, `AppConfig::set_network_update_prompt_disabled`, `AppConfig::should_remind_network_update_later`, `AppConfig::set_remind_network_update_later`, `AppConfig::clear_remind_network_update_later`, `AppConfig::get_cloud_providers`, `AppConfig::set_cloud_providers`, `AppConfig::has_cloud_provider`, `AppConfig::add_cloud_provider`, `AppConfig::remove_cloud_provider`, `AppConfig::lock_path`, `AppConfig::peek_bool`, `AppConfig::profile_update_url`, `AppConfig::load_if_exists`
+- **BoundingBox.hpp**: 36 changed, 2 added, 1 gone
+  - changed: `BoundingBoxBase::BoundingBoxBase`, `BoundingBoxBase::reset`, `BoundingBoxBase::translate`, `BoundingBoxBase::inflated`, `BoundingBoxBase::contains`, `BoundingBoxBase::overlap`, `BoundingBoxBase::operator[]`, `BoundingBoxBase::operator==`, `BoundingBoxBase::operator!=`, `BoundingBoxBase::construct`, `BoundingBox3Base::BoundingBox3Base`, `BoundingBox3Base::translate`, `BoundingBox3Base::inflated`, `BoundingBox3Base::contains`, `BoundingBox3Base::intersects`, `BoundingBox::BoundingBox`, `BoundingBox3::BoundingBox3`, `empty`, `scaled`, `unscaled`, `cast`
+  - added: `BoundingBox3::BoundingBox3`, `scaled`
+- **ExtrusionEntity.hpp**: 27 changed, 11 added, 16 gone
+  - changed: `is_infill`, `is_solid_infill`, `is_bridge`, `is_support`, `ExtrusionPath::ExtrusionPath`, `ExtrusionPath::as_polyline`, `ExtrusionPath::collect_polylines`, `ExtrusionPathSloped::ExtrusionPathSloped`, `ExtrusionPathSloped::interpolate`, `ExtrusionMultiPath::ExtrusionMultiPath`, `ExtrusionMultiPath::collect_points`, `ExtrusionLoop::as_polyline`, `ExtrusionLoop::collect_points`, `ExtrusionLoop::validate`, `extrusion_paths_append`, `extrusion_entities_append_paths`, `extrusion_entities_append_paths_with_wipe`, `extrusion_entities_append_loops`, `extrusion_entities_append_loops_and_paths`
+  - added: `is_internal_perimeter`, `is_external_perimeter`, `is_inner_wall`, `ExtrusionPath::first_point`, `ExtrusionPath::last_point`, `ExtrusionPath::collect_points3`, `ExtrusionPathContoured::ExtrusionPathContoured`, `ExtrusionMultiPath::first_point`, `ExtrusionMultiPath::last_point`, `ExtrusionLoop::first_point`, `ExtrusionLoop::last_point`
+- **Arrange.cpp**: 19 changed, 18 added, 2 gone
+  - changed: `unscaled`, `update_arrange_params`, `update_selected_items_inflation`, `update_unselected_items_inflation`, `get_shrink_bedpts`, `fill_config`, `fixed_overfit`, `fixed_overfit_topright_sliding`, `AutoArranger::dist_for_BOTTOM_LEFT`, `AutoArranger::dist_to_bin`, `AutoArranger::objfunc`, `AutoArranger::AutoArranger`, `AutoArranger::get_objfn`, `_arrange`, `to_nestbin`, `process_arrangeable`, `call_with_bed`, `arrange`
+  - added: `z_ranges_overlap`, `bed_exclusion_applies_impl`, `has_bed_exclusion_regions`, `bed_exclusion_applies`, `update_arrange_items`, `packed_size`, `cap_to_room`, `is_box_bed`, `update_selected_items_axis_align`, `AutoArranger::corner_packing`, `AutoArranger::at`, `AutoArranger::belt_pos`, `AutoArranger::belt_start`, `AutoArranger::belt_end`, `AutoArranger::belt_origin`, `AutoArranger::dist_along_belt`, `AutoArranger::corner_bindist`, `remove_items_outside_bin`
+- **PerimeterGenerator.cpp**: 8 changed, 28 added, 16 gone
+  - changed: `PerimeterGeneratorLoop::PerimeterGeneratorLoop`, `traverse_loops`, `traverse_extrusions`, `PerimeterGenerator::process_classic`, `PerimeterGenerator::process_arachne`, `PerimeterGenerator::generate_lower_polygons_series`, `PerimeterGenerator::process_no_bridge`, `clip_extrusion`
+  - added: `detect_steep_overhang`, `clipper_z_path_length`, `has_top_shell_layers`, `has_bottom_shell_layers`, `top_fill_replaces_inner_walls`, `over_top_length`, `top_fill_area`, `clip_inner_walls_over_top`, `widest_bead`, `length_off_reference`, `walls_footprint`, `PerimeterGenerator::split_top_surfaces`, `paths_touch`, `reconnect_polylines`, `sort_extra_perimeters`, `generate_extra_perimeters_over_overhangs`, `PerimeterGenerator::apply_extra_perimeters`, `reorient_perimeters`, `is_unsupported_loop`, `defer_unsupported_loops`, `arachne_lines_touch`, `renumber_inner_walls_by_depth`, `findAllTouchingPerimeters`, `reorderPerimetersByProximity`, `bringContoursToFront`, `PerimeterGenerator::printable_slices`, `PerimeterGenerator::outer_walls_first_for_brim`, `brim_puts_outer_walls_first`
+- **Print.hpp**: 11 changed, 25 added, 15 gone
+  - changed: `PrintObjectRegions::clear`, `PrintObject::has_brim`, `PrintObject::has_support`, `PrintObject::has_raft`, `PrintObject::has_support_material`, `FakeWipeTower::getFakeExtrusionPathsFromWipeTower`, `WipeTowerData::clear`, `PrintStatistics::clear`, `Print::get_nozzle_group_result`, `Print::get_layered_nozzle_group_result`, `compacted_tower_body_tier`
+  - added: `PrintObject::has_support`, `PrintObject::has_raft`, `PrintObject::has_support_material`, `FakeWipeTower::set_fake_extrusion_data`, `PrintObject::adaptive_infill_field`, `PrintObject::get_id`, `PrintObject::set_id`, `PrintObject::belt_undo_purge_plan`, `PrintObject::belt_global_z_offset`, `FakeWipeTower::set_pos_and_rotation`, `FakeWipeTower::getFakeExtrusionPathsFromWipeTower2`, `Print::set_slicing_pipeline_hook_fn`, `Print::has_shared_per_object_skirt`, `Print::get_imex_slice_offset`, `Print::invalidate_gcode_export_from_worker`, `Print::get_conflict_result`, `Print::is_BBL_printer`, `Print::wipe_tower_type`, `Print::calib_mode`, `Print::set_check_multi_filaments_compatibility`, `Print::need_check_multi_filaments_compatibility`, `Print::config_index_generation`, `Print::has_same_shrinkage_compensations`, `Print::shrinkage_compensation`, `Print::run_pipeline_hook`
+- **GCodeWriter.hpp**: 14 changed, 21 added, 6 gone
+  - changed: `GCodeWriter::GCodeWriter`, `GCodeWriter::get_current_speed`, `GCodeWriter::set_position`, `GCodeFormatter::GCodeFormatter`, `GCodeFormatter::emit_xy`, `GCodeFormatter::emit_xyz`, `GCodeFormatter::emit_z`, `GCodeFormatter::emit_e`, `GCodeFormatter::emit_f`, `GCodeFormatter::emit_ij`, `GCodeFormatter::string`, `GCodeG1Formatter::GCodeG1Formatter`, `GCodeG2G3Formatter::GCodeG2G3Formatter`, `GCodeWriter::set_travel_acceleration`
+  - added: `GCodeWriter::set_print_acceleration`, `GCodeWriter::get_zhop`, `GCodeWriter::is_object_start_str_empty`, `GCodeWriter::is_object_end_str_empty`, `GCodeWriter::set_is_bbl_machine`, `GCodeWriter::is_bbl_printers`, `GCodeWriter::set_is_first_layer`, `GCodeWriter::get_gcode_flavor`, `GCodeWriter::invalidate_acceleration`, `GCodeWriter::invalidate_jerk`, `GCodeWriter::set_first_layer_point_test`, `GCodeWriter::set_force_normal_lift`, `GCodeWriter::high_precision`, `GCodeWriter::force_standard_precision`, `GCodeWriter::uses_pointwise_travel_speed`, `GCodeFormatter::xyz_digits`, `GCodeFormatter::e_digits`, `GCodeFormatter::quantize`, `GCodeFormatter::quantize_xyz`, `GCodeFormatter::quantize_e`, `GCodeFormatter::append_to`
+- **Fill/AdaptiveInfillField.cpp**: 0 changed, 34 added, 0 gone
+  - added: `distance_transform_line`, `distance_transform_axis`, `rasterize`, `target_scale`, `DensityLevels::DensityLevels`, `DensityLevels::scale`, `DensityLevels::level`, `RadialScale::RadialScale`, `RadialScale::operator()`, `AdaptiveInfillField::AdaptiveInfillField`, `AdaptiveInfillField::depth`, `AdaptiveInfillField::offset`, `AdaptiveInfillField::radial`, `AdaptiveInfillField::body_radial`, `AdaptiveTpmsField::AdaptiveTpmsField`, `AdaptiveTpmsField::get_scalar`, `AdaptiveTpmsField::to_coord`, `AdaptiveTpmsField::to_coordr`, `AdaptiveTpmsField::to_Point`, `_RasterTraits<AdaptiveTpmsField>::get`, `_RasterTraits<AdaptiveTpmsField>::rows`, `_RasterTraits<AdaptiveTpmsField>::cols`, `AdaptiveLevelField::AdaptiveLevelField`, `AdaptiveLevelField::get_scalar`, `AdaptiveLevelField::to_coord`, `AdaptiveLevelField::to_coordr`, `AdaptiveLevelField::to_Point`, `_RasterTraits<AdaptiveLevelField>::get`, `_RasterTraits<AdaptiveLevelField>::rows`, `_RasterTraits<AdaptiveLevelField>::cols`, `make_adaptive_tpms`, `make_adaptive_infill_shells`, `fill_adaptive_infill_shells`
+- **GCode/ExclusionVolumeTravelAvoidance.cpp**: 0 changed, 31 added, 0 gone
+  - added: `polyline_length`, `boundary_epsilon`, `line_intersection_t`, `for_each_expolygon_contour`, `add_unique_param`, `contour_intersections`, `point_in_expolygons`, `point_on_expolygon_boundary`, `point_on_expolygons_boundary`, `point_in_expolygons_interior`, `boundary_params_for_segment`, `interpolate`, `segment_enters_expolygons_interior`, `first_interior_param_for_segment`, `segment_inside_bed`, `points_near`, `replacement_matches_original_segment`, `append_point`, `make_forward_detour`, `make_backward_detour`, `routed_polyline_inside_bed`, `polyline_intersects_obstacles`, `first_intersected_obstacle`, `detour_around_obstacle`, `replace_segment`, `simplify_path`, `ExclusionVolumeTravelAvoidance::init`, `ExclusionVolumeTravelAvoidance::clear`, `ExclusionVolumeTravelAvoidance::empty`, `ExclusionVolumeTravelAvoidance::active_obstacles`, `ExclusionVolumeTravelAvoidance::route`
+- **PresetCacheFormat.cpp**: 0 changed, 31 added, 0 gone
+  - added: `CacheDictionary::CacheDictionary`, `enum_ints`, `enum_name_of`, `CacheDictionary::collect`, `CacheDictionary::key_index`, `CacheDictionary::enum_index`, `CacheDictionary::save`, `CacheDictionary::load`, `save_enum_option`, `load_enum_option`, `save_config`, `has_nullable_form`, `set_from_text`, `read_config`, `load_config`, `skip_config`, `read_bounded_string`, `read_cache_stamps`, `cache_covers_version`, `visit_entry`, `save_entries`, `load_entries`, `read_cache_blob`, `write_cache_blob`, `VendorCacheFile::save`, `read_cache_up_to_presets`, `VendorCacheFile::load`, `VendorCacheFile::load_vendor_profile`, `VendorCacheFile::peek_version`, `VendorCacheFile::usable_version`, `VendorCacheFile::carries_preset`
+- **TriangleMesh.cpp**: 24 changed, 6 added, 5 gone
+  - changed: `fill_initial_stats`, `TriangleMesh::TriangleMesh`, `TriangleMesh::from_stl`, `TriangleMesh::write_ascii`, `TriangleMesh::write_binary`, `TriangleMesh::flip_triangles`, `TriangleMesh::split`, `its_face_edge_ids_impl`, `its_face_edge_ids`, `its_store_triangle`, `its_store_triangles`, `its_convex_hull`, `its_merge`, `its_number_of_patches`, `its_is_splittable`, `its_num_open_edges`, `its_face_neighbors`, `its_face_neighbors_par`, `its_write_stl_ascii`, `its_write_stl_binary`
+  - added: `its_num_open_edges`, `its_make_frustum`, `its_make_torus`, `MassProperties::transformed`, `its_mass_properties`, `its_smooth_corner_normals`
+- **GCode/Thumbnails.cpp**: 0 changed, 28 added, 0 gone
+  - added: `CompressedPNG::~CompressedPNG`, `CompressedPNG::tag`, `CompressedJPG::~CompressedJPG`, `CompressedJPG::tag`, `CompressedQOI::~CompressedQOI`, `CompressedQOI::tag`, `CompressedBIQU::~CompressedBIQU`, `CompressedBIQU::tag`, `CompressedColPic::~CompressedColPic`, `CompressedColPic::tag`, `compress_thumbnail_png`, `compress_thumbnail_jpg`, `compress_thumbnail_qoi`, `compress_thumbnail_colpic`, `compress_thumbnail_btt_tft`, `get_hex`, `rjust`, `compress_thumbnail`, `colmemmove`, `colmemcpy`, `colmemset`, `ADList0`, `Byte8bitEncode`, `ColPicEncode`, `ColPic_EncodeStr`, `make_and_check_thumbnail_list`, `get_error_string`
+- **GCode/WipeTower2.hpp**: 0 changed, 28 added, 0 gone
+  - added: `WipeTower2::never_skip_tag`, `WipeTower2::wait_for_temp_tag`, `WipeTower2::get_depth`, `WipeTower2::get_brim_width`, `WipeTower2::get_wipe_tower_height`, `WipeTower2::get_bbx`, `WipeTower2::get_rib_offset`, `WipeTower2::get_rib_width`, `WipeTower2::get_rib_length`, `WipeTower2::set_layer`, `WipeTower2::width`, `WipeTower2::finished`, `WipeTower2::layer_finished`, `WipeTower2::get_used_filament`, `WipeTower2::get_used_filament_until_layer`, `WipeTower2::get_number_of_toolchanges`, `WipeTower2::filament_area`, `WipeTower2::is_first_layer`, `WipeTower2::wipe_row_spacing`, `WipeTower2::wipe_line_width`, `WipeTower2::tool_ramming_enabled`, `WipeTower2::boundary_wipe_start_enabled`, `WipeTower2::wipe_start_offset_after_ram`, `WipeTower2::toolchange_entry_pos`, `WipeTower2::extrusion_flow`, `WipeTower2::WipeTowerInfo::ToolChange::ToolChange`, `WipeTower2::WipeTowerInfo::toolchanges_depth`, `WipeTower2::WipeTowerInfo::WipeTowerInfo`
+- **Config.cpp**: 18 changed, 8 added, 1 gone
+  - changed: `escape_string_cstyle`, `escape_strings_cstyle`, `ConfigOptionDef::create_default_option`, `ConfigBase::apply_only`, `ConfigBase::opt_serialize`, `ConfigBase::set_deserialize`, `ConfigBase::get_abs_value`, `ConfigBase::load_string_map`, `ConfigBase::load`, `ConfigBase::load_from_json`, `ConfigBase::load_from_ini`, `ConfigBase::load_from_gcode_string_legacy`, `ConfigBase::load_from_gcode_file`, `ConfigBase::save_to_json`, `ConfigBase::save`, `DynamicConfig::read_cli`
+  - added: `ConfigBase::save_to_json`, `ConfigOptionDef::is_value_valid`, `parse_capability_ref`, `ConfigBase::save_plugin_collection`, `ConfigBase::collect_plugin_manifest`, `ConfigBase::update_plugin_manifest`, `normalize_cli_bool_value`, `DynamicConfig::diff_report`
+- **ExtrusionEntity.cpp**: 17 changed, 8 added, 4 gone
+  - changed: `ExtrusionPath::intersect_expolygons`, `ExtrusionPath::subtract_expolygons`, `ExtrusionPath::simplify`, `ExtrusionPath::simplify_by_fitting_arc`, `ExtrusionPath::_inflate_collection`, `ExtrusionPath::polygons_covered_by_width`, `ExtrusionPath::polygons_covered_by_spacing`, `ExtrusionMultiPath::as_polyline`, `ExtrusionLoop::polygon`, `ExtrusionLoop::split_at_vertex`, `ExtrusionLoop::get_closest_path_and_point`, `ExtrusionLoop::split_at`, `ExtrusionLoopSloped::ExtrusionLoopSloped`, `ExtrusionLoopSloped::get_all_paths`, `ExtrusionEntity::role_to_string`, `ExtrusionEntity::string_to_role`, `ExtrusionPath::collect_points`
+  - added: `ExtrusionLoop::is_smooth`, `trim_seam_ends`, `split_at_slope_end`, `ExtrusionPathContoured::clone`, `ExtrusionPathContoured::clone_move`, `ExtrusionPathContoured::simplify`, `ExtrusionPathContoured::simplify_by_fitting_arc`, `ExtrusionPathContoured::reverse`
+- **GCode.hpp**: 6 changed, 19 added, 7 gone
+  - changed: `WipeTowerIntegration::WipeTowerIntegration`, `WipeTowerIntegration::next_layer`, `GCode::GCode`, `GCode::LayerToPrint::print_z`, `GCode::set_last_pos`, `GCode::unretract`
+  - added: `GCode::set_last_pos`, `GCode::on_first_layer`, `WipeTowerIntegration::join_layer`, `WipeTowerIntegration::joined_tower_z`, `LayerResult::make_nop_layer_result`, `GCode::set_gcode_offset_with_imex_shift`, `GCode::last_pos`, `GCode::ConfigIndexCache::get`, `GCode::init_belt_writer`, `GCode::write_belt_header`, `GCode::on_set_origin`, `GCode::should_disable_arc_fitting`, `GCode::IslandOrderNode::operator==`, `GCode::BeltFloorObjectGuard::BeltFloorObjectGuard`, `GCode::BeltFloorObjectGuard::~BeltFloorObjectGuard`, `GCode::effective_layer_index_for_point`, `GCode::belt_band_index`, `GCode::first_layer_band_mm`, `GCode::layer_id`
+- **GCode/GCodeProcessor.hpp**: 10 changed, 15 added, 9 gone
+  - changed: `PrintEstimatedStatistics::Mode::reset`, `PrintEstimatedStatistics::reset`, `ConflictResult::ConflictResult`, `FilamentPrintableResult::has_value`, `GCodeProcessor::PreCoolingInjector::PreCoolingInjector`, `GCodeProcessor::OptionsZCorrector::update`, `GCodeProcessor::Trapezoid::cruise_time`, `GCodeProcessor::Trapezoid::cruise_distance`, `GCodeProcessor::TimeBlock::time`, `GCodeProcessor::initialize_from_context`
+  - added: `GCodeProcessorResult::MoveVertex::actual_volumetric_rate`, `GCodeProcessorResult::ObjectMass::Sum::add`, `GCodeProcessorResult::ObjectMass::Sum::second_moments`, `GCodeProcessorResult::ObjectMass::Sum::set_second_moments`, `GCodeProcessorResult::ObjectMass::total`, `GCodeProcessorResult::assign`, `GCodeProcessor::Trapezoid::acceleration_distance`, `GCodeProcessor::Trapezoid::deceleration_distance`, `GCodeProcessor::Trapezoid::is_cruise_only`, `GCodeProcessor::OptionsZCorrector::on_moves_inserted`, `GCodeProcessor::PositionState::has_known_xy`, `GCodeProcessor::PositionState::has_known_z`, `GCodeProcessor::set_print`, `GCodeProcessor::set_mass_locator`, `GCodeProcessor::initialize_result_moves`
+- **GCode/SeamPlacer.cpp**: 17 changed, 8 added, 9 gone
+  - changed: `raycast_visibility`, `extract_perimeter_polygons`, `process_perimeter_polygon`, `compute_global_occlusion`, `gather_enforcers_blockers`, `SeamComparator::is_first_better`, `SeamComparator::is_first_not_much_worse`, `debug_export_points`, `pick_random_seam_point`, `SeamPlacer::gather_seam_candidates`, `SeamPlacer::calculate_candidates_visibility`, `SeamPlacer::calculate_overhangs_and_layer_embedding`, `SeamPlacer::find_next_seam_in_layer`, `SeamPlacer::find_seam_string`, `SeamPlacer::align_seam_points`, `SeamPlacer::init`, `SeamPlacer::place_seam`
+  - added: `PaintedContour::crossings`, `fully_enforced_loop`, `exact_painted_intervals`, `append_painted_contour`, `smoothstep01`, `enforced_corner_influence`, `edge_normal`, `place_on_loop`
+- **Geometry.cpp**: 12 changed, 12 added, 3 gone
+  - changed: `extract_rotation_matrix`, `extract_rotation_scale`, `extract_scale`, `contains_skew`, `translation_transform`, `rotation_transform`, `Transformation::set_scaling_factor`, `Transformation::volume_to_bed_transformation`, `transform3d_from_string`, `rotation_xyz_diff`, `rotation_diff_z`, `mat_around_a_point_rotate`
+  - added: `assemble_transform`, `translation_transform`, `rotation_transform`, `Transformation::set_rotation`, `Transformation::get_rotation`, `Transformation::get_rotation_by_quaternion`, `Transformation::get_scaling_factor`, `Transformation::get_mirror`, `Transformation::get_matrix_with_applied_shrinkage_compensation`, `TransformationSVD::TransformationSVD`, `is_point_inside_polygon_corner`
+- **GCode/PreciseSeam.cpp**: 0 changed, 23 added, 0 gone
+  - added: `prepare_modifier_regions`, `prepare_modifier_slices`, `PreparedPerimeter::PreparedPerimeter`, `parameter_on_edge`, `interval_on_edge`, `append_exact_fragment`, `append_projected_fragment`, `bind_fragment`, `snap_cuts_to_adjacent_vertices`, `fragment_location`, `append_fragment`, `prepare_strong_segment`, `extract_perimeter_segments`, `init_precise_seam_data`, `insert_point_into_perimeter`, `refine_at_vertex`, `record_extraction`, `insert_strong_seam_point`, `convert_weak_modifier_type`, `prepare_weak_modifier_segments`, `collect_weak_modifier_segments`, `apply_weak_modifiers_to_perimeter`, `restore_precise_seam_positions`
+- **BoundingBox.cpp**: 22 changed, 0 added, 0 gone
+  - changed: `BoundingBox::polygon`, `BoundingBox::rotated`, `BoundingBoxBase::scale`, `BoundingBoxBase::merge`, `BoundingBox3Base::polygon`, `BoundingBox3Base::merge`, `BoundingBoxBase::size`, `BoundingBox3Base::size`, `BoundingBoxBase::radius`, `BoundingBox3Base::radius`, `BoundingBoxBase::offset`, `BoundingBox3Base::offset`, `BoundingBoxBase::center`, `BoundingBox3Base::center`, `BoundingBox3Base::max_size`, `BoundingBox::align_to_grid`, `BoundingBoxf3::transformed`
+- **ClipperUtils.hpp**: 21 changed, 1 added, 6 gone
+  - changed: `MultiPointsProvider::MultiPointsProvider`, `MultiPointsProvider::iterator::iterator`, `offset_ex`, `expand`, `expand_ex`, `shrink`, `shrink_ex`, `closing`, `closing_ex`, `opening`, `opening_ex`, `diff_ln`, `intersection_ln`
+  - added: `expand`
+- **ShortestPath.cpp**: 8 changed, 14 added, 2 gone
+  - changed: `chain_segments_greedy_constrained_reversals_`, `chain_extrusion_entities`, `chain_and_reorder_extrusion_entities`, `chain_extrusion_paths`, `reorder_extrusion_paths`, `chain_points`, `improve_ordering_by_two_exchanges_with_segment_flipping`, `chain_print_object_instances`
+  - added: `chain_and_reorder_extrusion_entities`, `extrusion_entity_has_endpoints`, `chain_segments_exact`, `NearestPoints::NearestPoints`, `NearestPoints::query`, `NearestPoints::cell`, `improve_chain_by_local_search`, `chain_nearest_next`, `chain_travel`, `chain_extrusion_entities_impl`, `remove_entities_without_endpoints`, `improve_cycle_by_or_opt`, `chain_points_with_postprocessing`
+- **TriangleMeshSlicer.cpp**: 21 changed, 1 added, 6 gone
+  - changed: `slice_facet`, `slice_facet_for_cut_mesh`, `slice_facet_at_zs`, `slice_make_lines`, `slice_facet_with_slabs`, `slice_slabs_make_lines`, `chain_lines_by_triangle_connectivity`, `make_loops`, `make_slab_loops`, `make_expolygons_simple`, `make_expolygons`, `make_trafo_for_slicing`, `transform_mesh_vertices_for_slicing`, `slice_mesh`, `slice_mesh_ex`, `slice_mesh_slabs`, `triangulate_slice`, `cut_mesh`
+  - added: `coplanar_edges`
+- **calib.cpp**: 18 changed, 4 added, 0 gone
+  - changed: `CalibPressureAdvance::find_optimal_PA_speed`, `CalibPressureAdvance::move_to`, `CalibPressureAdvance::e_per_mm`, `CalibPressureAdvance::convert_number_to_string`, `CalibPressureAdvance::draw_number`, `CalibPressureAdvance::draw_line`, `CalibPressureAdvance::draw_box`, `CalibPressureAdvanceLine::CalibPressureAdvanceLine`, `CalibPressureAdvanceLine::generate_test`, `CalibPressureAdvanceLine::print_pa_lines`, `CalibPressureAdvancePattern::CalibPressureAdvancePattern`, `CalibPressureAdvancePattern::generate_custom_gcodes`, `CalibPressureAdvancePattern::refresh_setup`, `CalibPressureAdvancePattern::_refresh_starting_point`, `CalibPressureAdvancePattern::_refresh_writer`, `CalibPressureAdvancePattern::max_numbering_height`, `CalibPressureAdvancePattern::line_width_first_layer`, `CalibPressureAdvancePattern::line_width`
+  - added: `CalibPressureAdvanceLine::print_extents`, `CalibPressureAdvancePattern::handle_pos_offset`, `CalibPressureAdvancePattern::flow_val`, `CalibPressureAdvancePattern::max_numbering_length`
+- **AppConfig.hpp**: 2 changed, 19 added, 2 gone
+  - changed: `AppConfig::get_bool`, `AppConfig::erase`
+  - added: `AppConfig::get_bool`, `AppConfig::set`, `BBLocalMachine::operator==`, `BBLocalMachine::operator!=`, `AppConfig::save_due`, `AppConfig::is_true`, `AppConfig::has_printer_settings`, `AppConfig::clear_printer_settings`, `AppConfig::has_printer_setting`, `AppConfig::get_printer_setting`, `AppConfig::set_printer_setting`, `AppConfig::erase_local_machine`, `AppConfig::update_local_machine`, `AppConfig::get_mouse_device_invert_x`, `AppConfig::get_mouse_device_invert_y`, `AppConfig::get_mouse_device_invert_z`, `AppConfig::get_mouse_device_invert_yaw`, `AppConfig::get_mouse_device_invert_pitch`, `AppConfig::get_mouse_device_invert_roll`
+- **Fill/Fill.cpp**: 6 changed, 14 added, 2 gone
+  - changed: `SurfaceFillParams::operator<`, `SurfaceFillParams::operator==`, `group_fills`, `Layer::make_fills`, `Layer::generate_sparse_infill_polylines_for_anchoring`, `Layer::make_ironing`
+  - added: `calculate_infill_rotation_angle`, `_MAX_LINE_LENGTH_TO_FILTER`, `LineNode::State::reset`, `LineNode::LineNode`, `LineNode::is_initial_line_touching_long_lines`, `LineNode::is_touching_long_lines_in_previous_layer`, `LineNode::has_next_layer_neighbours`, `are_lines_overlapping_in_y_axes`, `can_line_note_be_removed`, `propagate_line_node_remove`, `filter_vibrating_extrusions`, `split_solid_surface`, `infill_body`, `Layer::choose_ironing_extruder`
+- **GCode/WipePathHelpers.cpp**: 0 changed, 20 added, 0 gone
+  - added: `WipeInwardSupport::append`, `wipe_tolerance`, `sample_path_at_distance`, `prepare_source`, `build_offset_polyline`, `wipe_offset_direction`, `starts_by_backtracking`, `sample_polyline_at_distance`, `store_wipe_path`, `offset_wipe_path`, `translated_wipe_path`, `segment_is_supported`, `wipe_path_support_score`, `initial_connector_is_clear`, `support_offset_at_start`, `executable_path_length`, `material_side_support_lines`, `wipe_path_stays_on_material_side`, `offset_wipe_path_toward_support`, `wipe_on_loops_destination`
+- **Extruder.cpp**: 12 changed, 7 added, 3 gone
+  - changed: `Extruder::Extruder`, `Extruder::extrude`, `Extruder::retract`, `Extruder::unretract`, `Extruder::filament_flow_ratio`, `Extruder::retract_before_wipe`, `Extruder::retraction_length`, `Extruder::retract_speed`, `Extruder::deretract_speed`, `Extruder::retract_restart_extra`, `Extruder::retract_length_toolchange`, `Extruder::retract_restart_extra_toolchange`
+  - added: `Extruder::set_config_index`, `Extruder::E_to_emit`, `Extruder::set_retracted`, `Extruder::retract_after_wipe`, `Extruder::retract_lift`, `Extruder::use_firmware_retraction`, `Extruder::travel_slope`
+- **Fill/FillGyroid.cpp**: 4 changed, 15 added, 0 gone
+  - changed: `make_wave`, `make_one_period`, `make_gyroid_waves`, `FillGyroid::_fill_surface_single`
+  - added: `gyroid`, `GyroidField::GyroidField`, `GyroidField::get_scalar`, `GyroidField::to_coord`, `GyroidField::to_coordr`, `GyroidField::to_Point`, `GyroidField::to_Coord`, `GyroidField::to_Pointf`, `_RasterTraits<GyroidField>::get`, `_RasterTraits<GyroidField>::rows`, `_RasterTraits<GyroidField>::cols`, `get_gyroid_polylines`, `compute_omega_factor`
+- **Polyline.cpp**: 1 changed, 18 added, 3 gone
+  - changed: `Polyline3::lines`
+  - added: `foot_pt`, `ThickPolyline::start_at_index`, `Polyline3::to_polyline`, `Polyline3::clip_end`, `Polyline3::simplify`, `Polyline3::simplify_by_fitting_arc`, `Polyline3::reverse`, `Polyline3::split_at_index`, `Polyline3::append`, `Polyline3::append_before`, `Polyline3::split_at`, `Polyline3::split_at_length`, `Polyline3::split_fitting_result_before_index`, `Polyline3::split_fitting_result_after_index`, `Polyline3::append_fitting_result_after_append_points`, `Polyline3::append_fitting_result_after_append_polyline`
+- **Preset.hpp**: 3 changed, 15 added, 2 gone
+  - changed: `Preset::is_user`, `PresetCollection::first_compatible_idx`, `PresetCollection::find_preset_internal`
+  - added: `PresetCollection::find_preset2`, `VendorProfile::PrinterVariant::serialize`, `VendorProfile::PrinterModel::serialize`, `VendorProfile::serialize`, `Preset::can_overwrite`, `Preset::is_from_bundle`, `Preset::normalize_inherits`, `Preset::convert_pellet_flow_to_filament_diameter`, `Preset::convert_filament_diameter_to_pellet_flow`, `PresetOrigin::PresetOrigin`, `PresetOrigin::is_bundle`, `PresetCollection::error_count`, `PresetCollection::PresetFilesOnDisk::operator==`, `PresetCollection::filament_preset_less`, `PresetCollection::sort_presets`
+- **Line.hpp**: 3 changed, 14 added, 10 gone
+  - changed: `Line3::Line3`, `Line3::vector`
+  - added: `Line3::Line3`, `Linef3::Linef3`, `CurledLine::CurledLine`, `Line3::midpoint`, `Line3::to_line`, `Line3::distance_to_squared`, `Linef::vector`, `Linef::unit_vector`, `Linef::length`, `Linef3::distance_to_infinite_squared`
+- **PrintApply.cpp**: 13 changed, 4 added, 4 gone
+  - changed: `model_volume_list_copy_configs`, `print_objects_from_model_object`, `print_config_diffs`, `is_printable_filament_changed`, `LayerRanges::LayerRanges`, `LayerRanges::assign`, `trafo_for_bbox`, `transformed_its_bbox2d`, `print_objects_regions_invalidate_keep_some_volumes`, `verify_update_print_object_regions`, `update_volume_bboxes`, `generate_print_object_regions`, `Print::apply`
+  - added: `model_volume_list_copy_configs`, `model_volume_list_update_supports_and_seams`, `Print::update_shrinkage_compensation`
+- **PrintObjectSlice.cpp**: 12 changed, 5 added, 4 gone
+  - changed: `new_layers`, `slice_volume`, `slice_volumes_inner`, `slices_to_regions`, `groupingVolumes`, `findPartVolumes`, `groupingVolumesForBrim`, `PrintObject::slice`, `apply_mm_segmentation`, `apply_fuzzy_skin_segmentation`, `PrintObject::slice_volumes`, `PrintObject::slice_support_volumes`
+  - added: `compute_slice_z`, `doesVolumeIntersect`, `PrintObject::apply_conical_overhang`, `PrintObject::trafo_sliced`, `PrintObject::slice_single_volume_regions`
+- **ExtrusionEntityCollection.hpp**: 2 changed, 13 added, 0 gone
+  - changed: `ExtrusionEntityCollection::ExtrusionEntityCollection`
+  - added: `ExtrusionEntityCollection::cbegin`, `ExtrusionEntityCollection::cend`, `ExtrusionEntityCollection::begin`, `ExtrusionEntityCollection::end`, `ExtrusionEntityCollection::has_perimeters`, `ExtrusionEntityCollection::has_infill`, `ExtrusionEntityCollection::has_solid_infill`, `ExtrusionEntityCollection::first_point`, `ExtrusionEntityCollection::last_point`, `ExtrusionEntityCollection::size`, `for_each_extrusion_path`
+- **Fill/FillSpiralInset.cpp**: 0 changed, 15 added, 0 gone
+  - added: `find_spiral_start_corner`, `loop_clip_length`, `open_loop`, `clip_path_end`, `append_path`, `leaves_a_centre_hole`, `append_path_point`, `generate_spiral_insets`, `FillSpiralInset::_fill_surface_single`
+- **Fill/FillTpmsFK.cpp**: 0 changed, 15 added, 0 gone
+  - added: `fischer_koch`, `ScalarField::ScalarField`, `ScalarField::get_scalar`, `ScalarField::to_coord`, `ScalarField::to_coordr`, `ScalarField::to_Point`, `ScalarField::to_Coord`, `ScalarField::to_Pointf`, `_RasterTraits<ScalarField>::get`, `_RasterTraits<ScalarField>::rows`, `_RasterTraits<ScalarField>::cols`, `get_polylines`, `FillTpmsFK::_fill_surface_single`
+- **GCode/OrderingStrategies.cpp**: 0 changed, 15 added, 0 gone
+  - added: `tsp_2opt_improve`, `bboxes_overlap`, `tsp_remove_crossings`, `tsp_exact_cycle`, `tsp_rotate_minimize_closing`, `compute_row_threshold`, `group_into_rows`, `build_serpentine_path`, `row_serpentine_path`, `snake_core`, `chain_print_object_instances_snake`, `chain_print_object_instances_best_of`, `order_points_with_strategy`
+- **GCode/PressureEqualizer.cpp**: 8 changed, 7 added, 4 gone
+  - changed: `PressureEqualizer::PressureEqualizer`, `parse_int`, `parse_float`, `PressureEqualizer::process_line`, `PressureEqualizer::output_gcode_line`, `PressureEqualizer::adjust_volumetric_rate`, `PressureEqualizer::push_to_output`, `PressureEqualizer::push_line_to_output`
+  - added: `PressureEqualizer::push_to_output`, `PressureEqualizer::process_layer`, `PressureEqualizer::advance_segment_beyond_small_gap`, `string_to_float_decimal_point`, `is_just_line_with_extrude_set_speed_tag`
+- **Point.cpp**: 3 changed, 12 added, 1 gone
+  - changed: `Point::rotate`, `Point::ccw`, `has_duplicate_points`
+  - added: `to_polyline`, `to_points`, `to_points3`, `Point3::rotate`, `Point3::nearest_point_index`, `Point3::nearest_point`, `Point3::ccw`, `Point3::ccw_angle`, `Point3::projection_onto`
+- **PresetBundle.hpp**: 1 changed, 14 added, 13 gone
+  - changed: `PresetBundle::load_config_model`
+  - added: `PresetBundleMetadata::PauseRead`, `PresetBundleMetadata::UnpauseRead`, `PresetBundleMetadata::ReadLock`, `PresetBundleMetadata::ReadUnlock`, `PresetBundleMetadata::WriteLock`, `PresetBundleMetadata::WriteUnlock`, `PresetBundle::set_generate_vendor_caches`, `PresetBundle::is_bbl_vendor`, `PresetBundle::SelectionExportBlocker::SelectionExportBlocker`, `PresetBundle::SelectionExportBlocker::~SelectionExportBlocker`, `PresetBundle::set_is_validation_mode`, `PresetBundle::set_vendor_to_validate`, `PresetBundle::types_list`, `PresetBundle::error_count`
+- **Arachne/SkeletalTrapezoidation.cpp**: 14 changed, 0 added, 1 gone
+  - changed: `SkeletalTrapezoidation::transferEdge`, `SkeletalTrapezoidation::SkeletalTrapezoidation`, `SkeletalTrapezoidation::constructFromPolygons`, `SkeletalTrapezoidation::generateToolpaths`, `SkeletalTrapezoidation::filterNoncentralRegions`, `SkeletalTrapezoidation::applyTransitions`, `SkeletalTrapezoidation::generateExtraRibs`, `SkeletalTrapezoidation::propagateBeadingsUpward`, `SkeletalTrapezoidation::interpolate`, `SkeletalTrapezoidation::generateJunctions`, `SkeletalTrapezoidation::getOrCreateBeading`, `SkeletalTrapezoidation::connectJunctions`, `SkeletalTrapezoidation::generateLocalMaximaSingleBeads`
+- **Fill/FillBase.cpp**: 9 changed, 5 added, 0 gone
+  - changed: `Fill::new_from_type`, `Fill::fill_surface`, `Fill::fill_surface_extrusion`, `Fill::_infill_direction`, `Fill::connect_infill`, `Fill::extended_object_bounding_box`, `base_support_extend_infill_lines`, `Fill::connect_base_support`, `multiline_fill`
+  - added: `insert_gap_fill`, `Fill::_create_gap_fill`, `Fill::chain_or_connect_infill`, `join_close_ends`, `join_cut_outlines`
+- **MultiMaterialSegmentation.cpp**: 5 changed, 9 added, 3 gone
+  - changed: `extract_colored_segments`, `post_process_painted_lines`, `cut_segmented_layers`, `build_graph`, `merge_segmented_layers`
+  - added: `IslandLocator::IslandLocator`, `IslandLocator::find`, `resolve_outer_wall_line_width`, `color_penetration_layers`, `segmentation_top_and_bottom_layers`, `IslandLocator::for_cells`, `segmentation_by_painting`, `multi_material_segmentation_by_painting`, `fuzzy_skin_segmentation_by_painting`
+- **MultiPoint.hpp**: 2 changed, 12 added, 0 gone
+  - changed: `MultiPoint3::append`, `MultiPoint3::translate`
+  - added: `MultiPoint::MultiPoint`, `MultiPoint3::append`, `MultiPoint3::rotate`, `MultiPoint3::reverse`, `MultiPoint3::size`, `MultiPoint3::empty`, `MultiPoint3::clear`, `MultiPoint3::begin`, `MultiPoint3::end`
+- **TriangleSelector.hpp**: 5 changed, 9 added, 1 gone
+  - changed: `TriangleSelector::Triangle::get_state`, `TriangleSelector::Triangle::select_by_seed_fill`, `TriangleSelector::Triangle::unselect_by_seed_fill`, `TriangleSelector::Triangle::is_selected_by_seed_fill`, `TriangleSelector::HeightRange::HeightRange`
+  - added: `TriangleSelector::TriangleBitStreamMapping::TriangleBitStreamMapping`, `TriangleSelector::TriangleBitStreamMapping::operator==`, `TriangleSelector::TriangleBitStreamMapping::operator!=`, `TriangleSelector::TriangleBitStreamMapping::serialize`, `TriangleSelector::TriangleSplittingData::operator==`, `TriangleSelector::TriangleSplittingData::operator!=`, `TriangleSelector::TriangleSplittingData::reset_used_states`, `TriangleSelector::TriangleSplittingData::read_nibble`, `TriangleSelector::TriangleSplittingData::serialize`
+- **Utils.hpp**: 4 changed, 10 added, 11 gone
+  - changed: `round_up_divide`, `short_time`, `get_bbl_monitor_time_dhm`, `get_bbl_remain_time_dhms`
+  - added: `write_file_atomically`, `ascii_iequals`, `is_orca_open`, `is_prusaslicer_open`, `is_bambustudio_open`, `is_cura_open`, `is_supported_open_protocol`, `sanitize_file_basename`, `reserve_power_of_2`, `get_bbl_monitor_end_time_dhm`
+- **FilamentGroup.cpp**: 13 changed, 0 added, 4 gone
+  - changed: `calc_match_mode_cost`, `fnv_hash_nozzle`, `estimate_dedup_enum_count`, `FilamentGroup::calc_one_change_budget`, `FilamentGroup::calc_group_by_enum`, `FilamentGroup::calc_group_by_kmedoids`, `KMediods::do_clustering`, `FilamentGroup::calc_min_flush_group`, `FilamentGroup::calc_filament_group`, `FilamentGroup::calc_filament_group_for_match`, `FilamentGroup::rebuild_nozzle_unprintables`, `calc_filament_group_for_match_multi_nozzle`, `calc_filament_group_for_manual_multi_nozzle`
+- **Fill/FillCornerSmoothing.cpp**: 0 changed, 13 added, 0 gone
+  - added: `bezier_control_points`, `bezier_derivatives`, `bezier_point`, `peak_curvature_by_reach`, `tangent_polygon`, `CornerSmoother::corner_vertices`, `CornerSmoother::is_on_straight_run`, `CornerSmoother::round_corner`, `smooth_corners`, `corner_smoothing_tolerance`, `smooth_polyline_corners`, `smooth_polylines_corners`, `smooth_polygons_corners`
+- **Flow.cpp**: 13 changed, 0 added, 3 gone
+  - changed: `FlowErrorNegativeSpacing::FlowErrorNegativeSpacing`, `FlowErrorNegativeFlow::FlowErrorNegativeFlow`, `opt_key_to_flow_role`, `throw_on_missing_variable`, `Flow::extrusion_width`, `Flow::new_from_config_width`, `Flow::with_spacing`, `Flow::rounded_rectangle_extrusion_spacing`, `support_material_flow`, `support_transition_flow`, `support_material_1st_layer_flow`, `support_material_interface_flow`
+- **GCodeReader.hpp**: 10 changed, 3 added, 1 gone
+  - changed: `GCodeReader::GCodeLine::value`, `GCodeReader::GCodeLine::x`, `GCodeReader::GCodeLine::y`, `GCodeReader::GCodeLine::z`, `GCodeReader::GCodeLine::e`, `GCodeReader::GCodeLine::f`, `GCodeReader::GCodeLine::i`, `GCodeReader::GCodeLine::j`, `GCodeReader::GCodeLine::p`, `GCodeReader::get_config`
+  - added: `GCodeReader::GCodeLine::precise_value`, `GCodeReader::GCodeLine::cmd_starts_with`, `GCodeReader::GCodeLine::extract_cmd`
+- **LayerRegion.cpp**: 12 changed, 1 added, 3 gone
+  - changed: `LayerRegion::bridging_flow`, `LayerRegion::slices_to_fill_surfaces_clipped`, `LayerRegion::make_perimeters`, `get_grouped_bridges`, `merge_bridges`, `expand_bridges_detect_orientations`, `expand_merge_surfaces`, `LayerRegion::process_external_surfaces`, `LayerRegion::prepare_fill_surfaces`, `LayerRegion::simplify_path`, `LayerRegion::simplify_multi_path`, `LayerRegion::simplify_loop`
+  - added: `LayerRegion::process_external_surfaces`
+- **MultiPoint.cpp**: 4 changed, 9 added, 1 gone
+  - changed: `MultiPoint::_douglas_peucker`, `MultiPoint3::translate`, `MultiPoint3::length`, `MultiPoint3::bounding_box`
+  - added: `MultiPoint::squaredDistanceToLineSegment`, `MultiPoint::minimumDistanceBetweenLinesDefinedByPoints`, `MultiPoint3::_douglas_peucker`, `MultiPoint3::rotate`, `MultiPoint3::find_point`
+- **GCode/CoolingBuffer.cpp**: 7 changed, 4 added, 2 gone
+  - changed: `extruder_range_slow_down_non_proportional`, `CoolingBuffer::calculate_layer_slowdown`, `CoolingBuffer::CoolingBuffer`, `CoolingLine::CoolingLine`, `PerExtruderAdjustments::slowdown_to_minimum_feedrate`, `PerExtruderAdjustments::slow_down_proportional`, `PerExtruderAdjustments::slow_down_to_feedrate`
+  - added: `CoolingBuffer::reset`, `CoolingBuffer::process_layer`, `CoolingBuffer::parse_layer_gcode`, `CoolingBuffer::apply_layer_cooldown`
+- **GCode/FanMover.cpp**: 0 changed, 11 added, 0 gone
+  - added: `is_end_of_word`, `get_axis_value`, `change_axis_value`, `get_fan_speed`, `FanMover::_put_in_middle_G1`, `FanMover::_print_in_middle_G1`, `FanMover::_remove_slow_fan`, `FanMover::_set_fan`, `parse_number`, `FanMover::_process_T`, `FanMover::_process_gcode_line`
+- **GCode/SeamContour.cpp**: 0 changed, 11 added, 0 gone
+  - added: `BoxEntry::idx`, `BoxEntry::centroid`, `box_distance`, `closest`, `normals`, `Resolver::query`, `Resolver::in_material`, `Resolver::near_boundary`, `Resolver::Resolver`, `Resolver::select`, `Resolver::resolve`
+- **Fill/FillAdaptive.cpp**: 5 changed, 5 added, 0 gone
+  - changed: `adaptive_fill_line_spacing`, `Filler::_fill_surface_single`, `make_cubes_properties`, `is_overhang_triangle`, `build_octree`
+  - added: `clip_profile`, `path_points`, `polyline_length`, `point_along`, `multiline_paths`
+- **GCode/ExclusionVolumePathCheck.cpp**: 1 changed, 9 added, 0 gone
+  - changed: `scaled_point`
+  - added: `line_bbox`, `intervals_overlap`, `collinear_segments_overlap`, `overlaps_collinear_boundary`, `clip_segment_to_z_range`, `ExclusionVolumePathChecker::configure`, `ExclusionVolumePathChecker::clear`, `ExclusionVolumePathChecker::segment_intersects_region`, `ExclusionVolumePathChecker::check_motion`
+- **Orient.cpp**: 10 changed, 0 added, 3 gone
+  - changed: `AutoOrienter::process`, `AutoOrienter::area_cumulation`, `AutoOrienter::area_cumulation_accurate`, `AutoOrienter::project_vertices`, `AutoOrienter::get_features`, `AutoOrienter::target_function`, `AutoOrienter::find_cooling_direction2`, `_orient`, `orient`, `orient_for_cooling`
+- **Algorithm/RegionExpansion.cpp**: 9 changed, 0 added, 0 gone
+  - changed: `RegionExpansionParameters::build`, `expolygons_to_zpaths_expanded_opened`, `merge_splits`, `wave_seeds`, `wavefront_initial`, `wavefront_step`, `wavefront_clip`, `propagate_wave_from_boundary`, `propagate_waves`
+- **Color.hpp**: 8 changed, 1 added, 1 gone
+  - changed: `ColorRGB::ORCA`, `ColorRGB::WARNING`, `ColorRGB::X`, `ColorRGB::Y`, `ColorRGB::Z`, `ColorRGBA::X`, `ColorRGBA::Y`, `ColorRGBA::Z`
+  - added: `ColorRGBA::operator[]`
+- **Fill/FillPlanePath.cpp**: 1 changed, 8 added, 2 gone
+  - changed: `FillPlanePath::_fill_surface_single`
+  - added: `FillHilbertCurve::generate`, `FillOctagramSpiral::generate`, `SmoothingPolylineOutput::SmoothingPolylineOutput`, `SmoothingPolylineOutput::reserve`, `SmoothingPolylineOutput::add_point`, `SmoothingPolylineOutput::finish`, `SmoothingPolylineOutput::emitter`, `generate_path`
+- **GCode/ElegooGCodeProcessorHelper.cpp**: 0 changed, 9 added, 0 gone
+  - added: `equals_case_insensitive`, `get_clamped_param`, `extrusion_time`, `retract_time`, `s819_time`, `estimate_M6211_time_for_centauri_carbon`, `estimate_M6211_time_for_centauri_carbon_2`, `estimate_M6211_time`, `GCodeProcessor::process_elegoo_M6211`
+- **GCode/ExtrusionProcessor.hpp**: 0 changed, 9 added, 0 gone
+  - added: `NoKnownDistances::operator()`, `estimate_points_properties`, `Point3Hash::operator()`, `precompute_overhang_layer`, `ExtrusionQualityEstimator::precomputed_for`, `ExtrusionQualityEstimator::set_current_object`, `ExtrusionQualityEstimator::set_precomputed_layers`, `ExtrusionQualityEstimator::prepare_for_new_layer`, `ExtrusionQualityEstimator::estimate_extrusion_quality`
+- **GCode/TimelapsePosPicker.cpp**: 9 changed, 0 added, 0 gone
+  - changed: `TimelapsePosPicker::init`, `TimelapsePosPicker::construct_printable_area_by_printer`, `TimelapsePosPicker::collect_object_slices_data`, `TimelapsePosPicker::expand_object_projection`, `TimelapsePosPicker::expand_object_bbox`, `TimelapsePosPicker::get_raft_height`, `pick_pos_internal`, `TimelapsePosPicker::pick_pos_for_curr_layer`, `TimelapsePosPicker::pick_pos_for_all_layer`
+- **GCodeReader.cpp**: 6 changed, 3 added, 0 gone
+  - changed: `GCodeReader::apply_config`, `GCodeReader::parse_line_internal`, `GCodeReader::parse_file`, `GCodeReader::GCodeLine::set`
+  - added: `GCodeReader::GCodeLine::has_value`, `GCodeReader::axis_pos`, `GCodeReader::GCodeLine::axis_pos`
+- **Layer.cpp**: 7 changed, 2 added, 10 gone
+  - changed: `Layer::backup_untyped_slices`, `Layer::restore_untyped_slices`, `Layer::make_perimeters`, `Layer::simplify_support_path`, `Layer::simplify_support_multi_path`, `Layer::simplify_support_loop`, `Layer::get_sparse_infill_max_void_area`
+  - added: `Layer::is_perimeter_compatible`, `Layer::get_extruder_id`
+- **enum_bitmask.hpp**: 4 changed, 5 added, 0 gone
+  - changed: `enum_bitmask::operator|`, `enum_bitmask::operator&`, `enum_bitmask::has`
+  - added: `enum_bitmask::operator|=`, `enum_bitmask::operator==`, `enum_bitmask::operator!=`, `enum_bitmask::lower`
+- **Algorithm/LineSplit.cpp**: 0 changed, 8 added, 0 gone
+  - added: `cb_split_line`, `is_src`, `is_clip`, `is_new`, `to_src_idx`, `to_point`, `point_on_line`, `do_split_line`
+- **Arachne/WallToolPaths.cpp**: 7 changed, 1 added, 1 gone
+  - changed: `simplify`, `fixSelfIntersections`, `removeSmallAreas`, `WallToolPaths::removeSmallLines`, `WallToolPaths::simplifyToolPaths`, `WallToolPaths::separateOutInnerContour`, `WallToolPaths::getRegionOrder`
+  - added: `make_paths_params`
+- **GCode/GCodeStatistics.cpp**: 0 changed, 8 added, 0 gone
+  - added: `rounded`, `weight_of`, `Usage::add`, `Usage::to_json`, `features_json`, `gcode_statistics_json`, `gcode_statistics_path`, `export_gcode_statistics`
+- **MultiNozzleUtils.cpp**: 8 changed, 0 added, 10 gone
+  - changed: `load_nozzle_infos_with_compatibility`, `LayeredNozzleGroupResult::create`, `LayeredNozzleGroupResult::are_filaments_same_extruder`, `LayeredNozzleGroupResult::estimate_seq_flush_weight`, `NozzleGroupInfo::deserialize`, `normalize_nozzle_map_per_layer`
+- **Polygon.cpp**: 7 changed, 1 added, 1 gone
+  - changed: `Polygon::split_at_index`, `Polygon::is_counter_clockwise`, `filter_convex_concave_points_by_angle_threshold`, `has_duplicate_points`, `polygons_simplify`, `contains`
+  - added: `point_in_polygon`
+- **Slicing.cpp**: 8 changed, 0 added, 1 gone
+  - changed: `Slicing::min_layer_height_from_nozzle`, `Slicing::max_layer_height_from_nozzle`, `SlicingParameters::create_from_config`, `layer_height_profile_from_ranges`, `layer_height_profile_adaptive`, `adjust_layer_height_profile`, `adjust_layer_series_to_align_object_height`, `generate_object_layers`
+- **TriangleMesh.hpp**: 7 changed, 1 added, 2 gone
+  - changed: `TriangleMeshStats::merge`, `TriangleMeshStats::manifold`, `its_triangle_edge`, `its_triangle_edge_index`, `make_cylinder`, `make_cone`, `make_sphere`
+  - added: `make_torus`
+- **AABBTreeIndirect.hpp**: 7 changed, 0 added, 1 gone
+  - changed: `BoundingBoxWrapper::centroid`, `intersect_ray_recursive_first_hit`, `intersect_ray_recursive_all_hits`, `squared_distance_to_indexed_primitives_recursive`, `indexed_primitives_within_distance_squared_recurisve`, `intersect_ray_first_hit`, `intersect_ray_all_hits`
+- **AABBTreeLines.hpp**: 7 changed, 0 added, 0 gone
+  - changed: `IndexedLinesDistancer::closest_point_to_origin`, `build_aabb_tree_over_indexed_lines`, `LinesDistancer::outside`, `LinesDistancer::distance_from_lines_extra`, `LinesDistancer::distance_from_lines`, `LinesDistancer::all_lines_in_radius`, `LinesDistancer::intersections_with_line`
+- **BuildVolume.cpp**: 7 changed, 0 added, 1 gone
+  - changed: `BuildVolume::BuildVolume`, `object_state_templ`, `BuildVolume::object_state`, `BuildVolume::volume_state_bbox`, `BuildVolume::check_object_state_with_extruder_area`, `BuildVolume::all_paths_inside`, `BuildVolume::type_name`
+- **Extruder.hpp**: 2 changed, 5 added, 1 gone
+  - changed: `Extruder::reset`, `Extruder::get_share_retracted_length`
+  - added: `Extruder::config_index`, `Extruder::position`, `Extruder::retracted`, `Extruder::restart_extra`, `Extruder::set_position`
+- **Fill/Fill3DHoneycomb.cpp**: 3 changed, 4 added, 4 gone
+  - changed: `getCriticalPoints`, `makeGrid`, `Fill3DHoneycomb::_fill_surface_single`
+  - added: `addTops`, `makeEndPoints`, `patternPoints`, `makeZigZag`
+- **Fill/FillRectilinear.hpp**: 0 changed, 7 added, 9 gone
+  - added: `FillLateralLattice::clone`, `FillLateralLattice::_layer_angle`, `FillQuarterCubic::clone`, `FillQuarterCubic::_layer_angle`, `FillLateralHoneycomb::clone`, `FillMonotonicLines::clone`, `FillMonotonicLines::no_sort`
+- **GCode/AdaptivePAProcessor.cpp**: 0 changed, 7 added, 0 gone
+  - added: `AdaptivePAProcessor::AdaptivePAProcessor`, `AdaptivePAProcessor::getInterpolator`, `feedrate_word`, `AdaptivePAProcessor::process_layer`, `trim_adaptive_pa_model_fields`, `AdaptivePAProcessor::validate_adaptive_pa_model`, `AdaptivePAProcessor::adaptive_pa_model_has_measurements`
+- **Semver.hpp**: 4 changed, 3 added, 0 gone
+  - changed: `Semver::set_metadata`, `Semver::set_prerelease`
+  - added: `Semver::to_string_sf`, `Semver::save_minimal`, `Semver::load_minimal`
+- **miniz_extension.cpp**: 2 changed, 5 added, 0 gone
+  - changed: `open_zip`, `MZ_Archive::get_errorstr`
+  - added: `decode_zip_unicode_path_extra_field`, `mz_write_to_cfile`, `extract_zip_entry_to_file`, `decode_archive_entry_path`, `extract_archive_confined`
+- **AABBMesh.cpp**: 6 changed, 0 added, 0 gone
+  - changed: `AABBMesh::AABBImpl::intersect_ray`, `AABBMesh::AABBImpl::squared_distance`, `AABBMesh::query_ray_hit`, `AABBMesh::query_ray_hits`, `AABBMesh::squared_distance`
+- **Fill/FillCornerSmoothing.hpp**: 0 changed, 6 added, 0 gone
+  - added: `sanitize_smooth_factor`, `CornerSmoother::CornerSmoother`, `CornerSmoother::enabled`, `CornerSmoother::push`, `CornerSmoother::flush`, `CornerSmoother::emit_corner`
+- **GCode/MachineKinematics.hpp**: 0 changed, 6 added, 0 gone
+  - added: `CartesianKinematics::must_emit_all_axes`, `CartesianKinematics::suppress_lift_at_unknown_position`, `CartesianKinematics::supports_arc_moves`, `CartesianKinematics::set_axis_remap`, `CartesianKinematics::set_build_volume_max`, `CartesianKinematics::has_axis_remap`
+- **GCode/WipeTowerEstimate.cpp**: 0 changed, 6 added, 0 gone
+  - added: `option_of`, `prime_tower_is_printed`, `resolve_wipe_tower_type`, `estimate_wipe_tower_first_layer_outline`, `estimate_wipe_tower_footprint`, `nearest_clear_wipe_tower_anchor`
+- **Geometry/Voronoi.cpp**: 5 changed, 1 added, 1 gone
+  - changed: `VoronoiDiagram::construct_voronoi`, `VoronoiDiagram::copy_to_local`, `VoronoiDiagram::detect_known_issues`, `VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram`, `VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram_by_rotation`
+  - added: `VoronoiDiagram::detect_known_voronoi_edge_issues`
+- **SVG.cpp**: 5 changed, 1 added, 16 gone
+  - changed: `SVG::open`, `SVG::draw`, `SVG::get_path_d`
+  - added: `create_dir`
+- **SurfaceCollection.hpp**: 0 changed, 6 added, 0 gone
+  - added: `SurfaceCollection::cbegin`, `SurfaceCollection::cend`, `SurfaceCollection::begin`, `SurfaceCollection::end`
+- **Arachne/utils/ExtrusionJunction.hpp**: 2 changed, 3 added, 0 gone
+  - changed: `ExtrusionJunction::operator==`, `ExtrusionJunction::ExtrusionJunction`
+  - added: `ExtrusionJunction::x`, `ExtrusionJunction::y`, `ExtrusionJunction::z`
+- **Fill/FillTpmsD.hpp**: 0 changed, 5 added, 0 gone
+  - added: `FillTpmsD::FillTpmsD`, `FillTpmsD::clone`, `FillTpmsD::use_bridge_flow`, `FillTpmsD::is_self_crossing`, `FillTpmsD::aligned_to_origin`
+- **Fill/FillTpmsFK.hpp**: 0 changed, 5 added, 0 gone
+  - added: `FillTpmsFK::FillTpmsFK`, `FillTpmsFK::clone`, `FillTpmsFK::use_bridge_flow`, `FillTpmsFK::is_self_crossing`, `FillTpmsFK::aligned_to_origin`
+- **GCode/AvoidCrossingPerimeters.cpp**: 5 changed, 0 added, 3 gone
+  - changed: `avoid_perimeters_inner`, `inner_offset`, `get_boundary`, `get_boundary_external`, `AvoidCrossingPerimeters::travel_to`
+- **GCode/PchipInterpolatorHelper.cpp**: 0 changed, 5 added, 0 gone
+  - added: `PchipInterpolatorHelper::PchipInterpolatorHelper`, `PchipInterpolatorHelper::setData`, `PchipInterpolatorHelper::sortData`, `PchipInterpolatorHelper::computePCHIP`, `PchipInterpolatorHelper::interpolate`
+- **GCode/ToolOrderUtils.cpp**: 5 changed, 0 added, 4 gone
+  - changed: `MinCostMaxFlow::solve`, `GeneralMinCostSolver::GeneralMinCostSolver`, `solve_extruder_order_with_forcast`, `solve_extruder_order`, `reorder_filaments_for_multi_nozzle_extruder`
+- **Geometry/VoronoiUtils.hpp**: 3 changed, 2 added, 0 gone
+  - changed: `SegmentCellRange::SegmentCellRange`, `VoronoiUtils::is_in_range`
+  - added: `PointCellRange::PointCellRange`, `PointCellRange::is_valid`
+- **PlaceholderParser.hpp**: 0 changed, 5 added, 0 gone
+  - added: `PlaceholderParser::set`, `PlaceholderParser::update_user_name`, `PlaceholderParser::set_deferred`, `PlaceholderParser::process`
+- **PresetCacheFormat.hpp**: 0 changed, 5 added, 0 gone
+  - added: `CacheDictionary::def_at`, `CacheDictionary::type_at`, `CacheDictionary::valid_key_index`, `CacheDictionary::first_report`, `CacheDictionary::valid_enum_index`
+- **PrintRegion.cpp**: 5 changed, 0 added, 0 gone
+  - changed: `PrintRegion::extruder`, `PrintRegion::flow`, `PrintRegion::nozzle_dmr_avg`, `PrintRegion::collect_object_printing_extruders`
+- **Algorithm/LineSplit.hpp**: 0 changed, 4 added, 0 gone
+  - added: `SplitLineJunction::SplitLineJunction`, `SplitLineJunction::is_src`, `SplitLineJunction::get_src_index`, `split_line`
+- **Arachne/utils/ExtrusionLine.cpp**: 4 changed, 0 added, 4 gone
+  - changed: `ExtrusionLine::simplify`, `ExtrusionLine::calculateExtrusionAreaDeviationError`, `extrusion_paths_append`
+- **ClipperZUtils.cpp**: 1 changed, 3 added, 0 gone
+  - changed: `area`
+  - added: `to_paths64`, `append_zpaths`, `clip_zpaths`
+- **FilamentGroupUtils.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `build_full_machine_filaments`, `get_estimate_nozzle_change_count`, `build_extruder_nozzle_list`, `update_used_filament_values`
+- **Fill/AdaptiveInfillField.hpp**: 0 changed, 4 added, 0 gone
+  - added: `AdaptiveInfillField::empty`, `AdaptiveInfillField::axis`, `AdaptiveInfillField::mode`, `AdaptiveInfillField::directions`
+- **Fill/FillTpmsD.cpp**: 0 changed, 4 added, 0 gone
+  - added: `scaled_floor`, `schwarz_d`, `make_waves`, `FillTpmsD::_fill_surface_single`
+- **Fill/Lightning/Generator.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `Generator::Generator`, `Generator::generateTrees`, `Generator::generateTreesforSupport`
+- **Fill/Lightning/TreeNode.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `inside`, `Node::convertToPolylines`, `Node::removeJunctionOverlap`
+- **GCode/FanMover.hpp**: 0 changed, 4 added, 0 gone
+  - added: `BufferData::BufferData`, `FanMover::FanMover`, `FanMover::remove_from_buffer`, `FanMover::high_precision`
+- **GCode/PreciseSeam.hpp**: 0 changed, 4 added, 0 gone
+  - added: `ModifierRegion::ModifierRegion`, `PreciseSeamWarnings::type_bit`, `PreciseSeamWarnings::mark`, `PreciseSeamWarnings::set`
+- **GCode/PrintExtents.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `extrusionentity_extents`, `get_wipe_tower_extrusions_extents`
+- **GCode/ThumbnailData.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `BBoxData::to_json`, `BBoxData::from_json`, `PlateBBoxData::to_json`, `PlateBBoxData::from_json`
+- **GCode/ToolOrdering.hpp**: 3 changed, 1 added, 1 gone
+  - changed: `WipingExtrusions::is_entity_overridden`, `ToolOrdering::clear`, `ToolOrdering::get_most_used_extruder`
+  - added: `LayerTools::joins_wipe_tower_layer_below`
+- **GCode/WipeTower.hpp**: 2 changed, 2 added, 22 gone
+  - changed: `WipeTower::filament_area`, `WipeTower::is_first_layer`
+  - added: `WipeTower::set_has_filament_switcher`, `combine_sparse_wipe_tower_plan`
+- **Geometry.hpp**: 3 changed, 1 added, 4 gone
+  - changed: `orient`, `deg2rad`, `is_rotation_ninety_degrees`
+  - added: `Transformation::get_offset`
+- **LocalesUtils.cpp**: 3 changed, 1 added, 0 gone
+  - changed: `CNumericLocalesSetter::CNumericLocalesSetter`, `CNumericLocalesSetter::~CNumericLocalesSetter`, `float_to_string_decimal_point`
+  - added: `atof_decimal_point`
+- **PerimeterGenerator.hpp**: 1 changed, 3 added, 0 gone
+  - changed: `PerimeterGenerator::PerimeterGenerator`
+  - added: `FuzzySkinConfig::operator==`, `FuzzySkinConfig::operator!=`, `hash<Slic3r::FuzzySkinConfig>::operator()`
+- **PrintBase.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `PrintBase::update_object_placeholders`, `PrintBase::output_filename`, `PrintBase::status_update_warnings`
+- **SurfaceCollection.cpp**: 3 changed, 1 added, 1 gone
+  - changed: `SurfaceCollection::filter_by_type`, `SurfaceCollection::filter_by_types`
+  - added: `SurfaceCollection::remove_type`
+- **calib.hpp**: 2 changed, 2 added, 0 gone
+  - changed: `CalibPressureAdvancePattern::speed_first_layer`, `CalibPressureAdvancePattern::speed_perimeter`
+  - added: `CalibPressureAdvancePattern::accel_perimeter`, `CalibPressureAdvancePattern::height_z_offset`
+- **Arachne/SkeletalTrapezoidationGraph.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `SkeletalTrapezoidationGraph::collapseSmallEdges`, `SkeletalTrapezoidationGraph::makeRib`, `SkeletalTrapezoidationGraph::insertRib`
+- **Arachne/WallToolPaths.hpp**: 0 changed, 3 added, 0 gone
+  - added: `meshfix_maximum_resolution`, `meshfix_maximum_deviation`, `meshfix_maximum_extrusion_area_deviation`
+- **BuildVolume.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `BuildVolume::type`, `BuildVolume::valid`, `BuildVolume::bed_center`
+- **Circle.cpp**: 0 changed, 3 added, 0 gone
+  - added: `Circle::try_create_circle`, `ArcSegment::try_create_arc`, `ArcSegment::are_points_within_slice`
+- **Color.cpp**: 3 changed, 0 added, 5 gone
+  - changed: `color_is_equal`, `saturate`, `opposite`
+- **ColorDecomposeRecipe.cpp**: 3 changed, 0 added, 3 gone
+  - changed: `parse_mode`, `recommend_from_physical_filaments`, `lookup_measured_blend_color`
+- **ElephantFootCompensation.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `elephant_foot_compensation`
+- **Fill/FillBase.hpp**: 1 changed, 2 added, 1 gone
+  - changed: `Fill::_layer_angle`
+  - added: `FillParams::corner_smoothing`, `Fill::aligned_to_origin`
+- **Fill/FillRectilinear.cpp**: 3 changed, 0 added, 1 gone
+  - changed: `ExPolygonWithOffset::ExPolygonWithOffset`, `slice_region_by_vertical_lines`, `traverse_graph_generate_polylines`
+- **Fill/FillSpiralInset.hpp**: 0 changed, 3 added, 0 gone
+  - added: `FillSpiralInset::is_self_crossing`, `FillSpiralInset::clone`, `FillSpiralInset::no_sort`
+- **GCode/BeltKinematics.cpp**: 0 changed, 3 added, 0 gone
+  - added: `BeltKinematics::BeltKinematics`, `BeltKinematics::to_machine`, `install_belt_kinematics`
+- **GCode/BeltKinematics.hpp**: 0 changed, 3 added, 0 gone
+  - added: `BeltKinematics::must_emit_all_axes`, `BeltKinematics::suppress_lift_at_unknown_position`, `BeltKinematics::supports_arc_moves`
+- **GCode/MachineFrameTransform.cpp**: 0 changed, 3 added, 0 gone
+  - added: `MachineFrameTransform::init_from_config`, `MachineFrameTransform::apply`, `MachineFrameTransform::apply_inverse`
+- **GCode/OrderingStrategies.hpp**: 0 changed, 3 added, 0 gone
+  - added: `tsp_cycle_path_length`, `tsp_max_edge_length`, `chain_instances_with_core`
+- **GCode/SpiralVase.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `nearest_point_on_line`, `nearest_point_on_lines`, `SpiralVase::process_layer`
+- **Line.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `Line::intersection_infinite`, `Line::overlap`, `Linef3::intersect_plane`
+- **Polygon.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `Polygon::Polygon`, `to_polygons`
+- **Polyline.hpp**: 0 changed, 3 added, 0 gone
+  - added: `Polyline3::Polyline3`
+- **ProjectTask.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `FilamentInfo::get_ams_id`, `FilamentInfo::get_slot_id`, `BBLSubTask::BBLSubTask`
+- **Surface.hpp**: 2 changed, 1 added, 3 gone
+  - changed: `Surface::Surface`, `Surface::is_solid`
+  - added: `Surface::is_internal_bridge`
+- **Time.cpp**: 1 changed, 2 added, 2 gone
+  - changed: `get_fmtstr`
+  - added: `millis_to_iso8601`, `iso8601_to_millis`
+- **libslic3r.h**: 2 changed, 1 added, 0 gone
+  - changed: `append`
+  - added: `is_zero`
+- **Arachne/BeadingStrategy/LimitedBeadingStrategy.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `LimitedBeadingStrategy::LimitedBeadingStrategy`, `LimitedBeadingStrategy::compute`
+- **Arachne/SkeletalTrapezoidation.hpp**: 0 changed, 2 added, 0 gone
+  - added: `SkeletalTrapezoidation::central_filter_dist`, `SkeletalTrapezoidation::snap_dist`
+- **Arachne/utils/ExtrusionLine.hpp**: 1 changed, 1 added, 1 gone
+  - changed: `to_thick_polyline`
+  - added: `colinear_vertex_tolerance`
+- **BridgeDetector.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `get_trapezoids3_half`, `BridgeDetector::coverage`
+- **CustomGCode.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `Item::from_json`, `Info::from_json`
+- **EdgeGrid.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `PropagateDanielssonSingleStep::operator()`, `EdgeGrid::Grid::contours_simplified`
+- **EdgeGrid.hpp**: 2 changed, 0 added, 1 gone
+  - changed: `Contour::Contour`, `Grid::visit_cells_intersecting_line`
+- **ExPolygon.cpp**: 2 changed, 0 added, 5 gone
+  - changed: `has_duplicate_points`
+- **ExPolygon.hpp**: 0 changed, 2 added, 0 gone
+  - added: `translate`, `to_unscaled_linesf3`
+- **Fill/Fill3DHoneycomb.hpp**: 1 changed, 1 added, 0 gone
+  - changed: `Fill3DHoneycomb::use_bridge_flow`
+  - added: `Fill3DHoneycomb::aligned_to_origin`
+- **Fill/FillAdaptive.hpp**: 0 changed, 2 added, 0 gone
+  - added: `Octrees::get`, `RegionOctrees::region`
+- **Fill/FillConcentric.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `FillConcentric::_fill_surface_single`
+- **Fill/FillCrossHatch.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `generate_infill_layers`, `FillCrossHatch::_fill_surface_single`
+- **Fill/FillPlanePath.hpp**: 0 changed, 2 added, 0 gone
+  - added: `InfillPolylineOutput::scale_out`, `FillPlanePath::generate`
+- **Fill/Lightning/Layer.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `to_grid_point`, `Layer::getBestGroundingLocation`
+- **FlushVolCalc.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `FlushVolCalculator::FlushVolCalculator`, `FlushVolCalculator::calc_flush_vol`
+- **GCode/AdaptivePAInterpolator.cpp**: 0 changed, 2 added, 0 gone
+  - added: `AdaptivePAInterpolator::parseAndSetData`, `AdaptivePAInterpolator::operator()`
+- **GCode/AdaptivePAInterpolator.hpp**: 0 changed, 2 added, 0 gone
+  - added: `AdaptivePAInterpolator::AdaptivePAInterpolator`, `AdaptivePAInterpolator::isInitialised`
+- **GCode/BeltBackTransform.cpp**: 0 changed, 2 added, 0 gone
+  - added: `BeltBackTransform::init_from_config`, `BeltBackTransform::apply`
+- **GCode/ConflictChecker.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `line_rasterization`, `ConflictChecker::find_inter_of_lines_in_diff_objs`
+- **GCode/MachineKinematics.cpp**: 0 changed, 2 added, 0 gone
+  - added: `CartesianKinematics::apply_axis_remap`, `CartesianKinematics::to_machine`
+- **GCode/PchipInterpolatorHelper.hpp**: 0 changed, 2 added, 0 gone
+  - added: `PchipInterpolatorHelper::h`, `PchipInterpolatorHelper::delta`
+- **GCode/Thumbnails.hpp**: 1 changed, 1 added, 0 gone
+  - changed: `export_thumbnails_to_file`
+  - added: `CompressedImageBuffer::~CompressedImageBuffer`
+- **Geometry/ArcWelder.hpp**: 0 changed, 2 added, 0 gone
+  - added: `arc_center`, `arc_discretization_steps`
+- **Geometry/MedialAxis.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `MedialAxis::build`, `MedialAxis::validate_edge`
+- **Layer.hpp**: 2 changed, 0 added, 3 gone
+  - changed: `Layer::make_fills`, `SupportLayer::SupportLayer`
+- **ModelArrange.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `get_arrange_polys`, `get_instance_arrange_poly`
+- **ParameterUtils.cpp**: 1 changed, 1 added, 0 gone
+  - changed: `get_other_layers_print_sequence`
+  - added: `add_process_columns_for_new_tools`
+- **Platform.cpp**: 0 changed, 2 added, 0 gone
+  - added: `platform_os_type`, `platform_architecture`
+- **PrintBase.hpp**: 1 changed, 1 added, 0 gone
+  - changed: `PrintBase::export_cached_data`
+  - added: `PrintBaseWithState::invalidate_step_from_worker`
+- **ProjectTask.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `BBLSubTask::parse_content_json`, `BBLTask::parse_content_json`
+- **Slicing.hpp**: 1 changed, 1 added, 2 gone
+  - changed: `equal_layering`
+  - added: `SlicingParameters::object_print_z_uncompensated_height`
+- **Surface.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `surface_type_to_color_name`, `export_surface_type_legend_to_svg`
+- **Thread.cpp**: 1 changed, 1 added, 0 gone
+  - changed: `WindowsGetSetThreadNameAPIInitialize`
+  - added: `load_proc`
+- **VariableWidth.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `thick_polyline_to_multi_path`, `thick_polyline_to_extrusion_paths_2`
+- **Arachne/BeadingStrategy/BeadingStrategyFactory.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `BeadingStrategyFactory::makeStrategy`
+- **Arachne/BeadingStrategy/WideningBeadingStrategy.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `WideningBeadingStrategy::compute`
+- **ArcFitter.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `ArcFitter::do_arc_fitting`
+- **Arrange.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `ArrangeParams::to_json`
+- **BridgeDetector.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `detect_bridging_direction`
+- **ClipperZUtils.hpp**: 1 changed, 0 added, 1 gone
+  - changed: `ClipperZIntersectionVisitor::clipper_callback`
+- **ExtrusionEntityCollection.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `filter_by_extrusion_role_in_place`
+- **ExtrusionSimulator.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `ExtrusionSimulator::extrude_to_accumulator`
+- **FilamentGroup.hpp**: 0 changed, 1 added, 0 gone
+  - added: `FilamentGroup::set_clustering_budget`
+- **Fill/FillConcentricInternal.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillConcentricInternal::fill_surface_extrusion`
+- **Fill/FillCrossHatch.hpp**: 0 changed, 1 added, 0 gone
+  - added: `FillCrossHatch::aligned_to_origin`
+- **Fill/FillGyroid.hpp**: 0 changed, 1 added, 0 gone
+  - added: `FillGyroid::aligned_to_origin`
+- **Fill/FillHoneycomb.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillHoneycomb::_fill_surface_single`
+- **Fill/FillHoneycomb.hpp**: 0 changed, 1 added, 0 gone
+  - added: `FillHoneycomb::aligned_to_origin`
+- **Fill/FillLightning.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `Filler::_fill_surface_single`
+- **Fill/FillLine.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillLine::_fill_surface_single`
+- **Fill/Lightning/DistanceField.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `DistanceField::DistanceField`
+- **Fill/Lightning/TreeNode.hpp**: 0 changed, 1 added, 0 gone
+  - added: `locator_cell_size`
+- **Flow.hpp**: 0 changed, 1 added, 0 gone
+  - added: `Flow::set_spacing`
+- **GCode/AdaptivePAProcessor.hpp**: 0 changed, 1 added, 0 gone
+  - added: `AdaptivePAProcessor::resetPreviousPA`
+- **GCode/ConflictChecker.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `LinesBucket::curLines`
+- **GCode/CoolingBuffer.hpp**: 0 changed, 1 added, 0 gone
+  - added: `CoolingBuffer::set_current_extruder`
+- **GCode/ExclusionVolumePathCheck.hpp**: 0 changed, 1 added, 0 gone
+  - added: `ExclusionVolumePathChecker::configured`
+- **GCode/ExclusionVolumeTravelAvoidance.hpp**: 0 changed, 1 added, 0 gone
+  - added: `ExclusionVolumeTravelAvoidance::Result::rerouted`
+- **GCode/MachineFrameTransform.hpp**: 0 changed, 1 added, 0 gone
+  - added: `MachineFrameTransform::is_active`
+- **GCode/PressureEqualizer.hpp**: 1 changed, 0 added, 6 gone
+  - changed: `PressureEqualizer::GCodeLine::volumetric_correction_avg`
+- **GCode/RetractWhenCrossingPerimeters.cpp**: 1 changed, 0 added, 3 gone
+  - changed: `RetractWhenCrossingPerimeters::travel_inside_internal_regions`
+- **GCode/SeamPlacer.hpp**: 1 changed, 0 added, 2 gone
+  - changed: `SeamCandidate::SeamCandidate`
+- **GCode/SpiralVase.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SpiralVase::SpiralVase`
+- **Geometry/VoronoiOffset.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `annotate_inside_outside`
+- **Geometry/VoronoiUtils.cpp**: 0 changed, 1 added, 0 gone
+  - added: `VoronoiUtils::compute_point_cell_range`
+- **Geometry/VoronoiVisualUtils.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `clip_infinite_edge`
+- **Int128.hpp**: 1 changed, 0 added, 1 gone
+  - changed: `Int128::multiply`
+- **KDTreeIndirect.hpp**: 0 changed, 1 added, 0 gone
+  - added: `visit_nearby_points`
+- **ModelArrange.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `throw_if_out_of_bed`
+- **ShortestPath.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `reorder_by_shortest_traverse`
+- **SurfaceMesh.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SurfaceMesh::get_face_neighbors`
+- **Thread.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `create_thread`
+- **Time.hpp**: 0 changed, 1 added, 0 gone
+  - added: `local_timestamp`
+- **Timer.hpp**: 0 changed, 1 added, 1 gone
+  - added: `TimeLimitAlarm::new_millis`
+- **Algorithm/LineSegmentation/LineSegmentation.cpp**: 0 changed, 0 added, 34 gone
+- **Algorithm/LineSegmentation/LineSegmentation.hpp**: 0 changed, 0 added, 2 gone
+- **Arachne/BeadingStrategy/OuterWallContourStrategy.cpp**: 0 changed, 0 added, 9 gone
+- **Arachne/SkeletalTrapezoidationEdge.hpp**: 0 changed, 0 added, 2 gone
+- **Arachne/utils/SparsePointGrid.hpp**: 0 changed, 0 added, 1 gone
+- **Arachne/utils/linearAlg2D.hpp**: 0 changed, 0 added, 1 gone
+- **Calib.hpp**: 0 changed, 0 added, 3 gone
+- **Clipper2Utils.cpp**: 0 changed, 0 added, 14 gone
+- **Clipper2ZUtils.hpp**: 0 changed, 0 added, 14 gone
+- **FilamentGroupUtils.hpp**: 0 changed, 0 added, 1 gone
+- **Fill/FillConformal.cpp**: 0 changed, 0 added, 29 gone
+- **Fill/FillConformalChart.cpp**: 0 changed, 0 added, 24 gone
+- **Fill/FillConformalChart.hpp**: 0 changed, 0 added, 2 gone
+- **Fill/FillFloatingConcentric.cpp**: 0 changed, 0 added, 19 gone
+- **Fill/FillFloatingConcentric.hpp**: 0 changed, 0 added, 2 gone
+- **Fill/FillRadialZigZag.cpp**: 0 changed, 0 added, 83 gone
+- **GCode/BedExcludeChecker.cpp**: 0 changed, 0 added, 6 gone
+- **GCode/GCodeEditor.cpp**: 0 changed, 0 added, 8 gone
+- **GCode/GCodeEditor.hpp**: 0 changed, 0 added, 15 gone
+- **GCode/PostProcessor.cpp**: 0 changed, 0 added, 6 gone
+- **GCode/PostProcessor.hpp**: 0 changed, 0 added, 1 gone
+- **GCode/Smoothing.cpp**: 0 changed, 0 added, 10 gone
+- **GCode/Smoothing.hpp**: 0 changed, 0 added, 6 gone
+- **Geometry/ConvexHull.cpp**: 0 changed, 0 added, 1 gone
+- **MultiNozzleUtils.hpp**: 0 changed, 0 added, 1 gone
+- **RegionExpansion.cpp**: 0 changed, 0 added, 2 gone
+### Supports and other print options
+
+- **Support/SupportMaterial.cpp**: 25 changed, 4 added, 0 gone
+  - changed: `support_surface_type_to_color_name`, `export_support_surface_type_legend_to_svg`, `rasterize_polygons`, `contours_simplified`, `PrintObjectSupportMaterial::PrintObjectSupportMaterial`, `PrintObjectSupportMaterial::generate`, `SupportGridPattern::SupportGridPattern`, `SupportGridPattern::deserialize_`, `SupportGridPattern::dilate_trimming_region`, `SupportGridPattern::seed_fill_block`, `has_bridging_fills`, `collect_bridging_perimeter_areas`, `remove_bridges_from_contacts`, `PrintObjectSupportMaterial::buildplate_covered`, `SupportAnnotations::SupportAnnotations`, `detect_overhangs`, `detect_contacts`, `new_contact_layer`, `fill_contact_layer`, `PrintObjectSupportMaterial::top_contact_layers`, `detect_bottom_contacts`, `PrintObjectSupportMaterial::bottom_contact_layers_and_layer_support_areas`, `PrintObjectSupportMaterial::raft_and_intermediate_support_layers`, `PrintObjectSupportMaterial::generate_base_layers`, `PrintObjectSupportMaterial::trim_support_layers_by_object`
+  - added: `belt_floor_surface_polygon`, `belt_floor_valid_region_polygon`, `detect_belt_floor_bottom_contacts`, `trim_support_layers_by_belt_floor`
+- **Support/TreeSupport3D.cpp**: 27 changed, 0 added, 13 gone
+  - changed: `validate_range`, `group_meshes`, `generate_overhangs`, `get_avoidance_status`, `convert_lines_to_internal`, `evaluate_point_for_next_layer_function`, `polyline_sample_next_point_at_distance`, `generate_support_infill_lines`, `RichInterfacePlacer::RichInterfacePlacer`, `RichInterfacePlacer::add_points_along_lines`, `RichInterfacePlacer::add_point_as_influence_area`, `generate_raft_contact`, `sample_overhang_area`, `generate_initial_areas`, `move_inside`, `increase_single_area`, `increase_areas_one_layer`, `merge_support_element_states`, `merge_influence_areas_two_elements`, `merge_influence_areas`, `create_layer_pathing`, `create_nodes_from_area`, `extrude_branch`, `organic_smooth_branches_avoid_collisions`, `generate_support_areas`, `safe_union`, `safe_offset_inc`
+- **Support/TreeSupport.cpp**: 20 changed, 4 added, 21 gone
+  - changed: `normal`, `move_inside_expolys`, `TreeSupport::TreeSupport`, `TreeSupport::detect_overhangs`, `TreeSupport::create_tree_support_layers`, `make_perimeter_and_infill`, `TreeSupport::generate_toolpaths`, `TreeSupport::generate`, `TreeSupport::calc_branch_radius`, `TreeSupport::get_trim_support_regions`, `TreeSupport::draw_circles`, `TreeSupport::drop_nodes`, `TreeSupport::smooth_nodes`, `TreeSupport::plan_layer_heights`, `TreeSupport::generate_contact_points`, `TreeSupportData::TreeSupportData`, `TreeSupportData::get_contours`, `TreeSupportData::get_contours_with_holes`, `turn90_ccw`
+  - added: `collect_region_slices_by_type`, `TreeSupport::belt_floor_print_z`, `TreeSupport::belt_node_landed`, `TreeSupport::belt_polygon_landed`
+- **Brim.cpp**: 9 changed, 9 added, 16 gone
+  - changed: `append_and_translate`, `get_print_object_bottom_layer_expolygons`, `getadhesionCoeff`, `configBrimWidthByVolumeGroups`, `make_brim_ears`, `outer_inner_brim_area`, `tryExPolygonOffset`, `makeBrimInfill`, `make_brim`
+  - added: `brim_exclusion_clearance`, `combine_object_brims`, `use_brim_efc_outline`, `closest_point_on_expolygons`, `find_containing_expolygon_index`, `closest_point_on_matching_island`, `make_brim_ears_auto`, `makeBrimInfillImpl`, `makeBrimInfillFromPlateCoordinates`
+- **Feature/FuzzySkin/FuzzySkin.cpp**: 8 changed, 8 added, 0 gone
+  - changed: `UniformNoise::GetSourceModuleCount`, `UniformNoise::GetValue`, `get_noise_module`, `fuzzy_polyline`, `fuzzy_extrusion_line`, `should_fuzzify`, `apply_fuzzy_skin`
+  - added: `ripple_phase_shift_rad`, `ripple_anchor_arc_mm`, `fuzzy_polyline_ripple`, `fuzzy_extrusion_line_ripple`, `group_region_by_fuzzify`, `same_fuzzy_effect`, `collect_merged_fuzzy_regions`, `restrict_to_supported`
+- **Support/SupportCommon.cpp**: 6 changed, 7 added, 6 gone
+  - changed: `generate_interface_layers`, `generate_raft_base`, `tree_supports_generate_paths`, `modulate_extrusion_by_overlapping_layers`, `generate_support_layers`, `generate_support_toolpaths`
+  - added: `object_layer_id_at_z`, `support_layer_uses_interface_material`, `trim_polygons`, `support_exclusion_filaments`, `support_exclusion_areas_for_layers`, `trim_support_layers_by_exclusion_volumes`, `build_plate_tilt_slope`
+- **BeltBrim.cpp**: 0 changed, 12 added, 0 gone
+  - added: `scale_u_point`, `scale_u_polygon`, `belt_scale_u`, `sweep_ex`, `belt_brim_region`, `belt_brim_line_positions`, `band_box`, `belt_brim_clip_leading_edge`, `belt_brim_band_paths`, `belt_brim_obstacles`, `make_belt_brim`
+- **Support/SupportSpotsGenerator.cpp**: 1 changed, 8 added, 0 gone
+  - changed: `ExtrusionLine::ExtrusionLine`
+  - added: `ExtrusionLine::ExtrusionLine`, `ExtrusionLine::is_external_perimeter`, `get_a`, `get_b`, `get_flow_width`, `estimate_curled_up_height`, `estimate_malformations`
+- **Support/TreeSupportCommon.hpp**: 7 changed, 2 added, 3 gone
+  - changed: `TreeSupportMeshGroupSettings::TreeSupportMeshGroupSettings`, `TreeSupportSettings::TreeSupportSettings`, `TreeSupportSettings::operator==`, `tree_supports_show_error`, `layer_idx_ceil`, `layer_idx_floor`, `InterfacePlacer::add_roof_unguarded`
+  - added: `tiny_area_threshold`, `first_object_support_layer_z`
+- **Support/BeltFloorContext.cpp**: 0 changed, 7 added, 0 gone
+  - added: `BeltFloorContext::init`, `BeltFloorContext::init_local`, `BeltFloorContext::surface_polygon`, `BeltFloorContext::valid_region_polygon`, `BeltFloorContext::floor_print_z`, `BeltFloorContext::compute_per_layer_floors`, `BeltFloorContext::half_plane`
+- **Feature/Interlocking/InterlockingGenerator.cpp**: 6 changed, 0 added, 0 gone
+  - changed: `InterlockingGenerator::generate_interlocking_structure`, `InterlockingGenerator::handleThinAreas`, `InterlockingGenerator::generateInterlockingStructure`, `InterlockingGenerator::addBoundaryCells`, `InterlockingGenerator::generateMicrostructure`, `InterlockingGenerator::applyMicrostructureToOutlines`
+- **Support/BeltFloorContext.hpp**: 0 changed, 6 added, 0 gone
+  - added: `BeltFloorContext::is_active`, `BeltFloorContext::cutoff_u`, `BeltFloorContext::shear_factor`, `BeltFloorContext::from_axis`, `BeltFloorContext::z_shift`, `BeltFloorContext::floor_offset`
+- **Support/TreeModelVolumes.cpp**: 6 changed, 0 added, 0 gone
+  - changed: `TreeModelVolumes::TreeModelVolumes`, `TreeModelVolumes::precalculate`, `TreeModelVolumes::calculateCollision`, `TreeModelVolumes::calculateCollisionHolefree`, `TreeModelVolumes::calculateAvoidance`, `TreeModelVolumes::RadiusLayerPolygonCache::allocate_layers`
+- **BeltBrim.hpp**: 0 changed, 5 added, 0 gone
+  - added: `BeltBrimFrame::u_stretch`, `BeltBrimFrame::cos_tilt`, `BeltBrimFrame::downhill_sign`, `belt_flatten`, `belt_unflatten`
+- **Support/SupportParameters.hpp**: 4 changed, 1 added, 6 gone
+  - changed: `SupportParameters::SupportParameters`, `SupportParameters::num_top_interface_layers_only`, `SupportParameters::raft_interface_angle`, `SupportParameters::support_interface_angle`
+  - added: `number_of_support_interface_bottom_layers`
+- **BrimEarsPoint.hpp**: 4 changed, 0 added, 0 gone
+  - changed: `BrimPoint::BrimPoint`, `BrimPoint::serialize`
+- **GCode/SmallAreaInfillFlowCompensator.cpp**: 0 changed, 4 added, 0 gone
+  - added: `nearly_equal`, `SmallAreaInfillFlowCompensator::SmallAreaInfillFlowCompensator`, `SmallAreaInfillFlowCompensator::flow_comp_model`, `SmallAreaInfillFlowCompensator::modify_flow`
+- **Support/TreeModelVolumes.hpp**: 4 changed, 0 added, 0 gone
+  - changed: `TreeModelVolumes::clear`, `TreeModelVolumes::clear_all_but_object_collision`, `TreeModelVolumes::RadiusLayerPolygonCache::getArea`, `TreeModelVolumes::RadiusLayerPolygonCache::get_lower_bound_area`
+- **Support/TreeSupport3D.hpp**: 1 changed, 3 added, 1 gone
+  - changed: `SupportElementState::propagate_down`
+  - added: `SupportElementState::set_pending_roof_recovery`, `SupportElementState::locked`, `SupportElementState::has_pending_roof_recovery`
+- **Support/SupportSpotsGenerator.hpp**: 0 changed, 3 added, 0 gone
+  - added: `Params::Params`, `Params::get_bed_adhesion_yield_strength`, `Params::get_support_spots_adhesion_strength`
+- **Support/TreeSupport.hpp**: 2 changed, 0 added, 1 gone
+  - changed: `SupportNode::SupportNode`
+- **Feature/Interlocking/InterlockingGenerator.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `InterlockingGenerator::InterlockingGenerator`
+- **GCode/SmallAreaInfillFlowCompensator.hpp**: 0 changed, 1 added, 0 gone
+  - added: `SmallAreaInfillFlowCompensator::max_modified_length`
+- **Support/SupportLayer.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SupportGeneratorLayer::extreme_z`
+- **FuzzySkin.cpp**: 0 changed, 0 added, 1 gone
+- **Interlocking/InterlockingGenerator.cpp**: 0 changed, 0 added, 6 gone
+- **OverhangDetector.cpp**: 0 changed, 0 added, 16 gone
+- **OverhangDetector.hpp**: 0 changed, 0 added, 3 gone
+- **Support/SupportCommon.hpp**: 0 changed, 0 added, 1 gone
+- **Support/SupportMaterial.hpp**: 0 changed, 0 added, 1 gone
+### The rest of the FFF library
+
+- **CAD/CadDocument.cpp**: 0 changed, 127 added, 0 gone
+  - added: `interior_point`, `make_helix_wire`, `make_helix_spine`, `make_thread_v`, `make_thread_profile`, `eval_expr`, `evaluate_variables`, `assign_field`, `CadDocument::produces_body`, `CadDocument::is_bindable_field`, `sample_entity_2d`, `CadDocument::add_sketch`, `CadDocument::add_sketch_profile`, `CadDocument::add_sketch_entities`, `solve_sketch_entities`, `legacy_solve_sketch_entities`, `CadDocument::solve_sketch_feature`, `CadDocument::add_extrude`, `CadDocument::add_extrude_entities`, `CadDocument::add_extrude_face`, `CadDocument::add_fillet`, `CadDocument::add_chamfer`, `CadDocument::add_hole`, `hole_std_lookup`, `CadDocument::add_hole_styled`, `CadDocument::add_hole_standard`, `CadDocument::add_thread`, `CadDocument::add_revolve`, `CadDocument::add_revolve_entities`, `CadDocument::add_sweep`, `CadDocument::add_loft`, `CadDocument::add_pattern`, `CadDocument::add_pattern_on_curve`, `CadDocument::add_shell`, `CadDocument::add_rib`, `CadDocument::add_delete_face`, `CadDocument::add_draft`, `CadDocument::add_boolean`, `CadDocument::add_cut`, `CadDocument::add_split_by_face`, `CadDocument::add_mirror`, `CadDocument::add_transform`, `CadDocument::add_thicken`, `CadDocument::add_thicken_surface`, `CadDocument::add_surface_offset`, `CadDocument::add_project_edges`, `CadDocument::project_edges_into_sketch`, `CadDocument::add_bridge`, `CadDocument::add_plane`, `CadDocument::add_axis`, `CadDocument::add_coordsys`, `CadDocument::add_mate`, `CadDocument::mate_options`, `CadDocument::add_helix`, `CadDocument::build_helix_wire`, `offset_angle_plane`, `frame_from`, `CadDocument::plane_of_face`, `CadDocument::resolve_datum_planes`, `CadDocument::resolve_datum_axes`, `CadDocument::datum_frame`, `CadDocument::resolve_datum_coordsys`, `CadDocument::clear`, `CadDocument::checkpoint`, `CadDocument::abandon_checkpoint`, `CadDocument::undo`, `CadDocument::redo`, `pick_body`, `for_each_body_ref`, `body_id_of`, `find_body`, `settle_body_refs`, `for_each_datum_ref`, `stage_history_change`, `commit_or_rollback`, `for_each_feature_ref`, `CadDocument::remove_feature`, `CadDocument::move_feature`, `CadDocument::set_feature_enabled`, `CadDocument::replace_feature`, `CadDocument::replace_sketch_extrude`, `open_loop_message`, `revolve_axis_of`, `CadDocument::build_sketch_wire`, `CadDocument::body_touching_sketch`, `CadDocument::build_sketch_face`, `CadDocument::apply_feature`, `compound_of`, `tessellate_bodies`, `CadDocument::apply_boolean`, `CadDocument::apply_cut`, `CadDocument::apply_mirror`, `CadDocument::apply_transform`, `CadDocument::apply_thicken`, `CadDocument::apply_thicken_surface`, `CadDocument::apply_surface_offset`, `project_edges_to_entities`, `CadDocument::apply_project`, `CadDocument::detect_mate_conflicts`, `CadDocument::apply_mate`, `solid_volume`, `CadDocument::route_feature`, `CadDocument::bind_expressions`, `CadDocument::replay_feature`, `CadDocument::recompute`, `CadDocument::preview`, `face_probes`, `outward_normal`, `on_boundary`, `CadDocument::faces_made_by`, `brep_to_string`, `brep_from_string`, `CadDocument::serialize_recipe`, `CadDocument::deserialize_recipe`, `CadDocument::export_step`, `CadDocument::body_mass_properties`, `CadDocument::add_surface_extrude`, `CadDocument::add_surface_revolve`, `CadDocument::add_surface_loft`, `CadDocument::add_surface_fill`, `CadDocument::check_interference`, `CadDocument::is_sheet_shape`
+- **TextureDisplacement.cpp**: 0 changed, 108 added, 0 gone
+  - added: `UnionFind::UnionFind`, `UnionFind::find`, `UnionFind::unite`, `DecodedHeightTexture::texel_tap`, `DecodedHeightTexture::sample`, `DecodedHeightTexture::sample_color`, `smooth_height_pixels_box`, `smooth_height_pixels`, `height_texture_has_color`, `decode_height_texture`, `unsharp_radius`, `apply_brightness`, `apply_contrast`, `adjust_channel_spatial`, `adjustment_blur_radius`, `downscale_height_texture`, `apply_texture_adjustments`, `analyze_texture_detail`, `recommend_v2_resolution`, `box_face_sign`, `box_plane_yz`, `box_plane_xz`, `box_plane_xy`, `box_projection_axes`, `project_planar`, `project_cylindrical`, `project_spherical`, `compact_patch_with_map`, `undirected_edge_key`, `face_normal`, `chart_is_flattenable`, `split_chart_sides`, `segment_into_charts`, `project_to_tangent_plane`, `area_3d`, `area_2d`, `unwrap_cache_key`, `compute_patch_unwrap`, `island_transform_matrix`, `apply_island_transform`, `build_shared_edges`, `solve_edge_alignment`, `join_chart_placement`, `triangles_overlap`, `NetGrid::key`, `NetGrid::entry`, `NetGrid::range`, `NetGrid::boxes_apart`, `NetGrid::hits`, `NetGrid::overlaps`, `NetGrid::insert`, `compute_connected_net`, `transfer_facet_paint`, `average_island_scales`, `apply_lscm_uv_overrides`, `compute_lscm_uvs`, `compute_lscm_corner_uvs`, `barycentric_weights`, `compute_model_corner_uvs`, `collapse_corner_uvs`, `transfer_uv_channel`, `UVTransform::UVTransform`, `UVTransform::operator()`, `triplanar_weights`, `apply_uv_transform`, `blend_displacement`, `project_uv_projective`, `sample_layer_height`, `sample_layer_color`, `extract_painted_patch`, `compute_layer_paint_anchor`, `texture_displacement_vertex_normals`, `patch_boundary_distance`, `despeckle_triangle_colors`, `merge_small_color_regions`, `build_texture_displacement_v2`, `build_texture_displacement_in_place`, `build_texture_displacement`, `texture_displacement_patch_frame`, `texture_displacement_bake_frame`, `texture_displacement_volume_to_world`, `smooth_mesh_vertices`, `LscmLookup::uv_at`, `PatchRegion::contains`, `PreparedLayer::lscm_uv`, `prepare_sampleable_layers`, `make_combined_color_sampler`, `make_combined_displacement_sampler`, `subdivide_mesh_uniform`, `subdivide_mesh_adaptive`, `ear_clip`, `simplify_polyline`, `step_edge_key`, `StepScan::sample_between`, `StepScan::side_of`, `scan_steps`, `texture_has_steps_to_cut`, `cut_mesh_at_steps`, `vec2_to_json`, `vec3_to_json`, `vec2_from_json`, `vec3_from_json`, `read`, `read_enum`, `texture_displacement_layers_to_json`, `texture_displacement_layers_from_json`
+- **CAD/SketchEngine.cpp**: 0 changed, 56 added, 0 gone
+  - added: `sketch_join_tol`, `set_sketch_auto_close`, `SketchPlane::from_face`, `SketchPlane::project`, `SketchPlane::to_world`, `SketchProfile::to_occt_wire`, `SketchEngine::make_prism`, `extrude_face_internal`, `SketchEngine::make_extrude`, `SketchEngine::make_extrude_two_sided`, `SketchEngine::make_extrude_taper`, `SketchEngine::make_extrude_face`, `SketchEngine::make_extrude_regions`, `SketchEngine::make_revolve`, `SketchEngine::make_sweep`, `SketchEngine::make_loft`, `SketchEngine::make_loft_surface`, `SketchEngine::make_pocket`, `SketchEngine::tessellate`, `SketchEngine::entities_to_wires`, `SketchEngine::entities_to_wire`, `sketch_open_ends`, `checked_profile_face`, `SketchEngine::wires_to_face`, `SketchEngine::mirror_entities`, `off_same`, `off_is_open_curve`, `off_pick`, `off_line_line`, `off_line_circle`, `off_circle_circle`, `off_set_end`, `off_one`, `off_join`, `off_reverse`, `SketchEngine::offset_entities`, `SketchEngine::array_entities`, `SketchEngine::transform_entities`, `SketchEngine::fillet_lines`, `SketchEngine::chamfer_lines`, `line_entity_hits`, `circle_cross_angles`, `wrap_2pi`, `sync_arc_ends`, `SketchEngine::trim_entity`, `SketchEngine::extend_entity`, `SketchEngine::make_bridge`, `sketch_entity_ends`, `angle_on_arc`, `entity_intersections`, `sketch_loop_defect`, `sketch_closest_ends`, `plan_entity_constraint`
+- **MeshRepair.cpp**: 0 changed, 39 added, 0 gone
+  - added: `UnionFind::UnionFind`, `UnionFind::find`, `UnionFind::unite`, `erase_marked`, `parallel_for_each`, `connect_vertices`, `bbox_contains`, `overlapping_boxes`, `bbox_diagonal`, `EdgeUse::operator<`, `sorted_edge_uses`, `for_each_edge`, `same_direction`, `analyze_topology`, `orient_with_cgal`, `extract_group`, `soup_to_meshes`, `split_shells`, `take_closed_shells`, `remove_duplicate_triangles`, `clean_soup`, `weld_border_vertices`, `orient_soup`, `keep_input_orientation`, `close_cracks`, `mark_nesting`, `fill_planar_region`, `fill_with_fan`, `fill_holes`, `signed_volume`, `remove_local_self_intersections`, `surfaces_intersect`, `inner_sample`, `resolve_shells`, `soup_units`, `repair_unit`, `repair_soup`, `repair_its`, `repair_mesh`
+- **MarchingSquares.hpp**: 17 changed, 21 added, 7 gone
+  - changed: `step`, `Grid::rastercoord`, `Grid::bl`, `Grid::br`, `Grid::tr`, `Grid::is_within`, `Grid::search_start_cell`, `Grid::next_dir`, `Grid::CellIt::operator*`, `Grid::CellIt::operator++`, `Grid::CellIt::operator!=`, `Grid::_edge`, `Grid::edge`, `Grid::Grid`, `Grid::tag_grid`, `Grid::scan_rings`, `Grid::execute_with_policy`
+  - added: `Coord::operator==`, `Coord::operator!=`, `_Loop::for_each_idx`, `_Loop<Slic3r::ExecutionTBB>::for_each_idx`, `for_each_idx`, `Grid::get_tags_block32`, `Grid::get_dirs_block8`, `Grid::get_tags9`, `Grid::clr_dirs`, `Grid::get_dirs`, `Grid::stepidx`, `Grid::CellIt::operator--`, `Grid::CellIt::operator+`, `Grid::CellIt::operator-`, `Grid::CellIt::operator==`, `Grid::CellIt::operator<`, `Grid::CellIt::operator>`, `Grid::CellIt::operator<=`, `Grid::CellIt::operator>=`, `Grid::interpolate_edge`
+- **IMEXHelpers.cpp**: 0 changed, 33 added, 0 gone
+  - added: `strip_whitespace`, `effective_physical_extruder_map`, `imex_pem_tool_for`, `imex_physical_heater_for`, `imex_suppresses_bare_toolchange`, `imex_multicolor_block_reason`, `first_filament_for_physical_head`, `has_mmu`, `has_non_primary_mmu`, `imex_cfg_report_unregistered`, `imex_cfg_int`, `imex_cfg_bool`, `imex_cfg_float`, `imex_role_letter`, `imex_role_from_suffix`, `parse_imex_active_tools`, `imex_mode_kind`, `group_imex_active_tools_by_gantry`, `imex_primary_tool_for_mode`, `parse_imex_head_filament_map`, `imex_primary_logical_from_objects`, `imex_resolve_routing`, `imex_secondary_logical_slots`, `resolve_filament_for_head`, `imex_mirror_axis_for`, `imex_head_transform`, `compute_imex_slice_offset`, `imex_mode_at`, `find_imex_mode`, `imex_mode_table`, `imex_plate_mode_choices`, `imex_hull_violates_zones`
+- **CAD/GeometryEngine.cpp**: 0 changed, 28 added, 0 gone
+  - added: `GeometryEngine::read_step_solids`, `GeometryEngine::mesh_to_brep`, `GeometryEngine::classify_face`, `GeometryEngine::collect_edges`, `GeometryEngine::apply_fillet`, `GeometryEngine::apply_chamfer`, `GeometryEngine::tessellate`, `GeometryEngine::surface_deviation`, `GeometryEngine::mass_properties`, `GeometryEngine::face_count`, `GeometryEngine::face_by_index`, `GeometryEngine::faces_of`, `GeometryEngine::edges_of`, `GeometryEngine::edges_of_face`, `GeometryEngine::sample_edge_world`, `GeometryEngine::display_edges`, `GeometryEngine::face_centroid_world`, `GeometryEngine::face_normal_world`, `GeometryEngine::cylinder_of_face`, `GeometryEngine::circle_of_edge`, `GeometryEngine::face_plane_bounds`, `GeometryEngine::edge_count`, `GeometryEngine::edge_by_index`, `GeometryEngine::edge_index_of`
+- **CAD/SketchConstraints.cpp**: 0 changed, 22 added, 0 gone
+  - added: `SketchConstraints::add_point`, `SketchConstraints::set_point`, `SketchConstraints::get_point`, `SketchConstraints::point_count`, `SketchConstraints::fix_point`, `SketchConstraints::coincident`, `SketchConstraints::horizontal`, `SketchConstraints::vertical`, `SketchConstraints::distance`, `SketchConstraints::lock_x`, `SketchConstraints::lock_y`, `SketchConstraints::equal_length`, `SketchConstraints::parallel`, `SketchConstraints::perpendicular`, `SketchConstraints::midpoint`, `SketchConstraints::symmetric`, `SketchConstraints::angle`, `SketchConstraints::point_line_distance`, `SketchConstraints::residuals`, `SketchConstraints::jacobian`, `SketchConstraints::solve`, `SketchConstraints::residual_norm`
+- **PublishSettings.cpp**: 0 changed, 16 added, 0 gone
+  - added: `publish_base_key`, `publish_key_index`, `filament_variant_list`, `publish_filament_columns`, `publish_filament_local_to_file`, `publish_match_variant`, `publish_resolved_column`, `publish_normalize_material_entries`, `normalize_filament_type`, `make_publish_universal`, `publish_material_base_name`, `collect_dirty_settings_keys`, `filter_published_config`, `resolve_published_extruder_slot`
+- **TextureBake/TextureBakeIndex.hpp**: 0 changed, 15 added, 0 gone
+  - added: `grid_round`, `QuantizedPointMap::QuantizedPointMap`, `QuantizedPointMap::size`, `QuantizedPointMap::inserted`, `QuantizedPointMap::get`, `QuantizedPointMap::get_or_set`, `QuantizedPointMap::get_key`, `QuantizedPointMap::get_or_set_key`, `QuantizedPointMap::alloc`, `QuantizedPointMap::slot`, `QuantizedPointMap::grow`, `TriSoup::triangle_count`, `TriSoup::empty`
+- **TextureDisplacement.hpp**: 0 changed, 15 added, 0 gone
+  - added: `TextureIsland::serialize`, `TextureAdjustments::identity`, `TextureAdjustments::operator==`, `TextureAdjustments::operator!=`, `TextureDisplacementLayer::empty`, `TextureDisplacementLayer::save`, `TextureDisplacementLayer::load`, `TextureDisplacementOptions::serialize`, `DecodedHeightTexture::empty`, `DecodedHeightTexture::has_color`, `PrintableColor::is_mix`, `PrintableColor::a_percent`, `TextureColorSettings::empty`, `PatchUnwrap::empty`, `lscm_uv_override_key`
+- **CutUtils.cpp**: 12 changed, 1 added, 1 gone
+  - changed: `apply_tolerance`, `add_cut_volume`, `process_volume_cut`, `process_connector_cut`, `process_modifier_cut`, `process_solid_part_cut`, `reset_instance_transformation`, `Cut::post_process`, `Cut::finalize`, `distribute_modifiers_from_object`, `merge_solid_parts_inside_object`
+  - added: `Cut::calculate_groove_width`
+- **Emboss.cpp**: 10 changed, 3 added, 8 gone
+  - changed: `Emboss::divide_segments_for_close_point`, `Emboss::heal_polygons`, `get_glyph`, `EnumFamCallBack`, `Emboss::get_font_list_by_enumeration`, `add_quad`, `polygons2model_unique`, `polygons2model_duplicit`, `Emboss::calc_up`, `align_shape`
+  - added: `clean_polygon`, `Emboss::text2shapes`, `Emboss::text2vshapes`
+- **Format/3mf.cpp**: 13 changed, 0 added, 0 gone
+  - changed: `PrusaFileParser::check_3mf_from_prusa`, `PrusaFileParser::_start_element_handler`, `type_from_string`, `_3MF_Importer::Geometry::reset`, `_3MF_Importer::_extract_model_from_archive`, `_3MF_Importer::_extract_model_config_from_archive`, `_3MF_Importer::_handle_start_triangle`, `_3MF_Importer::_apply_transform`, `_3MF_Importer::_handle_start_config_metadata`, `_3MF_Importer::_generate_volumes`, `_3MF_Exporter::_add_model_file_to_archive`, `_3MF_Exporter::_add_mesh_to_object_stream`, `_3MF_Exporter::_add_model_config_file_to_archive`
+- **TextureBake/TextureBakeDebug.hpp**: 0 changed, 13 added, 0 gone
+  - added: `BakeStageMesh::empty`, `BakeStageMesh::triangle_count`, `BakeStageRecorder::enable`, `BakeStageRecorder::enabled`, `BakeStageRecorder::set_check_topology`, `BakeStageRecorder::check_topology`, `BakeStageRecorder::set_mesh_cap`, `BakeStageRecorder::mesh_cap`, `BakeStageRecorder::mark`, `BakeStageRecorder::take`, `BakeStageRecorder::clear`, `BakeStageRecorder::empty`, `BakeStageRecorder::dump_obj`
+- **FilamentMixer.cpp**: 8 changed, 4 added, 1 gone
+  - changed: `parse_tangent_token`, `parse_gradient_curve`, `sanitize_mixed_gradient_curve_array`, `try_parse_mixed_components_strict`, `try_parse_mixed_ratios_strict`, `validate_gradient_range_strict`, `check_mixed_array_size_required`, `validate_mixed_filament_params`
+  - added: `format_mixed_components`, `format_mixed_ratios`, `find_fixed_mixed_filament`, `expand_mixed_filament_ids`
+- **AnyPtr.hpp**: 11 changed, 0 added, 2 gone
+  - changed: `AnyPtr::get_ptr`, `AnyPtr::AnyPtr`, `AnyPtr::operator->`, `AnyPtr::get`, `AnyPtr::get_shared_cpy`, `AnyPtr::convert_unique_to_shared`
+- **CAD/SketchEngine.hpp**: 0 changed, 11 added, 0 gone
+  - added: `SketchSegment::serialize`, `SketchEntity::serialize`, `SketchPlane::XY`, `SketchPlane::XZ`, `SketchPlane::YZ`, `SketchPlane::serialize`, `SketchProfile::clear`, `SketchProfile::serialize`, `SketchConstraintDef::serialize`, `SketchEntityConstraintDef::serialize`, `is_sketch_ref`
+- **CAD/SketchSolver.cpp**: 0 changed, 11 added, 0 gone
+  - added: `Build::P`, `Build::E`, `Build::pt2d`, `Build::C`, `role_idx`, `solve_system`, `natural_dof`, `solve_partitioned`, `solve_impl`, `sketch_solve`, `sketch_solve_drag`
+- **IMEXArrange.cpp**: 0 changed, 11 added, 0 gone
+  - added: `same_zone`, `inset`, `boxes_around`, `imex_arrange_zones`, `ImexArrangeInput::read_config`, `ImexArranger::ImexArranger`, `ImexArranger::room_in`, `ImexArranger::bed_shape`, `ImexArranger::add_keep_outs`, `ImexArranger::crosses_keep_out`, `ImexArranger::finish`
+- **MeshBoolean.cpp**: 9 changed, 2 added, 3 gone
+  - changed: `triangle_mesh_to_cgal`, `cgal_to_indexed_triangle_set`, `_cgal_do`, `segment`, `make_boolean`, `mcut_to_triangle_mesh`, `do_boolean_single`, `do_boolean`
+  - added: `remesh_isotropic`, `parameterize_lscm`
+- **CutSurface.cpp**: 10 changed, 0 added, 0 gone
+  - changed: `priv::cut_from_model`, `priv::create_reduce_map`, `priv::calc_distances`, `priv::get_closest_point_index`, `priv::clip_cut`, `priv::get_shape_point_index`, `priv::separate_patch`, `priv::divide_patch`, `priv::is_over_whole_expoly`, `priv::to_expoly`
+- **CAD/CadDocument.hpp**: 0 changed, 9 added, 0 gone
+  - added: `CadFeature::is_text`, `CadFeature::dressup_edge_ids`, `CadFeature::save`, `CadFeature::load`, `CadFeature::load_flat_v4`, `CadDocument::can_undo`, `CadDocument::can_redo`, `CadDocument::undo_depth`, `CadDocument::redo_depth`
+- **ContourZ.cpp**: 0 changed, 9 added, 0 gone
+  - added: `follow_slope_down`, `slope_from_normal`, `contour_extrusion_path`, `contour_extrusion_multipath`, `contour_extrusion_loop`, `contour_extrusion_entitiy_collection`, `contour_extrusion_entity`, `handle_extrusion_collection`, `Layer::make_contour_z`
+- **Format/STEP.cpp**: 9 changed, 0 added, 7 gone
+  - changed: `StepPreProcessor::preprocess`, `StepPreProcessor::isUtf8File`, `StepPreProcessor::isUtf8`, `StepPreProcessor::isGBK`, `getNamedSolids`, `Step::load`, `Step::mesh`, `Step::get_triangle_num`, `Step::get_triangle_num_tbb`
+- **TextureBake/TextureBakeDebug.cpp**: 0 changed, 9 added, 0 gone
+  - added: `edge_key`, `bake_stage_topology`, `BakeStageRecorder::finish`, `BakeStageRecorder::capture`, `BakeStageRecorder::capture_note`, `BakeStageRecorder::rebase`, `BakeStageRecorder::total_ms`, `dump_bake_stages`
+- **BeltPurge.cpp**: 0 changed, 8 added, 0 gone
+  - added: `Print::has_belt_purge_tower`, `Print::_align_belt_purge_layers`, `Print::_plan_belt_purge`, `PrintObject::belt_shift_layer_grid`, `PrintObject::belt_truncate_layers_above`, `PrintObject::belt_drop_unclaimed_fills`, `PrintObject::belt_restore_dropped_fills`, `PrintObject::belt_restore_truncated_layers`
+- **BeltTransform.cpp**: 0 changed, 8 added, 0 gone
+  - added: `BeltTransformPipeline::build_rotation_matrix`, `BeltTransformPipeline::build_forward_transform`, `BeltTransformPipeline::build_gcode_back_transform`, `belt_floor_shear`, `belt_floor_z`, `compute_belt_height_and_floor_impl`, `BeltTransformPipeline::compute_belt_height_and_floor`, `BeltTransformPipeline::floor_shear`
+- **ConnectedBodies.cpp**: 0 changed, 8 added, 0 gone
+  - added: `connected_bodies`, `IslandLocator::IslandLocator`, `IslandLocator::holds`, `IslandLocator::find`, `AreaMoments::add`, `Moments::add`, `SolidBody::bounding_box`, `solid_bodies`
+- **ExclusionVolumeGeometry.cpp**: 0 changed, 8 added, 0 gone
+  - added: `append_active_footprints`, `union_active_footprints`, `bed_exclusion_z_ranges_overlap`, `bed_exclusion_arrange_polygon`, `active_bed_exclusion_footprints`, `bed_exclusion_physical_extruders`, `active_bed_exclusion_footprints_for_object`
+- **InstanceLock.cpp**: 0 changed, 8 added, 0 gone
+  - added: `NativeFileLock::NativeFileLock`, `NativeFileLock::~NativeFileLock`, `NativeFileLock::try_lock`, `NativeFileLock::unlock`, `InstanceLock::defer`, `InstanceLock::open_lock_file`, `InstanceLock::InstanceLock`, `InstanceLock::~InstanceLock`
+- **TextureBake/TextureBakeDecimate.cpp**: 0 changed, 8 added, 0 gone
+  - added: `Quadric::add_plane`, `Quadric::operator+=`, `Quadric::eval`, `eval_sum`, `solve_q`, `face_normal_unit`, `HeapEntry::operator>`, `decimate`
+- **TextureBake/TextureBakeSubdivide.cpp**: 0 changed, 8 added, 0 gone
+  - added: `edge_len_sq`, `normalize_store_normals`, `get_midpoint`, `subdivide_pass`, `to_indexed_fast`, `to_indexed`, `to_non_indexed`, `subdivide`
+- **CAD/SketchImport.cpp**: 0 changed, 7 added, 0 gone
+  - added: `expoly_to_region`, `center_regions`, `default_font_path`, `text_to_regions`, `svg_to_regions`, `transform_regions`
+- **PNGReadWrite.cpp**: 4 changed, 3 added, 1 gone
+  - changed: `png_read_callback`, `decode_png`, `decode_colored_png`, `write_rgb_or_gray_to_file`
+  - added: `png_read_header_guarded`, `png_read_rows_guarded`, `is_decodable_8bit_png`
+- **TextureToColor/TextureToColor.cpp**: 7 changed, 0 added, 1 gone
+  - changed: `SaveToOFF`, `linear_subdivision`, `quantize_vertex_colors`, `adaptive_split_by_vertex_clusters`, `repair_cluster_smooth`, `TextureToColor`, `ClusterAndSmooth`
+- **LayOnFace.cpp**: 0 changed, 6 added, 0 gone
+  - added: `lay_on_face_planes`, `find_largest_plane`, `find_plane_by_normal`, `find_plane_at_point`, `lay_on_face_rotation`, `lay_on_face`
+- **LifecycleEvents.hpp**: 0 changed, 6 added, 0 gone
+  - added: `lifecycle_event_to_string`, `lifecycle_evt_code_to_string`, `LifecycleDispatchGuard::LifecycleDispatchGuard`, `LifecycleDispatchGuard::~LifecycleDispatchGuard`, `set_lifecycle_hook_fn`, `fire_lifecycle_event`
+- **MaterialType.cpp**: 0 changed, 6 added, 0 gone
+  - added: `MaterialType::find`, `MaterialType::get_temperature_range`, `MaterialType::get_chamber_temperature_range`, `MaterialType::get_adhesion_coefficient`, `MaterialType::get_yield_strength`, `MaterialType::get_thermal_length`
+- **CAD/SketchInference.cpp**: 0 changed, 5 added, 0 gone
+  - added: `tier`, `infer_point_snap`, `infer_axis_constraint`, `unsigned_angle`, `infer_relations`
+- **Format/DRC.cpp**: 0 changed, 5 added, 0 gone
+  - added: `load_drc`, `store_drc`
+- **Format/objparser.cpp**: 5 changed, 0 added, 1 gone
+  - changed: `obj_parseline`, `mtl_parseline`, `objparse`, `objbinload`
+- **NormalUtils.cpp**: 5 changed, 0 added, 0 gone
+  - changed: `NormalUtils::create_triangle_normals`, `NormalUtils::create_normals_average_neighbor`, `NormalUtils::indice_angle`, `NormalUtils::create_normals_angle_weighted`, `NormalUtils::create_normals_nelson_weighted`
+- **BeltTransform.hpp**: 0 changed, 4 added, 0 gone
+  - added: `BeltTransformPipeline::axis_remap_enabled`, `BeltTransformPipeline::has_rotation`, `BeltTransformPipeline::physical_tilt`, `BeltTransformPipeline::frame_margin`
+- **CAD/ThreadStandards.hpp**: 0 changed, 4 added, 0 gone
+  - added: `ThreadSpec::thread_depth_mm`, `ThreadSpec::minor_diameter_mm`, `ThreadSpec::internal_depth_mm`, `ThreadSpec::imperial`
+- **CSGMesh/PerformCSGMeshBooleans.hpp**: 4 changed, 0 added, 0 gone
+  - changed: `get_cgalmesh`, `get_mcutmesh`, `check_csgmesh_booleans`
+- **Format/ZipperArchiveImport.cpp**: 0 changed, 4 added, 0 gone
+  - added: `read_ini`, `read_entry`, `read_zipper_archive`, `extract_profile`
+- **Measure.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `get_point_projection_to_plane`, `get_one_point_in_plane`, `MeasuringImpl::update_planes`, `SurfaceFeature::translate`
+- **TextureBake/TextureBakeRegularize.cpp**: 0 changed, 4 added, 0 gone
+  - added: `SlotLists::init`, `SlotLists::link`, `SlotLists::unlink`, `regularize_mesh`
+- **TextureBake/TextureBakeRepair.cpp**: 0 changed, 4 added, 0 gone
+  - added: `edge_key`, `count_edge_defects`, `count_area_slivers`, `resolve_t_junctions`
+- **TexturePainting.cpp**: 4 changed, 0 added, 12 gone
+  - changed: `build_tex2color_mesh`, `texture_to_painting`, `face_colors_to_painting`, `apply_painted_mesh_to_volume`
+- **BeltGCode.cpp**: 0 changed, 3 added, 0 gone
+  - added: `BeltGCode::init_belt_writer`, `BeltGCode::write_belt_header`, `BeltGCode::on_set_origin`
+- **Format/OBJ.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `load_obj`, `obj_to_textured_mesh`
+- **Format/STEP.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `NamedSolid::NamedSolid`, `StepProgressIncdicator::UserBreak`, `StepProgressIncdicator::Show`
+- **IMEXHelpers.hpp**: 0 changed, 3 added, 0 gone
+  - added: `ImexMode::found`, `imex_cfg_enum`, `ImexRouting::routes_to_primary`
+- **MeshSplitImpl.hpp**: 3 changed, 0 added, 2 gone
+  - changed: `NeighborVisitor::visit`, `its_split`, `create_face_neighbors_index`
+- **ObjColorUtils.hpp**: 3 changed, 0 added, 4 gone
+  - changed: `QuantKMeans::apply`, `QuantKMeans::more_than_request`, `QuantKMeans::convert_color_space`
+- **ObjectID.hpp**: 0 changed, 3 added, 0 gone
+  - added: `ObjectInstanceID::operator==`, `ObjectInstanceID::operator!=`, `ObjectInstanceID::operator<`
+- **TextureBake/TextureBakePipeline.cpp**: 0 changed, 3 added, 0 gone
+  - added: `clamp_below_bottom`, `snap_bottom_to_flat`, `run_pipeline`
+- **TextureToColor/ColorUtils.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `smooth_region_geom_boundary`, `remesh_mesh`, `cluster_adaptive`
+- **TextureToColor/Repair.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `ComputeBoundaryEdgeStats`, `CloseBoundariesAndRepairManifoldness`, `RepairMesh`
+- **CAD/ThreadStandards.cpp**: 0 changed, 2 added, 0 gone
+  - added: `tpi_pitch`, `find_thread_standard`
+- **CSGMesh/CSGMesh.hpp**: 0 changed, 2 added, 0 gone
+  - added: `is_all_positive`, `csgmesh_merge_positive_parts`
+- **EmbossShape.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `EmbossProjection::operator==`, `EmbossProjection::serialize`
+- **Format/AMF.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `AMFParserContext::startElement`, `AMFParserContext::endElement`
+- **Format/AssimpImport.cpp**: 2 changed, 0 added, 2 gone
+  - changed: `collect_mesh`, `load_assimp_textured_model`
+- **Format/svg.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `get_svg_profile`, `load_svg`
+- **QuadricEdgeCollapse.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `Slic3r::its_quadric_edge_collapse`, `QuadricEdgeCollapse::store_surround`
+- **TextConfiguration.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `FontProp::operator==`, `EmbossStyle::operator==`
+- **TextureBake/TextureBakeMesh.cpp**: 0 changed, 2 added, 0 gone
+  - added: `to_soup`, `to_indexed_triangle_set`
+- **TextureBake/TextureBakeRelocate.cpp**: 0 changed, 2 added, 0 gone
+  - added: `tangent_basis`, `relocate_to_contours`
+- **TextureBake/TextureBakeSubdivide.hpp**: 0 changed, 2 added, 0 gone
+  - added: `VertStore::count`, `VertStore::push`
+- **TriangulateWall.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `Triangulator::emplace_indices`, `Triangulator::run`
+- **BeltSliceStrategy.cpp**: 0 changed, 1 added, 0 gone
+  - added: `BeltSliceStrategy::apply_preslice_transforms`
+- **CAD/SketchInference.hpp**: 0 changed, 1 added, 0 gone
+  - added: `InferenceSnap::snapped`
+- **CSGMesh/ModelToCSGMesh.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `model_to_csgmesh`
+- **Format/AssembleList.cpp**: 0 changed, 1 added, 0 gone
+  - added: `load_assemble_plate_list`
+- **Format/SL1.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `import_sla_archive`
+- **Format/SL1.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `import_sla_archive`
+- **IMEXArrange.hpp**: 0 changed, 1 added, 0 gone
+  - added: `ImexArranger::active`
+- **IMEXZones.cpp**: 0 changed, 1 added, 0 gone
+  - added: `compute_imex_zone_layout`
+- **InstanceLock.hpp**: 0 changed, 1 added, 0 gone
+  - added: `InstanceLock::locked`
+- **MinimumSpanningTree.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `MinimumSpanningTree::prim`
+- **NSVGUtils.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `stroke_to_expolygons`
+- **OpenVDBUtils.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `grid_to_mesh`
+- **OpenVDBUtils.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `to_vec3i`
+- **ParallelResolve.hpp**: 0 changed, 1 added, 0 gone
+  - added: `resolve_then_commit`
+- **ShortEdgeCollapse.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `its_short_edge_collpase`
+- **TextureBake/TextureBakeDisplace.cpp**: 0 changed, 1 added, 0 gone
+  - added: `apply_displacement`
+- **TextureBake/TextureBakeFlip.cpp**: 0 changed, 1 added, 0 gone
+  - added: `flip_edges_to_height`
+- **TextureBake/TextureBakeIndex.cpp**: 0 changed, 1 added, 0 gone
+  - added: `weld_vertices`
+- **TextureToColor/CgalUtils.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `cgal_to_trimesh`
+- **TriangleMeshDeal.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `TriangleMeshDeal::smooth_triangle_mesh`
+- **AdaptiveLayerMerge.cpp**: 0 changed, 0 added, 13 gone
+- **AdaptiveLayerMerge.hpp**: 0 changed, 0 added, 3 gone
+- **ByObjectPrintData.cpp**: 0 changed, 0 added, 3 gone
+- **CSGMesh/VoxelizeCSGMesh.hpp**: 0 changed, 0 added, 3 gone
+- **CurveAnalyzer.cpp**: 0 changed, 0 added, 1 gone
+- **CutUtils.hpp**: 0 changed, 0 added, 7 gone
+- **Debounce.hpp**: 0 changed, 0 added, 1 gone
+- **Desensitize.cpp**: 0 changed, 0 added, 9 gone
+- **FlushVolPredictor.cpp**: 0 changed, 0 added, 4 gone
+- **Format/AssemblyStepsJson.cpp**: 0 changed, 0 added, 61 gone
+- **Format/AssemblyStepsJson.hpp**: 0 changed, 0 added, 21 gone
+- **Format/AssemblyTreeJson.cpp**: 0 changed, 0 added, 4 gone
+- **Format/AssemblyTreeJson.hpp**: 0 changed, 0 added, 2 gone
+- **Frustum.cpp**: 0 changed, 0 added, 11 gone
+- **GCodeSender.cpp**: 0 changed, 0 added, 26 gone
+- **InternalBridgeDetector.cpp**: 0 changed, 0 added, 4 gone
+- **InternalBridgeDetector.hpp**: 0 changed, 0 added, 2 gone
+- **JumpPointSearch.cpp**: 0 changed, 0 added, 12 gone
+- **JumpPointSearch.hpp**: 0 changed, 0 added, 3 gone
+- **Log.cpp**: 0 changed, 0 added, 13 gone
+- **Log.hpp**: 0 changed, 0 added, 3 gone
+- **LogSink.cpp**: 0 changed, 0 added, 16 gone
+- **Measure.hpp**: 0 changed, 0 added, 1 gone
+- **MeshBooleanOpenMeshCraft.cpp**: 0 changed, 0 added, 6 gone
+- **MeshDiagnostics.cpp**: 0 changed, 0 added, 11 gone
+- **MeshRaycast.cpp**: 0 changed, 0 added, 2 gone
+- **NozzleInventory.cpp**: 0 changed, 0 added, 49 gone
+- **NozzleInventory.hpp**: 0 changed, 0 added, 1 gone
+- **ObjColorUtils.cpp**: 0 changed, 0 added, 4 gone
+- **PaintReproject.cpp**: 0 changed, 0 added, 54 gone
+- **PerfTrace.cpp**: 0 changed, 0 added, 3 gone
+- **Shape/TextShape.cpp**: 0 changed, 0 added, 6 gone
+- **SupportMergePlan.cpp**: 0 changed, 0 added, 13 gone
+- **SupportMergePlan.hpp**: 0 changed, 0 added, 1 gone
+- **SupportRecommendedParams.cpp**: 0 changed, 0 added, 7 gone
+- **SupportRecommendedParams.hpp**: 0 changed, 0 added, 2 gone
+- **TextureToColor/TextureToColor.hpp**: 0 changed, 0 added, 2 gone
+- **VectorFormatter.hpp**: 0 changed, 0 added, 2 gone
+### SLA
+
+- **SLA/IndexedMesh.cpp**: 6 changed, 0 added, 0 gone
+  - changed: `IndexedMesh::AABBImpl::intersect_ray`, `IndexedMesh::AABBImpl::squared_distance`, `IndexedMesh::query_ray_hit`, `IndexedMesh::query_ray_hits`, `normals`
+- **SLA/SupportPointGenerator.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `SupportPointGenerator::PointGrid3D::GridHash::operator()`, `SupportPointGenerator::PointGrid3D::cell_id`, `SupportPointGenerator::PointGrid3D::collides_with`
+- **SLAPrint.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `SLAPrint::process`, `SLAPrintObject::invalidate_all_steps`, `SLAPrintObject::transformed_drainhole_points`
+- **SLAPrintSteps.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `FaceHash::facekey`, `FaceHash::FaceHash`, `create_exclude_mask`
+- **SLA/ConcaveHull.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `ConcaveHull::calculate_centroids`, `offset_waffle_style`
+- **SLA/Pad.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `divide_blueprint`, `_AroundPadSkeleton::_AroundPadSkeleton`
+- **SLA/SupportPointGenerator.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `make_layers`, `poisson_disk_from_samples`
+- **SLA/Hollowing.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `remove_inside_triangles`
+- **SLA/RasterToPolygons.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `raster_to_polygons`
+- **SLA/Hollowing.hpp**: 0 changed, 0 added, 1 gone
+- **SLA/bicubic.h**: 0 changed, 0 added, 53 gone
+
+## Snapmaker Orca, file by file
+
+### The path from a model to G-code
+
+- **PlaceholderParser.cpp**: 57 changed, 64 added, 10 gone
+  - changed: `PlaceholderParser::PlaceholderParser`, `opts_equal`, `OptWithPos::OptWithPos`, `expr::expr`, `expr::~expr`, `expr::reset`, `expr::b`, `expr::set_b`, `expr::i`, `expr::set_i`, `expr::as_i`, `expr::as_i_rounded`, `expr::d`, `expr::set_d`, `expr::as_d`, `expr::set_s`, `expr::to_string`, `expr::Data::set`, `expr::unary_minus`, `expr::unary_integer`, `expr::round`, `expr::unary_not`, `expr::to_string2`, `expr::evaluate_boolean`, `expr::evaluate_boolean_to_string`, `expr::compare_op`, `expr::throw_if_not_numeric`, `expr::function_2params`, `expr::random`, `expr::digits`, `expr::regex_op`, `expr::regex_matches`, `expr::regex_doesnt_match`, `expr::logical_op`, `MyContext::evaluate_full_macro`, `MyContext::legacy_variable_expansion`, `MyContext::legacy_variable_expansion2`, `MyContext::resolve_variable`, `MyContext::evaluate_index`, `MyContext::random`, `MyContext::throw_exception`, `macro_processor::macro_processor`, `process_macro`, `PlaceholderParser::process`
+  - added: `expr::expr`, `expr::set_s`, `PlaceholderParser::update_user_name`, `OptWithPos::empty`, `OptWithPos::has_index`, `expr::type`, `expr::numeric_type`, `expr::set_b_lite`, `expr::set_i_lite`, `expr::set_d_lite`, `expr::one_of_test_init`, `expr::one_of_test`, `expr::one_of_test_regex`, `expr::set_s_take_ownership`, `MyContext::block_enter`, `MyContext::block_exit`, `MyContext::block_exit_ternary`, `MyContext::skipping`, `MyContext::resolve_output_symbol`, `MyContext::store_new_variable`, `MyContext::store_variable_index`, `MyContext::scalar_variable_to_expr`, `MyContext::vector_element_to_expr`, `MyContext::check_writable`, `MyContext::check_numeric`, `MyContext::evaluate_count`, `MyContext::scalar_variable_assign_scalar`, `MyContext::vector_variable_element_assign_scalar`, `MyContext::vector_variable_assign_expr_with_count`, `MyContext::variable_value`, `MyContext::is_nil_test`, `MyContext::new_old_variable`, `MyContext::scalar_variable_assign_scalar_expression`, `MyContext::scalar_variable_new_from_scalar_expression`, `MyContext::vector_variable_new_from_array`, `MyContext::vector_variable_assign_array`, `MyContext::fill_vector_from_initializer_list`, `MyContext::vector_variable_assign_initializer_list`, `MyContext::vector_variable_new_from_initializer_list`, `MyContext::is_vector_variable_reference`, `MyContext::could_be_vector_variable_reference`, `MyContext::copy_vector_variable_to_vector_variable`, `MyContext::vector_variable_new_from_copy`, `MyContext::initializer_list_append`, `MyContext::is_vector_empty`, `MyContext::vector_size`, `InterpolateTableContext::init`, `InterpolateTableContext::add_pair`, `InterpolateTableContext::evaluate`, `utf8_char_parser::parse`, `utf8_char_parser::what`, `ascii_char_skipper_parser::parse`, `ascii_char_skipper_parser::what`, `FactorActions::set_start_pos`, `FactorActions::int_`, `FactorActions::double_`, `FactorActions::bool_`, `FactorActions::string_`, `FactorActions::expr_`, `FactorActions::minus_`, `FactorActions::not_`, `FactorActions::to_int`, `FactorActions::round`, `FactorActions::noexpr`
+- **GCode.cpp**: 60 changed, 40 added, 40 gone
+  - changed: `get_path_of_change_filament`, `OozePrevention::pre_toolchange`, `OozePrevention::post_toolchange`, `OozePrevention::_get_temp`, `transform_gcode`, `Wipe::wipe`, `WipeTowerIntegration::append_tcr`, `WipeTowerIntegration::post_process_wipe_tower_moves`, `WipeTowerIntegration::prime`, `WipeTowerIntegration::tool_change`, `WipeTowerIntegration::is_empty_wipe_tower_gcode`, `WipeTowerIntegration::finalize`, `GCode::collect_layers_to_print`, `update_print_estimated_stats`, `validate_custom_gcode`, `GCode::is_BBL_Printer`, `GCode::do_export`, `init_gcode_processor`, `autospeed_volumetric_limit`, `init_ooze_prevention`, `update_print_stats_and_format_filament_stats`, `sort_object_instances_by_model_order`, `to_bambu_bed_type`, `GCode::_do_export`, `GCode::check_placeholder_parser_failed`, `GCode::process_layers`, `GCode::placeholder_parser_process`, `GCode::print_machine_envelope`, `GCode::get_bed_temperature`, `GCode::_print_first_layer_bed_temperature`, `GCode::_print_first_layer_extruder_temperatures`, `emit_custom_gcode_per_print_z`, `skirt_loops_per_extruder_all_printing`, `make_skirt_loops_per_extruder_1st_layer`, `make_skirt_loops_per_extruder_other_layers`, `get_instance_name`, `GCode::process_layer`, `GCode::apply_print_config`, `GCode::append_full_config`, `GCode::preamble`, `GCode::change_layer`, `GCode::extrude_loop`, `GCode::extrude_multi_path`, `GCode::extrude_entity`, `GCode::extrude_path`, `GCode::extrude_perimeters`, `GCode::extrude_support`, `GCode::GCodeOutputStream::flush`, `GCode::GCodeOutputStream::write`, `GCode::_extrude`, `GCode::travel_to`, `GCode::to_lift_type`, `GCode::needs_retraction`, `GCode::retract`, `GCode::set_extruder`, `polygon_to_string`, `GCode::set_object_info`, `GCode::gcode_to_point`
+  - added: `get_wipe_avoid_pos_x`, `Wipe::calculateWipeRetractionLengths`, `WipeTowerIntegration::append_tcr2`, `WipeTowerIntegration::detour_around_wipe_tower`, `WipeTowerIntegration::extruder_offset_at`, `GCode::PlaceholderParserIntegration::reset`, `GCode::PlaceholderParserIntegration::init`, `GCode::PlaceholderParserIntegration::update_from_gcodewriter`, `GCode::PlaceholderParserIntegration::validate_output_vector_variables`, `GCode::build_placeholder_process_config`, `GCode::get_bed_temperature_max`, `apply_local_z_flow_height_override`, `append_clipped_path`, `local_z_polyline_distance2_to_point`, `local_z_order_clipped_paths_for_seam`, `append_clipped_paths`, `local_z_compensate_masks`, `collect_local_z_path_height_stats`, `finalize_local_z_path_height_stats`, `collect_local_z_polylines`, `clip_extrusion_collection_for_local_z`, `decode_manual_pattern_sequence_for_gcode`, `decode_gradient_component_ids_for_gcode`, `decode_gradient_component_weights_for_gcode`, `build_weighted_gradient_sequence_for_gcode`, `unique_extruder_count_for_gcode`, `pointillism_sequence_for_row_for_gcode`, `split_polyline_by_length_for_pointillism`, `trim_polyline_for_pointillism_gap`, `split_extrusion_collection_for_pointillism_paths`, `split_extrusion_collection_for_multi_perimeter_pattern`, `find_start_point`, `sanitize_instance_name`, `GCode::generate_skirt`, `serialize_gcode_config_option`, `GCode::_needSAFC`, `GCode::extrusion_role_to_string_for_parser`, `GCode::point_to_gcode_quantized`
+- **GCode/WipeTower2.cpp**: 2 changed, 84 added, 0 gone
+  - changed: `remove_points_from_polygon`, `contrust_gap_for_skip_points`
+  - added: `merge_tcr`, `is_no_tool_sentinel`, `align_round`, `align_ceil`, `align_floor`, `is_valid_gcode`, `volume_to_length`, `length_to_volume`, `WipeTowerWriter2::WipeTowerWriter2`, `WipeTowerWriter2::x`, `WipeTowerWriter2::y`, `WipeTowerWriter2::start_pos_rotated`, `WipeTowerWriter2::pos_rotated`, `WipeTowerWriter2::elapsed_time`, `WipeTowerWriter2::get_and_reset_used_filament_length`, `WipeTowerWriter2::generate_path`, `WipeTowerWriter2::spiral_flat_ironing`, `WipeTowerWriter2::set_is_prime`, `WipeTowerWriter2::get_is_prime`, `WipeTowerWriter2::is_snapmaker_u1`, `WipeTowerWriter2::set_format_X`, `WipeTowerWriter2::set_format_Y`, `WipeTowerWriter2::set_format_Z`, `WipeTowerWriter2::set_format_E`, `WipeTowerWriter2::set_format_F`, `WipeTowerWriter2::set_format_I`, `WipeTowerWriter2::set_format_J`, `WipeTowerWriter2::rotate`, `WipeTower2::construct_tcr`, `WipeTower2::construct_tcr_new`, `WipeTower2::construct_block_tcr`, `WipeTower2::WipeTower2`, `WipeTower2::set_extruder`, `WipeTower2::prime`, `WipeTower2::emit_planned_tool_change`, `WipeTower2::tool_change_new`, `WipeTower2::tool_change`, `WipeTower2::local_z_tool_change`, `WipeTower2::toolchange_Unload`, `WipeTower2::toolchange_unload_new`, `WipeTower2::toolchange_Change`, `WipeTower2::toolchange_Load`, `WipeTower2::toolchange_Wipe`, `WipeTower2::toolchange_wipe_new`, `WipeTower2::finish_layer`, `WipeTower2::finish_layer_new`, `WipeTower2::get_wipe_tower_cone_base`, `WipeTower2::extract_wipe_volumes`, `get_wipe_depth`, `WipeTower2::plan_toolchange`, `WipeTower2::plan_local_z_toolchange`, `WipeTower2::plan_local_z_reserve`, `WipeTower2::plan_tower_new`, `WipeTower2::save_on_last_wipe`, `WipeTower2::first_toolchange_to_nonsoluble`, `WipeTower2::layer_has_soluble_toolchange`, `WipeTower2::cumulative_toolchange_depth_before`, `WipeTower2::get_all_wall_skip_points`, `WipeTower2::get_wall_skip_points`, `WipeTower2::get_wall_filament_for_layer`, `WipeTower2::generate_new`, `WipeTower2::get_z_and_depth_pairs`, `rotate_local_z_reserve_point`, `WipeTower2::get_local_z_reserve_boxes`, `WipeTower2::generate_rib_polygon`, `WipeTower2::set_toolchange`, `WipeTower2::generate_support_wall_new`, `WipeTower2::generate_support_rib_wall`, `WipeTower2::generate_support_cone_wall`, `WipeTower2::get_block_by_category`, `WipeTower2::add_depth_to_block`, `WipeTower2::get_filament_category`, `WipeTower2::reset_block_status`, `WipeTower2::get_block_gap_width`, `WipeTower2::generate_wipe_tower_blocks`, `WipeTower2::update_all_layer_depth`, `WipeTower2::get_next_pos`, `WipeTower2::get_wall_filament_for_all_layer`, `WipeTower2::align_perimeter`, `WipeTower2::get_floating_area`, `WipeTower2::need_thick_bridge_flow`, `WipeTower2::finish_block`, `WipeTower2::finish_block_solid`
+- **Model.cpp**: 66 changed, 17 added, 37 gone
+  - changed: `Model::read_from_step`, `Model::read_from_file`, `Model::read_from_archive`, `Model::add_object`, `Model::clear_objects`, `Model::update_print_volume_state`, `Model::duplicate_objects_grid`, `Model::looks_like_multipart_object`, `Model::convert_multipart_object`, `Model::convert_from_imperial_units`, `Model::convert_from_meters`, `Model::adjust_min_z`, `Model::get_auxiliary_file_temp_path`, `Model::get_backup_path`, `Model::remove_backup_path_if_exist`, `Model::set_backup_path`, `Model::load_from`, `ModelObject::delete_volume`, `ModelObject::is_fuzzy_skin_painted`, `ModelObject::raw_indexed_triangle_set`, `ModelObject::instance_bounding_box`, `ModelObject::instance_convex_hull_bounding_box`, `ModelObject::ensure_on_bed`, `ModelObject::translate`, `ModelObject::convert_units`, `ModelObject::split`, `ModelObject::merge_volumes`, `ModelObject::bake_xy_rotation_into_meshes`, `ModelObject::get_instance_min_z`, `ModelObject::get_instance_max_z`, `ModelObject::update_instances_print_volume_state`, `ModelObject::print_info`, `ModelObject::get_object_stl_stats`, `ModelVolume::reset_extra_facets`, `ModelVolume::extruder_id`, `ModelVolume::get_extruders`, `ModelVolume::update_extruder_count`, `ModelVolume::update_extruder_count_when_delete_filament`, `ModelVolume::calculate_convex_hull_2d`, `ModelVolume::split`, `ModelObject::scale_to_fit`, `ModelVolume::assign_new_unique_ids_recursive`, `ModelInstance::transform_mesh`, `ModelInstance::transform_bounding_box`, `ModelInstance::transform_vector`, `Model::setPrintSpeedTable`, `Model::setExtruderParams`, `get_real_filament_id`, `Model::obj_import_vertex_color_deal`, `Model::obj_import_face_color_deal`, `Model::findMaxSpeed`, `Model::getThermalLength`, `ModelInstance::get_auto_brim_width`, `ModelInstance::convex_hull_2d`, `getadhesionCoeff`, `ModelInstance::get_arrange_polygon`, `FacetsAnnotation::set`, `FacetsAnnotation::reset`, `FacetsAnnotation::get_triangle_as_string`, `FacetsAnnotation::set_triangle_from_string`, `FacetsAnnotation::equals`, `check_model_ids_validity`
+  - added: `Model::InitializeAssemblyPositions`, `Model::bounding_box_approx`, `Model::bounding_box_exact`, `Model::CalculateAssemblyBoundingBox`, `Model::max_z`, `Model::is_fuzzy_skin_painted`, `ModelObject::CalculateAssemblyBoundingBox`, `ModelObject::min_z`, `ModelObject::max_z`, `ModelObject::update_min_max_z`, `bbox_overlap_volume`, `ModelObject::has_solid_mesh`, `ModelVolume::remap_extruder_ids`, `ModelVolume::get_extruders_from_multi_material_painting`, `ModelInstance::calc_print_volume_state`, `FacetsAnnotation::remap_enforcer_block_types`, `model_fuzzy_skin_data_changed`
+- **PresetBundle.cpp**: 49 changed, 27 added, 69 gone
+  - changed: `PresetBundle::PresetBundle`, `PresetBundle::reset`, `PresetBundle::setup_directories`, `PresetBundle::load_presets`, `PresetBundle::get_preset_differed_for_save`, `PresetBundle::get_differed_values_to_update`, `PresetBundle::load_project_embedded_presets`, `PresetBundle::get_current_project_embedded_presets`, `PresetBundle::reset_project_embedded_presets`, `PresetBundle::get_texture_for_printer_model`, `PresetBundle::get_hotend_model_for_printer_model`, `PresetBundle::load_user_presets`, `PresetBundle::import_presets`, `PresetBundle::import_json_presets`, `PresetBundle::save_user_presets`, `PresetBundle::update_user_presets_directory`, `PresetBundle::remove_user_presets_directory`, `PresetBundle::update_system_preset_setting_ids`, `PresetBundle::validate_presets`, `PresetBundle::remove_users_preset`, `PresetBundle::load_system_presets_from_json`, `PresetBundle::load_system_models_from_json`, `PresetBundle::load_system_filaments_json`, `PresetBundle::merge_presets`, `PresetBundle::update_system_maps`, `PresetBundle::load_installed_printers`, `PresetBundle::save_changes_for_preset`, `PresetBundle::load_installed_filaments`, `PresetBundle::load_selections`, `PresetBundle::export_selections`, `PresetBundle::set_num_filaments`, `PresetBundle::update_num_filaments`, `PresetBundle::sync_ams_list`, `PresetBundle::set_calibrate_printer`, `PresetBundle::get_printer_names_by_printer_type_and_nozzle`, `PresetBundle::check_filament_temp_equation_by_printer_type_and_nozzle_for_mas_tray`, `PresetBundle::get_similar_printer_preset`, `PresetBundle::is_the_only_edited_filament`, `PresetBundle::full_config`, `PresetBundle::full_config_secure`, `PresetBundle::full_fff_config`, `PresetBundle::load_config_file`, `PresetBundle::load_config_file_config`, `PresetBundle::load_vendor_configs_from_json`, `PresetBundle::update_multi_material_filament_presets`, `PresetBundle::update_compatible`, `PresetBundle::export_current_configs`, `PresetBundle::set_filament_preset`
+  - added: `PresetBundle::set_num_filaments`, `startup_profile_enabled`, `startup_profile_log`, `SplitPrinterSetting`, `LoadFilamentColourModes`, `BuildFilamentColors`, `LoadFilamentColors`, `EnsureFilamentColorFieldsAligned`, `ApplyFilamentColors`, `EraseStringOptionAt`, `EraseIntOptionAt`, `EraseEnumsOptionAt`, `EraseFilamentColorFields`, `EnsureFilamentVolumeTypesAligned`, `PresetBundle::get_current_vendor_type`, `PresetBundle::use_bbl_network`, `PresetBundle::use_bbl_device_tab`, `PresetBundle::backup_user_folder`, `PresetBundle::install_missing_variants_for_enabled_models`, `PresetBundle::get_required_hrc_by_filament_type`, `PresetBundle::update_selections`, `PresetBundle::get_filament_volume_types`, `PresetBundle::set_filament_volume_types`, `PresetBundle::update_mixed_filament_id_remap`, `mixed_filament_depends_on_physical`, `PresetBundle::build_filament_id_remap`, `PresetBundle::has_errors`
+- **Preset.cpp**: 54 changed, 12 added, 15 gone
+  - changed: `get_version_from_json`, `get_values_from_json`, `guess_config_file_type`, `VendorProfile::from_ini`, `Preset::normalize`, `Preset::load_info`, `Preset::save_info`, `Preset::save`, `is_compatible_with_print`, `is_compatible_with_printer`, `Preset::set_visible_from_appconfig`, `Preset::get_current_printer_type`, `Preset::get_default_bed_type`, `PresetCollection::reset`, `PresetCollection::load_presets`, `PresetCollection::get_preset_differed_for_save`, `PresetCollection::get_differed_values_to_update`, `PresetCollection::load_project_embedded_presets`, `PresetCollection::get_project_embedded_presets`, `PresetCollection::reset_project_embedded_presets`, `PresetCollection::set_sync_info_and_save`, `PresetCollection::save_user_presets`, `PresetCollection::load_user_preset`, `PresetCollection::update_after_user_presets_loaded`, `PresetCollection::validate_preset`, `profile_print_params_same`, `PresetCollection::load_external_preset`, `PresetCollection::clone_presets`, `PresetCollection::clone_presets_for_printer`, `PresetCollection::clone_presets_for_filament`, `PresetCollection::save_current_preset`, `PresetCollection::delete_preset`, `PresetCollection::get_preset_base`, `PresetCollection::is_alias_exist`, `PresetCollection::find_preset`, `PresetCollection::first_visible_idx`, `PresetCollection::diameters_of_selected_printer`, `PresetCollection::update_compatible_internal`, `add_correct_opts_to_diff`, `deep_diff`, `PresetCollection::is_dirty`, `PresetCollection::dirty_options`, `PresetCollection::dirty_options_without_option_list`, `PresetCollection::select_preset_by_name`, `PresetCollection::select_preset_by_name_strict`, `PresetCollection::merge_presets`, `PresetCollection::update_vendor_ptrs_after_copy`, `PresetCollection::update_map_system_profile_renamed`, `PresetCollection::set_custom_preset_alias`, `PresetCollection::set_printer_hold_alias`, `PhysicalPrinterCollection::load_printers`, `PhysicalPrinterCollection::load_printers_from_presets`, `system_printer_hotend_model`
+  - added: `get_min_version_from_json`, `preset_flow_support_key`, `keep_flow_support_in_differential_save`, `Preset::is_custom_defined`, `PresetCollection::find_preset2`, `PresetCollection::diameters_for_same_printer_model`, `option_differs_from_default`, `append_missing_nondefault_options`, `has_missing_nondefault_option`, `add_flow_variant_opts_to_diff`, `PresetCollection::flow_variant_dirty_options`, `PresetCollection::update_library_profile_excluded_from`
+- **Print.cpp**: 47 changed, 17 added, 54 gone
+  - changed: `Print::clear`, `Print::invalidate_state_by_config_options`, `Print::set_calib_params`, `Print::object_extruders`, `Print::extruders`, `Print::max_allowed_layer_height`, `Print::has_infinite_skirt`, `Print::has_skirt`, `Print::layers_sorted_for_object`, `Print::sequential_print_clearance_valid`, `layered_print_cleareance_valid`, `Print::check_multi_filaments_compatibility`, `Print::validate`, `Print::skirt_first_layer_height`, `Print::brim_flow`, `Print::skirt_flow`, `PrintObject::set_shared_object`, `PrintObject::clear_shared_object`, `PrintObject::copy_layers_from_shared_object`, `PrintObject::copy_layers_overhang_from_shared_object`, `getObjectExtruderMap`, `Print::process`, `Print::export_gcode`, `Print::_make_skirt`, `Print::first_layer_islands`, `Print::first_layer_wipe_tower_corners`, `Print::get_filament_temp_type`, `Print::get_hrc_by_nozzle_type`, `Print::has_wipe_tower`, `Print::_make_wipe_tower`, `Print::output_filename`, `Print::set_gcode_file_ready`, `Print::set_gcode_file_invalidated`, `Print::export_gcode_from_previous_file`, `PrintStatistics::placeholders`, `to_json`, `convert_extrusion_to_json`, `from_json`, `convert_extrusion_from_json`, `convert_layer_region_from_json`, `extract_support_layer`, `Print::export_cached_data`, `Print::load_cached_data`, `PrintInstance::get_bounding_box`, `PrintInstance::get_convex_hull_2d`, `WipeTowerData::construct_mesh`
+  - added: `local_z_compensate_masks_for_wipe_tower`, `local_z_segments_exist`, `extrusion_collection_has_local_z_segment`, `layer_has_local_z_extrusions`, `shared_local_z_extruder_for_wipe_tower`, `rotate_extruders_to_start_with`, `collect_local_z_wipe_tower_toolchanges`, `effective_wipe_tower_volume`, `effective_max_wipe_tower_volume`, `Print::filament_rule_mismatch_flags`, `Print::check_multi_filament_valid`, `Print::get_model_name`, `Print::get_plate_number_formatted`, `Print::object_skirt_offset`, `Print::has_same_shrinkage_compensations`, `Print::shrinkage_compensation`, `FakeWipeTower::getFakeExtrusionPathsFromWipeTower2`
+- **PrintObjectSlice.cpp**: 10 changed, 54 added, 3 gone
+  - changed: `slice_volume`, `slice_volumes_inner`, `slices_to_regions`, `groupingVolumes`, `findPartVolumes`, `PrintObject::slice`, `apply_mm_segmentation`, `apply_fuzzy_skin_segmentation`, `PrintObject::slice_volumes`, `PrintObject::slice_support_volumes`
+  - added: `decode_gradient_component_weights`, `build_weighted_gradient_sequence`, `doesVolumeIntersect`, `bool_from_full_config`, `float_from_full_config`, `segmentation_channel_filament_id`, `mixed_filament_reference_nozzle_mm`, `clamped_mixed_component_surface_offset`, `apply_mixed_surface_indentation`, `apply_mixed_component_surface_offsets`, `fit_pass_heights_to_interval`, `sanitize_local_z_pass_heights`, `build_uniform_local_z_pass_heights`, `build_uniform_local_z_pass_heights_exact`, `compute_local_z_gradient_component_heights`, `choose_local_z_start_with_component_a`, `build_local_z_alternating_pass_heights`, `build_local_z_two_pass_heights`, `build_local_z_pass_heights`, `decode_manual_pattern_sequence`, `decode_gradient_component_ids`, `reduce_weight_counts_to_cycle_limit`, `pointillism_sequence_for_row`, `local_z_eligible_mixed_row`, `local_z_direct_multicolor_row`, `LocalZActivePair::valid_pair`, `unique_extruder_count`, `append_local_z_pair_option`, `build_local_z_pair_cycle_for_row`, `build_local_z_direct_multicolor_pass_heights`, `build_local_z_direct_multicolor_sequence`, `derive_local_z_active_pair`, `split_masks_pointillism_stripes`, `non_empty_mask_count`, `apply_pointillism_mixed_segmentation`, `collect_layer_region_slices`, `apply_mixed_region_surface_offsets`, `export_local_z_plan_debug`, `whole_object_local_z_segmentation_by_mixed_wall`, `local_z_planner_segmentation_with_whole_object_mixed_wall`, `collect_local_z_fixed_state_masks_by_extruder`, `build_local_z_transition_fixed_masks_for_pass`, `append_fixed_masks_for_pass`, `build_local_z_plan`, `has_surface_emboss_mixed_volume`, `surface_emboss_mixed_debug_file_path`, `reset_surface_emboss_mixed_debug_file`, `append_surface_emboss_mixed_debug_line`, `collect_surface_emboss_mixed_debug_candidates`, `export_surface_emboss_mixed_layer_svg`, `dump_surface_emboss_mixed_layer_state`, `emboss_surface_mixed_shell_override_delta`, `apply_surface_emboss_mixed_region_override`, `PrintObject::apply_conical_overhang`
+- **Format/bbs_3mf.cpp**: 54 changed, 6 added, 31 gone
+  - changed: `PlateData::parse_filament_info`, `_BBS_3MF_Importer::Geometry::swap`, `_BBS_3MF_Importer::Geometry::reset`, `_BBS_3MF_Importer::CurrentObject::reset`, `_BBS_3MF_Importer::ObjectImporter::extract_object_model`, `_BBS_3MF_Importer::load_model_from_file`, `_BBS_3MF_Importer::get_thumbnail`, `_BBS_3MF_Importer::load_gcode_3mf_from_stream`, `_BBS_3MF_Importer::_load_model_from_file`, `_BBS_3MF_Importer::_extract_xml_from_archive`, `_BBS_3MF_Importer::_extract_model_from_archive`, `_BBS_3MF_Importer::_extract_cut_information_from_archive`, `_BBS_3MF_Importer::_extract_project_config_from_archive`, `_BBS_3MF_Importer::_extract_project_embedded_presets_from_archive`, `_BBS_3MF_Importer::_extract_auxiliary_file_from_archive`, `_BBS_3MF_Importer::_extract_file_from_archive`, `_BBS_3MF_Importer::_extract_layer_heights_profile_config_from_archive`, `_BBS_3MF_Importer::_extract_brim_ear_points_from_archive`, `_BBS_3MF_Importer::_handle_start_model_xml_element`, `_BBS_3MF_Importer::_handle_end_model_xml_element`, `_BBS_3MF_Importer::_handle_start_config_xml_element`, `_BBS_3MF_Importer::_handle_end_config_xml_element`, `_BBS_3MF_Importer::_handle_start_model`, `_BBS_3MF_Importer::_handle_end_model`, `_BBS_3MF_Importer::_handle_start_object`, `_BBS_3MF_Importer::_handle_start_color`, `_BBS_3MF_Importer::_handle_start_triangles`, `_BBS_3MF_Importer::_handle_start_triangle`, `_BBS_3MF_Importer::_handle_end_metadata`, `_BBS_3MF_Importer::_handle_start_config_volume`, `_BBS_3MF_Importer::_handle_start_config_metadata`, `_BBS_3MF_Importer::_handle_start_config_filament`, `_BBS_3MF_Importer::_handle_start_config_warning`, `_BBS_3MF_Importer::_handle_start_assemble_item`, `_BBS_3MF_Importer::_handle_start_text_info_item`, `_BBS_3MF_Importer::_handle_start_relationship`, `_BBS_3MF_Importer::_generate_volumes_new`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_object`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_color`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangles`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_triangle`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_end_metadata`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_start_model_xml_element`, `_BBS_3MF_Importer::ObjectImporter::_handle_object_end_model_xml_element`, `_BBS_3MF_Importer::ObjectImporter::_extract_object_from_archive`, `_BBS_3MF_Exporter::save_model_to_file`, `_BBS_3MF_Exporter::save_object_mesh`, `_BBS_3MF_Exporter::_save_model_to_file`, `_BBS_3MF_Exporter::_add_file_to_archive`, `_BBS_3MF_Exporter::_add_content_types_file_to_archive`, `_BBS_3MF_Exporter::_add_thumbnail_file_to_archive`, `_BBS_3MF_Exporter::_add_bbox_file_to_archive`, `_BBS_3MF_Exporter::_add_relationships_file_to_archive`, `_BBS_3MF_Exporter::_add_model_file_to_archive`
+  - added: `bbs_get_attribute_value_string`, `physical_filament_count_from_project_config`, `max_supported_filament_id_from_project_config`, `TextConfigurationSerialization::get_type`, `TextConfigurationSerialization::get_name`, `_BBS_3MF_Importer::_handle_start_text_configuration`
+- **GCode/GCodeProcessor.cpp**: 56 changed, 3 added, 44 gone
+  - changed: `GCodeProcessor::TimeMachine::reset`, `GCodeProcessor::TimeMachine::simulate_st_synchronize`, `recalculate_trapezoids`, `GCodeProcessor::TimeMachine::calculate_time`, `GCodeProcessor::TimeProcessor::reset`, `GCodeProcessor::UsedFilaments::reset`, `GCodeProcessor::UsedFilaments::process_total_volume_cache`, `GCodeProcessor::UsedFilaments::process_model_cache`, `GCodeProcessor::UsedFilaments::process_wipe_tower_cache`, `GCodeProcessor::UsedFilaments::process_support_cache`, `GCodeProcessor::UsedFilaments::update_flush_per_filament`, `GCodeProcessor::UsedFilaments::process_role_cache`, `GCodeProcessorResult::reset`, `GCodeProcessor::contains_reserved_tag`, `GCodeProcessor::contains_reserved_tags`, `GCodeProcessor::GCodeProcessor`, `GCodeProcessor::apply_config`, `GCodeProcessor::reset`, `GCodeProcessor::process_file`, `GCodeProcessor::initialize`, `GCodeProcessor::finalize`, `GCodeProcessor::apply_config_simplify3d`, `GCodeProcessor::process_gcode_line`, `parse_number`, `GCodeProcessor::get_last_z_from_gcode`, `GCodeProcessor::process_tags`, `GCodeProcessor::process_producers_tags`, `GCodeProcessor::process_simplify3d_tags`, `GCodeProcessor::process_ideamaker_tags`, `GCodeProcessor::process_G1`, `GCodeProcessor::process_G2_G3`, `GCodeProcessor::process_G29`, `GCodeProcessor::process_G10`, `GCodeProcessor::process_G11`, `GCodeProcessor::process_M104`, `GCodeProcessor::process_M106`, `GCodeProcessor::process_M107`, `GCodeProcessor::process_M109`, `GCodeProcessor::process_M201`, `GCodeProcessor::process_M203`, `GCodeProcessor::process_SET_VELOCITY_LIMIT`, `GCodeProcessor::process_M400`, `GCodeProcessor::process_M702`, `GCodeProcessor::process_T`, `GCodeProcessor::store_move_vertex`, `GCodeProcessor::set_extrusion_role`, `GCodeProcessor::get_axis_max_feedrate`, `GCodeProcessor::get_axis_max_acceleration`, `GCodeProcessor::process_custom_gcode_time`, `GCodeProcessor::process_filaments`, `GCodeProcessor::simulate_st_synchronize`, `GCodeProcessor::update_estimated_times_stats`, `GCodeProcessor::update_slice_warnings`
+  - added: `update_lines_ends_and_out_file_pos`, `GCodeProcessor::run_post_process`, `GCodeProcessor::get_filament_vitrification_temperature`
+- **Model.hpp**: 38 changed, 19 added, 20 gone
+  - changed: `CutConnector::CutConnector`, `CutConnector::serialize`, `ModelObject::invalidate_bounding_box`, `ModelObject::ModelObject`, `ModelObject::save`, `ModelObject::load`, `FacetsAnnotation::empty`, `FacetsAnnotation::reserve`, `FacetsAnnotation::shrink_to_fit`, `ModelVolume::CutInfo::CutInfo`, `ModelVolume::mesh_ptr`, `ModelVolume::is_svg`, `ModelVolume::is_text`, `ModelVolume::set_new_unique_id`, `ModelVolume::ModelVolume`, `ModelVolume::load`, `ModelVolume::save`, `Model::load`, `Model::save`, `ModelVolume::set_transformation`, `ModelInstance::set_transformation`, `ModelInstance::set_assemble_transformation`, `ModelInstance::set_assemble_from_transform`, `ModelInstance::set_assemble_offset`, `ModelInstance::set_scaling_factor`, `ModelInstance::rotate`, `ModelInstance::apply_arrange_result`
+  - added: `ModelVolume::get_offset`, `ModelVolume::get_rotation`, `ModelVolume::set_rotation`, `ModelVolume::get_scaling_factor`, `ModelVolume::get_mirror`, `ModelInstance::get_offset`, `ModelInstance::get_rotation`, `ModelInstance::set_rotation`, `ModelInstance::get_scaling_factor`, `ModelInstance::get_mirror`, `ModelObject::copy_transformation_caches`, `ModelVolume::get_matrix_no_offset`, `ModelVolume::is_fuzzy_skin_painted`, `ModelVolume::set_merged_group_id`, `ModelVolume::merged_group_id`, `ModelInstance::get_assemble_offset`, `ModelInstance::get_offset_to_assembly`, `ModelInstance::get_matrix_no_offset`, `ModelInstance::update_print_volume_state`
+- **PrintConfig.cpp**: 25 changed, 28 added, 87 gone
+  - changed: `ReplaceString`, `PrintConfigDef::init_common_params`, `PrintConfigDef::init_fff_params`, `PrintConfigDef::init_extruder_option_keys`, `PrintConfigDef::init_filament_option_keys`, `PrintConfigDef::init_sla_params`, `PrintConfigDef::handle_legacy`, `min_object_distance`, `DynamicPrintConfig::normalize_fdm`, `DynamicPrintConfig::normalize_fdm_1`, `DynamicPrintConfig::normalize_fdm_2`, `DynamicPrintConfig::set_num_extruders`, `DynamicPrintConfig::set_num_filaments`, `DynamicPrintConfig::validate`, `DynamicPrintConfig::get_filament_type`, `validate`, `CLIActionsConfigDef::CLIActionsConfigDef`, `CLITransformConfigDef::CLITransformConfigDef`, `CLIMiscConfigDef::CLIMiscConfigDef`, `get_bed_shape`, `get_bed_shape_with_excluded_area`, `has_skirt`, `get_real_skirt_dist`
+  - added: `BedTypeGespCanonicalSerializeName::BedTypeGespCanonicalSerializeName`, `strings_option`, `ints_option`, `enums_option`, `to_string`, `filament_volume_type_from_string`, `flow_variant_index`, `flow_support_key`, `is_filament_flow_variant_option`, `is_process_flow_variant_option`, `is_machine_flow_variant_option`, `get_config_idx`, `PrintConfigDef::handle_legacy_composite`, `DynamicPrintConfig::is_custom_defined`, `ReadOnlySlicingStatesConfigDef::ReadOnlySlicingStatesConfigDef`, `ReadWriteSlicingStatesConfigDef::ReadWriteSlicingStatesConfigDef`, `OtherSlicingStatesConfigDef::OtherSlicingStatesConfigDef`, `PrintStatisticsConfigDef::PrintStatisticsConfigDef`, `ObjectsInfoConfigDef::ObjectsInfoConfigDef`, `DimensionsConfigDef::DimensionsConfigDef`, `TemperaturesConfigDef::TemperaturesConfigDef`, `TimestampsConfigDef::TimestampsConfigDef`, `OtherPresetsConfigDef::OtherPresetsConfigDef`, `CustomGcodeSpecificConfigDef::CustomGcodeSpecificConfigDef`, `get_bed_excluded_area`, `is_XL_printer`
+- **PrintObject.cpp**: 30 changed, 18 added, 31 gone
+  - changed: `PrintObject::~PrintObject`, `PrintObject::set_instances`, `PrintObject::all_regions`, `PrintObject::make_perimeters`, `PrintObject::prepare_infill`, `PrintObject::infill`, `PrintObject::detect_overhangs_for_lift`, `PrintObject::generate_support_material`, `PrintObject::simplify_extrusion_path`, `PrintObject::prepare_adaptive_infill_data`, `PrintObject::clear_layers`, `PrintObject::add_tree_support_layer`, `PrintObject::invalidate_state_by_config_options`, `PrintObject::invalidate_step`, `PrintObject::invalidate_all_steps`, `PrintObject::detect_surfaces_type`, `PrintObject::object_config_from_model_object`, `apply_to_print_region_config`, `region_config_from_model_volume`, `PrintObject::update_slicing_parameters`, `PrintObject::slicing_parameters`, `PrintObject::object_extruders`, `PrintObject::update_layer_height_profile`, `PrintObject::get_instances_shift_without_plate_offset`, `PrintObject::clip_fill_surfaces`, `PrintObject::discover_horizontal_shells`, `PrintObject::combine_infill`, `PrintObject::_generate_support_material`, `PrintObject::remove_bridges_from_contacts`, `PrintObject::project_and_append_custom_facets`
+  - added: `create_polyholes`, `PrintObject::_transform_hole_to_polyholes`, `PrintObject::estimate_curled_extrusions`, `PrintObject::discover_vertical_shells`, `debug_draw`, `PrintObject::bridge_over_infill`, `clamp_exturder_to_default`, `sort_and_merge_layer_ranges`, `collect_mixed_painted_z_ranges`, `collect_mixed_painted_z_ranges_by_state`, `base_layer_height_overrides`, `contains_z`, `get_override_height`, `layer_ranges_with_dithering`, `mixed_state_heights`, `mixed_state_height_at_z`, `append_state_cadence_boundaries`, `layer_ranges_with_height_weighted_mixed`
+- **GCode/ToolOrdering.cpp**: 20 changed, 17 added, 37 gone
+  - changed: `LayerTools::wall_filament`, `LayerTools::sparse_infill_filament`, `LayerTools::solid_infill_filament`, `LayerTools::extruder`, `ToolOrdering::ToolOrdering`, `ToolOrdering::generate_first_layer_tool_order`, `ToolOrdering::collect_extruders`, `ToolOrdering::fill_wipe_tower_partitions`, `ToolOrdering::reorder_extruders_for_minimum_flush_volume`, `ToolOrdering::mark_skirt_layers`, `ToolOrdering::assign_custom_gcodes`, `WipingExtrusions::set_extruder_override`, `WipingExtrusions::is_overriddable`, `WipingExtrusions::is_support_overriddable`, `WipingExtrusions::mark_wiping_extrusions`, `WipingExtrusions::ensure_perimeters_infills_order`, `solve_extruder_order`, `get_extruders_order`
+  - added: `internal_solid_infill_uses_sparse_filament`, `resolve_mixed_with_layer_heights`, `has_grouped_manual_pattern`, `append_unique_preserve_order`, `sparse_infill_filament_id_1based`, `infill_filament_id_1based`, `grouped_manual_pattern_mixed_filament_id_for_layer`, `grouped_manual_pattern_infill_filament_1based`, `remove_duplicates_preserve_order`, `LayerTools::resolve_mixed_1based`, `ToolOrdering::insert_wipe_tower_extruder`, `ToolOrdering::update_mixed_layer_height_settings`, `apply_first_layer_order`, `ToolOrdering::collect_local_z_layers`, `ToolOrdering::reorder_extruders`, `ToolOrdering::resolve_mixed`
+- **BoundingBox.hpp**: 33 changed, 2 added, 1 gone
+  - changed: `BoundingBoxBase::BoundingBoxBase`, `BoundingBoxBase::reset`, `BoundingBoxBase::translate`, `BoundingBoxBase::inflated`, `BoundingBoxBase::contains`, `BoundingBoxBase::overlap`, `BoundingBoxBase::operator[]`, `BoundingBoxBase::operator==`, `BoundingBoxBase::operator!=`, `BoundingBoxBase::construct`, `BoundingBox3Base::BoundingBox3Base`, `BoundingBox3Base::translate`, `BoundingBox3Base::inflated`, `BoundingBox3Base::contains`, `BoundingBox3Base::intersects`, `BoundingBox::BoundingBox`, `empty`, `scaled`, `unscaled`, `cast`
+  - added: `scaled`, `unscaled`
+- **GCodeWriter.cpp**: 26 changed, 8 added, 17 gone
+  - changed: `GCodeWriter::apply_print_config`, `GCodeWriter::set_extruders`, `GCodeWriter::set_temperature`, `GCodeWriter::set_chamber_temperature`, `GCodeWriter::set_pressure_advance`, `GCodeWriter::set_jerk_xy`, `GCodeWriter::reset_e`, `GCodeWriter::update_progress`, `GCodeWriter::toolchange_prefix`, `GCodeWriter::toolchange`, `GCodeWriter::travel_to_xy`, `GCodeWriter::travel_to_xyz`, `GCodeWriter::travel_to_z`, `GCodeWriter::_travel_to_z`, `GCodeWriter::_spiral_travel_to_z`, `GCodeWriter::will_move_z`, `GCodeWriter::extrude_to_xy`, `GCodeWriter::extrude_arc_to_xy`, `GCodeWriter::extrude_to_xyz`, `GCodeWriter::retract`, `GCodeWriter::retract_for_toolchange`, `GCodeWriter::_retract`, `GCodeWriter::unretract`, `GCodeWriter::set_fan`, `GCodeWriter::set_additional_fan`, `GCodeWriter::add_object_end_labels`
+  - added: `GCodeWriter::set_temperature`, `GCodeWriter::supports_separate_travel_acceleration`, `GCodeWriter::set_acceleration_internal`, `GCodeWriter::set_accel_and_jerk`, `GCodeWriter::set_junction_deviation`, `GCodeWriter::set_input_shaping`, `GCodeWriter::active_travel_speed`, `GCodeWriter::lift`
+- **GCode/WipeTower2.hpp**: 0 changed, 30 added, 0 gone
+  - added: `WipeTower2::never_skip_tag`, `WipeTower2::get_depth`, `WipeTower2::get_brim_width`, `WipeTower2::get_bbx`, `WipeTower2::get_wipe_tower_height`, `WipeTower2::get_rib_offset`, `WipeTower2::get_extrusion_flow`, `WipeTower2::set_layer`, `WipeTower2::width`, `WipeTower2::finished`, `WipeTower2::set_current_tool`, `WipeTower2::layer_finished`, `WipeTower2::get_used_filament`, `WipeTower2::get_used_filament_until_layer`, `WipeTower2::get_number_of_toolchanges`, `WipeTower2::get_layer_height`, `WipeTower2::get_rib_length`, `WipeTower2::get_rib_width`, `WipeTower2::get_is_rib_wall`, `WipeTower2::set_filament_categories`, `WipeTower2::filament_area`, `WipeTower2::is_first_layer`, `WipeTower2::extrusion_flow`, `WipeTower2::WipeTowerInfo::ToolChange::ToolChange`, `WipeTower2::WipeTowerInfo::normal_toolchanges_depth`, `WipeTower2::WipeTowerInfo::local_z_toolchanges_depth`, `WipeTower2::WipeTowerInfo::toolchanges_depth`, `WipeTower2::WipeTowerInfo::local_z_reserve_depth`, `WipeTower2::WipeTowerInfo::planned_depth`, `WipeTower2::WipeTowerInfo::WipeTowerInfo`
+- **GCode/Thumbnails.cpp**: 0 changed, 28 added, 0 gone
+  - added: `CompressedPNG::~CompressedPNG`, `CompressedPNG::tag`, `CompressedJPG::~CompressedJPG`, `CompressedJPG::tag`, `CompressedQOI::~CompressedQOI`, `CompressedQOI::tag`, `CompressedBIQU::~CompressedBIQU`, `CompressedBIQU::tag`, `CompressedColPic::~CompressedColPic`, `CompressedColPic::tag`, `compress_thumbnail_png`, `compress_thumbnail_jpg`, `compress_thumbnail_qoi`, `compress_thumbnail_colpic`, `compress_thumbnail_btt_tft`, `get_hex`, `rjust`, `compress_thumbnail`, `colmemmove`, `colmemcpy`, `colmemset`, `ADList0`, `Byte8bitEncode`, `ColPicEncode`, `ColPic_EncodeStr`, `make_and_check_thumbnail_list`, `get_error_string`
+- **ExtrusionEntity.hpp**: 21 changed, 4 added, 17 gone
+  - changed: `is_infill`, `is_solid_infill`, `is_bridge`, `ExtrusionPath::ExtrusionPath`, `ExtrusionPathSloped::interpolate`, `ExtrusionMultiPath::ExtrusionMultiPath`, `ExtrusionLoop::ExtrusionLoop`, `extrusion_paths_append`, `extrusion_entities_append_paths`, `extrusion_entities_append_paths_with_wipe`
+  - added: `is_internal_perimeter`, `is_external_perimeter`, `detach_extrusion_loops`, `prepend_extrusion_entities`
+- **TriangleMesh.cpp**: 22 changed, 3 added, 5 gone
+  - changed: `fill_initial_stats`, `TriangleMesh::TriangleMesh`, `TriangleMesh::from_stl`, `TriangleMesh::flip_triangles`, `TriangleMesh::split`, `its_face_edge_ids_impl`, `its_face_edge_ids`, `its_store_triangle`, `its_store_triangles`, `its_convex_hull`, `its_merge`, `its_number_of_patches`, `its_is_splittable`, `its_num_open_edges`, `its_face_neighbors`, `its_face_neighbors_par`, `its_write_stl_ascii`, `its_write_stl_binary`
+  - added: `its_num_open_edges`, `its_make_frustum`, `its_make_torus`
+- **TriangleSelector.cpp**: 23 changed, 2 added, 13 gone
+  - changed: `TriangleSelector::verify_triangle_neighbors`, `TriangleSelector::select_unsplit_triangle`, `TriangleSelector::select_patch`, `TriangleSelector::precompute_all_neighbors_recursive`, `TriangleSelector::precompute_all_neighbors`, `TriangleSelector::append_touching_edges`, `TriangleSelector::bucket_fill_select_triangles`, `TriangleSelector::select_triangle`, `TriangleSelector::child_neighbors`, `TriangleSelector::child_neighbors_propagated`, `TriangleSelector::select_triangle_recursive`, `TriangleSelector::split_triangle`, `TriangleSelector::remove_useless_children`, `TriangleSelector::perform_split`, `TriangleSelector::has_facets`, `TriangleSelector::get_facets`, `TriangleSelector::get_facets_strict_recursive`, `TriangleSelector::get_facets_split_by_tjoints`, `TriangleSelector::get_seed_fill_contour`, `TriangleSelector::get_seed_fill_contour_recursive`, `TriangleSelector::serialize`, `TriangleSelector::deserialize`
+  - added: `TriangleSelector::remap_triangle_state`, `TriangleSelector::TriangleSplittingData::update_used_states`
+- **BoundingBox.cpp**: 22 changed, 0 added, 0 gone
+  - changed: `BoundingBox::polygon`, `BoundingBox::rotated`, `BoundingBoxBase::scale`, `BoundingBoxBase::merge`, `BoundingBox3Base::polygon`, `BoundingBox3Base::merge`, `BoundingBoxBase::size`, `BoundingBox3Base::size`, `BoundingBoxBase::radius`, `BoundingBox3Base::radius`, `BoundingBoxBase::offset`, `BoundingBox3Base::offset`, `BoundingBoxBase::center`, `BoundingBox3Base::center`, `BoundingBox3Base::max_size`, `BoundingBox::align_to_grid`, `BoundingBoxf3::transformed`
+- **utils.cpp**: 14 changed, 8 added, 12 gone
+  - changed: `set_data_dir`, `debug_out_path`, `rename`, `copy_file_linux`, `copy_file`, `header_slic3r_generated`, `header_gcodeviewer_generated`, `log_memory_info`, `bbl_calc_md5`, `set_logging_level`, `level_string_to_boost`, `get_logging_level`, `RunOnInit::RunOnInit`, `set_log_path_and_level`
+  - added: `trace`, `set_custom_gcodes_dir`, `get_utf8_sequence_length`, `get_available_physical_memory`, `copy_directory_recursively`, `atomic_replace_directory`, `check_layer_id_pattern`
+- **Config.cpp**: 20 changed, 1 added, 2 gone
+  - changed: `escape_string_cstyle`, `ConfigOptionDef::create_default_option`, `ConfigBase::apply_only`, `ConfigBase::equals`, `ConfigBase::diff`, `ConfigBase::equal`, `ConfigBase::opt_serialize`, `ConfigBase::get_abs_value`, `ConfigBase::load_string_map`, `ConfigBase::load`, `ConfigBase::load_from_json`, `ConfigBase::load_from_gcode_string_legacy`, `ConfigBase::load_from_gcode_file`, `ConfigBase::save_to_json`, `ConfigBase::save`, `DynamicConfig::read_cli`, `DynamicConfig::equals`, `DynamicConfig::diff`, `DynamicConfig::equal`
+  - added: `parse_indexed_option_key`
+- **GCodeWriter.hpp**: 7 changed, 13 added, 10 gone
+  - changed: `GCodeWriter::GCodeWriter`, `GCodeWriter::extruder_ids`, `GCodeWriter::get_current_speed`, `GCodeWriter::set_position`, `GCodeWriter::set_travel_acceleration`, `GCodeWriter::set_extruder`, `GCodeWriter::need_toolchange`
+  - added: `GCodeWriter::extruder`, `GCodeWriter::set_print_acceleration`, `GCodeWriter::get_zhop`, `GCodeWriter::is_object_start_str_empty`, `GCodeWriter::is_object_end_str_empty`, `GCodeWriter::set_is_bbl_machine`, `GCodeWriter::is_bbl_printers`, `GCodeWriter::set_is_first_layer`, `GCodeWriter::get_gcode_flavor`, `GCodeFormatter::quantize`, `GCodeFormatter::quantize_xyzf`, `GCodeFormatter::quantize_e`
+- **Geometry.cpp**: 7 changed, 12 added, 3 gone
+  - changed: `translation_transform`, `rotation_transform`, `Transformation::volume_to_bed_transformation`, `transform3d_from_string`, `rotation_xyz_diff`, `rotation_diff_z`, `mat_around_a_point_rotate`
+  - added: `assemble_transform`, `translation_transform`, `rotation_transform`, `Transformation::set_rotation`, `Transformation::get_rotation`, `Transformation::get_rotation_by_quaternion`, `Transformation::get_scaling_factor`, `Transformation::get_mirror`, `Transformation::get_matrix_with_applied_shrinkage_compensation`, `TransformationSVD::TransformationSVD`, `is_point_inside_polygon_corner`
+- **PerimeterGenerator.cpp**: 8 changed, 11 added, 16 gone
+  - changed: `PerimeterGeneratorLoop::PerimeterGeneratorLoop`, `traverse_loops`, `traverse_extrusions`, `PerimeterGenerator::process_classic`, `PerimeterGenerator::process_arachne`, `PerimeterGenerator::generate_lower_polygons_series`, `PerimeterGenerator::process_no_bridge`, `clip_extrusion`
+  - added: `detect_steep_overhang`, `PerimeterGenerator::split_top_surfaces`, `paths_touch`, `reconnect_polylines`, `sort_extra_perimeters`, `generate_extra_perimeters_over_overhangs`, `PerimeterGenerator::apply_extra_perimeters`, `reorient_perimeters`, `findAllTouchingPerimeters`, `reorderPerimetersByProximity`, `bringContoursToFront`
+- **AppConfig.cpp**: 12 changed, 6 added, 2 gone
+  - changed: `AppConfig::get_hms_host`, `AppConfig::set_defaults`, `AppConfig::load`, `AppConfig::save`, `AppConfig::set_recent_projects`, `AppConfig::set_mouse_device`, `AppConfig::get_region`, `AppConfig::get_country_code`, `AppConfig::config_path`, `AppConfig::version_check_url`
+  - added: `AppConfig::get_stealth_mode`, `AppConfig::get_preset_upgrade_url`, `AppConfig::get_version_upgrade_url`, `AppConfig::get_config_api_url`, `AppConfig::clear_filament_extruder_map`, `AppConfig::update_filament_names`
+- **AppConfig.hpp**: 2 changed, 16 added, 3 gone
+  - changed: `AppConfig::get_bool`, `AppConfig::erase`
+  - added: `AppConfig::get_bool`, `BBLocalMachine::operator==`, `BBLocalMachine::operator!=`, `AppConfig::has_printer_settings`, `AppConfig::clear_printer_settings`, `AppConfig::has_printer_setting`, `AppConfig::get_printer_setting`, `AppConfig::set_printer_setting`, `AppConfig::erase_local_machine`, `AppConfig::update_local_machine`, `AppConfig::get_mouse_device_invert_x`, `AppConfig::get_mouse_device_invert_y`, `AppConfig::get_mouse_device_invert_z`, `AppConfig::get_mouse_device_invert_yaw`, `AppConfig::get_mouse_device_invert_pitch`, `AppConfig::get_mouse_device_invert_roll`
+- **Config.hpp**: 14 changed, 4 added, 51 gone
+  - changed: `ConfigOption::apply_override`, `ConfigOptionSingle::ConfigOptionSingle`, `ConfigOptionVector::overriden_by`, `ConfigOptionVector::apply_override`, `ConfigOptionFloatsTempl::deserialize`, `ConfigOptionIntsTempl::deserialize`, `ConfigOptionString::ConfigOptionString`, `ConfigOptionFloatsOrPercentsTempl::deserialize`, `ConfigOptionBoolsTempl::deserialize_with_substitutions`, `ConfigOptionEnumsGenericTempl::deserialize`, `ConfigOptionDef::load_option_from_archive`, `ConfigOptionDef::save_option_to_archive`, `DynamicConfig::opt_bool`
+  - added: `ConfigOptionFloatsTempl::validate_string`, `ConfigOptionDef::is_scalar`, `ConfigDef::empty`, `ConfigBase::handle_legacy_composite`
+- **Fill/Fill.cpp**: 6 changed, 12 added, 2 gone
+  - changed: `SurfaceFillParams::operator<`, `SurfaceFillParams::operator==`, `group_fills`, `Layer::make_fills`, `Layer::generate_sparse_infill_polylines_for_anchoring`, `Layer::make_ironing`
+  - added: `calculate_infill_rotation_angle`, `_MAX_LINE_LENGTH_TO_FILTER`, `LineNode::State::reset`, `LineNode::LineNode`, `LineNode::is_initial_line_touching_long_lines`, `LineNode::is_touching_long_lines_in_previous_layer`, `LineNode::has_next_layer_neighbours`, `are_lines_overlapping_in_y_axes`, `can_line_note_be_removed`, `propagate_line_node_remove`, `filter_vibrating_extrusions`, `split_solid_surface`
+- **TriangleMeshSlicer.cpp**: 17 changed, 0 added, 6 gone
+  - changed: `slice_facet`, `slice_facet_for_cut_mesh`, `slice_facet_at_zs`, `slice_make_lines`, `slice_facet_with_slabs`, `slice_slabs_make_lines`, `make_loops`, `make_expolygons`, `make_trafo_for_slicing`, `transform_mesh_vertices_for_slicing`, `slice_mesh`, `slice_mesh_ex`, `slice_mesh_slabs`, `triangulate_slice`, `cut_mesh`
+- **calib.cpp**: 14 changed, 3 added, 0 gone
+  - changed: `CalibPressureAdvance::find_optimal_PA_speed`, `CalibPressureAdvance::move_to`, `CalibPressureAdvance::e_per_mm`, `CalibPressureAdvance::convert_number_to_string`, `CalibPressureAdvance::draw_number`, `CalibPressureAdvance::draw_line`, `CalibPressureAdvanceLine::generate_test`, `CalibPressureAdvanceLine::print_pa_lines`, `CalibPressureAdvancePattern::CalibPressureAdvancePattern`, `CalibPressureAdvancePattern::generate_custom_gcodes`, `CalibPressureAdvancePattern::refresh_setup`, `CalibPressureAdvancePattern::_refresh_starting_point`, `CalibPressureAdvancePattern::_refresh_writer`, `CalibPressureAdvancePattern::max_numbering_height`
+  - added: `CalibPressureAdvancePattern::handle_pos_offset`, `CalibPressureAdvancePattern::flow_val`, `CalibPressureAdvancePattern::max_numbering_length`
+- **GCode/WipeTower.cpp**: 15 changed, 1 added, 113 gone
+  - changed: `WipeTowerWriter::WipeTowerWriter`, `WipeTower::construct_tcr`, `WipeTower::WipeTower`, `WipeTower::set_extruder`, `WipeTower::tool_change`, `WipeTower::toolchange_Change`, `WipeTower::toolchange_Wipe`, `WipeTower::align_perimeter`, `WipeTower::finish_layer`, `WipeTower::plan_toolchange`, `WipeTower::plan_tower`, `WipeTower::generate`, `WipeTower::only_generate_out_wall`, `WipeTower::get_floating_area`, `WipeTower::need_thick_bridge_flow`
+  - added: `merge_tcr`
+- **PrintApply.cpp**: 9 changed, 7 added, 4 gone
+  - changed: `model_volume_list_copy_configs`, `print_objects_from_model_object`, `print_config_diffs`, `full_print_config_diffs`, `transformed_its_bbox2d`, `verify_update_print_object_regions`, `update_volume_bboxes`, `generate_print_object_regions`, `Print::apply`
+  - added: `config_options_equal`, `root_model_part_for_parent_region`, `mm_paint_applies_to_parent_region`, `append_unique_painted_extruder`, `append_mixed_component_extruders`, `painted_region_targets_match`, `same_layer_pointillism_enabled`
+- **Extruder.cpp**: 11 changed, 4 added, 5 gone
+  - changed: `Extruder::extrude`, `Extruder::retract`, `Extruder::unretract`, `Extruder::filament_flow_ratio`, `Extruder::retract_before_wipe`, `Extruder::retraction_length`, `Extruder::retract_speed`, `Extruder::deretract_speed`, `Extruder::retract_restart_extra`, `Extruder::retract_length_toolchange`, `Extruder::retract_restart_extra_toolchange`
+  - added: `Extruder::set_retracted`, `Extruder::retract_lift`, `Extruder::use_firmware_retraction`, `Extruder::travel_slope`
+- **GCode/PressureEqualizer.cpp**: 8 changed, 7 added, 4 gone
+  - changed: `PressureEqualizer::PressureEqualizer`, `parse_int`, `parse_float`, `PressureEqualizer::process_line`, `PressureEqualizer::output_gcode_line`, `PressureEqualizer::adjust_volumetric_rate`, `PressureEqualizer::push_to_output`, `PressureEqualizer::push_line_to_output`
+  - added: `PressureEqualizer::push_to_output`, `PressureEqualizer::process_layer`, `PressureEqualizer::advance_segment_beyond_small_gap`, `string_to_float_decimal_point`, `is_just_line_with_extrude_set_speed_tag`
+- **Point.hpp**: 10 changed, 5 added, 4 gone
+  - changed: `Point::Point`, `Point::new_scale`, `has_duplicate_points`, `has_duplicate_successive_points`, `has_duplicate_successive_points_closed`, `PointHash::operator()`, `ClosestPointInRadiusLookup::ClosestPointInRadiusLookup`, `serialize`
+  - added: `Point::Point`, `serialize`, `Point::distance_to`
+- **Utils.hpp**: 4 changed, 11 added, 12 gone
+  - changed: `round_up_divide`, `short_time`, `get_bbl_monitor_time_dhm`, `get_bbl_remain_time_dhms`
+  - added: `is_orca_open`, `is_prusaslicer_open`, `is_bambustudio_open`, `is_cura_open`, `is_supported_open_protocol`, `is_printables_link`, `is_makerworld_link`, `is_thingiverse_link`, `sanitize_filename`, `reserve_power_of_2`, `get_bbl_monitor_end_time_dhm`
+- **Arrange.cpp**: 13 changed, 1 added, 0 gone
+  - changed: `update_arrange_params`, `update_selected_items_inflation`, `update_unselected_items_inflation`, `get_shrink_bedpts`, `fill_config`, `fixed_overfit`, `fixed_overfit_topright_sliding`, `AutoArranger::dist_to_bin`, `AutoArranger::objfunc`, `AutoArranger::AutoArranger`, `AutoArranger::get_objfn`, `_arrange`, `process_arrangeable`
+  - added: `update_selected_items_axis_align`
+- **GCode/SeamPlacer.cpp**: 14 changed, 0 added, 8 gone
+  - changed: `raycast_visibility`, `extract_perimeter_polygons`, `process_perimeter_polygon`, `compute_global_occlusion`, `SeamComparator::is_first_better`, `SeamComparator::is_first_not_much_worse`, `debug_export_points`, `SeamPlacer::gather_seam_candidates`, `SeamPlacer::calculate_overhangs_and_layer_embedding`, `SeamPlacer::find_next_seam_in_layer`, `SeamPlacer::find_seam_string`, `SeamPlacer::align_seam_points`, `SeamPlacer::init`, `SeamPlacer::place_seam`
+- **LayerRegion.cpp**: 9 changed, 5 added, 3 gone
+  - changed: `LayerRegion::flow`, `LayerRegion::bridging_flow`, `LayerRegion::make_perimeters`, `get_grouped_bridges`, `merge_bridges`, `expand_bridges_detect_orientations`, `expand_merge_surfaces`, `LayerRegion::process_external_surfaces`, `LayerRegion::prepare_fill_surfaces`
+  - added: `LayerRegion::flow`, `LayerRegion::process_external_surfaces`, `effective_layer_filament_id`, `effective_infill_filament_id`, `LayerRegion::extruder`
+- **Print.hpp**: 5 changed, 8 added, 35 gone
+  - changed: `PrintRegion::PrintRegion`, `PrintObjectRegions::clear`, `PrintObject::has_brim`, `WipeTowerData::clear`
+  - added: `FakeWipeTower::set_fake_extrusion_data`, `PrintObject::set_local_z_plan`, `PrintObject::clear_local_z_plan`, `PrintObject::get_id`, `PrintObject::set_id`, `Print::get_conflict_result`, `Print::is_BBL_printer`, `Print::calib_mode`
+- **TriangleSelector.hpp**: 5 changed, 8 added, 1 gone
+  - changed: `TriangleSelector::Triangle::get_state`, `TriangleSelector::Triangle::select_by_seed_fill`, `TriangleSelector::Triangle::unselect_by_seed_fill`, `TriangleSelector::Triangle::is_selected_by_seed_fill`, `TriangleSelector::HeightRange::HeightRange`
+  - added: `TriangleSelector::TriangleBitStreamMapping::TriangleBitStreamMapping`, `TriangleSelector::TriangleBitStreamMapping::operator==`, `TriangleSelector::TriangleBitStreamMapping::operator!=`, `TriangleSelector::TriangleBitStreamMapping::serialize`, `TriangleSelector::TriangleSplittingData::operator==`, `TriangleSelector::TriangleSplittingData::operator!=`, `TriangleSelector::TriangleSplittingData::reset_used_states`, `TriangleSelector::TriangleSplittingData::serialize`
+- **Arachne/SkeletalTrapezoidation.cpp**: 12 changed, 0 added, 1 gone
+  - changed: `SkeletalTrapezoidation::transferEdge`, `SkeletalTrapezoidation::SkeletalTrapezoidation`, `SkeletalTrapezoidation::constructFromPolygons`, `SkeletalTrapezoidation::generateToolpaths`, `SkeletalTrapezoidation::filterNoncentralRegions`, `SkeletalTrapezoidation::applyTransitions`, `SkeletalTrapezoidation::generateExtraRibs`, `SkeletalTrapezoidation::propagateBeadingsUpward`, `SkeletalTrapezoidation::generateJunctions`, `SkeletalTrapezoidation::getOrCreateBeading`, `SkeletalTrapezoidation::connectJunctions`, `SkeletalTrapezoidation::generateLocalMaximaSingleBeads`
+- **ExtrusionEntityCollection.hpp**: 2 changed, 10 added, 0 gone
+  - changed: `ExtrusionEntityCollection::ExtrusionEntityCollection`
+  - added: `ExtrusionEntityCollection::cbegin`, `ExtrusionEntityCollection::cend`, `ExtrusionEntityCollection::begin`, `ExtrusionEntityCollection::end`, `ExtrusionEntityCollection::has_perimeters`, `ExtrusionEntityCollection::has_infill`, `ExtrusionEntityCollection::has_solid_infill`, `ExtrusionEntityCollection::size`
+- **Flow.cpp**: 11 changed, 0 added, 3 gone
+  - changed: `opt_key_to_flow_role`, `throw_on_missing_variable`, `Flow::extrusion_width`, `Flow::new_from_config_width`, `Flow::with_spacing`, `Flow::rounded_rectangle_extrusion_spacing`, `support_material_flow`, `support_transition_flow`, `support_material_1st_layer_flow`, `support_material_interface_flow`
+- **GCode/CoolingBuffer.cpp**: 7 changed, 4 added, 2 gone
+  - changed: `extruder_range_slow_down_non_proportional`, `CoolingBuffer::calculate_layer_slowdown`, `CoolingBuffer::CoolingBuffer`, `CoolingLine::CoolingLine`, `PerExtruderAdjustments::slowdown_to_minimum_feedrate`, `PerExtruderAdjustments::slow_down_proportional`, `PerExtruderAdjustments::slow_down_to_feedrate`
+  - added: `CoolingBuffer::reset`, `CoolingBuffer::process_layer`, `CoolingBuffer::parse_layer_gcode`, `CoolingBuffer::apply_layer_cooldown`
+- **GCode/FanMover.cpp**: 0 changed, 11 added, 0 gone
+  - added: `is_end_of_word`, `get_axis_value`, `change_axis_value`, `get_fan_speed`, `FanMover::_put_in_middle_G1`, `FanMover::_print_in_middle_G1`, `FanMover::_remove_slow_fan`, `FanMover::_set_fan`, `parse_number`, `FanMover::_process_T`, `FanMover::_process_gcode_line`
+- **Color.hpp**: 8 changed, 1 added, 1 gone
+  - changed: `ColorRGB::ORCA`, `ColorRGB::WARNING`, `ColorRGB::X`, `ColorRGB::Y`, `ColorRGB::Z`, `ColorRGBA::X`, `ColorRGBA::Y`, `ColorRGBA::Z`
+  - added: `ColorRGBA::operator[]`
+- **PresetBundle.hpp**: 1 changed, 8 added, 19 gone
+  - changed: `PresetBundle::load_config_from_wizard`
+  - added: `PresetBundle::is_bbl_vendor`, `PresetBundle::set_is_validation_mode`, `PresetBundle::set_vendor_to_validate`, `PresetBundle::build_merge_filament_remap`, `PresetBundle::set_filament_id_remap`, `PresetBundle::consume_last_filament_id_remap`, `PresetBundle::types_list`
+- **enum_bitmask.hpp**: 4 changed, 5 added, 0 gone
+  - changed: `enum_bitmask::operator|`, `enum_bitmask::operator&`, `enum_bitmask::has`
+  - added: `enum_bitmask::operator|=`, `enum_bitmask::operator==`, `enum_bitmask::operator!=`, `enum_bitmask::lower`
+- **Algorithm/LineSplit.cpp**: 0 changed, 8 added, 0 gone
+  - added: `cb_split_line`, `is_src`, `is_clip`, `is_new`, `to_src_idx`, `to_point`, `point_on_line`, `do_split_line`
+- **Fill/FillTpmsFK.cpp**: 0 changed, 8 added, 0 gone
+  - added: `LineSegmentMerger::mergeSegments`, `LineSegmentMerger::dfs`, `getGridValues`, `needContour`, `interpolate`, `process_block`, `drawContour`, `FillTpmsFK::_fill_surface_single`
+- **GCodeReader.hpp**: 5 changed, 3 added, 2 gone
+  - changed: `GCodeReader::GCodeLine::dist_X`, `GCodeReader::GCodeLine::dist_Y`, `GCodeReader::GCodeLine::dist_Z`, `GCodeReader::GCodeLine::dist_XY`, `GCodeReader::reset`
+  - added: `GCodeReader::GCodeLine::cmd_starts_with`, `GCodeReader::GCodeLine::extract_cmd`, `GCodeReader::relative_xyz`
+- **MultiMaterialSegmentation.cpp**: 4 changed, 4 added, 3 gone
+  - changed: `extract_colored_segments`, `cut_segmented_layers`, `build_graph`, `merge_segmented_layers`
+  - added: `segmentation_top_and_bottom_layers`, `segmentation_by_painting`, `multi_material_segmentation_by_painting`, `fuzzy_skin_segmentation_by_painting`
+- **Orient.cpp**: 8 changed, 0 added, 4 gone
+  - changed: `AutoOrienter::AutoOrienter`, `AutoOrienter::process`, `AutoOrienter::area_cumulation`, `AutoOrienter::area_cumulation_accurate`, `AutoOrienter::project_vertices`, `AutoOrienter::get_features`, `_orient`, `orient`
+- **Preset.hpp**: 3 changed, 5 added, 3 gone
+  - changed: `PresetCollection::first_compatible_idx`, `PresetCollection::update_compatible`, `PresetCollection::find_preset_internal`
+  - added: `PresetCollection::find_preset2`, `Preset::convert_pellet_flow_to_filament_diameter`, `Preset::convert_filament_diameter_to_pellet_flow`, `PresetCollection::current_flow_variant_dirty_options`, `PresetCollection::current_flow_variant_different_from_parent_options`
+- **TriangleMesh.hpp**: 7 changed, 1 added, 2 gone
+  - changed: `TriangleMeshStats::merge`, `TriangleMeshStats::manifold`, `its_triangle_edge`, `its_triangle_edge_index`, `make_cylinder`, `make_cone`, `make_sphere`
+  - added: `make_torus`
+- **Arachne/WallToolPaths.cpp**: 6 changed, 1 added, 1 gone
+  - changed: `fixSelfIntersections`, `removeSmallAreas`, `WallToolPaths::removeSmallLines`, `WallToolPaths::simplifyToolPaths`, `WallToolPaths::separateOutInnerContour`, `WallToolPaths::getRegionOrder`
+  - added: `make_paths_params`
+- **BuildVolume.cpp**: 7 changed, 0 added, 4 gone
+  - changed: `BuildVolume::BuildVolume`, `object_state_templ`, `BuildVolume::object_state`, `BuildVolume::volume_state_bbox`, `BuildVolume::all_paths_inside`, `BuildVolume::all_paths_inside_vertices_and_normals_interleaved`, `BuildVolume::type_name`
+- **ClipperUtils.cpp**: 6 changed, 1 added, 3 gone
+  - changed: `clip_clipper_polygon_with_subject_bbox_templ`, `ClipperPaths_to_Slic3rExPolygons`, `offset_expolygon_inner`, `simplify_polygons`, `simplify_polygons_ex`
+  - added: `make_counter_clockwise`
+- **Extruder.hpp**: 3 changed, 4 added, 3 gone
+  - changed: `Extruder::reset`, `Extruder::E`, `Extruder::reset_E`
+  - added: `Extruder::position`, `Extruder::retracted`, `Extruder::restart_extra`, `Extruder::set_position`
+- **ExtrusionEntity.cpp**: 6 changed, 1 added, 4 gone
+  - changed: `ExtrusionPath::polygons_covered_by_spacing`, `ExtrusionLoop::split_at`, `ExtrusionLoopSloped::ExtrusionLoopSloped`, `ExtrusionLoopSloped::get_all_paths`, `ExtrusionEntity::role_to_string`, `ExtrusionEntity::string_to_role`
+  - added: `ExtrusionLoop::is_smooth`
+- **Fill/FillRectilinear.hpp**: 0 changed, 7 added, 9 gone
+  - added: `FillLateralLattice::clone`, `FillLateralLattice::_layer_angle`, `FillQuarterCubic::clone`, `FillQuarterCubic::_layer_angle`, `FillLateralHoneycomb::clone`, `FillMonotonicLines::clone`, `FillMonotonicLines::no_sort`
+- **GCode.hpp**: 4 changed, 3 added, 8 gone
+  - changed: `WipeTowerIntegration::WipeTowerIntegration`, `WipeTowerIntegration::next_layer`, `GCode::GCode`, `GCode::unretract`
+  - added: `LayerResult::make_nop_layer_result`, `GCode::process_flow_value`, `GCode::layer_id`
+- **Layer.cpp**: 4 changed, 3 added, 10 gone
+  - changed: `Layer::backup_untyped_slices`, `Layer::restore_untyped_slices`, `Layer::make_perimeters`, `Layer::get_sparse_infill_max_void_area`
+  - added: `split_fill_surfaces_by_region`, `slice_merge_key`, `Layer::is_perimeter_compatible`
+- **Slicing.cpp**: 7 changed, 0 added, 1 gone
+  - changed: `Slicing::min_layer_height_from_nozzle`, `Slicing::max_layer_height_from_nozzle`, `SlicingParameters::create_from_config`, `layer_height_profile_from_ranges`, `layer_height_profile_adaptive`, `adjust_layer_height_profile`, `generate_object_layers`
+- **VariableWidth.cpp**: 3 changed, 4 added, 0 gone
+  - changed: `thick_polyline_to_multi_path`, `thick_polyline_to_extrusion_paths_2`, `variable_width`
+  - added: `closed_loop_points`, `points_match_cyclic`, `are_near_duplicate_closed_gap_fill_loops`, `closed_gap_fill_loop_to_extrusion_paths`
+- **Fill/FillBase.cpp**: 4 changed, 2 added, 0 gone
+  - changed: `Fill::new_from_type`, `Fill::fill_surface_extrusion`, `Fill::_infill_direction`, `multiline_fill`
+  - added: `Fill::_create_gap_fill`, `Fill::chain_or_connect_infill`
+- **GCode/GCodeProcessor.hpp**: 3 changed, 3 added, 18 gone
+  - changed: `PrintEstimatedStatistics::Mode::reset`, `PrintEstimatedStatistics::reset`, `ConflictResult::ConflictResult`
+  - added: `BedMatchResult::BedMatchResult`, `GCodeProcessor::set_print`
+- **GCodeReader.cpp**: 6 changed, 0 added, 0 gone
+  - changed: `GCodeReader::parse_line_internal`, `GCodeReader::update_coordinates`, `GCodeReader::parse_file_raw_internal`, `GCodeReader::parse_file`, `GCodeReader::GCodeLine::set`
+- **Geometry/Voronoi.cpp**: 5 changed, 1 added, 1 gone
+  - changed: `VoronoiDiagram::construct_voronoi`, `VoronoiDiagram::copy_to_local`, `VoronoiDiagram::detect_known_issues`, `VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram`, `VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram_by_rotation`
+  - added: `VoronoiDiagram::detect_known_voronoi_edge_issues`
+- **PrintBase.hpp**: 4 changed, 2 added, 0 gone
+  - changed: `PrintBase::validate`, `PrintBase::export_cached_data`, `PrintBase::restart`, `PrintBase::throw_if_canceled`
+  - added: `PrintBase::set_memory_guard_callback`, `PrintBase::check_memory_guard`
+- **PrintConfig.hpp**: 4 changed, 2 added, 3 gone
+  - changed: `bed_type_to_gcode_string`, `get_bed_temp_key`, `get_bed_temp_1st_layer_key`, `CLASS_NAME`
+  - added: `get_value_at`, `DynamicPrintConfig::handle_legacy_composite`
+- **SurfaceCollection.hpp**: 0 changed, 6 added, 0 gone
+  - added: `SurfaceCollection::cbegin`, `SurfaceCollection::cend`, `SurfaceCollection::begin`, `SurfaceCollection::end`
+- **calib.hpp**: 4 changed, 2 added, 0 gone
+  - changed: `CalibPressureAdvancePattern::speed_first_layer`, `CalibPressureAdvancePattern::speed_perimeter`, `CalibPressureAdvancePattern::line_width_first_layer`, `CalibPressureAdvancePattern::line_width`
+  - added: `CalibPressureAdvancePattern::accel_perimeter`, `CalibPressureAdvancePattern::height_z_offset`
+- **Arachne/utils/ExtrusionJunction.hpp**: 2 changed, 3 added, 0 gone
+  - changed: `ExtrusionJunction::operator==`, `ExtrusionJunction::ExtrusionJunction`
+  - added: `ExtrusionJunction::x`, `ExtrusionJunction::y`, `ExtrusionJunction::z`
+- **GCode/AvoidCrossingPerimeters.cpp**: 5 changed, 0 added, 3 gone
+  - changed: `avoid_perimeters_inner`, `need_wipe`, `get_boundary`, `get_boundary_external`, `AvoidCrossingPerimeters::travel_to`
+- **GCode/PchipInterpolatorHelper.cpp**: 0 changed, 5 added, 0 gone
+  - added: `PchipInterpolatorHelper::PchipInterpolatorHelper`, `PchipInterpolatorHelper::setData`, `PchipInterpolatorHelper::sortData`, `PchipInterpolatorHelper::computePCHIP`, `PchipInterpolatorHelper::interpolate`
+- **GCode/WipeTowerHelper.cpp**: 0 changed, 5 added, 0 gone
+  - added: `WipeTowerHelper::rib_section`, `WipeTowerHelper::its_make_rib_tower`, `WipeTowerHelper::its_make_rib_brim`, `WipeTowerHelper::get_limit_depth_by_height`, `WipeTowerHelper::move_box_inside_box`
+- **Semver.hpp**: 4 changed, 1 added, 0 gone
+  - changed: `Semver::set_metadata`, `Semver::set_prerelease`
+  - added: `Semver::to_string_sf`
+- **Algorithm/LineSplit.hpp**: 0 changed, 4 added, 0 gone
+  - added: `SplitLineJunction::SplitLineJunction`, `SplitLineJunction::is_src`, `SplitLineJunction::get_src_index`, `split_line`
+- **Arachne/utils/ExtrusionLine.cpp**: 4 changed, 0 added, 4 gone
+  - changed: `ExtrusionLine::simplify`, `ExtrusionLine::calculateExtrusionAreaDeviationError`, `extrusion_paths_append`
+- **ExPolygon.cpp**: 4 changed, 0 added, 3 gone
+  - changed: `ExPolygon::split_expoly_with_holes`, `ExPolygon::map_moment_to_expansion`, `has_duplicate_points`
+- **Fill/FillAdaptive.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `adaptive_fill_line_spacing`, `Filler::_fill_surface_single`, `is_overhang_triangle`, `build_octree`
+- **Fill/FillTpmsD.hpp**: 0 changed, 4 added, 0 gone
+  - added: `FillTpmsD::FillTpmsD`, `FillTpmsD::clone`, `FillTpmsD::use_bridge_flow`, `FillTpmsD::is_self_crossing`
+- **Fill/FillTpmsFK.hpp**: 0 changed, 4 added, 0 gone
+  - added: `FillTpmsFK::FillTpmsFK`, `FillTpmsFK::clone`, `FillTpmsFK::use_bridge_flow`, `FillTpmsFK::is_self_crossing`
+- **Fill/Lightning/Generator.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `Generator::Generator`, `Generator::generateTrees`, `Generator::generateTreesforSupport`
+- **GCode/ExtrusionProcessor.hpp**: 0 changed, 4 added, 0 gone
+  - added: `estimate_points_properties`, `ExtrusionQualityEstimator::set_current_object`, `ExtrusionQualityEstimator::prepare_for_new_layer`, `ExtrusionQualityEstimator::estimate_extrusion_quality`
+- **Geometry.hpp**: 3 changed, 1 added, 4 gone
+  - changed: `orient`, `segments_intersect`, `is_rotation_ninety_degrees`
+  - added: `Transformation::get_offset`
+- **PerimeterGenerator.hpp**: 1 changed, 3 added, 0 gone
+  - changed: `PerimeterGenerator::PerimeterGenerator`
+  - added: `FuzzySkinConfig::operator==`, `FuzzySkinConfig::operator!=`, `hash<Slic3r::FuzzySkinConfig>::operator()`
+- **PlaceholderParser.hpp**: 0 changed, 4 added, 0 gone
+  - added: `PlaceholderParser::set`, `PlaceholderParser::update_user_name`, `PlaceholderParser::process`
+- **Polygon.cpp**: 2 changed, 2 added, 1 gone
+  - changed: `has_duplicate_points`, `polygons_simplify`
+  - added: `Polygon::round_to_grid`, `rounding_polygon`
+- **PrintRegion.cpp**: 3 changed, 1 added, 0 gone
+  - changed: `PrintRegion::extruder`, `PrintRegion::flow`, `PrintRegion::nozzle_dmr_avg`
+  - added: `internal_solid_infill_uses_sparse_filament`
+- **ShortestPath.cpp**: 3 changed, 1 added, 0 gone
+  - changed: `chain_and_reorder_extrusion_entities`, `reorder_extrusion_paths`, `improve_ordering_by_two_exchanges_with_segment_flipping`
+  - added: `extrusion_entity_has_endpoints`
+- **SurfaceCollection.cpp**: 3 changed, 1 added, 1 gone
+  - changed: `SurfaceCollection::filter_by_type`, `SurfaceCollection::filter_by_types`
+  - added: `SurfaceCollection::remove_type`
+- **AABBTreeIndirect.hpp**: 3 changed, 0 added, 1 gone
+  - changed: `BoundingBoxWrapper::centroid`, `squared_distance_to_indexed_primitives_recursive`, `indexed_primitives_within_distance_squared_recurisve`
+- **Arachne/SkeletalTrapezoidationGraph.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `SkeletalTrapezoidationGraph::collapseSmallEdges`, `SkeletalTrapezoidationGraph::makeRib`, `SkeletalTrapezoidationGraph::insertRib`
+- **Arachne/WallToolPaths.hpp**: 0 changed, 3 added, 0 gone
+  - added: `meshfix_maximum_resolution`, `meshfix_maximum_deviation`, `meshfix_maximum_extrusion_area_deviation`
+- **ClipperUtils.hpp**: 2 changed, 1 added, 0 gone
+  - changed: `MultiPointsProvider::MultiPointsProvider`, `MultiPointsProvider::iterator::iterator`
+  - added: `expand`
+- **Color.cpp**: 3 changed, 0 added, 5 gone
+  - changed: `color_is_equal`, `saturate`, `opposite`
+- **EdgeGrid.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `EdgeGrid::Grid::create`, `EdgeGrid::Grid::create_from_m_contours`, `EdgeGrid::Grid::contours_simplified`
+- **Fill/FillTpmsD.cpp**: 0 changed, 3 added, 0 gone
+  - added: `scaled_floor`, `make_waves`, `FillTpmsD::_fill_surface_single`
+- **GCode/AdaptivePAProcessor.cpp**: 0 changed, 3 added, 0 gone
+  - added: `AdaptivePAProcessor::AdaptivePAProcessor`, `AdaptivePAProcessor::getInterpolator`, `AdaptivePAProcessor::process_layer`
+- **GCode/FanMover.hpp**: 0 changed, 3 added, 0 gone
+  - added: `BufferData::BufferData`, `FanMover::FanMover`, `FanMover::remove_from_buffer`
+- **GCode/SpiralVase.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `nearest_point_on_line`, `nearest_point_on_lines`, `SpiralVase::process_layer`
+- **GCode/WipeTower.hpp**: 2 changed, 1 added, 35 gone
+  - changed: `WipeTower::filament_area`, `WipeTower::is_first_layer`
+  - added: `WipeTower::set_wipe_volume`
+- **Geometry/VoronoiUtils.hpp**: 1 changed, 2 added, 0 gone
+  - changed: `SegmentCellRange::SegmentCellRange`
+  - added: `PointCellRange::PointCellRange`, `PointCellRange::is_valid`
+- **Line.hpp**: 0 changed, 3 added, 10 gone
+  - added: `CurledLine::CurledLine`
+- **MultiPoint.cpp**: 1 changed, 2 added, 1 gone
+  - changed: `MultiPoint::_douglas_peucker`
+  - added: `MultiPoint::squaredDistanceToLineSegment`, `MultiPoint::minimumDistanceBetweenLinesDefinedByPoints`
+- **Point.cpp**: 3 changed, 0 added, 1 gone
+  - changed: `Point::rotate`, `Point::ccw`, `has_duplicate_points`
+- **PrintBase.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `PrintBase::output_filename`, `PrintBase::status_update_warnings`
+- **SVG.cpp**: 2 changed, 1 added, 16 gone
+  - changed: `SVG::open`
+  - added: `create_dir`
+- **libslic3r.h**: 2 changed, 1 added, 0 gone
+  - changed: `append`
+  - added: `is_zero`
+- **Arachne/BeadingStrategy/LimitedBeadingStrategy.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `LimitedBeadingStrategy::LimitedBeadingStrategy`, `LimitedBeadingStrategy::compute`
+- **Arachne/SkeletalTrapezoidation.hpp**: 0 changed, 2 added, 0 gone
+  - added: `SkeletalTrapezoidation::central_filter_dist`, `SkeletalTrapezoidation::snap_dist`
+- **BridgeDetector.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `get_trapezoids3_half`, `BridgeDetector::coverage`
+- **BuildVolume.hpp**: 2 changed, 0 added, 1 gone
+  - changed: `BuildVolume::type`, `BuildVolume::valid`
+- **EdgeGrid.hpp**: 2 changed, 0 added, 1 gone
+  - changed: `Contour::Contour`, `Grid::visit_cells_intersecting_line`
+- **Fill/FillCrossHatch.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `generate_infill_layers`, `FillCrossHatch::_fill_surface_single`
+- **Fill/FillRectilinear.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `slice_region_by_vertical_lines`, `traverse_graph_generate_polylines`
+- **Fill/Lightning/Layer.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `to_grid_point`, `Layer::getBestGroundingLocation`
+- **FlushVolCalc.cpp**: 2 changed, 0 added, 2 gone
+  - changed: `FlushVolCalculator::FlushVolCalculator`, `FlushVolCalculator::calc_flush_vol`
+- **GCode/AdaptivePAInterpolator.cpp**: 0 changed, 2 added, 0 gone
+  - added: `AdaptivePAInterpolator::parseAndSetData`, `AdaptivePAInterpolator::operator()`
+- **GCode/AdaptivePAInterpolator.hpp**: 0 changed, 2 added, 0 gone
+  - added: `AdaptivePAInterpolator::AdaptivePAInterpolator`, `AdaptivePAInterpolator::isInitialised`
+- **GCode/ConflictChecker.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `line_rasterization`, `ConflictChecker::line_intersect`
+- **GCode/PchipInterpolatorHelper.hpp**: 0 changed, 2 added, 0 gone
+  - added: `PchipInterpolatorHelper::h`, `PchipInterpolatorHelper::delta`
+- **GCode/PostProcessor.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `run_script`, `gcode_add_line_number`
+- **GCode/Thumbnails.hpp**: 1 changed, 1 added, 0 gone
+  - changed: `export_thumbnails_to_file`
+  - added: `CompressedImageBuffer::~CompressedImageBuffer`
+- **Geometry/MedialAxis.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `MedialAxis::build`, `MedialAxis::validate_edge`
+- **LocalesUtils.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `string_to_double_decimal_point`, `float_to_string_decimal_point`
+- **Polygon.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `to_polygons`
+- **PresetFlowVariant.cpp**: 0 changed, 2 added, 0 gone
+  - added: `get_nozzle_volume_type`, `get_preset_flow_variant_idx`
+- **ProjectTask.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `BBLSubTask::parse_content_json`, `BBLTask::parse_content_json`
+- **Slicing.hpp**: 1 changed, 1 added, 2 gone
+  - changed: `equal_layering`
+  - added: `SlicingParameters::object_print_z_uncompensated_height`
+- **Surface.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `surface_type_to_color_name`, `export_surface_type_legend_to_svg`
+- **Surface.hpp**: 1 changed, 1 added, 3 gone
+  - changed: `Surface::is_solid`
+  - added: `Surface::is_internal_bridge`
+- **AABBTreeLines.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `LinesDistancer::all_lines_in_radius`
+- **Algorithm/RegionExpansion.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `wave_seeds`
+- **Arachne/BeadingStrategy/BeadingStrategyFactory.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `BeadingStrategyFactory::makeStrategy`
+- **Arachne/BeadingStrategy/WideningBeadingStrategy.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `WideningBeadingStrategy::compute`
+- **Arachne/utils/ExtrusionLine.hpp**: 1 changed, 0 added, 1 gone
+  - changed: `to_thick_polyline`
+- **Arrange.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `ArrangeParams::to_json`
+- **BridgeDetector.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `detect_bridging_direction`
+- **CustomGCode.cpp**: 1 changed, 0 added, 1 gone
+  - changed: `custom_tool_changes`
+- **ElephantFootCompensation.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `elephant_foot_compensation`
+- **ExtrusionEntityCollection.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `filter_by_extrusion_role_in_place`
+- **Fill/Fill3DHoneycomb.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `Fill3DHoneycomb::_fill_surface_single`
+- **Fill/Fill3DHoneycomb.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `Fill3DHoneycomb::use_bridge_flow`
+- **Fill/FillBase.hpp**: 1 changed, 0 added, 1 gone
+  - changed: `Fill::_layer_angle`
+- **Fill/FillConcentric.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillConcentric::_fill_surface_single`
+- **Fill/FillConcentricInternal.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillConcentricInternal::fill_surface_extrusion`
+- **Fill/FillGyroid.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillGyroid::_fill_surface_single`
+- **Fill/FillHoneycomb.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillHoneycomb::_fill_surface_single`
+- **Fill/FillLightning.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `Filler::_fill_surface_single`
+- **Fill/FillLine.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `FillLine::_fill_surface_single`
+- **Fill/FillPlanePath.cpp**: 1 changed, 0 added, 2 gone
+  - changed: `FillPlanePath::_fill_surface_single`
+- **Fill/Lightning/DistanceField.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `DistanceField::DistanceField`
+- **Fill/Lightning/TreeNode.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `Node::removeJunctionOverlap`
+- **Fill/Lightning/TreeNode.hpp**: 0 changed, 1 added, 0 gone
+  - added: `locator_cell_size`
+- **Flow.hpp**: 0 changed, 1 added, 0 gone
+  - added: `Flow::set_spacing`
+- **GCode/AdaptivePAProcessor.hpp**: 0 changed, 1 added, 0 gone
+  - added: `AdaptivePAProcessor::resetPreviousPA`
+- **GCode/CoolingBuffer.hpp**: 0 changed, 1 added, 0 gone
+  - added: `CoolingBuffer::set_current_extruder`
+- **GCode/PressureEqualizer.hpp**: 1 changed, 0 added, 5 gone
+  - changed: `PressureEqualizer::GCodeLine::volumetric_correction_avg`
+- **GCode/RetractWhenCrossingPerimeters.cpp**: 1 changed, 0 added, 3 gone
+  - changed: `RetractWhenCrossingPerimeters::travel_inside_internal_regions`
+- **GCode/SeamPlacer.hpp**: 1 changed, 0 added, 2 gone
+  - changed: `SeamCandidate::SeamCandidate`
+- **GCode/SpiralVase.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SpiralVase::SpiralVase`
+- **GCode/ThumbnailData.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `PlateBBoxData::to_json`
+- **GCode/ToolOrdering.hpp**: 1 changed, 0 added, 10 gone
+  - changed: `ToolOrdering::clear`
+- **Geometry/VoronoiOffset.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `annotate_inside_outside`
+- **Geometry/VoronoiUtils.cpp**: 0 changed, 1 added, 0 gone
+  - added: `VoronoiUtils::compute_point_cell_range`
+- **Geometry/VoronoiVisualUtils.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `clip_infinite_edge`
+- **Int128.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `Int128::multiply`
+- **Layer.hpp**: 1 changed, 0 added, 3 gone
+  - changed: `SupportLayer::SupportLayer`
+- **Line.cpp**: 1 changed, 0 added, 1 gone
+  - changed: `Linef3::intersect_plane`
+- **ModelArrange.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `get_instance_arrange_poly`
+- **MultiPoint.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `MultiPoint::MultiPoint`
+- **Polyline.cpp**: 0 changed, 1 added, 3 gone
+  - added: `ThickPolyline::start_at_index`
+- **Polyline.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `Polyline::Polyline`
+- **PresetFlowVariant.hpp**: 0 changed, 1 added, 0 gone
+  - added: `get_preset_value_at`
+- **ProjectTask.hpp**: 1 changed, 0 added, 3 gone
+  - changed: `BBLSubTask::BBLSubTask`
+- **ShortestPath.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `reorder_by_shortest_traverse`
+- **SurfaceMesh.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SurfaceMesh::get_face_neighbors`
+- **Time.cpp**: 1 changed, 0 added, 2 gone
+  - changed: `get_fmtstr`
+- **Time.hpp**: 0 changed, 1 added, 0 gone
+  - added: `local_timestamp`
+- **Algorithm/LineSegmentation/LineSegmentation.cpp**: 0 changed, 0 added, 34 gone
+- **Algorithm/LineSegmentation/LineSegmentation.hpp**: 0 changed, 0 added, 2 gone
+- **Arachne/BeadingStrategy/OuterWallContourStrategy.cpp**: 0 changed, 0 added, 9 gone
+- **Arachne/SkeletalTrapezoidationEdge.hpp**: 0 changed, 0 added, 2 gone
+- **Arachne/utils/SparsePointGrid.hpp**: 0 changed, 0 added, 1 gone
+- **Arachne/utils/linearAlg2D.hpp**: 0 changed, 0 added, 1 gone
+- **Calib.hpp**: 0 changed, 0 added, 3 gone
+- **Clipper2Utils.cpp**: 0 changed, 0 added, 14 gone
+- **Clipper2ZUtils.hpp**: 0 changed, 0 added, 14 gone
+- **ClipperZUtils.hpp**: 0 changed, 0 added, 1 gone
+- **ColorDecomposeRecipe.cpp**: 0 changed, 0 added, 18 gone
+- **FilamentGroup.cpp**: 0 changed, 0 added, 40 gone
+- **FilamentGroup.hpp**: 0 changed, 0 added, 15 gone
+- **FilamentGroupUtils.cpp**: 0 changed, 0 added, 20 gone
+- **FilamentGroupUtils.hpp**: 0 changed, 0 added, 5 gone
+- **Fill/FillConformal.cpp**: 0 changed, 0 added, 29 gone
+- **Fill/FillConformalChart.cpp**: 0 changed, 0 added, 24 gone
+- **Fill/FillConformalChart.hpp**: 0 changed, 0 added, 2 gone
+- **Fill/FillFloatingConcentric.cpp**: 0 changed, 0 added, 19 gone
+- **Fill/FillFloatingConcentric.hpp**: 0 changed, 0 added, 2 gone
+- **Fill/FillRadialZigZag.cpp**: 0 changed, 0 added, 83 gone
+- **GCode/BedExcludeChecker.cpp**: 0 changed, 0 added, 7 gone
+- **GCode/GCodeEditor.cpp**: 0 changed, 0 added, 8 gone
+- **GCode/GCodeEditor.hpp**: 0 changed, 0 added, 15 gone
+- **GCode/Smoothing.cpp**: 0 changed, 0 added, 10 gone
+- **GCode/Smoothing.hpp**: 0 changed, 0 added, 6 gone
+- **GCode/TimelapsePosPicker.cpp**: 0 changed, 0 added, 20 gone
+- **GCode/ToolOrderUtils.cpp**: 0 changed, 0 added, 39 gone
+- **GCode/ToolOrderUtils.hpp**: 0 changed, 0 added, 1 gone
+- **Geometry/ConvexHull.cpp**: 0 changed, 0 added, 1 gone
+- **MultiNozzleUtils.cpp**: 0 changed, 0 added, 52 gone
+- **MultiNozzleUtils.hpp**: 0 changed, 0 added, 14 gone
+- **ParameterUtils.cpp**: 0 changed, 0 added, 1 gone
+- **RegionExpansion.cpp**: 0 changed, 0 added, 2 gone
+### Supports and other print options
+
+- **Support/TreeSupport3D.cpp**: 25 changed, 0 added, 13 gone
+  - changed: `group_meshes`, `generate_overhangs`, `get_avoidance_status`, `convert_lines_to_internal`, `evaluate_point_for_next_layer_function`, `polyline_sample_next_point_at_distance`, `RichInterfacePlacer::RichInterfacePlacer`, `RichInterfacePlacer::add_points_along_lines`, `RichInterfacePlacer::add_point_as_influence_area`, `generate_raft_contact`, `sample_overhang_area`, `generate_initial_areas`, `move_inside`, `increase_single_area`, `increase_areas_one_layer`, `merge_support_element_states`, `merge_influence_areas_two_elements`, `create_layer_pathing`, `create_nodes_from_area`, `extrude_branch`, `organic_smooth_branches_avoid_collisions`, `generate_support_areas`, `generate_tree_support_3D`, `safe_union`, `safe_offset_inc`
+- **Support/SupportMaterial.cpp**: 21 changed, 0 added, 0 gone
+  - changed: `support_surface_type_to_color_name`, `export_support_surface_type_legend_to_svg`, `rasterize_polygons`, `contours_simplified`, `PrintObjectSupportMaterial::generate`, `SupportGridPattern::SupportGridPattern`, `SupportGridPattern::deserialize_`, `SupportGridPattern::dilate_trimming_region`, `SupportGridPattern::seed_fill_block`, `has_bridging_fills`, `remove_bridges_from_contacts`, `PrintObjectSupportMaterial::buildplate_covered`, `SupportAnnotations::SupportAnnotations`, `detect_overhangs`, `detect_contacts`, `new_contact_layer`, `PrintObjectSupportMaterial::top_contact_layers`, `detect_bottom_contacts`, `PrintObjectSupportMaterial::raft_and_intermediate_support_layers`, `PrintObjectSupportMaterial::generate_base_layers`, `PrintObjectSupportMaterial::trim_support_layers_by_object`
+- **Support/TreeSupport.cpp**: 20 changed, 0 added, 16 gone
+  - changed: `normal`, `move_inside_expolys`, `TreeSupport::TreeSupport`, `is_stable`, `TreeSupport::detect_overhangs`, `TreeSupport::create_tree_support_layers`, `make_perimeter_and_infill`, `TreeSupport::generate_toolpaths`, `TreeSupport::generate`, `TreeSupport::calc_branch_radius`, `TreeSupport::draw_circles`, `TreeSupport::drop_nodes`, `TreeSupport::smooth_nodes`, `TreeSupport::plan_layer_heights`, `TreeSupport::generate_contact_points`, `TreeSupportData::TreeSupportData`, `TreeSupportData::get_contours`, `TreeSupportData::get_contours_with_holes`, `turn90_ccw`
+- **Brim.cpp**: 9 changed, 1 added, 2 gone
+  - changed: `get_print_object_bottom_layer_expolygons`, `getadhesionCoeff`, `configBrimWidthByVolumes`, `configBrimWidthByVolumeGroups`, `make_brim_ears`, `outer_inner_brim_area`, `tryExPolygonOffset`, `makeBrimInfill`, `make_brim`
+  - added: `make_brim_ears_auto`
+- **Feature/FuzzySkin/FuzzySkin.cpp**: 8 changed, 1 added, 0 gone
+  - changed: `UniformNoise::GetSourceModuleCount`, `UniformNoise::GetValue`, `get_noise_module`, `fuzzy_polyline`, `fuzzy_extrusion_line`, `should_fuzzify`, `apply_fuzzy_skin`
+  - added: `group_region_by_fuzzify`
+- **Support/SupportSpotsGenerator.cpp**: 1 changed, 8 added, 0 gone
+  - changed: `ExtrusionLine::ExtrusionLine`
+  - added: `ExtrusionLine::ExtrusionLine`, `ExtrusionLine::is_external_perimeter`, `get_a`, `get_b`, `get_flow_width`, `estimate_curled_up_height`, `estimate_malformations`
+- **Support/TreeSupportCommon.hpp**: 7 changed, 2 added, 3 gone
+  - changed: `TreeSupportMeshGroupSettings::TreeSupportMeshGroupSettings`, `TreeSupportSettings::TreeSupportSettings`, `TreeSupportSettings::operator==`, `tree_supports_show_error`, `layer_idx_ceil`, `layer_idx_floor`, `InterfacePlacer::add_roof_unguarded`
+  - added: `tiny_area_threshold`, `first_object_support_layer_z`
+- **Support/SupportCommon.cpp**: 6 changed, 1 added, 6 gone
+  - changed: `generate_interface_layers`, `generate_raft_base`, `tree_supports_generate_paths`, `modulate_extrusion_by_overlapping_layers`, `generate_support_layers`, `generate_support_toolpaths`
+  - added: `remove_bridges_from_contacts`
+- **Support/TreeModelVolumes.cpp**: 7 changed, 0 added, 0 gone
+  - changed: `TreeModelVolumes::TreeModelVolumes`, `TreeModelVolumes::precalculate`, `TreeModelVolumes::calculateCollision`, `TreeModelVolumes::calculateCollisionHolefree`, `TreeModelVolumes::calculateAvoidance`, `TreeModelVolumes::calculateWallRestrictions`, `TreeModelVolumes::RadiusLayerPolygonCache::allocate_layers`
+- **BrimEarsPoint.hpp**: 4 changed, 0 added, 1 gone
+  - changed: `BrimPoint::BrimPoint`, `BrimPoint::serialize`
+- **Feature/Interlocking/InterlockingGenerator.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `InterlockingGenerator::generate_interlocking_structure`, `InterlockingGenerator::handleThinAreas`, `InterlockingGenerator::generateInterlockingStructure`, `InterlockingGenerator::generateMicrostructure`
+- **GCode/SmallAreaInfillFlowCompensator.cpp**: 0 changed, 4 added, 0 gone
+  - added: `nearly_equal`, `SmallAreaInfillFlowCompensator::SmallAreaInfillFlowCompensator`, `SmallAreaInfillFlowCompensator::flow_comp_model`, `SmallAreaInfillFlowCompensator::modify_flow`
+- **Support/TreeModelVolumes.hpp**: 4 changed, 0 added, 0 gone
+  - changed: `TreeModelVolumes::clear`, `TreeModelVolumes::clear_all_but_object_collision`, `TreeModelVolumes::RadiusLayerPolygonCache::getArea`, `TreeModelVolumes::RadiusLayerPolygonCache::get_lower_bound_area`
+- **Support/TreeSupport.hpp**: 2 changed, 2 added, 1 gone
+  - changed: `SupportNode::SupportNode`
+  - added: `tree_support_effective_wall_count`, `erase_small_area_group_holes`
+- **Support/SupportSpotsGenerator.hpp**: 0 changed, 3 added, 0 gone
+  - added: `Params::Params`, `Params::get_bed_adhesion_yield_strength`, `Params::get_support_spots_adhesion_strength`
+- **Support/SupportParameters.hpp**: 2 changed, 0 added, 7 gone
+  - changed: `SupportParameters::SupportParameters`, `SupportParameters::num_bottom_interface_layers_only`
+- **Support/SupportTransitionLayer.hpp**: 0 changed, 2 added, 0 gone
+  - added: `SupportTransitionConfig::from_config`, `SupportTransitionConfig::enabled`
+- **GCode/SmallAreaInfillFlowCompensator.hpp**: 0 changed, 1 added, 0 gone
+  - added: `SmallAreaInfillFlowCompensator::max_modified_length`
+- **Support/SupportCommon.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `safe_offset_inc`
+- **Support/SupportLayer.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `SupportGeneratorLayer::extreme_z`
+- **Support/TreeSupport3D.hpp**: 0 changed, 1 added, 1 gone
+  - added: `SupportElementState::locked`
+- **FuzzySkin.cpp**: 0 changed, 0 added, 1 gone
+- **Interlocking/InterlockingGenerator.cpp**: 0 changed, 0 added, 6 gone
+- **OverhangDetector.cpp**: 0 changed, 0 added, 16 gone
+- **OverhangDetector.hpp**: 0 changed, 0 added, 3 gone
+- **Support/SupportMaterial.hpp**: 0 changed, 0 added, 1 gone
+### The rest of the FFF library
+
+- **MixedFilament.cpp**: 0 changed, 88 added, 0 gone
+  - added: `clamp01`, `canonical_pair_key`, `to_rgbf`, `to_rgb8`, `rgb_to_ryb`, `ryb_to_rgb`, `parse_hex_color`, `rgb_to_hex`, `blend_color_ryb_legacy`, `clamp_int`, `clamp_surface_offset`, `MixedFilamentManager::canonical_signed_bias_value`, `MixedFilamentManager::format_surface_offset_token`, `safe_ratio_from_height`, `compute_gradient_heights`, `MixedFilamentManager::normalize_ratio_pair`, `compute_gradient_ratios`, `MixedFilamentManager::safe_mod`, `dithering_phase_step`, `use_component_b_advanced_dither`, `parse_row_definition`, `split_manual_pattern_groups`, `flatten_manual_pattern_groups`, `tokenize_pattern_group`, `mixed_filament_references_exceed_physical`, `MixedFilamentManager::split_pattern_group_to_tokens`, `MixedFilamentManager::physical_filament_from_token`, `MixedFilamentManager::split_pattern_groups`, `mix_percent_from_normalized_pattern`, `MixedFilamentManager::normalize_gradient_component_ids`, `MixedFilamentManager::encode_gradient_component_ids`, `MixedFilamentManager::decode_gradient_component_ids`, `MixedFilamentManager::expand_virtual_extruder_ids`, `normalize_distribution_mode_without_pointillism`, `disable_pointillism_mode`, `parse_gradient_weight_tokens`, `normalize_weight_vector_to_percent`, `normalize_gradient_component_weights`, `decode_gradient_component_weights`, `build_weighted_gradient_sequence`, `decode_manual_pattern_preview_token`, `build_grouped_manual_pattern_preview_sequence`, `effective_pair_preview_ratios`, `build_effective_pair_preview_sequence`, `blend_display_color_from_sequence`, `build_local_z_preview_pass_heights`, `MixedFilamentManager::mixed_filament_reference_nozzle_mm`, `mixed_filament_effective_local_z_preview_mix_b_percent`, `mixed_filament_supports_bias_apparent_color`, `mixed_filament_apparent_pair_percentages`, `compute_mixed_filament_display_color`, `MixedFilamentManager::allocate_stable_id`, `MixedFilamentManager::normalize_stable_id`, `MixedFilamentManager::set_auto_generate_enabled`, `MixedFilamentManager::auto_generate_enabled`, `MixedFilamentManager::auto_generate`, `MixedFilamentManager::remove_physical_filament`, `MixedFilamentManager::add_custom_filament`, `MixedFilamentManager::add_batch_custom_filaments`, `MixedFilamentManager::build_mixed_deletion_painting_remap`, `compute_redundant_filaments`, `MixedFilamentManager::clear_custom_entries`, `MixedFilamentManager::cleanup_deleted_entries`, `MixedFilamentManager::normalize_manual_pattern`, `MixedFilamentManager::mix_percent_from_manual_pattern`, `MixedFilamentManager::apply_gradient_settings`, `fill_continuous_layer_range`, `MixedFilamentManager::serialize_custom_entries`, `MixedFilamentManager::load_custom_entries`, `MixedFilamentManager::resolve`, `MixedFilamentManager::resolve_perimeter`, `MixedFilamentManager::effective_painted_region_filament_id`, `MixedFilamentManager::component_surface_offset`, `MixedFilamentManager::ordered_perimeter_extruders`, `MixedFilamentManager::mixed_index_from_filament_id`, `MixedFilamentManager::mixed_filament_from_id`, `MixedFilamentManager::mixed_filaments_using_physical`, `MixedFilamentManager::blend_color_multi`, `MixedFilamentManager::blend_color`, `MixedFilamentManager::max_component_surface_offset_mm`, `MixedFilamentManager::max_pair_bias_mm`, `MixedFilamentManager::surface_offset_pair_from_signed_bias`, `MixedFilamentManager::bias_ui_value_from_surface_offsets`, `MixedFilamentManager::apparent_mix_b_percent`, `MixedFilamentManager::refresh_display_colors`, `MixedFilamentManager::enabled_count`, `MixedFilamentManager::display_colors`, `MixedFilamentManager::set_display_context`
+- **FilamentColorLibrary.cpp**: 0 changed, 38 added, 0 gone
+  - added: `TrimCopy`, `EndsWithCaseInsensitive`, `AsciiLowerCopy`, `ContainsAsciiCaseInsensitive`, `NormalizeHexColorNoFallback`, `NormalizeColorList`, `FilamentsColoursPath`, `JsonString`, `JsonMode`, `JsonBool`, `JsonStringMap`, `JsonStringArray`, `NormalizeJsonColor`, `LoadJsonFile`, `NormalizeFilamentHexColor`, `SplitFilamentMultiColors`, `JoinFilamentMultiColors`, `GetFilamentMatchName`, `FilamentColorModeFromConfig`, `FilamentColorModeToConfig`, `FilamentColor::Empty`, `FilamentColor::NormalizedMode`, `FilamentColor::IsGradient`, `FilamentColor::PrimaryColor`, `FilamentColor::ToMultiColorsString`, `FilamentColor::Matches`, `FilamentColor::FromColors`, `FilamentColor::FromMultiColors`, `BuildFullSpectrumPalette`, `DefaultFullSpectrumSelections`, `FilamentColorLibrary::EnsureLoaded`, `FilamentColorLibrary::Reload`, `FilamentColorLibrary::FindFilamentById`, `FilamentColorLibrary::FindFilamentByName`, `FilamentColorLibrary::FindFilamentByIndex`, `FilamentColorLibrary::LoadIndex`, `FilamentColorLibrary::Clear`
+- **FilamentHotBedNozzleRules.cpp**: 0 changed, 36 added, 0 gone
+  - added: `filament_hot_bed_nozzles_json_path`, `to_upper_ascii`, `contains_token_ci`, `match_any_rule_token_ci`, `filament_preset_base_name_for_nozzle_rule`, `nozzle_warning_rule_matches_filament_preset_ci`, `resolve_filament_preset_full_name`, `is_pla_type`, `is_tpu_type`, `ptree_key_is_array_index`, `ptree_key_is_array_element`, `parse_nozzle_rule_type_field`, `parse_forbidden_from_array_tree`, `parse_nozzle_rule_forbidden`, `parse_warning_from_array_tree`, `parse_nozzle_rule_warning`, `is_typed_nozzle_map_key`, `rule_obj_has_typed_nozzle_map`, `append_bands_from_typed_nozzle_map`, `append_nozzle_bands_from_json`, `bed_type_to_filament_rule_key`, `nozzle_diameter_to_filament_rule_key`, `FilamentHotBedNozzleRules::ensure_loaded`, `FilamentHotBedNozzleRules::load`, `FilamentHotBedNozzleRules::is_loaded`, `FilamentHotBedNozzleRules::is_bed_filament_tips`, `FilamentHotBedNozzleRules::is_bed_filament_supported`, `FilamentHotBedNozzleRules::is_bed_filament_warning`, `FilamentHotBedNozzleRules::is_nozzle_filament_forbidden`, `FilamentHotBedNozzleRules::is_nozzle_filament_warning`, `nozzle_diameter_mm_display`, `FilamentHotBedNozzleRules::evaluate_nozzle_filament_mismatch_detail`, `FilamentHotBedNozzleRules::evaluate_nozzle_filament_mismatch`, `FilamentHotBedNozzleRules::evaluate_graphic_effect_bed_filament_mismatch`, `FilamentHotBedNozzleRules::evaluate_pei_bed_filament_mismatch_not_pla`, `FilamentHotBedNozzleRules::evaluate_pei_bed_filament_mismatch_tpu`
+- **AnyPtr.hpp**: 11 changed, 0 added, 2 gone
+  - changed: `AnyPtr::get_ptr`, `AnyPtr::AnyPtr`, `AnyPtr::operator->`, `AnyPtr::get`, `AnyPtr::get_shared_cpy`, `AnyPtr::convert_unique_to_shared`
+- **CutUtils.cpp**: 10 changed, 0 added, 1 gone
+  - changed: `add_cut_volume`, `process_volume_cut`, `process_connector_cut`, `process_modifier_cut`, `process_solid_part_cut`, `reset_instance_transformation`, `Cut::post_process`, `distribute_modifiers_from_object`, `merge_solid_parts_inside_object`
+- **Emboss.cpp**: 7 changed, 2 added, 8 gone
+  - changed: `Emboss::divide_segments_for_close_point`, `get_glyph`, `add_quad`, `polygons2model_unique`, `polygons2model_duplicit`, `Emboss::calc_up`, `align_shape`
+  - added: `Emboss::text2shapes`, `Emboss::text2vshapes`
+- **Format/3mf.cpp**: 9 changed, 0 added, 0 gone
+  - changed: `PrusaFileParser::check_3mf_from_prusa`, `PrusaFileParser::_start_element_handler`, `_3MF_Importer::Geometry::reset`, `_3MF_Importer::_extract_model_from_archive`, `_3MF_Importer::_extract_model_config_from_archive`, `_3MF_Importer::_handle_start_triangle`, `_3MF_Importer::_generate_volumes`, `_3MF_Exporter::_add_model_file_to_archive`, `_3MF_Exporter::_add_mesh_to_object_stream`
+- **SSWCPProtocol.cpp**: 0 changed, 8 added, 0 gone
+  - added: `is_valid_flow_type`, `append_nozzle_diameter`, `build_filament_volume_types`, `append_flow_type_fields`, `parse_optional_flow_types`, `select_complete_cached_nozzle_info`, `normalize_machine_model`, `parse_extruder_objects`
+- **MeshBoolean.cpp**: 6 changed, 0 added, 3 gone
+  - changed: `cgal_to_indexed_triangle_set`, `_cgal_do`, `make_boolean`, `mcut_to_triangle_mesh`, `do_boolean_single`, `do_boolean`
+- **MixedFilament.hpp**: 0 changed, 6 added, 0 gone
+  - added: `MixedFilament::operator==`, `MixedFilament::operator!=`, `MixedFilamentManager::is_mixed`, `MixedFilamentManager::total_filaments`, `MixedFilamentManager::index_of`, `is_simple_gradient`
+- **AllowlistManager.cpp**: 0 changed, 5 added, 0 gone
+  - added: `allowlist_path`, `AllowlistManager::uninit`, `AllowlistManager::get_list`, `AllowlistManager::init`, `AllowlistManager::release`
+- **Format/objparser.cpp**: 5 changed, 0 added, 9 gone
+  - changed: `obj_parseline`, `mtl_parseline`, `objparse`, `objbinload`
+- **NormalUtils.cpp**: 5 changed, 0 added, 0 gone
+  - changed: `NormalUtils::create_triangle_normals`, `NormalUtils::create_normals_average_neighbor`, `NormalUtils::indice_angle`, `NormalUtils::create_normals_angle_weighted`, `NormalUtils::create_normals_nelson_weighted`
+- **CSGMesh/PerformCSGMeshBooleans.hpp**: 4 changed, 0 added, 0 gone
+  - changed: `get_cgalmesh`, `get_mcutmesh`, `check_csgmesh_booleans`
+- **Format/STEP.cpp**: 3 changed, 1 added, 10 gone
+  - changed: `getNamedSolids`, `Step::load`, `Step::get_triangle_num`
+  - added: `load_step`
+- **Format/ZipperArchiveImport.cpp**: 0 changed, 4 added, 0 gone
+  - added: `read_ini`, `read_entry`, `read_zipper_archive`, `extract_profile`
+- **Measure.cpp**: 4 changed, 0 added, 0 gone
+  - changed: `get_point_projection_to_plane`, `get_one_point_in_plane`, `MeasuringImpl::update_planes`, `SurfaceFeature::translate`
+- **Format/AMF.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `AMFParserContext::endElement`, `load_amf_file`, `extract_model_from_archive`
+- **LocalZOrderOptimizer.hpp**: 0 changed, 3 added, 0 gone
+  - added: `bucket_contains_extruder`, `order_bucket_extruders`, `order_pass_group`
+- **MeshSplitImpl.hpp**: 3 changed, 0 added, 2 gone
+  - changed: `NeighborVisitor::visit`, `its_split`, `create_face_neighbors_index`
+- **MixedFilamentConfigRemap.hpp**: 0 changed, 3 added, 0 gone
+  - added: `remap_filament_config_id`, `remap_model_config_filament_ids`, `remap_dynamic_config_feature_filament_ids`
+- **ObjColorUtils.hpp**: 3 changed, 0 added, 4 gone
+  - changed: `QuantKMeans::apply`, `QuantKMeans::more_than_request`, `QuantKMeans::convert_color_space`
+- **CSGMesh/CSGMesh.hpp**: 0 changed, 2 added, 0 gone
+  - added: `is_all_positive`, `csgmesh_merge_positive_parts`
+- **CutSurface.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `priv::get_closest_point_index`, `priv::clip_cut`
+- **EmbossShape.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `EmbossProjection::operator==`, `EmbossProjection::serialize`
+- **Format/OBJ.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `load_obj`
+- **Format/STEP.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `NamedSolid::NamedSolid`, `StepProgressIncdicator::Show`
+- **GCodeSender.cpp**: 2 changed, 0 added, 0 gone
+  - changed: `GCodeSender::set_baud_rate`, `GCodeSender::on_read`
+- **PNGReadWrite.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `decode_colored_png`, `write_rgb_or_gray_to_file`
+- **ProjectSchemaVersion.cpp**: 0 changed, 2 added, 0 gone
+  - added: `ProjectSchemaRegistry::version_from`, `ProjectSchemaRegistry::is_newer`
+- **QuadricEdgeCollapse.cpp**: 2 changed, 0 added, 1 gone
+  - changed: `Slic3r::its_quadric_edge_collapse`, `QuadricEdgeCollapse::store_surround`
+- **TextConfiguration.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `FontProp::operator==`, `EmbossStyle::operator==`
+- **TriangulateWall.hpp**: 2 changed, 0 added, 0 gone
+  - changed: `Triangulator::emplace_indices`, `Triangulator::run`
+- **CSGMesh/ModelToCSGMesh.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `model_to_csgmesh`
+- **Format/SL1.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `import_sla_archive`
+- **Format/SL1.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `import_sla_archive`
+- **Format/svg.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `get_svg_profile`
+- **JumpPointSearch.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `JPSPathFinder::find_path`
+- **MinimumSpanningTree.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `MinimumSpanningTree::prim`
+- **OpenVDBUtils.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `grid_to_mesh`
+- **OpenVDBUtils.hpp**: 1 changed, 0 added, 0 gone
+  - changed: `to_vec3i`
+- **Shape/TextShape.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `init_occt_fonts`
+- **ShortEdgeCollapse.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `its_short_edge_collpase`
+- **AdaptiveLayerMerge.cpp**: 0 changed, 0 added, 13 gone
+- **AdaptiveLayerMerge.hpp**: 0 changed, 0 added, 3 gone
+- **ByObjectPrintData.cpp**: 0 changed, 0 added, 4 gone
+- **CurveAnalyzer.cpp**: 0 changed, 0 added, 1 gone
+- **CutUtils.hpp**: 0 changed, 0 added, 7 gone
+- **Debounce.hpp**: 0 changed, 0 added, 1 gone
+- **Desensitize.cpp**: 0 changed, 0 added, 9 gone
+- **FilamentMixer.cpp**: 0 changed, 0 added, 28 gone
+- **FilamentMixer.hpp**: 0 changed, 0 added, 1 gone
+- **FlushVolPredictor.cpp**: 0 changed, 0 added, 17 gone
+- **FlushVolPredictor.hpp**: 0 changed, 0 added, 2 gone
+- **Format/AssemblyStepsJson.cpp**: 0 changed, 0 added, 61 gone
+- **Format/AssemblyStepsJson.hpp**: 0 changed, 0 added, 21 gone
+- **Format/AssemblyTreeJson.cpp**: 0 changed, 0 added, 4 gone
+- **Format/AssemblyTreeJson.hpp**: 0 changed, 0 added, 2 gone
+- **Format/AssimpImport.cpp**: 0 changed, 0 added, 16 gone
+- **Format/ResourcePathUtils.hpp**: 0 changed, 0 added, 12 gone
+- **Frustum.cpp**: 0 changed, 0 added, 11 gone
+- **InternalBridgeDetector.cpp**: 0 changed, 0 added, 4 gone
+- **InternalBridgeDetector.hpp**: 0 changed, 0 added, 2 gone
+- **Log.cpp**: 0 changed, 0 added, 13 gone
+- **Log.hpp**: 0 changed, 0 added, 3 gone
+- **LogSink.cpp**: 0 changed, 0 added, 16 gone
+- **MeshBooleanOpenMeshCraft.cpp**: 0 changed, 0 added, 6 gone
+- **MeshDiagnostics.cpp**: 0 changed, 0 added, 11 gone
+- **MeshRaycast.cpp**: 0 changed, 0 added, 2 gone
+- **NozzleInventory.cpp**: 0 changed, 0 added, 49 gone
+- **NozzleInventory.hpp**: 0 changed, 0 added, 1 gone
+- **ObjColorUtils.cpp**: 0 changed, 0 added, 5 gone
+- **PaintReproject.cpp**: 0 changed, 0 added, 55 gone
+- **PerfTrace.cpp**: 0 changed, 0 added, 3 gone
+- **SupportMergePlan.cpp**: 0 changed, 0 added, 13 gone
+- **SupportMergePlan.hpp**: 0 changed, 0 added, 1 gone
+- **SupportRecommendedParams.cpp**: 0 changed, 0 added, 7 gone
+- **SupportRecommendedParams.hpp**: 0 changed, 0 added, 2 gone
+- **TexturePainting.cpp**: 0 changed, 0 added, 25 gone
+- **TexturePainting.hpp**: 0 changed, 0 added, 1 gone
+- **TextureToColor/CgalUtils.hpp**: 0 changed, 0 added, 5 gone
+- **TextureToColor/ColorUtils.cpp**: 0 changed, 0 added, 40 gone
+- **TextureToColor/Repair.hpp**: 0 changed, 0 added, 3 gone
+- **TextureToColor/TextureToColor.cpp**: 0 changed, 0 added, 13 gone
+- **TextureToColor/TextureToColor.hpp**: 0 changed, 0 added, 2 gone
+- **TextureToColor/TriMesh.hpp**: 0 changed, 0 added, 4 gone
+- **TriangleMeshDeal.cpp**: 0 changed, 0 added, 1 gone
+- **VectorFormatter.hpp**: 0 changed, 0 added, 2 gone
+### SLA
+
+- **SLA/SupportPointGenerator.hpp**: 3 changed, 0 added, 0 gone
+  - changed: `SupportPointGenerator::PointGrid3D::GridHash::operator()`, `SupportPointGenerator::PointGrid3D::cell_id`, `SupportPointGenerator::PointGrid3D::collides_with`
+- **SLAPrint.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `SLAPrint::apply`, `SLAPrint::validate`, `SLAPrint::process`
+- **SLAPrintSteps.cpp**: 3 changed, 0 added, 0 gone
+  - changed: `FaceHash::facekey`, `FaceHash::FaceHash`, `create_exclude_mask`
+- **SLA/ConcaveHull.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `ConcaveHull::calculate_centroids`
+- **SLA/Hollowing.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `remove_inside_triangles`
+- **SLA/IndexedMesh.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `normals`
+- **SLA/RasterToPolygons.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `raster_to_polygons`
+- **SLA/SupportPointGenerator.cpp**: 1 changed, 0 added, 0 gone
+  - changed: `poisson_disk_from_samples`

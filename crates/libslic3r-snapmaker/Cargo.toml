@@ -1,0 +1,18 @@
+[package]
+name = "libslic3r-snapmaker"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Only what Snapmaker Orca's libslic3r does differently from the other two engines"
+publish = false
+
+[dependencies]
+libslic3r = { path = "../libslic3r" }
+libnoise-min = { path = "../libnoise-min" }
+
+[dev-dependencies]
+libslic3r-bambu = { path = "../libslic3r-bambu" }
+flate2 = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"

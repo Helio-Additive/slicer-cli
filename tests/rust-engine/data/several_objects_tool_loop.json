@@ -1,0 +1,51 @@
+{
+ "heights-no-tower": {
+  "gcode": "5d6b8b6b85cc010055eacdf67761351fa37d101a77487460e7e907c0ae872ee3",
+  "lines": 37756,
+  "object_ids": 342,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "heights-tower-brim": {
+  "gcode": "beec2fcda62b2e97a1f37adcd63a195f5ce3554663d068046b1daa9b122b8b5f",
+  "lines": 53990,
+  "object_ids": 342,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "no-tower": {
+  "gcode": "dc15de428b32c6a23b6c1b52ded5d250c4aa87f306e2d3ff637308846e0cc143",
+  "lines": 43724,
+  "object_ids": 496,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "three-tower-brim": {
+  "gcode": "2c712d6292ffdbf2810f210e10afba9190824d40cc2c64c4d4130e9aab42236b",
+  "lines": 71203,
+  "object_ids": 744,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "tower-brim": {
+  "gcode": "6b487e1b76c5e250182874ccf661a364df714f333e59fed7120d60ee358aba4f",
+  "lines": 59988,
+  "object_ids": 496,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "tower-skirt": {
+  "gcode": "37efe5883d8e3fefb469d7a1f4e321ca8d8f362b08f146456f95b0c33e58fab4",
+  "lines": 59584,
+  "object_ids": 496,
+  "status": 0,
+  "tool_changes": 124
+ },
+ "walls2-tower": {
+  "gcode": "862fdb0a980660dbdd21e4cbc226da760cb3a4f4f49d2b4ff5dd3e78c866b644",
+  "lines": 61471,
+  "object_ids": 512,
+  "status": 0,
+  "tool_changes": 132
+ }
+}

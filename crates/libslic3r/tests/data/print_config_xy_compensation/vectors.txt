@@ -1,0 +1,888 @@
+C 1 xy_hole_compensation 30 | T 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 31 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e31 | T 0x1.999999999999ap-4 0x0p+0 0
+C 1 xy_hole_compensation 2d302e3035 | T -0x1.999999999999ap-5 0x0p+0 0
+C 1 xy_hole_compensation 2b302e32 | T 0x1.999999999999ap-3 0x0p+0 0
+C 1 xy_hole_compensation 20302e33 | T 0x1.3333333333333p-2 0x0p+0 0
+C 1 xy_hole_compensation 302e3320 | T 0x1.3333333333333p-2 0x0p+0 0
+C 1 xy_hole_compensation 0932 | T 0x1p+1 0x0p+0 0
+C 1 xy_hole_compensation 320a | T 0x1p+1 0x0p+0 0
+C 1 xy_hole_compensation 302e316d6d | T 0x1.999999999999ap-4 0x0p+0 0
+C 1 xy_hole_compensation 2e35 | T 0x1p-1 0x0p+0 0
+C 1 xy_hole_compensation 352e | T 0x1.4p+2 0x0p+0 0
+C 1 xy_hole_compensation 2d2e356531 | T -0x1.4p+2 0x0p+0 0
+C 1 xy_hole_compensation 2b2e35 | T 0x1p-1 0x0p+0 0
+C 1 xy_hole_compensation 31652d32 | T 0x1.47ae147ae147bp-7 0x0p+0 0
+C 1 xy_hole_compensation 314532 | T 0x1.9p+6 0x0p+0 0
+C 1 xy_hole_compensation 3165 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 31652b | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e31652d3178 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 616263 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation - | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 20 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 2d | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 2b | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 2d2031 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 307831702d33 | T 0x1p-3 0x0p+0 0
+C 1 xy_hole_compensation 3058312e387031 | T 0x1.8p+1 0x0p+0 0
+C 1 xy_hole_compensation 30783130 | T 0x1p+4 0x0p+0 0
+C 1 xy_hole_compensation 312c32 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e312c302e32 | T 0x1.999999999999ap-4 0x0p+0 0
+C 1 xy_hole_compensation 302e3125 | T 0x1.999999999999ap-4 0x0p+0 0
+C 1 xy_hole_compensation 74727565 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 66616c7365 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 3031 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 3130 | T 0x1.4p+3 0x0p+0 0
+C 1 xy_hole_compensation 312e30 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e30 | T 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 2d30 | T -0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 2d302e30 | T -0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 332e3134313539323635333538393739333233383436 | T 0x1.921fb54442d18p+1 0x0p+0 0
+C 1 xy_hole_compensation 3165343030 | F inf 0x0p+0 0
+C 1 xy_hole_compensation 2d3165343030 | F -inf 0x0p+0 0
+C 1 xy_hole_compensation 31652d343030 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e303030303030303030303030303030303030303031 | T 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 1 xy_hole_compensation 313233343536373839303132333435363738393031323334353637383930 | T 0x1.8ee90ff6c373ep+96 0x0p+0 0
+C 1 xy_hole_compensation 312e322e33 | T 0x1.3333333333333p+0 0x0p+0 0
+C 1 xy_hole_compensation 312e2e32 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 2e2e | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 6535 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 316435 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 3166 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 302e3330303030303030303030303030303034 | T 0x1.3333333333334p-2 0x0p+0 0
+C 1 xy_hole_compensation 302e316531 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 316530 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 30302e3235 | T 0x1p-2 0x0p+0 0
+C 1 xy_hole_compensation 302e32353b | T 0x1p-2 0x0p+0 0
+C 1 xy_hole_compensation 22302e3422 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 302c34 | T 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 312032 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 32313437343833363438 | T 0x1p+31 0x0p+0 0
+C 1 xy_hole_compensation 312e | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 6f6e | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 6f6666 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 796573 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 6e6f | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 54727565 | F 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 3120 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 2031 | T 0x1p+0 0x0p+0 0
+C 1 xy_hole_compensation 3131 | T 0x1.6p+3 0x0p+0 0
+C 1 xy_hole_compensation 3030 | T 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 3020 | T 0x0p+0 0x0p+0 0
+C 1 xy_hole_compensation 310a | T 0x1p+0 0x0p+0 0
+C 1 xy_contour_compensation 30 | T 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 31 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 302e31 | T 0x0p+0 0x1.999999999999ap-4 0
+C 1 xy_contour_compensation 2d302e3035 | T 0x0p+0 -0x1.999999999999ap-5 0
+C 1 xy_contour_compensation 2b302e32 | T 0x0p+0 0x1.999999999999ap-3 0
+C 1 xy_contour_compensation 20302e33 | T 0x0p+0 0x1.3333333333333p-2 0
+C 1 xy_contour_compensation 302e3320 | T 0x0p+0 0x1.3333333333333p-2 0
+C 1 xy_contour_compensation 0932 | T 0x0p+0 0x1p+1 0
+C 1 xy_contour_compensation 320a | T 0x0p+0 0x1p+1 0
+C 1 xy_contour_compensation 302e316d6d | T 0x0p+0 0x1.999999999999ap-4 0
+C 1 xy_contour_compensation 2e35 | T 0x0p+0 0x1p-1 0
+C 1 xy_contour_compensation 352e | T 0x0p+0 0x1.4p+2 0
+C 1 xy_contour_compensation 2d2e356531 | T 0x0p+0 -0x1.4p+2 0
+C 1 xy_contour_compensation 2b2e35 | T 0x0p+0 0x1p-1 0
+C 1 xy_contour_compensation 31652d32 | T 0x0p+0 0x1.47ae147ae147bp-7 0
+C 1 xy_contour_compensation 314532 | T 0x0p+0 0x1.9p+6 0
+C 1 xy_contour_compensation 3165 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 31652b | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 302e31652d3178 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 616263 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation - | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 20 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 2d | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 2b | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 2d2031 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 307831702d33 | T 0x0p+0 0x1p-3 0
+C 1 xy_contour_compensation 3058312e387031 | T 0x0p+0 0x1.8p+1 0
+C 1 xy_contour_compensation 30783130 | T 0x0p+0 0x1p+4 0
+C 1 xy_contour_compensation 312c32 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 302e312c302e32 | T 0x0p+0 0x1.999999999999ap-4 0
+C 1 xy_contour_compensation 302e3125 | T 0x0p+0 0x1.999999999999ap-4 0
+C 1 xy_contour_compensation 74727565 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 66616c7365 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 3031 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 3130 | T 0x0p+0 0x1.4p+3 0
+C 1 xy_contour_compensation 312e30 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 302e30 | T 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 2d30 | T 0x0p+0 -0x0p+0 0
+C 1 xy_contour_compensation 2d302e30 | T 0x0p+0 -0x0p+0 0
+C 1 xy_contour_compensation 332e3134313539323635333538393739333233383436 | T 0x0p+0 0x1.921fb54442d18p+1 0
+C 1 xy_contour_compensation 3165343030 | F 0x0p+0 inf 0
+C 1 xy_contour_compensation 2d3165343030 | F 0x0p+0 -inf 0
+C 1 xy_contour_compensation 31652d343030 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 302e303030303030303030303030303030303030303031 | T 0x0p+0 0x1.2e3b40a0e9b4fp-70 0
+C 1 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 | T 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 1 xy_contour_compensation 312e322e33 | T 0x0p+0 0x1.3333333333333p+0 0
+C 1 xy_contour_compensation 312e2e32 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 2e2e | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 6535 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 316435 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 3166 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 302e3330303030303030303030303030303034 | T 0x0p+0 0x1.3333333333334p-2 0
+C 1 xy_contour_compensation 302e316531 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 316530 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 30302e3235 | T 0x0p+0 0x1p-2 0
+C 1 xy_contour_compensation 302e32353b | T 0x0p+0 0x1p-2 0
+C 1 xy_contour_compensation 22302e3422 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 302c34 | T 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 312032 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 32313437343833363438 | T 0x0p+0 0x1p+31 0
+C 1 xy_contour_compensation 312e | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 6f6e | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 6f6666 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 796573 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 6e6f | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 54727565 | F 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 3120 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 2031 | T 0x0p+0 0x1p+0 0
+C 1 xy_contour_compensation 3131 | T 0x0p+0 0x1.6p+3 0
+C 1 xy_contour_compensation 3030 | T 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 3020 | T 0x0p+0 0x0p+0 0
+C 1 xy_contour_compensation 310a | T 0x0p+0 0x1p+0 0
+C 1 xy_size_compensation 30 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 31 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e31 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d302e3035 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2b302e32 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 20302e33 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e3320 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 0932 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 320a | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e316d6d | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2e35 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 352e | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d2e356531 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2b2e35 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 31652d32 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 314532 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3165 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 31652b | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e31652d3178 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 616263 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation - | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 20 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2b | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d2031 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 307831702d33 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3058312e387031 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 30783130 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312c32 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e312c302e32 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e3125 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 74727565 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 66616c7365 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3031 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3130 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312e30 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e30 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d30 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d302e30 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 332e3134313539323635333538393739333233383436 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3165343030 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2d3165343030 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 31652d343030 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e303030303030303030303030303030303030303031 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312e322e33 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312e2e32 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2e2e | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 6535 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 316435 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3166 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e3330303030303030303030303030303034 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e316531 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 316530 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 30302e3235 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302e32353b | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 22302e3422 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 302c34 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312032 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 32313437343833363438 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 312e | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 6f6e | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 6f6666 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 796573 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 6e6f | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 54727565 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3120 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 2031 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3131 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3030 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 3020 | T 0x0p+0 0x0p+0 0
+C 1 xy_size_compensation 310a | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 30 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 31 | T 0x0p+0 0x0p+0 1
+C 1 infill_combination 302e31 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d302e3035 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2b302e32 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 20302e33 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e3320 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 0932 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 320a | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e316d6d | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2e35 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 352e | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d2e356531 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2b2e35 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 31652d32 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 314532 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3165 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 31652b | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e31652d3178 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 616263 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination - | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 20 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2b | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d2031 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 307831702d33 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3058312e387031 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 30783130 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312c32 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e312c302e32 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e3125 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 74727565 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 66616c7365 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3031 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3130 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312e30 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e30 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d30 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d302e30 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 332e3134313539323635333538393739333233383436 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3165343030 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2d3165343030 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 31652d343030 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e303030303030303030303030303030303030303031 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 313233343536373839303132333435363738393031323334353637383930 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312e322e33 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312e2e32 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2e2e | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 6535 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 316435 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3166 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e3330303030303030303030303030303034 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e316531 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 316530 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 30302e3235 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302e32353b | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 22302e3422 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 302c34 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312032 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 32313437343833363438 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 312e | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 6f6e | T 0x0p+0 0x0p+0 1
+C 1 infill_combination 6f6666 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 796573 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 6e6f | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 54727565 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3120 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 2031 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3131 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3030 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 3020 | T 0x0p+0 0x0p+0 0
+C 1 infill_combination 310a | T 0x0p+0 0x0p+0 0
+C 3 infill_combination 6f6666 xy_hole_compensation 312e2e32 infill_combination 312032 | TTT 0x1p+0 0x0p+0 0
+C 3 xy_hole_compensation 3165343030 xy_hole_compensation 2b2e35 xy_contour_compensation 2e2e | FTF 0x1p-1 0x0p+0 0
+C 2 xy_hole_compensation 307831702d33 infill_combination 2d3165343030 | TT 0x1p-3 0x0p+0 0
+C 2 xy_size_compensation 307831702d33 xy_hole_compensation 2e2e | TF 0x0p+0 0x0p+0 0
+C 2 infill_combination 2d3165343030 infill_combination 616263 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 6f6e xy_contour_compensation 0932 xy_size_compensation 2d302e30 | FTT 0x0p+0 0x1p+1 0
+C 2 xy_hole_compensation 3165 xy_contour_compensation 2031 | FT 0x0p+0 0x1p+0 0
+C 2 xy_size_compensation 3131 xy_contour_compensation 31652d32 | TT 0x0p+0 0x1.47ae147ae147bp-7 0
+C 3 xy_size_compensation 2d2e356531 infill_combination 30302e3235 xy_hole_compensation 3166 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e30 infill_combination 796573 xy_size_compensation 320a | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 316530 infill_combination 20302e33 | TT 0x1p+0 0x0p+0 0
+C 3 infill_combination 6e6f xy_contour_compensation 312e30 xy_hole_compensation 312032 | TTT 0x1p+0 0x1p+0 0
+C 2 infill_combination 22302e3422 xy_contour_compensation 2e2e | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 312e2e32 infill_combination 302e30 | TT 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 302e31652d3178 xy_hole_compensation 312e322e33 | FT 0x1.3333333333333p+0 0x0p+0 0
+C 2 xy_size_compensation 3058312e387031 infill_combination 302e303030303030303030303030303030303030303031 | TT 0x0p+0 0x0p+0 0
+C 2 infill_combination 2b2e35 infill_combination 22302e3422 | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 2031 xy_size_compensation 312e2e32 | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3165 xy_size_compensation 302e316d6d | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 31652d343030 xy_contour_compensation 2d2e356531 | TT 0x0p+0 -0x1.4p+2 0
+C 2 xy_contour_compensation 2d2031 xy_size_compensation 316435 | FT 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e3330303030303030303030303030303034 infill_combination 302e32353b xy_size_compensation 3058312e387031 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 312e30 xy_size_compensation 31652d32 infill_combination 3166 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 3020 infill_combination 302e32353b xy_hole_compensation 3130 | TTT 0x1.4p+3 0x0p+0 0
+C 3 xy_contour_compensation 314532 xy_contour_compensation 22302e3422 xy_hole_compensation 302e303030303030303030303030303030303030303031 | TFT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 3 xy_size_compensation 332e3134313539323635333538393739333233383436 xy_size_compensation 6e6f infill_combination 20302e33 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 0932 xy_contour_compensation 3058312e387031 | TT 0x0p+0 0x1.8p+1 0
+C 3 xy_hole_compensation 2e2e xy_hole_compensation 54727565 xy_hole_compensation 616263 | FFF 0x0p+0 0x0p+0 0
+C 2 infill_combination 352e xy_size_compensation 302e31652d3178 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 312e322e33 infill_combination 3165 xy_contour_compensation 2d302e3035 | TTT 0x0p+0 -0x1.999999999999ap-5 0
+C 2 xy_contour_compensation 2b2e35 xy_size_compensation 74727565 | TT 0x0p+0 0x1p-1 0
+C 2 xy_size_compensation 2d30 xy_hole_compensation 3165343030 | TF inf 0x0p+0 0
+C 3 xy_hole_compensation 302e316531 xy_contour_compensation 2031 xy_contour_compensation 3120 | TTT 0x1p+0 0x1p+0 0
+C 3 xy_hole_compensation 2e35 xy_hole_compensation 3131 xy_size_compensation 30302e3235 | TTT 0x1.6p+3 0x0p+0 0
+C 2 xy_hole_compensation 302e3320 xy_hole_compensation 2b2e35 | TT 0x1p-1 0x0p+0 0
+C 2 xy_hole_compensation 312e30 xy_contour_compensation 2e2e | TF 0x1p+0 0x0p+0 0
+C 3 xy_hole_compensation 310a xy_hole_compensation 316530 xy_contour_compensation 302e316531 | TTT 0x1p+0 0x1p+0 0
+C 2 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 xy_contour_compensation 320a | TT 0x0p+0 0x1p+1 0
+C 2 xy_contour_compensation 2d2e356531 xy_hole_compensation 312e | TT 0x1p+0 -0x1.4p+2 0
+C 3 xy_hole_compensation 302e3330303030303030303030303030303034 xy_contour_compensation 312c32 xy_contour_compensation 302e303030303030303030303030303030303030303031 | TTT 0x1.3333333333334p-2 0x1.2e3b40a0e9b4fp-70 0
+C 2 xy_contour_compensation 2e35 infill_combination 3131 | TT 0x0p+0 0x1p-1 0
+C 3 infill_combination 312032 xy_hole_compensation 302e312c302e32 xy_hole_compensation 302e312c302e32 | TTT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_contour_compensation 2031 xy_size_compensation 3131 | TT 0x0p+0 0x1p+0 0
+C 3 xy_size_compensation 66616c7365 xy_hole_compensation 302e316531 xy_contour_compensation 2e35 | TTT 0x1p+0 0x1p-1 0
+C 2 infill_combination 30 xy_size_compensation 796573 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e3320 xy_hole_compensation 3166 | TF 0x0p+0 0x1.3333333333333p-2 0
+C 3 xy_contour_compensation 30 infill_combination 30 xy_size_compensation 2d302e3035 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3330303030303030303030303030303034 xy_contour_compensation 2e2e infill_combination 2e35 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 312032 xy_size_compensation 320a | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 31652d32 xy_contour_compensation 302e3320 xy_size_compensation 314532 | TTT 0x0p+0 0x1.3333333333333p-2 0
+C 3 xy_hole_compensation 54727565 xy_hole_compensation 312e30 xy_size_compensation 310a | FTT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 3120 infill_combination 2e35 | TT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 312c32 xy_hole_compensation 2b | TF 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 302e31 xy_hole_compensation 20 | TF 0x0p+0 0x1.999999999999ap-4 0
+C 2 xy_hole_compensation 302e316d6d xy_size_compensation - | TT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_hole_compensation 302e312c302e32 infill_combination 2d | TT 0x1.999999999999ap-4 0x0p+0 0
+C 2 infill_combination 616263 infill_combination 314532 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 31652b xy_contour_compensation 302e303030303030303030303030303030303030303031 xy_contour_compensation 2b | TTF 0x0p+0 0x0p+0 0
+C 2 infill_combination 307831702d33 xy_size_compensation 312032 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d3165343030 infill_combination 30 | FT -inf 0x0p+0 0
+C 3 infill_combination 307831702d33 xy_size_compensation 6e6f xy_size_compensation 302e316d6d | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e3125 xy_hole_compensation 302e316531 | TT 0x1p+0 0x1.999999999999ap-4 0
+C 3 xy_hole_compensation 616263 xy_size_compensation 796573 xy_size_compensation 22302e3422 | FTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 332e3134313539323635333538393739333233383436 xy_hole_compensation 31652d343030 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2e35 xy_hole_compensation 302e316531 | TT 0x1p+0 0x1p-1 0
+C 3 infill_combination 0932 xy_hole_compensation 302e3125 xy_hole_compensation 302e312c302e32 | TTT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_contour_compensation 3031 xy_hole_compensation 2e2e | TF 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 2d2031 infill_combination 616263 | FT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3320 xy_contour_compensation 32313437343833363438 xy_contour_compensation 3058312e387031 | TTT 0x0p+0 0x1.8p+1 0
+C 2 xy_size_compensation 74727565 infill_combination 3165343030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 3031 xy_contour_compensation 302e32353b xy_size_compensation 316530 | TTT 0x0p+0 0x1p-2 0
+C 3 xy_contour_compensation 302e31652d3178 xy_size_compensation 316530 xy_size_compensation 31652d32 | FTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2d302e30 xy_size_compensation 3166 | TT 0x0p+0 -0x0p+0 0
+C 3 xy_contour_compensation 2d3165343030 infill_combination 312032 xy_contour_compensation 2d | FTF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 66616c7365 xy_size_compensation 3130 xy_contour_compensation 74727565 | FTF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 31652d32 xy_hole_compensation 2d infill_combination 307831702d33 | TFT 0x0p+0 0x0p+0 0
+C 3 infill_combination 307831702d33 xy_size_compensation 2d30 infill_combination 302e32353b | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e31652d3178 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | FT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 314532 xy_hole_compensation 302e303030303030303030303030303030303030303031 xy_size_compensation - | TTT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 3 xy_contour_compensation 302e31 infill_combination 314532 xy_size_compensation 74727565 | TTT 0x0p+0 0x1.999999999999ap-4 0
+C 2 xy_size_compensation 302e31 xy_hole_compensation 74727565 | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 307831702d33 xy_hole_compensation 314532 | TT 0x1.9p+6 0x0p+0 0
+C 3 infill_combination 310a xy_contour_compensation 22302e3422 xy_contour_compensation 302e316531 | TFT 0x0p+0 0x1p+0 0
+C 2 xy_size_compensation 302c34 xy_size_compensation 2b | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3320 infill_combination 3131 xy_contour_compensation 74727565 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 352e xy_size_compensation 796573 xy_hole_compensation 2031 | TTT 0x1p+0 0x1.4p+2 0
+C 3 infill_combination 2d2e356531 xy_hole_compensation 312e322e33 xy_size_compensation 302e32353b | TTT 0x1.3333333333333p+0 0x0p+0 0
+C 2 xy_contour_compensation 616263 infill_combination 302e31652d3178 | FT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 6f6e infill_combination 302e31652d3178 xy_hole_compensation 3130 | TTT 0x1.4p+3 0x0p+0 0
+C 3 infill_combination 302e30 infill_combination 2e35 xy_size_compensation 312032 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 2d302e30 infill_combination 314532 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 312e infill_combination 6e6f infill_combination 66616c7365 | TTT 0x1p+0 0x0p+0 0
+C 3 xy_hole_compensation 312e xy_contour_compensation 314532 infill_combination 2031 | TTT 0x1p+0 0x1.9p+6 0
+C 3 xy_hole_compensation 302e3330303030303030303030303030303034 xy_size_compensation 616263 xy_hole_compensation 3165343030 | TTF inf 0x0p+0 0
+C 2 xy_size_compensation 332e3134313539323635333538393739333233383436 xy_hole_compensation 3030 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 314532 xy_hole_compensation 302e32353b | TT 0x1p-2 0x1.9p+6 0
+C 3 infill_combination 2d302e30 xy_contour_compensation 314532 xy_hole_compensation 30783130 | TTT 0x1p+4 0x1.9p+6 0
+C 2 xy_hole_compensation 302e31 xy_hole_compensation 31 | TT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 796573 xy_hole_compensation 30783130 xy_hole_compensation 30302e3235 | FTT 0x1p-2 0x0p+0 0
+C 3 infill_combination 302e312c302e32 xy_hole_compensation 302e31 xy_contour_compensation 3166 | TTF 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_size_compensation 3166 xy_hole_compensation 2b2e35 | TT 0x1p-1 0x0p+0 0
+C 2 infill_combination 0932 xy_contour_compensation 312032 | TT 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 6f6e xy_contour_compensation 312c32 | FT 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 302e32353b xy_contour_compensation 307831702d33 | TT 0x0p+0 0x1p-3 0
+C 2 xy_size_compensation 0932 xy_size_compensation 3131 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 2d302e3035 infill_combination 2b2e35 infill_combination 312e322e33 | TTT -0x1.999999999999ap-5 0x0p+0 0
+C 3 xy_hole_compensation 312e xy_hole_compensation 2d3165343030 infill_combination 312032 | TFT -inf 0x0p+0 0
+C 2 infill_combination - infill_combination 20302e33 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 infill_combination 2031 | TT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 infill_combination 66616c7365 xy_size_compensation 31 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3320 infill_combination 3165 xy_hole_compensation 316530 | TTT 0x1p+0 0x1.3333333333333p-2 0
+C 3 xy_size_compensation 2d2e356531 xy_size_compensation 616263 infill_combination 312e30 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 2b xy_size_compensation 312c32 infill_combination 6e6f | TTT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3058312e387031 xy_contour_compensation 352e | TT 0x0p+0 0x1.4p+2 0
+C 3 xy_hole_compensation 352e infill_combination 312e30 xy_size_compensation 302e312c302e32 | TTT 0x1.4p+2 0x0p+0 0
+C 2 infill_combination 302e3330303030303030303030303030303034 xy_contour_compensation 352e | TT 0x0p+0 0x1.4p+2 0
+C 3 infill_combination 302e30 xy_hole_compensation 20 xy_hole_compensation 2d3165343030 | TFF -inf 0x0p+0 0
+C 2 xy_hole_compensation 302e316531 xy_size_compensation 312e | TT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 302e3320 xy_size_compensation 2d2e356531 | TT 0x1.3333333333333p-2 0x0p+0 0
+C 3 xy_size_compensation 312032 infill_combination 2e2e infill_combination 31652d32 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 20 xy_size_compensation 302e316531 | FT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 312c32 xy_hole_compensation 3120 | TT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 22302e3422 infill_combination 316530 xy_hole_compensation 3166 | FTF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 3031 xy_hole_compensation 302e30 xy_contour_compensation 302c34 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 2d xy_contour_compensation 2b xy_size_compensation 31652d343030 | TFT 0x0p+0 0x0p+0 0
+C 3 infill_combination 2e35 xy_size_compensation 30783130 xy_contour_compensation 2d3165343030 | TTF 0x0p+0 -inf 0
+C 3 infill_combination 3166 xy_size_compensation 302e32353b xy_contour_compensation 310a | TTT 0x0p+0 0x1p+0 0
+C 2 xy_size_compensation 302e31 xy_contour_compensation 3020 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 320a xy_hole_compensation 6f6666 infill_combination 302e32353b | TFT 0x0p+0 0x0p+0 0
+C 2 infill_combination 30783130 xy_size_compensation 2e35 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 6f6e xy_hole_compensation 2b infill_combination 302c34 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 312e2e32 xy_contour_compensation 22302e3422 | TF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 0932 xy_contour_compensation 302e32353b xy_size_compensation 3120 | TTT 0x1p+1 0x1p-2 0
+C 2 infill_combination 616263 infill_combination 316530 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 20302e33 xy_size_compensation 307831702d33 | TT 0x0p+0 0x1.3333333333333p-2 0
+C 3 infill_combination 2d infill_combination 3165343030 xy_contour_compensation 312e30 | TTT 0x0p+0 0x1p+0 0
+C 3 xy_size_compensation 302e312c302e32 xy_hole_compensation 2031 xy_contour_compensation 6f6e | TTF 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 302e3320 xy_size_compensation 332e3134313539323635333538393739333233383436 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 2d2e356531 xy_size_compensation 30783130 xy_size_compensation 616263 | TTT 0x0p+0 -0x1.4p+2 0
+C 3 xy_contour_compensation 3031 xy_hole_compensation 2d3165343030 infill_combination 3030 | TFT -inf 0x1p+0 0
+C 2 infill_combination 2d3165343030 xy_size_compensation 312e30 | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 302e31 xy_size_compensation 22302e3422 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d302e3035 infill_combination 2d302e30 | TT -0x1.999999999999ap-5 0x0p+0 0
+C 2 xy_size_compensation 2031 xy_contour_compensation 3120 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 3165343030 xy_size_compensation 3120 | FT inf 0x0p+0 0
+C 3 infill_combination 3030 xy_contour_compensation 302e316531 xy_size_compensation 2b2e35 | TTT 0x0p+0 0x1p+0 0
+C 3 infill_combination 3020 infill_combination 31652d343030 xy_contour_compensation 312032 | TTT 0x0p+0 0x1p+0 0
+C 2 infill_combination 2d3165343030 infill_combination 2031 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 2e35 xy_size_compensation 30783130 xy_size_compensation 616263 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e31 infill_combination 302e31 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 2d302e3035 infill_combination 2d | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 2d xy_size_compensation 302e3330303030303030303030303030303034 xy_size_compensation 314532 | FTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 0932 infill_combination 302e303030303030303030303030303030303030303031 xy_hole_compensation 312032 | TTT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 32313437343833363438 infill_combination 3058312e387031 xy_size_compensation 3058312e387031 | TTT 0x0p+0 0x1p+31 0
+C 2 infill_combination 3130 infill_combination 316435 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 20302e33 infill_combination 20302e33 xy_contour_compensation 2d2e356531 | TTT 0x1.3333333333333p-2 -0x1.4p+2 0
+C 2 infill_combination 302e3330303030303030303030303030303034 xy_contour_compensation 3031 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 302e31652d3178 xy_contour_compensation 3130 | FT 0x0p+0 0x1.4p+3 0
+C 3 xy_contour_compensation 2d2031 xy_contour_compensation 302e30 infill_combination 3030 | FTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 3165343030 xy_hole_compensation 2b302e32 xy_hole_compensation - | TTF 0x1.999999999999ap-3 0x0p+0 0
+C 3 infill_combination 2d30 xy_size_compensation 74727565 xy_contour_compensation 316435 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 6535 xy_size_compensation 30 infill_combination 20302e33 | FTT 0x0p+0 0x0p+0 0
+C 2 infill_combination - infill_combination 302e31652d3178 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 6f6e xy_hole_compensation 2d302e3035 | FT -0x1.999999999999ap-5 0x0p+0 0
+C 2 xy_hole_compensation 312e30 xy_size_compensation 3031 | TT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 2031 xy_hole_compensation 302c34 | TT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 316530 infill_combination 22302e3422 xy_hole_compensation 3131 | TTT 0x1.6p+3 0x1p+0 0
+C 2 xy_contour_compensation 312e2e32 xy_hole_compensation 31652d32 | TT 0x1.47ae147ae147bp-7 0x1p+0 0
+C 2 xy_contour_compensation 2e2e xy_size_compensation 312e30 | FT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 6535 xy_hole_compensation 302e30 xy_size_compensation 302e30 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 3131 xy_hole_compensation 310a | TT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 66616c7365 infill_combination 2d | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30783130 xy_contour_compensation 31652d343030 infill_combination 2e35 | TFT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 2d2e356531 infill_combination 3058312e387031 xy_size_compensation 6535 | TTT -0x1.4p+2 0x0p+0 0
+C 3 xy_contour_compensation 3031 infill_combination 20302e33 xy_hole_compensation 30783130 | TTT 0x1p+4 0x1p+0 0
+C 3 xy_contour_compensation 2d2e356531 infill_combination 312032 xy_hole_compensation 2d2031 | TTF 0x0p+0 -0x1.4p+2 0
+C 3 infill_combination 66616c7365 xy_size_compensation 2d2031 infill_combination 31 | TTT 0x0p+0 0x0p+0 1
+C 2 xy_size_compensation 320a xy_hole_compensation 616263 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 74727565 xy_size_compensation 2e2e | FT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 312e xy_size_compensation 31652d343030 xy_hole_compensation 30783130 | TTT 0x1p+4 0x0p+0 0
+C 2 infill_combination 3020 xy_hole_compensation 3166 | TF 0x0p+0 0x0p+0 0
+C 2 infill_combination 2031 xy_size_compensation 312e | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 316435 infill_combination 30 | FT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation - xy_size_compensation 3131 xy_contour_compensation 314532 | FTT 0x0p+0 0x1.9p+6 0
+C 3 xy_size_compensation 316435 infill_combination 2d2031 xy_hole_compensation 31652d32 | TTT 0x1.47ae147ae147bp-7 0x0p+0 0
+C 2 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 infill_combination 2031 | TT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 xy_hole_compensation 302e31 xy_contour_compensation 3058312e387031 | TT 0x1.999999999999ap-4 0x1.8p+1 0
+C 2 xy_hole_compensation 6535 infill_combination 302e316531 | FT 0x0p+0 0x0p+0 0
+C 2 infill_combination 66616c7365 xy_contour_compensation 302e316d6d | TT 0x0p+0 0x1.999999999999ap-4 0
+C 2 xy_contour_compensation 796573 infill_combination 302e3320 | FT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 320a infill_combination 302e316d6d | TT 0x0p+0 0x1p+1 0
+C 2 xy_contour_compensation 312c32 xy_size_compensation 312032 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 2e35 xy_size_compensation 3131 | TT 0x1p-1 0x0p+0 0
+C 2 xy_hole_compensation 0932 xy_hole_compensation 6f6666 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2b xy_size_compensation 302e31652d3178 | FT 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e31652d3178 xy_hole_compensation 6f6666 xy_size_compensation 302c34 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3131 xy_size_compensation 796573 | TT 0x0p+0 0x1.6p+3 0
+C 3 xy_size_compensation 3058312e387031 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 infill_combination 302e32353b | TTT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 xy_hole_compensation 6535 infill_combination 352e | FT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d30 xy_contour_compensation 3030 | TT -0x0p+0 0x0p+0 0
+C 2 infill_combination 313233343536373839303132333435363738393031323334353637383930 xy_contour_compensation 310a | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 302e32353b xy_contour_compensation 3166 | TF 0x1p-2 0x0p+0 0
+C 3 infill_combination 2b2e35 xy_size_compensation 2e2e xy_size_compensation 3165 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 2e35 xy_contour_compensation 30302e3235 xy_contour_compensation 22302e3422 | TTF 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 302e30 infill_combination 3030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e30 xy_contour_compensation 302e31 xy_hole_compensation 320a | TTT 0x1p+1 0x1.999999999999ap-4 0
+C 2 infill_combination 30783130 xy_hole_compensation 302e31652d3178 | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 2b2e35 xy_contour_compensation 31652b | TF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 320a xy_hole_compensation 30302e3235 infill_combination 6535 | TTT 0x1p-2 0x0p+0 0
+C 2 xy_hole_compensation 6f6e xy_size_compensation 316530 | FT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e316531 xy_hole_compensation 302e316531 | TT 0x1p+0 0x1p+0 0
+C 2 xy_contour_compensation 302e3125 xy_contour_compensation 2d2e356531 | TT 0x0p+0 -0x1.4p+2 0
+C 2 infill_combination 74727565 infill_combination 0932 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 74727565 xy_size_compensation 32313437343833363438 infill_combination 302e32353b | FTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e303030303030303030303030303030303030303031 xy_contour_compensation 307831702d33 xy_hole_compensation 312e322e33 | TTT 0x1.3333333333333p+0 0x1p-3 0
+C 2 xy_contour_compensation 6e6f xy_hole_compensation 3165343030 | FF inf 0x0p+0 0
+C 2 infill_combination 31 xy_hole_compensation 31652d32 | TT 0x1.47ae147ae147bp-7 0x0p+0 1
+C 2 infill_combination 2d302e30 xy_size_compensation 302e31 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2d2031 xy_hole_compensation 31 | FT 0x1p+0 0x0p+0 0
+C 3 infill_combination 2e2e xy_hole_compensation 302e3330303030303030303030303030303034 xy_hole_compensation 3020 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 22302e3422 infill_combination 3020 xy_hole_compensation 302e303030303030303030303030303030303030303031 | FTT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 2 xy_hole_compensation 30783130 infill_combination 3166 | TT 0x1p+4 0x0p+0 0
+C 3 xy_size_compensation 312e322e33 xy_size_compensation 2d30 infill_combination 20 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 312032 infill_combination 30783130 infill_combination 302e316531 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2d infill_combination 312032 | FT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30 xy_contour_compensation 352e xy_hole_compensation 313233343536373839303132333435363738393031323334353637383930 | TTT 0x1.8ee90ff6c373ep+96 0x1.4p+2 0
+C 2 xy_hole_compensation 2d2031 xy_hole_compensation 312e30 | FT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d3165343030 infill_combination 352e | FT -inf 0x0p+0 0
+C 3 xy_hole_compensation 302e32353b infill_combination 302e316d6d xy_contour_compensation 6f6e | TTF 0x1p-2 0x0p+0 0
+C 2 xy_contour_compensation 30302e3235 xy_contour_compensation 312e2e32 | TT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 2031 xy_contour_compensation 352e xy_hole_compensation 312e2e32 | TTT 0x1p+0 0x1.4p+2 0
+C 3 infill_combination 2031 infill_combination 6f6666 xy_size_compensation 302e32353b | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 31652b infill_combination 3030 | FT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 302e3320 xy_contour_compensation 31 | TT 0x1.3333333333333p-2 0x1p+0 0
+C 3 xy_size_compensation 3120 xy_hole_compensation 302e3320 xy_size_compensation 22302e3422 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 2 xy_contour_compensation 312e2e32 infill_combination 314532 | TT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 2e35 xy_hole_compensation 3020 xy_size_compensation 2031 | TTT 0x0p+0 0x1p-1 0
+C 3 infill_combination 3165 xy_hole_compensation 74727565 xy_hole_compensation 6f6e | TFF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 2031 xy_contour_compensation 31652d32 xy_hole_compensation 314532 | TTT 0x1.9p+6 0x1.47ae147ae147bp-7 0
+C 2 xy_contour_compensation 20 xy_size_compensation 3031 | FT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 796573 infill_combination 312e xy_hole_compensation 30302e3235 | TTT 0x1p-2 0x0p+0 0
+C 3 xy_contour_compensation 302e316531 infill_combination 310a infill_combination 312032 | TTT 0x0p+0 0x1p+0 0
+C 3 xy_size_compensation 302e3330303030303030303030303030303034 xy_size_compensation 2d30 xy_contour_compensation 22302e3422 | TTF 0x0p+0 0x0p+0 0
+C 3 infill_combination 3130 xy_contour_compensation 31652b xy_size_compensation 2d3165343030 | TFT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30302e3235 xy_size_compensation 312e322e33 xy_hole_compensation 302e303030303030303030303030303030303030303031 | TTT 0x1.2e3b40a0e9b4fp-70 0x1p-2 0
+C 3 xy_contour_compensation 54727565 xy_size_compensation 74727565 xy_contour_compensation 302e31652d3178 | FTF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e32353b xy_hole_compensation 3130 xy_contour_compensation 2d302e30 | TTT 0x1.4p+3 -0x0p+0 0
+C 2 xy_contour_compensation 310a xy_size_compensation 302e303030303030303030303030303030303030303031 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 6535 xy_contour_compensation 3166 | FF 0x0p+0 0x0p+0 0
+C 3 infill_combination 316435 xy_size_compensation 302e31 xy_size_compensation 302e312c302e32 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 3130 xy_hole_compensation 2031 | TT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 302e3320 xy_contour_compensation 6535 | TF 0x1.3333333333333p-2 0x0p+0 0
+C 2 infill_combination 310a xy_hole_compensation 316530 | TT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 302e31652d3178 infill_combination 313233343536373839303132333435363738393031323334353637383930 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 20 infill_combination 302e3125 | FT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 312e322e33 xy_size_compensation 302e303030303030303030303030303030303030303031 xy_size_compensation 3131 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e316531 xy_contour_compensation 314532 xy_hole_compensation 22302e3422 | TTF 0x0p+0 0x1.9p+6 0
+C 3 xy_hole_compensation 302e316d6d infill_combination 54727565 infill_combination 796573 | TTT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_size_compensation 2b2e35 xy_contour_compensation 6f6e | TF 0x0p+0 0x0p+0 0
+C 3 infill_combination 31 xy_contour_compensation 302e31652d3178 infill_combination 3130 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 302e31 infill_combination 6e6f | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 2b302e32 xy_contour_compensation 3130 infill_combination 307831702d33 | TTT 0x0p+0 0x1.4p+3 0
+C 2 xy_size_compensation 312c32 xy_hole_compensation 31652d343030 | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3130 xy_size_compensation 20 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 30302e3235 xy_size_compensation 20 | TT 0x0p+0 0x1p-2 0
+C 3 infill_combination 74727565 xy_size_compensation 6f6e xy_contour_compensation 3120 | TTT 0x0p+0 0x1p+0 0
+C 2 infill_combination 352e xy_size_compensation 3131 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30302e3235 xy_size_compensation 54727565 xy_hole_compensation 312c32 | TTT 0x1p+0 0x1p-2 0
+C 2 xy_hole_compensation 2b2e35 infill_combination 312e322e33 | TT 0x1p-1 0x0p+0 0
+C 3 xy_hole_compensation 66616c7365 xy_hole_compensation 302e316531 infill_combination 31652b | FTT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 302e312c302e32 xy_contour_compensation 316435 | TF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 320a xy_size_compensation 31652d32 xy_size_compensation 74727565 | TTT 0x1p+1 0x0p+0 0
+C 3 infill_combination - infill_combination 332e3134313539323635333538393739333233383436 infill_combination 302e31652d3178 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d xy_contour_compensation 30302e3235 | FT 0x0p+0 0x1p-2 0
+C 2 infill_combination 302e316d6d infill_combination 310a | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 22302e3422 xy_size_compensation 302e312c302e32 xy_contour_compensation 3130 | TTT 0x0p+0 0x1.4p+3 0
+C 2 xy_hole_compensation 302e31 xy_hole_compensation 2d2031 | TF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 3165 xy_size_compensation 312e322e33 xy_contour_compensation 2d3165343030 | FTF 0x0p+0 -inf 0
+C 2 xy_hole_compensation 312e30 infill_combination 3130 | TT 0x1p+0 0x0p+0 0
+C 2 infill_combination 302e31652d3178 infill_combination 2d3165343030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 316435 infill_combination 30302e3235 xy_size_compensation 2e2e | FTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 314532 xy_hole_compensation 3165343030 xy_contour_compensation 316530 | TFT inf 0x1p+0 0
+C 3 xy_size_compensation 3166 xy_size_compensation 312e2e32 xy_contour_compensation 2b | TTF 0x0p+0 0x0p+0 0
+C 2 infill_combination 2b302e32 xy_contour_compensation 3166 | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 302e3320 xy_size_compensation 302e31 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 310a xy_hole_compensation 302e303030303030303030303030303030303030303031 infill_combination 30783130 | TTT 0x1.2e3b40a0e9b4fp-70 0x1p+0 0
+C 3 xy_hole_compensation 2b302e32 infill_combination 312c32 infill_combination 302e303030303030303030303030303030303030303031 | TTT 0x1.999999999999ap-3 0x0p+0 0
+C 2 xy_contour_compensation 31 xy_hole_compensation 31 | TT 0x1p+0 0x1p+0 0
+C 3 infill_combination 796573 xy_contour_compensation 2d302e3035 xy_hole_compensation 3058312e387031 | TTT 0x1.8p+1 -0x1.999999999999ap-5 0
+C 3 infill_combination 6f6666 xy_contour_compensation 30 infill_combination 2d2e356531 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 314532 infill_combination 2b2e35 xy_size_compensation 3165343030 | TTT 0x0p+0 0x1.9p+6 0
+C 3 xy_contour_compensation 2d3165343030 xy_hole_compensation 0932 xy_hole_compensation 3165343030 | FTF inf -inf 0
+C 3 xy_size_compensation 312032 xy_contour_compensation 2d302e30 xy_size_compensation 31652d32 | TTT 0x0p+0 -0x0p+0 0
+C 3 infill_combination 313233343536373839303132333435363738393031323334353637383930 xy_hole_compensation 312032 xy_contour_compensation 307831702d33 | TTT 0x1p+0 0x1p-3 0
+C 2 xy_size_compensation 312e322e33 xy_contour_compensation 22302e3422 | TF 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e303030303030303030303030303030303030303031 xy_contour_compensation 32313437343833363438 xy_contour_compensation 2d2031 | TTF 0x0p+0 0x0p+0 0
+C 2 infill_combination 54727565 xy_hole_compensation 796573 | TF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 2b302e32 xy_hole_compensation 302e3320 infill_combination 302e316531 | TTT 0x1.3333333333333p-2 0x1.999999999999ap-3 0
+C 3 xy_contour_compensation 302e316d6d xy_size_compensation 2b xy_contour_compensation 302e303030303030303030303030303030303030303031 | TTT 0x0p+0 0x1.2e3b40a0e9b4fp-70 0
+C 2 xy_size_compensation 312c32 xy_size_compensation 2d302e3035 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 616263 xy_size_compensation 20 xy_contour_compensation 314532 | FTT 0x0p+0 0x1.9p+6 0
+C 2 xy_size_compensation 30 infill_combination 0932 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 0932 infill_combination 2d302e30 | TT 0x1p+1 0x0p+0 0
+C 3 xy_contour_compensation 30302e3235 infill_combination 316435 infill_combination 74727565 | TTT 0x0p+0 0x1p-2 0
+C 2 xy_hole_compensation 302e3125 infill_combination 74727565 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 3 xy_contour_compensation 2d302e30 xy_size_compensation 312e2e32 infill_combination 30783130 | TTT 0x0p+0 -0x0p+0 0
+C 2 infill_combination 2d2031 infill_combination 302e3320 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 316530 infill_combination 30302e3235 infill_combination 3130 | TTT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 3166 infill_combination 302e303030303030303030303030303030303030303031 xy_size_compensation 30783130 | FTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30783130 xy_hole_compensation 2d xy_size_compensation 316530 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2d2e356531 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | TT 0x0p+0 -0x1.4p+2 0
+C 3 infill_combination 3131 xy_size_compensation 2e2e xy_size_compensation 302e3125 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 3131 xy_hole_compensation 302e30 xy_size_compensation 312032 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 302e303030303030303030303030303030303030303031 xy_size_compensation 3030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 31652b xy_size_compensation 22302e3422 xy_size_compensation 312c32 | FTT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 312e2e32 infill_combination 31 | TT 0x0p+0 0x0p+0 1
+C 3 xy_size_compensation 2b2e35 xy_contour_compensation 616263 infill_combination 312e2e32 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d302e3035 xy_contour_compensation 302e3125 | TT -0x1.999999999999ap-5 0x1.999999999999ap-4 0
+C 2 xy_hole_compensation 3131 xy_size_compensation 302e3330303030303030303030303030303034 | TT 0x1.6p+3 0x0p+0 0
+C 2 infill_combination 352e xy_contour_compensation 302e3330303030303030303030303030303034 | TT 0x0p+0 0x1.3333333333334p-2 0
+C 3 xy_hole_compensation 32313437343833363438 xy_hole_compensation 3020 xy_size_compensation 312e30 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 20302e33 xy_size_compensation 3020 xy_size_compensation 2031 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 6f6e infill_combination 3020 xy_contour_compensation 3165 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 3166 xy_contour_compensation 312e30 infill_combination 6535 | FTT 0x0p+0 0x1p+0 0
+C 3 xy_size_compensation 31652b xy_hole_compensation 320a infill_combination 20 | TTT 0x1p+1 0x0p+0 0
+C 3 infill_combination 312e2e32 xy_contour_compensation 352e xy_contour_compensation 3131 | TTT 0x0p+0 0x1.6p+3 0
+C 2 xy_contour_compensation 32313437343833363438 xy_hole_compensation 3058312e387031 | TT 0x1.8p+1 0x1p+31 0
+C 2 xy_size_compensation 20302e33 infill_combination 2b302e32 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 3058312e387031 infill_combination 3030 xy_size_compensation 6f6666 | TTT 0x0p+0 0x1.8p+1 0
+C 2 xy_contour_compensation 3131 infill_combination 312e | TT 0x0p+0 0x1.6p+3 0
+C 2 xy_size_compensation 3130 xy_size_compensation 314532 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 3030 infill_combination 0932 xy_size_compensation 2d30 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 54727565 xy_hole_compensation 74727565 infill_combination 0932 | FFT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 31652b xy_contour_compensation 6f6e | FF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3166 xy_contour_compensation 312c32 | FT 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 302c34 xy_contour_compensation 2d2031 | TF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30302e3235 xy_contour_compensation 6e6f xy_size_compensation 3031 | TFT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30783130 xy_hole_compensation 2b302e32 xy_contour_compensation 31652d343030 | TTF 0x1.999999999999ap-3 0x0p+0 0
+C 3 xy_size_compensation 66616c7365 xy_contour_compensation - xy_hole_compensation 3165343030 | TFF inf 0x0p+0 0
+C 2 xy_size_compensation 302e32353b xy_contour_compensation 307831702d33 | TT 0x0p+0 0x1p-3 0
+C 3 xy_size_compensation 31652d343030 xy_contour_compensation 2d2031 xy_hole_compensation 302e30 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 312c32 xy_contour_compensation 6535 | TF 0x1p+0 0x0p+0 0
+C 3 xy_size_compensation 3020 xy_size_compensation 2031 xy_contour_compensation 307831702d33 | TTT 0x0p+0 0x1p-3 0
+C 3 infill_combination 302e3330303030303030303030303030303034 infill_combination 2e35 xy_contour_compensation 2b2e35 | TTT 0x0p+0 0x1p-1 0
+C 2 xy_hole_compensation 312e2e32 xy_size_compensation 314532 | TT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 6e6f infill_combination 3030 xy_contour_compensation 302e312c302e32 | FTT 0x0p+0 0x1.999999999999ap-4 0
+C 3 xy_contour_compensation 3031 xy_size_compensation 302e3330303030303030303030303030303034 xy_contour_compensation 2b2e35 | TTT 0x0p+0 0x1p-1 0
+C 3 xy_size_compensation 66616c7365 xy_size_compensation 6535 xy_contour_compensation 22302e3422 | TTF 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 316435 xy_hole_compensation 312c32 | FT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 2d2e356531 xy_size_compensation 302e316d6d | TT 0x0p+0 -0x1.4p+2 0
+C 2 xy_contour_compensation 6f6e xy_contour_compensation 2b2e35 | FT 0x0p+0 0x1p-1 0
+C 3 infill_combination 66616c7365 xy_size_compensation 302e3125 infill_combination 302e303030303030303030303030303030303030303031 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 2031 xy_size_compensation 31652b xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 | TTT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 xy_contour_compensation 302c34 xy_size_compensation 6535 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 6f6e infill_combination 22302e3422 xy_size_compensation 2b2e35 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 2b302e32 xy_contour_compensation 32313437343833363438 | TT 0x0p+0 0x1p+31 0
+C 2 xy_hole_compensation 30 xy_contour_compensation 3131 | TT 0x0p+0 0x1.6p+3 0
+C 2 xy_hole_compensation 302e31652d3178 xy_hole_compensation 2d2e356531 | FT -0x1.4p+2 0x0p+0 0
+C 2 xy_size_compensation 302e312c302e32 xy_size_compensation 31652d343030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 616263 xy_hole_compensation 302e316d6d xy_hole_compensation - | FTF 0x1.999999999999ap-4 0x0p+0 0
+C 2 infill_combination 312e2e32 infill_combination 302e303030303030303030303030303030303030303031 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 307831702d33 xy_contour_compensation 2d30 | TT 0x1p-3 -0x0p+0 0
+C 3 xy_hole_compensation 796573 infill_combination 30302e3235 infill_combination 352e | FTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30 infill_combination 2b infill_combination 3130 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e316d6d xy_contour_compensation 312e30 xy_contour_compensation - | TTF 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 0932 xy_hole_compensation 2e2e | TF 0x0p+0 0x1p+1 0
+C 3 infill_combination 2d302e30 xy_contour_compensation 332e3134313539323635333538393739333233383436 xy_hole_compensation 302e32353b | TTT 0x1p-2 0x1.921fb54442d18p+1 0
+C 2 infill_combination 2e35 xy_size_compensation 2031 | TT 0x0p+0 0x0p+0 0
+C 2 infill_combination 302c34 infill_combination 3130 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e3125 infill_combination 30 xy_size_compensation 2d30 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 6e6f xy_hole_compensation 302c34 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 30 infill_combination 314532 infill_combination 352e | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 3020 xy_contour_compensation 2e2e | TF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 3131 xy_contour_compensation 20 xy_hole_compensation 302e31652d3178 | TFF 0x0p+0 0x1.6p+3 0
+C 2 infill_combination 74727565 xy_hole_compensation 31652d343030 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3031 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | TT 0x0p+0 0x1p+0 0
+C 2 infill_combination 3058312e387031 xy_hole_compensation 302e312c302e32 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_size_compensation 2b302e32 infill_combination 6535 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d302e30 infill_combination 31652d32 | TT -0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 2b2e35 xy_hole_compensation 31652d32 xy_hole_compensation 2b2e35 | TTT 0x1p-1 0x1p-1 0
+C 3 infill_combination 316530 xy_hole_compensation 2d302e30 xy_contour_compensation 31652d32 | TTT -0x0p+0 0x1.47ae147ae147bp-7 0
+C 3 xy_size_compensation 31 xy_hole_compensation 3020 xy_hole_compensation 302e3330303030303030303030303030303034 | TTT 0x1.3333333333334p-2 0x0p+0 0
+C 2 infill_combination 2d2031 xy_size_compensation 3166 | TT 0x0p+0 0x0p+0 0
+C 2 infill_combination 3030 xy_contour_compensation 3020 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2b302e32 xy_contour_compensation 302e316531 | TT 0x1.999999999999ap-3 0x1p+0 0
+C 3 xy_contour_compensation 2e35 xy_contour_compensation 2031 xy_contour_compensation 302e316d6d | TTT 0x0p+0 0x1.999999999999ap-4 0
+C 2 xy_hole_compensation 2031 xy_size_compensation 74727565 | TT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e32353b infill_combination 312032 | TT 0x0p+0 0x1p-2 0
+C 3 xy_size_compensation 31 infill_combination 54727565 xy_contour_compensation 302e3330303030303030303030303030303034 | TTT 0x0p+0 0x1.3333333333334p-2 0
+C 3 xy_contour_compensation 302e31652d3178 xy_contour_compensation 316530 xy_contour_compensation 2d2031 | FTF 0x0p+0 0x0p+0 0
+C 2 infill_combination 0932 xy_hole_compensation 312e2e32 | TT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e316d6d infill_combination 302e3330303030303030303030303030303034 xy_contour_compensation 3166 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 310a infill_combination 302e31 infill_combination 3130 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 54727565 xy_hole_compensation 310a xy_contour_compensation 3020 | FTT 0x1p+0 0x0p+0 0
+C 2 infill_combination 302e31 xy_size_compensation 313233343536373839303132333435363738393031323334353637383930 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 2d2e356531 xy_hole_compensation 302e303030303030303030303030303030303030303031 xy_size_compensation 2e2e | TTT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 2 xy_size_compensation 6535 xy_hole_compensation 20302e33 | TT 0x1.3333333333333p-2 0x0p+0 0
+C 3 xy_contour_compensation 66616c7365 xy_size_compensation 302e3125 xy_hole_compensation 2031 | FTT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 31 xy_size_compensation 31652d32 | TT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 3020 xy_contour_compensation 3058312e387031 | TT 0x0p+0 0x1.8p+1 0
+C 2 xy_hole_compensation 2031 xy_size_compensation 74727565 | TT 0x1p+0 0x0p+0 0
+C 2 infill_combination 22302e3422 infill_combination 3165343030 | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 312e2e32 xy_hole_compensation 302e30 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 22302e3422 xy_size_compensation 302e316531 xy_size_compensation 302e3330303030303030303030303030303034 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 66616c7365 infill_combination 312e30 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 616263 xy_hole_compensation 20 | FF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 6f6e infill_combination 30783130 infill_combination 302e31 | FTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 xy_contour_compensation 2031 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 0932 infill_combination 2b | TT 0x1p+1 0x0p+0 0
+C 3 xy_size_compensation 316530 xy_size_compensation 31652b xy_contour_compensation 31652d32 | TTT 0x0p+0 0x1.47ae147ae147bp-7 0
+C 2 xy_contour_compensation 2d302e30 infill_combination 312e30 | TT 0x0p+0 -0x0p+0 0
+C 2 xy_contour_compensation 2d3165343030 xy_size_compensation 74727565 | FT 0x0p+0 -inf 0
+C 3 xy_hole_compensation 3130 infill_combination 30 infill_combination 2d302e3035 | TTT 0x1.4p+3 0x0p+0 0
+C 2 infill_combination 3058312e387031 xy_hole_compensation 6535 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 316530 infill_combination 302c34 | TT 0x0p+0 0x1p+0 0
+C 2 infill_combination - infill_combination 302e303030303030303030303030303030303030303031 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 316435 infill_combination 3020 xy_size_compensation 2e2e | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e316d6d xy_size_compensation 302e31652d3178 xy_size_compensation 3130 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 6f6666 xy_size_compensation 332e3134313539323635333538393739333233383436 xy_contour_compensation 302e316531 | FTT 0x0p+0 0x1p+0 0
+C 3 xy_hole_compensation 2d3165343030 xy_size_compensation 3058312e387031 infill_combination 302e31 | FTT -inf 0x0p+0 0
+C 2 xy_contour_compensation 314532 xy_hole_compensation 20302e33 | TT 0x1.3333333333333p-2 0x1.9p+6 0
+C 3 xy_contour_compensation 6535 xy_contour_compensation 54727565 xy_contour_compensation 302e32353b | FFT 0x0p+0 0x1p-2 0
+C 2 infill_combination 312c32 xy_contour_compensation 0932 | TT 0x0p+0 0x1p+1 0
+C 2 infill_combination 3058312e387031 xy_hole_compensation 66616c7365 | TF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 307831702d33 xy_contour_compensation 312c32 infill_combination 2b | TTT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 3030 xy_contour_compensation 316530 xy_hole_compensation 312c32 | TTT 0x1p+0 0x1p+0 0
+C 2 xy_contour_compensation 2d2031 xy_size_compensation 2b | FT 0x0p+0 0x0p+0 0
+C 3 infill_combination 312032 infill_combination 3131 xy_hole_compensation 302e3320 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 2 xy_hole_compensation 31652d343030 xy_hole_compensation 302e3125 | FT 0x1.999999999999ap-4 0x0p+0 0
+C 3 infill_combination 66616c7365 infill_combination 6f6666 xy_size_compensation 2d | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 352e xy_hole_compensation 20 xy_hole_compensation 32313437343833363438 | TFT 0x1p+31 0x0p+0 0
+C 2 xy_contour_compensation 310a xy_contour_compensation 3030 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 31652d32 xy_hole_compensation 302e32353b | TT 0x1p-2 0x0p+0 0
+C 2 xy_size_compensation 3131 infill_combination 2d302e3035 | TT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3031 xy_contour_compensation 307831702d33 | TT 0x0p+0 0x1p-3 0
+C 2 xy_size_compensation 302e3320 infill_combination 3165343030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30783130 xy_size_compensation 31652b xy_hole_compensation 3031 | TTT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 54727565 infill_combination 302e31 | TT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 312e30 xy_size_compensation 2b2e35 | TT 0x0p+0 0x1p+0 0
+C 3 xy_hole_compensation 312e30 xy_hole_compensation 302e31652d3178 xy_size_compensation 616263 | TFT 0x0p+0 0x0p+0 0
+C 2 infill_combination 302e303030303030303030303030303030303030303031 infill_combination 796573 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 3130 xy_size_compensation 2d xy_hole_compensation 2d2031 | TTF 0x0p+0 0x1.4p+3 0
+C 2 xy_size_compensation 302e32353b xy_contour_compensation 2d | TF 0x0p+0 0x0p+0 0
+C 3 infill_combination 2d30 xy_contour_compensation 20 xy_size_compensation 302e31652d3178 | TFT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 332e3134313539323635333538393739333233383436 xy_hole_compensation 22302e3422 infill_combination 30302e3235 | TFT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 302e31 xy_size_compensation 2e35 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 3 xy_contour_compensation 302e316d6d xy_size_compensation 316530 xy_contour_compensation 302e3320 | TTT 0x0p+0 0x1.3333333333333p-2 0
+C 3 infill_combination 312e322e33 xy_size_compensation 616263 xy_hole_compensation 2d30 | TTT -0x0p+0 0x0p+0 0
+C 3 infill_combination 22302e3422 xy_hole_compensation 2e2e xy_contour_compensation 6535 | TFF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30302e3235 xy_size_compensation 307831702d33 xy_contour_compensation 312032 | TTT 0x0p+0 0x1p+0 0
+C 3 infill_combination 2d302e3035 infill_combination 796573 xy_hole_compensation 20302e33 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 3 infill_combination 312e322e33 xy_hole_compensation 3058312e387031 xy_contour_compensation 54727565 | TTF 0x1.8p+1 0x0p+0 0
+C 2 xy_contour_compensation 3058312e387031 xy_hole_compensation 31652b | TF 0x0p+0 0x1.8p+1 0
+C 3 xy_contour_compensation 3031 xy_contour_compensation 302e316531 xy_contour_compensation 20302e33 | TTT 0x0p+0 0x1.3333333333333p-2 0
+C 2 xy_contour_compensation 20 xy_size_compensation 6f6e | FT 0x0p+0 0x0p+0 0
+C 3 infill_combination 312c32 xy_contour_compensation 3030 infill_combination 2d3165343030 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 31652d343030 xy_size_compensation 2d30 | FT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 6f6666 xy_hole_compensation 312c32 xy_size_compensation 2031 | FTT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 74727565 xy_size_compensation 2e2e | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 31652d32 infill_combination - xy_hole_compensation 31 | TTT 0x1p+0 0x0p+0 0
+C 2 xy_contour_compensation 2e2e xy_hole_compensation 302e3330303030303030303030303030303034 | FT 0x1.3333333333334p-2 0x0p+0 0
+C 3 xy_hole_compensation 3130 xy_contour_compensation 2d2e356531 xy_size_compensation 316530 | TTT 0x1.4p+3 -0x1.4p+2 0
+C 2 xy_size_compensation 30783130 xy_hole_compensation 302e312c302e32 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 3 xy_size_compensation 3165 xy_size_compensation 302e303030303030303030303030303030303030303031 xy_hole_compensation 302e3320 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 2 xy_hole_compensation 302c34 xy_contour_compensation 6535 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3165 infill_combination 3165 | FT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 2d302e30 infill_combination 2d3165343030 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 302e30 xy_contour_compensation 3130 infill_combination 31652b | TTT 0x0p+0 0x1.4p+3 0
+C 2 xy_size_compensation 312e2e32 xy_hole_compensation 302e312c302e32 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 2 xy_contour_compensation 31652b infill_combination 3020 | FT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 0932 xy_contour_compensation 302e3330303030303030303030303030303034 xy_hole_compensation 2d302e3035 | TTT -0x1.999999999999ap-5 0x1.3333333333334p-2 0
+C 2 xy_size_compensation 3166 xy_hole_compensation 316435 | TF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 31652d32 infill_combination 2d2031 xy_hole_compensation 302e3320 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 3 xy_hole_compensation 2d302e30 xy_hole_compensation 31652d32 xy_size_compensation 2d30 | TTT 0x1.47ae147ae147bp-7 0x0p+0 0
+C 3 xy_hole_compensation 302e3320 infill_combination 66616c7365 infill_combination 312e322e33 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 2 xy_contour_compensation 316435 xy_hole_compensation 2d2e356531 | FT -0x1.4p+2 0x0p+0 0
+C 3 xy_hole_compensation 302e32353b xy_size_compensation 54727565 xy_size_compensation 2d3165343030 | TTT 0x1p-2 0x0p+0 0
+C 3 infill_combination 30302e3235 infill_combination 307831702d33 infill_combination 302e312c302e32 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 312e322e33 xy_hole_compensation 3120 xy_hole_compensation 2d3165343030 | TTF -inf 0x0p+0 0
+C 2 xy_contour_compensation 302e312c302e32 xy_size_compensation 2d2031 | TT 0x0p+0 0x1.999999999999ap-4 0
+C 3 xy_hole_compensation 3130 xy_size_compensation 302e312c302e32 xy_size_compensation 20 | TTT 0x1.4p+3 0x0p+0 0
+C 3 xy_size_compensation 30 xy_hole_compensation 3131 infill_combination 2d302e3035 | TTT 0x1.6p+3 0x0p+0 0
+C 2 infill_combination 316435 xy_size_compensation 30783130 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation - xy_hole_compensation 302e3125 xy_hole_compensation 2e2e | TTF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e31 xy_size_compensation 2d30 | TT 0x0p+0 0x1.999999999999ap-4 0
+C 3 xy_contour_compensation 302e31 infill_combination 302e31652d3178 infill_combination 66616c7365 | TTT 0x0p+0 0x1.999999999999ap-4 0
+C 2 xy_contour_compensation - xy_contour_compensation 22302e3422 | FF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 2031 xy_size_compensation 2d3165343030 xy_size_compensation 312e2e32 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 302e3330303030303030303030303030303034 xy_hole_compensation 312032 | TT 0x1p+0 0x1.3333333333334p-2 0
+C 3 xy_contour_compensation 2d302e30 xy_contour_compensation 31 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 | TTT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 xy_size_compensation 2d2031 infill_combination 0932 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 6535 xy_contour_compensation 32313437343833363438 | FT 0x0p+0 0x1p+31 0
+C 3 infill_combination 2d3165343030 infill_combination 302e30 infill_combination 3058312e387031 | TTT 0x0p+0 0x0p+0 0
+C 2 infill_combination 3020 xy_hole_compensation 3165343030 | TF inf 0x0p+0 0
+C 2 xy_size_compensation 31652d32 infill_combination 302e3125 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 314532 infill_combination 616263 xy_size_compensation 0932 | TTT 0x0p+0 0x1.9p+6 0
+C 3 xy_contour_compensation 0932 xy_contour_compensation 302e3125 xy_contour_compensation 66616c7365 | TTF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 2b2e35 xy_hole_compensation 616263 | TF 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 31652d32 infill_combination 302e3125 | TT 0x1.47ae147ae147bp-7 0x0p+0 0
+C 3 infill_combination 312e30 xy_contour_compensation 6e6f xy_hole_compensation 32313437343833363438 | TFT 0x1p+31 0x0p+0 0
+C 3 xy_size_compensation 2d2e356531 infill_combination 332e3134313539323635333538393739333233383436 xy_size_compensation 2b | TTT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 2d30 xy_size_compensation 6e6f xy_hole_compensation 2e2e | TTF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 31 xy_size_compensation 302e3320 | TT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 2e35 xy_contour_compensation 314532 infill_combination 6e6f | TTT 0x0p+0 0x1.9p+6 0
+C 3 xy_size_compensation 310a infill_combination 314532 xy_size_compensation 310a | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e31652d3178 xy_size_compensation 66616c7365 infill_combination 2d302e3035 | FTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3330303030303030303030303030303034 infill_combination 2d2e356531 xy_contour_compensation 307831702d33 | TTT 0x0p+0 0x1p-3 0
+C 2 infill_combination 22302e3422 xy_contour_compensation 31 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 0932 xy_size_compensation 3120 | TT 0x1p+1 0x0p+0 0
+C 3 xy_hole_compensation 3165343030 xy_size_compensation 616263 xy_size_compensation 312032 | FTT inf 0x0p+0 0
+C 2 infill_combination 302c34 xy_hole_compensation 302e312c302e32 | TT 0x1.999999999999ap-4 0x0p+0 0
+C 2 infill_combination 302e31 xy_contour_compensation 6e6f | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 307831702d33 infill_combination 312e322e33 | TT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2d2031 xy_hole_compensation 30302e3235 | FT 0x1p-2 0x0p+0 0
+C 3 xy_hole_compensation 30302e3235 xy_hole_compensation 302e316531 infill_combination 307831702d33 | TTT 0x1p+0 0x0p+0 0
+C 2 xy_size_compensation 3058312e387031 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 | TT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 3 xy_size_compensation 2b xy_contour_compensation 66616c7365 xy_contour_compensation 30302e3235 | TFT 0x0p+0 0x1p-2 0
+C 2 xy_size_compensation 3130 xy_contour_compensation 3031 | TT 0x0p+0 0x1p+0 0
+C 2 infill_combination 30 xy_contour_compensation 3031 | TT 0x0p+0 0x1p+0 0
+C 2 infill_combination 320a xy_contour_compensation 6f6e | TF 0x0p+0 0x0p+0 0
+C 3 infill_combination 54727565 xy_contour_compensation 352e xy_size_compensation 2d2e356531 | TTT 0x0p+0 0x1.4p+2 0
+C 3 infill_combination 3058312e387031 xy_contour_compensation 54727565 infill_combination 3120 | TFT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 20 infill_combination 316435 xy_contour_compensation 31652d343030 | TTF 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 32313437343833363438 xy_size_compensation 312e2e32 | TT 0x1p+31 0x0p+0 0
+C 3 infill_combination 302e30 infill_combination 30 infill_combination 30 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 307831702d33 xy_contour_compensation 302e316d6d xy_hole_compensation 316435 | TTF 0x0p+0 0x1.999999999999ap-4 0
+C 3 infill_combination 2b302e32 xy_hole_compensation 6f6666 infill_combination 302e30 | TFT 0x0p+0 0x0p+0 0
+C 2 infill_combination 314532 infill_combination 307831702d33 | TT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e303030303030303030303030303030303030303031 xy_contour_compensation 302e3320 infill_combination 74727565 | TTT 0x0p+0 0x1.3333333333333p-2 0
+C 3 infill_combination 31652d343030 xy_contour_compensation 30783130 xy_contour_compensation 312032 | TTT 0x0p+0 0x1p+0 0
+C 2 infill_combination 22302e3422 infill_combination 332e3134313539323635333538393739333233383436 | TT 0x0p+0 0x0p+0 0
+C 2 infill_combination 312c32 xy_contour_compensation 3120 | TT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 2d302e30 xy_contour_compensation 302e3125 | TT -0x0p+0 0x1.999999999999ap-4 0
+C 3 infill_combination 20302e33 xy_contour_compensation 2d2e356531 xy_hole_compensation 3165 | TTF 0x0p+0 -0x1.4p+2 0
+C 3 xy_hole_compensation 352e xy_contour_compensation 3130 xy_contour_compensation 302e3330303030303030303030303030303034 | TTT 0x1.4p+2 0x1.3333333333334p-2 0
+C 3 xy_hole_compensation 30783130 xy_contour_compensation 310a xy_contour_compensation 32313437343833363438 | TTT 0x1p+4 0x1p+31 0
+C 3 infill_combination 312e2e32 xy_contour_compensation 3131 xy_hole_compensation 3120 | TTT 0x1p+0 0x1.6p+3 0
+C 3 infill_combination 302e30 xy_contour_compensation 313233343536373839303132333435363738393031323334353637383930 infill_combination 312c32 | TTT 0x0p+0 0x1.8ee90ff6c373ep+96 0
+C 2 xy_contour_compensation 32313437343833363438 xy_hole_compensation 312e322e33 | TT 0x1.3333333333333p+0 0x1p+31 0
+C 2 infill_combination 796573 xy_size_compensation 3131 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 302e3125 infill_combination 2d30 xy_size_compensation 3120 | TTT 0x0p+0 0x1.999999999999ap-4 0
+C 3 xy_hole_compensation 312032 xy_hole_compensation 302e31 infill_combination 302e316d6d | TTT 0x1.999999999999ap-4 0x0p+0 0
+C 3 infill_combination 3131 xy_contour_compensation 302e32353b xy_size_compensation 312e30 | TTT 0x0p+0 0x1p-2 0
+C 2 xy_size_compensation 2b2e35 xy_hole_compensation 3030 | TT 0x0p+0 0x0p+0 0
+C 2 infill_combination 2d3165343030 xy_contour_compensation 312e30 | TT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 302e30 infill_combination 31652d32 infill_combination 302e32353b | TTT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 302e3320 xy_size_compensation 6f6666 infill_combination 302e312c302e32 | TTT 0x1.3333333333333p-2 0x0p+0 0
+C 2 xy_hole_compensation 3120 xy_hole_compensation 302e30 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 302e32353b xy_hole_compensation 302c34 xy_size_compensation 3031 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 312e2e32 xy_size_compensation 320a infill_combination 2031 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 796573 xy_contour_compensation 302e31652d3178 | TF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 302e3320 xy_size_compensation 3120 xy_contour_compensation 2b | TTF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 312e322e33 xy_size_compensation 2d3165343030 xy_size_compensation 3031 | TTT 0x1.3333333333333p+0 0x0p+0 0
+C 3 xy_size_compensation 30 xy_contour_compensation 302e30 infill_combination 30 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3166 xy_hole_compensation 352e | FT 0x1.4p+2 0x0p+0 0
+C 2 infill_combination 2e35 xy_hole_compensation 302e32353b | TT 0x1p-2 0x0p+0 0
+C 2 xy_contour_compensation 310a xy_contour_compensation 2d | TF 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3131 xy_hole_compensation 6e6f | TF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 2d302e30 xy_hole_compensation 6f6e xy_contour_compensation 310a | TFT 0x0p+0 0x1p+0 0
+C 2 xy_hole_compensation 3166 xy_contour_compensation 2031 | FT 0x0p+0 0x1p+0 0
+C 3 xy_hole_compensation 2e2e infill_combination 332e3134313539323635333538393739333233383436 xy_hole_compensation 31 | FTT 0x1p+0 0x0p+0 0
+C 3 xy_contour_compensation 312c32 infill_combination 2d302e30 xy_size_compensation 30302e3235 | TTT 0x0p+0 0x1p+0 0
+C 3 xy_size_compensation 3131 xy_size_compensation 302e31 xy_contour_compensation 316530 | TTT 0x0p+0 0x1p+0 0
+C 3 xy_hole_compensation 32313437343833363438 infill_combination 6f6666 xy_size_compensation 32313437343833363438 | TTT 0x1p+31 0x0p+0 0
+C 2 xy_hole_compensation 2d2e356531 xy_contour_compensation 3020 | TT -0x1.4p+2 0x0p+0 0
+C 2 infill_combination 32313437343833363438 xy_contour_compensation 312e322e33 | TT 0x0p+0 0x1.3333333333333p+0 0
+C 3 infill_combination 312e30 infill_combination 2b302e32 infill_combination 74727565 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 616263 xy_size_compensation 6f6e xy_size_compensation 66616c7365 | FTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 3020 xy_hole_compensation 3165 | TF 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 6f6666 xy_size_compensation 2d2e356531 | FT 0x0p+0 0x0p+0 0
+C 2 infill_combination 312e322e33 xy_hole_compensation 302e303030303030303030303030303030303030303031 | TT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 3 xy_hole_compensation 302e3320 xy_size_compensation 302e30 xy_hole_compensation 54727565 | TTF 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 616263 infill_combination 20 xy_hole_compensation 2d302e3035 | FTT -0x1.999999999999ap-5 0x0p+0 0
+C 3 xy_size_compensation 314532 xy_hole_compensation 22302e3422 xy_size_compensation 302e316531 | TFT 0x0p+0 0x0p+0 0
+C 2 infill_combination 332e3134313539323635333538393739333233383436 xy_contour_compensation 316530 | TT 0x0p+0 0x1p+0 0
+C 2 xy_contour_compensation 6e6f xy_size_compensation 332e3134313539323635333538393739333233383436 | FT 0x0p+0 0x0p+0 0
+C 2 infill_combination 6535 xy_size_compensation 307831702d33 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 6535 xy_size_compensation 302e312c302e32 infill_combination 302e3125 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_hole_compensation 2e2e xy_contour_compensation 3030 | FT 0x0p+0 0x0p+0 0
+C 2 xy_size_compensation 3120 xy_contour_compensation 3030 | TT 0x0p+0 0x0p+0 0
+C 3 infill_combination 310a infill_combination 616263 infill_combination 302e3125 | TTT 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 0932 xy_contour_compensation 3120 infill_combination 30 | TTT 0x0p+0 0x1p+0 0
+C 3 infill_combination 3131 xy_size_compensation 312e322e33 xy_contour_compensation 6f6e | TTF 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 307831702d33 xy_contour_compensation - xy_size_compensation 310a | TFT 0x1p-3 0x0p+0 0
+C 3 infill_combination 332e3134313539323635333538393739333233383436 xy_hole_compensation - xy_hole_compensation 2031 | TFT 0x1p+0 0x0p+0 0
+C 2 xy_hole_compensation 3120 xy_hole_compensation 31 | TT 0x1p+0 0x0p+0 0
+C 3 infill_combination 6535 xy_hole_compensation 2031 xy_contour_compensation 2d30 | TTT 0x1p+0 -0x0p+0 0
+C 2 xy_hole_compensation 2b302e32 xy_hole_compensation 6535 | TF 0x0p+0 0x0p+0 0
+C 3 xy_size_compensation 30783130 xy_size_compensation 32313437343833363438 infill_combination 3165343030 | TTT 0x0p+0 0x0p+0 0
+C 3 infill_combination 3120 infill_combination 316530 xy_size_compensation 6f6666 | TTT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 2b xy_contour_compensation 312e2e32 | FT 0x0p+0 0x1p+0 0
+C 3 xy_contour_compensation 31 infill_combination 22302e3422 xy_hole_compensation 314532 | TTT 0x1.9p+6 0x1p+0 0
+C 2 xy_hole_compensation 6e6f xy_contour_compensation 302c34 | FT 0x0p+0 0x0p+0 0
+C 2 xy_contour_compensation 30 xy_hole_compensation 3058312e387031 | TT 0x1.8p+1 0x0p+0 0
+C 2 infill_combination 30783130 infill_combination 3030 | TT 0x0p+0 0x0p+0 0
+C 3 xy_hole_compensation 796573 xy_contour_compensation 22302e3422 xy_hole_compensation 302e303030303030303030303030303030303030303031 | FFT 0x1.2e3b40a0e9b4fp-70 0x0p+0 0
+C 3 xy_contour_compensation 307831702d33 infill_combination 352e xy_size_compensation 796573 | TTT 0x0p+0 0x1p-3 0
+C 2 xy_size_compensation 3165343030 xy_size_compensation 796573 | TT 0x0p+0 0x0p+0 0
+C 3 xy_contour_compensation 312e2e32 infill_combination 312c32 xy_size_compensation 3131 | TTT 0x0p+0 0x1p+0 0
+C 3 infill_combination 30 xy_size_compensation 2e35 xy_hole_compensation 30783130 | TTT 0x1p+4 0x0p+0 0

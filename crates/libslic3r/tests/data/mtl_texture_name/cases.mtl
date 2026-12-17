@@ -1,0 +1,54 @@
+newmtl m0
+map_Kd tex.png
+newmtl m1
+map_Kd   tex.png   
+newmtl m2
+map_Kd -o 0.1 0.2 0.3 tex.png
+newmtl m3
+map_Kd -s 2 tex.png
+newmtl m4
+map_Kd -t 1 2 tex.png
+newmtl m5
+map_Kd -o tex.png
+newmtl m6
+map_Kd -mm 0 1 tex.png
+newmtl m7
+map_Kd -mm 0 tex.png
+newmtl m8
+map_Kd -bm 1.5 tex.png
+newmtl m9
+map_Kd -clamp on tex.png
+newmtl m10
+map_Kd -blendu off -blendv on tex.png
+newmtl m11
+map_Kd -texres 512 -o 0 0 0 my texture.png
+newmtl m12
+map_Kd -imfchan r tex.png
+newmtl m13
+map_Kd -type sphere tex.png
+newmtl m14
+map_Kd -cc on tex.png
+newmtl m15
+map_Kd -boost 2 tex.png
+newmtl m16
+map_Kd -unknown 1 tex.png
+newmtl m17
+map_Kd -o 1e2 0x3 -1 tex.png
+newmtl m18
+map_Kd -s 1 2 3 4 tex.png
+newmtl m19
+map_Kd -o 1abc tex.png
+newmtl m20
+map_Kd -bm
+newmtl m21
+map_Kd -o	tab.png
+newmtl m22
+map_Kd tex.png
+newmtl m23
+map_Kd -t .5 -s 2. tex.png
+newmtl m24
+map_Kd
+newmtl m25
+map_Kd -
+newmtl m26
+map_Kd -o 0.5

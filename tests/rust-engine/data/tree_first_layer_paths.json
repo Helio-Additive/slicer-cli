@@ -1,0 +1,29 @@
+{
+ "tree-slim": {
+  "status": 0,
+  "first_layer_support_points": 310,
+  "first_layer_support_points_sha256": "26732be37c9cccbb554806eb02e013d8e6981d60be4d07d21158462dfa7503f8",
+  "first_layer_support_moves": 360,
+  "first_layer_support_moves_sha256": "c6f3cc1d9bfb726e5c5225485a84f19104de76741d112c0e07313e4bc562a234",
+  "support_feedrates": 550,
+  "support_feedrates_sha256": "8679921a74d9a84c4c4dcfe7820c87a6be1861fd59a940e47e9346df400dfbe6"
+ },
+ "tree-strong": {
+  "status": 0,
+  "first_layer_support_points": 204,
+  "first_layer_support_points_sha256": "0ba5580ad42cc37000045e897ef88321834f969a37fd0d5defeb5032315c9447",
+  "first_layer_support_moves": 221,
+  "first_layer_support_moves_sha256": "d5e480e0f2f4b9c4745540a91f2b250c5f8d738f547efd399a21e54d5411300c",
+  "support_feedrates": 254,
+  "support_feedrates_sha256": "ba9b0dd8d585a9d573ca153fc7d0527e95f8371c0acf239132debda3426e1e7c"
+ },
+ "tree-hybrid": {
+  "status": 0,
+  "first_layer_support_points": 245,
+  "first_layer_support_points_sha256": "4c20af071e43616194197e4c35eb34f9aabd7f97a245bbda9bba9706751bca58",
+  "first_layer_support_moves": 265,
+  "first_layer_support_moves_sha256": "7be8afb2f3d75a37f07de4659bd9a9b3d4a22b69331d755bc3e77d58d355e6a6",
+  "support_feedrates": 333,
+  "support_feedrates_sha256": "c46c76365afc9128d6118d0d2ed943b2a8abecb061b1014976c3fdfb1bd510f6"
+ }
+}

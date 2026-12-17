@@ -1,0 +1,24 @@
+{
+ "h2d-no-tower": {
+  "status": 0,
+  "totals": [
+   "; total filament length [mm] : 394.41,6.61",
+   "; total filament volume [cm^3] : 948.67,15.91",
+   "; total filament weight [g] : 1.18,0.02"
+  ],
+  "tool_changes": [
+   "T1001 O0",
+   "T0 H-1",
+   "T0 H-1",
+   "T1 H-1",
+   "T0 H-1",
+   "T1 H-1",
+   "T0 H-1",
+   "T1 H-1",
+   "T0 H-1",
+   "T65535",
+   "T65279"
+  ],
+  "purges": []
+ }
+}

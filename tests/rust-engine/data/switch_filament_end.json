@@ -1,0 +1,54 @@
+{
+  "forward": [
+    "; ENDROW s0 f0 e0 n0 l0 g0 d0.4 typeStandard",
+    "; ENDROW s1 f1 e1 n1 l1 g1 d0.6 typeHigh Flow",
+    "; ENDROW s0 f0 e0 n0 l2 g0 d0.4 typeStandard",
+    "; ENDROW s1 f1 e1 n1 l3 g1 d0.6 typeHigh Flow",
+    "; ENDROW s0 f0 e0 n0 l122 g0 d0.4 typeStandard",
+    "; ENDROW s1 f1 e1 n1 l123 g1 d0.6 typeHigh Flow",
+    "; ENDROW s0 f0 e0 n0 l124 g0 d0.4 typeStandard",
+    "; ENDROW s1 f1 e1 n1 l125 g1 d0.6 typeHigh Flow",
+    "; ENDROW s0 f0 e0 n0 l126 g0 d0.4 typeStandard",
+    "; ENDROW s1 f1 e1 n1 l127 g1 d0.6 typeHigh Flow",
+    "; ENDROW s0 f0 e0 n0 l127 g0 d0.4 typeStandard"
+  ],
+  "inverted": [
+    "; ENDROW s0 f0 e0 n1 l0 g0 d0.6 typeHigh Flow",
+    "; ENDROW s1 f1 e0 n0 l1 g1 d0.4 typeStandard",
+    "; ENDROW s0 f0 e1 n1 l2 g0 d0.6 typeHigh Flow",
+    "; ENDROW s1 f1 e0 n0 l3 g1 d0.4 typeStandard",
+    "; ENDROW s0 f0 e1 n1 l122 g0 d0.6 typeHigh Flow",
+    "; ENDROW s1 f1 e0 n0 l123 g1 d0.4 typeStandard",
+    "; ENDROW s0 f0 e1 n1 l124 g0 d0.6 typeHigh Flow",
+    "; ENDROW s1 f1 e0 n0 l125 g1 d0.4 typeStandard",
+    "; ENDROW s0 f0 e1 n1 l126 g0 d0.6 typeHigh Flow",
+    "; ENDROW s1 f1 e0 n0 l127 g1 d0.4 typeStandard",
+    "; ENDROW s0 f0 e1 n1 l127 g0 d0.6 typeHigh Flow"
+  ],
+  "first-row-fallback": [
+    "; ENDROW f0 e0 n1 l0 g0 d0.6 typeHigh Flow",
+    "; ENDROW f1 e0 n0 l1 g1 d0.4 typeStandard",
+    "; ENDROW f0 e1 n1 l2 g0 d0.6 typeHigh Flow",
+    "; ENDROW f1 e0 n0 l3 g1 d0.4 typeStandard",
+    "; ENDROW f0 e1 n1 l122 g0 d0.6 typeHigh Flow",
+    "; ENDROW f1 e0 n0 l123 g1 d0.4 typeStandard",
+    "; ENDROW f0 e1 n1 l124 g0 d0.6 typeHigh Flow",
+    "; ENDROW f1 e0 n0 l125 g1 d0.4 typeStandard",
+    "; ENDROW f0 e1 n1 l126 g0 d0.6 typeHigh Flow",
+    "; ENDROW f1 e0 n0 l127 g1 d0.4 typeStandard",
+    "; ENDROW f0 e1 n1 l127 g0 d0.6 typeHigh Flow"
+  ],
+  "empty-multiline": [
+    "; ENDROW f1 e1 n1 l1 g1 d0.6 typeHigh Flow",
+    "; ENDROW second l1",
+    "; ENDROW f1 e1 n1 l3 g1 d0.6 typeHigh Flow",
+    "; ENDROW second l3",
+    "; ENDROW f1 e1 n1 l123 g1 d0.6 typeHigh Flow",
+    "; ENDROW second l123",
+    "; ENDROW f1 e1 n1 l125 g1 d0.6 typeHigh Flow",
+    "; ENDROW second l125",
+    "; ENDROW f1 e1 n1 l127 g1 d0.6 typeHigh Flow",
+    "; ENDROW second l127"
+  ],
+  "empty": []
+}

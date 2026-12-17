@@ -1,0 +1,1175 @@
+//! The seam between what Bambu Studio, OrcaSlicer and Snapmaker Orca share and what each does its
+//! own way.
+//!
+//! In C++ each program compiles its own `libslic3r`, and a difference between them is a difference
+//! between source files. Here the shared code is this crate, and it asks the installed [`Engine`]
+//! wherever the three sources differ. `libslic3r-bambu`, `libslic3r-orca` and
+//! `libslic3r-snapmaker` implement the trait, each from its own engine's source at the pin.
+//!
+//! A method is added when a difference is ported, named after the C++ it stands for, and without a
+//! default body: an engine that has not answered yet does not compile, rather than answering as
+//! another engine. Code the three share does not belong behind this trait.
+//!
+//! One engine per process, as one program is one engine in C++. A program installs its engine
+//! before it uses this crate: `libslic3r_bambu::install()`.
+
+use crate::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
+use crate::print_config::config_def::{DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::OnceLock;
+
+/// What the shared code asks its engine. Implementations cite their engine's file and line.
+pub trait Engine: Send + Sync {
+    /// `SLIC3R_APP_NAME` (version.inc, into libslic3r_version.h): the name in the G-code header.
+    fn slic3r_app_name(&self) -> &'static str;
+
+    /// `SLIC3R_APP_KEY` (version.inc, into libslic3r_version.h): the name in a 3MF's `Application`
+    /// and of the settings file.
+    fn slic3r_app_key(&self) -> &'static str;
+
+    /// `SLIC3R_VERSION` (version.inc, into libslic3r_version.h).
+    fn slic3r_version(&self) -> &'static str;
+
+    /// `SLIC3R_APP_FULL_NAME` (libslic3r.h): the name in messages.
+    fn slic3r_app_full_name(&self) -> &'static str;
+
+    /// `GCODEVIEWER_APP_NAME` (libslic3r.h).
+    fn gcodeviewer_app_name(&self) -> &'static str;
+
+    /// `GCODEVIEWER_APP_KEY` (libslic3r.h).
+    fn gcodeviewer_app_key(&self) -> &'static str;
+
+    /// `SCALING_FACTOR` (libslic3r.h): the millimetres one coordinate unit stands for.
+    fn scaling_factor(&self) -> f64;
+
+    /// Whether `coord_t` (libslic3r.h) is `int32_t`, not `int64_t`: arithmetic the C++ does in coord_t then wraps at 32 bits.
+    fn coord_t_is_int32(&self) -> bool;
+
+    /// Whether `VoronoiDiagram::detect_known_issues()` (Geometry/Voronoi.cpp) also looks for parabolic edges without a focus
+    /// point and for a diagram that is not planar, and has the input rotated where it finds one.
+    fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool;
+
+    /// Whether `VoronoiDiagram::copy_to_local()` (Geometry/Voronoi.cpp) sets `m_is_modified`, so that the check of a diagram
+    /// of rotated input looks at that diagram from the first angle on, and not only from the second.
+    fn voronoi_copy_to_local_sets_modified(&self) -> bool;
+
+    /// Whether `EdgeGrid::Grid::visit_cells_intersecting_line()` (EdgeGrid.hpp) clamps the end points of the line into the
+    /// grid before it walks the cells, instead of taking them as they are.
+    fn edge_grid_clamps_line_to_grid(&self) -> bool;
+
+    /// What Lightning's `lineSegmentPolygonsIntersection` (TreeNode.cpp) compares against first. Its
+    /// `Visitor::intersection_pt` is left uninitialised and is read before it is first written (Bambu Studio and
+    /// Snapmaker Orca TreeNode.cpp:166, OrcaSlicer TreeNode.cpp:175), so the first comparison reads whatever the
+    /// stack holds, which depends on the compiled program. The answer says whether, in the engine's reference
+    /// build, a call made at this nesting depth of `Node::realign` (0 outside it) right after a call at the same
+    /// depth starts from that call's last intersection point. When it does not, the start is taken as zero.
+    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool;
+
+    /// `TreeSupportMeshGroupSettings(const PrintObject &print_object)` (Support/TreeSupportCommon.hpp): the settings of
+    /// the organic tree support of one object, which each engine reads from its own options.
+    fn tree_support_mesh_group_settings(
+        &self,
+        print_object: &crate::print::faithful::PrintObject,
+        print: &crate::print::faithful::Print,
+    ) -> crate::flow::FlowResult<crate::support::tree_support_common::TreeSupportMeshGroupSettings>;
+
+    /// Whether the `polygons_simplify()` calls of the organic tree support (TreeSupport3D.cpp, TreeModelVolumes.cpp)
+    /// end in a strictly simple Clipper union. Snapmaker Orca passes `polygons_strictly_simple`, which is false
+    /// (TreeSupportCommon.hpp); Bambu Studio's polygons_simplify() always is (clipper.hpp SimplifyPolygons).
+    fn tree_support_polygons_strictly_simple(&self) -> bool;
+
+    /// Whether `TreeModelVolumes` (Support/TreeModelVolumes.cpp) adds the outline of a wide ring around the bed (and
+    /// the wrapping detection area) to the outline of every layer, so that the collisions keep the trees on the bed.
+    fn tree_model_volumes_adds_machine_borders(&self) -> bool;
+
+    /// The part of `increase_single_area()` (Support/TreeSupport3D.cpp) after the radius has caught up: whether a
+    /// branch that goes to the bed grows towards `bp_radius` (its `elephant_foot_increases`). `valid_with_radius` is
+    /// the function's `validWithRadius`, given the element and the radius it reads.
+    fn tree_support_increase_bp_foot(
+        &self,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        layer_idx: crate::support::tree_support_common::LayerIndex,
+        current_elem: &mut crate::support::tree_support_3d::SupportElementState,
+        radius: &mut crate::Coord,
+        valid_with_radius: &dyn Fn(crate::Coord, &crate::support::tree_support_3d::SupportElementState, crate::Coord) -> bool,
+    );
+
+    /// The part of `increase_areas_one_layer()` (Support/TreeSupport3D.cpp) that adds the growth towards `bp_radius`
+    /// to the movement speeds of a branch close to the bed.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_support_bp_foot_extra_speed(
+        &self,
+        volumes: &crate::support::tree_model_volumes::TreeModelVolumes,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        layer_idx: crate::support::tree_support_common::LayerIndex,
+        elem: &crate::support::tree_support_3d::SupportElementState,
+        parent: &crate::support::tree_support_3d::SupportElementState,
+        ceiled_parent_radius: crate::Coord,
+        extra_speed: &mut crate::Coord,
+        extra_slow_speed: &mut crate::Coord,
+    );
+
+    /// `merge_influence_areas_two_elements()` (Support/TreeSupport3D.cpp): how far the thinner of two branches is
+    /// grown to test whether it merges with the thicker one, from the radius of the thicker one and the difference of
+    /// the two radii.
+    fn tree_support_merge_reach(
+        &self,
+        config: &crate::support::tree_support_common::TreeSupportSettings,
+        bigger_radius: crate::Coord,
+        real_radius_delta: crate::Coord,
+    ) -> crate::Coord;
+
+    /// Whether `make_expolygons()` (TriangleMeshSlicer.cpp) removes the short backtracks of the united loops before it
+    /// closes them with `offset2_ex`, when it both grows and shrinks.
+    fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool;
+
+    /// Whether `Point(double x, double y)` (Point.hpp) rounds with `std::round`, halves away from zero, instead of with
+    /// `lrint`, halves to even.
+    fn point_rounds_half_away(&self) -> bool;
+
+    /// Whether the engine is built with the Eigen 3.3 of its own sources. The sum of three `float` products is
+    /// `x + (y + z)` there (Redux.h `redux_novec_unroller`); the later versions take the first two as a packet,
+    /// `(x + y) + z`, and fuse the third product of a dot product (InnerProduct.h).
+    fn eigen_3_3(&self) -> bool;
+
+    /// The ClipperLib the engine's polygon operations run on (the head of its clipper.cpp).
+    fn clipper_lib(&self) -> ClipperLib;
+
+    /// `PrintConfigDef::PrintConfigDef()` (PrintConfig.cpp): the engine's table of settings. `def` holds
+    /// Bambu Studio's; an engine whose table differs removes, changes and adds options.
+    fn print_config_def(&self, def: &mut PrintConfigDef);
+
+    /// PrintConfig.hpp, PRINT_CONFIG_CLASS_DEFINE: the engine's static configuration classes and their members.
+    fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass];
+
+    /// A member of those classes whose class is an enum, default-constructed; `None` for any other class.
+    fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>>;
+
+    /// `StaticPrintConfig::StaticCache::finalize()` (PrintConfig.hpp), for one member: its value from the
+    /// default of its definition.
+    fn set_static_default(&self, opt: &mut dyn ConfigOption, def: &ConfigOptionDef);
+
+    /// `double ConfigBase::get_abs_value(const t_config_option_key &opt_key) const` (Config.cpp): the
+    /// configuration is given as its `option()` and its `def()`.
+    fn get_abs_value(&self, option: &OptionOf<'_>, def: Option<&'static ConfigDef>, opt_key: &str) -> CfgResult<f64>;
+
+    /// `PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)` (PrintConfig.cpp).
+    fn handle_legacy(&self, opt_key: &mut String, value: &mut String);
+
+    /// `PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)` (PrintConfig.cpp): the conversions of old settings
+    /// that take more than one of them, made once the whole configuration is loaded.
+    fn handle_legacy_composite(&self, config: &mut DynamicPrintConfig) -> CfgResult<()>;
+
+    /// `ConfigBase::load_from_json` (Config.cpp): what becomes of the array `values` of the option `optdef`.
+    fn load_from_json_array(&self, optdef: Option<&ConfigOptionDef>, values: &[crate::config::JsonValue]) -> crate::config::JsonArray;
+
+    /// `ConfigBase::load_from_json` (Config.cpp): what becomes of a key that not every engine takes the same.
+    fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey;
+
+    /// Whether `ConfigBase::load_from_json` and `load_string_map` (Config.cpp) give the auxiliary fans the values of other
+    /// fans where a file has none for them, and take a `reduce_infill_retraction` of 0 as a mode.
+    fn config_base_converts_fan_settings(&self) -> bool;
+
+    /// Whether `ConfigOptionFloatsTempl::deserialize` (Config.hpp) reads an empty text as one 0.
+    fn config_option_floats_reads_empty_as_zero(&self) -> bool;
+
+    /// Whether the vector classes of Config.hpp leave a `nil` out of a vector that cannot hold one, instead of refusing it.
+    fn config_option_vector_skips_nil(&self) -> bool;
+
+    /// `ConfigBase::load_from_gcode_file` (Config.cpp): the texts of which one starts a line of a G-code file that this engine
+    /// reads the configuration of.
+    fn gcode_file_headers(&self) -> Vec<String>;
+
+    /// `ConfigBase::load_from_gcode_file` (Config.cpp): the options that hold the pictures of a G-code file, with their values;
+    /// `lines` are those after its header. `None`: the engine does not read them, and looks for the configuration from its
+    /// place in the file on instead of from the file's start.
+    fn gcode_file_thumbnails(&self, lines: &[&[u8]]) -> Option<Vec<(String, String)>>;
+
+    /// `void DynamicPrintConfig::normalize_fdm()` (PrintConfig.cpp).
+    fn normalize_fdm(&self, this: &mut DynamicPrintConfig) -> CfgResult<()>;
+
+    /// `void DynamicPrintConfig::normalize_fdm_1()` (PrintConfig.cpp).
+    fn normalize_fdm_1(&self, this: &mut DynamicPrintConfig) -> CfgResult<()>;
+
+    /// `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments, DynamicConfig *ori_values)`
+    /// (PrintConfig.cpp); only Bambu Studio's has the last argument.
+    fn normalize_fdm_2(
+        &self,
+        this: &mut DynamicPrintConfig,
+        num_objects: i32,
+        used_filaments: i32,
+        ori_values: Option<&mut crate::config::DynamicConfig>,
+    ) -> CfgResult<Vec<String>>;
+
+    /// `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)` (PrintConfig.cpp).
+    fn set_num_extruders(&self, this: &mut DynamicPrintConfig, num_extruders: u32) -> CfgResult<()>;
+
+    /// `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)` (PrintConfig.cpp).
+    fn set_num_filaments(&self, this: &mut DynamicPrintConfig, num_filaments: u32) -> CfgResult<()>;
+
+    /// `DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp): every invalid value, by its key.
+    fn validate(&self, config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>>;
+
+    /// `Print::apply()` (PrintApply.cpp), the part that raises `has_scarf_joint_seam`: whether an object, a part, a
+    /// layer range or a filament of the model asks for a scarf seam.
+    fn model_uses_scarf_seam(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// `PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObjectConfig &default_object_config,
+    /// const ModelObject &object, size_t num_extruders, ...)` (PrintObject.cpp).
+    fn object_config_from_model_object(
+        &self,
+        default_object_config: &DynamicPrintConfig,
+        object: &crate::model::ModelObject,
+        num_extruders: usize,
+        variant_index: &mut Vec<i32>,
+    ) -> DynamicPrintConfig;
+
+    /// `PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &default_or_parent_region_config, const
+    /// DynamicPrintConfig *layer_range_config, const ModelVolume &volume, size_t num_extruders, ...)` (PrintObject.cpp).
+    /// `object` is `volume.get_object()`, `model` its model.
+    fn region_config_from_model_volume(
+        &self,
+        default_or_parent_region_config: &DynamicPrintConfig,
+        layer_range_config: Option<&DynamicPrintConfig>,
+        volume: &crate::model::ModelVolume,
+        object: &crate::model::ModelObject,
+        model: Option<&crate::model::Model>,
+        num_extruders: usize,
+        variant_index: &mut Vec<i32>,
+    ) -> DynamicPrintConfig;
+
+    /// `generate_print_object_regions()` and `verify_update_print_object_regions()` (PrintApply.cpp): whether a region of a
+    /// part or a modifier gets a region for each painted filament. `object` holds the volumes.
+    fn mm_paint_applies_to_parent_region(
+        &self,
+        layer_range: &crate::print::faithful::LayerRangeRegions,
+        parent_region_id: i32,
+        object: &crate::model::ModelObject,
+    ) -> bool;
+
+    /// The body of `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)` (PlaceholderParser.cpp).
+    fn placeholder_parser(&self, this: &mut crate::placeholder_parser::PlaceholderParser<'_>);
+
+    /// `opts_equal(const DynamicConfig &config_old, const DynamicConfig &config_new, const std::string &opt_key)`
+    /// (PlaceholderParser.cpp).
+    fn placeholder_parser_opts_equal(
+        &self,
+        config_old: &crate::config::DynamicConfig,
+        config_new: &crate::config::DynamicConfig,
+        opt_key: &str,
+    ) -> CfgResult<bool>;
+
+    /// `process_macro(const std::string &templ, client::MyContext &context)` (PlaceholderParser.cpp) with the engine's
+    /// grammar of the custom G-code language, `client::macro_processor`.
+    fn process_macro(
+        &self,
+        templ: &str,
+        context: crate::placeholder_parser::MacroContext<'_>,
+    ) -> Result<String, crate::placeholder_parser::PlaceholderParserException>;
+
+    /// Whether `GCodeReader` (GCodeReader.hpp) follows G90 and G91, so that the X, Y and Z of a line are increments after
+    /// a G91.
+    fn g_code_reader_follows_relative_xyz(&self) -> bool;
+
+    /// `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool first_layer) const`
+    /// (PrintRegion.cpp), the region, the object and the print given as their configurations.
+    fn print_region_flow(
+        &self,
+        print_config: &crate::print_config::PrintConfig,
+        object_config: &crate::print_config::PrintObjectConfig,
+        region_config: &crate::region_config::PrintRegionConfig,
+        role: crate::flow::FlowRole,
+        layer_height: f64,
+        first_layer: bool,
+    ) -> Result<crate::flow::Flow, String>;
+
+    /// `Flow LayerRegion::flow(FlowRole role, double layer_height) const` (LayerRegion.cpp).
+    fn layer_region_flow(&self, this: &crate::layer::LayerRegion, role: crate::flow::FlowRole, layer_height: f64) -> crate::Result<crate::flow::Flow>;
+
+    /// `Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const` (LayerRegion.cpp); `layer_height` is
+    /// `this->layer()->height`.
+    fn layer_region_bridging_flow(
+        &self,
+        this: &crate::layer::LayerRegion,
+        role: crate::flow::FlowRole,
+        thick_bridge: bool,
+        layer_height: f64,
+    ) -> crate::Result<crate::flow::Flow>;
+
+    /// `void PrintObject::slice_volumes()` (PrintObjectSlice.cpp), its end: the interlocking beams, then the XY contour and
+    /// hole size compensation, the Elephant foot compensation and `Layer::make_slices()`; then `fix_slicing_errors()` of
+    /// `PrintObject::slice()`. The function takes the object and `num_extruders > 1 && this->is_mm_painted()`. `None`: the steps
+    /// `PrintObject::slice()` of this crate has, Bambu Studio's, which do not repair the layers of the live print.
+    fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>>;
+
+    /// The lines that `static Points spreadDotsArea(const ExPolygon &polygons, Point grid_size)` (Interlocking/VoxelUtils.cpp)
+    /// puts its dots on: the engine's `ipAlignedRectilinear` at 90 degrees, solid, its lines not connected. `spacing` is
+    /// `unscaled(grid_size.x())`.
+    fn spread_dots_lines(&self, polygons: &crate::geometry::ExPolygon, spacing: f64) -> crate::Result<Vec<crate::geometry::Polyline>>;
+
+    /// Whether the filament, the brim and the supports of an object painted with several filaments come from the project's
+    /// Model, as those of an object without paint do, and whether a project of several objects with a painted seam keeps
+    /// them apart. Every engine's C++ does that; the shared 3MF path has older steps for Bambu Studio's painted objects,
+    /// whose G-code is compared with them.
+    fn painted_objects_read_the_model(&self) -> bool;
+
+    /// `Print::apply()` (PrintApply.cpp): whether an object painted with several filaments gets a region for every filament of
+    /// the job. `false`: for the filaments it is painted with only.
+    fn painted_regions_of_every_filament(&self) -> bool;
+
+    /// `Print::apply()` (PrintApply.cpp), `num_total_filaments` of Snapmaker Orca: how many filaments an object or a part may
+    /// name. `num_extruders` is the number of loaded ones; mixed filaments come after them where `config` defines some.
+    fn num_total_filaments(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize;
+
+    /// `_BBS_3MF_Importer::_load_model_from_file()` (bbs_3mf.cpp): the highest filament an object of a project may name, from
+    /// the settings of the project. An object that names a higher one prints with the default filament.
+    fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32;
+
+    /// `append_mixed_component_extruders()` (PrintApply.cpp of Snapmaker Orca): adds to `painting_extruders`, the filaments
+    /// (from 1) that an object is painted with, the loaded filaments that a mixed one among them is made of.
+    fn append_mixed_component_extruders(
+        &self,
+        painting_extruders: &mut Vec<u32>,
+        num_extruders: usize,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+    );
+
+    /// `apply_mm_segmentation()` with `multi_material_segmentation_by_painting()` (PrintObjectSlice.cpp,
+    /// MultiMaterialSegmentation.cpp): the slices of an object painted with several filaments, split among the regions of the
+    /// filaments. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
+    fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// The steps of `PrintObject::slice_volumes()` (PrintObjectSlice.cpp of Snapmaker Orca) between the two segmentations, for
+    /// the regions that print with a mixed filament. `None`: the engine has none.
+    fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// `apply_fuzzy_skin_segmentation()` with `fuzzy_skin_segmentation_by_painting()` (PrintObjectSlice.cpp,
+    /// MultiMaterialSegmentation.cpp): the slices of an object painted with fuzzy skin, split between its regions and those of
+    /// their painted fuzzy skin. `None`: the live slice of this crate does not read the painted fuzzy skin, Bambu Studio's.
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
+    /// The limits at the end of `region_config_from_model_volume()` (PrintObject.cpp) for a region the live path makes without
+    /// that function. Nothing for Bambu Studio, whose live path does not have them.
+    fn limit_region_config(&self, config: &mut crate::region_config::PrintRegionConfig);
+
+    /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
+    /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
+
+    /// The filament of an object or a part that states none, or one the project does not have: `ModelVolume::extruder_id()`
+    /// (Model.cpp) and `_BBS_3MF_Importer::_load_model_from_file` (bbs_3mf.cpp). 0 stands for the filaments of the print's settings.
+    fn model_default_filament(&self) -> i32;
+
+    /// Whether the front end takes an object that a project puts on filament 1 as one without a filament of its own, whose
+    /// features keep the filaments the print's settings give them.
+    ///
+    /// FIDELITY-NOTE: no engine does so (`apply_to_print_region_config` in PrintObject.cpp takes every `extruder` but 0). Bambu
+    /// Studio's answer is what the port does today. It differs from the C++ where the print has a feature filament above 1.
+    fn front_end_takes_filament_one_as_default(&self) -> bool;
+
+    /// Whether the front end assigns the filaments to the nozzles of the printer (cli_filament_config.cpp
+    /// `apply_explicit_nozzle_mapping`, with the options `filament_map_mode` and `filament_nozzle_map`).
+    fn front_end_maps_filaments_to_nozzles(&self) -> bool;
+
+    /// Whether a filament has values for several extruder variants, which `filament_extruder_variant` and
+    /// `filament_self_index` name (Print.cpp `update_filament_self_index_cache`).
+    fn filament_has_extruder_variants(&self) -> bool;
+
+    /// Whether a place in the list of filaments can be a mix of others (`filament_is_mixed`, `filament_mixed_components`).
+    fn filament_slots_can_be_mixed(&self) -> bool;
+
+    /// Whether a filament can ask for a nozzle of its own diameter (`filament_diameter_map`).
+    fn filaments_select_nozzle_diameter(&self) -> bool;
+
+    /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
+    /// `disable_unused_prime_tower`).
+    fn front_end_disables_unused_prime_tower(&self) -> bool;
+
+    /// `void Layer::make_perimeters()` (Layer.cpp): the walls, the gap fill and the fill surfaces of every region of the layer,
+    /// with `LayerRegion::make_perimeters` and PerimeterGenerator.cpp below it. `object_layers` is described at
+    /// `Layer::make_perimeters_in_object`.
+    fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()>;
+
+    /// Whether `layer_make_perimeters` reads another layer of the object than its own for a reason that the shared code does
+    /// not know. The caller then hands it a copy of all the layers.
+    fn make_perimeters_reads_object_layers(&self, config: &crate::print_config::PrintObjectConfig) -> bool;
+
+    /// The width `BeadingStrategyFactory::makeStrategy` (BeadingStrategyFactory.cpp) gives its `DistributedBeadingStrategy`.
+    fn beading_strategy_optimal_width(&self, preferred_bead_width_outer: crate::Coord, preferred_bead_width_inner: crate::Coord, max_bead_count: crate::Coord) -> crate::Coord;
+
+    /// `ExtrusionLine::simplify()` (Arachne/utils/ExtrusionLine.cpp): removes the junctions of a wall that bend it by less
+    /// than the resolution.
+    fn extrusion_line_simplify(&self, this: &mut crate::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: crate::Coord, allowed_error_distance_squared: crate::Coord, maximum_extrusion_area_deviation: crate::Coord);
+
+    /// `PrintObject::prepare_infill()` (PrintObject.cpp): the types of the surfaces, the shells, the bridges and the infill
+    /// combined over several layers, from the slices and the perimeters.
+    fn print_object_prepare_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// `PrintObject::infill()` (PrintObject.cpp) with `Layer::make_fills()` (Fill/Fill.cpp) below it: the fills of every
+    /// layer.
+    fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// `PrintObject::ironing()` (PrintObject.cpp) with `Layer::make_ironing()` (Fill/Fill.cpp) below it.
+    fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// `Print::validate()` (Print.cpp) of the print the program slices: the exception that stops it, with an empty text
+    /// where nothing does. `warnings` gets what does not stop it.
+    fn print_validate(
+        &self,
+        this: &crate::print::Print,
+        warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
+    ) -> crate::print_base::StringObjectException;
+
+    /// The hulls `Print::validate()` hands back for a print by object of `model` with the configuration `config`: those of
+    /// the objects that stand too close to another one, and those of the objects that are too tall, with the height they
+    /// may have. `several_objects` says that the live print has more than one object.
+    fn print_by_object_collisions(
+        &self,
+        model: &crate::model::Model,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+        several_objects: bool,
+    ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>);
+
+    /// `Print::extruders()` (Print.cpp): the 0-based filaments the print uses, sorted.
+    fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32>;
+
+    /// The step `psWipeTower` of `Print::process()` (Print.cpp): the order of the filaments on every layer and the prime
+    /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
+    fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
+    /// `make_brim()` (Brim.cpp) of the print whose first layers are done: the brim of every object and of its supports in print
+    /// coordinates, and the area they cover. `obj_print_vec` has the filament of every object's outer wall, `extruder_params`
+    /// and `print_speed_map` are the static tables of `Model`.
+    #[allow(clippy::too_many_arguments)]
+    fn make_brim(
+        &self,
+        print: &mut crate::print::faithful::Print,
+        islands_area: &mut crate::geometry::Polygons,
+        brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+        support_brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+        obj_print_vec: &[(crate::object_id::ObjectID, u32)],
+        print_extruders: &[u32],
+        extruder_params: &std::collections::BTreeMap<usize, crate::model::ExtruderParams>,
+        print_speed_map: &crate::model::GlobalSpeedMap,
+    ) -> crate::flow::FlowResult<()>;
+
+    /// The end of `improve_ordering_by_two_exchanges_with_segment_flipping()` (ShortestPath.cpp), below `chain_polylines`:
+    /// `out` is the order that two exchanges have shortened. Bambu Studio throws it away.
+    fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut crate::geometry::Polylines, out: crate::geometry::Polylines);
+
+    /// The entities that `chain_and_reorder_extrusion_entities()` (ShortestPath.cpp) keeps: it erases the others before it
+    /// chains.
+    fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool;
+
+    /// `SlicingParameters::create_from_config()` (Slicing.cpp): the layer heights, the gaps and the raft of one object. The
+    /// grid and the single nozzle are Bambu Studio's multi-diameter layering, the compensation is
+    /// [`Engine::print_shrinkage_compensation`]'s.
+    fn slicing_parameters_create_from_config(
+        &self,
+        print_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
+    ) -> crate::slicing::SlicingParams;
+
+    /// Whether the settings ask for objects of another size to make up for the shrinkage of a filament
+    /// (`Print::shrinkage_compensation()`, Print.cpp). Bambu Studio resizes the slices of a layer instead.
+    fn filaments_compensate_shrinkage(&self, full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// `Print::shrinkage_compensation()` (Print.cpp): the scale of every object of the print along each axis, 1 for an engine
+    /// without it.
+    fn print_shrinkage_compensation(&self, print: &crate::print::faithful::Print) -> crate::geometry::geometry::Vec3d;
+
+    /// `layer_height_profile_from_ranges()` (Slicing.cpp): the height profile of an object from its height ranges.
+    fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64>;
+
+    /// `generate_object_layers()` (Slicing.cpp): the bottom and the top of every layer of an object.
+    fn generate_object_layers(&self, slicing_params: &crate::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64>;
+
+    /// `PrintObject::update_layer_height_profile()` (PrintObject.cpp): the height profile of an object, from the one the maker
+    /// drew or from its height ranges. `out_nozzle_range_reset` says that a drawn one was dropped. `print_object` is the
+    /// object with its print, where the caller has them.
+    fn update_layer_height_profile(
+        &self,
+        model_object: &crate::model::ModelObject,
+        slicing_parameters: &crate::slicing::SlicingParams,
+        layer_height_profile: &mut Vec<f64>,
+        out_nozzle_range_reset: &mut bool,
+        print_object: Option<(&crate::print::faithful::Print, &crate::print::faithful::PrintObject)>,
+    ) -> bool;
+
+    /// Whether the settings may give an object other layers than its own height, height ranges and height profile do: the
+    /// zones painted with mixed filaments in Snapmaker Orca (PrintObject.cpp `layer_ranges_with_dithering()`).
+    fn filaments_may_change_layer_heights(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// `PrintObject::_generate_support_material()` (PrintObject.cpp) with Support/ below it: the support layers of one
+    /// object. `this` is the object `idx` of `print`, taken out of it.
+    fn print_object_generate_support_material(
+        &self,
+        this: &mut crate::print::faithful::PrintObject,
+        idx: usize,
+        print: &crate::print::faithful::Print,
+        fill_factory: &dyn crate::support::support_common::SupportFillFactory,
+    ) -> crate::Result<()>;
+
+    /// `PrintObjectSupportMaterial::trim_support_layers_by_object()` (Support/SupportMaterial.cpp): takes the object and the
+    /// gap around it out of the support layers.
+    fn trim_support_layers_by_object(
+        &self,
+        this: &crate::support::support_material::material::PrintObjectSupportMaterial<'_>,
+        object: &crate::print::faithful::PrintObject,
+        support_layers: &crate::support::support_layer::SupportGeneratorLayersPtr,
+        gap_extra_above: f64,
+        gap_extra_below: f64,
+        gap_xy: f64,
+        layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
+    );
+
+    /// The islands the live layer of a support layer carries in `Layer::lslices` (`live_support_layers_from_faithful`;
+    /// the pin keeps the SupportLayer itself): the areas of the support layer inside which `GCode::needs_retraction()`
+    /// (GCode.cpp) lets a support travel go without a retraction.
+    fn support_layer_live_islands(&self, support_layer: &crate::print::faithful::SupportLayer) -> crate::geometry::ExPolygons;
+
+    /// Whether `PrintObject::detect_overhangs_for_lift()` (PrintObject.cpp) adds the support layer of each object
+    /// layer to that layer's overhangs, so that a travel over a support lifts as a travel over an overhang does.
+    fn detect_overhangs_for_lift_registers_supports(&self) -> bool;
+
+    /// `ExPolygons expolys = ...` of `DistanceField::DistanceField()` (Fill/Lightning/DistanceField.cpp): the overhang of a
+    /// layer of a lightning tree, closed and opened by half a cell to remove dangling lines, before it is sampled.
+    fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons;
+
+    /// `std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ...)` (Print.cpp) with
+    /// `GCode::do_export()` (GCode.cpp) below it: the G-code of the finished print, written to `output_path`.
+    fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()>;
+
+    /// Whether `PrintConfig`, `PrintObjectConfig` and `PrintRegionConfig` of this crate keep the engine's static
+    /// classes beside their fields ([`crate::engine_options::EngineOptions`]): its options are not the fields.
+    fn keeps_own_options(&self) -> bool;
+
+    /// The fields of those three structs for which the engine has the option in another form, or under another name: the
+    /// key of the field and the value it reads as. `config` is the whole configuration.
+    fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
+}
+
+/// What the front end's steps on the settings of a plate ask about the job.
+pub struct FrontEndJob<'a> {
+    /// The plate's objects; `None` for one object without settings of its own.
+    pub model: Option<&'a crate::model::Model>,
+    /// `Print::objects().size()` once the settings are applied.
+    pub objects: usize,
+    /// The input is a model file, not a project.
+    pub model_file: bool,
+    /// The place of the prime tower was given with the job.
+    pub tower_given: bool,
+    /// The objects were arranged.
+    pub arranged: bool,
+    /// The plate, from 0.
+    pub plate_index: usize,
+}
+
+/// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
+pub type OptionOf<'a> = dyn Fn(&str) -> Option<&'a dyn ConfigOption> + 'a;
+
+// The installed engine's scale, as bits: read in every geometry loop, so kept beside the engine
+// and not asked of it. Before an engine is installed it is the base's, Bambu Studio's
+// (libslic3r.h:58); nothing can be sliced before one is.
+static SCALING_FACTOR: AtomicU64 = AtomicU64::new(0.00001_f64.to_bits());
+static UNITS_PER_MM: AtomicU64 = AtomicU64::new(100_000.0_f64.to_bits());
+
+/// The polygon clipping library of an engine. The versions differ in the polygons they return, not only in speed: in
+/// rounding, in which collinear edges they join, in how they nest holes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ClipperLib {
+    /// ClipperLib 6.2.9, 16 February 2015, as Bambu Studio has changed it (src/clipper).
+    V6_2_9,
+    /// ClipperLib 6.4.2, 27 February 2017, as Snapmaker Orca has changed it (deps_src/clipper).
+    V6_4_2,
+    /// Clipper2 (deps_src/clipper2). Not in this crate: the engine that has it cannot run the polygon operations yet.
+    Clipper2,
+}
+
+// The installed engine's ClipperLib, kept beside the engine for the same reason as the scale.
+static CLIPPER_LIB: AtomicU8 = AtomicU8::new(ClipperLib::V6_2_9 as u8);
+
+// The installed engine's answer to `point_rounds_half_away`, kept here for the same reason.
+static POINT_ROUNDS_HALF_AWAY: AtomicBool = AtomicBool::new(false);
+
+#[inline(always)]
+pub(crate) fn point_rounds_half_away() -> bool {
+    POINT_ROUNDS_HALF_AWAY.load(Ordering::Relaxed)
+}
+
+// The installed engine's answer to `eigen_3_3`, kept here for the same reason.
+static EIGEN_3_3: AtomicBool = AtomicBool::new(false);
+
+#[inline(always)]
+pub(crate) fn eigen_3_3() -> bool {
+    EIGEN_3_3.load(Ordering::Relaxed)
+}
+
+#[inline(always)]
+pub(crate) fn clipper_lib() -> ClipperLib {
+    match CLIPPER_LIB.load(Ordering::Relaxed) {
+        0 => ClipperLib::V6_2_9,
+        1 => ClipperLib::V6_4_2,
+        _ => ClipperLib::Clipper2,
+    }
+}
+
+#[inline(always)]
+pub(crate) fn scaling_factor() -> f64 {
+    f64::from_bits(SCALING_FACTOR.load(Ordering::Relaxed))
+}
+
+#[inline(always)]
+pub(crate) fn units_per_mm() -> f64 {
+    f64::from_bits(UNITS_PER_MM.load(Ordering::Relaxed))
+}
+
+static INSTALLED: OnceLock<&'static dyn Engine> = OnceLock::new();
+
+/// A second, different engine was installed in one process.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("libslic3r already slices as {installed}; one process cannot also slice as {refused}.")]
+pub struct AlreadyInstalled {
+    /// Name and version of the engine that stays.
+    pub installed: String,
+    /// Name and version of the engine that was refused.
+    pub refused: String,
+}
+
+fn title(engine: &dyn Engine) -> String {
+    format!("{} {}", engine.slic3r_app_name(), engine.slic3r_version())
+}
+
+/// Makes `engine` answer for this process. Installing the same engine again changes nothing.
+pub fn install(engine: &'static dyn Engine) -> Result<(), AlreadyInstalled> {
+    let installed = *INSTALLED.get_or_init(|| {
+        let scale = engine.scaling_factor();
+        SCALING_FACTOR.store(scale.to_bits(), Ordering::Relaxed);
+        UNITS_PER_MM.store((1.0 / scale).round().to_bits(), Ordering::Relaxed);
+        CLIPPER_LIB.store(engine.clipper_lib() as u8, Ordering::Relaxed);
+        POINT_ROUNDS_HALF_AWAY.store(engine.point_rounds_half_away(), Ordering::Relaxed);
+        EIGEN_3_3.store(engine.eigen_3_3(), Ordering::Relaxed);
+        engine
+    });
+    // The key is what tells the apps apart; two engine values without fields may share an address.
+    if installed.slic3r_app_key() == engine.slic3r_app_key() && installed.slic3r_version() == engine.slic3r_version() {
+        return Ok(());
+    }
+    Err(AlreadyInstalled { installed: title(installed), refused: title(engine) })
+}
+
+/// The installed engine, or `None` before a program has chosen one.
+pub fn installed() -> Option<&'static dyn Engine> {
+    INSTALLED.get().copied()
+}
+
+/// The installed engine.
+///
+/// # Panics
+/// When none is installed. There is no default: G-code that names the wrong program would be worse.
+pub fn engine() -> &'static dyn Engine {
+    match INSTALLED.get() {
+        Some(engine) => *engine,
+        None => not_installed(),
+    }
+}
+
+#[cfg(not(feature = "bambu-pin-engine"))]
+#[cold]
+fn not_installed() -> &'static dyn Engine {
+    panic!("libslic3r: no engine is installed. A program names its engine before it slices, as libslic3r_bambu::install() does.")
+}
+
+#[cfg(feature = "bambu-pin-engine")]
+fn not_installed() -> &'static dyn Engine {
+    &bambu_pin::BambuPin
+}
+
+/// Whether this build answers as Bambu Studio's pin when no engine is installed (the feature
+/// `bambu-pin-engine`). This crate's own tests compare with that pin's output and cannot install
+/// `libslic3r-bambu`: in a unit test it would be linked to another copy of this crate.
+pub const BAMBU_PIN_ENGINE: bool = cfg!(feature = "bambu-pin-engine");
+
+// libslic3r-bambu's own file, so there is one place that states the pin's identity.
+#[cfg(feature = "bambu-pin-engine")]
+#[path = "../../libslic3r-bambu/src/libslic3r_version.rs"]
+mod bambu_version;
+
+#[cfg(feature = "bambu-pin-engine")]
+mod bambu_pin {
+    use super::bambu_version;
+
+    pub struct BambuPin;
+
+    impl super::Engine for BambuPin {
+        fn slic3r_app_name(&self) -> &'static str {
+            bambu_version::SLIC3R_APP_NAME
+        }
+        fn slic3r_app_key(&self) -> &'static str {
+            bambu_version::SLIC3R_APP_KEY
+        }
+        fn slic3r_version(&self) -> &'static str {
+            bambu_version::SLIC3R_VERSION
+        }
+        fn slic3r_app_full_name(&self) -> &'static str {
+            bambu_version::SLIC3R_APP_FULL_NAME
+        }
+        fn gcodeviewer_app_name(&self) -> &'static str {
+            bambu_version::GCODEVIEWER_APP_NAME
+        }
+        fn gcodeviewer_app_key(&self) -> &'static str {
+            bambu_version::GCODEVIEWER_APP_KEY
+        }
+        fn scaling_factor(&self) -> f64 {
+            0.00001 // libslic3r.h:58
+        }
+        fn coord_t_is_int32(&self) -> bool {
+            true // libslic3r.h:40
+        }
+        fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+            false
+        }
+        fn voronoi_copy_to_local_sets_modified(&self) -> bool {
+            false
+        }
+        fn edge_grid_clamps_line_to_grid(&self) -> bool {
+            false // EdgeGrid.hpp:291-366
+        }
+        fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+            false // TreeNode.cpp:166
+        }
+        fn tree_support_mesh_group_settings(
+            &self,
+            print_object: &crate::print::faithful::PrintObject,
+            print: &crate::print::faithful::Print,
+        ) -> crate::flow::FlowResult<crate::support::tree_support_common::TreeSupportMeshGroupSettings> {
+            crate::support::tree_support_common::TreeSupportMeshGroupSettings::new(print_object, print)
+        }
+        fn tree_support_polygons_strictly_simple(&self) -> bool {
+            true // Polygon.cpp:658-677, clipper.hpp:558-566
+        }
+        fn tree_model_volumes_adds_machine_borders(&self) -> bool {
+            true // TreeModelVolumes.cpp:68-87, 130-133
+        }
+        fn tree_support_increase_bp_foot(
+            &self,
+            _config: &crate::support::tree_support_common::TreeSupportSettings,
+            _layer_idx: crate::support::tree_support_common::LayerIndex,
+            _current_elem: &mut crate::support::tree_support_3d::SupportElementState,
+            _radius: &mut crate::Coord,
+            _valid_with_radius: &dyn Fn(crate::Coord, &crate::support::tree_support_3d::SupportElementState, crate::Coord) -> bool,
+        ) {
+            // TreeSupport3D.cpp:1668-1674: the plate foot is applied to the slices.
+        }
+        fn tree_support_bp_foot_extra_speed(
+            &self,
+            _volumes: &crate::support::tree_model_volumes::TreeModelVolumes,
+            _config: &crate::support::tree_support_common::TreeSupportSettings,
+            _layer_idx: crate::support::tree_support_common::LayerIndex,
+            _elem: &crate::support::tree_support_3d::SupportElementState,
+            _parent: &crate::support::tree_support_3d::SupportElementState,
+            _ceiled_parent_radius: crate::Coord,
+            _extra_speed: &mut crate::Coord,
+            _extra_slow_speed: &mut crate::Coord,
+        ) {
+        }
+        fn tree_support_merge_reach(
+            &self,
+            config: &crate::support::tree_support_common::TreeSupportSettings,
+            bigger_radius: crate::Coord,
+            real_radius_delta: crate::Coord,
+        ) -> crate::Coord {
+            crate::support::tree_support_3d::merge_reach(config, bigger_radius, real_radius_delta)
+        }
+        fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
+            true // TriangleMeshSlicer.cpp:1933-1934
+        }
+        fn point_rounds_half_away(&self) -> bool {
+            false // Point.hpp:179
+        }
+        fn eigen_3_3(&self) -> bool {
+            false
+        }
+        fn clipper_lib(&self) -> super::ClipperLib {
+            super::ClipperLib::V6_2_9 // src/clipper/clipper.cpp:4
+        }
+        fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
+        fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
+            crate::print_config::config_def::STATIC_PRINT_CONFIG_CLASSES
+        }
+        fn new_static_member(&self, cls: &str) -> Option<Box<dyn super::ConfigOption>> {
+            crate::print_config::config_def::new_static_enum_member(cls)
+        }
+        fn set_static_default(&self, opt: &mut dyn super::ConfigOption, def: &super::ConfigOptionDef) {
+            crate::print_config::config_def::set_static_default(opt, def)
+        }
+        fn get_abs_value(&self, option: &super::OptionOf<'_>, def: Option<&'static super::ConfigDef>, opt_key: &str) -> super::CfgResult<f64> {
+            crate::config::get_abs_value(option, def, opt_key)
+        }
+        fn handle_legacy(&self, opt_key: &mut String, value: &mut String) {
+            crate::print_config::config_def::handle_legacy(opt_key, value)
+        }
+        fn handle_legacy_composite(&self, _config: &mut super::DynamicPrintConfig) -> super::CfgResult<()> {
+            Ok(())
+        }
+        fn normalize_fdm(&self, this: &mut super::DynamicPrintConfig) -> super::CfgResult<()> {
+            this.normalize_fdm_bambu()
+        }
+        fn normalize_fdm_1(&self, this: &mut super::DynamicPrintConfig) -> super::CfgResult<()> {
+            this.normalize_fdm_1_bambu()
+        }
+        fn normalize_fdm_2(
+            &self,
+            this: &mut super::DynamicPrintConfig,
+            num_objects: i32,
+            used_filaments: i32,
+            ori_values: Option<&mut crate::config::DynamicConfig>,
+        ) -> super::CfgResult<Vec<String>> {
+            this.normalize_fdm_2_bambu(num_objects, used_filaments, ori_values)
+        }
+        fn set_num_extruders(&self, this: &mut super::DynamicPrintConfig, num_extruders: u32) -> super::CfgResult<()> {
+            this.set_num_extruders_bambu(num_extruders)
+        }
+        fn set_num_filaments(&self, this: &mut super::DynamicPrintConfig, num_filaments: u32) -> super::CfgResult<()> {
+            this.set_num_filaments_bambu(num_filaments)
+        }
+        fn load_from_json_array(&self, optdef: Option<&super::ConfigOptionDef>, values: &[crate::config::JsonValue]) -> crate::config::JsonArray {
+            crate::config::load_from_json_array(optdef, values)
+        }
+        fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey {
+            crate::config::load_from_json_key(key)
+        }
+        fn config_base_converts_fan_settings(&self) -> bool {
+            true
+        }
+        fn config_option_floats_reads_empty_as_zero(&self) -> bool {
+            false
+        }
+        fn config_option_vector_skips_nil(&self) -> bool {
+            false
+        }
+        fn gcode_file_headers(&self) -> Vec<String> {
+            vec![format!("; {}", self.slic3r_app_name())] // Config.cpp:1483-1484
+        }
+        fn gcode_file_thumbnails(&self, _lines: &[&[u8]]) -> Option<Vec<(String, String)>> {
+            None
+        }
+        fn validate(&self, config: &super::DynamicPrintConfig, under_cli: bool) -> super::CfgResult<super::BTreeMap<String, String>> {
+            crate::print_config::config_def::validate_dynamic_print_config(config, under_cli)
+        }
+        fn model_uses_scarf_seam(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            crate::print_apply::model_uses_scarf_seam(model, config)
+        }
+        fn object_config_from_model_object(
+            &self,
+            default_object_config: &super::DynamicPrintConfig,
+            object: &crate::model::ModelObject,
+            num_extruders: usize,
+            variant_index: &mut Vec<i32>,
+        ) -> super::DynamicPrintConfig {
+            crate::print_apply::object_config_from_model_object_bambu(default_object_config, object, num_extruders, variant_index)
+        }
+        fn region_config_from_model_volume(
+            &self,
+            default_or_parent_region_config: &super::DynamicPrintConfig,
+            layer_range_config: Option<&super::DynamicPrintConfig>,
+            volume: &crate::model::ModelVolume,
+            object: &crate::model::ModelObject,
+            model: Option<&crate::model::Model>,
+            num_extruders: usize,
+            variant_index: &mut Vec<i32>,
+        ) -> super::DynamicPrintConfig {
+            crate::print_apply::region_config_from_model_volume_bambu(
+                default_or_parent_region_config,
+                layer_range_config,
+                volume,
+                object,
+                model,
+                num_extruders,
+                variant_index,
+            )
+        }
+        fn mm_paint_applies_to_parent_region(
+            &self,
+            layer_range: &crate::print::faithful::LayerRangeRegions,
+            parent_region_id: i32,
+            object: &crate::model::ModelObject,
+        ) -> bool {
+            true
+        }
+        fn placeholder_parser(&self, this: &mut crate::placeholder_parser::PlaceholderParser<'_>) {
+            crate::placeholder_parser::placeholder_parser(this)
+        }
+        fn placeholder_parser_opts_equal(
+            &self,
+            config_old: &crate::config::DynamicConfig,
+            config_new: &crate::config::DynamicConfig,
+            opt_key: &str,
+        ) -> super::CfgResult<bool> {
+            crate::placeholder_parser::opts_equal(config_old, config_new, opt_key)
+        }
+        fn process_macro(
+            &self,
+            templ: &str,
+            context: crate::placeholder_parser::MacroContext<'_>,
+        ) -> Result<String, crate::placeholder_parser::PlaceholderParserException> {
+            crate::placeholder_parser::process_macro(templ, context)
+        }
+        fn g_code_reader_follows_relative_xyz(&self) -> bool {
+            false
+        }
+        fn print_region_flow(
+        &self,
+        print_config: &crate::print_config::PrintConfig,
+        object_config: &crate::print_config::PrintObjectConfig,
+        region_config: &crate::region_config::PrintRegionConfig,
+        role: crate::flow::FlowRole,
+        layer_height: f64,
+        first_layer: bool,
+    ) -> Result<crate::flow::Flow, String> {
+            crate::print_region::print_region_flow_bambu(print_config, object_config, region_config, role, layer_height, first_layer)
+        }
+        fn layer_region_flow(&self, this: &crate::layer::LayerRegion, role: crate::flow::FlowRole, layer_height: f64) -> crate::Result<crate::flow::Flow> {
+            this.flow_bambu(role, layer_height)
+        }
+        fn layer_region_bridging_flow(
+        &self,
+        this: &crate::layer::LayerRegion,
+        role: crate::flow::FlowRole,
+        thick_bridge: bool,
+        layer_height: f64,
+    ) -> crate::Result<crate::flow::Flow> {
+            this.bridging_flow_bambu(role, thick_bridge, layer_height)
+        }
+        fn painted_objects_read_the_model(&self) -> bool {
+            false
+        }
+
+        fn num_total_filaments(&self, num_extruders: usize, _config: &crate::print_config::config_def::DynamicPrintConfig) -> usize {
+            num_extruders
+        }
+
+        fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32 {
+            crate::format::bbs_3mf::max_filament_id_by_settings_id(project)
+        }
+
+        fn append_mixed_component_extruders(
+            &self,
+            _painting_extruders: &mut Vec<u32>,
+            _num_extruders: usize,
+            _config: &crate::print_config::config_def::DynamicPrintConfig,
+        ) {
+        }
+
+        fn painted_regions_of_every_filament(&self) -> bool {
+            true
+        }
+
+        fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
+
+        fn limit_region_config(&self, _config: &mut crate::region_config::PrintRegionConfig) {}
+
+        fn make_slices_compensated(&self) -> Option<fn(&mut crate::print_object::PrintObject, bool) -> crate::Result<()>> {
+            None
+        }
+
+        fn spread_dots_lines(&self, polygons: &crate::geometry::ExPolygon, spacing: f64) -> crate::Result<Vec<crate::geometry::Polyline>> {
+            Ok(crate::interlocking::voxel_utils::spread_dots_lines_bambu(polygons, spacing))
+        }
+
+        fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
+            None
+        }
+        fn model_default_filament(&self) -> i32 {
+            1
+        }
+        fn front_end_takes_filament_one_as_default(&self) -> bool {
+            true
+        }
+        fn front_end_maps_filaments_to_nozzles(&self) -> bool {
+            true
+        }
+        fn filament_has_extruder_variants(&self) -> bool {
+            true
+        }
+        fn filament_slots_can_be_mixed(&self) -> bool {
+            true
+        }
+        fn filaments_select_nozzle_diameter(&self) -> bool {
+            true
+        }
+        fn front_end_disables_unused_prime_tower(&self) -> bool {
+            true
+        }
+        fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {
+            this.make_perimeters_in_object_bambu(object_layers)
+        }
+        fn make_perimeters_reads_object_layers(&self, config: &crate::print_config::PrintObjectConfig) -> bool {
+            false
+        }
+        fn beading_strategy_optimal_width(&self, preferred_bead_width_outer: crate::Coord, preferred_bead_width_inner: crate::Coord, max_bead_count: crate::Coord) -> crate::Coord {
+            let _ = (preferred_bead_width_outer, max_bead_count);
+            preferred_bead_width_inner
+        }
+        fn extrusion_line_simplify(&self, this: &mut crate::arachne::utils::extrusion_line::ExtrusionLine, smallest_line_segment_squared: crate::Coord, allowed_error_distance_squared: crate::Coord, maximum_extrusion_area_deviation: crate::Coord) {
+            this.simplify_bambu(smallest_line_segment_squared, allowed_error_distance_squared, maximum_extrusion_area_deviation)
+        }
+        fn print_object_prepare_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
+            this.prepare_infill_bambu()
+        }
+        fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
+            this.infill_bambu()
+        }
+        fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
+            this.ironing_bambu()
+        }
+        fn print_validate(
+            &self,
+            this: &crate::print::Print,
+            warnings: Option<&mut Vec<crate::print_base::StringObjectException>>,
+        ) -> crate::print_base::StringObjectException {
+            this.validate_bambu(warnings)
+        }
+        fn print_by_object_collisions(
+            &self,
+            model: &crate::model::Model,
+            config: &crate::print_config::config_def::DynamicPrintConfig,
+            several_objects: bool,
+        ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>) {
+            crate::print::by_object_collisions_bambu(model, config, several_objects)
+        }
+        fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
+            print.extruders_bambu(conside_custom_gcode)
+        }
+        fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
+            this.process_wipe_tower_bambu()
+        }
+        fn make_brim(
+            &self,
+            print: &mut crate::print::faithful::Print,
+            islands_area: &mut crate::geometry::Polygons,
+            brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+            support_brim_map: &mut std::collections::BTreeMap<crate::object_id::ObjectID, crate::extrusion_entity_collection::ExtrusionEntityCollection>,
+            obj_print_vec: &[(crate::object_id::ObjectID, u32)],
+            print_extruders: &[u32],
+            extruder_params: &std::collections::BTreeMap<usize, crate::model::ExtruderParams>,
+            print_speed_map: &crate::model::GlobalSpeedMap,
+        ) -> crate::flow::FlowResult<()> {
+            crate::brim::loops::make_brim_map(print, None, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
+        }
+        fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut crate::geometry::Polylines, out: crate::geometry::Polylines) {
+            crate::shortest_path::improve_ordering_by_two_exchanges_with_segment_flipping_bambu(polylines, out)
+        }
+        fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool {
+            crate::shortest_path::extrusion_entity_has_endpoints_bambu(entity)
+        }
+        fn slicing_parameters_create_from_config(
+            &self,
+            print_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_height: f64,
+            object_extruders: &[u32],
+            layer_grid_subdivision: i32,
+            layer_grid_multiplier: i32,
+            single_diameter_layering_nozzle: f64,
+            _object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
+        ) -> crate::slicing::SlicingParams {
+            crate::slicing::SlicingParams::create_from_config_bambu(
+                print_config,
+                object_config,
+                object_height,
+                object_extruders,
+                layer_grid_subdivision,
+                layer_grid_multiplier,
+                single_diameter_layering_nozzle,
+            )
+        }
+        fn filaments_compensate_shrinkage(&self, _full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            false
+        }
+        fn print_shrinkage_compensation(&self, _print: &crate::print::faithful::Print) -> crate::geometry::geometry::Vec3d {
+            crate::geometry::geometry::Vec3d::new(1., 1., 1.)
+        }
+        fn layer_height_profile_from_ranges(&self, slicing_params: &crate::slicing::SlicingParams, layer_config_ranges: &crate::model::TLayerConfigRanges) -> Vec<f64> {
+            crate::slicing::layer_height_profile_from_ranges_bambu(slicing_params, layer_config_ranges)
+        }
+        fn generate_object_layers(&self, slicing_params: &crate::slicing::SlicingParams, layer_height_profile: &[f64], is_precise_z_height: bool) -> Vec<f64> {
+            crate::slicing::generate_object_layers_bambu(slicing_params, layer_height_profile, is_precise_z_height)
+        }
+        fn update_layer_height_profile(
+            &self,
+            model_object: &crate::model::ModelObject,
+            slicing_parameters: &crate::slicing::SlicingParams,
+            layer_height_profile: &mut Vec<f64>,
+            out_nozzle_range_reset: &mut bool,
+            _print_object: Option<(&crate::print::faithful::Print, &crate::print::faithful::PrintObject)>,
+        ) -> bool {
+            crate::print::faithful::PrintObject::update_layer_height_profile_bambu(model_object, slicing_parameters, layer_height_profile, out_nozzle_range_reset)
+        }
+        fn filaments_may_change_layer_heights(&self, _config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+            false
+        }
+        fn print_object_generate_support_material(
+            &self,
+            this: &mut crate::print::faithful::PrintObject,
+            idx: usize,
+            print: &crate::print::faithful::Print,
+            fill_factory: &dyn crate::support::support_common::SupportFillFactory,
+        ) -> crate::Result<()> {
+            crate::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
+        }
+
+        fn trim_support_layers_by_object(
+            &self,
+            this: &crate::support::support_material::material::PrintObjectSupportMaterial<'_>,
+            object: &crate::print::faithful::PrintObject,
+            support_layers: &crate::support::support_layer::SupportGeneratorLayersPtr,
+            gap_extra_above: f64,
+            gap_extra_below: f64,
+            gap_xy: f64,
+            layer_storage: &mut crate::support::support_layer::SupportGeneratorLayerStorage,
+        ) {
+            this.trim_support_layers_by_object_bambu(object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+        }
+        fn support_layer_live_islands(&self, support_layer: &crate::print::faithful::SupportLayer) -> crate::geometry::ExPolygons {
+            // GCode.cpp:8453-8462: `support_layer->support_islands`
+            support_layer.support_islands.clone()
+        }
+        fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
+            // PrintObject.cpp:1280 `#define REGISTER_SUPPORTS_FOR_LIFT`, read at 1308-1322
+            true
+        }
+        fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons {
+            // DistanceField.cpp:47-48
+            crate::fill::lightning::distance_field::distance_field_overhang_areas(current_overhang, cell_size)
+        }
+        fn export_gcode(&self, print: &crate::print::Print, output_path: &std::path::Path) -> crate::Result<()> {
+            print.export_gcode_bambu(output_path)
+        }
+        fn keeps_own_options(&self) -> bool {
+            false
+        }
+        fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
+            let _ = config;
+        Vec::new()
+        }
+    }
+}

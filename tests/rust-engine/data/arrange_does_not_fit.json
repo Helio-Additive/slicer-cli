@@ -1,0 +1,88 @@
+{
+ "note": "Twelve copies of tests/rust-engine/fixtures/Cube_25.6.stl on calib_base's settings with print_sequence 'by object', with --slice 1 (arranged): four do not land on the bed. The plate_error event, the 'Error:' lines of stderr and result.json's error_string and return_code of a slicer_cli build limited to one worker, recorded twice with the same bytes (R1054). Exit status 235, no G-code.",
+ "files": [
+  "cube_00.stl",
+  "cube_01.stl",
+  "cube_02.stl",
+  "cube_03.stl",
+  "cube_04.stl",
+  "cube_05.stl",
+  "cube_06.stl",
+  "cube_07.stl",
+  "cube_08.stl",
+  "cube_09.stl",
+  "cube_10.stl",
+  "cube_11.stl"
+ ],
+ "exit": 235,
+ "events": [
+  {
+   "event": "plate_error",
+   "message": "These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+   "tag": "ArrangeFailed"
+  }
+ ],
+ "stderr_errors": [
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+ ],
+ "error_string": "An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+ "return_code": -21,
+ "larger_than_bed_note": "R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL: Cube_25.6.stl and a box larger than the bed (written by the test: 300 x 20 x 20 mm, then 20 x 20 x 300 mm) on the same settings, with --slice 1. The plate_error event, the 'Error:' lines of stderr and result.json's error_string and return_code of a slicer_cli build limited to one worker, recorded twice with the same lines. Exit status 206, no G-code.",
+ "larger_than_bed": [
+  {
+   "box": "wide.stl",
+   "box_size_mm": [
+    300,
+    20,
+    20
+   ],
+   "files": [
+    "cube.stl",
+    "wide.stl"
+   ],
+   "exit": 206,
+   "events": [
+    {
+     "event": "plate_error",
+     "message": "Object 'wide.stl' is 300 x 20 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+     "object": "wide.stl",
+     "tag": "ObjectLargerThanBed"
+    }
+   ],
+   "stderr_errors": [
+    "Error: One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'wide.stl' is 300 x 20 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+    "Error: One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'wide.stl' is 300 x 20 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer."
+   ],
+   "error_string": "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'wide.stl' is 300 x 20 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+   "return_code": -50
+  },
+  {
+   "box": "tall.stl",
+   "box_size_mm": [
+    20,
+    20,
+    300
+   ],
+   "files": [
+    "cube.stl",
+    "tall.stl"
+   ],
+   "exit": 206,
+   "events": [
+    {
+     "event": "plate_error",
+     "message": "Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+     "object": "tall.stl",
+     "tag": "ObjectLargerThanBed"
+    }
+   ],
+   "stderr_errors": [
+    "Error: One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+    "Error: One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer."
+   ],
+   "error_string": "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer.",
+   "return_code": -50
+  }
+ ]
+}
