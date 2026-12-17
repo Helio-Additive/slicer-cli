@@ -171,7 +171,10 @@ static void prepare_selected_plates(CliRunContext& context, const CliOptions& o,
     if (!trailing && preparation.plan_code == 0) {
         prepare_run(context, o, calib_params, rs, plates.size() == 1 && per_plate_load ? plates.front() : 0, preparation);
         // --slice 0 --arrange 1 on several plates: the plates the arrange left.
-        if (preparation.plan_code == 0 && rs.layout.plan.done) {
+        // A run that names its plate keeps it, as the official slices only
+        // plate_to_slice after --import-positions too (BambuStudio.cpp 6270
+        // at 7aff212).
+        if (preparation.plan_code == 0 && rs.layout.plan.done && o.slice_plate == 0) {
             plates.clear();
             for (int p = 1; p <= rs.layout.plan.plate_count; ++p) plates.push_back(p);
         }

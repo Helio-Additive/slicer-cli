@@ -8,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <boost/filesystem.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 // boost::nowide::nowide_filesystem: <boost/nowide/filesystem.hpp> since Boost
 // 1.73 (OrcaSlicer.cpp 44); the older bundled Nowide calls the header
 // integration/filesystem.hpp (BambuStudio.cpp 43).
@@ -37,6 +38,8 @@
 #include "cli_preset_staging.hpp"
 #include "cli_list_settings.hpp"
 #include "cli_project_archive.hpp"
+#include "cli_printer_catalog.hpp"
+#include <nlohmann/json.hpp>
 #include "cli_events.hpp"
 #include "cli_user_presets.hpp"
 
@@ -386,11 +389,39 @@ std::optional<int> prepare_input_presets(CliRunContext& context, CliOptions& o) 
     if (input_3mf == slicer_cli::ThreeMfKind::GeometryOnly && !o.uses_presets() &&
         !slicer_cli::model_actions_only(o) &&
         o.machine_config.empty() && o.bundle_config.empty() &&
-        o.cli.option<Slic3r::ConfigOptionStrings>("load_settings")->values.empty())
+        o.cli.option<Slic3r::ConfigOptionStrings>("load_settings")->values.empty()) {
+        // Another app's project: this engine reads its geometry only, and the
+        // binary that reads its settings is named when there is one.
+        if (const std::string app = slicer_cli::other_app_project(input_file); !app.empty()) {
+            std::string sentence = input_file + " is a project saved by " + app + ". This engine reads only its geometry, "
+                                   "as Bambu Studio does: name the printer to slice it for with --printer-preset";
+            std::string text, printer_model;
+            if (slicer_cli::read_zip_member(input_file, "Metadata/project_settings.config", text)) {
+                try {
+                    const nlohmann::json settings = nlohmann::json::parse(text);
+                    if (settings.is_object() && settings.contains("printer_model") && settings["printer_model"].is_string())
+                        printer_model = settings["printer_model"].get<std::string>();
+                } catch (...) {
+                }
+            }
+            const slicer_cli::EngineFit fit = printer_model.empty() ? slicer_cli::EngineFit()
+                                                                    : slicer_cli::engine_fit_for(o.argv0, printer_model);
+            // The saving app's own engine first, then the other one that has
+            // the project's printer.
+            const bool snapmaker_made = boost::algorithm::starts_with(app, "Snapmaker_Orca-");
+            if (snapmaker_made && fit.third_has)
+                sentence += ", or slice it as saved with " + fit.third_binary;
+            else if (fit.other_has)
+                sentence += ", or slice it as saved with " + fit.other_binary;
+            else if (fit.third_has)
+                sentence += ", or slice it as saved with " + fit.third_binary;
+            return refuse_run(context, o, CLI_INVALID_PARAMS, sentence + ".");
+        }
         return refuse_run(context, o, CLI_INVALID_PARAMS,
             input_file + " holds geometry only, with no printer or print settings. Name the printer with "
             "--printer-preset (and optionally --process-preset and --filament-preset), or give settings "
             "files with --load-settings.");
+    }
     if (o.uses_presets()) {
         int code = 0;
         std::string error;

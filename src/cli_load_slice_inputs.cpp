@@ -165,7 +165,8 @@ static std::vector<std::string> put_project_towers_inside_plate(Slic3r::DynamicP
                 return arrange_estimate_wipe_tower_size(model, config, wipe.width, wipe.volume,
                                                         wipe.extruder_count, filaments, wipe.wrapping,
                                                         plate_box, exclude, nullptr,
-                                                        /*legacy_behavior=*/false);
+                                                        /*legacy_behavior=*/false, -1,
+                                                        arrange_plate_extruders(model, config, index));
             });
         const Slic3r::Vec2d after = position(index);
         if (!std::isnan(before.x()) && !std::isnan(after.x()) &&
@@ -363,6 +364,17 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
         }
     }
 #endif
+#ifdef ENGINE_BAMBU
+    // --old-to-new-filament-map with no settings merge has no new presets:
+    // the remap refuses (BambuStudio.cpp 4857-4863 at 7aff212).
+    if (!slicer_cli::wants_settings_merge(o))
+        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, nullptr, config, model);
+            remapped.code != 0) {
+            std::cerr << "Error: " << remapped.message << "\n";
+            set_outcome_failure(outcome, remapped.code, remapped.message);
+            return 1;
+        }
+#endif
     if (slicer_cli::wants_settings_merge(o)) {
         // Whether the settings loaded so far carry filament_colour (the
         // official m_print_config holds no engine defaults yet; see
@@ -392,6 +404,13 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
             return 1;
         }
         slicer_cli::update_object_configs_after_switch(project_facts, settings_merge, config, model);
+        if (const slicer_cli::StepResult remapped = slicer_cli::apply_filament_remap(o, &settings_merge, config, model);
+            remapped.code != 0) {
+            emit_event({{"event","config_refused"}, {"tag","FilamentRemapRefused"}, {"message", remapped.message}});
+            std::cerr << "Error: " << remapped.message << "\n";
+            set_outcome_failure(outcome, remapped.code, remapped.message);
+            return 1;
+        }
         outcome.settings_merge = std::make_shared<slicer_cli::SettingsMerge>(settings_merge);
         if (!settings_merge.maker_settings_kept.empty() || !settings_merge.maker_settings_not_kept.empty()) {
             const auto joined = [](const std::vector<std::string>& keys) {
@@ -897,7 +916,7 @@ static void move_loaded_project_to_bed(CliRunContext& context, RunPlatePlan& pla
 
 #if defined(ENGINE_BAMBU)
 static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::DynamicPrintConfig& config,
-            ProjectFacts& project_facts) {
+            ProjectFacts& project_facts, bool estimate_mode) {
     auto& extra = run_settings.extra;
     auto& project_filaments = run_settings.project_filaments;
 
@@ -973,6 +992,20 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                         first = false;
                     }
                 }
+                // After a printer change the per-slot keys are rebuilt from
+                // the new printer's stats, so none of the old printer's
+                // layout is left, unless the command line gives the rack or
+                // multi-diameter mode is on (BambuStudio.cpp 5001-5012 at 7aff212).
+                const bool cli_has_per_slot_nozzles = extra.has("extruder_nozzle_count") && extra.has("extruder_nozzle_volume_type");
+                if (run_settings.settings_merge.machine_switch && !cli_has_per_slot_nozzles &&
+                    !Slic3r::multi_nozzle_diameter_mode_enabled(config)) {
+                    const Slic3r::ExtruderFullStat full_stat = Slic3r::build_extruder_full_stat_from_nozzle_stat(
+                        nozzle_stats_obj, max_nozzle_count, config.opt_string("printer_variant"));
+                    Slic3r::sync_per_slot_nozzle_options_from_full_stat(config, full_stat);
+                    const auto stats_strs = Slic3r::save_extruder_nozzle_stats_to_string(nozzle_stats_obj.get_raw_stat());
+                    config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats", true)->values     = stats_strs;
+                    config.option<Slic3r::ConfigOptionStrings>("extruder_nozzle_stats_new", true)->values = stats_strs;
+                }
             }
             // BambuStudio.cpp 3804-3825: the flow type per extruder.
             std::vector<Slic3r::NozzleVolumeType> new_nozzle_volume_type;
@@ -998,8 +1031,8 @@ static void initialize_extruder_nozzle_stats(RunSettings& run_settings, Slic3r::
                 // plate's flow type (7173-7189).
                 // The rack the command line describes wins over the input's
                 // (7103-7172, cli_nozzle_options.cpp).
-                const bool from_flags = slicer_cli::command_line_nozzle_rack(extra, config, new_extruder_count, nozzle_stats_obj);
-                slicer_cli::sync_ams_count_with_command_line(extra, config);
+                const bool from_flags = slicer_cli::command_line_nozzle_rack(extra, config, new_extruder_count, nozzle_stats_obj, estimate_mode);
+                slicer_cli::sync_ams_count_with_command_line(extra, config, estimate_mode);
                 // A project moved to another printer keeps its nozzles
                 // only on the same printer model and where they hold the
                 // printer's diameter, as the app keeps them
@@ -1386,7 +1419,8 @@ int load_slice_inputs(CliRunContext& context, const CliOptions& o, LoadedProject
 #endif
 
 #ifdef ENGINE_BAMBU
-    initialize_extruder_nozzle_stats(run_settings, config, project_facts);
+    initialize_extruder_nozzle_stats(run_settings, config, project_facts,
+                                     o.given_flag("estimate_mode") && o.cli.opt_bool("estimate_mode"));
 #endif
 
 #ifdef ENGINE_BAMBU

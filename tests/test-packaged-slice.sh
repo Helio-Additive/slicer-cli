@@ -204,9 +204,11 @@ PY
     # An explicit Snapmaker selection reports the resolved names, without
     # changing the default-profile coverage above. The process is named by its
     # old name, which resolves through renamed_from and is reported by its
-    # current one.
+    # current one. From Snapmaker Orca 2.4.2 (profiles 02.03.09) the U1's
+    # generic PLA is its own preset, "Generic PLA @U1 0.4 nozzle"; plain
+    # "Generic PLA" no longer lists the U1.
     if ! "$SNAP_BINARY" "$WORKDIR/snap.stl" --printer-preset "Snapmaker U1 (0.4 nozzle)" \
-        --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Generic PLA" --arrange 1 --slice 1 \
+        --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Generic PLA @U1 0.4 nozzle" --arrange 1 --slice 1 \
         --outputdir "$WORKDIR/snap-explicit" > "$WORKDIR/snap-explicit.log" 2>&1; then
         cat "$WORKDIR/snap-explicit.log"
         exit 1
@@ -217,7 +219,28 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["printer_preset"] == "Snapmaker U1 (0.4 nozzle)", d
 assert d["process_preset"] == "0.20mm Standard @Snapmaker U1 (0.4 nozzle)", d
-assert d["filament_presets"] == ["Generic PLA"], d
+assert d["filament_presets"] == ["Generic PLA @U1 0.4 nozzle"], d
 PY
     echo "PASS: packaged snapmaker explicit presets are reported from trusted resolution"
+
+    # The default filament is the one Snapmaker Orca selects: a stated default
+    # it does not ship leaves the selection empty, and the app's own pick then
+    # takes a PLA first (PresetBundle::update_compatible) among the filaments
+    # its setup guide offers for the printer (those whose printer list names
+    # it). The J1 names "Snapmaker J1 PLA", which the tree does not ship, so it
+    # takes the first PLA made for the J1, not the first filament of any vendor
+    # (a carbon-fibre nylon). The U1 keeps the default it states and ships,
+    # "Generic PLA @U1 0.4 nozzle" (Snapmaker U1 (0.4 nozzle).json in the
+    # Snapmaker Orca 2.4.2 profiles).
+    "$SNAP_BINARY" --list-presets --printer "Snapmaker J1 (0.4 nozzle)" > "$WORKDIR/list-j1.json"
+    "$SNAP_BINARY" --list-presets --printer "Snapmaker U1 (0.4 nozzle)" > "$WORKDIR/list-u1.json"
+    python3 - "$WORKDIR/list-j1.json" "$WORKDIR/list-u1.json" <<'PY'
+import json, sys
+j1 = json.load(open(sys.argv[1], encoding="utf-8"))
+assert j1["default_filaments"] == ["PolyLite PLA @J1"], j1["default_filaments"]
+assert any(r.startswith("filament 'PolyLite PLA @J1'") and "Snapmaker J1 PLA" in r for r in j1["defaults_replaced"]), j1["defaults_replaced"]
+u1 = json.load(open(sys.argv[2], encoding="utf-8"))
+assert u1["default_filaments"] == ["Generic PLA @U1 0.4 nozzle"], u1["default_filaments"]
+PY
+    echo "PASS: packaged snapmaker prefers a PLA when the printer's default filament is not shipped (J1)"
 fi

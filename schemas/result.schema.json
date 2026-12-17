@@ -141,7 +141,21 @@
       "items": {
         "type": "string"
       },
-      "description": "slicer_cli with --downward-check: PrintSequenceByObject when a plate prints by object; MultiNozzleDiameters when the project's filaments select more than one nozzle diameter."
+      "description": "slicer_cli with --downward-check: PrintSequenceByObject when a plate prints by object; MultiNozzleDiameters when the project's filaments select more than one nozzle diameter. TPU285Filament (with or without --downward-check) when a sliced plate used a TPU285 nozzle."
+    },
+    "process_switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "switched", "from", "to", "reason", "kept_keys"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "switched": {"type": "boolean"},
+        "from": {"type": "string"},
+        "to": {"type": "string"},
+        "reason": {"type": "string"},
+        "kept_keys": {"type": "array", "items": {"type": "string"}}
+      },
+      "description": "slicer_cli with --switch-process (Bambu Studio's ProcessSwitchInfo, CLIUtils.hpp 45-66 at 7aff212): whether the process was switched to the new printer's system process of the same layer height, from and to which process, why (quality_match, unique, default_profile, standard, alphabetical; or not_bbl_3mf, process_specified, no_machine_switch, no_system_process, no_process_full, no_compatible_process, no_layer_height_match, load_failed, merge_failed), and the maker's settings kept."
     },
     "sliced_plates": {
       "type": "array",

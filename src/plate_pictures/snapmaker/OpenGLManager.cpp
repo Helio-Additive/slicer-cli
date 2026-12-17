@@ -1,5 +1,5 @@
 // Copied from references/SnapmakerOrca/src/slic3r/GUI/OpenGLManager.cpp at
-// bac6fd5 for the plate pictures. Edits, marked "slicer-cli:": the wxWidgets
+// e8f1aa0 for the plate pictures. Edits, marked "slicer-cli:": the wxWidgets
 // parts are left out (the wx includes, init_glcontext, create_wxglcanvas,
 // detect_multisample and init_gl's message boxes; the CLI passes popup_error =
 // false), and the destructor deletes no wxGLContext, which this program never
@@ -18,7 +18,8 @@
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/log/trivial.hpp>
 
-// slicer-cli: <wx/glcanvas.h>, <wx/msgdlg.h>, <wx/platinfo.h> and MacDarkMode.hpp left out.
+// slicer-cli: <wx/glcanvas.h>, <wx/msgdlg.h>, <wx/thread.h>, <wx/platinfo.h> and MacDarkMode.hpp left out,
+// with <algorithm> and <cassert>, which only the buffer queue below uses.
 
 namespace Slic3r {
 namespace GUI {
@@ -224,6 +225,13 @@ OpenGLManager::OSInfo OpenGLManager::s_os_info;
 OpenGLManager::~OpenGLManager()
 {
     m_shaders_manager.shutdown();
+
+    if (!m_pendingBufferDeletes.empty()) {
+        // No compatible canvas remains. The driver releases these buffers with the final shared context.
+        BOOST_LOG_TRIVIAL(warning) << m_pendingBufferDeletes.size()
+                                   << " pending buffer IDs will be released with the final OpenGL context";
+        m_pendingBufferDeletes.clear();
+    }
     // slicer-cli: no wxGLContext here.
 }
 
@@ -306,7 +314,9 @@ bool OpenGLManager::init_gl(bool popup_error)
 }
 
 // slicer-cli: init_glcontext, create_wxglcanvas and detect_multisample left out
-// (wxGLCanvas). With no canvas the multisample state stays Unknown, as in the
+// (wxGLCanvas), and the buffer delete queue (EnqueueBufferDeletes,
+// FlushPendingBufferDeletes), which only the desktop's paint tools and canvas
+// call (wxIsMainThread). With no canvas the multisample state stays Unknown, as in the
 // official command line, so can_multisample() is false.
 
 } // namespace GUI

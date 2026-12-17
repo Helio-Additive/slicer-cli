@@ -1,7 +1,7 @@
-// Parts of references/BambuStudio/src/slic3r/GUI/GLCanvas3D.cpp at 56a57d0,
+// Parts of references/BambuStudio/src/slic3r/GUI/GLCanvas3D.cpp at 7aff212,
 // for the plate pictures: the static function the official command line calls
-// (GLCanvas3D::render_thumbnail_framebuffer, BambuStudio.cpp 8355, 8389, 8458,
-// 8463) and the ones it calls. They are free functions here, as GLCanvas3D.hpp
+// (GLCanvas3D::render_thumbnail_framebuffer, BambuStudio.cpp 8870, 8905, 8975,
+// 8980) and the ones it calls. They are free functions here, as GLCanvas3D.hpp
 // needs the app. Edits, marked "slicer-cli:": the plate's build volume is
 // passed in, where the upstream asks the PartPlateList (slicer-cli has no
 // PartPlate); the ExtraThumbData argument and the branches and the pass the
@@ -22,7 +22,7 @@ std::array<float, 4> adjust_color_for_rendering(const std::array<float, 4> &colo
 namespace Slic3r {
 namespace GUI {
 
-// GLCanvas3D.cpp 12399-12414
+// GLCanvas3D.cpp 12400-12415
 static bool is_volume_in_plate_boundingbox(const GLVolume &v, int plate_idx, const BoundingBoxf3 &plate_build_volume)
 {
     bool ret = v.printable;
@@ -44,7 +44,7 @@ static void _render_thumbnail_internal(ThumbnailData& thumbnail_data, const Thum
     const std::vector<BoundingBoxf3>& plate_build_volumes, ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<std::array<float, 4>>& extruder_colors,
     const std::shared_ptr<GLShaderProgram>& shader, Camera::EType camera_type, Camera::ViewAngleType camera_view_angle_type, bool for_picking, bool ban_light);
 
-// GLCanvas3D.cpp 7970-8066
+// GLCanvas3D.cpp 7971-8067
 void render_thumbnail_framebuffer(const std::shared_ptr<OpenGLManager> &  p_ogl_manager,
                                               ThumbnailData &                         thumbnail_data,
                                               unsigned int                            w,
@@ -71,7 +71,7 @@ void render_thumbnail_framebuffer(const std::shared_ptr<OpenGLManager> &  p_ogl_
     const auto fb_type = Slic3r::GUI::OpenGLManager::get_framebuffers_type();
     BOOST_LOG_TRIVIAL(info) << boost::format("framebuffer_type: %1%") % Slic3r::GUI::OpenGLManager::framebuffer_type_to_string(fb_type).c_str();
     EMSAAType msaa_type = EMSAAType::Disabled;
-    const bool b_need_msaa = !for_picking;
+    const bool b_need_msaa = !for_picking && !thumbnail_params.disable_msaa;
     uint32_t samples = 0;
     if (fb_type != OpenGLManager::EFramebufferType::Unknown) {
         thumbnail_fb_name = "thumbnail_fb";
@@ -107,14 +107,14 @@ void render_thumbnail_framebuffer(const std::shared_ptr<OpenGLManager> &  p_ogl_
         thumbnail_fb.set_height(h);
     }
     // slicer-cli: the CLI's calls pass the default ExtraThumbData (GLVolumes,
-    // CanvasView3D), which takes the last branch of 8032-8041; the custom and
+    // CanvasView3D), which takes the last branch of 8033-8042; the custom and
     // assembly branches are left out.
     _render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes, model_objects, volumes, extruder_colors, shader, camera_type, camera_view_angle_type,
                                for_picking, ban_light);
 
     std::string write_to_framebuffer_name = thumbnail_fb_name;
     // slicer-cli: the FXAA pass for thumbnail_params.post_processing_enabled
-    // (8044-8049) is left out: the CLI's ThumbnailsParams leave it false
+    // (8045-8050) is left out: the CLI's ThumbnailsParams leave it false
     // (libslic3r/GCode/ThumbnailData.hpp 42).
 
     p_ogl_manager->read_pixel(write_to_framebuffer_name, 0, 0, w, h, EPixelFormat::RGBA, EPixelDataType::UByte, (void*)thumbnail_data.pixels.data());
@@ -134,7 +134,7 @@ void render_thumbnail_framebuffer(const std::shared_ptr<OpenGLManager> &  p_ogl_
     BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail prepare: finished");
 }
 
-// GLCanvas3D.cpp 12705-12928
+// GLCanvas3D.cpp 12706-12929
 static void _render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<std::array<float, 4>>& extruder_colors,

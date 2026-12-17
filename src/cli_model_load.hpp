@@ -16,6 +16,7 @@
 #include "libslic3r/PrintConfig.hpp"
 
 #include "cli_options.hpp"
+#include "cli_run_context.hpp"
 
 namespace slicer_cli {
 
@@ -30,12 +31,26 @@ enum class ThreeMfKind {
     Project,       // holds Metadata/project_settings.config (is_bbl_3mf true)
     GeometryOnly,  // holds no project settings, as the official CLI treats it
                    // (is_bbl_3mf false; BambuStudio.cpp 2075-2131 at 5873b5f),
-                   // or a settings file that names no printer
+                   // or a settings file that names no printer, or (on the
+                   // Bambu Studio engine) another app's project
     Unreadable,    // missing, or not a readable zip archive
 };
 
 /// Classify `path`. Only a .3mf is opened; every other path is NotA3mf.
 ThreeMfKind classify_3mf(const std::string& path);
+
+/// The app that saved a 3MF project when the Bambu Studio engine reads only
+/// its geometry: a project 3MF whose Application is not Bambu Studio's.
+/// Empty for any other file, and on the other engines.
+std::string other_app_project(const std::string& path);
+
+/// Another app's project whose filaments and mixed filaments the Bambu
+/// Studio engine takes, as Bambu Studio 2.9.2 does: the project is the run's
+/// only input, opened into an empty scene, its settings hold mixed
+/// filaments for at least two physical ones, and its colours are not the 3MF
+/// colour groups the app turns into a colour preview instead. Empty for any
+/// other file, and on the other engines.
+OtherAppMixedFilaments other_app_mixed_filaments(const CliOptions& o, const Slic3r::Model& model, const std::string& file);
 
 /// A model file kind slicer-cli can load on this engine.
 bool is_loadable_model_file(const std::string& path);

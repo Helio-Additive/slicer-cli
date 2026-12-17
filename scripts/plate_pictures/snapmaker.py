@@ -3,34 +3,34 @@ sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(_
 from port import *
 E='references/SnapmakerOrca/src/slic3r/GUI/'
 P='src/plate_pictures/snapmaker/'
-PIN='bac6fd5'
+PIN='e8f1aa0'
 import os
 os.makedirs(P, exist_ok=True)
 
 src=open(E+'GLCanvas3D.cpp').read().split('\n')
-it=rng(src,7101,7344)
+it=rng(src,7512,7755)
 it=sub(it,'void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 it=sub(it,'''    PartPlate* plate = partplate_list.get_plate(plate_idx);
     BoundingBoxf3 plate_build_volume = plate->get_build_volume();''','''    // slicer-cli: PartPlate::get_build_volume() of the plate, which the caller makes (plate_pictures.cpp).
     BoundingBoxf3 plate_build_volume = plate_build_volumes[plate_idx];''')
-fb=rng(src,7346,7453)
+fb=rng(src,7757,7864)
 fb=sub(fb,'void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 fb=sub(fb,'render_thumbnail_internal(thumbnail_data, thumbnail_params, partplate_list,','render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes,')
-fe=rng(src,7455,7557)
+fe=rng(src,7866,7968)
 fe=sub(fe,'void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 fe=sub(fe,'render_thumbnail_internal(thumbnail_data, thumbnail_params, partplate_list,','render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes,')
 fe=sub(fe,'glsafe(::glFramebufferTexture2D(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0));',
-       'glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7430 at f92a7c0')
+       'glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7439 at 74449c7')
 for t in (it,fb,fe):
     assert 'partplate_list' not in t.replace('was PartPlateList& partplate_list',''), t[:200]
     assert 'wxGetApp()' not in t.replace('//GLShaderProgram* shader = wxGetApp()','')
 out=f'''// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at {PIN},
 // for the plate pictures: the static functions the official command line calls
 // (GLCanvas3D::render_thumbnail_framebuffer and _ext, Snapmaker_Orca.cpp
-// 5617-5629, 5669-5681, 5753-5770) and render_thumbnail_internal. They are
+// 5621-5633, 5673-5685, 5757-5774) and render_thumbnail_internal. They are
 // free functions here, as GLCanvas3D.hpp needs the app. Edit, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
 // asks the PartPlateList (slicer-cli has no PartPlate); the _ext function
@@ -53,13 +53,13 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA& colors); /
 namespace Slic3r {{
 namespace GUI {{
 
-// GLCanvas3D.cpp 7101-7344
+// GLCanvas3D.cpp 7512-7755
 {it}
 
-// GLCanvas3D.cpp 7346-7453
+// GLCanvas3D.cpp 7757-7864
 {fb}
 
-// GLCanvas3D.cpp 7455-7557
+// GLCanvas3D.cpp 7866-7968
 {fe}
 
 }} // namespace GUI
@@ -69,21 +69,21 @@ open(P+'thumbnail_render.cpp','w').write(out)
 
 src=open(E+'3DScene.cpp').read().split('\n')
 body=''
-for a,b in [(41,69),(90,106),(108,199),(256,271),(295,325),(327,388),(390,574),(605,634)]:
+for a,b in [(41,69),(90,106),(108,199),(256,271),(295,325),(327,388),(390,584),(615,644)]:
     body+=f'\n// 3DScene.cpp {a}-{b}\n'+rng(src,a,b)+'\n'
 body+='''
-// slicer-cli: GLVolume::transformed_non_sinking_bounding_box (3DScene.cpp 576-603) left out: it reads the app's plater.
+// slicer-cli: GLVolume::transformed_non_sinking_bounding_box (3DScene.cpp 586-613) left out: it reads the app's plater.
 
-// slicer-cli: GLVolume::render (3DScene.cpp 636-649) is the desktop's draw path, which reads
+// slicer-cli: GLVolume::render (3DScene.cpp 646-659) is the desktop's draw path, which reads
 // the app's shader and model (wxGetApp); it is never called for a picture. Defined empty
 // because it is virtual (3DScene.hpp 359).
 void GLVolume::render()
 {
 }
 '''
-for a,b in [(651,786),(796,796),(855,960),(1111,1124)]:
+for a,b in [(661,818),(828,828),(887,992),(1143,1156)]:
     body+=f'\n// 3DScene.cpp {a}-{b}\n'+rng(src,a,b)+'\n'
-body+='''// slicer-cli: GLVolume::is_sinking (3DScene.cpp 788-794) left out: it reads the app's printer preset.
+body+='''// slicer-cli: GLVolume::is_sinking (3DScene.cpp 820-826) left out: it reads the app's printer preset.
 
 } // namespace Slic3r
 '''
@@ -95,7 +95,7 @@ body=sub(body,'''                mmuseg_models[idx].init_from(its_per_color[idx]
                 mmuseg_models[idx].init_from(its_per_color[idx]);''')
 out=f'''// Parts of references/SnapmakerOrca/src/slic3r/GUI/3DScene.cpp at {PIN}, for
 // the plate pictures: the GLVolumes the official command line loads
-// (GLVolumeCollection::load_object_volume, Snapmaker_Orca.cpp 5543) and draws
+// (GLVolumeCollection::load_object_volume, Snapmaker_Orca.cpp 5547) and draws
 // (GLVolume::simple_render, called by render_thumbnail_internal). Each block
 // below is the upstream text of the lines it names. Left out: the desktop's
 // draw and selection code, which needs the app (wxGetApp), and
@@ -133,11 +133,18 @@ s=f'''// Copied from references/SnapmakerOrca/src/slic3r/GUI/OpenGLManager.cpp a
 '''+s
 s=sub(s,'#include "GUI.hpp"\n#include "I18N.hpp"\n','// slicer-cli: GUI.hpp and I18N.hpp left out (wxWidgets).\n')
 a=s.index('#include <wx/glcanvas.h>'); b=s.index('namespace Slic3r {')
-s=s[:a]+'// slicer-cli: <wx/glcanvas.h>, <wx/msgdlg.h>, <wx/platinfo.h> and MacDarkMode.hpp left out.\n\n'+s[b:]
+s=s[:a]+'// slicer-cli: <wx/glcanvas.h>, <wx/msgdlg.h>, <wx/thread.h>, <wx/platinfo.h> and MacDarkMode.hpp left out,\n// with <algorithm> and <cassert>, which only the buffer queue below uses.\n\n'+s[b:]
 a=s.index('OpenGLManager::~OpenGLManager()'); b=s.index('bool OpenGLManager::init_gl(')
 s=s[:a]+'''OpenGLManager::~OpenGLManager()
 {
     m_shaders_manager.shutdown();
+
+    if (!m_pendingBufferDeletes.empty()) {
+        // No compatible canvas remains. The driver releases these buffers with the final shared context.
+        BOOST_LOG_TRIVIAL(warning) << m_pendingBufferDeletes.size()
+                                   << " pending buffer IDs will be released with the final OpenGL context";
+        m_pendingBufferDeletes.clear();
+    }
     // slicer-cli: no wxGLContext here.
 }
 
@@ -148,7 +155,9 @@ a=s.index('                BOOST_LOG_TRIVIAL(error) << "Unable to load shaders: 
 s=s[:a]+'                BOOST_LOG_TRIVIAL(error) << "Unable to load shaders: "<<error<< std::endl;\n                // slicer-cli: no message box (popup_error is false in the CLI).\n            }\n        }\n\n'+s[b:]
 a=s.index('wxGLContext* OpenGLManager::init_glcontext'); b=s.rindex('} // namespace GUI')
 s=s[:a]+'''// slicer-cli: init_glcontext, create_wxglcanvas and detect_multisample left out
-// (wxGLCanvas). With no canvas the multisample state stays Unknown, as in the
+// (wxGLCanvas), and the buffer delete queue (EnqueueBufferDeletes,
+// FlushPendingBufferDeletes), which only the desktop's paint tools and canvas
+// call (wxIsMainThread). With no canvas the multisample state stays Unknown, as in the
 // official command line, so can_multisample() is false.
 
 '''+s[b:]
@@ -209,7 +218,7 @@ s=open(E+'GLModel.cpp').read()
 s=f'''// Copied from references/SnapmakerOrca/src/slic3r/GUI/GLModel.cpp at {PIN}
 // for the plate pictures. Edit, marked "slicer-cli:": GLModel::render draws with
 // the shader in use, which the upstream asks the app for (wxGetApp(), whose
-// get_current_shader is its OpenGLManager's, GUI_App.hpp 781); here it asks the
+// get_current_shader is its OpenGLManager's, GUI_App.hpp 811); here it asks the
 // OpenGLManager the command line made (plate_pictures.cpp). Everything else is
 // the upstream text.
 '''+s

@@ -339,6 +339,12 @@ static void collect_plate_tool_changes(const Slic3r::Model& model,
     // skipped the scan, so its plate filament list never gains a tool-change
     // filament (references/SnapmakerOrca/src/slic3r/GUI/PartPlate.cpp:2083-2087
     // at bac6fd5).
+#ifdef ENGINE_BAMBU
+    // Tool changes do nothing in multi-diameter mode (PartPlate.cpp 1386 at
+    // 7aff212, CustomGCode::tool_changes_active).
+    if (!CustomGCode::tool_changes_active(full_config))
+        return;
+#endif
     if (const auto* color_option = dynamic_cast<const ConfigOptionStrings*>(full_config.option("filament_colour"))) {
         const int nums_extruders = (int)color_option->values.size();
         auto it = model.plates_custom_gcodes.find(plate_index);
@@ -435,7 +441,9 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
                                                       const Slic3r::BoundingBoxf3& plate_box,
                                                       const std::vector<Slic3r::BoundingBoxf>& exclude_boxes,
                                                       const Slic3r::Model* global_model,
-                                                      bool legacy_behavior) {
+                                                      bool legacy_behavior,
+                                                      int hotend_as_extruder_override,
+                                                      const std::vector<int>& plate_filaments) {
     using namespace Slic3r;
     Vec3d wipe_tower_size;
     double layer_height = 0.08f; // hard code layer height
@@ -509,6 +517,8 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
     }
 #ifdef ENGINE_ORCA
     (void) legacy_behavior;
+    (void) hotend_as_extruder_override;
+    (void) plate_filaments;
     double volume = wipe_volume * (extruder_count == 2 ? plate_extruder_size : (plate_extruder_size - 1));
     if (extruder_count == 2) volume += filament_change_volume * (int) (plate_extruder_size / 2);
 #else
@@ -520,9 +530,25 @@ Slic3r::Vec3d arrange_estimate_wipe_tower_size(const Slic3r::Model& model, const
     if (!legacy_behavior && plate_extruder_size == 1 && smooth_timelapse) filament_depth_count = 1;
     double volume = wipe_volume * filament_depth_count;
     if (extruder_count == 2) volume += filament_change_volume * (int) (plate_extruder_size / 2);
-    if (const auto* hotend_as_ext = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
-        hotend_as_ext && hotend_as_ext->value && plate_extruder_size >= 2 && filament_change_volume > 0)
+    // hotend_as_extruder_override: below 0 the config's handle_hotend_as_extruder,
+    // 0 off, above 0 on, for the machine --downward-check measures (PartPlate.cpp
+    // 2443-2456 at 7aff212).
+    bool handle_hotend_as_extruder = false;
+    if (hotend_as_extruder_override < 0) {
+        const auto* hotend_as_ext = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+        handle_hotend_as_extruder = hotend_as_ext && hotend_as_ext->value;
+    } else {
+        handle_hotend_as_extruder = hotend_as_extruder_override > 0;
+    }
+    if (handle_hotend_as_extruder && plate_extruder_size >= 2 && filament_change_volume > 0)
         volume += filament_change_volume * (plate_extruder_size - 1);
+    // The height the tower is sized for, shared with Print::wipe_tower_data():
+    // in multi-diameter mode a plate whose nozzles keep the finer layer grid
+    // sizes for that grid (PartPlate.cpp 2389-2393, 2428-2429 at 7aff212;
+    // wipe_tower_estimate_layer_height, PrintConfig.cpp 648). `plate_filaments`
+    // are the plate's filaments (get_extruders_under_cli); without them, as for
+    // the whole-run arrange, the layer height is used, as before.
+    layer_height = wipe_tower_estimate_layer_height(config, plate_filaments);
 #endif
     if (use_rib_wall) {
         depth = std::sqrt(volume / layer_height * extra_spacing);

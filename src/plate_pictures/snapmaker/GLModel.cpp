@@ -1,7 +1,7 @@
-// Copied from references/SnapmakerOrca/src/slic3r/GUI/GLModel.cpp at bac6fd5
+// Copied from references/SnapmakerOrca/src/slic3r/GUI/GLModel.cpp at e8f1aa0
 // for the plate pictures. Edit, marked "slicer-cli:": GLModel::render draws with
 // the shader in use, which the upstream asks the app for (wxGetApp(), whose
-// get_current_shader is its OpenGLManager's, GUI_App.hpp 781); here it asks the
+// get_current_shader is its OpenGLManager's, GUI_App.hpp 811); here it asks the
 // OpenGLManager the command line made (plate_pictures.cpp). Everything else is
 // the upstream text.
 #include "libslic3r/libslic3r.h"
@@ -602,6 +602,23 @@ void GLModel::reset()
         m_render_data.vbo_id = 0;
     }
 
+    ClearRenderData();
+}
+
+void GLModel::DetachGpuBuffers(std::vector<unsigned int>& bufferIds)
+{
+    if (m_render_data.vbo_id != 0)
+        bufferIds.push_back(m_render_data.vbo_id);
+    if (m_render_data.ibo_id != 0)
+        bufferIds.push_back(m_render_data.ibo_id);
+
+    m_render_data.vbo_id = 0;
+    m_render_data.ibo_id = 0;
+    ClearRenderData();
+}
+
+void GLModel::ClearRenderData()
+{
     m_render_data.vertices_count = 0;
     m_render_data.indices_count  = 0;
     m_render_data.texCoordBoundsValid = false;

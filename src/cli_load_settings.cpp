@@ -28,6 +28,13 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
+#ifdef ENGINE_BAMBU
+#include "CLIUtils.hpp"   // references/BambuStudio/src at 7aff212
+#endif
+#ifndef ENGINE_ORCA
+#include "libslic3r/FilamentRemapper.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#endif
 
 #include "cli_events.hpp"
 #include "cli_nozzle_diameter.hpp"
@@ -831,6 +838,8 @@ struct PrinterCompatibility {
     // The printer changed to one with another number of extruders: whether a
     // prime tower is needed is the new printer's question, not the maker's.
     bool tower_follows_printer = false;
+    // --switch-process replaced the process (BambuStudio.cpp 1926 at 7aff212).
+    bool process_switched = false;
     std::vector<std::string> maker_settings_kept, maker_settings_not_kept;
     std::map<std::string, std::string> maker_values_not_kept;
     // The project's own system printer and process, in full, when the shipped
@@ -950,6 +959,31 @@ static StepResult read_filament_settings_files(LoadedSettingsPresets& presets,
     std::string default_load_fila_name, default_load_fila_id, default_filament_file, default_filament_inherit;
     DynamicPrintConfig default_load_fila_config;
 #ifndef ENGINE_ORCA
+    // resolve_user_filament_config (CLIUtils.cpp 463-489 at 7aff212, called at
+    // BambuStudio.cpp 2879 and 2941): a user filament's per-variant values are
+    // extended from its system parent in filament_full, then its nil values
+    // are filled from the parent, or from the option default without one.
+    // The parent is read from this engine's profiles, as before.
+    const auto resolve_user_filament = [&profiles_dir](DynamicPrintConfig& config, const std::string& inherits) {
+        DynamicPrintConfig parent_config;
+        bool has_parent = false;
+        if (!inherits.empty()) {
+            const std::string parent_path = full_preset_path("filament_full", inherits);
+            if (boost::filesystem::exists(parent_path)) {
+                std::string ptype, pname, pid, pfrom, pwhy;
+                has_parent = !load_settings_file(profiles_dir, parent_path, parent_config, ptype, pname, pid, pfrom, pwhy) &&
+                             ptype == "filament";
+            }
+            if (has_parent)
+                for (const auto& opt_key : filament_options_with_variant) {
+                    ConfigOption* opt = config.option(opt_key);
+                    ConfigOption* parent_opt = parent_config.option(opt_key);
+                    if (opt && parent_opt)
+                        static_cast<ConfigOptionVectorBase*>(opt)->set_with_default(static_cast<const ConfigOptionVectorBase*>(parent_opt));
+                }
+        }
+        fill_nil_filament_values(config, has_parent ? &parent_config : nullptr);
+    };
     // filament_diameter_map (B 2673-2690 at v02.09.01.70): the nozzle
     // diameter each filament prints with. A map given on the command line
     // (--filament-diameter-map) wins; without one every loaded slot takes the
@@ -963,6 +997,9 @@ static StepResult read_filament_settings_files(LoadedSettingsPresets& presets,
         : (facts.current_printer_system_name.empty() ? facts.current_printer_name : facts.current_printer_system_name);
     filaments.machine_nozzle_diameter = default_filament_nozzle_diameter(machine_preset_name, machine_config);
     std::string default_filament_diameter;
+    const bool preserve_slot_diameters = o.given_flag("estimate_mode") && o.cli.opt_bool("estimate_mode") &&
+                                         supports_multi_nozzle_diameter_mode(presets.load_machine_config) &&
+                                         multi_nozzle_diameter_mode_enabled(m_print_config);
 #endif
     if (use_first_fila_as_default) {
         for (int index = 0; index < filaments.load_filament_count; index++) {
@@ -974,8 +1011,12 @@ static StepResult read_filament_settings_files(LoadedSettingsPresets& presets,
                     return fail(ret, why);
                 if (config_type != "filament")
                     return fail(CLI_CONFIG_FILE_ERROR, file + " is not a filament file; give it with --load-filaments");
-                if (config_from == "User" || config_from == "user")
+                if (config_from == "User" || config_from == "user") {
                     default_filament_inherit = config.option<ConfigOptionString>("inherits", true)->value;
+#ifndef ENGINE_ORCA
+                    resolve_user_filament(config, default_filament_inherit);   // B 2879 at 7aff212
+#endif
+                }
                 default_filament_file    = file;
                 default_load_fila_name   = config_name;
                 default_load_fila_id     = filament_id;
@@ -1036,30 +1077,24 @@ static StepResult read_filament_settings_files(LoadedSettingsPresets& presets,
             if (config_from == "User" || config_from == "user") {
                 inherits = config.option<ConfigOptionString>("inherits", true)->value;
 #ifndef ENGINE_ORCA
-                // B 2526-2546: the per-variant values a user filament leaves
-                // out come from its system parent in filament_full.
-                if (!inherits.empty()) {
-                    const std::string parent_path = full_preset_path("filament_full", inherits);
-                    if (boost::filesystem::exists(parent_path)) {
-                        DynamicPrintConfig parent_config;
-                        std::string ptype, pname, pid, pfrom, pwhy;
-                        if (!load_settings_file(profiles_dir, parent_path, parent_config, ptype, pname, pid, pfrom, pwhy) && ptype == "filament") {
-                            for (const auto& opt_key : filament_options_with_variant) {
-                                ConfigOption* opt = config.option(opt_key);
-                                ConfigOption* parent_opt = parent_config.option(opt_key);
-                                if (opt && parent_opt)
-                                    static_cast<ConfigOptionVectorBase*>(opt)->set_with_default(static_cast<const ConfigOptionVectorBase*>(parent_opt));
-                            }
-                        }
-                    }
-                }
+                resolve_user_filament(config, inherits);
 #endif
             }
 #ifndef ENGINE_ORCA
-            // B 2802-2805: no command-line map, so the slot takes the machine's diameter.
+            // B 2802-2805: no command-line map, so the slot takes the machine's
+            // diameter, unless --estimate-mode keeps a multi-diameter project's
+            // slot diameter that the loaded preset still supports
+            // (B 2768-2771, 2945-2955 at 7aff212).
             if (!filaments.cli_has_map && !filaments.machine_nozzle_diameter.empty() && dia_map != nullptr &&
-                static_cast<size_t>(index) < dia_map->values.size())
-                dia_map->values[index] = filaments.machine_nozzle_diameter;
+                static_cast<size_t>(index) < dia_map->values.size()) {
+                const std::string& raw = dia_map->values[index];
+                bool keep = false;
+                if (preserve_slot_diameters && !raw.empty() && raw.find(';') == std::string::npos && std::atof(raw.c_str()) > 0.)
+                    if (const auto* compatible = config.option<ConfigOptionStrings>("compatible_printers"))
+                        keep = filament_supported_diameters(compatible->values).count(format_diameter_to_str(std::atof(raw.c_str()))) > 0;
+                if (!keep)
+                    dia_map->values[index] = filaments.machine_nozzle_diameter;
+            }
 #endif
             filaments.load_filaments_inherit.push_back(inherits);
             filaments.load_filaments_id.push_back(filament_id);
@@ -1432,21 +1467,37 @@ static StepResult check_process_compatibility(const LoadedSettingsPresets& prese
 }
 
 static StepResult check_mixed_nozzle_diameters(LoadedFilamentSettings& filaments,
-        const ProjectFacts& facts, DynamicPrintConfig& m_print_config, DynamicPrintConfig& m_extra_config,
-        int filament_count) {
+        const LoadedSettingsPresets& presets, const ProjectFacts& facts, DynamicPrintConfig& m_print_config,
+        DynamicPrintConfig& m_extra_config, int filament_count, bool& is_multi_nozzle_diameter_mode) {
+    is_multi_nozzle_diameter_mode = false;
 #ifndef ENGINE_ORCA
-    // Mixed nozzle diameters (B 3289-3401 at v02.09.01.70). The project's
+    // Mixed nozzle diameters (B 3456-3573 at 7aff212). The project's
     // multi_nozzle_diameter_mode decides, or the command line's, which wins
-    // over the project's as every setting flag does: off forces every map
-    // slot to the machine's diameter; on needs at least two selected
-    // diameters, one per loaded filament, each among the diameters the
-    // filament's compatible_printers name. Input that states no mode is left
-    // as it is.
+    // over the project's as every setting flag does and is written into the
+    // run's settings here (3459-3466). A printer without multi-diameter rules
+    // slices in single-diameter mode, as the app opens the project on it
+    // (3467-3475). Off forces every map slot to the machine's diameter; on
+    // needs each loaded filament's diameter among the ones its
+    // compatible_printers name. Input that states no mode is left as it is.
     {
-        const auto* file_multi_mode = m_print_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
-        if (const auto* cli_multi_mode = m_extra_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode"))
-            file_multi_mode = cli_multi_mode;
-        const bool multi_nozzle_diameter_mode = file_multi_mode != nullptr && file_multi_mode->value;
+        auto* multi_mode = m_print_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
+        auto* cli_multi_mode = m_extra_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
+        if (cli_multi_mode != nullptr) {
+            multi_mode        = m_print_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode", true);
+            multi_mode->value = cli_multi_mode->value;
+        }
+        const DynamicPrintConfig& machine_config = !presets.new_printer_name.empty() ? presets.load_machine_config : m_print_config;   // 2839-2840
+        if (multi_mode != nullptr && multi_mode->value && !supports_multi_nozzle_diameter_mode(machine_config)) {
+            multi_mode->value = false;
+            if (cli_multi_mode != nullptr)
+                cli_multi_mode->value = false;
+            emit({{"event", "config_normalized"}, {"tag", "MultiNozzleDiameterModeOff"},
+                  {"message", "The printer does not offer multi-diameter mode, so the project slices in "
+                              "single-diameter mode, as Bambu Studio opens it on that printer"}});
+        }
+        is_multi_nozzle_diameter_mode = multi_mode != nullptr && multi_mode->value;
+        const auto* file_multi_mode = multi_mode;
+        const bool multi_nozzle_diameter_mode = is_multi_nozzle_diameter_mode;
         if (file_multi_mode != nullptr && !file_multi_mode->value) {
             if (!filaments.machine_nozzle_diameter.empty()) {
                 auto* forced_map = m_print_config.option<ConfigOptionStrings>("filament_diameter_map", true);
@@ -1456,13 +1507,8 @@ static StepResult check_mixed_nozzle_diameters(LoadedFilamentSettings& filaments
                 forced_map->values.assign(slot_count, filaments.machine_nozzle_diameter);
             }
         } else if (multi_nozzle_diameter_mode) {
-            const std::set<std::string> used_diameters = selected_filament_map_diameters(m_print_config);
-            if (used_diameters.size() < 2)
-                return fail(CLI_MULTI_NOZZLE_DIAMETER_INVALID,
-                            "The project has multi_nozzle_diameter_mode on, but filament_diameter_map selects " +
-                                std::to_string(used_diameters.size()) +
-                                " nozzle diameter(s); give each filament its nozzle diameter with --filament-diameter-map"
-                                " (two or more different ones), or turn the mode off");
+            // A map of one diameter is taken from 7aff212 on: upstream dropped
+            // the refusal (1a0e2f59, B 3495-3498).
             // The official CLI always loads its filaments from files (3330-3338);
             // a project sliced as it is keeps the map the desktop wrote with
             // its own filaments, so only loaded files are checked against it,
@@ -1523,8 +1569,9 @@ static StepResult apply_project_printer_switch(LoadedSettingsPresets& presets,
     out.upward_machines = compatibility.upward_compatible_printers;
 
     // The "(auto)" process the exported project carries after a printer change
-    // (B 3049-3095; O 2585-2632).
-    if (is_bbl_3mf && compatibility.machine_switch) {
+    // (B 3049-3095; O 2585-2632). Not after --switch-process replaced the
+    // process (BambuStudio.cpp 3713-3715 at 7aff212).
+    if (is_bbl_3mf && compatibility.machine_switch && !compatibility.process_switched) {
         const Preset* current_preset = nullptr;
         for (const Preset* p : project_presets)
             if (p && p->name == facts.current_process_name) {
@@ -1868,7 +1915,9 @@ static StepResult switch_process_extruder_variants(LoadedSettingsPresets& preset
         const std::string& profiles_dir, DynamicPrintConfig& m_print_config, std::string& why,
         std::vector<std::string>& different_settings, int current_print_variant_count,
         std::vector<std::string>& print_compatible_printers, std::vector<std::string>& new_extruder_variants) {
-    if (compatibility.machine_switch) {
+    // Skipped after --switch-process: the new system process is the new
+    // printer's already (BambuStudio.cpp 4124-4126 at 7aff212).
+    if (compatibility.machine_switch && !compatibility.process_switched) {
         print_compatible_printers.push_back(presets.new_printer_system_name);
         const std::string old_setting = different_settings[0];
         if (old_setting.empty())
@@ -2467,6 +2516,97 @@ static StepResult calculate_filament_flush_matrix(const MergedExtruders& merged_
     return {};
 }
 
+#ifndef ENGINE_ORCA
+/// Sidebar::auto_calc_flushing_volumes_internal (BambuStudio Plater.cpp
+/// 10267-10383 at 7aff212) on the run's settings: the flush volumes from and
+/// to one filament on one nozzle, from the filaments' colours and ids. A
+/// mixed filament is never flushed, so its row and column stay. As there, a
+/// flush from the filament into a support filament is left as it was.
+static void auto_calc_flushing_volumes_internal(DynamicPrintConfig& config, int modify_id, int extruder_id) {
+    const auto* is_mixed = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto mixed = [is_mixed](int idx) {
+        return is_mixed != nullptr && idx >= 0 && size_t(idx) < is_mixed->values.size() && is_mixed->values[idx];
+    };
+    if (mixed(modify_id))
+        return;
+    const auto* colour_opt = config.option<ConfigOptionStrings>("filament_colour");
+    auto* matrix_opt       = config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    const auto* nozzles    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (colour_opt == nullptr || matrix_opt == nullptr || nozzles == nullptr)
+        return;
+    const size_t extruder_nums = nozzles->values.size();
+    const auto* dataset_opt = config.option<ConfigOptionIntsNullable>("nozzle_flush_dataset");
+    const int nozzle_flush_dataset =
+        dataset_opt && extruder_id >= 0 && extruder_id < int(dataset_opt->values.size()) ? dataset_opt->values[extruder_id] : 0;
+    const std::vector<double> init_matrix = get_flush_volumes_matrix(matrix_opt->values, extruder_id, extruder_nums);
+    const std::vector<std::string>& colours = colour_opt->values;
+    const std::vector<int> min_flush_volumes = get_min_flush_volumes(config, size_t(extruder_id), colours.size());
+    std::vector<std::string> filament_ids;
+    if (const auto* ids = config.option<ConfigOptionStrings>("filament_ids"))
+        filament_ids = ids->values;
+    const auto get_filament_id = [&filament_ids](int idx) {
+        return idx >= 0 && idx < int(filament_ids.size()) ? filament_ids[idx] : std::string();
+    };
+    // is_support_filament (GUI_App.cpp 9498-9523): the filament preset's own
+    // flag. Its PLA and PETG rule asks the plater's objects, which are none
+    // while the app loads the file that adds these filaments.
+    const auto* support_opt = config.option<ConfigOptionBools>("filament_is_support");
+    const auto is_support = [support_opt](int idx) {
+        return support_opt != nullptr && idx >= 0 && size_t(idx) < support_opt->values.size() && support_opt->values[idx];
+    };
+    std::vector<double> matrix = init_matrix;
+    const unsigned int number_of_extruders = (unsigned int)(std::sqrt(init_matrix.size()) + 0.001);
+    const int n = int(colours.size());
+    if (modify_id < 0 || modify_id >= n)
+        return;
+    const auto volume = [&](int from, int to, int min_flush) {
+        unsigned char a[4] = {}, b[4] = {};
+        parse_color4(colours[from], a);
+        parse_color4(colours[to], b);
+        FlushVolCalculator calculator(min_flush, g_max_flush_volume, nozzle_flush_dataset);
+        return calculator.calc_flush_vol(get_filament_id(from), get_filament_id(to), a[3], a[0], a[1], a[2], b[3], b[0], b[1], b[2]);
+    };
+    for (int i = 0; i < n; ++i) {
+        if (mixed(i))
+            continue;
+        // from to modify
+        if (i != modify_id) {
+            const int min_flush_from = i < int(min_flush_volumes.size()) ? min_flush_volumes[i] : 0;
+            int flushing_volume = 0;
+            if (is_support(modify_id))
+                flushing_volume = g_flush_volume_to_support;
+            else {
+                flushing_volume = std::max(0, volume(i, modify_id, min_flush_from));
+                if (is_support(i))
+                    flushing_volume = std::max(flushing_volume, g_min_flush_volume_from_support);
+            }
+            const size_t at = size_t(number_of_extruders) * i + modify_id;
+            if (at < matrix.size())
+                matrix[at] = flushing_volume;
+        }
+        // modify to to
+        if (i != modify_id && !is_support(i)) {
+            const int min_flush_mod = modify_id < int(min_flush_volumes.size()) ? min_flush_volumes[modify_id] : 0;
+            int flushing_volume = std::max(0, volume(modify_id, i, min_flush_mod));
+            if (is_support(modify_id))
+                flushing_volume = std::max(flushing_volume, g_min_flush_volume_from_support);
+            const size_t at = size_t(number_of_extruders) * modify_id + i;
+            if (at < matrix.size())
+                matrix[at] = flushing_volume;
+        }
+    }
+    set_flush_volumes_matrix(matrix_opt->values, matrix, extruder_id, extruder_nums);
+}
+
+void auto_calc_flushing_volumes(DynamicPrintConfig& config, int filament_idx) {
+    // Sidebar::auto_calc_flushing_volumes (Plater.cpp 10221-10254): every
+    // nozzle of the printer.
+    const auto* nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+    for (int eidx = 0; nozzles != nullptr && eidx < int(nozzles->values.size()); ++eidx)
+        auto_calc_flushing_volumes_internal(config, filament_idx, eidx);
+}
+#endif
+
 static StepResult merge_filament_colours_and_flush_volumes(LoadedSettingsPresets& presets,
         LoadedFilamentSettings& filaments, const MergedExtruders& merged_extruders,
         const ProjectFacts& facts, DynamicPrintConfig& m_print_config, DynamicPrintConfig& m_extra_config,
@@ -2668,6 +2808,12 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
 #endif
     const bool is_bbl_3mf = facts.is_bbl_3mf;
     std::string why;
+    // The project's layer height, for --switch-process when the old system
+    // process states none (BambuStudio.cpp 2319-2321 at 7aff212).
+    double project_layer_height = 0.;
+    if (const auto* layer_height_opt = m_print_config.option<ConfigOptionFloat>("layer_height"))
+        project_layer_height = layer_height_opt->value;
+    (void)project_layer_height;
 
     LoadedSettingsPresets presets;
     presets.profiles_dir = profiles_dir;
@@ -2729,11 +2875,100 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
 
     if (auto step = check_process_compatibility(presets, compatibility, facts, m_print_config); step.code)
         return step;
-    if (auto step = check_mixed_nozzle_diameters(filaments, facts, m_print_config,
-            m_extra_config, filament_count); step.code)
+    bool is_multi_nozzle_diameter_mode = false;
+    if (auto step = check_mixed_nozzle_diameters(filaments, presets, facts, m_print_config,
+            m_extra_config, filament_count, is_multi_nozzle_diameter_mode); step.code)
         return step;
+#ifndef ENGINE_ORCA
+    // A system process read in multi-diameter mode holds the multi-diameter
+    // first-layer line widths, as the app's system process presets do there
+    // (B 3576-3586 at 7aff212).
+    const bool multi_nozzle_process_values = uses_multi_nozzle_initial_layer_line_width(
+        !presets.new_printer_name.empty() ? presets.load_machine_config : m_print_config, is_multi_nozzle_diameter_mode);
+    auto apply_multi_nozzle_process_values = [multi_nozzle_process_values](DynamicPrintConfig& system_process) {
+        if (multi_nozzle_process_values)
+            for (const char* opt_key : multi_nozzle_initial_layer_line_width_keys)
+                system_process.option<ConfigOptionFloat>(opt_key, true)->value = multi_nozzle_initial_layer_line_width;
+    };
+    if (!presets.load_process_config.empty() && (presets.new_process_name.empty() || presets.new_process_config_is_system))
+        apply_multi_nozzle_process_values(presets.load_process_config);
+#endif
     if (auto step = check_estimate_printer_switch(presets, facts, estimate_mode); step.code)
         return step;
+#ifndef ENGINE_ORCA
+    // --switch-process (BambuStudio.cpp 3618-3710 at 7aff212): a project moved
+    // to another printer takes that printer's system process of the same
+    // layer height, and keeps the settings its maker changed. Anything that
+    // fails keeps the project's process and the default printer switch.
+    std::string matched_process_name;
+    std::vector<std::string> orig_print_extruder_variants;
+    out.process_switch_enabled = o.given_flag("switch_process") && cfg.opt_bool("switch_process");
+    if (out.process_switch_enabled) {
+        std::string switch_reason;
+        if (!is_bbl_3mf)
+            switch_reason = "not_bbl_3mf";
+        else if (!presets.new_process_name.empty())
+            switch_reason = "process_specified";
+        else if (!compatibility.machine_switch)
+            switch_reason = "no_machine_switch";
+        else if (presets.load_process_config.empty())
+            switch_reason = "no_system_process";
+        out.process_switch_from = facts.current_process_system_name;
+        if (switch_reason.empty()) {
+            // The old system process's layer height; the project's may be the maker's.
+            double target_layer_height = project_layer_height;
+            if (const auto* layer_height_opt = presets.load_process_config.option<ConfigOptionFloat>("layer_height"))
+                target_layer_height = layer_height_opt->value;
+            const std::string process_full_dir = resources_dir() + "/profiles/BBL/process_full/";
+            const ProcessMatchResult match_result = match_process_by_layer_height(process_full_dir, presets.new_printer_system_name,
+                target_layer_height, facts.current_process_system_name, presets.new_default_process_name);
+            switch_reason = match_result.reason;
+            if (!match_result.name.empty()) {
+                const std::string file_path = process_full_dir + match_result.name + ".json";
+                DynamicPrintConfig config;
+                std::string config_type, config_name, filament_id, config_from, load_why;
+                const int ret = load_settings_file(profiles_dir, file_path, config, config_type, config_name, filament_id,
+                                                   config_from, load_why);
+                if (ret || config_type != "process" || config_from != "system") {
+                    switch_reason = "load_failed";
+                } else {
+                    load_default_gcodes_to_config(config, Preset::TYPE_PRINT);
+                    apply_multi_nozzle_process_values(config);
+                    std::vector<std::string> print_extruder_variants;
+                    if (const auto* variant_opt = m_print_config.option<ConfigOptionStrings>("print_extruder_variant"))
+                        print_extruder_variants = variant_opt->values;
+                    if (print_extruder_variants.empty())
+                        print_extruder_variants.push_back("Direct Drive Standard");
+                    const std::string process_different_settings =
+                        facts.current_different_settings.empty() ? std::string() : facts.current_different_settings[0];
+                    const std::set<std::string> keep_keys =
+                        compute_process_switch_keep_keys(process_different_settings, skip_modified_gcodes, gcodes_key_set);
+                    std::vector<std::string> kept_keys;
+                    std::vector<int> variant_index;
+                    if (merge_process_to_new_preset(m_print_config, &presets.load_process_config, config, keep_keys, kept_keys,
+                                                    variant_index)) {
+                        switch_reason = "merge_failed";
+                    } else {
+                        compatibility.process_switched = true;
+                        matched_process_name = config_name;
+                        presets.load_process_config = std::move(config);
+                        orig_print_extruder_variants = std::move(print_extruder_variants);
+                        out.process_variant_index = std::move(variant_index);
+                        out.process_switch_to = matched_process_name;
+                        out.process_switch_kept_keys = std::move(kept_keys);
+                    }
+                }
+            }
+        }
+        out.process_switched = compatibility.process_switched;
+        out.process_switch_reason = switch_reason;
+        emit({{"event", "config_normalized"}, {"tag", out.process_switched ? "ProcessSwitched" : "ProcessNotSwitched"},
+              {"from", out.process_switch_from}, {"to", out.process_switch_to}, {"reason", switch_reason},
+              {"message", out.process_switched
+                              ? "--switch-process: the process is now " + matched_process_name + ", the new printer's of the same layer height"
+                              : "--switch-process: the project keeps its process (" + switch_reason + ")"}});
+    }
+#endif
     if (auto step = apply_project_printer_switch(presets, compatibility, facts,
             m_print_config, project_presets, out, is_bbl_3mf); step.code)
         return step;
@@ -2789,6 +3024,34 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
     // The process into the print settings (B 3340-3406; O 2881-2945).
     int current_print_variant_count = facts.current_print_variant_count;
     std::vector<std::string>& print_compatible_printers = m_print_config.option<ConfigOptionStrings>("print_compatible_printers", true)->values;
+#ifndef ENGINE_ORCA
+    if (compatibility.process_switched) {
+        // The matched process is merged already; only the preset bookkeeping
+        // is left (BambuStudio.cpp 3963-3998 at 7aff212).
+        const std::vector<std::string>& kept_keys = out.process_switch_kept_keys;
+        current_print_variant_count = int(m_print_config.option<ConfigOptionStrings>("print_extruder_variant", true)->values.size());
+        print_compatible_printers = presets.load_process_config.option<ConfigOptionStrings>("compatible_printers", true)->values;
+        if (kept_keys.empty()) {
+            different_settings[0] = "";
+            inherits_group[0] = "";
+            m_print_config.set("print_settings_id", matched_process_name, true);
+        } else {
+            const std::string preset_name =
+                ((facts.current_process_name == facts.current_process_system_name) ? matched_process_name : facts.current_process_name) + "(auto)";
+            different_settings[0] = Slic3r::escape_strings_cstyle(kept_keys);
+            inherits_group[0] = matched_process_name;
+            m_print_config.set("print_settings_id", preset_name, true);
+            // A project-embedded preset, so the app can load the process.
+            auto switched_preset = std::make_shared<Preset>(Preset::TYPE_PRINT, preset_name);
+            switched_preset->config.apply_only(m_print_config, Preset::print_options());
+            switched_preset->config.option<ConfigOptionStrings>("compatible_printers", true)->values = print_compatible_printers;
+            switched_preset->config.option<ConfigOptionString>("inherits", true)->value = matched_process_name;
+            switched_preset->config.set("print_settings_id", preset_name, true);
+            switched_preset->is_project_embedded = true;
+            out.new_preset = switched_preset;
+        }
+    } else
+#endif
     if (auto step = merge_process_preset_values(presets, compatibility,
             m_print_config, up_config_to_date, skip_modified_gcodes,
             different_settings, inherits_group, new_variant_index,
@@ -2804,6 +3067,12 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
     read_extruder_variant_names(merged_extruders, m_print_config, new_nozzle_volume_type, new_extruder_variants);
     std::vector<NozzleVolumeType> current_nozzle_volume_type;
     record_current_nozzle_variants(facts, m_print_config, out, current_nozzle_volume_type);
+#ifndef ENGINE_ORCA
+    // After --switch-process the object settings map from the project's own
+    // variants (BambuStudio.cpp 4116-4122 at 7aff212).
+    if (compatibility.process_switched)
+        out.current_print_extruder_variants = orig_print_extruder_variants;
+#endif
 
     if (auto step = switch_process_extruder_variants(presets, merged_extruders,
             compatibility, facts, profiles_dir, m_print_config, why,
@@ -2811,6 +3080,22 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
             print_compatible_printers, new_extruder_variants); step.code)
         return step;
 
+#ifndef ENGINE_ORCA
+    // --old-to-new-filament-map: the loaded presets are the new list, kept for
+    // the remap, and the filament merge is skipped (BambuStudio.cpp 3064-3077,
+    // 4190 at 7aff212).
+    const auto* old_to_new_map_opt = cfg.option<ConfigOptionInts>("old_to_new_filament_map");
+    const bool cli_filament_remap = o.given_flag("old_to_new_filament_map") && old_to_new_map_opt &&
+                                    !old_to_new_map_opt->values.empty();
+    if (cli_filament_remap && filaments.load_filament_count > 0) {
+        out.remap_new_filament_presets = filaments.load_filaments_config;
+        out.remap_new_filament_names   = filaments.load_filaments_name;
+        out.remap_new_filament_ids     = filaments.load_filaments_id;
+    }
+#else
+    const bool cli_filament_remap = false;
+#endif
+    if (!cli_filament_remap)
     if (auto step = merge_filament_preset_values(filaments, m_print_config,
             up_config_to_date, skip_modified_gcodes, filament_count,
             different_settings, inherits_group); step.code)
@@ -2876,7 +3161,18 @@ void update_object_configs_after_switch(const ProjectFacts& facts, const Setting
     if (!merge.machine_switch)
         return;
     const int current_print_variant_count = int(merge.current_print_extruder_variants.size());
-    if (facts.current_extruder_count == merge.new_extruder_count && current_print_variant_count == merge.new_printer_variant_count)
+    // After --switch-process the object settings follow the process's own
+    // variant mapping, needed only when it is not the identity
+    // (BambuStudio.cpp 4633-4643 at 7aff212).
+    bool object_variants_changed = false;
+    if (merge.process_switched) {
+        object_variants_changed = merge.process_variant_index.size() != merge.current_print_extruder_variants.size();
+        for (size_t i = 0; !object_variants_changed && i < merge.process_variant_index.size(); ++i)
+            object_variants_changed = merge.process_variant_index[i] != int(i);
+    } else
+        object_variants_changed = facts.current_extruder_count != merge.new_extruder_count ||
+                                  current_print_variant_count != merge.new_printer_variant_count;
+    if (!object_variants_changed)
         return;
     auto update = [&](DynamicPrintConfig& c) {
 #ifdef ENGINE_SNAPMAKER
@@ -2884,8 +3180,13 @@ void update_object_configs_after_switch(const ProjectFacts& facts, const Setting
         // engine has no variant tables to remap.
         (void) c;
 #else
+#ifdef ENGINE_BAMBU
+        c.update_values_from_multi_to_multi_2(merge.current_print_extruder_variants, merge.new_printer_extruder_variants,
+                                              print_config, print_options_with_variant, merge.process_variant_index);
+#else
         c.update_values_from_multi_to_multi_2(merge.current_print_extruder_variants, merge.new_printer_extruder_variants,
                                               print_config, print_options_with_variant);
+#endif
 #endif
     };
     for (ModelObject* object : model.objects) {
@@ -2910,6 +3211,127 @@ void update_object_configs_after_switch(const ProjectFacts& facts, const Setting
             }
         }
     }
+}
+
+StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge,
+                                DynamicPrintConfig& print_config, Model& model) {
+#ifndef ENGINE_ORCA
+    const auto* old_to_new_map_opt = o.cli.option<ConfigOptionInts>("old_to_new_filament_map");
+    if (!o.given_flag("old_to_new_filament_map") || !old_to_new_map_opt || old_to_new_map_opt->values.empty())
+        return {};
+    // BambuStudio.cpp 4819-4973 at 7aff212. The colours and the mixed layout
+    // are the command line's (m_config there, the setting flags as given
+    // here): the settings merge before this consumes filament_colour from
+    // the run's working copy (merge_filament_colours_and_flush_volumes).
+    const DynamicPrintConfig& extra = o.extra_config;
+    auto read_strings = [&](const char* key) {
+        const auto* opt = extra.option<ConfigOptionStrings>(key);
+        return opt ? opt->values : std::vector<std::string>();
+    };
+    auto read_bools = [&](const char* key) {
+        const auto* opt = extra.option<ConfigOptionBools>(key);
+        return opt ? opt->values : std::vector<unsigned char>();
+    };
+    FilamentRemapInput remap_input;
+    remap_input.colors           = read_strings("filament_colour");
+    remap_input.mixed_components = read_strings("filament_mixed_components");
+    remap_input.mixed_ratios     = read_strings("filament_mixed_sublayer_ratios");
+    remap_input.is_mixed         = read_bools("filament_is_mixed");
+    remap_input.mixed_gradient   = read_bools("filament_mixed_gradient");
+    remap_input.old_to_new_map   = old_to_new_map_opt->values;
+    const size_t n_new = remap_input.colors.size();
+    if (n_new == 0 || remap_input.is_mixed.size() != n_new)
+        return fail(CLI_INVALID_PARAMS, "--old-to-new-filament-map needs the new filament list: --filament-colour and "
+                                        "--filament-is-mixed with one value per new filament (" +
+                                            std::to_string(remap_input.colors.size()) + " colours, " +
+                                            std::to_string(remap_input.is_mixed.size()) + " filament_is_mixed values given)");
+    remap_input.types.assign(n_new, std::string());
+    if (remap_input.mixed_components.size() < n_new) remap_input.mixed_components.resize(n_new);
+    if (remap_input.mixed_ratios.size() < n_new) remap_input.mixed_ratios.resize(n_new);
+    if (remap_input.mixed_gradient.size() < n_new) remap_input.mixed_gradient.resize(n_new, 0);
+    remap_input.filament_presets.resize(n_new);
+    remap_input.filament_preset_names.resize(n_new);
+    remap_input.filament_ids.resize(n_new);
+    static const std::vector<DynamicPrintConfig> no_presets;
+    static const std::vector<std::string> no_names;
+    const auto& presets = merge ? merge->remap_new_filament_presets : no_presets;
+    const auto& names   = merge ? merge->remap_new_filament_names : no_names;
+    const auto& ids     = merge ? merge->remap_new_filament_ids : no_names;
+    if (presets.size() < n_new)
+        return fail(CLI_INVALID_PARAMS, "--old-to-new-filament-map: --load-filaments gives " + std::to_string(presets.size()) +
+                                            " filament presets for " + std::to_string(n_new) +
+                                            " new filaments; give one per new filament, and --load-defaultfila to fill empty and mixed slots");
+    // Physical slots take their preset's type; mixed ones copy their first
+    // component's preset.
+    for (size_t i = 0; i < n_new; ++i) {
+        if (remap_input.is_mixed[i]) continue;
+        remap_input.filament_presets[i]      = presets[i];
+        remap_input.filament_preset_names[i] = i < names.size() ? names[i] : std::string();
+        remap_input.filament_ids[i]          = i < ids.size() ? ids[i] : std::string();
+        const auto* tp = remap_input.filament_presets[i].option<ConfigOptionStrings>("filament_type");
+        remap_input.types[i] = (tp && !tp->values.empty()) ? tp->values.front() : std::string("PLA");
+    }
+    for (size_t i = 0; i < n_new; ++i) {
+        if (!remap_input.is_mixed[i]) continue;
+        const auto comps = parse_mixed_components(remap_input.mixed_components[i]);
+        if (comps.empty() || comps[0] < 1 || comps[0] > n_new || remap_input.is_mixed[comps[0] - 1])
+            return fail(CLI_INVALID_PARAMS, "--old-to-new-filament-map: mixed filament " + std::to_string(i + 1) +
+                                                " names no physical filament as its first component (filament_mixed_components)");
+        const size_t src = comps[0] - 1;
+        remap_input.filament_presets[i]      = remap_input.filament_presets[src];
+        remap_input.filament_preset_names[i] = remap_input.filament_preset_names[src];
+        remap_input.filament_ids[i]          = remap_input.filament_ids[src];
+        if (remap_input.types[i].empty()) remap_input.types[i] = remap_input.types[src];
+    }
+    if (model.objects.empty())
+        return fail(CLI_INVALID_PARAMS, "--old-to-new-filament-map remaps a project's filaments; the run loaded no model");
+    const FilamentRemapResult remap_ret = remap_project_filaments(model, print_config, remap_input);
+    if (!remap_ret.success)
+        return fail(CLI_INVALID_PARAMS, "--old-to-new-filament-map: the remap failed: " + remap_ret.error);
+    // The routing lists the remap reset, back from the command line, one per
+    // new filament.
+    auto reapply_routing_ints = [&](const char* key, int fill) {
+        const auto* src = extra.option<ConfigOptionInts>(key);
+        if (!src) return;
+        std::vector<int> vals = src->values;
+        vals.resize(n_new, fill);
+        print_config.option<ConfigOptionInts>(key, true)->values = std::move(vals);
+    };
+    reapply_routing_ints("filament_map", 1);
+    reapply_routing_ints("filament_nozzle_map", 0);
+    reapply_routing_ints("filament_volume_map", (int)NozzleVolumeType::nvtStandard);
+    for (const char* k : {"filament_map_mode", "filament_mixed_gradient_range", "filament_mixed_gradient_curve"})
+        if (const ConfigOption* src = extra.option(k))
+            print_config.set_key_value(k, src->clone());
+    // inherits_group / different_settings_to_system: process, the new
+    // filaments, printer.
+    {
+        auto& inherits_group = print_config.option<ConfigOptionStrings>("inherits_group", true)->values;
+        const std::string process_inherit = inherits_group.empty() ? std::string() : inherits_group.front();
+        const std::string printer_inherit = inherits_group.size() >= 2 ? inherits_group.back() : std::string();
+        inherits_group.assign(n_new + 2, std::string());
+        inherits_group[0] = process_inherit;
+        inherits_group[n_new + 1] = printer_inherit;
+        auto& different_settings = print_config.option<ConfigOptionStrings>("different_settings_to_system", true)->values;
+        const std::string process_diff = different_settings.empty() ? std::string() : different_settings.front();
+        const std::string printer_diff = different_settings.size() >= 2 ? different_settings.back() : std::string();
+        different_settings.assign(n_new + 2, std::string());
+        different_settings[0] = process_diff;
+        different_settings[n_new + 1] = printer_diff;
+    }
+    const std::map<std::string, std::string> validity = print_config.validate(true);
+    if (!validity.empty()) {
+        std::string list;
+        for (const auto& [key, why] : validity)
+            list += (list.empty() ? "" : "; ") + key + ": " + why;
+        return fail(CLI_INVALID_VALUES_IN_3MF, "--old-to-new-filament-map: the remapped settings are not valid: " + list);
+    }
+    emit({{"event", "config_normalized"}, {"tag", "FilamentsRemapped"}, {"filament_count", (int)n_new},
+          {"message", "The project's filaments were remapped to the " + std::to_string(n_new) + " filaments the command line gives"}});
+#else
+    (void)o; (void)merge; (void)print_config; (void)model;
+#endif
+    return {};
 }
 
 StepResult apply_custom_gcodes(const CliOptions& o, int plate_to_slice, Model& model) {
@@ -3038,6 +3460,17 @@ StepResult load_downward_printers(const CliOptions& o, const ProjectFacts& facts
         printer.name = config_name;
 #ifndef ENGINE_ORCA
         printer.max_nozzle_count = machine_max_nozzle_count(config);
+        // BambuStudio.cpp 5605-5611 at 7aff212.
+        if (const auto* nozzles = config.option<ConfigOptionFloatsNullable>("nozzle_diameter"))
+            if (!nozzles->values.empty())
+                printer.extruder_count = (int)nozzles->values.size();
+        if (const auto* hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder"))
+            printer.handle_hotend_as_extruder = hotend_as_extruder->value;
+        // machine_supports_tpu285 (BambuStudio.cpp 1550-1566 at 7aff212).
+        if (const auto* variants = config.option<ConfigOptionStrings>("printer_extruder_variant"))
+            for (const std::string& variant : variants->values)
+                if (variant.find("TPU285") != std::string::npos)
+                    printer.supports_tpu285 = true;
 #endif
         const Pointfs printable_area = config.option<ConfigOptionPoints>("printable_area", true)->values;
         const Pointfs exclude_area   = config.option<ConfigOptionPoints>("bed_exclude_area", true)->values;

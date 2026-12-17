@@ -34,6 +34,19 @@ struct DownwardRun {
     std::vector<std::string> printers, failed;
     bool sequence_plate = false;
     bool multi_nozzle_diameters = false;
+    std::vector<std::string> no_tpu285;
+};
+
+/// Another app's project whose physical filaments and mixed filaments the
+/// Bambu Studio engine takes, as Bambu Studio 2.9.2 does when it opens such a
+/// project alone (other_app_mixed_filaments, cli_model_load.hpp). Empty when
+/// the app would not take them.
+struct OtherAppMixedFilaments {
+    std::vector<std::string> colours;   // filament_colour of the physical slots, as the file states them
+    std::vector<std::string> types;     // filament_type of the physical slots; may be shorter
+    std::string definitions;            // mixed_filament_definitions
+    size_t mixes = 0;                   // the mixed filaments the app makes from them
+    bool empty() const { return mixes == 0; }
 };
 
 struct CliRunContext {
@@ -51,6 +64,9 @@ struct CliRunContext {
     // The settings the named presets resolve to, computed once per run (loading a
     // profiles tree takes seconds) and applied to every plate.
     std::unique_ptr<Slic3r::DynamicPrintConfig> g_preset_config;
+    // Set while the named presets are resolved again for another app's
+    // project with mixed filaments (add_filaments_the_model_uses).
+    OtherAppMixedFilaments g_other_app_mixed;
 
     // --load-assemble-list: the list's plates and objects, built once per run
     // before the plate loop (as BambuStudio.cpp 2165-2188 builds them before
@@ -112,11 +128,11 @@ struct CliRunContext {
 
 #endif
 
-#if defined(ENGINE_SNAPMAKER) || defined(ENGINE_ORCA)
     /// Whether this file was made by BambuStudio, so BambuStudio's own meaning of a
-    /// value applies to it and no one else's. Set from the maker check.
+    /// value applies to it and no one else's. Set from the maker check (on the
+    /// Bambu Studio build: a Bambu project, which result.json's process_switch
+    /// reason reads).
     bool g_file_made_by_bambustudio = false;
-#endif
     RunStagingFolders run_staging;
 };
 

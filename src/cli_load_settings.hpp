@@ -125,10 +125,29 @@ struct SettingsMerge {
     // OrcaSlicer.cpp 3267-3277). This command line seeds the engine defaults
     // first, so the option's presence alone does not say it.
     bool project_has_filament_colour = true;
+    // --switch-process (Bambu Studio 2.9.2, CLIUtils.hpp 45-66 at 7aff212):
+    // what result.json's "process_switch" reports, and, when switched, the
+    // project's print_extruder_variant before the switch and the new-to-old
+    // variant index the object settings are mapped by.
+    bool process_switch_enabled = false, process_switched = false;
+    std::string process_switch_from, process_switch_to, process_switch_reason;
+    std::vector<std::string> process_switch_kept_keys;
+    std::vector<int> process_variant_index;
+    // --old-to-new-filament-map: the --load-filaments presets describe the new
+    // filament list, kept here for apply_filament_remap (BambuStudio.cpp
+    // 2828-2833, 3064-3077 at 7aff212).
+    std::vector<Slic3r::DynamicPrintConfig> remap_new_filament_presets;
+    std::vector<std::string> remap_new_filament_names, remap_new_filament_ids;
 };
 
 /// True when the command line asks for any of the merge's inputs.
 bool wants_settings_merge(const CliOptions& o);
+
+/// Bambu Studio's automatic flush volumes for one filament the app added or
+/// changed, on every nozzle (Sidebar::auto_calc_flushing_volumes, Plater.cpp
+/// 10221-10383 at 7aff212): `config` holds the run's settings with the
+/// filaments' colours. Not on the OrcaSlicer and Snapmaker Orca builds.
+void auto_calc_flushing_volumes(Slic3r::DynamicPrintConfig& config, int filament_idx);
 
 /// The merge itself, on `print_config` (the official m_print_config), with
 /// `extra_config` the settings given as flags (filament_colour is read and
@@ -146,6 +165,15 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts,
 /// (BambuStudio.cpp 3968-4011; OrcaSlicer.cpp 3462-3505).
 void update_object_configs_after_switch(const ProjectFacts& facts, const SettingsMerge& merge,
                                         const Slic3r::DynamicPrintConfig& print_config, Slic3r::Model& model);
+
+/// --old-to-new-filament-map (slicer_cli only): the project's filaments become
+/// the list the command line describes (--filament-colour, the
+/// filament_is_mixed / filament_mixed_* settings, one --load-filaments preset
+/// per new slot), and every object, part, paint and tool change follows the
+/// map (BambuStudio.cpp 4819-4973 at 7aff212, remap_project_filaments).
+/// `merge` is the settings merge, or null when the run merged none.
+StepResult apply_filament_remap(const CliOptions& o, const SettingsMerge* merge,
+                                Slic3r::DynamicPrintConfig& print_config, Slic3r::Model& model);
 
 /// Every filament slot loaded with --load-filaments is one filament: the
 /// prime tower goes off, unless wrapping detection with an exclusion area or
@@ -176,6 +204,14 @@ struct DownwardPrinter {
     // v02.09.01.70): with mixed nozzle diameters, a printer that cannot hold
     // every diameter the project uses fails the check (5218-5258).
     int    max_nozzle_count = 1;
+    // The machine's printer_extruder_variant names TPU285
+    // (machine_supports_tpu285, BambuStudio.cpp 1550-1566 at 7aff212).
+    bool   supports_tpu285 = false;
+    // Physical extruders (nozzle_diameter count) and handle_hotend_as_extruder,
+    // for the tower estimate of a target of another extruder model
+    // (BambuStudio.hpp 109-114, BambuStudio.cpp 5605-5611 at 7aff212).
+    int    extruder_count = 1;
+    bool   handle_hotend_as_extruder = false;
 };
 
 /// The machine files of --downward-settings, or with none the printer's list
