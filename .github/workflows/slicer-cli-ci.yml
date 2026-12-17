@@ -86,7 +86,7 @@ jobs:
           # share of the machine's memory.
           if jq -e 'index("helio-linux")' <<<"$idle" >/dev/null 2>&1; then
             linux='["self-hosted","helio-linux"]'
-            container='{"image":"ubuntu:22.04","options":"--memory=8500m --memory-swap=8500m"}'
+            container='{"image":"ubuntu:22.04","options":"--memory=7g --memory-swap=7g"}'
           fi
           if jq -e 'index("helio-windows")' <<<"$idle" >/dev/null 2>&1; then
             windows='["self-hosted","helio-windows"]'
@@ -854,11 +854,11 @@ jobs:
         # ubuntu-22.04 has 4, windows-2022 has 4. Use 4 across the matrix
         # (extra jobs queue, not contend) to keep the BBS source compile
         # (~1500 .cpp files) under an hour.
-        # The project's Linux machine builds the three engines at once, 4 jobs
-        # each inside an 8.5 GB container share (OrcaSlicer at 5 jobs went past
-        # 8 GB).
+        # The project's Linux machine builds the three engines at once, 2 jobs
+        # each inside a 7 GB container share: measured there, every engine at
+        # 4 jobs went past 8.3 GB and the machine keeps about 23 GB free.
         if: runner.os != 'Windows'
-        run: cmake --build build --config Release --parallel 4
+        run: cmake --build build --config Release --parallel ${{ runner.environment == 'self-hosted' && 2 || 4 }}
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 16
