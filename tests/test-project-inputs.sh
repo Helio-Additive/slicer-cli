@@ -24,7 +24,12 @@
 #   - the "needs support" warning states the layers and heights without support;
 #   - the result states the start routine's time on its own;
 #   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
-#   - --convert-unit says when it converted nothing.
+#   - --convert-unit says when it converted nothing;
+#   - an exported project keeps the plate pictures that still show its plates,
+#     and gets the official command line's pictures where it has none (a
+#     painted part's too);
+#   - each plate's picture, and each plate's G-code thumbnail, shows that
+#     plate's objects.
 # Usage: tests/test-project-inputs.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
 set -euo pipefail
 # Python prints file and object names as UTF-8 on every system (Windows defaults to cp1252).
@@ -658,19 +663,95 @@ convert_case bambu "$B" "$X1C"
 [ -z "$S" ] || convert_case snapmaker "$S" "$U1"
 
 # --- 15. an exported project keeps its plate pictures only while they show it -
-pictures_case() {   # NAME BINARY PRINTER
-    local e=$1 bin=$2 printer=$3
+# A picture that no longer shows its plate is dropped; a sliced plate without
+# one gets the pictures the official command line draws, unless OpenGL cannot
+# start here (PlatePicturesNotDrawn says why) or --no-plate-pictures is given.
+# pictures.py 3MF NAME...: each named PNG's width, height and the share of its
+# pixels that are drawn (alpha > 0), as "name:w:h:share"; "name:missing" when
+# the 3MF lacks it. A PNG of 8-bit RGBA, as the engines write them.
+cat > pictures.py <<'PYEOF'
+import struct, sys, zipfile, zlib
+def rgba(data):
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, idat, w, h = 8, b"", 0, 0
+    while pos < len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8]); body = data[pos + 8:pos + 8 + n]; pos += 12 + n
+        if kind == b"IHDR":
+            w, h, depth, ctype = struct.unpack(">IIBB", body[:10]); assert (depth, ctype) == (8, 6), (depth, ctype)
+        elif kind == b"IDAT":
+            idat += body
+    raw, stride, prev, out = zlib.decompress(idat), w * 4, bytearray(w * 4), []
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - 4] if x >= 4 else 0; b = prev[x]; c = prev[x - 4] if x >= 4 else 0
+            p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            line[x] = (line[x] + (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]) & 255
+        out.append(bytes(line)); prev = line
+    return w, h, out
+if __name__ == "__main__":
+    z = zipfile.ZipFile(sys.argv[1])
+    for name in sys.argv[2:]:
+        if name not in z.namelist():
+            print(name + ":missing"); continue
+        w, h, rows = rgba(z.read(name))
+        drawn = sum(1 for row in rows for i in range(3, len(row), 4) if row[i])
+        print("%s:%d:%d:%.3f" % (name, w, h, drawn / float(w * h)))
+PYEOF
+# picture_files NAME: the run's 3MF picture report, one line per file.
+picture_files() {
+    python3 pictures.py "$1/out/p.3mf" Metadata/plate_1.png Metadata/plate_1_small.png Metadata/plate_no_light_1.png \
+        Metadata/top_1.png Metadata/pick_1.png > "$1/pictures.txt" 2>&1 || true
+}
+# drawn_ok NAME: the run drew plate 1's pictures: 512 x 512 and not blank,
+# named in the plate's settings. Or OpenGL did not start and the run said why.
+drawn_ok() {
+    picture_files "$1"
+    python3 - "$1" <<'PYEOF'
+import json, sys, zipfile
+name = sys.argv[1]
+events = [json.loads(l[len("[[SLICER_EVENT]] "):]) for l in open(name + "/stdout", encoding="utf-8", errors="replace") if l.startswith("[[SLICER_EVENT]] ")]
+tags = {e.get("tag") for e in events}
+r = json.load(open(name + "/out/result.json", encoding="utf-8"))
+if "PlatePicturesNotDrawn" in tags:
+    e = [x for x in events if x.get("tag") == "PlatePicturesNotDrawn"][0]
+    assert e["reason"] and "--no-plate-pictures" in e["reason"] and r["plates_without_pictures"] == [1], e
+    print("  %s: no OpenGL here: %s" % (name, e["reason"][:160]))
+    sys.exit(0)
+assert "PlatePicturesDrawn" in tags and r["plates_with_drawn_pictures"] == [1] and r["plates_without_pictures"] == [], (sorted(t for t in tags if t), r.get("plates_without_pictures"))
+lines = dict(l.strip().split(":", 1) for l in open(name + "/pictures.txt"))
+for f in ("Metadata/plate_1.png", "Metadata/plate_no_light_1.png"):
+    w, h, share = lines[f].split(":")
+    assert (w, h) == ("512", "512") and float(share) > 0.01, (f, lines[f])
+w, h, share = lines["Metadata/plate_1_small.png"].split(":")
+assert (w, h) == ("128", "128"), lines["Metadata/plate_1_small.png"]
+config = zipfile.ZipFile(name + "/out/p.3mf").read("Metadata/model_settings.config").decode()
+assert 'key="thumbnail_file" value="Metadata/plate_1.png"' in config, config[:400]
+PYEOF
+}
+pictures_case() {   # NAME BINARY PRINTER FILAMENT
+    local e=$1 bin=$2 printer=$3 filament=$4
     run $e-pictures-kept "$bin" "$FIXTURES/calib_base.3mf" --export-3mf p.3mf
-    check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags and [x for x in events if x.get("tag") == "PlatePicturesKept"][0]["plates_without_pictures"] == [] and r["plates_without_pictures"] == []' \
+    check $e-pictures-kept 'rc == 0 and "PlatePicturesKept" in tags and "PlatePicturesDrawn" not in tags and [x for x in events if x.get("tag") == "PlatePicturesKept"][0]["plates_without_pictures"] == [] and r["plates_without_pictures"] == []' \
         "$e: an unchanged project's export did not keep its plate pictures"
+    # The kept picture is the input's, byte for byte.
+    python3 -c '
+import sys, zipfile
+a = zipfile.ZipFile(sys.argv[1]).read("Metadata/plate_1.png"); b = zipfile.ZipFile(sys.argv[2]).read("Metadata/plate_1.png")
+sys.exit(0 if a == b else 1)' "$FIXTURES/calib_base.3mf" $e-pictures-kept/out/p.3mf || fail "$e: a kept plate picture is not the input's"
     run $e-pictures-same "$bin" "$FIXTURES/calib_base.3mf" --scale 1 --rotate 0 --arrange 0 --export-3mf p.3mf
     check $e-pictures-same 'rc == 0 and "PlatePicturesKept" in tags' \
         "$e: --scale 1 --rotate 0, which change nothing, dropped the plate pictures"
     run $e-pictures-turned "$bin" "$FIXTURES/calib_base.3mf" --rotate 45 --arrange 0 --export-3mf p.3mf
-    check $e-pictures-turned 'rc == 0 and "NoPlatePictures" in tags and "PlatePicturesKept" not in tags' \
+    check $e-pictures-turned 'rc == 0 and "PlatePicturesKept" not in tags' \
         "$e: a turned project's export kept plate pictures of the model as it stood"
-    # Only the top and pick pictures, no main one: the plate has no picture
-    # in both reports.
+    drawn_ok $e-pictures-turned || fail "$e: a turned project's plate was not drawn again"
+    python3 -c '
+import sys, zipfile
+a = zipfile.ZipFile(sys.argv[1]).read("Metadata/plate_1.png"); n = zipfile.ZipFile(sys.argv[2]).namelist()
+b = zipfile.ZipFile(sys.argv[2]).read("Metadata/plate_1.png") if "Metadata/plate_1.png" in n else b""
+sys.exit(0 if a != b else 1)' "$FIXTURES/calib_base.3mf" $e-pictures-turned/out/p.3mf || fail "$e: a turned project's export shipped the input's picture"
+    # Only the top and pick pictures, no main one: the main one is drawn.
     python3 - "$FIXTURES/calib_base.3mf" top-only.3mf <<'PYEOF'
 import copy, re, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as zout:
@@ -683,8 +764,9 @@ with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[2], "w", zipf
         zout.writestr(copy.copy(item), data)
 PYEOF
     run $e-pictures-top "$bin" top-only.3mf --export-3mf p.3mf
-    check $e-pictures-top 'rc == 0 and "PlatePicturesKept" not in tags and "NoPlatePictures" in tags and r["plates_without_pictures"] == [1]' \
+    check $e-pictures-top 'rc == 0 and "PlatePicturesKept" not in tags' \
         "$e: a plate with only its top picture was reported as keeping its pictures"
+    drawn_ok $e-pictures-top || fail "$e: a plate with no main picture did not get one"
     # A thumbnail_file whose PNG the 3MF does not hold: the writer drops it.
     # A second, empty plate: the writer writes it too, with no picture.
     python3 - "$FIXTURES/calib_base.3mf" no-png.3mf two-plates.3mf <<'PYEOF'
@@ -705,19 +787,136 @@ with zipfile.ZipFile(sys.argv[1]) as zin, \
         two.writestr(copy.copy(item), data)
 PYEOF
     run $e-pictures-nopng "$bin" no-png.3mf --export-3mf p.3mf
-    check $e-pictures-nopng 'rc == 0 and "PlatePicturesKept" not in tags and "NoPlatePictures" in tags and r["plates_without_pictures"] == [1]' \
+    check $e-pictures-nopng 'rc == 0 and "PlatePicturesKept" not in tags' \
         "$e: a plate whose picture file is missing from the 3MF was reported as keeping its picture"
+    drawn_ok $e-pictures-nopng || fail "$e: a plate whose picture file was missing did not get one"
     run $e-pictures-plate1 "$bin" two-plates.3mf --export-3mf p.3mf
-    check $e-pictures-plate1 'rc == 0 and "PlatePicturesKept" in tags and r["plates_without_pictures"] == [2]' \
+    check $e-pictures-plate1 'rc == 0 and "PlatePicturesKept" in tags and r["plates_without_pictures"] == [2] and "slices" in msg["PlatePicturesKept"]' \
         "$e: a --slice 1 export did not list the other plate it writes without a picture"
     run $e-pictures-stl "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf
-    check $e-pictures-stl 'rc == 0 and [x for x in events if x.get("tag") == "NoPlatePictures"][0]["plates_without_pictures"] == [1] and r["plates_without_pictures"] == [1] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
-        "$e: an STL's export did not name the plate without a picture and how to add one"
-    pass "$e drops plate pictures after a transform and says how to add one"
+    check $e-pictures-stl 'rc == 0 and "NoPlatePictures" not in tags or "PlatePicturesNotDrawn" in tags' \
+        "$e: an STL's export said it has no picture although OpenGL started"
+    drawn_ok $e-pictures-stl || fail "$e: an STL's export has no plate pictures"
+    # A painted part whose paint uses one state of the many the engine keeps:
+    # the states no facet uses are skipped, the picture is still drawn.
+    run $e-pictures-paint "$bin" prusa-paint.3mf --printer-preset "$printer" --filament-preset "$filament" --filament-preset "$filament" --export-3mf p.3mf
+    check $e-pictures-paint 'rc == 0 and used == [1, 2]' "$e: a painted project did not slice with its paint"
+    drawn_ok $e-pictures-paint || fail "$e: a painted project's export has no plate pictures"
+    # --no-plate-pictures: nothing drawn, and the run says how to add one.
+    run $e-pictures-off "$bin" cube.stl --printer-preset "$printer" --export-3mf p.3mf --no-plate-pictures
+    check $e-pictures-off 'rc == 0 and "PlatePicturesDrawn" not in tags and r["plates_without_pictures"] == [1] and "plates_with_drawn_pictures" in r and r["plates_with_drawn_pictures"] == [] and "--no-plate-pictures" in msg["NoPlatePictures"] and "Metadata/plate_N.png" in msg["NoPlatePictures"] and "thumbnail_file" in msg["NoPlatePictures"]' \
+        "$e: --no-plate-pictures drew a picture, or did not say how to add one"
+    pass "$e keeps plate pictures that show the plate and draws the others"
 }
-pictures_case bambu "$B" "$X1C"
-[ -z "$O" ] || pictures_case orca "$O" "$X1C"
-[ -z "$S" ] || pictures_case snapmaker "$S" "$U1"
+pictures_case bambu "$B" "$X1C" "$X1C_FIL"
+[ -z "$O" ] || pictures_case orca "$O" "$X1C" "$X1C_FIL"
+[ -z "$S" ] || pictures_case snapmaker "$S" "$U1" "$U1_FIL"
+
+# --- 16. each plate's picture shows that plate's objects -------------------
+# Two plates from an assemble list: a 15 x 15 x 80 mm tower on plate 1, an
+# 80 x 80 x 4 mm slab on plate 2. In the plate pictures, and in the G-code
+# thumbnails BambuStudio's command line draws for a printer that is not a
+# Bambu Lab one (BambuStudio.cpp 7738-7746 at 56a57d0), plate 1's drawn part
+# is taller than wide and plate 2's wider than tall. A plate past the first
+# once got its G-code thumbnail from plate 1's area, so it showed the tower.
+# shape.py FILE [NAME]: the drawn part of FILE's picture as "w:h:share:aspect"
+# (aspect = drawn width / drawn height); FILE is a G-code (its largest
+# thumbnail) or a 3MF (its picture NAME). "none": no picture; "blank": empty.
+cat > shape.py <<'PYEOF'
+import base64, re, sys, zipfile
+from pictures import rgba
+def png():
+    if len(sys.argv) > 2:
+        z = zipfile.ZipFile(sys.argv[1])
+        return z.read(sys.argv[2]) if sys.argv[2] in z.namelist() else None
+    text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+    blocks = re.findall(r"^; thumbnail begin \d+x\d+ \d+\n(.*?)^; thumbnail end", text, re.M | re.S)
+    data = [base64.b64decode("".join(l[2:].strip() for l in b.splitlines())) for b in blocks]
+    return max(data, key=len) if data else None
+data = png()
+if data is None:
+    print("none"); sys.exit(0)
+w, h, rows = rgba(data)
+pts = [(i // 4, y) for y, row in enumerate(rows) for i in range(3, len(row), 4) if row[i]]
+if not pts:
+    print("blank"); sys.exit(0)
+xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+print("%d:%d:%.3f:%.2f" % (w, h, len(pts) / float(w * h), (max(xs) - min(xs) + 1) / float(max(ys) - min(ys) + 1)))
+PYEOF
+python3 - <<'PYEOF'
+import json
+def box(path, sx, sy, h):
+    v = [(x, y, z) for z in (0, h) for y in (0, sy) for x in (0, sx)]
+    f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for a, b, c in f:
+            o.write("facet normal 0 0 0\nouter loop\n")
+            for i in (a, b, c): o.write("vertex %g %g %g\n" % v[i])
+            o.write("endloop\nendfacet\n")
+        o.write("endsolid t\n")
+box("tower.stl", 15, 15, 80)
+box("slab.stl", 80, 80, 4)
+json.dump({"plates": [
+    {"plate_name": "tower", "need_arrange": True, "objects": [{"path": "tower.stl", "count": 1, "filaments": [1]}]},
+    {"plate_name": "slab", "need_arrange": True, "objects": [{"path": "slab.stl", "count": 1, "filaments": [1]}]}]},
+    open("tower-slab.json", "w"))
+PYEOF
+# The Creality K1C, a printer of another maker, for the BambuStudio build:
+# its OrcaSlicer presets in the package, flattened over their parents. The
+# filament's start and end G-code are OrcaSlicer's syntax, so they are left
+# out. The package's resources: beside the binary or one level up.
+RES="$(cd "$(dirname "$B")" && pwd -P)/resources"
+[ -d "$RES/profiles-orca" ] || RES="$(cd "$(dirname "$B")/.." && pwd -P)/resources"
+python3 - "$RES/profiles-orca/Creality" <<'PYEOF'
+import json, os, sys
+vendor = sys.argv[1]
+def flat(kind, fname, out, drop=()):
+    by_name = {}
+    for root, _, files in os.walk(os.path.join(vendor, kind)):
+        for f in files:
+            if f.endswith(".json"):
+                d = json.load(open(os.path.join(root, f), encoding="utf-8")); by_name[d.get("name", f[:-5])] = d
+    def resolve(d):
+        r = resolve(by_name[d["inherits"]]) if d.get("inherits") else {}
+        r.update(d); r.pop("inherits", None); return r
+    d = resolve(json.load(open(os.path.join(vendor, kind, fname), encoding="utf-8")))
+    for k in drop: d.pop(k, None)
+    d.update({"type": kind, "from": "system", "instantiation": "true"})
+    json.dump(d, open(out, "w", encoding="utf-8"), indent=1)
+flat("machine", "Creality K1C 0.4 nozzle.json", "k1c-machine.json")
+flat("process", "0.20mm Standard @Creality K1C 0.4 nozzle.json", "k1c-process.json")
+flat("filament", "CR-PLA @K1C-all.json", "k1c-filament.json", ("filament_start_gcode", "filament_end_gcode"))
+PYEOF
+# shape_ok NAME WHAT FILE [PICTURE]: plate 1's picture tall, plate 2's wide.
+# FILE and PICTURE hold "N" for the plate number.
+shape_ok() {
+    local name=$1 what=$2 file=$3 pic=${4:-} s1 s2
+    s1=$(python3 shape.py "$name/out/${file//N/1}" ${pic:+"${pic//N/1}"})
+    s2=$(python3 shape.py "$name/out/${file//N/2}" ${pic:+"${pic//N/2}"})
+    python3 - "$s1" "$s2" <<'PYEOF' || fail "$name: $what: plate 1 is \"$s1\" (a tower: aspect below 0.8), plate 2 is \"$s2\" (a slab: aspect above 1.1)"
+import sys
+a = [s.split(":") for s in sys.argv[1:3]]
+assert all(len(x) == 4 for x in a) and float(a[0][3]) < 0.8 and float(a[1][3]) > 1.1, a
+PYEOF
+}
+plate_shapes_case() {   # ENGINE BINARY PRINTER-ARGS...
+    local e=$1 bin=$2 before=$FAILS; shift 2
+    run $e-shapes "$bin" --load-assemble-list tower-slab.json "$@" --export-3mf p.3mf
+    check $e-shapes 'rc == 0' "$e: the two-plate assemble list did not slice"
+    if grep -q '"tag":"PlatePicturesNotDrawn"' $e-shapes/stdout; then
+        echo "  $e-shapes: no OpenGL here, the pictures are not checked"; return
+    fi
+    shape_ok $e-shapes "the 3MF plate pictures" p.3mf Metadata/plate_N.png
+    if [ $e = bambu ]; then
+        check $e-shapes '"GcodeThumbnailNotDrawn" not in tags' "$e: OpenGL drew the plate pictures but not the G-code thumbnails"
+        shape_ok $e-shapes "the G-code thumbnails" plate_N.gcode
+    fi
+    [ "$FAILS" != "$before" ] || pass "$e: each plate's picture shows that plate's objects"
+}
+plate_shapes_case bambu "$B" --load-settings "k1c-machine.json;k1c-process.json" --load-filaments k1c-filament.json
+[ -z "$O" ] || plate_shapes_case orca "$O" --printer-preset "$X1C"
+[ -z "$S" ] || plate_shapes_case snapmaker "$S" --printer-preset "$U1"
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }
 echo "PASS: project inputs"

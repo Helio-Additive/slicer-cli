@@ -39,10 +39,11 @@ const std::set<std::string>& orca_only_keys() {
 // Official flags this binary has but slicer-cli does not run, with the reason.
 const std::map<std::string, std::string>& not_supported() {
     static const std::map<std::string, std::string> why = {
-        // The official CLI renders plate pictures with OpenGL (GUI code);
-        // slicer-cli makes no pictures.
-        {"export_png",  "slicer-cli makes no pictures (the official CLI draws them with its GUI renderer)"},
-        {"camera_view", "slicer-cli makes no pictures (the official CLI draws them with its GUI renderer)"},
+        // The official CLI writes a plate's picture to a PNG file with these
+        // (BambuStudio.cpp 8753-8798); slicer-cli draws the pictures into the
+        // exported project only (cli_plate_pictures.cpp).
+        {"export_png",  "slicer-cli draws plate pictures into the sliced project only: slice with --export-3mf and read Metadata/plate_N.png from it"},
+        {"camera_view", "slicer-cli draws plate pictures into the sliced project only: slice with --export-3mf and read Metadata/plate_N.png from it"},
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
         // OrcaSlicer 2.5 makes these two reports with app code
         // (slic3r/Utils/MeshInspect.hpp and PaintCLI.hpp at f92a7c0), which

@@ -28,6 +28,7 @@ struct CliOptions {
     int  plate_id = 0;  // 0 = all plates (default); >0 = slice only that plate
     bool normalize_legacy_gcode = true;
     bool project_settings_as_saved = false;  // --project-settings-as-saved
+    bool no_plate_pictures = false;          // --no-plate-pictures
     // slicer-cli's own short setting flags (--infill, --perimeters, --nozzle,
     // --temp, --bed-temp), applied as they always were.
     std::map<std::string, std::string> overrides;
@@ -78,6 +79,8 @@ struct CliOptions {
     std::string printer_preset;
     std::string process_preset;
     std::vector<std::string> filament_presets;
+    // --user-presets PATH...: preset files, export archives, folders (cli_user_presets.cpp).
+    std::vector<std::string> user_presets;
     // --printer-preset ... on a project 3MF: the named presets are staged as
     // settings files, so the official merge runs for them exactly as it does
     // for --load-settings.
