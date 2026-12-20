@@ -245,10 +245,10 @@ mod tests {
     use serde_json::json;
 
     fn config(values: &[(&str, &str)]) -> DynamicPrintConfig {
-        let _ = libslic3r::engine::install(crate::ENGINE);
+        let _ = libslic3r::engine::install(&crate::ENGINE);
         let mut config = DynamicPrintConfig::full_print_config();
         for (key, value) in values {
-            config.set_deserialize_strict(key, value).unwrap();
+            config.set_deserialize_strict(key, value, false).unwrap();
         }
         config
     }

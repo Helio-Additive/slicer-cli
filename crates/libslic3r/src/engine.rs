@@ -941,7 +941,7 @@ mod bambu_pin {
             &self,
             _config: &mut crate::print_config::config_def::DynamicPrintConfig,
             _context: &mut crate::config::ConfigSubstitutionContext,
-        ) -> Vec<FlowTypeConversion> {
+        ) -> Vec<super::FlowTypeConversion> {
             Vec::new()
         }
         fn config_base_converts_fan_settings(&self) -> bool {

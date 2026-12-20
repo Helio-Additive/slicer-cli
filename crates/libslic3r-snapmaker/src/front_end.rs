@@ -130,16 +130,17 @@ pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
     }
 }
 
-/// cli_engine_events.cpp:247-304 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11305-11317).
+/// cli_engine_events.cpp:265-276 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11305-11317) with the
+/// setting each one is about; a key the application has no sentence for is put in words (292-299).
 pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
     match key {
         BED_TEMP_TOO_HIGH_THAN_FILAMENT => {
             let sentence = "The current hot bed temperature is relatively high. The nozzle may be clogged when printing this filament in a closed enclosure. Please open the front door and/or remove the upper glass.";
             format!("{}{sentence}", bed_temperature_detail(config, used_extruders))
         }
-        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.".to_owned(),
-        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.".to_owned(),
-        _ => key.to_owned(),
+        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged. (The printer's nozzle_type against the filament's required_nozzle_HRC.)".to_owned(),
+        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).".to_owned(),
+        _ => libslic3r::app_slice::engine_events::slice_warning_in_words(key),
     }
 }
 

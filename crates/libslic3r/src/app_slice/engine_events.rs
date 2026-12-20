@@ -62,13 +62,23 @@ pub(super) fn emit_slice_warnings(print: &Print) {
     }
 }
 
-/// cli_engine_events.cpp:247-266 `slice_warning_sentence`, Bambu Studio's words (Plater.cpp:11254-11270).
+/// cli_engine_events.cpp:248-264 `slice_warning_sentence`, Bambu Studio's words (Plater.cpp:11254-11270) with the
+/// setting each one is about; a key the application has no sentence for is put in words (292-299).
 pub fn slice_warning_sentence_bambu(key: &str) -> String {
     match key {
-        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged.",
-        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode.",
-        SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER => "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Please enable the prime tower, re-slice and print again.",
-        _ => key,
+        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged. (The printer's nozzle_type against the filament's required_nozzle_HRC.)".to_owned(),
+        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).".to_owned(),
+        SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER => "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).".to_owned(),
+        _ => slice_warning_in_words(key),
     }
-    .to_owned()
+}
+
+/// cli_engine_events.cpp:292-299: a key the application has no sentence for. It shows the bare key; this says it in
+/// words and keeps the key.
+pub fn slice_warning_in_words(key: &str) -> String {
+    let mut words = key.replace('_', " ");
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("The engine warns: {words} ({key}).")
 }

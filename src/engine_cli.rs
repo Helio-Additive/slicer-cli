@@ -349,6 +349,16 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     let failed = engine_failure;
     match extension(&request.input).as_str() {
         "stl" => {
+            // An STL that is not there: slicer_cli has its settings by the time its loader refuses the file
+            // (cli_load_slice_inputs.cpp 99-105), so the file comes before the settings this program asks for.
+            if request.config.is_none() && !request.input.is_file() {
+                let refusal = libslic3r::app_slice::ModelLoadRefusal {
+                    path: request.input.to_string_lossy().into_owned(),
+                    detail: None,
+                    code: libslic3r::utils::CLI_DATA_FILE_ERROR,
+                };
+                return Err((refusal.to_string(), 1));
+            }
             let config = request.config.as_deref().ok_or_else(|| {
                 (
                     format!(
