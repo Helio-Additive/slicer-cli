@@ -112,6 +112,7 @@ fn post_process_pre_heating_matches_the_pin() {
             extruder_max_nozzle_count: vec![1, 1],
             extruder_types: vec![ExtruderType::EtDirectDrive, ExtruderType::EtDirectDrive],
             nozzle_diameter: vec![0.4, 0.4],
+            header_lines: Vec::new(),
             filament_variant_rows: FilamentVariantRows {
                 nozzle_temp: nt,
                 pre_cooling_temp: pct,

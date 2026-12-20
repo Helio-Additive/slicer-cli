@@ -451,7 +451,7 @@ fn progress_markers_match_native() {
         processor.process_buffer(&input);
         processor.finalize(false);
         let mut offsets = Vec::new();
-        let text = processor.time_processor().post_process_first_pass(&input, Some(&mut offsets));
+        let text = processor.time_processor().post_process_first_pass(&input, Some(&mut offsets), &[]);
         assert_eq!(text, expected_text, "stealth={stealth}, input={input:?}");
         let ids: Vec<_> = processor.result().moves.iter().map(|m| {
             let added: u32 = offsets.iter().filter(|(line, _)| *line <= m.gcode_id).map(|(_, n)| *n).sum();
