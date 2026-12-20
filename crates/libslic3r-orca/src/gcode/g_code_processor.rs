@@ -766,7 +766,7 @@ impl GCodeProcessor {
         this
     }
 
-    /// GCodeProcessor.cpp:697-807 `void GCodeProcessor::apply_config(const PrintConfig& config)`
+    /// GCodeProcessor.cpp:3126-3292 `void GCodeProcessor::apply_config(const PrintConfig& config)`
     pub fn apply_config(&mut self, config: &DynamicPrintConfig) {
         self.apply_parser_config(config);
 
@@ -774,35 +774,43 @@ impl GCodeProcessor {
 
         self.m_single_extruder_multi_material = config.boolean("single_extruder_multi_material");
 
-        let extruders_count = config.floats("filament_diameter").len();
-        self.m_result.filaments_count = extruders_count;
+        let filament_count = config.floats("filament_diameter").len();
+        let extruders_count = filament_count;
+        self.m_result.filaments_count = filament_count;
 
         // Orca:
         self.m_is_xl_printer = is_xl_printer(config);
         self.m_preheat_time = config.float("preheat_time") as f32;
-        self.m_delta_temperature = config.int("delta_temperature");
         self.m_preheat_steps = config.int("preheat_steps");
         // sanity check
         if self.m_preheat_steps < 1 {
             self.m_preheat_steps = 1;
         }
-        self.m_result.backtrace_enabled =
-            self.m_preheat_time > 0.0 && (self.m_is_xl_printer || (!self.m_single_extruder_multi_material && extruders_count > 1));
+        self.m_result.backtrace_enabled = config.boolean("ooze_prevention")
+            && self.m_preheat_time > 0.0
+            && (self.m_is_xl_printer || (!self.m_single_extruder_multi_material && filament_count > 1));
 
         self.m_result.nozzle_hrc = config.int("nozzle_hrc");
-        self.m_result.nozzle_type = config.int("nozzle_type");
+        self.m_result.nozzle_type = config.int_at("nozzle_type", 0);
+
+        // 1 based idxs
+        let mut filament_map = config.ints("filament_map").to_vec();
+        // if filament map has wrong length, set filament to master extruder_id
+        filament_map.resize(filament_count, config.int("master_extruder_id"));
 
         self.m_extruder_temps.resize(extruders_count, 0.0);
-        let temperature = |key: &str, i: usize| config.flow_int(key, ConfigFlowDomain::Filament, i as u32) as f32;
+        let temperature = |key: &str, i: usize| config.int_at(key, i) as f32;
         let floats = |key: &str| (0..extruders_count).map(|i| config.float_at(key, i) as f32).collect::<Vec<_>>();
         let ints = |key: &str| (0..extruders_count).map(|i| config.int_at(key, i)).collect::<Vec<_>>();
         self.m_extruder_offsets = (0..extruders_count)
             .map(|i| {
-                let offset = config.point_at("extruder_offset", i);
+                let offset = config.point_at("extruder_offset", (filament_map[i] - 1) as usize);
                 [offset.x as f32, offset.y as f32, 0.0]
             })
             .collect();
         self.m_extruder_colors = (0..extruders_count).map(|i| i as u8).collect();
+        // Orca: pre-heat bookkeeping reads the filament's first per-variant column by design;
+        // it feeds estimation-side heat-up modelling only, never the emitted commands.
         self.m_extruder_temps_first_layer_config =
             (0..extruders_count).map(|i| temperature("nozzle_temperature_initial_layer", i)).collect();
         self.m_extruder_temps_config = (0..extruders_count)
