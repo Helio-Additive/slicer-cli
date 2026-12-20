@@ -1948,10 +1948,18 @@ impl Print {
                     })
                     .collect();
                 let raft_heights = vec![0.0; instance_bboxes.len()];
+                // TIMELAPSE_PICKER_TOWER_RIB_OFFSET (faithful): the fake tower stands at the plate's tower position
+                // plus the rib offset (`set_pos`, Print.hpp 744, from Print.cpp 2598 and 2816; Print.cpp 4392-4393),
+                // and the picker truncates that sum (TimelapsePosPicker.cpp 90). `=0`: the tower position alone.
+                let rib_offset = if crate::faithful_gate("TIMELAPSE_PICKER_TOWER_RIB_OFFSET") {
+                    self.wipe_tower_rib_offset
+                } else {
+                    crate::gcode::wipe_tower::Vec2f::zero()
+                };
                 live_pos_picker = Some(crate::gcode::timelapse_pos_picker::LiveTimelapsePosPicker::init(
                     cfg,
                     self.nozzle_group_result.as_ref().map(|g| g.get_used_extruders().len()),
-                    [self.config.wipe_tower_x as f32, self.config.wipe_tower_y as f32],
+                    [self.config.wipe_tower_x as f32 + rib_offset.x, self.config.wipe_tower_y as f32 + rib_offset.y],
                     self.wipe_tower_bbx.unwrap_or(((0.0, 0.0), (0.0, 0.0))),
                     &instance_bboxes,
                     &raft_heights,
