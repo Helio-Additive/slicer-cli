@@ -146,10 +146,12 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 }
 
 
+mod cli_model_load;
 mod plate_filament_map;
 mod project;
 mod project_presets;
 mod project_slice;
+pub use cli_model_load::{classify_3mf, ThreeMfKind};
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {

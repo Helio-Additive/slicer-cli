@@ -227,6 +227,34 @@ fn slice_mode_checks(request: &SliceRequest) -> Result<(), (String, i32)> {
     Ok(())
 }
 
+/// src/cli_startup.cpp 379-393 with `refuse_run` (53-62): a 3MF with geometry only names no printer, and this
+/// program takes its settings from the file or from `--config` (`bundle_config`), so without the settings file the
+/// run is refused before anything loads: the sentence on stderr and exit 1, or in the slice mode result.json and
+/// the code. Gate CLI_GEOMETRY_ONLY_3MF_REFUSAL (`=0`: the file is sliced on the engine's defaults, as before).
+fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> {
+    use libslic3r::app_slice::{classify_3mf, cli_error_sentence, write_result_json, ThreeMfKind};
+    if request.config.is_some()
+        || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")
+        || classify_3mf(&request.input) != ThreeMfKind::GeometryOnly
+    {
+        return Ok(());
+    }
+    let sentence = format!(
+        "{} holds geometry only, with no printer or print settings. Name the printer with --printer-preset (and \
+         optionally --process-preset and --filament-preset), or give settings files with --load-settings.",
+        request.input.display()
+    );
+    eprintln!("Error: {sentence}");
+    let Some(slice_plate) = request.slice_plate else {
+        return Err((String::new(), 1));
+    };
+    let outdir = slice_mode_outdir(request);
+    let _ = std::fs::create_dir_all(&outdir);
+    let _ = write_result_json(&outdir, CLI_INVALID_PARAMS, slice_plate,
+        &format!("{} {sentence}", cli_error_sentence(CLI_INVALID_PARAMS)), &[], 0, 0);
+    Err((String::new(), CLI_INVALID_PARAMS))
+}
+
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
@@ -244,6 +272,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             ));
         }
     }
+    geometry_only_3mf_check(request)?;
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| {
