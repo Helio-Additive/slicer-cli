@@ -448,6 +448,11 @@ impl Engine for BambuStudio {
         true
     }
 
+    /// BuildVolume.hpp:59 at 56a57d0: the constructor takes the extruders' areas and heights.
+    fn front_end_checks_extruder_areas(&self) -> bool {
+        true
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         this.make_perimeters_in_object_bambu(object_layers)
     }

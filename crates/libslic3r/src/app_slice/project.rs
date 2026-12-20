@@ -112,14 +112,24 @@ impl<'a> PlateLayout<'a> {
     /// The Model with plate `index`'s instances only, each moved by minus the plate's origin, and the objects left
     /// without one dropped.
     pub(super) fn scoped(&self, model: &Model, plates: &[PlateData], index: usize) -> Model {
-        let members = self.members(model, plates, index);
+        self.scope(model, Some(self.members(model, plates, index)), index)
+    }
+
+    /// The Model of a load of plate `index` alone (`RunPlate::all`, src/cli_load_project_archive.cpp:858-863): every
+    /// instance is the plate's, each moved by minus the plate's origin.
+    pub(super) fn scoped_whole(&self, model: &Model, index: usize) -> Model {
+        self.scope(model, None, index)
+    }
+
+    /// src/cli_plate_scope.cpp:7-39 `PlateScope::PlateScope`: `members` are the plate's instances, `None` for all.
+    fn scope(&self, model: &Model, members: Option<Vec<(usize, usize)>>, index: usize) -> Model {
         let origin = self.grid_origin(index);
         let mut scoped = model.clone();
         for (oi, object) in scoped.objects.iter_mut().enumerate() {
             let mut ii = 0;
             object.instances.retain(|_| {
                 ii += 1;
-                members.contains(&(oi, ii - 1))
+                members.as_ref().is_none_or(|members| members.contains(&(oi, ii - 1)))
             });
             if origin != (0., 0.) {
                 for instance in object.instances.iter_mut() {
@@ -298,6 +308,40 @@ pub(super) fn takes(input: &Path, settings_override: Option<&Path>, job: &CliJob
         && embedded_settings(input)?.is_some())
 }
 
+/// The plate a call slices (`plate_id` of src/cli_slice_plate.cpp `slice_one_plate`): 0 for the call without a
+/// plate, which loads the whole file, slices the first plate's instances and lays no plate's own settings; N for
+/// plate N of `--slice N`, loaded alone.
+#[derive(Clone, Copy)]
+struct PlateCall {
+    plate_id: i32,
+    /// `--slice`: the plate's objects are checked against the bed, and the plate's figures are kept for result.json.
+    slice_mode: bool,
+}
+
+impl PlateCall {
+    /// `std::max(0, plate_id - 1)`: the plate's place in the file's list.
+    fn index(self) -> usize {
+        (self.plate_id.max(1) - 1) as usize
+    }
+}
+
+/// src/cli_load_slice_inputs.cpp:137-180 `put_project_towers_inside_plate`: each loaded plate's saved prime tower
+/// back inside the plate the settings describe now, as Bambu Studio does when it opens a project: every plate of a
+/// call without a plate, the one plate of a call that names it. `plate` holds the instances of the call's plate.
+/// Gate PROJECT_TOWERS_OF_EVERY_PLATE (`=0`: the call's plate only, as before).
+fn put_project_towers_inside_plate(file: &mut DynamicPrintConfig, project: &ImportedProject, plate: &Model, call: PlateCall) {
+    let count = project.plates.len().max(1);
+    let layout = PlateLayout::of(project);
+    for index in 0..count {
+        if index == call.index() {
+            cli_put_tower_inside_plate(file, plate, index, count);
+        } else if call.plate_id == 0 && crate::faithful_gate("PROJECT_TOWERS_OF_EVERY_PLATE") {
+            let other = threemf_model_for_print(&layout.scoped(&project.model, &project.plates, index));
+            cli_put_tower_inside_plate(file, &other, index, count);
+        }
+    }
+}
+
 /// The settings of the run as `Print::apply` takes them, and what the run keeps of the steps before it.
 struct ProjectSettings {
     value: serde_json::Value,
@@ -340,9 +384,10 @@ fn config_text(config: &DynamicPrintConfig, key: &str) -> String {
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
 /// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
 fn project_settings(
-    input: &Path, settings_file: Option<&Path>, project: &mut ImportedProject, plate: &Model, plate_index: usize, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
+    input: &Path, settings_file: Option<&Path>, project: &mut ImportedProject, plate: &Model, call: PlateCall, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
     verbose: bool,
 ) -> Result<ProjectSettings> {
+    let plate_index = call.index();
     let mut value: serde_json::Value = serde_json::from_str(embedded).context("Failed to parse 3MF settings JSON")?;
     // src/cli_load_project_archive.cpp:1250-1346: over the presets this engine ships, as the desktop app loads a project.
     let mut file = crate::print::full_print_config_from_settings(&value);
@@ -353,7 +398,7 @@ fn project_settings(
             project_presets::keep_file_nozzle_map(&mut rebased, &file);
             file = *rebased;
             // src/cli_load_slice_inputs.cpp:222-224: the saved tower back inside the plate.
-            cli_put_tower_inside_plate(&mut file, plate, plate_index, project.plates.len().max(1));
+            put_project_towers_inside_plate(&mut file, project, plate, call);
             value = project_presets::settings_of_config(&file);
         }
     }
@@ -377,6 +422,9 @@ fn project_settings(
     if value.get(EXTRUSION_MODE).is_some() || !relative {
         value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
     }
+    // src/cli_plate_settings.cpp:508-517: the named plate's own settings over the project's and the settings files';
+    // the flags come over them below (BambuStudio.cpp 6902-6904).
+    let plate_settings_event = cli_plate_scope::apply_plate_own_settings(&mut value, &project.plates, call.plate_id);
     if crate::engine::engine().front_end_filament_switcher_off() {
         for key in ["enable_filament_dynamic_map", "has_filament_switcher"] {
             if !job.overrides.is_some_and(|o| o.values.contains_key(key)) {
@@ -395,6 +443,9 @@ fn project_settings(
         plate_filament_map::finish_nozzle_mapping(&mut config, supplied_nozzle_map, manual, verbose)?;
         plate_filament_map::publish_maps(&config, &mut value)?;
         plate_filament_map::check_plate_extruders(&config, plate, data.plate_index)?;
+    }
+    if let Some(event) = plate_settings_event {
+        emit_slicer_event(&event);
     }
     legacy_gcode.apply(&mut value);
     let normalized = normalized_model_config(crate::print::full_print_config_from_settings(&value))?;
@@ -428,25 +479,152 @@ fn project_settings(
     Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat })
 }
 
-/// Slice plate `plate_index` of a project (src/cli_plate_print.cpp `print_plate`: PlateScope, the height ranges, one
-/// `Print::apply`, the checks, process and export).
+/// Slice a project by the call without a plate.
 pub(super) fn slice_project(
     input: &Path, settings_file: Option<&Path>, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let plate_index = 0;
+    slice_project_plate(input, settings_file, PlateCall { plate_id: 0, slice_mode: false }, output, legacy_gcode, job, verbose).map(|_| ())
+}
+
+/// The run stopped at a plate of `--slice`: what result.json says of it (src/cli_slice_run.cpp:253-290, 344-353).
+#[derive(Debug)]
+pub struct SliceModeFailure {
+    /// The plate that failed.
+    pub plate_id: i32,
+    pub error: anyhow::Error,
+    /// The plates sliced before it.
+    pub sliced: Vec<SliceModePlate>,
+    /// The run's time less the slicing, in milliseconds.
+    pub prepare_time_ms: i64,
+}
+
+/// src/cli_slice_run.cpp:388-470 `run_slice_mode` for a project: `--slice N` slices plate N and `--slice 0` every
+/// plate, each to `<outputdir>/plate_<N>.gcode` (an earlier one removed first, 264-267), and result.json is written
+/// once the plates are through (`write_slice_mode_result`, 344-383). The run stops at the first plate that fails.
+/// `plate_count` is the file's (`count_3mf_plates`), at least 1. Returns the result.json writer's verdict.
+///
+/// FIDELITY-NOTE: every plate is loaded alone, also for `--slice 0` on several plates, where the command line
+/// loads the file once with every plate and checks each plate before it slices the first (`precheck_slice_plates`,
+/// 204-251): a later plate's refusal comes here after the earlier plates' G-code is written.
+#[allow(clippy::too_many_arguments)]
+pub fn slice_mode_project_for_cli(
+    input: &Path, settings_file: Option<&Path>, outputdir: &Path, slice_plate: i32, plate_count: i32, legacy_gcode: LegacyGcode<'_>,
+    job: CliJobSettings<'_>, verbose: bool,
+) -> std::result::Result<bool, SliceModeFailure> {
+    let run_started = std::time::Instant::now();
+    // src/cli_slice_run.cpp:164-167
+    let plates: Vec<i32> = if slice_plate == 0 { (1..=plate_count.max(1)).collect() } else { vec![slice_plate] };
+    let mut sliced: Vec<SliceModePlate> = Vec::new();
+    let prepare_time = |sliced: &[SliceModePlate]| {
+        let total_ms = run_started.elapsed().as_millis() as i64;
+        (total_ms - sliced.iter().map(|plate| plate.sliced_time_ms).sum::<i64>()).max(0)
+    };
+    for &plate_id in &plates {
+        let gcode_path = outputdir.join(format!("plate_{plate_id}.gcode"));
+        let _ = fs::remove_file(&gcode_path);
+        let plate_started = std::time::Instant::now();
+        let call = PlateCall { plate_id, slice_mode: true };
+        match slice_project_plate(input, settings_file, call, &gcode_path, legacy_gcode, job, verbose) {
+            Ok(report) => {
+                let mut plate = report.unwrap_or_default();
+                plate.plate_id = plate_id;
+                plate.sliced_time_ms = plate_started.elapsed().as_millis() as i64;
+                plate.gcode_path = gcode_path.to_string_lossy().into_owned();
+                sliced.push(plate);
+            }
+            Err(error) => {
+                let prepare_time_ms = prepare_time(&sliced);
+                return Err(SliceModeFailure { plate_id, error, sliced, prepare_time_ms });
+            }
+        }
+    }
+    let prepare_time_ms = prepare_time(&sliced);
+    Ok(write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &sliced, prepare_time_ms, 0))
+}
+
+/// src/cli_plate_report.cpp:184-207 `record_plate_statistics`, its objects: every object of the plate with an
+/// instance the print takes, its box on the plate's bed, and its triangles.
+fn plate_objects(plate: &Model) -> Vec<serde_json::Value> {
+    use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
+    let mut objects = Vec::new();
+    for object in &plate.objects {
+        if object.instances.iter().all(|instance| instance.print_volume_state == ModelInstancePvsFullyOutside) {
+            continue;
+        }
+        let bbox = cli_plate_arrange::object_world_bbox(object);
+        let size = bbox.size();
+        objects.push(serde_json::json!({
+            "id": object.instances.first().map_or(0, |instance| instance.get_labeled_id()),
+            "name": object.name,
+            "triangle_count": object.facets_count(),
+            "bbox": {"x": bbox.min.x, "y": bbox.min.y, "z": bbox.min.z, "width": size.x, "depth": size.y, "height": size.z},
+        }));
+    }
+    objects
+}
+
+/// Slice a plate of a project (src/cli_slice_plate.cpp `slice_one_plate`, src/cli_plate_print.cpp `print_plate`:
+/// PlateScope, the height ranges, one `Print::apply`, the checks, process and export). In the slice mode the
+/// plate's figures for result.json come back.
+fn slice_project_plate(
+    input: &Path, settings_file: Option<&Path>, call: PlateCall, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<Option<SliceModePlate>> {
+    let plate_index = call.index();
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
     info!("Loading 3MF...");
-    let mut project = load_bbs_model_and_config(input)?;
-    let mut plate = threemf_model_for_print(&PlateLayout::of(&project).scoped(&project.model, &project.plates, plate_index));
+    let mut project = load_bbs_plate_and_config(input, call.plate_id)?;
+    if call.slice_mode && project.model.objects.is_empty() {
+        // src/cli_load_slice_inputs.cpp:190-194 `finish_loaded_geometry`: a plate without objects.
+        eprintln!("No objects found in model");
+        return Err(anyhow::Error::new(PostSliceRefusal { code: crate::utils::CLI_NO_SUITABLE_OBJECTS, detail: String::new() }));
+    }
+    let layout = PlateLayout::of(&project);
+    let mut scoped = if call.plate_id > 0 {
+        layout.scoped_whole(&project.model, plate_index)
+    } else {
+        layout.scoped(&project.model, &project.plates, plate_index)
+    };
+    // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
+    scoped.curr_plate_index = plate_index as i32;
+    let mut plate = threemf_model_for_print(&scoped);
+    drop(scoped);
     for instance in plate.objects.iter_mut().flat_map(|object| object.instances.iter_mut()) {
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
         instance.use_loaded_id_for_label = true;
     }
-    let settings = project_settings(input, settings_file, &mut project, &plate, plate_index, &embedded, legacy_gcode, &job, verbose)?;
+    let settings = project_settings(input, settings_file, &mut project, &plate, call, &embedded, legacy_gcode, &job, verbose)?;
     drop(project);
+    let mut plate_objects_of_result = Vec::new();
+    if call.slice_mode {
+        // src/cli_slice_plate.cpp:572-622 `check_slice_plate_objects`: the plate's objects against the bed, with the
+        // settings the plate is sliced with. An instance wholly outside is left out of the print
+        // (ModelInstance::is_printable, PrintApply.cpp 145-155).
+        cli_plate_arrange::check_objects_inside_bed(&mut plate, &crate::print::full_print_config_from_settings(&settings.value))?;
+        plate_objects_of_result = plate_objects(&plate);
+        use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
+        for object in plate.objects.iter_mut() {
+            object.instances.retain(|instance| instance.print_volume_state != ModelInstancePvsFullyOutside);
+        }
+        plate.objects.retain(|object| !object.instances.is_empty());
+    }
     fill_range_layer_heights(&mut plate, &crate::print::full_print_config_from_settings(&settings.value));
 
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings.value)?;
+    // The prime tower's place is one entry per plate, read with get_at(m_plate_index) (Print.cpp 2213).
+    if plate_index > 0 {
+        let tower = crate::print::full_print_config_from_settings(&settings.value);
+        let at = |key: &str| {
+            let values = tower.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>()).map(|o| o.values.clone());
+            // ConfigOptionVector::get_at: the first entry past the end.
+            values.filter(|values| !values.is_empty()).map(|values| values.get(plate_index).copied().unwrap_or(values[0]))
+        };
+        if let Some(x) = at("wipe_tower_x") {
+            print_config.wipe_tower_x = x;
+        }
+        if let Some(y) = at("wipe_tower_y") {
+            print_config.wipe_tower_y = y;
+        }
+    }
     // PrintObject::has_brim (Print.cpp 752-755): an auto_brim keeps its width, Brim.cpp works its own out.
     if settings.value.get("brim_type").and_then(|v| v.as_str()).unwrap_or("auto_brim") == "auto_brim" {
         if let Some(width) = settings.value.get("brim_width").and_then(|v| v.as_str()).and_then(|w| w.parse::<f64>().ok()) {
@@ -468,6 +646,10 @@ pub(super) fn slice_project(
     let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings.value));
     let mut applied =
         crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index);
+    // src/cli_plate_print.cpp:1454-1459 `set_print_plate_frame`: the plate's own per-plate values need its index.
+    if call.plate_id > 0 {
+        applied.base.base.set_plate_index(call.plate_id - 1);
+    }
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
         // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
@@ -484,6 +666,7 @@ pub(super) fn slice_project(
     }
 
     let mut print = Print::new();
+    print.plate_index = plate_index as i32;
     print.apply(print_config, region_config.clone());
     // main.cpp 12003-12033: the event comes out of validate before its warnings and its error.
     let clearance_event = clearance_violation_event(Some(&plate), Some(&settings.value), plate.objects.len() > 1);
@@ -527,5 +710,12 @@ pub(super) fn slice_project(
     crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
-    Ok(())
+    if !call.slice_mode {
+        return Ok(None);
+    }
+    let mut report = SliceModePlate::default();
+    record_plate_statistics(&print, &mut report);
+    report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+    report.objects = plate_objects_of_result;
+    Ok(Some(report))
 }

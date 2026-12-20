@@ -61,6 +61,13 @@ pub(crate) fn several_model_files_enabled() -> bool {
     native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES")
 }
 
+/// Gate CLI_PROJECT_PLATES (faithful): `--slice N` and `--outputdir DIR` with one project 3MF, its plate N (0: every
+/// plate) to `<outputdir>/plate_<N>.gcode` with result.json (src/cli_slice_run.cpp `run_slice_mode`). `=0` refuses
+/// `--slice` with a 3MF as before.
+pub(crate) fn project_plates_enabled() -> bool {
+    several_model_files_enabled() && libslic3r::faithful_gate("CLI_PROJECT_PLATES")
+}
+
 /// R1050 (gate CLI_SEVERAL_MODEL_FILES_OUTPUT, faithful): several STL model files without `--slice`, sliced together
 /// to `-o` and placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180). `=0` refuses
 /// them as before.
@@ -95,7 +102,13 @@ pub fn refusal(flag: &str) -> String {
     let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
     let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
-    let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
+    let slice = if project_plates_enabled() {
+        ", --slice N (model files, the plates of a project)"
+    } else if several_model_files_enabled() {
+        ", --slice N (model files)"
+    } else {
+        ""
+    };
     let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --project-settings-as-saved") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
@@ -318,9 +331,11 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     {
         return Err(multiple_models());
     }
-    // R1032: `--slice` here arranges model files; a project's plates are not taken yet.
+    // R1032: `--slice` arranges model files; with one 3MF it slices the plates of a project (CLI_PROJECT_PLATES).
+    let one_3mf = inputs.len() == 1 && inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if slice_plate.is_some()
         && inputs.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")))
+        && !(one_3mf && project_plates_enabled())
     {
         return Err((refusal("--slice"), CLI_INVALID_PARAMS));
     }

@@ -186,6 +186,9 @@ pub struct Print {
     /// R1046: `m_no_check` (Print.hpp, `set_no_check_flag`; main.cpp 11892-11894 `--no_check`), which skips the
     /// conflict check (Print.cpp 2810). False unless the caller sets it.
     pub no_check: bool,
+    /// `m_plate_index` (PrintBase.hpp, `set_plate_index`; src/cli_plate_print.cpp 1458-1459): the plate of a project
+    /// this print slices, 0 for the first and for a run without a named plate.
+    pub plate_index: i32,
 
     /// R1027 (gate LIVE_PRINT_EXTRUDERS): the Model [`Print::extruders`] reads (the project's, its
     /// paint included); kept apart from `model` and `live_brim_model`, which other live code reads.
@@ -752,6 +755,7 @@ impl Print {
             brim_filaments: None,
             engine_wipe_tower: None,
             no_check: false,
+            plate_index: 0,
             extruders_model: None,
             print_variant_index: vec![0],
             live_support_brim: ExtrusionEntityCollection::new(),
@@ -5508,8 +5512,8 @@ impl Print {
                                 break;
                             }
                         }
-                        // this->get_plate_index() + 1: the live job's plate is the first.
-                        let plate = 1;
+                        // this->get_plate_index() + 1
+                        let plate = self.plate_index + 1;
                         let mut except = StringObjectException::default();
                         except.string = format!("Plate {}: {} does not support filament {}", plate, bed_type_name, extruder_id + 1);
                         except.string += "\n";

@@ -407,6 +407,11 @@ pub trait Engine: Send + Sync {
     /// (cli_load_slice_inputs.cpp `put_project_towers_inside_plate`).
     fn front_end_puts_towers_inside_plate(&self) -> bool;
 
+    /// Whether the plate's bed check reads each extruder's own area (`extruder_printable_area` and
+    /// `extruder_printable_height`; cli_plate_arrange.cpp `check_objects_inside_bed`, cli_filament_map.cpp
+    /// `extruder_reach_refusal`). An engine whose BuildVolume has one area says no.
+    fn front_end_checks_extruder_areas(&self) -> bool;
+
     /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
     /// `correct_filament_volume_line`).
     fn front_end_states_filament_volume_in_cm3(&self) -> bool;
@@ -1060,6 +1065,9 @@ mod bambu_pin {
             true
         }
         fn front_end_puts_towers_inside_plate(&self) -> bool {
+            true
+        }
+        fn front_end_checks_extruder_areas(&self) -> bool {
             true
         }
         fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {

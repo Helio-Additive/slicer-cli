@@ -147,11 +147,16 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 
 mod cli_model_load;
+mod cli_plate_arrange;
+mod cli_plate_scope;
+mod cli_project_archive;
 mod plate_filament_map;
 mod project;
 mod project_presets;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, ThreeMfKind};
+pub use cli_project_archive::count_3mf_plates;
+pub use project::{slice_mode_project_for_cli, SliceModeFailure};
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
@@ -575,11 +580,21 @@ fn apply_load_from_json_fan_fallbacks(settings: &mut serde_json::Value) {
 }
 
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
+    load_bbs_plate_and_config(path, 0)
+}
+
+/// The project with the objects of plate `plate_id` only (bbs_3mf.cpp 2479-2499, 2809-2821), every plate's when
+/// it is 0. The plates' own data is read for all of them.
+fn load_bbs_plate_and_config(path: &Path, plate_id: i32) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
-    read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
+    read_bbs_project_plate(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig, plate_id)
 }
 
 fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy) -> Result<ImportedProject> {
+    read_bbs_project_plate(path, strategy, 0)
+}
+
+fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy, plate_id: i32) -> Result<ImportedProject> {
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
@@ -594,7 +609,7 @@ fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy)
     let loaded = load_bbs_3mf(
         path.to_str().context("3MF model path is not UTF-8")?, &mut config, &mut substitutions,
         &mut model, &mut plates, &mut presets, None, &mut file_version, None,
-        strategy, None, 0, None, None, None, None,
+        strategy, None, plate_id, None, None, None, None,
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
@@ -1584,6 +1599,17 @@ pub struct SliceModePlate {
     pub layer_height: f32,
     pub wall_loops: i32,
     pub sparse_infill_density: f32,
+    /// `prepare_predication` (src/cli_plate_report.cpp:83): the time before the print starts.
+    pub prepare_predication: f32,
+    /// `filament_maps`, `filament_nozzle_map` and `filament_map_mode` of a printer with several nozzles
+    /// (src/cli_plate_report.cpp:152-183); empty where the printer has one.
+    pub filament_maps: Vec<i32>,
+    pub filament_nozzle_map: Vec<i32>,
+    pub filament_map_mode: String,
+    /// Settings the file states that the engine does not define (src/cli_load_project_archive.cpp:144).
+    pub unknown_settings: Vec<String>,
+    /// Settings of the project file that the presets replaced (src/cli_load_project_archive.cpp:362).
+    pub settings_replaced_by_presets: Vec<String>,
 }
 
 /// R1034: main.cpp 3301-3497 `write_result_json` for the slice mode of model files: `<outputdir>/result.json`,
@@ -1673,6 +1699,67 @@ pub fn write_result_json(
     false
 }
 
+/// src/cli_plate_report.cpp:73-151, 205-210 `record_plate_statistics`: the plate's figures of the export's
+/// processor result, and the run's summary from the settings.
+fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
+    // main.cpp 5098-5130: the processor's normal-mode figures.
+    if let Some((stat, densities)) = print.export_statistics() {
+        use crate::extrusion_entity::ExtrusionRole;
+        use crate::gcode::g_code_processor::{EMoveType, ETimeMode};
+        let mode = &stat.modes[ETimeMode::Normal as usize];
+        plate.total_predication = mode.time;
+        plate.main_predication = mode.time - mode.prepare_time;
+        plate.prepare_predication = mode.prepare_time;
+        plate.filament_change_times = stat.total_flush_filament_changes as i32;
+        for (role, time) in &mode.roles_times {
+            if matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush) {
+                plate.main_predication -= *time;
+            }
+            if *time > 0.0 {
+                plate.feature_type_times.push((crate::extrusion_entity::role_to_string(*role).to_owned(), *time));
+            }
+        }
+        if let Some((_, time)) = mode.moves_times.iter().find(|(m, _)| *m == EMoveType::Travel) {
+            if *time > 0.0 {
+                plate.feature_type_times.push(("Travel".to_owned(), *time));
+            }
+        }
+        // main.cpp 5131-5141: grams per filament, `filament_ids` naming each.
+        let filament_ids: Vec<String> = print
+            .raw_settings
+            .as_ref()
+            .and_then(|s| s.get("filament_ids"))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_owned()).collect())
+            .unwrap_or_default();
+        for (&extruder, &volume) in &stat.total_volumes_per_extruder {
+            let density = densities.get(extruder).map_or(1.0, |d| *d as f64);
+            let main_volume = stat.model_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0)
+                + stat.support_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0);
+            plate.filaments.push(serde_json::json!({
+                "id": extruder + 1,
+                "filament_id": filament_ids.get(extruder).cloned().unwrap_or_else(|| "unknown".to_owned()),
+                "total_used_g": 0.001 * volume * density,
+                "main_used_g": 0.001 * main_volume * density,
+            }));
+        }
+    }
+    // main.cpp 5187-5191: the summary from the project's settings.
+    if let Some(settings) = print.raw_settings.as_ref() {
+        use crate::config::ConfigOptionResolver;
+        let config = crate::g_code::full_print_config_from_settings(settings);
+        if let Some(v) = config.option("layer_height").and_then(|o| o.get_float().ok()) {
+            plate.layer_height = v as f32;
+        }
+        if let Some(v) = config.option("wall_loops").and_then(|o| o.get_int().ok()) {
+            plate.wall_loops = v;
+        }
+        if let Some(v) = config.option("sparse_infill_density").and_then(|o| o.get_float().ok()) {
+            plate.sparse_infill_density = v as f32;
+        }
+    }
+}
+
 /// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
 /// earlier one removed first, 13318-13326), then result.json with the plate's figures
 /// (`record_plate_statistics`, 5097-5190) and the run's times (13398-13408: `prepare_time` is the run less the
@@ -1717,64 +1804,10 @@ pub fn slice_mode_files_for_cli(
         gcode_path: gcode_path.to_string_lossy().into_owned(),
         ..Default::default()
     };
-    // main.cpp 5098-5130: the processor's normal-mode figures.
-    if let Some((stat, densities)) = print.export_statistics() {
-        use crate::extrusion_entity::ExtrusionRole;
-        use crate::gcode::g_code_processor::{EMoveType, ETimeMode};
-        let mode = &stat.modes[ETimeMode::Normal as usize];
-        plate.total_predication = mode.time;
-        plate.main_predication = mode.time - mode.prepare_time;
-        plate.filament_change_times = stat.total_flush_filament_changes as i32;
-        for (role, time) in &mode.roles_times {
-            if matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush) {
-                plate.main_predication -= *time;
-            }
-            if *time > 0.0 {
-                plate.feature_type_times.push((crate::extrusion_entity::role_to_string(*role).to_owned(), *time));
-            }
-        }
-        if let Some((_, time)) = mode.moves_times.iter().find(|(m, _)| *m == EMoveType::Travel) {
-            if *time > 0.0 {
-                plate.feature_type_times.push(("Travel".to_owned(), *time));
-            }
-        }
-        // main.cpp 5131-5141: grams per filament, `filament_ids` naming each.
-        let filament_ids: Vec<String> = print
-            .raw_settings
-            .as_ref()
-            .and_then(|s| s.get("filament_ids"))
-            .and_then(|v| v.as_array())
-            .map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_owned()).collect())
-            .unwrap_or_default();
-        for (&extruder, &volume) in &stat.total_volumes_per_extruder {
-            let density = densities.get(extruder).map_or(1.0, |d| *d as f64);
-            let main_volume = stat.model_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0)
-                + stat.support_volumes_per_extruder.get(&extruder).copied().unwrap_or(0.0);
-            plate.filaments.push(serde_json::json!({
-                "id": extruder + 1,
-                "filament_id": filament_ids.get(extruder).cloned().unwrap_or_else(|| "unknown".to_owned()),
-                "total_used_g": 0.001 * volume * density,
-                "main_used_g": 0.001 * main_volume * density,
-            }));
-        }
-    }
+    record_plate_statistics(&print, &mut plate);
     // main.cpp 5174-5186: every object on the plate.
     plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     plate.objects = objects;
-    // main.cpp 5187-5191: the summary from the project's settings.
-    if let Some(settings) = print.raw_settings.as_ref() {
-        use crate::config::ConfigOptionResolver;
-        let config = crate::g_code::full_print_config_from_settings(settings);
-        if let Some(v) = config.option("layer_height").and_then(|o| o.get_float().ok()) {
-            plate.layer_height = v as f32;
-        }
-        if let Some(v) = config.option("wall_loops").and_then(|o| o.get_int().ok()) {
-            plate.wall_loops = v;
-        }
-        if let Some(v) = config.option("sparse_infill_density").and_then(|o| o.get_float().ok()) {
-            plate.sparse_infill_density = v as f32;
-        }
-    }
     let total_ms = run_started.elapsed().as_millis() as i64;
     let prepare_ms = (total_ms - plate.sliced_time_ms).max(0);
     let written = write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &[plate], prepare_ms, 0);

@@ -211,8 +211,9 @@ fn slice_mode_checks(request: &SliceRequest) -> Result<(), (String, i32)> {
             return Err((format!("No such file: {shown}"), CLI_FILE_NOTFOUND));
         }
     }
-    // 13178-13195: model files make one plate.
-    let plate_count = 1;
+    // 13178-13195: model files make one plate. src/cli_slice_run.cpp:407-426: a project has the plates its
+    // settings declare; a 3MF with geometry only, or one that declares none, is one plate.
+    let plate_count = slice_mode_plate_count(request);
     if slice_plate > plate_count {
         let detail = format!("--slice {slice_plate} but the file has only {plate_count} plate(s)");
         let _ = write_result_json(&outdir, CLI_INVALID_PARAMS, slice_plate,
@@ -225,6 +226,19 @@ fn slice_mode_checks(request: &SliceRequest) -> Result<(), (String, i32)> {
         return Err((String::new(), CLI_INVALID_PARAMS));
     }
     Ok(())
+}
+
+/// src/cli_slice_run.cpp:407-426: the plates `--slice` counts. Model files are one plate; a project 3MF has the
+/// plates of its `Metadata/model_settings.config` (`count_3mf_plates`), one when it declares none.
+fn slice_mode_plate_count(request: &SliceRequest) -> i32 {
+    use libslic3r::app_slice::{classify_3mf, count_3mf_plates, ThreeMfKind};
+    if classify_3mf(&request.input) != ThreeMfKind::Project {
+        return 1;
+    }
+    match count_3mf_plates(&request.input) {
+        declared if declared > 0 => declared,
+        _ => 1,
+    }
 }
 
 /// src/cli_startup.cpp 379-393 with `refuse_run` (53-62): a 3MF with geometry only names no printer, and this
@@ -441,6 +455,35 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     "profiles_dir": profiles, "tag": "FlatThreeMfConfigFallback"});
                 println!("[[SLICER_EVENT]] {event}");
             }
+            if let Some(slice_plate) = request.slice_plate {
+                // src/cli_slice_run.cpp `run_slice_mode`: `<--outputdir>/plate_<N>.gcode` for plate N, or for every
+                // plate with `--slice 0`, and result.json.
+                let outdir = slice_mode_outdir(request);
+                let plate_count = slice_mode_plate_count(request);
+                return match libslic3r::app_slice::slice_mode_project_for_cli(
+                    &request.input, request.config.as_deref(), &outdir, slice_plate, plate_count, legacy_gcode, job, request.verbose,
+                ) {
+                    Ok(true) => Ok(()),
+                    // src/cli_slice_run.cpp:368-371: no result document is a failed run.
+                    Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
+                    Err(failure) => {
+                        let e = failure.error;
+                        let stated = e
+                            .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
+                            .map(|r| r.error_string())
+                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().map(|r| r.error_string()));
+                        let (sentence, code) = failed(e);
+                        // src/cli_slice_run.cpp:344-353: the failed plate's number, code and sentence, and the plates
+                        // sliced before it.
+                        // FIDELITY-NOTE: the official sentence alone where the engine gives no outcome string.
+                        let error_string = stated.unwrap_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned());
+                        let _ = libslic3r::app_slice::write_result_json(
+                            &outdir, code, failure.plate_id, &error_string, &failure.sliced, failure.prepare_time_ms, 0,
+                        );
+                        Err((sentence, code))
+                    }
+                };
+            }
             libslic3r::app_slice::slice_3mf_to_gcode_for_cli(
             &request.input,
             request.config.as_deref(),
@@ -556,7 +599,9 @@ pub fn run(args: &[String]) -> u8 {
             let thermal = if crate::cli_command_line::temperature_options_enabled() {
                 "      --temp C           Set the nozzle temperature after the first layer\n      --bed-temp C       Set the selected plate temperature for both phases\n"
             } else { "" };
-            let slice = if crate::cli_command_line::several_model_files_enabled() {
+            let slice = if crate::cli_command_line::project_plates_enabled() {
+                "      --slice N          Arrange the model files on the plate and slice them together, or slice\n                         plate N of a project (0: every plate), to --outputdir DIR\n"
+            } else if crate::cli_command_line::several_model_files_enabled() {
                 "      --slice N          Arrange the model files on the plate and slice them together\n"
             } else { "" };
             print!("{USAGE}{additional}{geometry}{diameter}{nozzle}{thermal}{slice}{legacy}{timing}{USAGE_TAIL}");
@@ -655,12 +700,27 @@ mod tests {
     #[test]
     fn a_flag_it_does_not_take_is_refused_by_name() {
         crate::engine_choice::install_default();
-        for flag in ["--slice", "--arrange", "--load-settings", "--simplify", "--plate"] {
+        for flag in ["--arrange", "--load-settings", "--simplify", "--plate"] {
             let (sentence, code) = parse(&args(&[flag, "1", "m.3mf"])).unwrap_err();
             assert_eq!(code, CLI_INVALID_PARAMS);
             assert!(sentence.starts_with(flag), "{sentence}");
             assert!(sentence.contains("Use slicer_cli "), "{sentence}");
         }
+    }
+
+    #[test]
+    fn slice_takes_the_plates_of_one_project() {
+        crate::engine_choice::install_default();
+        let Request::Slice(request) = parse(&args(&["--slice", "2", "--outputdir", "out", "m.3mf"])).unwrap() else {
+            panic!("a slice request");
+        };
+        assert_eq!(request.slice_plate, Some(2));
+        assert_eq!(request.outputdir, Some(PathBuf::from("out")));
+        assert_eq!(request.input, PathBuf::from("m.3mf"));
+        // A project with a model file after it is not taken.
+        let (sentence, code) = parse(&args(&["--slice", "1", "m.3mf", "a.stl"])).unwrap_err();
+        assert_eq!(code, CLI_INVALID_PARAMS);
+        assert!(sentence.starts_with("--slice"), "{sentence}");
     }
 
     #[test]

@@ -464,6 +464,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// BuildVolume.hpp:62 at f92a7c0: the constructor takes the extruders' areas and heights.
+    fn front_end_checks_extruder_areas(&self) -> bool {
+        true
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         not_ported("Layer.cpp Layer::make_perimeters()")
     }
