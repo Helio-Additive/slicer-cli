@@ -5896,7 +5896,9 @@ impl Print {
         // R1035: Print.cpp 2610.
         self.set_status(70, "Generating skirt & brim");
         phase!("skirt+brim", {
-            if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
+            if let Some(done) = crate::engine::engine().print_process_skirt_brim(self) {
+                done?;
+            } else if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
                 // which is placed around it.
                 if self.config.brim_width > 0.0 {

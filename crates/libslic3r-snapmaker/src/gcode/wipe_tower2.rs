@@ -11,7 +11,7 @@
 
 pub mod plan;
 mod wall;
-pub(crate) mod writer;
+pub mod writer;
 
 use crate::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};

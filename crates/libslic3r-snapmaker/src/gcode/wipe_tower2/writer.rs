@@ -44,7 +44,7 @@ fn squared_distance(a: Vec2f, b: Vec2f) -> f32 {
 
 /// `sin(x)` and `cos(x)` side by side. Out of line, so that the pair is folded into one call as it is in the C++.
 #[inline(never)]
-pub(crate) fn sincos(x: f64) -> (f64, f64) {
+pub fn sincos(x: f64) -> (f64, f64) {
     (x.sin(), x.cos())
 }
 

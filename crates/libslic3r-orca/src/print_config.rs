@@ -10,7 +10,7 @@ use bed_exclude::{has_bed_exclude_volumes, is_valid_bed_exclude_volumes_string};
 use enums::BedExcludeVolumeMode;
 use libslic3r::config::{
     ostream_double, BadOptionTypeException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionDef, ConfigOptionEnumsGeneric,
-    ConfigOptionEnumsGenericNullable, ConfigOptionFloat, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionResolver,
+    ConfigOptionEnumsGenericNullable, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionResolver,
     ConfigOptionStrings, ConfigOptionType, PrinterTechnology, UnknownOptionException,
 };
 use libslic3r::filament_mixer::{has_any_mixed_filament, validate_mixed_filament_params};
@@ -888,4 +888,254 @@ pub fn nozzle_diameter_for_filament(config: &DynamicPrintConfig, filament_id: i3
     }
     // `ConfigOptionVector::get_at(size_t)`: a number the vector does not have gives the first value.
     config.float_at("nozzle_diameter", (extruder - 1) as usize)
+}
+
+/// PrintConfig.hpp `enum LongRectrationLevel`: `EnableFilament`
+const LONG_RETRACTION_ENABLE_FILAMENT: i32 = 2;
+
+/// PrintConfig.cpp:12358-12390 `void compute_filament_override_value(const std::string& opt_key, const ConfigOption
+/// *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig&
+/// new_full_config, t_config_option_keys& diff_keys, DynamicPrintConfig& filament_overrides, std::vector<int>&
+/// f_map_indices)`
+///
+/// For "retraction_distances_when_cut" the C++ pushes the nil values into `opt_long_retraction_default`, the option of
+/// the other branch, and then reads the still empty `opt_retraction_distance_default`: the empty option is read here too.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_filament_override_value(
+    opt_key: &str,
+    opt_old_machine: &dyn ConfigOption,
+    opt_new_machine: &dyn ConfigOption,
+    opt_new_filament: &dyn ConfigOption,
+    new_full_config: &DynamicPrintConfig,
+    diff_keys: &mut Vec<String>,
+    filament_overrides: &mut DynamicPrintConfig,
+    f_map_indices: &mut Vec<i32>,
+) -> CfgResult<()> {
+    use libslic3r::config::{ConfigOptionBoolsNullable, ConfigOptionFloatsNullable};
+    let mut opt_new_filament = opt_new_filament;
+    let left_to_the_printer = new_full_config.int("enable_long_retraction_when_cut") != LONG_RETRACTION_ENABLE_FILAMENT;
+
+    // ugly code, for these params, we should ignore the value in filament params
+    let mut opt_long_retraction_default = ConfigOptionBoolsNullable::new();
+    if opt_key == "long_retractions_when_cut" && left_to_the_printer {
+        let ptr = opt_new_filament.as_any().downcast_ref::<ConfigOptionBoolsNullable>().expect("dynamic_cast<const ConfigOptionBoolsNullable*>");
+        for _idx in 0..ptr.values.len() {
+            opt_long_retraction_default.values.push(ConfigOptionBoolsNullable::nil_value());
+        }
+        opt_new_filament = &opt_long_retraction_default;
+    }
+
+    let opt_retraction_distance_default = ConfigOptionFloatsNullable::new();
+    if opt_key == "retraction_distances_when_cut" && left_to_the_printer {
+        opt_new_filament = &opt_retraction_distance_default;
+    }
+
+    let mut opt_copy = ConfigOption::clone(opt_new_machine);
+    opt_copy.apply_override(opt_new_filament, f_map_indices)?;
+    let changed = opt_old_machine.operator_ne(&*opt_copy)?;
+
+    if changed {
+        diff_keys.push(opt_key.to_string());
+        filament_overrides.set_key_value(opt_key, opt_copy);
+    }
+    Ok(())
+}
+
+/// PrintConfig.hpp:680-692 `static std::set<NozzleVolumeType> get_valid_nozzle_volume_type()`
+pub fn get_valid_nozzle_volume_type() -> std::collections::BTreeSet<i32> {
+    use enums::NozzleVolumeType;
+    let mut r#type = std::collections::BTreeSet::new();
+    for i in 0..=NVT_MAX_NOZZLE_VOLUME_TYPE {
+        // Hybrid is not a physical nozzle variant: presets never define it, so it must not
+        // produce a variant string.
+        if i == NozzleVolumeType::NvtHybrid as i32 {
+            continue;
+        }
+        // Skip the reserved gap between nvtTPUHighFlow (3) and nvtE3DHighFlow (5).
+        if i > NozzleVolumeType::NvtTPUHighFlow as i32 && i < NozzleVolumeType::NvtE3DHighFlow as i32 {
+            continue;
+        }
+        r#type.insert(i);
+    }
+    r#type
+}
+
+/// PrintConfig.hpp:619-631 `nvtMaxNozzleVolumeType = nvtExtraHighFlow`
+pub const NVT_MAX_NOZZLE_VOLUME_TYPE: i32 = enums::NozzleVolumeType::NvtExtraHighFlow as i32;
+
+/// PrintConfig.hpp `etMaxExtruderType = etBowden`
+pub const ET_MAX_EXTRUDER_TYPE: i32 = 1;
+
+/// PrintConfig.cpp:777-796 `std::string get_extruder_variant_string(ExtruderType extruder_type, NozzleVolumeType
+/// nozzle_volume_type)`
+pub fn get_extruder_variant_string(extruder_type: i32, nozzle_volume_type: i32) -> String {
+    use libslic3r::config::ConfigEnum;
+    let mut variant_string = String::new();
+
+    if extruder_type > ET_MAX_EXTRUDER_TYPE {
+        return variant_string;
+    }
+    let nozzle_volume_types = get_valid_nozzle_volume_type();
+    if !nozzle_volume_types.contains(&nozzle_volume_type) {
+        return variant_string;
+    }
+    variant_string = libslic3r::print_config::enums::ExtruderType::get_enum_names()[extruder_type as usize].clone();
+    variant_string += " ";
+    variant_string += &enums::NozzleVolumeType::get_enum_names()[nozzle_volume_type as usize];
+    variant_string
+}
+
+/// PrintConfig.cpp:940-973 `std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const
+/// std::vector<std::string> &strs)`. Parses the extruder_nozzle_stats option: one "|"-separated token list per extruder,
+/// each token "<volume_type_name>#<count>". Empty string => no per-type stats for that extruder.
+pub fn get_extruder_nozzle_stats(strs: &[String]) -> Vec<BTreeMap<i32, i32>> {
+    let mut extruder_nozzle_counts = Vec::new();
+    for str in strs {
+        let mut nozzle_count_map = BTreeMap::new();
+        if str.is_empty() {
+            extruder_nozzle_counts.push(nozzle_count_map);
+            continue;
+        }
+        for nozzle_info in str.split('|') {
+            let attr: Vec<&str> = nozzle_info.split('#').collect();
+            // Guard against malformed device/project data: skip tokens without a "<type>#<count>"
+            // shape or with an unknown volume-type key instead of throwing (.at) or reading attr[1]
+            // out of bounds. Corrupt tokens are dropped and logged; the rest still parse.
+            if attr.len() < 2 {
+                continue;
+            }
+            let Some(&volume_type) = enums::s_keys_map_NozzleVolumeType.get(attr[0]) else { continue };
+            let nozzle_count = libslic3r_snapmaker::c_str::atoi(attr[1]);
+            nozzle_count_map.insert(volume_type, nozzle_count);
+        }
+        extruder_nozzle_counts.push(nozzle_count_map);
+    }
+    extruder_nozzle_counts
+}
+
+/// PrintConfig.cpp:10802-10807 `bool DynamicPrintConfig::has_multi_variant_filament() const`
+pub fn has_multi_variant_filament(this: &DynamicPrintConfig) -> bool {
+    let variants = this.option("filament_extruder_variant").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+    let diameters = this.option("filament_diameter").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionFloats>());
+    matches!((variants, diameters), (Some(variants), Some(diameters)) if variants.values.len() > diameters.values.len())
+}
+
+/// `boost::split(variants_list, variant, boost::is_any_of(","), boost::token_compress_on)`
+fn split_compress(variant: &str) -> Vec<String> {
+    let mut variants_list = vec![String::new()];
+    let mut last_was_separator = false;
+    for c in variant.chars() {
+        if c == ',' {
+            if !last_was_separator {
+                variants_list.push(String::new());
+            }
+            last_was_separator = true;
+        } else {
+            variants_list.last_mut().expect("one token at least").push(c);
+            last_was_separator = false;
+        }
+    }
+    variants_list
+}
+
+/// PrintConfig.cpp:10809-10830 `bool DynamicPrintConfig::support_different_extruders(int& extruder_count) const`
+pub fn support_different_extruders(this: &DynamicPrintConfig, extruder_count: &mut i32) -> bool {
+    let mut variant_set = std::collections::BTreeSet::new();
+
+    if let Some(nozzle_diameters_opt) = this.option("nozzle_diameter").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionFloats>()) {
+        let size = nozzle_diameters_opt.values.len();
+        *extruder_count = size as i32;
+        if let Some(extruder_variant_opt) = this.option("extruder_variant_list").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>()) {
+            for index in 0..size {
+                let variant = extruder_variant_opt.get_at(index);
+                variant_set.extend(split_compress(&variant));
+            }
+        }
+    }
+
+    variant_set.len() > 1
+}
+
+/// PrintConfig.cpp:10832-10886 `int DynamicPrintConfig::get_index_for_extruder(int extruder_or_filament_id, std::string
+/// id_name, ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type, std::string variant_name, unsigned int stride)
+/// const`
+pub fn get_index_for_extruder(
+    this: &DynamicPrintConfig,
+    extruder_or_filament_id: i32,
+    id_name: &str,
+    extruder_type: i32,
+    nozzle_volume_type: i32,
+    variant_name: &str,
+    stride: u32,
+) -> i32 {
+    let mut ret = -1;
+    let mut nozzle_volume_type = nozzle_volume_type;
+
+    let variant_opt = this.option(variant_name).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+    let id_opt = if id_name.is_empty() { None } else { this.option(id_name).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionInts>()) };
+    let extruder_variant_list_opt = this.option("extruder_variant_list").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+    let generated_extruder_id = |target_index: i32| -> i32 {
+        let Some(extruder_variant_list_opt) = extruder_variant_list_opt else { return 0 };
+
+        let mut variant_index = 0;
+        for extruder_index in 0..extruder_variant_list_opt.values.len() {
+            for variant in split_compress(&extruder_variant_list_opt.get_at(extruder_index)) {
+                let variant = variant.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
+                if variant.is_empty() {
+                    continue;
+                }
+                if variant_index == target_index {
+                    return extruder_index as i32 + 1;
+                }
+                variant_index += 1;
+            }
+        }
+        0
+    };
+
+    if let Some(variant_opt) = variant_opt {
+        let v_size = variant_opt.values.len();
+        let has_complete_id_map = id_opt.is_some_and(|id_opt| id_opt.values.len() >= v_size);
+        // nvtHybrid not supported in presets, switch to nvtStandard to match the preset values
+        if nozzle_volume_type == enums::NozzleVolumeType::NvtHybrid as i32 {
+            nozzle_volume_type = enums::NozzleVolumeType::NvtStandard as i32;
+        }
+        let extruder_variant = get_extruder_variant_string(extruder_type, nozzle_volume_type);
+        for index in 0..v_size {
+            let variant = variant_opt.get_at(index);
+            if extruder_variant == *variant {
+                if let Some(id_opt) = id_opt {
+                    let id = if has_complete_id_map { *id_opt.get_at(index) } else { generated_extruder_id(index as i32) };
+                    if id == extruder_or_filament_id {
+                        ret = (index as u32 * stride) as i32;
+                        break;
+                    }
+                } else {
+                    ret = (index as u32 * stride) as i32;
+                    break;
+                }
+            }
+        }
+    }
+    ret
+}
+
+/// PrintConfig.cpp:11577-11594 `int DynamicPrintConfig::get_extruder_nozzle_volume_count(int extruder_count,
+/// std::vector<std::vector<NozzleVolumeType>>& nozzle_volume_types) const`
+pub fn get_extruder_nozzle_volume_count(this: &DynamicPrintConfig, extruder_count: i32, nozzle_volume_types: &mut Vec<Vec<i32>>) -> i32 {
+    let mut count = extruder_count;
+    let opt_extruder_nozzle_stats = this.option("extruder_nozzle_stats").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+    nozzle_volume_types.resize(extruder_count as usize, Vec::new());
+    if let Some(opt_extruder_nozzle_stats) = opt_extruder_nozzle_stats.filter(|opt| opt.values.len() as i32 == extruder_count) {
+        let extruder_nozzle_counts = get_extruder_nozzle_stats(&opt_extruder_nozzle_stats.values);
+        count = 0;
+        for i in 0..extruder_count as usize {
+            count += extruder_nozzle_counts[i].len() as i32;
+            // std::map iteration order gives the canonical slot order: ascending NozzleVolumeType
+            for &volume_type in extruder_nozzle_counts[i].keys() {
+                nozzle_volume_types[i].push(volume_type);
+            }
+        }
+    }
+    count
 }

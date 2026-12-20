@@ -173,11 +173,20 @@ pub fn region_config_from_model_volume(
     config
 }
 
-/// The limits at the end of `region_config_from_model_volume()` in a region of the live print.
+/// The limits at the end of `region_config_from_model_volume()` in a region of the live print (PrintObject.cpp:4425-4439).
+/// The filament of a feature that is left at "default" (0) is the first one; the live print has no count of filaments here
+/// for the other bound of `clamp_feature_filament_to_valid`.
 pub fn limit_region_config(config: &mut libslic3r::region_config::PrintRegionConfig) {
     let mut options = config.engine_options.get().clone();
+    // Resolve feature defaults and clamp invalid extruders to index 1.
+    for key in KEYS_EXTRUDERS {
+        let opt = options.opt_int_mut(key);
+        if *opt <= 0 {
+            *opt = 1;
+        }
+    }
     limit_values(&mut options);
-    for key in ["sparse_infill_density", "fuzzy_skin"] {
+    for key in KEYS_EXTRUDERS.into_iter().chain(["sparse_infill_density", "fuzzy_skin"]) {
         let value = options.opt_serialize(key).expect("an option of a region");
         if config.engine_options.get().opt_serialize(key).as_ref() != Ok(&value) {
             config.set_deserialize(key, &value);
@@ -197,4 +206,49 @@ fn limit_values(config: &mut DynamicPrintConfig) {
             fuzzy_skin.set_int(FuzzySkinType::None as i32).expect("an enum");
         }
     }
+}
+
+/// PrintApply.cpp:284-339 `static t_config_option_keys print_config_diffs(const PrintConfig &current_config, const
+/// DynamicPrintConfig &new_full_config, DynamicPrintConfig &filament_overrides, int plate_index, std::vector<int>&
+/// filament_maps, const std::vector<int>* dynamic_override_indices)`
+///
+/// Collect changes to print config, account for overrides of extruder retract values by filament presets. The caller
+/// applies `new_full_config` and then `filament_overrides` to `current_config`.
+pub fn print_config_diffs(
+    current_config: &DynamicPrintConfig,
+    new_full_config: &DynamicPrintConfig,
+    filament_overrides: &mut DynamicPrintConfig,
+    plate_index: usize,
+    filament_maps: &[i32],
+    dynamic_override_indices: Option<&[i32]>,
+) -> CfgResult<Vec<String>> {
+    let extruder_retract_keys = libslic3r::print_config::config_def::print_config_def().extruder_retract_keys();
+    let mut print_diff = Vec::new();
+    for opt_key in current_config.keys() {
+        let opt_old = current_config.option(&opt_key).expect("a key of the configuration");
+        let Some(opt_new) = new_full_config.option(&opt_key) else {
+            //FIXME This may happen when executing some test cases.
+            continue;
+        };
+        let opt_new_filament = if extruder_retract_keys.contains(&opt_key) { new_full_config.option(&format!("filament_{opt_key}")) } else { None };
+
+        if let Some(opt_new_filament) = opt_new_filament {
+            let mut filament_map_indices: Vec<i32> = match dynamic_override_indices {
+                Some(indices) => indices.to_vec(),
+                None => filament_maps.iter().map(|map| map - 1).collect(),
+            };
+            crate::print_config::compute_filament_override_value(&opt_key, opt_old, opt_new, opt_new_filament, new_full_config, &mut print_diff, filament_overrides, &mut filament_map_indices)?;
+        } else if opt_new.operator_ne(opt_old)? {
+            //BBS: add plate_index logic for wipe_tower_x/wipe_tower_y
+            if opt_key == "wipe_tower_x" || opt_key == "wipe_tower_y" {
+                let value = |opt: &dyn ConfigOption| opt.as_any().downcast_ref::<libslic3r::config::ConfigOptionFloats>().and_then(|opt| opt.values.get(plate_index)).map(|&value| value as f32);
+                if value(opt_new) != value(opt_old) {
+                    print_diff.push(opt_key);
+                }
+            } else {
+                print_diff.push(opt_key);
+            }
+        }
+    }
+    Ok(print_diff)
 }

@@ -802,11 +802,11 @@ impl<'a> Print<'a> {
     }
 }
 
-fn region_key(layerm: &LayerRegion) -> usize {
+pub fn region_key(layerm: &LayerRegion) -> usize {
     layerm as *const LayerRegion as usize
 }
 
-fn region_perimeters(objects: &[PrintObject]) -> HashMap<usize, ExtrusionEntityCollection> {
+pub fn region_perimeters(objects: &[PrintObject]) -> HashMap<usize, ExtrusionEntityCollection> {
     let regions = objects.iter().flat_map(|object| &object.layers).flat_map(|layer| layer.regions());
     regions.map(|layerm| (region_key(layerm), layerm.perimeter_island_collections())).collect()
 }
@@ -822,7 +822,7 @@ pub struct EntityPlace {
     idx: usize,
 }
 
-fn entity_places(objects: &[PrintObject], perimeters: &HashMap<usize, ExtrusionEntityCollection>) -> HashMap<usize, EntityPlace> {
+pub fn entity_places(objects: &[PrintObject], perimeters: &HashMap<usize, ExtrusionEntityCollection>) -> HashMap<usize, EntityPlace> {
     let mut places = HashMap::new();
     for (object_idx, object) in objects.iter().enumerate() {
         for (layer_idx, layer) in object.layers.iter().enumerate() {

@@ -35,7 +35,7 @@ pub struct WipingExtrusions {
     // BBS
     support_map: BTreeMap<usize, i32>,
     support_intf_map: BTreeMap<usize, i32>,
-    something_overridable: bool,
+    pub something_overridable: bool,
     something_overridden: bool,
 }
 
@@ -54,13 +54,13 @@ impl WipingExtrusions {
     }
 
     /// Returns true in case that entity is not printed with its usual extruder for a given copy
-    fn is_entity_overridden(&self, entity: EntityPlace, object_idx: usize, copy_id: usize) -> bool {
+    pub fn is_entity_overridden(&self, entity: EntityPlace, object_idx: usize, copy_id: usize) -> bool {
         self.entity_map.get(&(entity, object_idx)).is_some_and(|copies| copies[copy_id] != -1)
     }
 
     /// ToolOrdering.cpp:1444-1457. This function is called from Print::mark_wiping_extrusions and sets extruder this
     /// entity should be printed with (-1 .. as usual)
-    fn set_extruder_override(&mut self, entity: EntityPlace, object_idx: usize, copy_id: usize, extruder: i32, num_of_copies: usize) {
+    pub fn set_extruder_override(&mut self, entity: EntityPlace, object_idx: usize, copy_id: usize, extruder: i32, num_of_copies: usize) {
         self.something_overridden = true;
 
         let copies_vector = self.entity_map.entry((entity, object_idx)).or_default();
@@ -74,13 +74,13 @@ impl WipingExtrusions {
     }
 
     /// ToolOrdering.cpp:1460-1464
-    fn set_support_extruder_override(&mut self, object_idx: usize, extruder: i32) {
+    pub fn set_support_extruder_override(&mut self, object_idx: usize, extruder: i32) {
         self.something_overridden = true;
         self.support_map.entry(object_idx).or_insert(extruder);
     }
 
     /// ToolOrdering.cpp:1466-1470
-    fn set_support_interface_extruder_override(&mut self, object_idx: usize, extruder: i32) {
+    pub fn set_support_interface_extruder_override(&mut self, object_idx: usize, extruder: i32) {
         self.something_overridden = true;
         self.support_intf_map.entry(object_idx).or_insert(extruder);
     }
@@ -601,12 +601,12 @@ impl LayerTools {
     }
 }
 
-fn is_nonsoluble(print_config: &DynamicPrintConfig, extruder_id: u32) -> bool {
+pub fn is_nonsoluble(print_config: &DynamicPrintConfig, extruder_id: u32) -> bool {
     !print_config.bool_at("filament_soluble", extruder_id as usize) && !print_config.bool_at("filament_is_support", extruder_id as usize)
 }
 
 /// `ExtrusionEntity::total_volume()`
-fn entity_total_volume(entity: &ExtrusionEntityType) -> f64 {
+pub fn entity_total_volume(entity: &ExtrusionEntityType) -> f64 {
     match entity {
         ExtrusionEntityType::Path(path) => path.total_volume(),
         ExtrusionEntityType::MultiPath(multipath) => multipath.total_volume(),
@@ -695,7 +695,7 @@ fn calc_max_layer_height(config: &DynamicPrintConfig, max_object_layer_height: f
 }
 
 /// ToolOrdering.cpp:533-549
-fn apply_first_layer_order(config: &DynamicPrintConfig, tool_order: &mut Vec<u32>) {
+pub fn apply_first_layer_order(config: &DynamicPrintConfig, tool_order: &mut Vec<u32>) {
     let print_sequence_1st = config.ints("first_layer_print_sequence");
     if print_sequence_1st.len() < tool_order.len() {
         return;
@@ -712,7 +712,7 @@ fn vanishes(expoly: &ExPolygon, line_width: f64) -> bool {
 }
 
 /// Brings the extruder that printed last to the front.
-fn move_to_front(extruders: &mut [u32], last_extruder_id: u32) {
+pub fn move_to_front(extruders: &mut [u32], last_extruder_id: u32) {
     if let Some(i) = extruders.iter().skip(1).position(|&id| id == last_extruder_id) {
         extruders[..=i + 1].rotate_right(1);
     }
@@ -1565,7 +1565,7 @@ impl ToolOrdering {
 }
 
 /// `config.get_abs_value("line_width", nozzle_diameter)`
-fn abs_line_width(value: f64, percent: bool, nozzle_diameter: f64) -> f64 {
+pub fn abs_line_width(value: f64, percent: bool, nozzle_diameter: f64) -> f64 {
     if percent {
         nozzle_diameter * value / 100.0
     } else {

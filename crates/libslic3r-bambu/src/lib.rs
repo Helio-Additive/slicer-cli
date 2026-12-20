@@ -507,6 +507,10 @@ impl Engine for BambuStudio {
         this.process_wipe_tower_bambu()
     }
 
+    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> Option<::libslic3r::Result<()>> {
+        None
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,

@@ -13,6 +13,7 @@ pub mod config;
 pub mod connected_bodies;
 pub mod elephant_foot_compensation;
 pub mod ex_polygon;
+pub mod extruder;
 pub mod extrusion_line;
 pub mod fill;
 pub mod fill_3d_honeycomb;
@@ -34,6 +35,8 @@ pub mod fill_tpms_fk;
 pub mod flow;
 pub mod front_end;
 pub mod fuzzy_skin;
+pub mod g_code;
+pub mod g_code_writer;
 pub mod gcode;
 pub mod infill_pattern;
 pub mod interlocking_generator;
@@ -575,7 +578,12 @@ impl Engine for OrcaSlicer {
     }
 
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::print::process_wipe_tower(this)
+        crate::print::process_wipe_tower(this)
+    }
+
+    /// Print.cpp:3692-3959: the skirt and the brim are made from the print the export reads (`print::Print::new`).
+    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> Option<::libslic3r::Result<()>> {
+        Some(Ok(()))
     }
 
     fn make_brim(
@@ -706,7 +714,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
-        libslic3r_snapmaker::print::export_gcode(print, output_path)
+        crate::print::export_gcode(print, output_path)
     }
 
     fn keeps_own_options(&self) -> bool {

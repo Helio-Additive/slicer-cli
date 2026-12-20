@@ -472,6 +472,10 @@ pub trait Engine: Send + Sync {
     /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
     fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
 
+    /// The step `psSkirtBrim` of `Print::process()` (Print.cpp) of an engine that makes its skirt and brim itself. `None`: the
+    /// step of the live print, which calls [`Engine::make_brim`].
+    fn print_process_skirt_brim(&self, this: &mut crate::print::Print) -> Option<crate::Result<()>>;
+
     /// `make_brim()` (Brim.cpp) of the print whose first layers are done: the brim of every object and of its supports in print
     /// coordinates, and the area they cover. `obj_print_vec` has the filament of every object's outer wall, `extruder_params`
     /// and `print_speed_map` are the static tables of `Model`.
@@ -1134,6 +1138,9 @@ mod bambu_pin {
         }
         fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
             this.process_wipe_tower_bambu()
+        }
+        fn print_process_skirt_brim(&self, _this: &mut crate::print::Print) -> Option<crate::Result<()>> {
+            None
         }
         fn make_brim(
             &self,
