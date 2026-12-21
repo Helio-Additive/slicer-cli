@@ -1829,6 +1829,8 @@ impl Print {
                                     crate::gcode::seam_placer::SeamPositionMode::Random
                                 }
                             },
+                            // SeamPlacer.cpp 1210 (pin 7aff212) `po->print()->config().print_in_clockwise.value`
+                            print_in_clockwise: self.raw_setting_at("print_in_clockwise", 0).is_some_and(|v| v != 0.0),
                             ..Default::default()
                         },
                     );

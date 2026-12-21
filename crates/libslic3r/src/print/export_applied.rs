@@ -68,14 +68,14 @@ fn nest_perimeters(layerm: &mut LayerRegion) {
 }
 
 /// SeamPlacer.cpp:1395 `SeamPlacer::init` for one object.
-fn seam_placer(object: &PrintObject) -> SeamPlacer {
+fn seam_placer(object: &PrintObject, print_in_clockwise: bool) -> SeamPlacer {
     let (mode, position) = match object.config.seam_position {
         crate::print_config::SeamPosition::Nearest => (SeamPositionMode::Nearest, SeamPosition::spNearest),
         crate::print_config::SeamPosition::Aligned => (SeamPositionMode::Aligned, SeamPosition::spAligned),
         crate::print_config::SeamPosition::Rear => (SeamPositionMode::Rear, SeamPosition::spRear),
         crate::print_config::SeamPosition::Random => (SeamPositionMode::Random, SeamPosition::spRandom),
     };
-    let mut placer = SeamPlacer::new(SeamPlacerConfig { seam_position: mode, ..Default::default() });
+    let mut placer = SeamPlacer::new(SeamPlacerConfig { seam_position: mode, print_in_clockwise, ..Default::default() });
     placer.init(object, position);
     placer
 }
@@ -134,7 +134,9 @@ impl super::Print {
         let seam_placers: Vec<SeamPlacer> = if applied.config().boolean("spiral_mode") {
             Vec::new()
         } else {
-            first_of.iter().map(|&first| seam_placer(&self.objects[first])).collect()
+            // SeamPlacer.cpp 1210 (pin 7aff212) `po->print()->config().print_in_clockwise.value`
+            let print_in_clockwise = applied.config().boolean("print_in_clockwise");
+            first_of.iter().map(|&first| seam_placer(&self.objects[first], print_in_clockwise)).collect()
         };
         self.lend_layers(applied, &first_of);
         for layerm in applied.m_objects.iter_mut().flat_map(|object| &mut object.m_layers).flat_map(|layer| layer.regions_mut()) {

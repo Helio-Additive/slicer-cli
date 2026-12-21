@@ -1942,6 +1942,10 @@ pub struct PrintObjectConfig {
     /// BambuStudio: `seam_placement_away_from_overhangs`.
     pub seam_placement_away_from_overhangs: bool,
 
+    /// C++: `((ConfigOptionFloat, seam_embedded_headroom))` (PrintConfig.hpp 1104 at pin 7aff212); default 0
+    /// (PrintConfig.cpp 6185-6196). Read only with the gate PIN_7AFF212_SEAM.
+    pub seam_embedded_headroom: f64,
+
     // === Fuzzy Skin ===
     /// Enable fuzzy skin.
     pub fuzzy_skin: bool,
@@ -4211,6 +4215,13 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            // PrintConfig.cpp 6185 (pin 7aff212): coFloat, default 0.
+            "seam_embedded_headroom" => {
+                if let Some(v) = parse_f64(value) {
+                    self.seam_embedded_headroom = v;
+                }
+                true
+            }
 
             // === Fuzzy Skin ===
             "fuzzy_skin" => {
@@ -4579,6 +4590,7 @@ impl Default for PrintObjectConfig {
             seam_position: SeamPosition::Aligned,
             // PrintConfig.cpp:4655 — ConfigOptionBool(false)
             seam_placement_away_from_overhangs: false,
+            seam_embedded_headroom: 0.0,
             // Fuzzy skin
             fuzzy_skin: false,
             fuzzy_skin_thickness: 0.3,

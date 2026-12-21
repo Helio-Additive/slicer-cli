@@ -127,6 +127,9 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // (1705), the filaments of a support layer (5300-5303), the slow thin support layers of several nozzle
     // diameters (7754-7765) and the arcs of supports (7900-7901).
     "PIN_7AFF212_GCODE",
+    // GCode/SeamPlacer.cpp, SeamPlacer.hpp: the hidden wall after a seam (seam_embedded_headroom), the rings cleaned
+    // for the distance to the outline, the seam strings across regions, hidden seams left where they are.
+    "PIN_7AFF212_SEAM",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate

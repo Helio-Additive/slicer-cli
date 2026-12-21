@@ -185,6 +185,20 @@ pub const END_POINT_OVERSAMPLING_DISTANCE: f32 = 1.5;
 /// picked into seam cluster instead of original seam point on the same layer
 /// SeamPlacer.hpp:154
 pub const SEAM_ALIGN_SCORE_TOLERANCE: f32 = 0.3;
+
+/// SeamPlacer.hpp 178-179 (pin 7aff212): points more than this distance inside the layer outline are considered
+/// hidden (embedded), e.g. multimaterial joins.
+pub const EMBEDDED_DISTANCE_THRESHOLD: f32 = -0.5;
+/// SeamPlacer.hpp 180-182 (pin 7aff212): on layers where embedding is evaluated, long perimeter edges are
+/// oversampled with this step, so that the seam can be placed anywhere along a hidden edge, not only at its
+/// endpoints, and the hidden length can be measured precisely.
+pub const EMBEDDED_OVERSAMPLING_DISTANCE: f32 = 0.5;
+/// SeamPlacer.hpp 183-185 (pin 7aff212): embedded headroom differences below this quantum are ignored when
+/// ordering seam candidates, so that tiny length differences do not override visibility and angle preferences.
+pub const EMBEDDED_HEADROOM_QUANTUM: f32 = 0.5;
+/// SeamPlacer.hpp 186-187 (pin 7aff212): during alignment, a candidate may have up to this much less embedded
+/// headroom than the original seam.
+pub const EMBEDDED_HEADROOM_TOLERANCE: f32 = 1.0;
 /// how far to search for seam from current position, final dist is
 /// `seam_align_tolerable_dist_factor * flow_width`
 /// SeamPlacer.hpp:156
@@ -296,6 +310,12 @@ pub struct SeamCandidate {
     // means inside the print, comes from EdgeGrid structure.
     // SeamPlacer.hpp:92
     pub embedded_distance: f32,
+    // SeamPlacer.hpp 97-101 (pin 7aff212): length of hidden (embedded) wall printed after this point, measured
+    // along the printing direction of the loop, before the wall first becomes exposed. Capped to the
+    // seam_embedded_headroom target, zero for exposed points and when the feature is disabled. A seam with more
+    // headroom hides the unstable extrusion right after a filament change better. Written and read only with the
+    // gate PIN_7AFF212_SEAM.
+    pub embedded_headroom: f32,
     // SeamPlacer.hpp:93
     pub local_ccw_angle: f32,
     // SeamPlacer.hpp:94
@@ -335,6 +355,7 @@ impl SeamCandidate {
             visibility: 0.0,
             overhang: 0.0,
             embedded_distance: 0.0,
+            embedded_headroom: 0.0,
             local_ccw_angle,
             r#type,
             central_enforcer: false,
@@ -1800,6 +1821,82 @@ pub fn extract_perimeter_polygons<'a>(
     polygons
 }
 
+/// SeamPlacer.cpp 418-447 (pin 7aff212) `static Points clean_ring_for_distance(const Points &input)`: removes
+/// near-duplicate vertices and spike tips from a ring used only for distance queries. A vertex closer than 0.001 mm
+/// to its predecessor or successor is dropped, and so is a spike tip whose two neighbours coincide within that
+/// tolerance. Dropping a spike tip makes its two near-coincident edges of opposite sign collapse into one, so the
+/// sign of the nearest edge no longer depends on which of them is returned. Repeats until nothing changes. A ring
+/// that would keep fewer than three points is returned unchanged, so it still gives the same distances as before.
+fn clean_ring_for_distance(input: &[Point]) -> Vec<Point> {
+    // `int64_t(scale_(0.001)) * int64_t(scale_(0.001))`
+    let tol = (0.001_f64 / crate::libslic3r::scaling_factor()) as i64;
+    let tol2: i64 = tol * tol;
+    let coincident = |a: &Point, b: &Point| -> bool {
+        let dx: i64 = a.x - b.x;
+        let dy: i64 = a.y - b.y;
+        dx * dx + dy * dy <= tol2
+    };
+
+    let mut ring: Vec<Point> = input.to_vec();
+    while ring.len() >= 3 {
+        let n = ring.len();
+        let mut kept: Vec<Point> = Vec::with_capacity(n);
+        for i in 0..n {
+            let before = &ring[(i + n - 1) % n];
+            let after = &ring[(i + 1) % n];
+            if !coincident(&ring[i], before) && !coincident(before, after) {
+                kept.push(ring[i]);
+            }
+        }
+        if kept.len() == n {
+            return ring;
+        }
+        std::mem::swap(&mut ring, &mut kept);
+    }
+    input.to_vec()
+}
+
+/// SeamPlacer.cpp 498-524 (pin 7aff212) `float calculate_polygon_angle_on_edge(const Polygon &polygon, const
+/// std::vector<float> &lengths, size_t edge_idx, float dist_on_edge, float min_arm_length)`: turning angle of the
+/// polygon at a point lying on the edge starting at vertex edge_idx, dist_on_edge from that vertex. Measured the
+/// same way as calculate_polygon_angles_at_vertices(): the arms reach the first vertices at least min_arm_length
+/// away, so samples on a straight edge far from any corner get zero, samples close to a corner pick up its angle.
+pub fn calculate_polygon_angle_on_edge(polygon: &Polygon, lengths: &[f32], edge_idx: usize, dist_on_edge: f32, min_arm_length: f32) -> f32 {
+    let n = polygon.len();
+    if n < 3 {
+        return 0.0;
+    }
+
+    let mut idx_prev = edge_idx;
+    let mut distance_to_prev = dist_on_edge;
+    let mut i = 0usize;
+    while distance_to_prev < min_arm_length && i < n {
+        idx_prev = prev_idx_modulo(idx_prev, n);
+        distance_to_prev += lengths[idx_prev];
+        i += 1;
+    }
+    let mut idx_next = next_idx_modulo(edge_idx, n);
+    let mut distance_to_next = lengths[edge_idx] - dist_on_edge;
+    let mut i = 0usize;
+    while distance_to_next < min_arm_length && i < n {
+        distance_to_next += lengths[idx_next];
+        idx_next = next_idx_modulo(idx_next, n);
+        i += 1;
+    }
+
+    let unscaled = |idx: usize| -> Vec2d {
+        let p = unscale_point(&polygon.points()[idx]);
+        Vec2d::new(p.x, p.y)
+    };
+    let edge_start = unscaled(edge_idx);
+    let edge_end = unscaled(next_idx_modulo(edge_idx, n));
+    // Eigen `normalized()`: a zero vector comes back unchanged.
+    let edge = edge_end - edge_start;
+    let direction = if edge.norm_squared() > 0.0 { edge.normalize() } else { edge };
+    let p1 = edge_start + direction * (dist_on_edge as f64);
+    angle(p1 - unscaled(idx_prev), unscaled(idx_next) - p1) as f32
+}
+
 /// Insert SeamCandidates created from perimeter polygons in to the result vector.
 /// Compute its type (Enfrocer,Blocker), angle, and position
 /// each SeamCandidate also contains pointer to shared Perimeter structure representing the polygon
@@ -1816,6 +1913,10 @@ pub fn process_perimeter_polygon(
     region: Option<&LayerRegion>,
     layer_height: f64,
     global_model_info: &GlobalModelInfo,
+    // SeamPlacer.cpp 526-534 (pin 7aff212): if embedding_distancer is given, hidden (embedded) parts of the edges
+    // are oversampled evenly, so that hidden seam positions are not limited to the polygon vertices and the hidden
+    // length along the loop can be measured precisely. Exposed parts of the wall keep the default sampling.
+    embedding_distancer: Option<&PerimeterDistancer>,
     result: &mut LayerSeams,
 ) {
     // SeamPlacer.cpp:425
@@ -1871,7 +1972,8 @@ pub fn process_perimeter_polygon(
     }
     // SeamPlacer.cpp:444-449
     let first = *orig_polygon_points.front().unwrap();
-    let mut oversampled_points: VecDeque<Vec3f> = VecDeque::new();
+    // SeamPlacer.cpp 561-566 (pin 7aff212) `struct OversampledPoint { Vec3f position; float local_ccw_angle; }`
+    let mut oversampled_points: VecDeque<(Vec3f, f32)> = VecDeque::new();
     let mut orig_angle_index = 0usize;
     result.perimeters[perim_idx].start_index = result.points.len();
     result.perimeters[perim_idx].flow_width = match region {
@@ -1897,8 +1999,9 @@ pub fn process_perimeter_polygon(
         let mut local_ccw_angle = 0.0_f32;
         let mut orig_point = false;
         // SeamPlacer.cpp:456-464
-        if let Some(p) = oversampled_points.pop_front() {
+        if let Some((p, angle)) = oversampled_points.pop_front() {
             position = p;
+            local_ccw_angle = angle;
         } else {
             position = orig_polygon_points.pop_front().unwrap();
             local_ccw_angle = if was_clockwise {
@@ -1930,17 +2033,54 @@ pub fn process_perimeter_polygon(
                 *orig_polygon_points.front().unwrap()
             };
             let distance_to_next = (position - pos_of_next).norm();
-            // SeamPlacer.cpp:474-475
-            if distance_to_next > flow_width * flow_width * 4.0 {
-                oversampled_points.push_back((position + pos_of_next) / 2.0);
+            let is_enforced_edge = global_model_info.is_enforced(&position, distance_to_next);
+            // SeamPlacer.cpp 598-622 (pin 7aff212)
+            let mut embedding_sampled = false;
+            if let (Some(embedding_distancer), false) = (embedding_distancer, is_enforced_edge) {
+                // Enforced edges get even denser samples below.
+                let is_embedded_at = |p: &Vec3f| -> bool {
+                    // One float expression, the product fused into the sum.
+                    0.6_f32.mul_add(flow_width, embedding_distancer.distance_from_perimeter(&p.xy())) < EMBEDDED_DISTANCE_THRESHOLD
+                };
+                let vec_to_next = eigen_normalized_3f(pos_of_next - position);
+                let step_size = EMBEDDED_OVERSAMPLING_DISTANCE;
+                let mut steps: Vec<f32> = Vec::new();
+                let mut step = step_size;
+                while step < distance_to_next - 0.5 * step_size {
+                    steps.push(step);
+                    step += step_size;
+                }
+                // Keep the hidden samples and their direct neighbours, which bound the hidden stretch for the headroom
+                // interpolation. Samples on the exposed part of the wall would only add cost.
+                let mut embedded = vec![false; steps.len() + 2];
+                embedded[0] = is_embedded_at(&position);
+                *embedded.last_mut().unwrap() = is_embedded_at(&pos_of_next);
+                for i in 0..steps.len() {
+                    embedded[i + 1] = is_embedded_at(&(position + vec_to_next * steps[i]));
+                }
+                for i in 0..steps.len() {
+                    if !embedded[i] && !embedded[i + 1] && !embedded[i + 2] {
+                        continue;
+                    }
+                    // Samples close to a corner must report its angle, otherwise the scarf seam and the inner wall
+                    // corner snapping would treat a seam next to a corner as lying on a straight wall.
+                    let sample_angle = calculate_polygon_angle_on_edge(&polygon, &lengths, orig_angle_index - 1, steps[i], angle_arm_len);
+                    oversampled_points.push_back((position + vec_to_next * steps[i], if was_clockwise { -sample_angle } else { sample_angle }));
+                    embedding_sampled = true;
+                }
+            }
+            // SeamPlacer.cpp:474-475. The embedded headroom computation walks the points in loop order, so a midpoint
+            // must not be inserted ahead of the evenly spaced samples (624-627 at pin 7aff212).
+            if !embedding_sampled && distance_to_next > flow_width * flow_width * 4.0 {
+                oversampled_points.push_back(((position + pos_of_next) / 2.0, 0.0));
             }
             // SeamPlacer.cpp:476-483
-            if global_model_info.is_enforced(&position, distance_to_next) {
+            if is_enforced_edge {
                 let vec_to_next = (pos_of_next - position).normalize();
                 let step_size = ENFORCER_OVERSAMPLING_DISTANCE;
                 let mut step = step_size;
                 while step < distance_to_next {
-                    oversampled_points.push_back(position + vec_to_next * step);
+                    oversampled_points.push_back((position + vec_to_next * step, 0.0));
                     step += step_size;
                 }
             }
@@ -2128,12 +2268,28 @@ impl SeamComparator {
         }
 
         // prefer hidden points (more than 0.5 mm inside)
-        // SeamPlacer.cpp:692-693
-        if a.embedded_distance < -0.5 && b.embedded_distance > -0.5 {
-            return true;
-        }
-        if b.embedded_distance < -0.5 && a.embedded_distance > -0.5 {
-            return false;
+        if crate::pin_7aff212!("SEAM") {
+            // SeamPlacer.cpp 844-848 (pin 7aff212)
+            if Self::is_embedded(a) && !Self::is_embedded(b) {
+                return true;
+            }
+            if Self::is_embedded(b) && !Self::is_embedded(a) {
+                return false;
+            }
+
+            // among hidden points, prefer the ones followed by more hidden wall in the printing direction
+            let (qa, qb) = (Self::quantized_headroom(a), Self::quantized_headroom(b));
+            if qa != qb {
+                return qa > qb;
+            }
+        } else {
+            // SeamPlacer.cpp:692-693
+            if a.embedded_distance < -0.5 && b.embedded_distance > -0.5 {
+                return true;
+            }
+            if b.embedded_distance < -0.5 && a.embedded_distance > -0.5 {
+                return false;
+            }
         }
 
         // SeamPlacer.cpp:695
@@ -2234,12 +2390,27 @@ impl SeamComparator {
         }
 
         // prefer hidden points (more than 0.5 mm inside)
-        // SeamPlacer.cpp:735-736
-        if a.embedded_distance < -0.5 && b.embedded_distance > -0.5 {
-            return true;
-        }
-        if b.embedded_distance < -0.5 && a.embedded_distance > -0.5 {
-            return false;
+        if crate::pin_7aff212!("SEAM") {
+            // SeamPlacer.cpp 890-894 (pin 7aff212)
+            if Self::is_embedded(a) && !Self::is_embedded(b) {
+                return true;
+            }
+            if Self::is_embedded(b) && !Self::is_embedded(a) {
+                return false;
+            }
+
+            // do not trade away hidden wall after the seam
+            if b.embedded_headroom - a.embedded_headroom > EMBEDDED_HEADROOM_TOLERANCE {
+                return false;
+            }
+        } else {
+            // SeamPlacer.cpp:735-736
+            if a.embedded_distance < -0.5 && b.embedded_distance > -0.5 {
+                return true;
+            }
+            if b.embedded_distance < -0.5 && a.embedded_distance > -0.5 {
+                return false;
+            }
         }
 
         // SeamPlacer.cpp:738
@@ -2296,6 +2467,16 @@ impl SeamComparator {
     // SeamPlacer.cpp:750
     pub fn are_similar(&self, a: &SeamCandidate, b: &SeamCandidate) -> bool {
         self.is_first_not_much_worse(a, b) && self.is_first_not_much_worse(b, a)
+    }
+
+    /// SeamPlacer.cpp 910 (pin 7aff212)
+    pub fn is_embedded(p: &SeamCandidate) -> bool {
+        p.embedded_distance < EMBEDDED_DISTANCE_THRESHOLD
+    }
+
+    /// SeamPlacer.cpp 911 (pin 7aff212)
+    pub fn quantized_headroom(p: &SeamCandidate) -> i32 {
+        (p.embedded_headroom / EMBEDDED_HEADROOM_QUANTUM) as i32
     }
 }
 
@@ -2662,6 +2843,28 @@ impl PerimeterDistancer {
         let mut lines: Vec<LineF> = Vec::new();
         let mut scaled_lines: Vec<Line> = Vec::new();
         // SeamPlacer.cpp:894-901
+        if crate::pin_7aff212!("SEAM") {
+            // SeamPlacer.cpp 455-478 (pin 7aff212): the rings cleaned for the distance queries; `add_ring` leaves out a
+            // degenerate ring, which has no outline and whose zero-length edges have no sign.
+            let mut add_ring = |ring: &[Point]| {
+                let n = ring.len();
+                if n < 3 {
+                    return;
+                }
+                for i in 0..n {
+                    let a = &ring[i];
+                    let b = &ring[(i + 1) % n];
+                    lines.push(LineF::new(unscale_point(a), unscale_point(b)));
+                    scaled_lines.push(Line::new(*a, *b));
+                }
+            };
+            for island in layer_outline {
+                add_ring(&clean_ring_for_distance(island.contour.points()));
+                for hole in &island.holes {
+                    add_ring(&clean_ring_for_distance(hole.points()));
+                }
+            }
+        } else {
         for island in layer_outline {
             // assert(island.contour.is_counter_clockwise());  SeamPlacer.cpp:895
             for line in island.contour.lines() {
@@ -2675,6 +2878,7 @@ impl PerimeterDistancer {
                     scaled_lines.push(Line::new(line.a, line.b));
                 }
             }
+        }
         }
         // SeamPlacer.cpp:902
         let tree = build_aabb_tree_over_indexed_lines(&scaled_lines);
@@ -2803,12 +3007,123 @@ pub enum SeamPositionMode {
     Hidden,
 }
 
+/// The outline of a layer in the frame of the seam candidates (see `SeamPlacer::seam_frame_offset`).
+fn centered_lslices(lslices: &[crate::geometry::ExPolygon], frame_offset: Option<(i64, i64)>) -> Vec<crate::geometry::ExPolygon> {
+    let mut out = lslices.to_vec();
+    if let Some((sx, sy)) = frame_offset {
+        for ex in out.iter_mut() {
+            for pt in ex.contour.points_mut() {
+                pt.x -= sx;
+                pt.y -= sy;
+            }
+            for hole in ex.holes.iter_mut() {
+                for pt in hole.points_mut() {
+                    pt.x -= sx;
+                    pt.y -= sy;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// SeamPlacer.cpp 1080-1092 (pin 7aff212) `bool layer_needs_embedding(const Layer *layer)`: embedded (hidden) seam
+/// points only exist where more than one region shares the layer, e.g. at multimaterial joins. (The regions whose
+/// walls an adaptive merge of several nozzle diameters took out, `adaptive_merge_walls_merged_out`, are not counted
+/// here: the port has no such merge yet.)
+fn layer_needs_embedding(layer: &Layer) -> bool {
+    let mut regions_with_material = 0usize;
+    for region in layer.regions() {
+        if !region.perimeters.entities.is_empty() {
+            regions_with_material += 1;
+        }
+    }
+    regions_with_material > 1
+}
+
+/// SeamPlacer.cpp 1094-1152 (pin 7aff212) `void compute_embedded_headroom(std::vector<SeamCandidate> &points, size_t
+/// start_index, float max_headroom, bool print_in_clockwise)`: for each point of the perimeter starting at
+/// start_index, computes the length of hidden wall extruded after the point before the wall becomes exposed, capped
+/// at max_headroom. Requires embedded_distance to be computed. Candidates are stored counter-clockwise (see
+/// process_perimeter_polygon()); GCode::extrude_loop() prints loops counter-clockwise unless print_in_clockwise is
+/// set, in which case the printing direction is reversed.
+fn compute_embedded_headroom(points: &mut [SeamCandidate], perimeters: &VecDeque<Perimeter>, start_index: usize, max_headroom: f32, print_in_clockwise: bool) {
+    let end_index = perimeters[points[start_index].perimeter].end_index;
+    let count = end_index - start_index;
+    if count < 2 {
+        return;
+    }
+
+    let embedded = |p: &SeamCandidate| -> bool { p.embedded_distance < EMBEDDED_DISTANCE_THRESHOLD };
+    // The point printed right after / right before the given one.
+    let next = |idx: usize| -> usize {
+        if print_in_clockwise {
+            if idx == start_index { end_index - 1 } else { idx - 1 }
+        } else if idx + 1 == end_index {
+            start_index
+        } else {
+            idx + 1
+        }
+    };
+    let prev = |idx: usize| -> usize {
+        if print_in_clockwise {
+            if idx + 1 == end_index { start_index } else { idx + 1 }
+        } else if idx == start_index {
+            end_index - 1
+        } else {
+            idx - 1
+        }
+    };
+    let edge_length = |points: &[SeamCandidate], from: usize, to: usize| -> f32 { (points[to].position - points[from].position).xy().norm() };
+
+    // Start the backward propagation at an exposed point, which terminates every hidden stretch.
+    let exposed: Option<usize> = (start_index..end_index).find(|&idx| !embedded(&points[idx]));
+
+    let Some(exposed) = exposed else {
+        // The whole loop is hidden, every seam position is equally good.
+        let mut loop_length = 0.0_f32;
+        for idx in start_index..end_index {
+            loop_length += edge_length(points, idx, next(idx));
+        }
+        for idx in start_index..end_index {
+            points[idx].embedded_headroom = loop_length.min(max_headroom);
+        }
+        return;
+    };
+
+    points[exposed].embedded_headroom = 0.0;
+    let mut idx = prev(exposed);
+    for _ in 1..count {
+        if !embedded(&points[idx]) {
+            points[idx].embedded_headroom = 0.0;
+            idx = prev(idx);
+            continue;
+        }
+        let after = next(idx);
+        let length = edge_length(points, idx, after);
+        let headroom = if embedded(&points[after]) {
+            points[after].embedded_headroom + length
+        } else {
+            // The wall becomes exposed somewhere on this edge, estimate where by linear interpolation of the embedding depth.
+            let depth_change = points[after].embedded_distance - points[idx].embedded_distance;
+            let t = if depth_change as f64 > EPSILON { (EMBEDDED_DISTANCE_THRESHOLD - points[idx].embedded_distance) / depth_change } else { 0.0 };
+            // std::clamp(t, 0.f, 1.f)
+            (if t < 0.0 { 0.0 } else if 1.0 < t { 1.0 } else { t }) * length
+        };
+        points[idx].embedded_headroom = if max_headroom < headroom { max_headroom } else { headroom };
+        idx = prev(idx);
+    }
+}
+
 /// Configuration for the seam placer glue entry points.
 #[derive(Clone, Debug)]
 pub struct SeamPlacerConfig {
     pub seam_position: SeamPositionMode,
     pub min_arm_length: f64,
     pub angle_importance: f64,
+    /// `po->print()->config().print_in_clockwise.value` (SeamPlacer.cpp 1210 at pin 7aff212): the live object has
+    /// no way back to its print, so who builds the placer passes the print's value.
+    pub print_in_clockwise: bool,
 }
 
 impl Default for SeamPlacerConfig {
@@ -2820,6 +3135,7 @@ impl Default for SeamPlacerConfig {
             min_arm_length: 0.5,
             // SeamPlacer.hpp:144
             angle_importance: ANGLE_IMPORTANCE_ALIGNED as f64,
+            print_in_clockwise: false,
         }
     }
 }
@@ -2868,6 +3184,8 @@ pub struct SeamPlacerStats {
 #[derive(Clone, Debug, Default)]
 pub struct SeamPlacer {
     config_mode: SeamPositionMode,
+    /// [`SeamPlacerConfig::print_in_clockwise`]
+    print_in_clockwise: bool,
     // GCode.cpp 3265 initializes once, before any layer selects its seam.
     // A handle to prepared layers can be copied without copying the candidates.
     seam_data: Arc<PrintObjectSeamData>,
@@ -2880,6 +3198,7 @@ impl SeamPlacer {
     pub fn new(config: SeamPlacerConfig) -> Self {
         Self {
             config_mode: config.seam_position,
+            print_in_clockwise: config.print_in_clockwise,
             seam_data: Arc::default(),
             frame_offset_xy: (0, 0),
         }
@@ -2978,6 +3297,13 @@ impl SeamPlacer {
                     }
                 }
             }
+            // SeamPlacer.cpp 1181-1183 (pin 7aff212)
+            let embedding_distancer: Option<PerimeterDistancer> =
+                if crate::pin_7aff212!("SEAM") && po.config().seam_embedded_headroom > 0. && layer_needs_embedding(layer) {
+                    Some(PerimeterDistancer::new(&centered_lslices(&layer.lslices, Self::seam_frame_offset(po))))
+                } else {
+                    None
+                };
             // SeamPlacer.cpp:941-943
             for poly_index in 0..polygons.len() {
                 let perimeters_before = seam_data.layers[layer_idx].perimeters.len();
@@ -2987,6 +3313,7 @@ impl SeamPlacer {
                     regions[poly_index],
                     layer.height,
                     global_model_info,
+                    embedding_distancer.as_ref(),
                     &mut seam_data.layers[layer_idx],
                 );
                 // SEAM_REGION_ID_FROM_LAYER (on): SeamPlacer.cpp:449 takes
@@ -3064,24 +3391,11 @@ impl SeamPlacer {
         // lslices feeding the distancers must be translated identically
         // (integer-exact) or every overhang/embedding distance is 0.8245mm off.
         let frame_offset = Self::seam_frame_offset(po);
-        let centered_lslices = |lslices: &Vec<crate::geometry::ExPolygon>| -> Vec<crate::geometry::ExPolygon> {
-            let mut out = lslices.clone();
-            if let Some((sx, sy)) = frame_offset {
-                for ex in out.iter_mut() {
-                    for pt in ex.contour.points_mut() {
-                        pt.x -= sx;
-                        pt.y -= sy;
-                    }
-                    for hole in ex.holes.iter_mut() {
-                        for pt in hole.points_mut() {
-                            pt.x -= sx;
-                            pt.y -= sy;
-                        }
-                    }
-                }
-            }
-            out
-        };
+        let centered_lslices = |lslices: &Vec<crate::geometry::ExPolygon>| -> Vec<crate::geometry::ExPolygon> { centered_lslices(lslices, frame_offset) };
+        // SeamPlacer.cpp 1209-1210 (pin 7aff212)
+        let headroom_target = po.config().seam_embedded_headroom as f32;
+        let print_in_clockwise = self.print_in_clockwise;
+        let embedded_headroom = crate::pin_7aff212!("SEAM");
         // SeamPlacer.cpp:965
         let layers = &mut Arc::make_mut(&mut self.seam_data).layers;
         // SeamPlacer.cpp:966 — C++ runs this under `tbb::parallel_for` over layer
@@ -3110,15 +3424,8 @@ impl SeamPlacer {
         // SeamPlacer.cpp:972
         for (chunk_k, layer_seams) in chunk.iter_mut().enumerate() {
             let layer_idx = base + chunk_k;
-            // SeamPlacer.cpp:973-977
-            let mut regions_with_perimeter = 0usize;
-            for region in po.layers()[layer_idx].regions() {
-                if !region.perimeters.entities.is_empty() {
-                    regions_with_perimeter += 1;
-                }
-            }
-            // SeamPlacer.cpp:978
-            let should_compute_layer_embedding = regions_with_perimeter > 1;
+            // SeamPlacer.cpp:973-978 (`layer_needs_embedding`, 1218 at pin 7aff212)
+            let should_compute_layer_embedding = layer_needs_embedding(&po.layers()[layer_idx]);
             // SeamPlacer.cpp:979
             let current_layer_distancer =
                 PerimeterDistancer::new(&centered_lslices(&po.layers()[layer_idx].lslices));
@@ -3272,6 +3579,16 @@ impl SeamPlacer {
                         points[idx].extra_overhang_point =
                             (overhang_degree as f64 * gauss_value_dist) as f32;
                     }
+                }
+            }
+
+            // SeamPlacer.cpp 1308-1313 (pin 7aff212). Needs the embedded_distance of the complete loop, hence a
+            // separate pass.
+            if embedded_headroom && should_compute_layer_embedding && headroom_target > 0.0 {
+                let mut current = 0usize;
+                while current < points.len() {
+                    compute_embedded_headroom(points, perimeters, current, headroom_target, print_in_clockwise);
+                    current = perimeters[points[current].perimeter].end_index;
                 }
             }
 
@@ -3455,7 +3772,8 @@ impl SeamPlacer {
             // SeamPlacer.cpp:1136
             // SeamPlacer.cpp:1200, :1214: the region of the previous seam of the string is
             // passed on (R937 gate SEAM_REGION_ID; =0 gives the earlier unfiltered search).
-            let region_id = if crate::faithful_gate("SEAM_REGION_ID") {
+            // Pin 7aff212 took the region out of the search again (SeamPlacer.cpp 1326-1346, 1422-1423).
+            let region_id = if crate::faithful_gate("SEAM_REGION_ID") && !crate::pin_7aff212!("SEAM") {
                 Some(layers[prev_point_index.0].perimeters[layers[prev_point_index.0].points[prev_point_index.1].perimeter].region_id)
             } else {
                 None
@@ -3665,6 +3983,13 @@ impl SeamPlacer {
                 // SeamPlacer.cpp:1270
                 if pt.r#type == EnforcedBlockedSeamPoint::Enforced {
                     t = t.max(0.4);
+                }
+                // SeamPlacer.cpp 1558-1561 (pin 7aff212). A hidden (embedded) seam gains nothing from visual
+                // alignment, while moving it along the wall towards the fitted curve may spend the hidden wall left
+                // after the seam (or even move the seam onto the exposed part of the wall). Pin every embedded seam,
+                // including when seam_embedded_headroom is 0, so it stays on its candidate position.
+                if crate::pin_7aff212!("SEAM") && SeamComparator::is_embedded(pt) {
+                    t = 1.0;
                 }
 
                 // SeamPlacer.cpp:1272-1273
