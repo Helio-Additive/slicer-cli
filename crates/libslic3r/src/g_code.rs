@@ -16446,7 +16446,16 @@ pub mod gcode_class {
                 wipe_path.append_point(*gcodegen.last_pos());
                 let stored = &gcodegen.m_wipe.path.points;
                 if stored.len() > 1 {
-                    wipe_path.append_points(&stored[1..].to_vec());
+                    // WIPE_PATH_APPEND_RANGE (faithful): GCode.cpp 478-481 appends the range `begin() + 1 .. end()`,
+                    // Polyline.hpp 89-96, which leaves out a first point equal to the current position and keeps the
+                    // next one, equal or not: the zero-length move at the head of the wipe after a tower result whose
+                    // wipe path starts with the end position three times. `=0`: the overload that takes the points
+                    // (Polyline.hpp 82-88), which leaves out a second equal point.
+                    if crate::faithful_gate("WIPE_PATH_APPEND_RANGE") {
+                        wipe_path.append_iter(&stored[1..]);
+                    } else {
+                        wipe_path.append_points(&stored[1..].to_vec());
+                    }
                 }
 
                 let len = wipe_path.length();

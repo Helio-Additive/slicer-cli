@@ -374,5 +374,11 @@ expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" 
 # slicer_cli's G-code byte for byte and its result.json.
 expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_slice_plates.py" "$BIN"
 
+# A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
+# supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft
+# (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended
+# as a range, GCode.cpp 478-481, Polyline.hpp 89-96); slicer_cli's G-code byte for byte on both routes.
+expect_exit model-files-gcode-class 0 -- python3 "$ROOT/tests/rust-engine/model_files_gcode_class.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
