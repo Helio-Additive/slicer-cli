@@ -3086,7 +3086,11 @@ fn slice_stl_print_files(
         }
         let settings = print.raw_settings.clone().context("the settings of the model files")?;
         let filaments = print.config().num_filaments();
+        // The settings of model files lie over the command line's own defaults (src/cli_load_slice_inputs.cpp:1247
+        // `set_default_config`), which state the two bed temperatures (src/cli_filament_config.cpp:281-290); they
+        // take the plate's (src/cli_plate_print.cpp:355-376).
         let with_bed_temperatures = |mut config: DynamicPrintConfig| {
+            crate::g_code::front_end_set_default_temps(&mut config.base);
             crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
             config
         };
