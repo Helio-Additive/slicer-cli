@@ -27,20 +27,24 @@ grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names
 # A flag of slicer_cli that this program does not take: refused by name, with
 # CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
 for flag in --slice --arrange --load-settings --export-3mf --simplify --plate --engine-info; do
-    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 "$DATA/painted_cube.3mf"
+    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
     if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
         ok "sentence$flag"
     else
         fail "sentence$flag" "$(cat "$TMP/err")"
     fi
 done
+# A refused command line with --slice leaves result.json in --outputdir, as slicer_cli's does (cli_startup.cpp 180-191).
+grep -q '"return_code": -2' "$TMP/refused/result.json" 2>/dev/null && ok refused-slice-result-json || fail refused-slice-result-json "no result.json of the refused --slice"
 
 expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode" "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
 expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --orient
-expect_exit missing-model 253 -- "$BIN" "$TMP/no-such.stl"
+# slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
+expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
+grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"
 expect_exit no-model 254 -- "$BIN" -o "$TMP/x.gcode"
 
 # --engine: one of three; an engine the port does not slice as yet is refused with the C++ program to use.

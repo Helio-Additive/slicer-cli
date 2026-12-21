@@ -2169,12 +2169,11 @@ fn base_support_extend_infill_lines(
         }
 
         // FillBase.cpp:1816-1818 — Which side to move the point?
-        if extend_prev_idx >= 0 && extend_next_idx >= 0 {
-            if dist_y_prev < dist_y_next {
-                extend_prev_idx = -1;
-            } else {
-                extend_next_idx = -1;
-            }
+        // `dist_y_prev < dist_y_next ? extend_prev_idx : extend_next_idx = -1;` is
+        // `dist_y_prev < dist_y_next ? extend_prev_idx : (extend_next_idx = -1);` to the compiler, so nothing is cleared when
+        // the previous side is the shorter one, and the previous side is taken either way.
+        if extend_prev_idx >= 0 && extend_next_idx >= 0 && !(dist_y_prev < dist_y_next) {
+            extend_next_idx = -1;
         }
 
         // FillBase.cpp:1822-1851

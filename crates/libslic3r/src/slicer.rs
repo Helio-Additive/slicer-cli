@@ -32,6 +32,10 @@ pub struct Slicer {
     /// `make_expolygons` runs `offset2_ex(union, +scale(r), -scale(r))` — the post-union
     /// close that merges near-touching facets (R96). 0.0 = bare union (historic rust).
     slice_closing_radius: CoordF,
+    /// `MeshSlicingParams::mode` with `slicing_mode_normal_below_layer` and `mode_below`.
+    slicing_mode: triangle_mesh_slicer::SlicingMode,
+    slicing_mode_normal_below_layer: usize,
+    slicing_mode_below: triangle_mesh_slicer::SlicingMode,
     /// R1022 — the object's layers as pairs of bottom / top Z (object
     /// coordinates), as Slicing.cpp generate_object_layers lays them; None
     /// keeps the constant-height series of `compute_layer_heights`.
@@ -51,6 +55,9 @@ impl Slicer {
             slice_center_offset: (0.0, 0.0),
             frame_trafo: None,
             slice_closing_radius: 0.0,
+            slicing_mode: triangle_mesh_slicer::SlicingMode::Regular,
+            slicing_mode_normal_below_layer: 0,
+            slicing_mode_below: triangle_mesh_slicer::SlicingMode::Regular,
             object_layers: None,
         }
     }
@@ -72,6 +79,19 @@ impl Slicer {
     /// PrintObjectSlice threads `print_config.slice_closing_radius` (0.049).
     pub fn set_slice_closing_radius(&mut self, closing_radius: CoordF) {
         self.slice_closing_radius = closing_radius;
+    }
+
+    /// The Z of every slice (`zs` of PrintObjectSlice.cpp `slice_volumes_inner()`).
+    pub fn slice_zs(&self, mesh: &TriangleMesh) -> Result<Vec<CoordF>> {
+        Ok(self.compute_layer_heights(mesh)?.iter().map(|h| h.slice_z).collect())
+    }
+
+    /// PrintObjectSlice.cpp:167-200: how the contours of the model are filled, and the number of layers at the bottom that
+    /// are sliced in the mode `below`.
+    pub fn set_slicing_mode(&mut self, mode: triangle_mesh_slicer::SlicingMode, normal_below_layer: usize, below: triangle_mesh_slicer::SlicingMode) {
+        self.slicing_mode = mode;
+        self.slicing_mode_normal_below_layer = normal_below_layer;
+        self.slicing_mode_below = below;
     }
 
     /// Set the slice-frame XY center_offset (mm). See `slice_center_offset`.
@@ -185,6 +205,9 @@ impl Slicer {
             // the default slice_mesh() path is left unchanged.
             params.closing_radius = self.slice_closing_radius as f32;
             params.base.frame_trafo = if geom.is_some() { self.frame_trafo } else { None };
+            params.base.mode = self.slicing_mode;
+            params.base.slicing_mode_normal_below_layer = self.slicing_mode_normal_below_layer;
+            params.base.mode_below = self.slicing_mode_below;
             triangle_mesh_slicer::slice_mesh_ex(geom_mesh, &zs_f32, &params, &|| {})
         } else {
             triangle_mesh_slicer::slice_mesh(geom_mesh, &slice_zs)
@@ -410,6 +433,9 @@ impl Slicer {
             params.center_offset = self.slice_center_offset;
         }
         params.closing_radius = self.slice_closing_radius as f32;
+        // A negative volume is sliced in the object's mode, also where the spiral mode gives the parts another one.
+        params.base.mode = self.slicing_mode_below;
+        params.base.mode_below = self.slicing_mode_below;
         Ok(triangle_mesh_slicer::slice_mesh_at_z_params(mesh, z, &params))
     }
 

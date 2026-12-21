@@ -39,6 +39,10 @@ impl Engine for OrcaSlicer {
         libslic3r_version::SLIC3R_VERSION
     }
 
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SOFTFEVER_VERSION
+    }
+
     fn slic3r_app_full_name(&self) -> &'static str {
         libslic3r_version::SLIC3R_APP_FULL_NAME
     }
@@ -189,8 +193,63 @@ impl Engine for OrcaSlicer {
         not_ported("Config.cpp ConfigBase::load_from_json()")
     }
 
+    /// OrcaSlicer has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     fn config_base_converts_fan_settings(&self) -> bool {
         not_ported("Config.cpp ConfigBase::load_from_json()")
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
+    }
+
+    fn plate_times(&self, _stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        not_ported("cli_plate_report.cpp record_plate_statistics()")
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        not_ported("PrintObjectSlice.cpp PrintObject::slice()")
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_printer_catalog.cpp:91-102 `orca_profiles_dir`
+        let places = [
+            "../references/OrcaSlicer/resources/profiles",
+            "../../references/OrcaSlicer/resources/profiles",
+            "../resources/profiles-orca",
+            "resources/profiles-orca",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_preset_staging.cpp:205-215
+        let places = [
+            "../references/OrcaSlicer/resources/info",
+            "../../references/OrcaSlicer/resources/info",
+            "../resources/orca/info",
+            "resources/orca/info",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
+    }
+
+    fn desktop_bed_type(&self, _printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        not_ported("desktop_presets.cpp desktop_bed_type()")
+    }
+
+    fn slice_warning_sentence(&self, _key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        not_ported("cli_engine_events.cpp slice_warning_sentence()")
     }
 
     /// Config.hpp:937-940.
@@ -384,6 +443,10 @@ impl Engine for OrcaSlicer {
         not_ported("PrintObjectSlice.cpp apply_mm_segmentation()")
     }
 
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        not_ported("PrintObjectSlice.cpp PrintObject::apply_conical_overhang()")
+    }
+
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         None
     }
@@ -407,6 +470,14 @@ impl Engine for OrcaSlicer {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         not_ported("PrintApply.cpp Print::apply()")
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        not_ported("cli_plate_print.cpp slice_plate() after Print::apply()")
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -494,9 +565,24 @@ impl Engine for OrcaSlicer {
         not_ported("Print.cpp Print::extruders()")
     }
 
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("PrintObject.cpp PrintObject::estimate_curled_extrusions()")
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         let _ = this;
         not_ported("Print.cpp process() psWipeTower")
+    }
+
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("Print.cpp process() psSkirtBrim")
+    }
+
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
+        let _ = (config, object);
+        not_ported("Print.hpp PrintObject::has_brim()")
     }
 
     fn make_brim(

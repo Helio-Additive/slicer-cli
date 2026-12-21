@@ -1,6 +1,6 @@
 //! GCode.cpp:7226-7782 and 7845-8646: layer changes and the extrusion of loops, paths, infill and support.
 
-use super::{role_number, role_to_string, ETags, ExportResult, GCode};
+use super::{role_number, role_to_string, ETags, ExportResult, GCode, Thrown};
 use crate::config_access::ConfigAccess;
 use crate::extruder::cpp_min;
 use crate::extrusion_entity::extrusion_loop_sloped;
@@ -60,7 +60,7 @@ fn entity_as_polyline(entity: &ExtrusionEntityType) -> ExportResult<Polyline> {
         ExtrusionEntityType::MultiPath(multipath) => ExtrusionEntity::as_polyline(multipath),
         ExtrusionEntityType::Loop(extrusion_loop) => ExtrusionEntity::as_polyline(extrusion_loop),
         // ExtrusionEntityCollection.hpp:155-158
-        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".to_string()),
+        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".into()),
     })
 }
 
@@ -293,7 +293,7 @@ impl<'a> GCode<'a> {
 
             let mut loop_length = 0.0;
             for path in &paths {
-                loop_length += path.length() * scaling_factor();
+                loop_length = path.length().mul_add(scaling_factor(), loop_length); // the C++ compiles the sum fused
             }
 
             let slope_entire_loop = self.m_config.boolean("seam_slope_entire_loop");
@@ -500,7 +500,7 @@ impl<'a> GCode<'a> {
             ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), description, speed),
             ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, description, speed),
             ExtrusionEntityType::Loop(extrusion_loop) => self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, None),
-            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".to_string()),
+            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".into()),
         }
     }
 
@@ -740,7 +740,7 @@ impl<'a> GCode<'a> {
             ExtrusionRole::GapFill => self.process_flow_value("gap_infill_speed"),
             ExtrusionRole::SupportMaterial => self.process_flow_value("support_speed"),
             ExtrusionRole::SupportMaterialInterface => self.process_flow_value("support_interface_speed"),
-            _ => return Err("Invalid speed".to_string()),
+            _ => return Err(Thrown::invalid_argument("Invalid speed".to_owned())),
         })
     }
 
@@ -768,7 +768,8 @@ impl<'a> GCode<'a> {
             }
         };
         let overhang_4_4 = overhang("overhang_4_4_speed");
-        let last = if self.process_flow_bool("slowdown_for_curled_perimeters") {
+        let slowdown_for_curled_perimeters = self.process_flow_bool("slowdown_for_curled_perimeters");
+        let last = if slowdown_for_curled_perimeters {
             overhang_4_4
         } else {
             self.process_flow_value("bridge_speed") * 100.0 / ref_speed
@@ -776,7 +777,14 @@ impl<'a> GCode<'a> {
         let overlap_levels = [90.0, 75.0, 50.0, 25.0, 13.0, 0.0];
         let dynamic_overhang_speeds =
             [100.0, overhang("overhang_1_4_speed"), overhang("overhang_2_4_speed"), overhang("overhang_3_4_speed"), overhang_4_4, last];
-        self.m_extrusion_quality_estimator.estimate_extrusion_quality(path, &overlap_levels, &dynamic_overhang_speeds, ref_speed as f32, speed as f32)
+        self.m_extrusion_quality_estimator.estimate_extrusion_quality(
+            path,
+            &overlap_levels,
+            &dynamic_overhang_speeds,
+            ref_speed as f32,
+            speed as f32,
+            slowdown_for_curled_perimeters,
+        )
     }
 
     /// GCode.cpp:8336-8354, the function `append_role_based_fan_marker` of `_extrude`. The role is known by its marker.

@@ -89,6 +89,7 @@
                 "triangle_count": 12
               }
             ],
+            "prepare_predication": 435.7660827636719,
             "sliced_time": 1165,
             "sliced_time_with_cache": 0,
             "total_predication": 1513.8560791015625,
@@ -167,6 +168,7 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7660827636719,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
         "            \"total_predication\": 1513.8560791015625,",
@@ -1924,6 +1926,7 @@
                 "triangle_count": 12
               }
             ],
+            "prepare_predication": 435.7771911621094,
             "sliced_time": 1210,
             "sliced_time_with_cache": 0,
             "total_predication": 2033.881591796875,
@@ -2015,6 +2018,7 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7771911621094,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
         "            \"total_predication\": 2033.881591796875,",
@@ -3878,6 +3882,7 @@
                 "triangle_count": 12
               }
             ],
+            "prepare_predication": 435.7660827636719,
             "sliced_time": 1138,
             "sliced_time_with_cache": 0,
             "total_predication": 1513.8560791015625,
@@ -3973,6 +3978,7 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7660827636719,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
         "            \"total_predication\": 1513.8560791015625,",
@@ -5750,6 +5756,7 @@
                 "triangle_count": 12
               }
             ],
+            "prepare_predication": 435.77081298828125,
             "sliced_time": 1204,
             "sliced_time_with_cache": 0,
             "total_predication": 1473.0240478515625,
@@ -5827,6 +5834,7 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.77081298828125,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
         "            \"total_predication\": 1473.0240478515625,",

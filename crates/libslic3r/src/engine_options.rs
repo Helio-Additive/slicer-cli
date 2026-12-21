@@ -51,6 +51,17 @@ impl EngineOptions {
         let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::EnableSilent);
         Arc::make_mut(options).set_deserialize(key, value, &mut context, false).is_ok()
     }
+
+    /// `clamp_exturder_to_default` (PrintObject.cpp) of the forks: a filament above the print's number of filaments is
+    /// filament 1.
+    pub fn clamp_filaments(&mut self, keys: &[&str], num_total_filaments: usize) {
+        for key in keys {
+            let value = self.0.as_deref().and_then(|options| crate::config::ConfigOptionResolver::optptr(options, key)?.get_int().ok());
+            if value.is_some_and(|value| value > num_total_filaments as i32) {
+                self.set_deserialize(key, "1");
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for EngineOptions {

@@ -1,0 +1,99 @@
+//! cli_plate_report.cpp: the figures of a sliced plate, and what the front end says about them.
+
+use super::engine_events::emit_event;
+use super::SliceModePlate;
+use crate::extrusion_entity::{role_to_string, ExtrusionRole};
+use crate::gcode::g_code_processor::{EMoveType, ETimeMode, PrintEstimatedStatistics};
+use crate::support::support_need::SupportNeed;
+use serde_json::{json, Value};
+
+/// The figures of `record_plate_statistics` the engines count in different ways.
+pub struct PlateTimes {
+    pub filament_change_times: i32,
+    pub main_predication: f32,
+    pub feature_type_times: Vec<(String, f32)>,
+}
+
+/// cli_plate_report.cpp:86-96, Bambu Studio: the time of the model is the plate's without the purging.
+pub fn plate_times_bambu(stat: &PrintEstimatedStatistics) -> PlateTimes {
+    let mode = &stat.modes[ETimeMode::Normal as usize];
+    let purging = |role: &ExtrusionRole| matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush);
+    let mut main_predication = mode.time - mode.prepare_time;
+    for (_, time) in mode.roles_times.iter().filter(|(role, _)| purging(role)) {
+        main_predication -= *time;
+    }
+    PlateTimes {
+        filament_change_times: stat.total_flush_filament_changes as i32,
+        main_predication,
+        feature_type_times: feature_type_times(stat, role_to_string),
+    }
+}
+
+/// The time of every feature that has one, and of the travels.
+pub fn feature_type_times(stat: &PrintEstimatedStatistics, name: fn(ExtrusionRole) -> &'static str) -> Vec<(String, f32)> {
+    let mode = &stat.modes[ETimeMode::Normal as usize];
+    let travel = mode.moves_times.iter().find(|(kind, _)| *kind == EMoveType::Travel).map(|(_, time)| ("Travel".to_owned(), *time));
+    mode.roles_times.iter().map(|(role, time)| (name(*role).to_owned(), *time)).chain(travel).filter(|(_, time)| *time > 0.).collect()
+}
+
+/// The warning of PrintObject.cpp `generate_support_material()` about an object that needs supports, as the run keeps it, with
+/// the heights cli_plate_report.cpp:217-255 `add_unsupported_heights` finds.
+pub(super) fn support_need_warning(need: &SupportNeed) -> Value {
+    let message = format!("It seems object {} has {}. Please re-orient the object or enable support generation.", need.object, need.reason);
+    let mut warning = json!({"message": message, "level": "non_critical", "tag": "SlicingNeedSupportOn"});
+    if let (Some((first, z_from)), Some((last, z_to))) = (need.layers.first(), need.layers.last()) {
+        warning["unsupported_regions"] =
+            format!("layers {} to {} (z {z_from:.2} to {z_to:.2} mm), {} in all", first + 1, last + 1, need.layers.len()).into();
+        warning["first_layer"] = (first + 1).into();
+        warning["last_layer"] = (last + 1).into();
+        warning["z_from"] = json!(z_from);
+        warning["z_to"] = json!(z_to);
+    }
+    warning
+}
+
+/// cli_engine_events.cpp:494-507 `emit_status_warning`, then the record of `add_unsupported_heights`.
+pub(super) fn emit_support_need(need: &SupportNeed) {
+    let warning = support_need_warning(need);
+    emit_event(&json!({"event": "warning", "tag": warning["tag"], "level": warning["level"], "message": warning["message"],
+        "step": need.step, "scope": "object"}));
+    if let Some(regions) = warning["unsupported_regions"].as_str() {
+        emit_event(&json!({"event": "warning", "tag": "UnsupportedRegions", "object": need.object, "first_layer": warning["first_layer"],
+            "last_layer": warning["last_layer"], "z_from": warning["z_from"], "z_to": warning["z_to"], "layers": need.layers.len(),
+            "message": format!("{} has regions without support in {regions}.", need.object)}));
+    }
+}
+
+/// cli_plate_report.cpp:291-329 `warn_purge_waste`: changing filaments takes 30% or more of the filament or of the time.
+pub(super) fn warn_purge_waste(plate: &mut SliceModePlate) {
+    if plate.filament_change_times <= 0 {
+        return; // one filament: nothing is purged
+    }
+    let grams_of = |key: &str| plate.filaments.iter().map(|filament| filament[key].as_f64().unwrap_or(0.)).fold(0., |sum, grams| sum + grams);
+    let (total_g, main_g) = (grams_of("total_used_g"), grams_of("main_used_g"));
+    let waste_g = (total_g - main_g).max(0.);
+    let purging = plate.feature_type_times.iter().filter(|(feature, _)| feature == "Flush" || feature == "Prime tower");
+    let flush_s = purging.fold(0., |sum, (_, seconds)| sum + f64::from(*seconds));
+    let waste_share = if total_g > 0. { waste_g / total_g } else { 0. };
+    let time_share = if plate.total_predication > 0. { flush_s / f64::from(plate.total_predication) } else { 0. };
+    if waste_share < 0.3 && time_share < 0.3 {
+        return;
+    }
+    let percent = |share: f64| (share * 100. + 0.5) as i32;
+    let changes = plate.filament_change_times;
+    let message = format!(
+        "Purging takes {waste_g:.1} g of the {total_g:.1} g of filament ({}%) and {}% of the print time, in {changes} filament changes. Fewer colours on this plate, or a printer with a nozzle for each filament, reduce it.",
+        percent(waste_share),
+        percent(time_share)
+    );
+    let mut record = json!({"tag": "ExcessivePurgeWaste", "waste_g": waste_g, "waste_share": waste_share, "flush_time_s": flush_s,
+        "flush_time_share": time_share, "filament_changes": changes, "message": message});
+    let mut event = record.clone();
+    event["event"] = Value::from("warning");
+    emit_event(&event);
+    if plate.warning_message.is_empty() {
+        plate.warning_message = message; // the engine's own last warning stays
+    }
+    record["level"] = Value::from("warning");
+    plate.warnings.push(record);
+}

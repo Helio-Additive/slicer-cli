@@ -154,6 +154,11 @@ pub struct Print {
     /// Print.hpp:870
     status_callback: Option<Arc<dyn Fn(usize, &str) + Send + Sync>>,
 
+    /// Told of every object that is printed without supports and needs them; without it the print does not look.
+    pub support_need_callback: Option<fn(&crate::support::support_need::SupportNeed)>,
+    /// The objects it was told of.
+    pub support_needs: Vec<crate::support::support_need::SupportNeed>,
+
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
     skirt: ExtrusionEntityCollection,
@@ -314,6 +319,8 @@ pub struct Print {
 
     /// What the step `psWipeTower` of an engine with its own tower leaves for its export: the type is the engine's.
     pub engine_wipe_tower: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// What the step `psSkirtBrim` of such an engine leaves for its export.
+    pub engine_skirt_brim: Option<Arc<dyn std::any::Any + Send + Sync>>,
 
     /// Print.hpp `DynamicPrintConfig m_full_print_config`: the full configuration
     /// `Print::apply` keeps. This port is handed the resolved settings as
@@ -713,6 +720,8 @@ impl Print {
             config: PrintConfig::default(),
             canceled: Arc::new(AtomicBool::new(false)),
             status_callback: None,
+            support_need_callback: None,
+            support_needs: Vec::new(),
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
@@ -721,6 +730,7 @@ impl Print {
             fake_wipe_tower_outer_wall: None,
             brim_filaments: None,
             engine_wipe_tower: None,
+            engine_skirt_brim: None,
             no_check: false,
             extruders_model: None,
             live_support_brim: ExtrusionEntityCollection::new(),
@@ -978,6 +988,7 @@ impl Print {
         // via m_print->config() (PrintBase.hpp:632). Re-stamped at the top of
         // Print::process to pick up config_mut() edits made in between.
         object.set_print_config(Arc::new(self.config.clone()));
+        self.limit_object_config(&mut object);
 
         // Initialize with default region if none set
         // The Arc itself is cloned (NOT the PrintRegion), so Print::print_regions
@@ -1053,6 +1064,7 @@ impl Print {
     fn add_object_with_limited_regions(&mut self, mut object: PrintObject, configs: Vec<crate::region_config::PrintRegionConfig>) {
         object.set_canceled(self.canceled.clone());
         object.set_print_config(Arc::new(self.config.clone()));
+        self.limit_object_config(&mut object);
         self.ensure_default_region();
         let base = self.print_regions.len();
         let mut regions: Vec<Arc<PrintRegion>> = Vec::with_capacity(configs.len());
@@ -1069,6 +1081,12 @@ impl Print {
             object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
         }
         self.objects.push(object);
+    }
+
+    /// PrintObject.cpp `PrintObject::object_config_from_model_object`, its end: the filaments of the supports.
+    fn limit_object_config(&self, object: &mut PrintObject) {
+        let num_extruders = self.config.engine_options.num_total_filaments(self.config.filament_diameters.len());
+        object.config.engine_options.clamp_filaments(&["support_filament", "support_interface_filament"], num_extruders);
     }
 
     /// `add_object_with_regions` for an object of one part that is painted: the region `parent` and those of the filaments
@@ -4952,6 +4970,7 @@ impl Print {
             clamp_exturder_to_default_protect0(&mut region_config.sparse_infill_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.wall_filament, num_extruders);
             clamp_exturder_to_default_protect0(&mut region_config.solid_infill_filament, num_extruders);
+            region_config.engine_options.clamp_filaments(&["sparse_infill_filament", "wall_filament", "solid_infill_filament"], num_extruders);
         }
         self.set_default_region_config(region_config);
     }
@@ -5297,7 +5316,7 @@ impl Print {
             // (PrintRegion::collect_object_printing_extruders with the print's filament count and has_brim,
             // as all_extruders reads them), sorted, unique.
             let num_extruders = self.config().num_filaments() as i32;
-            let has_brim = self.config().brim_width > 0.0;
+            let has_brim = self.has_brim();
             for object in &self.objects {
                 let mut object_extruders: Vec<u32> = Vec::new();
                 for region in object.all_regions() {
@@ -5650,7 +5669,7 @@ impl Print {
                 // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
                 // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
                 if let Some(status) = status.as_ref() {
-                    for percent in [5, 10, 10, 12, 14] {
+                    for &percent in crate::engine::engine().slicing_status_percents() {
                         status(percent, "Slicing mesh");
                     }
                     status(15, "Generating walls");
@@ -5661,6 +5680,9 @@ impl Print {
                 crate::stage_dump::pp_perimeter_detail(obj.layers());
                 });
             }
+
+            // Print.cpp:2529-2537 of OrcaSlicer and Snapmaker Orca
+            crate::engine::engine().print_estimate_curled_extrusions(self)?;
 
             // Print.cpp:1933-1937
             // if (slice_time) {
@@ -5785,12 +5807,29 @@ impl Print {
                 // R1047: PrintObject.cpp 1335 `!has_support() && !m_print->get_no_check_flag()` (PrintBase.hpp 526);
                 // `no_check` is set only by the command line's `--no-check` (CLI_NO_CHECK_FLAG).
                 let no_check = self.no_check;
+                let support_need = self.support_need_callback.zip(crate::engine::engine().support_need_check()).filter(|_| !no_check);
+                let mut support_need_print: Option<crate::print::faithful::Print> = None;
+                if support_need.is_some() && self.objects.iter().any(|o| !o.has_support()) {
+                    if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
+                        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+                        support_need_print = model.map(|model| crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
+                    }
+                }
                 for obj in &mut self.objects {
                     // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines.
                     if let Some(status) = status.as_ref() {
                         if !obj.has_support() && !no_check {
                             status(50, "Checking support necessity");
                         }
+                    }
+                    // PrintObject.cpp `SupportNecessaryType sntype = this->is_support_necessary();`
+                    if let (false, Some((tell, check)), Some(print)) = (obj.has_support(), support_need, support_need_print.as_mut()) {
+                        if let Some(need) = crate::support::support_need::live_support_need(check, print, obj.model_object_id, obj.layers())? {
+                            tell(&need);
+                            self.support_needs.push(need);
+                        }
+                    }
+                    if let Some(status) = status.as_ref() {
                         if (obj.has_support() && obj.layers().len() > 1) || (obj.config.raft_layers > 0 && !obj.layers().is_empty()) {
                             status(50, "Generating support");
                         }
@@ -5899,7 +5938,7 @@ impl Print {
             if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,
                 // which is placed around it.
-                if self.config.brim_width > 0.0 {
+                if self.has_brim() {
                     self.make_brim_pin()?;
                 }
                 if self.config.skirt_loops > 0 {
@@ -5913,6 +5952,7 @@ impl Print {
                     self.make_brim()?;
                 }
             }
+            crate::engine::engine().print_process_skirt_brim(self)?;
         });
 
         // Print.cpp:2229-2241
@@ -7751,7 +7791,7 @@ impl Print {
         // The pin's Print holds a PrintObject only for a ModelObject with a printable instance (PrintApply.cpp 147-148,
         // `print_objects_from_model_object`), the one make_live_brim applies; the live Print can keep others
         // (THREEMF_UNPRINTABLE_ITEMS=0), and make_brim (Brim.cpp 1776-1783 `print.brim_flow()`,
-        // `m_print_regions.front()`) is never reached on such a Print. Only the empty case is taken here: the per-object `has_brim()` stays the live `brim_width > 0` guard.
+        // `m_print_regions.front()`) is never reached on such a Print. Only the empty case is taken here: the per-object `has_brim()` is asked before this function.
         // R1047 EMPTY_PRINT_PIN (faithful): `=0` calls the brim on it (index out of bounds in `brim_flow`).
         if crate::faithful_gate("EMPTY_PRINT_PIN")
             && model.objects.iter().all(|mo| crate::print_apply::print_objects_from_model_object(mo).is_empty())
@@ -8023,6 +8063,33 @@ impl Print {
     /// branch tractable here: the active `#else` branch reads
     /// `mv->get_extruders()` / `layer_config_ranges` off the ModelVolume,
     /// which the Rust model does not expose.
+    /// Print.cpp:752-755 `bool Print::has_brim() const`: whether an object of the print has a brim, by the engine's
+    /// `PrintObject::has_brim()`. An automatic brim counts without a `brim_width`.
+    ///
+    /// Gate HAS_BRIM_PIN (faithful): `=0`, and a print without its model, ask the print's `brim_width` only.
+    fn has_brim(&self) -> bool {
+        let (Some(model), Some(settings), true) = (&self.live_brim_model, &self.raw_settings, crate::faithful_gate("HAS_BRIM_PIN")) else {
+            return self.config.brim_width > 0.0;
+        };
+        let made;
+        let full_config = match &self.full_print_config {
+            Some(config) => config,
+            None => {
+                made = full_print_config_from_settings(settings);
+                &made
+            }
+        };
+        let keys = ["brim_type", "brim_width", "raft_layers"].map(String::from);
+        model.objects.iter().any(|object| {
+            // PrintObject::object_config_from_model_object(): the object's own options over the print's.
+            let mut config = crate::print_config::config_def::DynamicPrintConfig::new();
+            for source in [full_config, object.config.get()] {
+                crate::config::ConfigBase::apply_only(&mut config, source, &keys, true).unwrap_or_else(|e| panic!("has_brim: {e}"));
+            }
+            crate::engine::engine().print_object_has_brim(&config, object)
+        })
+    }
+
     // Print.cpp:432
     pub fn all_extruders(&self) -> Vec<usize> {
         // Print.cpp:434-435
@@ -8033,10 +8100,7 @@ impl Print {
         // in additive vector fields (scalars stay = filament 0), so use the
         // configured filament count (1 for single-material configs).
         let num_extruders: i32 = self.config().num_filaments() as i32;
-        // Print::has_brim() (Print.cpp:561) checks per-object brim configs; the
-        // Rust Print only exposes the print-level brim_width, so treat a
-        // positive brim width as "has brim" (matches make_brim's own gate).
-        let has_brim = self.config().brim_width > 0.0;
+        let has_brim = self.has_brim();
 
         // Print.cpp:438-440 (#if 0 branch): for each object, for each region,
         // collect the region's printing extruders.
@@ -10128,6 +10192,17 @@ pub fn by_object_collisions_bambu(
         }
     }
     (polygons, height_polygons)
+}
+
+/// Print.hpp:457-462 `bool PrintObject::has_brim() const` of Bambu Studio, with the object's options.
+pub fn print_object_has_brim_bambu(config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {
+    use crate::gcode::wipe_tower::{cfg_enum, cfg_float};
+    use crate::print_config::enums::BrimType;
+    let brim_type = cfg_enum(config, "brim_type");
+    ((brim_type != BrimType::BtNoBrim as i32 && cfg_float(config, "brim_width") > 0.0)
+        || brim_type == BrimType::BtAutoBrim as i32
+        || brim_type == BrimType::BtBrimEars as i32)
+        && config.opt_int("raft_layers") <= 0
 }
 
 /// The full configuration made from resolved settings the way
@@ -12837,11 +12912,7 @@ pub mod faithful {
         }
         /// Print.hpp:457-462 `bool has_brim() const`
         pub fn has_brim(&self) -> bool {
-            let brim_type = cfg_enum(&self.m_config, "brim_type");
-            ((brim_type != BrimType::BtNoBrim as i32 && cfg_float(&self.m_config, "brim_width") > 0.0)
-                || brim_type == BrimType::BtAutoBrim as i32
-                || brim_type == BrimType::BtBrimEars as i32)
-                && !self.has_raft()
+            super::print_object_has_brim_bambu(&self.m_config)
         }
         /// Print.hpp:472
         pub fn total_layer_count(&self) -> usize {

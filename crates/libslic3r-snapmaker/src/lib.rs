@@ -15,6 +15,7 @@ pub mod config_access;
 pub mod extruder;
 pub mod extrusion_entity;
 pub mod extrusion_line;
+pub mod filament_hot_bed_nozzle_rules;
 pub mod fill;
 pub mod fill_3d_honeycomb;
 pub mod fill_adaptive;
@@ -36,6 +37,7 @@ pub mod fuzzy_skin;
 pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
+pub mod high_flow_compat;
 pub mod infill_pattern;
 pub mod interlocking_generator;
 pub mod layer;
@@ -44,6 +46,7 @@ pub mod layer_region_surfaces;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod local_z_order_optimizer;
 pub mod minimum_spanning_tree;
 pub mod mixed_filament;
 pub mod model;
@@ -85,6 +88,10 @@ impl Engine for SnapmakerOrca {
 
     fn slic3r_version(&self) -> &'static str {
         libslic3r_version::SLIC3R_VERSION
+    }
+
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SNAPMAKER_VERSION
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -254,9 +261,49 @@ impl Engine for SnapmakerOrca {
         config::load_from_json_key(key)
     }
 
+    fn convert_flow_type_spelling(
+        &self,
+        config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        front_end::convert_flow_type_spelling(config, context)
+    }
+
     /// Config.cpp:786-803 and 972-1003 do not.
     fn config_base_converts_fan_settings(&self) -> bool {
         false
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
+    }
+
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        front_end::plate_times(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5]
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_profiles_dir(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_resources_root(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        front_end::desktop_bed_type(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+        front_end::slice_warning_sentence(key, config, used_extruders)
     }
 
     /// Config.hpp:662-665.
@@ -432,6 +479,10 @@ impl Engine for SnapmakerOrca {
         Some(print_object_slice::apply_mm_segmentation)
     }
 
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        Some(print_object_slice::apply_conical_overhang)
+    }
+
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         Some(print_object_slice::apply_mixed_region_surface_offsets)
     }
@@ -454,6 +505,14 @@ impl Engine for SnapmakerOrca {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        Some(support::is_support_necessary)
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        Some(front_end::applied_plate::check_applied_plate)
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -552,12 +611,26 @@ impl Engine for SnapmakerOrca {
         print::applied::extruders(print, conside_custom_gcode)
     }
 
+    /// Print.cpp:2529-2537
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        support::support_spots_generator::estimate_curled_extrusions(this)
+    }
+
     /// Print.cpp:2621-2636
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_wipe_tower(this)
     }
 
+    /// Print.cpp:2637-2718
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        print::process_skirt_brim(this)
+    }
+
     /// Brim.cpp:1707-1771.
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
+        print_object::object_has_brim(config, object)
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,
@@ -665,10 +738,6 @@ impl Engine for SnapmakerOrca {
     /// layer (`support_type == stInnerTree`), is not retracted. Only TreeSupport.cpp's draw_circles() writes `base_areas`,
     /// and only on the layers of `add_tree_support_layer()` (stInnerTree), so the base areas of every layer are the ones
     /// the C++ reads.
-    /// FIDELITY-NOTE: the live layer has one list for these and for `SupportLayer::lslices`, which Print.cpp:3014-3017
-    /// (first_layer_islands) reads of a tree support layer: on the first layer every area group of the tree support is
-    /// a base (roofs, gaps and floors need a layer above the first), so the contours differ from `lslices` only in the
-    /// union that `lslices` went through.
     fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
         let mut islands = support_layer.support_islands.clone();
         islands.extend(support_layer.base_areas.iter().cloned());

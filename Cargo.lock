@@ -825,6 +825,7 @@ dependencies = [
  "libnoise-min",
  "libslic3r",
  "libslic3r-bambu",
+ "serde_json",
 ]
 
 [[package]]

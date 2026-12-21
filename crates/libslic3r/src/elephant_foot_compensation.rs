@@ -595,8 +595,9 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 
 // ElephantFootCompensation.cpp:465-532
 //
-// Float arithmetic as the arm64 build contracts it: a sum of two squares is
-// `fma(dx, dx, dy * dy)` and `lerp` is `fma(1 - t, a, t * b)`.
+// Float arithmetic as the arm64 build contracts it: `lerp` is `fma(1 - t, a, t * b)`, and
+// `Vec2f::squaredNorm()` is `fma(dx, dx, dy * dy)`, but `dx * dx + dy * dy` with Eigen 3.3
+// ([`crate::engine::Engine::eigen_3_3`]), whose sum calls a function for each square.
 #[doc(hidden)]
 pub fn smooth_compensation_banded(
     contour: &Points,
@@ -612,6 +613,8 @@ pub fn smooth_compensation_banded(
     let mut out: Vec<f32> = compensation.clone();
     let dist_min2 = band * band;
     const USE_MIN: bool = false;
+    let eigen_3_3 = crate::engine::eigen_3_3();
+    let squared_norm = |dx: f32, dy: f32| if eigen_3_3 { dx * dx + dy * dy } else { dx.mul_add(dx, dy * dy) };
     // ElephantFootCompensation.cpp:472-531
     for _iter in 0..num_iterations {
         for i in 0..compensation.len() as i32 {
@@ -628,7 +631,7 @@ pub fn smooth_compensation_banded(
             let mut l2 = {
                 let dx = pthis_x - pprev_x;
                 let dy = pthis_y - pprev_y;
-                dx.mul_add(dx, dy * dy)
+                squared_norm(dx, dy)
             };
             if l2 < dist_min2 {
                 let mut l = l2.sqrt();
@@ -640,7 +643,7 @@ pub fn smooth_compensation_banded(
                     let lthis = {
                         let dx = pp_x - pprev_x;
                         let dy = pp_y - pprev_y;
-                        (dx.mul_add(dx, dy * dy)).sqrt()
+                        squared_norm(dx, dy).sqrt()
                     };
                     let lnext = l + lthis;
                     if lnext > band {
@@ -670,7 +673,7 @@ pub fn smooth_compensation_banded(
             l2 = {
                 let dx = pprev_x - pthis_x;
                 let dy = pprev_y - pthis_y;
-                dx.mul_add(dx, dy * dy)
+                squared_norm(dx, dy)
             };
             if l2 < dist_min2 {
                 let mut l = l2.sqrt();
@@ -682,7 +685,7 @@ pub fn smooth_compensation_banded(
                     let lthis = {
                         let dx = pp_x - pprev_x;
                         let dy = pp_y - pprev_y;
-                        (dx.mul_add(dx, dy * dy)).sqrt()
+                        squared_norm(dx, dy).sqrt()
                     };
                     let lnext = l + lthis;
                     if lnext > band {

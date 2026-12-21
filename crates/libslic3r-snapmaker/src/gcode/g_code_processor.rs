@@ -231,7 +231,7 @@ impl ExtrusionRole {
         (ExtrusionRole::BottomSurface, "Bottom surface", SharedRole::BottomSurface),
         (ExtrusionRole::Ironing, "Ironing", SharedRole::Ironing),
         (ExtrusionRole::BridgeInfill, "Bridge", SharedRole::BridgeInfill),
-        (ExtrusionRole::InternalBridgeInfill, "Internal Bridge", SharedRole::BridgeInfill),
+        (ExtrusionRole::InternalBridgeInfill, "Internal Bridge", SharedRole::InternalBridgeInfill),
         (ExtrusionRole::GapFill, "Gap infill", SharedRole::GapFill),
         (ExtrusionRole::Skirt, "Skirt", SharedRole::Skirt),
         (ExtrusionRole::Brim, "Brim", SharedRole::Brim),

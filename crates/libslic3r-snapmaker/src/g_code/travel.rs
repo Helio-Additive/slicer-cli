@@ -730,16 +730,25 @@ impl<'a> GCode<'a> {
         }
     }
 
+    /// Whether `set_object_info` numbers the objects and their copies: it is called to exclude objects only and writes nothing for
+    /// a printer of Bambu Lab or a firmware that cannot do it.
+    ///
+    /// FIDELITY-NOTE: without it the C++ writes members that never got a value into the comments of the objects. Here they are 0.
+    pub(super) fn has_object_info(&self) -> bool {
+        let gflavor = gcode_flavor(self.print.config());
+        let known = matches!(gflavor, GCodeFlavor::GcfKlipper | GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware);
+        self.m_enable_exclude_object && !self.print.is_bbl_printer() && known
+    }
+
     /// GCode.cpp:9301-9351. this function iterator PrintObject and assign a seqential id to each object.
     /// this id is used to generate unique object id for each object.
     pub(super) fn set_object_info(&self) -> String {
+        let mut gcode = String::new();
+        if !self.has_object_info() {
+            return gcode;
+        }
         let print = self.print;
         let gflavor = gcode_flavor(print.config());
-        let marlin = matches!(gflavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware);
-        if print.is_bbl_printer() || (gflavor != GCodeFlavor::GcfKlipper && !marlin) {
-            return String::new();
-        }
-        let mut gcode = String::new();
         for inst in print.instances() {
             let center = inst.get_bounding_box().center();
             let center = print.translate_to_print_space(Vec2d::new(center.x, center.y));

@@ -371,6 +371,10 @@ pub struct PrintObject {
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
     ),
+
+    /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
+    /// knows the type.
+    pub engine_plan: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl PrintObject {
@@ -417,6 +421,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 
@@ -462,6 +467,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 
@@ -643,6 +649,21 @@ impl PrintObject {
         if use_vol_trafo {
             slicer.set_frame_trafo(self.paint_tb_trafo);
         }
+        // PrintObjectSlice.cpp:167-200: the spiral mode keeps the largest contour above the bottom shell.
+        let slicing_mode = self.config.slicing_mode.of_mesh_slicer();
+        match self.printing_region(0).filter(|_| self.config.spiral_vase) {
+            Some(region) => {
+                let region_config = region.config();
+                let zs = slicer.slice_zs(mesh)?;
+                let mut normal_below_layer = region_config.bottom_solid_layers as usize;
+                // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
+                while normal_below_layer < zs.len() && f64::from(zs[normal_below_layer] as f32) < region_config.bottom_solid_min_thickness - crate::libslic3r::EPSILON {
+                    normal_below_layer += 1;
+                }
+                slicer.set_slicing_mode(crate::triangle_mesh_slicer::SlicingMode::PositiveLargestContour, normal_below_layer, slicing_mode);
+            }
+            None => slicer.set_slicing_mode(slicing_mode, 0, slicing_mode),
+        }
         let layers = slicer.slice_with_geometry(
             mesh,
             if use_vol_trafo { self.raw_local_mesh.as_ref() } else { None },
@@ -779,6 +800,8 @@ impl PrintObject {
                             let mut params = crate::triangle_mesh_slicer::MeshSlicingParamsEx::default();
                             params.resolution = neg_res;
                             params.closing_radius = neg_closing;
+                            params.base.mode = self.config.slicing_mode.of_mesh_slicer();
+                            params.base.mode_below = self.config.slicing_mode.of_mesh_slicer();
                             params.base.frame_trafo = Some(*t16);
                             let mut ls = crate::triangle_mesh_slicer::slice_mesh_ex(m, &[layer.slice_z as f32], &params, &|| {});
                             if !ls.is_empty() {
@@ -965,6 +988,10 @@ impl PrintObject {
                     .collect();
                 eprintln!("[SLICEPTS] A holes by layer: {}", head.join(" "));
             }
+        }
+        if let Some(apply_conical_overhang) = crate::engine::engine().apply_conical_overhang() {
+            self.wire_layer_hierarchy();
+            apply_conical_overhang(self)?;
         }
         // AUTO_CIRCLE_COMPENSATION_LIVE: without the segmentation below this is each layer's last
         // make_slices, so the compensation goes right before it (PrintObjectSlice.cpp:2385-2388).
@@ -9584,7 +9611,9 @@ pub mod faithful {
         pub fn add_tree_support_layer(&mut self, id: i32, height: f64, print_z: f64, slice_z: f64) -> &mut crate::print::faithful::SupportLayer {
             let object_id = self.m_model_object;
             self.m_support_layers.push(crate::print::faithful::SupportLayer::new(id as usize, 0, object_id, height, print_z, slice_z));
-            self.m_support_layers.last_mut().unwrap()
+            let support_layer = self.m_support_layers.last_mut().unwrap();
+            support_layer.layer.support_inner_tree = true;
+            support_layer
         }
 
         /// PrintObject.cpp:1536-1540 `SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t
