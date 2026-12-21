@@ -179,7 +179,7 @@ fn read_from_file_matches_the_pin() {
     );
     assert!(bad.is_empty(), "{} of {} cases differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
     // R951: 12 (STL and AMF); R952: 9, the STL cases only (the AMF loader builds its volumes as AMF.cpp does).
-    // R952 (worker A): 0, stl.rs `load_stl` builds the object with Model::add_object(name, path, mesh) as
+    // R952: 0, stl.rs `load_stl` builds the object with Model::add_object(name, path, mesh) as
     // STL.cpp:38 does (STL_LOAD_ADD_OBJECT_PIN) and the STL repair is admesh's (STL_ADMESH_REPAIR_PIN).
     assert!(loader_object_build.is_empty(), "cases differ in the loaders' object build: {loader_object_build:?}");
 }

@@ -2325,6 +2325,10 @@ pub struct Layer {
     /// Layer.hpp:192
     pub loop_nodes: Vec<LoopNode>,
 
+    /// OrcaSlicer's and Snapmaker Orca's `CurledLines curled_lines` (Layer.hpp:138-139), a line and how high it curls up:
+    /// extrusions estimated to be seriously malformed (`Engine::print_estimate_curled_extrusions`). Empty for Bambu Studio.
+    pub curled_lines: Vec<(crate::geometry::Line, f32)>,
+
     // Regions
     /// Layer.hpp:196
     regions: Vec<LayerRegion>,
@@ -2332,6 +2336,14 @@ pub struct Layer {
     /// Support material fills for this layer.
     /// C++ SupportLayer::support_fills
     pub support_fills: Option<ExtrusionEntityCollection>,
+
+    /// `SupportLayer::support_type == stInnerTree` (Layer.hpp `enum SupportInnerType`): a layer of
+    /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
+    pub support_inner_tree: bool,
+
+    /// `Layer::lslices` of a support layer, which only the layers of `TreeSupport::draw_circles()` have (those below the
+    /// brim and the skirt): the live support layer keeps `SupportLayer::support_islands` in `lslices`.
+    pub support_lslices: crate::geometry::ExPolygons,
 
     /// Snapshot of the owning PrintObject's config, shared via Arc.
     /// C++ reaches it via the parent pointer: `PrintObject *m_object;`
@@ -2384,8 +2396,11 @@ impl Layer {
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),
             loop_nodes: Vec::new(),
+            curled_lines: Vec::new(),
             regions: Vec::new(),
             support_fills: None,
+            support_inner_tree: false,
+            support_lslices: Vec::new(),
             object_config: None,
             object_bounding_box: None,
             print_config: None,

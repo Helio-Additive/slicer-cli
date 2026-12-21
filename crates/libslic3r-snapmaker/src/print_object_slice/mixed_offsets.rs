@@ -14,7 +14,7 @@ use libslic3r::surface::{to_expolygons, SurfaceType};
 use libslic3r::Result;
 
 /// `if (expolygons.size() > 1) expolygons = union_ex(expolygons);`
-fn merged(expolygons: ExPolygons) -> ExPolygons {
+pub(super) fn merged(expolygons: ExPolygons) -> ExPolygons {
     if expolygons.len() > 1 {
         union_ex(&expolygons[..])
     } else {

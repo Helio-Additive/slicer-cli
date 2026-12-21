@@ -361,7 +361,8 @@ impl WipeTower2 {
             };
             let mut process_depth = *cur_block_depth.entry(new_category).or_insert(self.m_wipe_tower_blocks[block].start_depth);
             if new_filament != old_filament {
-                if self.m_filament_categories[new_filament] == self.m_filament_categories[old_filament] {
+                // The C++ reads past the end for the number of a mixed filament, where no category is.
+                if self.m_filament_categories.get(new_filament) == self.m_filament_categories.get(old_filament) {
                     process_depth += nozzle_change_depth;
                 } else {
                     if !cur_block_depth.contains_key(&old_category) {

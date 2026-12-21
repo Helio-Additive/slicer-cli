@@ -5,19 +5,34 @@ use crate::config_access::ConfigAccess;
 use crate::print::volume_extruders;
 use crate::mixed_filament::mixed_filament_manager;
 use crate::print_apply::object_config_from_model_object;
-use crate::print_config::enums::{BedType, BrimType};
+use crate::print_config::enums::BedType;
 use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
+use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
+use crate::g_code::do_export::{get_bed_temp_1st_layer_key, get_bed_temp_key};
+use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
+use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
+use libslic3r::app_slice::emit_event;
+use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
+use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics};
+use crate::g_code::role_to_string;
 use libslic3r::bounding_box::BoundingBoxf;
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigurationError};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
+use libslic3r::config::c_atoi_str;
 use libslic3r::custom_g_code::Type;
-use libslic3r::engine::FrontEndJob;
+use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
+use libslic3r::engine::{FlowTypeConversion, FrontEndJob};
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolumeType};
+use libslic3r::model_arrange::first_directory;
 use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_of, LayerRanges};
 use libslic3r::print_config::config_def::{print_config_def, static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::print_config::enums::{PrinterStructure, TimelapseType};
 use libslic3r::triangle_mesh::make_cube;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+pub mod applied_plate;
 
 /// Preset.cpp:996-1039 `s_Preset_filament_options`
 #[rustfmt::skip]
@@ -61,14 +76,157 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         if snapmaker_tower_default_applies(config, job.model_file, job.tower_given, job.arranged) {
             assemble_tower_default_corner(config, job.plate_index, WIPE_TOWER_MARGIN + config.float("prime_tower_width") as f32)?;
         }
-        sync_filament_volume_types(config, job.plate_index)?;
-        force_u1_bed_type(config, job.plate_index)?;
+        sync_filament_volume_types(config, job)?;
+        force_u1_bed_type(config, job.plate_id)?;
         normalize_fdm_1(config)?;
         let used_filaments = used_filaments(config, job.model);
         normalize_fdm_2(config, job.objects as i32, used_filaments.len() as i32)?;
         Ok(())
     })()
     .map_err(|e| e.to_string())
+}
+
+/// cli_snapmaker.cpp:1207-1259 `convert_flow_type_spelling`: "Standard" and "High Flow", the words of Bambu Studio and
+/// OrcaSlicer, read as the same flow types in this engine's words. A list with any other word stays as it was substituted.
+pub fn convert_flow_type_spelling(config: &mut DynamicPrintConfig, context: &mut ConfigSubstitutionContext) -> Vec<FlowTypeConversion> {
+    let word = |value: &str| match value.trim() {
+        "Standard" | "standard" => Some("standard"),
+        "High Flow" | "high_flow" => Some("high_flow"),
+        _ => None,
+    };
+    let mut conversions = Vec::new();
+    context.substitutions.retain(|sub| {
+        let key = sub.opt_def.map_or("", |def| def.opt_key.as_str());
+        if (key != "nozzle_volume_type" && key != "filament_volume_type") || sub.old_value.is_empty() {
+            return true;
+        }
+        let Some(words) = sub.old_value.split(',').map(word).collect::<Option<Vec<_>>>() else { return true };
+        let new_value = words.join(",");
+        let mut strict = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
+        if config.set_deserialize(key, &new_value, &mut strict, false).is_err() {
+            return true;
+        }
+        conversions.push(FlowTypeConversion {
+            key: key.to_owned(),
+            message: format!(
+                "'{key}' is '{}', the way Bambu Studio and OrcaSlicer spell it; read as '{new_value}', the same flow type in Snapmaker Orca's spelling",
+                sub.old_value
+            ),
+            old_value: sub.old_value.clone(),
+            new_value,
+        });
+        false
+    });
+    conversions
+}
+
+/// cli_plate_report.cpp:82-112 `record_plate_statistics`, Snapmaker Orca: the time of the model keeps the purging.
+pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
+    let mode = &stat.modes[ETimeMode::Normal as usize];
+    PlateTimes {
+        filament_change_times: stat.total_filament_changes as i32,
+        main_predication: mode.time - mode.prepare_time,
+        feature_type_times: feature_type_times(stat, role_to_string),
+    }
+}
+
+/// cli_engine_events.cpp:265-276 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11305-11317) with the
+/// setting each one is about; a key the application has no sentence for is put in words (292-299).
+pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+    match key {
+        BED_TEMP_TOO_HIGH_THAN_FILAMENT => {
+            let sentence = "The current hot bed temperature is relatively high. The nozzle may be clogged when printing this filament in a closed enclosure. Please open the front door and/or remove the upper glass.";
+            format!("{}{sentence}", bed_temperature_detail(config, used_extruders))
+        }
+        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be attrited or damaged. (The printer's nozzle_type against the filament's required_nozzle_HRC.)".to_owned(),
+        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).".to_owned(),
+        _ => libslic3r::app_slice::engine_events::slice_warning_in_words(key),
+    }
+}
+
+/// cli_engine_events.cpp:286-315 `bed_temperature_detail`: the temperature the bed reaches and the filaments that soften at or
+/// under it, with a space after it; empty when none does.
+fn bed_temperature_detail(config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+    let bed = config.int("curr_bed_type");
+    let (first, other) = (config.ints(get_bed_temp_1st_layer_key(bed)), config.ints(get_bed_temp_key(bed)));
+    let soften = config.ints("temperature_vitrification");
+    // `ConfigOptionVector::get_at`: the first value past the end.
+    let get_at = |values: &[i32], i: usize| values.get(i).or(values.first()).copied().unwrap_or(0);
+    let names = config.option("filament_settings_id").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+    let mut bed_max = 0;
+    let mut softened = Vec::new();
+    for &extruder in used_extruders {
+        let at_bed = get_at(first, extruder).max(get_at(other, extruder));
+        let softens = get_at(soften, extruder);
+        bed_max = bed_max.max(at_bed);
+        if softens > 0 && at_bed >= softens {
+            let name = names.and_then(|names| names.values.get(extruder)).filter(|name| !name.is_empty());
+            softened.push(format!("filament {}{} softens at {softens} C", extruder + 1, name.map_or(String::new(), |name| format!(" ({name})"))));
+        }
+    }
+    if softened.is_empty() {
+        return String::new();
+    }
+    format!("The bed reaches {bed_max} C on this plate; {}. ", softened.join("; "))
+}
+
+/// cli_snapmaker.cpp:1338-1354 `snapmaker_profiles_dir`
+pub fn snapmaker_profiles_dir(exe_dir: &Path) -> Option<PathBuf> {
+    first_directory(
+        exe_dir,
+        &[
+            "../resources/snapmaker/profiles",
+            "resources/snapmaker/profiles",
+            "../references/SnapmakerOrca/resources/profiles",
+            "../../references/SnapmakerOrca/resources/profiles",
+        ],
+    )
+}
+
+/// cli_snapmaker.cpp:1297-1311 `snapmaker_resources_root`
+pub fn snapmaker_resources_root(exe_dir: &Path) -> Option<PathBuf> {
+    let info = first_directory(
+        exe_dir,
+        &[
+            "../references/SnapmakerOrca/resources/info",
+            "../../references/SnapmakerOrca/resources/info",
+            "../resources/snapmaker/info",
+            "resources/snapmaker/info",
+        ],
+    );
+    info?.parent().map(Path::to_path_buf)
+}
+
+/// `Slic3r::resources_dir()` of the program that runs.
+fn resources_of_program() -> Option<PathBuf> {
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok()?;
+    snapmaker_resources_root(exe.parent()?)
+}
+
+/// desktop_presets.cpp:442-468 `desktop_bed_type`: the printer's default plate, or the first one of the list when the list
+/// has not got it. No printer model excludes a plate type in this engine (Preset.hpp:111).
+pub fn desktop_bed_type(printer: &PickedPrinter<'_>) -> (i32, String) {
+    let list = offered_bed_types(&[]);
+    let wanted = get_default_bed_type(printer);
+    if list.contains(&wanted) {
+        return (wanted, "the printer's default plate".to_owned());
+    }
+    let first = list.first().copied().unwrap_or(BedType::BtPC as i32);
+    (first, format!("the printer does not offer its default plate ({}); the first plate it offers", bed_type_name(wanted)))
+}
+
+/// Preset.cpp:892-917 `BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)`
+fn get_default_bed_type(printer: &PickedPrinter<'_>) -> i32 {
+    let bed_type_value = c_atoi_str(printer.default_bed_type);
+    if bed_type_value != 0 {
+        return bed_type_value;
+    }
+    let bed = match printer.model_id {
+        "BL-P001" | "BL-P002" | "C13" => BedType::BtPC,
+        "SM_U1" => BedType::BtPTE,
+        _ => BedType::BtPEI,
+    };
+    bed as i32
 }
 
 /// libslic3r.h:93
@@ -136,28 +294,15 @@ fn assemble_tower_default_corner(config: &mut DynamicPrintConfig, plate_index: u
     Ok(())
 }
 
-/// A line of the event stream: `members` is the inside of the object, its keys in order.
-fn emit(members: &str) {
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {{{members}}}\n").as_bytes());
-    let _ = out.flush();
-}
-
-/// cli_snapmaker.cpp `sync_filament_volume_types`, `sync_filament_volume_types_for_slice` (FlowTypeHelper.cpp:187-208): the
-/// flow type of each filament follows the nozzles'.
-///
-/// FIDELITY-NOTE: the materials a high-flow nozzle does not take are in a list of the application's resources, which this
-/// program has not. A nozzle with a high flow is refused.
-fn sync_filament_volume_types(config: &mut DynamicPrintConfig, plate_index: usize) -> CfgResult<()> {
+/// cli_snapmaker.cpp:783-878 `sync_filament_volume_types` (`sync_filament_volume_types_for_slice`, FlowTypeHelper.cpp:187-208,
+/// and FilamentGroupDialog.cpp): the flow type of each filament follows the nozzles', and a filament that a nozzle with a
+/// high flow cannot print is refused.
+fn sync_filament_volume_types(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> CfgResult<()> {
     let mut types = config.ints("nozzle_volume_type").to_vec();
     types.resize(types.len().max(config.floats("nozzle_diameter").len()), 0);
     // `nozzle_volume_types()` (FlowTypeHelper.cpp:161-176) takes a nozzle the printer does not support for a standard one.
     if !config.strings("printer_flow_support").iter().any(|support| support == "high_flow") {
         types.fill(0);
-    }
-    if types.contains(&1) {
-        return Err(ConfigurationError::new("high-flow nozzles are not in the Rust program yet; slicer_cli-snapmaker takes them"));
     }
     let mixed = types.windows(2).any(|pair| pair[0] != pair[1]);
     let filament_count = config.strings("filament_type").len().max(1);
@@ -168,19 +313,96 @@ fn sync_filament_volume_types(config: &mut DynamicPrintConfig, plate_index: usiz
         // The dialog's starting mapping: the stored one, Standard for a filament it does not cover
         // (FilamentGroupDialog.cpp:230-231).
         flow_opt.values.resize(filament_count, 0);
-        emit(&format!(
-            "\"event\":\"warning\",\"message\":\"The nozzles mix standard and high-flow types. The desktop asks which flow type the filaments should use; this run keeps the file's filament_volume_type values.\",\"plate_id\":{},\"tag\":\"MixedNozzleFlowTypes\"",
-            plate_index + 1
-        ));
-    } else if flow_opt.values.len() != filament_count || flow_opt.values.iter().any(|&v| v != 0) {
-        flow_opt.values = vec![0; filament_count];
+        if !job.filament_volume_type_given {
+            emit_event(&json!({"event": "warning", "tag": "MixedNozzleFlowTypes", "plate_id": job.plate_id,
+                "message": "The nozzles mix standard and high-flow types. The desktop asks which flow type the filaments should use; this run keeps the file's filament_volume_type values."}));
+        }
+    } else {
+        // 1 (nvtBigTraffic) is the high-flow type.
+        let wanted = i32::from(types.first() == Some(&1));
+        if flow_opt.values.len() != filament_count || flow_opt.values.iter().any(|&v| v != wanted) {
+            flow_opt.values = vec![wanted; filament_count];
+        }
+    }
+    if !types.contains(&1) {
+        return Ok(());
+    }
+    // The dialog's check: the filaments the plate uses that go to a nozzle with a high flow.
+    let lists = HighFlowLists::load(resources_of_program().as_deref());
+    let used_filaments = plate_extruders(config, job.model);
+    let (mut unsupported, mut not_recommended): (Vec<String>, Vec<String>) = Default::default();
+    for (i, &flow) in config.ints("filament_volume_type").iter().enumerate() {
+        if flow != 1 || (!used_filaments.is_empty() && !used_filaments.contains(&(i as i32 + 1))) {
+            continue;
+        }
+        let name = config.option("filament_settings_id").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>()).and_then(|opt| opt.values.get(i));
+        let material = config.strings("filament_type").get(i).map_or("PLA", String::as_str);
+        let (list, what) = match lists.check(material, name.map_or("", String::as_str)) {
+            HighFlowResult::Compatible => continue,
+            HighFlowResult::NotRecommended(what) => (&mut not_recommended, what),
+            HighFlowResult::Unsupported(what) => (&mut unsupported, what),
+        };
+        if !list.contains(&what) {
+            list.push(what);
+        }
+    }
+    let diameter = config.option("printer_variant").map_or(String::new(), |_| config.string("printer_variant").to_owned());
+    if !not_recommended.is_empty() {
+        let message = format!("Warning:{diameter}mm High Flow nozzles are not recommended for {}", not_recommended.join(", "));
+        emit_event(&json!({"event": "warning", "tag": "HighFlowNotRecommended", "plate_id": job.plate_id, "materials": not_recommended, "message": message}));
+    }
+    if !unsupported.is_empty() {
+        return Err(ConfigurationError::new(format!(
+            "These filaments cannot be printed with the {diameter}mm high flow nozzle: {}. Give --filament-volume-type with Standard for them and a standard nozzle in --nozzle-volume-type, or another filament.",
+            unsupported.join(", ")
+        )));
     }
     Ok(())
 }
 
+/// cli_arrange_geometry.cpp:161-396 `arrange_plate_extruders` with cli_snapmaker.cpp:1159-1186
+/// `snapmaker_object_feature_filaments` (`PartPlate::get_extruders_under_cli`, PartPlate.cpp:1899-1937, 2042-2087): the
+/// filaments the plate's objects use, from 1. Without a model the plate has one object with no settings of its own.
+fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<i32> {
+    let global = |key: &str| config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_int().ok()).unwrap_or(0);
+    let global_support = config.boolean("enable_support") || global("raft_layers") > 0;
+    let mut plain = None;
+    let objects: Vec<&ModelObject> = match model {
+        Some(model) => model.objects.iter().filter(|object| object.instances.iter().any(|instance| instance.printable)).collect(),
+        None => vec![plain.insert(plain_object())],
+    };
+    let mut extruders = Vec::new();
+    for object in objects {
+        let own = |key: &str| object.config.option(key).and_then(|opt| opt.get_int().ok());
+        for volume in &object.volumes {
+            extruders.extend(volume_extruders(volume, object));
+        }
+        extruders.extend(object.layer_config_ranges.values().filter(|range| range.has("extruder")).map(|range| range.opt_int("extruder")).filter(|&id| id > 0));
+        let own_support = object.config.option("enable_support").and_then(|opt| opt.get_bool().ok());
+        let support = match (own_support, own("raft_layers")) {
+            (None, None) => global_support,
+            (support, raft) => support.unwrap_or(false) || raft.is_some_and(|layers| layers > 0),
+        };
+        if support {
+            for key in ["support_interface_filament", "support_filament"] {
+                let id = own(key).filter(|&id| id != 0).unwrap_or_else(|| global(key));
+                extruders.extend((id != 0).then_some(id));
+            }
+        }
+        // Filament 1 is the default of the features: another one is a choice.
+        let wall = own("wall_filament").unwrap_or_else(|| global("wall_filament"));
+        let sparse = own("sparse_infill_filament").filter(|&id| id > 0).unwrap_or_else(|| global("sparse_infill_filament"));
+        let solid = own("solid_infill_filament").filter(|&id| id != 1).unwrap_or_else(|| global("solid_infill_filament"));
+        extruders.extend([wall, sparse, solid].into_iter().filter(|&id| id != 1));
+    }
+    extruders.sort_unstable();
+    extruders.dedup();
+    extruders
+}
+
 /// cli_snapmaker.cpp `force_u1_bed_type` (Plater.cpp:3615, 3790-3802): without `support_multi_bed_types` a Snapmaker U1
 /// takes three types of plates, and any other becomes the textured one.
-fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_index: usize) -> CfgResult<()> {
+fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_id: i32) -> CfgResult<()> {
     let printer_model = config.string("printer_model").to_lowercase();
     let is_u1 = printer_model.contains("snapmaker") && printer_model.contains("u1");
     if !is_u1 || config.boolean("support_multi_bed_types") {
@@ -194,10 +416,8 @@ fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_index: usize) -> Cfg
     if let Some(opt) = config.option_mut("curr_bed_type", true)? {
         opt.set_int(BedType::BtPTE as i32)?;
     }
-    emit(&format!(
-        "\"event\":\"warning\",\"message\":\"Snapmaker U1 without support_multi_bed_types: plate '{before}' is not one of its plate types, so this run uses Textured PEI.\",\"plate_id\":{},\"tag\":\"BedTypeForcedForU1\",\"was\":\"{before}\"",
-        plate_index + 1
-    ));
+    let message = format!("Snapmaker U1 without support_multi_bed_types: plate '{before}' is not one of its plate types, so this run uses Textured PEI.");
+    emit_event(&json!({"event": "warning", "tag": "BedTypeForcedForU1", "plate_id": plate_id, "was": before, "message": message}));
     Ok(())
 }
 
@@ -205,6 +425,16 @@ fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_index: usize) -> Cfg
 /// `Print::apply`, which knows the objects' regions and has no slices yet. Without a model the print is one object with no
 /// settings of its own.
 fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
+    print_extruders(config, model, true)
+}
+
+/// The same in the first `Print::apply`, where the objects have no regions yet: a filament that only a feature prints with does
+/// not count.
+fn used_filaments_before_regions(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
+    print_extruders(config, model, false)
+}
+
+fn print_extruders(config: &DynamicPrintConfig, model: Option<&Model>, with_regions: bool) -> Vec<u32> {
     let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, config).get().clone();
     let (default_object_config, default_region_config) = (class("PrintObjectConfig"), class("PrintRegionConfig"));
     let num_filaments = config.floats("filament_diameter").len();
@@ -221,28 +451,30 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
 
     let mut extruders: Vec<u32> = Vec::new();
     for object in &objects {
-        let painted = painting_extruders_of(object, num_filaments, config);
-        let trafo = object.instances.first().map_or_else(Transform3d::identity, |instance| {
-            let mut trafo = instance.get_matrix(false, false, false, false);
-            (trafo[(0, 3)], trafo[(1, 3)]) = (0., 0.);
-            trafo
-        });
-        let regions = generate_print_object_regions(
-            None,
-            object,
-            model,
-            &LayerRanges::new(&object.layer_config_ranges),
-            &default_region_config,
-            &trafo,
-            num_total_filaments,
-            0.,
-            &painted,
-            &mut Vec::new(),
-            object.is_fuzzy_skin_painted(),
-            &[],
-        );
-        for region in &regions.borrow().all_regions {
-            collect_object_printing_extruders(config, region.borrow().config(), has_brim, &mut extruders);
+        if with_regions {
+            let painted = painting_extruders_of(object, num_filaments, config);
+            let trafo = object.instances.first().map_or_else(Transform3d::identity, |instance| {
+                let mut trafo = instance.get_matrix(false, false, false, false);
+                (trafo[(0, 3)], trafo[(1, 3)]) = (0., 0.);
+                trafo
+            });
+            let regions = generate_print_object_regions(
+                None,
+                object,
+                model,
+                &LayerRanges::new(&object.layer_config_ranges),
+                &default_region_config,
+                &trafo,
+                num_total_filaments,
+                0.,
+                &painted,
+                &mut Vec::new(),
+                object.is_fuzzy_skin_painted(),
+                &[],
+            );
+            for region in &regions.borrow().all_regions {
+                collect_object_printing_extruders(config, region.borrow().config(), has_brim, &mut extruders);
+            }
         }
         for volume in &object.volumes {
             extruders.extend(volume_extruders(volume, object).into_iter().map(|extruder| (extruder - 1) as u32));
@@ -289,15 +521,6 @@ fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32
 fn sort_remove_duplicates(extruders: &mut Vec<u32>) {
     extruders.sort_unstable();
     extruders.dedup();
-}
-
-/// Print.hpp `bool PrintObject::has_brim() const`
-fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject) -> bool {
-    let brim_type = config.int("brim_type");
-    ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.)
-        || brim_type == BrimType::BtAutoBrim.to_int()
-        || (brim_type == BrimType::BtPainted.to_int() && !object.brim_points.is_empty()))
-        && config.int("raft_layers") == 0
 }
 
 /// A model object with one part and no settings. The part's mesh is a cube of 1 mm: the filaments do not depend on it.

@@ -481,6 +481,8 @@ fn project_settings(
             tower_given: given("wipe_tower_x") || given("wipe_tower_y"),
             arranged: false,
             plate_index,
+            plate_id: call.plate_id,
+            filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
     Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values })

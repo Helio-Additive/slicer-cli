@@ -1,24 +1,17 @@
 //! Printer selection in the Bambu root CLI (main.cpp 2258–2272, 2439–2499, 9696–9790).
 use libslic3r::app_slice::NozzleVariantRefusal;
 use libslic3r::config::ConfigOptionResolver;
+use libslic3r::desktop_presets::{bed_type_name, PickedPrinter};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
+/// cli_named_presets.cpp `this_engine_profiles_dir`: the profiles of the engine that slices.
 pub(super) fn profiles_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let dir = exe.parent()?;
-    [
-        "../references/BambuStudio/resources/profiles",
-        "../../references/BambuStudio/resources/profiles",
-        "../resources/profiles",
-        "resources/profiles",
-    ]
-    .iter()
-    .map(|path| dir.join(path))
-    .find(|path| path.is_dir())
+    libslic3r::engine::engine().engine_profiles_dir(exe.parent()?)
 }
 
 struct PrinterPreset {
@@ -143,24 +136,11 @@ pub(super) fn check_nozzle_variant(
     })
 }
 
-/// The curr_bed_type values and labels in BedType order from btPC = 1
-/// (BambuStudio PrintConfig.cpp 1846-1861).
-const BED_TYPES: [(&str, &str); 5] = [
-    ("Cool Plate", "Cool Plate"),
-    ("Engineering Plate", "Engineering Plate"),
-    ("High Temp Plate", "Smooth PEI Plate / High Temp Plate"),
-    ("Textured PEI Plate", "Textured PEI Plate"),
-    ("Supertack Plate", "Bambu Cool Plate SuperTack"),
-];
-/// BedType btPEI (PrintConfig.hpp), the index the desktop takes for a printer of
-/// another maker.
-const BT_PEI: usize = 3;
-
 /// The plate the printer preset of a settings-file run selects, and the
 /// sentence's reason (main.cpp 9806-9821).
 pub(super) struct PlateChoice {
     pub printer: String,
-    pub bed: &'static str,
+    pub bed: String,
     pub why: String,
 }
 
@@ -170,6 +150,7 @@ pub(super) struct PlateChoice {
 struct PrinterModel {
     id: String,
     name: String,
+    model_id: String,
     default_bed_type: String,
     not_support_bed_types: Vec<String>,
 }
@@ -229,6 +210,7 @@ fn vendor_bundles(profiles: &Path) -> Vec<VendorBundle> {
             (!list_name.is_empty() && !variants.is_empty()).then(|| PrinterModel {
                 id: list_name,
                 name: text("name"),
+                model_id: text("model_id"),
                 default_bed_type: text("default_bed_type"),
                 not_support_bed_types: string_list(model.get("not_support_bed_types")),
             })
@@ -238,9 +220,10 @@ fn vendor_bundles(profiles: &Path) -> Vec<VendorBundle> {
     }).collect()
 }
 
-/// The preset's own `printer_model` through its `inherits` chain within its
-/// vendor (PresetBundle.cpp 6440-6470 applies the parent's config first).
-fn preset_printer_model(vendor: &VendorBundle, name: &str) -> Option<(String, Option<String>)> {
+/// The preset's own value of a text setting through its `inherits` chain within its
+/// vendor (PresetBundle.cpp 6440-6470 applies the parent's config first), and the preset it
+/// inherits.
+fn preset_text(vendor: &VendorBundle, name: &str, key: &str) -> Option<(String, Option<String>)> {
     let mut current = name.to_owned();
     let mut parent = None;
     for depth in 0..16 {
@@ -250,8 +233,8 @@ fn preset_printer_model(vendor: &VendorBundle, name: &str) -> Option<(String, Op
         if depth == 0 && !inherits.is_empty() {
             parent = Some(inherits.clone());
         }
-        if let Some(model) = doc.get("printer_model").and_then(|v| v.as_str()) {
-            return Some((model.to_owned(), parent));
+        if let Some(text) = doc.get(key).and_then(|v| v.as_str()) {
+            return Some((text.to_owned(), parent));
         }
         if inherits.is_empty() {
             return Some((String::new(), parent));
@@ -262,10 +245,9 @@ fn preset_printer_model(vendor: &VendorBundle, name: &str) -> Option<(String, Op
 }
 
 /// main.cpp 6231-6253 (desktop_plate_type_for_printer) with desktop_presets.cpp
-/// 26-70 (curr_printer_model, offered_bed_types) and 435-500 (desktop_bed_type,
-/// the BambuStudio branch). None when this engine ships no listed printer preset
-/// of that name.
-fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str) -> Option<(&'static str, String)> {
+/// 26-36 (curr_printer_model) and 435-500 (desktop_bed_type). None when this engine
+/// ships no listed printer preset of that name.
+fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str) -> Option<(String, String)> {
     if printer_name.is_empty() {
         return None;
     }
@@ -279,49 +261,28 @@ fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str) -> Option
                 && !(instantiation.is_empty() && (name.is_empty() || name.contains("gcode")))
         })
     }))?;
-    let (printer_model, parent) = preset_printer_model(vendor, printer_name)?;
+    let (printer_model, parent) = preset_text(vendor, printer_name, "printer_model")?;
     // PresetUtils::system_printer_model (Preset.cpp 4192-4204), else the parent's.
     let model_of = |id: &str| (!id.is_empty()).then(|| vendor.models.iter().find(|m| m.id == id)).flatten();
     let pm = model_of(&printer_model).or_else(|| {
         let parent = parent.as_deref()?;
-        let (model, _) = preset_printer_model(vendor, parent)?;
+        let (model, _) = preset_text(vendor, parent, "printer_model")?;
         model_of(&model)
     });
-    // Sidebar::reset_bed_type_combox_choices (Plater.cpp 3717-3753).
-    let list: Vec<usize> = BED_TYPES.iter().enumerate()
-        .filter(|(_, (_, label))| !pm.is_some_and(|pm| pm.not_support_bed_types.iter().any(|s| s == label)))
-        .map(|(i, _)| i + 1)
-        .collect();
-    let first = list.first().copied().unwrap_or(1);
-    let name = |bed: usize| BED_TYPES[bed - 1].0;
     // Preset::is_bbl_vendor_preset (Preset.cpp 1003-1032): the last vendor, in
-    // map order, with a model of that name.
-    let mut vendor_name = "";
-    if !printer_model.is_empty() {
-        for v in &vendors {
-            if v.models.iter().any(|m| m.name == printer_model) {
-                vendor_name = &v.id;
-            }
-        }
-    }
-    if vendor_name == "BBL" {
-        let mut bed = first;
-        let mut why = "the first plate the printer offers (it names no default plate)".to_owned();
-        if let Some(pm) = pm.filter(|pm| !pm.default_bed_type.is_empty()) {
-            if let Some(i) = BED_TYPES.iter().position(|(value, _)| *value == pm.default_bed_type) {
-                if list.contains(&(i + 1)) {
-                    bed = i + 1;
-                    why = "the printer model's default plate".into();
-                } else {
-                    why = format!("the printer does not offer its default plate ({}); the first plate it offers", pm.default_bed_type);
-                }
-            }
-        }
-        Some((name(bed), why))
-    } else {
-        let bed = list.get(BT_PEI - 1).copied().unwrap_or(first);
-        Some((name(bed), "the plate the desktop app selects for a printer from another maker".into()))
-    }
+    // map order, with a model of that name. Preset::get_printer_type: the first one.
+    let named = |v: &VendorBundle| !printer_model.is_empty() && v.models.iter().any(|m| m.name == printer_model);
+    let is_bbl_vendor = vendors.iter().rfind(|v| named(v)).is_some_and(|v| v.id == "BBL");
+    let model_id = vendors.iter().flat_map(|v| &v.models).find(|m| !printer_model.is_empty() && m.name == printer_model);
+    let (default_bed_type, _) = preset_text(vendor, printer_name, "default_bed_type")?;
+    let (bed, why) = libslic3r::engine::engine().desktop_bed_type(&PickedPrinter {
+        is_bbl_vendor,
+        model_default_bed_type: pm.map_or("", |pm| &pm.default_bed_type),
+        not_support_bed_types: pm.map_or(&[], |pm| &pm.not_support_bed_types),
+        default_bed_type: &default_bed_type,
+        model_id: model_id.map_or("", |m| &m.model_id),
+    });
+    Some((bed_type_name(bed), why))
 }
 
 /// main.cpp 9701-9736 and 9806-9821: the printer preset a settings-file run

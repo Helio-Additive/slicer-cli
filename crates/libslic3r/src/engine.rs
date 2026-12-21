@@ -31,6 +31,10 @@ pub trait Engine: Send + Sync {
     /// `SLIC3R_VERSION` (version.inc, into libslic3r_version.h).
     fn slic3r_version(&self) -> &'static str;
 
+    /// The version the program writes about itself: in the first line of its G-code, as `{version}` in templates
+    /// (`SLIC3R_VERSION` in Bambu Studio; the forks have a number of their own in version.inc).
+    fn app_version(&self) -> &'static str;
+
     /// `SLIC3R_APP_FULL_NAME` (libslic3r.h): the name in messages.
     fn slic3r_app_full_name(&self) -> &'static str;
 
@@ -167,9 +171,45 @@ pub trait Engine: Send + Sync {
     /// `ConfigBase::load_from_json` (Config.cpp): what becomes of a key that not every engine takes the same.
     fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey;
 
+    /// cli_snapmaker.cpp `convert_flow_type_spelling`: the flow types of a settings file in the spelling of another engine,
+    /// read as this engine's own. Each is put into `config` and taken out of the substitutions of `context`.
+    fn convert_flow_type_spelling(
+        &self,
+        config: &mut crate::print_config::config_def::DynamicPrintConfig,
+        context: &mut crate::config::ConfigSubstitutionContext,
+    ) -> Vec<FlowTypeConversion>;
+
     /// Whether `ConfigBase::load_from_json` and `load_string_map` (Config.cpp) give the auxiliary fans the values of other
     /// fans where a file has none for them, and take a `reduce_infill_retraction` of 0 as a mode.
     fn config_base_converts_fan_settings(&self) -> bool;
+
+    /// The names of the engine in the front end's sentences and records.
+    fn front_end_names(&self) -> FrontEndNames;
+
+    /// The figures of `record_plate_statistics` (cli_plate_report.cpp) the engines count in different ways.
+    fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes;
+
+    /// The percentages `PrintObject::slice()` reports (PrintObjectSlice.cpp).
+    fn slicing_status_percents(&self) -> &'static [usize];
+
+    /// Whether the front end lays a run's settings over the filament options of cli_filament_config.cpp
+    /// `set_default_config` as well as over `FullPrintConfig::defaults()` (cli_load_slice_inputs.cpp:1243-1253).
+    fn front_end_sets_filament_defaults(&self) -> bool;
+
+    /// cli_named_presets.cpp:36-45 `this_engine_profiles_dir`: the engine's own presets beside the program in `exe_dir`.
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf>;
+
+    /// cli_preset_staging.cpp:200-225 `engine_resources_root`: the engine's own data files beside the program in `exe_dir`.
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf>;
+
+    /// desktop_presets.cpp:435-503 `desktop_bed_type`: the plate type the application selects for a picked printer, as a
+    /// `BedType`, and the reason.
+    fn desktop_bed_type(&self, printer: &crate::desktop_presets::PickedPrinter<'_>) -> (i32, String);
+
+    /// cli_engine_events.cpp:247-304 `slice_warning_sentence` with `bed_temperature_detail` before it: what the application
+    /// says for a warning of the G-code, or the warning's own text when it has no words for it. `config` is
+    /// `Print::full_print_config()`.
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String;
 
     /// Whether `ConfigOptionFloatsTempl::deserialize` (Config.hpp) reads an empty text as one 0.
     fn config_option_floats_reads_empty_as_zero(&self) -> bool;
@@ -348,6 +388,10 @@ pub trait Engine: Send + Sync {
     /// filaments. `None`: the steps `PrintObject::slice()` of this crate has, Bambu Studio's.
     fn apply_mm_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
 
+    /// `PrintObject::apply_conical_overhang()` (PrintObjectSlice.cpp), before the painted filaments: `make_overhang_printable` of
+    /// the forks.
+    fn apply_conical_overhang(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+
     /// The steps of `PrintObject::slice_volumes()` (PrintObjectSlice.cpp of Snapmaker Orca) between the two segmentations, for
     /// the regions that print with a mixed filament. `None`: the engine has none.
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
@@ -373,6 +417,15 @@ pub trait Engine: Send + Sync {
     /// Whether a project with the engine's own settings is sliced from its loaded Model (`app_slice::project`): one
     /// `Print::apply` over the plate's objects. An engine that says no merges the project's parts into one mesh first.
     fn slices_project_from_model(&self) -> bool;
+
+    /// `PrintObject::is_support_necessary()` (PrintObject.cpp), which `generate_support_material()` asks for an object
+    /// without supports. `None`: the print warns of no object that needs them.
+    fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck>;
+
+    /// What the command line says about a plate between `Print::apply` and `Print::validate`, and what it refuses there
+    /// (cli_plate_print.cpp). `None`: the records `PlateFilamentNotDefined`, `MoreFilamentsThanToolheads` and
+    /// `ToolheadMapNeeded` of these lines are not written.
+    fn check_applied_plate(&self) -> Option<fn(&crate::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), crate::app_slice::plate_checks::PlateRefusal>>;
 
     /// The filament of an object or a part that states none, or one the project does not have: `ModelVolume::extruder_id()`
     /// (Model.cpp) and `_BBS_3MF_Importer::_load_model_from_file` (bbs_3mf.cpp). 0 stands for the filaments of the print's settings.
@@ -464,9 +517,21 @@ pub trait Engine: Send + Sync {
     /// `Print::extruders()` (Print.cpp): the 0-based filaments the print uses, sorted.
     fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32>;
 
+    /// `PrintObject::estimate_curled_extrusions()` (PrintObject.cpp) of every object, after the walls and before the fills: the
+    /// extrusions that curl up, in `Layer::curled_lines`. Bambu Studio has no such step.
+    fn print_estimate_curled_extrusions(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
     /// The step `psWipeTower` of `Print::process()` (Print.cpp): the order of the filaments on every layer and the prime
     /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
     fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
+    /// The step `psSkirtBrim` of `Print::process()` (Print.cpp) of an engine whose export reads its own skirt. The shared
+    /// step has made the brim; the toolpaths are not simplified yet.
+    fn print_process_skirt_brim(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
+    /// `bool PrintObject::has_brim() const` (Print.hpp) of an object of the model. `config` holds the object's `brim_type`,
+    /// `brim_width` and `raft_layers`.
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &crate::model::ModelObject) -> bool;
 
     /// `make_brim()` (Brim.cpp) of the print whose first layers are done: the brim of every object and of its supports in print
     /// coordinates, and the area they cover. `obj_print_vec` has the filament of every object's outer wall, `extruder_params`
@@ -586,6 +651,23 @@ pub trait Engine: Send + Sync {
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
 }
 
+/// How the front end names an engine.
+#[derive(Clone, Copy, Debug)]
+pub struct FrontEndNames {
+    /// The application in a sentence (`kThisApp`, cli_command_line.cpp:37-46).
+    pub app: &'static str,
+    /// `engine` of result.json and of the printed catalogues.
+    pub engine: &'static str,
+}
+
+/// A setting of a settings file that another engine spells in its own way.
+pub struct FlowTypeConversion {
+    pub key: String,
+    pub old_value: String,
+    pub new_value: String,
+    pub message: String,
+}
+
 /// What the front end's steps on the settings of a plate ask about the job.
 pub struct FrontEndJob<'a> {
     /// The plate's objects; `None` for one object without settings of its own.
@@ -596,10 +678,14 @@ pub struct FrontEndJob<'a> {
     pub model_file: bool,
     /// The place of the prime tower was given with the job.
     pub tower_given: bool,
-    /// The objects were arranged.
+    /// `--arrange` was given with the job.
     pub arranged: bool,
     /// The plate, from 0.
     pub plate_index: usize,
+    /// The plate's number in the records of the run: 0 when no plate was chosen.
+    pub plate_id: i32,
+    /// `filament_volume_type` was given with the job.
+    pub filament_volume_type_given: bool,
 }
 
 /// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
@@ -749,6 +835,10 @@ mod bambu_pin {
         fn slic3r_version(&self) -> &'static str {
             bambu_version::SLIC3R_VERSION
         }
+
+        fn app_version(&self) -> &'static str {
+            bambu_version::SLIC3R_VERSION
+        }
         fn slic3r_app_full_name(&self) -> &'static str {
             bambu_version::SLIC3R_APP_FULL_NAME
         }
@@ -877,8 +967,39 @@ mod bambu_pin {
         fn load_from_json_key(&self, key: &str) -> crate::config::JsonKey {
             crate::config::load_from_json_key(key)
         }
+        fn convert_flow_type_spelling(
+            &self,
+            _config: &mut crate::print_config::config_def::DynamicPrintConfig,
+            _context: &mut crate::config::ConfigSubstitutionContext,
+        ) -> Vec<super::FlowTypeConversion> {
+            Vec::new()
+        }
         fn config_base_converts_fan_settings(&self) -> bool {
             true
+        }
+        fn front_end_names(&self) -> super::FrontEndNames {
+            super::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
+        }
+        fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes {
+            crate::app_slice::plate_report::plate_times_bambu(stat)
+        }
+        fn slicing_status_percents(&self) -> &'static [usize] {
+            &[5, 10, 10, 12, 14]
+        }
+        fn front_end_sets_filament_defaults(&self) -> bool {
+            true
+        }
+        fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            crate::model_arrange::engine_profiles_dir_bambu(exe_dir)
+        }
+        fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+            crate::model_arrange::engine_resources_root_bambu(exe_dir)
+        }
+        fn desktop_bed_type(&self, printer: &crate::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+            crate::desktop_presets::desktop_bed_type_bambu(printer)
+        }
+        fn slice_warning_sentence(&self, key: &str, _config: &super::DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+            crate::app_slice::engine_events::slice_warning_sentence_bambu(key)
         }
         fn config_option_floats_reads_empty_as_zero(&self) -> bool {
             false
@@ -1013,6 +1134,9 @@ mod bambu_pin {
             None
         }
 
+        fn apply_conical_overhang(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+            None
+        }
         fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
             None
         }
@@ -1039,6 +1163,15 @@ mod bambu_pin {
         }
         fn slices_project_from_model(&self) -> bool {
             true
+        }
+
+        fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck> {
+            None
+        }
+        fn check_applied_plate(
+            &self,
+        ) -> Option<fn(&crate::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), crate::app_slice::plate_checks::PlateRefusal>> {
+            None
         }
         fn model_default_filament(&self) -> i32 {
             1
@@ -1110,8 +1243,17 @@ mod bambu_pin {
         fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
             print.extruders_bambu(conside_custom_gcode)
         }
+        fn print_estimate_curled_extrusions(&self, _this: &mut crate::print::Print) -> crate::Result<()> {
+            Ok(())
+        }
         fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
             this.process_wipe_tower_bambu()
+        }
+        fn print_process_skirt_brim(&self, _this: &mut crate::print::Print) -> crate::Result<()> {
+            Ok(())
+        }
+        fn print_object_has_brim(&self, config: &super::DynamicPrintConfig, _: &crate::model::ModelObject) -> bool {
+            crate::print::print_object_has_brim_bambu(config)
         }
         fn make_brim(
             &self,

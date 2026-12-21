@@ -25,7 +25,7 @@ that takes the head back after the time-lapse block is part of the block the lay
 
 Projects (crates/libslic3r/tests/data/threemf_build_items): two copies of the tagged painted cube (two filaments
 painted of eight) at X 40 and 170, print by object, without and with enable_prime_tower (a sequential print has no
-tower); they load as two objects with worker B's THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048). And
+tower); they load as two objects with THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048). And
 one painted cube at X 40 without a tower (by layer), and two at X 70 and 130 by layer without a tower, without and with
 the time-lapse (timelapse_type 1), and the same two with a prime tower (also loaded as two objects). The whole G-code's SHA-256 and line count are those of a slicer_cli
 build limited to one worker (run twice with the same bytes).

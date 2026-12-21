@@ -166,6 +166,7 @@ pub mod debounce;
 /// Debug / parity-diagnostic tooling — no C++ libslic3r counterpart (see debug/mod.rs).
 pub mod debug;
 pub mod desensitize;
+pub mod desktop_presets;
 pub mod edge_grid;
 pub mod elephant_foot_compensation;
 pub mod emboss;
@@ -673,6 +674,10 @@ pub enum Error {
     /// reports it as the `slicing_error` event of phase `process`).
     #[error("{0}")]
     ProcessRuntime(#[source] crate::exception::RuntimeError),
+
+    /// An exception thrown out of the G-code export.
+    #[error("{0}")]
+    Export(#[source] crate::app_slice::ExportSlicingError),
 
     #[error("Cancelled")]
     Cancelled,

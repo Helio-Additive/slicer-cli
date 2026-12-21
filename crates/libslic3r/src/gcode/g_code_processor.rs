@@ -10545,8 +10545,9 @@ impl GCodeProcessor {
     }
 }
 
-/// GCodeProcessor.hpp:16-18 `#define NOT_SUPPORT_TRADITIONAL_TIMELAPSE`, `NOT_GENERATE_TIMELAPSE`,
+/// GCodeProcessor.hpp:15-18 `#define NOZZLE_HRC_CHECKER`, `NOT_SUPPORT_TRADITIONAL_TIMELAPSE`, `NOT_GENERATE_TIMELAPSE`,
 /// `SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER` (the message keys of the slice warnings).
+pub const NOZZLE_HRC_CHECKER: &str = "the_actual_nozzle_hrc_smaller_than_the_required_nozzle_hrc";
 pub const NOT_SUPPORT_TRADITIONAL_TIMELAPSE: &str = "not_support_traditional_timelapse";
 pub const NOT_GENERATE_TIMELAPSE: &str = "not_generate_timelapse";
 pub const SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER: &str = "smooth_timelapse_without_prime_tower";

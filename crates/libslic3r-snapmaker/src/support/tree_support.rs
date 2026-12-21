@@ -2648,18 +2648,6 @@ fn erase_small_area_group_holes(ts_layer: &mut pf::SupportLayer, group: usize) {
     }
 }
 
-/// Print.hpp:418-422 `bool PrintObject::has_brim() const` of Snapmaker Orca: a painted brim counts when the object has
-/// brim points, the ear brim does not count.
-fn print_object_has_brim(object: &pf::PrintObject, print: &pf::Print) -> bool {
-    use crate::print_config::enums::BrimType;
-    let config = object.config();
-    let brim_type = config.int("brim_type");
-    ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.)
-        || brim_type == BrimType::BtAutoBrim.to_int()
-        || (brim_type == BrimType::BtPainted.to_int() && !object.model_object(print).brim_points.is_empty()))
-        && !object.has_raft()
-}
-
 /// Print.cpp:1058-1064 `bool Print::has_infinite_skirt() const` of Snapmaker Orca (no ooze prevention term).
 fn print_has_infinite_skirt(print: &pf::Print) -> bool {
     use crate::print_config::enums::DraftShield;
@@ -2744,7 +2732,7 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
     use pf::{SupportLayerAreaGroup, SupportLayerAreaType};
     use ts::{get_extents_expolygons, polygon_closest_vertex, vsize2_with_unscale};
 
-    let has_brim = this.m_print.objects().iter().chain(std::iter::once(&*this.m_object)).any(|object| print_object_has_brim(object, this.m_print));
+    let has_brim = this.m_print.objects().iter().chain(std::iter::once(&*this.m_object)).any(|object| crate::print_object::has_brim(object, this.m_print));
     let bottom_gap_layers: i32 = (this.m_slicing_params.gap_object_support / this.m_slicing_params.layer_height).round() as i32;
     let branch_radius: CoordF = this.m_object.config().float("tree_support_branch_diameter") / 2.;
     let branch_radius_scaled: CoordF = scale_(branch_radius);

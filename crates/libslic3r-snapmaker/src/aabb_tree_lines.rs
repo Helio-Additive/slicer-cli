@@ -3,7 +3,7 @@
 //! The shared `libslic3r::aabb_tree_lines::LinesDistancer` is the class for `Line`; the tree is the same.
 
 use libslic3r::aabb_tree_lines::tree2d;
-use libslic3r::geometry::Vec2d;
+use libslic3r::geometry::{Line, Point, Vec2d};
 use libslic3r::libslic3r::EPSILON;
 
 /// Line.hpp `class Linef`
@@ -235,4 +235,187 @@ impl LinesDistancer {
             }
         }
     }
+}
+
+/// A `Vec2f`.
+pub type Vec2f = [f32; 2];
+
+/// A line in single precision, the scalar of SupportSpotsGenerator.cpp's `ExtrusionLine`.
+#[derive(Clone, Copy, Debug)]
+pub struct Linef32 {
+    pub a: Vec2f,
+    pub b: Vec2f,
+}
+
+struct InputType32(InputType);
+
+impl tree2d::SourceNode for InputType32 {
+    fn idx(&self) -> usize {
+        self.0.idx
+    }
+    fn centroid(&self) -> [f64; 2] {
+        self.0.centroid
+    }
+    fn bbox(&self) -> tree2d::BoundingBox {
+        self.0.bbox
+    }
+    fn diagonal(bbox: &tree2d::BoundingBox) -> [f64; 2] {
+        bbox.size().map(|size| size as f32 as f64)
+    }
+}
+
+/// Line.hpp:43-69 `line_alg::distance_to_squared` of a line in single precision.
+fn distance_to_squared_f32(line: &Linef32, point: Vec2f) -> f64 {
+    let sub = |a: Vec2f, b: Vec2f| Vec2d::new((a[0] - b[0]) as f64, (a[1] - b[1]) as f64);
+    let v = sub(line.b, line.a);
+    let va = sub(point, line.a);
+    let l2 = v.x * v.x + v.y * v.y;
+    if l2 == 0.0 {
+        return va.x * va.x + va.y * va.y;
+    }
+    let t = (va.x * v.x + va.y * v.y) / l2;
+    if t <= 0.0 {
+        va.x * va.x + va.y * va.y
+    } else if t >= 1.0 {
+        let d = sub(point, line.b);
+        d.x * d.x + d.y * d.y
+    } else {
+        let d = Vec2d::new(t * v.x - va.x, t * v.y - va.y);
+        d.x * d.x + d.y * d.y
+    }
+}
+
+/// Line.hpp:123-148 `line_alg::intersection` in single precision
+fn intersection_f32(l1: &Linef32, l2: &Linef32) -> Option<Vec2f> {
+    let sub = |a: Vec2f, b: Vec2f| [a[0] - b[0], a[1] - b[1]];
+    let cross2 = |a: Vec2f, b: Vec2f| a[0].mul_add(b[1], -(a[1] * b[0]));
+    let v1 = sub(l1.b, l1.a);
+    let v2 = sub(l2.b, l2.a);
+    let denom = cross2(v1, v2);
+    if (denom.abs() as f64) < EPSILON {
+        return None;
+    }
+    let v12 = sub(l1.a, l2.a);
+    let t1 = cross2(v2, v12) / denom;
+    let t2 = cross2(v1, v12) / denom;
+    ((0.0..=1.0).contains(&t1) && (0.0..=1.0).contains(&t2)).then(|| [l1.a[0] + t1 * v1[0], l1.a[1] + t1 * v1[1]])
+}
+
+fn line_bounding_box_f32(line: &Linef32) -> tree2d::BoundingBox {
+    let mut bbox = tree2d::BoundingBox::from_point(line.a.map(f64::from));
+    bbox.extend_point(line.b.map(f64::from));
+    bbox
+}
+
+/// AABBTreeLines.hpp:299-363 `class LinesDistancer` over lines in single precision, which also computes in it.
+pub struct LinesDistancer32 {
+    lines: Vec<Linef32>,
+    tree: tree2d::Tree,
+}
+
+impl LinesDistancer32 {
+    pub fn new(lines: Vec<Linef32>) -> Self {
+        let input = lines
+            .iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let centroid = [0, 1].map(|k| ((line.a[k] + line.b[k]) * 0.5) as f64);
+                InputType32(InputType { idx, bbox: line_bounding_box_f32(line), centroid })
+            })
+            .collect();
+        let mut tree = tree2d::Tree::new();
+        tree.build(input);
+        LinesDistancer32 { lines, tree }
+    }
+
+    /// Eigen's `AlignedBox::squaredExteriorDistance`
+    fn squared_exterior_distance(bbox: &tree2d::BoundingBox, point: Vec2f) -> f32 {
+        let mut dist2 = 0.0_f32;
+        for k in 0..2 {
+            let (min, max) = (bbox.min[k] as f32, bbox.max[k] as f32);
+            let aux = if min > point[k] {
+                min - point[k]
+            } else if point[k] > max {
+                point[k] - max
+            } else {
+                continue;
+            };
+            dist2 = aux.mul_add(aux, dist2);
+        }
+        dist2
+    }
+
+    /// AABBTreeIndirect.hpp:551-632 `detail::squared_distance_to_indexed_primitives_recursive`: `nearest` has the smallest
+    /// squared distance and its line, as far as they are known.
+    fn nearest_line(&self, node_idx: usize, origin: Vec2f, nearest: &mut (f32, usize)) {
+        let node = self.tree.node(node_idx);
+        if node.is_leaf() {
+            let sqr_dist = distance_to_squared_f32(&self.lines[node.idx], origin) as f32;
+            if sqr_dist < nearest.0 {
+                *nearest = (sqr_dist, node.idx);
+            }
+            return;
+        }
+        let children = [node_idx * 2 + 1, node_idx * 2 + 2];
+        let mut looked = [false; 2];
+        for side in 0..2 {
+            if self.tree.node(children[side]).bbox.contains(origin.map(f64::from)) {
+                self.nearest_line(children[side], origin, nearest);
+                looked[side] = true;
+            }
+        }
+        let exterior = children.map(|child| Self::squared_exterior_distance(&self.tree.node(child).bbox, origin));
+        let order = if exterior[0] < exterior[1] { [0, 1] } else { [1, 0] };
+        for side in order {
+            if !looked[side] && exterior[side] < nearest.0 {
+                self.nearest_line(children[side], origin, nearest);
+            }
+        }
+    }
+
+    /// AABBTreeLines.hpp:322-342 `distance_from_lines_extra<false>`: the distance and the nearest line. Without lines the
+    /// distance is infinite and there is no line.
+    pub fn distance_from_lines_extra(&self, point: Vec2f) -> (f32, Option<usize>) {
+        if self.tree.empty() {
+            return (f32::INFINITY, None);
+        }
+        let mut nearest = (f32::INFINITY, usize::MAX);
+        self.nearest_line(0, point, &mut nearest);
+        (nearest.0.sqrt(), (nearest.1 != usize::MAX).then_some(nearest.1))
+    }
+
+    /// AABBTreeLines.hpp:269-297 `get_intersections_with_line<true>`: the intersection points from `line.a` on.
+    pub fn sorted_intersections_with_line(&self, line: &Linef32) -> Vec<Vec2f> {
+        if self.tree.empty() {
+            return Vec::new();
+        }
+        let mut intersections = Vec::new();
+        self.intersections_recursive(0, line, &line_bounding_box_f32(line), &mut intersections);
+        let squared_distance = |p: &Vec2f| {
+            let d = [p[0] - line.a[0], p[1] - line.a[1]];
+            d[0] * d[0] + d[1] * d[1]
+        };
+        intersections.sort_by(|left, right| squared_distance(left).total_cmp(&squared_distance(right)));
+        intersections
+    }
+
+    /// AABBTreeLines.hpp:121-161 `detail::get_intersections_with_line`
+    fn intersections_recursive(&self, node_idx: usize, line: &Linef32, line_bb: &tree2d::BoundingBox, out: &mut Vec<Vec2f>) {
+        let node = self.tree.node(node_idx);
+        if node.is_leaf() {
+            out.extend(intersection_f32(line, &self.lines[node.idx]));
+            return;
+        }
+        for child_idx in [node_idx * 2 + 1, node_idx * 2 + 2] {
+            if self.tree.node(child_idx).bbox.intersects(line_bb) {
+                self.intersections_recursive(child_idx, line, line_bb, out);
+            }
+        }
+    }
+}
+
+/// Line.hpp:43-87 `line_alg::distance_to(const CurledLine &, const Point &)`
+pub fn distance_to(line: &Line, point: Point) -> f64 {
+    let f = |p: Point, q: Point| Vec2d::new((p.x - q.x) as f64, (p.y - q.y) as f64);
+    distance_to_squared(&Linef { a: Vec2d::new(0.0, 0.0), b: f(line.b, line.a) }, f(point, line.a)).sqrt()
 }

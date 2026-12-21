@@ -47,8 +47,8 @@ fn the_installed_engine_answers_the_shared_code() {
     libslic3r_snapmaker::install().expect("the first engine installs");
     libslic3r_snapmaker::install().expect("the same engine again is no error");
     // Utils.cpp:1171 and 1176: the same shared functions, this engine's answer.
-    assert_eq!(libslic3r::utils::header_slic3r_generated(), "Snapmaker Orca 01.10.01.50");
-    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "Snapmaker_Orca G-code Viewer 01.10.01.50");
+    assert_eq!(libslic3r::utils::header_slic3r_generated(), "Snapmaker Orca 2.4.1");
+    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "Snapmaker_Orca G-code Viewer 2.4.1");
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
 
     let refused = libslic3r_bambu::install().expect_err("a second engine is refused");

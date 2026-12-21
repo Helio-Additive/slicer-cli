@@ -1,10 +1,11 @@
 //! GCode.cpp:4815-5149 and 5156-7117: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: the parts of `process_layer` for the Local-Z layers and the calibration prints are left out. The export
-//! refuses a print that uses them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
+//! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints are left out. The export refuses a print that uses
+//! them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
 //! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4535-4600) returns nothing, its body is in `#if 0`.
 
 use super::extrude::{entity_role, Region};
+use super::local_z::LocalZPasses;
 use super::travel::get_instance_name;
 use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint};
 use crate::config_access::ConfigAccess;
@@ -64,12 +65,21 @@ impl ObjectByExtruder<'_> {
     }
 }
 
-type ByExtruder<'a> = BTreeMap<u32, Vec<ObjectByExtruder<'a>>>;
+impl<'a> Island<'a> {
+    pub(super) fn region(&mut self, print_region_id: usize, num_print_regions: usize) -> &mut Region<'a> {
+        if self.by_region.is_empty() {
+            self.by_region.resize_with(num_print_regions, Region::default);
+        }
+        &mut self.by_region[print_region_id]
+    }
+}
+
+pub(super) type ByExtruder<'a> = BTreeMap<u32, Vec<ObjectByExtruder<'a>>>;
 
 /// GCode.hpp:485-500 `struct InstanceToPrint`. `object_by_extruder` is the entry at `layer_id`.
-struct InstanceToPrint<'a> {
-    layer_id: usize,
-    instance: PrintInstance<'a>,
+pub(super) struct InstanceToPrint<'a> {
+    pub layer_id: usize,
+    pub instance: PrintInstance<'a>,
 }
 
 impl InstanceToPrint<'_> {
@@ -88,7 +98,7 @@ fn object_by_extruder<'m, 'a>(by_extruder: &'m mut ByExtruder<'a>, extruder_id: 
 }
 
 /// GCode.cpp:4802-4813 `object_islands_by_extruder`
-fn object_islands_by_extruder<'m, 'a>(
+pub(super) fn object_islands_by_extruder<'m, 'a>(
     by_extruder: &'m mut ByExtruder<'a>,
     extruder_id: u32,
     object_idx: usize,
@@ -113,12 +123,49 @@ fn first_point_of(entity: &ExtrusionEntityType) -> Option<Point> {
 }
 
 /// The entities of a collection and of the collections in it (ExtrusionEntityCollection.cpp:124-147 `flatten(false)`)
-fn flattened<'a>(collection: &'a ExtrusionEntityCollection, out: &mut Vec<&'a ExtrusionEntityType>) {
+pub(super) fn flattened(collection: &ExtrusionEntityCollection) -> Vec<&ExtrusionEntityType> {
+    let mut out = Vec::new();
     for entity in &collection.entities {
         match entity {
-            ExtrusionEntityType::Collection(inner) => flattened(inner, out),
+            ExtrusionEntityType::Collection(inner) => out.extend(flattened(inner)),
             entity => out.push(entity),
         }
+    }
+    out
+}
+
+/// The islands of a layer, by the point an extrusion starts at.
+pub(super) struct IslandFinder<'a> {
+    layer: &'a Layer,
+    /// `layer.lslices_bboxes`, which the shared layers of a live print leave empty
+    lslices_bboxes: Vec<BoundingBox>,
+    slices_test_order: Vec<usize>,
+}
+
+impl<'a> IslandFinder<'a> {
+    pub fn new(layer: &'a Layer) -> Self {
+        let lslices_bboxes: Vec<BoundingBox> = layer.lslices.iter().map(|expoly| BoundingBox::from_points(&expoly.contour.points)).collect();
+        let area = |i: usize| {
+            let size = lslices_bboxes[i].size();
+            size.x as f64 * size.y as f64
+        };
+        // Traverse the slices in an increasing order of bounding box size, so that the islands inside another islands are tested first,
+        // so we can just test a point inside ExPolygon::contour and we may skip testing the holes.
+        let mut slices_test_order: Vec<usize> = (0..layer.lslices.len()).collect();
+        slices_test_order.sort_by(|&i, &j| area(i).total_cmp(&area(j)));
+        IslandFinder { layer, lslices_bboxes, slices_test_order }
+    }
+
+    fn point_inside_surface(&self, i: usize, point: &Point) -> bool {
+        let bbox = &self.lslices_bboxes[i];
+        point.x >= bbox.min.x && point.x < bbox.max.x && point.y >= bbox.min.y && point.y < bbox.max.y && self.layer.lslices[i].contour.contains(point)
+    }
+
+    /// The slice the first point of the extrusions fits inside, or the number of the slices if it does not fit inside any.
+    pub fn island_of(&self, extrusions: &ExtrusionEntityType) -> usize {
+        let first_point = first_point_of(extrusions);
+        let found = first_point.and_then(|point| self.slices_test_order.iter().copied().find(|&i| self.point_inside_surface(i, &point)));
+        found.unwrap_or(self.layer.lslices.len())
     }
 }
 
@@ -130,6 +177,8 @@ fn flattened<'a>(collection: &'a ExtrusionEntityCollection, out: &mut Vec<&'a Ex
 /// themselves go to the region.
 fn split_for_multi_perimeter_pattern<'a>(
     source: &'a ExtrusionEntityCollection,
+    // `inset_idx` of the paths the Local-Z passes leave
+    wall_insets: Option<&[i32]>,
     layer_tools: &LayerTools,
     region: &PrintRegion,
 ) -> BTreeMap<u32, Vec<&'a ExtrusionEntityType>> {
@@ -139,13 +188,11 @@ fn split_for_multi_perimeter_pattern<'a>(
     if !mixed.has_grouped_manual_pattern(mixed_filament_id) {
         return out_by_extruder;
     }
-    let mut entities = Vec::new();
-    flattened(source, &mut entities);
-    for entity in entities {
+    for (idx, entity) in flattened(source).into_iter().enumerate() {
         let inset_idx = match entity {
             ExtrusionEntityType::Loop(eloop) => eloop.inset_idx,
             ExtrusionEntityType::MultiPath(multi_path) => multi_path.inset_idx,
-            _ => -1,
+            _ => wall_insets.map_or(-1, |wall_insets| wall_insets[idx]),
         };
         let perimeter_index = if inset_idx >= 0 {
             inset_idx
@@ -167,7 +214,7 @@ impl<'a> Region<'a> {
     /// GCode.cpp:9433-9478. This function takes the eec and appends its entities to either perimeters or infills of this
     /// Region (depending on the first parameter). It also saves the ExtruderPerCopy struct (for each entity), that holds
     /// information about which extruders should be used for which copy.
-    fn append(&mut self, infill: bool, ee: &'a ExtrusionEntityType, eec: &'a ExtrusionEntityCollection, copies_extruder: Option<&Rc<Vec<i32>>>) {
+    pub(super) fn append(&mut self, infill: bool, ee: &'a ExtrusionEntityType, eec: &'a ExtrusionEntityCollection, copies_extruder: Option<&Rc<Vec<i32>>>) {
         // We are going to manipulate either perimeters or infills, exactly in the same way.
         let (entities, overrides) =
             if infill { (&mut self.infills, &mut self.infills_overrides) } else { (&mut self.perimeters, &mut self.perimeters_overrides) };
@@ -286,17 +333,17 @@ impl<'a> GCode<'a> {
         for id in ids {
             match self.m_label_objects_ids.binary_search(id) {
                 Ok(index) => bitset |= 1 << index,
-                Err(_) => return Err("Unknown label object id!".to_string()),
+                Err(_) => return Err("Unknown label object id!".into()),
             }
         }
         if bitset == 0 {
-            return Err("Label object id error!".to_string());
+            return Err("Label object id error!".into());
         }
         Ok(encode_base64(bitset))
     }
 
     /// GCode.cpp:4815-4868
-    fn sort_print_object_instances(
+    pub(super) fn sort_print_object_instances(
         &self,
         num_objects: usize,
         layers: &[LayerToPrint<'a>],
@@ -497,7 +544,7 @@ impl<'a> GCode<'a> {
     }
 
     /// When starting a new object, use the external motion planner for the first travel move. (GCode.cpp:6900-6906)
-    fn start_object_copy(&mut self, instance: &PrintInstance<'a>) {
+    pub(super) fn start_object_copy(&mut self, instance: &PrintInstance<'a>) {
         let this_object_copy = (Some(instance.object_idx), instance.shift);
         if self.m_last_obj_copy != this_object_copy {
             self.m_avoid_crossing_perimeters.use_external_mp_once();
@@ -592,7 +639,16 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:5817-5908: the extruders of an object's support.
-    fn group_support(&self, by_extruder: &mut ByExtruder<'a>, layer_tools: &LayerTools, layer_to_print: &LayerToPrint<'a>, layer_to_print_idx: usize, num_layers: usize) {
+    fn group_support<'b>(
+        &self,
+        by_extruder: &mut ByExtruder<'b>,
+        layer_tools: &LayerTools,
+        layer_to_print: &LayerToPrint<'a>,
+        layer_to_print_idx: usize,
+        num_layers: usize,
+    ) where
+        'a: 'b,
+    {
         let Some(support_fills) = layer_to_print.support_layer.and_then(|layer| layer.support_fills.as_ref()).filter(|fills| !fills.entities.is_empty()) else {
             return;
         };
@@ -664,7 +720,17 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:5910-6230: the extrusions of an object layer, grouped by extruder, island and region.
-    fn group_object_layer(&self, by_extruder: &mut ByExtruder<'a>, layer_tools: &LayerTools, layer_to_print: &LayerToPrint<'a>, layer_to_print_idx: usize, num_layers: usize) {
+    fn group_object_layer<'b>(
+        &self,
+        by_extruder: &mut ByExtruder<'b>,
+        layer_tools: &LayerTools,
+        layer_to_print: &LayerToPrint<'a>,
+        layer_to_print_idx: usize,
+        num_layers: usize,
+        local_z_passes: &'b LocalZPasses<'a>,
+    ) where
+        'a: 'b,
+    {
         let Some(layer) = layer_to_print.object_layer else { return };
         let print = self.print;
         let is_anything_overridden = layer_tools.wiping_extrusions.is_anything_overridden();
@@ -678,20 +744,7 @@ impl<'a> GCode<'a> {
         //   option
         // (Still, we have to keep track of regions because we need to apply their config)
         let n_slices = layer.lslices.len();
-        // Traverse the slices in an increasing order of bounding box size, so that the islands inside another islands are tested first,
-        // so we can just test a point inside ExPolygon::contour and we may skip testing the holes.
-        // `layer.lslices_bboxes`, which the shared layers of a live print leave empty
-        let lslices_bboxes: Vec<BoundingBox> = layer.lslices.iter().map(|expoly| BoundingBox::from_points(&expoly.contour.points)).collect();
-        let area = |i: usize| {
-            let size = lslices_bboxes[i].size();
-            size.x as f64 * size.y as f64
-        };
-        let mut slices_test_order: Vec<usize> = (0..n_slices).collect();
-        slices_test_order.sort_by(|&i, &j| area(i).total_cmp(&area(j)));
-        let point_inside_surface = |i: usize, point: &Point| {
-            let bbox = &lslices_bboxes[i];
-            point.x >= bbox.min.x && point.x < bbox.max.x && point.y >= bbox.min.y && point.y < bbox.max.y && layer.lslices[i].contour.contains(point)
-        };
+        let island_finder = IslandFinder::new(layer);
 
         for layerm in layer.regions() {
             // PrintObjects own the PrintRegions, thus the pointer to PrintRegion would be unique to a PrintObject, they would not
@@ -707,27 +760,30 @@ impl<'a> GCode<'a> {
                 for ee in entities {
                     // extrusions represents infill or perimeter extrusions of a single island.
                     let ExtrusionEntityType::Collection(extrusions) = ee else { continue };
-                    let Some(first_point) = extrusions.first_point() else {
+                    if extrusions.first_point().is_none() {
                         // This shouldn't happen but first_point() would fail.
                         continue;
+                    }
+                    // What the Local-Z passes of the layer do not print
+                    let base = if local_z_passes.base.is_empty() { None } else { local_z_passes.base.get(&print.entity_place(extrusions)) };
+                    let (ee, extrusions, wall_insets) = match base {
+                        None => (ee, extrusions, None),
+                        Some(None) => continue,
+                        Some(Some(clipped)) => {
+                            let ExtrusionEntityType::Collection(extrusions) = &clipped.entity else { continue };
+                            (&clipped.entity, extrusions, Some(&clipped.wall_insets[..]))
+                        }
                     };
-
-                    // extrusions->first_point fits inside ith slice, or does not fit inside any slice
-                    let island_of = |point: &Point| slices_test_order.iter().copied().find(|&i| point_inside_surface(i, point)).unwrap_or(n_slices);
 
                     // This extrusion is part of certain Region, which tells us which extruder should be used for it:
                     let mut correct_extruder_id = if infill { layer_tools.infill_filament(extrusions, region) } else { layer_tools.wall_filament(region) };
                     if !is_anything_overridden && !infill {
-                        let mut split_by_extruder = split_for_multi_perimeter_pattern(extrusions, layer_tools, region);
+                        let mut split_by_extruder = split_for_multi_perimeter_pattern(extrusions, wall_insets, layer_tools, region);
                         if split_by_extruder.len() >= 2 {
                             for (extruder, walls) in split_by_extruder {
-                                let island_idx = first_point_of(walls[0]).map_or(n_slices, |point| island_of(&point));
                                 let islands = object_islands_by_extruder(by_extruder, extruder, layer_to_print_idx, num_layers, n_slices + 1);
-                                let by_region = &mut islands[island_idx].by_region;
-                                if by_region.is_empty() {
-                                    by_region.resize_with(print.num_print_regions(), Region::default);
-                                }
-                                by_region[print_region_id].perimeters.extend(walls);
+                                let region = islands[island_finder.island_of(walls[0])].region(print_region_id, print.num_print_regions());
+                                region.perimeters.extend(walls);
                             }
                             continue;
                         }
@@ -762,16 +818,13 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    let island_idx = island_of(&first_point);
+                    let island_idx = island_finder.island_of(ee);
 
                     // Now we must add this extrusion into the by_extruder map, once for each extruder that will print it:
                     for &extruder in &printing_extruders {
                         let islands = object_islands_by_extruder(by_extruder, extruder, layer_to_print_idx, num_layers, n_slices + 1);
-                        let by_region = &mut islands[island_idx].by_region;
-                        if by_region.is_empty() {
-                            by_region.resize_with(print.num_print_regions(), Region::default);
-                        }
-                        by_region[print_region_id].append(infill, ee, extrusions, entity_overrides.as_ref());
+                        let region = islands[island_idx].region(print_region_id, print.num_print_regions());
+                        region.append(infill, ee, extrusions, entity_overrides.as_ref());
                     }
                 }
             }
@@ -812,7 +865,7 @@ impl<'a> GCode<'a> {
             .find_map(|l| l.object_layer.map(|layer| (layer, l.object_idx)))
             .or_else(|| layers.iter().find_map(|l| l.support_layer.map(|layer| (layer, l.object_idx))))
         else {
-            return Err("a layer of the print has neither an object nor a support layer".to_string());
+            return Err("a layer of the print has neither an object nor a support layer".into());
         };
         let mut result = LayerResult { layer_id: layer.id(), cooling_buffer_flush: last_layer, ..Default::default() };
         if layer_tools.extruders.is_empty() {
@@ -922,12 +975,20 @@ impl<'a> GCode<'a> {
         }
 
         // Group extrusions by an extruder, then by an object, an island and a region.
-        let mut by_extruder: ByExtruder<'a> = BTreeMap::new();
         let is_anything_overridden = layer_tools.wiping_extrusions.is_anything_overridden();
+        // Local-Z phase-b can run with wipe tower enabled, but wiping-overrides remain unsupported because that flow emits a
+        // separate purge/print pass that is not Local-Z aware yet.
+        let mut local_z_passes = LocalZPasses::default();
+        if !is_anything_overridden {
+            local_z_passes = self.collect_local_z_passes(layers);
+        } else if self.has_local_z_passes(layers) {
+            gcode += "; local-z perimeter phase-b disabled for this layer (wiping overrides active)\n";
+        }
+        let mut by_extruder = ByExtruder::new();
 
         for (layer_to_print_idx, layer_to_print) in layers.iter().enumerate() {
             self.group_support(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
-            self.group_object_layer(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
+            self.group_object_layer(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len(), &local_z_passes);
         }
 
         if let Some(wipe_tower) = &mut self.m_wipe_tower {
@@ -940,6 +1001,10 @@ impl<'a> GCode<'a> {
                 layer_extruders.push(extruder_id);
             }
         }
+
+        let nominal_layer_z = print_z + self.m_config.float("z_offset");
+        self.extrude_local_z_passes(&mut gcode, &local_z_passes, layers, ordering, single_object_instance_idx, nominal_layer_z, first_layer, has_wipe_tower)?;
+
         if let Some(current) = self.m_writer.extruder().map(|extruder| extruder.id()) {
             if let Some(it) = layer_extruders.iter().position(|&id| id == current) {
                 layer_extruders.rotate_left(it);
@@ -1079,10 +1144,8 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    // FIDELITY-NOTE: only `GCode::set_object_info` gives a PrintObject its id, and it returns at once for a
-                    // printer of Bambu Lab. The C++ then writes a member without a value, another number in every run.
-                    let object_id = if self.is_bbl_printer() { 0 } else { inst.object_idx };
-                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, inst.id);
+                    let (object_id, copy_id) = if self.has_object_info() { (inst.object_idx, inst.id) } else { (0, 0) };
+                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, copy_id);
                     if self.m_config.boolean("gcode_label_objects") {
                         gcode += "; printing ";
                         gcode += &object_label;

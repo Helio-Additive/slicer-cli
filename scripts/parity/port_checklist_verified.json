@@ -4688,7 +4688,7 @@
  {
   "unit": "FilamentMixer",
   "round": 949,
-  "evidence": "tests/print_config_validate_native_parity.rs (config_validate_matches_the_pin): scenarios 18-30 of tests/data/print_config_validate/scenarios.txt run the pin's validate_mixed_filament_params (FilamentMixer.cpp:748-840) through validate(FullPrintConfig) and check_mixed_filament_diameter_consistency (:535-560) through DynamicPrintConfig::validate: sub-parameters without a mixed slot, duplicate / self / out-of-range / mixed-slot / too few / non-numeric components, empty / negative / non-numeric / miscounted ratios, gradient ranges in and out of (0,1) and of the wrong size, a one-point curve, array sizes that do not match the slot count, and two components on different nozzle diameters under the CLI and not: every message equal. The functions are in print_config.rs config_def::filament_mixer_validate (to be moved to filament_mixer.rs, the paired file, outside worker C's scope in R949).",
+  "evidence": "tests/print_config_validate_native_parity.rs (config_validate_matches_the_pin): scenarios 18-30 of tests/data/print_config_validate/scenarios.txt run the pin's validate_mixed_filament_params (FilamentMixer.cpp:748-840) through validate(FullPrintConfig) and check_mixed_filament_diameter_consistency (:535-560) through DynamicPrintConfig::validate: sub-parameters without a mixed slot, duplicate / self / out-of-range / mixed-slot / too few / non-numeric components, empty / negative / non-numeric / miscounted ratios, gradient ranges in and out of (0,1) and of the wrong size, a one-point curve, array sizes that do not match the slot count, and two components on different nozzle diameters under the CLI and not: every message equal. The functions are in print_config.rs config_def::filament_mixer_validate (to be moved to filament_mixer.rs, the paired file, out of scope in R949).",
   "functions": [
    "validate_mixed_filament_params",
    "try_parse_mixed_components_strict",
@@ -4909,7 +4909,7 @@
  {
   "unit": "Layer",
   "round": 950,
-  "evidence": "AUTO_CIRCLE_COMPENSATION_LIVE (print_object.rs): the live PrintObject::slice calls Layer::apply_auto_circle_compensation_with (Layer.cpp 39-44 over LayerRegion::auto_circle_compensation, verified in R948 by tests/auto_circle_compensation_native_parity.rs) before each layer's last make_slices, as PrintObjectSlice.cpp 2385-2387. Compared with slicer_cli on worker A's tube job (a binary STL tube with a hole and a cylinder, H2D 0.20 Standard, enable_circle_compensation 1, slicer_cli's output): wall radii on layers 0, 1 and 5 equal (layer 0 outer 9.6628 / hole 4.4971 with the first layer compensated after its Elephant foot step; layers 1 and 5 outer 9.8541, cylinder 5.8335 / 5.8337, hole 4.3076 / 4.3078 mm; 9.7898 / 5.7895 / 4.2100 without compensation); whole G-code 99.97% in order (15,828 of 15,832) against slicer_cli c1, 15.95% before the wiring; with the gate at 0, 99.99% against slicer_cli c0. The pin's PerimeterGenerator copies the surfaces (PerimeterGenerator.cpp 919, 1517) with Surface's copy constructor, which drops counter_circle_compensation / holes_circle_compensation (Surface.hpp 50-54), so the flag consumers see no flag at the pin either.",
+  "evidence": "AUTO_CIRCLE_COMPENSATION_LIVE (print_object.rs): the live PrintObject::slice calls Layer::apply_auto_circle_compensation_with (Layer.cpp 39-44 over LayerRegion::auto_circle_compensation, verified in R948 by tests/auto_circle_compensation_native_parity.rs) before each layer's last make_slices, as PrintObjectSlice.cpp 2385-2387. Compared with slicer_cli on the tube job (a binary STL tube with a hole and a cylinder, H2D 0.20 Standard, enable_circle_compensation 1, slicer_cli's output): wall radii on layers 0, 1 and 5 equal (layer 0 outer 9.6628 / hole 4.4971 with the first layer compensated after its Elephant foot step; layers 1 and 5 outer 9.8541, cylinder 5.8335 / 5.8337, hole 4.3076 / 4.3078 mm; 9.7898 / 5.7895 / 4.2100 without compensation); whole G-code 99.97% in order (15,828 of 15,832) against slicer_cli c1, 15.95% before the wiring; with the gate at 0, 99.99% against slicer_cli c0. The pin's PerimeterGenerator copies the surfaces (PerimeterGenerator.cpp 919, 1517) with Surface's copy constructor, which drops counter_circle_compensation / holes_circle_compensation (Surface.hpp 50-54), so the flag consumers see no flag at the pin either.",
   "functions": [
    "Layer::apply_auto_circle_compensation"
   ]
@@ -4982,7 +4982,7 @@
  {
   "unit": "Format/STL",
   "round": 952,
-  "evidence": "tests/model_read_from_file_native_parity.rs (worker C's test, vectors from tests/data/model_read_from_file/gen.cpp: the pin's Model::read_from_file) now 51 of 51 cases equal and asserted: the 9 STL cases (ASCII cube_text.stl and tube24_f6.stl, binary Cube_25.6.stl, LoadStrategy 0, 1 and 12) through stl.rs load_stl, which builds the object with Model::add_object(name, path, mesh) as STL.cpp:38 does (STL_LOAD_ADD_OBJECT_PIN) on the admesh-repaired mesh (STL_ADMESH_REPAIR_PIN): object name, input file, volume and instance counts, per volume the facet and vertex counts, vertex sums, index checksum, name, source file, type, source indices, source offset and offset. With either gate at 0 the 9 cases differ.",
+  "evidence": "tests/model_read_from_file_native_parity.rs (vectors from tests/data/model_read_from_file/gen.cpp: the pin's Model::read_from_file) now 51 of 51 cases equal and asserted: the 9 STL cases (ASCII cube_text.stl and tube24_f6.stl, binary Cube_25.6.stl, LoadStrategy 0, 1 and 12) through stl.rs load_stl, which builds the object with Model::add_object(name, path, mesh) as STL.cpp:38 does (STL_LOAD_ADD_OBJECT_PIN) on the admesh-repaired mesh (STL_ADMESH_REPAIR_PIN): object name, input file, volume and instance counts, per volume the facet and vertex counts, vertex sums, index checksum, name, source file, type, source indices, source offset and offset. With either gate at 0 the 9 cases differ.",
   "functions": [
    "load_stl"
   ]
@@ -5087,7 +5087,7 @@
  {
   "unit": "Model",
   "round": 952,
-  "evidence": "tests/model_read_from_file_native_parity.rs (read_from_file_matches_the_pin; vectors from tests/data/model_read_from_file/gen.cpp calling the pin's Model::read_from_file): all 60 cases equal and asserted (OBJ plain and vertex-coloured, AMF cube, multi-object and zipped (valid, no model entry, stopped parser), STL ASCII/binary/empty/malformed/missing, unknown extension, 3MF through load_bbs_3mf, LoadStrategy 0, 1 and 12), each with object names, input files, volume and instance counts, per instance get_offset/get_rotation/get_scaling_factor/get_mirror/printable after AMF's set_offset/set_rotation/set_scaling_factor/set_mirror (rotations about x, y and z, non-uniform scale, a mirror), per volume facets, vertices, vertex sums, index checksum, name, source file, type, source indices, source mesh offset and get_offset (set_mesh then center_geometry_after_creation). The 9 STL cases are equal with worker A's STL_LOAD_ADD_OBJECT_PIN (stl.rs); with it off they differ (the test then fails, as worker A set it). tests/obj_textured_native_parity.rs: the texture mesh read_from_file builds after ModelVolume::transform_this_mesh(Matrix3d) (Model.cpp:350-370) has the pin's vertices bit for bit (3 textured files). 1 + 1 passed.",
+  "evidence": "tests/model_read_from_file_native_parity.rs (read_from_file_matches_the_pin; vectors from tests/data/model_read_from_file/gen.cpp calling the pin's Model::read_from_file): all 60 cases equal and asserted (OBJ plain and vertex-coloured, AMF cube, multi-object and zipped (valid, no model entry, stopped parser), STL ASCII/binary/empty/malformed/missing, unknown extension, 3MF through load_bbs_3mf, LoadStrategy 0, 1 and 12), each with object names, input files, volume and instance counts, per instance get_offset/get_rotation/get_scaling_factor/get_mirror/printable after AMF's set_offset/set_rotation/set_scaling_factor/set_mirror (rotations about x, y and z, non-uniform scale, a mirror), per volume facets, vertices, vertex sums, index checksum, name, source file, type, source indices, source mesh offset and get_offset (set_mesh then center_geometry_after_creation). The 9 STL cases are equal with STL_LOAD_ADD_OBJECT_PIN (stl.rs); with it off they differ (the test then fails, as it was set). tests/obj_textured_native_parity.rs: the texture mesh read_from_file builds after ModelVolume::transform_this_mesh(Matrix3d) (Model.cpp:350-370) has the pin's vertices bit for bit (3 textured files). 1 + 1 passed.",
   "functions": [
    "Model::read_from_file",
    "ModelInstance::get_offset",
@@ -6195,7 +6195,7 @@
    "ModelInstance::get_arrange_polygon",
    "ModelInstance::apply_arrange_result"
   ],
-  "notes": "The check runs the whole arrangement (arrange.rs, worker A's, verified separately); the prime tower's fixed item of main.cpp 4512-4651 is not added by the front-end function and does not change these two jobs."
+  "notes": "The check runs the whole arrangement (arrange.rs, verified separately); the prime tower's fixed item of main.cpp 4512-4651 is not added by the front-end function and does not change these two jobs."
  },
  {
   "unit": "EdgeGrid",
@@ -8481,7 +8481,7 @@
    "McResult",
    "McSize"
   ],
-  "notes": "Rust: crates/mcut-min/src/mcut.rs (named after mcut.h). These are mcut.h's definitions only; the mc* entry points (mcCreateContext, mcDispatch, mcGetConnectedComponents, mcGetConnectedComponentData, mcReleaseConnectedComponents, mcReleaseContext, mcDebugMessageCallback, mcDebugMessageControl) are not ported (mcDispatch runs the whole kernel). mcDebugOutput is MeshBoolean.cpp's own function, not mcut's. The third-party map has no mcut entries yet: map each symbol to crates/mcut-min/src/mcut.rs (worker A / coordinator)."
+  "notes": "Rust: crates/mcut-min/src/mcut.rs (named after mcut.h). These are mcut.h's definitions only; the mc* entry points (mcCreateContext, mcDispatch, mcGetConnectedComponents, mcGetConnectedComponentData, mcReleaseConnectedComponents, mcReleaseContext, mcDebugMessageCallback, mcDebugMessageControl) are not ported (mcDispatch runs the whole kernel). mcDebugOutput is MeshBoolean.cpp's own function, not mcut's. The third-party map has no mcut entries yet: map each symbol to crates/mcut-min/src/mcut.rs."
  },
  {
   "unit": "GCode/ConflictChecker",

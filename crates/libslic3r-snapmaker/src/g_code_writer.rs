@@ -49,7 +49,7 @@ pub fn gcode_flavor(config: &DynamicPrintConfig) -> GCodeFlavor {
 
 /// `is_zero(double)`, `is_approx(a, b)` (libslic3r.h)
 pub fn is_zero(value: f64) -> bool {
-    value.abs() < EPSILON
+    value.abs() < 1e-6
 }
 
 pub fn is_approx(value: f64, test_value: f64) -> bool {

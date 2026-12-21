@@ -6,7 +6,7 @@ and the command line refuses the plate with that sentence (main.cpp 11483-11494,
 event, `Validation error: ...` on stderr, exit 1). The port's live validation did not make the check (its FIDELITY-NOTE:
 no instance hulls on the live path); now it runs the pin's check (verified in print_clearance_native_parity) on the
 job's Model as the pin applies it. Project (crates/libslic3r/tests/data/threemf_build_items): three copies of the
-tagged painted cube at X 40, 105 and 170, print by object (loaded as three objects with worker B's
+tagged painted cube at X 40, 105 and 170, print by object (loaded as three objects with
 THREEMF_SEVERAL_PAINTED_OBJECTS, faithful since R1048). The expected event and exit status were recorded from a
 slicer_cli build limited to one worker (run twice). With SEQUENTIAL_CLEARANCE_LIVE=0 the port slices the plate.
 

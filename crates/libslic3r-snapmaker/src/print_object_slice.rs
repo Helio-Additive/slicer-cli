@@ -1,9 +1,14 @@
 //! PrintObjectSlice.cpp.
 
+mod conical_overhang;
+mod local_z_pass_heights;
+pub mod local_z_plan;
+mod local_z_sequence;
 mod mixed_offsets;
 mod mm_segmentation;
+mod polyholes;
 
-pub use mixed_offsets::apply_mixed_region_surface_offsets;
+pub use conical_overhang::apply_conical_overhang;
 pub use mm_segmentation::apply_mm_segmentation;
 
 use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, offset_ex, opening, to_polygons, union_ex, union_ex_polygons};
@@ -74,12 +79,24 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:854-862, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
-/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`.
+/// PrintObjectSlice.cpp:5305-5312: the surface offsets of the regions that print with mixed filaments, then the Local-Z plan of
+/// an object that has none from its paint.
+pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> {
+    mixed_offsets::apply_mixed_region_surface_offsets(this)?;
+    local_z_plan::plan_whole_object(this);
+    Ok(())
+}
+
+/// PrintObjectSlice.cpp:854-871, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
+/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`
+/// and the polyholes.
 pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     crate::interlocking_generator::generate_interlocking_structure(this)?;
     make_slices_compensated(this, mm_painted)?;
-    fix_slicing_errors(this)
+    fix_slicing_errors(this)?;
+    // Detect and process holes that should be converted to polyholes
+    polyholes::_transform_hole_to_polyholes(this);
+    Ok(())
 }
 
 /// PrintObjectSlice.cpp:696-815 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
