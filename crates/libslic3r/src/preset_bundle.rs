@@ -564,7 +564,188 @@ pub static GCODES_KEY_SET: &[&str] = &[
 ];
 
 fn s_project_options() -> Vec<String> {
-    S_PROJECT_OPTIONS.iter().map(|s| s.to_string()).collect()
+    let mut options: Vec<String> = S_PROJECT_OPTIONS.iter().map(|s| s.to_string()).collect();
+    // PresetBundle.cpp 281-283 (pin 7aff212)
+    if crate::pin_7aff212!("PRESET_BUNDLE") {
+        options.push(crate::print_config::config_def::PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY.to_string());
+        options.push(crate::print_config::config_def::PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY.to_string());
+    }
+    options
+}
+
+/// PresetBundle.cpp 64-66 (pin 7aff212). Project key listing, per variable-length filament option, how many values
+/// each filament owns in the joined config. Entry format: "<option key>:<count of filament 1>,<count of filament 2>,..."
+const FILAMENT_DEV_VALUE_COUNT_KEY: &str = "filament_dev_value_count";
+
+/// PresetBundle.cpp 68-90 (pin 7aff212)
+/// `void store_filament_dev_value_counts(DynamicPrintConfig &out, const std::vector<DynamicPrintConfig> &filament_configs)`:
+/// records how many values each filament contributes to the joined variable-length filament options.
+fn store_filament_dev_value_counts(out: &mut DynamicPrintConfig, filament_configs: &[DynamicPrintConfig]) {
+    let mut entries: Vec<String> = Vec::new();
+    for key in crate::print_config::config_def::filament_dev_options.iter() {
+        let key: &str = key;
+        let mut entry = format!("{key}:");
+        let mut complete = true;
+        let mut i = 0usize;
+        while i < filament_configs.len() && complete {
+            let opt = filament_configs[i].option(key);
+            complete = opt.is_some_and(|opt| opt.is_vector());
+            if complete {
+                if i != 0 {
+                    entry.push(',');
+                }
+                entry += &opt.and_then(|opt| opt.as_vector_base()).expect("vector").size().to_string();
+            }
+            i += 1;
+        }
+        if complete {
+            entries.push(entry);
+        }
+    }
+    out.set_key_value(FILAMENT_DEV_VALUE_COUNT_KEY, Box::new(ConfigOptionStrings::from_values(entries)));
+}
+
+/// PresetBundle.cpp 92-112 (pin 7aff212) `std::vector<size_t> parse_filament_dev_value_counts(std::string_view text)`:
+/// a comma separated list of positive counts; empty if `text` is malformed or holds a zero.
+fn parse_filament_dev_value_counts(text: &str) -> Vec<usize> {
+    let mut text = text.as_bytes();
+    let mut counts: Vec<usize> = Vec::new();
+    loop {
+        // std::from_chars of a size_t: digits only, no sign, no leading space; out of range is an error.
+        let digits = text.iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 {
+            return Vec::new();
+        }
+        let mut value: usize = 0;
+        for &c in &text[..digits] {
+            value = match value.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as usize)) {
+                Some(v) => v,
+                None => return Vec::new(),
+            };
+        }
+        if value == 0 {
+            return Vec::new();
+        }
+        counts.push(value);
+        text = &text[digits..];
+        if text.is_empty() {
+            return counts;
+        }
+        if text[0] != b',' {
+            return Vec::new();
+        }
+        text = &text[1..];
+    }
+}
+
+/// PresetBundle.cpp 114-147 (pin 7aff212) `std::vector<size_t> guess_filament_dev_value_counts(const std::string &key,
+/// size_t total, const std::vector<const DynamicPrintConfig *> &slot_presets)`: each filament's count of a joined
+/// option from the filaments' local presets. Filaments without a local preset share the remaining values evenly.
+/// Empty if the counts cannot add up to `total`.
+fn guess_filament_dev_value_counts(key: &str, total: usize, slot_presets: &[Option<&DynamicPrintConfig>]) -> Vec<usize> {
+    let mut counts: Vec<usize> = vec![0; slot_presets.len()];
+    let mut known = 0usize;
+    let mut unknown = 0usize;
+    for i in 0..slot_presets.len() {
+        let size = slot_presets[i].and_then(|preset| preset.option(key)).and_then(|opt| opt.as_vector_base()).map(|opt| opt.size());
+        match size {
+            Some(size) if size > 0 => {
+                counts[i] = size;
+                known += counts[i];
+            }
+            _ => unknown += 1,
+        }
+    }
+    if known > total {
+        return Vec::new();
+    }
+    let rest = total - known;
+    if unknown == 0 {
+        return if rest == 0 { counts } else { Vec::new() };
+    }
+    if rest == 0 || rest % unknown != 0 {
+        return Vec::new();
+    }
+    for count in counts.iter_mut() {
+        if *count == 0 {
+            *count = rest / unknown;
+        }
+    }
+    counts
+}
+
+/// PresetBundle.cpp 149-236 (pin 7aff212) `class FilamentDevValueSplitter`: splits the joined variable-length
+/// filament options of a project config back into per-filament values. Uses the per-filament counts saved with the
+/// project. For projects saved without them, the counts come from the filaments' local presets, then from an even
+/// split; an option no guess adds up for stays unresolved.
+struct FilamentDevValueSplitter {
+    /// Per option key: start of each filament's values, followed by the joined length.
+    m_offsets: BTreeMap<String, Vec<usize>>,
+}
+
+impl FilamentDevValueSplitter {
+    /// `config`: the joined project config; the saved counts are removed from it. `slot_presets`: the local preset
+    /// config of each joined filament, `None` if none.
+    fn new(config: &mut DynamicPrintConfig, slot_presets: &[Option<&DynamicPrintConfig>]) -> Self {
+        let mut m_offsets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let num_filaments = slot_presets.len();
+        let mut saved_counts: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        if let Some(values) = strings_ref(config, FILAMENT_DEV_VALUE_COUNT_KEY) {
+            for entry in values {
+                if let Some(colon) = entry.find(':') {
+                    saved_counts.insert(entry[..colon].to_string(), parse_filament_dev_value_counts(&entry[colon + 1..]));
+                }
+            }
+        }
+        config.erase(FILAMENT_DEV_VALUE_COUNT_KEY);
+        if num_filaments == 0 {
+            return Self { m_offsets };
+        }
+
+        let no_presets: Vec<Option<&DynamicPrintConfig>> = vec![None; num_filaments];
+        for key in crate::print_config::config_def::filament_dev_options.iter() {
+            let key: &str = key;
+            let total = match config.option(key).and_then(|joined| joined.as_vector_base()) {
+                None => continue,
+                Some(joined) => joined.size(),
+            };
+
+            let counts: Vec<usize> = match saved_counts.get(key) {
+                Some(saved) if saved.len() == num_filaments && saved.iter().sum::<usize>() == total => saved.clone(),
+                _ => {
+                    let mut counts = guess_filament_dev_value_counts(key, total, slot_presets);
+                    if counts.is_empty() {
+                        counts = guess_filament_dev_value_counts(key, total, &no_presets);
+                    }
+                    if counts.is_empty() {
+                        // no usable per-filament value counts, keep one value per filament
+                        continue;
+                    }
+                    counts
+                }
+            };
+
+            let offsets = m_offsets.entry(key.to_string()).or_default();
+            offsets.reserve(num_filaments + 1);
+            offsets.push(0);
+            for count in counts {
+                offsets.push(offsets.last().copied().expect("offsets") + count);
+            }
+        }
+        Self { m_offsets }
+    }
+
+    /// Copies one filament's values of a variable-length filament option. False if `key` is not a resolved
+    /// variable-length filament option; `dst` is untouched then.
+    fn split(&self, key: &str, joined: &dyn ConfigOption, filament_index: usize, dst: &mut dyn ConfigOption) -> CfgResult<bool> {
+        let offsets = match self.m_offsets.get(key) {
+            Some(offsets) if filament_index + 1 < offsets.len() => offsets,
+            _ => return Ok(false),
+        };
+        let start = offsets[filament_index];
+        dst.as_vector_base_mut().expect("vector").set_range(joined, start, offsets[filament_index + 1] - start)?;
+        Ok(true)
+    }
 }
 
 // ============================================================================
@@ -909,6 +1090,10 @@ impl PresetBundle {
                         k += 1;
                     }
                 }
+                // PresetBundle.cpp 447 (pin 7aff212)
+                if crate::pin_7aff212!("PRESET_BUNDLE") {
+                    store_filament_dev_value_counts(&mut out, &filament_temp_configs);
+                }
             }
         }
 
@@ -1134,6 +1319,11 @@ impl PresetBundle {
         b.project_config.apply_only(full, &s_project_options(), false).expect("project_config");
         // This is a project-only option, intentionally kept out of the static PrintConfig layout.
         b.project_config.set_key_value("multi_nozzle_diameter_mode", Box::new(ConfigOptionBool::with_value(false)));
+        // PresetBundle.cpp 621-623 (pin 7aff212). Same for the multi-diameter support gaps, -1 is auto.
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            b.project_config.set_key_value(crate::print_config::config_def::PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY, Box::new(crate::config::ConfigOptionFloat::with_value(-1.0)));
+            b.project_config.set_key_value(crate::print_config::config_def::PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY, Box::new(crate::config::ConfigOptionFloat::with_value(-1.0)));
+        }
         b
     }
 
@@ -6013,6 +6203,10 @@ impl PresetBundle {
                         k += 1;
                     }
                 }
+                // PresetBundle.cpp 5358 (pin 7aff212)
+                if crate::pin_7aff212!("PRESET_BUNDLE") {
+                    store_filament_dev_value_counts(&mut out, &filament_temp_configs);
+                }
             }
         }
 
@@ -6377,12 +6571,20 @@ impl PresetBundle {
                 filament_self_indice[index] = (index + 1) as i32;
             }
         }
+        // PresetBundle.cpp 5729-5735 (pin 7aff212). Check before moving filament_self_index out of config. The move
+        // leaves that option empty.
+        let pin_lengths_check = crate::pin_7aff212!("PRESET_BUNDLE");
+        if pin_lengths_check && !crate::print_config::config_def::filament_variant_lengths_valid(&config) {
+            // invalid config file, can not find suitable filament_extruder_variant or filament_self_index
+            return Err(runtime_error(format!("Invalid configuration file: {}", name_or_path)));
+        }
         let filament_self_indice: Vec<i32> = std::mem::take(ints_mut(&mut config, "filament_self_index", false)?.expect("filament_self_index"));
         if config.option("extruder_variant_list").is_some() {
             //3mf support multiple extruder logic
             let _extruder_count = floats_ref(&config, "nozzle_diameter").expect("nozzle_diameter").len();
             extruder_variant_count = strings_mut(&mut config, "filament_extruder_variant", true)?.expect("filament_extruder_variant").len();
-            if extruder_variant_count != filament_self_indice.len() || extruder_variant_count < num_filaments {
+            // Before pin 7aff212 the check stood here (PresetBundle.cpp 5341-5346 of pin 56a57d0).
+            if !pin_lengths_check && (extruder_variant_count != filament_self_indice.len() || extruder_variant_count < num_filaments) {
                 // invalid config file, can not find suitable filament_extruder_variant or filament_self_index
                 return Err(runtime_error(format!("Invalid configuration file: {}", name_or_path)));
             }
@@ -6406,6 +6608,28 @@ impl PresetBundle {
         let extruder_ams_count = take_strings(&mut config, "extruder_ams_count")?;
         config.erase("extruder_ams_count");
         config.erase("enable_filament_dynamic_map");
+        // PresetBundle.cpp 5760-5771 (pin 7aff212). Local presets of the slots, used to split the variable-length
+        // options of files saved without their counts.
+        let filament_dev_splitter = if crate::pin_7aff212!("PRESET_BUNDLE") {
+            let mut slot_presets: Vec<Option<&DynamicPrintConfig>> = vec![None; num_filaments];
+            let slot_names: Option<Vec<String>> = strings_ref(&config, "filament_settings_id").cloned();
+            if let Some(slot_names) = &slot_names {
+                let mut i = 0usize;
+                while i < num_filaments && i < slot_names.len() {
+                    let mut preset = self.filaments.find_preset_real(&slot_names[i], false, true);
+                    if preset.is_none() && !inherits_values[i + 1].is_empty() {
+                        preset = self.filaments.find_preset_real(&inherits_values[i + 1], false, true);
+                    }
+                    if let Some(preset) = preset {
+                        slot_presets[i] = Some(&preset.config);
+                    }
+                    i += 1;
+                }
+            }
+            Some(FilamentDevValueSplitter::new(&mut config, &slot_presets))
+        } else {
+            None
+        };
         if self.extruder_ams_counts.is_empty() {
             self.extruder_ams_counts = get_extruder_ams_count(&extruder_ams_count);
         }
@@ -6545,7 +6769,14 @@ impl PresetBundle {
                                         .expect("vector")
                                         .set_range(other_opt, filament_variant_index[i], next_index - filament_variant_index[i])?;
                                 } else {
-                                    configs[i].option_mut(&key, false)?.expect("option").as_vector_base_mut().expect("vector").set_at(other_opt, 0, i)?;
+                                    // PresetBundle.cpp 5914 (pin 7aff212)
+                                    let split = match &filament_dev_splitter {
+                                        Some(splitter) => splitter.split(&key, &*other_opt, i, configs[i].option_mut(&key, false)?.expect("option"))?,
+                                        None => false,
+                                    };
+                                    if !split {
+                                        configs[i].option_mut(&key, false)?.expect("option").as_vector_base_mut().expect("vector").set_at(other_opt, 0, i)?;
+                                    }
                                 }
                             }
                         }
@@ -6606,7 +6837,7 @@ impl PresetBundle {
                 // Omitted 3mf keys keep the previous value. Reset them from print_config_def.
                 // Wizard loads pass is_external false and keep their partial merge.
                 if is_external {
-                    for key in S_PROJECT_OPTIONS.iter() {
+                    for key in s_project_options().iter() {
                         if config.has(key) {
                             continue;
                         }
@@ -6626,6 +6857,18 @@ impl PresetBundle {
                 self.nozzle_select_printer()?;
                 let n = self.filament_presets.len();
                 strings_mut(&mut self.project_config, "filament_diameter_map", false)?.expect("filament_diameter_map").resize(n, String::new());
+                // PresetBundle.cpp 5991-6005 (pin 7aff212). Files saved after an overwrite AMS sync shortened the
+                // filament list carry mixed arrays longer than filament_presets. Trim them to the loaded slot count.
+                if crate::pin_7aff212!("PRESET_BUNDLE") {
+                    let num_slots = self.filament_presets.len();
+                    bools_mut(&mut self.project_config, "filament_is_mixed", false)?.expect("filament_is_mixed").resize(num_slots, 0);
+                    strings_mut(&mut self.project_config, "filament_mixed_components", false)?.expect("filament_mixed_components").resize(num_slots, String::new());
+                    strings_mut(&mut self.project_config, "filament_mixed_sublayer_ratios", false)?.expect("filament_mixed_sublayer_ratios").resize(num_slots, String::new());
+                    bools_mut(&mut self.project_config, "filament_mixed_gradient", false)?.expect("filament_mixed_gradient").resize(num_slots, 0);
+                    strings_mut(&mut self.project_config, "filament_mixed_gradient_range", false)?.expect("filament_mixed_gradient_range").resize(num_slots, String::new());
+                    strings_mut(&mut self.project_config, "filament_mixed_gradient_curve", false)?.expect("filament_mixed_gradient_curve").resize(num_slots, String::new());
+                    bools_mut(&mut self.project_config, "filament_mixed_gradient_per_part", false)?.expect("filament_mixed_gradient_per_part").resize(num_slots, 0);
+                }
             }
             PrinterTechnology::PtSLA => {
                 /*std::set<std::string> different_keys_set;

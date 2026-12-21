@@ -73,7 +73,7 @@ fn write_time_processor(t: &mut libslic3r::gcode::g_code_processor::TimeProcesso
     for m in &t.machines {
         out.push((m.enabled as i32).to_string());
         out.push(hf(m.acceleration));
-        out.push(hf(m.time));
+        out.push(hf(m.time as f32));
     }
     out
 }
@@ -176,7 +176,7 @@ fn g_code_processor_accessors_match_the_pin() {
             "tget" => {
                 let mut p = GCodeProcessor::new();
                 for m in p.m_time_processor.machines.iter_mut() {
-                    m.time = f(t.next().unwrap());
+                    m.time = f(t.next().unwrap()) as f64;
                     m.prepare_time = f(t.next().unwrap());
                     let n: usize = t.next().unwrap().parse().unwrap();
                     m.gcode_time.times = (0..n)
@@ -265,7 +265,7 @@ fn g_code_processor_accessors_match_the_pin() {
                 for m in tp.machines.iter_mut() {
                     m.enabled = t.next().unwrap() == "1";
                     m.acceleration = f(t.next().unwrap());
-                    m.time = f(t.next().unwrap());
+                    m.time = f(t.next().unwrap()) as f64;
                 }
                 assert_eq!(write_time_processor(tp).join(" "), input.split_once(' ').unwrap().1, "{line}");
                 tp.reset();

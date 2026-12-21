@@ -579,6 +579,12 @@ pub trait Engine: Send + Sync {
     /// The fields of those three structs for which the engine has the option in another form, or under another name: the
     /// key of the field and the value it reads as. `config` is the whole configuration.
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
+
+    /// Whether the engine's `libslic3r` has the change that Bambu Studio made between its pins `56a57d0` (02.09.01.70)
+    /// and `7aff212` (02.09.02.65) and that `gate`, one of [`crate::PIN_7AFF212_GATES`], stands for. Bambu Studio
+    /// answers with the gate ([`crate::pin_7aff212_gate`]). An engine whose crate follows a source without the change
+    /// answers no, and answers each gate from its own source once its crate moves on.
+    fn pin_7aff212(&self, gate: &'static str) -> bool;
 }
 
 /// What the front end's steps on the settings of a plate ask about the job.
@@ -742,7 +748,11 @@ mod bambu_pin {
             bambu_version::SLIC3R_APP_KEY
         }
         fn slic3r_version(&self) -> &'static str {
-            bambu_version::SLIC3R_VERSION
+            if crate::pin_7aff212_gate("PIN_7AFF212_VERSION") {
+                bambu_version::SLIC3R_VERSION
+            } else {
+                bambu_version::SLIC3R_VERSION_PIN_56A57D0
+            }
         }
         fn slic3r_app_full_name(&self) -> &'static str {
             bambu_version::SLIC3R_APP_FULL_NAME
@@ -828,7 +838,11 @@ mod bambu_pin {
         }
         fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
         fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
-            crate::print_config::config_def::STATIC_PRINT_CONFIG_CLASSES
+            if crate::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+                crate::print_config::config_def::static_print_config_classes_pin_7aff212()
+            } else {
+                crate::print_config::config_def::STATIC_PRINT_CONFIG_CLASSES
+            }
         }
         fn new_static_member(&self, cls: &str) -> Option<Box<dyn super::ConfigOption>> {
             crate::print_config::config_def::new_static_enum_member(cls)
@@ -1213,6 +1227,9 @@ mod bambu_pin {
         fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
             let _ = config;
         Vec::new()
+        }
+        fn pin_7aff212(&self, gate: &'static str) -> bool {
+            crate::pin_7aff212_gate(gate)
         }
     }
 }

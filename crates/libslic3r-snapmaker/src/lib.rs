@@ -724,6 +724,12 @@ impl Engine for SnapmakerOrca {
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         shared_settings::shared_settings(config)
     }
+
+    /// This crate follows Snapmaker Orca from before those changes of Bambu Studio: none is in.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        let _ = gate;
+        false
+    }
 }
 
 /// The value a program installs.

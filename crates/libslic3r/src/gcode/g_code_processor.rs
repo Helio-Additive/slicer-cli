@@ -1151,7 +1151,9 @@ pub struct TimeMachine {
     pub travel_acceleration: f32,
     pub max_travel_acceleration: f32,
     pub extrude_factor_override_percentage: f32,
-    pub time: f32, // s
+    /// GCodeProcessor.hpp 682: `double time`. It was a `float` before pin 7aff212; `calculate_time` keeps it a
+    /// float's value when the gate `PIN_7AFF212_TIME_DOUBLE` is off.
+    pub time: f64, // s
     pub stop_times: Vec<StopTime>,
     pub pause_times: Vec<StopTime>,
     pub line_m73_main_mask: String,
@@ -1325,7 +1327,13 @@ impl TimeMachine {
                 }
             }
 
-            self.time += block_time;
+            // GCodeProcessor.cpp 491 `time += block_time;` with `double time` (GCodeProcessor.hpp 682). Before pin
+            // 7aff212 `time` was a float, and the sum was rounded to one at every block.
+            if crate::pin_7aff212!("TIME_DOUBLE") {
+                self.time += block_time as f64;
+            } else {
+                self.time = (self.time as f32 + block_time) as f64;
+            }
             // TIMEDBG_BLOCKS (diagnostics only): the planner's blocks as the C++
             // twin probe prints them, while `TIMEDBG_BLOCKS_ARMED` is set (the
             // replay of TIMEPROC_REPLAY sets it).
@@ -1359,7 +1367,8 @@ impl TimeMachine {
                     );
                 }
             }
-            block_handler(&self.blocks[i], self.time);
+            // GCodeProcessor.hpp 706: the handler takes a `const float`.
+            block_handler(&self.blocks[i], self.time as f32);
             self.gcode_time.cache += block_time;
             // BBS: don't calculate travel of start gcode into travel time
             let block_move_type = self.blocks[i].move_type;
@@ -1387,11 +1396,12 @@ impl TimeMachine {
             if !self.g1_times_cache.is_empty()
                 && self.g1_times_cache.last().unwrap().id == block_g1_line_id
             {
-                self.g1_times_cache.last_mut().unwrap().elapsed_time = self.time;
+                // GCodeProcessor.cpp 512-516: `static_cast<float>(time)`.
+                self.g1_times_cache.last_mut().unwrap().elapsed_time = self.time as f32;
             } else {
                 self.g1_times_cache.push(G1LinesCacheItem {
                     id: block_g1_line_id,
-                    elapsed_time: self.time,
+                    elapsed_time: self.time as f32,
                 });
             }
             // GCodeProcessor.cpp:513-522. A stop keyed to this block has
@@ -1399,7 +1409,7 @@ impl TimeMachine {
             for times in [&mut self.stop_times, &mut self.pause_times] {
                 let index = times.partition_point(|t| t.g1_line_id < block_g1_line_id);
                 if let Some(stop) = times.get_mut(index).filter(|t| t.g1_line_id == block_g1_line_id) {
-                    stop.elapsed_time = self.time;
+                    stop.elapsed_time = self.time as f32;
                 }
             }
         }
@@ -2646,8 +2656,8 @@ impl TimeProcessor {
 
         // :645-655 — last exported pair and stop time per machine.
         let mut last_exported_main: Vec<(i32, i32)> =
-            machines.iter().map(|m| (0, time_in_minutes(m.time))).collect();
-        let mut last_exported_stop: Vec<i32> = machines.iter().map(|m| time_in_minutes(m.time)).collect();
+            machines.iter().map(|m| (0, time_in_minutes(m.time as f32))).collect();
+        let mut last_exported_stop: Vec<i32> = machines.iter().map(|m| time_in_minutes(m.time as f32)).collect();
         // :812-814
         let mut g1_times_cache_it: Vec<usize> = vec![0; machines.len()];
         // :997
@@ -2697,9 +2707,10 @@ impl TimeProcessor {
                 if printer_time && tag.trim_end_matches('\r') == reserved_tag(ETags::EstimatedPrintingTimePlaceholder) {
                     for (mode, machine) in machines.iter().enumerate() {
                         if mode == ETimeMode::Normal as usize || machine.enabled {
-                            let total = crate::utils::get_time_dhms(machine.time);
+                            // GCodeProcessor.cpp 713-720: `get_time_dhms(float)` of the double and of the double difference.
+                            let total = crate::utils::get_time_dhms(machine.time as f32);
                             if self.printer_is_bbl() {
-                                let model = crate::utils::get_time_dhms(machine.time - machine.prepare_time);
+                                let model = crate::utils::get_time_dhms((machine.time - machine.prepare_time as f64) as f32);
                                 out.push_str(&format!("; model printing time: {model}; total estimated time: {total}\n"));
                             } else {
                                 out.push_str(&format!("; estimated printing time (normal mode) = {total}\n"));
@@ -2713,7 +2724,7 @@ impl TimeProcessor {
                     for (mode, machine) in machines.iter().enumerate() {
                         if !machine.enabled { continue; }
                         let (progress, remaining) = if first {
-                            (0, time_in_minutes(machine.time))
+                            (0, time_in_minutes(machine.time as f32))
                         } else {
                             (100, 0)
                         };
@@ -2758,10 +2769,14 @@ impl TimeProcessor {
                     }
                     if *it < cache.len() && cache[*it].id as usize == g1_lines_counter {
                         let elapsed = cache[*it].elapsed_time;
-                        let to_export_main = (
-                            (100.0f32 * elapsed / machine.time) as i32,
-                            time_in_minutes(machine.time - elapsed),
-                        );
+                        // GCodeProcessor.cpp 838-839: `int(100.0f * it->elapsed_time / machine.time)` divides the float
+                        // product by the double; with a float `time` (before pin 7aff212) the quotient was a float.
+                        let percent = if crate::pin_7aff212!("TIME_DOUBLE") {
+                            ((100.0f32 * elapsed) as f64 / machine.time) as i32
+                        } else {
+                            (100.0f32 * elapsed / machine.time as f32) as i32
+                        };
+                        let to_export_main = (percent, time_in_minutes((machine.time - elapsed as f64) as f32));
                         if last_exported_main[i] != to_export_main {
                             out.push_str(&format_line_m73_main(
                                 &machine.line_m73_main_mask,
@@ -3508,7 +3523,7 @@ impl GCodeProcessor {
     /// `ETimeMode::Count` (the Rust enum has no such value, so that branch cannot be reached).
     pub fn get_time_dhm(&self, mode: ETimeMode) -> String {
         if (mode as usize) < ETimeMode::COUNT {
-            crate::utils::short_time(&crate::utils::get_time_dhms(self.m_time_processor.machines[mode as usize].time))
+            crate::utils::short_time(&crate::utils::get_time_dhms(self.m_time_processor.machines[mode as usize].time as f32))
         } else {
             String::from("N/A")
         }
@@ -4864,7 +4879,8 @@ impl GCodeProcessor {
     /// GCodeProcessor.cpp:2888-2891  get_time.
     pub fn get_time(&self, mode: ETimeMode) -> f32 {
         if (mode as usize) < ETimeMode::COUNT {
-            self.m_time_processor.machines[mode as usize].time
+            // GCodeProcessor.cpp 2928-2929: `static_cast<float>(...time)`.
+            self.m_time_processor.machines[mode as usize].time as f32
         } else {
             0.0
         }
@@ -7327,8 +7343,22 @@ impl GCodeProcessor {
         // GCodeProcessor.cpp:2858-2866 exports the normal estimate only.
         let normal = &self.m_time_processor.machines[ETimeMode::Normal as usize];
         self.m_result.pause_printing = normal.pause_times.iter().map(|pause| PausePrintInfo {
-            percent: if normal.time > 0.0 { (100.0 * pause.elapsed_time / normal.time) as i32 } else { 0 },
-            remaining_time: (((normal.time - pause.elapsed_time).max(0.0) + 0.5) / 60.0) as i32,
+            // GCodeProcessor.cpp 2901-2902: with the double `time` the quotient and the remaining time are doubles
+            // (`std::max(0.0, ...) + 0.5) / 60.0`); before pin 7aff212 both were floats.
+            percent: if normal.time > 0.0 {
+                if crate::pin_7aff212!("TIME_DOUBLE") {
+                    ((100.0f32 * pause.elapsed_time) as f64 / normal.time) as i32
+                } else {
+                    (100.0f32 * pause.elapsed_time / normal.time as f32) as i32
+                }
+            } else {
+                0
+            },
+            remaining_time: if crate::pin_7aff212!("TIME_DOUBLE") {
+                (((normal.time - pause.elapsed_time as f64).max(0.0) + 0.5) / 60.0) as i32
+            } else {
+                (((normal.time as f32 - pause.elapsed_time).max(0.0f32) + 0.5f32) / 60.0f32) as i32
+            },
             layer_id: pause.layer_id,
         }).collect();
 
@@ -7441,14 +7471,15 @@ impl GCodeProcessor {
     fn update_mode(&mut self, mode: ETimeMode) {
         let id = mode as usize;
         let machine = &self.m_time_processor.machines[id];
-        let time = machine.time;
+        // GCodeProcessor.cpp 6541 `data.time = get_time(mode);`: the float of the double.
+        let time = machine.time as f32;
         let prepare_time = machine.prepare_time;
 
         // custom_gcode_times (cpp:2748-2761, include_remaining=true)
         let mut custom_gcode_times: Vec<(CustomGCodeType, (f32, f32))> = Vec::new();
         let mut total_time = 0.0f32;
         for &(t, time_v) in machine.gcode_time.times.iter() {
-            let remaining = machine.time - total_time;
+            let remaining = (machine.time - total_time as f64) as f32;
             custom_gcode_times.push((t, (time_v, remaining)));
             total_time += time_v;
         }
@@ -9894,7 +9925,7 @@ impl GCodeProcessor {
             let machine = &self.m_time_processor.machines[mode as usize];
             let mut total_time = 0.0f32;
             for &(r#type, time) in &machine.gcode_time.times {
-                let remaining = if include_remaining { machine.time - total_time } else { 0.0 };
+                let remaining = if include_remaining { (machine.time - total_time as f64) as f32 } else { 0.0 };
                 ret.push((r#type, (time, remaining)));
                 total_time += time;
             }
@@ -10861,7 +10892,7 @@ mod tests {
             let mode = if t[1] == "0" { ETimeMode::Normal } else { ETimeMode::Stealth };
             let time = f32::from_bits(u32::from_str_radix(t[2], 16).unwrap());
             let mut p = GCodeProcessor::new();
-            p.m_time_processor.machines[mode as usize].time = time;
+            p.m_time_processor.machines[mode as usize].time = time as f64;
             let got = p.get_time_dhm(mode);
             n += 1;
             if got != t[3] {

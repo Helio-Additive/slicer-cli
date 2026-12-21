@@ -105,6 +105,42 @@ pub fn opt_in_gate(name: &str) -> bool {
     matches!(env_snapshot().get(name), Some(v) if v != "0")
 }
 
+/// The gates of the move from Bambu Studio 02.09.01.70 (pin `56a57d0`) to 02.09.02.65 (pin `7aff212`), every one a
+/// [`faithful_gate`]: with all of them `0` and the old pin's presets the port writes the old pin's G-code. Shared
+/// code asks through [`pin_7aff212!`], which asks the installed engine ([`engine::Engine::pin_7aff212`]): the two
+/// engines whose crates still follow their sources from before this change answer no.
+///
+/// A struct field or a table entry the new pin added is declared without a gate; the gate is on its use.
+pub const PIN_7AFF212_GATES: &[&str] = &[
+    // version.inc 16: SLIC3R_VERSION "02.09.02.65".
+    "PIN_7AFF212_VERSION",
+    // PrintConfig.cpp, PrintConfig.hpp: the options, enum values and class members the pin added, and the limits it
+    // changed.
+    "PIN_7AFF212_CONFIG",
+    // PresetBundle.cpp: the project's support gaps, the per-filament counts of the variable-length filament options
+    // and the split by them, the length check before the filament indices are moved, the trim of the mixed arrays.
+    "PIN_7AFF212_PRESET_BUNDLE",
+    // GCodeProcessor.hpp 682: `TimeMachine::time` is a double.
+    "PIN_7AFF212_TIME_DOUBLE",
+];
+
+/// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
+/// `PIN_7AFF212_<area>` stands for, and the gate is on. Asked once per call site.
+#[macro_export]
+macro_rules! pin_7aff212 {
+    ($area:literal) => {{
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| $crate::engine::engine().pin_7aff212(concat!("PIN_7AFF212_", $area)))
+    }};
+}
+
+/// The answer of an engine that follows pin `7aff212` to [`engine::Engine::pin_7aff212`]: the gate, which must be
+/// one of [`PIN_7AFF212_GATES`].
+pub fn pin_7aff212_gate(gate: &'static str) -> bool {
+    debug_assert!(PIN_7AFF212_GATES.contains(&gate), "{gate} is not in PIN_7AFF212_GATES");
+    faithful_gate(gate)
+}
+
 /// R697 — read a float from the environment snapshot, for DIAGNOSTIC sweep knobs
 /// only (never for shipping behaviour). Returns None when unset or unparseable.
 pub fn env_f64(name: &str) -> Option<f64> {

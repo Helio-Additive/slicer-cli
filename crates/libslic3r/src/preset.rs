@@ -1797,13 +1797,29 @@ impl Preset {
 
     /// Preset.cpp:1326
     pub fn print_options() -> &'static Vec<String> {
-        static V: LazyLock<Vec<String>> = LazyLock::new(|| strings(S_PRESET_PRINT_OPTIONS));
+        static V: LazyLock<Vec<String>> = LazyLock::new(|| {
+            let mut v = strings(S_PRESET_PRINT_OPTIONS);
+            // Preset.cpp 1073, 1075, 1124 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                insert_after(&mut v, "bottom_color_penetration_layers", &["cross_part_color_penetration"]);
+                insert_after(&mut v, "seam_placement_away_from_overhangs", &["seam_embedded_headroom"]);
+                insert_after(&mut v, "enable_mixed_color_sublayer", &["process_nozzle_diameter_mode"]);
+            }
+            v
+        });
         &V
     }
 
     /// Preset.cpp:1327
     pub fn filament_options() -> &'static Vec<String> {
-        static V: LazyLock<Vec<String>> = LazyLock::new(|| strings(S_PRESET_FILAMENT_OPTIONS));
+        static V: LazyLock<Vec<String>> = LazyLock::new(|| {
+            let mut v = strings(S_PRESET_FILAMENT_OPTIONS);
+            // Preset.cpp 1159 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                insert_after(&mut v, "supertack_plate_temp", &["effect_plate_temp_initial_layer", "effect_plate_temp"]);
+            }
+            v
+        });
         &V
     }
 
@@ -1962,6 +1978,13 @@ fn c_atoll(s: &str) -> i64 {
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
+}
+
+/// Puts `added` after the one `before` of an option list: where a later pin wrote new names into the list.
+fn insert_after(v: &mut Vec<String>, before: &str, added: &[&str]) {
+    let at = v.iter().position(|s| s == before).unwrap_or_else(|| panic!("option list without {before}"));
+    debug_assert!(!v[at + 1..].iter().any(|s| s == before));
+    v.splice(at + 1..at + 1, added.iter().map(|s| s.to_string()));
 }
 
 /// The loop body of Preset::save (Preset.cpp:700-721) and of
@@ -2625,7 +2648,13 @@ pub fn deep_diff(config_this: &dyn ConfigBase, config_other: &dyn ConfigBase, st
 const OPTIONAL_KEYS: [&str; 2] = ["compatible_prints", "compatible_printers"];
 /// Preset.cpp:3243-3244 `static std::set<std::string> skipped_in_dirty`: BBS: skip these keys for dirty check
 static SKIPPED_IN_DIRTY: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-    ["printer_settings_id", "print_settings_id", "filament_settings_id", "printer_nozzle_diameter_mode"].iter().map(|s| s.to_string()).collect()
+    let mut keys: BTreeSet<String> =
+        ["printer_settings_id", "print_settings_id", "filament_settings_id", "printer_nozzle_diameter_mode"].iter().map(|s| s.to_string()).collect();
+    // Preset.cpp 3260 (pin 7aff212)
+    if crate::pin_7aff212!("CONFIG") {
+        keys.insert("process_nozzle_diameter_mode".to_string());
+    }
+    keys
 });
 
 /// Preset.cpp:2262-2276 `static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const DynamicPrintConfig &cfg_new)`
@@ -2637,6 +2666,8 @@ fn profile_print_params_same(cfg_old: &DynamicPrintConfig, cfg_new: &DynamicPrin
         "compatible_prints", "compatible_prints_condition",
         "compatible_printers", "compatible_printers_condition", "inherits",
         "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id", "printer_settings_id",
+        // Preset.cpp 2282 (pin 7aff212): the key is not in the table before that pin, so no difference names it.
+        "process_nozzle_diameter_mode",
         "printer_nozzle_diameter_mode",
         "printer_model", "printer_variant", "default_print_profile", "default_filament_profile", "default_sla_print_profile", "default_sla_material_profile",
     ] {

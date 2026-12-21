@@ -586,7 +586,8 @@ fn hardware_pause_times_match_native() {
 
         let mut actual = Vec::new();
         for m in &processor.time_processor().machines {
-            actual.extend([f32h(m.time), m.g1_times_cache.len().to_string()]);
+            // `double time` since pin 7aff212 (GCodeProcessor.hpp 682); the vectors hold the float of the pin before.
+            actual.extend([f32h(m.time as f32), m.g1_times_cache.len().to_string()]);
             for g in &m.g1_times_cache {
                 actual.extend([g.id.to_string(), f32h(g.elapsed_time)]);
             }

@@ -655,6 +655,12 @@ impl Engine for OrcaSlicer {
         let _ = (config);
         not_ported("The fields of those three structs for which the engine has the option in another form, or under another name: the")
     }
+
+    /// This crate follows OrcaSlicer from before those changes of Bambu Studio: none is in.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        let _ = gate;
+        false
+    }
 }
 
 /// The value a program installs.

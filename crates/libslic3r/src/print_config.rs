@@ -8168,7 +8168,9 @@ pub mod enums {
 
     cpp_enum! {
         /// PrintConfig.hpp:303-311 `enum BedType`
-        BedType { BtDefault = 0, BtPC = 1, BtEP = 2, BtPEI = 3, BtPTE = 4, BtSuperTack = 5, BtCount = 6 }
+        /// `bt3DEffect` is of pin 7aff212 (PrintConfig.hpp 310), which moved `btCount` from 6 to 7. `btCount` is only
+        /// the value of "no bed type" (GCodeProcessor.hpp 325), never a number that is written.
+        BedType { BtDefault = 0, BtPC = 1, BtEP = 2, BtPEI = 3, BtPTE = 4, BtSuperTack = 5, Bt3DEffect = 6, BtCount = 7 }
     }
 
     cpp_enum! {
@@ -8760,15 +8762,21 @@ pub mod enums {
     /// PrintConfig.cpp:834-841 (BBS)
     pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
         use BedType::*;
-        keys_map(&[
+        let mut map = keys_map(&[
             ("Default Plate", BtDefault as i32),
             ("Cool Plate", BtPC as i32),
             ("Engineering Plate", BtEP as i32),
             ("High Temp Plate", BtPEI as i32),
             ("Textured PEI Plate", BtPTE as i32),
             ("Supertack Plate", BtSuperTack as i32),
-        ])
+        ]);
+        // PrintConfig.cpp 1049 (pin 7aff212): `{ "3D Effect Plate", bt3DEffect }`.
+        if crate::pin_7aff212!("CONFIG") {
+            map.insert("3D Effect Plate".to_string(), Bt3DEffect as i32);
+        }
+        map
     });
+
     // PrintConfig.cpp:842
     config_option_enum_define_static_maps!(BedType, s_keys_map_BedType, s_keys_names_BedType);
 
@@ -9341,6 +9349,8 @@ pub mod config_def {
         fn init_fff_params(&mut self) {
             let mut def: &mut ConfigOptionDef;
             let max_temp: i32 = 360;
+            // PrintConfig.cpp 1926-1933 (pin 7aff212): the lowest nozzle print temperature accepted.
+            let min_print_temp: i32 = 165;
             // PrintConfig.cpp:1712
             def = self.add("reduce_crossing_wall", ConfigOptionType::CoBool);
             def.label = L("Avoid crossing wall");
@@ -9436,6 +9446,20 @@ pub mod config_def {
             def.min = 0.0;
             def.max = 120.0;
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            // PrintConfig.cpp 2019-2027 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("effect_plate_temp", ConfigOptionType::CoInts);
+                def.label = L("Other layers");
+                def.tooltip = L(concat!(
+                    "Bed temperature for layers except the initial one. ",
+                    "Value 0 means the filament does not support to print on the 3D Effect Plate",
+                ));
+                def.sidetext = "°C".to_string();
+                def.full_label = L("Bed temperature");
+                def.min = 0.0;
+                def.max = 120.0;
+                def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            }
             // PrintConfig.cpp:1796
             def = self.add("supertack_plate_temp_initial_layer", ConfigOptionType::CoInts);
             def.label = L("Initial layer");
@@ -9496,6 +9520,20 @@ pub mod config_def {
             def.min = 0.0;
             def.max = 120.0;
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            // PrintConfig.cpp 2079-2087 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("effect_plate_temp_initial_layer", ConfigOptionType::CoInts);
+                def.label = L("Initial layer");
+                def.full_label = L("Initial layer bed temperature");
+                def.tooltip = L(concat!(
+                    "Bed temperature of the initial layer. ",
+                    "Value 0 means the filament does not support to print on the 3D Effect Plate",
+                ));
+                def.sidetext = "°C".to_string();
+                def.min = 0.0;
+                def.max = 120.0;
+                def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            }
             // PrintConfig.cpp:1846
             def = self.add("curr_bed_type", ConfigOptionType::CoEnum);
             def.label = L("Bed type");
@@ -9507,11 +9545,19 @@ pub mod config_def {
             def.enum_values.push("High Temp Plate".to_string());
             def.enum_values.push("Textured PEI Plate".to_string());
             def.enum_values.push("Supertack Plate".to_string());
+            // PrintConfig.cpp 2099 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.enum_values.push("3D Effect Plate".to_string());
+            }
             def.enum_labels.push(L("Cool Plate"));
             def.enum_labels.push(L("Engineering Plate"));
             def.enum_labels.push(L("Smooth PEI Plate / High Temp Plate"));
             def.enum_labels.push(L("Textured PEI Plate"));
             def.enum_labels.push(L("Bambu Cool Plate SuperTack"));
+            // PrintConfig.cpp 2105 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.enum_labels.push(L("3D Effect Plate"));
+            }
             def.set_default_value(Box::new(ConfigOptionEnum::<enums::BedType>::with_value(enums::BedType::BtPC)));
             // PrintConfig.cpp:1864
             def = self.add("first_layer_print_sequence", ConfigOptionType::CoInts);
@@ -11721,7 +11767,8 @@ pub mod config_def {
             def.full_label = L("Initial layer nozzle temperature");
             def.tooltip = L("Nozzle temperature to print initial layer when using this filament");
             def.sidetext = "°C".to_string();
-            def.min = 0.0;
+            // PrintConfig.cpp 4290 (pin 7aff212): `def->min = min_print_temp;`, 165 (1933); it was 0.
+            def.min = if crate::pin_7aff212!("CONFIG") { min_print_temp as f64 } else { 0.0 };
             def.max = max_temp as f64;
             def.nullable = true;
             def.set_default_value(Box::new(ConfigOptionIntsNullable::from_values(vec![200])));
@@ -13095,6 +13142,13 @@ pub mod config_def {
             // PrintConfig.cpp:5445
             def = self.add("print_settings_id", ConfigOptionType::CoString);
             def.set_default_value(Box::new(ConfigOptionString::with_value("")));
+            // PrintConfig.cpp 5695-5698 (pin 7aff212). Stamped on user/project process presets when they are saved;
+            // not shown on any settings page.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("process_nozzle_diameter_mode", ConfigOptionType::CoString);
+                def.set_default_value(Box::new(ConfigOptionString::with_value("")));
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             // PrintConfig.cpp:5450
             def = self.add("printer_settings_id", ConfigOptionType::CoString);
             def.set_default_value(Box::new(ConfigOptionString::with_value("")));
@@ -13461,6 +13515,15 @@ pub mod config_def {
             def.tooltip = "Filament self index".to_string();
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![1])));
             def.cli = ConfigOptionDef::NOCLI.to_string();
+            // PrintConfig.cpp 6074-6079 (pin 7aff212). Project only: per variable-length filament option, the number
+            // of values each filament owns.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("filament_dev_value_count", ConfigOptionType::CoStrings);
+                def.label = "Filament device value count".to_string();
+                def.tooltip = "Filament device value count".to_string();
+                def.set_default_value(Box::new(ConfigOptionStrings::new()));
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             // PrintConfig.cpp:5824
             def = self.add("filament_diameter_map", ConfigOptionType::CoStrings);
             def.label = "Filament selected nozzle diameters".to_string();
@@ -13474,6 +13537,33 @@ pub mod config_def {
                 "as offering a single nozzle diameter and slicing keeps the single-diameter behavior.",
             ).to_string();
             def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+            // PrintConfig.cpp 6092-6111 (pin 7aff212). Project-only, like multi_nozzle_diameter_mode: kept out of the
+            // static PrintConfig layout.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("project_support_top_z_distance", ConfigOptionType::CoFloat);
+                def.label = L("Top Z distance");
+                def.category = L("Support");
+                def.tooltip = L(concat!(
+                    "The z gap between the top support interface and object. -1 means auto: the gap follows ",
+                    "the support nozzle, and is 0 for a support material combination.",
+                ));
+                def.sidetext = L("mm");
+                def.min = -1.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(-1.0)));
+
+                def = self.add("project_support_bottom_z_distance", ConfigOptionType::CoFloat);
+                def.label = L("Bottom Z distance");
+                def.category = L("Support");
+                def.tooltip = L(concat!(
+                    "The z gap between the bottom support interface and object. -1 means auto: the gap follows ",
+                    "the support nozzle, and is 0 for a support material combination.",
+                ));
+                def.sidetext = L("mm");
+                def.min = -1.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(-1.0)));
+            }
             // PrintConfig.cpp:5835
             def = self.add("filament_retract_length_nc", ConfigOptionType::CoFloats);
             def.label = L("length when change hotend");
@@ -13550,6 +13640,23 @@ pub mod config_def {
             def.tooltip = L("Ensure seam placement away from overhangs for alignment and backing modes.");
             def.mode = ConfigOptionMode::ComAdvanced;
             def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+            // PrintConfig.cpp 6185-6196 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("seam_embedded_headroom", ConfigOptionType::CoFloat);
+                def.label = L("Embedded seam headroom");
+                def.category = L("Quality");
+                def.tooltip = L(concat!(
+                    "When a seam can be hidden inside the print (e.g. at the joint of two materials), prefer the seam position that ",
+                    "leaves at least this much hidden wall in the printing direction before the wall becomes visible. ",
+                    "This hides extrusion defects caused by unstable nozzle pressure after a filament change. Set to 0 to disable.",
+                ));
+                def.sidetext = L("mm");
+                def.min = 0.0;
+                def.max = 100.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                // Disabled unless the process profile enables it, so that projects saved without this option keep their seams.
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
+            }
             // PrintConfig.cpp:5907
             def = self.add("seam_gap", ConfigOptionType::CoPercent);
             def.label = L("Seam gap");
@@ -14409,7 +14516,8 @@ pub mod config_def {
             def.tooltip = L("Nozzle temperature for layers after the initial one");
             def.sidetext = "°C".to_string();
             def.full_label = L("Nozzle temperature");
-            def.min = 0.0;
+            // PrintConfig.cpp 7034 (pin 7aff212): `def->min = min_print_temp;`; it was 0.
+            def.min = if crate::pin_7aff212!("CONFIG") { min_print_temp as f64 } else { 0.0 };
             def.max = max_temp as f64;
             def.nullable = true;
             def.set_default_value(Box::new(ConfigOptionIntsNullable::from_values(vec![200])));
@@ -14419,6 +14527,11 @@ pub mod config_def {
             def.sidetext = "°C".to_string();
             def.min = 0.0;
             def.max = max_temp as f64;
+            // PrintConfig.cpp 7045-7046 (pin 7aff212): comes from the filament preset; the print temperature warnings
+            // are judged against it.
+            if crate::pin_7aff212!("CONFIG") {
+                def.readonly = true;
+            }
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![190])));
             // PrintConfig.cpp:6756
             def = self.add("nozzle_temperature_range_high", ConfigOptionType::CoInts);
@@ -14426,6 +14539,10 @@ pub mod config_def {
             def.sidetext = "°C".to_string();
             def.min = 0.0;
             def.max = max_temp as f64;
+            // PrintConfig.cpp 7055 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.readonly = true;
+            }
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![240])));
             // PrintConfig.cpp:6764
             def = self.add("head_wrap_detect_zone", ConfigOptionType::CoPoints);
@@ -14515,6 +14632,18 @@ pub mod config_def {
             def.tooltip = L("This is the number of layers of bottom paint penetration.");
             def.min = 1.0;
             def.set_default_value(Box::new(ConfigOptionInt::with_value(3)));
+            // PrintConfig.cpp 7140-7146 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("cross_part_color_penetration", ConfigOptionType::CoBool);
+                def.label = L("Cross-part color penetration");
+                def.category = L("Strength");
+                def.tooltip = L(concat!(
+                    "Allow top and bottom surface color penetration from a part to cross into adjacent parts. ",
+                    "When disabled, color penetration is kept inside the part itself.",
+                ));
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionBool::with_value(true)));
+            }
             // PrintConfig.cpp:6846
             def = self.add("infill_instead_top_bottom_surfaces", ConfigOptionType::CoBool);
             def.label = L("Use infill instead of top and bottom surfaces");
@@ -14727,6 +14856,10 @@ pub mod config_def {
             // PrintConfig.cpp:7078
             def = self.add("wipe_tower_rotation_angle", ConfigOptionType::CoFloat);
             def.mode = ConfigOptionMode::ComDevelop;
+            // PrintConfig.cpp 7385 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
             // PrintConfig.cpp:7085
             def = self.add("prime_tower_max_speed", ConfigOptionType::CoFloat);
@@ -16211,6 +16344,9 @@ pub mod config_def {
                     "prime_volume",
                     "apply_top_surface_compensation",
                     "nozzle_type",
+                    // PrintConfig.cpp 8786-8787 (pin 7aff212): the printer variant alone selects the nozzles that
+                    // print. No pin defines the option, so the key was dropped two steps below before, too.
+                    "extruder_enabled",
                 ]
                 .into_iter()
                 .collect()
@@ -16348,6 +16484,55 @@ pub mod config_def {
     pub fn multi_nozzle_diameter_mode_enabled(config: &(impl ConfigOptionResolver + ?Sized)) -> bool {
         let opt = opt_value::<bool>(config, "multi_nozzle_diameter_mode", ConfigOptionType::CoBool);
         opt.is_some() && *opt.unwrap()
+    }
+
+    /// PrintConfig.cpp 154-158 (pin 7aff212) `std::string process_nozzle_diameter_mode_tag(const ConfigBase &config)`: the
+    /// process_nozzle_diameter_mode value of a process config, empty when missing.
+    pub fn process_nozzle_diameter_mode_tag(config: &(impl ConfigOptionResolver + ?Sized)) -> String {
+        let opt = opt_value::<String>(config, "process_nozzle_diameter_mode", ConfigOptionType::CoString);
+        match opt {
+            Some(v) => v.clone(),
+            None => String::new(),
+        }
+    }
+
+    /// PrintConfig.hpp 2287-2288 (pin 7aff212): the values of the process option process_nozzle_diameter_mode.
+    pub const fn process_nozzle_diameter_mode_single() -> &'static str {
+        "single"
+    }
+    pub const fn process_nozzle_diameter_mode_multi() -> &'static str {
+        "multi"
+    }
+
+    /// PrintConfig.hpp 2322-2324 (pin 7aff212). Project-level override of the multi-diameter support z gaps, -1 is
+    /// auto. Never written into the process preset.
+    pub const PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY: &str = "project_support_top_z_distance";
+    pub const PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY: &str = "project_support_bottom_z_distance";
+
+    /// PrintConfig.cpp 359-366 (pin 7aff212) `const char *project_support_z_distance_key(const std::string &opt_key)`:
+    /// the project key paired with support_top_z_distance / support_bottom_z_distance, `None` for any other key.
+    pub fn project_support_z_distance_key(opt_key: &str) -> Option<&'static str> {
+        if opt_key == "support_top_z_distance" {
+            return Some(PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY);
+        }
+        if opt_key == "support_bottom_z_distance" {
+            return Some(PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY);
+        }
+        None
+    }
+
+    /// PrintConfig.cpp 368-373 (pin 7aff212)
+    /// `double project_support_z_distance(const ConfigOptionResolver &config, const std::string &opt_key)`: the user gap
+    /// for the paired preset key: >= 0 when set, -1 for auto or when the key is missing.
+    pub fn project_support_z_distance(config: &(impl ConfigOptionResolver + ?Sized), opt_key: &str) -> f64 {
+        let opt = match project_support_z_distance_key(opt_key) {
+            Some(project_key) => opt_value::<f64>(config, project_key, ConfigOptionType::CoFloat),
+            None => None,
+        };
+        match opt {
+            Some(value) if *value >= 0.0 => *value,
+            _ => -1.0,
+        }
     }
 
     /// PrintConfig.cpp:145-149
@@ -16784,6 +16969,8 @@ pub mod config_def {
             BtEP => "eng_plate",
             BtPEI => "hot_plate",
             BtPTE => "textured_plate",
+            // PrintConfig.hpp 491-493 (pin 7aff212)
+            Bt3DEffect => "3d_effect_plate",
             _ => "unknown",
         };
         type_str.to_string()
@@ -16807,6 +16994,10 @@ pub mod config_def {
         if r#type == BtPTE {
             return "textured_plate_temp".to_string();
         }
+        // PrintConfig.hpp 519-520 (pin 7aff212)
+        if r#type == Bt3DEffect {
+            return "effect_plate_temp".to_string();
+        }
         String::new()
     }
 
@@ -16827,6 +17018,10 @@ pub mod config_def {
         }
         if r#type == BtPTE {
             return "textured_plate_temp_initial_layer".to_string();
+        }
+        // PrintConfig.hpp 542-543 (pin 7aff212)
+        if r#type == Bt3DEffect {
+            return "effect_plate_temp_initial_layer".to_string();
         }
         String::new()
     }
@@ -18379,6 +18574,45 @@ pub mod config_def {
     /// PrintConfig.hpp: the static configuration classes (PRINT_CONFIG_CLASS_DEFINE and
     /// PRINT_CONFIG_CLASS_DERIVED_DEFINE): name, parent classes, members (class of the member, key).
     /// These are Bambu Studio's; [`crate::engine::Engine::static_print_config_classes`] has the engine's.
+    /// PrintConfig.hpp at pin 7aff212: the classes of [`STATIC_PRINT_CONFIG_CLASSES`] with the members that pin added,
+    /// each after the member it follows in the header.
+    pub fn static_print_config_classes_pin_7aff212() -> &'static [StaticPrintConfigClass] {
+        // class, the member before, the member added
+        const ADDED: &[(&str, &str, (&str, &str))] = &[
+            // PrintConfig.hpp 1104
+            ("PrintObjectConfig", "seam_placement_away_from_overhangs", ("ConfigOptionFloat", "seam_embedded_headroom")),
+            // PrintConfig.hpp 1297
+            ("PrintRegionConfig", "bottom_color_penetration_layers", ("ConfigOptionBool", "cross_part_color_penetration")),
+            // PrintConfig.hpp 1633
+            ("PrintConfig", "textured_plate_temp", ("ConfigOptionInts", "effect_plate_temp")),
+            // PrintConfig.hpp 1639
+            ("PrintConfig", "textured_plate_temp_initial_layer", ("ConfigOptionInts", "effect_plate_temp_initial_layer")),
+        ];
+        static CLASSES: std::sync::OnceLock<Vec<StaticPrintConfigClass>> = std::sync::OnceLock::new();
+        CLASSES.get_or_init(|| {
+            STATIC_PRINT_CONFIG_CLASSES
+                .iter()
+                .map(|&(name, parents, members)| {
+                    if !ADDED.iter().any(|(cls, _, _)| *cls == name) {
+                        return (name, parents, members);
+                    }
+                    let mut out: Vec<(&'static str, &'static str)> = Vec::with_capacity(members.len() + ADDED.len());
+                    for &member in members {
+                        out.push(member);
+                        for (cls, before, added) in ADDED {
+                            if *cls == name && *before == member.1 {
+                                out.push(*added);
+                            }
+                        }
+                    }
+                    assert_eq!(out.len(), members.len() + ADDED.iter().filter(|(cls, _, _)| *cls == name).count());
+                    let members: &'static [(&'static str, &'static str)] = Box::leak(out.into_boxed_slice());
+                    (name, parents, members)
+                })
+                .collect()
+        })
+    }
+
     pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
         // PrintConfig.hpp:1039-1152
         (
@@ -19800,6 +20034,28 @@ pub mod config_def {
             config.apply(dest_config, true)?;
         }
         Ok(())
+    }
+
+    /// PrintConfig.cpp 10935-10950 (pin 7aff212) `bool filament_variant_lengths_valid(const DynamicPrintConfig &config)`:
+    /// the length check for a project config that contains extruder_variant_list. filament_extruder_variant must have
+    /// the same length as filament_self_index and be at least as long as filament_colour. A missing
+    /// filament_self_index counts as one entry per filament_colour. A missing filament_extruder_variant counts as
+    /// length 0. A config with no extruder_variant_list passes.
+    pub fn filament_variant_lengths_valid(config: &DynamicPrintConfig) -> bool {
+        if config.option("extruder_variant_list").is_none() {
+            return true;
+        }
+
+        let filament_colour = opt_values::<String>(config, "filament_colour", ConfigOptionType::CoStrings);
+        let num_filaments = filament_colour.map_or(0, |v| v.len());
+
+        let self_index = opt_values::<i32>(config, "filament_self_index", ConfigOptionType::CoInts);
+        let self_index_count = self_index.map_or(num_filaments, |v| v.len());
+
+        let variants = opt_values::<String>(config, "filament_extruder_variant", ConfigOptionType::CoStrings);
+        let variant_count = variants.map_or(0, |v| v.len());
+
+        variant_count == self_index_count && variant_count >= num_filaments
     }
 
     /// PrintConfig.cpp:10512-10550 `void align_filament_variant_overrides(DynamicPrintConfig &config)`: a

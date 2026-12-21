@@ -23,7 +23,11 @@ impl Engine for BambuStudio {
     }
 
     fn slic3r_version(&self) -> &'static str {
-        libslic3r_version::SLIC3R_VERSION
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_VERSION") {
+            libslic3r_version::SLIC3R_VERSION
+        } else {
+            libslic3r_version::SLIC3R_VERSION_PIN_56A57D0
+        }
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -150,7 +154,11 @@ impl Engine for BambuStudio {
     }
 
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
-        config_def::STATIC_PRINT_CONFIG_CLASSES
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+            config_def::static_print_config_classes_pin_7aff212()
+        } else {
+            config_def::STATIC_PRINT_CONFIG_CLASSES
+        }
     }
 
     fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>> {
@@ -629,6 +637,11 @@ impl Engine for BambuStudio {
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         let _ = config;
         Vec::new()
+    }
+
+    /// This crate follows pin `7aff212`: every change is in, behind its gate.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        ::libslic3r::pin_7aff212_gate(gate)
     }
 }
 
