@@ -1778,7 +1778,7 @@ pub fn slice_mode_files_for_cli(
 /// a.stl b.stl ...` (main.cpp 11181: model files are arranged only with `--slice`): the files loaded as the
 /// command line loads them, arranged (`cli_arrange_model_files`, main.cpp 4471-4783), one live PrintObject per
 /// file at its placement, and one G-code for them all. FIDELITY-NOTE: the export's single-object sites
-/// (COMMON_DIFF, R1032 worker B) are not generalised yet; the arranged prime-tower position is not handed to
+/// (COMMON_DIFF, R1032) are not generalised yet; the arranged prime-tower position is not handed to
 /// the slice; no `arranged` event is printed.
 pub fn slice_stl_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
@@ -3253,7 +3253,7 @@ fn setting_flag(key: &str) -> String {
 /// update_unselected_items_inflation and get_shrink_bedpts (arrange.rs). Returns the parameters and the bed.
 /// Not yet: `arrange_add_exclude_areas` (main.cpp 4708), the items from `get_instance_arrange_poly` and the
 /// prime tower's fixed item (4512-4651), the call of `arrangement::arrange` and applying its result
-/// (4713-4783): COMMON_DIFF "R1030 worker B".
+/// (4713-4783): COMMON_DIFF "R1030".
 #[allow(dead_code)]
 pub(crate) fn cli_model_files_arrange_params(
     config: &DynamicPrintConfig,
@@ -4271,7 +4271,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     };
     // R1027 (gate LIVE_PRINT_EXTRUDERS): the project's Model, paint included, for the live
     // Print::extruders() (Print.cpp 481-576), which the header reads for one temperature line per
-    // extruder (GCode.cpp; worker D's START_TEMPERATURES_PIN).
+    // extruder (GCode.cpp; START_TEMPERATURES_PIN).
     let extruders_model = if crate::faithful_gate("LIVE_PRINT_EXTRUDERS") {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);

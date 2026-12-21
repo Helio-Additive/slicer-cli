@@ -1050,7 +1050,7 @@ impl Print {
         }
     }
 
-    /// R1043 (worker B, agreed in COMMON_DIFF; called only under THREEMF_SEVERAL_OBJECTS): `add_object` for a further
+    /// R1043 (agreed in COMMON_DIFF; called only under THREEMF_SEVERAL_OBJECTS): `add_object` for a further
     /// object whose ModelObject carries settings of its own. PrintApply.cpp 2214-2291 builds every object's regions
     /// from the print's region config with that object's ModelConfig over it (`generate_print_object_regions`); as
     /// `add_object`'s PRINT_REGION_IDS_PER_OBJECT branch does for a further object, each region is numbered in the
@@ -4188,7 +4188,7 @@ impl Print {
                         max_y = max_y.max(y);
                     }
                 }
-                // R1051 FIRST_LAYER_HULL_BRIM_ISLANDS_PIN (faithful; worker B): for a print with a brim the pin's hull
+                // R1051 FIRST_LAYER_HULL_BRIM_ISLANDS_PIN (faithful): for a print with a brim the pin's hull
                 // holds `union_(first_layer_islands(), islands_area)` with every polygon of the brim's islands_area
                 // through `douglas_peucker(SCALED_RESOLUTION)` (Print.cpp 2752-2760), never the brim's loops. Where
                 // the pin's make_brim made the brim (`live_brim_islands_area`), the loops stay out: with several
@@ -4249,7 +4249,7 @@ impl Print {
                         }
                         (crate::unscale((own.0 / sf).round() as i64), crate::unscale((own.1 / sf).round() as i64))
                     };
-                    // R1052 FIRST_LAYER_HULL_ISLANDS_SCALED_SHIFT (faithful; worker B): the pin moves each object's
+                    // R1052 FIRST_LAYER_HULL_ISLANDS_SCALED_SHIFT (faithful): the pin moves each object's
                     // islands by the instance's SCALED shift (Print.cpp 3073-3077 `islands.back().translate(
                     // instance.shift)`) and unscales the hull's points with one multiplication each (GCode.cpp
                     // 1975-1980 `unscale(pt.x(), pt.y())`). `unscale(pt) + shift` in doubles is a last place off
@@ -4523,7 +4523,7 @@ impl Print {
             provisional_header.cli_fill_density = self.cli_fill_density;
             provisional_header.cli_bed_temperature = self.cli_bed_temperature;
             provisional_header.cli_profile_parent.clone_from(&self.cli_profile_parent);
-            // R943 (worker C): the used filaments and the tool ordering's nozzle map the header and
+            // R943: the used filaments and the tool ordering's nozzle map the header and
             // the CONFIG_BLOCK write (GCode.cpp:2646-2655, Print.cpp:3258-3261).
             provisional_header.used_filaments = self.export_header_used_filaments();
             // R1028 (gate START_TEMPERATURES_PRINT_EXTRUDERS, g_code.rs): `print.extruders()` for the start
@@ -7851,7 +7851,7 @@ impl Print {
                 })
             })
             .collect();
-        // R1048 BRIM_FAKE_WIPE_TOWER (faithful; worker B's hunk): the tower is made before the brim (Print.cpp
+        // R1048 BRIM_FAKE_WIPE_TOWER (faithful): the tower is made before the brim (Print.cpp
         // 2700-2760), and make_brim keeps the fake tower's outer wall at its position out of the brim (Brim.cpp
         // 1096-1104; the position as the conflict check takes it, Print.hpp 744 `set_pos`). `=0`: no tower there.
         let fake_tower = if crate::faithful_gate("BRIM_FAKE_WIPE_TOWER") {

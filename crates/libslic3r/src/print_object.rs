@@ -725,7 +725,7 @@ impl PrintObject {
 
         if let Some(plan) = model_regions {
             let center = if crate::faithful_gate("SLICE_CENTER") { self.slice_center_offset } else { (0., 0.) };
-            // R1046 PLAN_OBJECT_FRAME (faithful; worker B's hunk): on the 3MF object-frame path the plan's volumes are
+            // R1046 PLAN_OBJECT_FRAME (faithful): on the 3MF object-frame path the plan's volumes are
             // sliced through `trafo_centered()` (PrintObjectSlice.cpp 2130-2133, `slice_volumes_inner(.., this->
             // trafo_centered(), model_object()->volumes, ..)`): the instance matrix with its XY translation dropped
             // (PrintApply.cpp 151-152) and `- unscale(m_center_offset)` pretranslated (Print.hpp 421-422), the centre

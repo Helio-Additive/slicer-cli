@@ -6496,7 +6496,7 @@ pub fn traverse_extrusions(
             extrusion_paths_append_line(&mut paths, extrusion, role, flow, 0.);
         }
         // R939 TINYPROBE=<max length> (diagnostic only): short Arachne lines of layers 0-2 and the
-        // paths they became (worker B's R938 finding: tiny inner-wall pieces the pin prints).
+        // paths they became (the R938 finding: tiny inner-wall pieces the pin prints).
         if crate::probe_enabled("TINYPROBE") && perimeter_generator.layer_id <= 2 {
             let mut len = 0.0_f64;
             for w in extrusion.junctions.windows(2) {
