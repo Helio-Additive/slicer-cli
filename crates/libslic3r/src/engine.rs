@@ -847,7 +847,7 @@ mod bambu_pin {
         }
 
         fn app_version(&self) -> &'static str {
-            bambu_version::SLIC3R_VERSION
+            self.slic3r_version()
         }
         fn slic3r_app_full_name(&self) -> &'static str {
             bambu_version::SLIC3R_APP_FULL_NAME

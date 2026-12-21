@@ -16797,6 +16797,9 @@ pub mod gcode_class {
         // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
         pub m_second_layer_things_done: bool,
         pub m_bed_temp_transition_done: bool,
+        /// GCode.hpp 638-639 (pin 7aff212): filaments that have completed their first-layer nozzle temperature
+        /// transition. Read only with the gate `PIN_7AFF212_GCODE`.
+        pub m_nozzle_temp_transition_done: std::collections::BTreeSet<u32>,
         //BBS
         pub m_enable_label_object: bool,
         pub m_label_objects_ids: Vec<usize>,
@@ -16913,6 +16916,7 @@ pub mod gcode_class {
                 m_brim_done: false,
                 m_second_layer_things_done: false,
                 m_bed_temp_transition_done: false,
+                m_nozzle_temp_transition_done: std::collections::BTreeSet::new(),
                 m_enable_label_object: false,
                 m_label_objects_ids: Vec::new(),
                 m_remaining_objects_bitmap: 0,

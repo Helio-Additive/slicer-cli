@@ -331,12 +331,21 @@ impl<'a> GCode<'a> {
         if !first_layer && self.m_second_layer_things_done {
             let config = print.config();
             let filaments: Vec<u32> = self.m_writer.extruders().iter().map(|extruder| extruder.id()).collect();
+            let once = crate::pin_7aff212!("GCODE");
             for filament in filaments {
                 if config.boolean("single_extruder_multi_material") && filament != self.current_filament_id() {
                     continue;
                 }
+                // GCode.cpp 5223-5226 (pin 7aff212): each filament transitions once. Before that pin the writer was
+                // left to suppress the unchanged commands.
+                if once && self.m_nozzle_temp_transition_done.contains(&filament) {
+                    continue;
+                }
                 if self.filament_in_first_layer_phase(filament) {
                     continue;
+                }
+                if once {
+                    self.m_nozzle_temp_transition_done.insert(filament);
                 }
                 let config_idx = self.get_filament_config_index(filament as i32);
                 let temperature = config.int_at("nozzle_temperature", config_idx);

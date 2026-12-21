@@ -1357,6 +1357,8 @@ impl<'a> GCode<'a> {
             // Reset it when starting another object from 1st layer.
             self.m_second_layer_things_done = false;
             self.m_bed_temp_transition_done = false;
+            // GCode.cpp 3503 (pin 7aff212)
+            self.m_nozzle_temp_transition_done.clear();
             prev_object = Some(object_idx);
         }
         Ok(())

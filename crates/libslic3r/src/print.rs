@@ -1569,6 +1569,9 @@ impl Print {
         let mut max_layer_z: f64 = 0.0;
         let mut layer_index: i32 = 0;
         let mut second_layer_things_done = false;
+        // GCode.hpp 638-639 (pin 7aff212) `m_nozzle_temp_transition_done`: filaments that have completed their
+        // first-layer nozzle temperature transition. Read only with the gate `PIN_7AFF212_GCODE`.
+        let mut nozzle_temp_transition_done: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         // R1038 SEVERAL_OBJECTS_TOOL_LOOP: several objects on the feature path print extruder-outer, instance-inner
         // (GCode.cpp 5698-6010); `several_brims_printed` is `m_objsWithBrim` (an object's brim goes out once, 5927-5936).
         let several_tool_loop = !self.feature_tools.is_empty() && self.objects.len() > 1 && self.several_objects_tool_loop();
@@ -2084,6 +2087,8 @@ impl Print {
                         &mut second_layer_things_done,
                         is_bbl_printer,
                     );
+                    // GCode.cpp 3503 (pin 7aff212)
+                    nozzle_temp_transition_done.clear();
                     let finished_objects = by_object_breaks.len() as i32 + 1;
                     let (position, extruder) = self.by_object_start_object(
                         &mut writer,
@@ -2409,7 +2414,10 @@ impl Print {
                         .raw_setting_at("nozzle_temperature_initial_layer", fid)
                         .map(|v| v as i64)
                         .unwrap_or(self.config.first_layer_extruder_temperature as i64);
-                    if temperature > 0 && temperature != initial {
+                    // GCode.cpp 5223-5226 (pin 7aff212): each filament transitions once. Before that pin the command
+                    // was written on every layer.
+                    let transition = !crate::pin_7aff212!("GCODE") || nozzle_temp_transition_done.insert(fid);
+                    if transition && temperature > 0 && temperature != initial {
                         writer.write_raw(&format!("M104 M S{temperature} ; set nozzle temperature"));
                     }
                 }

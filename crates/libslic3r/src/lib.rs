@@ -122,6 +122,11 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_PRESET_BUNDLE",
     // GCodeProcessor.hpp 682: `TimeMachine::time` is a double.
     "PIN_7AFF212_TIME_DOUBLE",
+    // GCode.cpp: a filament's nozzle temperature changes once after its first layers (5223-5226), the deretract at a
+    // compacted wipe tower waits for the tower's height (798-826, 1254-1326, 1374-1385), the support's lower gap
+    // (1705), the filaments of a support layer (5300-5303), the slow thin support layers of several nozzle
+    // diameters (7754-7765) and the arcs of supports (7900-7901).
+    "PIN_7AFF212_GCODE",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate

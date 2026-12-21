@@ -31,7 +31,8 @@ impl Engine for BambuStudio {
     }
 
     fn app_version(&self) -> &'static str {
-        libslic3r_version::SLIC3R_VERSION
+        // Bambu Studio writes SLIC3R_VERSION about itself: the one of the pin the gate PIN_7AFF212_VERSION names.
+        self.slic3r_version()
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
