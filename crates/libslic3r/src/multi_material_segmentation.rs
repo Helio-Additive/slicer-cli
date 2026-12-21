@@ -74,6 +74,20 @@ fn pin_dedup_eps_0_01() -> Coord {
     }
 }
 
+// `coord_t(scale_(10.))`, the cell size of the edge grids the painted triangles are projected on
+// (MultiMaterialSegmentation.cpp:2288): the macro `scale_(val) = val / SCALING_FACTOR` (libslic3r.h:58, 81) in
+// double, converted by truncation, and 10 / 0.00001 is 999999.9999999999 in double, so a cell is 999999 units
+// wide, not 1000000. The cells decide which contour segments a painted line is tested against
+// (EdgeGrid.hpp:291-366), so one more or one fewer painted line can result. Gate MMS_GRID_RES_TRUNC (faithful);
+// `=0` keeps the earlier rounded 1000000.
+fn pin_edge_grid_resolution() -> Coord {
+    if crate::faithful_gate("MMS_GRID_RES_TRUNC") {
+        (10. / crate::libslic3r::scaling_factor()) as Coord
+    } else {
+        scale_(10.)
+    }
+}
+
 // `Slic3r::sqr(scale_(0.1f))` (MultiMaterialSegmentation.cpp:1436-1437, 2195): the macro
 // `scale_(val) = val / SCALING_FACTOR` (libslic3r.h:58, 81) on the FLOAT 0.1f, in double, not
 // rounded to an integer: 10000.000149011612^2 = 100000002.98.... Gate MMS_MIN_AREA_PIN (faithful;
@@ -4969,7 +4983,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
         let mut grid = EdgeGrid::new();
         grid.set_bbox(bbox);
         let contours = expolygons_to_edge_grid_contours(&input_for_edge_grid[layer_idx]);
-        grid.create_from_polygons(&contours, scale_(10.));
+        grid.create_from_polygons(&contours, pin_edge_grid_resolution());
         edge_grids.push(grid);
     }
 
