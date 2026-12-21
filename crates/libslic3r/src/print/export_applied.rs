@@ -18,18 +18,34 @@ pub(super) fn class_exports() -> bool {
     crate::faithful_gate("GCODE_CLASS_EXPORT")
 }
 
+/// SUPPORT_LAYER_WITHOUT_SLICES (faithful): a `SupportLayer` has islands and no `lslices`; the supports fill
+/// `support_islands` alone (SupportCommon.cpp, TreeSupport.cpp 4342), and `get_boundary` of the travel planner starts
+/// from nothing on one (AvoidCrossingPerimeters.cpp 1119). `=0`: the islands stay in `lslices` too, as the live layer
+/// has them.
+fn support_layer_without_slices() -> bool {
+    crate::faithful_gate("SUPPORT_LAYER_WITHOUT_SLICES")
+}
+
 /// A support layer of a live object as the `SupportLayer` of the print object `object`.
 fn support_layer(id: usize, object: usize, mut live: Layer) -> faithful::SupportLayer {
     let mut layer = faithful::SupportLayer::new(id, 0, object, live.height, live.print_z, live.slice_z);
     layer.support_fills = live.support_fills.take().unwrap_or_default();
-    layer.support_islands.clone_from(&live.lslices);
+    if support_layer_without_slices() {
+        layer.support_islands = std::mem::take(&mut live.lslices);
+    } else {
+        layer.support_islands.clone_from(&live.lslices);
+    }
     layer.layer = live;
     layer
 }
 
 fn live_support_layer(layer: faithful::SupportLayer) -> Layer {
-    let faithful::SupportLayer { mut layer, support_fills, .. } = layer;
+    let faithful::SupportLayer { mut layer, support_fills, support_islands, .. } = layer;
     layer.support_fills = Some(support_fills);
+    if support_layer_without_slices() {
+        // The live support layer keeps its islands in `lslices`.
+        layer.lslices = support_islands;
+    }
     layer
 }
 
