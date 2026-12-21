@@ -130,6 +130,9 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // GCode/SeamPlacer.cpp, SeamPlacer.hpp: the hidden wall after a seam (seam_embedded_headroom), the rings cleaned
     // for the distance to the outline, the seam strings across regions, hidden seams left where they are.
     "PIN_7AFF212_SEAM",
+    // Arachne/utils/PolylineStitcher.hpp 58, 90-99, 140-146, 180-181: a chain is not stitched back to the point where
+    // the path before it was connected.
+    "PIN_7AFF212_ARACHNE",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
